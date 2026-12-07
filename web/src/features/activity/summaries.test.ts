@@ -188,7 +188,7 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
   it("finds the titles it looks for", () => {
     const all = titles();
     expect(all.length).toBeGreaterThan(150);
-    expect(all.some((t) => t.template === "Install %s %s as %s")).toBe(true);
+    expect(all.some((t) => t.template === "Scale %s to %s")).toBe(true);
     expect(all.some((t) => t.template.startsWith("Create the project $"))).toBe(true);
   });
 

@@ -18,6 +18,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/compose"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/composeapi"
@@ -427,7 +428,10 @@ func (h *Handler) move(ctx context.Context, tx *store.Tx, project, env string, p
 		notes = append(notes, revision.Note{
 			Reason:  "address_follows",
 			Message: fmt.Sprintf("%s %s the app's address to %s, which restarts %s", strings.Join(set, " and "), verb, after.Origin(), name),
-			Ref:     ref,
+			AddressSummary: changesummary.New(changesummary.RouteFollowedDomain, map[string]string{
+				"domain": after.Host, "service": web, "app": entry.GetName(),
+			}),
+			Ref: ref,
 		})
 	}
 	// The pin keeps the address it recorded: changing the project is an admin's,

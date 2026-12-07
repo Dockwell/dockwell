@@ -6,7 +6,6 @@ import { zhSpacingProblems } from "./zh-spacing.ts";
 
 it("checks both directions around Latin words and digits in translated PO strings", async () => {
   const po = `
-#. js-lingui-explicit-id
 msgid "Spacing"
 msgstr ""
 "添加DNS，端口8080可用。"
@@ -19,7 +18,7 @@ msgstr "请查看 {name}，然后重试。"
 `;
   const problems = await zhSpacingProblems(po);
   expect(problems).toEqual([
-    expect.stringContaining("加D"),
+    expect.stringMatching(/^Spacing needs a space at “加D”/),
     expect.stringContaining("口8"),
     expect.stringContaining("0可"),
   ]);

@@ -102,6 +102,7 @@ func alertOf(a store.Alert, serverName string, mutes []store.AlertMute, names ac
 	facts := ReadFacts(a.Facts)
 	out.Variant, out.Where, out.Value = facts.Variant, facts.Where, facts.Value
 	out.BuiltInRule, out.RuleThreshold = facts.RuleKind, facts.RuleThreshold
+	out.SubjectSummaryMessage = facts.SubjectSummary
 	if facts.CheckTimeout > 0 {
 		out.CheckTimeout, out.CheckFailures = durationpb.New(facts.CheckTimeout), facts.CheckFailures
 	}
@@ -734,7 +735,7 @@ func recordSeen(ctx context.Context, tx *store.Tx, action string, a store.Alert,
 	opened := a.OpenedAt
 	detail, err := json.Marshal(Told{
 		ID: a.ID, Rule: a.RuleName, Severity: a.Severity, Condition: a.Condition, Title: a.Title,
-		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts), ServerID: a.ServerID, Path: a.Path, OpenedAt: &opened,
+		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts).public(), ServerID: a.ServerID, Path: a.Path, OpenedAt: &opened,
 		TakenFrom: takenFrom,
 	})
 	if err != nil {

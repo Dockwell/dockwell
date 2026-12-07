@@ -458,24 +458,25 @@ func (h *Handler) InstallCatalogEntry(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, h.internal(ctx, err)
 	}
+	words := changesummary.New(changesummary.InstallApp, map[string]string{
+		"app": entry.GetName(), "version": entry.GetVersion(), "project": project,
+	})
 	change, err := h.imports.PlanInstall(ctx, composeapi.Install{
-		Project: project,
-		Summary: fmt.Sprintf("Install %s %s as %s", entry.GetName(), entry.GetVersion(), project),
-		SummaryMessage: changesummary.New(changesummary.InstallApp, map[string]string{
-			"app": entry.GetName(), "version": entry.GetVersion(), "project": project,
-		}),
-		Name:       entry.GetName(),
-		File:       []byte(chosen.GetCompose()),
-		Variables:  filled.Variables,
-		Secrets:    filled.Secrets,
-		Stands:     filled.Stands(),
-		Servers:    servers,
-		FirstSteps: catalog.FirstWords(entry, choice),
-		Pin:        pin,
-		Limits:     limitsOf(m),
-		Notes:      slices.Concat(pinNotes, reachNotes(needed.Reaches, project)),
-		Needs:      composeapi.Needs{Variables: filled.Linked, Stands: filled.LinkStands, Links: needed.Links, Extra: slices.Concat(shared.Extra, users, written), Joins: shared.Joins},
-		Reaches:    needed.Reaches,
+		Project:        project,
+		Summary:        changesummary.English(words),
+		SummaryMessage: words,
+		Name:           entry.GetName(),
+		File:           []byte(chosen.GetCompose()),
+		Variables:      filled.Variables,
+		Secrets:        filled.Secrets,
+		Stands:         filled.Stands(),
+		Servers:        servers,
+		FirstSteps:     catalog.FirstWords(entry, choice),
+		Pin:            pin,
+		Limits:         limitsOf(m),
+		Notes:          slices.Concat(pinNotes, reachNotes(needed.Reaches, project)),
+		Needs:          composeapi.Needs{Variables: filled.Linked, Stands: filled.LinkStands, Links: needed.Links, Extra: slices.Concat(shared.Extra, users, written), Joins: shared.Joins},
+		Reaches:        needed.Reaches,
 		// What the entry declares public, which a person approves (ADR 0101).
 		Public: catalog.PublicPorts(chosen, filled.Variables),
 		// Where it runs, which each of its services takes (ADR 0102).
@@ -1018,17 +1019,14 @@ func (h *Handler) upgrade(ctx context.Context, m *dockwellv1.UpgradeCatalogInsta
 // another, or, for a release that keeps the version, to the entry's next release of
 // the same version, never a step from a version to itself.
 func upgradeSummary(project string, pin *resourcev1.CatalogPin, entry *catalogv1.Entry) (string, *dockwellv1.ChangeSummary) {
-	version := entry.GetVersion()
-	if pin.GetVersion() == version {
-		app, release := entry.GetName(), entry.GetRelease()
-		return fmt.Sprintf("Upgrade %s to release %d of %s, the same %s", project, release, app, version),
-			changesummary.New(changesummary.UpgradeCatalogRelease, map[string]string{
-				"project": project, "release": strconv.FormatUint(uint64(release), 10), "app": app, "version": version,
-			})
+	version, from := entry.GetVersion(), pin.GetVersion()
+	words := changesummary.New(changesummary.UpgradeCatalogVersion, map[string]string{"project": project, "from": from, "version": version})
+	if from == version {
+		words = changesummary.New(changesummary.UpgradeCatalogRelease, map[string]string{
+			"project": project, "release": strconv.FormatUint(uint64(entry.GetRelease()), 10), "app": entry.GetName(), "version": version,
+		})
 	}
-	from := pin.GetVersion()
-	return fmt.Sprintf("Upgrade %s from %s to %s", project, from, version),
-		changesummary.New(changesummary.UpgradeCatalogVersion, map[string]string{"project": project, "from": from, "version": version})
+	return changesummary.English(words), words
 }
 
 // SetCatalogCompanion plans adding one of an install's companions, or taking it away,
@@ -1141,17 +1139,15 @@ func (h *Handler) SetCatalogCompanion(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, h.internal(ctx, err)
 	}
-	summary := fmt.Sprintf("Add %s to %s", companion.GetLabel(), install.GetProject())
 	kind := changesummary.AddCatalogCompanion
 	if !m.GetOn() {
 		kind = changesummary.RemoveCatalogCompanion
-		summary = fmt.Sprintf("Remove %s from %s", companion.GetLabel(), install.GetProject())
 	}
 	words := changesummary.New(kind, map[string]string{"app": companion.GetLabel(), "project": install.GetProject()})
 	change, err := h.imports.PlanUpgrade(ctx, composeapi.Upgrade{
 		Project:        install.GetProjectId(),
 		Environment:    install.GetEnvironmentId(),
-		Summary:        summary,
+		Summary:        changesummary.English(words),
 		SummaryMessage: words,
 		Name:           found.display,
 		File:           []byte(file),

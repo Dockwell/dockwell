@@ -467,6 +467,13 @@ paths:
                      addresses.
                   schema:
                     type: string
+                - name: includeAlertSummary
+                  in: query
+                  description: |-
+                    Include localized-title data for alerts about failed changes in the panel.
+                     Leave unset for exports.
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -13720,6 +13727,11 @@ components:
                 checkFailures:
                     type: integer
                     format: uint32
+                subjectSummaryMessage:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: The failed change's summary message, for the panel's
+                        alert title.
             description: |-
                 Alert is one rule holding for one thing, such as a server's disk, from when
                  it fired until it resolved.
@@ -17449,12 +17461,19 @@ components:
                         - CHANGE_SUMMARY_KIND_REMOVE_CATALOG_COMPANION
                         - CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_VERSION
                         - CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE
+                        - CHANGE_SUMMARY_KIND_UNDO
+                        - CHANGE_SUMMARY_KIND_ROLL_BACK
                     type: string
                     format: enum
                 parts:
                     type: object
                     additionalProperties:
                         type: string
+                inner:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: The original summary's message, when this change
+                        undoes or rolls it back.
             description: |-
                 ChangeSummary identifies a Dockwell-generated sentence and its named values.
                  Readers that don't know the kind use the accompanying summary string.
@@ -24987,6 +25006,11 @@ components:
                     description: |-
                         Who had the alert before, on an acknowledgement that took it over from
                          someone. Unset otherwise.
+                subjectSummaryMessage:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: The failed change's summary message, for the panel's
+                        alert title.
             description: |-
                 EventAlert is an alert that fired or resolved, or a mute of a rule or a
                  server that began or ended. Its subject is what the alert is about, and its

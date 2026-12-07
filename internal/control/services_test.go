@@ -18,6 +18,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -341,6 +342,12 @@ func TestAFailedDeployShowsAsRolledBack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		original := deployed.Msg.GetChange()
+		if m := original.GetSummaryMessage(); m.GetKind() != changesummary.DeployApp ||
+			m.GetParts()["artifact"] != "ghcr.io/acme/shop:broken" || m.GetParts()["name"] != "shop" ||
+			original.GetSummary() != "Deploy ghcr.io/acme/shop:broken to shop" {
+			t.Fatalf("image deploy summary = %q, message = %v", original.GetSummary(), m)
+		}
 		got := applied(t, c, deployed.Msg.GetChange())
 		if got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_FAILED || got.GetRolledBackBy() == "" {
 			t.Fatalf("the deploy ended %v, rolled back by %q", got.GetState(), got.GetRolledBackBy())
@@ -372,6 +379,16 @@ func TestAFailedDeployShowsAsRolledBack(t *testing.T) {
 		})
 		if status.GetId() != got.GetRolledBackBy() || status.GetState() != dockwellv1.RollbackState_ROLLBACK_STATE_APPLIED || status.GetSteps() != 1 || len(status.GetRestored()) != 0 {
 			t.Errorf("the rollback's status is %v", status)
+		}
+		rollback, err := c.GetChange(t.Context(), connect.NewRequest(&dockwellv1.GetChangeRequest{Id: got.GetRolledBackBy()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		back := rollback.Msg.GetChange()
+		if m := back.GetSummaryMessage(); m.GetKind() != changesummary.RollBack ||
+			m.GetInner().GetKind() != changesummary.DeployApp || changesummary.English(m) != back.GetSummary() ||
+			back.GetSummary() != "Roll back "+original.GetSummary() {
+			t.Errorf("rollback summary = %q, message = %v", back.GetSummary(), m)
 		}
 		list, err := s.ListServiceRevisions(t.Context(), connect.NewRequest(&dockwellv1.ListServiceRevisionsRequest{Id: info.GetId()}))
 		if err != nil {

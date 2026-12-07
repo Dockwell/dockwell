@@ -7,9 +7,16 @@ const cjk = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=
 const latinOrDigit = "[\\p{Script=Latin}\\p{Decimal_Number}]";
 const touching = new RegExp(`(?<=${cjk})${latinOrDigit}|(?<=${latinOrDigit})${cjk}`, "gu");
 
-// An exception is one catalog ID and one adjacent pair, for example within an
+// An exception is one English source string and one adjacent pair, for example within an
 // official name. It leaves other boundaries in the same translation checked.
 const exceptions: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
+export function touchingPairs(translation: string): string[] {
+  return Array.from(translation.matchAll(touching), (match) => {
+    const left = Array.from(translation.slice(0, match.index)).at(-1);
+    return `${left}${match[0]}`;
+  });
+}
 
 export async function zhSpacingProblems(
   source: string,
@@ -23,9 +30,9 @@ export async function zhSpacingProblems(
   const problems: string[] = [];
   for (const [id, entry] of Object.entries(catalog)) {
     const translation = entry.translation ?? "";
-    for (const match of translation.matchAll(touching)) {
-      const pair = `${Array.from(translation.slice(0, match.index)).at(-1)}${match[0]}`;
-      if (!allow.get(id)?.has(pair)) problems.push(`${id} needs a space at “${pair}” in “${translation}”`);
+    const english = entry.message ?? id;
+    for (const pair of touchingPairs(translation)) {
+      if (!allow.get(english)?.has(pair)) problems.push(`${english} needs a space at “${pair}” in “${translation}”`);
     }
   }
   return problems;

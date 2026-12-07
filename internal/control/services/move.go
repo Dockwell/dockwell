@@ -3,7 +3,6 @@
 package services
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -78,10 +77,11 @@ func (h *Handler) MoveService(ctx context.Context, req *connect.Request[dockwell
 	if len(res.Blocks) > 0 {
 		return connect.NewResponse(res), nil
 	}
-	summary := cmp.Or(m.GetSummary(), fmt.Sprintf("Move %s to %s", r.Name, where))
+	summary := m.GetSummary()
 	var words *dockwellv1.ChangeSummary
 	if m.GetSummary() == "" {
 		words = changesummary.New(changesummary.MoveApp, map[string]string{"name": r.Name, "destination": where})
+		summary = changesummary.English(words)
 	}
 	// A value what stays reads too stays, and the app takes a copy: the plan says so.
 	var notes []revision.Note

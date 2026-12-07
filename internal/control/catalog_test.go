@@ -19,6 +19,7 @@ import (
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/catalog/snapshot"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/catalogapi"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
@@ -323,6 +324,12 @@ func testInstallingFromTheCatalog(t *testing.T, backend store.Backend) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if reversed := undo.Msg.GetChange(); reversed.GetSummary() != "Undo: "+beside.GetSummary() ||
+		reversed.GetSummaryMessage().GetKind() != changesummary.Undo ||
+		reversed.GetSummaryMessage().GetInner().GetKind() != changesummary.InstallApp {
+		t.Errorf("catalog undo summary = %q, message = %v", reversed.GetSummary(), reversed.GetSummaryMessage())
+	}
+
 	if !undo.Msg.GetChange().GetPlan().GetDestructive() {
 		t.Errorf("undoing an install destroys its volume, and the plan doesn't say so: %v", undo.Msg.GetChange().GetPlan())
 	}

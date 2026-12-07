@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { URL as FileURL } from "node:url";
 import { create } from "@bufbuild/protobuf";
-import { ChangeSchema, ChangeSummaryKind as Kind } from "@dockwell/api";
+import {
+  ChangeSchema,
+  type ChangeSummary,
+  EventKind,
+  EventSchema,
+  ChangeSummaryKind as Kind,
+  TokenScope,
+} from "@dockwell/api";
 import { i18n } from "@lingui/core";
 import { expect, it } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { shownSummary } from "./describe";
+import { renderHookWithApi } from "../../test/render";
+import { shownSummary, useDescribe } from "./describe";
 
 const cases: [Kind, Record<string, string>, string][] = [
   [Kind.BUILD_APP, { repository: "git.example.com/web", name: "order-api" }, "将 git.example.com/web 构建为 order-api"],
@@ -21,7 +31,7 @@ const cases: [Kind, Record<string, string>, string][] = [
   [
     Kind.ROUTE_FOLLOWED_DOMAIN,
     { domain: "shop.example.com", service: "web", app: "storefront" },
-    "将 shop.example.com 路由到 web，并让 storefront 指向该地址",
+    "将 shop.example.com 发送到 web，并让 storefront 指向它",
   ],
   [
     Kind.REDIRECT_DOMAIN,
@@ -29,7 +39,7 @@ const cases: [Kind, Record<string, string>, string][] = [
     "将 shop.example.com 重定向到 https://new.example.com",
   ],
   [Kind.ADD_DNS_PROVIDER, { name: "cloudflare" }, "添加 DNS 服务商 cloudflare"],
-  [Kind.RUN_COMPOSE, { name: "shop" }, "从 Compose 文件运行 shop"],
+  [Kind.RUN_COMPOSE, { name: "shop" }, "通过 Compose 文件运行 shop"],
   [Kind.RUN_COMPOSE_FILE, {}, "运行 Compose 文件"],
   [Kind.DEPLOY_APP, { artifact: "24ddc3", name: "web" }, "将 24ddc3 部署到 web"],
   [Kind.RUN_SCHEDULED_TASK, { name: "backup" }, "按计划运行 backup"],
@@ -47,7 +57,7 @@ const cases: [Kind, Record<string, string>, string][] = [
   [
     Kind.UPGRADE_CATALOG_RELEASE,
     { project: "shop", release: "3", app: "Memos", version: "0.31" },
-    "将 shop 升级到 Memos 的第 3 版，版本仍为 0.31",
+    "将 shop 升级到 Memos 的第 3 次发布，版本仍为 0.31",
   ],
 ];
 
@@ -68,6 +78,52 @@ it("keeps the original summary when the kind or its parts aren't understood", as
       const change = create(ChangeSchema, { summary: "Run a Compose file", summaryMessage: { kind, parts: {} } });
       expect(shownSummary(change, i18n)).toBe("Run a Compose file");
     }
+  } finally {
+    await activateLocale("en");
+  }
+});
+
+const englishCases = JSON.parse(
+  readFileSync(new FileURL("../../../../internal/changesummary/testdata/english.json", import.meta.url), "utf8"),
+) as { message: ChangeSummary; english: string }[];
+
+it.each(englishCases)("matches the stored English: $english", async ({ message, english }) => {
+  await activateLocale("en");
+  const change = create(ChangeSchema, { summary: "fallback", summaryMessage: message });
+  expect(shownSummary(change, i18n)).toBe(english);
+});
+
+it("localizes the nested change in an undo and a rollback", async () => {
+  const inner = { kind: Kind.INSTALL_APP, parts: { app: "Uptime Kuma", version: "2.5.9", project: "status" } };
+  await activateLocale("zh-CN");
+  try {
+    for (const [kind, prefix] of [
+      [Kind.UNDO, "撤销："],
+      [Kind.ROLL_BACK, "回滚"],
+    ] as const) {
+      const change = create(ChangeSchema, { summary: "fallback", summaryMessage: { kind, inner } });
+      expect(shownSummary(change, i18n)).toMatch(new RegExp(`^${prefix}.*安装 Uptime Kuma 2.5.9，命名为 status$`));
+    }
+  } finally {
+    await activateLocale("en");
+  }
+});
+
+it("names a local access token once on creation and revocation", async () => {
+  await activateLocale("zh-CN");
+  try {
+    const { result } = renderHookWithApi(useDescribe, {});
+    const event = create(EventSchema, {
+      kind: EventKind.ACCESS,
+      action: "token.create",
+      subject: {
+        name: "Local access on web-1, read-write",
+        localAccess: { host: "web-1", scope: TokenScope.READ_WRITE },
+      },
+    });
+    expect(result.current(event, new Map()).title).toBe("创建了 API 令牌 web-1 上的本地访问（读写）");
+    event.action = "token.revoke";
+    expect(result.current(event, new Map()).title).toBe("撤销了 API 令牌 web-1 上的本地访问（读写）");
   } finally {
     await activateLocale("en");
   }

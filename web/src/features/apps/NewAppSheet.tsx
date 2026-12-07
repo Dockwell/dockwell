@@ -519,10 +519,7 @@ export function NewAppSheet({
       try {
         const count = check.data?.services.length ?? 0;
         const res = await composer.importCompose({
-          summary: projectName ? t`Run ${projectName} from a Compose file` : "Run a Compose file",
-          summaryMessage: projectName
-            ? { kind: ChangeSummaryKind.RUN_COMPOSE, parts: { name: projectName } }
-            : { kind: ChangeSummaryKind.RUN_COMPOSE_FILE },
+          summary: projectName ? `Run ${projectName} from a Compose file` : "Run a Compose file",
           project: projectName,
           compose: file,
           environment: choosesEnvironment ? scope : "",
@@ -560,10 +557,10 @@ export function NewAppSheet({
       const res = await changes.proposeChange({
         summary:
           source === "git"
-            ? t`Build ${repository} as ${name}`
+            ? `Build ${repository} as ${name}`
             : source === "folder"
-              ? t`Run ${name} from ${path}`
-              : t`Run ${wanted} as ${name}`,
+              ? `Run ${name} from ${path}`
+              : `Run ${wanted} as ${name}`,
         summaryMessage:
           source === "git"
             ? { kind: ChangeSummaryKind.BUILD_APP, parts: { repository, name } }

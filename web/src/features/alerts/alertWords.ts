@@ -60,7 +60,14 @@ export function firingRuleTitle(alert: Alert, i18n: I18n, rule?: AlertRuleInfo):
 /** The incident names a person's rule as they named it. */
 export function firedRuleName(alert: Alert, i18n: I18n, rule?: AlertRuleInfo): string {
   if (rule?.titleKind && !rule.builtIn && !alert.builtInRule) return rule.name;
-  return firingRuleTitle(alert, i18n, rule) || alert.ruleName;
+  const title = firingRuleTitle(alert, i18n, rule);
+  if (title) return title;
+  const slug =
+    alert.condition === Condition.SERVICE_DOWN
+      ? "app-down"
+      : Condition[alert.condition]?.toLowerCase().replaceAll("_", "-");
+  // For older alerts from a deleted default rule the caller has the condition's title.
+  return alert.ruleName === slug ? "" : alert.ruleName;
 }
 
 /** The check's explanation, for its row, its incident or a run now. */

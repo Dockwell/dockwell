@@ -114,7 +114,11 @@ func (h *Handler) ListAuditEvents(ctx context.Context, req *connect.Request[dock
 			return err
 		}
 		for i := range found {
-			out.Events = append(out.Events, event(lookup, &found[i], about))
+			row := event(lookup, &found[i], about)
+			if req.Msg.GetIncludeAlertSummary() {
+				events.AttachAlertSummary(ctx, tx, row.GetEvent())
+			}
+			out.Events = append(out.Events, row)
 		}
 		return nil
 	})

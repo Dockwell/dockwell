@@ -117,7 +117,7 @@ export function AuditLogPage() {
   const asked = useMemo(() => request(filters, from), [filters, from]);
   const log = useInfiniteQuery(
     AuditService.method.listAuditEvents,
-    { ...asked, pageSize: PAGE, pageToken: "" },
+    { ...asked, pageSize: PAGE, pageToken: "", includeAlertSummary: true },
     { pageParamKey: "pageToken", getNextPageParam: (page) => page.nextPageToken || undefined },
   );
   const events = useMemo(() => log.data?.pages.flatMap((page) => page.events) ?? [], [log.data]);

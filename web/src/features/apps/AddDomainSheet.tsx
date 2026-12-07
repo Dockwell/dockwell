@@ -566,10 +566,10 @@ export function AddDomainSheet({
           summary: start
             ? t`Move ${typed} behind what's in front`
             : redirecting
-              ? t`Redirect ${wanted} to ${goesTo}`
+              ? `Redirect ${wanted} to ${goesTo}`
               : follows
-                ? t`Send ${wanted} to ${name}, and point ${followsApp} at it`
-                : t`Send ${wanted} to ${name}`,
+                ? `Send ${wanted} to ${name}, and point ${followsApp} at it`
+                : `Send ${wanted} to ${name}`,
           summaryMessage: start
             ? undefined
             : redirecting

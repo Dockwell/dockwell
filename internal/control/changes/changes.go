@@ -230,7 +230,7 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 			return nil, authapi.Invalid(errors.New(how))
 		}
 	}
-	c, err := h.proposeAlso(ctx, who, summary, req.Msg.GetEdits(), nil, Also{SkipBackup: req.Msg.GetSkipBackup(), SummaryMessage: req.Msg.GetSummaryMessage()})
+	c, err := h.proposeAlso(ctx, who, summary, req.Msg.GetEdits(), nil, Also{SkipBackup: req.Msg.GetSkipBackup(), ClientSummaryMessage: req.Msg.GetSummaryMessage()})
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,8 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 // words for, as a project it brings to life with an ID its services take, and
 // what the plan should say beside its steps.
 type Also struct {
-	SummaryMessage *dockwellv1.ChangeSummary
+	SummaryMessage       *dockwellv1.ChangeSummary
+	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ExternalAccess permits managed rule names in SetDatabaseExternalAccess.
 	ExternalAccess bool
 	Edits          []revision.Edit
@@ -434,11 +435,11 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 			}
 			return err
 		})
-		summary = "Change automatic updates on " + name
 		also.SummaryMessage = changesummary.New(changesummary.ChangeAutoUpdates, map[string]string{"name": name})
+		summary = changesummary.English(also.SummaryMessage)
 	}
 	plan, err := h.engine.Propose(ctx, revision.Proposal{
-		Summary: summary, SummaryMessage: also.SummaryMessage, Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
+		Summary: summary, SummaryMessage: also.SummaryMessage, ClientSummaryMessage: also.ClientSummaryMessage, Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
 		SkipBackup: also.SkipBackup, BackUp: also.BackUp, BackUpOne: also.BackUpOne, Empties: also.Empties, Records: also.Records,
 	})
 	if err != nil {

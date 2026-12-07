@@ -153,12 +153,6 @@ func BuiltIn(commit string) (*Catalog, error) {
 	for i, e := range c.entries {
 		e = proto.CloneOf(e)
 		e.GetSource().Commit = cmp.Or(e.GetSource().GetCommit(), commit)
-		// Older snapshots use this label for Dockwell's standard port field.
-		for _, input := range e.GetInputs() {
-			if input.GetLabelKey() == "" && input.GetType() == catalogv1.InputType_INPUT_TYPE_PORT && input.GetLabel() == "Port on this server" {
-				input.LabelKey = PortLabelKey
-			}
-		}
 		out.entries[i] = e
 	}
 	return out, nil
@@ -247,6 +241,7 @@ func Decode(raw []byte) (*catalogv1.Entry, error) {
 	if err := protojson.Unmarshal(asJSON, e); err != nil {
 		return nil, fmt.Errorf("reading its fields: %w", err)
 	}
+	normalizePortLabels(e)
 	return e, nil
 }
 
@@ -772,6 +767,9 @@ var speaksOfKnownPassword = regexp.MustCompile(`(?i)\b(default|initial|starts wi
 // password an app starts with, which known_password and the owner's steps change
 // (ADR 0105). A store's converted entry says it as it is, and is held.
 func CheckWords(e *catalogv1.Entry) error {
+	if err := checkChineseSpacing(e.GetTranslations()["zh-CN"]); err != nil {
+		return err
+	}
 	o := e.GetOwner()
 	if o.GetKnownPassword() != "" {
 		if len(o.GetSteps()) == 0 || o.GetPasswordInput() == "" {

@@ -397,66 +397,37 @@ func holdsOthers(kind resource.Kind) bool {
 	return kind == "project" || kind == "environment"
 }
 
-// productNouns are what the panel calls a kind, where that isn't its own name, so a
-// change's title reads as the rail does: an app, not a service (#796).
-var productNouns = map[resource.Kind]string{
-	"updates.schedule": "automatic update schedule",
-	"service":          "app",
-	"route":            "domain",
-	"alert.check":      "uptime check",
-	"alert.rule":       "alert rule",
-	"alert.channel":    "alert channel",
-	"dns.provider":     "DNS provider",
-}
-
-// deletes are the kinds the panel deletes, as it says of an app, a task, a volume or
-// a project; every other kind it removes, as a variable or a connection.
-var deletes = map[resource.Kind]bool{"service": true, "task": true, "volume": true, "project": true, "environment": true}
-
-// changeVerbs are the words a change's title starts with for each command.
-var changeVerbs = map[string]string{"create": "Add", "update": "Change", "delete": "Remove"}
-
 // changeSummary is what a change the CLI proposes is titled, unless --summary says
 // otherwise, in the words the panel titles the same change, so Activity reads one
 // way whichever made it (#796): "Run nginx:1.27 as web", "Send git.example.com to
 // gitea", "Run backup on a schedule", "Change the app web", "Delete the task backup",
 // "Remove the variable LOG_LEVEL".
 func changeSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) (string, *dockwellv1.ChangeSummary) {
+	message := resourceSummary(verb, kind, name, spec)
+	return changesummary.English(message), message
+}
+
+func resourceSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) *dockwellv1.ChangeSummary {
 	if verb == "create" {
 		switch {
 		case spec.GetService().GetApp().GetImage() != "":
-			image := spec.GetService().GetApp().GetImage()
-			return "Run " + image + " as " + name, changesummary.New(changesummary.RunImage, map[string]string{"image": image, "name": name})
+			return changesummary.New(changesummary.RunImage, map[string]string{"image": spec.GetService().GetApp().GetImage(), "name": name})
 		case spec.GetRoute().GetDomain() != "" && spec.GetRoute().GetService() != "":
-			domain, service := spec.GetRoute().GetDomain(), spec.GetRoute().GetService()
-			return "Send " + domain + " to " + service, changesummary.New(changesummary.RouteDomain, map[string]string{"domain": domain, "service": service})
+			return changesummary.New(changesummary.RouteDomain, map[string]string{"domain": spec.GetRoute().GetDomain(), "service": spec.GetRoute().GetService()})
 		case kind == "task":
-			return "Run " + name + " on a schedule", changesummary.New(changesummary.RunScheduledTask, map[string]string{"name": name})
+			return changesummary.New(changesummary.RunScheduledTask, map[string]string{"name": name})
 		case kind == "dns.provider":
-			return "Add the DNS provider " + name, changesummary.New(changesummary.AddDNSProvider, map[string]string{"name": name})
+			return changesummary.New(changesummary.AddDNSProvider, map[string]string{"name": name})
 		}
 	}
-	message := changesummary.New(changesummary.ResourceAction, map[string]string{"verb": verb, "kind": string(kind), "name": name})
-	start := cmp.Or(changeVerbs[verb], capitalize(verb))
-	if verb == "delete" && deletes[kind] {
-		start = "Delete"
-		if kind == "service" {
-			// As the panel's Delete says of an app: by its name alone.
-			return start + " " + name, message
-		}
-	}
-	if d := spec.GetRoute().GetDomain(); d != "" {
-		message.Parts["name"] = d
-		return start + " the domain " + d, message
-	}
-	return start + " the " + ChangeNoun(kind) + " " + name, message
+	return changesummary.New(changesummary.ResourceAction, map[string]string{"verb": verb, "kind": string(kind), "name": cmp.Or(spec.GetRoute().GetDomain(), name)})
 }
 
 // ChangeNoun is what a change's title calls a kind, as changeSummary words it: the
 // panel's name for it where it has one, else its own in words. The panel words each
 // in the reader's language, and a test holds it to every kind there is (#1049).
 func ChangeNoun(kind resource.Kind) string {
-	return cmp.Or(productNouns[kind], kindWords(kind))
+	return changesummary.ProductNoun(kind)
 }
 
 // kindVerbs are the commands for a kind of resource.

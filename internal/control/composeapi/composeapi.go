@@ -606,19 +606,18 @@ func (h *Handler) plan(ctx context.Context, m *dockwellv1.ImportComposeRequest, 
 	}
 	summary := strings.TrimSpace(m.GetSummary())
 	if also.summaryMessage == nil {
-		also.summaryMessage = m.GetSummaryMessage()
-	}
-	if summary == "" {
+		kind := changesummary.RunCompose
+		parts := map[string]string{"name": place.project}
 		switch {
 		case len(running) > 0:
-			summary = fmt.Sprintf("Update %s from a Compose file", place.project)
-			also.summaryMessage = changesummary.New(changesummary.UpdateCompose, map[string]string{"name": place.project})
-		case place.project != scope.DefaultProject:
-			summary = fmt.Sprintf("Run %s from a Compose file", place.project)
-			also.summaryMessage = changesummary.New(changesummary.RunCompose, map[string]string{"name": place.project})
-		default:
-			summary = "Run a Compose file"
-			also.summaryMessage = changesummary.New(changesummary.RunComposeFile, nil)
+			kind = changesummary.UpdateCompose
+		case place.project == scope.DefaultProject && m.GetProject() == "":
+			kind, parts = changesummary.RunComposeFile, nil
+		}
+		message := changesummary.New(kind, parts)
+		english := changesummary.English(message)
+		if summary == "" || summary == english {
+			summary, also.summaryMessage = english, message
 		}
 	}
 	if also.upgrade {

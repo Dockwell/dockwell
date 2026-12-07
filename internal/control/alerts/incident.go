@@ -233,14 +233,12 @@ func incidentChanges(ctx context.Context, tx *store.Tx, res *dockwellv1.GetAlert
 func incidentChangeProtos(changes []store.IncidentChange, names actors.Lookup) []*dockwellv1.IncidentChange {
 	var out []*dockwellv1.IncidentChange
 	for _, c := range changes {
-		var plan struct {
-			SummaryMessage *dockwellv1.ChangeSummary
-		}
+		var message *dockwellv1.ChangeSummary
 		// Evidence still has the original summary if this plan predates message data.
-		_ = json.Unmarshal(c.Plan, &plan)
+		_ = json.Unmarshal(c.SummaryJSON, &message)
 		out = append(out, &dockwellv1.IncidentChange{
 			ChangeId: c.ID, Time: timestamppb.New(c.At), Actor: names.Actor(c.Actor), Summary: c.Summary,
-			SummaryMessage: plan.SummaryMessage, Revision: int64(c.Revision), ResourceName: c.ResourceName,
+			SummaryMessage: message, Revision: int64(c.Revision), ResourceName: c.ResourceName,
 		})
 	}
 	return out

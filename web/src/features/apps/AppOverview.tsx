@@ -47,7 +47,7 @@ import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
-import { happenedAt, useDescribe, useHealthEventWords } from "../activity/describe";
+import { happenedAt, shownSummary, useDescribe, useHealthEventWords } from "../activity/describe";
 import { useWatchAddress, WatchAddressView } from "../alerts/WatchAddress";
 import { type Offer, useMay } from "../auth/may";
 import { AppBackups } from "../backups/AppBackups";
@@ -158,6 +158,7 @@ export function AppOverview() {
  * didn't run it learns of it here, and on Activity.
  */
 function WaitingNotice() {
+  const { i18n } = useLingui();
   const { service } = useApp();
   const sheet = useChangeSheet();
   const name = nameOf(service);
@@ -189,13 +190,13 @@ function WaitingNotice() {
     >
       {waiting.length === 1 ? (
         <Trans>
-          {first.summary}. It was proposed with an API token, and its plan is one only a signed-in person may apply.
-          Nothing changes until someone does.
+          {shownSummary(first, i18n)}. It was proposed with an API token, and its plan is one only a signed-in person
+          may apply. Nothing changes until someone does.
         </Trans>
       ) : (
         <Trans>
-          The newest is {first.summary}. They were proposed with API tokens, and their plans are ones only a signed-in
-          person may apply. Nothing changes until someone does; Activity lists them all.
+          The newest is {shownSummary(first, i18n)}. They were proposed with API tokens, and their plans are ones only a
+          signed-in person may apply. Nothing changes until someone does; Activity lists them all.
         </Trans>
       )}
     </Callout>

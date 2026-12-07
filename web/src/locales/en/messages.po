@@ -2509,6 +2509,9 @@ msgstr "Send {from} to {to}"
 msgid "Send {project}'s mail through {connection}"
 msgstr "Send {project}'s mail through {connection}"
 
+msgid "Send {wanted} to {name}, and point {followsApp} at it"
+msgstr "Send {wanted} to {name}, and point {followsApp} at it"
+
 msgid "Serve {domain} from every server"
 msgstr "Serve {domain} from every server"
 
@@ -2805,14 +2808,14 @@ msgstr "Add {app} to {project}"
 msgid "Build {repository} as {name}"
 msgstr "Build {repository} as {name}"
 
-msgid "Deploy {artifact} to {name}"
-msgstr "Deploy {artifact} to {name}"
+msgid "Deploy {wanted} to {name}"
+msgstr "Deploy {wanted} to {name}"
 
 msgid "Move {name} to {destination}"
 msgstr "Move {name} to {destination}"
 
-msgid "Redirect {domain} to {target}"
-msgstr "Redirect {domain} to {target}"
+msgid "Redirect {wanted} to {goesTo}"
+msgstr "Redirect {wanted} to {goesTo}"
 
 msgid "Remove {app} from {project}"
 msgstr "Remove {app} from {project}"
@@ -2820,8 +2823,17 @@ msgstr "Remove {app} from {project}"
 msgid "Run {name} from {path}"
 msgstr "Run {name} from {path}"
 
+msgid "Run {projectName} from a Compose file"
+msgstr "Run {projectName} from a Compose file"
+
+msgid "Run {wanted} as {name}"
+msgstr "Run {wanted} as {name}"
+
 msgid "Send {domain} to {service}, and point {app} at it"
 msgstr "Send {domain} to {service}, and point {app} at it"
+
+msgid "Send {wanted} to {name}"
+msgstr "Send {wanted} to {name}"
 
 msgid "Upgrade {project} from {from} to {version}"
 msgstr "Upgrade {project} from {from} to {version}"
@@ -2988,8 +3000,9 @@ msgstr "In use when it fired"
 msgid "It resolved {0}, after {lasted}."
 msgstr "It resolved {0}, after {lasted}."
 
-msgid "Last answer"
-msgstr "Last answer"
+msgctxt "uptime check"
+msgid "Last run"
+msgstr "Last run"
 
 msgid "Lasted"
 msgstr "Lasted"
@@ -3927,9 +3940,12 @@ msgstr "It answered {0} in {ms} ms."
 msgid "It answered {0}."
 msgstr "It answered {0}."
 
-#. placeholder {0}: checkReason(run.timeout, run.said)
+#. placeholder {0}: run.said
 msgid "It didn't answer as it should: {0}."
 msgstr "It didn't answer as it should: {0}."
+
+msgid "It didn't answer within {waited}."
+msgstr "It didn't answer within {waited}."
 
 msgid "It shows in plans and on Activity, so leave tokens and passwords out of it."
 msgstr "It shows in plans and on Activity, so leave tokens and passwords out of it."
@@ -4281,17 +4297,8 @@ msgstr "Redirect"
 msgid "Redirect to"
 msgstr "Redirect to"
 
-msgid "Redirect {wanted} to {goesTo}"
-msgstr "Redirect {wanted} to {goesTo}"
-
 msgid "Send every request to the address as it is, without its path"
 msgstr "Send every request to the address as it is, without its path"
-
-msgid "Send {wanted} to {name}"
-msgstr "Send {wanted} to {name}"
-
-msgid "Send {wanted} to {name}, and point {followsApp} at it"
-msgstr "Send {wanted} to {name}, and point {followsApp} at it"
 
 msgid "Set public address"
 msgstr "Set public address"
@@ -5268,7 +5275,7 @@ msgstr "The last deploy failed, so Dockwell rolled it back"
 msgid "The last deploy of {name} failed"
 msgstr "The last deploy of {name} failed"
 
-#. placeholder {0}: first.summary
+#. placeholder {0}: shownSummary(first, i18n)
 msgid "The newest is {0}. They were proposed with API tokens, and their plans are ones only a signed-in person may apply. Nothing changes until someone does; Activity lists them all."
 msgstr "The newest is {0}. They were proposed with API tokens, and their plans are ones only a signed-in person may apply. Nothing changes until someone does; Activity lists them all."
 
@@ -5333,7 +5340,7 @@ msgstr "{0, plural, one {{servers} is down} other {{servers} are down}}"
 msgid "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
 msgstr "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
 
-#. placeholder {0}: first.summary
+#. placeholder {0}: shownSummary(first, i18n)
 msgid "{0}. It was proposed with an API token, and its plan is one only a signed-in person may apply. Nothing changes until someone does."
 msgstr "{0}. It was proposed with an API token, and its plan is one only a signed-in person may apply. Nothing changes until someone does."
 
@@ -6512,9 +6519,6 @@ msgstr "<0>{current}</0> is still deploying. You can review this plan once that 
 msgid "Check the image and tag, then deploy again."
 msgstr "Check the image and tag, then deploy again."
 
-msgid "Deploy {wanted} to {name}"
-msgstr "Deploy {wanted} to {name}"
-
 msgid "Dockwell is putting <0>{current}</0> back. You can review this plan once that ends."
 msgstr "Dockwell is putting <0>{current}</0> back. You can review this plan once that ends."
 
@@ -7586,12 +7590,6 @@ msgstr "Restarts on errors"
 
 msgid "Restarts unless stopped"
 msgstr "Restarts unless stopped"
-
-msgid "Run {projectName} from a Compose file"
-msgstr "Run {projectName} from a Compose file"
-
-msgid "Run {wanted} as {name}"
-msgstr "Run {wanted} as {name}"
 
 msgid "Runs on {onlyName}"
 msgstr "Runs on {onlyName}"

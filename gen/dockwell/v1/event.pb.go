@@ -1844,9 +1844,11 @@ type EventAlert struct {
 	Value       int32                        `protobuf:"varint,16,opt,name=value,proto3" json:"value,omitempty"`
 	// Who had the alert before, on an acknowledgement that took it over from
 	// someone. Unset otherwise.
-	TakenFrom     *Actor `protobuf:"bytes,17,opt,name=taken_from,json=takenFrom,proto3" json:"taken_from,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TakenFrom *Actor `protobuf:"bytes,17,opt,name=taken_from,json=takenFrom,proto3" json:"taken_from,omitempty"`
+	// The failed change's summary message, for the panel's alert title.
+	SubjectSummaryMessage *ChangeSummary `protobuf:"bytes,18,opt,name=subject_summary_message,json=subjectSummaryMessage,proto3" json:"subject_summary_message,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *EventAlert) Reset() {
@@ -1994,6 +1996,13 @@ func (x *EventAlert) GetValue() int32 {
 func (x *EventAlert) GetTakenFrom() *Actor {
 	if x != nil {
 		return x.TakenFrom
+	}
+	return nil
+}
+
+func (x *EventAlert) GetSubjectSummaryMessage() *ChangeSummary {
+	if x != nil {
+		return x.SubjectSummaryMessage
 	}
 	return nil
 }
@@ -3024,7 +3033,7 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1a\n" +
 	"\bprevious\x18\x03 \x01(\tR\bprevious\x12!\n" +
 	"\fbehind_proxy\x18\x04 \x01(\bR\vbehindProxy\x122\n" +
-	"\x15previous_behind_proxy\x18\x05 \x01(\bR\x13previousBehindProxy\"\xea\x04\n" +
+	"\x15previous_behind_proxy\x18\x05 \x01(\bR\x13previousBehindProxy\"\xbe\x05\n" +
 	"\n" +
 	"EventAlert\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -3046,7 +3055,8 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x05where\x18\x0f \x01(\tR\x05where\x12\x14\n" +
 	"\x05value\x18\x10 \x01(\x05R\x05value\x121\n" +
 	"\n" +
-	"taken_from\x18\x11 \x01(\v2\x12.dockwell.v1.ActorR\ttakenFrom\"\x89\x03\n" +
+	"taken_from\x18\x11 \x01(\v2\x12.dockwell.v1.ActorR\ttakenFrom\x12R\n" +
+	"\x17subject_summary_message\x18\x12 \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x15subjectSummaryMessage\"\x89\x03\n" +
 	"\rEventTerminal\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x127\n" +
@@ -3205,14 +3215,15 @@ var file_dockwell_v1_event_proto_goTypes = []any{
 	(TaskRunReason)(0),                // 35: dockwell.v1.TaskRunReason
 	(v1alpha1.AlertRule_Severity)(0),  // 36: dockwell.resource.v1alpha1.AlertRule.Severity
 	(v1alpha1.AlertRule_Condition)(0), // 37: dockwell.resource.v1alpha1.AlertRule.Condition
-	(*TerminalEnd)(nil),               // 38: dockwell.v1.TerminalEnd
-	(TerminalShareMode)(0),            // 39: dockwell.v1.TerminalShareMode
-	(BackupMethod)(0),                 // 40: dockwell.v1.BackupMethod
-	(DrillResult)(0),                  // 41: dockwell.v1.DrillResult
-	(*GitHookDelivery)(nil),           // 42: dockwell.v1.GitHookDelivery
-	(HealthState)(0),                  // 43: dockwell.v1.HealthState
-	(*LocalAccess)(nil),               // 44: dockwell.v1.LocalAccess
-	(Role)(0),                         // 45: dockwell.v1.Role
+	(*ChangeSummary)(nil),             // 38: dockwell.v1.ChangeSummary
+	(*TerminalEnd)(nil),               // 39: dockwell.v1.TerminalEnd
+	(TerminalShareMode)(0),            // 40: dockwell.v1.TerminalShareMode
+	(BackupMethod)(0),                 // 41: dockwell.v1.BackupMethod
+	(DrillResult)(0),                  // 42: dockwell.v1.DrillResult
+	(*GitHookDelivery)(nil),           // 43: dockwell.v1.GitHookDelivery
+	(HealthState)(0),                  // 44: dockwell.v1.HealthState
+	(*LocalAccess)(nil),               // 45: dockwell.v1.LocalAccess
+	(Role)(0),                         // 46: dockwell.v1.Role
 }
 var file_dockwell_v1_event_proto_depIdxs = []int32{
 	0,  // 0: dockwell.v1.ListEventsRequest.kinds:type_name -> dockwell.v1.EventKind
@@ -3262,30 +3273,31 @@ var file_dockwell_v1_event_proto_depIdxs = []int32{
 	28, // 44: dockwell.v1.EventAlert.until:type_name -> google.protobuf.Timestamp
 	37, // 45: dockwell.v1.EventAlert.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
 	29, // 46: dockwell.v1.EventAlert.taken_from:type_name -> dockwell.v1.Actor
-	28, // 47: dockwell.v1.EventTerminal.open_time:type_name -> google.protobuf.Timestamp
-	38, // 48: dockwell.v1.EventTerminal.end:type_name -> dockwell.v1.TerminalEnd
-	29, // 49: dockwell.v1.EventTerminal.participant:type_name -> dockwell.v1.Actor
-	39, // 50: dockwell.v1.EventTerminal.share_mode:type_name -> dockwell.v1.TerminalShareMode
-	40, // 51: dockwell.v1.EventBackup.method:type_name -> dockwell.v1.BackupMethod
-	41, // 52: dockwell.v1.EventBackup.drill:type_name -> dockwell.v1.DrillResult
-	42, // 53: dockwell.v1.EventPush.delivery:type_name -> dockwell.v1.GitHookDelivery
-	43, // 54: dockwell.v1.EventHealth.state:type_name -> dockwell.v1.HealthState
-	43, // 55: dockwell.v1.EventHealth.previous:type_name -> dockwell.v1.HealthState
-	28, // 56: dockwell.v1.EventHealth.since:type_name -> google.protobuf.Timestamp
-	44, // 57: dockwell.v1.EventSubject.local_access:type_name -> dockwell.v1.LocalAccess
-	45, // 58: dockwell.v1.EventMember.role:type_name -> dockwell.v1.Role
-	45, // 59: dockwell.v1.EventMember.previous_role:type_name -> dockwell.v1.Role
-	1,  // 60: dockwell.v1.EventService.ListEvents:input_type -> dockwell.v1.ListEventsRequest
-	3,  // 61: dockwell.v1.EventService.CountEvents:input_type -> dockwell.v1.CountEventsRequest
-	6,  // 62: dockwell.v1.EventService.WatchEvents:input_type -> dockwell.v1.WatchEventsRequest
-	2,  // 63: dockwell.v1.EventService.ListEvents:output_type -> dockwell.v1.ListEventsResponse
-	4,  // 64: dockwell.v1.EventService.CountEvents:output_type -> dockwell.v1.CountEventsResponse
-	7,  // 65: dockwell.v1.EventService.WatchEvents:output_type -> dockwell.v1.WatchEventsResponse
-	63, // [63:66] is the sub-list for method output_type
-	60, // [60:63] is the sub-list for method input_type
-	60, // [60:60] is the sub-list for extension type_name
-	60, // [60:60] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	38, // 47: dockwell.v1.EventAlert.subject_summary_message:type_name -> dockwell.v1.ChangeSummary
+	28, // 48: dockwell.v1.EventTerminal.open_time:type_name -> google.protobuf.Timestamp
+	39, // 49: dockwell.v1.EventTerminal.end:type_name -> dockwell.v1.TerminalEnd
+	29, // 50: dockwell.v1.EventTerminal.participant:type_name -> dockwell.v1.Actor
+	40, // 51: dockwell.v1.EventTerminal.share_mode:type_name -> dockwell.v1.TerminalShareMode
+	41, // 52: dockwell.v1.EventBackup.method:type_name -> dockwell.v1.BackupMethod
+	42, // 53: dockwell.v1.EventBackup.drill:type_name -> dockwell.v1.DrillResult
+	43, // 54: dockwell.v1.EventPush.delivery:type_name -> dockwell.v1.GitHookDelivery
+	44, // 55: dockwell.v1.EventHealth.state:type_name -> dockwell.v1.HealthState
+	44, // 56: dockwell.v1.EventHealth.previous:type_name -> dockwell.v1.HealthState
+	28, // 57: dockwell.v1.EventHealth.since:type_name -> google.protobuf.Timestamp
+	45, // 58: dockwell.v1.EventSubject.local_access:type_name -> dockwell.v1.LocalAccess
+	46, // 59: dockwell.v1.EventMember.role:type_name -> dockwell.v1.Role
+	46, // 60: dockwell.v1.EventMember.previous_role:type_name -> dockwell.v1.Role
+	1,  // 61: dockwell.v1.EventService.ListEvents:input_type -> dockwell.v1.ListEventsRequest
+	3,  // 62: dockwell.v1.EventService.CountEvents:input_type -> dockwell.v1.CountEventsRequest
+	6,  // 63: dockwell.v1.EventService.WatchEvents:input_type -> dockwell.v1.WatchEventsRequest
+	2,  // 64: dockwell.v1.EventService.ListEvents:output_type -> dockwell.v1.ListEventsResponse
+	4,  // 65: dockwell.v1.EventService.CountEvents:output_type -> dockwell.v1.CountEventsResponse
+	7,  // 66: dockwell.v1.EventService.WatchEvents:output_type -> dockwell.v1.WatchEventsResponse
+	64, // [64:67] is the sub-list for method output_type
+	61, // [61:64] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_event_proto_init() }

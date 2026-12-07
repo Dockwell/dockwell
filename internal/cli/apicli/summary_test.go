@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -43,8 +44,13 @@ func TestAChangeIsTitledInTheProductsWords(t *testing.T) {
 		{"delete", "alert.channel", "ops", nil, "Remove the alert channel ops"},
 		{"create", "dns.provider", "cloudflare", nil, "Add the DNS provider cloudflare"},
 	} {
-		if got, _ := changeSummary(c.verb, c.kind, c.name, c.spec); got != c.want {
+		got, message := changeSummary(c.verb, c.kind, c.name, c.spec)
+		if got != c.want {
 			t.Errorf("%s %s %s: %q, want %q", c.verb, c.kind, c.name, got, c.want)
+		}
+		if c.spec == app && c.verb == "create" &&
+			(message.GetKind() != changesummary.RunImage || message.GetParts()["image"] != "nginx:1.27" || message.GetParts()["name"] != "web") {
+			t.Errorf("image run's message = %v", message)
 		}
 	}
 }

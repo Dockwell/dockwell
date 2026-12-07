@@ -960,6 +960,7 @@ func (s *signals) changesFailed(ctx context.Context, r rule) ([]finding, error) 
 			}
 			out = append(out, finding{
 				thing: thing, verdict: holds, since: ev.At, subjectID: ev.Subject, subjectName: ev.Detail, path: "/changes/" + ev.Subject,
+				facts:  Facts{SubjectSummary: FailureSummary(ctx, tx, ev.Subject, ev.Detail)},
 				title:  "A change failed: " + ev.Detail,
 				detail: "What ran before goes on running, as Dockwell rolls a failed change back. Activity says what failed: fix it, and plan it again.",
 			})

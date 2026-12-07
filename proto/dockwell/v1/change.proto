@@ -1526,6 +1526,8 @@ message Change {
 message ChangeSummary {
   ChangeSummaryKind kind = 1;
   map<string, string> parts = 2;
+  // The original summary's message, when this change undoes or rolls it back.
+  ChangeSummary inner = 3;
 }
 
 // ChangeSummaryKind identifies the sentence independently of its English words.
@@ -1579,6 +1581,8 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_VERSION = 23;
   // project, release, app, version
   CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE = 24;
+  CHANGE_SUMMARY_KIND_UNDO = 25;
+  CHANGE_SUMMARY_KIND_ROLL_BACK = 26;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.

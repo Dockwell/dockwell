@@ -675,6 +675,12 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "wk",
     ([, name = "", app = ""], i18n) => i18n._(msg`Show ${name} on ${app}`),
   ],
+  [
+    /^Send (\S+) to (\S+), and point (.+) at it$/,
+    "dkl",
+    ([, wanted = "", name = "", followsApp = ""], i18n) =>
+      i18n._(msg`Send ${wanted} to ${name}, and point ${followsApp} at it`),
+  ],
   [/^Send (\S+) to (\S+)$/, "dk", ([, domain = "", service = ""], i18n) => i18n._(msg`Send ${domain} to ${service}`)],
   [/^Uncordon (.+?)$/, "l", ([, on = ""], i18n) => i18n._(msg`Uncordon ${on}`)],
   [/^Stop ([A-Za-z0-9][\w.-]*) on (.+?)$/, "wl", ([, unit = "", on = ""], i18n) => i18n._(msg`Stop ${unit} on ${on}`)],
@@ -715,24 +721,27 @@ const NOUNS: Readonly<Record<string, MessageDescriptor>> = {
   "catalog source": msg({ message: "catalog source", context: "a kind of resource, in a change's title" }),
   "firewall rule": msg({ message: "firewall rule", context: "a kind of resource, in a change's title" }),
   "firewall policy": msg({ message: "firewall policy", context: "a kind of resource, in a change's title" }),
-  "signin provider": msg({ message: "sign-in provider", context: "a kind of resource, in a change's title" }),
-  "gitlab connection": msg({ message: "GitLab connection", context: "a kind of resource, in a change's title" }),
-  "github app": msg({ message: "GitHub App", context: "a kind of resource, in a change's title" }),
-  "ssh config": msg({ message: "SSH settings", context: "a kind of resource, in a change's title" }),
+  "sign-in provider": msg({ message: "sign-in provider", context: "a kind of resource, in a change's title" }),
+  "GitLab connection": msg({ message: "GitLab connection", context: "a kind of resource, in a change's title" }),
+  "GitHub App": msg({ message: "GitHub App", context: "a kind of resource, in a change's title" }),
+  "SSH settings": msg({ message: "SSH settings", context: "a kind of resource, in a change's title" }),
   "database user": msg({ message: "database user", context: "a kind of resource, in a change's title" }),
   "server host": msg({ message: "server host", context: "a kind of resource, in a change's title" }),
   "automatic update schedule": msg({
     message: "automatic update schedule",
     context: "a kind of resource, in a change's title",
   }),
-  "docker daemon": msg({ message: "Docker daemon settings", context: "a kind of resource, in a change's title" }),
+  "Docker daemon settings": msg({
+    message: "Docker daemon settings",
+    context: "a kind of resource, in a change's title",
+  }),
   "app owner": msg({ message: "app owner", context: "a kind of resource, in a change's title" }),
-  "git deploy_key": msg({ message: "deploy key", context: "a kind of resource, in a change's title" }),
-  "database logical": msg({ message: "database", context: "a kind of resource, in a change's title" }),
+  "deploy key": msg({ message: "deploy key", context: "a kind of resource, in a change's title" }),
+  database: msg({ message: "database", context: "a kind of resource, in a change's title" }),
   "database replica": msg({ message: "database replica", context: "a kind of resource, in a change's title" }),
-  "compose template": msg({ message: "Compose template", context: "a kind of resource, in a change's title" }),
+  "Compose template": msg({ message: "Compose template", context: "a kind of resource, in a change's title" }),
   container: msg({ message: "container", context: "a kind of resource, in a change's title" }),
-  "fleet mesh": msg({ message: "private network", context: "a kind of resource, in a change's title" }),
+  "private network": msg({ message: "private network", context: "a kind of resource, in a change's title" }),
   "cloud project": msg({ message: "cloud project", context: "a kind of resource, in a change's title" }),
   "cloud server": msg({ message: "cloud server", context: "a kind of resource, in a change's title" }),
   "fleet entry": msg({ message: "fleet entry", context: "a kind of resource, in a change's title" }),
@@ -740,8 +749,20 @@ const NOUNS: Readonly<Record<string, MessageDescriptor>> = {
   "alert check": msg({ message: "uptime check", context: "a kind of resource, in a change's title" }),
 };
 
+const legacyNouns: Readonly<Record<string, string>> = {
+  "signin provider": "sign-in provider",
+  "gitlab connection": "GitLab connection",
+  "github app": "GitHub App",
+  "ssh config": "SSH settings",
+  "docker daemon": "Docker daemon settings",
+  "git deploy_key": "deploy key",
+  "database logical": "database",
+  "fleet mesh": "private network",
+  "compose template": "Compose template",
+};
+
 const NOUN = new RegExp(
-  `^(Add|Change|Remove|Delete) the (${Object.keys(NOUNS)
+  `^(Add|Change|Remove|Delete) the (${[...Object.keys(NOUNS), ...Object.keys(legacyNouns)]
     .sort((a, b) => b.length - a.length)
     .join("|")}) ([A-Za-z0-9][\\w.-]*)$`,
 );
@@ -751,7 +772,7 @@ function nounTitle(summary: string, i18n: I18n): string | undefined {
   const m = NOUN.exec(summary);
   if (!m) return undefined;
   const [, verb = "", kind = "", name = ""] = m;
-  return nounPhrase(verb, kind, name, i18n);
+  return nounPhrase(verb, legacyNouns[kind] ?? kind, name, i18n);
 }
 
 const PRODUCT_NOUNS: Readonly<Record<string, string>> = {
@@ -764,7 +785,8 @@ const PRODUCT_NOUNS: Readonly<Record<string, string>> = {
 
 /** A generated resource action, named by its stable kind and verb. */
 export function resourceActionText(verb: string, kind: string, name: string, i18n: I18n): string | undefined {
-  const noun = PRODUCT_NOUNS[kind] ?? kind.replaceAll(".", " ");
+  const stored = PRODUCT_NOUNS[kind] ?? kind.replaceAll(".", " ");
+  const noun = legacyNouns[stored] ?? stored;
   switch (verb) {
     case "create":
       return nounPhrase("Add", noun, name, i18n);
@@ -788,7 +810,11 @@ function nounPhrase(verb: string, kind: string, name: string, i18n: I18n): strin
   const word = i18n._(said);
   // In Chinese the template joins a Han noun to the verb. An initial Latin
   // word, as in DNS 服务商, needs a space at that boundary.
-  const noun = i18n.locale === "zh-CN" && /^\p{Script=Latin}/u.test(word) ? ` ${word}` : word;
+  const noun =
+    /^\p{Script=Latin}/u.test(word) &&
+    ["Hans", "Hant", "Hani"].includes(new Intl.Locale(i18n.locale).maximize().script ?? "")
+      ? ` ${word}`
+      : word;
   switch (verb) {
     case "Add":
       return i18n._(msg`Add the ${noun} ${name}`);

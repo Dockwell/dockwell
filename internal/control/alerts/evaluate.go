@@ -126,6 +126,8 @@ type Facts struct {
 	// The reported check timed out on the last of these consecutive failures.
 	CheckTimeout  time.Duration `json:"check_timeout,omitempty"`
 	CheckFailures uint32        `json:"check_failures,omitempty"`
+	// SubjectSummary is how the panel words the failed change the alert quotes.
+	SubjectSummary *dockwellv1.ChangeSummary `json:"subject_summary,omitempty"`
 }
 
 // ReadFacts reads what an alert's title says, as the store keeps it.
@@ -133,6 +135,11 @@ func ReadFacts(raw string) Facts {
 	var f Facts
 	_ = json.Unmarshal([]byte(raw), &f)
 	return f
+}
+
+// public is the established shape for channels and the audit record.
+func (f Facts) public() Facts {
+	return Facts{Variant: f.Variant, Server: f.Server, Where: f.Where, Value: f.Value, Change: f.Change}
 }
 
 func (f Facts) json() string {
@@ -760,7 +767,7 @@ func record(ctx context.Context, tx *store.Tx, action string, a store.Alert, now
 	opened := a.OpenedAt
 	told := Told{
 		ID: a.ID, Rule: a.RuleName, Severity: a.Severity, Condition: a.Condition, Title: a.Title,
-		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts), ServerID: a.ServerID, Path: a.Path,
+		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts).public(), ServerID: a.ServerID, Path: a.Path,
 	}
 	if action == ActionResolved {
 		told.OpenedAt = &opened

@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/control/catalogapi"
@@ -35,7 +36,9 @@ func TestACatalogFollowsItsBranch(t *testing.T) {
 
 func testACatalogFollowsItsBranch(t *testing.T, backend store.Backend) {
 	repo := gitfetchtest.New(t)
-	first := repo.Commit(map[string]string{"entries/notes-src.yaml": sourceEntry("notes-src", 1)})
+	entry := strings.Replace(sourceEntry("notes-src", 1), "label: Port\n", "label: Port on this server\n", 1)
+	entry += "\ntranslations:\n  zh-CN:\n    summary: 记录和查找笔记\n"
+	first := repo.Commit(map[string]string{"entries/notes-src.yaml": entry})
 	f := startFull(t, backend, nil)
 	b := signedIn(t, f)
 	c := changeClient(b, b.origin)
@@ -63,6 +66,17 @@ func testACatalogFollowsItsBranch(t *testing.T, backend store.Backend) {
 		t.Errorf("what following says: %q", follows)
 	}
 	apply(t, c, planned)
+	catalogEntry, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: "notes-src"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotEntry := catalogEntry.Msg.GetEntry()
+	if gotEntry.GetTranslations()["zh-CN"].GetSummary() != "记录和查找笔记" || !slices.ContainsFunc(gotEntry.GetInputs(), func(in *catalogv1.Input) bool {
+		return in.GetName() == "PORT" && in.GetLabel() == "Port on this server" && in.GetLabelKey() == "port_on_server"
+	}) {
+		t.Errorf("the followed entry's Chinese words and port input: %v", gotEntry)
+	}
+
 	if s := source(); s.GetSource().GetCommit() != first || s.GetSource().GetFollow() != "main" {
 		t.Fatalf("the source after adding it: %v", s.GetSource())
 	}

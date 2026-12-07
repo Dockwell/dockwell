@@ -215,7 +215,7 @@ function Body({
   ];
   if (!open) facts.push([t`Resolved`, ago(alert.resolveTime, "resolved")]);
   if (alert.checkTimeout) {
-    facts.push([t`Last answer`, checkReason(alert.checkTimeout)]);
+    facts.push([t({ message: "Last run", context: "uptime check" }), checkReason(alert.checkTimeout)]);
     if (alert.checkFailures) facts.push([t`Failed runs in a row`, alert.checkFailures]);
   }
   if (alert.condition === Condition.DISK_FULL && alert.where) {

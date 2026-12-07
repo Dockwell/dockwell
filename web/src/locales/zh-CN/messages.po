@@ -764,16 +764,16 @@ msgid "CLI on {host}"
 msgstr "{host} 上的 CLI"
 
 msgid "Local access on the control server, read-only"
-msgstr "控制服务器的本地访问令牌（只读）"
+msgstr "控制服务器上的本地访问（只读）"
 
 msgid "Local access on the control server, read-write"
-msgstr "控制服务器的本地访问令牌（读写）"
+msgstr "控制服务器上的本地访问（读写）"
 
 msgid "Local access on {host}, read-only"
-msgstr "{host} 的本地访问令牌（只读）"
+msgstr "{host} 上的本地访问（只读）"
 
 msgid "Local access on {host}, read-write"
-msgstr "{host} 的本地访问令牌（读写）"
+msgstr "{host} 上的本地访问（读写）"
 
 msgid "Local access token, read-only, {id}, made by {account}"
 msgstr "本地访问令牌，只读，{id}，由 {account} 创建"
@@ -2509,6 +2509,9 @@ msgstr "将 {from} 发送到 {to}"
 msgid "Send {project}'s mail through {connection}"
 msgstr "通过 {connection} 发送 {project} 的邮件"
 
+msgid "Send {wanted} to {name}, and point {followsApp} at it"
+msgstr "将 {wanted} 发送到 {name}，并让 {followsApp} 指向它"
+
 msgid "Serve {domain} from every server"
 msgstr "由每台服务器提供 {domain}"
 
@@ -2627,7 +2630,7 @@ msgid "Upgrade {project} from {from} to {to}"
 msgstr "将 {project} 从 {from} 升级到 {to}"
 
 msgid "Upgrade {project} to release {release} of {app}, the same {version}"
-msgstr "将 {project} 升级到 {app} 的第 {release} 版，版本仍为 {version}"
+msgstr "将 {project} 升级到 {app} 的第 {release} 次发布，版本仍为 {version}"
 
 msgid "Upload custom certificate for {domain}"
 msgstr "为 {domain} 上传自定义证书"
@@ -2805,14 +2808,14 @@ msgstr "为 {project} 添加 {app}"
 msgid "Build {repository} as {name}"
 msgstr "将 {repository} 构建为 {name}"
 
-msgid "Deploy {artifact} to {name}"
-msgstr "将 {artifact} 部署到 {name}"
+msgid "Deploy {wanted} to {name}"
+msgstr "将 {wanted} 部署到 {name}"
 
 msgid "Move {name} to {destination}"
 msgstr "将 {name} 迁移到 {destination}"
 
-msgid "Redirect {domain} to {target}"
-msgstr "将 {domain} 重定向到 {target}"
+msgid "Redirect {wanted} to {goesTo}"
+msgstr "将 {wanted} 重定向到 {goesTo}"
 
 msgid "Remove {app} from {project}"
 msgstr "从 {project} 移除 {app}"
@@ -2820,8 +2823,17 @@ msgstr "从 {project} 移除 {app}"
 msgid "Run {name} from {path}"
 msgstr "从 {path} 运行 {name}"
 
+msgid "Run {projectName} from a Compose file"
+msgstr "通过 Compose 文件运行 {projectName}"
+
+msgid "Run {wanted} as {name}"
+msgstr "以 {name} 运行 {wanted}"
+
 msgid "Send {domain} to {service}, and point {app} at it"
-msgstr "将 {domain} 路由到 {service}，并让 {app} 指向该地址"
+msgstr "将 {domain} 发送到 {service}，并让 {app} 指向它"
+
+msgid "Send {wanted} to {name}"
+msgstr "将 {wanted} 发送到 {name}"
 
 msgid "Upgrade {project} from {from} to {version}"
 msgstr "将 {project} 从 {from} 升级到 {version}"
@@ -2988,8 +3000,9 @@ msgstr "触发时的使用率"
 msgid "It resolved {0}, after {lasted}."
 msgstr "它已于 {0} 恢复，持续了 {lasted}。"
 
-msgid "Last answer"
-msgstr "上次响应"
+msgctxt "uptime check"
+msgid "Last run"
+msgstr "上次检查"
 
 msgid "Lasted"
 msgstr "持续时间"
@@ -3927,9 +3940,12 @@ msgstr "它在 {ms} 毫秒内响应了 {0}。"
 msgid "It answered {0}."
 msgstr "它响应了 {0}。"
 
-#. placeholder {0}: checkReason(run.timeout, run.said)
+#. placeholder {0}: run.said
 msgid "It didn't answer as it should: {0}."
 msgstr "它的响应不符合预期：{0}。"
+
+msgid "It didn't answer within {waited}."
+msgstr "{waited}内未收到响应。"
 
 msgid "It shows in plans and on Activity, so leave tokens and passwords out of it."
 msgstr "它会显示在计划和动态中，请不要在其中包含令牌或密码。"
@@ -4053,7 +4069,7 @@ msgid "Memory above {threshold}%"
 msgstr "内存使用率超过 {threshold}%"
 
 msgid "No answer within {waited}"
-msgstr "{waited} 内未收到响应"
+msgstr "{waited}内未收到响应"
 
 msgid "Restore check failed"
 msgstr "恢复检查失败"
@@ -4281,17 +4297,8 @@ msgstr "重定向"
 msgid "Redirect to"
 msgstr "重定向到"
 
-msgid "Redirect {wanted} to {goesTo}"
-msgstr "将 {wanted} 重定向到 {goesTo}"
-
 msgid "Send every request to the address as it is, without its path"
 msgstr "把每个请求原样发送到该地址，不带路径"
-
-msgid "Send {wanted} to {name}"
-msgstr "将 {wanted} 发送到 {name}"
-
-msgid "Send {wanted} to {name}, and point {followsApp} at it"
-msgstr "将 {wanted} 发送到 {name}，并让 {followsApp} 指向它"
 
 msgid "Set public address"
 msgstr "设置公网地址"
@@ -5268,7 +5275,7 @@ msgstr "上次部署失败，Dockwell 已将其回滚"
 msgid "The last deploy of {name} failed"
 msgstr "{name} 的上次部署失败"
 
-#. placeholder {0}: first.summary
+#. placeholder {0}: shownSummary(first, i18n)
 msgid "The newest is {0}. They were proposed with API tokens, and their plans are ones only a signed-in person may apply. Nothing changes until someone does; Activity lists them all."
 msgstr "最新的是 {0}。它们是用 API 令牌提出的，它们的计划只有已登录的人才能应用。在有人应用之前，什么都不会改变；动态页面列出了全部。"
 
@@ -5333,7 +5340,7 @@ msgstr "{0, plural, other {{servers} 宕机}}"
 msgid "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
 msgstr "{0, plural, other {{servers} 正在等待代理连接}}"
 
-#. placeholder {0}: first.summary
+#. placeholder {0}: shownSummary(first, i18n)
 msgid "{0}. It was proposed with an API token, and its plan is one only a signed-in person may apply. Nothing changes until someone does."
 msgstr "{0}。它是用 API 令牌提出的，它的计划只有已登录的人才能应用。在有人应用之前，什么都不会改变。"
 
@@ -6512,9 +6519,6 @@ msgstr "<0>{current}</0> 仍在部署中。部署结束后即可审阅这个计�
 msgid "Check the image and tag, then deploy again."
 msgstr "请检查镜像和标签，然后重新部署。"
 
-msgid "Deploy {wanted} to {name}"
-msgstr "将 {wanted} 部署到 {name}"
-
 msgid "Dockwell is putting <0>{current}</0> back. You can review this plan once that ends."
 msgstr "Dockwell 正在恢复 <0>{current}</0>。结束后你就可以查看此计划。"
 
@@ -7586,12 +7590,6 @@ msgstr "出错时重启"
 
 msgid "Restarts unless stopped"
 msgstr "除非手动停止否则重启"
-
-msgid "Run {projectName} from a Compose file"
-msgstr "通过 Compose 文件运行 {projectName}"
-
-msgid "Run {wanted} as {name}"
-msgstr "以 {name} 运行 {wanted}"
 
 msgid "Runs on {onlyName}"
 msgstr "运行于 {onlyName}"

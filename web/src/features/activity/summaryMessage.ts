@@ -30,26 +30,38 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
   switch (message.kind) {
     case Kind.BUILD_APP:
       return repository && name ? i18n._(msg`Build ${repository} as ${name}`) : fallback;
-    case Kind.RUN_IMAGE:
-      return image && name ? i18n._(msg`Run ${image} as ${name}`) : fallback;
+    case Kind.RUN_IMAGE: {
+      const wanted = image;
+      return wanted && name ? i18n._(msg`Run ${wanted} as ${name}`) : fallback;
+    }
     case Kind.RUN_FOLDER:
       return name && path ? i18n._(msg`Run ${name} from ${path}`) : fallback;
     case Kind.INSTALL_APP:
       return app && version && project ? i18n._(msg`Install ${app} ${version} as ${project}`) : fallback;
-    case Kind.ROUTE_DOMAIN:
-      return domain && service ? i18n._(msg`Send ${domain} to ${service}`) : fallback;
+    case Kind.ROUTE_DOMAIN: {
+      const wanted = domain;
+      const name = service;
+      return wanted && name ? i18n._(msg`Send ${wanted} to ${name}`) : fallback;
+    }
     case Kind.ROUTE_FOLLOWED_DOMAIN:
       return domain && service && app ? i18n._(msg`Send ${domain} to ${service}, and point ${app} at it`) : fallback;
-    case Kind.REDIRECT_DOMAIN:
-      return domain && target ? i18n._(msg`Redirect ${domain} to ${target}`) : fallback;
+    case Kind.REDIRECT_DOMAIN: {
+      const wanted = domain;
+      const goesTo = target;
+      return wanted && goesTo ? i18n._(msg`Redirect ${wanted} to ${goesTo}`) : fallback;
+    }
     case Kind.ADD_DNS_PROVIDER:
       return name ? i18n._(msg`Add the DNS provider ${name}`) : fallback;
-    case Kind.RUN_COMPOSE:
-      return name ? i18n._(msg`Run ${name} from a Compose file`) : fallback;
+    case Kind.RUN_COMPOSE: {
+      const projectName = name;
+      return projectName ? i18n._(msg`Run ${projectName} from a Compose file`) : fallback;
+    }
     case Kind.RUN_COMPOSE_FILE:
       return i18n._(msg`Run a Compose file`);
-    case Kind.DEPLOY_APP:
-      return artifact && name ? i18n._(msg`Deploy ${artifact} to ${name}`) : fallback;
+    case Kind.DEPLOY_APP: {
+      const wanted = artifact;
+      return wanted && name ? i18n._(msg`Deploy ${wanted} to ${name}`) : fallback;
+    }
     case Kind.RUN_SCHEDULED_TASK:
       return name ? i18n._(msg`Run ${name} on a schedule`) : fallback;
     case Kind.SETUP_DEFAULTS:
@@ -78,6 +90,14 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       return project && release && app && version
         ? i18n._(msg`Upgrade ${project} to release ${release} of ${app}, the same ${version}`)
         : fallback;
+    case Kind.UNDO:
+    case Kind.ROLL_BACK: {
+      const inner = message.inner && summaryMessageText(message.inner, "", i18n);
+      if (!inner) return fallback;
+      // Both templates share the legacy patterns' placeholder names.
+      const reverted = inner;
+      return i18n._(message.kind === Kind.UNDO ? msg`Undo: ${reverted}` : msg`Roll back ${inner}`);
+    }
     default:
       return fallback;
   }

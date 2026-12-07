@@ -258,9 +258,7 @@ func (m Message) payload() payload {
 			}
 		}
 		var facts *Facts
-		f := ReadFacts(a.Facts)
-		// Keep the webhook's facts as they were before the panel's extra wording.
-		out := Facts{Variant: f.Variant, Server: f.Server, Where: f.Where, Value: f.Value, Change: f.Change}
+		out := ReadFacts(a.Facts).public()
 		if out != (Facts{}) {
 			facts = &out
 		}

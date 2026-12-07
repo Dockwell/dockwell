@@ -24,7 +24,9 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 var t0 = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
@@ -215,6 +217,7 @@ func TestWebhookFactsKeepTheirExistingFields(t *testing.T) {
 	f := Facts{
 		Where: "shop.example.com", RuleKind: resourcev1.AlertRule_CONDITION_CHECK_DOWN,
 		RuleThreshold: 14, CheckTimeout: 5 * time.Second, CheckFailures: 2,
+		SubjectSummary: changesummary.New(changesummary.RunComposeFile, nil),
 	}
 	m := Message{Alerts: []store.Alert{{
 		ID: "alt_1", Title: "shop.example.com is down", Detail: "no answer within 5s", Facts: f.json(),
@@ -224,6 +227,39 @@ func TestWebhookFactsKeepTheirExistingFields(t *testing.T) {
 		got.Title != "shop.example.com is down" || got.Detail != "no answer within 5s" {
 		t.Errorf("webhook has %+v, with facts %+v", got, got.Facts)
 	}
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		a := m.Alerts[0]
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, action := range []string{ActionFiring, ActionResolved} {
+				if err := record(ctx, tx, action, a, t0); err != nil {
+					return err
+				}
+			}
+			return recordSeen(ctx, tx, ActionAcknowledge, a, "", "user:usr_mira", store.SurfacePanel, t0)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			for _, action := range []string{ActionFiring, ActionResolved, ActionAcknowledge} {
+				events, err := tx.EventsSince(ctx, action, t0.Add(-time.Second), 10)
+				if err != nil {
+					return err
+				}
+				if len(events) != 1 {
+					t.Fatalf("%s has %d events", action, len(events))
+				}
+				told, ok := ReadTold(events[0].Detail)
+				if !ok || told.Facts != (Facts{Where: f.Where}) {
+					t.Errorf("%s's audit detail = %s", action, events[0].Detail)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestAWebhook(t *testing.T) {

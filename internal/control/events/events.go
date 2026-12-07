@@ -834,9 +834,17 @@ func (h *Handler) render(ctx context.Context, tx *store.Tx, names *actors.Names,
 			}
 		} else {
 			out[i] = FromAudit(e.Event, look)
+			AttachAlertSummary(ctx, tx, out[i])
 		}
 	}
 	return out, nil
+}
+
+// AttachAlertSummary adds the failed change's wording to a displayed event.
+func AttachAlertSummary(ctx context.Context, tx *store.Tx, event *dockwellv1.Event) {
+	if alert := event.GetAlert(); alert.GetCondition() == resourcev1.AlertRule_CONDITION_CHANGE_FAILED {
+		alert.SubjectSummaryMessage = alerts.FailureSummary(ctx, tx, event.GetSubject().GetId(), alert.GetSubjectName())
+	}
 }
 
 func changeEvent(at time.Time, r *revision.Record, look actors.Lookup) *dockwellv1.Event {

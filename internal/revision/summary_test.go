@@ -46,6 +46,8 @@ func testSummaryDataSurvivesAStoredPlan(t *testing.T, backend store.Backend) {
 		changesummary.RemoveCatalogCompanion: {"app": "Adminer", "project": "shop"},
 		changesummary.UpgradeCatalogVersion:  {"project": "shop", "from": "1.0", "version": "2.0"},
 		changesummary.UpgradeCatalogRelease:  {"project": "shop", "release": "3", "app": "Memos", "version": "0.31"},
+		changesummary.Undo:                   nil,
+		changesummary.RollBack:               nil,
 	}
 	if len(cases)+1 != len(dockwellv1.ChangeSummaryKind_name) {
 		t.Fatal("add a case for each summary kind")
@@ -57,6 +59,9 @@ func testSummaryDataSurvivesAStoredPlan(t *testing.T, backend store.Backend) {
 			edit := app(env, "nginx:1.27")
 			edit.Ref.Name = fmt.Sprintf("app-%d", kind)
 			words := changesummary.New(kind, parts)
+			if kind == changesummary.Undo || kind == changesummary.RollBack {
+				words.Inner = changesummary.New(changesummary.InstallApp, cases[changesummary.InstallApp])
+			}
 			plan, err := e.Propose(t.Context(), Proposal{
 				Summary: fallback, SummaryMessage: words, Actor: "usr_test", Edits: []Edit{edit},
 			})

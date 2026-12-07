@@ -305,6 +305,8 @@ message Alert {
   // Why the check failed, apart, when it timed out.
   google.protobuf.Duration check_timeout = 42;
   uint32 check_failures = 43;
+  // The failed change's summary message, for the panel's alert title.
+  ChangeSummary subject_summary_message = 44;
 }
 
 // AcknowledgeAlertRequest names an open alert.

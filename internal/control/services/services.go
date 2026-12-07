@@ -481,13 +481,14 @@ func (h *Handler) DeployService(ctx context.Context, req *connect.Request[dockwe
 		}
 		app.Image = m.GetImage()
 		did := editing{
-			summary:   cmp.Or(m.GetSummary(), fmt.Sprintf("Deploy %s to %s", m.GetImage(), name)),
+			summary:   m.GetSummary(),
 			ifNothing: fault.New(revision.ErrInvalid, "%s already runs %s, which can't change, as a digest names one image. Name another image, such as a new tag", name, m.GetImage()),
 			pull:      again,
 			run:       true,
 		}
-		if m.GetSummary() == "" {
+		if did.summary == "" {
 			did.summaryMessage = changesummary.New(changesummary.DeployApp, map[string]string{"artifact": m.GetImage(), "name": name})
+			did.summary = changesummary.English(did.summaryMessage)
 		}
 		switch {
 		case again && running == m.GetImage():
@@ -528,9 +529,10 @@ func (h *Handler) deployBuild(ctx context.Context, name string, svc *resourcev1.
 	}
 	svc.GetApp().Image = ""
 	intent.Image, intent.Commit, intent.Ref = "", commit, branch
-	did := editing{summary: cmp.Or(m.GetSummary(), fmt.Sprintf("Deploy %s to %s", shortCommit(commit), name)), run: true}
-	if m.GetSummary() == "" {
+	did := editing{summary: m.GetSummary(), run: true}
+	if did.summary == "" {
 		did.summaryMessage = changesummary.New(changesummary.DeployApp, map[string]string{"artifact": shortCommit(commit), "name": name})
+		did.summary = changesummary.English(did.summaryMessage)
 	}
 	return did, nil
 }

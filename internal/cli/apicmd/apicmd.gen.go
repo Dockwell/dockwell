@@ -343,6 +343,7 @@ func Methods() []*apicli.Method {
 				{Path: "actor", Help: "Only what one kind of actor did."},
 				{Path: "surface", Help: "Only what came from one place, such as the panel."},
 				{Path: "query", Help: "Only events this is in, whatever its case: in the action, such as \"token.create\"; in the actor or what the event acted on, by ID or by the name of the person, token or server; or in the event's words, which name addresses."},
+				{Path: "include_alert_summary", Help: "Include localized-title data for alerts about failed changes in the panel. Leave unset for exports."},
 			},
 			Call: apicli.Unary[v1.ListAuditEventsRequest, v1.ListAuditEventsResponse](dockwellv1connect.AuditServiceListAuditEventsProcedure),
 		},
