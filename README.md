@@ -59,12 +59,14 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 
 - Static and PHP websites, with HTTPS from Let's Encrypt, your own Caddy rules, and folder backups.
 - Domains and redirects, including `www`, with DNS checked as you type. A domain in a connected Cloudflare zone is published there for you, through a tunnel or directly.
+- An app without a domain of its own can have a free test address with HTTPS, under sslip.io, in one plan.
 
 **Databases and storage**
 
 - PostgreSQL, MySQL, MariaDB, Redis, MongoDB and ClickHouse, each app with its own user, with a console, connection strings and dump imports.
 - Share one database between apps, or connect S3-compatible storage.
 - Backups by hand or daily by default, to S3 or SFTP. Restore into a new database beside the one that runs.
+- Download any backup to keep a copy of your own, confirmed with your passkey. A sealed copy opens with `dockwell open-backup`.
 - Back up the control server itself, sealed with a recovery passphrase.
 
 **Servers**
@@ -73,6 +75,8 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - Rename a server in the panel or with `dockwell servers rename`. Nothing it runs moves or restarts, and build settings keep the server by its ID.
 - Move the control server to a machine of its own when you outgrow one VPS: the old one stays a server, with every app still running on it, and you can take the control plane back until you confirm the move ([how](docs/install.md#move-the-control-server)).
 - Every Docker container, image, network and volume on each server, the ones Dockwell didn't make included, with cleanup that shows what it frees.
+- Each server's own settings in one place: its name, public address, labels and clock, with the tools for the rest a step away.
+- Security updates on a schedule you set, in the server's time, with reboots only in a window you choose.
 - A terminal you can share live, files, SSH settings, a firewall with Fail2ban, swap, DNS, time and system services.
 - History over 30 days, uptime checks, and alerts that say what happened and offer the fix.
 
@@ -90,6 +94,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 
 - Members with roles, per project.
 - Passkeys, and API tokens narrowed to the projects they need.
+- The panel in English and Simplified Chinese, including what Dockwell itself writes: change summaries, alerts and checks. Times show in each person's own time zone.
 
 **Moving over**
 
