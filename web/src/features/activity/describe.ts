@@ -28,8 +28,10 @@ import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useRolePhrase } from "../auth/user";
 import { useBackupName } from "../backups/useBackups";
+import { localAccessName } from "./actor";
 import { useKnownNames } from "./knownNames";
 import { type KnownNames, NO_NAMES, summaryInWords } from "./summaries";
+import { summaryMessageText } from "./summaryMessage";
 
 /** How an event shows on the timeline. */
 export interface Described {
@@ -54,7 +56,9 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
     () => (event: Event, summaries: ReadonlyMap<string, string>) => {
       const change = event.change;
       if (event.kind === EventKind.CHANGE && change) return describeChange(change, summaries, i18n, known);
-      const name = event.subject?.name ?? "";
+      const name = event.subject?.localAccess
+        ? localAccessName(event.subject.name, event.subject.localAccess.scope, event.subject.localAccess.host, i18n)
+        : (event.subject?.name ?? "");
       // What the drift timer found at Cloudflare is a health event with words of its own, below.
       if (event.kind === EventKind.HEALTH && !event.cloudflare) return describeHealth(event, i18n);
       if (event.kind === EventKind.PUSH) return describePush(event, i18n);
@@ -1360,11 +1364,13 @@ export function happenedAt(event: Event): Date {
 export function alertTitle(
   a: Pick<
     NonNullable<Event["alert"]>,
-    "condition" | "subjectName" | "serverName" | "variant" | "where" | "value" | "title"
+    "condition" | "subjectName" | "subjectSummaryMessage" | "serverName" | "variant" | "where" | "value" | "title"
   >,
   i18n: I18n,
 ): string {
-  const subject = a.subjectName;
+  const subject = a.subjectSummaryMessage
+    ? summaryMessageText(a.subjectSummaryMessage, a.subjectName, i18n)
+    : a.subjectName;
   const server = a.serverName;
   const where = a.where;
   const value = a.value;
@@ -1409,6 +1415,9 @@ export function alertTitle(
         : i18n._(msg`The backup of ${subject} failed`);
     case AlertRule_Condition.BACKUP_LATE:
       return i18n._(msg`The backup of ${subject} is late`);
+    case AlertRule_Condition.CHECK_DOWN:
+      if (where) return i18n._(msg`${where} is down`);
+      break;
     case AlertRule_Condition.CHANGE_FAILED:
       return i18n._(msg`A change failed: ${subject}`);
     case AlertRule_Condition.RESTORE_DRILL_FAILED:
@@ -1611,7 +1620,10 @@ function describeChange(
   let title = change.elsewhere?.editsElsewhere
     ? i18n._(msg`A change in a project you can't see`)
     : shownSummary(change, i18n, known);
-  if (reverted !== undefined) title = i18n._(change.rollback ? msg`Roll back: ${reverted}` : msg`Undo: ${reverted}`);
+  if (reverted !== undefined && !change.summaryMessage && !change.elsewhere?.editsElsewhere) {
+    const inner = reverted;
+    title = i18n._(change.rollback ? msg`Roll back ${inner}` : msg`Undo: ${reverted}`);
+  }
   const icon = changeIcon(change);
   switch (change.state) {
     case ChangeState.FAILED:
@@ -1632,6 +1644,7 @@ function describeChange(
  * panel's own words where it has them, else its author's.
  */
 export function shownSummary(change: Change, i18n: I18n, known: KnownNames = NO_NAMES): string {
+  if (change.summaryMessage) return summaryMessageText(change.summaryMessage, change.summary, i18n);
   // What the change's own plan names is known too: its resources, its servers and what its notes name.
   const own = new Set<string>();
   for (const r of change.plan?.resources ?? []) if (r.resource?.name) own.add(r.resource.name);

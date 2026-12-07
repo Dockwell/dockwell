@@ -13,6 +13,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/gittest"
@@ -99,7 +100,18 @@ func TestAnAppBuildsFromGitAndRunsWhatItBuilt(t *testing.T) {
 		g := newGitBench(t, backend)
 		commit := g.repo.Commit("main", "Add order export endpoint", map[string]string{"Dockerfile": webDockerfile, "app.js": "1"})
 
-		plan := g.propose(t, g.buildEdit("main", nil))
+		repository := strings.TrimSuffix(strings.TrimPrefix(g.repo.URL, "http://"), ".git")
+		words := changesummary.New(changesummary.BuildApp, map[string]string{"repository": repository, "name": "web"})
+		proposed, err := g.c.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: changesummary.English(words), SummaryMessage: words, Edits: []*dockwellv1.Edit{g.buildEdit("main", nil)},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := proposed.Msg.GetChange()
+		if m := plan.GetSummaryMessage(); m.GetKind() != changesummary.BuildApp || m.GetParts()["repository"] != repository {
+			t.Fatalf("the build plan lost its verified summary data: %v", plan)
+		}
 		step := buildStep(plan)
 		if step == nil || step.GetCommit() != commit || step.GetRef() != "refs/heads/main" || !docker.IsBuilt(step.GetImage()) {
 			t.Fatalf("the plan builds %v, not %s of main into an image of its own", step, commit)
@@ -122,6 +134,10 @@ func TestAnAppBuildsFromGitAndRunsWhatItBuilt(t *testing.T) {
 		}
 
 		revs := g.revisions(t, web.GetId())
+		if m := revs[0].GetChange().GetSummaryMessage(); m.GetKind() != changesummary.BuildApp ||
+			changesummary.English(m) != revs[0].GetChange().GetSummary() {
+			t.Errorf("the deployed revision's change lost its verified summary data: %v", revs[0].GetChange())
+		}
 		b := revs[0].GetBuild()
 		if b.GetState() != dockwellv1.BuildState_BUILD_STATE_DONE || b.GetCommitSubject() != "Add order export endpoint" || b.GetCommitAuthor() != "Leo Park" ||
 			b.GetServerName() != "hz-1" || b.GetSteps() != 4 || b.GetCommit() != commit || b.GetRevision() != 1 {

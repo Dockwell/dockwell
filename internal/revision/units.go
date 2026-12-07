@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
@@ -51,7 +52,7 @@ func (e *Engine) undoUnits(ctx context.Context, c store.Change, took *Plan, by B
 		}
 		edits = append(edits, Edit{Ref: r.Ref, Unit: &resource.UnitAsked{Name: r.Unit.Name, Action: back}})
 	}
-	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, Actor: by.Actor, Via: by.Via, Edits: edits}, c.ID, true)
+	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, SummaryMessage: wrappedSummary(changesummary.Undo, took), Actor: by.Actor, Via: by.Via, Edits: edits}, c.ID, true)
 }
 
 // Stopping the panel an import came from (ADR 0089) is an edit of the server's
@@ -109,7 +110,7 @@ func (e *Engine) undoPanels(ctx context.Context, c store.Change, took *Plan, by 
 		}
 		edits = append(edits, Edit{Ref: r.Ref, Panel: &back})
 	}
-	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, Actor: by.Actor, Via: by.Via, Edits: edits}, c.ID, true)
+	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, SummaryMessage: wrappedSummary(changesummary.Undo, took), Actor: by.Actor, Via: by.Via, Edits: edits}, c.ID, true)
 }
 
 // panelsBack are the edits that start again what change c stopped of a panel or

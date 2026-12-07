@@ -640,7 +640,7 @@ func TestTheCLIAgainstARealControlPlane(t *testing.T) {
 		}
 		r = run(t, env, "changes", "list")
 		if !strings.Contains(r.out, "Local access on") || !strings.Contains(r.out, "read-write") {
-			t.Errorf("the change isn't by the local token:\n%s", r.out)
+			t.Error("the change doesn't name the local read-write token")
 		}
 		// One from before local access's tokens could read logs is replaced as it
 		// reads them, and goes on doing what it did, for as long as it had.
@@ -652,6 +652,13 @@ func TestTheCLIAgainstARealControlPlane(t *testing.T) {
 		state, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "control", "state.db"))
 		if err != nil {
 			t.Fatal(err)
+		}
+		host, _ := os.Hostname()
+		var name string
+		if err := state.QueryRowContext(t.Context(), "SELECT name FROM api_tokens WHERE id = ?", writer.ID).Scan(&name); err != nil {
+			t.Error(err)
+		} else if name != "Local access on "+orPlaceholder(host, "the control server")+", read-write" {
+			t.Error("the stored token name doesn't match the local read-write default")
 		}
 		_, err = state.ExecContext(t.Context(), `UPDATE api_tokens SET grants = '' WHERE id = ?`, writer.ID)
 		if cerr := state.Close(); err != nil || cerr != nil {

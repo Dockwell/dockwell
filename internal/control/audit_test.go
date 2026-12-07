@@ -13,6 +13,7 @@ import (
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -147,23 +148,60 @@ func TestTheAuditLogSaysWhatHappened(t *testing.T) {
 		}
 		f.addDockerServer(t)
 		changes := changeClient(b, b.origin)
-		planned := propose(t, changes, "Run web", runImage("ghcr.io/acme/shop:1.4"))
+		const image = "ghcr.io/acme/shop:1.4"
+		words := changesummary.New(changesummary.RunImage, map[string]string{"image": image, "name": "web"})
+		proposed, err := changes.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: changesummary.English(words), SummaryMessage: words, Edits: []*dockwellv1.Edit{runImage(image)},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		planned := proposed.Msg.GetChange()
 		discard(t, changes, planned)
 
 		audit := dockwellv1connect.NewAuditServiceClient(b, b.origin, connect.WithProtoJSON())
-		read, err := audit.ListAuditEvents(t.Context(), connect.NewRequest(&dockwellv1.ListAuditEventsRequest{}))
+		plain, err := audit.ListAuditEvents(t.Context(), connect.NewRequest(&dockwellv1.ListAuditEventsRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range plain.Msg.GetEvents() {
+			if row.GetTarget().GetLocalAccess() != nil || row.GetEvent().GetSubject().GetLocalAccess() != nil ||
+				row.GetActor().GetLocalAccess().GetHost() != "" || row.GetEvent().GetActor().GetLocalAccess().GetHost() != "" ||
+				row.GetEvent().GetChange().GetSummaryMessage() != nil {
+				t.Errorf("default audit response includes display data: %v", row)
+			}
+		}
+		read, err := audit.ListAuditEvents(t.Context(), connect.NewRequest(&dockwellv1.ListAuditEventsRequest{IncludeDisplayData: true}))
 		if err != nil {
 			t.Fatal(err)
 		}
 		zones := map[string]*dockwellv1.AuditEvent{}
-		var discarded *dockwellv1.AuditEvent
+		var discarded, madeLocal, madeNamed *dockwellv1.AuditEvent
 		for _, e := range read.Msg.GetEvents() {
 			switch e.GetAction() {
 			case "settings.time_zone":
 				zones[e.GetEvent().GetSetting().GetValue()] = e
 			case "change.discarded":
 				discarded = e
+			case "token.create":
+				switch e.GetTarget().GetId() {
+				case local.Token.ID:
+					madeLocal = e
+				case res.Msg.GetToken().GetId():
+					madeNamed = e
+				}
 			}
+		}
+		if localAccess := madeLocal.GetTarget().GetLocalAccess(); localAccess.GetHost() != "web-1" || localAccess.GetAccount() != "" ||
+			localAccess.GetScope() != dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE {
+			t.Errorf("local token's audit target lacks its name data: %v", madeLocal.GetTarget())
+		}
+		if subject := madeLocal.GetEvent().GetSubject(); subject.GetLocalAccess().GetHost() != "web-1" || subject.GetLocalAccess().GetAccount() != "" ||
+			subject.GetLocalAccess().GetScope() != dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE {
+			t.Errorf("local token's event subject lacks its name data: %v", subject)
+		}
+		if target := madeNamed.GetTarget(); target.GetLocalAccess() != nil || target.GetName() != "Local access on prod-1, read-write" {
+			t.Errorf("named token's audit target = %v", target)
 		}
 		byCLI := zones["Europe/Amsterdam"]
 		if l := byCLI.GetActor().GetLocalAccess(); l.GetAccount() != "mira@web-1" || l.GetScope() != dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE {
@@ -179,8 +217,9 @@ func TestTheAuditLogSaysWhatHappened(t *testing.T) {
 		if named.GetEvent().GetSetting().GetPrevious() != "Europe/Amsterdam" {
 			t.Errorf("the zone's second setting reads as %v, want what it replaced", named.GetEvent().GetSetting())
 		}
-		if c := discarded.GetEvent().GetChange(); c.GetId() != planned.GetId() || c.GetSummary() != "Run web" ||
-			c.GetState() != dockwellv1.ChangeState_CHANGE_STATE_DISCARDED || c.GetPlan() == nil {
+		if c := discarded.GetEvent().GetChange(); c.GetId() != planned.GetId() || c.GetSummary() != "Run ghcr.io/acme/shop:1.4 as web" ||
+			c.GetState() != dockwellv1.ChangeState_CHANGE_STATE_DISCARDED || c.GetPlan() == nil ||
+			c.GetSummaryMessage().GetKind() != changesummary.RunImage {
 			t.Errorf("a discarded change reads as %v, want the change, with its plan", discarded.GetEvent())
 		}
 		// A row names what the change touched, not its ID: the plan is sent in brief, so it's said apart (#659).

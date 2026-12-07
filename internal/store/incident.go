@@ -12,11 +12,33 @@ import (
 )
 
 // IncidentChange is the part of a timeline change about the affected resource.
-// It carries no plan, progress, or spec.
+// SummaryJSON is the optional summary message extracted from the plan.
 type IncidentChange struct {
 	ID, Summary, Actor, ResourceName string
 	At                               time.Time
 	Revision                         int
+	SummaryJSON                      []byte
+}
+
+// summaryJSON reads only the optional message. Older plans can be empty.
+// The Postgres column is BYTEA, so use the JSON type after decoding its bytes.
+func (t *Tx) summaryJSON() string {
+	if t.dialect.backend == Postgres {
+		return `CASE WHEN position(convert_to('"SummaryMessage"', 'UTF8') IN c.plan) > 0
+			THEN convert_from(c.plan, 'UTF8')::json -> 'SummaryMessage' END`
+	}
+	return `CASE WHEN json_valid(CAST(c.plan AS TEXT))
+		THEN json_extract(CAST(c.plan AS TEXT), '$.SummaryMessage') END`
+}
+
+// ChangeSummaryJSON reads a change's display message without reading its plan.
+func (t *Tx) ChangeSummaryJSON(ctx context.Context, changeID string) ([]byte, error) {
+	var raw []byte
+	err := t.queryRow(ctx, "SELECT "+t.summaryJSON()+" FROM changes c WHERE c.id = ?", changeID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return raw, err
 }
 
 // IncidentChangeScope identifies whose changes the incident should include.
@@ -85,7 +107,7 @@ func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, sin
 	args = append(append(args, keep.Limit+1), revisionArgs...)
 	rows, err := t.query(ctx, `WITH recent AS (`+union+` ORDER BY at `+order+`, id `+order+` LIMIT ?)
 		SELECT c.id, c.summary, COALESCE(NULLIF(c.applied_by, ''), c.actor), recent.at,
-			COALESCE(v.number, 0), COALESCE(resource.name, '')
+			COALESCE(v.number, 0), COALESCE(resource.name, ''), `+t.summaryJSON()+`
 		FROM recent JOIN changes c ON c.id = recent.id
 		LEFT JOIN revisions v ON v.change_id = c.id AND (v.resource_id, v.number) = (
 			SELECT x.resource_id, x.number FROM revisions x JOIN resources r ON r.id = x.resource_id
@@ -100,7 +122,7 @@ func (t *Tx) IncidentChanges(ctx context.Context, scope IncidentChangeScope, sin
 	for rows.Next() {
 		var c IncidentChange
 		var at int64
-		if err := rows.Scan(&c.ID, &c.Summary, &c.Actor, &at, &c.Revision, &c.ResourceName); err != nil {
+		if err := rows.Scan(&c.ID, &c.Summary, &c.Actor, &at, &c.Revision, &c.ResourceName, &c.SummaryJSON); err != nil {
 			return nil, false, fmt.Errorf("can't read an incident change: %w", err)
 		}
 		c.At = fromMillis(at)

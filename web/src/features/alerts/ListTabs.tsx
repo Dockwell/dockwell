@@ -20,6 +20,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
 import { RouterButtonLink } from "../../lib/links";
+import { alertTitle } from "../activity/describe";
 import { useMay } from "../auth/may";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { EmptyState } from "../shell/EmptyState";
@@ -36,6 +37,7 @@ import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
 import { ReadFailed } from "../shell/ReadFailed";
 import { bySeverity, OpenAlerts, ResolvedAlerts } from "./AlertCards";
 import { AlertsPage } from "./AlertsPage";
+import { firedRuleName, ruleTitle } from "./alertWords";
 import { RuleSheet, sameAs } from "./RuleSheet";
 import { useAlertHistory, useChannels, useRules } from "./useAlerts";
 
@@ -54,12 +56,14 @@ export interface AlertsSearch extends ListSearch {
 }
 
 export function AlertsTab({ search, onSearch }: ListRouteProps<AlertsSearch>) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const alerts = useAlertHistory();
   const list = alerts.data?.alerts ?? [];
   const place = useListPlace(search, onSearch, []);
   const matches = list.filter((alert) =>
-    `${alert.title} ${alert.ruleName} ${alert.serverName} ${alert.subjectName}`.toLowerCase().includes(place.query),
+    `${alertTitle(alert, i18n)} ${firedRuleName(alert, i18n)} ${alert.title} ${alert.ruleName} ${alert.serverName} ${alert.subjectName}`
+      .toLowerCase()
+      .includes(place.query),
   );
   const open = bySeverity(matches.filter((alert) => alert.state === AlertState.FIRING));
   const resolved = matches
@@ -163,9 +167,11 @@ export function RulesTab({ search, onSearch }: ListRouteProps) {
   ];
   const page = pagedRows(
     sortedRows(
-      list.filter((rule) => `${rule.name} ${rule.title} ${rule.expression}`.toLowerCase().includes(place.query)),
+      list.filter((rule) =>
+        `${rule.name} ${ruleTitle(rule, i18n)} ${rule.title} ${rule.expression}`.toLowerCase().includes(place.query),
+      ),
       place.sort,
-      (rule, key) => (key === "title" ? rule.title : key === "severity" ? rule.spec?.severity : rule.name),
+      (rule, key) => (key === "title" ? ruleTitle(rule, i18n) : key === "severity" ? rule.spec?.severity : rule.name),
     ),
     place.page,
   );
@@ -202,7 +208,7 @@ export function RulesTab({ search, onSearch }: ListRouteProps) {
       render: (r) => (
         <div className="dw-cell">
           <span className="dw-cell-title">
-            {r.title} {twinTag(r)}
+            {ruleTitle(r, i18n)} {twinTag(r)}
           </span>
           <code className="alerts-channel-sub">{r.expression}</code>
         </div>
@@ -267,7 +273,7 @@ export function RulesTab({ search, onSearch }: ListRouteProps) {
             <li key={r.id} className="alerts-phone-row">
               <button type="button" className="alerts-phone-item alerts-phone-button" onClick={() => setEditing(r)}>
                 <span className="alerts-phone-title">
-                  {r.title} {twinTag(r)}
+                  {ruleTitle(r, i18n)} {twinTag(r)}
                 </span>
                 <code className="alerts-channel-sub">{r.expression}</code>
                 <span className="alerts-phone-meta">

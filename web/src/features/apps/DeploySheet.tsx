@@ -68,8 +68,7 @@ export function DeploySheet({ service, onClose }: { service: ServiceInfo; onClos
     setFailure(undefined);
     let change: Change | undefined;
     try {
-      change = (await client.deployService({ id: service.id, image: wanted, summary: t`Deploy ${wanted} to ${name}` }))
-        .change;
+      change = (await client.deployService({ id: service.id, image: wanted })).change;
     } catch (err) {
       if (reasonOf(err) === "invalid") setFieldError(sentence(err));
       else setFailure(sentence(err));

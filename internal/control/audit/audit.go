@@ -109,12 +109,17 @@ func (h *Handler) ListAuditEvents(ctx context.Context, req *connect.Request[dock
 			out.NextPageToken = paging.Token(paging.Cursor{At: last.At, ID: last.ID})
 		}
 		lookup := names.In(ctx, tx)
-		about, err := h.changes(ctx, tx, found, lookup)
+		display := m.GetIncludeDisplayData()
+		about, err := h.changes(ctx, tx, found, lookup, display)
 		if err != nil {
 			return err
 		}
 		for i := range found {
-			out.Events = append(out.Events, event(lookup, &found[i], about))
+			row := event(lookup, &found[i], about, display)
+			if display {
+				events.AttachAlertSummary(ctx, tx, row.GetEvent())
+			}
+			out.Events = append(out.Events, row)
 		}
 		return nil
 	})
@@ -127,7 +132,7 @@ func (h *Handler) ListAuditEvents(ctx context.Context, req *connect.Request[dock
 
 // changes reads the changes a page's change events are about, as they are
 // now, each with its plan in brief, by ID.
-func (h *Handler) changes(ctx context.Context, tx *store.Tx, page []store.Event, look actors.Lookup) (map[string]*dockwellv1.Change, error) {
+func (h *Handler) changes(ctx context.Context, tx *store.Tx, page []store.Event, look actors.Lookup, display bool) (map[string]*dockwellv1.Change, error) {
 	if h.engine == nil {
 		return nil, nil
 	}
@@ -155,6 +160,9 @@ func (h *Handler) changes(ctx context.Context, tx *store.Tx, page []store.Event,
 	out := make(map[string]*dockwellv1.Change, len(records))
 	for _, r := range records {
 		c := changes.Proto(r, look.Actor)
+		if !display {
+			c.SummaryMessage = nil
+		}
 		// What it changed, which a row names in place of its ID. Only an admin reads
 		// the audit log, so nothing here is left out for the reader (ListAuditEvents is
 		// NEEDS_ADMIN, REACH_INSTALL).
@@ -168,10 +176,13 @@ func (h *Handler) changes(ctx context.Context, tx *store.Tx, page []store.Event,
 
 // event is one audit event for the API, with its actor and target named,
 // and the event as the timeline has it, with the change it's about, if any.
-func event(lookup actors.Lookup, e *store.Event, about map[string]*dockwellv1.Change) *dockwellv1.AuditEvent {
+func event(lookup actors.Lookup, e *store.Event, about map[string]*dockwellv1.Change, display bool) *dockwellv1.AuditEvent {
 	out := &dockwellv1.AuditEvent{
 		Id: e.ID, Time: timestamppb.New(e.At), Action: e.Action, Surface: changes.Surfaces[e.Surface],
 		Subject: e.Subject, Detail: e.Detail, Event: events.FromAudit(e, lookup),
+	}
+	if subject := out.GetEvent().GetSubject(); subject != nil && !display {
+		subject.LocalAccess = nil
 	}
 	if c, ok := about[e.Subject]; ok && strings.HasPrefix(e.Action, "change.") {
 		out.Event.Change = c
@@ -183,6 +194,9 @@ func event(lookup actors.Lookup, e *store.Event, about map[string]*dockwellv1.Ch
 	}
 	if e.Target != "" {
 		out.Target = &dockwellv1.EventSubject{Id: e.Target, Name: lookup.Name(e.Target)}
+		if display {
+			out.Target.LocalAccess = lookup.LocalAccess(e.Target)
+		}
 	}
 	return out
 }

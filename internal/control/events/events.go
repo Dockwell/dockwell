@@ -834,9 +834,17 @@ func (h *Handler) render(ctx context.Context, tx *store.Tx, names *actors.Names,
 			}
 		} else {
 			out[i] = FromAudit(e.Event, look)
+			AttachAlertSummary(ctx, tx, out[i])
 		}
 	}
 	return out, nil
+}
+
+// AttachAlertSummary adds the failed change's wording to a displayed event.
+func AttachAlertSummary(ctx context.Context, tx *store.Tx, event *dockwellv1.Event) {
+	if alert := event.GetAlert(); alert.GetCondition() == resourcev1.AlertRule_CONDITION_CHANGE_FAILED {
+		alert.SubjectSummaryMessage = alerts.FailureSummary(ctx, tx, event.GetSubject().GetId(), alert.GetSubjectName())
+	}
 }
 
 func changeEvent(at time.Time, r *revision.Record, look actors.Lookup) *dockwellv1.Event {
@@ -1016,7 +1024,7 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		return e
 	}
 	if a.Target != "" {
-		e.Subject = &dockwellv1.EventSubject{Id: a.Target, Name: look.Name(a.Target), Scope: look.Scope(a.Target)}
+		e.Subject = &dockwellv1.EventSubject{Id: a.Target, Name: look.Name(a.Target), Scope: look.Scope(a.Target), LocalAccess: look.LocalAccess(a.Target)}
 	}
 	if strings.HasPrefix(a.Action, "member.") {
 		// Who, with what role, where (ADR 0049): only internal/auth writes these.

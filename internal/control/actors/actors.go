@@ -78,6 +78,15 @@ func (l Lookup) Name(objectID string) string { return l.read(objectID).name }
 // Activity (ADR 0088).
 const dnsProvider = "dnp"
 
+// LocalAccess returns just what names a generated local access token.
+func (l Lookup) LocalAccess(objectID string) *dockwellv1.LocalAccess {
+	local := l.read(objectID).local
+	if local == nil {
+		return nil
+	}
+	return &dockwellv1.LocalAccess{Host: local.GetHost(), Scope: local.GetScope()}
+}
+
 // Scope returns the ID of what the variable or secret with this ID lives
 // in, its environment, or "" for any other ID.
 func (l Lookup) Scope(objectID string) string { return l.read(objectID).scope }
@@ -98,8 +107,8 @@ func (l Lookup) read(objectID string) read {
 	case id.Token:
 		if t, err := l.tx.GetAPIToken(l.ctx, objectID); err == nil {
 			name = t.Name
-			if t.LocalAccount != "" {
-				local = &dockwellv1.LocalAccess{Account: t.LocalAccount, Scope: dockwellv1.TokenScope_TOKEN_SCOPE_READ_ONLY}
+			if host, ok := t.LocalHost(); ok {
+				local = &dockwellv1.LocalAccess{Account: t.LocalAccount, Host: host, Scope: dockwellv1.TokenScope_TOKEN_SCOPE_READ_ONLY}
 				if t.Scope == store.ScopeReadWrite {
 					local.Scope = dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE
 				}

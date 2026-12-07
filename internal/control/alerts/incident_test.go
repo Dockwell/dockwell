@@ -86,6 +86,9 @@ func seedIncident(t testing.TB, backend store.Backend, noise int) (*store.DB, *H
 				CreatedAt: when, Plan: []byte("{}"), Servers: []string{a.ServerID},
 				Items: []store.ChangeItem{{ResourceID: resourceID, Kind: "service", Scope: "env_demo", Name: name}},
 			}
+			if changeID == "chg_suspect" {
+				c.Plan = []byte(`{"SummaryMessage":{"kind":11,"parts":{"artifact":"nginx:1.27","name":"app"}}}`)
+			}
 			if err := tx.CreateChange(ctx, c); err != nil || !applied {
 				return err
 			}
@@ -180,6 +183,10 @@ func TestIncidentEvidence(t *testing.T) {
 		if s := got.GetSuspect(); len(got.GetChanges()) != 1 || s.GetChange().GetChangeId() != "chg_suspect" ||
 			s.GetChange().GetActor().GetName() != "operator" || s.GetChange().GetRevision() != 2 || s.GetRollbackRevision() != 1 {
 			t.Errorf("incident changes and suspect = %v, %v", got.GetChanges(), s)
+		}
+		if summary := got.GetSuspect().GetChange().GetSummaryMessage(); summary.GetKind() != dockwellv1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_DEPLOY_APP ||
+			summary.GetParts()["artifact"] != "nginx:1.27" || summary.GetParts()["name"] != "app" {
+			t.Errorf("incident change summary message = %v", summary)
 		}
 		if m := got.GetMetrics(); len(m) != 2 || m[0].GetPoints()[0].GetValue() != 21 || m[1].GetPoints()[0].GetValue() != 262144 {
 			t.Errorf("incident metrics = %v", m)

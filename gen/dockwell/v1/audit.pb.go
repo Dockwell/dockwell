@@ -114,9 +114,11 @@ type ListAuditEventsRequest struct {
 	// "token.create"; in the actor or what the event acted on, by ID or by the
 	// name of the person, token or server; or in the event's words, which name
 	// addresses.
-	Query         string `protobuf:"bytes,6,opt,name=query,proto3" json:"query,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Query string `protobuf:"bytes,6,opt,name=query,proto3" json:"query,omitempty"`
+	// Include message data for localizing text in the panel. Leave unset for exports.
+	IncludeDisplayData bool `protobuf:"varint,20,opt,name=include_display_data,json=includeDisplayData,proto3" json:"include_display_data,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ListAuditEventsRequest) Reset() {
@@ -189,6 +191,13 @@ func (x *ListAuditEventsRequest) GetQuery() string {
 		return x.Query
 	}
 	return ""
+}
+
+func (x *ListAuditEventsRequest) GetIncludeDisplayData() bool {
+	if x != nil {
+		return x.IncludeDisplayData
+	}
+	return false
 }
 
 // ListAuditEventsResponse is a page of the audit log.
@@ -389,7 +398,7 @@ var File_dockwell_v1_audit_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_audit_proto_rawDesc = "" +
 	"\n" +
-	"\x17dockwell/v1/audit.proto\x12\vdockwell.v1\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfb\x01\n" +
+	"\x17dockwell/v1/audit.proto\x12\vdockwell.v1\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xad\x02\n" +
 	"\x16ListAuditEventsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
@@ -397,7 +406,8 @@ const file_dockwell_v1_audit_proto_rawDesc = "" +
 	"\x05since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12-\n" +
 	"\x05actor\x18\x04 \x01(\x0e2\x17.dockwell.v1.AuditActorR\x05actor\x12.\n" +
 	"\asurface\x18\x05 \x01(\x0e2\x14.dockwell.v1.SurfaceR\asurface\x12\x14\n" +
-	"\x05query\x18\x06 \x01(\tR\x05query\"r\n" +
+	"\x05query\x18\x06 \x01(\tR\x05query\x120\n" +
+	"\x14include_display_data\x18\x14 \x01(\bR\x12includeDisplayData\"r\n" +
 	"\x17ListAuditEventsResponse\x12/\n" +
 	"\x06events\x18\x01 \x03(\v2\x17.dockwell.v1.AuditEventR\x06events\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe7\x02\n" +

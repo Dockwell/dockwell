@@ -99,6 +99,13 @@ func TestARunSaysWhetherAnAddressAnswersAsItShould(t *testing.T) {
 			if run.GetOk() != tc.ok || run.GetSaid() != tc.said {
 				t.Errorf("ok %t, said %q; want %t, %q", run.GetOk(), run.GetSaid(), tc.ok, tc.said)
 			}
+			if tc.name == "no answer in time" {
+				if run.GetTimeout().AsDuration() != time.Second {
+					t.Errorf("timeout data %v, want one second", run.GetTimeout())
+				}
+			} else if run.GetTimeout() != nil {
+				t.Errorf("irrelevant timeout data on a run: %v", run)
+			}
 			if run.GetTime() == nil || run.GetTook() == nil && tc.ok {
 				t.Errorf("a run without its time: %v", run)
 			}

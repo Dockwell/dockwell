@@ -37,9 +37,9 @@ import {
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
-
 import { formatDay } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
+import { localAccessName } from "../activity/actor";
 import { highestRole, ranksAbove, useMay } from "../auth/may";
 import { useAuthError } from "../auth/messages";
 import { withStepUpIfAsked } from "../auth/stepUp";
@@ -92,7 +92,7 @@ export interface Made {
  * (ADR 0016, ADR 0022).
  */
 export function TokensPage({ search, onSearch }: { search: TokensSearch; onSearch: (next: TokensSearch) => void }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const tokens = useQuery(TokenService.method.listTokens, {});
   const explain = useAuthError();
   const phone = useMediaQuery(PHONE_QUERY);
@@ -107,7 +107,9 @@ export function TokensPage({ search, onSearch }: { search: TokensSearch; onSearc
         (!search.scope ||
           (token.scope === TokenScope.READ_WRITE ? "write" : token.scope === TokenScope.DEPLOY ? "deploy" : "read") ===
             search.scope) &&
-        `${token.name} ${token.hint}`.toLowerCase().includes(place.query),
+        `${localAccessName(token.name, token.scope, token.localHost, i18n)} ${token.name} ${token.hint}`
+          .toLowerCase()
+          .includes(place.query),
     ),
     place.sort,
     (token, key) => {
@@ -121,7 +123,7 @@ export function TokensPage({ search, onSearch }: { search: TokensSearch; onSearc
         case "expires":
           return token.expireTime ? timestampDate(token.expireTime).getTime() : undefined;
         default:
-          return token.name;
+          return localAccessName(token.name, token.scope, token.localHost, i18n);
       }
     },
   );
@@ -420,12 +422,14 @@ function Expires({ token, now }: { token: Token; now: number }) {
 
 /** The name, with "New" beside the one just made, and the hint that tells it apart. */
 function TokenName({ token, isNew }: { token: Token; isNew: boolean }) {
+  const { i18n } = useLingui();
+  const name = localAccessName(token.name, token.scope, token.localHost, i18n);
   return (
     <span className="dw-cell">
       <span className="dw-cell-title tokens-title">
         {/* Two lines at most, so a long name leaves the dates and Revoke in view; the whole name is its tooltip. */}
-        <span className="tokens-title-text" title={token.name}>
-          {token.name}
+        <span className="tokens-title-text" title={name}>
+          {name}
         </span>
         {isNew ? (
           <span className="tokens-new">
@@ -525,7 +529,8 @@ function RevokeButton({
   onRevoked: () => void;
   onEditRepo: (token: Token) => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
+  const name = localAccessName(token.name, token.scope, token.localHost, i18n);
   const transport = useTransport();
   const explain = useAuthError();
   const [confirming, setConfirming] = useState(false);
@@ -557,7 +562,7 @@ function RevokeButton({
         </>
       ) : (
         <ActionMenu
-          label={t`Actions for ${token.name}`}
+          label={t`Actions for ${name}`}
           actions={[
             ...(token.scope === TokenScope.DEPLOY
               ? [

@@ -120,6 +120,14 @@ type Facts struct {
 	Value int32 `json:"value,omitempty"`
 	// Change is the automatic replacement that must finish removing its stale copy.
 	Change string `json:"change,omitempty"`
+	// The rule's built-in wording when this alert opened, if Dockwell made it.
+	RuleKind      resourcev1.AlertRule_Condition `json:"rule_kind,omitempty"`
+	RuleThreshold uint32                         `json:"rule_threshold,omitempty"`
+	// The reported check timed out on the last of these consecutive failures.
+	CheckTimeout  time.Duration `json:"check_timeout,omitempty"`
+	CheckFailures uint32        `json:"check_failures,omitempty"`
+	// SubjectSummary is how the panel words the failed change the alert quotes.
+	SubjectSummary *dockwellv1.ChangeSummary `json:"subject_summary,omitempty"`
 }
 
 // ReadFacts reads what an alert's title says, as the store keeps it.
@@ -127,6 +135,11 @@ func ReadFacts(raw string) Facts {
 	var f Facts
 	_ = json.Unmarshal([]byte(raw), &f)
 	return f
+}
+
+// public is the established shape for channels and the audit record.
+func (f Facts) public() Facts {
+	return Facts{Variant: f.Variant, Server: f.Server, Where: f.Where, Value: f.Value, Change: f.Change}
 }
 
 func (f Facts) json() string {
@@ -648,6 +661,7 @@ func (e *Evaluator) judge(r rule, found []finding, open []store.Alert, now time.
 			continue
 		}
 		// What's pending stays held until the alert's write lands: see letGo.
+		f.facts.RuleThreshold = r.spec.GetThreshold()
 		opens = append(opens, store.Alert{
 			ID: id.New(id.Alert), RuleID: r.id, RuleName: r.name, Thing: f.thing,
 			Condition: int32(r.spec.GetCondition()), Severity: int32(r.spec.GetSeverity()),
@@ -703,6 +717,15 @@ func (e *Evaluator) write(ctx context.Context, opens []store.Alert, resolves []r
 			// A signal's words can quote a far end, as a check's do; bytes that aren't UTF-8
 			// would fail the write and, with it, every alert this look opens.
 			a.Title, a.Detail, a.SubjectName = valid(a.Title), valid(a.Detail), valid(a.SubjectName)
+			builtIn, err := isBuiltIn(ctx, tx, a.RuleID, a.RuleName)
+			if err != nil {
+				return err
+			}
+			if builtIn {
+				facts := ReadFacts(a.Facts)
+				facts.RuleKind = resourcev1.AlertRule_Condition(a.Condition)
+				a.Facts = facts.json()
+			}
 			if err := tx.OpenAlert(ctx, *a); err != nil {
 				if errors.Is(err, store.ErrConflict) {
 					continue // another look opened it already
@@ -744,7 +767,7 @@ func record(ctx context.Context, tx *store.Tx, action string, a store.Alert, now
 	opened := a.OpenedAt
 	told := Told{
 		ID: a.ID, Rule: a.RuleName, Severity: a.Severity, Condition: a.Condition, Title: a.Title,
-		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts), ServerID: a.ServerID, Path: a.Path,
+		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts).public(), ServerID: a.ServerID, Path: a.Path,
 	}
 	if action == ActionResolved {
 		told.OpenedAt = &opened

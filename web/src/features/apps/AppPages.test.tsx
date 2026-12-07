@@ -14,6 +14,7 @@ import {
   type Change,
   ChangeSchema,
   ChangeState,
+  ChangeSummaryKind,
   CloudProvider,
   Connection,
   type CreateTokenRequest,
@@ -4691,6 +4692,39 @@ describe("an app's deployments, for an app that builds from Git", () => {
     await waitFor(() =>
       expect(log).toHaveTextContent("3 lines dropped, as the build printed faster than its log could take them"),
     );
+  });
+
+  it("localizes the stored English plan of an app built from Git", async () => {
+    const app = builtApp();
+    await activateLocale("zh-CN");
+    try {
+      renderAt(
+        "/apps/svc_web/deployments?revision=1",
+        api([app], {
+          services: {
+            listServices: () => ({ services: [app] }),
+            listServiceRevisions: () => ({
+              revisions: [
+                aRevision(1n, image, {
+                  change: {
+                    id: "chg_build",
+                    summary: "Build github.com/acme/shop as web",
+                    summaryMessage: {
+                      kind: ChangeSummaryKind.BUILD_APP,
+                      parts: { repository: "github.com/acme/shop", name: "web" },
+                    },
+                    state: ChangeState.APPLIED,
+                  },
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      expect(await screen.findByText("将 github.com/acme/shop 构建为 web")).toBeVisible();
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("says a deploy of the same commit built it again, and the plan in the reader's words", async () => {

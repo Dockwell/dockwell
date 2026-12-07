@@ -19,6 +19,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	"github.com/dockwell/dockwell/internal/catalog"
@@ -34,7 +35,16 @@ const ReportFile = "REPORT.md"
 // Encode writes an entry as the catalog reads one, after a header that says where
 // it came from, its licence, and that it was modified and when.
 func Encode(e *catalogv1.Entry, src Source, date string) ([]byte, error) {
-	asJSON, err := protojson.Marshal(e)
+	file := proto.CloneOf(e)
+	for _, input := range file.GetInputs() {
+		// Catalog readers derive these from the label. Older readers accept the
+		// generated file too when it contains only the original label.
+		switch input.GetLabelKey() {
+		case catalog.PortLabelKey, catalog.NamedPortLabelKey:
+			input.LabelKey, input.LabelSubject = "", ""
+		}
+	}
+	asJSON, err := protojson.Marshal(file)
 	if err != nil {
 		return nil, err
 	}

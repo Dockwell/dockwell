@@ -8,13 +8,14 @@
 // these apps on real Docker. Last, its sources: Dockwell's own, the stores one click away, its apps filtered,
 // and a repository refused for its address.
 
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Locator, Page } from "playwright-core";
 
 import type { DockerProbe } from "./docker-probe.ts";
 import type { Flow } from "./flows.ts";
+import { setLocale } from "./phone-zh.ts";
 import { atWidth, onTop } from "./sheets.ts";
 
 export interface CatalogFlowOptions {
@@ -37,6 +38,9 @@ function release(number: number, version: string, digest: string): string {
   return `id: e2e-notes
 name: E2E Notes
 summary: Something to upgrade
+translations:
+  zh-CN:
+    summary: 记录和查找笔记
 category: storage
 version: "${version}"
 release: ${number}
@@ -48,7 +52,7 @@ web:
   service: web
 inputs:
   - name: PORT
-    label: Port
+    label: Port on this server
     type: INPUT_TYPE_PORT
     defaultValue: "18300"
 compose: |
@@ -83,6 +87,20 @@ async function chooseServer(sheet: Locator) {
 }
 
 export async function catalogFlow(page: Page, { origin, step, shoot, docker, catalogDir }: CatalogFlowOptions) {
+  step("catalog: an entry read from disk has a Chinese summary and port label in its install sheet");
+  const entry = join(catalogDir, "e2e-notes.yaml");
+  writeFileSync(entry, release(1, "1.0", FIRST_DIGEST));
+  await page.goto(`${origin}/catalog/e2e-notes/install`);
+  await setLocale(page, "zh-CN");
+  try {
+    const chinese = page.getByRole("dialog", { name: "安装 E2E Notes" });
+    await chinese.getByText("记录和查找笔记", { exact: true }).waitFor();
+    await chinese.getByText("此服务器上的端口", { exact: true }).waitFor();
+  } finally {
+    await setLocale(page, null);
+    rmSync(entry);
+  }
+
   step("catalog: the rail leads to it, and it lists the apps, n8n and pgAdmin among them");
   await page.goto(`${origin}/apps`);
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Catalog" }).click();
@@ -322,7 +340,6 @@ export async function catalogFlow(page: Page, { origin, step, shoot, docker, cat
   await page.getByRole("heading", { level: 1, name: "Cloudflare Tunnel" }).waitFor();
 
   step("catalog: a newer release: the panel says so where you'd look for it");
-  const entry = join(catalogDir, "e2e-notes.yaml");
   writeFileSync(entry, release(1, "1.0", FIRST_DIGEST));
   await page.goto(`${origin}/catalog/e2e-notes`);
   await page.getByRole("link", { name: "Install E2E Notes" }).click();

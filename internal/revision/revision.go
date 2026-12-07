@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/compose"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -544,17 +546,24 @@ type Note struct {
 	// IfItChanges is for what's true only of a plan that does something: a plan
 	// that comes to nothing leaves it out.
 	IfItChanges bool `json:"-"`
+	// AddressSummary is a server-derived description of a domain that moves an installed app.
+	AddressSummary *dockwellv1.ChangeSummary `json:"-"`
 }
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	LossMove  *LossMove
-	FleetMove *FleetMove
-	Summary   string // what it is for, in the actor's words
-	Actor     string
-	Via       string // where it comes from, such as ViaPanel
-	Edits     []Edit
-	Notes     []Note // what the plan should say beside its steps
+	LossMove       *LossMove
+	FleetMove      *FleetMove
+	Summary        string // what it is for, in the actor's words
+	SummaryMessage *dockwellv1.ChangeSummary
+	// ClientSummaryMessage describes an API proposal and is checked against its edits.
+	ClientSummaryMessage *dockwellv1.ChangeSummary
+	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
+	ClientSummaryRefs []resource.Ref
+	Actor             string
+	Via               string // where it comes from, such as ViaPanel
+	Edits             []Edit
+	Notes             []Note // what the plan should say beside its steps
 	// Removes is the server the change takes out of the fleet, if it does
 	// (ADR 0090).
 	Removes *Removal
@@ -667,12 +676,13 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
-	FleetBuilds []resource.FleetBuild `json:",omitempty"`
-	LossMove    *LossMove             `json:",omitempty"`
-	FleetMove   *FleetMove            `json:",omitempty"`
-	Change      string                // the planned change's ID, to apply or discard
-	Summary     string
-	Reverts     string // the change this undoes or rolls back, if any
+	FleetBuilds    []resource.FleetBuild `json:",omitempty"`
+	LossMove       *LossMove             `json:",omitempty"`
+	FleetMove      *FleetMove            `json:",omitempty"`
+	Change         string                // the planned change's ID, to apply or discard
+	Summary        string
+	SummaryMessage *dockwellv1.ChangeSummary `json:",omitempty"`
+	Reverts        string                    // the change this undoes or rolls back, if any
 	// Because says why Dockwell made this change on its own: for a rollback,
 	// what failed in the change it rolls back.
 	Because string `json:",omitempty"`
@@ -1335,6 +1345,13 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err != nil {
 		return nil, err
 	}
+	droppedSummary := false
+	if p.ClientSummaryMessage != nil {
+		if p.SummaryMessage == nil {
+			p.SummaryMessage = checkedSummary(p.Summary, p.ClientSummaryMessage, p.ClientSummaryRefs, items, p.Notes)
+		}
+		droppedSummary = p.SummaryMessage == nil || !proto.Equal(p.ClientSummaryMessage, p.SummaryMessage)
+	}
 	if ci != nil {
 		for i := range items {
 			items[i].ciDeploy = items[i].id == ci.Service
@@ -1598,6 +1615,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		return nil, err
 	}
 	plan.Change, plan.Summary, plan.Reverts, plan.Notes, plan.RollsBackTo, plan.Intent = changeID, p.Summary, reverts, p.Notes, p.RollsBackTo, p.Intent
+	plan.SummaryMessage = p.SummaryMessage
 	plan.Drains = slices.Clone(p.Drains)
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
@@ -1706,6 +1724,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	}
 	if enqueuedCI {
 		e.notifyCIStatus()
+	}
+	if droppedSummary {
+		e.logger.WarnContext(ctx, "Dropped summary message that did not match the change", slog.String("change", c.ID))
 	}
 	return plan, nil
 }
@@ -5006,7 +5027,7 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 		return nil, err
 	}
 	// A rollback has no plan until commitOwned makes it, and then reads that one.
-	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, &newChangePlan{because: because})
+	r, err := e.commitOwned(ctx, c, moveForRollback(took), items, system, &newChangePlan{because: because, summaryMessage: wrappedSummary(changesummary.RollBack, took.plan)})
 	if err != nil {
 		e.letGo(ctx, c.ID)
 	}
@@ -5062,8 +5083,9 @@ func (p *Plan) step(server string, ref resource.Ref) *resource.Step {
 }
 
 type newChangePlan struct {
-	because string
-	notes   []Note
+	because        string
+	notes          []Note
+	summaryMessage *dockwellv1.ChangeSummary
 }
 
 // commitOwned plans a change this process owns, with its resources claimed,
@@ -5108,6 +5130,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	}
 	if create != nil {
 		plan.Change, plan.Summary, plan.Reverts, plan.Because = c.ID, c.Summary, c.Reverts, create.because
+		plan.SummaryMessage = create.summaryMessage
 		plan.Notes = append(plan.Notes, create.notes...)
 		if c.Plan, err = json.Marshal(plan); err != nil {
 			return nil, err
@@ -7656,7 +7679,7 @@ func (e *Engine) OnBackup(fn func(context.Context, BackupStep)) { e.onBackup = f
 // destroys what's there, so a person has to apply it, and the server keeps a copy
 // of that for the undo window, which undoing the change puts back (ADR 0033).
 func (e *Engine) Restore(ctx context.Context, ref resource.Ref, source resource.RestoreSource, by By, summary string) (*Plan, error) {
-	return e.restore(ctx, ref, source, by, summary, "", RestoreAs{})
+	return e.restore(ctx, ref, source, by, summary, "", nil, RestoreAs{})
 }
 
 // RestoreAs is what else a restore says: the link it's made for, and notes for its
@@ -7668,10 +7691,10 @@ type RestoreAs struct {
 
 // RestoreWith is Restore, made as as says.
 func (e *Engine) RestoreWith(ctx context.Context, ref resource.Ref, source resource.RestoreSource, as RestoreAs, by By, summary string) (*Plan, error) {
-	return e.restore(ctx, ref, source, by, summary, "", as)
+	return e.restore(ctx, ref, source, by, summary, "", nil, as)
 }
 
-func (e *Engine) restore(ctx context.Context, ref resource.Ref, source resource.RestoreSource, by By, summary, reverts string, as RestoreAs) (*Plan, error) {
+func (e *Engine) restore(ctx context.Context, ref resource.Ref, source resource.RestoreSource, by By, summary, reverts string, message *dockwellv1.ChangeSummary, as RestoreAs) (*Plan, error) {
 	t, err := e.kinds.Type(ref.Kind)
 	if err != nil {
 		return nil, fault.New(ErrInvalid, "%w", err)
@@ -7696,7 +7719,7 @@ func (e *Engine) restore(ctx context.Context, ref resource.Ref, source resource.
 	if summary == "" {
 		summary = "Restore " + ref.Name
 	}
-	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Notes: as.Notes, Edits: []Edit{{Ref: ref, Spec: it.current, Restore: &source, For: as.For}}}, reverts, false)
+	return e.propose(ctx, Proposal{Summary: summary, SummaryMessage: message, Actor: by.Actor, Via: by.Via, Notes: as.Notes, Edits: []Edit{{Ref: ref, Spec: it.current, Restore: &source, For: as.For}}}, reverts, false)
 }
 
 // FeaturesFrom says where a plan finds what a database last said of the features its
@@ -8117,7 +8140,7 @@ func (e *Engine) guardsAccess(kind resource.Kind) bool {
 // there is to undo of it: it made no revision. One made for a link is undone for it.
 func (e *Engine) undoRestore(ctx context.Context, c store.Change, took *planRead, ref resource.Ref, source *resource.RestoreSource, by By) (*Plan, error) {
 	_, _, _, link := restoreIn(took, ref)
-	return e.restore(ctx, ref, resource.RestoreSource{Undoes: c.ID, Server: source.Server, HostPath: source.HostPath}, by, "Undo: "+c.Summary, c.ID, RestoreAs{For: link})
+	return e.restore(ctx, ref, resource.RestoreSource{Undoes: c.ID, Server: source.Server, HostPath: source.HostPath}, by, "Undo: "+c.Summary, c.ID, wrappedSummary(changesummary.Undo, took.plan), RestoreAs{For: link})
 }
 
 // Discard drops a planned change without applying it. It stays on record
@@ -8522,7 +8545,7 @@ func (e *Engine) Undo(ctx context.Context, changeID string, by By) (*Plan, error
 	if err != nil {
 		return nil, err
 	}
-	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes, NamesAt: c.CreatedAt}, changeID, true)
+	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, SummaryMessage: wrappedSummary(changesummary.Undo, plan), Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes, NamesAt: c.CreatedAt}, changeID, true)
 }
 
 // undoNotes says what an undo can't put back, from what the undone plan said
@@ -8736,10 +8759,10 @@ func (e *Engine) Revert(ctx context.Context, d Drift, by By) (*Plan, error) {
 	}); err != nil {
 		return nil, err
 	}
-	summary := fmt.Sprintf("Revert %s to revision %d", d.Ref.Name, it.base)
+	words := changesummary.New(changesummary.RevertToRevision, map[string]string{"name": d.Ref.Name, "revision": strconv.Itoa(it.base)})
 	// The latest revision's own values, which nobody chose now: no
 	// rotation, only what the server needs to match it again.
-	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: it.current}}}, "", false)
+	return e.propose(ctx, Proposal{Summary: changesummary.English(words), SummaryMessage: words, Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: it.current}}}, "", false)
 }
 
 // Adopt plans keeping what a server has for a drifted resource: a new
@@ -8760,11 +8783,11 @@ func (e *Engine) Adopt(ctx context.Context, d Drift, by By) (*Plan, error) {
 		return nil, fault.New(ErrInvalid, "%s's %s on its server holds a value of its environment, so keeping it would write that value into a plan. Change it from Dockwell instead, or revert it",
 			d.Ref.Name, field)
 	}
-	summary := fmt.Sprintf("Keep the changes made to %s outside Dockwell", d.Ref.Name)
+	words := changesummary.New(changesummary.KeepOutsideChanges, map[string]string{"name": d.Ref.Name})
 	// What the server runs already, so nothing restarts, with what only the control
 	// plane keeps put back where it still holds.
 	kept := keepExternalTag(it.current, e.kinds.Readopted(d.Ref.Kind, it.current, d.Observed))
-	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: kept, Observed: true}}}, "", false)
+	return e.propose(ctx, Proposal{Summary: changesummary.English(words), SummaryMessage: words, Actor: by.Actor, Via: by.Via, Edits: []Edit{{Ref: d.Ref, Spec: kept, Observed: true}}}, "", false)
 }
 
 // checkSameElsewhere refuses keeping what one server has of a kind that keeps

@@ -8,6 +8,7 @@ import {
   CatalogService,
   type CatalogSourceInfo,
   type Entry,
+  type Input,
   type ListCatalogEntriesRequestSchema,
 } from "@dockwell/api";
 import type { I18n, MessageDescriptor } from "@lingui/core";
@@ -256,6 +257,14 @@ export function categoryLabel(category: string): MessageDescriptor | string {
 export function monogram(name: string): string {
   const letters = name.replace(/[^\p{L}\p{N}]/gu, "");
   return `${letters.charAt(0).toUpperCase()}${letters.charAt(1)}`;
+}
+
+/** What the install form calls the field, as Dockwell or its catalog named it. */
+export function inputLabel(input: Input, i18n: I18n): string {
+  const subject = input.labelSubject;
+  if (input.labelKey === "port_on_server") return i18n._(msg`Port on this server`);
+  if (input.labelKey === "named_port_on_server" && subject) return i18n._(msg`${subject} port on this server`);
+  return input.label;
 }
 
 /** What an entry says, in one language: its line, its paragraphs and its README. */

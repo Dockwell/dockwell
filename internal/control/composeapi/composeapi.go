@@ -24,6 +24,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/catalog"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/compose"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
@@ -112,10 +113,11 @@ func (h *Handler) read(ctx context.Context, in compose.Input) (*compose.Stack, e
 // Install is a catalog entry to plan: a Compose file, with what an import has no
 // way to say.
 type Install struct {
-	Project string
-	Summary string
-	Name    string // how the project shows, such as "PostgreSQL"
-	File    []byte
+	Project        string
+	Summary        string
+	SummaryMessage *dockwellv1.ChangeSummary
+	Name           string // how the project shows, such as "PostgreSQL"
+	File           []byte
 	// Variables are values for what the file uses, secrets among them.
 	Variables map[string]string
 	// Secrets are those to keep as the environment's secrets, by name.
@@ -399,7 +401,7 @@ func (h *Handler) PlanInstall(ctx context.Context, in Install) (*dockwellv1.Chan
 		}
 		restores = map[resource.Ref]resource.RestoreSource{{Kind: service.Kind, Scope: place.environment, Name: r.Service}: r.Source}
 	}
-	return h.plan(ctx, req, stack, place, planning{secrets: in.Secrets, notes: notes, needs: in.Needs, public: in.Public, setsArchitectures: true, ids: in.IDs, restores: restores, records: in.Records})
+	return h.plan(ctx, req, stack, place, planning{secrets: in.Secrets, notes: notes, needs: in.Needs, public: in.Public, setsArchitectures: true, ids: in.IDs, restores: restores, records: in.Records, summaryMessage: in.SummaryMessage})
 }
 
 // setEnv sets values in each named service's own environment.
@@ -419,7 +421,8 @@ func setEnv(stack *compose.Stack, env map[string]map[string]string) {
 
 // planning is what a plan adds to a file read for a place.
 type planning struct {
-	createOnly bool
+	summaryMessage *dockwellv1.ChangeSummary
+	createOnly     bool
 	// secrets are new secrets to keep beside what the file makes, by name.
 	secrets map[string]string
 	// upgrade says a file's project is the file's own to change, so it needs no
@@ -602,14 +605,21 @@ func (h *Handler) plan(ctx context.Context, m *dockwellv1.ImportComposeRequest, 
 		})
 	}
 	summary := strings.TrimSpace(m.GetSummary())
-	if summary == "" {
+	if also.summaryMessage == nil {
+		kind := changesummary.RunCompose
+		parts := map[string]string{"name": place.project}
 		switch {
 		case len(running) > 0:
-			summary = fmt.Sprintf("Update %s from a Compose file", place.project)
-		case place.project != scope.DefaultProject:
-			summary = fmt.Sprintf("Run %s from a Compose file", place.project)
-		default:
-			summary = "Run a Compose file"
+			kind = changesummary.UpdateCompose
+		case place.project == scope.DefaultProject:
+			if summary != changesummary.English(changesummary.New(kind, parts)) {
+				kind, parts = changesummary.RunComposeFile, nil
+			}
+		}
+		message := changesummary.New(kind, parts)
+		english := changesummary.English(message)
+		if summary == "" || summary == english {
+			summary, also.summaryMessage = english, message
 		}
 	}
 	if also.upgrade {
@@ -655,7 +665,7 @@ func (h *Handler) plan(ctx context.Context, m *dockwellv1.ImportComposeRequest, 
 			return "servers"
 		}
 		return ""
-	}, changes.Also{MustCreate: mustCreate, Restores: also.restores, Records: also.records, Edits: place.made, IDs: ids, Public: public, Owners: owners, SetsArchitectures: sets, BackUp: also.backUp, BackUpOne: also.backUpOne, SkipBackup: also.skipBackup, Empties: also.empties, Intent: also.intent, Notes: slices.Concat(also.notes, updates, planNotes(env, stack.Notices), exposedNotes(env, stack.Exposed, stack.ExposedMore, m.GetVariables()), rotationNotes(env, stack.Rotations))})
+	}, changes.Also{SummaryMessage: also.summaryMessage, MustCreate: mustCreate, Restores: also.restores, Records: also.records, Edits: place.made, IDs: ids, Public: public, Owners: owners, SetsArchitectures: sets, BackUp: also.backUp, BackUpOne: also.backUpOne, SkipBackup: also.skipBackup, Empties: also.empties, Intent: also.intent, Notes: slices.Concat(also.notes, updates, planNotes(env, stack.Notices), exposedNotes(env, stack.Exposed, stack.ExposedMore, m.GetVariables()), rotationNotes(env, stack.Rotations))})
 }
 
 // usersAfterTheirServers moves each database user the edits make in env right after

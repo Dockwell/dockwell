@@ -516,7 +516,7 @@ func Probe(ctx context.Context, client Doer, spec *resourcev1.AlertCheck, now fu
 	res, err := client.Do(req)
 	run.Took = durationpb.New(now().Sub(start))
 	if err != nil {
-		run.Said = words(ctx, err, timeout, req.URL.Hostname())
+		run.Said = failure(ctx, run, err, timeout, req.URL.Hostname())
 		return run
 	}
 	defer res.Body.Close()
@@ -537,7 +537,7 @@ func Probe(ctx context.Context, client Doer, spec *resourcev1.AlertCheck, now fu
 		}
 		body, err := io.ReadAll(io.LimitReader(res.Body, MaxRead))
 		if err != nil && !errors.Is(err, netguard.ErrTooLarge) {
-			run.Said = words(ctx, err, timeout, req.URL.Hostname())
+			run.Said = failure(ctx, run, err, timeout, req.URL.Hostname())
 			return run
 		}
 		held := bytes.Contains(body, []byte(k))
@@ -554,9 +554,10 @@ func Probe(ctx context.Context, client Doer, spec *resourcev1.AlertCheck, now fu
 	return run
 }
 
-// words says why a run got no answer, with nothing of a URL past its host.
-func words(ctx context.Context, err error, timeout time.Duration, host string) string {
+// failure says why a run got no answer, with nothing of a URL past its host.
+func failure(ctx context.Context, run *dockwellv1.AlertCheckRun, err error, timeout time.Duration, host string) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		run.Timeout = durationpb.New(timeout)
 		return "no answer within " + alert.FormatDuration(timeout)
 	}
 	var u *url.Error

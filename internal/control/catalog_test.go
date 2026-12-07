@@ -19,6 +19,7 @@ import (
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/catalog/snapshot"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/catalogapi"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
@@ -122,6 +123,10 @@ func testInstallingFromTheCatalog(t *testing.T, backend store.Backend) {
 	planned := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{Id: "postgres", Companions: map[string]bool{"adminer": true}})
 	if want := "Install PostgreSQL 17.11 as postgres"; planned.GetSummary() != want {
 		t.Errorf("summary %q, want %q", planned.GetSummary(), want)
+	}
+	if msg := planned.GetSummaryMessage(); msg.GetKind() != dockwellv1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_INSTALL_APP ||
+		msg.GetParts()["app"] != "PostgreSQL" || msg.GetParts()["version"] != "17.11" || msg.GetParts()["project"] != "postgres" {
+		t.Errorf("install summary message = %v", msg)
 	}
 	var order []string
 	for _, r := range planned.GetPlan().GetResources() {
@@ -319,6 +324,12 @@ func testInstallingFromTheCatalog(t *testing.T, backend store.Backend) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if reversed := undo.Msg.GetChange(); reversed.GetSummary() != "Undo: "+beside.GetSummary() ||
+		reversed.GetSummaryMessage().GetKind() != changesummary.Undo ||
+		reversed.GetSummaryMessage().GetInner().GetKind() != changesummary.InstallApp {
+		t.Errorf("catalog undo summary = %q, message = %v", reversed.GetSummary(), reversed.GetSummaryMessage())
+	}
+
 	if !undo.Msg.GetChange().GetPlan().GetDestructive() {
 		t.Errorf("undoing an install destroys its volume, and the plan doesn't say so: %v", undo.Msg.GetChange().GetPlan())
 	}

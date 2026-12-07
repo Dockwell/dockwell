@@ -4,6 +4,7 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type HandlerContext } from "@connectrpc/connect";
 import {
+  ActorKind,
   BackupCopy,
   type BackupPolicyInfo,
   BackupPolicyInfoSchema,
@@ -22,6 +23,7 @@ import {
   ServerInventorySchema,
   ServerStrain,
   ServiceSchema,
+  TokenScope,
   type WatchEventsResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
@@ -764,6 +766,28 @@ describe("what the overview shows below the numbers", () => {
     expect(within(changes).queryByText("Remove web-2")).toBeNull();
     expect(within(changes).getByText("2 plans not applied")).toBeVisible();
     expect(within(changes).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/activity?kind=changes");
+  });
+
+  it("words the local CLI actor in the timeline's language", async () => {
+    const event = changeEvent(applied(webPlanned()), {
+      actor: {
+        kind: ActorKind.TOKEN,
+        id: "tok_local",
+        name: "Local access on web-1, read-write",
+        localAccess: { account: "mira@web-1", host: "web-1", scope: TokenScope.READ_WRITE },
+      },
+    });
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/", {
+        ...overviewApi(),
+        events: { watchEvents: eventsWatch(event), listEvents: () => ({ events: [event] }) },
+      });
+      const changes = await screen.findByRole("region", { name: "最近的变更" });
+      expect(await within(changes).findByText("web-1 上的 CLI")).toBeVisible();
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("shows a failed change's rollback in its row, as Activity does (#802)", async () => {

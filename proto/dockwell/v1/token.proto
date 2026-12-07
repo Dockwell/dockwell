@@ -142,6 +142,8 @@ message Token {
   // status to. Empty disables commit/check-run reporting for deploys made by
   // this token.
   string deploy_repository = 15;
+  // Present for a token made for local CLI access.
+  optional string local_host = 25;
 }
 
 // TokenProject is a project a token acts in.

@@ -26,6 +26,7 @@ import { type ActivitySearch, EventTimeline } from "../activity/ActivityPage";
 import { useActorWords } from "../activity/actor";
 import { useKnownNames } from "../activity/knownNames";
 import { summaryInWords } from "../activity/summaries";
+import { summaryMessageText } from "../activity/summaryMessage";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
@@ -338,7 +339,11 @@ function ChangeList({ changes }: { changes: IncidentChange[] }) {
           </time>
           <div>
             <Link to="/changes/$changeId" params={{ changeId: change.changeId }}>
-              {(change.summary && summaryInWords(change.summary, i18n, known)) || change.summary || change.changeId}
+              {(change.summaryMessage
+                ? summaryMessageText(change.summaryMessage, change.summary, i18n)
+                : summaryInWords(change.summary, i18n, known)) ||
+                change.summary ||
+                change.changeId}
             </Link>
             <span className="incident-meta">
               {change.revision > 0n ? (

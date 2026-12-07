@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { durationMs } from "@bufbuild/protobuf/wkt";
 import { type AlertCheckInfo, AlertCheckState, ChangeService, ChangeState } from "@dockwell/api";
 import { Advanced, Button, Loading, SelectField, Sheet, Skeleton, StatusBadge, Switch, TextField } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
@@ -7,6 +8,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
 import { RouterButtonLink } from "../../lib/links";
+import { useTimeWords } from "../../lib/time";
 import { useAllDomains } from "../apps/domains";
 import { durationWords } from "../apps/specEdit";
 import { useMay } from "../auth/may";
@@ -289,8 +291,10 @@ export function WatchSheet({
 /** A new check's first answer, as the control plane gets it, a moment after it applies. */
 function FirstAnswer({ id, host, hold, onClose }: { id: string; host: string; hold: string; onClose: () => void }) {
   const { t, i18n } = useLingui();
+  const time = useTimeWords();
   const check = useChecks({ poll: 1000 }).data?.checks.find((c) => c.id === id);
   const run = check?.runs[0];
+  const waited = run?.timeout ? time.bound(durationMs(run.timeout)) : "";
   const waiting = !check || check.state === AlertCheckState.WAITING || !run;
   const state = checkStatus(check?.state);
   const ms = run ? tookMs(run) : undefined;
@@ -325,7 +329,9 @@ function FirstAnswer({ id, host, hold, onClose }: { id: string; host: string; ho
                 ? ms === undefined
                   ? t`It answered ${run.status}.`
                   : t`It answered ${run.status} in ${ms} ms.`
-                : t`It didn't answer as it should: ${run.said}.`}
+                : run.timeout
+                  ? t`It didn't answer within ${waited}.`
+                  : t`It didn't answer as it should: ${run.said}.`}
             </p>
             <p className="alerts-muted">
               {plural(check.spec?.downAfter || CHECK_DEFAULTS.downAfter, {

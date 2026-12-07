@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { create } from "@bufbuild/protobuf";
-import { ChangeSchema, IntentKind, PlanNoteSchema, PlanSchema, Surface } from "@dockwell/api";
+import {
+  ChangeSchema,
+  ChangeSummaryKind,
+  EventKind,
+  EventSchema,
+  IntentKind,
+  PlanNoteSchema,
+  PlanSchema,
+  Surface,
+} from "@dockwell/api";
 import { i18n } from "@lingui/core";
 import { describe, expect, it } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { changeIcon, shownSummary } from "./describe";
+import { renderHookWithApi } from "../../test/render";
+import { changeIcon, shownSummary, useDescribe } from "./describe";
 
 describe("a change's mark", () => {
   it("says what it does: an undo, a restart, a deploy, taking away, or a plan", () => {
@@ -28,6 +38,28 @@ describe("a change's title in the reader's language (#1049, H1)", () => {
   // What the panel knows of this fleet, as its lists say it.
   const known = new Set(["shop-data", "web-3", "blog.example.com"]);
   const knows = { has: (name: string) => known.has(name) };
+
+  it("words rollbacks the same way with and without a summary message", () => {
+    const { result } = renderHookWithApi(useDescribe, {});
+    const original = "Run nginx:1.27 as web";
+    const summary = "Roll back Run nginx:1.27 as web";
+    const rollback = { rollback: true, reverts: "chg_run", summary };
+    const legacy = create(EventSchema, { kind: EventKind.CHANGE, change: rollback });
+    const structured = create(EventSchema, {
+      kind: EventKind.CHANGE,
+      change: {
+        ...rollback,
+        summaryMessage: {
+          kind: ChangeSummaryKind.ROLL_BACK,
+          inner: { kind: ChangeSummaryKind.RUN_IMAGE, parts: { image: "nginx:1.27", name: "web" } },
+        },
+      },
+    });
+    const summaries = new Map([["chg_run", original]]);
+    expect(result.current(legacy, summaries).title).toBe(summary);
+    expect(result.current(structured, summaries).title).toBe(summary);
+  });
+
   it("words the control plane's own summaries, and leaves anyone else's as written", async () => {
     await activateLocale("zh-CN");
     try {

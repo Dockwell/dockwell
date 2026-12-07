@@ -19,6 +19,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/alerts"
 	"github.com/dockwell/dockwell/internal/control/health"
 	"github.com/dockwell/dockwell/internal/id"
@@ -97,7 +98,7 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if len(rules) != len(alert.Defaults()) || !slices.ContainsFunc(rules, func(r *dockwellv1.AlertRuleInfo) bool {
-		return r.GetName() == "server-unreachable" && r.GetBuiltIn() && r.GetTitle() == "Server unreachable" && r.GetExpression() == "server.connected == false"
+		return r.GetName() == "server-unreachable" && r.GetBuiltIn() && r.GetTitleKind() == resourcev1.AlertRule_CONDITION_SERVER_UNREACHABLE && r.GetTitle() == "Server unreachable" && r.GetExpression() == "server.connected == false"
 	}) {
 		t.Fatalf("an install starts with the rules %v", rules)
 	}
@@ -174,7 +175,7 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 			down = a
 		}
 	}
-	if down == nil || down.GetTitle() != "hz-1 can't be reached" || down.GetSeverity() != resourcev1.AlertRule_SEVERITY_CRITICAL || down.GetServerName() != "hz-1" || down.GetSentTime() != nil {
+	if down == nil || down.GetTitle() != "hz-1 can't be reached" || down.GetBuiltInRule() != resourcev1.AlertRule_CONDITION_SERVER_UNREACHABLE || down.GetSeverity() != resourcev1.AlertRule_SEVERITY_CRITICAL || down.GetServerName() != "hz-1" || down.GetSentTime() != nil {
 		t.Fatalf("what's firing is %v", firing.Msg.GetAlerts())
 	}
 	if got := h.of("server-unreachable"); len(got) != 0 {
@@ -301,8 +302,18 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 	}
 
 	// A failed change is told once, and is over.
-	if err := f.store.Update(t.Context(), func(tx *store.Tx) error {
-		return tx.RecordEvent(t.Context(), store.Event{ID: id.New(id.Event), At: now, Actor: revision.SystemActor, Action: "change.failed", Subject: "chg_01kat4zr6e3v0y5xbkzb5d9q6m", Detail: "Deploy shop", Surface: store.SurfaceAutomatic})
+	const failedID = "chg_01kat4zr6e3v0y5xbkzb5d9q6m"
+	const failedSummary = "Deploy nginx:1.27 to shop"
+	if err := f.store.Revise(t.Context(), func(tx *store.RevisionTx) error {
+		ctx := t.Context()
+		if err := tx.CreateChange(ctx, store.Change{
+			ID: failedID, Summary: failedSummary, Actor: revision.SystemActor,
+			State: store.ChangeFailed, CreatedAt: now, Fingerprint: "fixture",
+			Plan: []byte(`{"SummaryMessage":{"kind":11,"parts":{"artifact":"nginx:1.27","name":"shop"}}}`),
+		}); err != nil {
+			return err
+		}
+		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: now, Actor: revision.SystemActor, Action: "change.failed", Subject: failedID, Detail: failedSummary, Surface: store.SurfaceAutomatic})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -311,8 +322,39 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 	now = now.Add(31 * time.Second)
 	tick()
 	tick()
-	if got := h.of("change-failed"); len(got) != 1 || got[0] != "firing: A change failed: Deploy shop" {
+	if got := h.of("change-failed"); len(got) != 1 || got[0] != "firing: A change failed: "+failedSummary {
 		t.Errorf("the webhook got %v for the failed change", got)
+	}
+
+	failedAlerts, err := sites.ListAlerts(t.Context(), connect.NewRequest(&dockwellv1.ListAlertsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(failedAlerts.Msg.GetAlerts(), func(a *dockwellv1.Alert) bool {
+		return a.GetSubjectId() == failedID && a.GetSubjectSummaryMessage().GetKind() == changesummary.DeployApp &&
+			a.GetTitle() == "A change failed: "+failedSummary
+	}) {
+		t.Error("the failed-change alert is missing its summary message or stored title")
+	}
+	audit := dockwellv1connect.NewAuditServiceClient(b, b.origin, connect.WithProtoJSON())
+	for _, include := range []bool{false, true} {
+		page, err := audit.ListAuditEvents(t.Context(), connect.NewRequest(&dockwellv1.ListAuditEventsRequest{
+			Query: "alert.firing", IncludeDisplayData: include,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(page.Msg.GetEvents(), func(e *dockwellv1.AuditEvent) bool {
+			return e.GetSubject() == failedID
+		})
+		if at < 0 {
+			t.Fatal("the audit log is missing the failed-change alert")
+		}
+		row := page.Msg.GetEvents()[at]
+		if strings.Contains(row.GetDetail(), "subject_summary") || strings.Contains(row.GetDetail(), "rule_kind") ||
+			(row.GetEvent().GetAlert().GetSubjectSummaryMessage() != nil) != include {
+			t.Errorf("audit inclusion %t: %v", include, row)
+		}
 	}
 
 	// Each is on Activity, beside the changes around it.
@@ -325,6 +367,9 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 	var said, seen []string
 	for _, ev := range events.Msg.GetEvents() {
 		said = append(said, ev.GetAction()+" "+ev.GetAlert().GetRule()+" "+ev.GetAlert().GetTitle())
+		if ev.GetAlert().GetRule() == "change-failed" && ev.GetAlert().GetSubjectSummaryMessage().GetKind() != changesummary.DeployApp {
+			t.Errorf("Activity's failed-change alert is missing its summary message: %v", ev)
+		}
 		if a := ev.GetAction(); a == "alert.acknowledge" || a == "alert.unacknowledge" {
 			// Who did it, by what, and from whom when it was taken over, newest first.
 			by, _, _ := strings.Cut(ev.GetActor().GetId(), "_")
@@ -351,7 +396,7 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 	}; !slices.Equal(seen, want) {
 		t.Errorf("Activity's acknowledgements are\n%q, want\n%q", seen, want)
 	}
-	if slices.Contains(said, "alert.resolved change-failed A change failed: Deploy shop") {
+	if slices.Contains(said, "alert.resolved change-failed A change failed: "+failedSummary) {
 		t.Errorf("a failed change's alert says it resolved, on Activity: %q", said)
 	}
 	for _, want := range []string{
@@ -361,7 +406,7 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 		"alert.unmute server-unreachable ",
 		"alert.acknowledge server-unreachable hz-1 can't be reached",
 		"alert.unacknowledge server-unreachable hz-1 can't be reached",
-		"alert.firing change-failed A change failed: Deploy shop",
+		"alert.firing change-failed A change failed: " + failedSummary,
 		"alert.test  ",
 	} {
 		if !slices.Contains(said, want) {

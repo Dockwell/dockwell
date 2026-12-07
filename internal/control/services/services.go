@@ -24,6 +24,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/auth"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
@@ -480,10 +481,14 @@ func (h *Handler) DeployService(ctx context.Context, req *connect.Request[dockwe
 		}
 		app.Image = m.GetImage()
 		did := editing{
-			summary:   cmp.Or(m.GetSummary(), fmt.Sprintf("Deploy %s to %s", m.GetImage(), name)),
+			summary:   m.GetSummary(),
 			ifNothing: fault.New(revision.ErrInvalid, "%s already runs %s, which can't change, as a digest names one image. Name another image, such as a new tag", name, m.GetImage()),
 			pull:      again,
 			run:       true,
+		}
+		if did.summary == "" {
+			did.summaryMessage = changesummary.New(changesummary.DeployApp, map[string]string{"artifact": m.GetImage(), "name": name})
+			did.summary = changesummary.English(did.summaryMessage)
 		}
 		switch {
 		case again && running == m.GetImage():
@@ -524,10 +529,12 @@ func (h *Handler) deployBuild(ctx context.Context, name string, svc *resourcev1.
 	}
 	svc.GetApp().Image = ""
 	intent.Image, intent.Commit, intent.Ref = "", commit, branch
-	return editing{
-		summary: cmp.Or(m.GetSummary(), fmt.Sprintf("Deploy %s to %s", shortCommit(commit), name)),
-		run:     true,
-	}, nil
+	did := editing{summary: m.GetSummary(), run: true}
+	if did.summary == "" {
+		did.summaryMessage = changesummary.New(changesummary.DeployApp, map[string]string{"artifact": shortCommit(commit), "name": name})
+		did.summary = changesummary.English(did.summaryMessage)
+	}
+	return did, nil
 }
 
 // shownRepo is a repository's URL as a person reads it.
@@ -620,11 +627,12 @@ func (h *Handler) AddServicePort(ctx context.Context, req *connect.Request[dockw
 // editing says what an edit of a service is for, and what to say if its plan
 // would do nothing.
 type editing struct {
-	summary   string
-	ifNothing error
-	pull      bool
-	run       bool
-	note      revision.Note
+	summary        string
+	summaryMessage *dockwellv1.ChangeSummary
+	ifNothing      error
+	pull           bool
+	run            bool
+	note           revision.Note
 }
 
 // edit plans a change to one service's container, read as it stands on the
@@ -695,7 +703,7 @@ func (h *Handler) editService(ctx context.Context, named, project, environment s
 	c, err := h.changes.Propose(ctx, did.summary, []*dockwellv1.Edit{{
 		Resource: resourcepb.Ref(ref),
 		Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: spec}},
-	}}, nil, changes.Also{Base: r.Revision, IfNothing: did.ifNothing, Pull: did.pull, Run: did.run, Notes: notes, Intent: intent})
+	}}, nil, changes.Also{SummaryMessage: did.summaryMessage, Base: r.Revision, IfNothing: did.ifNothing, Pull: did.pull, Run: did.run, Notes: notes, Intent: intent})
 	if err != nil && intent.DeployOrigin != nil {
 		// A concurrent caller can finish applying before this caller plans.
 		if existing, readErr := h.existingCIDeploy(ctx, r.ID, intent.DeployOrigin); readErr == nil && existing != nil {

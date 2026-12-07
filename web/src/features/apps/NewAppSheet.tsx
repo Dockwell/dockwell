@@ -7,6 +7,7 @@ import {
   type Change,
   ChangeService,
   ChangeState,
+  ChangeSummaryKind,
   type CheckComposeResponse,
   ComposeService,
   Connection,
@@ -518,7 +519,7 @@ export function NewAppSheet({
       try {
         const count = check.data?.services.length ?? 0;
         const res = await composer.importCompose({
-          summary: projectName ? t`Run ${projectName} from a Compose file` : t`Run a Compose file`,
+          summary: projectName ? `Run ${projectName} from a Compose file` : "Run a Compose file",
           project: projectName,
           compose: file,
           environment: choosesEnvironment ? scope : "",
@@ -556,10 +557,16 @@ export function NewAppSheet({
       const res = await changes.proposeChange({
         summary:
           source === "git"
-            ? t`Build ${repository} as ${name}`
+            ? `Build ${repository} as ${name}`
             : source === "folder"
-              ? t`Run ${name} from ${path}`
-              : t`Run ${wanted} as ${name}`,
+              ? `Run ${name} from ${path}`
+              : `Run ${wanted} as ${name}`,
+        summaryMessage:
+          source === "git"
+            ? { kind: ChangeSummaryKind.BUILD_APP, parts: { repository, name } }
+            : source === "folder"
+              ? { kind: ChangeSummaryKind.RUN_FOLDER, parts: { name, path } }
+              : { kind: ChangeSummaryKind.RUN_IMAGE, parts: { image: wanted, name } },
         edits: appEdits(
           source === "folder" ? { ...shown, mounts: [] } : shown,
           name,

@@ -147,6 +147,9 @@ func testABackupRestoresThroughAPlan(t *testing.T, backend store.Backend) {
 		t.Fatal(err)
 	}
 	ch := planned.Msg.GetChange()
+	if got := ch.GetSummary(); got != "Restore data" {
+		t.Errorf("restore summary = %q, want %q", got, "Restore data")
+	}
 	if !ch.GetPlan().GetDestructive() {
 		t.Error("a restore doesn't say it destroys data")
 	}

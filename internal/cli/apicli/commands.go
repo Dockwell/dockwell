@@ -18,6 +18,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/resource"
 	servicekind "github.com/dockwell/dockwell/internal/resource/service"
 )
@@ -396,60 +397,37 @@ func holdsOthers(kind resource.Kind) bool {
 	return kind == "project" || kind == "environment"
 }
 
-// productNouns are what the panel calls a kind, where that isn't its own name, so a
-// change's title reads as the rail does: an app, not a service (#796).
-var productNouns = map[resource.Kind]string{
-	"updates.schedule": "automatic update schedule",
-	"service":          "app",
-	"route":            "domain",
-	"alert.check":      "uptime check",
-	"alert.rule":       "alert rule",
-	"alert.channel":    "alert channel",
-	"dns.provider":     "DNS provider",
-}
-
-// deletes are the kinds the panel deletes, as it says of an app, a task, a volume or
-// a project; every other kind it removes, as a variable or a connection.
-var deletes = map[resource.Kind]bool{"service": true, "task": true, "volume": true, "project": true, "environment": true}
-
-// changeVerbs are the words a change's title starts with for each command.
-var changeVerbs = map[string]string{"create": "Add", "update": "Change", "delete": "Remove"}
-
 // changeSummary is what a change the CLI proposes is titled, unless --summary says
 // otherwise, in the words the panel titles the same change, so Activity reads one
 // way whichever made it (#796): "Run nginx:1.27 as web", "Send git.example.com to
 // gitea", "Run backup on a schedule", "Change the app web", "Delete the task backup",
 // "Remove the variable LOG_LEVEL".
-func changeSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) string {
+func changeSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) (string, *dockwellv1.ChangeSummary) {
+	message := resourceSummary(verb, kind, name, spec)
+	return changesummary.English(message), message
+}
+
+func resourceSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) *dockwellv1.ChangeSummary {
 	if verb == "create" {
 		switch {
 		case spec.GetService().GetApp().GetImage() != "":
-			return "Run " + spec.GetService().GetApp().GetImage() + " as " + name
+			return changesummary.New(changesummary.RunImage, map[string]string{"image": spec.GetService().GetApp().GetImage(), "name": name})
 		case spec.GetRoute().GetDomain() != "" && spec.GetRoute().GetService() != "":
-			return "Send " + spec.GetRoute().GetDomain() + " to " + spec.GetRoute().GetService()
+			return changesummary.New(changesummary.RouteDomain, map[string]string{"domain": spec.GetRoute().GetDomain(), "service": spec.GetRoute().GetService()})
 		case kind == "task":
-			return "Run " + name + " on a schedule"
+			return changesummary.New(changesummary.RunScheduledTask, map[string]string{"name": name})
+		case kind == "dns.provider":
+			return changesummary.New(changesummary.AddDNSProvider, map[string]string{"name": name})
 		}
 	}
-	start := cmp.Or(changeVerbs[verb], capitalize(verb))
-	if verb == "delete" && deletes[kind] {
-		start = "Delete"
-		if kind == "service" {
-			// As the panel's Delete says of an app: by its name alone.
-			return start + " " + name
-		}
-	}
-	if d := spec.GetRoute().GetDomain(); d != "" {
-		return start + " the domain " + d
-	}
-	return start + " the " + ChangeNoun(kind) + " " + name
+	return changesummary.New(changesummary.ResourceAction, map[string]string{"verb": verb, "kind": string(kind), "name": cmp.Or(spec.GetRoute().GetDomain(), name)})
 }
 
 // ChangeNoun is what a change's title calls a kind, as changeSummary words it: the
 // panel's name for it where it has one, else its own in words. The panel words each
 // in the reader's language, and a test holds it to every kind there is (#1049).
 func ChangeNoun(kind resource.Kind) string {
-	return cmp.Or(productNouns[kind], kindWords(kind))
+	return changesummary.ProductNoun(kind)
 }
 
 // kindVerbs are the commands for a kind of resource.
@@ -505,7 +483,8 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 		}
 		where := scopeFlags(cmd, t.Level(), what, unplaced)
 		var summary string
-		cmd.Flags().StringVar(&summary, "summary", "", "what the change is for, in your words, for the timeline; defaults to what the command does, such as \""+changeSummary(v.verb, kind, "web", nil)+"\"")
+		example, _ := changeSummary(v.verb, kind, "web", nil)
+		cmd.Flags().StringVar(&summary, "summary", "", "what the change is for, in your words, for the timeline; defaults to what the command does, such as \""+example+"\"")
 		cmd.Flags().BoolVarP(&o.yes, "yes", "y", false, "apply without asking")
 		cmd.Flags().BoolVar(&o.planOnly, "plan-only", false, "show the plan and leave it planned, without applying it")
 		var b *binding
@@ -547,10 +526,12 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 				edit.Spec = spec
 			}
 			where.apply(edit)
-			if summary == "" && kind != "updates.schedule" {
-				summary = changeSummary(verb, kind, name, edit.GetSpec())
+			text := summary
+			var message *dockwellv1.ChangeSummary
+			if text == "" && kind != "updates.schedule" {
+				text, message = changeSummary(verb, kind, name, edit.GetSpec())
 			}
-			req := &dockwellv1.ProposeChangeRequest{Summary: summary, Edits: []*dockwellv1.Edit{edit}}
+			req := &dockwellv1.ProposeChangeRequest{Summary: text, SummaryMessage: message, Edits: []*dockwellv1.Edit{edit}}
 			r := &runner{env: env, opts: o, command: cmd.CommandPath(), choiceFlag: where.flagFor}
 			if keepsEnv {
 				if err := r.keepOwnEnv(cmd.Context(), edit, removeEnv); err != nil {

@@ -467,6 +467,12 @@ paths:
                      addresses.
                   schema:
                     type: string
+                - name: includeDisplayData
+                  in: query
+                  description: Include message data for localizing text in the panel.
+                    Leave unset for exports.
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -13685,6 +13691,46 @@ components:
                         Whether no channel took its newest message: each one it went to refused it,
                          or couldn't be reached, at least once and never took it since. Unset while
                          its first tries are still going, and where nothing went (sent_time unset).
+                builtInRule:
+                    enum:
+                        - CONDITION_UNSPECIFIED
+                        - CONDITION_SERVICE_DOWN
+                        - CONDITION_SERVER_UNREACHABLE
+                        - CONDITION_DISK_FULL
+                        - CONDITION_MEMORY_HIGH
+                        - CONDITION_CERTIFICATE_EXPIRING
+                        - CONDITION_CERTIFICATE_FAILED
+                        - CONDITION_BACKUP_FAILED
+                        - CONDITION_BACKUP_LATE
+                        - CONDITION_CHANGE_FAILED
+                        - CONDITION_CHECK_DOWN
+                        - CONDITION_RESTORE_DRILL_FAILED
+                        - CONDITION_RESTORE_DRILL_LATE
+                        - CONDITION_CATALOG_SOURCE_STUCK
+                        - CONDITION_UPDATE_AVAILABLE
+                        - CONDITION_DOMAIN_UNPUBLISHED
+                        - CONDITION_DATABASE_REPLICA
+                    type: string
+                    description: The built-in rule's condition, or unset for a rule
+                        named by a person.
+                    format: enum
+                ruleThreshold:
+                    type: integer
+                    description: The threshold used to word the built-in rule at the
+                        time of firing.
+                    format: uint32
+                checkTimeout:
+                    pattern: ^-?(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,9})?s$
+                    type: string
+                    description: Why the check failed, apart, when it timed out.
+                checkFailures:
+                    type: integer
+                    format: uint32
+                subjectSummaryMessage:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: The failed change's summary message, for the panel's
+                        alert title.
             description: |-
                 Alert is one rule holding for one thing, such as a server's disk, from when
                  it fired until it resolved.
@@ -13892,6 +13938,11 @@ components:
                     description: |-
                         True for a run that didn't start, as every slot for runs was taken: it says
                          nothing of the address, and counts neither as up nor as a failure.
+                timeout:
+                    pattern: ^-?(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,9})?s$
+                    type: string
+                    description: Present when the failure was a timeout. The duration
+                        is the allowed wait.
             description: AlertCheckRun is one run of a check.
         AlertDelivery:
             type: object
@@ -14129,6 +14180,29 @@ components:
                     type: boolean
                     description: Whether Dockwell made it, as one of an install's
                         first rules.
+                titleKind:
+                    enum:
+                        - CONDITION_UNSPECIFIED
+                        - CONDITION_SERVICE_DOWN
+                        - CONDITION_SERVER_UNREACHABLE
+                        - CONDITION_DISK_FULL
+                        - CONDITION_MEMORY_HIGH
+                        - CONDITION_CERTIFICATE_EXPIRING
+                        - CONDITION_CERTIFICATE_FAILED
+                        - CONDITION_BACKUP_FAILED
+                        - CONDITION_BACKUP_LATE
+                        - CONDITION_CHANGE_FAILED
+                        - CONDITION_CHECK_DOWN
+                        - CONDITION_RESTORE_DRILL_FAILED
+                        - CONDITION_RESTORE_DRILL_LATE
+                        - CONDITION_CATALOG_SOURCE_STUCK
+                        - CONDITION_UPDATE_AVAILABLE
+                        - CONDITION_DOMAIN_UNPUBLISHED
+                        - CONDITION_DATABASE_REPLICA
+                    type: string
+                    description: Message ID for the condition's title, independent
+                        of the rule's name.
+                    format: enum
             description: AlertRuleInfo is a rule, as it stands, with what it's doing
                 now.
         AlertSlack:
@@ -17181,6 +17255,11 @@ components:
                         How a fleet action went, in brief, for ListChanges with fleet_actions, which
                          sends this instead of each step: GetChange has the steps (ADR 0130). Numbered
                          in the block fleet actions hold, 150 to 159.
+                summaryMessage:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: Message data for a summary generated by Dockwell,
+                        when available.
             description: |-
                 Change is one action's worth of edits to managed resources: planned,
                  then applied, failed or discarded.
@@ -17351,6 +17430,52 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: ChangeServiceRuntimeResponse carries the planned change.
+        ChangeSummary:
+            type: object
+            properties:
+                kind:
+                    enum:
+                        - CHANGE_SUMMARY_KIND_UNSPECIFIED
+                        - CHANGE_SUMMARY_KIND_BUILD_APP
+                        - CHANGE_SUMMARY_KIND_RUN_IMAGE
+                        - CHANGE_SUMMARY_KIND_RUN_FOLDER
+                        - CHANGE_SUMMARY_KIND_INSTALL_APP
+                        - CHANGE_SUMMARY_KIND_ROUTE_DOMAIN
+                        - CHANGE_SUMMARY_KIND_ROUTE_FOLLOWED_DOMAIN
+                        - CHANGE_SUMMARY_KIND_REDIRECT_DOMAIN
+                        - CHANGE_SUMMARY_KIND_ADD_DNS_PROVIDER
+                        - CHANGE_SUMMARY_KIND_RUN_COMPOSE
+                        - CHANGE_SUMMARY_KIND_RUN_COMPOSE_FILE
+                        - CHANGE_SUMMARY_KIND_DEPLOY_APP
+                        - CHANGE_SUMMARY_KIND_RUN_SCHEDULED_TASK
+                        - CHANGE_SUMMARY_KIND_SETUP_DEFAULTS
+                        - CHANGE_SUMMARY_KIND_CHANGE_AUTOMATIC_UPDATES
+                        - CHANGE_SUMMARY_KIND_REVERT_TO_REVISION
+                        - CHANGE_SUMMARY_KIND_KEEP_OUTSIDE_CHANGES
+                        - CHANGE_SUMMARY_KIND_MOVE_APP
+                        - CHANGE_SUMMARY_KIND_ADD_CATALOG_COMPANION
+                        - CHANGE_SUMMARY_KIND_SETUP_ALERT_RULES
+                        - CHANGE_SUMMARY_KIND_RESOURCE_ACTION
+                        - CHANGE_SUMMARY_KIND_UPDATE_COMPOSE
+                        - CHANGE_SUMMARY_KIND_REMOVE_CATALOG_COMPANION
+                        - CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_VERSION
+                        - CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE
+                        - CHANGE_SUMMARY_KIND_UNDO
+                        - CHANGE_SUMMARY_KIND_ROLL_BACK
+                    type: string
+                    format: enum
+                parts:
+                    type: object
+                    additionalProperties:
+                        type: string
+                inner:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: The original summary's message, when this change
+                        undoes or rolls it back.
+            description: |-
+                ChangeSummary identifies a Dockwell-generated sentence and its named values.
+                 Readers that don't know the kind use the accompanying summary string.
         CheckCatalogSourceRequest:
             type: object
             properties:
@@ -24880,6 +25005,11 @@ components:
                     description: |-
                         Who had the alert before, on an acknowledgement that took it over from
                          someone. Unset otherwise.
+                subjectSummaryMessage:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: The failed change's summary message, for the panel's
+                        alert title.
             description: |-
                 EventAlert is an alert that fired or resolved, or a mute of a rule or a
                  server that began or ended. Its subject is what the alert is about, and its
@@ -25427,6 +25557,11 @@ components:
                         For service.value_reveal, which of the service's own environment variables
                          was revealed, by name; never its value. Numbered apart, as open work adds to
                          this message.
+                localAccess:
+                    allOf:
+                        - $ref: '#/components/schemas/LocalAccess'
+                    description: Present when the subject is a token made for local
+                        CLI access.
             description: EventSubject names what an event is about.
         EventTaskRun:
             type: object
@@ -29151,6 +29286,8 @@ components:
                 resourceName:
                     type: string
                     description: The name of the resource this revision belongs to.
+                summaryMessage:
+                    $ref: '#/components/schemas/ChangeSummary'
             description: IncidentChange is a change that affected the alert's app
                 or server.
         IncidentLog:
@@ -29435,6 +29572,15 @@ components:
                          input takes it. Every other port answers on the server alone, 127.0.0.1, and
                          a person approves a public one in the plan. See
                          docs/adr/0101-a-port-a-catalog-app-publishes-to-everyone-on-purpose.md.
+                labelKey:
+                    type: string
+                    description: |-
+                        Optional message key for a label generated by Dockwell. Readers that do
+                         not know it use label.
+                labelSubject:
+                    type: string
+                    description: The source's own label, to insert into the named
+                        port template.
             description: |-
                 Input is one thing an entry needs to know to install, named by the ${NAME}
                  its Compose file uses.
@@ -31225,6 +31371,10 @@ components:
                     type: string
                     description: What the token may do.
                     format: enum
+                host:
+                    type: string
+                    description: Hostname used in the generated token name, empty
+                        if it was unavailable.
             description: |-
                 LocalAccess is how the CLI came by a token on the control server, by
                  reading the control plane's data directory, without signing in.
@@ -35820,6 +35970,12 @@ components:
                         Leave out the backup that comes first when a database moves to a release
                          its data can't come back from, such as MongoDB raising its feature
                          compatibility version (ADR 0038). The plan says so.
+                summaryMessage:
+                    allOf:
+                        - $ref: '#/components/schemas/ChangeSummary'
+                    description: |-
+                        Optional message data for a summary generated by the client. The summary
+                         above is still required and is the fallback for older readers.
             description: ProposeChangeRequest is a set of edits to plan together.
         ProposeChangeResponse:
             type: object
@@ -43018,6 +43174,9 @@ components:
                         Normalized HTTPS repository URL this deploy token may report CI deploy
                          status to. Empty disables commit/check-run reporting for deploys made by
                          this token.
+                localHost:
+                    type: string
+                    description: Present for a token made for local CLI access.
             description: Token is an API token, without its secret.
         TokenProject:
             type: object

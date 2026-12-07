@@ -776,6 +776,7 @@ export function EventTimeline({
 }) {
   const { t } = useLingui();
   const describe = useDescribe();
+  const actorWords = useActorWords();
   const time = useTimeWords();
   const meta = useMeta();
   const sheet = useChangeSheet();
@@ -806,7 +807,7 @@ export function EventTimeline({
       ) : (
         d.title
       ),
-      actor: event.actor?.name ?? "",
+      actor: event.actor ? actorWords(event.actor).name : "",
       // A timeline's line under the title is one run of text, so its parts are joined.
       meta: (({ look, parts }) =>
         [...(look ? [look.word] : []), ...parts, ...foldedParts(folded?.get(event.id), t`Alert opened`)].join(" · "))(

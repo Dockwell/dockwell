@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -32,6 +33,22 @@ var later = map[string]string{
 	"update-available":     "alerts.defaults.update-available",
 	"catalog-source-stuck": "alerts.defaults.catalog-source-stuck",
 	"database-replica":     "alerts.defaults.database-replica",
+}
+
+var defaultRuleNames = func() map[string]bool {
+	names := make(map[string]bool)
+	for _, d := range alert.Defaults() {
+		names[d.Name] = true
+	}
+	return names
+}()
+
+// isBuiltIn checks who created this rule. A person can reuse a default's name.
+func isBuiltIn(ctx context.Context, tx *store.Tx, ruleID, name string) (bool, error) {
+	if !defaultRuleNames[name] {
+		return false, nil
+	}
+	return tx.ResourceCreatedBy(ctx, ruleID, revision.SystemActor, DefaultsSummary)
 }
 
 // MakeDefaults makes an install's first rules, one for each condition, as
@@ -87,7 +104,7 @@ func (e *Evaluator) MakeDefaults(ctx context.Context) error {
 		}
 	}
 	if len(edits) > 0 {
-		plan, err := e.Engine.Propose(ctx, revision.Proposal{Summary: DefaultsSummary, Actor: revision.SystemActor, Via: revision.ViaAutomatic, Edits: edits})
+		plan, err := e.Engine.Propose(ctx, revision.Proposal{Summary: DefaultsSummary, SummaryMessage: changesummary.New(changesummary.SetupAlertRules, nil), Actor: revision.SystemActor, Via: revision.ViaAutomatic, Edits: edits})
 		if err != nil {
 			return fmt.Errorf("can't plan the first alert rules: %w", err)
 		}

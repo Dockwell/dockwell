@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/scope"
@@ -51,8 +52,9 @@ func Setup(ctx context.Context, db *store.DB, logger *slog.Logger) (bool, error)
 			{Kind: string(scope.EnvironmentKind), Scope: projectID, Name: scope.DefaultEnvironment, ID: id.New(id.Environment), Spec: environment},
 		}
 		items := make([]item, len(revs))
+		words := changesummary.New(changesummary.SetupDefaults, nil)
 		c := store.Change{
-			ID: id.New(id.Change), Summary: "Set up the default project and environment", Actor: SystemActor,
+			ID: id.New(id.Change), Summary: changesummary.English(words), Actor: SystemActor,
 			State: store.ChangePlanned, CreatedAt: now, ProposedVia: ViaAutomatic,
 		}
 		specs := []proto.Message{&resourcev1.Project{}, first}
@@ -67,6 +69,7 @@ func Setup(ctx context.Context, db *store.DB, logger *slog.Logger) (bool, error)
 			return err
 		}
 		plan.Change, plan.Summary = c.ID, c.Summary
+		plan.SummaryMessage = words
 		if c.Plan, err = json.Marshal(plan); err != nil {
 			return err
 		}

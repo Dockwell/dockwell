@@ -258,8 +258,9 @@ func (m Message) payload() payload {
 			}
 		}
 		var facts *Facts
-		if f := ReadFacts(a.Facts); f != (Facts{}) {
-			facts = &f
+		out := ReadFacts(a.Facts).public()
+		if out != (Facts{}) {
+			facts = &out
 		}
 		p.Alerts = append(p.Alerts, payloadAlert{
 			ID: a.ID, Status: status, Title: a.Title, Detail: detail, Facts: facts, Ended: a.Ended, ServerID: a.ServerID, Subject: a.SubjectID, Name: a.SubjectName,

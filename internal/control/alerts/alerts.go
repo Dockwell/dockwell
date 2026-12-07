@@ -19,6 +19,7 @@ import (
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -100,6 +101,11 @@ func alertOf(a store.Alert, serverName string, mutes []store.AlertMute, names ac
 	}
 	facts := ReadFacts(a.Facts)
 	out.Variant, out.Where, out.Value = facts.Variant, facts.Where, facts.Value
+	out.BuiltInRule, out.RuleThreshold = facts.RuleKind, facts.RuleThreshold
+	out.SubjectSummaryMessage = facts.SubjectSummary
+	if facts.CheckTimeout > 0 {
+		out.CheckTimeout, out.CheckFailures = durationpb.New(facts.CheckTimeout), facts.CheckFailures
+	}
 	if a.Ended == replicaFenceRetired {
 		out.Variant, out.Detail = a.Ended, ended(a)
 	}
@@ -234,10 +240,6 @@ func serverNames(ctx context.Context, tx *store.Tx) (map[string]string, error) {
 // ListAlertRules returns every rule, with what it's doing now.
 func (h *Handler) ListAlertRules(ctx context.Context, _ *connect.Request[dockwellv1.ListAlertRulesRequest]) (*connect.Response[dockwellv1.ListAlertRulesResponse], error) {
 	now := h.eval.now()
-	builtIn := map[string]bool{}
-	for _, d := range alert.Defaults() {
-		builtIn[d.Name] = true
-	}
 	res := &dockwellv1.ListAlertRulesResponse{}
 	err := h.db.View(ctx, func(tx *store.Tx) error {
 		rules, err := readRules(ctx, tx, h.eval.Keeper)
@@ -253,8 +255,13 @@ func (h *Handler) ListAlertRules(ctx context.Context, _ *connect.Request[dockwel
 			return err
 		}
 		for _, r := range rules {
+			builtIn, err := isBuiltIn(ctx, tx, r.id, r.name)
+			if err != nil {
+				return err
+			}
 			info := &dockwellv1.AlertRuleInfo{
-				Id: r.id, Name: r.name, Spec: r.spec, Title: alert.Title(r.spec), Expression: alert.Expression(r.spec), BuiltIn: builtIn[r.name],
+				Id: r.id, Name: r.name, Spec: r.spec, Title: alert.Title(r.spec),
+				TitleKind: r.spec.GetCondition(), Expression: alert.Expression(r.spec), BuiltIn: builtIn,
 			}
 			if f, ok := fired[r.id]; ok {
 				info.Firing = int32(f.Open) //nolint:gosec // as many as are open
@@ -728,7 +735,7 @@ func recordSeen(ctx context.Context, tx *store.Tx, action string, a store.Alert,
 	opened := a.OpenedAt
 	detail, err := json.Marshal(Told{
 		ID: a.ID, Rule: a.RuleName, Severity: a.Severity, Condition: a.Condition, Title: a.Title,
-		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts), ServerID: a.ServerID, Path: a.Path, OpenedAt: &opened,
+		SubjectName: a.SubjectName, Facts: ReadFacts(a.Facts).public(), ServerID: a.ServerID, Path: a.Path, OpenedAt: &opened,
 		TakenFrom: takenFrom,
 	})
 	if err != nil {

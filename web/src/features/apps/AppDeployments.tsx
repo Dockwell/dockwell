@@ -40,6 +40,7 @@ import { Fragment, isValidElement, type ReactNode, useCallback, useEffect, useMe
 
 import { formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
+import { summaryMessageText } from "../activity/summaryMessage";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { DeploySource } from "../changes/DeploySource";
@@ -761,7 +762,7 @@ function CreatedWith({ rev }: { rev: ServiceRevision }) {
 
 /** What a revision did and how it went. */
 function RevisionBody({ rev, onBuildEnded }: { rev: ServiceRevision; onBuildEnded: () => void }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const { service } = useApp();
   const appName = nameOf(service);
   const appWords = useAppWords();
@@ -790,7 +791,7 @@ function RevisionBody({ rev, onBuildEnded }: { rev: ServiceRevision; onBuildEnde
         return words.intent({ ...intent, image: shortImage(bareImage(intent.image)) }, "plan");
       }
     }
-    return c.summary;
+    return c.summaryMessage ? summaryMessageText(c.summaryMessage, c.summary, i18n) : c.summary;
   };
   const when = rev.createTime ? timestampDate(rev.createTime) : new Date(0);
   return (

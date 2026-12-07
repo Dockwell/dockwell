@@ -19,6 +19,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
+	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/compose"
 )
 
@@ -1156,7 +1157,7 @@ func inputsOf(fields []Field, renames map[string]string, root *yaml.Node) []*cat
 			in.Type = catalogv1.InputType_INPUT_TYPE_TEXT
 		case f.Kind == Port:
 			in.Type = catalogv1.InputType_INPUT_TYPE_PORT
-			in.Label = portLabel(in.GetLabel(), f.Web)
+			in.Label, in.LabelKey, in.LabelSubject = portLabel(in.GetLabel(), f.Web)
 			in.Hint = "Only this server reaches it."
 			if f.Web {
 				in.Hint += " To reach it from elsewhere, add a domain once it runs."
@@ -1219,12 +1220,12 @@ func publishedVars(root *yaml.Node) map[string]bool {
 }
 
 // portLabel says a port is on this server, as every entry's form does.
-func portLabel(label string, web bool) string {
+func portLabel(label string, web bool) (text, key, subject string) {
 	if web || label == "" || strings.EqualFold(label, "port") {
-		return "Port on this server"
+		return "Port on this server", catalog.PortLabelKey, ""
 	}
 	label = strings.TrimSuffix(strings.TrimSuffix(label, " port"), " Port")
-	return label + " port on this server"
+	return label + " port on this server", catalog.NamedPortLabelKey, label
 }
 
 // sentenceCase writes a title-cased label as a sentence is, leaving an acronym or
