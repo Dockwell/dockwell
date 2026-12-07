@@ -109,8 +109,12 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 		if c.InspectPeers {
 			fmt.Printf("%s listens on UDP %d with %d peers\n", device.Name, device.ListenPort, len(device.Peers))
 			for _, peer := range device.Peers {
-				fmt.Printf("peer %s endpoint=%v allowed_ips=%v handshake=%t rx_bytes=%d tx_bytes=%d\n",
-					peer.PublicKey, peer.Endpoint, peer.AllowedIPs, !peer.LastHandshakeTime.IsZero(), peer.ReceiveBytes, peer.TransmitBytes)
+				age := "never"
+				if !peer.LastHandshakeTime.IsZero() {
+					age = time.Since(peer.LastHandshakeTime).Round(time.Millisecond).String() + " ago"
+				}
+				fmt.Printf("peer %s endpoint=%v allowed_ips=%v handshake=%t last_handshake=%s rx_bytes=%d tx_bytes=%d\n",
+					peer.PublicKey, peer.Endpoint, peer.AllowedIPs, !peer.LastHandshakeTime.IsZero(), age, peer.ReceiveBytes, peer.TransmitBytes)
 			}
 			return
 		}
