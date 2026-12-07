@@ -242,6 +242,77 @@ func (FirewallToolKind) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{2}
 }
 
+// UfwRefusalReason names a condition that prevents a safe takeover.
+type UfwRefusalReason int32
+
+const (
+	UfwRefusalReason_UFW_REFUSAL_REASON_UNSPECIFIED       UfwRefusalReason = 0
+	UfwRefusalReason_UFW_REFUSAL_REASON_UNAVAILABLE       UfwRefusalReason = 1
+	UfwRefusalReason_UFW_REFUSAL_REASON_BOOT              UfwRefusalReason = 2
+	UfwRefusalReason_UFW_REFUSAL_REASON_EXISTING_SETTINGS UfwRefusalReason = 3
+	UfwRefusalReason_UFW_REFUSAL_REASON_WAITING           UfwRefusalReason = 4
+	UfwRefusalReason_UFW_REFUSAL_REASON_DOCKER            UfwRefusalReason = 5
+	UfwRefusalReason_UFW_REFUSAL_REASON_RULE              UfwRefusalReason = 6
+	UfwRefusalReason_UFW_REFUSAL_REASON_DEFAULTS          UfwRefusalReason = 7
+	UfwRefusalReason_UFW_REFUSAL_REASON_SSH               UfwRefusalReason = 8
+	UfwRefusalReason_UFW_REFUSAL_REASON_POLICY            UfwRefusalReason = 9
+)
+
+// Enum value maps for UfwRefusalReason.
+var (
+	UfwRefusalReason_name = map[int32]string{
+		0: "UFW_REFUSAL_REASON_UNSPECIFIED",
+		1: "UFW_REFUSAL_REASON_UNAVAILABLE",
+		2: "UFW_REFUSAL_REASON_BOOT",
+		3: "UFW_REFUSAL_REASON_EXISTING_SETTINGS",
+		4: "UFW_REFUSAL_REASON_WAITING",
+		5: "UFW_REFUSAL_REASON_DOCKER",
+		6: "UFW_REFUSAL_REASON_RULE",
+		7: "UFW_REFUSAL_REASON_DEFAULTS",
+		8: "UFW_REFUSAL_REASON_SSH",
+		9: "UFW_REFUSAL_REASON_POLICY",
+	}
+	UfwRefusalReason_value = map[string]int32{
+		"UFW_REFUSAL_REASON_UNSPECIFIED":       0,
+		"UFW_REFUSAL_REASON_UNAVAILABLE":       1,
+		"UFW_REFUSAL_REASON_BOOT":              2,
+		"UFW_REFUSAL_REASON_EXISTING_SETTINGS": 3,
+		"UFW_REFUSAL_REASON_WAITING":           4,
+		"UFW_REFUSAL_REASON_DOCKER":            5,
+		"UFW_REFUSAL_REASON_RULE":              6,
+		"UFW_REFUSAL_REASON_DEFAULTS":          7,
+		"UFW_REFUSAL_REASON_SSH":               8,
+		"UFW_REFUSAL_REASON_POLICY":            9,
+	}
+)
+
+func (x UfwRefusalReason) Enum() *UfwRefusalReason {
+	p := new(UfwRefusalReason)
+	*p = x
+	return p
+}
+
+func (x UfwRefusalReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UfwRefusalReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_firewall_proto_enumTypes[3].Descriptor()
+}
+
+func (UfwRefusalReason) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_firewall_proto_enumTypes[3]
+}
+
+func (x UfwRefusalReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UfwRefusalReason.Descriptor instead.
+func (UfwRefusalReason) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{3}
+}
+
 // FirewallVerdict is what a rule, or a firewall's default, does with traffic.
 type FirewallVerdict int32
 
@@ -286,11 +357,11 @@ func (x FirewallVerdict) String() string {
 }
 
 func (FirewallVerdict) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[3].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[4].Descriptor()
 }
 
 func (FirewallVerdict) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[3]
+	return &file_dockwell_v1_firewall_proto_enumTypes[4]
 }
 
 func (x FirewallVerdict) Number() protoreflect.EnumNumber {
@@ -299,7 +370,7 @@ func (x FirewallVerdict) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FirewallVerdict.Descriptor instead.
 func (FirewallVerdict) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{3}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{4}
 }
 
 // SshAnswer is yes or no, or neither when Dockwell can't tell.
@@ -337,11 +408,11 @@ func (x SshAnswer) String() string {
 }
 
 func (SshAnswer) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[4].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[5].Descriptor()
 }
 
 func (SshAnswer) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[4]
+	return &file_dockwell_v1_firewall_proto_enumTypes[5]
 }
 
 func (x SshAnswer) Number() protoreflect.EnumNumber {
@@ -350,7 +421,7 @@ func (x SshAnswer) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SshAnswer.Descriptor instead.
 func (SshAnswer) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{4}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{5}
 }
 
 // SshLoaded is what Dockwell can say against the values: never that the sshd
@@ -409,11 +480,11 @@ func (x SshLoaded) String() string {
 }
 
 func (SshLoaded) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[5].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[6].Descriptor()
 }
 
 func (SshLoaded) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[5]
+	return &file_dockwell_v1_firewall_proto_enumTypes[6]
 }
 
 func (x SshLoaded) Number() protoreflect.EnumNumber {
@@ -422,7 +493,7 @@ func (x SshLoaded) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SshLoaded.Descriptor instead.
 func (SshLoaded) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{5}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{6}
 }
 
 // SshRootLogin is whether root may sign in over SSH, and how (PermitRootLogin).
@@ -470,11 +541,11 @@ func (x SshRootLogin) String() string {
 }
 
 func (SshRootLogin) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[6].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[7].Descriptor()
 }
 
 func (SshRootLogin) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[6]
+	return &file_dockwell_v1_firewall_proto_enumTypes[7]
 }
 
 func (x SshRootLogin) Number() protoreflect.EnumNumber {
@@ -483,7 +554,7 @@ func (x SshRootLogin) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SshRootLogin.Descriptor instead.
 func (SshRootLogin) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{6}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{7}
 }
 
 // Fail2banState is whether fail2ban is there and running.
@@ -530,11 +601,11 @@ func (x Fail2BanState) String() string {
 }
 
 func (Fail2BanState) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[7].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[8].Descriptor()
 }
 
 func (Fail2BanState) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[7]
+	return &file_dockwell_v1_firewall_proto_enumTypes[8]
 }
 
 func (x Fail2BanState) Number() protoreflect.EnumNumber {
@@ -543,7 +614,7 @@ func (x Fail2BanState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Fail2BanState.Descriptor instead.
 func (Fail2BanState) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{8}
 }
 
 // GetServerFirewallRequest names a server.
@@ -1217,7 +1288,11 @@ type UfwTakeover struct {
 	// The allow rules as they would appear in a Dockwell change.
 	Rules []*DockwellFirewallRule `protobuf:"bytes,2,rep,name=rules,proto3" json:"rules,omitempty"`
 	// Identifies the live policy reviewed by the agent.
-	Evidence      string `protobuf:"bytes,3,opt,name=evidence,proto3" json:"evidence,omitempty"`
+	Evidence string `protobuf:"bytes,3,opt,name=evidence,proto3" json:"evidence,omitempty"`
+	// A reason the panel can word in the reader's language.
+	RefusalReason UfwRefusalReason `protobuf:"varint,4,opt,name=refusal_reason,json=refusalReason,proto3,enum=dockwell.v1.UfwRefusalReason" json:"refusal_reason,omitempty"`
+	// The first rule, starting at one in ufw's status listing.
+	RuleNumber    uint32 `protobuf:"varint,5,opt,name=rule_number,json=ruleNumber,proto3" json:"rule_number,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1271,6 +1346,20 @@ func (x *UfwTakeover) GetEvidence() string {
 		return x.Evidence
 	}
 	return ""
+}
+
+func (x *UfwTakeover) GetRefusalReason() UfwRefusalReason {
+	if x != nil {
+		return x.RefusalReason
+	}
+	return UfwRefusalReason_UFW_REFUSAL_REASON_UNSPECIFIED
+}
+
+func (x *UfwTakeover) GetRuleNumber() uint32 {
+	if x != nil {
+		return x.RuleNumber
+	}
+	return 0
 }
 
 // FirewallSeenRule is one rule of a firewall Dockwell didn't make.
@@ -3772,12 +3861,15 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\finput_policy\x18\f \x01(\x0e2\x1c.dockwell.v1.FirewallVerdictR\vinputPolicy\x12\x1f\n" +
 	"\vinput_rules\x18\r \x01(\rR\n" +
 	"inputRules\x12;\n" +
-	"\fufw_takeover\x18\x0e \x01(\v2\x18.dockwell.v1.UfwTakeoverR\vufwTakeover\"\x81\x01\n" +
+	"\fufw_takeover\x18\x0e \x01(\v2\x18.dockwell.v1.UfwTakeoverR\vufwTakeover\"\xe8\x01\n" +
 	"\vUfwTakeover\x12\x1d\n" +
 	"\n" +
 	"blocked_by\x18\x01 \x01(\tR\tblockedBy\x127\n" +
 	"\x05rules\x18\x02 \x03(\v2!.dockwell.v1.DockwellFirewallRuleR\x05rules\x12\x1a\n" +
-	"\bevidence\x18\x03 \x01(\tR\bevidence\"\xf6\x01\n" +
+	"\bevidence\x18\x03 \x01(\tR\bevidence\x12D\n" +
+	"\x0erefusal_reason\x18\x04 \x01(\x0e2\x1d.dockwell.v1.UfwRefusalReasonR\rrefusalReason\x12\x1f\n" +
+	"\vrule_number\x18\x05 \x01(\rR\n" +
+	"ruleNumber\"\xf6\x01\n" +
 	"\x10FirewallSeenRule\x126\n" +
 	"\averdict\x18\x01 \x01(\x0e2\x1c.dockwell.v1.FirewallVerdictR\averdict\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\tR\x04port\x12\x16\n" +
@@ -3994,7 +4086,18 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\x1cFIREWALL_TOOL_KIND_FIREWALLD\x10\x02\x12\x1f\n" +
 	"\x1bFIREWALL_TOOL_KIND_NFTABLES\x10\x03\x12&\n" +
 	"\"FIREWALL_TOOL_KIND_IPTABLES_LEGACY\x10\x04\x12\x1f\n" +
-	"\x1bFIREWALL_TOOL_KIND_IPTABLES\x10\x05*\xa3\x01\n" +
+	"\x1bFIREWALL_TOOL_KIND_IPTABLES\x10\x05*\xd9\x02\n" +
+	"\x10UfwRefusalReason\x12\"\n" +
+	"\x1eUFW_REFUSAL_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eUFW_REFUSAL_REASON_UNAVAILABLE\x10\x01\x12\x1b\n" +
+	"\x17UFW_REFUSAL_REASON_BOOT\x10\x02\x12(\n" +
+	"$UFW_REFUSAL_REASON_EXISTING_SETTINGS\x10\x03\x12\x1e\n" +
+	"\x1aUFW_REFUSAL_REASON_WAITING\x10\x04\x12\x1d\n" +
+	"\x19UFW_REFUSAL_REASON_DOCKER\x10\x05\x12\x1b\n" +
+	"\x17UFW_REFUSAL_REASON_RULE\x10\x06\x12\x1f\n" +
+	"\x1bUFW_REFUSAL_REASON_DEFAULTS\x10\a\x12\x1a\n" +
+	"\x16UFW_REFUSAL_REASON_SSH\x10\b\x12\x1d\n" +
+	"\x19UFW_REFUSAL_REASON_POLICY\x10\t*\xa3\x01\n" +
 	"\x0fFirewallVerdict\x12 \n" +
 	"\x1cFIREWALL_VERDICT_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16FIREWALL_VERDICT_ALLOW\x10\x01\x12\x19\n" +
@@ -4063,138 +4166,140 @@ func file_dockwell_v1_firewall_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_firewall_proto_rawDescData
 }
 
-var file_dockwell_v1_firewall_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_dockwell_v1_firewall_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
 var file_dockwell_v1_firewall_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_dockwell_v1_firewall_proto_goTypes = []any{
 	(ListenerReachReason)(0),                   // 0: dockwell.v1.ListenerReachReason
 	(ListenerReach)(0),                         // 1: dockwell.v1.ListenerReach
 	(FirewallToolKind)(0),                      // 2: dockwell.v1.FirewallToolKind
-	(FirewallVerdict)(0),                       // 3: dockwell.v1.FirewallVerdict
-	(SshAnswer)(0),                             // 4: dockwell.v1.SshAnswer
-	(SshLoaded)(0),                             // 5: dockwell.v1.SshLoaded
-	(SshRootLogin)(0),                          // 6: dockwell.v1.SshRootLogin
-	(Fail2BanState)(0),                         // 7: dockwell.v1.Fail2banState
-	(*GetServerFirewallRequest)(nil),           // 8: dockwell.v1.GetServerFirewallRequest
-	(*GetServerFirewallResponse)(nil),          // 9: dockwell.v1.GetServerFirewallResponse
-	(*DockwellFirewallRule)(nil),               // 10: dockwell.v1.DockwellFirewallRule
-	(*ServerFirewall)(nil),                     // 11: dockwell.v1.ServerFirewall
-	(*DockwellTable)(nil),                      // 12: dockwell.v1.DockwellTable
-	(*HostListener)(nil),                       // 13: dockwell.v1.HostListener
-	(*FirewallTool)(nil),                       // 14: dockwell.v1.FirewallTool
-	(*UfwTakeover)(nil),                        // 15: dockwell.v1.UfwTakeover
-	(*FirewallSeenRule)(nil),                   // 16: dockwell.v1.FirewallSeenRule
-	(*PublishedPort)(nil),                      // 17: dockwell.v1.PublishedPort
-	(*GetServerSshRequest)(nil),                // 18: dockwell.v1.GetServerSshRequest
-	(*GetServerSshResponse)(nil),               // 19: dockwell.v1.GetServerSshResponse
-	(*ServerSsh)(nil),                          // 20: dockwell.v1.ServerSsh
-	(*SshProof)(nil),                           // 21: dockwell.v1.SshProof
-	(*SshSource)(nil),                          // 22: dockwell.v1.SshSource
-	(*SshMatch)(nil),                           // 23: dockwell.v1.SshMatch
-	(*GetServerFail2BanRequest)(nil),           // 24: dockwell.v1.GetServerFail2banRequest
-	(*GetServerFail2BanResponse)(nil),          // 25: dockwell.v1.GetServerFail2banResponse
-	(*ServerFail2Ban)(nil),                     // 26: dockwell.v1.ServerFail2ban
-	(*Fail2BanJail)(nil),                       // 27: dockwell.v1.Fail2banJail
-	(*SetFail2BanAddressBanRequest)(nil),       // 28: dockwell.v1.SetFail2banAddressBanRequest
-	(*SetFail2BanAddressBanResponse)(nil),      // 29: dockwell.v1.SetFail2banAddressBanResponse
-	(*Fail2BanBan)(nil),                        // 30: dockwell.v1.Fail2banBan
-	(*SshKey)(nil),                             // 31: dockwell.v1.SshKey
-	(*ListServerSshKeysRequest)(nil),           // 32: dockwell.v1.ListServerSshKeysRequest
-	(*ListServerSshKeysResponse)(nil),          // 33: dockwell.v1.ListServerSshKeysResponse
-	(*EditServerSshKeyRequest)(nil),            // 34: dockwell.v1.EditServerSshKeyRequest
-	(*EditServerSshKeyResponse)(nil),           // 35: dockwell.v1.EditServerSshKeyResponse
-	(*SshSession)(nil),                         // 36: dockwell.v1.SshSession
-	(*ListServerSshSessionsRequest)(nil),       // 37: dockwell.v1.ListServerSshSessionsRequest
-	(*ListServerSshSessionsResponse)(nil),      // 38: dockwell.v1.ListServerSshSessionsResponse
-	(*DisconnectServerSshSessionRequest)(nil),  // 39: dockwell.v1.DisconnectServerSshSessionRequest
-	(*DisconnectServerSshSessionResponse)(nil), // 40: dockwell.v1.DisconnectServerSshSessionResponse
-	(*SshLogin)(nil),                           // 41: dockwell.v1.SshLogin
-	(*SshLoginFailures)(nil),                   // 42: dockwell.v1.SshLoginFailures
-	(*ListServerSshLoginsRequest)(nil),         // 43: dockwell.v1.ListServerSshLoginsRequest
-	(*ListServerSshLoginsResponse)(nil),        // 44: dockwell.v1.ListServerSshLoginsResponse
-	(*BanServerSshAddressRequest)(nil),         // 45: dockwell.v1.BanServerSshAddressRequest
-	(*BanServerSshAddressResponse)(nil),        // 46: dockwell.v1.BanServerSshAddressResponse
-	(*v1alpha1.FirewallRule)(nil),              // 47: dockwell.resource.v1alpha1.FirewallRule
-	(*timestamppb.Timestamp)(nil),              // 48: google.protobuf.Timestamp
-	(*v1alpha1.FirewallPolicy)(nil),            // 49: dockwell.resource.v1alpha1.FirewallPolicy
-	(*v1alpha1.SshConfig)(nil),                 // 50: dockwell.resource.v1alpha1.SshConfig
-	(*durationpb.Duration)(nil),                // 51: google.protobuf.Duration
-	(*v1alpha1.Jail)(nil),                      // 52: dockwell.resource.v1alpha1.Jail
+	(UfwRefusalReason)(0),                      // 3: dockwell.v1.UfwRefusalReason
+	(FirewallVerdict)(0),                       // 4: dockwell.v1.FirewallVerdict
+	(SshAnswer)(0),                             // 5: dockwell.v1.SshAnswer
+	(SshLoaded)(0),                             // 6: dockwell.v1.SshLoaded
+	(SshRootLogin)(0),                          // 7: dockwell.v1.SshRootLogin
+	(Fail2BanState)(0),                         // 8: dockwell.v1.Fail2banState
+	(*GetServerFirewallRequest)(nil),           // 9: dockwell.v1.GetServerFirewallRequest
+	(*GetServerFirewallResponse)(nil),          // 10: dockwell.v1.GetServerFirewallResponse
+	(*DockwellFirewallRule)(nil),               // 11: dockwell.v1.DockwellFirewallRule
+	(*ServerFirewall)(nil),                     // 12: dockwell.v1.ServerFirewall
+	(*DockwellTable)(nil),                      // 13: dockwell.v1.DockwellTable
+	(*HostListener)(nil),                       // 14: dockwell.v1.HostListener
+	(*FirewallTool)(nil),                       // 15: dockwell.v1.FirewallTool
+	(*UfwTakeover)(nil),                        // 16: dockwell.v1.UfwTakeover
+	(*FirewallSeenRule)(nil),                   // 17: dockwell.v1.FirewallSeenRule
+	(*PublishedPort)(nil),                      // 18: dockwell.v1.PublishedPort
+	(*GetServerSshRequest)(nil),                // 19: dockwell.v1.GetServerSshRequest
+	(*GetServerSshResponse)(nil),               // 20: dockwell.v1.GetServerSshResponse
+	(*ServerSsh)(nil),                          // 21: dockwell.v1.ServerSsh
+	(*SshProof)(nil),                           // 22: dockwell.v1.SshProof
+	(*SshSource)(nil),                          // 23: dockwell.v1.SshSource
+	(*SshMatch)(nil),                           // 24: dockwell.v1.SshMatch
+	(*GetServerFail2BanRequest)(nil),           // 25: dockwell.v1.GetServerFail2banRequest
+	(*GetServerFail2BanResponse)(nil),          // 26: dockwell.v1.GetServerFail2banResponse
+	(*ServerFail2Ban)(nil),                     // 27: dockwell.v1.ServerFail2ban
+	(*Fail2BanJail)(nil),                       // 28: dockwell.v1.Fail2banJail
+	(*SetFail2BanAddressBanRequest)(nil),       // 29: dockwell.v1.SetFail2banAddressBanRequest
+	(*SetFail2BanAddressBanResponse)(nil),      // 30: dockwell.v1.SetFail2banAddressBanResponse
+	(*Fail2BanBan)(nil),                        // 31: dockwell.v1.Fail2banBan
+	(*SshKey)(nil),                             // 32: dockwell.v1.SshKey
+	(*ListServerSshKeysRequest)(nil),           // 33: dockwell.v1.ListServerSshKeysRequest
+	(*ListServerSshKeysResponse)(nil),          // 34: dockwell.v1.ListServerSshKeysResponse
+	(*EditServerSshKeyRequest)(nil),            // 35: dockwell.v1.EditServerSshKeyRequest
+	(*EditServerSshKeyResponse)(nil),           // 36: dockwell.v1.EditServerSshKeyResponse
+	(*SshSession)(nil),                         // 37: dockwell.v1.SshSession
+	(*ListServerSshSessionsRequest)(nil),       // 38: dockwell.v1.ListServerSshSessionsRequest
+	(*ListServerSshSessionsResponse)(nil),      // 39: dockwell.v1.ListServerSshSessionsResponse
+	(*DisconnectServerSshSessionRequest)(nil),  // 40: dockwell.v1.DisconnectServerSshSessionRequest
+	(*DisconnectServerSshSessionResponse)(nil), // 41: dockwell.v1.DisconnectServerSshSessionResponse
+	(*SshLogin)(nil),                           // 42: dockwell.v1.SshLogin
+	(*SshLoginFailures)(nil),                   // 43: dockwell.v1.SshLoginFailures
+	(*ListServerSshLoginsRequest)(nil),         // 44: dockwell.v1.ListServerSshLoginsRequest
+	(*ListServerSshLoginsResponse)(nil),        // 45: dockwell.v1.ListServerSshLoginsResponse
+	(*BanServerSshAddressRequest)(nil),         // 46: dockwell.v1.BanServerSshAddressRequest
+	(*BanServerSshAddressResponse)(nil),        // 47: dockwell.v1.BanServerSshAddressResponse
+	(*v1alpha1.FirewallRule)(nil),              // 48: dockwell.resource.v1alpha1.FirewallRule
+	(*timestamppb.Timestamp)(nil),              // 49: google.protobuf.Timestamp
+	(*v1alpha1.FirewallPolicy)(nil),            // 50: dockwell.resource.v1alpha1.FirewallPolicy
+	(*v1alpha1.SshConfig)(nil),                 // 51: dockwell.resource.v1alpha1.SshConfig
+	(*durationpb.Duration)(nil),                // 52: google.protobuf.Duration
+	(*v1alpha1.Jail)(nil),                      // 53: dockwell.resource.v1alpha1.Jail
 }
 var file_dockwell_v1_firewall_proto_depIdxs = []int32{
-	11, // 0: dockwell.v1.GetServerFirewallResponse.firewall:type_name -> dockwell.v1.ServerFirewall
-	47, // 1: dockwell.v1.DockwellFirewallRule.rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
-	48, // 2: dockwell.v1.ServerFirewall.time:type_name -> google.protobuf.Timestamp
-	14, // 3: dockwell.v1.ServerFirewall.tools:type_name -> dockwell.v1.FirewallTool
-	17, // 4: dockwell.v1.ServerFirewall.published:type_name -> dockwell.v1.PublishedPort
-	13, // 5: dockwell.v1.ServerFirewall.listening:type_name -> dockwell.v1.HostListener
-	12, // 6: dockwell.v1.ServerFirewall.dockwell:type_name -> dockwell.v1.DockwellTable
-	10, // 7: dockwell.v1.DockwellTable.rules:type_name -> dockwell.v1.DockwellFirewallRule
-	49, // 8: dockwell.v1.DockwellTable.policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
-	10, // 9: dockwell.v1.DockwellTable.waiting_rules:type_name -> dockwell.v1.DockwellFirewallRule
-	49, // 10: dockwell.v1.DockwellTable.waiting_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
+	12, // 0: dockwell.v1.GetServerFirewallResponse.firewall:type_name -> dockwell.v1.ServerFirewall
+	48, // 1: dockwell.v1.DockwellFirewallRule.rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
+	49, // 2: dockwell.v1.ServerFirewall.time:type_name -> google.protobuf.Timestamp
+	15, // 3: dockwell.v1.ServerFirewall.tools:type_name -> dockwell.v1.FirewallTool
+	18, // 4: dockwell.v1.ServerFirewall.published:type_name -> dockwell.v1.PublishedPort
+	14, // 5: dockwell.v1.ServerFirewall.listening:type_name -> dockwell.v1.HostListener
+	13, // 6: dockwell.v1.ServerFirewall.dockwell:type_name -> dockwell.v1.DockwellTable
+	11, // 7: dockwell.v1.DockwellTable.rules:type_name -> dockwell.v1.DockwellFirewallRule
+	50, // 8: dockwell.v1.DockwellTable.policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
+	11, // 9: dockwell.v1.DockwellTable.waiting_rules:type_name -> dockwell.v1.DockwellFirewallRule
+	50, // 10: dockwell.v1.DockwellTable.waiting_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
 	1,  // 11: dockwell.v1.HostListener.reach:type_name -> dockwell.v1.ListenerReach
 	0,  // 12: dockwell.v1.HostListener.reason:type_name -> dockwell.v1.ListenerReachReason
 	2,  // 13: dockwell.v1.FirewallTool.kind:type_name -> dockwell.v1.FirewallToolKind
-	3,  // 14: dockwell.v1.FirewallTool.default_inbound:type_name -> dockwell.v1.FirewallVerdict
-	16, // 15: dockwell.v1.FirewallTool.rules:type_name -> dockwell.v1.FirewallSeenRule
-	3,  // 16: dockwell.v1.FirewallTool.input_policy:type_name -> dockwell.v1.FirewallVerdict
-	15, // 17: dockwell.v1.FirewallTool.ufw_takeover:type_name -> dockwell.v1.UfwTakeover
-	10, // 18: dockwell.v1.UfwTakeover.rules:type_name -> dockwell.v1.DockwellFirewallRule
-	3,  // 19: dockwell.v1.FirewallSeenRule.verdict:type_name -> dockwell.v1.FirewallVerdict
-	20, // 20: dockwell.v1.GetServerSshResponse.ssh:type_name -> dockwell.v1.ServerSsh
-	48, // 21: dockwell.v1.ServerSsh.time:type_name -> google.protobuf.Timestamp
-	4,  // 22: dockwell.v1.ServerSsh.password_login:type_name -> dockwell.v1.SshAnswer
-	6,  // 23: dockwell.v1.ServerSsh.root_login:type_name -> dockwell.v1.SshRootLogin
-	4,  // 24: dockwell.v1.ServerSsh.key_login:type_name -> dockwell.v1.SshAnswer
-	22, // 25: dockwell.v1.ServerSsh.set_in:type_name -> dockwell.v1.SshSource
-	23, // 26: dockwell.v1.ServerSsh.matches:type_name -> dockwell.v1.SshMatch
-	5,  // 27: dockwell.v1.ServerSsh.loaded:type_name -> dockwell.v1.SshLoaded
-	48, // 28: dockwell.v1.ServerSsh.loaded_time:type_name -> google.protobuf.Timestamp
-	50, // 29: dockwell.v1.ServerSsh.managed:type_name -> dockwell.resource.v1alpha1.SshConfig
-	21, // 30: dockwell.v1.ServerSsh.proof:type_name -> dockwell.v1.SshProof
-	26, // 31: dockwell.v1.GetServerFail2banResponse.fail2ban:type_name -> dockwell.v1.ServerFail2ban
-	48, // 32: dockwell.v1.ServerFail2ban.time:type_name -> google.protobuf.Timestamp
-	7,  // 33: dockwell.v1.ServerFail2ban.state:type_name -> dockwell.v1.Fail2banState
-	27, // 34: dockwell.v1.ServerFail2ban.jails:type_name -> dockwell.v1.Fail2banJail
-	51, // 35: dockwell.v1.Fail2banJail.find_time:type_name -> google.protobuf.Duration
-	51, // 36: dockwell.v1.Fail2banJail.ban_time:type_name -> google.protobuf.Duration
-	30, // 37: dockwell.v1.Fail2banJail.bans:type_name -> dockwell.v1.Fail2banBan
-	52, // 38: dockwell.v1.Fail2banJail.spec:type_name -> dockwell.resource.v1alpha1.Jail
-	48, // 39: dockwell.v1.Fail2banBan.since:type_name -> google.protobuf.Timestamp
-	48, // 40: dockwell.v1.Fail2banBan.until:type_name -> google.protobuf.Timestamp
-	48, // 41: dockwell.v1.SshKey.added:type_name -> google.protobuf.Timestamp
-	31, // 42: dockwell.v1.ListServerSshKeysResponse.keys:type_name -> dockwell.v1.SshKey
-	31, // 43: dockwell.v1.EditServerSshKeyResponse.key:type_name -> dockwell.v1.SshKey
-	48, // 44: dockwell.v1.SshSession.since:type_name -> google.protobuf.Timestamp
-	36, // 45: dockwell.v1.ListServerSshSessionsResponse.sessions:type_name -> dockwell.v1.SshSession
-	48, // 46: dockwell.v1.SshLogin.time:type_name -> google.protobuf.Timestamp
-	41, // 47: dockwell.v1.ListServerSshLoginsResponse.logins:type_name -> dockwell.v1.SshLogin
-	42, // 48: dockwell.v1.ListServerSshLoginsResponse.failures:type_name -> dockwell.v1.SshLoginFailures
-	8,  // 49: dockwell.v1.FirewallService.GetServerFirewall:input_type -> dockwell.v1.GetServerFirewallRequest
-	18, // 50: dockwell.v1.FirewallService.GetServerSsh:input_type -> dockwell.v1.GetServerSshRequest
-	32, // 51: dockwell.v1.FirewallService.ListServerSshKeys:input_type -> dockwell.v1.ListServerSshKeysRequest
-	34, // 52: dockwell.v1.FirewallService.EditServerSshKey:input_type -> dockwell.v1.EditServerSshKeyRequest
-	37, // 53: dockwell.v1.FirewallService.ListServerSshSessions:input_type -> dockwell.v1.ListServerSshSessionsRequest
-	39, // 54: dockwell.v1.FirewallService.DisconnectServerSshSession:input_type -> dockwell.v1.DisconnectServerSshSessionRequest
-	43, // 55: dockwell.v1.FirewallService.ListServerSshLogins:input_type -> dockwell.v1.ListServerSshLoginsRequest
-	45, // 56: dockwell.v1.FirewallService.BanServerSshAddress:input_type -> dockwell.v1.BanServerSshAddressRequest
-	24, // 57: dockwell.v1.FirewallService.GetServerFail2ban:input_type -> dockwell.v1.GetServerFail2banRequest
-	28, // 58: dockwell.v1.FirewallService.SetFail2banAddressBan:input_type -> dockwell.v1.SetFail2banAddressBanRequest
-	9,  // 59: dockwell.v1.FirewallService.GetServerFirewall:output_type -> dockwell.v1.GetServerFirewallResponse
-	19, // 60: dockwell.v1.FirewallService.GetServerSsh:output_type -> dockwell.v1.GetServerSshResponse
-	33, // 61: dockwell.v1.FirewallService.ListServerSshKeys:output_type -> dockwell.v1.ListServerSshKeysResponse
-	35, // 62: dockwell.v1.FirewallService.EditServerSshKey:output_type -> dockwell.v1.EditServerSshKeyResponse
-	38, // 63: dockwell.v1.FirewallService.ListServerSshSessions:output_type -> dockwell.v1.ListServerSshSessionsResponse
-	40, // 64: dockwell.v1.FirewallService.DisconnectServerSshSession:output_type -> dockwell.v1.DisconnectServerSshSessionResponse
-	44, // 65: dockwell.v1.FirewallService.ListServerSshLogins:output_type -> dockwell.v1.ListServerSshLoginsResponse
-	46, // 66: dockwell.v1.FirewallService.BanServerSshAddress:output_type -> dockwell.v1.BanServerSshAddressResponse
-	25, // 67: dockwell.v1.FirewallService.GetServerFail2ban:output_type -> dockwell.v1.GetServerFail2banResponse
-	29, // 68: dockwell.v1.FirewallService.SetFail2banAddressBan:output_type -> dockwell.v1.SetFail2banAddressBanResponse
-	59, // [59:69] is the sub-list for method output_type
-	49, // [49:59] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	4,  // 14: dockwell.v1.FirewallTool.default_inbound:type_name -> dockwell.v1.FirewallVerdict
+	17, // 15: dockwell.v1.FirewallTool.rules:type_name -> dockwell.v1.FirewallSeenRule
+	4,  // 16: dockwell.v1.FirewallTool.input_policy:type_name -> dockwell.v1.FirewallVerdict
+	16, // 17: dockwell.v1.FirewallTool.ufw_takeover:type_name -> dockwell.v1.UfwTakeover
+	11, // 18: dockwell.v1.UfwTakeover.rules:type_name -> dockwell.v1.DockwellFirewallRule
+	3,  // 19: dockwell.v1.UfwTakeover.refusal_reason:type_name -> dockwell.v1.UfwRefusalReason
+	4,  // 20: dockwell.v1.FirewallSeenRule.verdict:type_name -> dockwell.v1.FirewallVerdict
+	21, // 21: dockwell.v1.GetServerSshResponse.ssh:type_name -> dockwell.v1.ServerSsh
+	49, // 22: dockwell.v1.ServerSsh.time:type_name -> google.protobuf.Timestamp
+	5,  // 23: dockwell.v1.ServerSsh.password_login:type_name -> dockwell.v1.SshAnswer
+	7,  // 24: dockwell.v1.ServerSsh.root_login:type_name -> dockwell.v1.SshRootLogin
+	5,  // 25: dockwell.v1.ServerSsh.key_login:type_name -> dockwell.v1.SshAnswer
+	23, // 26: dockwell.v1.ServerSsh.set_in:type_name -> dockwell.v1.SshSource
+	24, // 27: dockwell.v1.ServerSsh.matches:type_name -> dockwell.v1.SshMatch
+	6,  // 28: dockwell.v1.ServerSsh.loaded:type_name -> dockwell.v1.SshLoaded
+	49, // 29: dockwell.v1.ServerSsh.loaded_time:type_name -> google.protobuf.Timestamp
+	51, // 30: dockwell.v1.ServerSsh.managed:type_name -> dockwell.resource.v1alpha1.SshConfig
+	22, // 31: dockwell.v1.ServerSsh.proof:type_name -> dockwell.v1.SshProof
+	27, // 32: dockwell.v1.GetServerFail2banResponse.fail2ban:type_name -> dockwell.v1.ServerFail2ban
+	49, // 33: dockwell.v1.ServerFail2ban.time:type_name -> google.protobuf.Timestamp
+	8,  // 34: dockwell.v1.ServerFail2ban.state:type_name -> dockwell.v1.Fail2banState
+	28, // 35: dockwell.v1.ServerFail2ban.jails:type_name -> dockwell.v1.Fail2banJail
+	52, // 36: dockwell.v1.Fail2banJail.find_time:type_name -> google.protobuf.Duration
+	52, // 37: dockwell.v1.Fail2banJail.ban_time:type_name -> google.protobuf.Duration
+	31, // 38: dockwell.v1.Fail2banJail.bans:type_name -> dockwell.v1.Fail2banBan
+	53, // 39: dockwell.v1.Fail2banJail.spec:type_name -> dockwell.resource.v1alpha1.Jail
+	49, // 40: dockwell.v1.Fail2banBan.since:type_name -> google.protobuf.Timestamp
+	49, // 41: dockwell.v1.Fail2banBan.until:type_name -> google.protobuf.Timestamp
+	49, // 42: dockwell.v1.SshKey.added:type_name -> google.protobuf.Timestamp
+	32, // 43: dockwell.v1.ListServerSshKeysResponse.keys:type_name -> dockwell.v1.SshKey
+	32, // 44: dockwell.v1.EditServerSshKeyResponse.key:type_name -> dockwell.v1.SshKey
+	49, // 45: dockwell.v1.SshSession.since:type_name -> google.protobuf.Timestamp
+	37, // 46: dockwell.v1.ListServerSshSessionsResponse.sessions:type_name -> dockwell.v1.SshSession
+	49, // 47: dockwell.v1.SshLogin.time:type_name -> google.protobuf.Timestamp
+	42, // 48: dockwell.v1.ListServerSshLoginsResponse.logins:type_name -> dockwell.v1.SshLogin
+	43, // 49: dockwell.v1.ListServerSshLoginsResponse.failures:type_name -> dockwell.v1.SshLoginFailures
+	9,  // 50: dockwell.v1.FirewallService.GetServerFirewall:input_type -> dockwell.v1.GetServerFirewallRequest
+	19, // 51: dockwell.v1.FirewallService.GetServerSsh:input_type -> dockwell.v1.GetServerSshRequest
+	33, // 52: dockwell.v1.FirewallService.ListServerSshKeys:input_type -> dockwell.v1.ListServerSshKeysRequest
+	35, // 53: dockwell.v1.FirewallService.EditServerSshKey:input_type -> dockwell.v1.EditServerSshKeyRequest
+	38, // 54: dockwell.v1.FirewallService.ListServerSshSessions:input_type -> dockwell.v1.ListServerSshSessionsRequest
+	40, // 55: dockwell.v1.FirewallService.DisconnectServerSshSession:input_type -> dockwell.v1.DisconnectServerSshSessionRequest
+	44, // 56: dockwell.v1.FirewallService.ListServerSshLogins:input_type -> dockwell.v1.ListServerSshLoginsRequest
+	46, // 57: dockwell.v1.FirewallService.BanServerSshAddress:input_type -> dockwell.v1.BanServerSshAddressRequest
+	25, // 58: dockwell.v1.FirewallService.GetServerFail2ban:input_type -> dockwell.v1.GetServerFail2banRequest
+	29, // 59: dockwell.v1.FirewallService.SetFail2banAddressBan:input_type -> dockwell.v1.SetFail2banAddressBanRequest
+	10, // 60: dockwell.v1.FirewallService.GetServerFirewall:output_type -> dockwell.v1.GetServerFirewallResponse
+	20, // 61: dockwell.v1.FirewallService.GetServerSsh:output_type -> dockwell.v1.GetServerSshResponse
+	34, // 62: dockwell.v1.FirewallService.ListServerSshKeys:output_type -> dockwell.v1.ListServerSshKeysResponse
+	36, // 63: dockwell.v1.FirewallService.EditServerSshKey:output_type -> dockwell.v1.EditServerSshKeyResponse
+	39, // 64: dockwell.v1.FirewallService.ListServerSshSessions:output_type -> dockwell.v1.ListServerSshSessionsResponse
+	41, // 65: dockwell.v1.FirewallService.DisconnectServerSshSession:output_type -> dockwell.v1.DisconnectServerSshSessionResponse
+	45, // 66: dockwell.v1.FirewallService.ListServerSshLogins:output_type -> dockwell.v1.ListServerSshLoginsResponse
+	47, // 67: dockwell.v1.FirewallService.BanServerSshAddress:output_type -> dockwell.v1.BanServerSshAddressResponse
+	26, // 68: dockwell.v1.FirewallService.GetServerFail2ban:output_type -> dockwell.v1.GetServerFail2banResponse
+	30, // 69: dockwell.v1.FirewallService.SetFail2banAddressBan:output_type -> dockwell.v1.SetFail2banAddressBanResponse
+	60, // [60:70] is the sub-list for method output_type
+	50, // [50:60] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_firewall_proto_init() }
@@ -4213,7 +4318,7 @@ func file_dockwell_v1_firewall_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_firewall_proto_rawDesc), len(file_dockwell_v1_firewall_proto_rawDesc)),
-			NumEnums:      8,
+			NumEnums:      9,
 			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,

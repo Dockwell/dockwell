@@ -384,10 +384,6 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
     ...osName(),
   ];
 
-  const filesRoot = mkdtempSync(join("/tmp", "dockwell-phone-zh-files-"));
-  // Its folder, and /tmp's, as Files names them: paths.
-  allow.push(filesRoot, basename(filesRoot), "tmp");
-
   const baseOpts: CheckPhoneOptions = {
     allow,
     names: await namesHeld(page),
@@ -399,6 +395,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
   const gitBin = process.env["DOCKWELL_E2E_GITSERVE"] || (existsSync("bin/gitserve") ? "bin/gitserve" : "");
   const git = gitBin ? await startGitServer(gitBin, join(run.data, "phone-zh-git")) : undefined;
   const edgeData = mkdtempSync(join(tmpdir(), "dockwell-phone-zh-edge-"));
+  let filesRoot: string | undefined;
   let edgeProc: ChildProcess | undefined;
   let origAppDownRule: unknown;
 
@@ -767,6 +764,9 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
         // FLOW 4: File save (edit, save, conflict, offline, passkey way-back-in)
         // =========================================================================
         step("phone-zh [4]: File save: open, edit, save, conflict, offline, and passkey paths");
+        filesRoot = mkdtempSync(join("/tmp", "dockwell-phone-zh-files-"));
+        // Its folder, and /tmp's, as Files names them: paths.
+        allow.push(filesRoot, basename(filesRoot), "tmp");
         const confFile = join(filesRoot, "app.conf");
         writeFileSync(confFile, "port = 8080\nmode = production\n");
         const sshDir = join(filesRoot, ".ssh");
@@ -1123,7 +1123,7 @@ export async function phoneZhFlow(page: Page, run: FlowRun): Promise<void> {
     }
     edgeProc?.kill("SIGTERM");
     git?.stop();
-    rmSync(filesRoot, { recursive: true, force: true });
+    if (filesRoot) rmSync(filesRoot, { recursive: true, force: true });
     rmSync(edgeData, { recursive: true, force: true });
   }
 }

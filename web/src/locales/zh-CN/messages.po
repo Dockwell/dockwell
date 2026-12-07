@@ -25150,6 +25150,9 @@ msgstr "{tries, plural, other {登录失败 # 次}}"
 msgid "{ways} also let people in, which Dockwell can't check."
 msgstr "{ways} 也能让人登录，Dockwell 无法检查这些方式。"
 
+msgid "A firewall change is waiting for Keep. Review it before taking over ufw."
+msgstr "有一项防火墙变更正在等待保留。请先查看该变更，再接管 ufw。"
+
 msgid "Allow"
 msgstr "允许"
 
@@ -25200,6 +25203,12 @@ msgstr "拒绝"
 
 msgid "Deny everything else covers these too: only a port Dockwell allows reaches its container."
 msgstr "“拒绝其他一切流量”也覆盖这些端口：只有 Dockwell 放行的端口才能到达其容器。"
+
+msgid "Docker manages this server's firewall chains, so ufw stays read-only."
+msgstr "Docker 正在管理此服务器的防火墙链，因此 ufw 规则仍为只读。"
+
+msgid "Dockwell can't preserve ufw rule {rule}, so the rules stay read-only."
+msgstr "Dockwell 无法保留 ufw 的第 {rule} 条规则，因此这些规则仍为只读。"
 
 #. placeholder {0}: server.name
 msgid "Dockwell can't read {0}'s firewall"
@@ -25335,12 +25344,27 @@ msgstr "停止保护 {name} 上的 Docker 端口"
 msgid "Take these over"
 msgstr "接管这些规则"
 
+msgid "The agent can't guarantee firewall protection at startup, so ufw stays read-only."
+msgstr "代理无法确保服务器启动时的防火墙保护，因此 ufw 规则仍为只读。"
+
+msgid "The agent couldn't verify SSH access through ufw, so its rules stay read-only."
+msgstr "代理无法确认 ufw 放行了 SSH 连接，因此 ufw 规则仍为只读。"
+
+msgid "The agent couldn't verify an equivalent policy, so ufw stays read-only."
+msgstr "代理无法确认替换后的防火墙策略与原策略等效，因此 ufw 规则仍为只读。"
+
 #. placeholder {0}: server.name
 msgid "The agent on {0} is older than the control plane, so it can't read the firewall."
 msgstr "{0} 上的代理版本低于控制平面，因此无法读取防火墙。"
 
+msgid "The agent's firewall is unavailable, so ufw stays read-only."
+msgstr "代理的防火墙功能不可用，因此 ufw 规则仍为只读。"
+
 msgid "The kernel's other rules"
 msgstr "内核中的其他规则"
+
+msgid "This server already has Dockwell firewall or SSH settings, so ufw stays read-only."
+msgstr "此服务器已有 Dockwell 管理的防火墙或 SSH 设置，因此 ufw 规则仍为只读。"
 
 msgid "Through Docker's proxy, so the input rules cover it."
 msgstr "经 Docker 代理，因此 input 规则覆盖它。"
@@ -25383,9 +25407,11 @@ msgstr "nftables 表 {0}"
 msgid "ufw"
 msgstr "ufw"
 
-#. placeholder {0}: sentence(new Error(takeover.blockedBy))
-msgid "ufw stays read-only. {0}"
-msgstr "ufw 规则仍为只读。{0}"
+msgid "ufw stays read-only until the agent verifies its policy."
+msgstr "代理确认防火墙策略前，ufw 规则仍为只读。"
+
+msgid "ufw's default policies can't be preserved, so its rules stay read-only."
+msgstr "Dockwell 无法保留 ufw 的默认策略，因此 ufw 规则仍为只读。"
 
 #. placeholder {0}: listening.length
 #. placeholder {0}: ports.length
@@ -25543,6 +25569,9 @@ msgstr "选择规则 {id}"
 msgid "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 msgstr "拒绝规则 {rule} 涵盖你的当前地址。将你的地址排除在来源范围之外，然后重新导入。"
 
+msgid "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
+msgstr "导入的 ufw 策略过滤入站流量，并通过放行规则保留 SSH 访问。"
+
 msgid "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."
 msgstr "名称 {rule} 保留给数据库外部访问。请重命名规则，或在数据库页面上配置访问。"
 
@@ -25557,9 +25586,6 @@ msgstr "此范围涵盖你的当前地址。请选择不含你的地址的来源
 
 msgid "Use my address"
 msgstr "使用我的地址"
-
-msgid "Uses the policy imported from ufw."
-msgstr "沿用从 ufw 导入的防火墙策略。"
 
 msgid "Waiting for Keep"
 msgstr "等待保留"

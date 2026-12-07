@@ -25150,6 +25150,9 @@ msgstr "{tries, plural, one {# failed sign-in} other {# failed sign-ins}}"
 msgid "{ways} also let people in, which Dockwell can't check."
 msgstr "{ways} also let people in, which Dockwell can't check."
 
+msgid "A firewall change is waiting for Keep. Review it before taking over ufw."
+msgstr "A firewall change is waiting for Keep. Review it before taking over ufw."
+
 msgid "Allow"
 msgstr "Allow"
 
@@ -25200,6 +25203,12 @@ msgstr "Deny"
 
 msgid "Deny everything else covers these too: only a port Dockwell allows reaches its container."
 msgstr "Deny everything else covers these too: only a port Dockwell allows reaches its container."
+
+msgid "Docker manages this server's firewall chains, so ufw stays read-only."
+msgstr "Docker manages this server's firewall chains, so ufw stays read-only."
+
+msgid "Dockwell can't preserve ufw rule {rule}, so the rules stay read-only."
+msgstr "Dockwell can't preserve ufw rule {rule}, so the rules stay read-only."
 
 #. placeholder {0}: server.name
 msgid "Dockwell can't read {0}'s firewall"
@@ -25335,12 +25344,27 @@ msgstr "Stop guarding Docker ports on {name}"
 msgid "Take these over"
 msgstr "Take these over"
 
+msgid "The agent can't guarantee firewall protection at startup, so ufw stays read-only."
+msgstr "The agent can't guarantee firewall protection at startup, so ufw stays read-only."
+
+msgid "The agent couldn't verify SSH access through ufw, so its rules stay read-only."
+msgstr "The agent couldn't verify SSH access through ufw, so its rules stay read-only."
+
+msgid "The agent couldn't verify an equivalent policy, so ufw stays read-only."
+msgstr "The agent couldn't verify an equivalent policy, so ufw stays read-only."
+
 #. placeholder {0}: server.name
 msgid "The agent on {0} is older than the control plane, so it can't read the firewall."
 msgstr "The agent on {0} is older than the control plane, so it can't read the firewall."
 
+msgid "The agent's firewall is unavailable, so ufw stays read-only."
+msgstr "The agent's firewall is unavailable, so ufw stays read-only."
+
 msgid "The kernel's other rules"
 msgstr "The kernel's other rules"
+
+msgid "This server already has Dockwell firewall or SSH settings, so ufw stays read-only."
+msgstr "This server already has Dockwell firewall or SSH settings, so ufw stays read-only."
 
 msgid "Through Docker's proxy, so the input rules cover it."
 msgstr "Through Docker's proxy, so the input rules cover it."
@@ -25383,9 +25407,11 @@ msgstr "nftables table {0}"
 msgid "ufw"
 msgstr "ufw"
 
-#. placeholder {0}: sentence(new Error(takeover.blockedBy))
-msgid "ufw stays read-only. {0}"
-msgstr "ufw stays read-only. {0}"
+msgid "ufw stays read-only until the agent verifies its policy."
+msgstr "ufw stays read-only until the agent verifies its policy."
+
+msgid "ufw's default policies can't be preserved, so its rules stay read-only."
+msgstr "ufw's default policies can't be preserved, so its rules stay read-only."
 
 #. placeholder {0}: listening.length
 #. placeholder {0}: ports.length
@@ -25543,6 +25569,9 @@ msgstr "Select the rule {id}"
 msgid "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 msgstr "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 
+msgid "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
+msgstr "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
+
 msgid "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."
 msgstr "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."
 
@@ -25557,9 +25586,6 @@ msgstr "This range covers your current address. Choose a source that leaves your
 
 msgid "Use my address"
 msgstr "Use my address"
-
-msgid "Uses the policy imported from ufw."
-msgstr "Uses the policy imported from ufw."
 
 msgid "Waiting for Keep"
 msgstr "Waiting for Keep"

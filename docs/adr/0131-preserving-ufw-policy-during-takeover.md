@@ -62,7 +62,7 @@ change.
 first slice. Admit only host-input allows the firewall resource can express,
 with equivalent protocol, address and IP-family matches. Check the live IPv4 and IPv6
 rules against the installed package's stock before and after chains, with
-IPv6 coverage matching ufw's configuration. Require inbound deny, outgoing
+IPv6 coverage matching ufw's configuration. Require inbound deny or reject, outgoing
 allow and routed deny or disabled. An allow-only sequence has the same
 result in any order. Check that the replacement preserves stock exceptions
 such as mDNS and UPnP and leaves existing Docker-published ports and routed
@@ -88,20 +88,29 @@ An independent filter at the same hook cannot preserve that exception by
 adding a second default drop. The first slice refuses shared Docker chains,
 other kernel firewall tables and servers with an existing Dockwell firewall
 or managed SSH settings. These paths stay active under their current owners.
-Adding Docker later does not grant an exception to the preserved forwarding
-policy. A new firewall manager or Docker chain must also be resolved before
-undo can restore ufw's shared base chains.
+If Docker starts after takeover, Dockwell leaves forwarding to Docker on
+its bridge interfaces. The default `docker0` bridge can appear before the
+agent discovers Docker's networks. Other bridges must be identified by the
+Docker Engine. Non-Docker forwarding still follows the imported policy.
+Undo preserves Docker's iptables-nft forwarding, NAT and raw tables, or its
+independent nftables bridge tables, while restoring ufw. If ufw had IPv6 off and Docker
+has since added shared IPv6 filter chains, Undo reports the configuration
+and cleanup needed before ufw can restore its IPv6-off state. Unrecognized
+shared chains or other firewall managers still block restoration.
 
 The agent checks SSH's actual listeners and whether a new connection can
-reach every SSH port. The last step loads and reads back the replacement.
+reach every SSH port. Later edits must retain the imported SSH allowances.
+The last step loads and reads back the replacement.
 When you select **Keep**, it checks the live evidence again and disables ufw
 with its own tool. The package and its rules stay on disk. The access claim
-prevents concurrent Dockwell changes, and the switch journal and boot and
-timer fallback files keep an equivalent filter available during interruption.
-Recovery restores ufw before removing the replacement. Undo uses the same
-revision path and keeps the replacement loaded until the original ufw policy
-is active. Saved ufw edits during the managed period make undo refuse rather
-than restore a different policy.
+prevents concurrent Dockwell changes. Before ufw is disabled, Dockwell arms
+the timer, records the switch journal, and enables `dockwell-ufw-filter.service`.
+The systemd unit loads the saved replacement before `network-pre.target`
+independently of the agent. Servers without running systemd keep ufw
+read-only. Recovery restores ufw before removing the replacement.
+Undo and uninstall verify that the original ufw policy is active before
+removing Dockwell's imported table and boot unit. If ufw's saved files were
+edited, restore the original files before retrying.
 
 Protocol additions are `FirewallTool.ufw_takeover` (14),
 `FirewallPolicy.ufw_evidence` (4), `FirewallRule.destination` (6) and

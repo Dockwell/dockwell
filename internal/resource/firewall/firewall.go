@@ -134,6 +134,9 @@ func (*Driver) Validate(spec proto.Message) error {
 			return err
 		}
 		r.Destination = destination.String()
+		if r.GetPort() == 0 && destination.Bits() == 0 && r.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW {
+			return errors.New("this destination allows every address on every matching port. Narrow the destination or choose a port")
+		}
 	}
 	sources := make([]string, 0, len(r.GetSources()))
 	for _, s := range r.GetSources() {
@@ -145,7 +148,7 @@ func (*Driver) Validate(spec proto.Message) error {
 			return errors.New("a rule's source and destination must use the same IP family")
 		}
 		if r.GetPort() == 0 && r.Action == resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW && p.Bits() == 0 &&
-			(!destination.IsValid() || destination.Bits() == 0) {
+			!destination.IsValid() {
 			return errors.New("this range allows every address on every matching port. Narrow the range or turn off deny everything else")
 		}
 		sources = append(sources, p.String())
@@ -159,6 +162,16 @@ func (*Driver) Validate(spec proto.Message) error {
 func SourceContains(source string, addr netip.Addr) bool {
 	p, err := sourcePrefix(source)
 	return err == nil && p.Contains(addr.Unmap())
+}
+
+// CoversRule reports whether the first rule covers the second's address
+// selectors. Callers check ports and protocols separately.
+func CoversRule(rule, prior *resourcev1.FirewallRule) bool {
+	if rule.GetDestination() != "" && (prior.GetDestination() == "" ||
+		!covers([]string{rule.GetDestination()}, []string{prior.GetDestination()})) {
+		return false
+	}
+	return covers(rule.GetSources(), prior.GetSources())
 }
 
 func sourcePrefix(source string) (netip.Prefix, error) {

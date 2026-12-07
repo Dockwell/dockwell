@@ -43701,6 +43701,25 @@ components:
                 evidence:
                     type: string
                     description: Identifies the live policy reviewed by the agent.
+                refusalReason:
+                    enum:
+                        - UFW_REFUSAL_REASON_UNSPECIFIED
+                        - UFW_REFUSAL_REASON_UNAVAILABLE
+                        - UFW_REFUSAL_REASON_BOOT
+                        - UFW_REFUSAL_REASON_EXISTING_SETTINGS
+                        - UFW_REFUSAL_REASON_WAITING
+                        - UFW_REFUSAL_REASON_DOCKER
+                        - UFW_REFUSAL_REASON_RULE
+                        - UFW_REFUSAL_REASON_DEFAULTS
+                        - UFW_REFUSAL_REASON_SSH
+                        - UFW_REFUSAL_REASON_POLICY
+                    type: string
+                    description: A reason the panel can word in the reader's language.
+                    format: enum
+                ruleNumber:
+                    type: integer
+                    description: The first rule, starting at one in ufw's status listing.
+                    format: uint32
             description: UfwTakeover reports the result of checking an existing ufw
                 ruleset.
         Ulimit:

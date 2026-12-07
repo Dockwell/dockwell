@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"testing/fstest"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
 )
 
 func TestUFWImportChecksWhatWouldBeLost(t *testing.T) {
@@ -97,7 +99,7 @@ COMMIT
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !maps.Equal(packets, ufwPackets(candidate.rules)) {
+	if !maps.Equal(packets, candidate.packets) {
 		t.Fatalf("the live allow does not match the candidate: %v", packets)
 	}
 	if err := h.checkRuleFiles(false, packets); err != nil {
@@ -110,6 +112,90 @@ COMMIT
 	docker := strings.Replace(live, ":ufw-user-input", ":DOCKER-USER - [0:0]\n:ufw-user-input", 1)
 	if _, err := readUFWFilter(docker, 4, false, false, map[ufwPacket]bool{}); err == nil {
 		t.Fatal("accepted an unverified Docker forwarding path")
+	}
+}
+
+func TestUFWDefaultRejectAcceptsCanonicalLiveRules(t *testing.T) {
+	for _, test := range []struct {
+		family int
+		prefix string
+		code   string
+	}{
+		{4, "ufw", "icmp-port-unreachable"},
+		{6, "ufw6", "icmp6-port-unreachable"},
+	} {
+		raw := "*filter\n:INPUT DROP [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\n:" +
+			test.prefix + "-user-input - [0:0]\n:" + test.prefix + "-reject-input - [0:0]\n" +
+			"-A INPUT -j " + test.prefix + "-reject-input\n-A " + test.prefix +
+			"-reject-input -j REJECT --reject-with " + test.code + "\nCOMMIT\n"
+		if _, err := readUFWFilter(raw, test.family, true, true, map[ufwPacket]bool{}); err != nil {
+			t.Fatalf("IPv%d default reject was refused: %v", test.family, err)
+		}
+		if _, err := readUFWFilter(raw, test.family, true, false, map[ufwPacket]bool{}); err == nil {
+			t.Fatalf("IPv%d reject was accepted as default deny", test.family)
+		}
+	}
+}
+
+func TestUFWProofKeepsSubsumedSelectorsRegardlessOfRuleOrder(t *testing.T) {
+	any4 := ufwRowOf("2222/tcp", "ALLOW IN", "Anywhere")
+	any6 := ufwRowOf("2222/tcp (v6)", "ALLOW IN", "Anywhere (v6)")
+	one := ufwRowOf("2222/tcp", "ALLOW IN", "192.0.2.3")
+	for _, rows := range [][]string{{any4, any6, one}, {one, any4, any6}} {
+		candidate, err := parseUFWImport(ufwStatus(rows...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(candidate.packets) != 3 || len(candidate.rules) != 1 || len(candidate.rules[0].GetSources()) != 0 {
+			t.Fatalf("lost or widened a selector: %v, %v", candidate.packets, candidate.rules)
+		}
+	}
+}
+
+func TestUFWRestoreKeepsDockerOwnedForwarding(t *testing.T) {
+	const shared = `*filter
+:FORWARD DROP [0:0]
+:DOCKER - [0:0]
+:DOCKER-USER - [0:0]
+-A FORWARD -j DOCKER-USER
+-A FORWARD -o docker0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -o docker0 -j DOCKER
+-A FORWARD -i docker0 ! -o docker0 -j ACCEPT
+-A FORWARD -i docker0 -o docker0 -j ACCEPT
+-A FORWARD -j ufw-before-forward
+-A DOCKER-USER -j RETURN
+COMMIT
+`
+	got, err := ufwWithoutDocker(shared, 4)
+	if err != nil || strings.TrimSpace(got) != "*filter\n:FORWARD DROP [0:0]\n-A FORWARD -j ufw-before-forward\nCOMMIT" {
+		t.Fatalf("the restored comparison contains the wrong rules: %q, %v", got, err)
+	}
+	if _, err := ufwWithoutDocker(shared+"-A INPUT -j DOCKER\n", 4); err == nil {
+		t.Fatal("accepted a shared Docker jump on the host input path")
+	}
+}
+
+func TestUFWRestoreLeavesDockerRawAndNATTablesInPlace(t *testing.T) {
+	const ruleset = `{"nftables":[
+		{"table":{"family":"ip","name":"filter"}},
+		{"chain":{"family":"ip","table":"filter","name":"DOCKER-FORWARD"}},
+		{"table":{"family":"ip","name":"nat"}},
+		{"table":{"family":"ip","name":"raw"}},
+		{"chain":{"family":"ip","table":"raw","name":"PREROUTING"}},
+		{"rule":{"family":"ip","table":"raw","chain":"PREROUTING"}}
+	]}`
+	f := &fakeTools{outputs: map[string]hosttool.Result{
+		"nft -j -t list ruleset": ok([]byte(ruleset)),
+		"iptables-legacy-save":   ok(nil),
+		"ip6tables-legacy-save":  ok(nil),
+	}}
+	h := &ufwHost{reader: reader(f, nil)}
+	counts, err := h.checkOtherTables(t.Context(), true)
+	if err != nil || !maps.Equal(counts["ip"], map[string]int{"DOCKER-FORWARD": 0}) {
+		t.Fatalf("expected only the shared filter to be compared on restore: %v, %v", counts, err)
+	}
+	if _, err := h.checkOtherTables(t.Context(), false); !errors.Is(err, errUFWDocker) {
+		t.Fatalf("takeover must still refuse a host with Docker: %v", err)
 	}
 }
 

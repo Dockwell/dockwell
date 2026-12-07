@@ -155,7 +155,15 @@ func (f *firewallReader) readNow(ctx context.Context) *dockwellv1.ServerFirewall
 	out := &dockwellv1.ServerFirewall{Time: timestamppb.New(now())}
 	ufwThere := f.installed("ufw")
 	if ufwThere {
-		out.Tools = append(out.Tools, f.ufw(ctx))
+		tool := f.ufw(ctx)
+		if tool.GetActive() {
+			if backend, ok := f.dockwell.(interface {
+				UFWPreview(context.Context) *dockwellv1.UfwTakeover
+			}); ok {
+				tool.UfwTakeover = backend.UFWPreview(ctx)
+			}
+		}
+		out.Tools = append(out.Tools, tool)
 	}
 	if f.installed("firewall-cmd") {
 		out.Tools = append(out.Tools, f.firewalld(ctx)...)

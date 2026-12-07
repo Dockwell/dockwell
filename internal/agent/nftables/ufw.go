@@ -45,6 +45,14 @@ func (t Table) ufwScript(b *strings.Builder) {
 	}
 	for _, hook := range []string{"input", "output", "forward"} {
 		fmt.Fprintf(b, "\tchain %s {\n\t\ttype filter hook %s priority filter; policy accept;\n", hook, hook)
+		if hook == "forward" {
+			// The default Docker bridge may appear before the agent reads the
+			// Engine's networks. No other interface gets a name-based exception.
+			b.WriteString("\t\tiifname \"docker0\" iifkind \"bridge\" accept\n\t\toifname \"docker0\" oifkind \"bridge\" accept\n")
+			if set := t.dockerSet(); set != "" {
+				fmt.Fprintf(b, "\t\tiifname %s iifkind \"bridge\" accept\n\t\toifname %s oifkind \"bridge\" accept\n", set, set)
+			}
+		}
 		for _, chain := range t.UFW.Chains {
 			if chain.Hook == hook {
 				fmt.Fprintf(b, "\t\tmeta nfproto %s jump %s\n", chain.Family, chain.Name)

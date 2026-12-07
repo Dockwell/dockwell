@@ -406,6 +406,24 @@ message UfwTakeover {
   repeated DockwellFirewallRule rules = 2;
   // Identifies the live policy reviewed by the agent.
   string evidence = 3;
+  // A reason the panel can word in the reader's language.
+  UfwRefusalReason refusal_reason = 4;
+  // The first rule, starting at one in ufw's status listing.
+  uint32 rule_number = 5;
+}
+
+// UfwRefusalReason names a condition that prevents a safe takeover.
+enum UfwRefusalReason {
+  UFW_REFUSAL_REASON_UNSPECIFIED = 0;
+  UFW_REFUSAL_REASON_UNAVAILABLE = 1;
+  UFW_REFUSAL_REASON_BOOT = 2;
+  UFW_REFUSAL_REASON_EXISTING_SETTINGS = 3;
+  UFW_REFUSAL_REASON_WAITING = 4;
+  UFW_REFUSAL_REASON_DOCKER = 5;
+  UFW_REFUSAL_REASON_RULE = 6;
+  UFW_REFUSAL_REASON_DEFAULTS = 7;
+  UFW_REFUSAL_REASON_SSH = 8;
+  UFW_REFUSAL_REASON_POLICY = 9;
 }
 
 // FirewallVerdict is what a rule, or a firewall's default, does with traffic.

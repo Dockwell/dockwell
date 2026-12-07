@@ -27,13 +27,6 @@ func (f *firewallReader) ufw(ctx context.Context) *dockwellv1.FirewallTool {
 		// of it stands.
 		*tool = dockwellv1.FirewallTool{Kind: dockwellv1.FirewallToolKind_FIREWALL_TOOL_KIND_UFW, Unreadable: f.unreadable("ufw", err)}
 	}
-	if tool.GetActive() {
-		if backend, ok := f.dockwell.(interface {
-			UFWPreview(context.Context) *dockwellv1.UfwTakeover
-		}); ok {
-			tool.UfwTakeover = backend.UFWPreview(ctx)
-		}
-	}
 	return tool
 }
 

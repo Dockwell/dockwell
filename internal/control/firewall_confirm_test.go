@@ -754,3 +754,54 @@ func TestAChangeTheServerCouldntKeepStillWaits(t *testing.T) {
 		t.Errorf("after it the change is %v, table %v: %v", got.Msg.GetChange().GetState(), tbl.rules(), err)
 	}
 }
+
+type ufwPlanFixture struct {
+	base *nftables.UFW
+	rule *dockwellv1.DockwellFirewallRule
+}
+
+func (f ufwPlanFixture) Inspect(context.Context) (*nftables.UFW, []*dockwellv1.DockwellFirewallRule, error) {
+	return f.base, []*dockwellv1.DockwellFirewallRule{f.rule}, nil
+}
+
+func (ufwPlanFixture) SetUFW(context.Context, *nftables.UFW, bool) error { return nil }
+
+type ufwPlanTimer struct{}
+
+func (ufwPlanTimer) Arm(context.Context, string, time.Duration) error { return nil }
+func (ufwPlanTimer) Disarm(context.Context) error                     { return nil }
+
+func TestProposeChangePlansTheImportedUFWRulesTogether(t *testing.T) {
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	evidence := strings.Repeat("a", 64)
+	rule := &resourcev1.FirewallRule{Port: 22, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW}
+	s, _ := f.addFirewallServer(t, "ufw-host", time.Minute, func(s *testServer) {
+		m := s.access.(*access.Manager)
+		m.DeadMan = ufwPlanTimer{}
+		m.UFW = ufwPlanFixture{
+			base: &nftables.UFW{Evidence: evidence},
+			rule: &dockwellv1.DockwellFirewallRule{Name: "ufw-001", Rule: rule},
+		}
+	})
+	c := changeClient(b, b.origin)
+	scope := s.id.ServerID
+	change := propose(t, c, "Take over ufw on ufw-host",
+		&dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: "firewall.rule", Scope: scope, Name: "ufw-001"},
+			Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_FirewallRule{FirewallRule: rule}}, MustCreate: true,
+		},
+		&dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: "firewall.policy", Scope: scope, Name: "default"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_FirewallPolicy{FirewallPolicy: &resourcev1.FirewallPolicy{
+				DenyEverythingElse: true, UfwEvidence: evidence,
+			}}},
+		},
+	)
+	servers := change.GetPlan().GetServers()
+	if len(servers) != 1 || len(servers[0].GetSteps()) != 2 ||
+		servers[0].GetSteps()[0].GetResource().GetName() != "ufw-001" ||
+		servers[0].GetSteps()[1].GetResource().GetKind() != "firewall.policy" {
+		t.Fatalf("takeover did not plan its rules before the switch: %v", change.GetPlan())
+	}
+}

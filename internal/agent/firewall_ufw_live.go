@@ -37,11 +37,31 @@ type ufwHost struct {
 	files  fs.FS
 }
 
+var errUFWDocker = &access.UFWRefusal{
+	Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_DOCKER,
+	Err:    errors.New("the Docker engine manages firewall chains on this server"),
+}
+
 func (h *ufwHost) Inspect(ctx context.Context) (*nftables.UFW, []*dockwellv1.DockwellFirewallRule, error) {
 	return h.inspect(ctx, true)
 }
 
 func (h *ufwHost) inspect(ctx context.Context, checkSSH bool) (*nftables.UFW, []*dockwellv1.DockwellFirewallRule, error) {
+	kernel, err := h.checkOtherTables(ctx, !checkSSH)
+	if err != nil {
+		return nil, nil, err
+	}
+	if checkSSH && !h.ufwBootSupported() {
+		return nil, nil, &access.UFWRefusal{
+			Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_BOOT,
+			Err:    errors.New("ufw takeover needs systemd to load the firewall before networking"),
+		}
+	}
+	if checkSSH {
+		if _, err := fs.Stat(h.files, "sys/class/net/docker0"); !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, errUFWDocker
+		}
+	}
 	status, err := h.reader.output(ctx, "ufw", "status", "verbose")
 	if err != nil {
 		return nil, nil, fmt.Errorf("ufw status is unavailable: %w", err)
@@ -55,10 +75,6 @@ func (h *ufwHost) inspect(ctx context.Context, checkSSH bool) (*nftables.UFW, []
 		return nil, nil, errors.New("ufw is active but disabled at startup")
 	}
 	files, ipv6, err := h.config(true)
-	if err != nil {
-		return nil, nil, err
-	}
-	kernel, err := h.checkOtherTables(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -80,7 +96,14 @@ func (h *ufwHost) inspect(ctx context.Context, checkSSH bool) (*nftables.UFW, []
 		if !maps.Equal(kernel[tag], ufwChainCounts(string(raw))) {
 			return nil, nil, fmt.Errorf("IPv%d kernel filter differs from the iptables view", family)
 		}
-		saved, err := readUFWFilter(string(raw), family, ipv6, parsed.reject, live)
+		filter := string(raw)
+		if !checkSSH {
+			filter, err = ufwWithoutDocker(filter, family)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		saved, err := readUFWFilter(filter, family, ipv6, parsed.reject, live)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -93,7 +116,7 @@ func (h *ufwHost) inspect(ctx context.Context, checkSSH bool) (*nftables.UFW, []
 		}
 		base.Chains = append(base.Chains, chains...)
 	}
-	if !maps.Equal(live, ufwPackets(parsed.rules)) {
+	if !maps.Equal(live, parsed.packets) {
 		return nil, nil, errors.New("ufw's live input rules differ from its status listing")
 	}
 	if err := h.checkRuleFiles(ipv6, live); err != nil {
@@ -109,22 +132,26 @@ func (h *ufwHost) inspect(ctx context.Context, checkSSH bool) (*nftables.UFW, []
 		base.Imported = append(base.Imported, name)
 	}
 	if checkSSH {
+		unreadable := &access.UFWRefusal{
+			Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_SSH,
+			Err:    errors.New("the agent could not identify a live SSH listener"),
+		}
 		if h.pins == nil {
-			return nil, nil, errors.New("the agent could not identify a live SSH listener")
+			return nil, nil, unreadable
 		}
 		pins, err := h.pins(ctx)
 		if err != nil || pins.SSHByConfig || len(pins.SSHPorts) == 0 {
-			return nil, nil, errors.New("the agent could not identify a live SSH listener")
+			return nil, nil, unreadable
 		}
 		if err := parsed.checkSSHPorts(pins.SSHPorts); err != nil {
-			return nil, nil, err
+			return nil, nil, &access.UFWRefusal{Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_SSH, Err: err}
 		}
 		proc, err := fs.Sub(h.files, "proc")
 		if err != nil {
 			return nil, nil, err
 		}
 		if err := ufwCoversSSH(rules, pins, listeners(proc)); err != nil {
-			return nil, nil, err
+			return nil, nil, &access.UFWRefusal{Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_SSH, Err: err}
 		}
 	}
 	snapshot, err := json.Marshal(struct {
@@ -362,15 +389,8 @@ func (h *ufwHost) SetUFW(ctx context.Context, base *nftables.UFW, enable bool) e
 	if !enable && h.ufwStopped(ctx) {
 		return nil
 	}
-	files, _, err := h.config(false)
-	if err != nil {
-		return err
-	}
-	if files != base.Files {
-		return errors.New("the saved ufw configuration changed after the plan")
-	}
 	if enable {
-		if err := h.checkUFWRestorePaths(ctx); err != nil {
+		if err := h.CheckUFWRestore(ctx, base); err != nil {
 			return err
 		}
 		checked, _, err := h.inspect(ctx, false)
@@ -398,6 +418,13 @@ func (h *ufwHost) SetUFW(ctx context.Context, base *nftables.UFW, enable bool) e
 		}
 		return nil
 	}
+	files, _, err := h.config(false)
+	if err != nil {
+		return err
+	}
+	if files != base.Files {
+		return errors.New("the saved ufw configuration changed after the plan")
+	}
 	if _, err := h.reader.output(ctx, "ufw", "disable"); err != nil {
 		return fmt.Errorf("could not disable ufw: %w", err)
 	}
@@ -407,26 +434,110 @@ func (h *ufwHost) SetUFW(ctx context.Context, base *nftables.UFW, enable bool) e
 	return nil
 }
 
-// Refuse before bringing ufw back when another manager has taken a packet
-// path in the meantime. In particular, ufw startup resets the shared base
-// policies used by Docker's iptables backend.
-func (h *ufwHost) checkUFWRestorePaths(ctx context.Context) error {
-	kernel, err := h.checkOtherTables(ctx)
+func (h *ufwHost) CheckUFWRestore(ctx context.Context, base *nftables.UFW) error {
+	files, ipv6, err := h.config(false)
+	if err != nil {
+		return err
+	}
+	if files != base.Files {
+		return errors.New("the saved ufw configuration changed after the plan")
+	}
+	return h.checkUFWRestorePaths(ctx, ipv6)
+}
+
+// Check that only a compatible Docker filter shares the base chains. ufw
+// retains these entries when MANAGE_BUILTINS=no. Its disabled-IPv6 path is
+// an exception, as it replaces the IPv6 filter wholesale.
+func (h *ufwHost) checkUFWRestorePaths(ctx context.Context, ipv6 bool) error {
+	kernel, err := h.checkOtherTables(ctx, true)
 	if err != nil {
 		return err
 	}
 	for _, family := range []string{"ip", "ip6"} {
-		prefix := "ufw-"
+		prefix, version, program := "ufw-", 4, "iptables-save"
 		if family == "ip6" {
-			prefix = "ufw6-"
+			prefix, version, program = "ufw6-", 6, "ip6tables-save"
 		}
 		for _, chain := range slices.Sorted(maps.Keys(kernel[family])) {
-			if chain != "INPUT" && chain != "OUTPUT" && chain != "FORWARD" && !strings.HasPrefix(chain, prefix) {
+			switch {
+			case strings.HasPrefix(chain, "DOCKER"):
+				if family == "ip6" && !ipv6 {
+					return errors.New("ufw's IPv6-off mode would erase Docker's IPv6 firewall chains. Stop Docker, remove its remaining IPv6 firewall chains, then retry Undo in Activity. To keep ufw's original IPv6 setting, start Docker again with ip6tables set to false in /etc/docker/daemon.json")
+				}
+			case chain == "INPUT", chain == "OUTPUT", chain == "FORWARD", strings.HasPrefix(chain, prefix):
+			default:
 				return fmt.Errorf("the %s filter's %s chain was added after takeover", family, chain)
 			}
 		}
+		if len(kernel[family]) == 0 {
+			continue
+		}
+		raw, err := h.reader.output(ctx, program, "-t", "filter")
+		if err != nil {
+			return err
+		}
+		remaining, err := ufwWithoutDocker(string(raw), version)
+		if err != nil {
+			return err
+		}
+		for line := range strings.SplitSeq(remaining, "\n") {
+			f := strings.Fields(line)
+			if len(f) < 2 || f[0] != "-A" || strings.HasPrefix(f[1], prefix) ||
+				line == "-A INPUT -i lo -j ACCEPT" || line == "-A OUTPUT -o lo -j ACCEPT" ||
+				len(f) == 4 && f[2] == "-j" && strings.HasPrefix(f[3], prefix) {
+				continue
+			}
+			return fmt.Errorf("IPv%d has a new rule in %s. Remove it from the shared filter before retrying undo", version, f[1])
+		}
 	}
 	return nil
+}
+
+// Omit only Docker-owned chains and its unconditional FORWARD jumps when
+// comparing the restored ufw filter with the pre-Docker evidence.
+func ufwWithoutDocker(raw string, family int) (string, error) {
+	var out strings.Builder
+	for line := range strings.SplitSeq(raw, "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) > 0 && strings.HasPrefix(f[0], ":DOCKER"):
+			continue
+		case len(f) > 1 && f[0] == "-A" && strings.HasPrefix(f[1], "DOCKER"):
+			continue
+		case len(f) == 4 && f[0] == "-A" && f[1] == "FORWARD" && f[2] == "-j" &&
+			(f[3] == "DOCKER-FORWARD" || f[3] == "DOCKER-USER" || f[3] == "DOCKER-ISOLATION-STAGE-1"):
+			continue
+		case len(f) > 4 && f[0] == "-A" && f[1] == "FORWARD" && stockDockerForward(f[2:]):
+			continue
+		case len(f) > 1 && f[0] == "-A" && strings.Contains(line, " -j DOCKER"):
+			return "", fmt.Errorf("IPv%d has a Docker jump outside the supported FORWARD layout. Update Docker to its current iptables backend, then retry undo", family)
+		default:
+			out.WriteString(line + "\n")
+		}
+	}
+	return out.String(), nil
+}
+
+func stockDockerForward(f []string) bool {
+	// Docker 26 writes these bridge matches directly in FORWARD. Newer
+	// releases put them in DOCKER-FORWARD. Any other shared rule stays visible.
+	isBridge := func(name string) bool {
+		if name == "docker0" {
+			return true
+		}
+		id, found := strings.CutPrefix(name, "br-")
+		_, err := hex.DecodeString(id)
+		return found && len(id) == 12 && err == nil
+	}
+	if len(f) >= 4 && f[0] == "-o" && isBridge(f[1]) {
+		tail := strings.Join(f[2:], " ")
+		return tail == "-j DOCKER" || tail == "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+	}
+	if len(f) >= 6 && f[0] == "-i" && isBridge(f[1]) {
+		tail := strings.Join(f[2:], " ")
+		return tail == "-o "+f[1]+" -j ACCEPT" || tail == "! -o "+f[1]+" -j ACCEPT"
+	}
+	return false
 }
 
 func (h *ufwHost) ufwStopped(ctx context.Context) bool {
@@ -533,7 +644,7 @@ func ufwRuleText(data []byte) string {
 	return strings.Join(lines, "\n")
 }
 
-func (h *ufwHost) checkOtherTables(ctx context.Context) (map[string]map[string]int, error) {
+func (h *ufwHost) checkOtherTables(ctx context.Context, allowDocker bool) (map[string]map[string]int, error) {
 	raw, err := h.reader.output(ctx, "nft", "-j", "-t", "list", "ruleset")
 	if err != nil {
 		return nil, fmt.Errorf("the agent could not read the kernel firewall tables: %w", err)
@@ -549,10 +660,26 @@ func (h *ufwHost) checkOtherTables(ctx context.Context) (map[string]map[string]i
 		return nil, fmt.Errorf("the kernel firewall tables could not be decoded: %w", err)
 	}
 	counts := map[string]map[string]int{"ip": {}, "ip6": {}}
+	docker := slices.ContainsFunc(listing.Entries, func(entry struct {
+		Table *struct{ Family, Name string }
+		Chain *struct{ Family, Table, Name string }
+		Rule  *struct{ Family, Table, Chain string }
+	},
+	) bool {
+		return entry.Chain != nil && strings.HasPrefix(entry.Chain.Name, "DOCKER") ||
+			entry.Table != nil && entry.Table.Name == "docker-bridges"
+	})
+	if docker && !allowDocker {
+		return nil, errUFWDocker
+	}
 	for _, entry := range listing.Entries {
 		if t := entry.Table; t != nil {
 			switch {
 			case counts[t.Family] != nil && t.Name == "filter":
+			case allowDocker && docker && counts[t.Family] != nil && (t.Name == "nat" || t.Name == "raw"):
+				// ufw restores only the filter table. Docker 28+ also uses raw
+				// to protect published ports against direct access.
+			case allowDocker && counts[t.Family] != nil && t.Name == "docker-bridges":
 			case t.Family == nftables.Family && t.Name == nftables.Name:
 			default:
 				return nil, fmt.Errorf("the %s %s nftables table also filters or routes traffic", t.Family, t.Name)
@@ -745,8 +872,14 @@ func readUFWFilter(raw string, family int, ipv6, reject bool, packets map[ufwPac
 			return "", fmt.Errorf("IPv%d has an unsupported live filter rule: %s", family, line)
 		}
 	}
+	rejectRule := "-A " + prefix + "-reject-input -j REJECT"
+	rejectWith := "icmp-port-unreachable"
+	if family == 6 {
+		rejectWith = "icmp6-port-unreachable"
+	}
+	hasReject := slices.Contains(rules, rejectRule) || slices.Contains(rules, rejectRule+" --reject-with "+rejectWith)
 	if !seen["INPUT"] || !seen["OUTPUT"] || !seen["FORWARD"] ||
-		!disabled && (!seen[prefix+"-user-input"] || reject != slices.Contains(rules, "-A "+prefix+"-reject-input -j REJECT")) {
+		!disabled && (!seen[prefix+"-user-input"] || reject != hasReject) {
 		return "", fmt.Errorf("IPv%d live defaults do not match ufw", family)
 	}
 	slices.Sort(declarations)

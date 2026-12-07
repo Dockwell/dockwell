@@ -17,6 +17,7 @@ import {
   type PublishedPort,
   type Server,
   type ServerFirewall,
+  UfwRefusalReason,
 } from "@dockwell/api";
 import {
   Button,
@@ -395,11 +396,7 @@ function ToolPanel({
         <p className="firewall-note">{sentence(new Error(tool.unreadable))}</p>
       ) : (
         <>
-          {takeover?.blockedBy ? (
-            <p className="firewall-note">
-              <Trans>ufw stays read-only. {sentence(new Error(takeover.blockedBy))}</Trans>
-            </p>
-          ) : null}
+          {takeover && !evidence ? <UfwRefusal reason={takeover.refusalReason} rule={takeover.ruleNumber} /> : null}
           <p className="firewall-note">
             <ZoneWords tool={tool} /> <DefaultWords tool={tool} />
           </p>
@@ -432,6 +429,23 @@ function ToolPanel({
       )}
     </Panel>
   );
+}
+
+function UfwRefusal({ reason, rule }: { reason: UfwRefusalReason; rule: number }) {
+  const { t } = useLingui();
+  const words = {
+    [UfwRefusalReason.DOCKER]: t`Docker manages this server's firewall chains, so ufw stays read-only.`,
+    [UfwRefusalReason.RULE]: t`Dockwell can't preserve ufw rule ${rule}, so the rules stay read-only.`,
+    [UfwRefusalReason.DEFAULTS]: t`ufw's default policies can't be preserved, so its rules stay read-only.`,
+    [UfwRefusalReason.SSH]: t`The agent couldn't verify SSH access through ufw, so its rules stay read-only.`,
+    [UfwRefusalReason.BOOT]: t`The agent can't guarantee firewall protection at startup, so ufw stays read-only.`,
+    [UfwRefusalReason.EXISTING_SETTINGS]: t`This server already has Dockwell firewall or SSH settings, so ufw stays read-only.`,
+    [UfwRefusalReason.WAITING]: t`A firewall change is waiting for Keep. Review it before taking over ufw.`,
+    [UfwRefusalReason.UNAVAILABLE]: t`The agent's firewall is unavailable, so ufw stays read-only.`,
+    [UfwRefusalReason.POLICY]: t`The agent couldn't verify an equivalent policy, so ufw stays read-only.`,
+    [UfwRefusalReason.UNSPECIFIED]: t`ufw stays read-only until the agent verifies its policy.`,
+  };
+  return <p className="firewall-note">{words[reason] ?? words[UfwRefusalReason.UNSPECIFIED]}</p>;
 }
 
 /** What traffic a firewalld zone takes. */

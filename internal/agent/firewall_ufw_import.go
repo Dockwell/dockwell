@@ -11,22 +11,31 @@ import (
 	"strings"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/agent/access"
 )
 
 // ufwImport describes the user rules only. Before changing ownership the
 // caller must also prove the policy of the live chains.
 type ufwImport struct {
-	rules  []*resourcev1.FirewallRule
-	reject bool
+	rules   []*resourcev1.FirewallRule
+	packets map[ufwPacket]bool
+	reject  bool
 }
 
 // parseUFWImport checks the status rows before projecting them. The ordinary
 // read deliberately omits output and routed rules and ignores source ports
 // and logging, which would lose information here.
 func parseUFWImport(status []byte) (ufwImport, error) {
-	var candidate ufwImport
+	defaultRefusal := func(direction, value string) error {
+		return &access.UFWRefusal{
+			Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_DEFAULTS,
+			Err:    fmt.Errorf("ufw's default %s policy is %q", direction, value),
+		}
+	}
+	candidate := ufwImport{packets: map[ufwPacket]bool{}}
 	var active, defaultSeen, table bool
-	var numbered int
+	var numbered uint32
 	for line := range strings.SplitSeq(string(status), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -39,13 +48,13 @@ func parseUFWImport(status []byte) (ufwImport, error) {
 		case strings.HasPrefix(line, "Default:"):
 			in, out, routed := ufwDefaults(line)
 			if in != "deny" && in != "reject" {
-				return ufwImport{}, fmt.Errorf("ufw's default incoming policy is %q", in)
+				return ufwImport{}, defaultRefusal("incoming", in)
 			}
 			if out != "allow" {
-				return ufwImport{}, fmt.Errorf("ufw's default outgoing policy is %q", out)
+				return ufwImport{}, defaultRefusal("outgoing", out)
 			}
 			if routed != "deny" && routed != "disabled" {
-				return ufwImport{}, fmt.Errorf("ufw's default routed policy is %q", routed)
+				return ufwImport{}, defaultRefusal("routed", routed)
 			}
 			defaultSeen, candidate.reject = true, in == "reject"
 		case strings.HasPrefix(line, "--"):
@@ -54,13 +63,22 @@ func parseUFWImport(status []byte) (ufwImport, error) {
 			numbered++
 			rules, err := ufwImportRow(line)
 			if err != nil {
-				return ufwImport{}, fmt.Errorf("ufw rule %d (%s): %w", numbered, line, err)
+				return ufwImport{}, &access.UFWRefusal{
+					Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_RULE,
+					Rule:   numbered, Err: fmt.Errorf("ufw rule %d (%s): %w", numbered, line, err),
+				}
 			}
 			for _, rule := range rules {
+				for packet := range ufwPackets([]*resourcev1.FirewallRule{rule}) {
+					candidate.packets[packet] = true
+				}
 				addUFWImportRule(&candidate, rule)
 			}
 			if len(candidate.rules) > 200 {
-				return ufwImport{}, fmt.Errorf("ufw rule %d brings the takeover above 200 managed rules", numbered)
+				return ufwImport{}, &access.UFWRefusal{
+					Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_RULE,
+					Rule:   numbered, Err: fmt.Errorf("ufw rule %d brings the takeover above 200 managed rules", numbered),
+				}
 			}
 		}
 	}

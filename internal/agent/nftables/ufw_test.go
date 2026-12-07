@@ -10,6 +10,7 @@ import (
 
 func TestUFWRulesStayInHostInputAndKeepTheirDestination(t *testing.T) {
 	table := Table{
+		DockerInterfaces: []string{"br-1a2b3c4d5e6f"},
 		UFW: &UFW{Chains: []UFWChain{
 			{Name: "v4_INPUT", Hook: "input", Family: "ipv4", Policy: "DROP", Lines: []string{"jump v4_ufw-user-input"}},
 			{Name: "v4_ufw-user-input", User: true},
@@ -30,5 +31,11 @@ func TestUFWRulesStayInHostInputAndKeepTheirDestination(t *testing.T) {
 	if !strings.Contains(script, "ip saddr 192.0.2.0/24 ip daddr 203.0.113.5/32 tcp dport 2222 accept") ||
 		strings.Contains(script, "pin SSH") || strings.Contains(script, "chain published") {
 		t.Fatalf("ufw allowance widened or lost its scope:\n%s", script)
+	}
+	_, forward, found := strings.Cut(script, "chain forward {")
+	if !found || !strings.Contains(forward, `iifname "docker0" iifkind "bridge" accept`) ||
+		!strings.Contains(forward, `oifname { "br-1a2b3c4d5e6f" } oifkind "bridge" accept`) ||
+		!strings.Contains(forward, "meta nfproto ipv4 jump v4_FORWARD") {
+		t.Fatalf("missing Docker forwarding or preserved ufw path:\n%s", script)
 	}
 }

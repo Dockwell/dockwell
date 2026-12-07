@@ -15,6 +15,7 @@ import {
   ListenerReachReason,
   type ProposeChangeRequest,
   Protocol,
+  UfwRefusalReason,
   type WatchChangeResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
@@ -131,11 +132,20 @@ describe("a server's Firewall tab", () => {
 
   it("keeps ufw read-only and names the rule that blocks takeover", async () => {
     await renderFirewall({
-      tools: [{ ...ufw, ufwTakeover: { blockedBy: "ufw rule 2 (22/tcp LIMIT IN Anywhere) limits connections" } }],
+      tools: [
+        { ...ufw, ufwTakeover: { refusalReason: UfwRefusalReason.RULE, ruleNumber: 2, blockedBy: "raw diagnostics" } },
+      ],
     });
     const panel = await screen.findByRole("region", { name: "ufw" });
-    expect(panel).toHaveTextContent("ufw stays read-only.");
-    expect(panel).toHaveTextContent("22/tcp LIMIT IN Anywhere");
+    expect(panel).toHaveTextContent("Dockwell can't preserve ufw rule 2, so the rules stay read-only.");
+    expect(panel).not.toHaveTextContent("raw diagnostics");
+    expect(within(panel).queryByRole("button", { name: "Take these over" })).toBeNull();
+  });
+
+  it("words the refusal for a Docker server", async () => {
+    await renderFirewall({ tools: [{ ...ufw, ufwTakeover: { refusalReason: UfwRefusalReason.DOCKER } }] });
+    const panel = await screen.findByRole("region", { name: "ufw" });
+    expect(panel).toHaveTextContent("Docker manages this server's firewall chains, so ufw stays read-only.");
     expect(within(panel).queryByRole("button", { name: "Take these over" })).toBeNull();
   });
 

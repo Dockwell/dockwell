@@ -412,8 +412,8 @@ export function DockwellRules({
       {fileError ? <Callout tone="critical">{fileError}</Callout> : null}
       <div className="firewall-policy">
         {table?.policy?.ufwEvidence ? (
-          <p>
-            <Trans>Uses the policy imported from ufw.</Trans>
+          <p className="firewall-note">
+            <Trans>The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable.</Trans>
           </p>
         ) : (
           <Switch

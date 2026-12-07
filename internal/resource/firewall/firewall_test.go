@@ -131,6 +131,9 @@ func TestAddressRuleValidation(t *testing.T) {
 		if err := d.Validate(&resourcev1.FirewallRule{Port: 22, Sources: []string{source}}); err != nil {
 			t.Errorf("port allow of %s = %v", source, err)
 		}
+		if err := d.Validate(&resourcev1.FirewallRule{Destination: source}); err == nil || !strings.Contains(err.Error(), "every address") {
+			t.Errorf("all-port allow to %s = %v", source, err)
+		}
 	}
 	if err := d.Validate(&resourcev1.FirewallRule{}); err == nil || !strings.Contains(err.Error(), "needs a port or addresses") {
 		t.Errorf("empty rule = %v", err)
