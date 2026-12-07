@@ -627,6 +627,14 @@ func TestDeletingADatabasesProjectWithOneOfTheAppsThatShareIt(t *testing.T) {
 	}
 	first, second, third := blogs[0], blogs[1], blogs[2]
 
+	// Unlinking one blog by name while the server stays for the others is its own
+	// change: the deletion says so plainly, not in words about networks (#1080's re-check, N2).
+	link := &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "link", Scope: first.env, Name: "db"}, Delete: true}
+	if c, err := plan(project("db", false, ""), link); connect.CodeOf(err) != connect.CodeInvalidArgument ||
+		!strings.Contains(err.Error(), "link db goes in this change while db stays for other apps that use it. Unlink it in a change of its own first") {
+		t.Errorf("deleting db's project and a blog's link = %v, %v", c.GetPlan().GetResources(), err)
+	}
+
 	// Naming the server itself is refused while an app that stays uses it, with the
 	// switch for projects on as with it off, and names that app (M1).
 	service := func(env, name string) *dockwellv1.Edit {

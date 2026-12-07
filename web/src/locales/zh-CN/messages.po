@@ -8536,9 +8536,6 @@ msgstr "这些应用将停止工作；它们的数据库会先被导出"
 msgid "{labels} · Nothing else is in them"
 msgstr "{labels} · 其中没有其他内容"
 
-msgid "{labels} · What other apps use moves to a project of its own"
-msgstr "{labels} · 其他应用使用的内容会移到自己的项目中"
-
 msgid "{n, plural, one {# app} other {# apps}}"
 msgstr "{n, plural, other {# 个应用}}"
 

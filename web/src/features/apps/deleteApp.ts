@@ -195,16 +195,10 @@ export function useDeleteApps() {
           }
           return result;
         };
-        const choice = (on: boolean, keeps = false): PlanChoice => ({
+        const choice = (on: boolean): PlanChoice => ({
           label,
           on,
-          ...(mayProject.allowed
-            ? {
-                description: keeps
-                  ? t`${labels} · What other apps use moves to a project of its own`
-                  : describeChoice(on),
-              }
-            : { off: mayProject.reason }),
+          ...(mayProject.allowed ? { description: describeChoice(on) } : { off: mayProject.reason }),
           flip: () => ({ kind: "plan", make: () => make(!on), choice: choice(!on), onClose, fixRefusal }),
         });
         if (mayProject.allowed) {
@@ -227,10 +221,10 @@ export function useDeleteApps() {
           };
         }
         const on = mayProject.allowed;
+        // A project here is deleted only once nothing of an app is left in it, and a server the
+        // selection names is refused while others use it, so nothing is kept elsewhere (#1080).
         const made = await make(on);
-        // A server another app uses that the selection leaves out stays, in a project of its own.
-        const keeps = made.change?.plan?.notes.some((note) => note.reason === "keeps_shared") ?? false;
-        return { ...made, choice: choice(on, keeps), ...(on ? {} : { notes: [nonAdminNote] }) };
+        return { ...made, choice: choice(on), ...(on ? {} : { notes: [nonAdminNote] }) };
       },
     });
   };
@@ -322,17 +316,19 @@ export function useDeleteAppPlan(
       void navigate({ to: after });
     }
   };
+  // The app's own deletions: its routes, what goes with it, and its service.
+  const appEdits = () => [
+    ...routes.map((route) => ({
+      resource: { kind: "route", scope: resource?.scope ?? "", name: route.name },
+      delete: true,
+    })),
+    ...alongside.flatMap((a) => (a.resource ? [{ resource: a.resource, delete: true }] : [])),
+    { resource: { kind: "service", scope: resource?.scope ?? "", name }, delete: true },
+  ];
   const appOnly = (choice?: PlanChoice): Opening => ({
     kind: "propose",
     summary: t`Delete ${name}`,
-    edits: [
-      ...routes.map((route) => ({
-        resource: { kind: "route", scope: resource?.scope ?? "", name: route.name },
-        delete: true,
-      })),
-      ...alongside.flatMap((a) => (a.resource ? [{ resource: a.resource, delete: true }] : [])),
-      { resource: { kind: "service", scope: resource?.scope ?? "", name }, delete: true },
-    ],
+    edits: appEdits(),
     onClose,
     ...(choice ? { choice } : {}),
   });
@@ -341,6 +337,50 @@ export function useDeleteAppPlan(
     make: () => planDeletingProject(transport, of, summary),
     onClose,
     ...(choice ? { choice } : {}),
+  });
+  // Deleting the app with its project names the app's service too, so a server other projects' apps
+  // still use is refused, as Apps' selection is, never quietly kept elsewhere; the way out deletes it
+  // anyway once its project's name is typed (ADR 0084, #1080).
+  const appWithProject = (of: Resource, summary: string, choice?: PlanChoice, anyway = false): Opening => ({
+    kind: "plan",
+    make: () =>
+      createClient(ChangeService, transport).proposeChange({
+        summary,
+        edits: [...appEdits(), deletingProjectEdit(of, anyway)],
+      }),
+    onClose,
+    ...(choice ? { choice } : {}),
+    ...(anyway
+      ? { confirmName: of.resource?.name ?? of.id }
+      : {
+          fixRefusal: (error: unknown) =>
+            reasonOf(error) === "in_use"
+              ? {
+                  message: sentence(error),
+                  action: createElement(
+                    Button,
+                    {
+                      size: "sm",
+                      onClick: () =>
+                        sheet.open(
+                          appWithProject(
+                            of,
+                            summary,
+                            {
+                              label: t`Also delete what other apps use`,
+                              on: true,
+                              description: t`Those apps stop working; their databases are dumped first`,
+                              flip: () => appWithProject(of, summary, choice),
+                            },
+                            true,
+                          ),
+                        ),
+                    },
+                    t`Delete what other apps use too`,
+                  ),
+                }
+              : undefined,
+        }),
   });
   const choice = (on: boolean): PlanChoice => ({
     label: t`Also delete the project ${label}`,
@@ -357,7 +397,7 @@ export function useDeleteAppPlan(
     flip: () =>
       on || !project
         ? appOnly(choice(false))
-        : withProject(project, t`Delete ${name} and the project ${label}`, choice(true)),
+        : appWithProject(project, t`Delete ${name} and the project ${label}`, choice(true)),
   });
 
   const open = () => {
@@ -366,7 +406,9 @@ export function useDeleteAppPlan(
       return;
     }
     sheet.open(
-      refused ? appOnly(choice(false)) : withProject(project, t`Delete ${name} and the project ${label}`, choice(true)),
+      refused
+        ? appOnly(choice(false))
+        : appWithProject(project, t`Delete ${name} and the project ${label}`, choice(true)),
     );
   };
   return {

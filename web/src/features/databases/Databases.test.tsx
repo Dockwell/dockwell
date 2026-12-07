@@ -1986,8 +1986,11 @@ describe("deleting a database", () => {
     await user.click(within(danger).getByRole("button", { name: "Delete db" }));
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     expect(within(sheet).getByRole("switch", { name: "Also delete the project pg" })).toBeChecked();
-    // One edit, which the engine fills with what's in the project as it plans (ADR 0074).
+    // The database by name, with its users, so one other projects' apps use is refused rather than
+    // kept elsewhere (#1080); then the project, which the engine fills with the rest (ADR 0074).
     expect(proposals[0]?.edits.map((e) => [e.resource?.kind, e.resource?.name, e.delete, e.withContents])).toEqual([
+      ["database.user", "shop", true, false],
+      ["service", "db", true, false],
       ["project", "pg", true, true],
     ]);
   });

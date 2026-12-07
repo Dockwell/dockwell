@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -40,5 +41,30 @@ func TestAKeptServersProjectNameStaysAName(t *testing.T) {
 		if !g.projects[got] {
 			t.Errorf("freeProject(%q) didn't take %q", c.name, got)
 		}
+	}
+}
+
+// A kept server's move never changes what the same change deletes: that's refused,
+// in words a person reads, with no IDs; a move onto what's only changed goes ahead.
+func TestAMoveNeverUndoesADeletion(t *testing.T) {
+	t.Parallel()
+	project := resource.Ref{Kind: "project", Scope: "org_01EXAMPLE", Name: "blog"}
+	server := resource.Ref{Kind: serviceKind, Scope: "env_01EXAMPLE", Name: "db"}
+	link := resource.Ref{Kind: linkKind, Scope: "env_01EXAMPLE", Name: "db"}
+	changed := Edit{Ref: link, Spec: &resourcev1.Link{Service: "db"}}
+
+	err := undoesDeletion(project, server, Edit{Ref: link}, changed)
+	if err == nil {
+		t.Fatal("a move that changes what's deleted went ahead")
+	}
+	if msg := err.Error(); strings.Contains(msg, "org_") || strings.Contains(msg, "env_") ||
+		!strings.Contains(msg, "project blog can't keep db") || !strings.Contains(msg, "changes link db, which this change deletes") {
+		t.Errorf("the refusal reads %q", msg)
+	}
+	if err := undoesDeletion(project, server, changed, changed); err != nil {
+		t.Errorf("a move onto what's only changed = %v", err)
+	}
+	if err := undoesDeletion(project, server, Edit{Ref: link}, Edit{Ref: link}); err != nil {
+		t.Errorf("a move that deletes what's deleted = %v", err)
 	}
 }

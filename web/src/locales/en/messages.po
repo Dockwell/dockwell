@@ -8536,9 +8536,6 @@ msgstr "Those apps stop working; their databases are dumped first"
 msgid "{labels} · Nothing else is in them"
 msgstr "{labels} · Nothing else is in them"
 
-msgid "{labels} · What other apps use moves to a project of its own"
-msgstr "{labels} · What other apps use moves to a project of its own"
-
 msgid "{n, plural, one {# app} other {# apps}}"
 msgstr "{n, plural, one {# app} other {# apps}}"
 

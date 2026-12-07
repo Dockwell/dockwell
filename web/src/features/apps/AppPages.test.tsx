@@ -4231,8 +4231,12 @@ describe("an app's overview", () => {
       await user.click(screen.getByRole("button", { name: "Delete web" }));
       const sheet = await screen.findByRole("dialog", { name: "Review plan" });
       expect(proposals[0]?.summary).toBe("Delete web and the project shop");
-      // One edit, which the engine fills with what's in the project as it plans (ADR 0074).
-      expect(edits(proposals[0])).toEqual([["project", "shop", true, true]]);
+      // The app by name, so a server other projects' apps use is refused rather than kept elsewhere
+      // (#1080), and the project, which the engine fills with what's in it as it plans (ADR 0074).
+      expect(edits(proposals[0])).toEqual([
+        ["service", "web", true, false],
+        ["project", "shop", true, true],
+      ]);
       const toggle = within(sheet).getByRole("switch", { name: "Also delete the project shop" });
       expect(toggle).toBeChecked();
       expect(sheet).toHaveTextContent("Takes 1 secret and 1 volume with it");
@@ -4248,6 +4252,37 @@ describe("an app's overview", () => {
       expect(screen.getByRole("dialog", { name: "Review plan" })).toHaveTextContent(
         "Leaves 1 secret and 1 volume in it",
       );
+    });
+
+    it("refuses a server other projects' apps use, as Apps does, and offers to delete it anyway (#1080)", async () => {
+      const user = userEvent.setup();
+      const proposals: ProposeChangeRequest[] = [];
+      const shared = inShop(left, proposals);
+      shared.changes = {
+        ...shared.changes,
+        proposeChange: (req) => {
+          proposals.push(req);
+          if (!req.edits.some((edit) => edit.deleteShared)) {
+            throw new ConnectError(
+              "service web can't go while the app in news through its link web shares it. Point each at another database, or delete it, first",
+              Code.InvalidArgument,
+              new Headers({ "Dockwell-Error": "in_use", "Dockwell-Environment": "env_shop" }),
+            );
+          }
+          return { change: webPlanned() };
+        },
+      };
+      renderAt("/apps/svc_web/settings", shared);
+      await user.click(await screen.findByRole("button", { name: "Delete web" }));
+      expect(await screen.findByText(/can't go while the app in news/)).toBeVisible();
+      await user.click(await screen.findByRole("button", { name: "Delete what other apps use too" }));
+      expect(await screen.findByRole("switch", { name: "Also delete what other apps use" })).toBeChecked();
+      expect(await screen.findByText("shop", { selector: "code" })).toBeVisible();
+      const last = proposals.at(-1);
+      expect(last?.edits.map((e) => [e.resource?.kind, e.resource?.name, e.deleteShared ?? false])).toEqual([
+        ["service", "web", false],
+        ["project", "shop", true],
+      ]);
     });
 
     it("keeps the project while something else is in it, and offers the whole project instead", async () => {
