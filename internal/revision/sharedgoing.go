@@ -36,6 +36,10 @@ import (
 func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, error) {
 	out := slices.Clone(edits)
 	var notes []Note
+	going, err := e.goingWith(ctx, edits)
+	if err != nil {
+		return nil, nil, err
+	}
 	for i := range edits {
 		ed := &edits[i]
 		if !ed.WithContents || ed.Spec != nil {
@@ -47,16 +51,28 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 		if ed.DeleteShared {
 			continue
 		}
-		shared, to, err := e.sharedIn(ctx, *ed)
+		meeting, to, err := e.sharedWith(ctx, *ed)
 		if err != nil {
 			return nil, nil, err
 		}
+		// Only what an app that stays uses is kept: links the same change deletes, or
+		// that go with a project or environment it deletes, need nothing kept.
+		meeting = going.staying(meeting)
+		var shared []resource.Ref
+		for _, m := range meeting {
+			if !slices.Contains(shared, m.server) {
+				shared = append(shared, m.server)
+			}
+		}
+		sortRefs(shared)
 		for _, s := range shared {
 			ask := AppMove{From: s.Scope, Services: []string{s.Name}, Leaving: true}
 			if to != "" {
 				ask.To = to
 			} else {
-				ask.NewProject = s.Name
+				// Named for the server, or the first free name after it, as the project
+				// being deleted may be named for it too.
+				ask.NewProject = going.freeProject(s.Name)
 			}
 			moved, report, err := e.PlanAppMove(ctx, ask)
 			if err != nil {
@@ -74,7 +90,7 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 				}
 				out = append(out, *m)
 			}
-			where := "a project of its own, " + s.Name
+			where := "a project of its own, " + ask.NewProject
 			if to != "" {
 				where = "the project " + ed.KeepSharedIn
 			}
@@ -87,26 +103,19 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 	return out, notes, nil
 }
 
-// sharedIn lists the services a deletion's scope runs that a link of another
-// environment, outside it, meets, and the environment the deletion keeps them in,
-// or "" for projects of their own.
-func (e *Engine) sharedIn(ctx context.Context, ed Edit) ([]resource.Ref, string, error) {
-	shared, _, to, err := e.sharedWith(ctx, ed)
-	return shared, to, err
-}
-
-// sharedWith is sharedIn with the links outside that meet what's shared, and the
-// deletion's environments.
-func (e *Engine) sharedWith(ctx context.Context, ed Edit) (shared []resource.Ref, meeting []sharedLink, to string, err error) {
+// sharedWith lists the links of other environments, outside a deletion's scope,
+// that meet a service it runs, and the environment the deletion keeps those
+// services in, or "" for projects of their own.
+func (e *Engine) sharedWith(ctx context.Context, ed Edit) (meeting []sharedLink, to string, err error) {
 	err = e.db.View(ctx, func(tx *store.Tx) (err error) {
-		shared, meeting, to, err = e.sharedWithIn(ctx, tx, ed)
+		meeting, to, err = e.sharedWithIn(ctx, tx, ed)
 		return err
 	})
-	return shared, meeting, to, err
+	return meeting, to, err
 }
 
 // sharedWithIn is sharedWith, read with tx.
-func (e *Engine) sharedWithIn(ctx context.Context, tx *store.Tx, ed Edit) (shared []resource.Ref, meeting []sharedLink, to string, err error) {
+func (e *Engine) sharedWithIn(ctx context.Context, tx *store.Tx, ed Edit) (meeting []sharedLink, to string, err error) {
 	err = func() error {
 		tree, err := scope.Load(ctx, tx)
 		if err != nil {
@@ -157,9 +166,6 @@ func (e *Engine) sharedWithIn(ctx context.Context, tx *store.Tx, ed Edit) (share
 				continue
 			}
 			ref := resource.Ref{Kind: serviceKind, Scope: l.GetMeetsEnvironment(), Name: l.GetService()}
-			if !slices.Contains(shared, ref) {
-				shared = append(shared, ref)
-			}
 			project := r.Scope
 			if p := projectOf(tree, r.Scope); p != nil {
 				project = p.Name
@@ -168,8 +174,7 @@ func (e *Engine) sharedWithIn(ctx context.Context, tx *store.Tx, ed Edit) (share
 		}
 		return nil
 	}()
-	sortRefs(shared)
-	return shared, meeting, to, err
+	return meeting, to, err
 }
 
 // maxWritten bounds how far writtenNow follows values written from others, as the
@@ -260,7 +265,7 @@ func (e *Engine) breakingRoles(ctx context.Context, tx *store.Tx, grants []store
 	if !it.deleteShared {
 		return nil
 	}
-	_, meeting, _, err := e.sharedWithIn(ctx, tx, Edit{Ref: it.ref, WithContents: true, DeleteShared: true})
+	meeting, _, err := e.sharedWithIn(ctx, tx, Edit{Ref: it.ref, WithContents: true, DeleteShared: true})
 	if err != nil {
 		return err
 	}
@@ -300,15 +305,21 @@ type sharedLink struct {
 func (e *Engine) breaksShared(ctx context.Context, edits []Edit) ([]Edit, []Note, error) {
 	out := slices.Clone(edits)
 	var notes []Note
+	going, err := e.goingWith(ctx, edits)
+	if err != nil {
+		return nil, nil, err
+	}
 	for i := range edits {
 		ed := &edits[i]
 		if !ed.WithContents || ed.Spec != nil || !ed.DeleteShared {
 			continue
 		}
-		_, meeting, _, err := e.sharedWith(ctx, *ed)
+		meeting, _, err := e.sharedWith(ctx, *ed)
 		if err != nil {
 			return nil, nil, err
 		}
+		// Apps the same change deletes lose nothing, so nothing is backed up or held for them.
+		meeting = going.staying(meeting)
 		if len(meeting) == 0 {
 			continue
 		}
@@ -393,4 +404,65 @@ func (e *Engine) breaksShared(ctx context.Context, edits []Edit) ([]Edit, []Note
 		}
 	}
 	return out, notes, nil
+}
+
+// going is what one change deletes, read before it's planned: the environments its
+// deletions with their contents take, the links it deletes by name, and the
+// projects there are, for a name a kept server can take.
+type going struct {
+	environments map[string]bool
+	links        map[resource.Ref]bool
+	projects     map[string]bool // every project's name, and each name taken since
+}
+
+func (e *Engine) goingWith(ctx context.Context, edits []Edit) (*going, error) {
+	g := &going{environments: map[string]bool{}, links: map[resource.Ref]bool{}, projects: map[string]bool{}}
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, p := range tree.Projects {
+			g.projects[p.Name] = true
+		}
+		for i := range edits {
+			ed := &edits[i]
+			if ed.Spec != nil {
+				continue
+			}
+			if ed.Ref.Kind == linkKind {
+				g.links[ed.Ref] = true
+			}
+			if !ed.WithContents {
+				continue
+			}
+			for _, p := range tree.Projects {
+				for _, env := range p.Environments {
+					if ed.Ref.Kind == scope.ProjectKind && p.Name == ed.Ref.Name || ed.Ref.Kind == scope.EnvironmentKind && p.ID == ed.Ref.Scope && env.Name == ed.Ref.Name {
+						g.environments[env.ID] = true
+					}
+				}
+			}
+		}
+		return nil
+	})
+	return g, err
+}
+
+// staying is the links of meeting that outlive the change.
+func (g *going) staying(meeting []sharedLink) []sharedLink {
+	return slices.DeleteFunc(slices.Clone(meeting), func(m sharedLink) bool {
+		return g.environments[m.ref.Scope] || g.links[m.ref]
+	})
+}
+
+// freeProject is name, or name-2, name-3 and on, whichever no project has, and
+// takes it, so two servers kept by one change don't pick the same.
+func (g *going) freeProject(name string) string {
+	free := name
+	for n := 2; g.projects[free]; n++ {
+		free = fmt.Sprintf("%s-%d", name, n)
+	}
+	g.projects[free] = true
+	return free
 }

@@ -419,6 +419,101 @@ networks:
 // database stays, and the moved app reaches it where it is, on a link network of its
 // own where it answers to its own name, reading its user's password from there, as a
 // share across projects has it (ADR 0084, #572).
+// Deleting a project named for the database server it holds, with the app that
+// uses it, takes both: nothing is left to keep. Deleting it alone keeps the server
+// in a project with the first free name after its own, as "db" is the one going.
+func TestDeletingTheProjectAndTheAppThatSharesItKeepsNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	useCatalogDir(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "blog.yaml"), []byte(blogEntry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	e := f.addDockerServer(t)
+	pg := &pgState{roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"}}
+	e.Registry["postgres:17"] = pg.image()
+	e.Registry["redis:7"] = dockertest.Image{Config: docker.Config{Cmd: []string{"redis-server"}}}
+	e.Registry["ghcr.io/acme/blog:1@sha256:"+digest1] = dockertest.Image{Config: docker.Config{Cmd: []string{"blog"}}}
+	ch := changeClient(b, b.origin)
+	compose := dockwellv1connect.NewComposeServiceClient(b, b.origin, connect.WithProtoJSON())
+	imported, err := compose.ImportCompose(t.Context(), connect.NewRequest(&dockwellv1.ImportComposeRequest{Project: "db", Compose: databaseStack, Variables: map[string]string{"DB_PASSWORD": "the-administrators"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, ch, imported.Msg.GetChange())
+	cat := catalogClient(b)
+	got, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: "blog"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var choice string
+	for _, o := range got.Msg.GetNeeds() {
+		if o.GetService() == "db" && o.GetWhy() == "" {
+			choice = o.GetChoice()
+		}
+	}
+	if choice == "" {
+		t.Fatalf("the PostgreSQL isn't offered: %v", got.Msg.GetNeeds())
+	}
+	installed := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{Id: "blog", Needs: map[string]string{"db": choice}})
+	if got := apply(t, ch, installed); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("the install ended %v: %s", got.GetState(), got.GetError())
+	}
+	var blogProject string
+	projects := dockwellv1connect.NewResourceServiceClient(b, b.origin, connect.WithProtoJSON())
+	listed, err := projects.ListResources(t.Context(), connect.NewRequest(&dockwellv1.ListResourcesRequest{Kind: "project"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range listed.Msg.GetResources() {
+		if n := r.GetResource().GetName(); n != "db" && n != "default" {
+			blogProject = n
+		}
+	}
+	if blogProject == "" {
+		t.Fatalf("the blog's project isn't listed: %v", listed.Msg.GetResources())
+	}
+	deleteProjects := func(names ...string) (*dockwellv1.Change, error) {
+		var edits []*dockwellv1.Edit
+		for _, n := range names {
+			edits = append(edits, &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "project", Name: n}, Delete: true, WithContents: true})
+		}
+		res, err := ch.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{Summary: "Delete", Edits: edits}))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg.GetChange(), nil
+	}
+
+	both, err := deleteProjects("db", blogProject)
+	if err != nil {
+		t.Fatalf("deleting the server's project with the app that uses it = %v", err)
+	}
+	for _, r := range both.GetPlan().GetResources() {
+		if r.GetAction() == dockwellv1.PlanAction_PLAN_ACTION_CREATE {
+			t.Errorf("deleting both keeps something: %v", r.GetResource())
+		}
+	}
+	if _, err := ch.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: both.GetId()})); err != nil {
+		t.Fatal(err)
+	}
+
+	alone, err := deleteProjects("db")
+	if err != nil {
+		t.Fatalf("deleting the server's project alone = %v", err)
+	}
+	kept := false
+	for _, r := range alone.GetPlan().GetResources() {
+		ref := r.GetResource()
+		kept = kept || ref.GetKind() == "project" && ref.GetName() == "db-2" && r.GetAction() == dockwellv1.PlanAction_PLAN_ACTION_CREATE
+	}
+	if !kept {
+		t.Errorf("the server isn't kept in db-2: %v", alone.GetPlan().GetResources())
+	}
+}
+
 func TestMovingAnAppLeavesItsSharedDatabaseLinked(t *testing.T) {
 	t.Parallel()
 	f := startFull(t, store.SQLite, nil)
