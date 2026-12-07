@@ -242,6 +242,77 @@ func (FirewallToolKind) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{2}
 }
 
+// UfwRefusalReason names a condition that prevents a safe takeover.
+type UfwRefusalReason int32
+
+const (
+	UfwRefusalReason_UFW_REFUSAL_REASON_UNSPECIFIED       UfwRefusalReason = 0
+	UfwRefusalReason_UFW_REFUSAL_REASON_UNAVAILABLE       UfwRefusalReason = 1
+	UfwRefusalReason_UFW_REFUSAL_REASON_BOOT              UfwRefusalReason = 2
+	UfwRefusalReason_UFW_REFUSAL_REASON_EXISTING_SETTINGS UfwRefusalReason = 3
+	UfwRefusalReason_UFW_REFUSAL_REASON_WAITING           UfwRefusalReason = 4
+	UfwRefusalReason_UFW_REFUSAL_REASON_DOCKER            UfwRefusalReason = 5
+	UfwRefusalReason_UFW_REFUSAL_REASON_RULE              UfwRefusalReason = 6
+	UfwRefusalReason_UFW_REFUSAL_REASON_DEFAULTS          UfwRefusalReason = 7
+	UfwRefusalReason_UFW_REFUSAL_REASON_SSH               UfwRefusalReason = 8
+	UfwRefusalReason_UFW_REFUSAL_REASON_POLICY            UfwRefusalReason = 9
+)
+
+// Enum value maps for UfwRefusalReason.
+var (
+	UfwRefusalReason_name = map[int32]string{
+		0: "UFW_REFUSAL_REASON_UNSPECIFIED",
+		1: "UFW_REFUSAL_REASON_UNAVAILABLE",
+		2: "UFW_REFUSAL_REASON_BOOT",
+		3: "UFW_REFUSAL_REASON_EXISTING_SETTINGS",
+		4: "UFW_REFUSAL_REASON_WAITING",
+		5: "UFW_REFUSAL_REASON_DOCKER",
+		6: "UFW_REFUSAL_REASON_RULE",
+		7: "UFW_REFUSAL_REASON_DEFAULTS",
+		8: "UFW_REFUSAL_REASON_SSH",
+		9: "UFW_REFUSAL_REASON_POLICY",
+	}
+	UfwRefusalReason_value = map[string]int32{
+		"UFW_REFUSAL_REASON_UNSPECIFIED":       0,
+		"UFW_REFUSAL_REASON_UNAVAILABLE":       1,
+		"UFW_REFUSAL_REASON_BOOT":              2,
+		"UFW_REFUSAL_REASON_EXISTING_SETTINGS": 3,
+		"UFW_REFUSAL_REASON_WAITING":           4,
+		"UFW_REFUSAL_REASON_DOCKER":            5,
+		"UFW_REFUSAL_REASON_RULE":              6,
+		"UFW_REFUSAL_REASON_DEFAULTS":          7,
+		"UFW_REFUSAL_REASON_SSH":               8,
+		"UFW_REFUSAL_REASON_POLICY":            9,
+	}
+)
+
+func (x UfwRefusalReason) Enum() *UfwRefusalReason {
+	p := new(UfwRefusalReason)
+	*p = x
+	return p
+}
+
+func (x UfwRefusalReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UfwRefusalReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_firewall_proto_enumTypes[3].Descriptor()
+}
+
+func (UfwRefusalReason) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_firewall_proto_enumTypes[3]
+}
+
+func (x UfwRefusalReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UfwRefusalReason.Descriptor instead.
+func (UfwRefusalReason) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{3}
+}
+
 // FirewallVerdict is what a rule, or a firewall's default, does with traffic.
 type FirewallVerdict int32
 
@@ -286,11 +357,11 @@ func (x FirewallVerdict) String() string {
 }
 
 func (FirewallVerdict) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[3].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[4].Descriptor()
 }
 
 func (FirewallVerdict) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[3]
+	return &file_dockwell_v1_firewall_proto_enumTypes[4]
 }
 
 func (x FirewallVerdict) Number() protoreflect.EnumNumber {
@@ -299,7 +370,7 @@ func (x FirewallVerdict) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FirewallVerdict.Descriptor instead.
 func (FirewallVerdict) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{3}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{4}
 }
 
 // SshAnswer is yes or no, or neither when Dockwell can't tell.
@@ -337,11 +408,11 @@ func (x SshAnswer) String() string {
 }
 
 func (SshAnswer) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[4].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[5].Descriptor()
 }
 
 func (SshAnswer) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[4]
+	return &file_dockwell_v1_firewall_proto_enumTypes[5]
 }
 
 func (x SshAnswer) Number() protoreflect.EnumNumber {
@@ -350,7 +421,7 @@ func (x SshAnswer) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SshAnswer.Descriptor instead.
 func (SshAnswer) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{4}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{5}
 }
 
 // SshLoaded is what Dockwell can say against the values: never that the sshd
@@ -409,11 +480,11 @@ func (x SshLoaded) String() string {
 }
 
 func (SshLoaded) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[5].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[6].Descriptor()
 }
 
 func (SshLoaded) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[5]
+	return &file_dockwell_v1_firewall_proto_enumTypes[6]
 }
 
 func (x SshLoaded) Number() protoreflect.EnumNumber {
@@ -422,7 +493,7 @@ func (x SshLoaded) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SshLoaded.Descriptor instead.
 func (SshLoaded) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{5}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{6}
 }
 
 // SshRootLogin is whether root may sign in over SSH, and how (PermitRootLogin).
@@ -470,11 +541,11 @@ func (x SshRootLogin) String() string {
 }
 
 func (SshRootLogin) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[6].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[7].Descriptor()
 }
 
 func (SshRootLogin) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[6]
+	return &file_dockwell_v1_firewall_proto_enumTypes[7]
 }
 
 func (x SshRootLogin) Number() protoreflect.EnumNumber {
@@ -483,7 +554,7 @@ func (x SshRootLogin) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SshRootLogin.Descriptor instead.
 func (SshRootLogin) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{6}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{7}
 }
 
 // Fail2banState is whether fail2ban is there and running.
@@ -530,11 +601,11 @@ func (x Fail2BanState) String() string {
 }
 
 func (Fail2BanState) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_firewall_proto_enumTypes[7].Descriptor()
+	return file_dockwell_v1_firewall_proto_enumTypes[8].Descriptor()
 }
 
 func (Fail2BanState) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_firewall_proto_enumTypes[7]
+	return &file_dockwell_v1_firewall_proto_enumTypes[8]
 }
 
 func (x Fail2BanState) Number() protoreflect.EnumNumber {
@@ -543,7 +614,7 @@ func (x Fail2BanState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Fail2BanState.Descriptor instead.
 func (Fail2BanState) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{8}
 }
 
 // GetServerFirewallRequest names a server.
@@ -1073,7 +1144,10 @@ type FirewallTool struct {
 	InputPolicy FirewallVerdict `protobuf:"varint,12,opt,name=input_policy,json=inputPolicy,proto3,enum=dockwell.v1.FirewallVerdict" json:"input_policy,omitempty"`
 	// How many rules its input chain holds. With a policy that drops, or any
 	// rule, it may close what listens on the server.
-	InputRules    uint32 `protobuf:"varint,13,opt,name=input_rules,json=inputRules,proto3" json:"input_rules,omitempty"`
+	InputRules uint32 `protobuf:"varint,13,opt,name=input_rules,json=inputRules,proto3" json:"input_rules,omitempty"`
+	// What was verified for taking over an existing ufw ruleset. Unset on
+	// agents that cannot check takeover.
+	UfwTakeover   *UfwTakeover `protobuf:"bytes,14,opt,name=ufw_takeover,json=ufwTakeover,proto3" json:"ufw_takeover,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1199,6 +1273,86 @@ func (x *FirewallTool) GetInputRules() uint32 {
 	return 0
 }
 
+func (x *FirewallTool) GetUfwTakeover() *UfwTakeover {
+	if x != nil {
+		return x.UfwTakeover
+	}
+	return nil
+}
+
+// UfwTakeover reports the result of checking an existing ufw ruleset.
+type UfwTakeover struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The allow rules as they would appear in a Dockwell change.
+	Rules []*DockwellFirewallRule `protobuf:"bytes,2,rep,name=rules,proto3" json:"rules,omitempty"`
+	// Identifies the live policy reviewed by the agent.
+	Evidence string `protobuf:"bytes,3,opt,name=evidence,proto3" json:"evidence,omitempty"`
+	// A reason the panel can word in the reader's language.
+	RefusalReason UfwRefusalReason `protobuf:"varint,4,opt,name=refusal_reason,json=refusalReason,proto3,enum=dockwell.v1.UfwRefusalReason" json:"refusal_reason,omitempty"`
+	// The first rule, starting at one in ufw's status listing.
+	RuleNumber    uint32 `protobuf:"varint,5,opt,name=rule_number,json=ruleNumber,proto3" json:"rule_number,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UfwTakeover) Reset() {
+	*x = UfwTakeover{}
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UfwTakeover) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UfwTakeover) ProtoMessage() {}
+
+func (x *UfwTakeover) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UfwTakeover.ProtoReflect.Descriptor instead.
+func (*UfwTakeover) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *UfwTakeover) GetRules() []*DockwellFirewallRule {
+	if x != nil {
+		return x.Rules
+	}
+	return nil
+}
+
+func (x *UfwTakeover) GetEvidence() string {
+	if x != nil {
+		return x.Evidence
+	}
+	return ""
+}
+
+func (x *UfwTakeover) GetRefusalReason() UfwRefusalReason {
+	if x != nil {
+		return x.RefusalReason
+	}
+	return UfwRefusalReason_UFW_REFUSAL_REASON_UNSPECIFIED
+}
+
+func (x *UfwTakeover) GetRuleNumber() uint32 {
+	if x != nil {
+		return x.RuleNumber
+	}
+	return 0
+}
+
 // FirewallSeenRule is one rule of a firewall Dockwell didn't make.
 type FirewallSeenRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1226,7 +1380,7 @@ type FirewallSeenRule struct {
 
 func (x *FirewallSeenRule) Reset() {
 	*x = FirewallSeenRule{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[7]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1238,7 +1392,7 @@ func (x *FirewallSeenRule) String() string {
 func (*FirewallSeenRule) ProtoMessage() {}
 
 func (x *FirewallSeenRule) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[7]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1251,7 +1405,7 @@ func (x *FirewallSeenRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FirewallSeenRule.ProtoReflect.Descriptor instead.
 func (*FirewallSeenRule) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FirewallSeenRule) GetVerdict() FirewallVerdict {
@@ -1333,7 +1487,7 @@ type PublishedPort struct {
 
 func (x *PublishedPort) Reset() {
 	*x = PublishedPort{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[8]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1345,7 +1499,7 @@ func (x *PublishedPort) String() string {
 func (*PublishedPort) ProtoMessage() {}
 
 func (x *PublishedPort) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[8]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1358,7 +1512,7 @@ func (x *PublishedPort) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishedPort.ProtoReflect.Descriptor instead.
 func (*PublishedPort) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PublishedPort) GetContainer() string {
@@ -1414,7 +1568,7 @@ type GetServerSshRequest struct {
 
 func (x *GetServerSshRequest) Reset() {
 	*x = GetServerSshRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[9]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1426,7 +1580,7 @@ func (x *GetServerSshRequest) String() string {
 func (*GetServerSshRequest) ProtoMessage() {}
 
 func (x *GetServerSshRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[9]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1439,7 +1593,7 @@ func (x *GetServerSshRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerSshRequest.ProtoReflect.Descriptor instead.
 func (*GetServerSshRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetServerSshRequest) GetServerId() string {
@@ -1460,7 +1614,7 @@ type GetServerSshResponse struct {
 
 func (x *GetServerSshResponse) Reset() {
 	*x = GetServerSshResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[10]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1472,7 +1626,7 @@ func (x *GetServerSshResponse) String() string {
 func (*GetServerSshResponse) ProtoMessage() {}
 
 func (x *GetServerSshResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[10]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1485,7 +1639,7 @@ func (x *GetServerSshResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerSshResponse.ProtoReflect.Descriptor instead.
 func (*GetServerSshResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetServerSshResponse) GetSsh() *ServerSsh {
@@ -1593,7 +1747,7 @@ type ServerSsh struct {
 
 func (x *ServerSsh) Reset() {
 	*x = ServerSsh{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[11]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1605,7 +1759,7 @@ func (x *ServerSsh) String() string {
 func (*ServerSsh) ProtoMessage() {}
 
 func (x *ServerSsh) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[11]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1618,7 +1772,7 @@ func (x *ServerSsh) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerSsh.ProtoReflect.Descriptor instead.
 func (*ServerSsh) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ServerSsh) GetTime() *timestamppb.Timestamp {
@@ -1843,7 +1997,7 @@ type SshProof struct {
 
 func (x *SshProof) Reset() {
 	*x = SshProof{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[12]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1855,7 +2009,7 @@ func (x *SshProof) String() string {
 func (*SshProof) ProtoMessage() {}
 
 func (x *SshProof) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[12]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1868,7 +2022,7 @@ func (x *SshProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshProof.ProtoReflect.Descriptor instead.
 func (*SshProof) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SshProof) GetAddress() string {
@@ -1912,7 +2066,7 @@ type SshSource struct {
 
 func (x *SshSource) Reset() {
 	*x = SshSource{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[13]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1924,7 +2078,7 @@ func (x *SshSource) String() string {
 func (*SshSource) ProtoMessage() {}
 
 func (x *SshSource) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[13]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1937,7 +2091,7 @@ func (x *SshSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshSource.ProtoReflect.Descriptor instead.
 func (*SshSource) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SshSource) GetKeyword() string {
@@ -1995,7 +2149,7 @@ type SshMatch struct {
 
 func (x *SshMatch) Reset() {
 	*x = SshMatch{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[14]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2007,7 +2161,7 @@ func (x *SshMatch) String() string {
 func (*SshMatch) ProtoMessage() {}
 
 func (x *SshMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[14]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2020,7 +2174,7 @@ func (x *SshMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshMatch.ProtoReflect.Descriptor instead.
 func (*SshMatch) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SshMatch) GetFile() string {
@@ -2062,7 +2216,7 @@ type GetServerFail2BanRequest struct {
 
 func (x *GetServerFail2BanRequest) Reset() {
 	*x = GetServerFail2BanRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[15]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2074,7 +2228,7 @@ func (x *GetServerFail2BanRequest) String() string {
 func (*GetServerFail2BanRequest) ProtoMessage() {}
 
 func (x *GetServerFail2BanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[15]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2087,7 +2241,7 @@ func (x *GetServerFail2BanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerFail2BanRequest.ProtoReflect.Descriptor instead.
 func (*GetServerFail2BanRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetServerFail2BanRequest) GetServerId() string {
@@ -2112,7 +2266,7 @@ type GetServerFail2BanResponse struct {
 
 func (x *GetServerFail2BanResponse) Reset() {
 	*x = GetServerFail2BanResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[16]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2124,7 +2278,7 @@ func (x *GetServerFail2BanResponse) String() string {
 func (*GetServerFail2BanResponse) ProtoMessage() {}
 
 func (x *GetServerFail2BanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[16]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2137,7 +2291,7 @@ func (x *GetServerFail2BanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerFail2BanResponse.ProtoReflect.Descriptor instead.
 func (*GetServerFail2BanResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetServerFail2BanResponse) GetFail2Ban() *ServerFail2Ban {
@@ -2182,7 +2336,7 @@ type ServerFail2Ban struct {
 
 func (x *ServerFail2Ban) Reset() {
 	*x = ServerFail2Ban{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[17]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2194,7 +2348,7 @@ func (x *ServerFail2Ban) String() string {
 func (*ServerFail2Ban) ProtoMessage() {}
 
 func (x *ServerFail2Ban) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[17]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2207,7 +2361,7 @@ func (x *ServerFail2Ban) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerFail2Ban.ProtoReflect.Descriptor instead.
 func (*ServerFail2Ban) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ServerFail2Ban) GetTime() *timestamppb.Timestamp {
@@ -2309,7 +2463,7 @@ type Fail2BanJail struct {
 
 func (x *Fail2BanJail) Reset() {
 	*x = Fail2BanJail{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[18]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2321,7 +2475,7 @@ func (x *Fail2BanJail) String() string {
 func (*Fail2BanJail) ProtoMessage() {}
 
 func (x *Fail2BanJail) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[18]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2334,7 +2488,7 @@ func (x *Fail2BanJail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fail2BanJail.ProtoReflect.Descriptor instead.
 func (*Fail2BanJail) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{18}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Fail2BanJail) GetName() string {
@@ -2472,7 +2626,7 @@ type SetFail2BanAddressBanRequest struct {
 
 func (x *SetFail2BanAddressBanRequest) Reset() {
 	*x = SetFail2BanAddressBanRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[19]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2484,7 +2638,7 @@ func (x *SetFail2BanAddressBanRequest) String() string {
 func (*SetFail2BanAddressBanRequest) ProtoMessage() {}
 
 func (x *SetFail2BanAddressBanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[19]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2497,7 +2651,7 @@ func (x *SetFail2BanAddressBanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetFail2BanAddressBanRequest.ProtoReflect.Descriptor instead.
 func (*SetFail2BanAddressBanRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{19}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SetFail2BanAddressBanRequest) GetServerId() string {
@@ -2544,7 +2698,7 @@ type SetFail2BanAddressBanResponse struct {
 
 func (x *SetFail2BanAddressBanResponse) Reset() {
 	*x = SetFail2BanAddressBanResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[20]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2556,7 +2710,7 @@ func (x *SetFail2BanAddressBanResponse) String() string {
 func (*SetFail2BanAddressBanResponse) ProtoMessage() {}
 
 func (x *SetFail2BanAddressBanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[20]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2569,7 +2723,7 @@ func (x *SetFail2BanAddressBanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetFail2BanAddressBanResponse.ProtoReflect.Descriptor instead.
 func (*SetFail2BanAddressBanResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{20}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{21}
 }
 
 // Fail2banBan is an address a jail has banned.
@@ -2587,7 +2741,7 @@ type Fail2BanBan struct {
 
 func (x *Fail2BanBan) Reset() {
 	*x = Fail2BanBan{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[21]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2599,7 +2753,7 @@ func (x *Fail2BanBan) String() string {
 func (*Fail2BanBan) ProtoMessage() {}
 
 func (x *Fail2BanBan) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[21]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2612,7 +2766,7 @@ func (x *Fail2BanBan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fail2BanBan.ProtoReflect.Descriptor instead.
 func (*Fail2BanBan) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{21}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Fail2BanBan) GetAddress() string {
@@ -2650,7 +2804,7 @@ type SshKey struct {
 
 func (x *SshKey) Reset() {
 	*x = SshKey{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[22]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2662,7 +2816,7 @@ func (x *SshKey) String() string {
 func (*SshKey) ProtoMessage() {}
 
 func (x *SshKey) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[22]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2675,7 +2829,7 @@ func (x *SshKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshKey.ProtoReflect.Descriptor instead.
 func (*SshKey) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SshKey) GetType() string {
@@ -2724,7 +2878,7 @@ type ListServerSshKeysRequest struct {
 
 func (x *ListServerSshKeysRequest) Reset() {
 	*x = ListServerSshKeysRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[23]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2736,7 +2890,7 @@ func (x *ListServerSshKeysRequest) String() string {
 func (*ListServerSshKeysRequest) ProtoMessage() {}
 
 func (x *ListServerSshKeysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[23]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2749,7 +2903,7 @@ func (x *ListServerSshKeysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerSshKeysRequest.ProtoReflect.Descriptor instead.
 func (*ListServerSshKeysRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{23}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListServerSshKeysRequest) GetServerId() string {
@@ -2778,7 +2932,7 @@ type ListServerSshKeysResponse struct {
 
 func (x *ListServerSshKeysResponse) Reset() {
 	*x = ListServerSshKeysResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[24]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2790,7 +2944,7 @@ func (x *ListServerSshKeysResponse) String() string {
 func (*ListServerSshKeysResponse) ProtoMessage() {}
 
 func (x *ListServerSshKeysResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[24]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2803,7 +2957,7 @@ func (x *ListServerSshKeysResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerSshKeysResponse.ProtoReflect.Descriptor instead.
 func (*ListServerSshKeysResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{24}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListServerSshKeysResponse) GetAccounts() []string {
@@ -2844,7 +2998,7 @@ type EditServerSshKeyRequest struct {
 
 func (x *EditServerSshKeyRequest) Reset() {
 	*x = EditServerSshKeyRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[25]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2856,7 +3010,7 @@ func (x *EditServerSshKeyRequest) String() string {
 func (*EditServerSshKeyRequest) ProtoMessage() {}
 
 func (x *EditServerSshKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[25]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2869,7 +3023,7 @@ func (x *EditServerSshKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditServerSshKeyRequest.ProtoReflect.Descriptor instead.
 func (*EditServerSshKeyRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{25}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EditServerSshKeyRequest) GetServerId() string {
@@ -2944,7 +3098,7 @@ type EditServerSshKeyResponse struct {
 
 func (x *EditServerSshKeyResponse) Reset() {
 	*x = EditServerSshKeyResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[26]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2956,7 +3110,7 @@ func (x *EditServerSshKeyResponse) String() string {
 func (*EditServerSshKeyResponse) ProtoMessage() {}
 
 func (x *EditServerSshKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[26]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2969,7 +3123,7 @@ func (x *EditServerSshKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditServerSshKeyResponse.ProtoReflect.Descriptor instead.
 func (*EditServerSshKeyResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{26}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *EditServerSshKeyResponse) GetKey() *SshKey {
@@ -2994,7 +3148,7 @@ type SshSession struct {
 
 func (x *SshSession) Reset() {
 	*x = SshSession{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[27]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3006,7 +3160,7 @@ func (x *SshSession) String() string {
 func (*SshSession) ProtoMessage() {}
 
 func (x *SshSession) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[27]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3019,7 +3173,7 @@ func (x *SshSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshSession.ProtoReflect.Descriptor instead.
 func (*SshSession) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{27}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SshSession) GetId() string {
@@ -3074,7 +3228,7 @@ type ListServerSshSessionsRequest struct {
 
 func (x *ListServerSshSessionsRequest) Reset() {
 	*x = ListServerSshSessionsRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[28]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3086,7 +3240,7 @@ func (x *ListServerSshSessionsRequest) String() string {
 func (*ListServerSshSessionsRequest) ProtoMessage() {}
 
 func (x *ListServerSshSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[28]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3099,7 +3253,7 @@ func (x *ListServerSshSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerSshSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListServerSshSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListServerSshSessionsRequest) GetServerId() string {
@@ -3119,7 +3273,7 @@ type ListServerSshSessionsResponse struct {
 
 func (x *ListServerSshSessionsResponse) Reset() {
 	*x = ListServerSshSessionsResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[29]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3131,7 +3285,7 @@ func (x *ListServerSshSessionsResponse) String() string {
 func (*ListServerSshSessionsResponse) ProtoMessage() {}
 
 func (x *ListServerSshSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[29]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3144,7 +3298,7 @@ func (x *ListServerSshSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerSshSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListServerSshSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListServerSshSessionsResponse) GetSessions() []*SshSession {
@@ -3166,7 +3320,7 @@ type DisconnectServerSshSessionRequest struct {
 
 func (x *DisconnectServerSshSessionRequest) Reset() {
 	*x = DisconnectServerSshSessionRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[30]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3178,7 +3332,7 @@ func (x *DisconnectServerSshSessionRequest) String() string {
 func (*DisconnectServerSshSessionRequest) ProtoMessage() {}
 
 func (x *DisconnectServerSshSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[30]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3191,7 +3345,7 @@ func (x *DisconnectServerSshSessionRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use DisconnectServerSshSessionRequest.ProtoReflect.Descriptor instead.
 func (*DisconnectServerSshSessionRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{30}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *DisconnectServerSshSessionRequest) GetServerId() string {
@@ -3224,7 +3378,7 @@ type DisconnectServerSshSessionResponse struct {
 
 func (x *DisconnectServerSshSessionResponse) Reset() {
 	*x = DisconnectServerSshSessionResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[31]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3236,7 +3390,7 @@ func (x *DisconnectServerSshSessionResponse) String() string {
 func (*DisconnectServerSshSessionResponse) ProtoMessage() {}
 
 func (x *DisconnectServerSshSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[31]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3249,7 +3403,7 @@ func (x *DisconnectServerSshSessionResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use DisconnectServerSshSessionResponse.ProtoReflect.Descriptor instead.
 func (*DisconnectServerSshSessionResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{31}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{32}
 }
 
 // SshLogin is an authentication result reported by the SSH daemon.
@@ -3266,7 +3420,7 @@ type SshLogin struct {
 
 func (x *SshLogin) Reset() {
 	*x = SshLogin{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[32]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3278,7 +3432,7 @@ func (x *SshLogin) String() string {
 func (*SshLogin) ProtoMessage() {}
 
 func (x *SshLogin) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[32]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3291,7 +3445,7 @@ func (x *SshLogin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshLogin.ProtoReflect.Descriptor instead.
 func (*SshLogin) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{32}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SshLogin) GetTime() *timestamppb.Timestamp {
@@ -3340,7 +3494,7 @@ type SshLoginFailures struct {
 
 func (x *SshLoginFailures) Reset() {
 	*x = SshLoginFailures{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[33]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3352,7 +3506,7 @@ func (x *SshLoginFailures) String() string {
 func (*SshLoginFailures) ProtoMessage() {}
 
 func (x *SshLoginFailures) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[33]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3365,7 +3519,7 @@ func (x *SshLoginFailures) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshLoginFailures.ProtoReflect.Descriptor instead.
 func (*SshLoginFailures) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{33}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SshLoginFailures) GetAddress() string {
@@ -3396,7 +3550,7 @@ type ListServerSshLoginsRequest struct {
 
 func (x *ListServerSshLoginsRequest) Reset() {
 	*x = ListServerSshLoginsRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[34]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3408,7 +3562,7 @@ func (x *ListServerSshLoginsRequest) String() string {
 func (*ListServerSshLoginsRequest) ProtoMessage() {}
 
 func (x *ListServerSshLoginsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[34]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3421,7 +3575,7 @@ func (x *ListServerSshLoginsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerSshLoginsRequest.ProtoReflect.Descriptor instead.
 func (*ListServerSshLoginsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{34}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListServerSshLoginsRequest) GetServerId() string {
@@ -3474,7 +3628,7 @@ type ListServerSshLoginsResponse struct {
 
 func (x *ListServerSshLoginsResponse) Reset() {
 	*x = ListServerSshLoginsResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[35]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3486,7 +3640,7 @@ func (x *ListServerSshLoginsResponse) String() string {
 func (*ListServerSshLoginsResponse) ProtoMessage() {}
 
 func (x *ListServerSshLoginsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[35]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3499,7 +3653,7 @@ func (x *ListServerSshLoginsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerSshLoginsResponse.ProtoReflect.Descriptor instead.
 func (*ListServerSshLoginsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{35}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ListServerSshLoginsResponse) GetLogins() []*SshLogin {
@@ -3549,7 +3703,7 @@ type BanServerSshAddressRequest struct {
 
 func (x *BanServerSshAddressRequest) Reset() {
 	*x = BanServerSshAddressRequest{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[36]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3561,7 +3715,7 @@ func (x *BanServerSshAddressRequest) String() string {
 func (*BanServerSshAddressRequest) ProtoMessage() {}
 
 func (x *BanServerSshAddressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[36]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3574,7 +3728,7 @@ func (x *BanServerSshAddressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BanServerSshAddressRequest.ProtoReflect.Descriptor instead.
 func (*BanServerSshAddressRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{36}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *BanServerSshAddressRequest) GetServerId() string {
@@ -3607,7 +3761,7 @@ type BanServerSshAddressResponse struct {
 
 func (x *BanServerSshAddressResponse) Reset() {
 	*x = BanServerSshAddressResponse{}
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[37]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3619,7 +3773,7 @@ func (x *BanServerSshAddressResponse) String() string {
 func (*BanServerSshAddressResponse) ProtoMessage() {}
 
 func (x *BanServerSshAddressResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_firewall_proto_msgTypes[37]
+	mi := &file_dockwell_v1_firewall_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3632,7 +3786,7 @@ func (x *BanServerSshAddressResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BanServerSshAddressResponse.ProtoReflect.Descriptor instead.
 func (*BanServerSshAddressResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{37}
+	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{38}
 }
 
 var File_dockwell_v1_firewall_proto protoreflect.FileDescriptor
@@ -3676,7 +3830,7 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"interfaces\x18\a \x03(\tR\n" +
 	"interfaces\x128\n" +
 	"\x06reason\x18\b \x01(\x0e2 .dockwell.v1.ListenerReachReasonR\x06reason\x12\x1b\n" +
-	"\tipv6_only\x18\t \x01(\bR\bipv6Only\"\xfd\x03\n" +
+	"\tipv6_only\x18\t \x01(\bR\bipv6Only\"\xba\x04\n" +
 	"\fFirewallTool\x121\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1d.dockwell.v1.FirewallToolKindR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -3697,7 +3851,15 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\fdefault_zone\x18\v \x01(\bR\vdefaultZone\x12?\n" +
 	"\finput_policy\x18\f \x01(\x0e2\x1c.dockwell.v1.FirewallVerdictR\vinputPolicy\x12\x1f\n" +
 	"\vinput_rules\x18\r \x01(\rR\n" +
-	"inputRules\"\xf6\x01\n" +
+	"inputRules\x12;\n" +
+	"\fufw_takeover\x18\x0e \x01(\v2\x18.dockwell.v1.UfwTakeoverR\vufwTakeover\"\xdb\x01\n" +
+	"\vUfwTakeover\x127\n" +
+	"\x05rules\x18\x02 \x03(\v2!.dockwell.v1.DockwellFirewallRuleR\x05rules\x12\x1a\n" +
+	"\bevidence\x18\x03 \x01(\tR\bevidence\x12D\n" +
+	"\x0erefusal_reason\x18\x04 \x01(\x0e2\x1d.dockwell.v1.UfwRefusalReasonR\rrefusalReason\x12\x1f\n" +
+	"\vrule_number\x18\x05 \x01(\rR\n" +
+	"ruleNumberJ\x04\b\x01\x10\x02R\n" +
+	"blocked_by\"\xf6\x01\n" +
 	"\x10FirewallSeenRule\x126\n" +
 	"\averdict\x18\x01 \x01(\x0e2\x1c.dockwell.v1.FirewallVerdictR\averdict\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\tR\x04port\x12\x16\n" +
@@ -3914,7 +4076,18 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\x1cFIREWALL_TOOL_KIND_FIREWALLD\x10\x02\x12\x1f\n" +
 	"\x1bFIREWALL_TOOL_KIND_NFTABLES\x10\x03\x12&\n" +
 	"\"FIREWALL_TOOL_KIND_IPTABLES_LEGACY\x10\x04\x12\x1f\n" +
-	"\x1bFIREWALL_TOOL_KIND_IPTABLES\x10\x05*\xa3\x01\n" +
+	"\x1bFIREWALL_TOOL_KIND_IPTABLES\x10\x05*\xd9\x02\n" +
+	"\x10UfwRefusalReason\x12\"\n" +
+	"\x1eUFW_REFUSAL_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eUFW_REFUSAL_REASON_UNAVAILABLE\x10\x01\x12\x1b\n" +
+	"\x17UFW_REFUSAL_REASON_BOOT\x10\x02\x12(\n" +
+	"$UFW_REFUSAL_REASON_EXISTING_SETTINGS\x10\x03\x12\x1e\n" +
+	"\x1aUFW_REFUSAL_REASON_WAITING\x10\x04\x12\x1d\n" +
+	"\x19UFW_REFUSAL_REASON_DOCKER\x10\x05\x12\x1b\n" +
+	"\x17UFW_REFUSAL_REASON_RULE\x10\x06\x12\x1f\n" +
+	"\x1bUFW_REFUSAL_REASON_DEFAULTS\x10\a\x12\x1a\n" +
+	"\x16UFW_REFUSAL_REASON_SSH\x10\b\x12\x1d\n" +
+	"\x19UFW_REFUSAL_REASON_POLICY\x10\t*\xa3\x01\n" +
 	"\x0fFirewallVerdict\x12 \n" +
 	"\x1cFIREWALL_VERDICT_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16FIREWALL_VERDICT_ALLOW\x10\x01\x12\x19\n" +
@@ -3983,135 +4156,140 @@ func file_dockwell_v1_firewall_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_firewall_proto_rawDescData
 }
 
-var file_dockwell_v1_firewall_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_dockwell_v1_firewall_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_dockwell_v1_firewall_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_dockwell_v1_firewall_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_dockwell_v1_firewall_proto_goTypes = []any{
 	(ListenerReachReason)(0),                   // 0: dockwell.v1.ListenerReachReason
 	(ListenerReach)(0),                         // 1: dockwell.v1.ListenerReach
 	(FirewallToolKind)(0),                      // 2: dockwell.v1.FirewallToolKind
-	(FirewallVerdict)(0),                       // 3: dockwell.v1.FirewallVerdict
-	(SshAnswer)(0),                             // 4: dockwell.v1.SshAnswer
-	(SshLoaded)(0),                             // 5: dockwell.v1.SshLoaded
-	(SshRootLogin)(0),                          // 6: dockwell.v1.SshRootLogin
-	(Fail2BanState)(0),                         // 7: dockwell.v1.Fail2banState
-	(*GetServerFirewallRequest)(nil),           // 8: dockwell.v1.GetServerFirewallRequest
-	(*GetServerFirewallResponse)(nil),          // 9: dockwell.v1.GetServerFirewallResponse
-	(*DockwellFirewallRule)(nil),               // 10: dockwell.v1.DockwellFirewallRule
-	(*ServerFirewall)(nil),                     // 11: dockwell.v1.ServerFirewall
-	(*DockwellTable)(nil),                      // 12: dockwell.v1.DockwellTable
-	(*HostListener)(nil),                       // 13: dockwell.v1.HostListener
-	(*FirewallTool)(nil),                       // 14: dockwell.v1.FirewallTool
-	(*FirewallSeenRule)(nil),                   // 15: dockwell.v1.FirewallSeenRule
-	(*PublishedPort)(nil),                      // 16: dockwell.v1.PublishedPort
-	(*GetServerSshRequest)(nil),                // 17: dockwell.v1.GetServerSshRequest
-	(*GetServerSshResponse)(nil),               // 18: dockwell.v1.GetServerSshResponse
-	(*ServerSsh)(nil),                          // 19: dockwell.v1.ServerSsh
-	(*SshProof)(nil),                           // 20: dockwell.v1.SshProof
-	(*SshSource)(nil),                          // 21: dockwell.v1.SshSource
-	(*SshMatch)(nil),                           // 22: dockwell.v1.SshMatch
-	(*GetServerFail2BanRequest)(nil),           // 23: dockwell.v1.GetServerFail2banRequest
-	(*GetServerFail2BanResponse)(nil),          // 24: dockwell.v1.GetServerFail2banResponse
-	(*ServerFail2Ban)(nil),                     // 25: dockwell.v1.ServerFail2ban
-	(*Fail2BanJail)(nil),                       // 26: dockwell.v1.Fail2banJail
-	(*SetFail2BanAddressBanRequest)(nil),       // 27: dockwell.v1.SetFail2banAddressBanRequest
-	(*SetFail2BanAddressBanResponse)(nil),      // 28: dockwell.v1.SetFail2banAddressBanResponse
-	(*Fail2BanBan)(nil),                        // 29: dockwell.v1.Fail2banBan
-	(*SshKey)(nil),                             // 30: dockwell.v1.SshKey
-	(*ListServerSshKeysRequest)(nil),           // 31: dockwell.v1.ListServerSshKeysRequest
-	(*ListServerSshKeysResponse)(nil),          // 32: dockwell.v1.ListServerSshKeysResponse
-	(*EditServerSshKeyRequest)(nil),            // 33: dockwell.v1.EditServerSshKeyRequest
-	(*EditServerSshKeyResponse)(nil),           // 34: dockwell.v1.EditServerSshKeyResponse
-	(*SshSession)(nil),                         // 35: dockwell.v1.SshSession
-	(*ListServerSshSessionsRequest)(nil),       // 36: dockwell.v1.ListServerSshSessionsRequest
-	(*ListServerSshSessionsResponse)(nil),      // 37: dockwell.v1.ListServerSshSessionsResponse
-	(*DisconnectServerSshSessionRequest)(nil),  // 38: dockwell.v1.DisconnectServerSshSessionRequest
-	(*DisconnectServerSshSessionResponse)(nil), // 39: dockwell.v1.DisconnectServerSshSessionResponse
-	(*SshLogin)(nil),                           // 40: dockwell.v1.SshLogin
-	(*SshLoginFailures)(nil),                   // 41: dockwell.v1.SshLoginFailures
-	(*ListServerSshLoginsRequest)(nil),         // 42: dockwell.v1.ListServerSshLoginsRequest
-	(*ListServerSshLoginsResponse)(nil),        // 43: dockwell.v1.ListServerSshLoginsResponse
-	(*BanServerSshAddressRequest)(nil),         // 44: dockwell.v1.BanServerSshAddressRequest
-	(*BanServerSshAddressResponse)(nil),        // 45: dockwell.v1.BanServerSshAddressResponse
-	(*v1alpha1.FirewallRule)(nil),              // 46: dockwell.resource.v1alpha1.FirewallRule
-	(*timestamppb.Timestamp)(nil),              // 47: google.protobuf.Timestamp
-	(*v1alpha1.FirewallPolicy)(nil),            // 48: dockwell.resource.v1alpha1.FirewallPolicy
-	(*v1alpha1.SshConfig)(nil),                 // 49: dockwell.resource.v1alpha1.SshConfig
-	(*durationpb.Duration)(nil),                // 50: google.protobuf.Duration
-	(*v1alpha1.Jail)(nil),                      // 51: dockwell.resource.v1alpha1.Jail
+	(UfwRefusalReason)(0),                      // 3: dockwell.v1.UfwRefusalReason
+	(FirewallVerdict)(0),                       // 4: dockwell.v1.FirewallVerdict
+	(SshAnswer)(0),                             // 5: dockwell.v1.SshAnswer
+	(SshLoaded)(0),                             // 6: dockwell.v1.SshLoaded
+	(SshRootLogin)(0),                          // 7: dockwell.v1.SshRootLogin
+	(Fail2BanState)(0),                         // 8: dockwell.v1.Fail2banState
+	(*GetServerFirewallRequest)(nil),           // 9: dockwell.v1.GetServerFirewallRequest
+	(*GetServerFirewallResponse)(nil),          // 10: dockwell.v1.GetServerFirewallResponse
+	(*DockwellFirewallRule)(nil),               // 11: dockwell.v1.DockwellFirewallRule
+	(*ServerFirewall)(nil),                     // 12: dockwell.v1.ServerFirewall
+	(*DockwellTable)(nil),                      // 13: dockwell.v1.DockwellTable
+	(*HostListener)(nil),                       // 14: dockwell.v1.HostListener
+	(*FirewallTool)(nil),                       // 15: dockwell.v1.FirewallTool
+	(*UfwTakeover)(nil),                        // 16: dockwell.v1.UfwTakeover
+	(*FirewallSeenRule)(nil),                   // 17: dockwell.v1.FirewallSeenRule
+	(*PublishedPort)(nil),                      // 18: dockwell.v1.PublishedPort
+	(*GetServerSshRequest)(nil),                // 19: dockwell.v1.GetServerSshRequest
+	(*GetServerSshResponse)(nil),               // 20: dockwell.v1.GetServerSshResponse
+	(*ServerSsh)(nil),                          // 21: dockwell.v1.ServerSsh
+	(*SshProof)(nil),                           // 22: dockwell.v1.SshProof
+	(*SshSource)(nil),                          // 23: dockwell.v1.SshSource
+	(*SshMatch)(nil),                           // 24: dockwell.v1.SshMatch
+	(*GetServerFail2BanRequest)(nil),           // 25: dockwell.v1.GetServerFail2banRequest
+	(*GetServerFail2BanResponse)(nil),          // 26: dockwell.v1.GetServerFail2banResponse
+	(*ServerFail2Ban)(nil),                     // 27: dockwell.v1.ServerFail2ban
+	(*Fail2BanJail)(nil),                       // 28: dockwell.v1.Fail2banJail
+	(*SetFail2BanAddressBanRequest)(nil),       // 29: dockwell.v1.SetFail2banAddressBanRequest
+	(*SetFail2BanAddressBanResponse)(nil),      // 30: dockwell.v1.SetFail2banAddressBanResponse
+	(*Fail2BanBan)(nil),                        // 31: dockwell.v1.Fail2banBan
+	(*SshKey)(nil),                             // 32: dockwell.v1.SshKey
+	(*ListServerSshKeysRequest)(nil),           // 33: dockwell.v1.ListServerSshKeysRequest
+	(*ListServerSshKeysResponse)(nil),          // 34: dockwell.v1.ListServerSshKeysResponse
+	(*EditServerSshKeyRequest)(nil),            // 35: dockwell.v1.EditServerSshKeyRequest
+	(*EditServerSshKeyResponse)(nil),           // 36: dockwell.v1.EditServerSshKeyResponse
+	(*SshSession)(nil),                         // 37: dockwell.v1.SshSession
+	(*ListServerSshSessionsRequest)(nil),       // 38: dockwell.v1.ListServerSshSessionsRequest
+	(*ListServerSshSessionsResponse)(nil),      // 39: dockwell.v1.ListServerSshSessionsResponse
+	(*DisconnectServerSshSessionRequest)(nil),  // 40: dockwell.v1.DisconnectServerSshSessionRequest
+	(*DisconnectServerSshSessionResponse)(nil), // 41: dockwell.v1.DisconnectServerSshSessionResponse
+	(*SshLogin)(nil),                           // 42: dockwell.v1.SshLogin
+	(*SshLoginFailures)(nil),                   // 43: dockwell.v1.SshLoginFailures
+	(*ListServerSshLoginsRequest)(nil),         // 44: dockwell.v1.ListServerSshLoginsRequest
+	(*ListServerSshLoginsResponse)(nil),        // 45: dockwell.v1.ListServerSshLoginsResponse
+	(*BanServerSshAddressRequest)(nil),         // 46: dockwell.v1.BanServerSshAddressRequest
+	(*BanServerSshAddressResponse)(nil),        // 47: dockwell.v1.BanServerSshAddressResponse
+	(*v1alpha1.FirewallRule)(nil),              // 48: dockwell.resource.v1alpha1.FirewallRule
+	(*timestamppb.Timestamp)(nil),              // 49: google.protobuf.Timestamp
+	(*v1alpha1.FirewallPolicy)(nil),            // 50: dockwell.resource.v1alpha1.FirewallPolicy
+	(*v1alpha1.SshConfig)(nil),                 // 51: dockwell.resource.v1alpha1.SshConfig
+	(*durationpb.Duration)(nil),                // 52: google.protobuf.Duration
+	(*v1alpha1.Jail)(nil),                      // 53: dockwell.resource.v1alpha1.Jail
 }
 var file_dockwell_v1_firewall_proto_depIdxs = []int32{
-	11, // 0: dockwell.v1.GetServerFirewallResponse.firewall:type_name -> dockwell.v1.ServerFirewall
-	46, // 1: dockwell.v1.DockwellFirewallRule.rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
-	47, // 2: dockwell.v1.ServerFirewall.time:type_name -> google.protobuf.Timestamp
-	14, // 3: dockwell.v1.ServerFirewall.tools:type_name -> dockwell.v1.FirewallTool
-	16, // 4: dockwell.v1.ServerFirewall.published:type_name -> dockwell.v1.PublishedPort
-	13, // 5: dockwell.v1.ServerFirewall.listening:type_name -> dockwell.v1.HostListener
-	12, // 6: dockwell.v1.ServerFirewall.dockwell:type_name -> dockwell.v1.DockwellTable
-	10, // 7: dockwell.v1.DockwellTable.rules:type_name -> dockwell.v1.DockwellFirewallRule
-	48, // 8: dockwell.v1.DockwellTable.policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
-	10, // 9: dockwell.v1.DockwellTable.waiting_rules:type_name -> dockwell.v1.DockwellFirewallRule
-	48, // 10: dockwell.v1.DockwellTable.waiting_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
+	12, // 0: dockwell.v1.GetServerFirewallResponse.firewall:type_name -> dockwell.v1.ServerFirewall
+	48, // 1: dockwell.v1.DockwellFirewallRule.rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
+	49, // 2: dockwell.v1.ServerFirewall.time:type_name -> google.protobuf.Timestamp
+	15, // 3: dockwell.v1.ServerFirewall.tools:type_name -> dockwell.v1.FirewallTool
+	18, // 4: dockwell.v1.ServerFirewall.published:type_name -> dockwell.v1.PublishedPort
+	14, // 5: dockwell.v1.ServerFirewall.listening:type_name -> dockwell.v1.HostListener
+	13, // 6: dockwell.v1.ServerFirewall.dockwell:type_name -> dockwell.v1.DockwellTable
+	11, // 7: dockwell.v1.DockwellTable.rules:type_name -> dockwell.v1.DockwellFirewallRule
+	50, // 8: dockwell.v1.DockwellTable.policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
+	11, // 9: dockwell.v1.DockwellTable.waiting_rules:type_name -> dockwell.v1.DockwellFirewallRule
+	50, // 10: dockwell.v1.DockwellTable.waiting_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
 	1,  // 11: dockwell.v1.HostListener.reach:type_name -> dockwell.v1.ListenerReach
 	0,  // 12: dockwell.v1.HostListener.reason:type_name -> dockwell.v1.ListenerReachReason
 	2,  // 13: dockwell.v1.FirewallTool.kind:type_name -> dockwell.v1.FirewallToolKind
-	3,  // 14: dockwell.v1.FirewallTool.default_inbound:type_name -> dockwell.v1.FirewallVerdict
-	15, // 15: dockwell.v1.FirewallTool.rules:type_name -> dockwell.v1.FirewallSeenRule
-	3,  // 16: dockwell.v1.FirewallTool.input_policy:type_name -> dockwell.v1.FirewallVerdict
-	3,  // 17: dockwell.v1.FirewallSeenRule.verdict:type_name -> dockwell.v1.FirewallVerdict
-	19, // 18: dockwell.v1.GetServerSshResponse.ssh:type_name -> dockwell.v1.ServerSsh
-	47, // 19: dockwell.v1.ServerSsh.time:type_name -> google.protobuf.Timestamp
-	4,  // 20: dockwell.v1.ServerSsh.password_login:type_name -> dockwell.v1.SshAnswer
-	6,  // 21: dockwell.v1.ServerSsh.root_login:type_name -> dockwell.v1.SshRootLogin
-	4,  // 22: dockwell.v1.ServerSsh.key_login:type_name -> dockwell.v1.SshAnswer
-	21, // 23: dockwell.v1.ServerSsh.set_in:type_name -> dockwell.v1.SshSource
-	22, // 24: dockwell.v1.ServerSsh.matches:type_name -> dockwell.v1.SshMatch
-	5,  // 25: dockwell.v1.ServerSsh.loaded:type_name -> dockwell.v1.SshLoaded
-	47, // 26: dockwell.v1.ServerSsh.loaded_time:type_name -> google.protobuf.Timestamp
-	49, // 27: dockwell.v1.ServerSsh.managed:type_name -> dockwell.resource.v1alpha1.SshConfig
-	20, // 28: dockwell.v1.ServerSsh.proof:type_name -> dockwell.v1.SshProof
-	25, // 29: dockwell.v1.GetServerFail2banResponse.fail2ban:type_name -> dockwell.v1.ServerFail2ban
-	47, // 30: dockwell.v1.ServerFail2ban.time:type_name -> google.protobuf.Timestamp
-	7,  // 31: dockwell.v1.ServerFail2ban.state:type_name -> dockwell.v1.Fail2banState
-	26, // 32: dockwell.v1.ServerFail2ban.jails:type_name -> dockwell.v1.Fail2banJail
-	50, // 33: dockwell.v1.Fail2banJail.find_time:type_name -> google.protobuf.Duration
-	50, // 34: dockwell.v1.Fail2banJail.ban_time:type_name -> google.protobuf.Duration
-	29, // 35: dockwell.v1.Fail2banJail.bans:type_name -> dockwell.v1.Fail2banBan
-	51, // 36: dockwell.v1.Fail2banJail.spec:type_name -> dockwell.resource.v1alpha1.Jail
-	47, // 37: dockwell.v1.Fail2banBan.since:type_name -> google.protobuf.Timestamp
-	47, // 38: dockwell.v1.Fail2banBan.until:type_name -> google.protobuf.Timestamp
-	47, // 39: dockwell.v1.SshKey.added:type_name -> google.protobuf.Timestamp
-	30, // 40: dockwell.v1.ListServerSshKeysResponse.keys:type_name -> dockwell.v1.SshKey
-	30, // 41: dockwell.v1.EditServerSshKeyResponse.key:type_name -> dockwell.v1.SshKey
-	47, // 42: dockwell.v1.SshSession.since:type_name -> google.protobuf.Timestamp
-	35, // 43: dockwell.v1.ListServerSshSessionsResponse.sessions:type_name -> dockwell.v1.SshSession
-	47, // 44: dockwell.v1.SshLogin.time:type_name -> google.protobuf.Timestamp
-	40, // 45: dockwell.v1.ListServerSshLoginsResponse.logins:type_name -> dockwell.v1.SshLogin
-	41, // 46: dockwell.v1.ListServerSshLoginsResponse.failures:type_name -> dockwell.v1.SshLoginFailures
-	8,  // 47: dockwell.v1.FirewallService.GetServerFirewall:input_type -> dockwell.v1.GetServerFirewallRequest
-	17, // 48: dockwell.v1.FirewallService.GetServerSsh:input_type -> dockwell.v1.GetServerSshRequest
-	31, // 49: dockwell.v1.FirewallService.ListServerSshKeys:input_type -> dockwell.v1.ListServerSshKeysRequest
-	33, // 50: dockwell.v1.FirewallService.EditServerSshKey:input_type -> dockwell.v1.EditServerSshKeyRequest
-	36, // 51: dockwell.v1.FirewallService.ListServerSshSessions:input_type -> dockwell.v1.ListServerSshSessionsRequest
-	38, // 52: dockwell.v1.FirewallService.DisconnectServerSshSession:input_type -> dockwell.v1.DisconnectServerSshSessionRequest
-	42, // 53: dockwell.v1.FirewallService.ListServerSshLogins:input_type -> dockwell.v1.ListServerSshLoginsRequest
-	44, // 54: dockwell.v1.FirewallService.BanServerSshAddress:input_type -> dockwell.v1.BanServerSshAddressRequest
-	23, // 55: dockwell.v1.FirewallService.GetServerFail2ban:input_type -> dockwell.v1.GetServerFail2banRequest
-	27, // 56: dockwell.v1.FirewallService.SetFail2banAddressBan:input_type -> dockwell.v1.SetFail2banAddressBanRequest
-	9,  // 57: dockwell.v1.FirewallService.GetServerFirewall:output_type -> dockwell.v1.GetServerFirewallResponse
-	18, // 58: dockwell.v1.FirewallService.GetServerSsh:output_type -> dockwell.v1.GetServerSshResponse
-	32, // 59: dockwell.v1.FirewallService.ListServerSshKeys:output_type -> dockwell.v1.ListServerSshKeysResponse
-	34, // 60: dockwell.v1.FirewallService.EditServerSshKey:output_type -> dockwell.v1.EditServerSshKeyResponse
-	37, // 61: dockwell.v1.FirewallService.ListServerSshSessions:output_type -> dockwell.v1.ListServerSshSessionsResponse
-	39, // 62: dockwell.v1.FirewallService.DisconnectServerSshSession:output_type -> dockwell.v1.DisconnectServerSshSessionResponse
-	43, // 63: dockwell.v1.FirewallService.ListServerSshLogins:output_type -> dockwell.v1.ListServerSshLoginsResponse
-	45, // 64: dockwell.v1.FirewallService.BanServerSshAddress:output_type -> dockwell.v1.BanServerSshAddressResponse
-	24, // 65: dockwell.v1.FirewallService.GetServerFail2ban:output_type -> dockwell.v1.GetServerFail2banResponse
-	28, // 66: dockwell.v1.FirewallService.SetFail2banAddressBan:output_type -> dockwell.v1.SetFail2banAddressBanResponse
-	57, // [57:67] is the sub-list for method output_type
-	47, // [47:57] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	4,  // 14: dockwell.v1.FirewallTool.default_inbound:type_name -> dockwell.v1.FirewallVerdict
+	17, // 15: dockwell.v1.FirewallTool.rules:type_name -> dockwell.v1.FirewallSeenRule
+	4,  // 16: dockwell.v1.FirewallTool.input_policy:type_name -> dockwell.v1.FirewallVerdict
+	16, // 17: dockwell.v1.FirewallTool.ufw_takeover:type_name -> dockwell.v1.UfwTakeover
+	11, // 18: dockwell.v1.UfwTakeover.rules:type_name -> dockwell.v1.DockwellFirewallRule
+	3,  // 19: dockwell.v1.UfwTakeover.refusal_reason:type_name -> dockwell.v1.UfwRefusalReason
+	4,  // 20: dockwell.v1.FirewallSeenRule.verdict:type_name -> dockwell.v1.FirewallVerdict
+	21, // 21: dockwell.v1.GetServerSshResponse.ssh:type_name -> dockwell.v1.ServerSsh
+	49, // 22: dockwell.v1.ServerSsh.time:type_name -> google.protobuf.Timestamp
+	5,  // 23: dockwell.v1.ServerSsh.password_login:type_name -> dockwell.v1.SshAnswer
+	7,  // 24: dockwell.v1.ServerSsh.root_login:type_name -> dockwell.v1.SshRootLogin
+	5,  // 25: dockwell.v1.ServerSsh.key_login:type_name -> dockwell.v1.SshAnswer
+	23, // 26: dockwell.v1.ServerSsh.set_in:type_name -> dockwell.v1.SshSource
+	24, // 27: dockwell.v1.ServerSsh.matches:type_name -> dockwell.v1.SshMatch
+	6,  // 28: dockwell.v1.ServerSsh.loaded:type_name -> dockwell.v1.SshLoaded
+	49, // 29: dockwell.v1.ServerSsh.loaded_time:type_name -> google.protobuf.Timestamp
+	51, // 30: dockwell.v1.ServerSsh.managed:type_name -> dockwell.resource.v1alpha1.SshConfig
+	22, // 31: dockwell.v1.ServerSsh.proof:type_name -> dockwell.v1.SshProof
+	27, // 32: dockwell.v1.GetServerFail2banResponse.fail2ban:type_name -> dockwell.v1.ServerFail2ban
+	49, // 33: dockwell.v1.ServerFail2ban.time:type_name -> google.protobuf.Timestamp
+	8,  // 34: dockwell.v1.ServerFail2ban.state:type_name -> dockwell.v1.Fail2banState
+	28, // 35: dockwell.v1.ServerFail2ban.jails:type_name -> dockwell.v1.Fail2banJail
+	52, // 36: dockwell.v1.Fail2banJail.find_time:type_name -> google.protobuf.Duration
+	52, // 37: dockwell.v1.Fail2banJail.ban_time:type_name -> google.protobuf.Duration
+	31, // 38: dockwell.v1.Fail2banJail.bans:type_name -> dockwell.v1.Fail2banBan
+	53, // 39: dockwell.v1.Fail2banJail.spec:type_name -> dockwell.resource.v1alpha1.Jail
+	49, // 40: dockwell.v1.Fail2banBan.since:type_name -> google.protobuf.Timestamp
+	49, // 41: dockwell.v1.Fail2banBan.until:type_name -> google.protobuf.Timestamp
+	49, // 42: dockwell.v1.SshKey.added:type_name -> google.protobuf.Timestamp
+	32, // 43: dockwell.v1.ListServerSshKeysResponse.keys:type_name -> dockwell.v1.SshKey
+	32, // 44: dockwell.v1.EditServerSshKeyResponse.key:type_name -> dockwell.v1.SshKey
+	49, // 45: dockwell.v1.SshSession.since:type_name -> google.protobuf.Timestamp
+	37, // 46: dockwell.v1.ListServerSshSessionsResponse.sessions:type_name -> dockwell.v1.SshSession
+	49, // 47: dockwell.v1.SshLogin.time:type_name -> google.protobuf.Timestamp
+	42, // 48: dockwell.v1.ListServerSshLoginsResponse.logins:type_name -> dockwell.v1.SshLogin
+	43, // 49: dockwell.v1.ListServerSshLoginsResponse.failures:type_name -> dockwell.v1.SshLoginFailures
+	9,  // 50: dockwell.v1.FirewallService.GetServerFirewall:input_type -> dockwell.v1.GetServerFirewallRequest
+	19, // 51: dockwell.v1.FirewallService.GetServerSsh:input_type -> dockwell.v1.GetServerSshRequest
+	33, // 52: dockwell.v1.FirewallService.ListServerSshKeys:input_type -> dockwell.v1.ListServerSshKeysRequest
+	35, // 53: dockwell.v1.FirewallService.EditServerSshKey:input_type -> dockwell.v1.EditServerSshKeyRequest
+	38, // 54: dockwell.v1.FirewallService.ListServerSshSessions:input_type -> dockwell.v1.ListServerSshSessionsRequest
+	40, // 55: dockwell.v1.FirewallService.DisconnectServerSshSession:input_type -> dockwell.v1.DisconnectServerSshSessionRequest
+	44, // 56: dockwell.v1.FirewallService.ListServerSshLogins:input_type -> dockwell.v1.ListServerSshLoginsRequest
+	46, // 57: dockwell.v1.FirewallService.BanServerSshAddress:input_type -> dockwell.v1.BanServerSshAddressRequest
+	25, // 58: dockwell.v1.FirewallService.GetServerFail2ban:input_type -> dockwell.v1.GetServerFail2banRequest
+	29, // 59: dockwell.v1.FirewallService.SetFail2banAddressBan:input_type -> dockwell.v1.SetFail2banAddressBanRequest
+	10, // 60: dockwell.v1.FirewallService.GetServerFirewall:output_type -> dockwell.v1.GetServerFirewallResponse
+	20, // 61: dockwell.v1.FirewallService.GetServerSsh:output_type -> dockwell.v1.GetServerSshResponse
+	34, // 62: dockwell.v1.FirewallService.ListServerSshKeys:output_type -> dockwell.v1.ListServerSshKeysResponse
+	36, // 63: dockwell.v1.FirewallService.EditServerSshKey:output_type -> dockwell.v1.EditServerSshKeyResponse
+	39, // 64: dockwell.v1.FirewallService.ListServerSshSessions:output_type -> dockwell.v1.ListServerSshSessionsResponse
+	41, // 65: dockwell.v1.FirewallService.DisconnectServerSshSession:output_type -> dockwell.v1.DisconnectServerSshSessionResponse
+	45, // 66: dockwell.v1.FirewallService.ListServerSshLogins:output_type -> dockwell.v1.ListServerSshLoginsResponse
+	47, // 67: dockwell.v1.FirewallService.BanServerSshAddress:output_type -> dockwell.v1.BanServerSshAddressResponse
+	26, // 68: dockwell.v1.FirewallService.GetServerFail2ban:output_type -> dockwell.v1.GetServerFail2banResponse
+	30, // 69: dockwell.v1.FirewallService.SetFail2banAddressBan:output_type -> dockwell.v1.SetFail2banAddressBanResponse
+	60, // [60:70] is the sub-list for method output_type
+	50, // [50:60] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_firewall_proto_init() }
@@ -4120,18 +4298,18 @@ func file_dockwell_v1_firewall_proto_init() {
 		return
 	}
 	file_dockwell_v1_options_proto_init()
-	file_dockwell_v1_firewall_proto_msgTypes[25].OneofWrappers = []any{
+	file_dockwell_v1_firewall_proto_msgTypes[26].OneofWrappers = []any{
 		(*EditServerSshKeyRequest_PublicKey)(nil),
 		(*EditServerSshKeyRequest_RemoveFingerprint)(nil),
 	}
-	file_dockwell_v1_firewall_proto_msgTypes[34].OneofWrappers = []any{}
+	file_dockwell_v1_firewall_proto_msgTypes[35].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_firewall_proto_rawDesc), len(file_dockwell_v1_firewall_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   38,
+			NumEnums:      9,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -2581,6 +2581,9 @@ msgstr "Stop {what} on {server}"
 msgid "Switch {count} websites to PHP {php}"
 msgstr "Switch {count} websites to PHP {php}"
 
+msgid "Take over ufw on {name}"
+msgstr "Take over ufw on {name}"
+
 msgid "Turn on HTTPS for {domain}"
 msgstr "Turn on HTTPS for {domain}"
 
@@ -13718,6 +13721,9 @@ msgstr "Current registry index digest"
 msgid "Destroys data"
 msgstr "Destroys data"
 
+msgid "Disable ufw when you select Keep"
+msgstr "Disable ufw when you select Keep"
+
 msgid "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 msgstr "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 
@@ -13735,6 +13741,9 @@ msgstr "Dump <0>{0}</0> alone from <1>{name}</1>, with nothing stopped"
 
 msgid "Dump {databases} alone from <0>{name}</0>, each as a backup of its own, with nothing stopped"
 msgstr "Dump {databases} alone from <0>{name}</0>, each as a backup of its own, with nothing stopped"
+
+msgid "Enable ufw before removing the imported rules"
+msgstr "Enable ufw before removing the imported rules"
 
 msgid "From <0>{subnet}</0> to a free subnet. Connections over it drop while its containers come off and go back on, and the running ones restart with new addresses"
 msgstr "From <0>{subnet}</0> to a free subnet. Connections over it drop while its containers come off and go back on, and the running ones restart with new addresses"
@@ -14392,6 +14401,9 @@ msgstr "<0>{source}</0>, read-only"
 
 msgid "A certificate on the server"
 msgstr "A certificate on the server"
+
+msgid "Destination address"
+msgstr "Destination address"
 
 msgid "Dockwell's own tunnel"
 msgstr "Dockwell's own tunnel"
@@ -15445,6 +15457,12 @@ msgstr "Route encrypted traffic through {server} on UDP {port}"
 msgid "Routes"
 msgstr "Routes"
 
+msgid "Rule {rules} allows traffic that ufw will block after it is restored."
+msgstr "Rule {rules} allows traffic that ufw will block after it is restored."
+
+msgid "Rules {rules} allow traffic that ufw will block after it is restored."
+msgstr "Rules {rules} allow traffic that ufw will block after it is restored."
+
 msgid "Run it again once it's back."
 msgstr "Run it again once it's back."
 
@@ -15772,6 +15790,9 @@ msgstr "You asked for none. Undoing this puts the old version back, but not what
 
 msgid "You confirm this change with your passkey."
 msgstr "You confirm this change with your passkey."
+
+msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
+msgstr "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban counts the failures from just before this applies, so a ban can land as it does."
@@ -25135,6 +25156,9 @@ msgstr "{tries, plural, one {# failed sign-in} other {# failed sign-ins}}"
 msgid "{ways} also let people in, which Dockwell can't check."
 msgstr "{ways} also let people in, which Dockwell can't check."
 
+msgid "A firewall change is waiting for Keep. Review it before taking over ufw."
+msgstr "A firewall change is waiting for Keep. Review it before taking over ufw."
+
 msgid "Allow"
 msgstr "Allow"
 
@@ -25185,6 +25209,12 @@ msgstr "Deny"
 
 msgid "Deny everything else covers these too: only a port Dockwell allows reaches its container."
 msgstr "Deny everything else covers these too: only a port Dockwell allows reaches its container."
+
+msgid "Docker manages this server's firewall chains, so ufw stays read-only."
+msgstr "Docker manages this server's firewall chains, so ufw stays read-only."
+
+msgid "Dockwell can't preserve ufw rule {rule}, so the rules stay read-only."
+msgstr "Dockwell can't preserve ufw rule {rule}, so the rules stay read-only."
 
 #. placeholder {0}: server.name
 msgid "Dockwell can't read {0}'s firewall"
@@ -25317,12 +25347,30 @@ msgstr "Rules ufw, firewalld and Docker didn't make. A drop in any of them wins,
 msgid "Stop guarding Docker ports on {name}"
 msgstr "Stop guarding Docker ports on {name}"
 
+msgid "Take these over"
+msgstr "Take these over"
+
+msgid "The agent can't guarantee firewall protection at startup, so ufw stays read-only."
+msgstr "The agent can't guarantee firewall protection at startup, so ufw stays read-only."
+
+msgid "The agent couldn't verify SSH access through ufw, so its rules stay read-only."
+msgstr "The agent couldn't verify SSH access through ufw, so its rules stay read-only."
+
+msgid "The agent couldn't verify an equivalent policy, so ufw stays read-only."
+msgstr "The agent couldn't verify an equivalent policy, so ufw stays read-only."
+
 #. placeholder {0}: server.name
 msgid "The agent on {0} is older than the control plane, so it can't read the firewall."
 msgstr "The agent on {0} is older than the control plane, so it can't read the firewall."
 
+msgid "The agent's firewall is unavailable, so ufw stays read-only."
+msgstr "The agent's firewall is unavailable, so ufw stays read-only."
+
 msgid "The kernel's other rules"
 msgstr "The kernel's other rules"
+
+msgid "This server already has Dockwell firewall or SSH settings, so ufw stays read-only."
+msgstr "This server already has Dockwell firewall or SSH settings, so ufw stays read-only."
 
 msgid "Through Docker's proxy, so the input rules cover it."
 msgstr "Through Docker's proxy, so the input rules cover it."
@@ -25364,6 +25412,12 @@ msgstr "nftables table {0}"
 
 msgid "ufw"
 msgstr "ufw"
+
+msgid "ufw stays read-only until the agent verifies its policy."
+msgstr "ufw stays read-only until the agent verifies its policy."
+
+msgid "ufw's default policies can't be preserved, so its rules stay read-only."
+msgstr "ufw's default policies can't be preserved, so its rules stay read-only."
 
 #. placeholder {0}: listening.length
 #. placeholder {0}: ports.length
@@ -25520,6 +25574,9 @@ msgstr "Select the rule {id}"
 
 msgid "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 msgstr "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
+
+msgid "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
+msgstr "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
 
 msgid "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."
 msgstr "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."
@@ -33236,8 +33293,53 @@ msgstr "{0, plural, one {Switch PHP version for # website} other {Switch PHP ver
 msgid "Can't reach the control plane. Check your connection and try again."
 msgstr "Can't reach the control plane. Check your connection and try again."
 
+msgid "Docker added IPv6 chains that ufw's IPv6-off mode would erase, so Dockwell can't restore ufw. Set ip6tables to false in /etc/docker/daemon.json, restart Docker, and clear any remaining Docker IPv6 chains before trying again."
+msgstr "Docker added IPv6 chains that ufw's IPv6-off mode would erase, so Dockwell can't restore ufw. Set ip6tables to false in /etc/docker/daemon.json, restart Docker, and clear any remaining Docker IPv6 chains before trying again."
+
+msgid "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
+msgstr "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
+
+msgid "No known SSH client can reach port {port} under the original ufw rules, so Dockwell can't verify access after restoring ufw. Sign in over SSH from an address and port ufw allows, then try again."
+msgstr "No known SSH client can reach port {port} under the original ufw rules, so Dockwell can't verify access after restoring ufw. Sign in over SSH from an address and port ufw allows, then try again."
+
+msgid "Restoring ufw would block new SSH connections from {address}. Sign in over SSH from an address ufw allows and close the session from {address}, then try again."
+msgstr "Restoring ufw would block new SSH connections from {address}. Sign in over SSH from an address ufw allows and close the session from {address}, then try again."
+
+msgid "Restoring ufw would block new SSH connections on port {port}. Move sshd back to a port ufw allows, then try again."
+msgstr "Restoring ufw would block new SSH connections on port {port}. Move sshd back to a port ufw allows, then try again."
+
+msgid "Rule {rule} allows control plane traffic on TCP port {port} that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again."
+msgstr "Rule {rule} allows control plane traffic on TCP port {port} that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again."
+
+msgid "Rule {rule} currently allows SSH from {address} on port {port}."
+msgstr "Rule {rule} currently allows SSH from {address} on port {port}."
+
+msgid "Rule {rule} currently allows SSH on port {port}."
+msgstr "Rule {rule} currently allows SSH on port {port}."
+
+msgid "The original ufw rules do not allow SSH from {address} on port {port}."
+msgstr "The original ufw rules do not allow SSH from {address} on port {port}."
+
+msgid "The original ufw rules do not allow SSH on port {port}."
+msgstr "The original ufw rules do not allow SSH on port {port}."
+
+msgid "This would narrow SSH access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+msgstr "This would narrow SSH access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+
+msgid "This would narrow control plane access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+msgstr "This would narrow control plane access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+
 msgid "Your role doesn't let you do this here. Ask an admin to change your role."
 msgstr "Your role doesn't let you do this here. Ask an admin to change your role."
+
+msgid "ufw's saved files changed during takeover, so Dockwell can't disable ufw. Review its current rules in a new takeover plan."
+msgstr "ufw's saved files changed during takeover, so Dockwell can't disable ufw. Review its current rules in a new takeover plan."
+
+msgid "ufw's saved files changed since takeover, so ufw can't be restored as it was. Put back the original ufw configuration and try again."
+msgstr "ufw's saved files changed since takeover, so ufw can't be restored as it was. Put back the original ufw configuration and try again."
+
+msgid "{rule} would deny TCP port {port}, which is used to reach the control plane. Leave that port out."
+msgstr "{rule} would deny TCP port {port}, which is used to reach the control plane. Leave that port out."
 
 msgid "{count, plural, one {# day} other {# days}}"
 msgstr "{count, plural, one {# day} other {# days}}"

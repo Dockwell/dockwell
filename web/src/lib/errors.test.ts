@@ -48,6 +48,46 @@ describe("sentence", () => {
     );
     expect(sentence(new ConnectError("zh-edge isn't connected", Code.Unavailable))).toBe("zh-edge isn't connected.");
   });
+
+  it("words a wrapped ufw restore refusal with its rule, peer and port", () => {
+    expect(
+      said(
+        "can't plan firewall policy: rule home currently allows SSH from 203.0.113.7 on port 22. Restoring ufw would block new SSH connections from 203.0.113.7. Sign in over SSH from an address ufw allows and close the session from 203.0.113.7, then try again",
+      ),
+    ).toBe(
+      "Rule home currently allows SSH from 203.0.113.7 on port 22. Restoring ufw would block new SSH connections from 203.0.113.7. Sign in over SSH from an address ufw allows and close the session from 203.0.113.7, then try again.",
+    );
+    expect(
+      said(
+        "rule new-ssh-port currently allows SSH from 10.1.2.3 on port 2222. Restoring ufw would block new SSH connections on port 2222. Move sshd back to a port ufw allows, then try again",
+      ),
+    ).toContain("Move sshd back to a port ufw allows, then try again.");
+    expect(
+      said(
+        "can't plan firewall policy: rule agents allows control plane traffic on TCP port 7600 that ufw would block",
+      ),
+    ).toBe(
+      "Rule agents allows control plane traffic on TCP port 7600 that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again.",
+    );
+  });
+
+  it("words the IPv6-off restore refusal with the Docker recovery steps", () => {
+    expect(
+      said(
+        "can't plan firewall policy: ufw's IPv6-off mode would erase the IPv6 chains Docker added, so Dockwell cannot restore ufw",
+      ),
+    ).toContain("Set ip6tables to false in /etc/docker/daemon.json, restart Docker");
+  });
+
+  it("names the imported rule that an edit would narrow", () => {
+    expect(
+      said(
+        "this would narrow control plane access on port 8443 from imported ufw rule ufw-002. Keep an allow rule that covers the same addresses",
+      ),
+    ).toBe(
+      "This would narrow control plane access on port 8443 from imported ufw rule ufw-002. Keep an allow rule that covers the same addresses.",
+    );
+  });
 });
 
 describe("isSessionEnded", () => {

@@ -754,7 +754,8 @@ export async function planFlow(
   await plan.getByText("Publish port", { exact: true }).waitFor();
   if (/replace/i.test(await sheetText(page))) fail(`a new port reads as a replace: ${await sheetText(page)}`);
   await plan.getByRole("button", { name: /Apply plan/ }).click();
-  await page.getByRole("heading", { name: "Published port 9411" }).waitFor({ timeout: 30_000 });
+  // Allow the deployment's 30-second health check to finish and the panel to receive the result.
+  await page.getByRole("heading", { name: "Published port 9411" }).waitFor({ timeout: 60_000 });
   await page.getByRole("button", { name: /^Done/ }).click();
   await page.waitForFunction(() => {
     const at = document.activeElement;

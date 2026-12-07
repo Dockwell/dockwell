@@ -131,8 +131,37 @@ func TestAddressRuleValidation(t *testing.T) {
 		if err := d.Validate(&resourcev1.FirewallRule{Port: 22, Sources: []string{source}}); err != nil {
 			t.Errorf("port allow of %s = %v", source, err)
 		}
+		if err := d.Validate(&resourcev1.FirewallRule{Destination: source}); err == nil || !strings.Contains(err.Error(), "every address") {
+			t.Errorf("all-port allow to %s = %v", source, err)
+		}
 	}
 	if err := d.Validate(&resourcev1.FirewallRule{}); err == nil || !strings.Contains(err.Error(), "needs a port or addresses") {
 		t.Errorf("empty rule = %v", err)
+	}
+}
+
+func TestCoversAllowKeepsFamiliesPortsAndProtocolsSeparate(t *testing.T) {
+	tcp, udp := resourcev1.Protocol_PROTOCOL_TCP, resourcev1.Protocol_PROTOCOL_UDP
+	v4 := &resourcev1.FirewallRule{Port: 443, Protocol: tcp, Sources: []string{"0.0.0.0/0"}}
+	v6 := &resourcev1.FirewallRule{Port: 443, Protocol: tcp, Sources: []string{"::/0"}}
+	dest := &resourcev1.FirewallRule{Port: 443, Protocol: tcp, Destination: "192.0.2.0/24"}
+	for _, test := range []struct {
+		name    string
+		saved   []*resourcev1.FirewallRule
+		want    *resourcev1.FirewallRule
+		covered bool
+	}{
+		{"both families", []*resourcev1.FirewallRule{v4, v6}, &resourcev1.FirewallRule{Port: 443, Protocol: tcp}, true},
+		{"only IPv4", []*resourcev1.FirewallRule{v4}, &resourcev1.FirewallRule{Port: 443, Protocol: tcp}, false},
+		{"destination scopes an empty source", []*resourcev1.FirewallRule{v4}, dest, true},
+		{"destination is narrower", []*resourcev1.FirewallRule{dest}, v4, false},
+		{"different port", []*resourcev1.FirewallRule{v4}, &resourcev1.FirewallRule{Port: 8443, Protocol: tcp, Sources: v4.Sources}, false},
+		{"different transport", []*resourcev1.FirewallRule{v4}, &resourcev1.FirewallRule{Port: 443, Protocol: udp, Sources: v4.Sources}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := firewall.CoversAllow(test.saved, test.want); got != test.covered {
+				t.Fatalf("CoversAllow = %v, want %v", got, test.covered)
+			}
+		})
 	}
 }

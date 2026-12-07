@@ -334,6 +334,7 @@ func agentCommands(stdio IO, g *globalFlags) []*cobra.Command {
 		newRoleCmd(stdio, g),
 		newAgentCmd(stdio, g),
 		newFleetCleanupCmd(stdio, g),
+		newUFWRollbackCmd(stdio, g),
 		newOpenBackupCmd(stdio),
 		{
 			Use: dockerdaemon.WorkerCommand, Hidden: true, Args: cobra.ExactArgs(1),

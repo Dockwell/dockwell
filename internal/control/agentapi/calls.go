@@ -551,7 +551,7 @@ type sessionPeer struct {
 // the stream; Session.close ends the session when the stream does.
 func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agentv1.ConnectResponse) error, peers ...sessionPeer) *Session {
 	s := &Session{
-		agents: a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), downloadsBackups: hello.GetDownloadsBackups(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), movesFleetRangeNetworks: hello.GetMovesFleetRangeNetworks(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
+		agents: a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), downloadsBackups: hello.GetDownloadsBackups(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), takesOverUFW: hello.GetTakesOverUfw(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), movesFleetRangeNetworks: hello.GetMovesFleetRangeNetworks(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
 		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), fleetAddress: hello.GetFleetAddress(), fleetAddressProblem: hello.GetFleetAddressProblem(), fleetAddressReason: hello.GetFleetAddressReason(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
@@ -825,6 +825,7 @@ type Session struct {
 	downloadsBackups bool
 	managesSSH       bool
 	managesFirewall  bool
+	takesOverUFW     bool
 	guardsDockerUDP  bool
 	// firstPasswords says the agent changes a database's first user's password in
 	// it as its service restarts with a new one (ADR 0038).
@@ -1593,7 +1594,8 @@ func (s *Session) Plan(ctx context.Context, desired []resource.Desired) ([]resou
 	logging := slices.ContainsFunc(desired, func(d resource.Desired) bool { return resource.Workload(d.Spec).GetLogging() != nil })
 	maintenance := slices.ContainsFunc(desired, func(d resource.Desired) bool { return d.DockerMaintenance != nil })
 	toolbox := slices.ContainsFunc(desired, func(d resource.Desired) bool { return d.Toolbox != nil })
-	if workload || logging || maintenance || toolbox || len(logins) > 0 {
+	ufw := slices.ContainsFunc(desired, func(d resource.Desired) bool { return needsUFWCapability(d.Spec) })
+	if workload || logging || maintenance || toolbox || ufw || len(logins) > 0 {
 		seal = func(on *Session) error {
 			if toolbox {
 				if err := on.checkHostToolbox(); err != nil {
@@ -1601,6 +1603,9 @@ func (s *Session) Plan(ctx context.Context, desired []resource.Desired) ([]resou
 				}
 			}
 			for i := range desired {
+				if err := on.checkUFW(desired[i].Spec); err != nil {
+					return err
+				}
 				if desired[i].NeedsPauseControl && !on.managedContainerPause {
 					return on.managedPauseError()
 				}
@@ -1842,8 +1847,11 @@ func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.M
 		call.Deploy = &agentv1.Deploy{Revision: int64(d.Revision), ChangeId: d.Change, Rollback: d.Rollback, Undoes: d.Undoes, LastAccessStep: d.LastAccess}
 	}
 	var seal func(*Session) error
-	if distributed || workload || logging || uses || login.Registry != "" || len(builds) > 0 || gitAuth != "" || packReader != nil {
+	if distributed || workload || logging || uses || login.Registry != "" || len(builds) > 0 || gitAuth != "" || packReader != nil || needsUFWCapability(desired) {
 		seal = func(on *Session) error {
+			if err := on.checkUFW(desired); err != nil {
+				return err
+			}
 			if distributed && !on.fleetImages {
 				return fault.New(ErrOlderAgent, "update the agent before deploying this distributed build")
 			}
@@ -2081,6 +2089,9 @@ func (s *Session) seal(ref resource.Ref, values map[string]string) ([]byte, erro
 // it writes them in, which would run ${NAME} as the words it is: a password anyone who
 // can read the plan knows.
 func (s *Session) checkWrites(ref resource.Ref, spec proto.Message) error {
+	if err := s.checkUFW(spec); err != nil {
+		return err
+	}
 	if !s.managesFirewall {
 		switch v := spec.(type) {
 		case *resourcev1.FirewallRule:
@@ -2100,6 +2111,24 @@ func (s *Session) checkWrites(ref resource.Ref, spec proto.Message) error {
 		return nil
 	}
 	return fmt.Errorf("the agent on %s can't write a value into a command, and %s names one there. Update the agent on %s", s.name, ref.Name, s.name)
+}
+
+func needsUFWCapability(spec proto.Message) bool {
+	switch s := spec.(type) {
+	case *resourcev1.FirewallPolicy:
+		return s.GetUfwEvidence() != ""
+	case *resourcev1.FirewallRule:
+		return s.GetDestination() != ""
+	default:
+		return false
+	}
+}
+
+func (s *Session) checkUFW(spec proto.Message) error {
+	if !s.takesOverUFW && needsUFWCapability(spec) {
+		return fmt.Errorf("%w: update the agent on %s before applying ufw ownership or a firewall destination", resource.ErrAgentTooOld, s.name)
+	}
+	return nil
 }
 
 // checkReads refuses, for an agent that doesn't say it writes references in, any of

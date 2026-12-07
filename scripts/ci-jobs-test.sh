@@ -97,6 +97,7 @@ picks "$go" internal/revision/revision.go internal/resource/resource.go
 picks "$go" internal/agent/collect/containers.go
 picks "$go" internal/agent/updates/schedule_files.go
 picks "go control-go docker-go caddy-go" internal/agent/updates/schedule_real_test.go
+picks "go control-go docker-go caddy-go" internal/agent/firewall_ufw_real_test.go
 picks "go control-go docker-go caddy-go" internal/agent/panels/stop_test.go
 picks "$go" scripts/transfers-load.sh
 picks "$go small-host" scripts/load-files.sh scripts/logfixture/server.go

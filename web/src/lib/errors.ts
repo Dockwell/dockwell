@@ -75,8 +75,78 @@ export function sentence(error: unknown): string {
   const err = ConnectError.from(error);
   const text = (err.rawMessage || err.message).trim();
   if (!text) return "";
+  const ufw = ufwSentence(text);
+  if (ufw) return ufw;
   // A domain, an address or a name leads as it's written, and what's in it tells it
   // from a word: bad-db-1, legacy_api, shop2.
   const capital = /^\S*[.:/_\d-]\S*\s/.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1);
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
+// Agent errors can arrive inside a plan, apply or Keep error. Match the
+// ufw diagnostics on those paths and keep the rule, address and port as data.
+function ufwSentence(text: string): string | undefined {
+  const ssh =
+    /(?:rule (\S+) currently allows|the original ufw rules do not allow) SSH(?: from (\S+))? on port (\d+)\. Restoring ufw would block new SSH connections/.exec(
+      text,
+    );
+  if (ssh?.[3]) {
+    const rule = ssh[1];
+    const address = ssh[2];
+    const port = ssh[3];
+    const fact = rule
+      ? address
+        ? t`Rule ${rule} currently allows SSH from ${address} on port ${port}.`
+        : t`Rule ${rule} currently allows SSH on port ${port}.`
+      : address
+        ? t`The original ufw rules do not allow SSH from ${address} on port ${port}.`
+        : t`The original ufw rules do not allow SSH on port ${port}.`;
+    if (text.includes("Move sshd back to a port ufw allows")) {
+      return `${fact} ${t`Restoring ufw would block new SSH connections on port ${port}. Move sshd back to a port ufw allows, then try again.`}`;
+    }
+    if (address) {
+      return `${fact} ${t`Restoring ufw would block new SSH connections from ${address}. Sign in over SSH from an address ufw allows and close the session from ${address}, then try again.`}`;
+    }
+  }
+  const unknown = /no known SSH client can reach port (\d+) under the original ufw rules/.exec(text);
+  if (unknown?.[1]) {
+    const port = unknown[1];
+    return t`No known SSH client can reach port ${port} under the original ufw rules, so Dockwell can't verify access after restoring ufw. Sign in over SSH from an address and port ufw allows, then try again.`;
+  }
+  const control = /rule (\S+) allows control plane traffic on TCP port (\d+) that ufw would block/.exec(text);
+  if (control?.[1] && control[2]) {
+    const rule = control[1];
+    const port = control[2];
+    return t`Rule ${rule} allows control plane traffic on TCP port ${port} that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again.`;
+  }
+  const narrowed = /this would narrow (SSH|control plane) access on port (\d+) from imported ufw rule (\S+)\./.exec(
+    text,
+  );
+  if (narrowed?.[2] && narrowed[3]) {
+    const port = narrowed[2];
+    const rule = narrowed[3];
+    return narrowed[1] === "SSH"
+      ? t`This would narrow SSH access on port ${port} from imported ufw rule ${rule}. Keep an allow rule that covers the same addresses.`
+      : t`This would narrow control plane access on port ${port} from imported ufw rule ${rule}. Keep an allow rule that covers the same addresses.`;
+  }
+  const denied = /(\S+) would deny TCP port (\d+), which is used to reach the control plane\. Leave that port out/.exec(
+    text,
+  );
+  if (denied?.[1] && denied[2]) {
+    const rule = denied[1];
+    const port = denied[2];
+    return t`${rule} would deny TCP port ${port}, which is used to reach the control plane. Leave that port out.`;
+  }
+  if (text.includes("live SSH access could not be verified, so Dockwell cannot restore ufw")) {
+    return t`Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again.`;
+  }
+  if (text.includes("ufw's IPv6-off mode would erase the IPv6 chains Docker added")) {
+    return t`Docker added IPv6 chains that ufw's IPv6-off mode would erase, so Dockwell can't restore ufw. Set ip6tables to false in /etc/docker/daemon.json, restart Docker, and clear any remaining Docker IPv6 chains before trying again.`;
+  }
+  if (text.includes("ufw's saved files changed since takeover")) {
+    return t`ufw's saved files changed since takeover, so ufw can't be restored as it was. Put back the original ufw configuration and try again.`;
+  }
+  if (text.includes("ufw's saved files changed during takeover")) {
+    return t`ufw's saved files changed during takeover, so Dockwell can't disable ufw. Review its current rules in a new takeover plan.`;
+  }
 }

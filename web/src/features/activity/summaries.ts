@@ -329,6 +329,7 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "wk",
     ([, count = "", name = ""], i18n) => i18n._(msg`Import ${count} firewall rules on ${name}`),
   ],
+  [/^Take over ufw on (.+?)$/, "k", ([, name = ""], i18n) => i18n._(msg`Take over ufw on ${name}`)],
   [
     /^Remove the registry login ([A-Za-z0-9][\w.-]*)$/,
     "w",

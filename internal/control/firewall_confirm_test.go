@@ -754,3 +754,94 @@ func TestAChangeTheServerCouldntKeepStillWaits(t *testing.T) {
 		t.Errorf("after it the change is %v, table %v: %v", got.Msg.GetChange().GetState(), tbl.rules(), err)
 	}
 }
+
+type ufwPlanFixture struct {
+	base *nftables.UFW
+	rule *dockwellv1.DockwellFirewallRule
+}
+
+func (f ufwPlanFixture) Inspect(context.Context) (*nftables.UFW, []*dockwellv1.DockwellFirewallRule, error) {
+	return f.base, []*dockwellv1.DockwellFirewallRule{f.rule}, nil
+}
+
+func (ufwPlanFixture) SetUFW(context.Context, *nftables.UFW, bool) error { return nil }
+
+func (ufwPlanFixture) CheckUFWRestore(context.Context, *nftables.UFW, map[string]*resourcev1.FirewallRule) error {
+	return nil
+}
+
+type ufwPlanTimer struct{}
+
+func (ufwPlanTimer) Arm(context.Context, string, time.Duration) error { return nil }
+func (ufwPlanTimer) Disarm(context.Context) error                     { return nil }
+
+func TestProposeChangePlansTheImportedUFWRulesTogether(t *testing.T) {
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	evidence := strings.Repeat("a", 64)
+	rule := &resourcev1.FirewallRule{
+		Port: 22, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW,
+		Sources: []string{"0.0.0.0/0"},
+	}
+	s, _ := f.addFirewallServer(t, "ufw-host", time.Minute, func(s *testServer) {
+		m := s.access.(*access.Manager)
+		m.Pins = func(context.Context) (access.Pins, error) { return access.Pins{SSHPorts: []uint16{22}}, nil }
+		m.DeadMan = ufwPlanTimer{}
+		m.UFW = ufwPlanFixture{
+			base: &nftables.UFW{Evidence: evidence, Imported: []string{"ufw-001"}},
+			rule: &dockwellv1.DockwellFirewallRule{Name: "ufw-001", Rule: rule},
+		}
+	})
+	c := changeClient(b, b.origin)
+	scope := s.id.ServerID
+	change := propose(t, c, "Take over ufw on ufw-host",
+		&dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: "firewall.rule", Scope: scope, Name: "ufw-001"},
+			Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_FirewallRule{FirewallRule: rule}}, MustCreate: true,
+		},
+		&dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: "firewall.policy", Scope: scope, Name: "default"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_FirewallPolicy{FirewallPolicy: &resourcev1.FirewallPolicy{
+				DenyEverythingElse: true, UfwEvidence: evidence,
+			}}},
+		},
+	)
+	servers := change.GetPlan().GetServers()
+	if len(servers) != 1 || len(servers[0].GetSteps()) != 2 ||
+		servers[0].GetSteps()[0].GetResource().GetName() != "ufw-001" ||
+		servers[0].GetSteps()[1].GetResource().GetKind() != "firewall.policy" {
+		t.Fatalf("takeover did not plan its rules before the switch: %v", change.GetPlan())
+	}
+	if !slices.ContainsFunc(change.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "ufw_takeover" && strings.Contains(note.GetMessage(), "Podman, LXD or libvirt")
+	}) {
+		t.Fatalf("takeover did not disclose the forwarding limit: %v", change.GetPlan().GetNotes())
+	}
+	keep := func(ch *dockwellv1.Change) {
+		t.Helper()
+		w := watchConfirm(t, c, ch.GetId())
+		if _, err := applyChange(t, c, &dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.ConfirmChange(t.Context(), confirmation(ch.GetId(), w.next())); err != nil {
+			t.Fatal(err)
+		}
+		if applied := w.end().last(); applied.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("change did not apply: %v", applied)
+		}
+	}
+	keep(change)
+	keep(propose(t, c, "Add later rules", ruleOn(scope, "home", 2443), ruleOn(scope, "agents", 7600), &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: "firewall.rule", Scope: scope, Name: "covered-ssh"},
+		Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_FirewallRule{FirewallRule: rule}}, MustCreate: true,
+	}))
+	undo, err := c.UndoChange(t.Context(), connect.NewRequest(&dockwellv1.UndoChangeRequest{Id: change.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes := undo.Msg.GetChange().GetPlan().GetNotes(); !slices.ContainsFunc(notes, func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "ufw_restore_traffic" && slices.Equal(note.GetNames(), []string{"agents", "home"})
+	}) {
+		t.Fatalf("Undo did not name the later rules ufw does not cover: %v", notes)
+	}
+}

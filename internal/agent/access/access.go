@@ -68,6 +68,7 @@ type Table interface {
 // backend.
 type Manager struct {
 	SSH SSHBackend
+	UFW UFWBackend
 	// Dir holds its state: confirmed.json, waiting.json, verdicts.json, and
 	// confirmed.nft, the table as last confirmed, for loading at boot.
 	Dir   string
@@ -110,10 +111,13 @@ type Manager struct {
 	// readWait replaces readWait, for a test.
 	readWait time.Duration
 
-	mu        sync.Mutex
-	confirmed confirmedState
-	waiting   *pending
-	verdicts  []verdict
+	mu           sync.Mutex
+	ufwPreviewMu sync.Mutex
+	ufwPreview   *dockwellv1.UfwTakeover
+	ufwPreviewAt time.Time
+	confirmed    confirmedState
+	waiting      *pending
+	verdicts     []verdict
 	// docker is Docker's networks as it last listed them, nil until it has.
 	docker   *DockerNetworks
 	probed   bool
@@ -133,6 +137,7 @@ var (
 
 // state is the rules and policy, by name, and the SSH pins they keep.
 type state struct {
+	UFW     *nftables.UFW
 	SSH     *resourcev1.SshConfig
 	SSHOpen []netip.Prefix
 	Rules   map[string]*resourcev1.FirewallRule
@@ -151,7 +156,7 @@ type Pinned struct {
 }
 
 func (s state) clone() state {
-	out := state{SSH: proto.CloneOf(s.SSH), SSHOpen: slices.Clone(s.SSHOpen), Rules: make(map[string]*resourcev1.FirewallRule, len(s.Rules))}
+	out := state{UFW: s.UFW, SSH: proto.CloneOf(s.SSH), SSHOpen: slices.Clone(s.SSHOpen), Rules: make(map[string]*resourcev1.FirewallRule, len(s.Rules))}
 	for name, r := range s.Rules {
 		out.Rules[name] = proto.CloneOf(r)
 	}
@@ -179,6 +184,7 @@ type confirmedState struct {
 
 // pending is the change that waits for its confirmation.
 type pending struct {
+	ufwFinal      *nftables.Table
 	ssh           *SSHChange
 	sshProof      *SSHProof
 	sshUnexpected netip.Addr
@@ -624,9 +630,13 @@ func (m *Manager) editAccess(ctx context.Context, fn func(*state), ssh bool, mov
 		m.mu.Unlock()
 		return fmt.Errorf("%w (%s). Wait for it to be confirmed or rolled back, then try again", ErrBusy, other)
 	}
-	if ssh && m.unrestored != nil {
+	if m.unrestored != nil {
 		m.mu.Unlock()
 		return errors.New("the previous access settings are still being restored. Wait for the agent's rollback to finish")
+	}
+	if ssh && m.confirmed.UFW != nil {
+		m.mu.Unlock()
+		return errors.New("SSH settings cannot be changed while Dockwell holds the imported ufw policy")
 	}
 	first := m.waiting == nil
 	if first && m.verdictOf(d.Change) == resource.AccessRolledBack {
@@ -641,6 +651,13 @@ func (m *Manager) editAccess(ctx context.Context, fn func(*state), ssh bool, mov
 	}
 	next := base.clone()
 	fn(&next)
+	if err := m.checkUFW(ctx, base, &next, d); err != nil {
+		if !first {
+			m.rollBackLocked(ctx, d.Change)
+		}
+		m.mu.Unlock()
+		return err
+	}
 	var trial *SSHChange
 	if ssh {
 		if !first || !d.LastAccess || m.SSH == nil {
@@ -674,7 +691,7 @@ func (m *Manager) editAccess(ctx context.Context, fn func(*state), ssh bool, mov
 		}
 	}
 	next, tbl, pins, err := m.prepareLocked(ctx, next, host, false)
-	if err == nil {
+	if err == nil && (base.UFW != nil || next.UFW == nil) {
 		err = m.check(next, pins)
 	}
 	if err == nil && trial != nil && trial.ProofPeer.IsValid() && !sshPeerReachable(tbl, trial) {
@@ -741,6 +758,11 @@ func (m *Manager) editAccess(ctx context.Context, fn func(*state), ssh bool, mov
 			}
 		}
 	}
+	var ufwFinal *nftables.Table
+	if m.confirmed.UFW != nil && next.UFW == nil {
+		ufwFinal = &final
+		tbl = m.confirmed.table
+	}
 	loaded, err := m.Table.Load(ctx, tbl)
 	m.skipped(ctx, loaded)
 	if err != nil {
@@ -791,6 +813,7 @@ func (m *Manager) editAccess(ctx context.Context, fn func(*state), ssh bool, mov
 		m.armLocked(d.Change)
 	}
 	m.waiting.state, m.waiting.table, m.waiting.sshPorts = next, tbl, pins.SSHPorts
+	m.waiting.ufwFinal = ufwFinal
 	if !d.LastAccess {
 		m.mu.Unlock()
 		return nil
@@ -823,27 +846,62 @@ func (m *Manager) rollBackStepLocked(ctx context.Context, change string, fn func
 	if w := m.waiting; w != nil {
 		m.rollBackLocked(ctx, w.change)
 	}
+	if m.unrestored != nil {
+		if err := m.restoreLocked(ctx); err != nil {
+			return err
+		}
+	}
 	next := m.confirmed.clone()
 	fn(&next)
+	deploy := resource.DeployOf(ctx)
+	if err := m.checkUFW(ctx, m.confirmed.state, &next, deploy); err != nil {
+		return err
+	}
+	if m.confirmed.UFW != nil && next.UFW == nil {
+		// The compensating switch can come before the rule deletions.
+		for _, name := range m.confirmed.UFW.Imported {
+			delete(next.Rules, name)
+		}
+	}
 	next, tbl, _, err := m.prepareLocked(ctx, next, host, true)
 	if err != nil {
 		return err
 	}
-	loaded, err := m.Table.Load(ctx, tbl)
-	m.skipped(ctx, loaded)
-	if err != nil {
-		if errors.Is(err, nftables.ErrUnknown) {
-			_ = m.restoreLocked(ctx)
-		}
-		return err
-	}
 	c := confirmedState{state: next, table: tbl, wait: change + "@rollback"}
+	if m.confirmed.UFW == nil && next.UFW != nil {
+		// Install the verified replacement before changing the active tool.
+		if _, err := m.Table.Load(ctx, tbl); err != nil {
+			return err
+		}
+	}
+	if err := m.switchUFWLocked(ctx, c); err != nil {
+		return errors.Join(err, m.restoreLocked(ctx))
+	}
+	if (m.confirmed.UFW == nil) == (next.UFW == nil) {
+		loaded, err := m.Table.Load(ctx, tbl)
+		m.skipped(ctx, loaded)
+		if err != nil {
+			if errors.Is(err, nftables.ErrUnknown) {
+				_ = m.restoreLocked(ctx)
+			}
+			return err
+		}
+	}
 	if err := m.saveConfirmed(c); err != nil {
 		// What loaded isn't on record, so what is goes back.
 		_ = m.restoreLocked(ctx)
 		return err
 	}
+	wasUFW := m.confirmed.UFW != nil
 	m.confirmed, m.unrestored = c, nil
+	if wasUFW && c.UFW == nil {
+		if err := m.clearUFWBoot(ctx); err != nil {
+			m.logger().WarnContext(ctx, "could not remove the ufw boot unit", slog.Any("error", err))
+		}
+	}
+	if err := m.removeUFWSwitch(); err != nil {
+		return err
+	}
 	m.settleDeadManLocked(ctx, "")
 	return m.removeWaiting()
 }
@@ -1058,6 +1116,9 @@ func (m *Manager) ConfirmDetails(ctx context.Context, change string) (resource.A
 		return resource.AccessNotWaiting, ""
 	}
 	c := confirmedState{state: w.state, table: w.table, wait: w.wait}
+	if w.ufwFinal != nil {
+		c.table = *w.ufwFinal
+	}
 	var unlockSSH func()
 	if w.ssh != nil {
 		unlock, err := m.lockSSH()
@@ -1108,6 +1169,14 @@ func (m *Manager) ConfirmDetails(ctx context.Context, change string) (resource.A
 		}
 		return resource.AccessNotKept, ""
 	}
+	if err := m.switchUFWLocked(ctx, c); err != nil {
+		if staged != "" {
+			_ = os.Remove(staged)
+		}
+		m.logger().ErrorContext(ctx, "could not switch ufw ownership", slog.Any("error", err))
+		m.rollBackLocked(ctx, change)
+		return resource.AccessRolledBack, err.Error()
+	}
 	if err := m.saveConfirmed(c); err != nil {
 		m.logger().ErrorContext(ctx, "can't record a confirmed change to the firewall, so the agent puts back what was confirmed before",
 			slog.String("change", change), slog.String("error", err.Error()))
@@ -1121,7 +1190,16 @@ func (m *Manager) ConfirmDetails(ctx context.Context, change string) (resource.A
 		m.rollBackLocked(ctx, change)
 		return resource.AccessRolledBack, ""
 	}
+	wasUFW := m.confirmed.UFW != nil
 	m.confirmed = c
+	if wasUFW && c.UFW == nil {
+		if err := m.clearUFWBoot(ctx); err != nil {
+			m.logger().WarnContext(ctx, "could not remove the ufw boot unit", slog.Any("error", err))
+		}
+	}
+	if err := m.removeUFWSwitch(); err != nil {
+		m.logger().WarnContext(ctx, "could not remove the ufw switch record", slog.Any("error", err))
+	}
 	w.timer.Stop()
 	m.waiting = nil
 	m.settleDeadManLocked(ctx, staged)
@@ -1194,6 +1272,10 @@ func (m *Manager) rollBackLocked(ctx context.Context, change string) {
 // load it at its next check. It fails only when neither works.
 func (m *Manager) restoreLocked(ctx context.Context) error {
 	ctx = context.WithoutCancel(ctx)
+	if err := m.recoverUFWLocked(ctx); err != nil {
+		m.unrestored = err
+		return err
+	}
 	sshErr := m.restoreSSHLocked(ctx)
 	err := m.restoreTableLocked(ctx)
 	if sshErr != nil {
@@ -1216,6 +1298,10 @@ func (m *Manager) restoreTableLocked(ctx context.Context) error {
 	if err == nil {
 		m.unrestored = nil
 		return nil
+	}
+	if m.confirmed.UFW != nil {
+		m.unrestored = err
+		return err
 	}
 	m.logger().ErrorContext(ctx, "can't load the firewall as it was confirmed, so the agent removes its table, which leaves what the server's own firewall does, and tries again at its next check",
 		slog.String("error", err.Error()))
@@ -1339,7 +1425,9 @@ func (m *Manager) prepareLocked(ctx context.Context, s state, h hostNow, rollbac
 	}
 	pins := withPinned(found, s.Pinned, nets.Subnets)
 	s.Pinned = Pinned{SSHPorts: slices.Clone(pins.SSHPorts), SSHFrom: slices.Clone(pins.SSHFrom)}
-	if !narrowsSSH(s, pins.SSHPorts) {
+	if s.UFW != nil {
+		s.Pinned.SSHFrom = nil
+	} else if !narrowsSSH(s, pins.SSHPorts) {
 		// Nothing here closes SSH to anyone, so no address needs keeping: the
 		// sessions open now are pinned in this table, and none is kept for the
 		// next. That's how a pinned address leaves: allow SSH's port, or turn
@@ -1380,7 +1468,7 @@ func withPinned(found Pins, kept Pinned, docker []netip.Prefix) Pins {
 
 // render is the table a state loads as.
 func render(s state, pins Pins, nets DockerNetworks) nftables.Table {
-	t := nftables.Table{Pins: pins.Rules(), DenyRest: s.Policy.GetDenyEverythingElse(), GuardDockerPorts: s.Policy.GetGuardDockerPorts(), GuardDockerUDP: s.Policy.GetGuardDockerUdp(), NoDocker: nets.None}
+	t := nftables.Table{UFW: s.UFW, Pins: pins.Rules(), DenyRest: s.Policy.GetDenyEverythingElse(), GuardDockerPorts: s.Policy.GetGuardDockerPorts(), GuardDockerUDP: s.Policy.GetGuardDockerUdp(), NoDocker: nets.None}
 	if port := s.SSH.GetPort(); len(s.SSHOpen) > 0 && port > 0 && port <= 65535 {
 		t.Pins = append(t.Pins, nftables.Rule{Name: "ssh managed listener", Protocol: "tcp", Ports: []uint16{uint16(port)}, Sources: slices.Clone(s.SSHOpen)})
 	}
@@ -1402,6 +1490,7 @@ func render(s state, pins Pins, nets DockerNetworks) nftables.Table {
 // nftablesRule is a rule as the table writes it.
 func nftablesRule(name string, r *resourcev1.FirewallRule) nftables.Rule {
 	out := nftables.Rule{Name: "rule " + name, Protocol: protocolOf(r)}
+	out.Destination, _ = netip.ParsePrefix(r.GetDestination())
 	if port := portOf(r); port != 0 {
 		out.Ports = []uint16{port}
 	}
@@ -1610,7 +1699,15 @@ func (m *Manager) stays(ctx context.Context, ref resource.Ref, actual, desired p
 	editFirewall(ctx, &next, ref, actual, desired)
 	nets, _ := m.networksLocked(ctx, h)
 	m.mu.Unlock()
+	if before.UFW == nil && next.Policy.GetUfwEvidence() != "" {
+		// The policy step checks the complete import against the live ufw
+		// filter, including whether its actual SSH listeners are covered.
+		return nil
+	}
 	pins := withPinned(h.pins, next.Pinned, nets.Subnets)
+	if next.UFW != nil {
+		pins.SSHFrom, pins.Own = nil, nil
+	}
 	out := &resource.AccessStays{}
 	if r, _ := desired.(*resourcev1.FirewallRule); isDeny(r) &&
 		slices.ContainsFunc(sshPortsOr22(pins.SSHPorts), func(port uint16) bool { return matchesPort(r, "tcp", port) }) {
@@ -1670,6 +1767,34 @@ func (m *Manager) stays(ctx context.Context, ref resource.Ref, actual, desired p
 // CheckPolicy refuses, when it's planned, a policy that leaves the server
 // unsafe to reach, as check judges the state it leaves; nil removes it.
 func (m *Manager) CheckPolicy(ctx context.Context, desired *resourcev1.FirewallPolicy) error {
+	if desired.GetUfwEvidence() != "" {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.confirmed.Policy.GetUfwEvidence() == desired.GetUfwEvidence() {
+			return nil
+		}
+		// Local.Apply also judges the policy on its own before it applies.
+		// The switch checks the full staged rule set again under this lock.
+		_, rules, err := m.readUFW(ctx, m.confirmed.state, desired.GetUfwEvidence())
+		if err != nil {
+			return err
+		}
+		next := m.view(ctx).clone()
+		editFirewall(ctx, &next, resource.Ref{Kind: firewall.PolicyKind}, nil, desired)
+		if len(resource.DesiredIn(ctx)) > 0 {
+			return checkUFWRules(next, rules)
+		}
+		return nil
+	}
+	m.mu.Lock()
+	prior := m.confirmed.state
+	m.mu.Unlock()
+	if prior.UFW != nil {
+		if m.UFW == nil {
+			return errors.New("this agent cannot switch ufw")
+		}
+		return m.UFW.CheckUFWRestore(ctx, prior.UFW, prior.Rules)
+	}
 	if desired.GetGuardDockerPorts() {
 		h := m.plannedHost(ctx).host
 		if m.Docker == nil || h.dockerErr != nil || h.docker.None || len(h.docker.Interfaces) == 0 {
@@ -1692,8 +1817,17 @@ func (m *Manager) checkPlan(ctx context.Context, ref resource.Ref, actual, desir
 	defer m.mu.Unlock()
 	next := m.confirmed.clone()
 	editFirewall(ctx, &next, ref, actual, desired)
+	if m.confirmed.UFW == nil && next.Policy.GetUfwEvidence() != "" {
+		// CheckPolicy verifies the complete import and the live SSH paths.
+		// The ordinary deny-policy check cannot see ufw's IP-family defaults.
+		return nil
+	}
 	// A Docker that doesn't answer only leaves its containers' sessions in.
 	nets, _ := m.networksLocked(ctx, h)
+	if next.Policy.GetUfwEvidence() == "" && m.confirmed.UFW != nil {
+		// Undo retains the imported table until ufw is verified active.
+		return nil
+	}
 	return m.check(next, withPinned(h.pins, next.Pinned, nets.Subnets))
 }
 
@@ -1770,6 +1904,9 @@ func ruleCovers(r *resourcev1.FirewallRule, address netip.Addr) bool {
 }
 
 func (m *Manager) check(s state, pins Pins) error {
+	if s.UFW != nil {
+		return m.checkUFWAccess(s, pins)
+	}
 	if m.Proxied != nil {
 		proxied := m.Proxied()
 		for _, name := range slices.Sorted(maps.Keys(s.Rules)) {
@@ -1962,6 +2099,7 @@ func decodeConfirmed(b []byte, v any) error {
 	}
 	if in.Table != nil {
 		c.table = *in.Table
+		c.UFW = c.table.UFW
 	} else if !c.empty() {
 		return errors.New("it has rules, and not the table they loaded as")
 	}

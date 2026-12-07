@@ -724,6 +724,8 @@ message Hello {
   bool manages_firewall = 451;
   // True when the Docker guard leaves UDP open unless requested.
   bool guards_docker_udp = 452;
+  // True when the agent understands ufw ownership and host-input destinations.
+  bool takes_over_ufw = 453;
   bool archives_files = 420;
   // File access, size and search, URL downloads and host terminal directories.
   bool files_rest = 490;

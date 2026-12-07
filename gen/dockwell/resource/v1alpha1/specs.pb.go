@@ -3385,7 +3385,10 @@ type FirewallRule struct {
 	// anywhere.
 	Sources []string `protobuf:"bytes,4,rep,name=sources,proto3" json:"sources,omitempty"`
 	// Why the rule exists, shown next to it.
-	Comment       string `protobuf:"bytes,5,opt,name=comment,proto3" json:"comment,omitempty"`
+	Comment string `protobuf:"bytes,5,opt,name=comment,proto3" json:"comment,omitempty"`
+	// Destination address or CIDR for a rule on host input. Empty means every
+	// destination. A destination rule does not match Docker forwarding.
+	Destination   string `protobuf:"bytes,6,opt,name=destination,proto3" json:"destination,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3455,6 +3458,13 @@ func (x *FirewallRule) GetComment() string {
 	return ""
 }
 
+func (x *FirewallRule) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
 // FirewallPolicy is what a server's firewall does with inbound traffic no rule
 // lets in, kind "firewall.policy", named "default", one for each server.
 // Without one, or with deny_everything_else off, what no rule drops comes in,
@@ -3470,8 +3480,11 @@ type FirewallPolicy struct {
 	GuardDockerPorts bool `protobuf:"varint,2,opt,name=guard_docker_ports,json=guardDockerPorts,proto3" json:"guard_docker_ports,omitempty"`
 	// Include published UDP ports in the Docker guard.
 	GuardDockerUdp bool `protobuf:"varint,3,opt,name=guard_docker_udp,json=guardDockerUdp,proto3" json:"guard_docker_udp,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// A reviewed ufw policy. The agent checks this against the live policy
+	// and uses its host-input defaults and exceptions during takeover.
+	UfwEvidence   string `protobuf:"bytes,4,opt,name=ufw_evidence,json=ufwEvidence,proto3" json:"ufw_evidence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FirewallPolicy) Reset() {
@@ -3523,6 +3536,13 @@ func (x *FirewallPolicy) GetGuardDockerUdp() bool {
 		return x.GuardDockerUdp
 	}
 	return false
+}
+
+func (x *FirewallPolicy) GetUfwEvidence() string {
+	if x != nil {
+		return x.UfwEvidence
+	}
+	return ""
 }
 
 // Jail is one of fail2ban's jails on a server, as Dockwell writes it in
@@ -15981,17 +16001,19 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bprotocol\x18\x03 \x01(\x0e2$.dockwell.resource.v1alpha1.ProtocolR\bprotocol\x12\x17\n" +
 	"\ahost_ip\x18\x04 \x01(\tR\x06hostIp\x12\x12\n" +
 	"\x04held\x18P \x01(\bR\x04held\x12\x1a\n" +
-	"\bexternal\x18Q \x01(\bR\bexternal\"\xdc\x01\n" +
+	"\bexternal\x18Q \x01(\bR\bexternal\"\xfe\x01\n" +
 	"\fFirewallRule\x12B\n" +
 	"\x06action\x18\x01 \x01(\x0e2*.dockwell.resource.v1alpha1.FirewallActionR\x06action\x12@\n" +
 	"\bprotocol\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.ProtocolR\bprotocol\x12\x12\n" +
 	"\x04port\x18\x03 \x01(\rR\x04port\x12\x18\n" +
 	"\asources\x18\x04 \x03(\tR\asources\x12\x18\n" +
-	"\acomment\x18\x05 \x01(\tR\acomment\"\x9a\x01\n" +
+	"\acomment\x18\x05 \x01(\tR\acomment\x12 \n" +
+	"\vdestination\x18\x06 \x01(\tR\vdestination\"\xbd\x01\n" +
 	"\x0eFirewallPolicy\x120\n" +
 	"\x14deny_everything_else\x18\x01 \x01(\bR\x12denyEverythingElse\x12,\n" +
 	"\x12guard_docker_ports\x18\x02 \x01(\bR\x10guardDockerPorts\x12(\n" +
-	"\x10guard_docker_udp\x18\x03 \x01(\bR\x0eguardDockerUdp\"\x96\x02\n" +
+	"\x10guard_docker_udp\x18\x03 \x01(\bR\x0eguardDockerUdp\x12!\n" +
+	"\fufw_evidence\x18\x04 \x01(\tR\vufwEvidence\"\x96\x02\n" +
 	"\x04Jail\x12\x16\n" +
 	"\x06filter\x18\x01 \x01(\tR\x06filter\x12\x14\n" +
 	"\x05ports\x18\x02 \x03(\rR\x05ports\x12\x1b\n" +

@@ -1717,6 +1717,7 @@ function PlanBody({
   // So is what stopping a panel stops (ADR 0089).
   const installs =
     plan?.servers.some((s) => s.steps.some((st) => st.install || st.reboot || st.unit || st.panel)) ?? false;
+  const switchesUfw = plan?.notes.some((note) => note.reason === "ufw_takeover" || note.reason === "ufw_restore");
   const unitOnly =
     (plan?.resources.length ?? 0) > 0 &&
     (plan?.resources.every((r) => r.unit !== undefined || r.panel !== undefined) ?? false);
@@ -1730,7 +1731,7 @@ function PlanBody({
     !!dockerImageAction(plan) ||
     (plan?.resources.some((r) => r.dockerDaemon !== undefined) ?? false) ||
     (phase === "applying" && !phased) ||
-    ((fleet || installs) && (ran || phase === "review")) ||
+    ((fleet || installs || switchesUfw) && (ran || phase === "review")) ||
     (phase === "failed" && (steps.length > 1 || fleet) && !phased);
   const failed = failedStep(change);
   // Discarded, it did nothing. Failed, it may have done some of this, for a while.

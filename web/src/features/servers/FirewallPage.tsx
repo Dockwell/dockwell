@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
 import {
   ChangeService,
   Connection,
+  type EditSchema,
   type FirewallSeenRule,
   FirewallService,
   type FirewallTool,
@@ -15,6 +17,7 @@ import {
   type PublishedPort,
   type Server,
   type ServerFirewall,
+  UfwRefusalReason,
 } from "@dockwell/api";
 import {
   Button,
@@ -318,6 +321,30 @@ function ToolPanel({
   const words = useVerdictWords();
   const ruleTo = useRuleTo();
   const user = usePortUser(server, fw);
+  const sheet = useChangeSheet();
+  const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true });
+  const takeover = tool.kind === FirewallToolKind.UFW ? tool.ufwTakeover : undefined;
+  const evidence = takeover?.evidence ?? "";
+  const takeOver = () => {
+    if (!evidence || !takeover || !mayPlan.allowed) return;
+    const edits: MessageInitShape<typeof EditSchema>[] = takeover.rules.flatMap(({ name, rule }) =>
+      rule
+        ? [
+            {
+              resource: { kind: "firewall.rule", scope: server.id, name },
+              mustCreate: true,
+              spec: { kind: { case: "firewallRule", value: rule } },
+            },
+          ]
+        : [],
+    );
+    edits.push({
+      resource: { kind: "firewall.policy", scope: server.id, name: "default" },
+      spec: { kind: { case: "firewallPolicy", value: { denyEverythingElse: true, ufwEvidence: evidence } } },
+    });
+    const name = server.name;
+    sheet.open({ kind: "propose", summary: t`Take over ufw on ${name}`, edits });
+  };
   const title =
     tool.kind === FirewallToolKind.UFW ? t`ufw` : tool.name ? t`firewalld, zone ${tool.name}` : t`firewalld`;
   const rows: RuleRow[] = tool.rules.map((rule, i) => ({ id: `${i}`, rule }));
@@ -352,7 +379,11 @@ function ToolPanel({
     <Panel
       title={title}
       actions={
-        tool.unreadable ? null : (
+        evidence ? (
+          <Button variant="secondary" size="sm" onClick={takeOver} {...mayPlan.off}>
+            <Trans>Take these over</Trans>
+          </Button>
+        ) : tool.unreadable ? null : (
           <span className="firewall-meta">
             {tool.defaultZone ? t`Default zone · read-only` : t`On · read-only, as Dockwell didn't make it`}
           </span>
@@ -365,6 +396,7 @@ function ToolPanel({
         <p className="firewall-note">{sentence(new Error(tool.unreadable))}</p>
       ) : (
         <>
+          {takeover && !evidence ? <UfwRefusal reason={takeover.refusalReason} rule={takeover.ruleNumber} /> : null}
           <p className="firewall-note">
             <ZoneWords tool={tool} /> <DefaultWords tool={tool} />
           </p>
@@ -397,6 +429,23 @@ function ToolPanel({
       )}
     </Panel>
   );
+}
+
+function UfwRefusal({ reason, rule }: { reason: UfwRefusalReason; rule: number }) {
+  const { t } = useLingui();
+  const words = {
+    [UfwRefusalReason.DOCKER]: t`Docker manages this server's firewall chains, so ufw stays read-only.`,
+    [UfwRefusalReason.RULE]: t`Dockwell can't preserve ufw rule ${rule}, so the rules stay read-only.`,
+    [UfwRefusalReason.DEFAULTS]: t`ufw's default policies can't be preserved, so its rules stay read-only.`,
+    [UfwRefusalReason.SSH]: t`The agent couldn't verify SSH access through ufw, so its rules stay read-only.`,
+    [UfwRefusalReason.BOOT]: t`The agent can't guarantee firewall protection at startup, so ufw stays read-only.`,
+    [UfwRefusalReason.EXISTING_SETTINGS]: t`This server already has Dockwell firewall or SSH settings, so ufw stays read-only.`,
+    [UfwRefusalReason.WAITING]: t`A firewall change is waiting for Keep. Review it before taking over ufw.`,
+    [UfwRefusalReason.UNAVAILABLE]: t`The agent's firewall is unavailable, so ufw stays read-only.`,
+    [UfwRefusalReason.POLICY]: t`The agent couldn't verify an equivalent policy, so ufw stays read-only.`,
+    [UfwRefusalReason.UNSPECIFIED]: t`ufw stays read-only until the agent verifies its policy.`,
+  };
+  return <p className="firewall-note">{words[reason] ?? words[UfwRefusalReason.UNSPECIFIED]}</p>;
 }
 
 /** What traffic a firewalld zone takes. */
@@ -733,7 +782,9 @@ function PublishedPanel({
       actions={<span className="firewall-meta">{plural(ports.length, { one: "# port", other: "# ports" })}</span>}
       flush
     >
-      {dockwell?.canGuardDockerPorts && (guards || waitingGuard || (publicPort && !dockwellDenies)) ? (
+      {dockwell?.canGuardDockerPorts &&
+      !dockwell.policy?.ufwEvidence &&
+      (guards || waitingGuard || (publicPort && !dockwellDenies)) ? (
         <div className="firewall-policy">
           <Switch
             checked={guardOn}

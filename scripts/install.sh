@@ -1064,6 +1064,19 @@ uninstall_ssh_restore() {
 
 uninstall() {
 	found=
+	ufw_access=$DATA/agent/access
+	if [ -e "${UNIT%/*}/dockwell-ufw-filter.service" ] ||
+		[ -e "$ufw_access/ufw-switch.json" ] ||
+		grep -Fq '"ufwEvidence":' "$ufw_access/confirmed.json" 2>/dev/null; then
+		[ -x "$BIN" ] || fail "Dockwell's binary is needed to restore ufw. Restore it and run uninstall again."
+		systemctl stop dockwell ||
+			fail "Dockwell must be stopped before restoring ufw. Stop its service and run uninstall again."
+		if ! "$BIN" restore-ufw --data-dir "$DATA"; then
+			systemctl start dockwell ||
+				fail "Dockwell could not restore ufw or restart its service. Run systemctl start dockwell, follow the ufw recovery instructions above, then retry uninstall."
+			fail "Dockwell could not restore ufw. Dockwell is running again. Follow the ufw recovery instructions above, then retry uninstall."
+		fi
+	fi
 	if [ -f "$UNIT" ]; then
 		found=1
 		if [ -n "$booted" ] && [ "$init" = systemd ]; then

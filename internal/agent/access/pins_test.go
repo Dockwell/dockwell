@@ -125,6 +125,9 @@ func TestPinsComeFromTheSocketTable(t *testing.T) {
 	if got := fmt.Sprint(pins.SSHFrom); got != "[203.0.113.7/32 2001:db8::7/128]" {
 		t.Errorf("SSH from %v, want the sessions from outside alone", got)
 	}
+	if got := fmt.Sprint(pins.SSHConnections); got != "[{203.0.113.7 10.0.0.5:22} {2001:db8::7 [2001:db8::5]:22}]" {
+		t.Errorf("SSH connections %s, want the authenticated peers and their local endpoints", got)
+	}
 	rules := pins.Rules()
 	if len(rules) != 2 || rules[0].Name != "pin ssh" || fmt.Sprint(rules[0].Sources) != fmt.Sprint(pins.SSHFrom) || rules[1].Name != "pin control plane" {
 		t.Errorf("pins as rules %+v", rules)

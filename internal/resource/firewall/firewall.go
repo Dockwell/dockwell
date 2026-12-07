@@ -109,7 +109,7 @@ func (*Driver) Validate(spec proto.Message) error {
 	if r.GetPort() > 65535 {
 		return fmt.Errorf("a rule's port runs from 1 to 65535, not %d", r.GetPort())
 	}
-	if r.GetPort() == 0 && len(r.GetSources()) == 0 {
+	if r.GetPort() == 0 && len(r.GetSources()) == 0 && r.GetDestination() == "" {
 		return errors.New("a rule needs a port or addresses to cover on every port. Add one")
 	}
 	if r.Action == resourcev1.FirewallAction_FIREWALL_ACTION_UNSPECIFIED {
@@ -126,13 +126,29 @@ func (*Driver) Validate(spec proto.Message) error {
 	default:
 		return errors.New("choose TCP, UDP or all protocols for the firewall rule")
 	}
+	var destination netip.Prefix
+	if r.GetDestination() != "" {
+		var err error
+		destination, err = sourcePrefix(r.GetDestination())
+		if err != nil {
+			return err
+		}
+		r.Destination = destination.String()
+		if r.GetPort() == 0 && destination.Bits() == 0 && r.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW {
+			return errors.New("this destination allows every address on every matching port. Narrow the destination or choose a port")
+		}
+	}
 	sources := make([]string, 0, len(r.GetSources()))
 	for _, s := range r.GetSources() {
 		p, err := sourcePrefix(s)
 		if err != nil {
 			return err
 		}
-		if r.GetPort() == 0 && r.Action == resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW && p.Bits() == 0 {
+		if destination.IsValid() && destination.Addr().Is4() != p.Addr().Is4() {
+			return errors.New("a rule's source and destination must use the same IP family")
+		}
+		if r.GetPort() == 0 && r.Action == resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW && p.Bits() == 0 &&
+			!destination.IsValid() {
 			return errors.New("this range allows every address on every matching port. Narrow the range or turn off deny everything else")
 		}
 		sources = append(sources, p.String())
@@ -146,6 +162,71 @@ func (*Driver) Validate(spec proto.Message) error {
 func SourceContains(source string, addr netip.Addr) bool {
 	p, err := sourcePrefix(source)
 	return err == nil && p.Contains(addr.Unmap())
+}
+
+// CoversRule reports whether the first rule covers the second's address
+// selectors. Callers check ports and protocols separately.
+func CoversRule(rule, prior *resourcev1.FirewallRule) bool {
+	if rule.GetDestination() != "" && (prior.GetDestination() == "" ||
+		!covers([]string{rule.GetDestination()}, []string{prior.GetDestination()})) {
+		return false
+	}
+	return covers(rule.GetSources(), prior.GetSources())
+}
+
+// CoversAllow reports whether the saved allows cover the requested port,
+// protocol and address selectors. Each source prefix can be covered by a
+// different rule, including separate rules for IPv4 and IPv6.
+func CoversAllow(rules []*resourcev1.FirewallRule, want *resourcev1.FirewallRule) bool {
+	sources := want.GetSources()
+	if len(sources) == 0 {
+		sources = []string{"0.0.0.0/0", "::/0"}
+	}
+	destination, _ := netip.ParsePrefix(want.GetDestination())
+	protocol := allowProtocol(want)
+	for _, source := range sources {
+		from, err := sourcePrefix(source)
+		if err != nil {
+			return false
+		}
+		if destination.IsValid() && from.Addr().Is4() != destination.Addr().Is4() {
+			continue
+		}
+		if !slices.ContainsFunc(rules, func(rule *resourcev1.FirewallRule) bool {
+			return coversAllowSource(rule, from, destination, want.GetPort(), protocol)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+func allowProtocol(rule *resourcev1.FirewallRule) resourcev1.Protocol {
+	if rule.GetPort() != 0 && rule.GetProtocol() == resourcev1.Protocol_PROTOCOL_UNSPECIFIED {
+		return resourcev1.Protocol_PROTOCOL_TCP
+	}
+	return rule.GetProtocol()
+}
+
+func coversAllowSource(rule *resourcev1.FirewallRule, from, to netip.Prefix, port uint32, protocol resourcev1.Protocol) bool {
+	haveProtocol := allowProtocol(rule)
+	if rule.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_DENY ||
+		rule.GetPort() != 0 && rule.GetPort() != port ||
+		haveProtocol != resourcev1.Protocol_PROTOCOL_UNSPECIFIED && haveProtocol != protocol {
+		return false
+	}
+	if raw := rule.GetDestination(); raw != "" {
+		destination, err := sourcePrefix(raw)
+		if err != nil || destination.Addr().Is4() != from.Addr().Is4() ||
+			to.IsValid() && (destination.Bits() > to.Bits() || !destination.Contains(to.Addr())) ||
+			!to.IsValid() && destination.Bits() != 0 {
+			return false
+		}
+	}
+	return len(rule.GetSources()) == 0 || slices.ContainsFunc(rule.GetSources(), func(raw string) bool {
+		source, err := sourcePrefix(raw)
+		return err == nil && source.Bits() <= from.Bits() && source.Contains(from.Addr())
+	})
 }
 
 func sourcePrefix(source string) (netip.Prefix, error) {
@@ -222,6 +303,7 @@ func narrows(was, r *resourcev1.FirewallRule) bool {
 		return false
 	}
 	if r == nil || r.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_DENY ||
+		r.GetDestination() != "" && r.GetDestination() != was.GetDestination() ||
 		r.GetPort() != 0 && r.GetPort() != was.GetPort() ||
 		(r.GetPort() != 0 || r.GetProtocol() != resourcev1.Protocol_PROTOCOL_UNSPECIFIED) && r.GetProtocol() != was.GetProtocol() {
 		return true

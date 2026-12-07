@@ -6542,6 +6542,7 @@ func Kinds() []*apicli.Kind {
 				{Path: "port", Help: "The port the rule covers. Omit to cover every port from the named sources."},
 				{Path: "sources", Help: "Source addresses in CIDR form, such as \"203.0.113.0/24\". Empty means anywhere."},
 				{Path: "comment", Help: "Why the rule exists, shown next to it."},
+				{Path: "destination", Help: "Destination address or CIDR for a rule on host input. Empty means every destination. A destination rule does not match Docker forwarding."},
 			},
 		},
 		{
@@ -6553,6 +6554,7 @@ func Kinds() []*apicli.Kind {
 				{Path: "deny_everything_else", Help: "Drop inbound traffic no rule lets in. What keeps the server reachable is still let in: connections already open, SSH from where people come in now, and on the control server its own ports."},
 				{Path: "guard_docker_ports", Help: "Require an explicit firewall allow for new connections Docker forwards, except UDP unless guard_docker_udp is set too."},
 				{Path: "guard_docker_udp", Help: "Include published UDP ports in the Docker guard."},
+				{Path: "ufw_evidence", Help: "A reviewed ufw policy. The agent checks this against the live policy and uses its host-input defaults and exceptions during takeover."},
 			},
 		},
 		{

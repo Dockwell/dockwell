@@ -584,6 +584,47 @@ func TestUninstallRunsFleetCleanupWhileTheBinaryExists(t *testing.T) {
 	}
 }
 
+func TestUninstallRestoresUFWBeforeRemovingTheBinary(t *testing.T) {
+	data := layout(t, "agent/access/ufw-switch.json")
+	bin := filepath.Join(t.TempDir(), "dockwell")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out := installScript(t, installSteps(t), bin, data, "", `
+		UNIT="$BIN.unit"; INITD="$BIN.init"; booted=; init=systemd
+		systemctl() { printf '%s\n' "$*"; }
+		docker() { return 0; }
+		uninstall
+	`)
+	if want := "stop dockwell\nrestore-ufw --data-dir " + data + "\n"; !strings.Contains(out, want) {
+		t.Fatalf("expected the service to stop before ufw restoration:\n%s", out)
+	}
+	if _, err := os.Stat(bin); !os.IsNotExist(err) {
+		t.Fatalf("uninstall left the binary: %v", err)
+	}
+}
+
+func TestUninstallRestartsDockwellWhenUFWRestoreRefuses(t *testing.T) {
+	data := layout(t, "agent/access/ufw-switch.json")
+	bin := filepath.Join(t.TempDir(), "dockwell")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 'Reconnect through ufw' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"; BIN=$2; DATA=$3; UNIT="$BIN.unit"
+		systemctl() { printf '%s\n' "$*"; }
+		uninstall
+	`, "sh", installSteps(t), bin, data)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "stop dockwell\nReconnect through ufw\nstart dockwell\n") ||
+		!strings.Contains(string(out), "Dockwell is running again") {
+		t.Fatalf("expected a refused uninstall to restart Dockwell: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Fatalf("refused uninstall removed the binary: %v", err)
+	}
+}
+
 func TestExplicitIngressUninstallRemovesAnEmptyProxyParent(t *testing.T) {
 	dir := t.TempDir()
 	parent := filepath.Join(dir, "unified", "dockwellproxy")

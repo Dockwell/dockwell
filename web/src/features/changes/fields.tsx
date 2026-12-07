@@ -163,6 +163,7 @@ export function useFieldRows(): FieldRows {
       action: t`action`,
       protocol: t`protocol`,
       sources: t`sources`,
+      destination: t`Destination address`,
       comment: t`comment`,
       "build.git.url": t`repository`,
       "build.git.ref": t`branch`,
@@ -799,7 +800,7 @@ export function useFieldRows(): FieldRows {
       // A kind that reads best as one row, when all of it comes or goes.
       if (kind === "route" || kind === "firewall.rule") {
         const byName = new Map(fields.map((f) => [f.path, f.change]));
-        const row = kind === "route" ? routeRow(byName) : ruleRow(byName);
+        const row = kind === "route" ? routeRow(byName) : byName.has("destination") ? undefined : ruleRow(byName);
         // Nothing left to say once rows of its own said it all, as a fleet's do.
         if (row && fields.length > 0 && fields.every((f) => f.path in labels)) return [...rows, row];
       }
