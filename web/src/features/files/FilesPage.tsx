@@ -1457,7 +1457,7 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
               ) : null}
               {shownCrumbs.map((crumb, i, all) =>
                 i === all.length - 1 ? (
-                  <span key={crumb.path} aria-current="page" className="files-crumb-here">
+                  <span key={crumb.path} aria-current="page" className="files-crumb-here" title={crumb.name}>
                     {crumb.name}
                   </span>
                 ) : (
