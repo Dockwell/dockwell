@@ -21,7 +21,7 @@ export const flow: Flow = {
     const cli = (...args: string[]) =>
       execFileSync(bin, [...args, "--data-dir", data, "--log-format", "json"], { encoding: "utf8", env: shell });
     cli("login", "--local");
-    const fleet = JSON.parse(cli("servers", "list", "--json")) as { servers?: { id: string }[] };
+    const fleet = JSON.parse(cli("servers", "list", "--json")) as { servers?: { id: string; name?: string }[] };
     if ((fleet.servers?.length ?? 0) < 2) {
       const ticket = /dockwell join (\S+)/.exec(cli("token", "create"))?.[1];
       if (!ticket) throw new Error("the mesh stand-in needs a second server");
@@ -30,6 +30,9 @@ export const flow: Flow = {
         env: { ...shell, DOCKWELL_DATA_DIR: "" },
       });
     }
+    const primary = (JSON.parse(cli("servers", "list", "--json")) as { servers?: { id: string; name?: string }[] })
+      .servers?.[0];
+    if (!primary) throw new Error("the mesh stand-in needs a primary server");
     step("fleet mesh: Servers explains failed public tests and opens the Tailscale fix for review");
     const path = /\/dockwell\.v1\.ServerService\/GetServerMesh(\?|$)/;
     const planPath = /\/dockwell\.v1\.ChangeService\/PlanServerMesh(\?|$)/;
@@ -198,6 +201,53 @@ export const flow: Flow = {
       const plan = page.getByRole("dialog", { name: "Review plan" }).last();
       await plan.getByText("Applying this asks for your passkey").waitFor({ timeout: 20_000 });
       await plan.getByRole("button", { name: "Cancel", exact: true }).click();
+
+      // E3: a server's own page shows its private network membership, facts, and peers.
+      const ownServer = Buffer.concat([
+        bytes(1, primary.id),
+        bytes(2, primary.name ?? "primary"),
+        bytes(3, "10.111.255.1"),
+        bytes(4, "10.112.0.0/20"),
+        bytes(5, "192.0.2.10:51820"),
+        bytes(6, "running"),
+        bytes(8, fellBack("srv_stand_third", "stand-third")),
+      ]);
+      const ownThird = Buffer.concat([
+        bytes(1, "srv_stand_third"),
+        bytes(2, "stand-third"),
+        bytes(3, "10.111.255.3"),
+        bytes(4, "10.112.32.0/20"),
+        bytes(5, "192.0.2.30:51820"),
+        bytes(6, "running"),
+        bytes(8, fellBack(primary.id, primary.name ?? "primary")),
+      ]);
+      await page.unroute(path);
+      await page.route(path, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/proto",
+          body: Buffer.concat([bytes(3, ownServer), bytes(3, ownThird)]),
+        }),
+      );
+      for (const width of [1440, 390]) {
+        step(`fleet mesh: at ${width} px a server's page shows its private network facts and fallback peer (E3)`);
+        await atWidth(page, { width, height: width === 390 ? 844 : 900 });
+        await page.goto(`${origin}/servers/${primary.id}`);
+        const card = page.getByRole("region", { name: "Private network" });
+        await card.getByText("10.111.255.1", { exact: true }).waitFor({ timeout: 20_000 });
+        await card.getByText("10.112.0.0/20", { exact: true }).waitFor();
+        await card.getByText("1 pair on a fallback", { exact: true }).waitFor();
+        const peerRow = card.getByRole("listitem").filter({
+          has: page.getByRole("button", { name: "stand-third", exact: true }),
+        });
+        await peerRow.getByText("On a fallback", { exact: true }).waitFor();
+        await peerRow.getByRole("button", { name: "Switch to Public IPv4" }).waitFor();
+        const edge = await pastTheEdge(page);
+        if (edge.wider > 0) {
+          throw new Error(`Server page private network is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
+        }
+      }
+      await atWidth(page, { width: 1440, height: 900 });
     } finally {
       await page.unroute(path);
       await page.unroute(planPath);

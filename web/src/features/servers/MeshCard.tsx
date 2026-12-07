@@ -296,7 +296,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
  * two things: this server's agent hasn't reported its network yet, or it waits for another server's agent to. A
  * state from a newer control plane is "other".
  */
-type MeshKey =
+export type MeshKey =
   | "down"
   | "waiting"
   | "no_path"
@@ -361,7 +361,7 @@ function meshKey(server: ServerMesh): MeshKey {
  * How a state is drawn, by the state alone, so a row and its count agree: running; a problem that needs a person;
  * or on its way, which nothing has failed yet.
  */
-function keyStatus(key: MeshKey): Status {
+export function keyStatus(key: MeshKey): Status {
   if (key === "running") return "running";
   // A server that's down, or waiting for its agent, has the glyph the server list draws it with (#1049).
   if (key === "down") return "down";
@@ -374,7 +374,7 @@ function keyStatus(key: MeshKey): Status {
  * the network's facts, apart from the server's connection, which its row in the list says; their own context lets a
  * translation differ from the fleet's words.
  */
-function useMeshStates() {
+export function useMeshStates() {
   const { t } = useLingui();
   const servers = useSharedFleetView()?.servers;
   const stateOf = useServerState();
@@ -630,12 +630,14 @@ function networkLabel(network: ServerMeshNetwork | undefined, subnet: string) {
   return network?.project && network.environment ? `${network.project} / ${network.environment} (${subnet})` : subnet;
 }
 
-function MeshSettings({
+export function MeshSettings({
   mesh,
+  defaultServerId = "",
   onClose,
   onDone,
 }: {
   mesh: GetServerMeshResponse;
+  defaultServerId?: string;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -644,8 +646,10 @@ function MeshSettings({
   const changes = useChangeSheet();
   const [overlay, setOverlay] = useState(mesh.overlay);
   const [pool, setPool] = useState(mesh.containerPool);
-  const [server, setServer] = useState("");
-  const [endpoint, setEndpoint] = useState("");
+  const [server, setServer] = useState(defaultServerId);
+  const [endpoint, setEndpoint] = useState(
+    defaultServerId ? (mesh.servers.find((s) => s.serverId === defaultServerId)?.endpointOverride ?? "") : "",
+  );
   const selectedRelay = mesh.relayAutomatic || !mesh.relayServerId ? "auto" : mesh.relayServerId;
   const [relay, setRelay] = useState(selectedRelay);
   const relays = mesh.servers.filter((s) => s.canRelay || s.serverId === mesh.relayServerId);

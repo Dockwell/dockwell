@@ -5279,6 +5279,9 @@ msgstr "{name} 的上次部署失败"
 msgid "The newest is {0}. They were proposed with API tokens, and their plans are ones only a signed-in person may apply. Nothing changes until someone does; Activity lists them all."
 msgstr "最新的是 {0}。它们是用 API 令牌提出的，它们的计划只有已登录的人才能应用。在有人应用之前，什么都不会改变；动态页面列出了全部。"
 
+msgid "Traffic path"
+msgstr "流量路径"
+
 msgid "Turn it on"
 msgstr "开启"
 
@@ -6558,6 +6561,9 @@ msgstr "前面的隧道或代理负责 HTTPS"
 msgid "Caddy isn't running on <0>{name}</0>, so its routes don't answer. The agent starts it again within a minute."
 msgstr "<0>{name}</0> 上的 Caddy 未运行，相关路由无法响应。代理会在一分钟内重新启动 Caddy。"
 
+msgid "Every server"
+msgstr "所有服务器"
+
 msgid "Expired"
 msgstr "已过期"
 
@@ -6576,8 +6582,9 @@ msgstr "无服务器"
 msgid "No server runs this any more: remove it, or place it on a server."
 msgstr "已没有服务器运行它：请移除它，或将它放到一台服务器上。"
 
-msgid "On <0>{held}</0>"
-msgstr "位于 <0>{held}</0>"
+#. placeholder {0}: placement.names
+msgid "On <0>{0}</0>"
+msgstr "位于 <0>{0}</0>"
 
 msgid "Plain HTTP"
 msgstr "明文 HTTP"
@@ -6602,6 +6609,11 @@ msgstr "正在等待服务器"
 
 msgid "port {hostPort} on the server"
 msgstr "服务器上的端口 {hostPort}"
+
+#. placeholder {0}: placement.serving
+#. placeholder {1}: placement.total
+msgid "{0} of {1} servers"
+msgstr "{0} / {1} 台服务器"
 
 msgid "{days, plural, one {Valid for # day} other {Valid for # days}}"
 msgstr "{days, plural, other {有效期还有 # 天}}"
@@ -8098,6 +8110,64 @@ msgstr "你"
 
 msgid "{kept}, not available to this project"
 msgstr "{kept}，这个项目不可用"
+
+msgid "Could not read fleet traffic."
+msgstr "无法读取集群流量。"
+
+msgid "Could not refresh fleet traffic. These states may be out of date."
+msgstr "无法刷新集群流量。以下状态可能已过期。"
+
+msgid "Draining"
+msgstr "正在排空"
+
+msgid "Held out for new requests"
+msgstr "暂停接收新请求"
+
+msgid "Held out · failing health check"
+msgstr "未接入流量 · 健康检查失败"
+
+msgid "Held out · starting"
+msgstr "未接入流量 · 正在启动"
+
+msgid "Its own server alone reaches it"
+msgstr "只有它所在的服务器能访问它"
+
+msgid "No ingress server can reach it"
+msgstr "没有任何入口服务器可以访问它"
+
+msgid "No replica taking traffic"
+msgstr "没有副本在接收流量"
+
+msgid "Not taking traffic"
+msgstr "未接收流量"
+
+msgid "Not taking traffic yet"
+msgstr "尚未接收流量"
+
+msgid "Not taking traffic · not running"
+msgstr "未接收流量 · 未运行"
+
+msgid "Open the traffic path of {domain}"
+msgstr "打开 {domain} 的流量路径"
+
+msgid "Private network is off, so each server sends only to its own replicas."
+msgstr "私有网络已关闭，因此每台服务器只将流量发往自己的副本。"
+
+msgid "Set up private network"
+msgstr "设置私有网络"
+
+msgid "Taking traffic"
+msgstr "正在接收流量"
+
+msgid "Traffic state unknown"
+msgstr "流量状态未知"
+
+#. placeholder {0}: percent(share)
+msgid "{0} of <0>{domain}</0>"
+msgstr "占 <0>{domain}</0> 的 {0}"
+
+msgid "{taking} of {total} taking traffic"
+msgstr "{total} 个中有 {taking} 个正在接收流量"
 
 msgid "Can't place {asking} replicas"
 msgstr "无法放置 {asking} 个副本"
@@ -18391,9 +18461,6 @@ msgstr "服务器在隔离前已被移除"
 msgid "Server revoked before fencing"
 msgstr "服务器在隔离前已被撤销"
 
-msgid "Set up private network"
-msgstr "设置私有网络"
-
 msgid "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
 msgstr "第 1 步（共 2 步）：移除 {name} 上的副本。第 2 步会作为单独的计划在那里重新同步副本数据。"
 
@@ -21420,9 +21487,6 @@ msgstr "DNS"
 msgid "Domains"
 msgstr "域名"
 
-msgid "Every server"
-msgstr "所有服务器"
-
 msgid "Filter domains"
 msgstr "筛选域名"
 
@@ -21505,9 +21569,6 @@ msgstr "此浏览器已离线，因此你的域名显示为未知。"
 msgid "This browser is offline, so your domains read Unknown. Last heard {ago}."
 msgstr "此浏览器已离线，因此你的域名显示为未知。上次收到消息是在{ago}。"
 
-msgid "Traffic path"
-msgstr "流量路径"
-
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "在此之前，域名无法跳转到它的应用，你也无法在这里添加域名。"
 
@@ -21516,6 +21577,69 @@ msgstr "你的域名所提供的服务不受影响。"
 
 msgid "{days, plural, one {in # day} other {in # days}}"
 msgstr "{days, plural, other {# 天后}}"
+
+msgid "+{extraServing} more"
+msgstr "另有 {extraServing} 台"
+
+msgid "Cloudflare, proxied"
+msgstr "Cloudflare，已代理"
+
+msgid "Direct DNS"
+msgstr "直接 DNS"
+
+msgid "Each server serves its own replicas"
+msgstr "每台服务器仅提供自己的副本"
+
+msgid "Hetzner floating IP"
+msgstr "Hetzner 浮动 IP"
+
+msgid "Hetzner load balancer"
+msgstr "Hetzner 负载均衡器"
+
+msgid "Ingress"
+msgstr "入口"
+
+msgid "Manual DNS"
+msgstr "手动 DNS"
+
+msgid "No ingress server"
+msgstr "没有入口服务器"
+
+msgid "Private network off"
+msgstr "私有网络已关闭"
+
+#. placeholder {0}: path.domain
+msgid "Servers that need attention for {0}"
+msgstr "{0} 需要关注的服务器"
+
+msgid "Through a tunnel"
+msgstr "通过隧道"
+
+#. placeholder {0}: awaiting.length
+msgid "{0, plural, one {# server waiting} other {# servers waiting}}"
+msgstr "{0, plural, other {# 台服务器等待加入}}"
+
+#. placeholder {0}: r.serving
+#. placeholder {1}: r.total
+msgctxt "fleet domains served"
+msgid "{0} of {1}"
+msgstr "{0} / {1}"
+
+#. placeholder {0}: serving.length
+#. placeholder {1}: ingress.length
+msgid "{0} of {1} serving"
+msgstr "{1} 台中有 {0} 台在提供服务"
+
+msgid "{problems, plural, one {# with a problem} other {# with problems}}"
+msgstr "{problems, plural, one {# 台存在问题} other {# 台存在问题}}"
+
+#. placeholder {0}: path.ingress.length
+#. placeholder {0}: rows.length
+msgid "{serving} of {0} serving"
+msgstr "{0} 台中有 {serving} 台在提供服务"
+
+msgid "{withdrawn, plural, one {# record out} other {# records out}}"
+msgstr "{withdrawn, plural, other {# 条记录已移出}}"
 
 msgid "Changed in Cloudflare, so removing it leaves it"
 msgstr "已在 Cloudflare 中更改，因此移除时会保留它"
@@ -21583,6 +21707,9 @@ msgstr "已恢复 · 一分钟内自动加入"
 msgid "Back · its agent can't give replicas fleet addresses"
 msgstr "已恢复 · 它的代理无法为副本分配集群地址"
 
+msgid "Back · its agent is too old"
+msgstr "已恢复 · 它的代理版本过旧"
+
 msgid "Back · its agent is too old to serve {domain}"
 msgstr "已恢复 · 它的代理过旧，无法提供 {domain}"
 
@@ -21600,9 +21727,6 @@ msgstr "选择 Hetzner 入口"
 
 msgid "Cloudflare's"
 msgstr "Cloudflare 的"
-
-msgid "Cloudflare, proxied"
-msgstr "Cloudflare，已代理"
 
 #. placeholder {0}: entry.zone
 msgid "Cloudflare, zone {0}"
@@ -21624,9 +21748,6 @@ msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务�
 msgid "Down · added when it's back"
 msgstr "已宕机 · 恢复后自动加入"
 
-msgid "Draining"
-msgstr "正在排空"
-
 msgid "Each server sends to its own replicas"
 msgstr "每台服务器只发往自己的副本"
 
@@ -21635,15 +21756,6 @@ msgstr "正在移除 Hetzner 入口"
 
 msgid "Hetzner entry needs cleanup"
 msgstr "需要清理 Hetzner 入口"
-
-msgid "Hetzner floating IP"
-msgstr "Hetzner 浮动 IP"
-
-msgid "Hetzner load balancer"
-msgstr "Hetzner 负载均衡器"
-
-msgid "Ingress"
-msgstr "入口"
 
 msgid "It can't reach replicas on other servers"
 msgstr "它无法连接其他服务器上的副本"
@@ -21654,11 +21766,11 @@ msgstr "它没有用该域名的证书响应"
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "它的代理已过时，因此不提供这个域名"
 
-msgid "Its own server alone reaches it"
-msgstr "只有它所在的服务器能访问它"
-
 msgid "Method"
 msgstr "方法"
+
+msgid "Not serving yet"
+msgstr "尚未提供服务"
 
 msgid "Not serving {domain} yet"
 msgstr "尚未提供 {domain}"
@@ -21706,9 +21818,6 @@ msgstr "这台服务器没有用这个域名的证书响应"
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的 agent 已过时，因此不提供这个域名"
 
-msgid "Through a tunnel"
-msgstr "通过隧道"
-
 msgid "Waiting for its agent · added when it connects"
 msgstr "正在等待代理连接 · 连接后自动加入"
 
@@ -21737,10 +21846,6 @@ msgstr "{attention, plural, other {# 个需要关注}}"
 #. placeholder {0}: replicas.length
 msgid "{replicasHealthy} of {0} healthy"
 msgstr "{0} 个中有 {replicasHealthy} 个正常"
-
-#. placeholder {0}: path.ingress.length
-msgid "{serving} of {0} serving"
-msgstr "{0} 台中有 {serving} 台在提供服务"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"
@@ -25639,9 +25744,6 @@ msgstr "集群流量"
 msgid "Only this server reaches it"
 msgstr "只有这台服务器能访问它"
 
-msgid "Open the traffic path of {domain}"
-msgstr "打开 {domain} 的流量路径"
-
 msgid "Reading"
 msgstr "正在读取"
 
@@ -25932,6 +26034,12 @@ msgstr "更快的路径上次切换失败。你可以在 <0/> 后再次审核。
 msgid "A faster path failed its last switch. You can review it again once its checks hold."
 msgstr "更快的路径上次切换失败。检查稳定后，你可以再次审核。"
 
+msgid "As last reported before this server went down."
+msgstr "以下为该服务器宕机前的最后一次报告。"
+
+msgid "As last reported."
+msgstr "以下为最后一次报告。"
+
 msgid "Back on {active} <0/>, after the new path failed"
 msgstr "新路径失败后，已于 <0/> 回到{active}"
 
@@ -25948,8 +26056,14 @@ msgstr "正在确认切回"
 msgid "Each pair"
 msgstr "每个节点对"
 
+msgid "Each peer"
+msgstr "每个对等节点"
+
 msgid "Every pair is running."
 msgstr "所有节点对都在运行。"
+
+msgid "Every peer is running."
+msgstr "所有对等节点都在运行。"
 
 msgid "Last handshake"
 msgstr "上次握手"
@@ -25995,6 +26109,15 @@ msgstr "节点对"
 msgid "Pairs that need a look"
 msgstr "需要查看的节点对"
 
+msgid "Peer"
+msgstr "对等节点"
+
+msgid "Peers"
+msgstr "对等节点"
+
+msgid "Peers that need a look"
+msgstr "需要查看的对等节点"
+
 msgid "Proposed path"
 msgstr "建议路径"
 
@@ -26011,8 +26134,14 @@ msgstr "正在影子隧道上验证{measured}。验证通过后，该节点对�
 msgid "Show all {total} pairs"
 msgstr "显示全部 {total} 个节点对"
 
+msgid "Show all {total} peers"
+msgstr "显示全部 {total} 个对等节点"
+
 msgid "Show fewer pairs"
 msgstr "收起节点对"
+
+msgid "Show fewer peers"
+msgstr "收起对等节点"
 
 msgctxt "private network pair"
 msgid "Since"
@@ -26786,6 +26915,23 @@ msgstr "{heard}。"
 msgid "Edit {name}'s labels"
 msgstr "编辑 {name} 的标签"
 
+msgid "Containers on different servers can't reach each other until the private network is set up."
+msgstr "设置私有网络之前，不同服务器上的容器无法互相访问。"
+
+#. placeholder {0}: address.address
+#. placeholder {0}: me.address
+msgid "Copy {0}"
+msgstr "复制 {0}"
+
+msgid "Overlay address"
+msgstr "覆盖网络地址"
+
+msgid "Relay"
+msgstr "中继"
+
+msgid "This server hasn't joined the private network yet."
+msgstr "这台服务器尚未加入私有网络。"
+
 msgid "1, 5 and 15 min"
 msgstr "1、5 和 15 分钟"
 
@@ -26900,10 +27046,6 @@ msgstr "后台服务"
 
 msgid "Change time zone"
 msgstr "更改时区"
-
-#. placeholder {0}: address.address
-msgid "Copy {0}"
-msgstr "复制 {0}"
 
 msgid "DNS and hosts"
 msgstr "DNS 和 hosts"
@@ -28000,7 +28142,7 @@ msgid "Copy the start command"
 msgstr "复制启动命令"
 
 msgid "Last heard {seen}"
-msgstr "最后一次收到于{seen}"
+msgstr "最后一次收到于 {seen}"
 
 msgid "Start command copied"
 msgstr "已复制启动命令"

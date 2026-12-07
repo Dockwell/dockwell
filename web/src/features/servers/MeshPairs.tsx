@@ -4,6 +4,7 @@ import { type Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import type { ServerMeshPeer } from "@dockwell/api";
 import { Button, Icon, type Status, StatusBadge } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 
 import { formatBytes, formatDateTime } from "../../lib/format";
@@ -52,7 +53,9 @@ export interface PairState {
   status: Status;
   word: string;
   /** The end whose server is down or waiting for its agent, in the server list's words. */
-  end?: { name: string; state: ServerState } | undefined;
+  end?: { id: string; name: string; state: ServerState } | undefined;
+  /** Set on a server's own page when this server itself is down or waiting while the peer is live. */
+  selfAway?: "down" | "waiting" | undefined;
   /** The relay whose agent a person has to update or reconnect, for a pair the relay keeps (relay_exit_blocked). */
   relay?: { id: string; state: ServerState | undefined } | undefined;
 }
@@ -86,7 +89,7 @@ function useMeasured() {
  * Each pair's state. A pair with a server that's down, or waiting for its agent, is that first, in the server list's
  * word and glyph (#1049, C3); then what the network says of it.
  */
-export function usePairStates(): (pair: MeshPair) => PairState {
+export function usePairStates(forServerId?: string): (pair: MeshPair) => PairState {
   const { t } = useLingui();
   const fleet = useSharedFleetView()?.servers;
   const stateOf = useServerState();
@@ -101,15 +104,40 @@ export function usePairStates(): (pair: MeshPair) => PairState {
   };
   return (pair) => {
     const peer = pair.peer;
-    for (const end of [pair.to, pair.from]) {
-      const state = away(end.id);
-      if (state) {
+    // On one server's own page, only a peer that is itself away carries a Down/Waiting state on its row;
+    // when this server itself is down or waiting (already shown in the panel header), live peers render
+    // muted with their last reported path instead of borrowing this server's Down state (#1049).
+    if (forServerId !== undefined) {
+      const other = pair.from.id === forServerId ? pair.to : pair.from;
+      const peerAway = away(other.id);
+      if (peerAway) {
         return {
-          key: state.kind === "down" ? "down" : "waiting",
-          status: state.status,
-          word: state.word,
-          end: { name: end.name, state },
+          key: peerAway.kind === "down" ? "down" : "waiting",
+          status: peerAway.status,
+          word: peerAway.word,
+          end: { id: other.id, name: other.name, state: peerAway },
         };
+      }
+      const selfState = away(forServerId);
+      if (selfState) {
+        return {
+          key: "not_connected",
+          status: "unknown",
+          word: "",
+          selfAway: selfState.kind === "down" ? "down" : "waiting",
+        };
+      }
+    } else {
+      for (const end of [pair.to, pair.from]) {
+        const state = away(end.id);
+        if (state) {
+          return {
+            key: state.kind === "down" ? "down" : "waiting",
+            status: state.status,
+            word: state.word,
+            end: { id: end.id, name: end.name, state },
+          };
+        }
       }
     }
     const code = peer.reason?.code ?? "";
@@ -184,6 +212,7 @@ export function calmPair(pair: MeshPair, state: PairState): boolean {
 export function switchToReview(pair: MeshPair, state: PairState): boolean {
   return (
     pair.peer.pathSwitch !== undefined &&
+    !state.selfAway &&
     state.key !== "proving" &&
     state.key !== "down" &&
     state.key !== "waiting" &&
@@ -292,39 +321,45 @@ function useHistory() {
 /** The pairs of the network, each once, sorted by what needs a look, with each pair's one action. */
 export function MeshPairs({
   pairs,
+  forServerId,
   onSwitchPath,
 }: {
   pairs: readonly MeshPair[];
+  /** When shown on one server's page, lists each peer by its name rather than repeating this server's. */
+  forServerId?: string | undefined;
   onSwitchPath?: ((path: NonNullable<ServerMeshPeer["pathSwitch"]>) => void) | undefined;
 }) {
   const { t } = useLingui();
-  const states = usePairStates();
+  const states = usePairStates(forServerId);
   const now = useControlPlaneNow(15_000);
   const [all, setAll] = useState(false);
   const headingId = useId();
   const listId = useId();
   if (pairs.length === 0) return null;
+  const peerEnd = (pair: MeshPair) => (pair.from.id === forServerId ? pair.to : pair.from);
   const rows = pairs
     .map((pair) => ({ pair, state: states(pair) }))
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      const order =
         PAIR_ORDER.indexOf(a.state.key) - PAIR_ORDER.indexOf(b.state.key) ||
-        Number(b.pair.peer.pathSwitch !== undefined) - Number(a.pair.peer.pathSwitch !== undefined) ||
-        a.pair.from.name.localeCompare(b.pair.from.name) ||
-        a.pair.to.name.localeCompare(b.pair.to.name),
-    );
+        Number(b.pair.peer.pathSwitch !== undefined) - Number(a.pair.peer.pathSwitch !== undefined);
+      if (order !== 0) return order;
+      if (forServerId) return peerEnd(a.pair).name.localeCompare(peerEnd(b.pair).name);
+      return a.pair.from.name.localeCompare(b.pair.from.name) || a.pair.to.name.localeCompare(b.pair.to.name);
+    });
   const calm = rows.filter((row) => calmPair(row.pair, row.state)).length;
   const folds = rows.length > PAIRS_SHOWN && calm > 0;
   const shown = folds && !all ? rows.filter((row) => !calmPair(row.pair, row.state)) : rows;
   const total = rows.length;
-  // The names' column is as wide as the longest pair, in mono, up to 36 characters, so every state starts in one line.
-  const names = Math.min(36, Math.max(...rows.map((row) => row.pair.from.name.length + row.pair.to.name.length + 4)));
+  // The names' column is as wide as the longest pair or peer, in mono, so every state starts in one line.
+  const names = forServerId
+    ? Math.min(24, Math.max(4, ...rows.map((row) => peerEnd(row.pair).name.length)))
+    : Math.min(36, Math.max(...rows.map((row) => row.pair.from.name.length + row.pair.to.name.length + 4)));
+  const selfAwayKind = rows.find((row) => row.state.selfAway !== undefined)?.state.selfAway;
   return (
     <section className="mesh-pairs" aria-labelledby={headingId}>
       <div className="mesh-pairs-head">
-        <h3 id={headingId}>
-          <Trans>Pairs</Trans>
-        </h3>
+        <h3 id={headingId}>{forServerId ? <Trans>Peers</Trans> : <Trans>Pairs</Trans>}</h3>
         {folds ? (
           <button
             type="button"
@@ -334,23 +369,57 @@ export function MeshPairs({
             onClick={() => setAll(!all)}
           >
             <Icon name="chevron-right" size={14} className="mesh-chevron" />
-            {all ? <Trans>Show fewer pairs</Trans> : <Trans>Show all {total} pairs</Trans>}
+            {forServerId ? (
+              all ? (
+                <Trans>Show fewer peers</Trans>
+              ) : (
+                <Trans>Show all {total} peers</Trans>
+              )
+            ) : all ? (
+              <Trans>Show fewer pairs</Trans>
+            ) : (
+              <Trans>Show all {total} pairs</Trans>
+            )}
           </button>
         ) : null}
       </div>
+      {selfAwayKind ? (
+        <p className="mesh-pairs-note">
+          {selfAwayKind === "down" ? (
+            <Trans>As last reported before this server went down.</Trans>
+          ) : (
+            <Trans>As last reported.</Trans>
+          )}
+        </p>
+      ) : null}
       <ul
         id={listId}
         className="mesh-pair-list"
-        aria-label={folds && !all ? t`Pairs that need a look` : t`Each pair`}
+        aria-label={
+          forServerId
+            ? folds && !all
+              ? t`Peers that need a look`
+              : t`Each peer`
+            : folds && !all
+              ? t`Pairs that need a look`
+              : t`Each pair`
+        }
         style={{ "--mesh-pair-names": `${names}ch` } as CSSProperties}
       >
         {shown.map(({ pair, state }) => (
-          <MeshPairRow key={pair.key} pair={pair} state={state} now={now} onSwitchPath={onSwitchPath} />
+          <MeshPairRow
+            key={pair.key}
+            pair={pair}
+            state={state}
+            now={now}
+            forServerId={forServerId}
+            onSwitchPath={onSwitchPath}
+          />
         ))}
       </ul>
       {shown.length === 0 ? (
         <p className="mesh-pairs-calm">
-          <Trans>Every pair is running.</Trans>
+          {forServerId ? <Trans>Every peer is running.</Trans> : <Trans>Every pair is running.</Trans>}
         </p>
       ) : null}
     </section>
@@ -364,11 +433,13 @@ function MeshPairRow({
   pair,
   state,
   now,
+  forServerId,
   onSwitchPath,
 }: {
   pair: MeshPair;
   state: PairState;
   now: number;
+  forServerId?: string | undefined;
   onSwitchPath?: ((path: NonNullable<ServerMeshPeer["pathSwitch"]>) => void) | undefined;
 }) {
   const { t } = useLingui();
@@ -381,51 +452,65 @@ function MeshPairRow({
   const relay = peer.relayServer;
   const first = pair.from.name;
   const second = pair.to.name;
+  const other = forServerId ? (pair.from.id === forServerId ? pair.to : pair.from) : undefined;
+  const selfAway = state.selfAway !== undefined;
   const planned = path(peer.plannedPath);
-  const note =
-    state.end !== undefined ? (
+  const note = selfAway ? null : state.end !== undefined ? (
+    other ? (
+      (state.end.state.heard ?? null)
+    ) : (
       <>
         {state.end.name}
         {state.end.state.heard ? ` · ${state.end.state.heard}` : null}
       </>
-    ) : NOTE_HISTORY.has(state.key) ? (
-      history(peer, now)
-    ) : !peer.path && peer.plannedPath ? (
-      <Trans>Proposed path {planned}</Trans>
-    ) : null;
+    )
+  ) : NOTE_HISTORY.has(state.key) ? (
+    history(peer, now)
+  ) : !peer.path && peer.plannedPath ? (
+    <Trans>Proposed path {planned}</Trans>
+  ) : null;
   const pathSwitch = peer.pathSwitch;
   // Never mid-proof, whatever the row's word: a reviewed switch would end the proof (#1049's re-check, N6).
-  const switchable = pathSwitch !== undefined && !pair.proving && state.end === undefined;
-  const reason = state.end === undefined ? why(pair, state, now) : null;
+  const switchable = pathSwitch !== undefined && !pair.proving && state.end === undefined && !selfAway;
+  const reason = state.end === undefined && !selfAway ? why(pair, state, now) : null;
   const measured = useMeasured()(peer);
   return (
-    <li className="mesh-pair-row" data-state={state.key}>
+    <li className="mesh-pair-row" data-state={state.key} data-self-away={selfAway ? "true" : undefined}>
       <div className="mesh-pair-head">
         <button
           type="button"
           className="mesh-pair-toggle"
           aria-expanded={open}
           aria-controls={factsId}
-          aria-label={t`${first} and ${second}`}
-          title={`${first} ↔ ${second}`}
+          aria-label={other ? other.name : t`${first} and ${second}`}
+          title={other ? other.name : `${first} ↔ ${second}`}
           onClick={() => setOpen(!open)}
         >
           <Icon name="chevron-right" size={14} className="mesh-chevron" />
           <span className="mesh-pair-names">
-            <code>{first}</code>
-            <span aria-hidden="true"> ↔ </span>
-            <code>{second}</code>
+            {other ? (
+              <code>{other.name}</code>
+            ) : (
+              <>
+                <code>{first}</code>
+                <span aria-hidden="true"> ↔ </span>
+                <code>{second}</code>
+              </>
+            )}
           </span>
         </button>
         <span className="mesh-pair-path" title={relay ? `${path(peer.path)} · ${t`via ${relay}`}` : undefined}>
           {peer.path ? path(peer.path) : null}
           {relay ? <span className="mesh-pair-via"> {t`via ${relay}`}</span> : null}
         </span>
-        <StatusBadge status={state.status} label={state.word} labelIsState className="mesh-pair-state" />
+        {!selfAway ? (
+          <StatusBadge status={state.status} label={state.word} labelIsState className="mesh-pair-state" />
+        ) : null}
         {note ? <span className="mesh-pair-note">{note}</span> : null}
       </div>
       {reason ? <p className="mesh-pair-why">{reason}</p> : null}
-      {state.end?.state.fix ? (
+      {/* On one server's own page, don't repeat this server's restart command on every peer row. */}
+      {state.end?.state.fix && !selfAway ? (
         <div className="mesh-pair-act">
           <ServerStateFixButton state={state.end.state} size="sm" />
         </div>
@@ -443,7 +528,7 @@ function MeshPairRow({
         </div>
       ) : null}
       <div id={factsId} className="mesh-pair-facts" hidden={!open}>
-        {open ? <PairFacts pair={pair} now={now} sinceInNote={NOTE_HISTORY.has(state.key)} /> : null}
+        {open ? <PairFacts pair={pair} now={now} sinceInNote={NOTE_HISTORY.has(state.key)} other={other} /> : null}
       </div>
     </li>
   );
@@ -551,7 +636,17 @@ function Fact({ term, children }: { term: ReactNode; children: ReactNode }) {
 }
 
 /** A pair's facts, each with its label, in the panel's two columns. */
-function PairFacts({ pair, now, sinceInNote }: { pair: MeshPair; now: number; sinceInNote: boolean }) {
+function PairFacts({
+  pair,
+  now,
+  sinceInNote,
+  other,
+}: {
+  pair: MeshPair;
+  now: number;
+  sinceInNote: boolean;
+  other?: { id: string; name: string } | undefined;
+}) {
   const { t, i18n } = useLingui();
   const { path, outcome } = useMeshWords();
   const history = useHistory();
@@ -565,6 +660,13 @@ function PairFacts({ pair, now, sinceInNote }: { pair: MeshPair; now: number; si
   const since = sinceInNote ? null : history(peer, now);
   return (
     <dl className="facts">
+      {other ? (
+        <Fact term={t`Peer`}>
+          <Link to="/servers/$serverId" params={{ serverId: other.id }}>
+            <code>{other.name}</code>
+          </Link>
+        </Fact>
+      ) : null}
       <Fact term={t`Path`}>
         {peer.path ? path(peer.path) : <span className="fact-muted">{t`None yet`}</span>}
         {relay ? ` · ${t`via ${relay}`}` : null}

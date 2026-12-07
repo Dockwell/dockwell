@@ -1,0 +1,192 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* How a fleet domain is served, inline under its domain name on Domains (#1049, E4). */
+.domains-fleet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.domains-fleet-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.domains-fleet-servers,
+.domains-fleet-entry {
+  color: var(--ink-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.domains-fleet-servers code {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.domains-fleet-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.domains-fleet-link:hover,
+.domains-fleet-link:focus-visible {
+  text-decoration: underline;
+}
+
+.domains-fleet-link:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.domains-fleet-issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.domains-fleet-issue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.domains-fleet-issue code {
+  font-size: 12px;
+}
+
+.domains-fleet-reason {
+  color: var(--ink-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone, the fleet serving block aligns with the row's text past its glyph, with 44 px tap targets. */
+.domains-phone .domains-fleet {
+  padding: 0 var(--space-4) var(--space-3) calc(var(--space-4) + 10px + var(--space-3));
+}
+
+@media (max-width: 639.98px) {
+  .domains-fleet-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+    padding-inline: var(--space-1);
+    margin-block: -10px;
+  }
+}
+
+/* The side Ingress panel beside the Domains list (Domains-Fleet.dc.html). */
+.domains-ingress {
+  min-width: 0;
+}
+
+.domains-layout.is-wide .domains-ingress {
+  flex: 1 1 320px;
+}
+
+.domains-ingress-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.domains-ingress-row {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.domains-ingress-row + .domains-ingress-row {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.domains-ingress-head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.domains-ingress-name {
+  font-size: 13px;
+}
+
+.domains-ingress-count {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.domains-ingress-note {
+  padding-inline-start: 16px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.domains-ingress-act {
+  padding-top: var(--space-1);
+  padding-inline-start: 16px;
+}
+
+.domains-ingress-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.domains-ingress-problems {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.domains-fleet-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.domains-ingress .domains-fleet-error + .domains-ingress-list {
+  padding-top: var(--space-2);
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.domains-fleet-stale {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}

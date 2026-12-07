@@ -498,8 +498,18 @@ describe("the list of domains", () => {
   });
 
   it("says a domain served from every server in words, where a server's name reads as a name", async () => {
-    const everywhere = { ...aDomain({ name: "app.example.com", certificate: issued }), fleet: true };
-    renderAt(
+    const everywhere = {
+      ...aDomain({
+        name: "app.example.com",
+        certificate: issued,
+        servers: [
+          { serverId: SERVER, serverName: "hz-1", status: { domain: "app.example.com", certificate: issued } },
+          { serverId: "srv_2", serverName: "hz-2", status: { domain: "app.example.com", certificate: issued } },
+        ],
+      }),
+      fleet: true,
+    };
+    const { unmount } = renderAt(
       "/domains",
       api([everywhere], {
         servers: [hz1, hz2],
@@ -513,6 +523,19 @@ describe("the list of domains", () => {
         .getByText(/Every server/)
         .closest("code"),
     ).toBeNull();
+    unmount();
+
+    // N2: when a fleet domain is not yet placed on every fleet server, name the servers it actually serves from.
+    const partial = { ...aDomain({ name: "app.example.com", certificate: issued }), fleet: true };
+    renderAt(
+      "/domains",
+      api([partial], {
+        servers: [hz1, hz2],
+        more: { resources: places("staging") },
+      }),
+    );
+    await waitFor(async () => expect(await rowOf(/app\.example\.com/)).toHaveTextContent("hz-1 · production"));
+    expect(within(await rowOf(/app\.example\.com/)).queryByText(/Every server/)).toBeNull();
   });
 
   it("gives each path of a domain its own row, and says what's wrong with the domain once", async () => {

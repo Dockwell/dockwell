@@ -29,6 +29,7 @@ import { formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { TrafficPathSheet } from "../domains/TrafficPath";
 import { LossPolicyControls, RebalanceButton } from "../servers/LossPolicyControls";
 import { usePlacementReason } from "../servers/placementWords";
 import { useServerState } from "../servers/serverState";
@@ -37,6 +38,7 @@ import { RefLink } from "../shell/RefLink";
 import { useApp } from "./AppContext";
 import { environmentOf } from "./app";
 import { useHealthWords } from "./Health";
+import { ReplicasTrafficBar, ReplicaTrafficLine, useAppReplicaTraffic } from "./ReplicaTraffic";
 import "./Replicas.css";
 
 type Mode = "auto" | "pool" | "match" | "servers";
@@ -94,6 +96,8 @@ function Replicas() {
   const [asked, setAsked] = useState<Asked>();
   const [showMove, setShowMove] = useState(false);
   const [target, setTarget] = useState("");
+  const [trafficDomain, setTrafficDomain] = useState<string>();
+  const traffic = useAppReplicaTraffic(service, true);
   const selector = asked ? selectorOf(asked) : "";
   const read = useQuery(
     ServiceService.method.getServicePlacement,
@@ -199,6 +203,7 @@ function Replicas() {
   ];
   const rows: readonly PlacementServer[] =
     want.mode === "servers" ? placement.servers : placement.servers.filter((s) => s.replica || s.chosen);
+  const awayIds = new Set((fleetServers ?? []).filter((f) => stateOf(f).kind !== "live").map((f) => f.id));
 
   return (
     <Panel
@@ -339,6 +344,12 @@ function Replicas() {
           />
         </>
       ) : null}
+      <ReplicasTrafficBar
+        traffic={traffic}
+        replicaServerIds={runsOn}
+        awayIds={awayIds}
+        onOpenTraffic={setTrafficDomain}
+      />
       <ul className="replicas-list">
         {rows.map((s) => {
           const h = healthOf(s.serverId);
@@ -400,6 +411,16 @@ function Replicas() {
                   <Trans>Open</Trans>
                 </Link>
               ) : null}
+              {s.replica ? (
+                <ReplicaTrafficLine
+                  serverId={s.serverId}
+                  serverName={s.serverName}
+                  away={away}
+                  traffic={traffic.byServer.get(s.serverId)}
+                  hasFleetDomains={traffic.domains.length > 0}
+                  onOpenTraffic={setTrafficDomain}
+                />
+              ) : null}
             </li>
           );
         })}
@@ -449,6 +470,7 @@ function Replicas() {
           </Button>
         </div>
       ) : null}
+      {trafficDomain ? <TrafficPathSheet domain={trafficDomain} onClose={() => setTrafficDomain(undefined)} /> : null}
     </Panel>
   );
 }

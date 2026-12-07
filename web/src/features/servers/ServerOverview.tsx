@@ -19,6 +19,7 @@ import { ServerLossPreview } from "./Scheduling";
 import { ServerCallout } from "./ServerCallout";
 import { ServerFrame } from "./ServerFrame";
 import { ServerHistory } from "./ServerHistory";
+import { ServerMeshPanel } from "./ServerMeshPanel";
 import { ServerMetrics } from "./ServerMetrics";
 import { AgentPanel, NetworkPanel, SystemPanel } from "./ServerPanels";
 import { useFleetUnread } from "./useFleet";
@@ -77,6 +78,8 @@ export function ServerOverview({ id, search, onSearch }: { id: string } & ListRo
           )}
           {/* The fleet domains it's ingress for and the replicas on it they reach, where it has any. */}
           <FleetTraffic server={server} />
+          {/* How this server joins the private network and reaches its peers (#1049, E3). */}
+          <ServerMeshPanel server={server} />
           <ServerLossPreview server={server} />
           {/* What fills the disks, beside the containers Dockwell didn't make once the page has room for both. */}
           <div className="server-pair">
