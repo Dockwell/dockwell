@@ -6582,8 +6582,9 @@ msgstr "No server"
 msgid "No server runs this any more: remove it, or place it on a server."
 msgstr "No server runs this any more: remove it, or place it on a server."
 
-msgid "On <0>{held}</0>"
-msgstr "On <0>{held}</0>"
+#. placeholder {0}: placement.names
+msgid "On <0>{0}</0>"
+msgstr "On <0>{0}</0>"
 
 msgid "Plain HTTP"
 msgstr "Plain HTTP"
@@ -6609,8 +6610,8 @@ msgstr "Waiting for the server"
 msgid "port {hostPort} on the server"
 msgstr "port {hostPort} on the server"
 
-#. placeholder {0}: heldCount.serving
-#. placeholder {1}: heldCount.total
+#. placeholder {0}: placement.serving
+#. placeholder {1}: placement.total
 msgid "{0} of {1} servers"
 msgstr "{0} of {1} servers"
 
@@ -26032,6 +26033,12 @@ msgstr "A faster path failed its last switch. You can review it again in <0/>."
 
 msgid "A faster path failed its last switch. You can review it again once its checks hold."
 msgstr "A faster path failed its last switch. You can review it again once its checks hold."
+
+msgid "As last reported before this server went down."
+msgstr "As last reported before this server went down."
+
+msgid "As last reported."
+msgstr "As last reported."
 
 msgid "Back on {active} <0/>, after the new path failed"
 msgstr "Back on {active} <0/>, after the new path failed"

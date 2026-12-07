@@ -21,6 +21,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { ServerStateFixButton } from "../servers/serverState";
 import { RefLink } from "../shell/RefLink";
+import { useLiveServerCheck, useRefetchOnFleetChange } from "./fleetLive";
 import { type AwaitedLook, useAwaitedLook, useIngressLook } from "./TrafficPath";
 import "./FleetServing.css";
 
@@ -60,11 +61,13 @@ export function useFleetPaths(enabled: boolean): FleetPathsState {
     }
     return map;
   }, [read.data]);
+  const refetch = () => void read.refetch();
+  useRefetchOnFleetChange(enabled, refetch);
   return {
     paths,
     isError: enabled && read.isError,
     isFetching: read.isFetching,
-    refetch: () => void read.refetch(),
+    refetch,
   };
 }
 
@@ -145,6 +148,7 @@ export function FleetServingRow({
   const entryWords = useEntryWords();
   const lookOf = useIngressLook();
   const awaitedLookOf = useAwaitedLook();
+  const isLive = useLiveServerCheck();
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const envScope = environmentId || path.environmentId;
@@ -166,9 +170,9 @@ export function FleetServingRow({
 
   const ingress = path.ingress;
   const awaiting = path.awaiting;
-  const serving = ingress.filter((i) => i.healthy);
-  const remotesClosed = ingress.filter((i) => i.problem === TrafficProblem.REMOTES_CLOSED);
-  const notServing = ingress.filter((i) => !i.healthy);
+  const serving = ingress.filter((i) => i.healthy && isLive(i.serverId));
+  const remotesClosed = ingress.filter((i) => i.problem === TrafficProblem.REMOTES_CLOSED && isLive(i.serverId));
+  const notServing = ingress.filter((i) => !i.healthy || !isLive(i.serverId));
   const meshOff = !path.mesh && ingress.length > 0;
   const entry = entryWords(path);
   const noIngress = ingress.length === 0 && awaiting.length === 0;
@@ -387,6 +391,7 @@ export function FleetIngressPanel({
   const { t } = useLingui();
   const lookOf = useIngressLook();
   const awaitedLookOf = useAwaitedLook();
+  const isLive = useLiveServerCheck();
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const sheet = useChangeSheet();
@@ -427,7 +432,7 @@ export function FleetIngressPanel({
     for (const ing of path.ingress) {
       const row = ensure(ing.serverId, ing.serverName);
       row.total++;
-      if (ing.healthy) row.serving++;
+      if (ing.healthy && isLive(ing.serverId)) row.serving++;
       const look = lookOf(ing);
       if (STATUS_SEVERITY[look.status] < STATUS_SEVERITY[row.status]) {
         row.status = look.status;

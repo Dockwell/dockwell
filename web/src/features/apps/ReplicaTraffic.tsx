@@ -16,6 +16,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { useLiveServerCheck, useRefetchOnFleetChange } from "../domains/fleetLive";
 import {
   ReplicaActionButton,
   type ReplicaProblem,
@@ -77,13 +78,13 @@ export interface AppTrafficView {
  * either r's own server is a healthy ingress for this domain, or the private network reaches r,
  * some healthy ingress isn't on REMOTES_CLOSED, and r has no fleet address problem or outdated agent.
  */
-function replicaCanTakeTraffic(path: TrafficPath, r: TrafficReplica): boolean {
-  if (r.draining || replicaStatus(r.health) !== "healthy") return false;
-  const localIngress = path.ingress.some((i) => i.serverId === r.serverId && i.healthy);
+function replicaCanTakeTraffic(path: TrafficPath, r: TrafficReplica, isLive: (serverId: string) => boolean): boolean {
+  if (r.draining || replicaStatus(r.health) !== "healthy" || !isLive(r.serverId)) return false;
+  const localIngress = path.ingress.some((i) => i.serverId === r.serverId && i.healthy && isLive(i.serverId));
   if (localIngress) return true;
   if (!path.mesh || !r.reachable || r.fleetAddressProblem || r.agentOutdated) return false;
   return path.ingress.some(
-    (i) => i.serverId !== r.serverId && i.healthy && i.problem !== TrafficProblem.REMOTES_CLOSED,
+    (i) => i.serverId !== r.serverId && i.healthy && isLive(i.serverId) && i.problem !== TrafficProblem.REMOTES_CLOSED,
   );
 }
 
@@ -107,6 +108,9 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
     },
   );
   const problemOf = useReplicaProblem();
+  const isLive = useLiveServerCheck();
+  const refetch = () => void read.refetch();
+  useRefetchOnFleetChange(hasFleetDomains, refetch);
 
   const loaded: string[] = [];
   const byServer = new Map<string, AppReplicaTraffic>();
@@ -136,7 +140,7 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
     if (replicaStatus(entry.health) === "healthy" && replicaStatus(r.health) !== "healthy") {
       entry.health = r.health;
     }
-    const takesHere = replicaCanTakeTraffic(path, r);
+    const takesHere = replicaCanTakeTraffic(path, r, isLive);
     entry.taking ||= takesHere;
     entry.alone ||= path.mesh && !r.reachable;
     entry.meshOff ||= !path.mesh;
@@ -186,7 +190,7 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
     meshOff,
     isError: hasFleetDomains && read.isError,
     isFetching: read.isFetching,
-    refetch: () => void read.refetch(),
+    refetch,
   };
 }
 

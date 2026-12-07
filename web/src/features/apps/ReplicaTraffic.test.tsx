@@ -73,7 +73,7 @@ function renderApp(
 ) {
   const watch = feed<WatchServersResponse>();
   watch.push(...fleet.map(changed), snapshotComplete);
-  return renderAt("/apps/svc_web", {
+  const rendered = renderAt("/apps/svc_web", {
     resources: places(),
     ...extra,
     servers: { watchServers: watch.stream, ...extra.servers },
@@ -102,6 +102,7 @@ function renderApp(
       ...extra.domains,
     },
   });
+  return { ...rendered, watch };
 }
 
 describe("an app's replicas' traffic state (E5)", () => {
@@ -497,5 +498,57 @@ describe("an app's replicas' traffic state (E5)", () => {
     const plain = await screen.findByRole("region", { name: "Replicas" });
     await within(plain).findByText("hz-1");
     expect(within(plain).queryByText(/taking traffic/i)).toBeNull();
+  });
+
+  it("overlays live WatchServers Down state on ingress and refetches once when a server goes down (N1)", async () => {
+    const path = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      // hz-1 is the only ingress; hz-2 is a non-ingress replica taking remote traffic through hz-1.
+      ingress: [{ serverId: SERVER, serverName: "hz-1", healthy: true, share: 1 }],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 0.5,
+          reachable: true,
+        },
+        {
+          service: "web",
+          serverId: "srv_2",
+          serverName: "hz-2",
+          health: HealthState.HEALTHY,
+          share: 0.5,
+          reachable: true,
+        },
+      ],
+    });
+    const listPaths = vi.fn(() => ({ paths: [path] }));
+
+    const { watch } = renderApp(
+      [hz1, hz2],
+      [SERVER, "srv_2"],
+      [fleetDomain("shop.example.com", [{ id: SERVER, name: "hz-1" }])],
+      { "shop.example.com": path },
+      { domains: { listTrafficPaths: listPaths } },
+    );
+
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText("2 of 2 taking traffic");
+    expect(listPaths).toHaveBeenCalledTimes(1);
+
+    // hz-1 goes down over WatchServers: hz-1 is Down/Not taking traffic AND hz-2 loses its only live ingress immediately.
+    const down1 = aServer({ id: SERVER, name: "hz-1", connection: Connection.UNREACHABLE });
+    watch.push(changed(down1));
+
+    await within(replicas).findByText("0 of 2 taking traffic");
+    expect(within(replicas).getByText("No ingress server can reach it")).toBeVisible();
+    await screen.findByRole("button", { name: "Copy the restart command" });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(listPaths).toHaveBeenCalledTimes(2);
   });
 });

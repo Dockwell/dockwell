@@ -97,6 +97,7 @@ import {
   FleetServingRow,
   useFleetPaths,
 } from "./FleetServing";
+import { domainPlacement } from "./fleetLive";
 import { ManageNameContext, PublishedCell, PublishedNote, ZonesContext } from "./Published";
 import { TrafficPathSheet } from "./TrafficPath";
 
@@ -696,6 +697,12 @@ export function DomainsPage({
                   <Trans>Until then, a domain doesn't lead to its app, and you can't add one here.</Trans>
                 </Callout>
               ) : null}
+              {/* N4: surface a failed refresh directly above the domain list as well as in the side panel, so 1024 and 390 stay informed. */}
+              {fleet && read === "read" && fleetPaths.isError && fleetPaths.paths.size > 0 ? (
+                <div className="domains-fleet-stale">
+                  <FleetServingError stale isFetching={fleetPaths.isFetching} onRetry={fleetPaths.refetch} />
+                </div>
+              ) : null}
               {/* Every domain's, whatever the filters show, so it stays put while someone types. */}
               {phone || count === 0 || read !== "read" ? (
                 body
@@ -888,15 +895,17 @@ function Where({
   environment: ((id: string) => string) | undefined;
 }) {
   const { t } = useLingui();
-  // Server names read as names, in code; every server is words, as the row's other words are.
-  const everywhere = fleet && row.domain.fleet;
-  const held = fleet && !everywhere ? row.domain.servers.map((s) => s.serverName).join(", ") : "";
+  const { servers } = useFleetView();
+  // Server names read as names, in code; every server or a count reads as words, shared with the app page (#1049, N2).
+  const placement = fleet ? domainPlacement(row.domain, servers) : ({ kind: "none" } as const);
   const place = environment?.(row.domain.environmentId) ?? "";
+  const hasPlacement = placement.kind !== "none";
   return (
     <>
-      {everywhere ? t`Every server` : null}
-      {held ? <code>{held}</code> : null}
-      {(everywhere || held) && place ? " · " : null}
+      {placement.kind === "every" ? t`Every server` : null}
+      {placement.kind === "count" ? t`${placement.serving} of ${placement.total} servers` : null}
+      {placement.kind === "named" ? <code>{placement.names}</code> : null}
+      {hasPlacement && place ? " · " : null}
       {place}
     </>
   );

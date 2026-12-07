@@ -54,8 +54,8 @@ export interface PairState {
   word: string;
   /** The end whose server is down or waiting for its agent, in the server list's words. */
   end?: { id: string; name: string; state: ServerState } | undefined;
-  /** True on a server's own page when this server itself is down or waiting while the peer is live. */
-  selfAway?: boolean | undefined;
+  /** Set on a server's own page when this server itself is down or waiting while the peer is live. */
+  selfAway?: "down" | "waiting" | undefined;
   /** The relay whose agent a person has to update or reconnect, for a pair the relay keeps (relay_exit_blocked). */
   relay?: { id: string; state: ServerState | undefined } | undefined;
 }
@@ -118,12 +118,13 @@ export function usePairStates(forServerId?: string): (pair: MeshPair) => PairSta
           end: { id: other.id, name: other.name, state: peerAway },
         };
       }
-      if (away(forServerId)) {
+      const selfState = away(forServerId);
+      if (selfState) {
         return {
           key: "not_connected",
           status: "unknown",
           word: "",
-          selfAway: true,
+          selfAway: selfState.kind === "down" ? "down" : "waiting",
         };
       }
     } else {
@@ -354,6 +355,7 @@ export function MeshPairs({
   const names = forServerId
     ? Math.min(24, Math.max(4, ...rows.map((row) => peerEnd(row.pair).name.length)))
     : Math.min(36, Math.max(...rows.map((row) => row.pair.from.name.length + row.pair.to.name.length + 4)));
+  const selfAwayKind = rows.find((row) => row.state.selfAway !== undefined)?.state.selfAway;
   return (
     <section className="mesh-pairs" aria-labelledby={headingId}>
       <div className="mesh-pairs-head">
@@ -381,6 +383,15 @@ export function MeshPairs({
           </button>
         ) : null}
       </div>
+      {selfAwayKind ? (
+        <p className="mesh-pairs-note">
+          {selfAwayKind === "down" ? (
+            <Trans>As last reported before this server went down.</Trans>
+          ) : (
+            <Trans>As last reported.</Trans>
+          )}
+        </p>
+      ) : null}
       <ul
         id={listId}
         className="mesh-pair-list"
@@ -442,7 +453,7 @@ function MeshPairRow({
   const first = pair.from.name;
   const second = pair.to.name;
   const other = forServerId ? (pair.from.id === forServerId ? pair.to : pair.from) : undefined;
-  const selfAway = state.selfAway === true;
+  const selfAway = state.selfAway !== undefined;
   const planned = path(peer.plannedPath);
   const note = selfAway ? null : state.end !== undefined ? (
     other ? (

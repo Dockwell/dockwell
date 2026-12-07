@@ -9,6 +9,7 @@ import { type ReactNode, useRef } from "react";
 
 import { useTimeWords } from "../../lib/time";
 import { CaddyLogButton } from "../changes/CaddyLog";
+import { domainPlacement } from "../domains/fleetLive";
 import { useControlPlaneNow, useFleetView } from "../servers/useFleet";
 
 import {
@@ -132,16 +133,8 @@ export function DomainFacts({
   const [status, word] = useDomainState(domain, look, silent, read);
   const port = route?.hostPort || route?.port;
   const { servers } = useFleetView();
-  // With one server, there's only one it can be; show "Every server" only when every fleet server actually serves it.
-  const fleet = (servers?.length ?? 0) > 1;
-  const serverIds = new Set(domain.servers.map((server) => server.serverId));
-  const everywhere =
-    fleet && domain.fleet && servers !== undefined && servers.length > 0 && servers.every((s) => serverIds.has(s.id));
-  const heldCount =
-    fleet && !everywhere && domain.servers.length > 3 && servers !== undefined
-      ? { serving: domain.servers.length, total: servers.length }
-      : undefined;
-  const held = fleet && !everywhere && !heldCount ? domain.servers.map((server) => server.serverName).join(", ") : "";
+  // Shared placement wording with Domains' Where column (#1049, N2).
+  const placement = domainPlacement(domain, servers);
   return (
     <span className="domain-facts">
       <StatusBadge status={status} label={word} labelIsState />
@@ -152,20 +145,20 @@ export function DomainFacts({
           </Trans>
         </span>
       ) : null}
-      {everywhere ? (
+      {placement.kind === "every" ? (
         <span className="domain-held">
           <Trans>Every server</Trans>
         </span>
-      ) : heldCount ? (
+      ) : placement.kind === "count" ? (
         <span className="domain-held">
           <Trans>
-            {heldCount.serving} of {heldCount.total} servers
+            {placement.serving} of {placement.total} servers
           </Trans>
         </span>
-      ) : held ? (
+      ) : placement.kind === "named" ? (
         <span className="domain-held">
           <Trans>
-            On <code>{held}</code>
+            On <code>{placement.names}</code>
           </Trans>
         </span>
       ) : null}

@@ -64,7 +64,7 @@ function renderDomains(
 ) {
   const watch = feed<WatchServersResponse>();
   watch.push(...fleet.map(changed), snapshotComplete);
-  return renderAt("/domains", {
+  const rendered = renderAt("/domains", {
     ...extra,
     servers: { watchServers: watch.stream, ...extra.servers },
     services: { listServices: () => ({ services: [anApp("web", "nginx:1.27")] }), ...extra.services },
@@ -75,6 +75,7 @@ function renderDomains(
       ...extra.domains,
     },
   });
+  return { ...rendered, watch };
 }
 
 describe("Domains fleet serving view (E4)", () => {
@@ -529,5 +530,64 @@ describe("Domains fleet serving view (E4)", () => {
     await waitFor(() => expect(screen.getByText("2 of 2 serving")).toBeVisible());
     await user.click(screen.getByRole("button", { name: "Traffic path" }));
     expect(await screen.findByRole("dialog", { name: "Traffic path" })).toBeVisible();
+  });
+
+  it("overlays live WatchServers Down state immediately on rows and Ingress panel and refetches once on change (N1, N4)", async () => {
+    let failRefresh = false;
+    const path = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+        { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.5 },
+      ],
+    });
+    const listPaths = vi.fn(() => {
+      if (failRefresh) throw new ConnectError("temporary outage", Code.Unavailable);
+      return { paths: [path] };
+    });
+
+    const { watch } = renderDomains(
+      [web1, web2],
+      [
+        aFleetDomain("shop.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_2", name: "web-2" },
+        ]),
+      ],
+      { "shop.example.com": path },
+      { domains: { listTrafficPaths: listPaths } },
+    );
+
+    const row = await screen.findByRole("row", { name: /shop\.example\.com/ });
+    await within(row).findByText("2 of 2 serving");
+    const ingressPanel = screen.getByRole("region", { name: "Ingress" });
+    expect(within(ingressPanel).getByText("2 of 2 serving")).toBeVisible();
+    expect(listPaths).toHaveBeenCalledTimes(1);
+
+    // Push web-2 as UNREACHABLE through WatchServers while listTrafficPaths fails on refresh (tests both N1 overlay and N4 stale banner above rows).
+    failRefresh = true;
+    const down2 = aServer({
+      id: "srv_2",
+      name: "web-2",
+      connection: Connection.UNREACHABLE,
+      lastSeenTime: timestampFromDate(new Date(Date.now() - 2 * 60_000)),
+    });
+    watch.push(changed(down2));
+
+    // N1: live overlay flips both row and Ingress panel immediately to 1 of 2 serving with Down and restart fix.
+    await within(row).findByText("1 of 2 serving");
+    expect(within(row).getByText(/Down · Last heard/)).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+    expect(within(ingressPanel).getByText("1 of 2 serving")).toBeVisible();
+    expect(within(ingressPanel).getByText("1 with a problem")).toBeVisible();
+    expect(within(ingressPanel).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+
+    // Debounced refetch runs once after server state changes; since refresh failed, N4 shows the stale notice above the list too.
+    await waitFor(() => expect(listPaths).toHaveBeenCalledTimes(2), { timeout: 2_000 });
+    expect(
+      await screen.findAllByText("Could not refresh fleet traffic. These states may be out of date."),
+    ).toHaveLength(2);
   });
 });

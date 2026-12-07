@@ -6582,8 +6582,9 @@ msgstr "无服务器"
 msgid "No server runs this any more: remove it, or place it on a server."
 msgstr "已没有服务器运行它：请移除它，或将它放到一台服务器上。"
 
-msgid "On <0>{held}</0>"
-msgstr "位于 <0>{held}</0>"
+#. placeholder {0}: placement.names
+msgid "On <0>{0}</0>"
+msgstr "位于 <0>{0}</0>"
 
 msgid "Plain HTTP"
 msgstr "明文 HTTP"
@@ -6609,8 +6610,8 @@ msgstr "正在等待服务器"
 msgid "port {hostPort} on the server"
 msgstr "服务器上的端口 {hostPort}"
 
-#. placeholder {0}: heldCount.serving
-#. placeholder {1}: heldCount.total
+#. placeholder {0}: placement.serving
+#. placeholder {1}: placement.total
 msgid "{0} of {1} servers"
 msgstr "{0} / {1} 台服务器"
 
@@ -8111,10 +8112,10 @@ msgid "{kept}, not available to this project"
 msgstr "{kept}，这个项目不可用"
 
 msgid "Could not read fleet traffic."
-msgstr "无法读取服务器群流量。"
+msgstr "无法读取集群流量。"
 
 msgid "Could not refresh fleet traffic. These states may be out of date."
-msgstr "无法刷新服务器群流量。以下状态可能已过期。"
+msgstr "无法刷新集群流量。以下状态可能已过期。"
 
 msgid "Draining"
 msgstr "正在排空"
@@ -26032,6 +26033,12 @@ msgstr "更快的路径上次切换失败。你可以在 <0/> 后再次审核。
 
 msgid "A faster path failed its last switch. You can review it again once its checks hold."
 msgstr "更快的路径上次切换失败。检查稳定后，你可以再次审核。"
+
+msgid "As last reported before this server went down."
+msgstr "以下为该服务器宕机前的最后一次报告。"
+
+msgid "As last reported."
+msgstr "以下为最后一次报告。"
 
 msgid "Back on {active} <0/>, after the new path failed"
 msgstr "新路径失败后，已于 <0/> 回到{active}"

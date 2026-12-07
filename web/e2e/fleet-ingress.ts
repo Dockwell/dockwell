@@ -38,7 +38,7 @@ interface Phase {
   draining?: string;
 }
 
-function trafficPath(app: string, serviceId: string, ingress: FleetServer[], phase: Phase): Buffer {
+function encodeTrafficPath(app: string, serviceId: string, ingress: FleetServer[], phase: Phase): Buffer {
   const records = ingress.map((s, i) =>
     bytes(
       3,
@@ -83,7 +83,7 @@ function trafficPath(app: string, serviceId: string, ingress: FleetServer[], pha
       ]),
     );
   });
-  const path = Buffer.concat([
+  return Buffer.concat([
     bytes(1, DOMAIN),
     bytes(2, entry),
     ...ingresses,
@@ -94,7 +94,16 @@ function trafficPath(app: string, serviceId: string, ingress: FleetServer[], pha
     number(8, 2),
     number(9, 30),
   ]);
-  return bytes(1, path);
+}
+
+/** Encodes GetTrafficPathResponse { TrafficPath path = 1; }. */
+function trafficPath(app: string, serviceId: string, ingress: FleetServer[], phase: Phase): Buffer {
+  return bytes(1, encodeTrafficPath(app, serviceId, ingress, phase));
+}
+
+/** Encodes ListTrafficPathsResponse { repeated TrafficPath paths = 1; }. */
+function listTrafficPaths(paths: Buffer[]): Buffer {
+  return Buffer.concat(paths.map((p) => bytes(1, p)));
 }
 
 function domains(app: string, env: string, ingress: FleetServer[]): Buffer {
@@ -143,13 +152,19 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
   const listTraffic = /\/dockwell\.v1\.DomainService\/ListTrafficPaths(\?|$)/;
   await page.route(listDomains, (route) => answer(domains(app, env, replicas))(route));
   await page.route(traffic, (route) => answer(trafficPath(app, service.id, replicas, phase))(route));
-  await page.route(listTraffic, (route) => answer(trafficPath(app, service.id, replicas, phase))(route));
+  await page.route(listTraffic, (route) =>
+    answer(listTrafficPaths([encodeTrafficPath(app, service.id, replicas, phase)]))(route),
+  );
   try {
     step("fleet ingress: a domain served from every server reaches the replicas on all three");
     await atWidth(page, { width: 1440, height: 900 });
     await page.goto(`${origin}/domains`);
     const row = page.getByRole("row", { name: new RegExp(DOMAIN) });
-    await row.getByText("Every server").waitFor({ timeout: SEEN_WITHIN });
+    // N2: 3 of the 4 fleet servers are in domain.servers, so Where names those 3 servers instead of claiming Every server.
+    await row
+      .locator(".domains-where")
+      .getByText(replicas.map((r) => r.serverName ?? "").join(", "))
+      .waitFor({ timeout: SEEN_WITHIN });
     // E4: Domains shows how the fleet domain is served directly on the row and in the Ingress side panel.
     await row.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
     await row.getByText(/Direct DNS/).waitFor();

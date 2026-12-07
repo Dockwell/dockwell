@@ -29,7 +29,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
-import { type ServerStateFix, ServerStateFixButton, useServerState } from "../servers/serverState";
+import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { useWebsites } from "../websites/website";
 import {
@@ -524,9 +524,12 @@ export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingr
   const { servers } = useFleetView();
   const stateOf = useServerState();
   return (i) => {
-    const away = i.problem === TrafficProblem.OFFLINE || i.problem === TrafficProblem.WAITING_AGENT;
-    // The fleet's own word for the server where it knows it; the control plane's otherwise, from before it said waiting.
+    // Overlay the live WatchServers state immediately so a server that just went down or is waiting
+    // never stays listed as serving while waiting for the next traffic-path read (#1049, N1).
     const known = servers?.find((s) => s.id === i.serverId);
+    const liveAway = known !== undefined && serverStateKind(known.connection) !== "live";
+    const away = liveAway || i.problem === TrafficProblem.OFFLINE || i.problem === TrafficProblem.WAITING_AGENT;
+    // The fleet's own word for the server where it knows it; the control plane's otherwise, from before it said waiting.
     const state = away
       ? stateOf(
           known && known.connection !== Connection.CONNECTED

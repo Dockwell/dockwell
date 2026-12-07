@@ -250,9 +250,10 @@ describe("ServerMeshPanel (E3)", () => {
 
     const downCard = await screen.findByRole("region", { name: "Private network" });
     await within(downCard).findByText("10.111.255.1");
-    // H1: panel summary shows Down + Last heard, while live peer rows (web-2, web-3) do NOT inherit Down or Last heard.
+    // H1 & N3: panel summary shows Down + Last heard, Peers explains why rows are muted, and live peer rows do NOT inherit Down or Last heard.
     expect(within(downCard).getAllByText("Down")).toHaveLength(1);
     expect(within(downCard).getAllByText("Last heard 3 min ago")).toHaveLength(1);
+    expect(within(downCard).getByText("As last reported before this server went down.")).toBeVisible();
     const peerList = within(downCard).getByRole("list", { name: "Each peer" });
     const web2Row = within(peerList).getByRole("button", { name: "web-2" }).closest("li") as HTMLElement;
     expect(web2Row).toHaveTextContent("web-2");

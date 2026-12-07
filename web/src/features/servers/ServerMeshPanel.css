@@ -51,9 +51,16 @@
   font-size: 13px;
 }
 
-/* When this server itself is down or waiting, live peer rows stay muted with their last reported path. */
-.server-mesh .mesh-pair-row[data-self-away="true"] .mesh-pair-head {
-  opacity: 0.72;
+/* When this server itself is down or waiting, keep peer names at full contrast and mute only the last-known path. */
+.server-mesh .mesh-pair-row[data-self-away="true"] .mesh-pair-path {
+  color: var(--ink-muted);
+}
+
+.server-mesh .mesh-pairs-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 /* On a server's own page, the peer link inside PairFacts keeps the same monospace weight. */
