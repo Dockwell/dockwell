@@ -60,11 +60,12 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 		// others, would leave the move rewriting that app's network for a link that's
 		// gone: unlinking is its own change, so say so plainly (#1080's re-check, N2).
 		for _, m := range meeting {
-			if going.deleted[m.ref] && !going.environments[m.ref.Scope] && slices.ContainsFunc(meeting, func(o sharedLink) bool {
+			// A server the change names itself goes, and is refused as such below, so this is only for one that stays.
+			if going.deleted[m.ref] && !going.environments[m.ref.Scope] && !going.deleted[m.server] && slices.ContainsFunc(meeting, func(o sharedLink) bool {
 				return o.server == m.server && !going.deleted[o.ref] && !going.environments[o.ref.Scope]
 			}) {
-				return nil, nil, fault.New(ErrInvalid, "link %s goes in this change while %s stays for other apps that use it. Unlink it in a change of its own first, then delete %s %s",
-					m.ref.Name, m.server.Name, ed.Ref.Kind, ed.Ref.Name)
+				return nil, nil, fault.New(ErrInvalid, "link %s goes in this change while %s stays for other apps that use it, so its network can't follow %s. Unlink it in a change of its own first, then delete %s %s",
+					m.ref.Name, m.server.Name, m.server.Name, ed.Ref.Kind, ed.Ref.Name)
 			}
 		}
 		// Only what an app that stays uses is kept: links the same change deletes, or

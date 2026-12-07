@@ -631,8 +631,15 @@ func TestDeletingADatabasesProjectWithOneOfTheAppsThatShareIt(t *testing.T) {
 	// change: the deletion says so plainly, not in words about networks (#1080's re-check, N2).
 	link := &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "link", Scope: first.env, Name: "db"}, Delete: true}
 	if c, err := plan(project("db", false, ""), link); connect.CodeOf(err) != connect.CodeInvalidArgument ||
-		!strings.Contains(err.Error(), "link db goes in this change while db stays for other apps that use it. Unlink it in a change of its own first") {
+		!strings.Contains(err.Error(), "link db goes in this change while db stays for other apps that use it, so its network can't follow db. Unlink it in a change of its own first") {
 		t.Errorf("deleting db's project and a blog's link = %v, %v", c.GetPlan().GetResources(), err)
+	}
+	// Naming the server too, it's the server's own refusal that speaks, with its way out,
+	// not the link's: the server doesn't stay (#1084's re-check, P1).
+	server := &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "service", Scope: dbEnv, Name: "db"}, Delete: true}
+	if c, err := plan(project("db", false, ""), server, link); connect.CodeOf(err) != connect.CodeInvalidArgument ||
+		!strings.Contains(err.Error(), "service db can't go while") || strings.Contains(err.Error(), "stays for other apps") {
+		t.Errorf("deleting db by name with a blog's link = %v, %v", c.GetPlan().GetResources(), err)
 	}
 
 	// Naming the server itself is refused while an app that stays uses it, with the
