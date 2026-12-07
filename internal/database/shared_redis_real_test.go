@@ -21,7 +21,7 @@ import (
 // adding one back; 8 runs the query engine and JSON.
 var redisImages = []string{
 	"redis:6.2-alpine", "redis:7.2-alpine", "redis:7.4-alpine", "redis:8.2-alpine",
-	"valkey/valkey:7.2-alpine", "valkey/valkey:8-alpine",
+	"valkey/valkey:7.2-alpine", "valkey/valkey:8-alpine", "valkey/valkey:9.2.1",
 }
 
 // On real Redis and Valkey releases, an app's ACL user signs in with its own password

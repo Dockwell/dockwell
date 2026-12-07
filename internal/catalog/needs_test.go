@@ -1233,3 +1233,20 @@ func TestAnOwnServerOfANeedNamedApartIsPinnedApart(t *testing.T) {
 		t.Errorf("the app reaches its database as %q", got)
 	}
 }
+
+func TestAValkeyPinnedApartBeforeItsCatalogEntryIsFound(t *testing.T) {
+	pin := &resourcev1.CatalogPin{Needs: map[string]*resourcev1.PinnedNeed{
+		"cache": {
+			Engine:  resourcev1.LinkEngine_LINK_ENGINE_VALKEY,
+			Entry:   "",
+			Service: "valkey",
+			File:    []byte("services:\n  valkey:\n    image: valkey/valkey:8.1\n"),
+		},
+	}}
+	if need, ok := catalog.NeedOf(pin, "valkey", catalogv1.Engine_ENGINE_VALKEY); !ok || need != "cache" {
+		t.Errorf("the saved Valkey meets %q, %t, want cache", need, ok)
+	}
+	if need, ok := catalog.NeedOf(pin, "valkey", catalogv1.Engine_ENGINE_REDIS); ok {
+		t.Errorf("the saved Valkey meets %q as Redis", need)
+	}
+}

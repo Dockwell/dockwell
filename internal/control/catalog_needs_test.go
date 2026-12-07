@@ -1523,6 +1523,72 @@ var boardWithUser = strings.NewReplacer(
 	"        REDIS_PASSWORD: ${REDIS_PASSWORD}\n", "        REDIS_USER: ${REDIS_USER}\n        REDIS_PASSWORD: ${REDIS_PASSWORD}\n        REDIS_PREFIX: ${REDIS_PREFIX}\n",
 ).Replace(boardEntry)
 
+// A database installed on its own from the catalog can meet an app's need.
+func TestStandaloneValkeyAndMongoDBCanBeShared(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	useCatalogDir(t, dir)
+	const valkey = `id: valkey
+name: Valkey
+summary: Redis-compatible in-memory data store
+category: databases
+version: "9.2.1"
+release: 1
+license: AGPL-3.0-only
+appLicense: BSD-3-Clause
+source:
+  repository: https://github.com/Dockwell/catalog
+inputs:
+  - name: VALKEY_PASSWORD
+    label: Password
+    type: INPUT_TYPE_SECRET
+    generate: 32
+databases: [valkey]
+compose: |
+  services:
+    valkey:
+      image: valkey/valkey:9.2.1@sha256:` + digest1 + `
+      command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}"]
+`
+	for name, entry := range map[string]string{
+		"valkey":     valkey,
+		"board-user": strings.Replace(boardWithUser, "ENGINE_REDIS", "ENGINE_VALKEY", 1),
+		"notes":      notesEntry,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(entry), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	pullsAnything(f.addDockerServer(t))
+	cat, ch := catalogClient(b), changeClient(b, b.origin)
+	for _, tc := range []struct{ database, app, service string }{
+		{"valkey", "board-user", "valkey"},
+		{"mongo", "notes", "db"},
+	} {
+		t.Run(tc.database, func(t *testing.T) {
+			planned := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{Id: tc.database})
+			if got := apply(t, ch, planned); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("installing %s ended %v: %s", tc.database, got.GetState(), got.GetError())
+			}
+			got, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: tc.app}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, option := range got.Msg.GetNeeds() {
+				if option.GetProject() == tc.database && option.GetService() == tc.service {
+					if option.GetWhy() != "" {
+						t.Errorf("%s can't be shared: %s", tc.database, option.GetWhy())
+					}
+					return
+				}
+			}
+			t.Fatalf("%s is missing from %s's options: %v", tc.database, tc.app, got.Msg.GetNeeds())
+		})
+	}
+}
+
 // sharedRedisStack is a Redis another project runs, whose password its command line
 // requires.
 const sharedRedisStack = `
