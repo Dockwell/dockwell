@@ -5,5 +5,15 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+  min-width: 0;
   margin-bottom: var(--space-3);
+}
+
+/* A server's name can be one long word, such as one made from its address. Let
+   the sentence that names it shrink and break inside the name, so the row stays
+   as wide as its card on a phone, and the button keeps its own width beside it. */
+.loss-policy-sentence {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
