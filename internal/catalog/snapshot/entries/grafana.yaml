@@ -19,8 +19,8 @@ screenshots:
     caption: "A dashboard of system metrics in Grafana"
     source: https://raw.githubusercontent.com/grafana/grafana/905a2379d5e165f3240846c25d9a679b23d9f51f/public/img/dashboard-library/dashboard_library_1.jpg
 category: monitoring
-version: "13.2.4"
-release: 3
+version: "13.3.2"
+release: 6
 homepage: https://grafana.com/oss/grafana/
 license: AGPL-3.0-only
 appLicense: AGPL-3.0-only
@@ -51,7 +51,7 @@ inputs:
 compose: |
   services:
     grafana:
-      image: grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f
+      image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
       restart: unless-stopped
       environment:
         GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}

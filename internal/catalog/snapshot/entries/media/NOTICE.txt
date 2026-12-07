@@ -359,6 +359,13 @@ uptime-kuma-monitors.webp
   Source: https://uptime.kuma.pet/img/light.jpg
   Changes: Scaled proportionally to fit within 1120 × 760 and encoded as a still WebP.
 
+valkey-icon.webp
+  Publisher: https://github.com/valkey-io/valkey-io.github.io
+  Source: https://raw.githubusercontent.com/valkey-io/valkey-io.github.io/ea062c79a44de583ec0af693ffaf7e9e3b7e8dcf/static/img/Valkey-logo.svg
+  Changes: Rasterized SVG; logo fitted on a white 128 × 128 canvas.
+  Source notice: licenses/valkey-website.txt (https://github.com/valkey-io/valkey-io.github.io/blob/ea062c79a44de583ec0af693ffaf7e9e3b7e8dcf/LICENSE)
+  Valkey and the Valkey logo are trademarks of LF Projects, LLC (https://lfprojects.org/policies/trademark-policy/).
+
 vaultwarden-client.webp
   Publisher: https://github.com/bitwarden/clients
   Source: https://raw.githubusercontent.com/bitwarden/clients/103de051270fb7156dbfdbb95ac2ab66722db267/apps/browser/store/locales/en/screenshots/Chrome/Chrome01.png

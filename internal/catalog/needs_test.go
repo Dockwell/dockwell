@@ -266,6 +266,19 @@ func TestWays(t *testing.T) {
 	}
 }
 
+func TestTheBuiltInValkeyIsOfferedForACacheNeed(t *testing.T) {
+	app := &catalogv1.Entry{Needs: []*catalogv1.Need{{
+		Name:    "cache",
+		Label:   "Cache",
+		Accepts: []*catalogv1.NeedAccept{{Engine: catalogv1.Engine_ENGINE_VALKEY}},
+		Sets:    []*catalogv1.NeedSet{{Name: "CACHE_URL", Part: catalogv1.Part_PART_URL}},
+	}}}
+	ways := catalog.Ways(app, lookupBuiltIn(t))["cache"]
+	if len(ways) != 1 || ways[0].Choice() != "new:valkey" || ways[0].From.GetId() != "valkey" {
+		t.Fatalf("a need that accepts Valkey is offered %v, want the built-in Valkey", ways)
+	}
+}
+
 func TestMeet(t *testing.T) {
 	e := wordpressNeeds(t)
 	ways := catalog.Ways(e, lookupBuiltIn(t))

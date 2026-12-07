@@ -1109,6 +1109,23 @@
     "retrieved": "2026-11-09"
   },
   {
+    "name": "valkey-icon",
+    "kind": "icon",
+    "url": "https://raw.githubusercontent.com/valkey-io/valkey-io.github.io/ea062c79a44de583ec0af693ffaf7e9e3b7e8dcf/static/img/Valkey-logo.svg",
+    "project": "https://github.com/valkey-io/valkey-io.github.io",
+    "commit": "ea062c79a44de583ec0af693ffaf7e9e3b7e8dcf",
+    "caption": "",
+    "file": "valkey-icon.webp",
+    "source_sha256": "36a2375e56420a570f6a0346dde019314204c05f5326c0f00d39114e63397f37",
+    "sha256": "cc226cf05cfbfdeef5e78b6a74b78e789ab0fa3f2d5347561e66a77343f9034b",
+    "bytes": 2210,
+    "dimensions": "128x128",
+    "transform": "Rasterized SVG; logo fitted on a white 128 × 128 canvas.",
+    "upstream_notice": "licenses/valkey-website.txt",
+    "upstream_notice_url": "https://github.com/valkey-io/valkey-io.github.io/blob/ea062c79a44de583ec0af693ffaf7e9e3b7e8dcf/LICENSE",
+    "retrieved": "2026-12-07"
+  },
+  {
     "name": "vaultwarden-client",
     "kind": "screenshot",
     "repo": "bitwarden/clients",

@@ -142,7 +142,7 @@ func TestEveryAppsLicenceHasHadALook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	open := []string{"AGPL-3.0-only", "AGPL-3.0-or-later", "Apache-2.0", "GPL-2.0-only", "GPL-2.0-or-later", "MIT", "PostgreSQL"}
+	open := []string{"AGPL-3.0-only", "AGPL-3.0-or-later", "Apache-2.0", "BSD-3-Clause", "GPL-2.0-only", "GPL-2.0-or-later", "MIT", "PostgreSQL"}
 	allowed := map[string]string{
 		// The official image is built from ./enterprise/cmd/coder.
 		"coder": "AGPL-3.0-only, with Enterprise code under Coder's own",
@@ -228,9 +228,8 @@ func TestAnAppAnswersOnlyOnThisServerUntilItHasADomain(t *testing.T) {
 // each says so (first_visitor_owns), and the panel says to make the account before a
 // domain makes it public.
 var firstVisitor = []string{
-	"coder", "uptime-kuma", "n8n", "gitea", "vaultwarden",
-	"plausible", "ghost", "wordpress", "memos", "jellyfin", "home-assistant",
-	"new-api", "openlist",
+	"coder", "uptime-kuma", "plausible", "wordpress", "memos",
+	"jellyfin", "home-assistant", "new-api", "openlist",
 }
 
 func TestAFirstVisitorAppSaysItsFirstAccountOwnsIt(t *testing.T) {
@@ -243,9 +242,12 @@ func TestAFirstVisitorAppSaysItsFirstAccountOwnsIt(t *testing.T) {
 			t.Errorf("%s says its first visitor owns it: %t, want %t", e.GetId(), e.GetFirstVisitorOwns(), want)
 		}
 	}
-	// Umami starts with an account everyone knows, which is a step of its own.
-	if e, _ := c.Entry("umami"); !strings.Contains(e.GetFirstSteps(), "the password umami") {
-		t.Errorf("umami doesn't say it starts with the password umami: %q", e.GetFirstSteps())
+	// These entries create their owner during installation (ADR 0105).
+	for _, id := range []string{"ghost", "gitea", "n8n", "umami", "vaultwarden"} {
+		e, _ := c.Entry(id)
+		if len(e.GetOwner().GetSteps()) == 0 {
+			t.Errorf("%s has no steps to create its owner", id)
+		}
 	}
 }
 
@@ -666,13 +668,7 @@ func TestEveryEntryHasACatalogJob(t *testing.T) {
 	}
 	// Each entry a Catalog on Docker group tries proves an upgrade, from the release
 	// before its check names, as the snapshot's checks/<id>.sh has it, or from the
-	// catalog's history, or says why not. Fewer upgrades proven than before fails
-	// here: only these may prove none (#726's slice 2 review, M1).
-	mayProveNone := map[string]bool{
-		// No MongoDB 8.0 before 8.0.38 starts on CI's runners. Once mongo pins 8.0.39 or
-		// later, its check names 8.0.38 as its release before, and it leaves this list.
-		"mongo": true,
-	}
+	// catalog's history (#726's slice 2 review, M1).
 	beforeLine := regexp.MustCompile(`(?m)^before\[([a-z0-9-]+)\]="\S+( \S+@sha256:[0-9a-f]{64})+"$`)
 	waivedLine := regexp.MustCompile(`(?m)^upgrade_waived\[([a-z0-9-]+)\]="[^"]+"$`)
 	for _, e := range c.All() {
@@ -687,16 +683,12 @@ func TestEveryEntryHasACatalogJob(t *testing.T) {
 				t.Errorf("the snapshot has no checks/%s.sh, which says what answering means for %s. Write one in Dockwell/catalog, and move the snapshot to it", e.GetId(), e.GetId())
 			case !strings.Contains(string(check), "\ncheck_"+e.GetId()+"() {"):
 				t.Errorf("checks/%s.sh defines no check_%s", e.GetId(), e.GetId())
-			case mayProveNone[e.GetId()]:
-				if m := waivedLine.FindSubmatch(check); len(m) < 2 || string(m[1]) != e.GetId() {
-					t.Errorf("checks/%s.sh says nothing of why %s proves no upgrade: give it an upgrade_waived[%s] line", e.GetId(), e.GetId(), e.GetId())
-				}
 			default:
 				if m := beforeLine.FindSubmatch(check); len(m) < 2 || string(m[1]) != e.GetId() {
 					t.Errorf("checks/%s.sh names no release before %s to upgrade from, by its version and each image by digest: give it a before[%s] line", e.GetId(), e.GetId(), e.GetId())
 				}
 				if waivedLine.Match(check) {
-					t.Errorf("checks/%s.sh waives %s's upgrade, which only %v may", e.GetId(), e.GetId(), mayProveNone)
+					t.Errorf("checks/%s.sh waives its upgrade, which every entry in this job must prove", e.GetId())
 				}
 			}
 		}

@@ -5,7 +5,7 @@ summary: Blogs, newsletters and memberships
 description: |-
   Ghost is a publishing platform for articles, newsletters and memberships. Write in its editor, organize a publication, and manage the readers who subscribe to it.
 
-  This install includes Ghost and its database. You can choose a theme and connect your domain after installation. Sending newsletters and taking payments require the corresponding email and payment services.
+  This install includes Ghost and its database. Newsletters and sign-in codes go through a mail server, which you can pick as you install. Taking payments needs a payment service.
 icon: media/ghost-icon.webp
 documentation: https://docs.ghost.org
 appSource: https://github.com/TryGhost/Ghost
@@ -20,7 +20,7 @@ screenshots:
     source: https://user-images.githubusercontent.com/353959/169805900-66be5b89-0859-4816-8da9-528ed7534704.png
 category: cms
 version: "6.72.0"
-release: 5
+release: 7
 homepage: https://ghost.org
 license: AGPL-3.0-only
 appLicense: MIT
@@ -29,13 +29,48 @@ source:
   path: entries/ghost.yaml
 web:
   service: ghost
-firstVisitorOwns: true
+owner:
+  service: ghost
+  emailInput: OWNER_EMAIL
+  passwordInput: OWNER_PASSWORD
+  # Asked from inside its container, on its own loopback, the only address whose
+  # X-Forwarded-Proto Ghost believes, as the address its url says, so a Ghost behind
+  # https answers rather than redirects. The script reads every value from its
+  # environment: the body names them as {{NAME}}.
+  steps:
+    - command:
+        words:
+          - node
+          - -e
+          # The script, which done asks with too.
+          - &ask |-
+              const [m, p, b] = process.argv.slice(1);
+              const body = b ? b.replace(/\{\{(\w+)\}\}/g, (_, k) => JSON.stringify(process.env[k] || "").slice(1, -1)) : "";
+              const u = new URL(process.env.url);
+              const r = require("http").request({host: "127.0.0.1", port: 2368, path: p, method: m, headers: {
+                "Host": u.host, "X-Forwarded-Proto": u.protocol.slice(0, -1), "Origin": u.origin, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body)}},
+                res => { let out = ""; res.on("data", d => out += d); res.on("end", () => { console.log(res.statusCode + " " + out); process.exit(res.statusCode < 300 ? 0 : 1); }); });
+              r.on("error", e => { console.error(e.message); process.exit(1); });
+              r.end(body);
+          - POST
+          - /ghost/api/admin/authentication/setup/
+          - '{"setup":[{"name":"Owner","email":"{{OWNER_EMAIL}}","password":"{{OWNER_PASSWORD}}","blogTitle":"Ghost"}]}'
+  done:
+    command:
+      words:
+        - node
+        - -e
+        - *ask
+        - GET
+        - /ghost/api/admin/authentication/setup/
+        - ""
+    contains: '"status":true'
 addressVariables:
   - service: ghost
     variable: url
     value: "https://{domain}"
 notes:
-  - "Emails a sign-in code on each new device, so it needs its mail__ settings."
+  - "Without a mail server, it signs in on a new device with no emailed code."
 inputs:
   - name: PORT
     label: Port on this server
@@ -50,6 +85,14 @@ inputs:
     label: Database root password
     type: INPUT_TYPE_SECRET
     generate: 32
+  - name: OWNER_EMAIL
+    label: Owner's email
+    type: INPUT_TYPE_EMAIL
+  - name: OWNER_PASSWORD
+    label: Owner's password
+    type: INPUT_TYPE_SECRET
+    generate: 24
+    generateAs: GENERATE_AS_PASSWORD
 databases: [db]
 needs:
   - name: db
@@ -69,6 +112,34 @@ needs:
         part: PART_USER
       - name: MYSQL_PASSWORD
         part: PART_PASSWORD
+  # Ghost sends sign-in codes, invites and newsletters through it. A new device asks
+  # for an emailed code only once mail is met, so the owner is never locked out
+  # (Dockwell's ADR 0105, "Ghost and mail").
+  - name: mail
+    label: Mail
+    kind: KIND_SMTP
+    optional: true
+    sets:
+      - name: STAFF_DEVICE_VERIFICATION
+        part: PART_MET
+        words: [{ value: met, word: "true" }, { value: unmet, word: "false" }]
+      - name: MAIL_HOST
+        part: PART_HOST
+      - name: MAIL_PORT
+        part: PART_PORT
+      # Nodemailer's: secure for TLS from the start, requireTLS for STARTTLS.
+      - name: MAIL_SECURE
+        part: PART_SECURITY
+        words: [{ value: tls, word: "true" }, { value: starttls, word: "false" }, { value: none, word: "false" }]
+      - name: MAIL_REQUIRE_TLS
+        part: PART_SECURITY
+        words: [{ value: tls, word: "false" }, { value: starttls, word: "true" }, { value: none, word: "false" }]
+      - name: MAIL_USER
+        part: PART_USER
+      - name: MAIL_PASSWORD
+        part: PART_PASSWORD
+      - name: MAIL_FROM
+        part: PART_SENDER
 compose: |
   services:
     ghost:
@@ -79,6 +150,17 @@ compose: |
           condition: service_healthy
       environment:
         url: ${URL:-http://localhost:${PORT}}
+        # Off until mail is met, as with no mail to send a new device its code the
+        # owner would be locked out (Dockwell's ADR 0105, "Ghost and mail").
+        security__staffDeviceVerification: ${STAFF_DEVICE_VERIFICATION}
+        mail__transport: SMTP
+        mail__options__host: ${MAIL_HOST}
+        mail__options__port: ${MAIL_PORT}
+        mail__options__secure: ${MAIL_SECURE}
+        mail__options__requireTLS: ${MAIL_REQUIRE_TLS}
+        mail__options__auth__user: ${MAIL_USER}
+        mail__options__auth__pass: ${MAIL_PASSWORD}
+        mail__from: ${MAIL_FROM}
         database__client: mysql
         database__connection__host: ${DB_HOST}
         database__connection__user: ${DB_USER}

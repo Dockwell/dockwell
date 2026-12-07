@@ -1961,6 +1961,10 @@ func TestEndingWhatKeepsAppsApartTakesARoleInEach(t *testing.T) {
 func TestABundledInstallUpgradesOntoItsNeedInPlace(t *testing.T) {
 	t.Parallel()
 	dir := bundled(t, "ghost", "wordpress")
+	snapshot, err := catalog.BuiltIn("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := startFull(t, store.SQLite, nil)
 	b := signedIn(t, f)
 	e := f.addDockerServer(t)
@@ -2023,7 +2027,7 @@ func TestABundledInstallUpgradesOntoItsNeedInPlace(t *testing.T) {
 		before, server := env(project, app.service), env(project, "db")
 		volumes := e.Newest(project, "db").Mounts
 
-		// The built-in release 5 takes over from the bundled one.
+		// The built-in release takes over from the bundled one.
 		if err := os.Remove(filepath.Join(dir, app.id+".yaml")); err != nil {
 			t.Fatal(err)
 		}
@@ -2065,7 +2069,9 @@ func TestABundledInstallUpgradesOntoItsNeedInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, in := range installs.Msg.GetInstalls() {
-		if p := in.GetPin(); p.GetRelease() != 5 || p.GetNeeds()["db"] == nil {
+		p := in.GetPin()
+		entry, ok := snapshot.Entry(p.GetEntry())
+		if !ok || p.GetRelease() != entry.GetRelease() || p.GetNeeds()["db"] == nil {
 			t.Errorf("%s's pin is at release %d, with its need %v", in.GetProject(), p.GetRelease(), p.GetNeeds()["db"])
 		}
 	}
