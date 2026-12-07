@@ -2351,6 +2351,13 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		}
 		return refusal
 	}
+	var inUse *revision.InUseError
+	if errors.As(err, &inUse) {
+		// Where the server is, so a client can offer to delete it anyway (ADR 0084).
+		refusal := authapi.ReasonError(connect.CodeInvalidArgument, err, "in_use")
+		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
+		return refusal
+	}
 	h.logUnreadable(ctx, err)
 	for _, c := range codes {
 		if errors.Is(err, c.err) {

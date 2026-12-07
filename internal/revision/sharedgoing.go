@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -51,7 +52,7 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 		if ed.DeleteShared {
 			continue
 		}
-		meeting, to, err := e.sharedWith(ctx, *ed)
+		meeting, to, err := e.sharedWith(ctx, *ed, going.environments)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -66,7 +67,27 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 		}
 		sortRefs(shared)
 		for _, s := range shared {
-			ask := AppMove{From: s.Scope, Services: []string{s.Name}, Leaving: true}
+			if going.deleted[s] {
+				// The change names the server itself, which goes as asked, never kept: it's
+				// refused while an app that stays uses it, unless deleted anyway (ADR 0084).
+				var links []resource.Ref
+				for _, m := range meeting {
+					if m.server == s {
+						links = append(links, m.ref)
+					}
+				}
+				var tree scope.Tree
+				if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
+					tree, err = scope.Load(ctx, tx)
+					return err
+				}); err != nil {
+					return nil, nil, err
+				}
+				return nil, nil, linkedRefusal(ctx, tree, s, links)
+			}
+			// The move leaves alone what the same change deletes: an app that goes
+			// keeps nothing, and its link, values and pin go with it.
+			ask := AppMove{From: s.Scope, Services: []string{s.Name}, Leaving: true, going: going}
 			if to != "" {
 				ask.To = to
 			} else {
@@ -83,8 +104,13 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 			}
 			for k := range moved {
 				m := &moved[k]
-				// What the move takes is the move's, not the deletion's.
+				// What the move takes is the move's, not the deletion's; but a move never
+				// undoes a deletion the change asks for.
 				if j := slices.IndexFunc(out, func(o Edit) bool { return o.Ref == m.Ref }); j >= 0 {
+					if out[j].Spec == nil && m.Spec != nil {
+						return nil, nil, fault.New(ErrInvalid, "%s can't keep %s, which apps in other projects use, as that changes %s, which this change deletes. Delete what other apps use too, or keep %s",
+							ed.Ref, s.Name, m.Ref, m.Ref.Name)
+					}
 					out[j] = *m
 					continue
 				}
@@ -105,17 +131,18 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 
 // sharedWith lists the links of other environments, outside a deletion's scope,
 // that meet a service it runs, and the environment the deletion keeps those
-// services in, or "" for projects of their own.
-func (e *Engine) sharedWith(ctx context.Context, ed Edit) (meeting []sharedLink, to string, err error) {
+// services in, or "" for projects of their own. gone is the environments the rest
+// of the change deletes, which can't keep them either.
+func (e *Engine) sharedWith(ctx context.Context, ed Edit, gone map[string]bool) (meeting []sharedLink, to string, err error) {
 	err = e.db.View(ctx, func(tx *store.Tx) (err error) {
-		meeting, to, err = e.sharedWithIn(ctx, tx, ed)
+		meeting, to, err = e.sharedWithIn(ctx, tx, ed, gone)
 		return err
 	})
 	return meeting, to, err
 }
 
 // sharedWithIn is sharedWith, read with tx.
-func (e *Engine) sharedWithIn(ctx context.Context, tx *store.Tx, ed Edit) (meeting []sharedLink, to string, err error) {
+func (e *Engine) sharedWithIn(ctx context.Context, tx *store.Tx, ed Edit, gone map[string]bool) (meeting []sharedLink, to string, err error) {
 	err = func() error {
 		tree, err := scope.Load(ctx, tx)
 		if err != nil {
@@ -141,7 +168,7 @@ func (e *Engine) sharedWithIn(ctx context.Context, tx *store.Tx, ed Edit) (meeti
 			if err != nil {
 				return err
 			}
-			if slices.Contains(envs, env.ID) {
+			if slices.Contains(envs, env.ID) || gone[env.ID] {
 				return fault.New(ErrInvalid, "%s is what's being deleted, so it can't keep what other projects' apps use. Choose another project", p.Name)
 			}
 			to = env.ID
@@ -265,7 +292,7 @@ func (e *Engine) breakingRoles(ctx context.Context, tx *store.Tx, grants []store
 	if !it.deleteShared {
 		return nil
 	}
-	meeting, _, err := e.sharedWithIn(ctx, tx, Edit{Ref: it.ref, WithContents: true, DeleteShared: true})
+	meeting, _, err := e.sharedWithIn(ctx, tx, Edit{Ref: it.ref, WithContents: true, DeleteShared: true}, nil)
 	if err != nil {
 		return err
 	}
@@ -314,7 +341,7 @@ func (e *Engine) breaksShared(ctx context.Context, edits []Edit) ([]Edit, []Note
 		if !ed.WithContents || ed.Spec != nil || !ed.DeleteShared {
 			continue
 		}
-		meeting, _, err := e.sharedWith(ctx, *ed)
+		meeting, _, err := e.sharedWith(ctx, *ed, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -359,6 +386,10 @@ func (e *Engine) breaksShared(ctx context.Context, edits []Edit) ([]Edit, []Note
 						continue
 					}
 					ref := resource.Ref{Kind: kind, Scope: r.Scope, Name: r.Name}
+					if going.takes(ref) {
+						// It goes with its app, which loses nothing.
+						continue
+					}
 					it, err := e.load(ctx, tx, ref)
 					if err != nil {
 						return err
@@ -407,16 +438,17 @@ func (e *Engine) breaksShared(ctx context.Context, edits []Edit) ([]Edit, []Note
 }
 
 // going is what one change deletes, read before it's planned: the environments its
-// deletions with their contents take, the links it deletes by name, and the
-// projects there are, for a name a kept server can take.
+// deletions with their contents take, what it deletes by name, the projects it
+// deletes, and the projects there are, for a name a kept server can take.
 type going struct {
 	environments map[string]bool
-	links        map[resource.Ref]bool
-	projects     map[string]bool // every project's name, and each name taken since
+	deleted      map[resource.Ref]bool // by name, as the change says it
+	gone         map[string]bool       // projects, by name
+	projects     map[string]bool       // every project's name, and each name taken since
 }
 
 func (e *Engine) goingWith(ctx context.Context, edits []Edit) (*going, error) {
-	g := &going{environments: map[string]bool{}, links: map[resource.Ref]bool{}, projects: map[string]bool{}}
+	g := &going{environments: map[string]bool{}, deleted: map[resource.Ref]bool{}, gone: map[string]bool{}, projects: map[string]bool{}}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		tree, err := scope.Load(ctx, tx)
 		if err != nil {
@@ -430,8 +462,9 @@ func (e *Engine) goingWith(ctx context.Context, edits []Edit) (*going, error) {
 			if ed.Spec != nil {
 				continue
 			}
-			if ed.Ref.Kind == linkKind {
-				g.links[ed.Ref] = true
+			g.deleted[ed.Ref] = true
+			if ed.Ref.Kind == scope.ProjectKind {
+				g.gone[ed.Ref.Name] = true
 			}
 			if !ed.WithContents {
 				continue
@@ -449,19 +482,38 @@ func (e *Engine) goingWith(ctx context.Context, edits []Edit) (*going, error) {
 	return g, err
 }
 
-// staying is the links of meeting that outlive the change.
-func (g *going) staying(meeting []sharedLink) []sharedLink {
-	return slices.DeleteFunc(slices.Clone(meeting), func(m sharedLink) bool {
-		return g.environments[m.ref.Scope] || g.links[m.ref]
-	})
+// takes says the change deletes ref: by name, or with the environment it's in, or,
+// for a project, by its name.
+func (g *going) takes(ref resource.Ref) bool {
+	if g == nil {
+		return false
+	}
+	if ref.Kind == scope.ProjectKind {
+		return g.gone[ref.Name]
+	}
+	return g.deleted[ref] || g.environments[ref.Scope]
 }
 
+// staying is the links of meeting that outlive the change.
+func (g *going) staying(meeting []sharedLink) []sharedLink {
+	return slices.DeleteFunc(slices.Clone(meeting), func(m sharedLink) bool { return g.takes(m.ref) })
+}
+
+// maxProjectName is the most characters a project's name has, as a label's.
+const maxProjectName = 63
+
 // freeProject is name, or name-2, name-3 and on, whichever no project has, and
-// takes it, so two servers kept by one change don't pick the same.
+// takes it, so two servers kept by one change don't pick the same. A name too long
+// for its number is cut short before it.
 func (g *going) freeProject(name string) string {
 	free := name
 	for n := 2; g.projects[free]; n++ {
-		free = fmt.Sprintf("%s-%d", name, n)
+		suffix := "-" + strconv.Itoa(n)
+		base := name
+		if len(base)+len(suffix) > maxProjectName {
+			base = strings.TrimRight(base[:maxProjectName-len(suffix)], "-")
+		}
+		free = base + suffix
 	}
 	g.projects[free] = true
 	return free

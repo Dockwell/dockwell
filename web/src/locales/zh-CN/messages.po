@@ -8482,8 +8482,14 @@ msgstr "某个项目新增了应用或域名。未删除任何内容。请重新
 msgid "Also delete the project {label}"
 msgstr "同时删除项目 {label}"
 
+msgid "Also delete what other apps use"
+msgstr "同时删除其他应用使用的内容"
+
 msgid "Delete the project {label}"
 msgstr "删除项目 {label}"
+
+msgid "Delete what other apps use too"
+msgstr "也删除其他应用使用的内容"
 
 msgid "Delete {appPart} and {projectPart}"
 msgstr "删除 {appPart} 和 {projectPart}"
@@ -8524,8 +8530,14 @@ msgstr "连同删除 {described}"
 msgid "Takes {leftWords} with it"
 msgstr "连同 {leftWords} 一并删除"
 
+msgid "Those apps stop working; their databases are dumped first"
+msgstr "这些应用将停止工作；它们的数据库会先被导出"
+
 msgid "{labels} · Nothing else is in them"
 msgstr "{labels} · 其中没有其他内容"
+
+msgid "{labels} · What other apps use moves to a project of its own"
+msgstr "{labels} · 其他应用使用的内容会移到自己的项目中"
 
 msgid "{n, plural, one {# app} other {# apps}}"
 msgstr "{n, plural, other {# 个应用}}"
@@ -24256,9 +24268,6 @@ msgstr "{n, plural, other {# 个卷}}"
 msgid "{others, plural, one {# other resource} other {# other resources}}"
 msgstr "{others, plural, other {# 个其他资源}}"
 
-msgid "Also delete what other apps use"
-msgstr "同时删除其他应用使用的内容"
-
 msgid "Apps with no project go here, so it stays."
 msgstr "未指定项目的应用都放在这里，所以它会保留。"
 
@@ -24270,9 +24279,6 @@ msgstr "它会移到 {place}"
 
 msgid "Projects of their own"
 msgstr "各自的项目"
-
-msgid "Those apps stop working; their databases are dumped first"
-msgstr "这些应用将停止工作；它们的数据库会先被导出"
 
 #. placeholder {0}: here.length
 #. placeholder {0}: view.domains.length

@@ -425,11 +425,8 @@ func (e *Engine) refuseLinkedGoing(ctx context.Context, tx *store.Tx, items []it
 	if err != nil {
 		return err
 	}
-	// Someone with no role where a link is reads how many, never which (ADR 0084).
-	caller, person := place.CallerFrom(ctx)
-	var named []string
-	hidden := 0
-	service := ""
+	var meeting []resource.Ref
+	var server resource.Ref
 	for _, r := range links {
 		ref := resource.Ref{Kind: linkKind, Scope: r.Scope, Name: r.Name}
 		if r.Spec == nil || gone[ref] {
@@ -448,22 +445,40 @@ func (e *Engine) refuseLinkedGoing(ctx context.Context, tx *store.Tx, items []it
 		if !ok || l.GetMeetsEnvironment() == "" || !going[l.GetMeetsEnvironment()+"/"+l.GetService()] {
 			continue
 		}
-		service = l.GetService()
-		project, projectID := r.Scope, ""
-		if tree, err := scope.Load(ctx, tx); err == nil {
-			for _, p := range tree.Projects {
-				for _, env := range p.Environments {
-					if env.ID == r.Scope {
-						project, projectID = p.Name, p.ID
-					}
-				}
-			}
+		server = resource.Ref{Kind: serviceKind, Scope: l.GetMeetsEnvironment(), Name: l.GetService()}
+		meeting = append(meeting, ref)
+	}
+	return linkedRefusal(ctx, tree, server, meeting)
+}
+
+// InUseError refuses deleting a server while apps the change leaves use it, through
+// links of theirs (ADR 0084). It is ErrInvalid too.
+type InUseError struct {
+	Server resource.Ref
+	err    error
+}
+
+func (e *InUseError) Error() string { return e.err.Error() }
+func (e *InUseError) Unwrap() error { return e.err }
+
+// linkedRefusal refuses deleting service while the links meeting meet it, naming
+// the project whose app uses it through each, or, for someone with no role where
+// one is, how many (ADR 0084). With no link, it refuses nothing.
+func linkedRefusal(ctx context.Context, tree scope.Tree, server resource.Ref, meeting []resource.Ref) error {
+	// Someone with no role where a link is reads how many, never which (ADR 0084).
+	caller, person := place.CallerFrom(ctx)
+	var named []string
+	hidden := 0
+	for _, ref := range meeting {
+		project, projectID := ref.Scope, ""
+		if p := projectOf(tree, ref.Scope); p != nil {
+			project, projectID = p.Name, p.ID
 		}
-		if person && place.Holds(caller.Grants, place.Place{Project: projectID, Environment: r.Scope}) == "" {
+		if person && place.Holds(caller.Grants, place.Place{Project: projectID, Environment: ref.Scope}) == "" {
 			hidden++
 			continue
 		}
-		named = append(named, "the app in "+project+" through its link "+r.Name)
+		named = append(named, "the app in "+project+" through its link "+ref.Name)
 	}
 	switch {
 	case len(named) == 0 && hidden == 0:
@@ -473,11 +488,11 @@ func (e *Engine) refuseLinkedGoing(ctx context.Context, tx *store.Tx, items []it
 		if hidden > 1 {
 			apps = fmt.Sprintf("%d apps", hidden)
 		}
-		return fault.New(ErrInvalid, "service %s can't go while %s in projects you can't see share it. Ask an admin to point them at another database first",
-			service, apps)
+		return &InUseError{Server: server, err: fault.New(ErrInvalid, "service %s can't go while %s in projects you can't see share it. Ask an admin to point them at another database first",
+			server.Name, apps)}
 	case hidden > 0:
 		named = append(named, fmt.Sprintf("%d more in projects you can't see", hidden))
 	}
-	return fault.New(ErrInvalid, "service %s can't go while %s shares it. Point each at another database, or delete it, first",
-		service, human.List(named))
+	return &InUseError{Server: server, err: fault.New(ErrInvalid, "service %s can't go while %s shares it. Point each at another database, or delete it, first",
+		server.Name, human.List(named))}
 }
