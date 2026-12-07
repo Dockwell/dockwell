@@ -13,6 +13,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	logapi "github.com/dockwell/dockwell/internal/control/logs"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/route"
@@ -87,11 +88,15 @@ func (u *upgrading) pinAddress() string {
 // is "".
 func (u *upgrading) routeTo(name, domain string) *dockwellv1.Change {
 	u.t.Helper()
-	edit := &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: u.env, Name: name}, Delete: domain == ""}
+	return propose(u.t, u.c, "Route "+name, routeEdit(u.env, name, domain))
+}
+
+func routeEdit(env, name, domain string) *dockwellv1.Edit {
+	edit := &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: env, Name: name}, Delete: domain == ""}
 	if domain != "" {
 		edit.Spec = &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{Domain: domain, Service: "web", Port: 80}}}
 	}
-	return propose(u.t, u.c, "Route "+name, edit)
+	return edit
 }
 
 // says reports a plan note that holds words.
@@ -121,7 +126,24 @@ func testAnAppsAddressFollowsItsDomainOrOpen(t *testing.T, backend store.Backend
 		t.Fatalf("installed, URL is %q and the pin says %q, want its Open address in both", open, u.pinAddress())
 	}
 
-	first := u.routeTo("docs", "docs.example.com")
+	const summary = "Send docs.example.com to web, and point Thing at it"
+	words := changesummary.New(changesummary.RouteFollowedDomain, map[string]string{
+		"domain": "docs.example.com", "service": "web", "app": "Thing",
+	})
+	domain, err := u.c.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: summary, SummaryMessage: words, Edits: []*dockwellv1.Edit{routeEdit(u.env, "docs", "docs.example.com")},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := u.c.GetChange(t.Context(), connect.NewRequest(&dockwellv1.GetChangeRequest{Id: domain.Msg.GetChange().GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := read.Msg.GetChange()
+	if first.GetSummary() != summary || !proto.Equal(first.GetSummaryMessage(), words) {
+		t.Errorf("stored summary = %q (%v), want %q (%v)", first.GetSummary(), first.GetSummaryMessage(), summary, words)
+	}
 	if !says(first, "URL follows the app's address to https://docs.example.com, which restarts web") {
 		t.Errorf("routing a domain says nothing of URL: %v", first.GetPlan().GetNotes())
 	}

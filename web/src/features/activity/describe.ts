@@ -1620,8 +1620,10 @@ function describeChange(
   let title = change.elsewhere?.editsElsewhere
     ? i18n._(msg`A change in a project you can't see`)
     : shownSummary(change, i18n, known);
-  if (reverted !== undefined && !change.summaryMessage && !change.elsewhere?.editsElsewhere)
-    title = i18n._(change.rollback ? msg`Roll back: ${reverted}` : msg`Undo: ${reverted}`);
+  if (reverted !== undefined && !change.summaryMessage && !change.elsewhere?.editsElsewhere) {
+    const inner = reverted;
+    title = i18n._(change.rollback ? msg`Roll back ${inner}` : msg`Undo: ${reverted}`);
+  }
   const icon = changeIcon(change);
   switch (change.state) {
     case ChangeState.FAILED:

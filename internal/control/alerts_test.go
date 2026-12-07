@@ -339,7 +339,7 @@ func testAnAlert(t *testing.T, backend store.Backend) {
 	audit := dockwellv1connect.NewAuditServiceClient(b, b.origin, connect.WithProtoJSON())
 	for _, include := range []bool{false, true} {
 		page, err := audit.ListAuditEvents(t.Context(), connect.NewRequest(&dockwellv1.ListAuditEventsRequest{
-			Query: "alert.firing", IncludeAlertSummary: include,
+			Query: "alert.firing", IncludeDisplayData: include,
 		}))
 		if err != nil {
 			t.Fatal(err)

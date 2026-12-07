@@ -18,16 +18,15 @@ import (
 
 // checkedSummary only keeps a message when it describes the edits Dockwell
 // plans and renders exactly the stored English. The caller still owns its text.
-func checkedSummary(summary string, message *v1.ChangeSummary, edits []Edit, items []item, notes []Note) *v1.ChangeSummary {
+func checkedSummary(summary string, message *v1.ChangeSummary, refs []resource.Ref, items []item, notes []Note) *v1.ChangeSummary {
 	kind := message.GetKind()
-	for i := range edits {
-		ed := &edits[i]
-		at := slices.IndexFunc(items, func(it item) bool { return it.ref == ed.Ref })
+	for _, ref := range refs {
+		at := slices.IndexFunc(items, func(it item) bool { return it.ref == ref })
 		if at < 0 {
 			continue
 		}
 		it := &items[at]
-		if !summaryShape(kind, it.ref.Kind, edits) {
+		if !summaryShape(kind, it.ref.Kind, refs) {
 			continue
 		}
 		candidate := editSummary(kind, it, notes)
@@ -38,23 +37,23 @@ func checkedSummary(summary string, message *v1.ChangeSummary, edits []Edit, ite
 	return nil
 }
 
-func summaryShape(kind v1.ChangeSummaryKind, target resource.Kind, edits []Edit) bool {
+func summaryShape(kind v1.ChangeSummaryKind, target resource.Kind, refs []resource.Ref) bool {
 	switch kind {
 	case changesummary.BuildApp, changesummary.RunImage, changesummary.RunFolder:
-		return target == "service" && !slices.ContainsFunc(edits, func(ed Edit) bool {
-			return ed.Ref.Kind != "volume" && ed.Ref.Kind != "service"
-		}) && countEditsOfKind(edits, "service") == 1
+		return target == "service" && !slices.ContainsFunc(refs, func(ref resource.Ref) bool {
+			return ref.Kind != "volume" && ref.Kind != "service"
+		}) && countEditsOfKind(refs, "service") == 1
 	case changesummary.RouteDomain, changesummary.RouteFollowedDomain, changesummary.RedirectDomain:
-		return target == "route" && countEditsOfKind(edits, "route") == len(edits)
+		return target == "route" && countEditsOfKind(refs, "route") == len(refs)
 	default:
-		return len(edits) == 1
+		return len(refs) == 1
 	}
 }
 
-func countEditsOfKind(edits []Edit, kind resource.Kind) int {
+func countEditsOfKind(refs []resource.Ref, kind resource.Kind) int {
 	n := 0
-	for i := range edits {
-		if edits[i].Ref.Kind == kind {
+	for _, ref := range refs {
+		if ref.Kind == kind {
 			n++
 		}
 	}

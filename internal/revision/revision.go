@@ -558,10 +558,12 @@ type Proposal struct {
 	SummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
-	Actor                string
-	Via                  string // where it comes from, such as ViaPanel
-	Edits                []Edit
-	Notes                []Note // what the plan should say beside its steps
+	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
+	ClientSummaryRefs []resource.Ref
+	Actor             string
+	Via               string // where it comes from, such as ViaPanel
+	Edits             []Edit
+	Notes             []Note // what the plan should say beside its steps
 	// Removes is the server the change takes out of the fleet, if it does
 	// (ADR 0090).
 	Removes *Removal
@@ -1301,10 +1303,6 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		intent.CI = true
 	}
 
-	var requestedEdits []Edit
-	if p.ClientSummaryMessage != nil {
-		requestedEdits = slices.Clone(p.Edits)
-	}
 	edits, err := e.hostsAsIs(ctx, p.Edits)
 	if err != nil {
 		return nil, err
@@ -1347,8 +1345,12 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err != nil {
 		return nil, err
 	}
-	if p.SummaryMessage == nil && p.ClientSummaryMessage != nil {
-		p.SummaryMessage = checkedSummary(p.Summary, p.ClientSummaryMessage, requestedEdits, items, p.Notes)
+	droppedSummary := false
+	if p.ClientSummaryMessage != nil {
+		if p.SummaryMessage == nil {
+			p.SummaryMessage = checkedSummary(p.Summary, p.ClientSummaryMessage, p.ClientSummaryRefs, items, p.Notes)
+		}
+		droppedSummary = p.SummaryMessage == nil || !proto.Equal(p.ClientSummaryMessage, p.SummaryMessage)
 	}
 	if ci != nil {
 		for i := range items {
@@ -1722,6 +1724,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	}
 	if enqueuedCI {
 		e.notifyCIStatus()
+	}
+	if droppedSummary {
+		e.logger.WarnContext(ctx, "Dropped summary message that did not match the change", slog.String("change", c.ID))
 	}
 	return plan, nil
 }

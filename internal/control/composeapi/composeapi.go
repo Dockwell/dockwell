@@ -611,8 +611,10 @@ func (h *Handler) plan(ctx context.Context, m *dockwellv1.ImportComposeRequest, 
 		switch {
 		case len(running) > 0:
 			kind = changesummary.UpdateCompose
-		case place.project == scope.DefaultProject && m.GetProject() == "":
-			kind, parts = changesummary.RunComposeFile, nil
+		case place.project == scope.DefaultProject:
+			if summary != changesummary.English(changesummary.New(kind, parts)) {
+				kind, parts = changesummary.RunComposeFile, nil
+			}
 		}
 		message := changesummary.New(kind, parts)
 		english := changesummary.English(message)

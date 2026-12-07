@@ -412,6 +412,13 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 			edits[i].Restore = &source
 		}
 	}
+	var clientSummaryRefs []resource.Ref
+	if also.ClientSummaryMessage != nil {
+		clientSummaryRefs = make([]resource.Ref, 0, len(edits))
+		for i := range edits {
+			clientSummaryRefs = append(clientSummaryRefs, edits[i].Ref)
+		}
+	}
 	// A route that moves a catalog app's address moves what follows it, in the same
 	// change, and a service's value asked for as its entry writes it is rendered
 	// (ADR 0103).
@@ -439,7 +446,8 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 		summary = changesummary.English(also.SummaryMessage)
 	}
 	plan, err := h.engine.Propose(ctx, revision.Proposal{
-		Summary: summary, SummaryMessage: also.SummaryMessage, ClientSummaryMessage: also.ClientSummaryMessage, Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
+		Summary: summary, SummaryMessage: also.SummaryMessage, ClientSummaryMessage: also.ClientSummaryMessage, ClientSummaryRefs: clientSummaryRefs,
+		Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
 		SkipBackup: also.SkipBackup, BackUp: also.BackUp, BackUpOne: also.BackUpOne, Empties: also.Empties, Records: also.Records,
 	})
 	if err != nil {

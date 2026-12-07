@@ -15,7 +15,7 @@ func TestAClientSummaryMatchesThePlannedEdit(t *testing.T) {
 	t.Parallel()
 	ref := resource.Ref{Kind: "service", Scope: "env_test", Name: "web"}
 	app := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}}
-	edits := []Edit{{Ref: ref, Spec: app}}
+	edits := []resource.Ref{ref}
 	items := []item{{ref: ref, spec: app}}
 	right := changesummary.New(changesummary.RunImage, map[string]string{"image": "nginx:1.27", "name": "web"})
 	wrong := changesummary.New(changesummary.RunImage, map[string]string{"image": "nginx:alpine", "name": "web"})

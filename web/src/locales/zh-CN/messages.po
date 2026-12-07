@@ -1515,8 +1515,8 @@ msgstr "撤销了给 {0} 的邀请"
 msgid "Revoked {member}'s terminal invitation on {server}"
 msgstr "撤销了 {member} 在 {server} 上的终端邀请"
 
-msgid "Roll back: {reverted}"
-msgstr "回滚：{reverted}"
+msgid "Roll back {inner}"
+msgstr "回滚：{inner}"
 
 msgid "Rotated the key that wraps every secret"
 msgstr "轮换了加密所有密钥的密钥"
@@ -2456,9 +2456,6 @@ msgstr "将 {name} 恢复到修订 {revision}"
 
 msgid "Review the fleet private network"
 msgstr "审查集群私有网络"
-
-msgid "Roll back {inner}"
-msgstr "回滚：{inner}"
 
 msgid "Roll back {name} to r{revision}"
 msgstr "将 {name} 回滚到 r{revision}"

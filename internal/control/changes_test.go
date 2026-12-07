@@ -39,6 +39,7 @@ import (
 	"github.com/dockwell/dockwell/internal/backup"
 	"github.com/dockwell/dockwell/internal/build"
 	"github.com/dockwell/dockwell/internal/buildinfo"
+	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -407,6 +408,31 @@ func propose(t *testing.T, c dockwellv1connect.ChangeServiceClient, summary stri
 		t.Fatalf("ProposeChange %q: %v", summary, err)
 	}
 	return res.Msg.GetChange()
+}
+
+func TestAProposalDropsAndLogsAMismatchedSummaryMessage(t *testing.T) {
+	t.Parallel()
+	logs := &syncBuffer{}
+	b := benchOn(t, startFullLogging(t, store.SQLite, nil, slog.New(slog.NewTextHandler(logs, nil))))
+	message := changesummary.New(changesummary.RunImage, map[string]string{"image": "nginx:alpine", "name": "web"})
+	summary := changesummary.English(message)
+	proposed, err := b.c.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: summary, SummaryMessage: message, Edits: []*dockwellv1.Edit{runImage("ghcr.io/acme/shop:1.4")},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := proposed.Msg.GetChange().GetId()
+	read, err := b.c.GetChange(t.Context(), connect.NewRequest(&dockwellv1.GetChangeRequest{Id: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if change := read.Msg.GetChange(); change.GetSummary() != summary || change.GetSummaryMessage() != nil {
+		t.Errorf("stored summary = %q (%v), want %q without message data", change.GetSummary(), change.GetSummaryMessage(), summary)
+	}
+	if !strings.Contains(logs.String(), `level=WARN msg="Dropped summary message that did not match the change" change=`+id) {
+		t.Errorf("missing summary mismatch warning for %s", id)
+	}
 }
 
 // watched is what a watch of a change received.

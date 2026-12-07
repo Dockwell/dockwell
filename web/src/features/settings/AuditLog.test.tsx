@@ -269,6 +269,7 @@ describe("Audit log", () => {
     expect(names).toEqual([`dockwell-audit-${fileDay(new Date())}.csv`]);
     const exportCalls = listAuditEvents.mock.calls.filter((c) => c[0].pageSize === 500);
     expect(exportCalls.map((c) => c[0].pageToken)).toEqual(["", "more"]);
+    expect(exportCalls.every(([req]) => !req.includeDisplayData)).toBe(true);
     const text = await saved[0]?.text();
     expect(text?.split("\n")[0]).toBe(
       "time,action,actor_kind,actor_id,actor_name,address,source,target_id,target_name,subject,detail,id",
@@ -277,6 +278,19 @@ describe("Audit log", () => {
     // Each detail as the screen says it.
     expect(text).toContain(",Created the API token GitHub Actions deploy,evt_4");
     expect(text).toContain(",Applied Deploy web,evt_2");
+  });
+
+  it("requests display data for the table and the default response for JSON lines", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const listAuditEvents = vi.fn((_req: ListAuditEventsRequest) => ({ events }));
+    renderAt("/settings/audit-log", { audit: { listAuditEvents } });
+    await screen.findByRole("table", { name: "The audit log, newest first" });
+    expect(listAuditEvents.mock.lastCall?.[0].includeDisplayData).toBe(true);
+    await user.click(screen.getByRole("button", { name: "JSON lines" }));
+    expect(await screen.findByText("Saved 4 events.")).toBeVisible();
+    expect(listAuditEvents.mock.lastCall?.[0]).toMatchObject({ pageSize: 500, includeDisplayData: false });
   });
 
   it("saves the newest 10,000 at most, and says so", async () => {

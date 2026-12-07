@@ -87,13 +87,6 @@ func (l Lookup) LocalAccess(objectID string) *dockwellv1.LocalAccess {
 	return &dockwellv1.LocalAccess{Host: local.GetHost(), Scope: local.GetScope()}
 }
 
-func copyLocal(local *dockwellv1.LocalAccess) *dockwellv1.LocalAccess {
-	if local == nil {
-		return nil
-	}
-	return &dockwellv1.LocalAccess{Account: local.GetAccount(), Host: local.GetHost(), Scope: local.GetScope()}
-}
-
 // Scope returns the ID of what the variable or secret with this ID lives
 // in, its environment, or "" for any other ID.
 func (l Lookup) Scope(objectID string) string { return l.read(objectID).scope }
@@ -170,7 +163,7 @@ func (l Lookup) Actor(actor string) *dockwellv1.Actor {
 			a.Name = r.name
 		}
 		if kind+":" == token && r.local != nil {
-			a.LocalAccess = copyLocal(r.local)
+			a.LocalAccess = &dockwellv1.LocalAccess{Account: r.local.GetAccount(), Scope: r.local.GetScope()}
 		}
 	case shell:
 		a.Kind, a.Id, a.Name = dockwellv1.ActorKind_ACTOR_KIND_SHELL, rest, rest

@@ -52,9 +52,8 @@ message ListAuditEventsRequest {
   // name of the person, token or server; or in the event's words, which name
   // addresses.
   string query = 6;
-  // Include localized-title data for alerts about failed changes in the panel.
-  // Leave unset for exports.
-  bool include_alert_summary = 20;
+  // Include message data for localizing text in the panel. Leave unset for exports.
+  bool include_display_data = 20;
 }
 
 // AuditActor is a kind of actor, for filtering the audit log.

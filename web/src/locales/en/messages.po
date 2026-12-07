@@ -1515,8 +1515,8 @@ msgstr "Revoked the invite for {0}"
 msgid "Revoked {member}'s terminal invitation on {server}"
 msgstr "Revoked {member}'s terminal invitation on {server}"
 
-msgid "Roll back: {reverted}"
-msgstr "Roll back: {reverted}"
+msgid "Roll back {inner}"
+msgstr "Roll back {inner}"
 
 msgid "Rotated the key that wraps every secret"
 msgstr "Rotated the key that wraps every secret"
@@ -2456,9 +2456,6 @@ msgstr "Revert {name} to revision {revision}"
 
 msgid "Review the fleet private network"
 msgstr "Review the fleet private network"
-
-msgid "Roll back {inner}"
-msgstr "Roll back {inner}"
 
 msgid "Roll back {name} to r{revision}"
 msgstr "Roll back {name} to r{revision}"
