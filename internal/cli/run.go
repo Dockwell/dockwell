@@ -171,11 +171,15 @@ const agentGC = 25
 func runAgentAlone(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger, dir datadir.Dir, id *enroll.Identity, build buildinfo.Info) error {
 	defer collectAsAnAgent(stdio)()
 	defer runOnAgentCPUs(stdio)()
-	pageout.Enable()
 	// Reclaim pages touched during process initialization before starting the
-	// agent's services and their first reads. The later pass reclaims startup code.
-	pageout.Executable()
-	startup := time.AfterFunc(10*time.Second, pageout.Executable)
+	// agent's services and their first reads. Keep instruction readahead for
+	// later work and reclaim the pages brought in by startup.
+	restoreReadahead := pageout.Startup()
+	defer restoreReadahead()
+	startup := time.AfterFunc(10*time.Second, func() {
+		restoreReadahead()
+		pageout.Executable()
+	})
 	defer startup.Stop()
 	return runAgent(ctx, stdio, g, logger, dir, id, build, nil, nil, nil)
 }

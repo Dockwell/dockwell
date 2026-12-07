@@ -24,9 +24,10 @@ const settle = 3 * time.Second
 
 var executable reclaimer
 
-// Enable allows executable pageout for this standalone agent process.
-func Enable() {
-	executable.enabled.Store(true)
+// Startup enables pageout and limits instruction readahead while the standalone
+// agent starts its services. Call restore before normal work needs readahead.
+func Startup() (restore func()) {
+	return executable.startup(time.Now(), ownMappings, releaseCachedExecutable)
 }
 
 // Executable asks Linux to reclaim read-only pages mapped from this
@@ -51,6 +52,38 @@ type reclaimer struct {
 	mu       sync.Mutex
 	last     time.Time
 	disabled bool
+}
+
+func (r *reclaimer) startup(now time.Time, mappings func() []mapping, releaseCache func()) func() {
+	r.enabled.Store(true)
+	var text []mapping
+	r.reclaim(now, mappings, func(m mapping) error {
+		random, err := randomPageout(m)
+		if random && m.executable {
+			text = append(text, m)
+		}
+		return err
+	})
+	if len(text) != 0 {
+		releaseCache()
+	}
+	return sync.OnceFunc(func() {
+		for _, m := range text {
+			_ = madvise(m, unix.MADV_NORMAL)
+		}
+	})
+}
+
+// Pageout reclaims mapped pages. The remainder of the clean file cache can
+// still seed read-around faults, even with MADV_RANDOM. Release those pages
+// once at startup too. Linux skips pages still mapped by any process.
+func releaseCachedExecutable() {
+	f, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_ = unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED)
 }
 
 // hold counts a transfer. When the last one held ends, it hands later a
@@ -208,14 +241,19 @@ func advise(m mapping) error {
 	if m.executable {
 		return madvise(m, unix.MADV_PAGEOUT)
 	}
-	_ = madvise(m, unix.MADV_RANDOM)
+	_, err := randomPageout(m)
+	return err
+}
+
+func randomPageout(m mapping) (bool, error) {
+	random := madvise(m, unix.MADV_RANDOM) == nil
 	if err := madvise(m, unix.MADV_PAGEOUT); err != nil {
 		// Nothing was reclaimed, so nothing sparse follows: a kernel or
 		// filter that refuses pageout keeps ordinary readahead.
 		_ = madvise(m, unix.MADV_NORMAL)
-		return err
+		return false, err
 	}
-	return nil
+	return random, nil
 }
 
 // madvise is a variable so a test can refuse one piece of advice.

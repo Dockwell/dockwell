@@ -106,6 +106,73 @@ func TestRefusedPageoutKeepsNormalReadahead(t *testing.T) {
 	}
 }
 
+func TestStartupRestoresInstructionReadahead(t *testing.T) {
+	kernel := madvise
+	t.Cleanup(func() { madvise = kernel })
+	type call struct {
+		text   bool
+		advice uintptr
+	}
+	var calls []call
+	madvise = func(m mapping, advice uintptr) error {
+		calls = append(calls, call{m.executable, advice})
+		return nil
+	}
+	mappings := func() []mapping {
+		return []mapping{
+			{start: 0x1000, end: 0x2000, executable: true},
+			{start: 0x2000, end: 0x3000},
+		}
+	}
+	var r reclaimer
+	released := 0
+	restore := r.startup(time.Unix(1, 0), mappings, func() { released = len(calls) })
+	want := []call{
+		{true, unix.MADV_RANDOM},
+		{true, unix.MADV_PAGEOUT},
+		{false, unix.MADV_RANDOM},
+		{false, unix.MADV_PAGEOUT},
+	}
+	if !slices.Equal(calls, want) || released != len(want) {
+		t.Fatalf("startup advice %v, release after %d calls, want %v followed by cache release", calls, released, want)
+	}
+	restore()
+	restore()
+	want = append(want, call{true, unix.MADV_NORMAL})
+	if !slices.Equal(calls, want) {
+		t.Errorf("restored advice %v, want %v", calls, want)
+	}
+}
+
+func TestStartupKeepsCacheIfInstructionReadaheadCannotBeLimited(t *testing.T) {
+	kernel := madvise
+	t.Cleanup(func() { madvise = kernel })
+	for _, refused := range []uintptr{unix.MADV_PAGEOUT, unix.MADV_RANDOM} {
+		var calls []uintptr
+		madvise = func(_ mapping, advice uintptr) error {
+			calls = append(calls, advice)
+			if advice == refused {
+				return unix.EPERM
+			}
+			return nil
+		}
+		var r reclaimer
+		restore := r.startup(time.Unix(1, 0), func() []mapping {
+			return []mapping{{start: 0x1000, end: 0x2000, executable: true}}
+		}, func() {
+			t.Errorf("startup released the file cache with advice %d refused", refused)
+		})
+		restore()
+		want := []uintptr{unix.MADV_RANDOM, unix.MADV_PAGEOUT}
+		if refused == unix.MADV_PAGEOUT {
+			want = append(want, unix.MADV_NORMAL)
+		}
+		if !slices.Equal(calls, want) {
+			t.Errorf("startup with advice %d refused called %v, want %v", refused, calls, want)
+		}
+	}
+}
+
 func TestExecutableMappings(t *testing.T) {
 	const maps = `00400000-00401000 r-xp 00000000 08:02 42 /path/to/dockwell
 00401000-00402000 r--p 00001000 08:02 42 /path/to/dockwell (deleted)

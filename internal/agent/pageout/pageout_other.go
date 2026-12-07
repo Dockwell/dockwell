@@ -4,8 +4,8 @@
 
 package pageout
 
-// Enable is a no-op on systems without Linux MADV_PAGEOUT.
-func Enable() {}
+// Startup is a no-op on systems without Linux MADV_PAGEOUT.
+func Startup() (restore func()) { return func() {} }
 
 // Executable is a no-op on systems without Linux MADV_PAGEOUT.
 func Executable() {}
