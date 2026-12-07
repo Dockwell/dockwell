@@ -109,7 +109,7 @@ func (*Driver) Validate(spec proto.Message) error {
 	if r.GetPort() > 65535 {
 		return fmt.Errorf("a rule's port runs from 1 to 65535, not %d", r.GetPort())
 	}
-	if r.GetPort() == 0 && len(r.GetSources()) == 0 {
+	if r.GetPort() == 0 && len(r.GetSources()) == 0 && r.GetDestination() == "" {
 		return errors.New("a rule needs a port or addresses to cover on every port. Add one")
 	}
 	if r.Action == resourcev1.FirewallAction_FIREWALL_ACTION_UNSPECIFIED {
@@ -126,13 +126,26 @@ func (*Driver) Validate(spec proto.Message) error {
 	default:
 		return errors.New("choose TCP, UDP or all protocols for the firewall rule")
 	}
+	var destination netip.Prefix
+	if r.GetDestination() != "" {
+		var err error
+		destination, err = sourcePrefix(r.GetDestination())
+		if err != nil {
+			return err
+		}
+		r.Destination = destination.String()
+	}
 	sources := make([]string, 0, len(r.GetSources()))
 	for _, s := range r.GetSources() {
 		p, err := sourcePrefix(s)
 		if err != nil {
 			return err
 		}
-		if r.GetPort() == 0 && r.Action == resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW && p.Bits() == 0 {
+		if destination.IsValid() && destination.Addr().Is4() != p.Addr().Is4() {
+			return errors.New("a rule's source and destination must use the same IP family")
+		}
+		if r.GetPort() == 0 && r.Action == resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW && p.Bits() == 0 &&
+			(!destination.IsValid() || destination.Bits() == 0) {
 			return errors.New("this range allows every address on every matching port. Narrow the range or turn off deny everything else")
 		}
 		sources = append(sources, p.String())
@@ -222,6 +235,7 @@ func narrows(was, r *resourcev1.FirewallRule) bool {
 		return false
 	}
 	if r == nil || r.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_DENY ||
+		r.GetDestination() != "" && r.GetDestination() != was.GetDestination() ||
 		r.GetPort() != 0 && r.GetPort() != was.GetPort() ||
 		(r.GetPort() != 0 || r.GetProtocol() != resourcev1.Protocol_PROTOCOL_UNSPECIFIED) && r.GetProtocol() != was.GetProtocol() {
 		return true

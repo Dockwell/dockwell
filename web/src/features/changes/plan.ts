@@ -317,7 +317,10 @@ export function diffResources(
         const route = routes.get(id);
         return route && routeDomain(route, side);
       },
-      changes: resource.changes,
+      changes:
+        kind === "firewall.policy"
+          ? resource.changes.filter((field) => field.path !== "ufw_evidence")
+          : resource.changes,
       scheduleZone: resource.updateSchedule?.serverTimeZone,
       hostAccess: resource.hostAccess,
       keptPaths: [...new Set(steps.flatMap((s) => s.keptPaths))],

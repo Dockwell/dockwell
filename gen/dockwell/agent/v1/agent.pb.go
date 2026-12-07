@@ -2511,7 +2511,9 @@ type Hello struct {
 	ManagesFirewall bool `protobuf:"varint,451,opt,name=manages_firewall,json=managesFirewall,proto3" json:"manages_firewall,omitempty"`
 	// True when the Docker guard leaves UDP open unless requested.
 	GuardsDockerUdp bool `protobuf:"varint,452,opt,name=guards_docker_udp,json=guardsDockerUdp,proto3" json:"guards_docker_udp,omitempty"`
-	ArchivesFiles   bool `protobuf:"varint,420,opt,name=archives_files,json=archivesFiles,proto3" json:"archives_files,omitempty"`
+	// True when the agent understands ufw ownership and host-input destinations.
+	TakesOverUfw  bool `protobuf:"varint,453,opt,name=takes_over_ufw,json=takesOverUfw,proto3" json:"takes_over_ufw,omitempty"`
+	ArchivesFiles bool `protobuf:"varint,420,opt,name=archives_files,json=archivesFiles,proto3" json:"archives_files,omitempty"`
 	// File access, size and search, URL downloads and host terminal directories.
 	FilesRest bool `protobuf:"varint,490,opt,name=files_rest,json=filesRest,proto3" json:"files_rest,omitempty"`
 	// True when the agent reads live sockets and process details (430 to 439).
@@ -3063,6 +3065,13 @@ func (x *Hello) GetManagesFirewall() bool {
 func (x *Hello) GetGuardsDockerUdp() bool {
 	if x != nil {
 		return x.GuardsDockerUdp
+	}
+	return false
+}
+
+func (x *Hello) GetTakesOverUfw() bool {
+	if x != nil {
+		return x.TakesOverUfw
 	}
 	return false
 }
@@ -28036,7 +28045,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\x82\x1d\n" +
+	"\bDraining\"\xa9\x1d\n" +
 	"\x05Hello\x12\"\n" +
 	"\ffleet_images\x18\xc4\x04 \x01(\bR\vfleetImages\x12,\n" +
 	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
@@ -28109,7 +28118,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vmanages_ssh\x18\xbe\x03 \x01(\bR\n" +
 	"managesSsh\x12*\n" +
 	"\x10manages_firewall\x18\xc3\x03 \x01(\bR\x0fmanagesFirewall\x12+\n" +
-	"\x11guards_docker_udp\x18\xc4\x03 \x01(\bR\x0fguardsDockerUdp\x12&\n" +
+	"\x11guards_docker_udp\x18\xc4\x03 \x01(\bR\x0fguardsDockerUdp\x12%\n" +
+	"\x0etakes_over_ufw\x18\xc5\x03 \x01(\bR\ftakesOverUfw\x12&\n" +
 	"\x0earchives_files\x18\xa4\x03 \x01(\bR\rarchivesFiles\x12\x1e\n" +
 	"\n" +
 	"files_rest\x18\xea\x03 \x01(\bR\tfilesRest\x12$\n" +

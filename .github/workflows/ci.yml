@@ -338,6 +338,7 @@ jobs:
           grep -q '^--- PASS: TestReviewedImagePushOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestAptAutomaticUpdateScheduleOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDNFAutomaticUpdateScheduleOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestUFWTakeoverOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestABridgeMovesOutOfTheFleetRangeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for test in TestSQLReplicasStreamAndFenceOnRealDocker TestKeyValueReplicasStreamAndFenceOnRealDocker; do

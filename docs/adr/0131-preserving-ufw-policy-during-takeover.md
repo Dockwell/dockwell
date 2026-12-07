@@ -52,14 +52,15 @@ survive the overlap, the switch and a failed switch followed by rollback.
 
 ## Consequences
 
-Dockwell continues to show ufw as an independent firewall until the live
-checks and cutover are implemented. This record allocates no protocol numbers.
+Eligible ufw rulesets can be taken over as one access change. Other rulesets
+stay read-only with the first setting, rule or filter path that blocks the
+change.
 
 ## Allow-only first slice
 
 [Issue #1070](https://github.com/Dockwell/dockwell/issues/1070) tracks the
-first slice. Admit only host-input TCP and UDP port allows with equivalent
-address, interface and IP-family matches. Check the live IPv4 and IPv6
+first slice. Admit only host-input allows the firewall resource can express,
+with equivalent protocol, address and IP-family matches. Check the live IPv4 and IPv6
 rules against the installed package's stock before and after chains, with
 IPv6 coverage matching ufw's configuration. Require inbound deny, outgoing
 allow and routed deny or disabled. An allow-only sequence has the same
@@ -68,8 +69,48 @@ such as mDNS and UPnP and leaves existing Docker-published ports and routed
 traffic with the same policy. Refuse on any difference, naming the rule,
 exception or path that cannot be kept, and use the cutover proof above.
 
+Dockwell compares the live iptables-nft IPv4 and IPv6 filter chains with the
+package's stock before and after chains and the saved rules. The translated
+filter retains incoming deny or reject, outgoing allow, routed deny and the
+stock exceptions. If ufw's IPv6 setting is off, the kernel's loopback-only
+IPv6 policy must match. A numeric app profile is imported only when its
+displayed selectors agree with both its live and saved rules. The plan uses
+host-input `firewall.rule` revisions, with source and destination prefixes and
+the port and protocol. An IPv4 and IPv6 pair can share one rule. Source ports,
+port ranges, interface matches and per-rule logging still need other model
+fields or behavior.
+
+Ordinary Dockwell default deny also filters Docker's translated ports. An ufw
+takeover uses the translated ufw host and forwarding paths and gives its
+imported rules no effect on Docker forwarding. Docker's iptables backend can
+accept a packet through a jump in the shared FORWARD chain ahead of ufw's drop.
+An independent filter at the same hook cannot preserve that exception by
+adding a second default drop. The first slice refuses shared Docker chains,
+other kernel firewall tables and servers with an existing Dockwell firewall
+or managed SSH settings. These paths stay active under their current owners.
+Adding Docker later does not grant an exception to the preserved forwarding
+policy. A new firewall manager or Docker chain must also be resolved before
+undo can restore ufw's shared base chains.
+
+The agent checks SSH's actual listeners and whether a new connection can
+reach every SSH port. The last step loads and reads back the replacement.
+When you select **Keep**, it checks the live evidence again and disables ufw
+with its own tool. The package and its rules stay on disk. The access claim
+prevents concurrent Dockwell changes, and the switch journal and boot and
+timer fallback files keep an equivalent filter available during interruption.
+Recovery restores ufw before removing the replacement. Undo uses the same
+revision path and keeps the replacement loaded until the original ufw policy
+is active. Saved ufw edits during the managed period make undo refuse rather
+than restore a different policy.
+
+Protocol additions are `FirewallTool.ufw_takeover` (14),
+`FirewallPolicy.ufw_evidence` (4), `FirewallRule.destination` (6) and
+`Hello.takes_over_ufw` (453). A control plane checks this capability before
+sending an ownership change or a destination match to an agent.
+
 For a later slice, extend `dockwell.resource.v1alpha1.FirewallRule` with
-explicit host-input scope and an evaluation priority. Use those fields to
+explicit host-input scope for rules without a destination and an evaluation
+priority. Use those fields to
 preserve ufw's first-match order for allows and denies without applying
 host-input rules to Docker forwarding. Keep the same live checks for
 defaults and stock exceptions.

@@ -2015,6 +2015,9 @@ export function useAsides(plan: Plan | undefined): Notice[] {
   const image = plan?.intent?.image ?? "";
   for (const [i, note] of (plan?.notes ?? []).entries()) {
     const name = note.resource?.name ?? "";
+    if (note.reason === "ufw_takeover") {
+      out.push({ key: `ufw-takeover-${i}`, title: t`Your ufw rules stay on disk for undo.` });
+    }
     if (note.reason === "route_check") {
       const domain = note.names[0];
       out.push({

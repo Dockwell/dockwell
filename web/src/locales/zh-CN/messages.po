@@ -2581,6 +2581,9 @@ msgstr "在 {server} 上停止 {what}"
 msgid "Switch {count} websites to PHP {php}"
 msgstr "将 {count} 个网站切换到 PHP {php}"
 
+msgid "Take over ufw on {name}"
+msgstr "接管 {name} 上的 ufw 规则"
+
 msgid "Turn on HTTPS for {domain}"
 msgstr "为 {domain} 开启 HTTPS"
 
@@ -13718,6 +13721,9 @@ msgstr "当前镜像索引摘要"
 msgid "Destroys data"
 msgstr "会销毁数据"
 
+msgid "Disable ufw when you select Keep"
+msgstr "选择「保留」后停用 ufw"
+
 msgid "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 msgstr "Docker 会重启，期间容器保持运行：这是补丁版本，且已开启 live-restore"
 
@@ -13735,6 +13741,9 @@ msgstr "从 <1>{name}</1> 单独转储 <0>{0}</0>，不停止任何服务"
 
 msgid "Dump {databases} alone from <0>{name}</0>, each as a backup of its own, with nothing stopped"
 msgstr "从 <0>{name}</0> 分别单独转储 {databases}，各自作为一份备份，不停止任何服务"
+
+msgid "Enable ufw before removing the imported rules"
+msgstr "先启用 ufw，再移除导入的规则"
 
 msgid "From <0>{subnet}</0> to a free subnet. Connections over it drop while its containers come off and go back on, and the running ones restart with new addresses"
 msgstr "从 <0>{subnet}</0> 移到一个空闲子网。容器断开再重新接入期间，经由它的连接会中断，运行中的容器会以新地址重启"
@@ -14392,6 +14401,9 @@ msgstr "<0>{source}</0>，只读"
 
 msgid "A certificate on the server"
 msgstr "服务器上的证书"
+
+msgid "Destination address"
+msgstr "目标地址"
 
 msgid "Dockwell's own tunnel"
 msgstr "Dockwell 自己的隧道"
@@ -15772,6 +15784,9 @@ msgstr "你选择了不备份。撤销会恢复旧版本，但不会恢复新版
 
 msgid "You confirm this change with your passkey."
 msgstr "请使用通行密钥确认此更改。"
+
+msgid "Your ufw rules stay on disk for undo."
+msgstr "原有的 ufw 规则仍保存在磁盘上，可通过撤销恢复。"
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban 会计入本次变更应用前不久的失败，所以变更一应用就可能封禁。"
@@ -25317,6 +25332,9 @@ msgstr "不是由 ufw、firewalld 或 Docker 创建的规则。其中任何一�
 msgid "Stop guarding Docker ports on {name}"
 msgstr "停止保护 {name} 上的 Docker 端口"
 
+msgid "Take these over"
+msgstr "接管这些规则"
+
 #. placeholder {0}: server.name
 msgid "The agent on {0} is older than the control plane, so it can't read the firewall."
 msgstr "{0} 上的代理版本低于控制平面，因此无法读取防火墙。"
@@ -25364,6 +25382,10 @@ msgstr "nftables 表 {0}"
 
 msgid "ufw"
 msgstr "ufw"
+
+#. placeholder {0}: sentence(new Error(takeover.blockedBy))
+msgid "ufw stays read-only. {0}"
+msgstr "ufw 规则仍为只读。{0}"
 
 #. placeholder {0}: listening.length
 #. placeholder {0}: ports.length
@@ -25535,6 +25557,9 @@ msgstr "此范围涵盖你的当前地址。请选择不含你的地址的来源
 
 msgid "Use my address"
 msgstr "使用我的地址"
+
+msgid "Uses the policy imported from ufw."
+msgstr "沿用从 ufw 导入的防火墙策略。"
 
 msgid "Waiting for Keep"
 msgstr "等待保留"

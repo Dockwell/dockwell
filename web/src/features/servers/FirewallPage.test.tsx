@@ -87,6 +87,58 @@ afterEach(() => {
 });
 
 describe("a server's Firewall tab", () => {
+  it("offers a revision for the reviewed ufw rules and policy", async () => {
+    const evidence = "a".repeat(64);
+    const proposeChange = vi.fn((_change: ProposeChangeRequest) => {
+      throw new Error("Plan captured");
+    });
+    await renderFirewall(
+      {
+        tools: [
+          {
+            ...ufw,
+            ufwTakeover: {
+              evidence,
+              rules: [
+                {
+                  name: "ufw-001",
+                  rule: { port: 2222, action: FirewallAction.ALLOW, protocol: Protocol.TCP, sources: ["192.0.2.0/24"] },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      hz1,
+      { changes: { proposeChange } },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Take these over" }));
+    await waitFor(() => expect(proposeChange).toHaveBeenCalledOnce());
+    const asked = proposeChange.mock.calls[0]?.[0];
+    expect(asked?.summary).toBe("Take over ufw on hz-1");
+    expect(asked?.edits).toMatchObject([
+      {
+        resource: { kind: "firewall.rule", scope: "srv_1", name: "ufw-001" },
+        mustCreate: true,
+        spec: { kind: { case: "firewallRule", value: { port: 2222, sources: ["192.0.2.0/24"] } } },
+      },
+      {
+        resource: { kind: "firewall.policy", scope: "srv_1", name: "default" },
+        spec: { kind: { case: "firewallPolicy", value: { denyEverythingElse: true, ufwEvidence: evidence } } },
+      },
+    ]);
+  });
+
+  it("keeps ufw read-only and names the rule that blocks takeover", async () => {
+    await renderFirewall({
+      tools: [{ ...ufw, ufwTakeover: { blockedBy: "ufw rule 2 (22/tcp LIMIT IN Anywhere) limits connections" } }],
+    });
+    const panel = await screen.findByRole("region", { name: "ufw" });
+    expect(panel).toHaveTextContent("ufw stays read-only.");
+    expect(panel).toHaveTextContent("22/tcp LIMIT IN Anywhere");
+    expect(within(panel).queryByRole("button", { name: "Take these over" })).toBeNull();
+  });
+
   it("lists the firewall already there, read-only, with its default, its rules as ufw says them, and what uses each", async () => {
     const withShop = {
       ...ufw,
@@ -106,6 +158,7 @@ describe("a server's Firewall tab", () => {
     );
     const panel = await screen.findByRole("region", { name: "ufw" });
     expect(panel).toHaveTextContent("On · read-only, as Dockwell didn't make it");
+    expect(within(panel).queryByRole("button", { name: "Take these over" })).toBeNull();
     expect(panel).toHaveTextContent("It drops what no rule lets in.");
     expect(
       within(panel)

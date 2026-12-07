@@ -2581,6 +2581,9 @@ msgstr "Stop {what} on {server}"
 msgid "Switch {count} websites to PHP {php}"
 msgstr "Switch {count} websites to PHP {php}"
 
+msgid "Take over ufw on {name}"
+msgstr "Take over ufw on {name}"
+
 msgid "Turn on HTTPS for {domain}"
 msgstr "Turn on HTTPS for {domain}"
 
@@ -13718,6 +13721,9 @@ msgstr "Current registry index digest"
 msgid "Destroys data"
 msgstr "Destroys data"
 
+msgid "Disable ufw when you select Keep"
+msgstr "Disable ufw when you select Keep"
+
 msgid "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 msgstr "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 
@@ -13735,6 +13741,9 @@ msgstr "Dump <0>{0}</0> alone from <1>{name}</1>, with nothing stopped"
 
 msgid "Dump {databases} alone from <0>{name}</0>, each as a backup of its own, with nothing stopped"
 msgstr "Dump {databases} alone from <0>{name}</0>, each as a backup of its own, with nothing stopped"
+
+msgid "Enable ufw before removing the imported rules"
+msgstr "Enable ufw before removing the imported rules"
 
 msgid "From <0>{subnet}</0> to a free subnet. Connections over it drop while its containers come off and go back on, and the running ones restart with new addresses"
 msgstr "From <0>{subnet}</0> to a free subnet. Connections over it drop while its containers come off and go back on, and the running ones restart with new addresses"
@@ -14392,6 +14401,9 @@ msgstr "<0>{source}</0>, read-only"
 
 msgid "A certificate on the server"
 msgstr "A certificate on the server"
+
+msgid "Destination address"
+msgstr "Destination address"
 
 msgid "Dockwell's own tunnel"
 msgstr "Dockwell's own tunnel"
@@ -15772,6 +15784,9 @@ msgstr "You asked for none. Undoing this puts the old version back, but not what
 
 msgid "You confirm this change with your passkey."
 msgstr "You confirm this change with your passkey."
+
+msgid "Your ufw rules stay on disk for undo."
+msgstr "Your ufw rules stay on disk for undo."
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban counts the failures from just before this applies, so a ban can land as it does."
@@ -25317,6 +25332,9 @@ msgstr "Rules ufw, firewalld and Docker didn't make. A drop in any of them wins,
 msgid "Stop guarding Docker ports on {name}"
 msgstr "Stop guarding Docker ports on {name}"
 
+msgid "Take these over"
+msgstr "Take these over"
+
 #. placeholder {0}: server.name
 msgid "The agent on {0} is older than the control plane, so it can't read the firewall."
 msgstr "The agent on {0} is older than the control plane, so it can't read the firewall."
@@ -25364,6 +25382,10 @@ msgstr "nftables table {0}"
 
 msgid "ufw"
 msgstr "ufw"
+
+#. placeholder {0}: sentence(new Error(takeover.blockedBy))
+msgid "ufw stays read-only. {0}"
+msgstr "ufw stays read-only. {0}"
 
 #. placeholder {0}: listening.length
 #. placeholder {0}: ports.length
@@ -25535,6 +25557,9 @@ msgstr "This range covers your current address. Choose a source that leaves your
 
 msgid "Use my address"
 msgstr "Use my address"
+
+msgid "Uses the policy imported from ufw."
+msgstr "Uses the policy imported from ufw."
 
 msgid "Waiting for Keep"
 msgstr "Waiting for Keep"

@@ -471,6 +471,8 @@ function StepRow({
     );
   }
   const name = step.resource?.name ?? step.resourceId;
+  const ufw =
+    step.resource?.kind === "firewall.policy" ? step.changes.find((field) => field.path === "ufw_evidence") : undefined;
   const look = live ? words.step(live.state) : undefined;
   const planning = !live;
   const stepDown = step.downtime ? Number(step.downtime.seconds) * 1000 + step.downtime.nanos / 1e6 : 0;
@@ -503,6 +505,12 @@ function StepRow({
         <span className="plan-step-line">
           {activity !== "" ? (
             <span className="plan-step-activity">{activity}</span>
+          ) : ufw ? (
+            ufw.to ? (
+              t`Disable ufw when you select Keep`
+            ) : (
+              t`Enable ufw before removing the imported rules`
+            )
           ) : intent ? (
             <MachineWords>{words.intent(intent, tenseOf(live?.state))}</MachineWords>
           ) : step.provider ? (

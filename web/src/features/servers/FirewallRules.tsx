@@ -411,13 +411,19 @@ export function DockwellRules({
       />
       {fileError ? <Callout tone="critical">{fileError}</Callout> : null}
       <div className="firewall-policy">
-        <Switch
-          checked={policyWaits ? !denies : denies}
-          onChange={setPolicy}
-          disabled={waiting !== ""}
-          label={policyWaits ? t`Deny everything else, waiting for Keep` : t`Deny everything else`}
-          description={t`Drops what no rule lets in. Connections already open, SSH from where people come in now, and on the control server its own ports, stay let in.`}
-        />
+        {table?.policy?.ufwEvidence ? (
+          <p>
+            <Trans>Uses the policy imported from ufw.</Trans>
+          </p>
+        ) : (
+          <Switch
+            checked={policyWaits ? !denies : denies}
+            onChange={setPolicy}
+            disabled={waiting !== ""}
+            label={policyWaits ? t`Deny everything else, waiting for Keep` : t`Deny everything else`}
+            description={t`Drops what no rule lets in. Connections already open, SSH from where people come in now, and on the control server its own ports, stay let in.`}
+          />
+        )}
       </div>
       {waiting ? (
         <p className="firewall-note">
@@ -637,6 +643,7 @@ function RuleSheet({
   );
   const [port, setPort] = useState(rule?.port ? String(rule.port) : "");
   const [from, setFrom] = useState(rule?.sources.join(", ") ?? "");
+  const [destination, setDestination] = useState(rule?.destination ?? "");
   const [note, setNote] = useState(rule?.comment ?? "");
   const [error, setError] = useState<string>();
   const user = usePortUser(server, fw);
@@ -664,7 +671,7 @@ function RuleSheet({
       return;
     }
     const sources = listed;
-    if (!n && sources.length === 0) {
+    if (!n && sources.length === 0 && !destination.trim()) {
       setError(t`Enter an address or range, or choose a port.`);
       return;
     }
@@ -686,6 +693,7 @@ function RuleSheet({
               portProtocol === "udp" ? Protocol.UDP : portProtocol === "tcp" ? Protocol.TCP : Protocol.UNSPECIFIED,
             port: n,
             sources,
+            destination: destination.trim(),
             comment: note.trim(),
           },
         },
@@ -809,6 +817,17 @@ function RuleSheet({
           placeholder={t`Office VPN`}
           onChange={(e) => setNote(e.target.value)}
         />
+        {rule?.destination ? (
+          <TextField
+            label={t`Destination address`}
+            value={destination}
+            mono
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(event) => setDestination(event.target.value)}
+          />
+        ) : null}
       </form>
     </Sheet>
   );

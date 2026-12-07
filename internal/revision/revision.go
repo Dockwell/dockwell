@@ -3377,6 +3377,11 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	if err != nil {
 		return nil, err
 	}
+	ufwNotes, err := reviewUFW(items, with.reverts != "")
+	if err != nil {
+		return nil, err
+	}
+	lossNotes = append(lossNotes, ufwNotes...)
 	removal := with.removal
 	// Which certificate's key a route proven by DNS takes where, read once (ADR 0088).
 	var keys *keyContext
@@ -3712,6 +3717,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			}
 		}
 		steps = e.deletesBeforeMoves(e.insideGoesAfter(order(steps), its), its)
+		orderUFWSteps(steps, its)
 		for i := range steps {
 			s := &steps[i]
 			// The fingerprint covers what an install installs, so a person never
@@ -5495,6 +5501,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		slices.SortStableFunc(builds, func(a, b queued) int { return waveOf(a) - waveOf(b) })
 	}
 	queue := accessBetween(e, plan, builds, deletes, func(q queued) (string, resource.Kind) { return q.server, q.step.Ref.Kind })
+	if slices.ContainsFunc(items, func(it item) bool { return ufwOrder(&it) != 0 }) {
+		slices.SortStableFunc(queue, func(a, b queued) int {
+			return cmp.Compare(ufwOrder(byRef[a.step.Ref]), ufwOrder(byRef[b.step.Ref]))
+		})
+	}
 	slices.SortStableFunc(queue, func(a, b queued) int {
 		replicaCleanup := func(q queued) int {
 			if q.step.Ref.Kind == pgreplica.Kind {

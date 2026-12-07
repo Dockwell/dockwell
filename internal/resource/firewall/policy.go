@@ -4,6 +4,7 @@ package firewall
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -80,6 +81,12 @@ func (*PolicyDriver) CheckName(name string) error {
 // Validate checks that the UDP option belongs to an enabled Docker guard.
 func (*PolicyDriver) Validate(spec proto.Message) error {
 	p := spec.(*resourcev1.FirewallPolicy)
+	if evidence := p.GetUfwEvidence(); evidence != "" {
+		if _, err := hex.DecodeString(evidence); len(evidence) != 64 || err != nil ||
+			!p.GetDenyEverythingElse() || p.GetGuardDockerPorts() || p.GetGuardDockerUdp() {
+			return errors.New("ufw takeover requires its reviewed policy")
+		}
+	}
 	if p.GetGuardDockerUdp() && !p.GetGuardDockerPorts() {
 		return errors.New("guarding Docker UDP ports requires the Docker guard. Turn the guard on first")
 	}

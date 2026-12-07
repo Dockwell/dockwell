@@ -58,11 +58,15 @@ type Rule struct {
 	Ports []uint16
 	// Sources are where it covers traffic from. Empty is anywhere.
 	Sources []netip.Prefix
+	// Destination limits a rule to an address or range on the host.
+	Destination netip.Prefix `json:",omitzero"`
 }
 
 // Table is what inet dockwell holds, beyond what keeps the server reachable,
 // which every table holds first.
 type Table struct {
+	// UFW preserves the old input, output and forward paths after a takeover.
+	UFW *UFW `json:",omitempty"`
 	// Pins are always allowed, before every rule: SSH from where people come
 	// in now, and on a control server the agent listener and the panel's ports.
 	Pins []Rule
@@ -168,7 +172,7 @@ func (t Table) Validate() error {
 			if r.Protocol != "tcp" && r.Protocol != "udp" && (r.Protocol != "" || len(r.Ports) != 0) {
 				return fmt.Errorf("rule %s is for %q, and a rule is for tcp or udp", r.Name, r.Protocol)
 			}
-			if (len(r.Ports) == 0 && len(r.Sources) == 0) || slices.Contains(r.Ports, 0) {
+			if (len(r.Ports) == 0 && len(r.Sources) == 0 && !r.Destination.IsValid()) || slices.Contains(r.Ports, 0) {
 				return fmt.Errorf("rule %s covers no port, or port 0: give it ports from 1 to 65535", r.Name)
 			}
 			for _, p := range r.Sources {
@@ -192,6 +196,11 @@ func (t Table) Script() (string, error) {
 	fmt.Fprintf(&b, "table %s %s {}\n", Family, Name)
 	fmt.Fprintf(&b, "delete table %s %s\n", Family, Name)
 	fmt.Fprintf(&b, "table %s %s {\n", Family, Name)
+	if t.UFW != nil {
+		t.ufwScript(&b)
+		b.WriteString("}\n")
+		return b.String(), nil
+	}
 
 	// What listens on the host, and what Docker's proxy accepts.
 	b.WriteString("\tchain input {\n")
@@ -223,7 +232,7 @@ func (t Table) Script() (string, error) {
 	if ifs := t.dockerSet(); ifs != "" {
 		fmt.Fprintf(&b, "\t\tiifname %s accept\n", ifs)
 	}
-	t.rules(&b, inputMatch, t.DenyRest)
+	t.rules(&b, inputMatch, t.DenyRest, false)
 	b.WriteString("\t}\n")
 
 	// Ports Docker publishes: traffic Docker translated, arriving from outside
@@ -246,7 +255,7 @@ func (t Table) Script() (string, error) {
 	for _, pin := range t.DockerPins {
 		writeRule(&b, pin, publishedMatch, "accept")
 	}
-	t.rules(&b, publishedMatch, t.DenyRest)
+	t.rules(&b, publishedMatch, t.DenyRest, true)
 	if t.GuardDockerPorts && !t.DenyRest {
 		if !t.GuardDockerUDP {
 			b.WriteString("\t\tmeta l4proto != udp ")
@@ -267,15 +276,19 @@ func DeleteScript() string {
 
 // rules writes the pins, allows, denies and policy, in that order, each line
 // matching ports as match says.
-func (t Table) rules(b *strings.Builder, match func(Rule) string, denyRest bool) {
+func (t Table) rules(b *strings.Builder, match func(Rule) string, denyRest, forwarded bool) {
 	for _, r := range t.Pins {
 		writeRule(b, r, match, "accept")
 	}
 	for _, r := range t.Allows {
-		writeRule(b, r, match, "accept")
+		if !forwarded || !r.Destination.IsValid() {
+			writeRule(b, r, match, "accept")
+		}
 	}
 	for _, r := range t.Denies {
-		writeRule(b, r, match, "drop")
+		if !forwarded || !r.Destination.IsValid() {
+			writeRule(b, r, match, "drop")
+		}
 	}
 	if denyRest {
 		b.WriteString("\t\tdrop comment \"policy deny everything else\"\n")
@@ -327,10 +340,18 @@ func writeRule(b *strings.Builder, r Rule, match func(Rule) string, verdict stri
 
 // inputMatch matches a rule's ports as the host receives them.
 func inputMatch(r Rule) string {
-	if len(r.Ports) == 0 {
-		return protocolMatch(r)
+	var destination string
+	if r.Destination.IsValid() {
+		family := "ip6"
+		if r.Destination.Addr().Is4() {
+			family = "ip"
+		}
+		destination = fmt.Sprintf("%s daddr %s ", family, r.Destination)
 	}
-	return fmt.Sprintf("%s dport %s ", r.Protocol, set(ports(r.Ports)))
+	if len(r.Ports) == 0 {
+		return destination + protocolMatch(r)
+	}
+	return fmt.Sprintf("%s%s dport %s ", destination, r.Protocol, set(ports(r.Ports)))
 }
 
 // publishedMatch matches a rule's ports as the port traffic arrived on, before

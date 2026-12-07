@@ -465,6 +465,9 @@ message FirewallRule {
   repeated string sources = 4;
   // Why the rule exists, shown next to it.
   string comment = 5;
+  // Destination address or CIDR for a rule on host input. Empty means every
+  // destination. A destination rule does not match Docker forwarding.
+  string destination = 6;
 }
 
 // FirewallPolicy is what a server's firewall does with inbound traffic no rule
@@ -481,6 +484,9 @@ message FirewallPolicy {
   bool guard_docker_ports = 2;
   // Include published UDP ports in the Docker guard.
   bool guard_docker_udp = 3;
+  // A reviewed ufw policy. The agent checks this against the live policy
+  // and uses its host-input defaults and exceptions during takeover.
+  string ufw_evidence = 4;
 }
 
 // Jail is one of fail2ban's jails on a server, as Dockwell writes it in

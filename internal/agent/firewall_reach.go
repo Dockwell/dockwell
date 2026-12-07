@@ -223,6 +223,12 @@ func dockwellReach(l *dockwellv1.HostListener, t *nftables.Table, family int) re
 		if r.Protocol != "" && r.Protocol != l.GetProtocol() || len(r.Ports) > 0 && !slices.Contains(r.Ports, uint16(l.GetPort())) { //nolint:gosec // a port
 			return false, nil, false
 		}
+		if r.Destination.IsValid() {
+			addr, err := netip.ParseAddr(l.GetAddress())
+			if err != nil || !ufwDestinationCovers(r.Destination.String(), addr) {
+				return false, nil, false
+			}
+		}
 		if len(r.Sources) == 0 {
 			return true, nil, true
 		}
@@ -234,6 +240,18 @@ func dockwellReach(l *dockwellv1.HostListener, t *nftables.Table, family int) re
 		return false, sources, len(sources) > 0
 	}
 	accepts := slices.Concat(t.Pins, t.Allows)
+	if t.UFW != nil {
+		accepts = t.Allows
+		hasInput := slices.ContainsFunc(t.UFW.Chains, func(c nftables.UFWChain) bool {
+			return c.User && strings.HasPrefix(c.Name, "v"+strconv.Itoa(family)+"_")
+		})
+		if !hasInput {
+			return reached{reach: dockwellv1.ListenerReach_LISTENER_REACH_CLOSED, by: by}
+		}
+		if ufwBuiltIn(l, family) {
+			return reached{reach: dockwellv1.ListenerReach_LISTENER_REACH_SOME, by: by, reason: dockwellv1.ListenerReachReason_LISTENER_REACH_REASON_BUILT_IN}
+		}
+	}
 	for _, r := range accepts {
 		anywhere, sources, covers := matches(r)
 		switch {

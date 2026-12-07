@@ -26250,6 +26250,11 @@ components:
                 guardDockerUdp:
                     type: boolean
                     description: Include published UDP ports in the Docker guard.
+                ufwEvidence:
+                    type: string
+                    description: |-
+                        A reviewed ufw policy. The agent checks this against the live policy
+                         and uses its host-input defaults and exceptions during takeover.
             description: |-
                 FirewallPolicy is what a server's firewall does with inbound traffic no rule
                  lets in, kind "firewall.policy", named "default", one for each server.
@@ -26290,6 +26295,11 @@ components:
                 comment:
                     type: string
                     description: Why the rule exists, shown next to it.
+                destination:
+                    type: string
+                    description: |-
+                        Destination address or CIDR for a rule on host input. Empty means every
+                         destination. A destination rule does not match Docker forwarding.
             description: FirewallRule allows or blocks inbound traffic on a server.
         FirewallSeenRule:
             type: object
@@ -26425,6 +26435,12 @@ components:
                         How many rules its input chain holds. With a policy that drops, or any
                          rule, it may close what listens on the server.
                     format: uint32
+                ufwTakeover:
+                    allOf:
+                        - $ref: '#/components/schemas/UfwTakeover'
+                    description: |-
+                        What was verified for taking over an existing ufw ruleset. Unset on
+                         agents that cannot check takeover.
             description: FirewallTool is one firewall on a server, and what it does.
         FleetRangeConflict:
             type: object
@@ -43669,6 +43685,24 @@ components:
             description: |-
                 Translation is what an entry says in another language than its own, as its
                  catalog writes it (ADR 0083).
+        UfwTakeover:
+            type: object
+            properties:
+                blockedBy:
+                    type: string
+                    description: Why the ruleset cannot be taken over, or empty when
+                        it can.
+                rules:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DockwellFirewallRule'
+                    description: The allow rules as they would appear in a Dockwell
+                        change.
+                evidence:
+                    type: string
+                    description: Identifies the live policy reviewed by the agent.
+            description: UfwTakeover reports the result of checking an existing ufw
+                ruleset.
         Ulimit:
             type: object
             properties:

@@ -393,6 +393,19 @@ message FirewallTool {
   // How many rules its input chain holds. With a policy that drops, or any
   // rule, it may close what listens on the server.
   uint32 input_rules = 13;
+  // What was verified for taking over an existing ufw ruleset. Unset on
+  // agents that cannot check takeover.
+  UfwTakeover ufw_takeover = 14;
+}
+
+// UfwTakeover reports the result of checking an existing ufw ruleset.
+message UfwTakeover {
+  // Why the ruleset cannot be taken over, or empty when it can.
+  string blocked_by = 1;
+  // The allow rules as they would appear in a Dockwell change.
+  repeated DockwellFirewallRule rules = 2;
+  // Identifies the live policy reviewed by the agent.
+  string evidence = 3;
 }
 
 // FirewallVerdict is what a rule, or a firewall's default, does with traffic.

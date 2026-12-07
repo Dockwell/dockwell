@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
 import {
   ChangeService,
   Connection,
+  type EditSchema,
   type FirewallSeenRule,
   FirewallService,
   type FirewallTool,
@@ -318,6 +320,30 @@ function ToolPanel({
   const words = useVerdictWords();
   const ruleTo = useRuleTo();
   const user = usePortUser(server, fw);
+  const sheet = useChangeSheet();
+  const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true });
+  const takeover = tool.kind === FirewallToolKind.UFW ? tool.ufwTakeover : undefined;
+  const evidence = takeover?.evidence ?? "";
+  const takeOver = () => {
+    if (!evidence || !takeover || !mayPlan.allowed) return;
+    const edits: MessageInitShape<typeof EditSchema>[] = takeover.rules.flatMap(({ name, rule }) =>
+      rule
+        ? [
+            {
+              resource: { kind: "firewall.rule", scope: server.id, name },
+              mustCreate: true,
+              spec: { kind: { case: "firewallRule", value: rule } },
+            },
+          ]
+        : [],
+    );
+    edits.push({
+      resource: { kind: "firewall.policy", scope: server.id, name: "default" },
+      spec: { kind: { case: "firewallPolicy", value: { denyEverythingElse: true, ufwEvidence: evidence } } },
+    });
+    const name = server.name;
+    sheet.open({ kind: "propose", summary: t`Take over ufw on ${name}`, edits });
+  };
   const title =
     tool.kind === FirewallToolKind.UFW ? t`ufw` : tool.name ? t`firewalld, zone ${tool.name}` : t`firewalld`;
   const rows: RuleRow[] = tool.rules.map((rule, i) => ({ id: `${i}`, rule }));
@@ -352,7 +378,11 @@ function ToolPanel({
     <Panel
       title={title}
       actions={
-        tool.unreadable ? null : (
+        evidence ? (
+          <Button variant="secondary" size="sm" onClick={takeOver} {...mayPlan.off}>
+            <Trans>Take these over</Trans>
+          </Button>
+        ) : tool.unreadable ? null : (
           <span className="firewall-meta">
             {tool.defaultZone ? t`Default zone · read-only` : t`On · read-only, as Dockwell didn't make it`}
           </span>
@@ -365,6 +395,11 @@ function ToolPanel({
         <p className="firewall-note">{sentence(new Error(tool.unreadable))}</p>
       ) : (
         <>
+          {takeover?.blockedBy ? (
+            <p className="firewall-note">
+              <Trans>ufw stays read-only. {sentence(new Error(takeover.blockedBy))}</Trans>
+            </p>
+          ) : null}
           <p className="firewall-note">
             <ZoneWords tool={tool} /> <DefaultWords tool={tool} />
           </p>
@@ -733,7 +768,9 @@ function PublishedPanel({
       actions={<span className="firewall-meta">{plural(ports.length, { one: "# port", other: "# ports" })}</span>}
       flush
     >
-      {dockwell?.canGuardDockerPorts && (guards || waitingGuard || (publicPort && !dockwellDenies)) ? (
+      {dockwell?.canGuardDockerPorts &&
+      !dockwell.policy?.ufwEvidence &&
+      (guards || waitingGuard || (publicPort && !dockwellDenies)) ? (
         <div className="firewall-policy">
           <Switch
             checked={guardOn}
