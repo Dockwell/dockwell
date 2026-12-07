@@ -3,16 +3,88 @@
 package agent
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/agent/access"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/agent/nftables"
 )
+
+func TestUFWRestoreChecksTheSavedPolicyAgainstLiveSSH(t *testing.T) {
+	lan := netip.MustParseAddr("10.1.2.3")
+	home := netip.MustParseAddr("203.0.113.7")
+	local := netip.MustParseAddr("192.0.2.1")
+	for _, test := range []struct {
+		name  string
+		port  uint16
+		peers []netip.Addr
+		want  string
+	}{
+		{"original peer", 22, []netip.Addr{lan}, ""},
+		{"later peer alongside original", 22, []netip.Addr{lan, home}, "rule later currently allows SSH from 203.0.113.7 on port 22"},
+		{"sshd moved without a current client", 2222, nil, "rule later currently allows SSH on port 2222"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			files := fstest.MapFS{
+				"etc/default/ufw": {Data: []byte("IPV6=no\nMANAGE_BUILTINS=no\n")},
+				"etc/ufw/user.rules": {Data: []byte(
+					"-A ufw-user-input -p tcp -s 10.0.0.0/8 --dport 22 -j ACCEPT\n",
+				)},
+				"proc/net/tcp": {Data: []byte(fmt.Sprintf("header\n0: 00000000:%04X 00000000:0000 0A\n", test.port))},
+			}
+			for _, name := range []string{"ufw.conf", "sysctl.conf", "before.rules", "after.rules", "before6.rules", "after6.rules", "user6.rules"} {
+				files["etc/ufw/"+name] = &fstest.MapFile{}
+				files["usr/share/ufw/iptables/"+name] = &fstest.MapFile{}
+			}
+			pins := access.Pins{SSHPorts: []uint16{test.port}}
+			for _, peer := range test.peers {
+				pins.SSHFrom = append(pins.SSHFrom, netip.PrefixFrom(peer, 32))
+				pins.SSHConnections = append(pins.SSHConnections,
+					access.SSHConnection{Peer: peer, Local: netip.AddrPortFrom(local, test.port)})
+			}
+			f := &fakeTools{outputs: map[string]hosttool.Result{
+				"nft -j -t list ruleset": ok([]byte(`{"nftables":[]}`)),
+				"iptables-legacy-save":   ok(nil),
+				"ip6tables-legacy-save":  ok(nil),
+			}}
+			h := &ufwHost{reader: reader(f, nil), files: files, pins: func(context.Context) (access.Pins, error) { return pins, nil }}
+			hash, _, err := h.config(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			later := &resourcev1.FirewallRule{
+				Action:   resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW,
+				Protocol: resourcev1.Protocol_PROTOCOL_TCP, Port: uint32(test.port),
+			}
+			if test.port == 22 {
+				later.Sources = []string{home.String() + "/32"}
+			}
+			err = h.CheckUFWRestore(t.Context(), &nftables.UFW{Files: hash}, map[string]*resourcev1.FirewallRule{"later": later})
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("restore check = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestUFWBootUnitIsRequiredBeforeNetworking(t *testing.T) {
+	unit := ufwBootContents("/usr/sbin/nft", "/var/lib/dockwell/agent/access")
+	if !strings.Contains(unit, "\nBefore=network-pre.target docker.service\n") {
+		t.Fatalf("unit is not ordered before networking: %s", unit)
+	}
+	if !strings.Contains(unit, "\nRequiredBy=network-pre.target\n") {
+		t.Fatalf("network-pre.target does not require the unit: %s", unit)
+	}
+}
 
 func TestUFWImportChecksWhatWouldBeLost(t *testing.T) {
 	ssh := ufwRowOf("2222/tcp", "ALLOW IN", "Anywhere")

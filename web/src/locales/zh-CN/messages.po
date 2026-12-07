@@ -15785,8 +15785,8 @@ msgstr "你选择了不备份。撤销会恢复旧版本，但不会恢复新版
 msgid "You confirm this change with your passkey."
 msgstr "请使用通行密钥确认此更改。"
 
-msgid "Your ufw rules stay on disk for undo."
-msgstr "原有的 ufw 规则仍保存在磁盘上，可通过撤销恢复。"
+msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
+msgstr "原有的 ufw 规则仍保存在磁盘上，可通过撤销恢复。接管后再安装 Podman、LXD 或 libvirt，其转发流量仍会被阻止。"
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban 会计入本次变更应用前不久的失败，所以变更一应用就可能封禁。"
@@ -33287,8 +33287,41 @@ msgstr "{0, plural, other {切换 # 个网站的 PHP 版本}}"
 msgid "Can't reach the control plane. Check your connection and try again."
 msgstr "无法连接到控制平面。请检查网络后重试。"
 
+msgid "Docker added IPv6 chains that ufw's IPv6-off mode would erase, so Dockwell can't restore ufw. Set ip6tables to false in /etc/docker/daemon.json, restart Docker, and clear any remaining Docker IPv6 chains before trying again."
+msgstr "ufw 在关闭 IPv6 时会清除 Docker 新增的 IPv6 规则链，因此 Dockwell 无法恢复 ufw。请在 /etc/docker/daemon.json 中将 ip6tables 设为 false，重启 Docker 并清除残留的 Docker IPv6 规则链，然后重试。"
+
+msgid "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
+msgstr "Dockwell 无法确认当前的 SSH 访问，因此无法恢复 ufw。请确认 sshd 正在监听，通过 SSH 登录后重试。"
+
+msgid "Rule {rule} currently allows SSH from {address} on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+msgstr "规则 {rule} 当前允许从 {address} 通过端口 {port} 连接 SSH。恢复 ufw 后，该连接将无法重新建立。请使用 ufw 允许的地址和端口登录后重试。"
+
+msgid "Rule {rule} currently allows SSH on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+msgstr "规则 {rule} 当前允许通过端口 {port} 连接 SSH。恢复 ufw 后，该连接将无法重新建立。请使用 ufw 允许的地址和端口登录后重试。"
+
+msgid "The original ufw rules would block SSH from {address} on port {port}. Sign in from an address and port ufw allows, then try again."
+msgstr "原有的 ufw 规则会阻止从 {address} 通过端口 {port} 连接 SSH。请使用 ufw 允许的地址和端口登录后重试。"
+
+msgid "The original ufw rules would block SSH on port {port}. Sign in from an address and port ufw allows, then try again."
+msgstr "原有的 ufw 规则会阻止通过端口 {port} 连接 SSH。请使用 ufw 允许的地址和端口登录后重试。"
+
+msgid "This would narrow SSH access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+msgstr "这会缩小导入的 ufw 策略在端口 {port} 上允许的 SSH 访问范围。请保留一条覆盖相同地址的放行规则。"
+
+msgid "This would narrow control plane access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+msgstr "这会缩小导入的 ufw 策略在端口 {port} 上允许的控制平面访问范围。请保留一条覆盖相同地址的放行规则。"
+
 msgid "Your role doesn't let you do this here. Ask an admin to change your role."
 msgstr "你的角色不能在这里执行此操作。请让管理员更改你的角色。"
+
+msgid "ufw's saved files changed during takeover, so Dockwell can't disable ufw. Review its current rules in a new takeover plan."
+msgstr "ufw 的配置文件在接管期间发生了变化，因此 Dockwell 无法停用 ufw。请在新的接管计划中查看当前规则。"
+
+msgid "ufw's saved files changed since takeover, so ufw can't be restored as it was. Put back the original ufw configuration and try again."
+msgstr "ufw 的配置文件在接管后发生了变化，因此无法恢复原有的 ufw 策略。请恢复原有的 ufw 配置后重试。"
+
+msgid "{rule} would deny TCP port {port}, which is used to reach the control plane. Leave that port out."
+msgstr "规则 {rule} 会拒绝用于连接控制平面的 TCP 端口 {port}。请将该端口排除在规则之外。"
 
 msgid "{count, plural, one {# day} other {# days}}"
 msgstr "{count, plural, other {# 天}}"

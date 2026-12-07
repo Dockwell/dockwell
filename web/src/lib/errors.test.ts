@@ -48,6 +48,24 @@ describe("sentence", () => {
     );
     expect(sentence(new ConnectError("zh-edge isn't connected", Code.Unavailable))).toBe("zh-edge isn't connected.");
   });
+
+  it("words a wrapped ufw restore refusal with its rule, peer and port", () => {
+    expect(
+      said(
+        "can't plan firewall policy: rule home currently allows SSH from 203.0.113.7 on port 22. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again",
+      ),
+    ).toBe(
+      "Rule home currently allows SSH from 203.0.113.7 on port 22. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again.",
+    );
+  });
+
+  it("words the IPv6-off restore refusal with the Docker recovery steps", () => {
+    expect(
+      said(
+        "can't plan firewall policy: ufw's IPv6-off mode would erase the IPv6 chains Docker added, so Dockwell cannot restore ufw",
+      ),
+    ).toContain("Set ip6tables to false in /etc/docker/daemon.json, restart Docker");
+  });
 });
 
 describe("isSessionEnded", () => {

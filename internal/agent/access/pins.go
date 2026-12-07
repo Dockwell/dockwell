@@ -36,6 +36,8 @@ type Pins struct {
 	// request's own address isn't one either: over ssh -L, the panel's requests
 	// come from 127.0.0.1.
 	SSHFrom []netip.Prefix
+	// SSHConnections keep the destination and port each signed-in client used.
+	SSHConnections []SSHConnection
 	// Own are the ports the control plane on this server listens on, for the
 	// panel and its agents, open to anywhere. Empty on a server that joined.
 	Own []uint16
@@ -49,6 +51,12 @@ type Pins struct {
 	// (#850's re-check, N2). UDPRead says they could be read.
 	UDPPorts []uint16
 	UDPRead  bool
+}
+
+// SSHConnection is the reachability an authenticated SSH session used.
+type SSHConnection struct {
+	Peer  netip.Addr
+	Local netip.AddrPort
 }
 
 // Rules are the pins as the table writes them.
@@ -243,6 +251,7 @@ func (r *PinReader) Read(ctx context.Context) (Pins, error) {
 			continue
 		}
 		pins.SSHFrom = appendNew(pins.SSHFrom, netip.PrefixFrom(s.peer.Addr(), s.peer.Addr().BitLen()))
+		pins.SSHConnections = appendNew(pins.SSHConnections, SSHConnection{Peer: s.peer.Addr(), Local: s.local})
 	}
 	slices.Sort(pins.SSHPorts)
 	slices.SortFunc(pins.SSHFrom, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })

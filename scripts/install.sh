@@ -1071,8 +1071,11 @@ uninstall() {
 		[ -x "$BIN" ] || fail "Dockwell's binary is needed to restore ufw. Restore it and run uninstall again."
 		systemctl stop dockwell ||
 			fail "Dockwell must be stopped before restoring ufw. Stop its service and run uninstall again."
-		"$BIN" restore-ufw --data-dir "$DATA" ||
-			fail "Dockwell could not restore ufw. Its replacement firewall stays enabled. Check the message above before uninstalling."
+		if ! "$BIN" restore-ufw --data-dir "$DATA"; then
+			systemctl start dockwell ||
+				fail "Dockwell could not restore ufw or restart its service. Run systemctl start dockwell, follow the ufw recovery instructions above, then retry uninstall."
+			fail "Dockwell could not restore ufw. Dockwell is running again. Follow the ufw recovery instructions above, then retry uninstall."
+		fi
 	fi
 	if [ -f "$UNIT" ]; then
 		found=1

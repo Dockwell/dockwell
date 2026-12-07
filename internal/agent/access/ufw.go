@@ -25,15 +25,12 @@ import (
 // UFWBackend reads the live ufw policy and switches the package's firewall.
 type UFWBackend interface {
 	Inspect(context.Context) (*nftables.UFW, []*dockwellv1.DockwellFirewallRule, error)
+	CheckUFWRestore(context.Context, *nftables.UFW, map[string]*resourcev1.FirewallRule) error
 	SetUFW(context.Context, *nftables.UFW, bool) error
 }
 
 type ufwBoot interface {
 	SetUFWBoot(context.Context, string, bool) error
-}
-
-type ufwRestoreCheck interface {
-	CheckUFWRestore(context.Context, *nftables.UFW) error
 }
 
 // UFWRefusal keeps the diagnostic for logs and plans separate from the fact
@@ -130,10 +127,33 @@ func (m *Manager) readUFW(ctx context.Context, old state, target string) (*nftab
 	return base, rules, err
 }
 
-// Replacing any part of an imported SSH allow must leave its previous match
-// available. The translated ufw chains have no independent SSH pins.
-func (m *Manager) checkUFWSSH(next state, ports []uint16) error {
-	for _, port := range sshPortsOr22(ports) {
+// The translated ufw chains have no independent access pins. Replacing an
+// existing allow must keep its match on SSH and control-plane ports.
+func (m *Manager) checkUFWAccess(next state, pins Pins) error {
+	ssh := sshPortsOr22(pins.SSHPorts)
+	control := slices.Clone(pins.Own)
+	if m.Proxied != nil {
+		control = append(control, m.Proxied()...)
+	}
+	if err := m.checkUFWAllows(next, ssh, "SSH"); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(next.Rules)) {
+		rule := next.Rules[name]
+		if !isDeny(rule) {
+			continue
+		}
+		for _, port := range control {
+			if matchesPort(rule, "tcp", port) {
+				return fmt.Errorf("%s would deny TCP port %d, which is used to reach the control plane. Leave that port out", name, port)
+			}
+		}
+	}
+	return m.checkUFWAllows(next, control, "control plane")
+}
+
+func (m *Manager) checkUFWAllows(next state, ports []uint16, use string) error {
+	for _, port := range ports {
 		for _, prior := range m.confirmed.Rules {
 			if isDeny(prior) || !matchesPort(prior, "tcp", port) {
 				continue
@@ -147,7 +167,7 @@ func (m *Manager) checkUFWSSH(next state, ports []uint16) error {
 				}
 			}
 			if !kept {
-				return fmt.Errorf("this would narrow SSH access on port %d under the imported ufw policy. Keep an allow rule that covers the same addresses", port)
+				return fmt.Errorf("this would narrow %s access on port %d under the imported ufw policy. Keep an allow rule that covers the same addresses", use, port)
 			}
 		}
 	}
@@ -198,6 +218,9 @@ func (m *Manager) switchUFWLocked(ctx context.Context, next confirmedState) erro
 			}
 		}
 		change.Policy = was
+		if err := m.UFW.CheckUFWRestore(ctx, was, m.confirmed.Rules); err != nil {
+			return err
+		}
 	} else {
 		live, rules, err := m.UFW.Inspect(ctx)
 		if err != nil {
@@ -348,6 +371,9 @@ func (m *Manager) RestoreUFWForUninstall(ctx context.Context) error {
 	}
 	if m.UFW == nil {
 		return errors.New("the original ufw filter cannot be restored")
+	}
+	if err := m.UFW.CheckUFWRestore(ctx, original, disk.Rules); err != nil {
+		return err
 	}
 	if err := m.UFW.SetUFW(ctx, original, true); err != nil {
 		return fmt.Errorf("could not restore ufw before uninstalling: %w", err)

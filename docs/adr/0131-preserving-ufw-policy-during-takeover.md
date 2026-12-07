@@ -91,7 +91,8 @@ or managed SSH settings. These paths stay active under their current owners.
 If Docker starts after takeover, Dockwell leaves forwarding to Docker on
 its bridge interfaces. The default `docker0` bridge can appear before the
 agent discovers Docker's networks. Other bridges must be identified by the
-Docker Engine. Non-Docker forwarding still follows the imported policy.
+Docker Engine. Forwarding for Podman, LXD or libvirt installed later stays
+blocked under the imported policy. The takeover plan says so before Keep.
 Undo preserves Docker's iptables-nft forwarding, NAT and raw tables, or its
 independent nftables bridge tables, while restoring ufw. If ufw had IPv6 off and Docker
 has since added shared IPv6 filter chains, Undo reports the configuration
@@ -99,7 +100,10 @@ and cleanup needed before ufw can restore its IPv6-off state. Unrecognized
 shared chains or other firewall managers still block restoration.
 
 The agent checks SSH's actual listeners and whether a new connection can
-reach every SSH port. Later edits must retain the imported SSH allowances.
+reach every SSH port. Later edits must retain the imported allowances on
+SSH and control-plane ports. Undo checks the saved ufw rules against live
+SSH ports and authenticated peers when planning and at Keep. Uninstall
+performs that check before restoring ufw.
 The last step loads and reads back the replacement.
 When you select **Keep**, it checks the live evidence again and disables ufw
 with its own tool. The package and its rules stay on disk. The access claim

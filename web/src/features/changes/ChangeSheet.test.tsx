@@ -96,6 +96,15 @@ afterEach(() => {
 });
 
 describe("the plan sheet", () => {
+  it("discloses the forwarding limit while reviewing a ufw takeover", async () => {
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [create(PlanNoteSchema, { reason: "ufw_takeover" })];
+    renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    await within(sheet).findByText(/Forwarding for Podman, LXD or libvirt installed later stays blocked/);
+  });
+
   it("reviews a plan, applies it, and follows its steps inline", async () => {
     const user = userEvent.setup();
     const watch = feed<WatchChangeResponse>();

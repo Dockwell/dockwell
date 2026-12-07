@@ -132,25 +132,16 @@ func (h *ufwHost) inspect(ctx context.Context, checkSSH bool) (*nftables.UFW, []
 		base.Imported = append(base.Imported, name)
 	}
 	if checkSSH {
-		unreadable := &access.UFWRefusal{
-			Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_SSH,
-			Err:    errors.New("the agent could not identify a live SSH listener"),
+		pins, sockets, err := h.ufwSSHListeners(ctx)
+		if err == nil {
+			err = parsed.checkSSHPorts(pins.SSHPorts)
 		}
-		if h.pins == nil {
-			return nil, nil, unreadable
+		if err == nil {
+			if gap := ufwCoversSSH(live, pins, sockets); gap != nil {
+				err = fmt.Errorf("ufw has no allow for %s", gap.connection())
+			}
 		}
-		pins, err := h.pins(ctx)
-		if err != nil || pins.SSHByConfig || len(pins.SSHPorts) == 0 {
-			return nil, nil, unreadable
-		}
-		if err := parsed.checkSSHPorts(pins.SSHPorts); err != nil {
-			return nil, nil, &access.UFWRefusal{Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_SSH, Err: err}
-		}
-		proc, err := fs.Sub(h.files, "proc")
 		if err != nil {
-			return nil, nil, err
-		}
-		if err := ufwCoversSSH(rules, pins, listeners(proc)); err != nil {
 			return nil, nil, &access.UFWRefusal{Reason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_SSH, Err: err}
 		}
 	}
@@ -332,46 +323,95 @@ func stockUFWUserRule(chain, target, prefix string) bool {
 	return false
 }
 
-func ufwCoversSSH(rules []*dockwellv1.DockwellFirewallRule, pins access.Pins, sockets []*dockwellv1.HostListener) error {
-	for _, port := range pins.SSHPorts {
-		covered := false
-		for _, named := range rules {
-			r := named.GetRule()
-			if r.GetProtocol() == resourcev1.Protocol_PROTOCOL_UDP || r.GetPort() != 0 && r.GetPort() != uint32(port) {
-				continue
-			}
-			if slices.ContainsFunc(sockets, func(socket *dockwellv1.HostListener) bool {
-				if socket.GetPort() != uint32(port) || socket.GetProtocol() != "tcp" {
-					return false
-				}
-				address, err := netip.ParseAddr(socket.GetAddress())
-				if err != nil || !ufwDestinationCovers(r.GetDestination(), address) {
-					return false
-				}
-				anywhere := "::/0"
-				if address.Is4() {
-					anywhere = "0.0.0.0/0"
-				}
-				return len(r.GetSources()) == 0 || slices.Contains(r.GetSources(), anywhere) ||
-					slices.ContainsFunc(pins.SSHFrom, func(peer netip.Prefix) bool {
-						return peer.Addr().Is4() == address.Is4() && slices.ContainsFunc(r.GetSources(), func(source string) bool {
-							return firewall.SourceContains(source, peer.Addr())
-						})
-					})
-			}) {
-				covered = true
-				break
-			}
+func (h *ufwHost) ufwSSHListeners(ctx context.Context) (access.Pins, []*dockwellv1.HostListener, error) {
+	unreadable := errors.New("the agent could not identify a live SSH listener")
+	if h.pins == nil {
+		return access.Pins{}, nil, unreadable
+	}
+	pins, err := h.pins(ctx)
+	if err != nil {
+		return access.Pins{}, nil, err
+	}
+	if pins.SSHByConfig || len(pins.SSHPorts) == 0 {
+		return access.Pins{}, nil, unreadable
+	}
+	proc, err := fs.Sub(h.files, "proc")
+	if err != nil {
+		return access.Pins{}, nil, err
+	}
+	return pins, listeners(proc), nil
+}
+
+type ufwSSHGap struct {
+	port  uint16
+	peer  netip.Addr
+	local netip.Addr
+}
+
+func (g ufwSSHGap) connection() string {
+	if g.peer.IsValid() {
+		return fmt.Sprintf("SSH from %s on port %d", g.peer, g.port)
+	}
+	return fmt.Sprintf("SSH on port %d", g.port)
+}
+
+// ufwCoversSSH checks each signed-in client against its actual destination,
+// then checks for a known way in on every live SSH port.
+func ufwCoversSSH(rules map[ufwPacket]bool, pins access.Pins, sockets []*dockwellv1.HostListener) *ufwSSHGap {
+	covered := map[uint16]bool{}
+	for _, session := range pins.SSHConnections {
+		gap := ufwSSHGap{port: session.Local.Port(), peer: session.Peer, local: session.Local.Addr()}
+		if !gap.coveredBy(rules) {
+			return &gap
 		}
-		if !covered {
-			return fmt.Errorf("ufw has no allow for a known SSH client on port %d", port)
+		covered[gap.port] = true
+	}
+	for _, port := range pins.SSHPorts {
+		if !covered[port] && !ufwSSHPortCovered(rules, port, pins.SSHFrom, sockets) {
+			return &ufwSSHGap{port: port}
 		}
 	}
 	return nil
 }
 
-func ufwDestinationCovers(destination string, address netip.Addr) bool {
-	if destination == "" || firewall.SourceContains(destination, address) && !address.IsUnspecified() {
+func (g ufwSSHGap) coveredBy(rules map[ufwPacket]bool) bool {
+	for rule := range rules {
+		if g.matches(rule) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g ufwSSHGap) matches(rule ufwPacket) bool {
+	return rule.protocol != resourcev1.Protocol_PROTOCOL_UDP && (rule.port == 0 || rule.port == uint32(g.port)) &&
+		rule.source.Addr().Is4() == g.local.Is4() && ufwDestinationCovers(rule.to, g.local) &&
+		(rule.source.Contains(g.peer) || !g.peer.IsValid() && rule.source.Bits() == 0)
+}
+
+func ufwSSHPortCovered(rules map[ufwPacket]bool, port uint16, peers []netip.Prefix, sockets []*dockwellv1.HostListener) bool {
+	for _, socket := range sockets {
+		if socket.GetPort() != uint32(port) || socket.GetProtocol() != "tcp" {
+			continue
+		}
+		local, err := netip.ParseAddr(socket.GetAddress())
+		if err != nil {
+			continue
+		}
+		gap := ufwSSHGap{port: port, local: local}
+		for rule := range rules {
+			if gap.matches(rule) || slices.ContainsFunc(peers, func(peer netip.Prefix) bool {
+				return (ufwSSHGap{port: port, local: local, peer: peer.Addr()}).matches(rule)
+			}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func ufwDestinationCovers(destination netip.Prefix, address netip.Addr) bool {
+	if !destination.IsValid() || destination.Contains(address) && !address.IsUnspecified() {
 		return true
 	}
 	if !address.IsUnspecified() {
@@ -380,8 +420,7 @@ func ufwDestinationCovers(destination string, address netip.Addr) bool {
 	addrs, err := net.InterfaceAddrs()
 	return err == nil && slices.ContainsFunc(addrs, func(a net.Addr) bool {
 		p, err := netip.ParsePrefix(a.String())
-		return err == nil && !p.Addr().IsLoopback() && p.Addr().Is4() == address.Is4() &&
-			firewall.SourceContains(destination, p.Addr())
+		return err == nil && !p.Addr().IsLoopback() && destination.Contains(p.Addr())
 	})
 }
 
@@ -390,7 +429,7 @@ func (h *ufwHost) SetUFW(ctx context.Context, base *nftables.UFW, enable bool) e
 		return nil
 	}
 	if enable {
-		if err := h.CheckUFWRestore(ctx, base); err != nil {
+		if _, err := h.checkUFWRestore(ctx, base); err != nil {
 			return err
 		}
 		checked, _, err := h.inspect(ctx, false)
@@ -423,7 +462,7 @@ func (h *ufwHost) SetUFW(ctx context.Context, base *nftables.UFW, enable bool) e
 		return err
 	}
 	if files != base.Files {
-		return errors.New("the saved ufw configuration changed after the plan")
+		return errors.New("ufw's saved files changed during takeover, so Dockwell cannot disable ufw. Review its current rules in a new takeover plan")
 	}
 	if _, err := h.reader.output(ctx, "ufw", "disable"); err != nil {
 		return fmt.Errorf("could not disable ufw: %w", err)
@@ -434,15 +473,50 @@ func (h *ufwHost) SetUFW(ctx context.Context, base *nftables.UFW, enable bool) e
 	return nil
 }
 
-func (h *ufwHost) CheckUFWRestore(ctx context.Context, base *nftables.UFW) error {
-	files, ipv6, err := h.config(false)
+func (h *ufwHost) CheckUFWRestore(ctx context.Context, base *nftables.UFW, kept map[string]*resourcev1.FirewallRule) error {
+	ipv6, err := h.checkUFWRestore(ctx, base)
 	if err != nil {
 		return err
 	}
-	if files != base.Files {
-		return errors.New("the saved ufw configuration changed after the plan")
+	rules, err := h.readUFWRuleFiles(ipv6)
+	if err != nil {
+		return err
 	}
-	return h.checkUFWRestorePaths(ctx, ipv6)
+	pins, sockets, err := h.ufwSSHListeners(ctx)
+	if err != nil {
+		return fmt.Errorf("live SSH access could not be verified, so Dockwell cannot restore ufw. Check that sshd is listening and sign in over SSH, then try again: %w", err)
+	}
+	gap := ufwCoversSSH(rules, pins, sockets)
+	if gap == nil {
+		return nil
+	}
+	connection := gap.connection()
+	for _, name := range slices.Sorted(maps.Keys(kept)) {
+		rule := kept[name]
+		if rule.GetAction() != resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW {
+			continue
+		}
+		packets := ufwPackets([]*resourcev1.FirewallRule{rule})
+		covers := gap.coveredBy(packets)
+		if !gap.peer.IsValid() {
+			covers = ufwSSHPortCovered(packets, gap.port, pins.SSHFrom, sockets)
+		}
+		if covers {
+			return fmt.Errorf("rule %s currently allows %s. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again", name, connection)
+		}
+	}
+	return fmt.Errorf("the original ufw rules would block %s. Sign in from an address and port ufw allows, then try again", connection)
+}
+
+func (h *ufwHost) checkUFWRestore(ctx context.Context, base *nftables.UFW) (bool, error) {
+	files, ipv6, err := h.config(false)
+	if err != nil {
+		return false, err
+	}
+	if files != base.Files {
+		return false, errors.New("ufw's saved files changed since takeover, so ufw cannot be restored as it was. Put back the original ufw configuration and try again")
+	}
+	return ipv6, h.checkUFWRestorePaths(ctx, ipv6)
 }
 
 // Check that only a compatible Docker filter shares the base chains. ufw
@@ -462,7 +536,7 @@ func (h *ufwHost) checkUFWRestorePaths(ctx context.Context, ipv6 bool) error {
 			switch {
 			case strings.HasPrefix(chain, "DOCKER"):
 				if family == "ip6" && !ipv6 {
-					return errors.New("ufw's IPv6-off mode would erase Docker's IPv6 firewall chains. Stop Docker, remove its remaining IPv6 firewall chains, then retry Undo in Activity. To keep ufw's original IPv6 setting, start Docker again with ip6tables set to false in /etc/docker/daemon.json")
+					return errors.New("ufw's IPv6-off mode would erase the IPv6 chains Docker added, so Dockwell cannot restore ufw. Set ip6tables to false in /etc/docker/daemon.json, restart Docker, and clear any remaining Docker IPv6 chains before trying again")
 				}
 			case chain == "INPUT", chain == "OUTPUT", chain == "FORWARD", strings.HasPrefix(chain, prefix):
 			default:
@@ -742,6 +816,17 @@ func ufwPackets(rules []*resourcev1.FirewallRule) map[ufwPacket]bool {
 }
 
 func (h *ufwHost) checkRuleFiles(ipv6 bool, live map[ufwPacket]bool) error {
+	disk, err := h.readUFWRuleFiles(ipv6)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(disk, live) {
+		return errors.New("the saved ufw rules differ from its live input rules")
+	}
+	return nil
+}
+
+func (h *ufwHost) readUFWRuleFiles(ipv6 bool) (map[ufwPacket]bool, error) {
 	disk := map[ufwPacket]bool{}
 	for _, family := range []int{4, 6} {
 		name, user := "etc/ufw/user.rules", "ufw-user"
@@ -753,23 +838,20 @@ func (h *ufwHost) checkRuleFiles(ipv6 bool, live map[ufwPacket]bool) error {
 		}
 		raw, err := fs.ReadFile(h.files, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for line := range strings.SplitSeq(string(raw), "\n") {
 			switch {
 			case strings.HasPrefix(line, "-A "+user+"-input "):
 				if err := readUFWPacket(strings.Fields(line)[2:], family, disk); err != nil {
-					return fmt.Errorf("/%s contains %s: %w", name, line, err)
+					return nil, fmt.Errorf("/%s contains %s: %w", name, line, err)
 				}
 			case strings.HasPrefix(line, "-A "+user+"-output "), strings.HasPrefix(line, "-A "+user+"-forward "):
-				return fmt.Errorf("/%s contains %s", name, line)
+				return nil, fmt.Errorf("/%s contains %s", name, line)
 			}
 		}
 	}
-	if !maps.Equal(disk, live) {
-		return errors.New("the saved ufw rules differ from its live input rules")
-	}
-	return nil
+	return disk, nil
 }
 
 func readUFWPacket(fields []string, family int, packets map[ufwPacket]bool) error {

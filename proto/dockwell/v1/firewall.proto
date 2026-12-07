@@ -400,8 +400,8 @@ message FirewallTool {
 
 // UfwTakeover reports the result of checking an existing ufw ruleset.
 message UfwTakeover {
-  // Why the ruleset cannot be taken over, or empty when it can.
-  string blocked_by = 1;
+  reserved 1;
+  reserved "blocked_by";
   // The allow rules as they would appear in a Dockwell change.
   repeated DockwellFirewallRule rules = 2;
   // Identifies the live policy reviewed by the agent.

@@ -1786,13 +1786,14 @@ func (m *Manager) CheckPolicy(ctx context.Context, desired *resourcev1.FirewallP
 		}
 		return nil
 	}
-	if checker, ok := m.UFW.(ufwRestoreCheck); ok {
-		m.mu.Lock()
-		prior := m.confirmed.UFW
-		m.mu.Unlock()
-		if prior != nil {
-			return checker.CheckUFWRestore(ctx, prior)
+	m.mu.Lock()
+	prior := m.confirmed.state
+	m.mu.Unlock()
+	if prior.UFW != nil {
+		if m.UFW == nil {
+			return errors.New("this agent cannot switch ufw")
 		}
+		return m.UFW.CheckUFWRestore(ctx, prior.UFW, prior.Rules)
 	}
 	if desired.GetGuardDockerPorts() {
 		h := m.plannedHost(ctx).host
@@ -1899,7 +1900,7 @@ func ruleCovers(r *resourcev1.FirewallRule, address netip.Addr) bool {
 
 func (m *Manager) check(s state, pins Pins) error {
 	if s.UFW != nil {
-		return m.checkUFWSSH(s, pins.SSHPorts)
+		return m.checkUFWAccess(s, pins)
 	}
 	if m.Proxied != nil {
 		proxied := m.Proxied()

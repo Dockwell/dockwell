@@ -57,7 +57,7 @@ func reviewUFW(items []item, undo bool) ([]Note, error) {
 		if order > 0 {
 			notes = append(notes, Note{
 				Reason: "ufw_takeover", Ref: it.ref,
-				Message: "Disable ufw after the replacement loads and you select Keep. Its rules stay on disk",
+				Message: "Disable ufw after the replacement loads and you select Keep. Its rules stay on disk. Forwarding for Podman, LXD or libvirt installed later stays blocked",
 			})
 		} else {
 			notes = append(notes, Note{

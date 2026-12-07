@@ -1283,8 +1283,6 @@ func (x *FirewallTool) GetUfwTakeover() *UfwTakeover {
 // UfwTakeover reports the result of checking an existing ufw ruleset.
 type UfwTakeover struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Why the ruleset cannot be taken over, or empty when it can.
-	BlockedBy string `protobuf:"bytes,1,opt,name=blocked_by,json=blockedBy,proto3" json:"blocked_by,omitempty"`
 	// The allow rules as they would appear in a Dockwell change.
 	Rules []*DockwellFirewallRule `protobuf:"bytes,2,rep,name=rules,proto3" json:"rules,omitempty"`
 	// Identifies the live policy reviewed by the agent.
@@ -1325,13 +1323,6 @@ func (x *UfwTakeover) ProtoReflect() protoreflect.Message {
 // Deprecated: Use UfwTakeover.ProtoReflect.Descriptor instead.
 func (*UfwTakeover) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_firewall_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *UfwTakeover) GetBlockedBy() string {
-	if x != nil {
-		return x.BlockedBy
-	}
-	return ""
 }
 
 func (x *UfwTakeover) GetRules() []*DockwellFirewallRule {
@@ -3861,15 +3852,14 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\finput_policy\x18\f \x01(\x0e2\x1c.dockwell.v1.FirewallVerdictR\vinputPolicy\x12\x1f\n" +
 	"\vinput_rules\x18\r \x01(\rR\n" +
 	"inputRules\x12;\n" +
-	"\fufw_takeover\x18\x0e \x01(\v2\x18.dockwell.v1.UfwTakeoverR\vufwTakeover\"\xe8\x01\n" +
-	"\vUfwTakeover\x12\x1d\n" +
-	"\n" +
-	"blocked_by\x18\x01 \x01(\tR\tblockedBy\x127\n" +
+	"\fufw_takeover\x18\x0e \x01(\v2\x18.dockwell.v1.UfwTakeoverR\vufwTakeover\"\xdb\x01\n" +
+	"\vUfwTakeover\x127\n" +
 	"\x05rules\x18\x02 \x03(\v2!.dockwell.v1.DockwellFirewallRuleR\x05rules\x12\x1a\n" +
 	"\bevidence\x18\x03 \x01(\tR\bevidence\x12D\n" +
 	"\x0erefusal_reason\x18\x04 \x01(\x0e2\x1d.dockwell.v1.UfwRefusalReasonR\rrefusalReason\x12\x1f\n" +
 	"\vrule_number\x18\x05 \x01(\rR\n" +
-	"ruleNumber\"\xf6\x01\n" +
+	"ruleNumberJ\x04\b\x01\x10\x02R\n" +
+	"blocked_by\"\xf6\x01\n" +
 	"\x10FirewallSeenRule\x126\n" +
 	"\averdict\x18\x01 \x01(\x0e2\x1c.dockwell.v1.FirewallVerdictR\averdict\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\tR\x04port\x12\x16\n" +

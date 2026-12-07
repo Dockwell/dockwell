@@ -132,13 +132,10 @@ describe("a server's Firewall tab", () => {
 
   it("keeps ufw read-only and names the rule that blocks takeover", async () => {
     await renderFirewall({
-      tools: [
-        { ...ufw, ufwTakeover: { refusalReason: UfwRefusalReason.RULE, ruleNumber: 2, blockedBy: "raw diagnostics" } },
-      ],
+      tools: [{ ...ufw, ufwTakeover: { refusalReason: UfwRefusalReason.RULE, ruleNumber: 2 } }],
     });
     const panel = await screen.findByRole("region", { name: "ufw" });
     expect(panel).toHaveTextContent("Dockwell can't preserve ufw rule 2, so the rules stay read-only.");
-    expect(panel).not.toHaveTextContent("raw diagnostics");
     expect(within(panel).queryByRole("button", { name: "Take these over" })).toBeNull();
   });
 

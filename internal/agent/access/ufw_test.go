@@ -5,9 +5,12 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +29,14 @@ type ufwFixture struct {
 	changes []bool
 	fail    bool
 	boot    bool
+	restore func() error
+}
+
+func (u *ufwFixture) CheckUFWRestore(context.Context, *nftables.UFW, map[string]*resourcev1.FirewallRule) error {
+	if u.restore != nil {
+		return u.restore()
+	}
+	return nil
 }
 
 func (u *ufwFixture) Inspect(context.Context) (*nftables.UFW, []*dockwellv1.DockwellFirewallRule, error) {
@@ -48,12 +59,40 @@ func (u *ufwFixture) SetUFW(_ context.Context, _ *nftables.UFW, enable bool) err
 
 func (u *ufwFixture) SetUFWBoot(_ context.Context, dir string, enable bool) error {
 	if enable {
-		if _, err := os.Stat(filepath.Join(dir, "confirmed.nft")); err != nil {
+		got, err := os.ReadFile(filepath.Join(dir, "confirmed.nft"))
+		if err != nil {
 			return err
+		}
+		want, err := u.table.current().Script()
+		if err != nil {
+			return err
+		}
+		if string(got) != want {
+			return errors.New("confirmed.nft does not contain the active ufw replacement")
 		}
 	}
 	u.boot = enable
 	return nil
+}
+
+func awaitUFWKeep(t *testing.T, m *Manager, change string, result <-chan error) {
+	t.Helper()
+	deadline := time.After(time.Second)
+	for {
+		m.mu.Lock()
+		ready := m.waiting != nil && m.waiting.change == change && m.waiting.announced
+		m.mu.Unlock()
+		if ready {
+			return
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("%s ended before Keep: %v", change, err)
+		case <-deadline:
+			t.Fatalf("%s did not reach Keep", change)
+		case <-time.After(time.Millisecond):
+		}
+	}
 }
 
 func TestUFWKeepAndUndoSwitchInSafeOrder(t *testing.T) {
@@ -83,27 +122,8 @@ func TestUFWKeepAndUndoSwitchInSafeOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := make(chan error, 1)
-			awaitKeep := func(change string) {
-				t.Helper()
-				deadline := time.After(time.Second)
-				for {
-					m.mu.Lock()
-					ready := m.waiting != nil && m.waiting.change == change && m.waiting.announced
-					m.mu.Unlock()
-					if ready {
-						return
-					}
-					select {
-					case err := <-result:
-						t.Fatalf("%s ended before Keep: %v", change, err)
-					case <-deadline:
-						t.Fatalf("%s did not reach Keep", change)
-					case <-time.After(time.Millisecond):
-					}
-				}
-			}
 			go func() { result <- m.PutPolicy(ctx("takeover", "", true), policy) }()
-			awaitKeep("takeover")
+			awaitUFWKeep(t, m, "takeover", result)
 			if tbl.current().UFW == nil || len(ufw.changes) != 0 {
 				t.Fatal("replacement was not staged independently before Keep")
 			}
@@ -131,7 +151,7 @@ func TestUFWKeepAndUndoSwitchInSafeOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			go func() { result <- m.Delete(ctx("undo", "takeover", true), ufw.rule.GetName()) }()
-			awaitKeep("undo")
+			awaitUFWKeep(t, m, "undo", result)
 			if tbl.current().UFW == nil || !slices.Equal(ufw.changes, []bool{false}) {
 				t.Fatal("the undo removed the replacement before ufw returned")
 			}
@@ -139,7 +159,7 @@ func TestUFWKeepAndUndoSwitchInSafeOrder(t *testing.T) {
 			if err := <-result; err != nil || verdict != resource.AccessKept {
 				t.Fatalf("undo gave %v, %v", verdict, err)
 			}
-			if !slices.Equal(ufw.changes, []bool{false, true}) || len(m.Applied().Rules) != 0 || tbl.current().UFW != nil || ufw.boot {
+			if !slices.Equal(ufw.changes, []bool{false, true}) || len(m.Applied().Rules) != 0 || tbl.rules() != "(no table)" || ufw.boot {
 				t.Fatalf("undo did not restore ufw and remove its imported rules: %v", ufw.changes)
 			}
 		})
@@ -188,5 +208,178 @@ func TestUFWRestartRestoresTheOriginalFilterBeforeDeletingTheReplacement(t *test
 	}
 	if _, err := os.Stat(m.ufwJournal()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the completed switch journal still exists: %v", err)
+	}
+}
+
+func TestUFWRejectsEvidenceDriftAtApplyAndKeep(t *testing.T) {
+	for _, when := range []string{"apply", "Keep"} {
+		t.Run(when, func(t *testing.T) {
+			tbl := &table{}
+			allow := ufwTestAllow(22, "", "")
+			backend := &ufwFixture{
+				table: tbl, base: &nftables.UFW{Evidence: "reviewed"},
+				rule: &dockwellv1.DockwellFirewallRule{Name: "ufw-001", Rule: allow},
+			}
+			m := start(t, t.TempDir(), tbl, &sessions{}, time.Minute, func(m *Manager) {
+				m.UFW, m.DeadMan = backend, &notes{tbl: tbl}
+			})
+			policy := &resourcev1.FirewallPolicy{DenyEverythingElse: true, UfwEvidence: "reviewed"}
+			if err := m.CheckPolicy(t.Context(), policy); err != nil {
+				t.Fatalf("original evidence should plan: %v", err)
+			}
+			if err := m.Put(step("takeover", false), "ufw-001", allow); err != nil {
+				t.Fatal(err)
+			}
+			if when == "apply" {
+				backend.base = &nftables.UFW{Evidence: "changed"}
+				// Use a cancelled wait so removing the apply check fails promptly.
+				ctx, cancel := context.WithCancel(step("takeover", true))
+				cancel()
+				if err := m.PutPolicy(ctx, policy); err == nil || !strings.Contains(err.Error(), "changed since this plan was reviewed") {
+					t.Fatalf("apply allowed stale evidence: %v", err)
+				}
+			} else {
+				result := make(chan error, 1)
+				go func() { result <- m.PutPolicy(step("takeover", true), policy) }()
+				awaitUFWKeep(t, m, "takeover", result)
+				backend.base = &nftables.UFW{Evidence: "changed"}
+				verdict, message := m.ConfirmDetails(t.Context(), "takeover")
+				if err := <-result; err == nil || verdict != resource.AccessRolledBack || !strings.Contains(message, "changed while") {
+					t.Fatalf("Keep allowed stale evidence: %v, %q, %v", verdict, message, err)
+				}
+			}
+			if len(backend.changes) != 0 || backend.boot {
+				t.Fatal("ufw ownership changed after the evidence drifted")
+			}
+		})
+	}
+}
+
+func ufwTestAllow(port uint32, source, destination string) *resourcev1.FirewallRule {
+	rule := &resourcev1.FirewallRule{
+		Port: port, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW,
+		Destination: destination,
+	}
+	if source != "" {
+		rule.Sources = []string{source}
+	}
+	return rule
+}
+
+func TestUFWEditsProtectEverySSHPortAndDestination(t *testing.T) {
+	m := start(t, t.TempDir(), &table{}, &sessions{}, time.Minute)
+	m.Pins = func(context.Context) (Pins, error) { return Pins{SSHPorts: []uint16{22, 2222}}, nil }
+	m.confirmed.UFW = &nftables.UFW{}
+	m.confirmed.Policy = &resourcev1.FirewallPolicy{UfwEvidence: "known"}
+	m.confirmed.Rules["ufw-001"] = ufwTestAllow(22, "", "")
+	original := ufwTestAllow(2222, "10.0.0.0/8", "192.0.2.0/24")
+	m.confirmed.Rules["ufw-002"] = original
+	ref := resource.Ref{Kind: firewall.Kind, Name: "ufw-002"}
+	t.Run("second port", func(t *testing.T) {
+		if err := m.CheckRule(t.Context(), ref, original, nil); err == nil || !strings.Contains(err.Error(), "port 2222") {
+			t.Fatalf("deleting the second SSH port was allowed: %v", err)
+		}
+	})
+	t.Run("destination", func(t *testing.T) {
+		m.Pins = func(context.Context) (Pins, error) { return Pins{SSHPorts: []uint16{2222}}, nil }
+		narrow := ufwTestAllow(2222, "10.0.0.0/8", "192.0.2.5/32")
+		if err := m.CheckRule(t.Context(), ref, original, narrow); err == nil || !strings.Contains(err.Error(), "port 2222") {
+			t.Fatalf("narrowing the SSH destination was allowed: %v", err)
+		}
+	})
+}
+
+func TestUFWEditsProtectControlPlanePorts(t *testing.T) {
+	m := start(t, t.TempDir(), &table{}, &sessions{own: []uint16{443}}, time.Minute)
+	m.Proxied = func() []uint16 { return []uint16{8443} }
+	m.confirmed.UFW = &nftables.UFW{}
+	m.confirmed.Policy = &resourcev1.FirewallPolicy{UfwEvidence: "known"}
+	for _, port := range []uint32{443, 8443} {
+		name := fmt.Sprintf("ufw-%d", port)
+		ref := resource.Ref{Kind: firewall.Kind, Name: name}
+		allow := ufwTestAllow(port, "", "")
+		m.confirmed.Rules[name] = allow
+		deny := &resourcev1.FirewallRule{Port: port, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_DENY}
+		for _, desired := range []*resourcev1.FirewallRule{nil, deny, ufwTestAllow(port, office, "")} {
+			if err := m.CheckRule(t.Context(), ref, allow, desired); err == nil || !strings.Contains(err.Error(), strconv.FormatUint(uint64(port), 10)) {
+				t.Errorf("removed access to control-plane port %d: %v", port, err)
+			}
+		}
+	}
+}
+
+func TestUFWRestoreRechecksSSHAtPlanKeepAndUninstall(t *testing.T) {
+	for _, test := range []struct {
+		name, peer, rule string
+		port             uint16
+	}{
+		{"new peer", "203.0.113.7", "home", 22},
+		{"moved sshd", "10.0.0.10", "new-ssh-port", 2222},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tbl := &table{}
+			backend := &ufwFixture{table: tbl, base: &nftables.UFW{Evidence: "known", Imported: []string{"ufw-001"}}, boot: true}
+			s := &sessions{}
+			s.set("10.0.0.10/32")
+			port := uint16(22)
+			m := start(t, t.TempDir(), tbl, s, time.Minute, func(m *Manager) {
+				m.UFW, m.DeadMan = backend, &notes{tbl: tbl}
+			})
+			m.Pins = func(ctx context.Context) (Pins, error) {
+				pins, err := s.read(ctx)
+				pins.SSHPorts = []uint16{port}
+				return pins, err
+			}
+			imported := ufwTestAllow(22, "10.0.0.0/8", "")
+			later := ufwTestAllow(uint32(test.port), test.peer+"/32", "")
+			backend.restore = func() error {
+				pins, _ := m.Pins(t.Context())
+				for _, peer := range pins.SSHFrom {
+					if pins.SSHPorts[0] != 22 || !ruleCovers(imported, peer.Addr()) {
+						return fmt.Errorf("rule %s currently allows SSH from %s on port %d", test.rule, peer.Addr(), pins.SSHPorts[0])
+					}
+				}
+				return nil
+			}
+			m.confirmed.UFW = backend.base
+			m.confirmed.Policy = &resourcev1.FirewallPolicy{DenyEverythingElse: true, UfwEvidence: "known"}
+			m.confirmed.table = nftables.Table{UFW: backend.base}
+			m.confirmed.Rules["ufw-001"], m.confirmed.Rules[test.rule] = imported, later
+			if err := m.saveConfirmed(m.confirmed); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tbl.Load(t.Context(), m.confirmed.table); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.CheckPolicy(t.Context(), nil); err != nil {
+				t.Fatalf("Undo should plan while the original route works: %v", err)
+			}
+			undo := func(last bool) context.Context {
+				return resource.WithDeploy(t.Context(), resource.Deploy{Change: "undo", Undoes: "takeover", LastAccess: last})
+			}
+			if err := m.DeletePolicy(undo(false)); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			go func() { result <- m.Delete(undo(true), "ufw-001") }()
+			awaitUFWKeep(t, m, "undo", result)
+			// A client arrives or sshd moves after the plan passed.
+			port = test.port
+			s.set(netip.PrefixFrom(netip.MustParseAddr(test.peer), 32).String())
+			verdict, message := m.ConfirmDetails(t.Context(), "undo")
+			if err := <-result; err == nil || verdict != resource.AccessRolledBack ||
+				!strings.Contains(message, test.peer) || !strings.Contains(message, test.rule) {
+				t.Fatalf("Keep let Undo close SSH: %v, %q, %v", verdict, message, err)
+			}
+			if err := m.CheckPolicy(t.Context(), nil); err == nil || !strings.Contains(err.Error(), test.rule) {
+				t.Fatalf("Undo planned after SSH stopped matching ufw: %v", err)
+			}
+			if err := m.RestoreUFWForUninstall(t.Context()); err == nil || !strings.Contains(err.Error(), test.rule) {
+				t.Fatalf("uninstall let ufw close SSH: %v", err)
+			}
+			if len(backend.changes) != 0 || tbl.current().UFW == nil || !backend.boot {
+				t.Fatal("a refused restoration removed the replacement")
+			}
+		})
 	}
 }

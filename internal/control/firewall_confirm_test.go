@@ -766,6 +766,10 @@ func (f ufwPlanFixture) Inspect(context.Context) (*nftables.UFW, []*dockwellv1.D
 
 func (ufwPlanFixture) SetUFW(context.Context, *nftables.UFW, bool) error { return nil }
 
+func (ufwPlanFixture) CheckUFWRestore(context.Context, *nftables.UFW, map[string]*resourcev1.FirewallRule) error {
+	return nil
+}
+
 type ufwPlanTimer struct{}
 
 func (ufwPlanTimer) Arm(context.Context, string, time.Duration) error { return nil }
@@ -803,5 +807,10 @@ func TestProposeChangePlansTheImportedUFWRulesTogether(t *testing.T) {
 		servers[0].GetSteps()[0].GetResource().GetName() != "ufw-001" ||
 		servers[0].GetSteps()[1].GetResource().GetKind() != "firewall.policy" {
 		t.Fatalf("takeover did not plan its rules before the switch: %v", change.GetPlan())
+	}
+	if !slices.ContainsFunc(change.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "ufw_takeover" && strings.Contains(note.GetMessage(), "Podman, LXD or libvirt")
+	}) {
+		t.Fatalf("takeover did not disclose the forwarding limit: %v", change.GetPlan().GetNotes())
 	}
 }

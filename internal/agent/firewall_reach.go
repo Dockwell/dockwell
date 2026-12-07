@@ -225,7 +225,7 @@ func dockwellReach(l *dockwellv1.HostListener, t *nftables.Table, family int) re
 		}
 		if r.Destination.IsValid() {
 			addr, err := netip.ParseAddr(l.GetAddress())
-			if err != nil || !ufwDestinationCovers(r.Destination.String(), addr) {
+			if err != nil || !ufwDestinationCovers(r.Destination, addr) {
 				return false, nil, false
 			}
 		}

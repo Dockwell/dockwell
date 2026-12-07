@@ -15785,8 +15785,8 @@ msgstr "You asked for none. Undoing this puts the old version back, but not what
 msgid "You confirm this change with your passkey."
 msgstr "You confirm this change with your passkey."
 
-msgid "Your ufw rules stay on disk for undo."
-msgstr "Your ufw rules stay on disk for undo."
+msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
+msgstr "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban counts the failures from just before this applies, so a ban can land as it does."
@@ -33287,8 +33287,41 @@ msgstr "{0, plural, one {Switch PHP version for # website} other {Switch PHP ver
 msgid "Can't reach the control plane. Check your connection and try again."
 msgstr "Can't reach the control plane. Check your connection and try again."
 
+msgid "Docker added IPv6 chains that ufw's IPv6-off mode would erase, so Dockwell can't restore ufw. Set ip6tables to false in /etc/docker/daemon.json, restart Docker, and clear any remaining Docker IPv6 chains before trying again."
+msgstr "Docker added IPv6 chains that ufw's IPv6-off mode would erase, so Dockwell can't restore ufw. Set ip6tables to false in /etc/docker/daemon.json, restart Docker, and clear any remaining Docker IPv6 chains before trying again."
+
+msgid "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
+msgstr "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
+
+msgid "Rule {rule} currently allows SSH from {address} on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+msgstr "Rule {rule} currently allows SSH from {address} on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+
+msgid "Rule {rule} currently allows SSH on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+msgstr "Rule {rule} currently allows SSH on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+
+msgid "The original ufw rules would block SSH from {address} on port {port}. Sign in from an address and port ufw allows, then try again."
+msgstr "The original ufw rules would block SSH from {address} on port {port}. Sign in from an address and port ufw allows, then try again."
+
+msgid "The original ufw rules would block SSH on port {port}. Sign in from an address and port ufw allows, then try again."
+msgstr "The original ufw rules would block SSH on port {port}. Sign in from an address and port ufw allows, then try again."
+
+msgid "This would narrow SSH access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+msgstr "This would narrow SSH access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+
+msgid "This would narrow control plane access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+msgstr "This would narrow control plane access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+
 msgid "Your role doesn't let you do this here. Ask an admin to change your role."
 msgstr "Your role doesn't let you do this here. Ask an admin to change your role."
+
+msgid "ufw's saved files changed during takeover, so Dockwell can't disable ufw. Review its current rules in a new takeover plan."
+msgstr "ufw's saved files changed during takeover, so Dockwell can't disable ufw. Review its current rules in a new takeover plan."
+
+msgid "ufw's saved files changed since takeover, so ufw can't be restored as it was. Put back the original ufw configuration and try again."
+msgstr "ufw's saved files changed since takeover, so ufw can't be restored as it was. Put back the original ufw configuration and try again."
+
+msgid "{rule} would deny TCP port {port}, which is used to reach the control plane. Leave that port out."
+msgstr "{rule} would deny TCP port {port}, which is used to reach the control plane. Leave that port out."
 
 msgid "{count, plural, one {# day} other {# days}}"
 msgstr "{count, plural, one {# day} other {# days}}"

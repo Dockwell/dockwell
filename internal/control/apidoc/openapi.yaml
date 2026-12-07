@@ -43688,10 +43688,6 @@ components:
         UfwTakeover:
             type: object
             properties:
-                blockedBy:
-                    type: string
-                    description: Why the ruleset cannot be taken over, or empty when
-                        it can.
                 rules:
                     type: array
                     items:

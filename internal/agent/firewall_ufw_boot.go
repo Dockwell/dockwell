@@ -57,24 +57,7 @@ func (h *ufwHost) SetUFWBoot(ctx context.Context, dir string, enable bool) error
 	if err != nil {
 		return err
 	}
-	quote := func(s string) string { return strconv.Quote(strings.ReplaceAll(s, "%", "%%")) }
-	unit := `[Unit]
-Description=Load Dockwell's imported ufw policy before networking
-DefaultDependencies=no
-Wants=network-pre.target
-After=local-fs.target nftables.service ufw.service
-Before=network-pre.target docker.service
-RequiresMountsFor=` + quote(dir) + `
-
-[Service]
-Type=oneshot
-ExecStart=:` + quote(nft) + ` -f ` + quote(filepath.Join(dir, "confirmed.nft")) + `
-
-[Install]
-WantedBy=sysinit.target
-RequiredBy=network-pre.target
-`
-	if err := writeSSHOwnedFile(ufwBootPath, unit); err != nil {
+	if err := writeSSHOwnedFile(ufwBootPath, ufwBootContents(nft, dir)); err != nil {
 		return err
 	}
 	if err := run("enable", ufwBootUnit); err != nil {
@@ -95,10 +78,31 @@ RequiredBy=network-pre.target
 	return run("start", ufwBootUnit)
 }
 
+func ufwBootContents(nft, dir string) string {
+	quote := func(s string) string { return strconv.Quote(strings.ReplaceAll(s, "%", "%%")) }
+	return `[Unit]
+Description=Load Dockwell's imported ufw policy before networking
+DefaultDependencies=no
+Wants=network-pre.target
+After=local-fs.target nftables.service ufw.service
+Before=network-pre.target docker.service
+RequiresMountsFor=` + quote(dir) + `
+
+[Service]
+Type=oneshot
+ExecStart=:` + quote(nft) + ` -f ` + quote(filepath.Join(dir, "confirmed.nft")) + `
+
+[Install]
+WantedBy=sysinit.target
+RequiredBy=network-pre.target
+`
+}
+
 // RestoreUFWForUninstall restores ufw with the agent stopped.
 func RestoreUFWForUninstall(ctx context.Context, dir string) error {
 	tools := &hosttool.Runner{}
-	m := &access.Manager{Dir: dir, Table: &nftables.Firewall{Run: tools}, DeadMan: access.NewDeadMan(tools, dir)}
+	pins := &access.PinReader{Proc: os.DirFS("/proc"), Tools: tools}
+	m := &access.Manager{Dir: dir, Table: &nftables.Firewall{Run: tools}, DeadMan: access.NewDeadMan(tools, dir), Pins: pins.Read}
 	SetUpUFW(m, tools)
 	return m.RestoreUFWForUninstall(ctx)
 }
