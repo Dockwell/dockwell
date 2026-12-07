@@ -148,9 +148,15 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await page.goto(`${origin}/domains`);
     const row = page.getByRole("row", { name: new RegExp(DOMAIN) });
     await row.getByText("Every server").waitFor({ timeout: SEEN_WITHIN });
+    // E4: Domains shows how the fleet domain is served directly on the row and in the Ingress side panel.
+    await row.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
+    await row.getByText(/Direct DNS/).waitFor();
+    const ingressSide = page.getByRole("region", { name: "Ingress" });
+    await ingressSide.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
     await row.getByRole("button", { name: `Actions for ${DOMAIN}` }).click();
     await page.getByRole("menuitem", { name: "Serve from one server" }).waitFor();
-    await page.getByRole("menuitem", { name: "Traffic path" }).click();
+    await page.keyboard.press("Escape");
+    await row.getByRole("button", { name: "Traffic path" }).click();
     const sheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
     const ingress = sheet.getByRole("listitem", { name: "Ingress" });
     await ingress.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
@@ -238,6 +244,21 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     if ((await card.getByRole("region", { name: "Replicas" }).count()) !== 0) {
       throw new Error(`${drained.serverName}'s page lists a fleet replica after the drain took it off`);
     }
+
+    // E5: the app page shows each replica's traffic state (taking traffic and draining/held out) at 1440 and 390.
+    step("fleet ingress: the app page shows each replica's traffic state (E5)");
+    phase = { replicas, draining: drained.serverId ?? "" };
+    await page.goto(`${origin}/apps/${service.id}`);
+    const appReplicas = page.getByRole("region", { name: "Replicas" });
+    await appReplicas
+      .getByText(`${replicas.length - 1} of ${replicas.length} taking traffic`)
+      .waitFor({ timeout: SEEN_WITHIN });
+    await appReplicas.getByText("Taking traffic").first().waitFor();
+    await appReplicas.getByText("Held out for new requests").waitFor();
+    await appReplicas.getByText(`50% of ${DOMAIN}`).first().waitFor();
+    await atWidth(page, { width: 390, height: 844 });
+    await run.fitsPhone(page, "App replicas traffic");
+    await atWidth(page, { width: 1440, height: 900 });
   } finally {
     await page.unroute(listDomains);
     await page.unroute(traffic);

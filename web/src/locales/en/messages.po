@@ -5279,6 +5279,9 @@ msgstr "The last deploy of {name} failed"
 msgid "The newest is {0}. They were proposed with API tokens, and their plans are ones only a signed-in person may apply. Nothing changes until someone does; Activity lists them all."
 msgstr "The newest is {0}. They were proposed with API tokens, and their plans are ones only a signed-in person may apply. Nothing changes until someone does; Activity lists them all."
 
+msgid "Traffic path"
+msgstr "Traffic path"
+
 msgid "Turn it on"
 msgstr "Turn it on"
 
@@ -6557,6 +6560,9 @@ msgstr "A tunnel or a proxy in front handles HTTPS"
 
 msgid "Caddy isn't running on <0>{name}</0>, so its routes don't answer. The agent starts it again within a minute."
 msgstr "Caddy isn't running on <0>{name}</0>, so its routes don't answer. The agent starts it again within a minute."
+
+msgid "Every server"
+msgstr "Every server"
 
 msgid "Expired"
 msgstr "Expired"
@@ -8098,6 +8104,55 @@ msgstr "you"
 
 msgid "{kept}, not available to this project"
 msgstr "{kept}, not available to this project"
+
+msgid "Draining"
+msgstr "Draining"
+
+msgid "Held out for new requests"
+msgstr "Held out for new requests"
+
+msgid "Held out · failing health check"
+msgstr "Held out · failing health check"
+
+msgid "Held out · starting"
+msgstr "Held out · starting"
+
+msgid "No replica taking traffic"
+msgstr "No replica taking traffic"
+
+msgid "Not taking traffic"
+msgstr "Not taking traffic"
+
+msgid "Not taking traffic yet"
+msgstr "Not taking traffic yet"
+
+msgid "Not taking traffic · not running"
+msgstr "Not taking traffic · not running"
+
+msgid "Open the traffic path of {domain}"
+msgstr "Open the traffic path of {domain}"
+
+msgid "Own server only"
+msgstr "Own server only"
+
+msgid "Private network is off, so each server sends only to its own replicas."
+msgstr "Private network is off, so each server sends only to its own replicas."
+
+msgid "Set up private network"
+msgstr "Set up private network"
+
+msgid "Taking traffic"
+msgstr "Taking traffic"
+
+msgid "Traffic state unknown"
+msgstr "Traffic state unknown"
+
+#. placeholder {0}: percent(share)
+msgid "{0} of <0>{domain}</0>"
+msgstr "{0} of <0>{domain}</0>"
+
+msgid "{taking} of {total} taking traffic"
+msgstr "{taking} of {total} taking traffic"
 
 msgid "Can't place {asking} replicas"
 msgstr "Can't place {asking} replicas"
@@ -18391,9 +18446,6 @@ msgstr "Server removed before fencing"
 msgid "Server revoked before fencing"
 msgstr "Server revoked before fencing"
 
-msgid "Set up private network"
-msgstr "Set up private network"
-
 msgid "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
 msgstr "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
 
@@ -21420,9 +21472,6 @@ msgstr "DNS"
 msgid "Domains"
 msgstr "Domains"
 
-msgid "Every server"
-msgstr "Every server"
-
 msgid "Filter domains"
 msgstr "Filter domains"
 
@@ -21505,9 +21554,6 @@ msgstr "This browser is offline, so your domains read Unknown."
 msgid "This browser is offline, so your domains read Unknown. Last heard {ago}."
 msgstr "This browser is offline, so your domains read Unknown. Last heard {ago}."
 
-msgid "Traffic path"
-msgstr "Traffic path"
-
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "Until then, a domain doesn't lead to its app, and you can't add one here."
 
@@ -21516,6 +21562,89 @@ msgstr "What your domains serve isn't affected."
 
 msgid "{days, plural, one {in # day} other {in # days}}"
 msgstr "{days, plural, one {in # day} other {in # days}}"
+
+msgid "+{extraServing} more"
+msgstr "+{extraServing} more"
+
+msgid "Added within a minute"
+msgstr "Added within a minute"
+
+msgid "Can't give replicas fleet addresses"
+msgstr "Can't give replicas fleet addresses"
+
+msgid "Cloudflare, proxied"
+msgstr "Cloudflare, proxied"
+
+msgid "Direct DNS"
+msgstr "Direct DNS"
+
+msgid "Down · added when it's back"
+msgstr "Down · added when it's back"
+
+msgid "Each server serves its own replicas"
+msgstr "Each server serves its own replicas"
+
+msgid "Hetzner floating IP"
+msgstr "Hetzner floating IP"
+
+msgid "Hetzner load balancer"
+msgstr "Hetzner load balancer"
+
+msgid "Ingress"
+msgstr "Ingress"
+
+msgid "Manual DNS"
+msgstr "Manual DNS"
+
+msgid "No ingress server"
+msgstr "No ingress server"
+
+msgid "Not serving yet"
+msgstr "Not serving yet"
+
+msgid "Outdated agent"
+msgstr "Outdated agent"
+
+msgid "Own replicas only (can't reach other servers)"
+msgstr "Own replicas only (can't reach other servers)"
+
+msgid "Private network off"
+msgstr "Private network off"
+
+#. placeholder {0}: path.domain
+msgid "Servers that need attention for {0}"
+msgstr "Servers that need attention for {0}"
+
+msgid "Through a tunnel"
+msgstr "Through a tunnel"
+
+msgid "Waiting for its agent"
+msgstr "Waiting for its agent"
+
+msgid "Waiting for its agent · added when it connects"
+msgstr "Waiting for its agent · added when it connects"
+
+#. placeholder {0}: awaiting.length
+msgid "{0, plural, one {# server waiting} other {# servers waiting}}"
+msgstr "{0, plural, one {# server waiting} other {# servers waiting}}"
+
+#. placeholder {0}: r.serving
+#. placeholder {1}: r.total
+msgctxt "fleet domains served"
+msgid "{0} of {1}"
+msgstr "{0} of {1}"
+
+#. placeholder {0}: serving.length
+#. placeholder {1}: ingress.length
+msgid "{0} of {1} serving"
+msgstr "{0} of {1} serving"
+
+#. placeholder {0}: rows.length
+msgid "{healthy} of {0} serving"
+msgstr "{healthy} of {0} serving"
+
+msgid "{withdrawn, plural, one {# record out} other {# records out}}"
+msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
 
 msgid "Changed in Cloudflare, so removing it leaves it"
 msgstr "Changed in Cloudflare, so removing it leaves it"
@@ -21601,9 +21730,6 @@ msgstr "Choose Hetzner entry"
 msgid "Cloudflare's"
 msgstr "Cloudflare's"
 
-msgid "Cloudflare, proxied"
-msgstr "Cloudflare, proxied"
-
 #. placeholder {0}: entry.zone
 msgid "Cloudflare, zone {0}"
 msgstr "Cloudflare, zone {0}"
@@ -21621,12 +21747,6 @@ msgstr "Copy addresses"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 
-msgid "Down · added when it's back"
-msgstr "Down · added when it's back"
-
-msgid "Draining"
-msgstr "Draining"
-
 msgid "Each server sends to its own replicas"
 msgstr "Each server sends to its own replicas"
 
@@ -21635,15 +21755,6 @@ msgstr "Hetzner entry is being removed"
 
 msgid "Hetzner entry needs cleanup"
 msgstr "Hetzner entry needs cleanup"
-
-msgid "Hetzner floating IP"
-msgstr "Hetzner floating IP"
-
-msgid "Hetzner load balancer"
-msgstr "Hetzner load balancer"
-
-msgid "Ingress"
-msgstr "Ingress"
 
 msgid "It can't reach replicas on other servers"
 msgstr "It can't reach replicas on other servers"
@@ -21705,12 +21816,6 @@ msgstr "This server doesn't answer with this domain's certificate"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
-
-msgid "Through a tunnel"
-msgstr "Through a tunnel"
-
-msgid "Waiting for its agent · added when it connects"
-msgstr "Waiting for its agent · added when it connects"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -25639,9 +25744,6 @@ msgstr "Fleet traffic"
 msgid "Only this server reaches it"
 msgstr "Only this server reaches it"
 
-msgid "Open the traffic path of {domain}"
-msgstr "Open the traffic path of {domain}"
-
 msgid "Reading"
 msgstr "Reading"
 
@@ -25948,8 +26050,14 @@ msgstr "Confirming the return"
 msgid "Each pair"
 msgstr "Each pair"
 
+msgid "Each peer"
+msgstr "Each peer"
+
 msgid "Every pair is running."
 msgstr "Every pair is running."
+
+msgid "Every peer is running."
+msgstr "Every peer is running."
 
 msgid "Last handshake"
 msgstr "Last handshake"
@@ -25995,6 +26103,15 @@ msgstr "Pairs"
 msgid "Pairs that need a look"
 msgstr "Pairs that need a look"
 
+msgid "Peer"
+msgstr "Peer"
+
+msgid "Peers"
+msgstr "Peers"
+
+msgid "Peers that need a look"
+msgstr "Peers that need a look"
+
 msgid "Proposed path"
 msgstr "Proposed path"
 
@@ -26011,8 +26128,14 @@ msgstr "Proving {measured} on a shadow tunnel. The pair moves to it on its own i
 msgid "Show all {total} pairs"
 msgstr "Show all {total} pairs"
 
+msgid "Show all {total} peers"
+msgstr "Show all {total} peers"
+
 msgid "Show fewer pairs"
 msgstr "Show fewer pairs"
+
+msgid "Show fewer peers"
+msgstr "Show fewer peers"
 
 msgctxt "private network pair"
 msgid "Since"
@@ -26786,6 +26909,23 @@ msgstr "{heard}."
 msgid "Edit {name}'s labels"
 msgstr "Edit {name}'s labels"
 
+msgid "Containers on different servers can't reach each other until the private network is set up."
+msgstr "Containers on different servers can't reach each other until the private network is set up."
+
+#. placeholder {0}: address.address
+#. placeholder {0}: me.address
+msgid "Copy {0}"
+msgstr "Copy {0}"
+
+msgid "Overlay address"
+msgstr "Overlay address"
+
+msgid "Relay"
+msgstr "Relay"
+
+msgid "This server hasn't joined the private network yet."
+msgstr "This server hasn't joined the private network yet."
+
 msgid "1, 5 and 15 min"
 msgstr "1, 5 and 15 min"
 
@@ -26900,10 +27040,6 @@ msgstr "Background services"
 
 msgid "Change time zone"
 msgstr "Change time zone"
-
-#. placeholder {0}: address.address
-msgid "Copy {0}"
-msgstr "Copy {0}"
 
 msgid "DNS and hosts"
 msgstr "DNS and hosts"
@@ -27989,9 +28125,6 @@ msgstr "{service} mounts {what} from its server"
 
 msgid "{service} runs {what}, which keeps its data on its server"
 msgstr "{service} runs {what}, which keeps its data on its server"
-
-msgid "Waiting for its agent"
-msgstr "Waiting for its agent"
 
 msgid "up {uptime}"
 msgstr "up {uptime}"

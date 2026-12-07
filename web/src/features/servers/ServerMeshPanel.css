@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* One server's private network membership: state on top, key facts in a wrapping grid, then its peers. */
+.server-mesh-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.server-mesh-note {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.server-mesh-problem {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.server-mesh-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+  padding-block-start: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.server-mesh-fact {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.server-mesh-fact dt {
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.server-mesh-fact dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.server-mesh-fact code {
+  font-size: 13px;
+}
+
+/* On a server's own page, the peer link inside PairFacts keeps the same monospace weight. */
+.server-mesh .mesh-pair-facts a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.server-mesh .mesh-pair-facts a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 639px) {
+  .server-mesh .dw-panel-head {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+
+  .server-mesh .dw-panel-actions {
+    flex-wrap: wrap;
+  }
+
+  .server-mesh .mesh-pair-facts a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
+}

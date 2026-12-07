@@ -6,6 +6,7 @@ import { useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 
 import { RouterButtonLink } from "../../lib/links";
+import { compareVersions, isRelease } from "../../lib/versions";
 import { useMay } from "../auth/may";
 import { shortVersion } from "../shell/version";
 import { useFleet } from "./useFleet";
@@ -16,30 +17,6 @@ export function useControlVersion(): string {
   return version ? shortVersion(version) : "";
 }
 
-/** Whether a short version is a release, such as 0.48.0 or 0.49.0-rc.1, not a development build. */
-export function isRelease(short: string): boolean {
-  return /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(short) && !short.endsWith("dev");
-}
-
-/**
- * How two releases are ordered, number by number: below 0 when a comes first. A pre-release comes
- * before its release, as 0.48.0-rc.1 before 0.48.0.
- */
-export function releaseOrder(a: string, b: string): number {
-  const [coreA = "", preA = ""] = a.split(/-(.*)/s);
-  const [coreB = "", preB = ""] = b.split(/-(.*)/s);
-  const partsA = coreA.split(".").map(Number);
-  const partsB = coreB.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    const d = (partsA[i] ?? 0) - (partsB[i] ?? 0);
-    if (d !== 0) return d;
-  }
-  if (preA === preB) return 0;
-  if (preA === "") return 1;
-  if (preB === "") return -1;
-  return preA.localeCompare(preB, undefined, { numeric: true });
-}
-
 /**
  * Whether a server's agent is older than the control plane: both releases, and the agent's lower,
  * number by number (#1049's review, M2). A newer agent isn't, and nothing is on a control plane
@@ -48,7 +25,7 @@ export function releaseOrder(a: string, b: string): number {
  */
 export function agentBehind(server: Pick<Server, "controlServer" | "agentBuild">, control: string): boolean {
   const agent = shortVersion(server.agentBuild?.version ?? "");
-  return !server.controlServer && isRelease(control) && isRelease(agent) && releaseOrder(agent, control) < 0;
+  return !server.controlServer && isRelease(control) && isRelease(agent) && compareVersions(agent, control) < 0;
 }
 
 /**

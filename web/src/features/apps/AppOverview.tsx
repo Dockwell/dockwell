@@ -56,6 +56,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { MachineWords } from "../changes/FailureNotice";
 import { withoutIds } from "../changes/plan";
 import { useWaitingFor } from "../changes/waiting";
+import { TrafficPathSheet } from "../domains/TrafficPath";
 import { CopyButton } from "../servers/CopyButton";
 import { PrivateTag } from "../servers/ServerAddress";
 import { useAgoNow, useControlPlaneNow, useFleetView } from "../servers/useFleet";
@@ -695,6 +696,7 @@ function DomainRow({
   onMoveBehind,
   onAddDomain,
   onPrivate,
+  onTraffic,
   open,
   redirectsHere = [],
   onStopRedirect,
@@ -711,6 +713,8 @@ function DomainRow({
   onMoveBehind: () => void;
   onAddDomain: () => void;
   onPrivate: () => void;
+  /** Opens the fleet domain's traffic path, when served from every server (#1049, E5). */
+  onTraffic?: (() => void) | undefined;
   /** The ways into the app around this route, when it keeps strangers out. */
   open: readonly OpenWay[];
 }) {
@@ -770,6 +774,9 @@ function DomainRow({
             ...(said && look.state === "serving"
               ? [{ id: "open", icon: "external" as const, label: t`Open ${where}`, href: visitorUrl(domain, route) }]
               : []),
+            ...(onTraffic
+              ? [{ id: "traffic", icon: "network" as const, label: t`Traffic path`, onSelect: onTraffic }]
+              : []),
             ...(said && watch.watch ? [watch.watch] : []),
             {
               id: "private",
@@ -792,6 +799,11 @@ function DomainRow({
         />
       ) : (
         <div className="app-reach-acts">
+          {onTraffic ? (
+            <Button variant="ghost" size="sm" onClick={onTraffic}>
+              <Trans>Traffic path</Trans>
+            </Button>
+          ) : null}
           {said ? <WatchAddressView state={watch} where={where} /> : null}
           {said && look.state === "serving" ? (
             <a
@@ -854,7 +866,7 @@ function ReachedAt({
   onMoveBehind: (start: MoveBehind) => void;
 }) {
   const { t } = useLingui();
-  const { servers } = useFleetView();
+  const { servers, fleet } = useFleetView();
   const may = useMay();
   const mayAdd = may(ServiceService.method.addServicePort, { environment: environmentOf(service) });
   const mayPlan = may(ChangeService.method.proposeChange, { environment: environmentOf(service) });
@@ -867,6 +879,7 @@ function ReachedAt({
   const sheet = useChangeSheet();
   // Who gets in to one of its routes (ADR 0087), read fresh from its domains while open.
   const [privateId, setPrivateId] = useState<string>();
+  const [traffic, setTraffic] = useState<string>();
   const name = nameOf(service);
   const ports = app?.ports ?? [];
   // Couldn't read isn't none: it may well be reached at something this can't say.
@@ -961,6 +974,7 @@ function ReachedAt({
           onOther={setPrivateId}
         />
       ) : null}
+      {traffic ? <TrafficPathSheet domain={traffic} onClose={() => setTraffic(undefined)} /> : null}
       <ul className="app-reach">
         {routes.map(({ domain, route }) => (
           <DomainRow
@@ -973,6 +987,7 @@ function ReachedAt({
             onAddDomain={onAddDomain}
             onMoveBehind={() => onMoveBehind(moveBehindOf(domain, route))}
             onPrivate={() => setPrivateId(route.id)}
+            onTraffic={fleet && domain.fleet ? () => setTraffic(domain.name) : undefined}
             open={openWaysOf(domain, route, service, domains)}
             redirectsHere={route.path === "" ? redirectsTo(domain) : []}
             onStopRedirect={(at) => {

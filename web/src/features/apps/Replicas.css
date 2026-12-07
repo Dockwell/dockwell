@@ -115,4 +115,101 @@
     min-width: var(--touch-target);
     justify-content: flex-end;
   }
+
+  .replicas-traffic-domain {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+    padding-inline: var(--space-1);
+    margin-block: -10px;
+  }
+}
+
+/* Each replica's fleet traffic state (#1049, E5). */
+.replicas-traffic-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.replicas-traffic-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.replicas-traffic-domains {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.replicas-traffic-domain {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-decoration: none;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.replicas-traffic-domain:hover,
+.replicas-traffic-domain:focus-visible {
+  text-decoration: underline;
+}
+
+.replicas-traffic-domain:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.replicas-traffic-mesh {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.replicas-traffic {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.replicas-traffic-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  color: var(--ink-muted);
+}
+
+.replicas-traffic-taking {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.replicas-traffic-note {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.replicas-traffic-problem {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
 }

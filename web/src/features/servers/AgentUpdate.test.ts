@@ -4,8 +4,9 @@ import { create } from "@bufbuild/protobuf";
 import { BuildInfoSchema } from "@dockwell/api";
 import { describe, expect, it } from "vitest";
 
+import { compareVersions, isRelease } from "../../lib/versions";
 import { aServer } from "../../test/servers";
-import { agentBehind, agentDiffers, isRelease, releaseOrder } from "./AgentUpdate";
+import { agentBehind, agentDiffers } from "./AgentUpdate";
 
 const on = (version: string, controlServer = false) =>
   aServer({ controlServer, agentBuild: create(BuildInfoSchema, { version }) });
@@ -39,11 +40,14 @@ describe("an agent older than the control plane (#1049's review, M2)", () => {
 
   it("knows a release from a development build, and orders releases", () => {
     expect(isRelease("0.48.0")).toBe(true);
+    expect(isRelease("v0.48.0")).toBe(true);
     expect(isRelease("0.48.0-rc.1")).toBe(true);
     expect(isRelease("0.48.1-dev")).toBe(false);
     expect(isRelease("dev")).toBe(false);
-    expect(releaseOrder("0.48.0", "0.48.0")).toBe(0);
-    expect(releaseOrder("1.0.0", "0.99.9")).toBeGreaterThan(0);
-    expect(releaseOrder("0.48.0-rc.2", "0.48.0-rc.10")).toBeLessThan(0);
+    expect(compareVersions("0.48.0", "0.48.0")).toBe(0);
+    expect(compareVersions("v0.48.0", "0.48.0")).toBe(0);
+    expect(compareVersions("1.0.0", "0.99.9")).toBeGreaterThan(0);
+    expect(compareVersions("0.48.0-rc.2", "0.48.0-rc.10")).toBeLessThan(0);
+    expect(compareVersions("0.48.0-rc.1", "0.48.0")).toBeLessThan(0);
   });
 });
