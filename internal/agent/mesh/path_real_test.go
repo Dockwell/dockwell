@@ -62,6 +62,7 @@ type pathNamespaceCase struct {
 	LateCandidate string
 	StreamSocket  string
 	AgentCgroup   string
+	Handshakes    bool
 }
 
 type pathKernelHealth struct {
@@ -90,6 +91,10 @@ func TestMeshPathNamespaceHelper(t *testing.T) {
 	}
 	if c.StreamSocket != "" {
 		runPathNamespaceStream(t, m, c)
+		return
+	}
+	if c.Handshakes {
+		runHandshakeHelper(t, m, c)
 		return
 	}
 	if c.TransitCheck {
