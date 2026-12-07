@@ -105,7 +105,9 @@ export function RebalanceButton({
   if (!may.allowed || !source || !destination) return null;
   return (
     <div className="loss-policy-controls">
-      <span>{t`Move one replica from ${source} to the preferred server ${destination}`}</span>
+      <span className="loss-policy-sentence">
+        {t`Move one replica from ${source} to the preferred server ${destination}`}
+      </span>
       <Button
         size="sm"
         onClick={() =>
