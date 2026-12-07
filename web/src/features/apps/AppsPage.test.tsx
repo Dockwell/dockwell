@@ -996,6 +996,52 @@ describe("the apps list", () => {
     );
   });
 
+  it("offers to delete what other apps use when a selected server is refused for them (ADR 0084)", async () => {
+    const apps = [...aProject("shop", "db"), ...aProject("blog", "editor")];
+    const projects = projectPlaces("shop", "blog");
+    const propose = vi.fn((req: ProposeChangeRequest) => {
+      if (!req.edits.some((edit) => edit.deleteShared)) {
+        throw new ConnectError(
+          "service db can't go while the app in news through its link db shares it. Point each at another database, or delete it, first",
+          Code.InvalidArgument,
+          new Headers({ "Dockwell-Error": "in_use", "Dockwell-Environment": "env_shop" }),
+        );
+      }
+      return { change: webPlanned() };
+    });
+    renderAt("/apps", {
+      ...api(apps),
+      resources: {
+        listResources: (req) => {
+          if (req.kind) return projects.listResources(req);
+          if (req.scope === "env_shop") return { resources: [resource("svc_db", "service", "env_shop", "db")] };
+          if (req.scope === "env_blog") return { resources: [resource("svc_editor", "service", "env_blog", "editor")] };
+          return { resources: [] };
+        },
+      },
+      changes: { proposeChange: propose, discardChange: () => ({}) },
+    });
+    const user = userEvent.setup();
+    const table = await screen.findByRole("table", { name: "Apps" });
+    await user.click(within(table).getByRole("checkbox", { name: "Select db" }));
+    await user.click(within(table).getByRole("checkbox", { name: "Select editor" }));
+    const bar = screen.getByRole("toolbar", { name: "Actions for the rows selected" });
+    await user.click(within(bar).getByRole("button", { name: "Delete 2" }));
+    expect(await screen.findByText(/can't go while the app in news/)).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Delete what other apps use too" }));
+    expect(await screen.findByRole("switch", { name: "Also delete what other apps use" })).toBeChecked();
+    expect(await screen.findByText("shop", { selector: "code" })).toBeVisible();
+    const last = propose.mock.calls.at(-1)?.[0];
+    expect(
+      last?.edits
+        .filter((edit) => edit.resource?.kind === "project")
+        .map((edit) => [edit.resource?.name, edit.deleteShared]),
+    ).toEqual([
+      ["shop", true],
+      ["blog", false],
+    ]);
+  });
+
   it("speaks Chinese", async () => {
     await activateLocale("zh-CN");
     const web = anApp("web", "nginx");

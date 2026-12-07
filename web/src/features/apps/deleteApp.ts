@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createClient } from "@connectrpc/connect";
+import { ConnectError, createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   CatalogService,
@@ -15,9 +15,13 @@ import {
   ResourceService,
   type ServiceInfo,
 } from "@dockwell/api";
+import { Button } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { useNavigate } from "@tanstack/react-router";
+import { createElement } from "react";
+
+import { reasonOf, sentence } from "../../lib/errors";
 
 import { useMay } from "../auth/may";
 import { type Opening, type PlanChoice, useChangeSheet } from "../changes/ChangeSheet";
@@ -52,10 +56,28 @@ export function useDeleteApps() {
     const onClose = (change: Change | undefined) => {
       if (change?.state === ChangeState.APPLIED) onApplied();
     };
+    // Deleting a server the selection names while an app it leaves uses it is refused
+    // (ADR 0084). Where the server's project goes too, the way out deletes it anyway,
+    // as Projects does, once the plan below says how: it's set as that plan is made.
+    let anyway: ((environment: string) => Opening | undefined) | undefined;
+    const fixRefusal = (error: unknown) => {
+      if (reasonOf(error) !== "in_use") return undefined;
+      const way = anyway?.(ConnectError.from(error).metadata.get("Dockwell-Environment") ?? "");
+      if (!way) return undefined;
+      return {
+        message: sentence(error),
+        action: createElement(
+          Button,
+          { size: "sm", onClick: () => sheet.open(way) },
+          t`Delete what other apps use too`,
+        ),
+      };
+    };
     sheet.open({
       kind: "plan",
       retryLabel: t`Review again`,
       onClose,
+      fixRefusal,
       make: async () => {
         const [{ domains }, projects, environments, { installs }] = await Promise.all([
           createClient(DomainService, transport).listDomains({}),
@@ -138,14 +160,16 @@ export function useDeleteApps() {
           return hasExtras ? t`Leaves ${described}.` : t`Leaves ${labels} empty.`;
         })();
         const covered = new Set(empty.flatMap(({ project, scopes }) => [project.id, ...scopes]));
-        const projectEdits = empty.map(({ project }) => ({
-          ...deletingProjectEdit(project),
-          baseRevision: project.revision,
-        }));
-        const make = async (on: boolean) => {
+        /** Each project's deletion, the one given deleting what other apps use too. */
+        const projectEdits = (anywayIn = "") =>
+          empty.map(({ project }) => ({
+            ...deletingProjectEdit(project, project.id === anywayIn),
+            baseRevision: project.revision,
+          }));
+        const make = async (on: boolean, anywayIn = "") => {
           const result = await client.proposeChange({
             summary: on ? summaryWithProjects : summary,
-            edits: on ? [...edits, ...projectEdits] : edits,
+            edits: on ? [...edits, ...projectEdits(anywayIn)] : edits,
           });
           // The server expands projects within the proposal. Catch an app or route added since the list read.
           const change = result.change;
@@ -171,14 +195,42 @@ export function useDeleteApps() {
           }
           return result;
         };
-        const choice = (on: boolean): PlanChoice => ({
+        const choice = (on: boolean, keeps = false): PlanChoice => ({
           label,
           on,
-          ...(mayProject.allowed ? { description: describeChoice(on) } : { off: mayProject.reason }),
-          flip: () => ({ kind: "plan", make: () => make(!on), choice: choice(!on), onClose }),
+          ...(mayProject.allowed
+            ? {
+                description: keeps
+                  ? t`${labels} · What other apps use moves to a project of its own`
+                  : describeChoice(on),
+              }
+            : { off: mayProject.reason }),
+          flip: () => ({ kind: "plan", make: () => make(!on), choice: choice(!on), onClose, fixRefusal }),
         });
+        if (mayProject.allowed) {
+          anyway = (environment) => {
+            const of = empty.find(({ scopes }) => scopes.includes(environment))?.project;
+            if (!of) return undefined;
+            const back: Opening = { kind: "plan", make: () => make(true), choice: choice(true), onClose, fixRefusal };
+            return {
+              kind: "plan",
+              make: () => make(true, of.id),
+              onClose,
+              confirmName: of.resource?.name ?? of.id,
+              choice: {
+                label: t`Also delete what other apps use`,
+                on: true,
+                description: t`Those apps stop working; their databases are dumped first`,
+                flip: () => back,
+              },
+            };
+          };
+        }
         const on = mayProject.allowed;
-        return { ...(await make(on)), choice: choice(on), ...(on ? {} : { notes: [nonAdminNote] }) };
+        const made = await make(on);
+        // A server another app uses that the selection leaves out stays, in a project of its own.
+        const keeps = made.change?.plan?.notes.some((note) => note.reason === "keeps_shared") ?? false;
+        return { ...made, choice: choice(on, keeps), ...(on ? {} : { notes: [nonAdminNote] }) };
       },
     });
   };

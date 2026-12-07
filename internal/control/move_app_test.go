@@ -3,9 +3,11 @@
 package control
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -413,6 +416,341 @@ networks:
   side: {}
   back: {}
 `
+
+// Deleting a project named for the database server it holds, with the app that
+// uses it, takes both: nothing is left to keep. Deleting it alone keeps the server
+// in a project with the first free name after its own, as "db" is the one going.
+func TestDeletingTheProjectAndTheAppThatSharesItKeepsNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	useCatalogDir(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "blog.yaml"), []byte(blogEntry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	e := f.addDockerServer(t)
+	pg := &pgState{roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"}}
+	e.Registry["postgres:17"] = pg.image()
+	e.Registry["redis:7"] = dockertest.Image{Config: docker.Config{Cmd: []string{"redis-server"}}}
+	e.Registry["ghcr.io/acme/blog:1@sha256:"+digest1] = dockertest.Image{Config: docker.Config{Cmd: []string{"blog"}}}
+	ch := changeClient(b, b.origin)
+	compose := dockwellv1connect.NewComposeServiceClient(b, b.origin, connect.WithProtoJSON())
+	imported, err := compose.ImportCompose(t.Context(), connect.NewRequest(&dockwellv1.ImportComposeRequest{Project: "db", Compose: databaseStack, Variables: map[string]string{"DB_PASSWORD": "the-administrators"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, ch, imported.Msg.GetChange())
+	cat := catalogClient(b)
+	got, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: "blog"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var choice string
+	for _, o := range got.Msg.GetNeeds() {
+		if o.GetService() == "db" && o.GetWhy() == "" {
+			choice = o.GetChoice()
+		}
+	}
+	if choice == "" {
+		t.Fatalf("the PostgreSQL isn't offered: %v", got.Msg.GetNeeds())
+	}
+	installed := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{Id: "blog", Needs: map[string]string{"db": choice}})
+	if got := apply(t, ch, installed); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("the install ended %v: %s", got.GetState(), got.GetError())
+	}
+	var blogProject string
+	projects := dockwellv1connect.NewResourceServiceClient(b, b.origin, connect.WithProtoJSON())
+	listed, err := projects.ListResources(t.Context(), connect.NewRequest(&dockwellv1.ListResourcesRequest{Kind: "project"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range listed.Msg.GetResources() {
+		if n := r.GetResource().GetName(); n != "db" && n != "default" {
+			blogProject = n
+		}
+	}
+	if blogProject == "" {
+		t.Fatalf("the blog's project isn't listed: %v", listed.Msg.GetResources())
+	}
+	deleteProjects := func(names ...string) (*dockwellv1.Change, error) {
+		var edits []*dockwellv1.Edit
+		for _, n := range names {
+			edits = append(edits, &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "project", Name: n}, Delete: true, WithContents: true})
+		}
+		res, err := ch.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{Summary: "Delete", Edits: edits}))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg.GetChange(), nil
+	}
+
+	both, err := deleteProjects("db", blogProject)
+	if err != nil {
+		t.Fatalf("deleting the server's project with the app that uses it = %v", err)
+	}
+	for _, r := range both.GetPlan().GetResources() {
+		if r.GetAction() == dockwellv1.PlanAction_PLAN_ACTION_CREATE {
+			t.Errorf("deleting both keeps something: %v", r.GetResource())
+		}
+	}
+	if _, err := ch.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: both.GetId()})); err != nil {
+		t.Fatal(err)
+	}
+
+	alone, err := deleteProjects("db")
+	if err != nil {
+		t.Fatalf("deleting the server's project alone = %v", err)
+	}
+	kept := false
+	for _, r := range alone.GetPlan().GetResources() {
+		ref := r.GetResource()
+		kept = kept || ref.GetKind() == "project" && ref.GetName() == "db-2" && r.GetAction() == dockwellv1.PlanAction_PLAN_ACTION_CREATE
+	}
+	if !kept {
+		t.Errorf("the server isn't kept in db-2: %v", alone.GetPlan().GetResources())
+	}
+}
+
+// Deleting a database server's project with one of the apps that share it keeps the
+// server for the apps that stay, and touches nothing of the app that goes: its
+// project, its environment, its link, its values and its install's pin all go as
+// asked, with or without a pin, a project or an environment. Naming the server
+// itself, or deleting it anyway, keeps nothing (ADR 0084, #1080).
+func TestDeletingADatabasesProjectWithOneOfTheAppsThatShareIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	useCatalogDir(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "blog.yaml"), []byte(blogEntry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	e := f.addDockerServer(t)
+	pg := &pgState{roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"}}
+	e.Registry["postgres:17"] = pg.image()
+	e.Registry["redis:7"] = dockertest.Image{Config: docker.Config{Cmd: []string{"redis-server"}}}
+	e.Registry["ghcr.io/acme/blog:1@sha256:"+digest1] = dockertest.Image{Config: docker.Config{Cmd: []string{"blog"}}}
+	ch := changeClient(b, b.origin)
+	compose := dockwellv1connect.NewComposeServiceClient(b, b.origin, connect.WithProtoJSON())
+	imported, err := compose.ImportCompose(t.Context(), connect.NewRequest(&dockwellv1.ImportComposeRequest{Project: "db", Compose: databaseStack, Variables: map[string]string{"DB_PASSWORD": "the-administrators"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, ch, imported.Msg.GetChange())
+	var dbEnv string
+	for _, r := range imported.Msg.GetChange().GetPlan().GetResources() {
+		if r.GetResource().GetKind() == "service" && r.GetResource().GetName() == "db" {
+			dbEnv = r.GetResource().GetScope()
+		}
+	}
+	cat := catalogClient(b)
+	type blog struct{ project, env string }
+	var blogs []blog
+	for i := range 3 {
+		got, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: "blog"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var choice string
+		for _, o := range got.Msg.GetNeeds() {
+			if o.GetService() == "db" && o.GetWhy() == "" {
+				choice = o.GetChoice()
+			}
+		}
+		if choice == "" {
+			t.Fatalf("the PostgreSQL isn't offered: %v", got.Msg.GetNeeds())
+		}
+		installed := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{Id: "blog", Needs: map[string]string{"db": choice}, Values: map[string]string{"PORT": strconv.Itoa(18190 + i)}})
+		if got := apply(t, ch, installed); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("install %d ended %v: %s", i, got.GetState(), got.GetError())
+		}
+		var at blog
+		for _, r := range installed.GetPlan().GetResources() {
+			switch r.GetResource().GetKind() {
+			case "project":
+				at.project = r.GetResource().GetName()
+			case "link":
+				at.env = r.GetResource().GetScope()
+			}
+		}
+		if at.project == "" || at.env == "" {
+			t.Fatalf("install %d made %v", i, installed.GetPlan().GetResources())
+		}
+		blogs = append(blogs, at)
+	}
+	resources := dockwellv1connect.NewResourceServiceClient(b, b.origin, connect.WithProtoJSON())
+	projects := func() map[string]string {
+		t.Helper()
+		listed, err := resources.ListResources(t.Context(), connect.NewRequest(&dockwellv1.ListResourcesRequest{Kind: "project"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := map[string]string{}
+		for _, r := range listed.Msg.GetResources() {
+			ids[r.GetResource().GetName()] = r.GetId()
+		}
+		return ids
+	}
+	project := func(name string, anyway bool, keepIn string) *dockwellv1.Edit {
+		return &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "project", Name: name}, Delete: true, WithContents: true, DeleteShared: anyway, KeepSharedIn: keepIn}
+	}
+	plan := func(edits ...*dockwellv1.Edit) (*dockwellv1.Change, error) {
+		res, err := ch.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{Summary: "Delete", Edits: edits}))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg.GetChange(), nil
+	}
+	discard := func(c *dockwellv1.Change) {
+		t.Helper()
+		if _, err := ch.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: c.GetId()})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Everything of a place the change deletes only goes: nothing there is made or changed.
+	onlyGoes := func(c *dockwellv1.Change, envs []string, projectNames ...string) {
+		t.Helper()
+		for _, r := range c.GetPlan().GetResources() {
+			ref := r.GetResource()
+			there := slices.Contains(envs, ref.GetScope()) || slices.Contains(envs, r.GetId()) ||
+				ref.GetKind() == "project" && slices.Contains(projectNames, ref.GetName())
+			if there && r.GetAction() != dockwellv1.PlanAction_PLAN_ACTION_DELETE {
+				t.Errorf("the plan doesn't only delete what goes: %v %v", r.GetAction(), ref)
+			}
+		}
+	}
+	deletes := func(c *dockwellv1.Change, kind, name string) bool {
+		return slices.ContainsFunc(c.GetPlan().GetResources(), func(r *dockwellv1.PlannedResource) bool {
+			return r.GetResource().GetKind() == kind && r.GetResource().GetName() == name && r.GetAction() == dockwellv1.PlanAction_PLAN_ACTION_DELETE
+		})
+	}
+	first, second, third := blogs[0], blogs[1], blogs[2]
+
+	// Naming the server itself is refused while an app that stays uses it, with the
+	// switch for projects on as with it off, and names that app (M1).
+	service := func(env, name string) *dockwellv1.Edit {
+		return &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "service", Scope: env, Name: name}, Delete: true}
+	}
+	for _, edits := range [][]*dockwellv1.Edit{
+		{service(dbEnv, "db"), service(dbEnv, "web"), service(dbEnv, "cache"), service(first.env, "app")},
+		{service(dbEnv, "db"), service(dbEnv, "web"), service(dbEnv, "cache"), service(first.env, "app"), project("db", false, ""), project(first.project, false, "")},
+	} {
+		c, err := plan(edits...)
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "service db can't go while") || !strings.Contains(err.Error(), "the app in "+second.project) {
+			t.Errorf("naming the server with %d edits = %v, want it refused", len(edits), err)
+		}
+		if c != nil {
+			discard(c)
+		}
+		// The refusal says where the server is, for the panel's way out.
+		var refused *connect.Error
+		if !errors.As(err, &refused) || refused.Meta().Get(authapi.ReasonKey) != "in_use" || refused.Meta().Get("Dockwell-Environment") != dbEnv {
+			t.Errorf("the refusal carries %v", err)
+		}
+	}
+	// Its way out deletes the server anyway, naming the apps that stay.
+	out, err := plan(service(dbEnv, "db"), service(dbEnv, "web"), service(dbEnv, "cache"), service(first.env, "app"), project("db", true, ""), project(first.project, false, ""))
+	if err != nil {
+		t.Fatalf("naming the server, deleted anyway = %v", err)
+	}
+	onlyGoes(out, []string{first.env}, first.project)
+	if breaks := notesOf(out, "breaks_shared"); len(breaks) != 2 || !deletes(out, "service", "db") {
+		t.Errorf("naming the server, deleted anyway, says %v", breaks)
+	}
+	discard(out)
+
+	// Keeping it in an environment the same change deletes is refused as keeping it in
+	// its own project is (L3).
+	if _, err := plan(project("db", false, first.env), project(first.project, false, "")); err == nil || !strings.Contains(err.Error(), "Choose another project") {
+		t.Errorf("keeping the server where the change deletes = %v", err)
+	}
+
+	// Deleting it anyway backs up and holds what the apps that stay read, and nothing
+	// of the app that goes (M2).
+	if anyway, err := plan(project("db", true, ""), project(first.project, false, "")); err != nil {
+		t.Errorf("deleting the server anyway with one app = %v", err)
+	} else {
+		onlyGoes(anyway, []string{first.env}, first.project)
+		if breaks := notesOf(anyway, "breaks_shared"); len(breaks) != 2 || slices.ContainsFunc(breaks, func(s string) bool { return strings.Contains(s, "the app in "+first.project+" ") }) {
+			t.Errorf("deleting it anyway says %v", breaks)
+		}
+		discard(anyway)
+	}
+
+	// An environment of the app that goes, in place of its project, as the review's D1.
+	ids := projects()
+	apply(t, ch, propose(t, ch, "Add staging", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: "environment", Scope: ids[first.project], Name: "staging"},
+		Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Environment{Environment: &resourcev1.Environment{}}},
+	}))
+	if env, err := plan(project("db", false, ""), &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Kind: "environment", Scope: ids[first.project], Name: "production"}, Delete: true, WithContents: true}); err != nil {
+		t.Errorf("deleting the server's project with an app's environment = %v", err)
+	} else {
+		onlyGoes(env, []string{first.env})
+		discard(env)
+	}
+
+	// The server's project with the first blog's (H1): the second and third keep it,
+	// and the first blog's project goes, pin and all.
+	both, err := plan(project("db", false, ""), project(first.project, false, ""))
+	if err != nil {
+		t.Fatalf("deleting the server's project with one app = %v", err)
+	}
+	onlyGoes(both, []string{first.env}, first.project)
+	if !deletes(both, "project", first.project) {
+		t.Errorf("the plan keeps %s: %v", first.project, both.GetPlan().GetResources())
+	}
+	if kept := notesOf(both, "keeps_shared"); len(kept) != 1 || !strings.Contains(kept[0], "db-2") {
+		t.Errorf("the plan says %v", both.GetPlan().GetNotes())
+	}
+	applyReviewed(t, ch, both)
+	ids = projects()
+	if _, ok := ids[first.project]; ok {
+		t.Errorf("%s outlives the change that deleted it: %v", first.project, ids)
+	}
+	if _, ok := ids["db-2"]; !ok {
+		t.Errorf("the server isn't kept in db-2: %v", ids)
+	}
+	for _, at := range []blog{second, third} {
+		if c := e.Newest(docker.Project(at.env), "app"); c == nil {
+			t.Errorf("%s stopped", at.project)
+		}
+	}
+
+	// Again from where the server went, with an app whose pin says nothing of it, as
+	// an app that isn't an install's: what follows the server there are named edits.
+	installs, err := cat.ListCatalogInstalls(t.Context(), connect.NewRequest(&dockwellv1.ListCatalogInstallsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pin *resourcev1.CatalogPin
+	for _, in := range installs.Msg.GetInstalls() {
+		if in.GetProject() == second.project {
+			pin = proto.CloneOf(in.GetPin())
+		}
+	}
+	if pin == nil {
+		t.Fatalf("%s isn't listed: %v", second.project, installs.Msg.GetInstalls())
+	}
+	pin.Needs = nil
+	apply(t, ch, propose(t, ch, "Forget the need", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: "project", Name: second.project},
+		Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: &resourcev1.Project{Catalog: pin}}},
+	}))
+	unpinned, err := plan(project("db-2", false, ""), project(second.project, false, ""))
+	if err != nil {
+		t.Fatalf("deleting the server's project with an app of no pin = %v", err)
+	}
+	onlyGoes(unpinned, []string{second.env}, second.project)
+	if !deletes(unpinned, "project", second.project) {
+		t.Errorf("the plan keeps %s: %v", second.project, unpinned.GetPlan().GetResources())
+	}
+	if kept := notesOf(unpinned, "keeps_shared"); len(kept) != 1 || !strings.Contains(kept[0], "db-3") && !strings.Contains(kept[0], "a project of its own, db,") {
+		t.Errorf("the plan says %v", unpinned.GetPlan().GetNotes())
+	}
+	discard(unpinned)
+}
 
 // An app that reads a database beside it, through a link of its environment, as the
 // user it has there, moves on its own where another app reads that database too: the

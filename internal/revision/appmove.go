@@ -39,6 +39,9 @@ type AppMove struct {
 	// Leaving says the change deletes From, with all else in it: nothing stays, so
 	// what the services use goes with them, and nothing holds them back.
 	Leaving bool
+	// going is what else the change deletes, which nothing follows the move into:
+	// a link, a value or a pin there goes as the change says.
+	going *going
 }
 
 // MoveReport says what a move does, or what holds it back.
@@ -756,6 +759,9 @@ func (e *Engine) whatFollows(ctx context.Context, tx *store.Tx, ask AppMove, mov
 				continue
 			}
 			ref := resource.Ref{Kind: kind, Scope: r.Scope, Name: r.Name}
+			if ask.going.takes(ref) {
+				continue
+			}
 			it, err := e.load(ctx, tx, ref)
 			if err != nil {
 				return nil, err
@@ -797,6 +803,9 @@ func (e *Engine) whatFollows(ctx context.Context, tx *store.Tx, ask AppMove, mov
 	for i := range tree.Projects {
 		p := &tree.Projects[i]
 		ref := resource.Ref{Kind: scope.ProjectKind, Scope: tree.Organization.ID, Name: p.Name}
+		if ask.going.takes(ref) {
+			continue
+		}
 		it, err := e.load(ctx, tx, ref)
 		if err != nil {
 			return nil, err

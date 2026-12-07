@@ -8482,8 +8482,14 @@ msgstr "A project gained an app or domain. Nothing was deleted. Review again."
 msgid "Also delete the project {label}"
 msgstr "Also delete the project {label}"
 
+msgid "Also delete what other apps use"
+msgstr "Also delete what other apps use"
+
 msgid "Delete the project {label}"
 msgstr "Delete the project {label}"
+
+msgid "Delete what other apps use too"
+msgstr "Delete what other apps use too"
 
 msgid "Delete {appPart} and {projectPart}"
 msgstr "Delete {appPart} and {projectPart}"
@@ -8524,8 +8530,14 @@ msgstr "Takes {described}"
 msgid "Takes {leftWords} with it"
 msgstr "Takes {leftWords} with it"
 
+msgid "Those apps stop working; their databases are dumped first"
+msgstr "Those apps stop working; their databases are dumped first"
+
 msgid "{labels} · Nothing else is in them"
 msgstr "{labels} · Nothing else is in them"
+
+msgid "{labels} · What other apps use moves to a project of its own"
+msgstr "{labels} · What other apps use moves to a project of its own"
 
 msgid "{n, plural, one {# app} other {# apps}}"
 msgstr "{n, plural, one {# app} other {# apps}}"
@@ -24256,9 +24268,6 @@ msgstr "{n, plural, one {# volume} other {# volumes}}"
 msgid "{others, plural, one {# other resource} other {# other resources}}"
 msgstr "{others, plural, one {# other resource} other {# other resources}}"
 
-msgid "Also delete what other apps use"
-msgstr "Also delete what other apps use"
-
 msgid "Apps with no project go here, so it stays."
 msgstr "Apps with no project go here, so it stays."
 
@@ -24270,9 +24279,6 @@ msgstr "It moves to {place}"
 
 msgid "Projects of their own"
 msgstr "Projects of their own"
-
-msgid "Those apps stop working; their databases are dumped first"
-msgstr "Those apps stop working; their databases are dumped first"
 
 #. placeholder {0}: here.length
 #. placeholder {0}: view.domains.length
