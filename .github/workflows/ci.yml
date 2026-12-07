@@ -199,7 +199,9 @@ jobs:
     # The fleet's replica tests made it longer: on 2026-12-01 setup took 5 minutes,
     # the tests 15 (internal/agent 726 s, internal/database 450 s) and the steps after
     # them 4, and the job ran out at 25 minutes with every test passing.
-    timeout-minutes: 40
+    # By 2026-12-07 green runs took 32 to 39 minutes, and with the ufw takeover's
+    # two real fixtures (#1089) main's run reached 40 with every test passing.
+    timeout-minutes: 55
     # The drivers' tests against the runner's Docker Engine, beside docker compose
     # (ADR 0021).
     env:
