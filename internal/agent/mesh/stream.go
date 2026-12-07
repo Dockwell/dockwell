@@ -36,17 +36,28 @@ const (
 	// echoOwn echoes on this agent's own clock: the stream's start and its
 	// 4 s and 15 s ticks.
 	echoOwn
-	// echoInStep echoes after an event the other end sees at the same
-	// moment: a policy push, or a probe's result here and its receipt there.
-	// Its first echoes to a peer without a session may be held (#1086).
+	// echoInStep echoes after a policy push or any change signal. A policy
+	// push reaches both ends at once, and so does a probe's change signal: a
+	// result here and its receipt there. Local change signals, such as a
+	// Docker network created or removed, the DNS probe's verdict, a repair
+	// or a shadow proof's progress, hold the same way. Its first echoes to a
+	// peer without a session may be held (#1086).
 	echoInStep
 )
 
 // RunStream applies policies and reports health for one authenticated stream.
 func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, desired <-chan *agentv1.MeshDesired, send func(*agentv1.MeshReport) error) error {
-	sample := time.NewTicker(15 * time.Second)
+	return runStream(ctx, manager, log, desired, send, 15*time.Second, fleet.PathEchoInterval)
+}
+
+// runStream is RunStream with its two sample intervals, which a test
+// shortens: every, and pathEvery for sized peers with an endpoint.
+func runStream(ctx context.Context, manager streamManager, log *slog.Logger, desired <-chan *agentv1.MeshDesired, send func(*agentv1.MeshReport) error,
+	every, pathEvery time.Duration,
+) error {
+	sample := time.NewTicker(every)
 	defer sample.Stop()
-	pathSample := time.NewTicker(fleet.PathEchoInterval)
+	pathSample := time.NewTicker(pathEvery)
 	defer pathSample.Stop()
 	var changed <-chan struct{}
 	if source, ok := manager.(interface{ Changed() <-chan struct{} }); ok {

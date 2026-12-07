@@ -5,6 +5,7 @@ package mesh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/netip"
@@ -168,15 +169,23 @@ func (r *sampleRecorder) sampleReport(ctx context.Context, echo sampleEcho) *age
 	return &agentv1.MeshReport{}
 }
 
-func TestStreamHoldsFirstEchoesOnlyAfterInStepEvents(t *testing.T) {
+// recordStream runs a stream with the given sample intervals and returns
+// its recorder, its policy channel and a func that checks the next sample.
+func recordStream(t *testing.T, every, pathEvery time.Duration) (*sampleRecorder, chan<- *agentv1.MeshDesired, func(string, sampleEcho)) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
 	r := &sampleRecorder{changed: make(chan struct{}, 1), echoes: make(chan sampleEcho)}
 	desired := make(chan *agentv1.MeshDesired, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- RunStream(ctx, r, slog.New(slog.DiscardHandler), desired, func(*agentv1.MeshReport) error { return nil })
+		done <- runStream(ctx, r, slog.New(slog.DiscardHandler), desired, func(*agentv1.MeshReport) error { return nil }, every, pathEvery)
 	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 	next := func(event string, want sampleEcho) {
 		t.Helper()
 		select {
@@ -188,16 +197,96 @@ func TestStreamHoldsFirstEchoesOnlyAfterInStepEvents(t *testing.T) {
 			t.Fatalf("no sample %s", event)
 		}
 	}
-	// The stream's first sample runs on this agent's own clock.
-	next("when the stream starts", echoOwn)
-	// Both ends get a policy at the same moment, so that sample may hold.
-	desired <- &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 2}
-	next("after a policy push", echoInStep)
-	// A probe's result here and its receipt there signal both ends together.
-	r.changed <- struct{}{}
-	next("after a change signal", echoInStep)
-	cancel()
-	if err := <-done; err != nil {
+	return r, desired, next
+}
+
+func TestStreamHoldsFirstEchoesOnlyAfterInStepEvents(t *testing.T) {
+	sized := &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 2, Peers: []*agentv1.MeshPeer{{
+		ServerId: "b", Endpoint: "192.0.2.2:51820", RouteMtu: fleet.PathMTUIPv4,
+	}}}
+	const never = time.Hour
+	t.Run("the 15 s ticks", func(t *testing.T) {
+		_, _, next := recordStream(t, 20*time.Millisecond, never)
+		next("when the stream starts", echoOwn)
+		for range 3 {
+			next("on the agent's own sample tick", echoOwn)
+		}
+	})
+	t.Run("the 4 s ticks", func(t *testing.T) {
+		_, desired, next := recordStream(t, never, 20*time.Millisecond)
+		next("when the stream starts", echoOwn)
+		// Path ticks sample only sized peers, so nothing samples before this.
+		desired <- sized
+		next("after a policy push", echoInStep)
+		for range 3 {
+			next("on the agent's own path tick", echoOwn)
+		}
+	})
+	t.Run("a policy push and a change signal", func(t *testing.T) {
+		r, desired, next := recordStream(t, never, never)
+		next("when the stream starts", echoOwn)
+		// Both ends get a policy at the same moment, so that sample may hold.
+		desired <- &agentv1.MeshDesired{ListenPort: fleet.Port, Generation: 2}
+		next("after a policy push", echoInStep)
+		// A probe's result here and its receipt there signal both ends together.
+		r.changed <- struct{}{}
+		next("after a change signal", echoInStep)
+	})
+}
+
+// failingDevice is a WireGuard client whose writes fail after it notes when
+// they came.
+type failingDevice struct{ wrote time.Time }
+
+func (d *failingDevice) ConfigureDevice(string, wgtypes.Config) error {
+	d.wrote = time.Now()
+	return errors.New("the second netlink message failed")
+}
+
+func TestKeyChangeCountsEvenWhenTheWriteFails(t *testing.T) {
+	private, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
 		t.Fatal(err)
+	}
+	device := &failingDevice{}
+	keySet, err := configureDevice(device, "dwmesh0", wgtypes.Config{PrivateKey: &private})
+	if err == nil || keySet.IsZero() {
+		t.Fatalf("a failed write that asked for a new key: %s, %v", keySet, err)
+	}
+	// Taken as the key is asked for, not after addresses and routes.
+	if keySet.After(device.wrote) {
+		t.Fatalf("the key change at %s is after the write at %s", keySet, device.wrote)
+	}
+	if keySet, err := configureDevice(device, "dwmesh0", wgtypes.Config{Peers: []wgtypes.PeerConfig{{PublicKey: private.PublicKey()}}}); err == nil || !keySet.IsZero() {
+		t.Fatalf("a write without a key: %s, %v", keySet, err)
+	}
+	device.wrote = time.Time{}
+	if keySet, err := configureDevice(device, "dwmesh0", wgtypes.Config{}); err != nil || !keySet.IsZero() || !device.wrote.IsZero() {
+		t.Fatalf("an empty write: %s, %v, wrote at %s", keySet, err, device.wrote)
+	}
+
+	// The agent keeps the time even when the rest of the configuration fails,
+	// and a later configuration that keeps the key leaves it alone.
+	asked := time.Now().Add(-time.Second)
+	m := &Manager{configureWireGuard: func(*agentv1.MeshDesired, *agentv1.MeshDesired, *wgtypes.Key) (time.Time, error) {
+		return asked, errors.New("the routes failed")
+	}}
+	if err := m.configureKernel(&agentv1.MeshDesired{}, nil); err == nil || !m.keySet.Equal(asked) {
+		t.Fatalf("the agent's key change: %s, %v", m.keySet, err)
+	}
+	m.configureWireGuard = func(*agentv1.MeshDesired, *agentv1.MeshDesired, *wgtypes.Key) (time.Time, error) {
+		return time.Time{}, nil
+	}
+	if err := m.configureKernel(&agentv1.MeshDesired{}, nil); err != nil || !m.keySet.Equal(asked) {
+		t.Fatalf("a configuration with the same key moved the key change: %s, %v", m.keySet, err)
+	}
+	// An in-step sample holds against that time; other samples don't hold.
+	if hold := m.firstEchoHold(echoInStep); hold == nil || !hold.Equal(asked) {
+		t.Fatalf("an in-step sample holds against %v, want %s", hold, asked)
+	}
+	for _, echo := range []sampleEcho{noEcho, echoOwn} {
+		if hold := m.firstEchoHold(echo); hold != nil {
+			t.Fatalf("sample %d holds against %s", echo, hold)
+		}
 	}
 }

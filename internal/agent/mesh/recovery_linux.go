@@ -868,7 +868,7 @@ func (m *Manager) selfRestore(lease *agentv1.MeshPathLease, settled *agentv1.Mes
 			return nil
 		}
 		// Both ends' leases end together, so the other end may echo now too.
-		probePeerEchoesHolding(context.Background(), settled, rows, true, m.keySet)
+		exchangePeerEchoes(context.Background(), settled, rows, true, m.firstEchoHold(echoInStep))
 		return rows
 	}
 	out, restored := restoreAfterMisses(lease, settled, sample, func() { time.Sleep(time.Second) })

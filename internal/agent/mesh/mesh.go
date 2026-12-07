@@ -127,9 +127,13 @@ type Manager struct {
 	inconclusiveLease string
 	shadowSteerable   atomic.Bool
 
-	// keySet is when this agent last gave the mesh interface a new private
-	// key, which drops every session on it (#1086). Zero after a restart.
+	// keySet is when this agent last asked WireGuard for a new private key
+	// on the mesh interface, which drops every session on it (#1086). Zero
+	// after a restart.
 	keySet time.Time
+	// configureWireGuard stands in for configureKernelKeyed in a test; nil
+	// runs it.
+	configureWireGuard func(desired, previous *agentv1.MeshDesired, key *wgtypes.Key) (time.Time, error)
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -783,13 +787,28 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 }
 
 // configureKernel applies desired to WireGuard with this agent's key, and
-// notes when that gives the interface a new key. Under mu.
+// notes when it asked for a new key, even if the rest failed. Under mu.
 func (m *Manager) configureKernel(desired, previous *agentv1.MeshDesired) error {
-	keyed, err := configureKernelKeyed(desired, previous, &m.key)
-	if keyed {
-		m.keySet = time.Now()
+	configure := m.configureWireGuard
+	if configure == nil {
+		configure = configureKernelKeyed
+	}
+	keySet, err := configure(desired, previous, &m.key)
+	if !keySet.IsZero() {
+		m.keySet = keySet
 	}
 	return err
+}
+
+// firstEchoHold says whether a sample's echoes may hold (#1086): for an
+// in-step sample, when this agent last asked for a new key, and nil
+// otherwise, which sends every echo at once. Under mu.
+func (m *Manager) firstEchoHold(echo sampleEcho) *time.Time {
+	if echo != echoInStep {
+		return nil
+	}
+	keySet := m.keySet
+	return &keySet
 }
 
 func (m *Manager) runNft(ctx context.Context, script string, check bool) error {
@@ -909,14 +928,10 @@ func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 func (m *Manager) sampleReport(ctx context.Context, echo sampleEcho) *agentv1.MeshReport {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	probe := probePeerEchoesContext
-	if echo == echoInStep {
-		keySet := m.keySet
-		probe = func(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
-			probePeerEchoesHolding(ctx, desired, rows, full, keySet)
-		}
-	}
-	return m.sampleReportLocked(ctx, echo != noEcho, m.readReportLocked, probe)
+	hold := m.firstEchoHold(echo)
+	return m.sampleReportLocked(ctx, echo != noEcho, m.readReportLocked, func(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
+		exchangePeerEchoes(ctx, desired, rows, full, hold)
+	})
 }
 
 func (m *Manager) sampleReportLocked(ctx context.Context, echo bool,
