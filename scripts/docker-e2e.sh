@@ -390,6 +390,23 @@ person_apply_root() {
   person_call ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\",\"proof\":\"$proof\"}" >/dev/null || fail "a person can't apply $1 with its passkey"
   wait_applied "$1"
 }
+# person_apply_held applies a plan a token may not, as the panel does: with no
+# passkey where the session's recent confirmation covers it (ADR 0075), and with a
+# proof from a real step-up, for this change alone, where the server asks for one.
+person_apply_held() {
+  local fingerprint answer proof
+  fingerprint=$(change_field "$1" plan.fingerprint) || fail "can't read the plan of $1"
+  answer=$(curl -sS --max-time 30 -i -w '\n%{http_code}' --resolve "localhost:$port:127.0.0.1" -H "Origin: http://localhost:$port" -H 'Content-Type: application/json' \
+    -H "Cookie: $(cat "$cookie")" -d "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\"}" "http://localhost:$port/dockwell.v1.ChangeService/ApplyChange") ||
+    fail "the API didn't answer a person applying $1"
+  if [[ "${answer##*$'\n'}" == 403 ]] && grep -qi '^dockwell-error: needs_step_up' <<<"$answer"; then
+    proof=$("$stepup" "http://localhost:$port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1") || fail "can't confirm $1 with the passkey"
+    person_call ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\",\"proof\":\"$proof\"}" >/dev/null || fail "a person can't apply $1 with its passkey"
+  elif [[ "${answer##*$'\n'}" != 200 ]]; then
+    fail "a person can't apply $1: $answer"
+  fi
+  wait_applied "$1"
+}
 # token_refused checks that the server itself refuses a token applying a change,
 # through its API, rather than the CLI's own check that stops short of asking. The
 # token is the one that check protects: the read-write token dockwell login --local
@@ -3747,7 +3764,7 @@ dw services delete keeper --project default --environment production --yes || fa
 # catalog_plan plans an install from the catalog, leaving its change in
 # catalog_change and its project in catalog_project, and catalog_install applies it
 # with the token. One that declares a port public, as a proxy's 80 and 443 (ADR
-# 0101), needs a person with a passkey: plan it, then person_apply_root.
+# 0101), needs a person: plan it, then person_apply_held.
 catalog_plan() {
   local planned environment
   planned=$(dw catalog install "$@" --plan-only --json) || fail "planning to install $1 failed"
@@ -4575,11 +4592,11 @@ sqlmove ledger-maria mariadb:10.11 mariadb:11.4 mariadb 11.4
 
 step "Catalog: Nginx Proxy Manager takes the email it was given and the password it wasn't"
 # Its entry declares the proxy's 80 and 443 public (ADR 0101), so a token can't apply
-# the install, and a person confirms it with a passkey.
+# the install, and a person does, with a passkey unless their session's covers it.
 catalog_plan nginx-proxy-manager --values ADMIN_EMAIL=owner@example.com
 refused=$(dw changes apply "$catalog_change" --yes 2>&1) && fail "a token applied $catalog_change, which opens ports to the internet"
 grep -q 'needs a person to approve it' <<<"$refused" || fail "a token was refused $catalog_change for another reason: $refused"
-person_apply_root "$catalog_change"
+person_apply_held "$catalog_change"
 proxy=$(catalog_container proxy)
 catalog_pinned "$proxy"
 catalog_healthy "$proxy"
