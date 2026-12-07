@@ -33,7 +33,23 @@ func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake
 	probePeerEchoesContext(context.Background(), desired, rows, full)
 }
 
+// probePeerEchoesContext sends every echo at once. It suits an echo on this
+// agent's own clock, which the other end isn't likely to be sending at the
+// same moment.
 func probePeerEchoesContext(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
+	exchangePeerEchoes(ctx, desired, rows, full, nil)
+}
+
+// probePeerEchoesHolding is for an echo the other end may be sending at the
+// same moment, after an event both see: it holds the echoes holdsFirstEcho
+// names (#1086). keySet is when this agent last gave the interface a new
+// private key.
+func probePeerEchoesHolding(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool, keySet time.Time) {
+	exchangePeerEchoes(ctx, desired, rows, full, &keySet)
+}
+
+// exchangePeerEchoes holds the first echoes when keySet isn't nil.
+func exchangePeerEchoes(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool, keySet *time.Time) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -77,9 +93,12 @@ func probePeerEchoesContext(ctx context.Context, desired *agentv1.MeshDesired, r
 	// together after the hold, with their own deadline.
 	now := time.Now()
 	later := now
-	held := heldEchoes(before, desired.GetPeers(), index, now)
+	var held map[netip.Addr]bool
+	if keySet != nil {
+		held = heldEchoes(before, desired.GetPeers(), index, now, *keySet)
+	}
 	if len(held) != 0 {
-		later = now.Add(firstEchoHold())
+		later = now.Add(firstEchoDelay())
 	}
 	smallGroups, fullGroups := splitEchoes(small, held, now, later), splitEchoes(ceilings, held, now, later)
 	var wg sync.WaitGroup

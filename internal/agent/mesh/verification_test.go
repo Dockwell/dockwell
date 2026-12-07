@@ -87,9 +87,9 @@ type blockedEchoManager struct {
 	started chan struct{}
 }
 
-func (m *blockedEchoManager) sampleReport(ctx context.Context, echo bool) *agentv1.MeshReport {
-	if !echo {
-		return m.Manager.sampleReport(ctx, false)
+func (m *blockedEchoManager) sampleReport(ctx context.Context, echo sampleEcho) *agentv1.MeshReport {
+	if echo == noEcho {
+		return m.Manager.sampleReport(ctx, noEcho)
 	}
 	select {
 	case m.started <- struct{}{}:

@@ -117,16 +117,23 @@ func configureKernel(desired *agentv1.MeshDesired, key *wgtypes.Key) error {
 }
 
 func configureKernelFrom(desired, previous *agentv1.MeshDesired, key *wgtypes.Key) error {
+	_, err := configureKernelKeyed(desired, previous, key)
+	return err
+}
+
+// configureKernelKeyed is configureKernelFrom that also says whether it gave
+// the mesh interface a new private key, which drops every session on it.
+func configureKernelKeyed(desired, previous *agentv1.MeshDesired, key *wgtypes.Key) (keyed bool, err error) {
 	transit := desired.GetTransit()
 	if transit == nil {
 		if err := removeMeshLink(fleet.TransitInterface, fleet.TransitAlias); err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		relayKey := transitKey(key)
 		defer clear(relayKey[:])
-		if err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transitPeers(previous.GetTransit()), transit.GetForward(), desired.GetPathLease().GetTrialPeers(), &relayKey); err != nil {
-			return err
+		if _, err := configureMeshLink(fleet.TransitInterface, fleet.TransitAlias, fleet.TransitMTU, fleet.TransitPort, transit.GetAddress(), transitPeers(transit), transitPeers(previous.GetTransit()), transit.GetForward(), desired.GetPathLease().GetTrialPeers(), &relayKey); err != nil {
+			return false, err
 		}
 	}
 	mtu := fleet.MTU
@@ -202,24 +209,26 @@ func bindTransit(link netlink.Link) error {
 	return nil
 }
 
-func configureMeshLink(name, alias string, mtu, port int, local string, rows, previous []*agentv1.MeshPeer, forward []string, trial []*agentv1.MeshPathTrialPeer, key *wgtypes.Key) error {
+// configureMeshLink says whether it set a new private key, even when a
+// later step fails.
+func configureMeshLink(name, alias string, mtu, port int, local string, rows, previous []*agentv1.MeshPeer, forward []string, trial []*agentv1.MeshPathTrialPeer, key *wgtypes.Key) (keyed bool, err error) {
 	link, err := ensureMeshLink(name, alias, mtu)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if link.Attrs().MTU != mtu {
 		if err := netlink.LinkSetMTU(link, mtu); err != nil {
-			return err
+			return false, err
 		}
 	}
 	client, err := wgctrl.New()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer client.Close()
 	device, err := client.Device(name)
 	if err != nil {
-		return err
+		return false, err
 	}
 	config := wgtypes.Config{}
 	if device.PublicKey != key.PublicKey() {
@@ -243,7 +252,7 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows, pr
 	for _, peer := range rows {
 		pub, err := wgtypes.NewKey(peer.GetPublicKey())
 		if err != nil {
-			return errors.New("a peer has an invalid public key. Review the mesh plan again")
+			return false, errors.New("a peer has an invalid public key. Review the mesh plan again")
 		}
 		rawIPs := []string{peer.GetAddress()}
 		if peer.GetContainerBlock() != "" {
@@ -256,7 +265,7 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows, pr
 		for _, raw := range rawIPs {
 			_, ip, err := net.ParseCIDR(raw)
 			if err != nil || ip.IP.To4() == nil {
-				return errors.New("a peer has an invalid mesh address. Review the mesh plan again")
+				return false, errors.New("a peer has an invalid mesh address. Review the mesh plan again")
 			}
 			allowed = append(allowed, *ip)
 		}
@@ -264,7 +273,7 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows, pr
 		if raw := peer.GetEndpoint(); raw != "" {
 			ep, err := fleet.Endpoint(raw)
 			if err != nil {
-				return err
+				return false, err
 			}
 			pc.Endpoint = net.UDPAddrFromAddrPort(ep)
 		}
@@ -324,33 +333,34 @@ func configureMeshLink(name, alias string, mtu, port int, local string, rows, pr
 	config.Peers = append(config.Peers, updates...)
 	if len(config.Peers) != 0 || config.PrivateKey != nil || config.ListenPort != nil {
 		if err := client.ConfigureDevice(name, config); err != nil {
-			return err
+			return false, err
 		}
+		keyed = config.PrivateKey != nil
 	}
 	address, err := netlink.ParseAddr(local)
 	if err != nil {
-		return err
+		return keyed, err
 	}
 	addrs, err := netlink.AddrList(link, netlink.FAMILY_V4)
 	if err != nil {
-		return err
+		return keyed, err
 	}
 	for _, old := range addrs {
 		if !old.Equal(*address) {
 			if err := netlink.AddrDel(link, &old); err != nil {
-				return err
+				return keyed, err
 			}
 		}
 	}
 	if !slices.ContainsFunc(addrs, func(old netlink.Addr) bool { return old.Equal(*address) }) {
 		if err := netlink.AddrReplace(link, address); err != nil {
-			return err
+			return keyed, err
 		}
 	}
 	if err := netlink.LinkSetUp(link); err != nil {
-		return err
+		return keyed, err
 	}
-	return replaceRoutes(link, routes)
+	return keyed, replaceRoutes(link, routes)
 }
 
 func withdrewIngress(previous, next *agentv1.MeshPeer) bool {

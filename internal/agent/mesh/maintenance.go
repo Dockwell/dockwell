@@ -297,7 +297,7 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 			// Re-pin affected peers even when the trial's first restore write failed.
 			previous = trialIngress(previous)
 		}
-		if err := configureKernelFrom(settled, previous, &m.key); err != nil {
+		if err := m.configureKernel(settled, previous); err != nil {
 			return err
 		}
 		m.desired, m.applied, m.transportRetry = settled, fleet.PolicyDigest(settled), nil

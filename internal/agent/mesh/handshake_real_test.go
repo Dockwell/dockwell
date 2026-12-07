@@ -41,8 +41,9 @@ const (
 	// are waiting for it.
 	handshakeLead = 200 * time.Millisecond
 	// handshakeTogetherLimit ends a round where both ends start at once
-	// after three crossed rounds of 5 to 5.8 s each.
-	handshakeTogetherLimit = 17 * time.Second
+	// after two crossed rounds of 5 to 5.8 s each. Those rounds are only
+	// measured, so they stop early.
+	handshakeTogetherLimit = 11 * time.Second
 	// handshakeHeldLimit ends a round with the agent's hold.
 	handshakeHeldLimit = 6 * time.Second
 	// handshakeHeldWorst is what every round with the hold must beat: well
@@ -62,8 +63,9 @@ type handshakeRound struct {
 	// At is when the agent reads WireGuard and sends its inner echoes, as it
 	// does after every policy push.
 	At time.Time
-	// Hold lets the agent hold its echo (#1086). Without it both ends echo at
-	// once, as every agent did before.
+	// Hold has the agent echo as after a policy push, holding its first
+	// echoes (#1086). Without it both ends echo at once, as on each agent's
+	// own ticks and as every agent did before.
 	Hold bool
 	// Limit is how long after At to wait for the first handshake.
 	Limit time.Duration
@@ -74,9 +76,9 @@ type handshakeResult struct {
 	// Handshake is the kernel's first handshake with the peer, zero if none
 	// came within the limit.
 	Handshake time.Time
-	// Held says this end held its echo; Passed, that the echo passed.
-	Held, Passed bool
-	Error        string `json:",omitempty"`
+	// Passed says the echo passed.
+	Passed bool
+	Error  string `json:",omitempty"`
 }
 
 // runHandshakeHelper installs the agent's firewall and WireGuard policy in
@@ -101,7 +103,6 @@ func runHandshakeHelper(t *testing.T, m *Manager, c pathNamespaceCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hold := firstEchoHold
 	reply(handshakeResult{Ready: true})
 	decoder := json.NewDecoder(os.Stdin)
 	for {
@@ -118,10 +119,6 @@ func runHandshakeHelper(t *testing.T, m *Manager, c pathNamespaceCase) {
 			err = resetHandshakePeer(c, peer)
 			result.Ready = err == nil
 		} else {
-			firstEchoHold = hold
-			if !round.Hold {
-				firstEchoHold = func() time.Duration { return 0 }
-			}
 			result, err = runHandshakeRound(ctx, c, peer, round)
 		}
 		if err != nil {
@@ -158,7 +155,13 @@ func resetHandshakePeer(c pathNamespaceCase, peer wgtypes.Key) error {
 }
 
 func runHandshakeRound(ctx context.Context, c pathNamespaceCase, peer wgtypes.Key, round handshakeRound) (handshakeResult, error) {
-	result := handshakeResult{Held: round.Hold && holdsFirstEcho(c.Key.PublicKey(), &wgtypes.Peer{PublicKey: peer}, round.At)}
+	var result handshakeResult
+	echo := probePeerEchoesContext
+	if round.Hold {
+		echo = func(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
+			probePeerEchoesHolding(ctx, desired, rows, full, time.Time{})
+		}
+	}
 	client, err := wgctrl.New()
 	if err != nil {
 		return result, err
@@ -176,7 +179,7 @@ func runHandshakeRound(ctx context.Context, c pathNamespaceCase, peer wgtypes.Ke
 	go func() {
 		rows, err := readKernel(c.Desired)
 		if err == nil {
-			probePeerEchoesContext(ctx, c.Desired, rows, true)
+			echo(ctx, c.Desired, rows, true)
 			passed = len(rows) == 1 && rows[0].GetProbePassed()
 		}
 		echoed <- err
@@ -363,7 +366,6 @@ type handshakeRun struct {
 	// round's limit when done is false.
 	took   time.Duration
 	done   bool
-	held   [2]bool
 	passed [2]bool
 	census handshakeCensus
 }
@@ -393,7 +395,7 @@ func (p *handshakePair) rounds(ctx context.Context, hold bool, limit time.Durati
 			if err != nil {
 				return runs, fmt.Errorf("pair %d round %d: %w", p.id, r, err)
 			}
-			shook[i], run.held[i], run.passed[i] = result.Handshake, result.Held, result.Passed
+			shook[i], run.passed[i] = result.Handshake, result.Passed
 		}
 		run.end = time.Now()
 		if !shook[0].IsZero() && !shook[1].IsZero() {
@@ -667,8 +669,9 @@ func wireGuardDebug(ctx context.Context, t *testing.T) (count func() int, ok boo
 // after a policy push that adds a peer to both ends' first WireGuard
 // handshake, 50 times with both ends echoing at once, as before #1086, and
 // 50 times with the agent's hold. It counts crossed initiations from a
-// packet capture of each pair's link. With the hold, every round must come
-// up well within WireGuard's 5 s retry, and none may cross.
+// packet capture of each pair's link. With the hold, the lower key must
+// start every round, the higher key must send no initiation, and every
+// round must come up well within WireGuard's 5 s retry.
 func TestMeshFirstHandshakeOnRealKernel(t *testing.T) {
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
 		t.Skip("creating private network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
@@ -712,16 +715,17 @@ func TestMeshFirstHandshakeOnRealKernel(t *testing.T) {
 	}
 	for _, run := range held {
 		where := fmt.Sprintf("pair %d round %d with the hold", run.pair, run.round)
-		low := pairs[run.pair].low
 		switch {
-		case run.census.initiations[0]+run.census.initiations[1] == 0:
-			t.Errorf("%s: the packet capture saw no handshake initiation", where)
+		case run.census.initiations[run.low] == 0:
+			t.Errorf("%s: the packet capture saw no initiation from the lower key", where)
+		case run.census.initiations[1-run.low] != 0:
+			// The higher key's held echo finds the session the lower key
+			// started, so its kernel never initiates.
+			t.Errorf("%s: the higher key sent %d initiations", where, run.census.initiations[1-run.low])
 		case len(run.census.crossings) != 0:
 			t.Errorf("%s: the two ends' initiations crossed %d times", where, len(run.census.crossings))
 		case !run.done || run.took >= handshakeHeldWorst:
 			t.Errorf("%s: the first handshake took %s or more, limit %s", where, run.took, handshakeHeldWorst)
-		case run.held[low] || !run.held[1-low]:
-			t.Errorf("%s: the higher key did not hold its echo alone: held %v, lower key at end %d", where, run.held, low)
 		}
 	}
 }

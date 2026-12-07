@@ -126,6 +126,10 @@ type Manager struct {
 	// candidate; shadowSteerable says the probe table carries the shadow sets.
 	inconclusiveLease string
 	shadowSteerable   atomic.Bool
+
+	// keySet is when this agent last gave the mesh interface a new private
+	// key, which drops every session on it (#1086). Zero after a restart.
+	keySet time.Time
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -775,7 +779,17 @@ func (m *Manager) installFrom(ctx context.Context, previous *agentv1.MeshDesired
 			return err
 		}
 	}
-	return configureKernelFrom(m.desired, previous, &m.key)
+	return m.configureKernel(m.desired, previous)
+}
+
+// configureKernel applies desired to WireGuard with this agent's key, and
+// notes when that gives the interface a new key. Under mu.
+func (m *Manager) configureKernel(desired, previous *agentv1.MeshDesired) error {
+	keyed, err := configureKernelKeyed(desired, previous, &m.key)
+	if keyed {
+		m.keySet = time.Now()
+	}
+	return err
 }
 
 func (m *Manager) runNft(ctx context.Context, script string, check bool) error {
@@ -892,10 +906,17 @@ func (m *Manager) Report(ctx context.Context) *agentv1.MeshReport {
 	return report
 }
 
-func (m *Manager) sampleReport(ctx context.Context, echo bool) *agentv1.MeshReport {
+func (m *Manager) sampleReport(ctx context.Context, echo sampleEcho) *agentv1.MeshReport {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.sampleReportLocked(ctx, echo, m.readReportLocked, probePeerEchoesContext)
+	probe := probePeerEchoesContext
+	if echo == echoInStep {
+		keySet := m.keySet
+		probe = func(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
+			probePeerEchoesHolding(ctx, desired, rows, full, keySet)
+		}
+	}
+	return m.sampleReportLocked(ctx, echo != noEcho, m.readReportLocked, probe)
 }
 
 func (m *Manager) sampleReportLocked(ctx context.Context, echo bool,
