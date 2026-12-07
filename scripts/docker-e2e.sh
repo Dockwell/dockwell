@@ -3744,16 +3744,23 @@ dw services delete keeper --project default --environment production --yes || fa
 
 # catalog_install installs an app through the CLI, and says which Compose project it
 # made in catalog_project.
-catalog_install() {
-  local planned change environment
+# catalog_plan plans an install from the catalog, leaving its change in
+# catalog_change and its project in catalog_project, and catalog_install applies it
+# with the token. One that declares a port public, as a proxy's 80 and 443 (ADR
+# 0101), needs a person with a passkey: plan it, then person_apply_root.
+catalog_plan() {
+  local planned environment
   planned=$(dw catalog install "$@" --plan-only --json) || fail "planning to install $1 failed"
-  change=$(jq -r '.change.id // empty' <<<"$planned") || fail "planning to install $1 printed what isn't JSON: $planned"
-  [[ "$change" == chg_* ]] || fail "installing $1 planned no change: $planned"
+  catalog_change=$(jq -r '.change.id // empty' <<<"$planned") || fail "planning to install $1 printed what isn't JSON: $planned"
+  [[ "$catalog_change" == chg_* ]] || fail "installing $1 planned no change: $planned"
   environment=$(jq -r '[.change.plan.resources[] | select(.resource.kind == "service")][0].resource.scope' <<<"$planned") ||
     fail "the plan to install $1 names no service: $planned"
   catalog_project=${environment,,}
   real_projects+=("$catalog_project")
-  dw changes apply "$change" --yes >/dev/null || fail "installing $1 failed"
+}
+catalog_install() {
+  catalog_plan "$@"
+  dw changes apply "$catalog_change" --yes >/dev/null || fail "installing $1 failed"
 }
 # catalog_container names what a service of the last install runs in, once it's up.
 catalog_container() {
@@ -4567,7 +4574,12 @@ sqlmove ledger-my mysql:8.0 mysql:8.4 mysql 8.4
 sqlmove ledger-maria mariadb:10.11 mariadb:11.4 mariadb 11.4
 
 step "Catalog: Nginx Proxy Manager takes the email it was given and the password it wasn't"
-catalog_install nginx-proxy-manager --values ADMIN_EMAIL=owner@example.com
+# Its entry declares the proxy's 80 and 443 public (ADR 0101), so a token can't apply
+# the install, and a person confirms it with a passkey.
+catalog_plan nginx-proxy-manager --values ADMIN_EMAIL=owner@example.com
+refused=$(dw changes apply "$catalog_change" --yes 2>&1) && fail "a token applied $catalog_change, which opens ports to the internet"
+grep -q 'needs a person to approve it' <<<"$refused" || fail "a token was refused $catalog_change for another reason: $refused"
+person_apply_root "$catalog_change"
 proxy=$(catalog_container proxy)
 catalog_pinned "$proxy"
 catalog_healthy "$proxy"
