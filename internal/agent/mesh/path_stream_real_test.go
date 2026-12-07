@@ -366,8 +366,17 @@ func logPathStreamState(ctx context.Context, t *testing.T, ns []string, reports 
 		out, err := exec.CommandContext(local, "nsenter", append([]string{"--net=/var/run/netns/" + namespace, "--"}, args...)...).CombinedOutput()
 		t.Logf("%s %v (%v):\n%s", namespace, args, err, out)
 	}
+	exe, exeErr := os.Executable()
 	for i, name := range ns {
 		t.Logf("peer %d last agent report: %v", i+1, reports[i])
+		if exeErr == nil {
+			// The kernel's own WireGuard counters at the time of the failure:
+			// whether a handshake ever completed and what each end has sent.
+			local, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			out, err := pathNamespaceHelper(local, t, name, exe, pathNamespaceCase{Inspect: paths.Interface, InspectPeers: true}).CombinedOutput()
+			cancel()
+			t.Logf("%s WireGuard peers (%v):\n%s", name, err, out)
+		}
 		logCommand(name, "nft", "-nn", "list", "ruleset")
 		logCommand(name, "iptables-legacy", "-t", "mangle", "-S")
 		logCommand(name, "ip", "-4", "route", "show")
@@ -510,6 +519,28 @@ func (e *pathStreamEvidence) summary(from int, installed string, now time.Time) 
 		e.tailscalePasses(from, 0, now), e.tailscalePasses(from, paths.PathProbePayload(paths.PathTailscale), now), retry)
 }
 
+func TestPathStreamSessionStateNamesAMissingHandshake(t *testing.T) {
+	// The counters of #1082's first failure: nine initiations sent and
+	// received each way, nine responses sent, and none accepted.
+	reports := [2]*agentv1.MeshReport{
+		{Peers: []*agentv1.MeshHandshake{{SentBytes: 2160, ReceivedBytes: 1332}}},
+		{Peers: []*agentv1.MeshHandshake{{LastHandshakeUnix: time.Date(2026, 12, 7, 0, 34, 49, 0, time.UTC).Unix(), SentBytes: 80156, ReceivedBytes: 77208}}},
+	}
+	want := "peer 1 has no WireGuard handshake (sent 2160 bytes, received 1332); peer 2 last WireGuard handshake at 00:34:49 (sent 80156 bytes, received 77208)"
+	if got := pathStreamSessionState(reports); got != want {
+		t.Fatalf("session state:\n got %s\nwant %s", got, want)
+	}
+	if got := pathStreamSessionState([2]*agentv1.MeshReport{}); got != "peer 1 reported 0 WireGuard peers; peer 2 reported 0 WireGuard peers" {
+		t.Fatalf("session state without reports: %s", got)
+	}
+	if got := lastLines("=== RUN x\n\n--- FAIL: x\n    dial failed\nFAIL\n", 2); got != "    dial failed | FAIL" {
+		t.Fatalf("last lines: %q", got)
+	}
+	if got := lastLines("\n", 3); got != "no output" {
+		t.Fatalf("last lines of nothing: %q", got)
+	}
+}
+
 func TestPathStreamEvidenceCountsCorroboratedPasses(t *testing.T) {
 	now := time.Now()
 	padded := paths.PathProbePayload(paths.PathTailscale)
@@ -553,6 +584,47 @@ func TestPathStreamEvidenceCountsCorroboratedPasses(t *testing.T) {
 	if got := e.tailscalePasses(1, padded, now.Add(paths.ProbeFreshness-20*time.Second)); got != 1 {
 		t.Fatalf("a stale padded pass counted: %d passes, want 1", got)
 	}
+}
+
+// pathStreamSessionLimit bounds the wait for the agents' first WireGuard
+// session. WireGuard tries a handshake again 5 s plus up to 1/3 s after one
+// goes unanswered. On the CI runner of #1082 a session that both ends'
+// initiations crossed came up only after about 25 s; 40 s allows seven
+// more rounds before the test says the tunnel never formed.
+const pathStreamSessionLimit = 40 * time.Second
+
+// pathStreamSessionState says, from each agent's last report, whether it
+// has a WireGuard handshake with the other and what its kernel has sent and
+// received. Without a handshake those bytes are handshake messages only:
+// 148 for an initiation, 92 for a response, 64 for a cookie reply.
+func pathStreamSessionState(reports [2]*agentv1.MeshReport) string {
+	var rows []string
+	for i, report := range reports {
+		peers := report.GetPeers()
+		switch {
+		case len(peers) != 1:
+			rows = append(rows, fmt.Sprintf("peer %d reported %d WireGuard peers", i+1, len(peers)))
+		case peers[0].GetLastHandshakeUnix() == 0:
+			rows = append(rows, fmt.Sprintf("peer %d has no WireGuard handshake (sent %d bytes, received %d)", i+1, peers[0].GetSentBytes(), peers[0].GetReceivedBytes()))
+		default:
+			rows = append(rows, fmt.Sprintf("peer %d last WireGuard handshake at %s (sent %d bytes, received %d)", i+1,
+				time.Unix(peers[0].GetLastHandshakeUnix(), 0).UTC().Format(time.TimeOnly), peers[0].GetSentBytes(), peers[0].GetReceivedBytes()))
+		}
+	}
+	return strings.Join(rows, "; ")
+}
+
+// lastLines returns up to n of the last non-empty lines of out, joined by " | ".
+func lastLines(out string, n int) string {
+	lines := strings.FieldsFunc(out, func(r rune) bool { return r == '\n' })
+	lines = slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "" })
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	if len(lines) == 0 {
+		return "no output"
+	}
+	return strings.Join(lines, " | ")
 }
 
 func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string, db *store.DB, rev *revision.Engine, control *controlmesh.Manager, rollback bool) {
@@ -600,12 +672,23 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 		})
 		cleanup = append(cleanup, startPathNamespaceStream(ctx, t, cmd, i, ids[i], control, events))
 	}
+	// The TCP helpers run until the test ends, so any exit is a failure the
+	// phase in progress names, instead of a later phase timing out on
+	// frames a dead client never sends.
+	var tcpExited chan string
+	tcpFailed := func(phase, exit string) {
+		t.Helper()
+		diagnostics()
+		t.Fatalf("during %s, %s", phase, exit)
+	}
 	wait := func(phase string, limit time.Duration, reached func(pathStreamEvent) bool) {
 		t.Helper()
 		timer := time.NewTimer(limit)
 		defer timer.Stop()
 		for {
 			select {
+			case exit := <-tcpExited:
+				tcpFailed(phase, exit)
 			case event := <-events:
 				recordReport(event)
 				if event.Error != "" || event.Report.GetUnavailable() != "" {
@@ -673,17 +756,48 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 			}
 		}
 	}
+	// Open TCP only over a WireGuard session both agents report. Nothing
+	// else opens the tunnel: the agents' inner echoes start its handshake,
+	// and when both ends send an initiation before either has read the
+	// other's, WireGuard accepts neither answer and tries again about 5 s
+	// later. Each round can cross again (#1082).
+	var session [2]time.Time
+	bridged := time.Now()
+	waitState = func() string { return pathStreamSessionState(lastReports) }
+	wait("a WireGuard handshake reported by both agents", pathStreamSessionLimit, func(event pathStreamEvent) bool {
+		if peers := event.Report.GetPeers(); len(peers) == 1 && peers[0].GetLastHandshakeUnix() != 0 && session[event.Peer].IsZero() {
+			session[event.Peer] = event.At
+		}
+		return !session[0].IsZero() && !session[1].IsZero()
+	})
+	waitState = nil
+	t.Logf("WireGuard session: peer 1 reported a handshake %s and peer 2 %s after the bridge policies",
+		session[0].Sub(bridged).Round(time.Millisecond), session[1].Sub(bridged).Round(time.Millisecond))
 	dir := t.TempDir()
 	address := workloads[1].address.String()
+	tcpExited = make(chan string, len(roles))
 	for i, role := range roles {
 		cmd := pathNamespaceHelper(ctx, t, workloads[i].namespace, exe, pathNamespaceCase{
 			TCP: role, Self: dir, Peer: address, AgentCgroup: pathFixtureCgroup(t, "dockwell-path-workload-"),
 		})
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		// One writer for both streams gives exec one copying goroutine, which
+		// Wait joins before the output is read.
+		var output strings.Builder
+		writer := io.MultiWriter(os.Stdout, &output)
+		cmd.Stdout, cmd.Stderr = writer, writer
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		cleanup = append(cleanup, func() { _ = cmd.Wait() })
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			err := cmd.Wait()
+			if ctx.Err() != nil {
+				return
+			}
+			tcpExited <- fmt.Sprintf("the TCP %s in %s exited (%v): %s", role, workloads[i].namespace, err, lastLines(output.String(), 3))
+		}()
+		cleanup = append(cleanup, func() { <-exited })
 	}
 	progress := func() tcpProgress {
 		var progress tcpProgress
@@ -838,6 +952,8 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 				return
 			}
 			select {
+			case exit := <-tcpExited:
+				tcpFailed(phase, exit)
 			case event := <-events:
 				recordReport(event)
 			case <-time.After(30 * time.Millisecond):
