@@ -56,6 +56,18 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 		if err != nil {
 			return nil, nil, err
 		}
+		// A link deleted by name while its app stays, beside a server that's kept for
+		// others, would leave the move rewriting that app's network for a link that's
+		// gone: unlinking is its own change, so say so plainly (#1080's re-check, N2).
+		for _, m := range meeting {
+			// A server the change names itself goes, and is refused as such below, so this is only for one that stays.
+			if going.deleted[m.ref] && !going.environments[m.ref.Scope] && !going.deleted[m.server] && slices.ContainsFunc(meeting, func(o sharedLink) bool {
+				return o.server == m.server && !going.deleted[o.ref] && !going.environments[o.ref.Scope]
+			}) {
+				return nil, nil, fault.New(ErrInvalid, "link %s goes in this change while %s stays for other apps that use it, so its network can't follow %s. Unlink it in a change of its own first, then delete %s %s",
+					m.ref.Name, m.server.Name, m.server.Name, ed.Ref.Kind, ed.Ref.Name)
+			}
+		}
 		// Only what an app that stays uses is kept: links the same change deletes, or
 		// that go with a project or environment it deletes, need nothing kept.
 		meeting = going.staying(meeting)
@@ -107,9 +119,8 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 				// What the move takes is the move's, not the deletion's; but a move never
 				// undoes a deletion the change asks for.
 				if j := slices.IndexFunc(out, func(o Edit) bool { return o.Ref == m.Ref }); j >= 0 {
-					if out[j].Spec == nil && m.Spec != nil {
-						return nil, nil, fault.New(ErrInvalid, "%s can't keep %s, which apps in other projects use, as that changes %s, which this change deletes. Delete what other apps use too, or keep %s",
-							ed.Ref, s.Name, m.Ref, m.Ref.Name)
+					if err := undoesDeletion(ed.Ref, s, out[j], *m); err != nil {
+						return nil, nil, err
 					}
 					out[j] = *m
 					continue
@@ -517,4 +528,15 @@ func (g *going) freeProject(name string) string {
 	}
 	g.projects[free] = true
 	return free
+}
+
+// undoesDeletion refuses a kept server's move whose edit would change what the
+// same change deletes: a move never brings back what a person asked to delete.
+// It names each by its kind and name, as a person reads them.
+func undoesDeletion(deleting, server resource.Ref, was, move Edit) error {
+	if was.Spec != nil || move.Spec == nil {
+		return nil
+	}
+	return fault.New(ErrInvalid, "%s %s can't keep %s, which apps in other projects use, as that changes %s %s, which this change deletes. Delete what other apps use too, or keep %s",
+		deleting.Kind, deleting.Name, server.Name, move.Ref.Kind, move.Ref.Name, move.Ref.Name)
 }
