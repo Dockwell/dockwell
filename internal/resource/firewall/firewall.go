@@ -174,6 +174,61 @@ func CoversRule(rule, prior *resourcev1.FirewallRule) bool {
 	return covers(rule.GetSources(), prior.GetSources())
 }
 
+// CoversAllow reports whether the saved allows cover the requested port,
+// protocol and address selectors. Each source prefix can be covered by a
+// different rule, including separate rules for IPv4 and IPv6.
+func CoversAllow(rules []*resourcev1.FirewallRule, want *resourcev1.FirewallRule) bool {
+	sources := want.GetSources()
+	if len(sources) == 0 {
+		sources = []string{"0.0.0.0/0", "::/0"}
+	}
+	destination, _ := netip.ParsePrefix(want.GetDestination())
+	protocol := allowProtocol(want)
+	for _, source := range sources {
+		from, err := sourcePrefix(source)
+		if err != nil {
+			return false
+		}
+		if destination.IsValid() && from.Addr().Is4() != destination.Addr().Is4() {
+			continue
+		}
+		if !slices.ContainsFunc(rules, func(rule *resourcev1.FirewallRule) bool {
+			return coversAllowSource(rule, from, destination, want.GetPort(), protocol)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+func allowProtocol(rule *resourcev1.FirewallRule) resourcev1.Protocol {
+	if rule.GetPort() != 0 && rule.GetProtocol() == resourcev1.Protocol_PROTOCOL_UNSPECIFIED {
+		return resourcev1.Protocol_PROTOCOL_TCP
+	}
+	return rule.GetProtocol()
+}
+
+func coversAllowSource(rule *resourcev1.FirewallRule, from, to netip.Prefix, port uint32, protocol resourcev1.Protocol) bool {
+	haveProtocol := allowProtocol(rule)
+	if rule.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_DENY ||
+		rule.GetPort() != 0 && rule.GetPort() != port ||
+		haveProtocol != resourcev1.Protocol_PROTOCOL_UNSPECIFIED && haveProtocol != protocol {
+		return false
+	}
+	if raw := rule.GetDestination(); raw != "" {
+		destination, err := sourcePrefix(raw)
+		if err != nil || destination.Addr().Is4() != from.Addr().Is4() ||
+			to.IsValid() && (destination.Bits() > to.Bits() || !destination.Contains(to.Addr())) ||
+			!to.IsValid() && destination.Bits() != 0 {
+			return false
+		}
+	}
+	return len(rule.GetSources()) == 0 || slices.ContainsFunc(rule.GetSources(), func(raw string) bool {
+		source, err := sourcePrefix(raw)
+		return err == nil && source.Bits() <= from.Bits() && source.Contains(from.Addr())
+	})
+}
+
 func sourcePrefix(source string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(source)
 	if err != nil {

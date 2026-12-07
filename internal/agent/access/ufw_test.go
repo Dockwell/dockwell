@@ -104,7 +104,7 @@ func TestUFWKeepAndUndoSwitchInSafeOrder(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tbl := &table{}
 			ufw := &ufwFixture{
-				table: tbl, base: &nftables.UFW{Evidence: "known", Files: "same"}, fail: fail,
+				table: tbl, base: &nftables.UFW{Evidence: "known", Files: "same", Imported: []string{"ufw-001"}}, fail: fail,
 				rule: &dockwellv1.DockwellFirewallRule{Name: "ufw-001", Rule: &resourcev1.FirewallRule{
 					Port: 22, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW,
 				}},
@@ -269,7 +269,7 @@ func ufwTestAllow(port uint32, source, destination string) *resourcev1.FirewallR
 func TestUFWEditsProtectEverySSHPortAndDestination(t *testing.T) {
 	m := start(t, t.TempDir(), &table{}, &sessions{}, time.Minute)
 	m.Pins = func(context.Context) (Pins, error) { return Pins{SSHPorts: []uint16{22, 2222}}, nil }
-	m.confirmed.UFW = &nftables.UFW{}
+	m.confirmed.UFW = &nftables.UFW{Imported: []string{"ufw-001", "ufw-002"}}
 	m.confirmed.Policy = &resourcev1.FirewallPolicy{UfwEvidence: "known"}
 	m.confirmed.Rules["ufw-001"] = ufwTestAllow(22, "", "")
 	original := ufwTestAllow(2222, "10.0.0.0/8", "192.0.2.0/24")
@@ -292,18 +292,32 @@ func TestUFWEditsProtectEverySSHPortAndDestination(t *testing.T) {
 func TestUFWEditsProtectControlPlanePorts(t *testing.T) {
 	m := start(t, t.TempDir(), &table{}, &sessions{own: []uint16{443}}, time.Minute)
 	m.Proxied = func() []uint16 { return []uint16{8443} }
-	m.confirmed.UFW = &nftables.UFW{}
+	m.confirmed.UFW = &nftables.UFW{Imported: []string{"ufw-443", "ufw-8443"}}
 	m.confirmed.Policy = &resourcev1.FirewallPolicy{UfwEvidence: "known"}
 	for _, port := range []uint32{443, 8443} {
 		name := fmt.Sprintf("ufw-%d", port)
 		ref := resource.Ref{Kind: firewall.Kind, Name: name}
-		allow := ufwTestAllow(port, "", "")
+		allow := ufwTestAllow(port, "10.0.0.0/8", "")
 		m.confirmed.Rules[name] = allow
 		deny := &resourcev1.FirewallRule{Port: port, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_DENY}
 		for _, desired := range []*resourcev1.FirewallRule{nil, deny, ufwTestAllow(port, office, "")} {
-			if err := m.CheckRule(t.Context(), ref, allow, desired); err == nil || !strings.Contains(err.Error(), strconv.FormatUint(uint64(port), 10)) {
+			if err := m.CheckRule(t.Context(), ref, allow, desired); err == nil ||
+				!strings.Contains(err.Error(), strconv.FormatUint(uint64(port), 10)) || !strings.Contains(err.Error(), name) {
 				t.Errorf("removed access to control-plane port %d: %v", port, err)
 			}
+		}
+		laterName := fmt.Sprintf("later-%d", port)
+		later := ufwTestAllow(port, "", "")
+		m.confirmed.Rules[laterName] = later
+		laterRef := resource.Ref{Kind: firewall.Kind, Name: laterName}
+		for _, desired := range []*resourcev1.FirewallRule{nil, ufwTestAllow(port, office, "")} {
+			if err := m.CheckRule(t.Context(), laterRef, later, desired); err != nil {
+				t.Errorf("later rule on port %d should be editable while the imported rule stays: %v", port, err)
+			}
+		}
+		newDeny := resource.Ref{Kind: firewall.Kind, Name: "new-deny"}
+		if err := m.CheckRule(t.Context(), newDeny, nil, deny); err == nil || !strings.Contains(err.Error(), "new-deny would deny TCP port "+strconv.FormatUint(uint64(port), 10)) {
+			t.Errorf("a new deny on control-plane port %d was allowed: %v", port, err)
 		}
 	}
 }

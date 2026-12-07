@@ -15457,6 +15457,12 @@ msgstr "经 {server} 的 UDP {port} 端口转发加密流量"
 msgid "Routes"
 msgstr "路由"
 
+msgid "Rule {rules} allows traffic that ufw will block after it is restored."
+msgstr "恢复 ufw 后，规则 {rules} 当前放行的部分流量会被阻止。"
+
+msgid "Rules {rules} allow traffic that ufw will block after it is restored."
+msgstr "恢复 ufw 后，规则 {rules} 当前放行的部分流量会被阻止。"
+
 msgid "Run it again once it's back."
 msgstr "它恢复连接后请再运行一次。"
 
@@ -33293,23 +33299,35 @@ msgstr "ufw 在关闭 IPv6 时会清除 Docker 新增的 IPv6 规则链，因此
 msgid "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
 msgstr "Dockwell 无法确认当前的 SSH 访问，因此无法恢复 ufw。请确认 sshd 正在监听，通过 SSH 登录后重试。"
 
-msgid "Rule {rule} currently allows SSH from {address} on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
-msgstr "规则 {rule} 当前允许从 {address} 通过端口 {port} 连接 SSH。恢复 ufw 后，该连接将无法重新建立。请使用 ufw 允许的地址和端口登录后重试。"
+msgid "No known SSH client can reach port {port} under the original ufw rules, so Dockwell can't verify access after restoring ufw. Sign in over SSH from an address and port ufw allows, then try again."
+msgstr "根据原有的 ufw 规则，已知的 SSH 客户端均无法连接端口 {port}，因此 Dockwell 无法确认恢复 ufw 后仍可访问服务器。请使用 ufw 允许的地址和端口通过 SSH 登录，然后重试。"
 
-msgid "Rule {rule} currently allows SSH on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
-msgstr "规则 {rule} 当前允许通过端口 {port} 连接 SSH。恢复 ufw 后，该连接将无法重新建立。请使用 ufw 允许的地址和端口登录后重试。"
+msgid "Restoring ufw would block new SSH connections from {address}. Sign in over SSH from an address ufw allows and close the session from {address}, then try again."
+msgstr "恢复 ufw 后，来自 {address} 的新 SSH 连接会被阻止。请从 ufw 允许的地址通过 SSH 登录，关闭来自 {address} 的会话，然后重试。"
 
-msgid "The original ufw rules would block SSH from {address} on port {port}. Sign in from an address and port ufw allows, then try again."
-msgstr "原有的 ufw 规则会阻止从 {address} 通过端口 {port} 连接 SSH。请使用 ufw 允许的地址和端口登录后重试。"
+msgid "Restoring ufw would block new SSH connections on port {port}. Move sshd back to a port ufw allows, then try again."
+msgstr "恢复 ufw 后，端口 {port} 上的新 SSH 连接会被阻止。请将 sshd 改回 ufw 允许的端口，然后重试。"
 
-msgid "The original ufw rules would block SSH on port {port}. Sign in from an address and port ufw allows, then try again."
-msgstr "原有的 ufw 规则会阻止通过端口 {port} 连接 SSH。请使用 ufw 允许的地址和端口登录后重试。"
+msgid "Rule {rule} allows control plane traffic on TCP port {port} that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again."
+msgstr "规则 {rule} 放行了 ufw 会阻止的 TCP 端口 {port} 控制平面流量。恢复 ufw 后，这些连接会被阻止。请改用 ufw 允许的路径连接控制平面，然后重试。"
 
-msgid "This would narrow SSH access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
-msgstr "这会缩小导入的 ufw 策略在端口 {port} 上允许的 SSH 访问范围。请保留一条覆盖相同地址的放行规则。"
+msgid "Rule {rule} currently allows SSH from {address} on port {port}."
+msgstr "规则 {rule} 当前允许从 {address} 通过端口 {port} 连接 SSH。"
 
-msgid "This would narrow control plane access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
-msgstr "这会缩小导入的 ufw 策略在端口 {port} 上允许的控制平面访问范围。请保留一条覆盖相同地址的放行规则。"
+msgid "Rule {rule} currently allows SSH on port {port}."
+msgstr "规则 {rule} 当前允许通过端口 {port} 连接 SSH。"
+
+msgid "The original ufw rules do not allow SSH from {address} on port {port}."
+msgstr "原有的 ufw 规则不允许从 {address} 通过端口 {port} 连接 SSH。"
+
+msgid "The original ufw rules do not allow SSH on port {port}."
+msgstr "原有的 ufw 规则不允许通过端口 {port} 连接 SSH。"
+
+msgid "This would narrow SSH access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+msgstr "这会缩小导入的 ufw 规则 {rule} 在端口 {port} 上允许的 SSH 访问范围。请保留一条覆盖相同地址的放行规则。"
+
+msgid "This would narrow control plane access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+msgstr "这会缩小导入的 ufw 规则 {rule} 在端口 {port} 上允许的控制平面访问范围。请保留一条覆盖相同地址的放行规则。"
 
 msgid "Your role doesn't let you do this here. Ask an admin to change your role."
 msgstr "你的角色不能在这里执行此操作。请让管理员更改你的角色。"

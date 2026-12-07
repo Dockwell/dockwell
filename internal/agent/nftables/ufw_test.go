@@ -33,8 +33,10 @@ func TestUFWRulesStayInHostInputAndKeepTheirDestination(t *testing.T) {
 		t.Fatalf("ufw allowance widened or lost its scope:\n%s", script)
 	}
 	_, forward, found := strings.Cut(script, "chain forward {")
-	if !found || !strings.Contains(forward, `iifname "docker0" iifkind "bridge" accept`) ||
-		!strings.Contains(forward, `oifname { "br-1a2b3c4d5e6f" } oifkind "bridge" accept`) ||
+	if !found || !strings.Contains(forward, `iifname "docker0" meta iifkind "bridge" accept`) ||
+		!strings.Contains(forward, `oifname "docker0" meta oifkind "bridge" accept`) ||
+		!strings.Contains(forward, `iifname { "br-1a2b3c4d5e6f" } meta iifkind "bridge" accept`) ||
+		!strings.Contains(forward, `oifname { "br-1a2b3c4d5e6f" } meta oifkind "bridge" accept`) ||
 		!strings.Contains(forward, "meta nfproto ipv4 jump v4_FORWARD") {
 		t.Fatalf("missing Docker forwarding or preserved ufw path:\n%s", script)
 	}

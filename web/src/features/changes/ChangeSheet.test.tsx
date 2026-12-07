@@ -105,6 +105,15 @@ describe("the plan sheet", () => {
     await within(sheet).findByText(/Forwarding for Podman, LXD or libvirt installed later stays blocked/);
   });
 
+  it("names the later firewall rules affected by restoring ufw", async () => {
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [create(PlanNoteSchema, { reason: "ufw_restore_traffic", names: ["agents", "home"] })];
+    renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    await within(sheet).findByText("Rules agents and home allow traffic that ufw will block after it is restored.");
+  });
+
   it("reviews a plan, applies it, and follows its steps inline", async () => {
     const user = userEvent.setup();
     const watch = feed<WatchChangeResponse>();

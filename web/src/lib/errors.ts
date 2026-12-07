@@ -86,32 +86,48 @@ export function sentence(error: unknown): string {
 // Agent errors can arrive inside a plan, apply or Keep error. Match the
 // ufw diagnostics on those paths and keep the rule, address and port as data.
 function ufwSentence(text: string): string | undefined {
-  const ruleAccess =
-    /rule (\S+) currently allows SSH(?: from (\S+))? on port (\d+)\. Restoring ufw would block reconnection/.exec(text);
-  if (ruleAccess?.[1] && ruleAccess[3]) {
-    const rule = ruleAccess[1];
-    const address = ruleAccess[2];
-    const port = ruleAccess[3];
-    return address
-      ? t`Rule ${rule} currently allows SSH from ${address} on port ${port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again.`
-      : t`Rule ${rule} currently allows SSH on port ${port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again.`;
+  const ssh =
+    /(?:rule (\S+) currently allows|the original ufw rules do not allow) SSH(?: from (\S+))? on port (\d+)\. Restoring ufw would block new SSH connections/.exec(
+      text,
+    );
+  if (ssh?.[3]) {
+    const rule = ssh[1];
+    const address = ssh[2];
+    const port = ssh[3];
+    const fact = rule
+      ? address
+        ? t`Rule ${rule} currently allows SSH from ${address} on port ${port}.`
+        : t`Rule ${rule} currently allows SSH on port ${port}.`
+      : address
+        ? t`The original ufw rules do not allow SSH from ${address} on port ${port}.`
+        : t`The original ufw rules do not allow SSH on port ${port}.`;
+    if (text.includes("Move sshd back to a port ufw allows")) {
+      return `${fact} ${t`Restoring ufw would block new SSH connections on port ${port}. Move sshd back to a port ufw allows, then try again.`}`;
+    }
+    if (address) {
+      return `${fact} ${t`Restoring ufw would block new SSH connections from ${address}. Sign in over SSH from an address ufw allows and close the session from ${address}, then try again.`}`;
+    }
   }
-  const blocked = /the original ufw rules would block SSH(?: from (\S+))? on port (\d+)/.exec(text);
-  if (blocked?.[2]) {
-    const address = blocked[1];
-    const port = blocked[2];
-    return address
-      ? t`The original ufw rules would block SSH from ${address} on port ${port}. Sign in from an address and port ufw allows, then try again.`
-      : t`The original ufw rules would block SSH on port ${port}. Sign in from an address and port ufw allows, then try again.`;
+  const unknown = /no known SSH client can reach port (\d+) under the original ufw rules/.exec(text);
+  if (unknown?.[1]) {
+    const port = unknown[1];
+    return t`No known SSH client can reach port ${port} under the original ufw rules, so Dockwell can't verify access after restoring ufw. Sign in over SSH from an address and port ufw allows, then try again.`;
   }
-  const narrowed = /this would narrow (SSH|control plane) access on port (\d+) under the imported ufw policy/.exec(
+  const control = /rule (\S+) allows control plane traffic on TCP port (\d+) that ufw would block/.exec(text);
+  if (control?.[1] && control[2]) {
+    const rule = control[1];
+    const port = control[2];
+    return t`Rule ${rule} allows control plane traffic on TCP port ${port} that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again.`;
+  }
+  const narrowed = /this would narrow (SSH|control plane) access on port (\d+) from imported ufw rule (\S+)\./.exec(
     text,
   );
-  if (narrowed?.[2]) {
+  if (narrowed?.[2] && narrowed[3]) {
     const port = narrowed[2];
+    const rule = narrowed[3];
     return narrowed[1] === "SSH"
-      ? t`This would narrow SSH access on port ${port} under the imported ufw policy. Keep an allow rule that covers the same addresses.`
-      : t`This would narrow control plane access on port ${port} under the imported ufw policy. Keep an allow rule that covers the same addresses.`;
+      ? t`This would narrow SSH access on port ${port} from imported ufw rule ${rule}. Keep an allow rule that covers the same addresses.`
+      : t`This would narrow control plane access on port ${port} from imported ufw rule ${rule}. Keep an allow rule that covers the same addresses.`;
   }
   const denied = /(\S+) would deny TCP port (\d+), which is used to reach the control plane\. Leave that port out/.exec(
     text,

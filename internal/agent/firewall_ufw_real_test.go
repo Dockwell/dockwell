@@ -61,7 +61,7 @@ func TestUFWTakeoverOnRealDocker(t *testing.T) {
 		t.Fatalf("build container test: %v\n%s", err, out)
 	}
 	dockerfile := `FROM debian:13-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ufw iptables nftables iproute2 netcat-openbsd systemd docker.io busybox-static && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ufw iptables nftables iproute2 netcat-openbsd systemd docker.io docker-cli busybox-static && rm -rf /var/lib/apt/lists/*
 RUN systemctl disable docker.service docker.socket containerd.service && mkdir -p /ufw-root/bin && cp /bin/busybox /ufw-root/bin/busybox && echo ufw-docker > /ufw-root/index.html
 COPY ufw.test /ufw.test
 `
@@ -166,6 +166,24 @@ func (f ufwRevisionFleet) Agent(id string) (resource.Agent, bool) {
 
 func testUFWTakeoverInContainer(t *testing.T) {
 	ipv6 := os.Getenv("DOCKWELL_TEST_UFW_FAMILY") != "v4"
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		status, err := exec.CommandContext(ctx, "ufw", "status", "verbose").CombinedOutput()
+		t.Logf("ufw status verbose (error: %v):\n%s", err, status)
+		defaults, err := os.ReadFile("/etc/default/ufw")
+		var policy []string
+		for line := range strings.SplitSeq(string(defaults), "\n") {
+			if strings.HasPrefix(line, "DEFAULT_") || strings.HasPrefix(line, "IPV6=") ||
+				strings.HasPrefix(line, "MANAGE_BUILTINS=") || strings.HasPrefix(line, "IPT_SYSCTL=") {
+				policy = append(policy, line)
+			}
+		}
+		t.Logf("/etc/default/ufw policies (error: %v):\n%s", err, strings.Join(policy, "\n"))
+	})
 	run := func(command string, args ...string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), command, args...).CombinedOutput()
@@ -298,7 +316,8 @@ func testUFWTakeoverInContainer(t *testing.T) {
 	}
 	preview := m.UFWPreview(t.Context())
 	if preview.GetEvidence() == "" || len(preview.GetRules()) != 2 {
-		t.Fatalf("eligible ufw should have two managed rules: %v", preview)
+		_, _, diagnostic := backend.Inspect(t.Context())
+		t.Fatalf("eligible ufw should have two managed rules: %v\nufw inspection: %v", preview, diagnostic)
 	}
 	db, _ := storetest.Open(t, store.SQLite)
 	logger := slog.New(slog.DiscardHandler)

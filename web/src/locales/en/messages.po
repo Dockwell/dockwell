@@ -15457,6 +15457,12 @@ msgstr "Route encrypted traffic through {server} on UDP {port}"
 msgid "Routes"
 msgstr "Routes"
 
+msgid "Rule {rules} allows traffic that ufw will block after it is restored."
+msgstr "Rule {rules} allows traffic that ufw will block after it is restored."
+
+msgid "Rules {rules} allow traffic that ufw will block after it is restored."
+msgstr "Rules {rules} allow traffic that ufw will block after it is restored."
+
 msgid "Run it again once it's back."
 msgstr "Run it again once it's back."
 
@@ -33293,23 +33299,35 @@ msgstr "Docker added IPv6 chains that ufw's IPv6-off mode would erase, so Dockwe
 msgid "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
 msgstr "Dockwell couldn't verify live SSH access, so it can't restore ufw. Check that sshd is listening and sign in over SSH, then try again."
 
-msgid "Rule {rule} currently allows SSH from {address} on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
-msgstr "Rule {rule} currently allows SSH from {address} on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+msgid "No known SSH client can reach port {port} under the original ufw rules, so Dockwell can't verify access after restoring ufw. Sign in over SSH from an address and port ufw allows, then try again."
+msgstr "No known SSH client can reach port {port} under the original ufw rules, so Dockwell can't verify access after restoring ufw. Sign in over SSH from an address and port ufw allows, then try again."
 
-msgid "Rule {rule} currently allows SSH on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
-msgstr "Rule {rule} currently allows SSH on port {port}. Restoring ufw would block reconnection. Sign in from an address and port ufw allows, then try again."
+msgid "Restoring ufw would block new SSH connections from {address}. Sign in over SSH from an address ufw allows and close the session from {address}, then try again."
+msgstr "Restoring ufw would block new SSH connections from {address}. Sign in over SSH from an address ufw allows and close the session from {address}, then try again."
 
-msgid "The original ufw rules would block SSH from {address} on port {port}. Sign in from an address and port ufw allows, then try again."
-msgstr "The original ufw rules would block SSH from {address} on port {port}. Sign in from an address and port ufw allows, then try again."
+msgid "Restoring ufw would block new SSH connections on port {port}. Move sshd back to a port ufw allows, then try again."
+msgstr "Restoring ufw would block new SSH connections on port {port}. Move sshd back to a port ufw allows, then try again."
 
-msgid "The original ufw rules would block SSH on port {port}. Sign in from an address and port ufw allows, then try again."
-msgstr "The original ufw rules would block SSH on port {port}. Sign in from an address and port ufw allows, then try again."
+msgid "Rule {rule} allows control plane traffic on TCP port {port} that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again."
+msgstr "Rule {rule} allows control plane traffic on TCP port {port} that ufw would block. Restoring ufw would cut off that access. Move the control plane connection to a route ufw allows, then try again."
 
-msgid "This would narrow SSH access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
-msgstr "This would narrow SSH access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+msgid "Rule {rule} currently allows SSH from {address} on port {port}."
+msgstr "Rule {rule} currently allows SSH from {address} on port {port}."
 
-msgid "This would narrow control plane access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
-msgstr "This would narrow control plane access on port {port} under the imported ufw policy. Keep an allow rule that covers the same addresses."
+msgid "Rule {rule} currently allows SSH on port {port}."
+msgstr "Rule {rule} currently allows SSH on port {port}."
+
+msgid "The original ufw rules do not allow SSH from {address} on port {port}."
+msgstr "The original ufw rules do not allow SSH from {address} on port {port}."
+
+msgid "The original ufw rules do not allow SSH on port {port}."
+msgstr "The original ufw rules do not allow SSH on port {port}."
+
+msgid "This would narrow SSH access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+msgstr "This would narrow SSH access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+
+msgid "This would narrow control plane access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
+msgstr "This would narrow control plane access on port {port} from imported ufw rule {rule}. Keep an allow rule that covers the same addresses."
 
 msgid "Your role doesn't let you do this here. Ask an admin to change your role."
 msgstr "Your role doesn't let you do this here. Ask an admin to change your role."

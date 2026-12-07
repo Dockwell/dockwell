@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -26,6 +27,47 @@ import (
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
 )
+
+func TestUFWDestinationReachRespectsListenerFamily(t *testing.T) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var destination netip.Prefix
+	for _, address := range addrs {
+		prefix, err := netip.ParsePrefix(address.String())
+		if err == nil && prefix.Addr().Is4() && !prefix.Addr().IsLoopback() {
+			destination = netip.PrefixFrom(prefix.Addr(), 32)
+			break
+		}
+	}
+	if !destination.IsValid() {
+		t.Skip("no non-loopback IPv4 address for the destination selector")
+	}
+	table := &nftables.Table{
+		DenyRest: true,
+		UFW: &nftables.UFW{Chains: []nftables.UFWChain{
+			{Name: "v4_ufw-user-input", User: true}, {Name: "v6_ufw6-user-input", User: true},
+		}},
+		Allows: []nftables.Rule{{Name: "ssh", Protocol: "tcp", Ports: []uint16{22}, Destination: destination}},
+	}
+	for _, test := range []struct {
+		name string
+		dual bool
+		want dockwellv1.ListenerReach
+	}{
+		{"IPv6 only", false, dockwellv1.ListenerReach_LISTENER_REACH_CLOSED},
+		{"dual stack via IPv4", true, dockwellv1.ListenerReach_LISTENER_REACH_OPEN},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			listener := &dockwellv1.HostListener{Address: "::", Protocol: "tcp", Port: 22}
+			reachOf(listener, nil, reachOptions{dualStack: test.dual, dockwell: table})
+			if got := listener.GetReach(); got != test.want {
+				t.Fatalf("reach through %s = %v, want %v", destination, got, test.want)
+			}
+		})
+	}
+}
 
 // testdata reads a tool's output from testdata/firewall: the reviewer's
 // captures in each tool's own format, and outputs written in the formats

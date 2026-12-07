@@ -1817,6 +1817,11 @@ func (m *Manager) checkPlan(ctx context.Context, ref resource.Ref, actual, desir
 	defer m.mu.Unlock()
 	next := m.confirmed.clone()
 	editFirewall(ctx, &next, ref, actual, desired)
+	if m.confirmed.UFW == nil && next.Policy.GetUfwEvidence() != "" {
+		// CheckPolicy verifies the complete import and the live SSH paths.
+		// The ordinary deny-policy check cannot see ufw's IP-family defaults.
+		return nil
+	}
 	// A Docker that doesn't answer only leaves its containers' sessions in.
 	nets, _ := m.networksLocked(ctx, h)
 	if next.Policy.GetUfwEvidence() == "" && m.confirmed.UFW != nil {

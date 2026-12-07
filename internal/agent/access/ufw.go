@@ -154,8 +154,9 @@ func (m *Manager) checkUFWAccess(next state, pins Pins) error {
 
 func (m *Manager) checkUFWAllows(next state, ports []uint16, use string) error {
 	for _, port := range ports {
-		for _, prior := range m.confirmed.Rules {
-			if isDeny(prior) || !matchesPort(prior, "tcp", port) {
+		for _, name := range m.confirmed.UFW.Imported {
+			prior := m.confirmed.Rules[name]
+			if prior == nil || isDeny(prior) || !matchesPort(prior, "tcp", port) {
 				continue
 			}
 			kept := false
@@ -167,7 +168,7 @@ func (m *Manager) checkUFWAllows(next state, ports []uint16, use string) error {
 				}
 			}
 			if !kept {
-				return fmt.Errorf("this would narrow %s access on port %d under the imported ufw policy. Keep an allow rule that covers the same addresses", use, port)
+				return fmt.Errorf("this would narrow %s access on port %d from imported ufw rule %s. Keep an allow rule that covers the same addresses", use, port, name)
 			}
 		}
 	}

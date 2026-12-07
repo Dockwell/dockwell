@@ -2021,6 +2021,16 @@ export function useAsides(plan: Plan | undefined): Notice[] {
         title: t`Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked.`,
       });
     }
+    if (note.reason === "ufw_restore_traffic") {
+      const rules = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
+      out.push({
+        key: `ufw-restore-traffic-${i}`,
+        title:
+          note.names.length === 1
+            ? t`Rule ${rules} allows traffic that ufw will block after it is restored.`
+            : t`Rules ${rules} allow traffic that ufw will block after it is restored.`,
+      });
+    }
     if (note.reason === "route_check") {
       const domain = note.names[0];
       out.push({

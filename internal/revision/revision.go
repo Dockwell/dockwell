@@ -3382,6 +3382,19 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		return nil, err
 	}
 	lossNotes = append(lossNotes, ufwNotes...)
+	for i := range ufwNotes {
+		note := &ufwNotes[i]
+		if note.Reason != "ufw_restore" {
+			continue
+		}
+		traffic, err := e.ufwRestoreTrafficNote(ctx, note.Ref, with.reverts)
+		if err != nil {
+			return nil, err
+		}
+		if traffic != nil {
+			lossNotes = append(lossNotes, *traffic)
+		}
+	}
 	removal := with.removal
 	// Which certificate's key a route proven by DNS takes where, read once (ADR 0088).
 	var keys *keyContext
@@ -3450,6 +3463,12 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	// have made, which differ only in how they digest a spec.
 	keyed, plain := sha256.New(), sha256.New()
 	fp := io.MultiWriter(keyed, plain)
+	for i := range lossNotes {
+		note := &lossNotes[i]
+		if note.Reason == "ufw_restore_traffic" {
+			fmt.Fprintf(fp, "ufw restore traffic %s|%q\n", ref(note.Ref), note.Names)
+		}
+	}
 	if with.loss != nil {
 		fmt.Fprintf(fp, "lost replica %s|%s|%s|%d|%d\n", with.loss.Source, with.loss.Target, with.loss.ServiceID, with.loss.Bound, with.loss.Since.UnixMilli())
 	}
