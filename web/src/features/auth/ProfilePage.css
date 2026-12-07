@@ -518,6 +518,11 @@
   .tz-picker-trigger {
     font-size: 16px;
   }
+
+  /* A finger's size on a phone, as every control there is (#1073, G9). */
+  .tz-picker-trigger {
+    min-height: var(--touch-target);
+  }
 }
 
 /* A list on its way, in the list's own rows. */
