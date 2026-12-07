@@ -604,3 +604,25 @@ it("says a build server that left the fleet is a removed server, with enough of 
   const picker = within(settings).getByLabelText("Build server") as HTMLSelectElement;
   expect(picker.selectedOptions[0]).toHaveTextContent("Removed server srv_01M8T9…");
 });
+
+it("shows a count subtitle and rests the empty state inside a panel when there are no projects yet (#1073, G5)", async () => {
+  const { container } = renderAt(
+    "/projects",
+    api({
+      resources: {
+        listResources: (req) => ({
+          resources:
+            req.kind === "project"
+              ? [resource("prj_default", "project", "org_1", "default")]
+              : req.kind === "environment"
+                ? [resource("env_prod", "environment", "prj_default", "production")]
+                : [],
+        }),
+      },
+      services: { listServices: () => ({ services: [] }) },
+    }),
+  );
+  expect(await screen.findByRole("heading", { name: "No projects yet" })).toBeVisible();
+  expect(container.querySelector(".page-lead")).toHaveTextContent("0 projects");
+  expect(container.querySelector(".dw-empty-state")).not.toBeNull();
+});

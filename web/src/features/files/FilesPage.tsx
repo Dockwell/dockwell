@@ -1353,7 +1353,37 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
     [listing, shown, t],
   );
 
+  const allCrumbs = crumbs(shown);
+  const collapseCrumbs = phone && allCrumbs.length > 2;
+  const hiddenCrumbs = collapseCrumbs ? allCrumbs.slice(0, -2) : [];
+  const shownCrumbs = collapseCrumbs ? allCrumbs.slice(-2) : allCrumbs;
+  const crumbMenuActions: MenuAction[] = [
+    ...hiddenCrumbs.map((crumb) => ({
+      id: `crumb:${crumb.path}`,
+      icon: "folder" as const,
+      label: crumb.path,
+      onSelect: () =>
+        void navigate({ to: "/servers/$serverId/files", params: { serverId }, search: { path: crumb.path } }),
+    })),
+    {
+      id: "copy-path",
+      icon: "copy",
+      label: t`Copy path`,
+      onSelect: () => copyToClipboard(shown),
+    },
+  ];
+
   const phoneFolderActions: MenuAction[] = [
+    ...(collapseCrumbs
+      ? []
+      : [
+          {
+            id: "copy-path",
+            label: t`Copy path`,
+            icon: "copy" as const,
+            onSelect: () => copyToClipboard(shown),
+          },
+        ]),
     {
       id: "upload",
       label: t`Upload`,
@@ -1411,13 +1441,27 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
         <div className="files-header">
           <div className="files-where">
             <nav aria-label={t`Path`} className="files-crumbs">
-              {crumbs(shown).map((crumb, i, all) =>
+              {collapseCrumbs ? (
+                <span className="files-crumb is-menu">
+                  <ActionMenu
+                    label={t`Parent folders and path`}
+                    actions={crumbMenuActions}
+                    trigger={(props) => (
+                      <Button variant="ghost" size="sm" className="files-crumb-menu-btn" {...props}>
+                        …
+                      </Button>
+                    )}
+                  />
+                  <span aria-hidden="true">/</span>
+                </span>
+              ) : null}
+              {shownCrumbs.map((crumb, i, all) =>
                 i === all.length - 1 ? (
-                  <span key={crumb.path} aria-current="page" className="files-crumb-here">
+                  <span key={crumb.path} aria-current="page" className="files-crumb-here" title={crumb.name}>
                     {crumb.name}
                   </span>
                 ) : (
-                  <span key={crumb.path} className="files-crumb">
+                  <span key={crumb.path} className="files-crumb is-parent">
                     <RouterButtonLink
                       variant="ghost"
                       size="sm"
@@ -1425,14 +1469,14 @@ function Files({ server, folder, file, line, reading }: FilesProps) {
                       params={{ serverId }}
                       search={{ path: crumb.path }}
                     >
-                      {crumb.name}
+                      <span className="files-crumb-label">{crumb.name}</span>
                     </RouterButtonLink>
-                    {i > 0 ? <span aria-hidden="true">/</span> : null}
+                    {collapseCrumbs || i > 0 ? <span aria-hidden="true">/</span> : null}
                   </span>
                 ),
               )}
             </nav>
-            <CopyButton text={shown} label={t`Copy path ${shown}`} />
+            {phone ? null : <CopyButton text={shown} label={t`Copy path ${shown}`} />}
             {listing ? (
               <span className="files-count">
                 {big ? t`More than ${countWords} items` : plural(count, { one: "# item", other: "# items" })}

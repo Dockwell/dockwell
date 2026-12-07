@@ -33,12 +33,33 @@
 .files-crumb {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   color: var(--line-strong);
+}
+
+.files-crumb > span[aria-hidden="true"] {
+  flex: none;
 }
 
 .files-crumb .dw-btn {
   padding: 0 6px;
   font: 400 13px / 1 var(--font-mono);
+}
+
+.files-crumb .dw-btn-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-crumb-label {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .files-crumb-here {
@@ -360,6 +381,13 @@ button.files-tree-toggle:hover {
   text-align: center;
 }
 
+.files-select-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
 .files-checkbox {
   width: 15px;
   height: 15px;
@@ -369,8 +397,8 @@ button.files-tree-toggle:hover {
   cursor: pointer;
 }
 
-/* Checkboxes stay quiet until a row is hovered/focused, and stay visible while anything is selected. */
-@media (hover: hover) {
+/* Checkboxes stay quiet on wide pointer screens until a row is hovered/focused, and stay visible on phones or while anything is selected. */
+@media (hover: hover) and (min-width: 640px) {
   .files-table-wrap:not(.has-selection) .files-table tbody tr:not(:hover, :focus-within) .files-checkbox {
     opacity: 0;
   }
@@ -1130,13 +1158,16 @@ button.files-tree-toggle:hover {
 
   .files-places nav {
     flex-direction: row;
-    overflow-x: auto;
+    flex-wrap: wrap;
+    gap: var(--space-1);
     padding: var(--space-1);
   }
 
   .files-places-group {
-    flex: none;
+    flex: 0 1 auto;
     flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--space-1);
   }
 
   .files-places-head,
@@ -1184,18 +1215,75 @@ button.files-tree-toggle:hover {
     height: 48px;
   }
 
-  .files-checkbox {
-    position: relative;
+  .files-where {
+    max-width: 100%;
   }
 
-  .files-checkbox::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
+  .files-crumbs {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .files-crumb {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .files-crumb.is-menu {
+    flex: 0 0 auto;
+  }
+
+  /* Parents give way first, so the folder you're in keeps its name (#1073 G8, re-check N2). */
+  .files-crumb.is-parent {
+    max-width: 42%;
+    flex-shrink: 3;
+  }
+
+  .files-places .dw-btn {
+    min-height: var(--touch-target);
+  }
+
+  .files-crumb .dw-btn,
+  .files-crumb-menu-btn {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    max-width: 100%;
+  }
+
+  .files-crumb.is-parent .dw-btn {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    overflow: hidden;
+  }
+
+  /* The folder you're in wraps to a second line before it's cut, so two names that differ at the end
+     read apart; past two lines it ends in an ellipsis, with the whole name on hover. */
+  .files-crumb-here {
+    flex: 1 1 55%;
+    min-width: min(110px, 50%);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .files-table th.files-col-select:first-child,
+  .files-table td.files-col-select:first-child,
+  .files-table th.is-num:last-child,
+  .files-table td.is-num:last-child {
     width: var(--touch-target);
-    height: var(--touch-target);
+    padding: 0;
+  }
+
+  .files-select-hit {
+    display: flex;
+    width: 100%;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 
   /* A row's buttons end the table that scrolls sideways, so their ring is drawn inside them, as the edge would cut one outside (#975). */
@@ -1227,7 +1315,7 @@ button.files-tree-toggle:hover {
   color: var(--ink-muted);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (min-width: 640px) {
   .files-list tr:not(:hover, :focus-within, .is-selected) .files-row-actions .dw-btn {
     opacity: 0;
   }

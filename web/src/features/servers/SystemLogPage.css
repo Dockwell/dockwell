@@ -76,6 +76,14 @@
   font: var(--text-code-sm);
 }
 
+@media (pointer: coarse), (max-width: 639.98px) {
+  .syslog-unit select {
+    height: auto;
+    min-height: var(--touch-target);
+    font-size: 16px;
+  }
+}
+
 .syslog-unit select:focus-visible {
   outline: none;
 }

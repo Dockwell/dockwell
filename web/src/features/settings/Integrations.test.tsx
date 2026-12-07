@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import {
@@ -256,6 +258,12 @@ describe("Integrations", () => {
       screen.getByText("1 connected · the services Dockwell builds from, deploys with, routes through and backs up to"),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Variables" })).toHaveAttribute("href", "/variables");
+  });
+
+  it("sizes each integrations section to its own cards instead of stretching to taller neighbours (#1073, G4)", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "Settings.css"), "utf8");
+    expect(css).toMatch(/\.integrations-board\s*\{[^}]*align-items:\s*start;/);
+    expect(css).toMatch(/\.integrations-card-text\s*\{[^}]*min-height:\s*60px;/);
   });
 
   it("speaks Simplified Chinese", async () => {

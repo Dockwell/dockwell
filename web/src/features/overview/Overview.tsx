@@ -108,6 +108,10 @@ function OneServer({ server, status }: { server: Server; status: ReactNode }) {
         </div>
         <div className="overview-side">
           <RecentChanges />
+        </div>
+      </div>
+      <div className="overview-lower-wrap">
+        <div className="overview-lower dw-card-row">
           <OverviewControlBackup />
           <OverviewBackups />
           {phone ? null : <UpdatesCard server={server} />}

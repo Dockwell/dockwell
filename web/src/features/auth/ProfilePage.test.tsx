@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
@@ -998,6 +1000,15 @@ describe("ProfilePage", () => {
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(2));
     expect(updateProfile.mock.calls[1]?.[0]).toMatchObject({ timeZone: "", proof: "" });
     expect(getDisplayTimeZone()).toBe("");
+  });
+
+  it("keeps theme segmented control options and section head links at 44 px phone tap targets (#1073, G9)", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "ProfilePage.css"), "utf8");
+    expect(css).not.toMatch(/\.profile-pref\s+\.dw-seg-item\s*\{[^}]*height:\s*var\(--control-sm\)/);
+    const settingsCss = readFileSync(resolve(import.meta.dirname, "../settings/Settings.css"), "utf8");
+    expect(settingsCss).toMatch(
+      /@media\s*\(max-width:\s*639\.98px\)\s*\{\s*\.cp-head-link\s*\{[^}]*min-height:\s*var\(--touch-target\)/,
+    );
   });
 
   it("speaks Simplified Chinese", async () => {

@@ -41,8 +41,8 @@ describe("the sign-in gate", () => {
     expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
   });
 
-  it("skips the shell skeleton for a signed-out visitor with no signed-in hint", async () => {
-    renderAt("/apps", {
+  it("skips the shell skeleton for a signed-out visitor with no signed-in hint and holds the shared auth card", async () => {
+    const { container } = renderAt("/apps", {
       system,
       auth: {
         getAuthState: () => new Promise(() => {}),
@@ -50,6 +50,8 @@ describe("the sign-in gate", () => {
     });
     await waitFor(() => expect(document.querySelector(".auth-reserve")).not.toBeNull());
     expect(document.querySelector(".shell-pending-rail")).toBeNull();
+    expect(container.querySelector(".signin .signin-logo")).not.toBeNull();
+    expect(container.querySelector(".dw-panel.signin-panel")).not.toBeNull();
   });
 
   it("keeps the error page mounted with Retrying on Retry and tab focus instead of flipping to ShellPending", async () => {
@@ -152,7 +154,7 @@ describe("the sign-in gate", () => {
   });
 
   it("says when the control plane doesn't answer", async () => {
-    renderAt("/", {
+    const { container } = renderAt("/", {
       system,
       auth: {
         getAuthState: () => {
@@ -161,6 +163,8 @@ describe("the sign-in gate", () => {
       },
     });
     expect(await screen.findByRole("heading", { level: 1, name: "Can't reach the control plane" })).toBeVisible();
+    expect(container.querySelector(".signin .signin-logo")).not.toBeNull();
+    expect(container.querySelector(".dw-panel.signin-panel")).not.toBeNull();
   });
 
   it.each([
@@ -168,7 +172,7 @@ describe("the sign-in gate", () => {
     ["origin", Code.PermissionDenied, "it didn't come from the panel's own address."],
     ["unavailable", Code.Unavailable, "The control plane couldn't check your session just now."],
   ])("says why when the control plane answers %s", async (reason, code, text) => {
-    renderAt("/", {
+    const { container } = renderAt("/", {
       system,
       auth: {
         getAuthState: () => {
@@ -177,6 +181,8 @@ describe("the sign-in gate", () => {
       },
     });
     expect(await screen.findByRole("heading", { level: 1, name: "Can't check your session" })).toBeVisible();
+    expect(container.querySelector(".signin .signin-logo")).not.toBeNull();
+    expect(container.querySelector(".dw-panel.signin-panel")).not.toBeNull();
     expect(screen.getByText(text, { exact: false })).toBeVisible();
     expect(screen.queryByText("didn't answer the API", { exact: false })).toBeNull();
     expect(document.title).toBe("Can't check your session · Dockwell");

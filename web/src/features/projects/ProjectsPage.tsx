@@ -35,6 +35,7 @@ import {
   useRowMenu,
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { useProjectDelete } from "./deleteProject";
 import { NewProjectSheet, RenameProjectSheet } from "./ProjectSheets";
@@ -81,8 +82,9 @@ export function ProjectsPage({ search, onSearch }: { search: ProjectsSearch; onS
   const page = pagedRows(shown, place.page);
   const count = projects?.length ?? 0;
   const actionsFor = useProjectActions(count, setRenaming);
+  const projectCount = useListCount("projects", count);
   const lead = [
-    plural(count, { one: "# project", other: "# projects" }),
+    projectCount,
     ...(idle.length > 0
       ? [plural(idle.length, { one: "# with nothing running", other: "# with nothing running" })]
       : []),
@@ -184,7 +186,7 @@ export function ProjectsPage({ search, onSearch }: { search: ProjectsSearch; onS
     <Page
       title={t`Projects`}
       back="/more"
-      lead={projects && count > 0 ? lead : <span aria-hidden="true">&nbsp;</span>}
+      lead={projects ? lead : PENDING_LEAD}
       className="projects-page"
       actions={projects && count > 0 ? newProject() : null}
     >

@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient } from "@connectrpc/connect";
-import { useQuery, useTransport } from "@connectrpc/connect-query";
-import { AuthService, type SignInProvider, SystemService } from "@dockwell/api";
-import { Button, Callout, Logo, TextField } from "@dockwell/ui";
+import { useTransport } from "@connectrpc/connect-query";
+import { AuthService, type SignInProvider } from "@dockwell/api";
+import { Button, Callout, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import { reasonOf } from "../../lib/errors";
-import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import { getPasskey, PasskeyError, type PasskeyHint, passkeysAvailable } from "../../lib/webauthn";
-import { shortVersion } from "../shell/version";
 import { CopyCommand } from "../system/CopyCommand";
+import { AuthLayout } from "./AuthLayout";
 import { normalizeCode } from "./code";
 import { useAuthError } from "./messages";
 import { signedInAgain, signingInAgain } from "./signInAgain";
@@ -23,8 +22,8 @@ import "./SignInPage.css";
 
 /** Signing in: a passkey first, a code from an authenticator app as the fallback. */
 export function SignInPage({ next }: { next?: string }) {
+  const { t } = useLingui();
   const auth = useAuthState();
-  const version = useQuery(SystemService.method.getVersion, {});
   // Signed out to sign in again with a code, as adding a passkey here can take, it opens on the code form (#869).
   const again = signingInAgain();
   const [mode, setMode] = useState<"passkey" | "code">(again ? "code" : "passkey");
@@ -45,51 +44,38 @@ export function SignInPage({ next }: { next?: string }) {
   const name = auth.data?.installName || auth.data?.serverName || "";
   const server = auth.data?.serverName ?? "";
   return (
-    <div className="signin">
-      <main className="signin-main">
-        <div className="signin-column">
-          <div className="signin-logo">
-            <Logo variant="logotype" height={17} title="Dockwell" />
+    <AuthLayout
+      title={t`Sign in`}
+      after={
+        <section className="signin-recover" aria-labelledby="signin-recover-title">
+          <div className="signin-recover-text">
+            <h2 id="signin-recover-title">
+              <Trans>Lost your passkey?</Trans>
+            </h2>
+            <p>
+              {server ? (
+                <Trans>Run this on {server} over SSH. It prints a sign-in link that works once.</Trans>
+              ) : (
+                <Trans>Run this on the server over SSH. It prints a sign-in link that works once.</Trans>
+              )}
+            </p>
           </div>
-          {mode === "passkey" ? (
-            <PasskeySignIn
-              name={name}
-              finish={finish}
-              onDomain={Boolean(auth.data?.domain) && auth.data?.rpId === auth.data?.domain}
-              providers={auth.data?.providers ?? []}
-              onUseCode={() => setMode("code")}
-            />
-          ) : (
-            <CodeSignIn name={name} email={again?.email} finish={finish} onUsePasskey={() => setMode("passkey")} />
-          )}
-          <section className="signin-recover" aria-labelledby="signin-recover-title">
-            <div className="signin-recover-text">
-              <h2 id="signin-recover-title">
-                <Trans>Lost your passkey?</Trans>
-              </h2>
-              <p>
-                {server ? (
-                  <Trans>Run this on {server} over SSH. It prints a sign-in link that works once.</Trans>
-                ) : (
-                  <Trans>Run this on the server over SSH. It prints a sign-in link that works once.</Trans>
-                )}
-              </p>
-            </div>
-            <CopyCommand command="dockwell recover" />
-          </section>
-        </div>
-      </main>
-      {version.data?.build ? (
-        <footer className="signin-footer">
-          <span>
-            {/* As every screen says a build's version, as Sign-In draws "0.9.4", with the whole of it on hover. */}
-            <Trans>
-              Version <code title={version.data.build.version}>{shortVersion(version.data.build.version)}</code>
-            </Trans>
-          </span>
-        </footer>
-      ) : null}
-    </div>
+          <CopyCommand command="dockwell recover" />
+        </section>
+      }
+    >
+      {mode === "passkey" ? (
+        <PasskeySignIn
+          name={name}
+          finish={finish}
+          onDomain={Boolean(auth.data?.domain) && auth.data?.rpId === auth.data?.domain}
+          providers={auth.data?.providers ?? []}
+          onUseCode={() => setMode("code")}
+        />
+      ) : (
+        <CodeSignIn name={name} email={again?.email} finish={finish} onUsePasskey={() => setMode("passkey")} />
+      )}
+    </AuthLayout>
   );
 }
 
@@ -103,8 +89,6 @@ function GoTo({ href }: { href: string }) {
 }
 
 function SignInHead({ name }: { name: string }) {
-  const { t } = useLingui();
-  useDocumentTitle(t`Sign in`);
   return (
     <div className="signin-head">
       <h1 id="signin-title" className="dw-text-title">

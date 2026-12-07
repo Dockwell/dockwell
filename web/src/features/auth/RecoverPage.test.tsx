@@ -76,10 +76,14 @@ describe("RecoverPage", () => {
     expect(screen.getByText("dockwell recover")).toBeVisible();
   });
 
-  it("asks for the whole link", async () => {
+  it("asks for the whole link in the shared centred auth card (#1073, G7)", async () => {
     const signInWithLink = vi.fn();
-    renderAt("/recover", { auth: { getAuthState: () => authState({ user: undefined }), signInWithLink } });
+    const { container } = renderAt("/recover", {
+      auth: { getAuthState: () => authState({ user: undefined }), signInWithLink },
+    });
     expect(await screen.findByText(/including the part after “#”/)).toBeVisible();
     expect(signInWithLink).not.toHaveBeenCalled();
+    expect(container.querySelector(".signin .signin-logo")).not.toBeNull();
+    expect(container.querySelector(".dw-panel.signin-panel")).not.toBeNull();
   });
 });

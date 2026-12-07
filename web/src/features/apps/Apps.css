@@ -494,9 +494,9 @@
 }
 
 @media (max-width: 639.98px) {
-  /* Above the tab bar, and the app's own Restart and Deploy bar (.app-actionbar) over it. */
+  /* Above the tab bar; the sticky primary bar shows on Overview only (#1073, G6). */
   .app-env-bar {
-    bottom: calc(var(--tabbar-height) + 48px + 2 * var(--space-3) + 1px + var(--space-2));
+    bottom: calc(var(--tabbar-height) + var(--space-2));
   }
 
   .app-env-bar .app-env-spacer {
@@ -1114,7 +1114,16 @@
   min-width: 0;
 }
 
+.apps-phone-count > span:first-child {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .apps-phone-trouble {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 18px;
   font-weight: 400;

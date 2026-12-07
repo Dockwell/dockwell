@@ -4,14 +4,14 @@ import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { AuthService, type Role } from "@dockwell/api";
-import { Button, Callout, Panel, StatusBadge, TextField } from "@dockwell/ui";
+import { Button, Callout, StatusBadge, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 
 import { formatDateTime } from "../../lib/format";
 import { createPasskey, passkeysAvailable } from "../../lib/webauthn";
-import { StandalonePage } from "../system/StandalonePage";
+import { AuthLayout } from "./AuthLayout";
 import { useFragmentToken } from "./ClaimPage";
 import { useDeviceName } from "./device";
 import { useAuthError } from "./messages";
@@ -50,11 +50,13 @@ export function AcceptInvitePage() {
   }
   if (!check.data) {
     return (
-      <StandalonePage title={t`Accept an invite`}>
-        <header className="standalone-head">
-          <StatusBadge status="deploying" label={t`Reading the invite`} />
-        </header>
-      </StandalonePage>
+      <AuthLayout title={t`Accept an invite`}>
+        <section className="dw-panel signin-panel">
+          <div className="signin-head">
+            <StatusBadge status="deploying" label={t`Reading the invite`} />
+          </div>
+        </section>
+      </AuthLayout>
     );
   }
   return <AcceptForm secret={secret} invite={check.data} />;
@@ -63,12 +65,16 @@ export function AcceptInvitePage() {
 function Problem({ title, children }: { title: string; children: React.ReactNode }) {
   const { t } = useLingui();
   return (
-    <StandalonePage title={t`Accept an invite`}>
-      <header className="standalone-head">
-        <h1 className="dw-text-title">{title}</h1>
-        <p className="standalone-lead">{children}</p>
-      </header>
-    </StandalonePage>
+    <AuthLayout title={t`Accept an invite`}>
+      <section className="dw-panel signin-panel" aria-labelledby="invite-problem-title">
+        <div className="signin-head">
+          <h1 id="invite-problem-title" className="dw-text-title">
+            {title}
+          </h1>
+          <p>{children}</p>
+        </div>
+      </section>
+    </AuthLayout>
   );
 }
 
@@ -77,21 +83,23 @@ function SignedInElsewhere({ name }: { name: string }) {
   const { t } = useLingui();
   const signOut = useSignOut();
   return (
-    <StandalonePage title={t`Accept an invite`}>
-      <header className="standalone-head">
-        <h1 className="dw-text-title">
-          <Trans>You're signed in as {name}</Trans>
-        </h1>
-        <p className="standalone-lead">
-          <Trans>An invite makes someone new. Sign out, or open the link in a private window.</Trans>
-        </p>
-      </header>
-      <div className="auth-actions">
-        <Button icon="logout" onClick={() => void signOut.run()} loading={signOut.busy}>
-          <Trans>Sign out</Trans>
-        </Button>
-      </div>
-    </StandalonePage>
+    <AuthLayout title={t`Accept an invite`}>
+      <section className="dw-panel signin-panel" aria-labelledby="invite-signed-in-title">
+        <div className="signin-head">
+          <h1 id="invite-signed-in-title" className="dw-text-title">
+            <Trans>You're signed in as {name}</Trans>
+          </h1>
+          <p>
+            <Trans>An invite makes someone new. Sign out, or open the link in a private window.</Trans>
+          </p>
+        </div>
+        <div className="signin-buttons">
+          <Button size="lg" icon="logout" onClick={() => void signOut.run()} loading={signOut.busy}>
+            <Trans>Sign out</Trans>
+          </Button>
+        </div>
+      </section>
+    </AuthLayout>
   );
 }
 
@@ -144,24 +152,24 @@ function AcceptForm({ secret, invite }: { secret: string; invite: Offer }) {
   };
 
   return (
-    <StandalonePage title={t`Accept an invite`}>
-      <header className="standalone-head">
-        <h1 className="dw-text-title">
-          <Trans>
-            {invite.invitedBy} invited you as {where}
-          </Trans>
-        </h1>
-        <p className="standalone-lead">
-          {invite.expireTime ? (
+    <AuthLayout title={t`Accept an invite`}>
+      <section className="dw-panel signin-panel" aria-labelledby="invite-accept-title">
+        <div className="signin-head">
+          <h1 id="invite-accept-title" className="dw-text-title">
             <Trans>
-              For {invite.email}, until {formatDateTime(timestampDate(invite.expireTime), i18n.locale)}. You sign in
-              with a passkey this browser, phone or security key makes for this address.
+              {invite.invitedBy} invited you as {where}
             </Trans>
+          </h1>
+          {invite.expireTime ? (
+            <p>
+              <Trans>
+                For {invite.email}, until {formatDateTime(timestampDate(invite.expireTime), i18n.locale)}. You sign in
+                with a passkey this browser, phone or security key makes for this address.
+              </Trans>
+            </p>
           ) : null}
-        </p>
-      </header>
-      <form className="auth-form" onSubmit={(e) => void submit(e)} noValidate>
-        <Panel title={t`Your account`}>
+        </div>
+        <form className="signin-form" onSubmit={(e) => void submit(e)} noValidate>
           <TextField
             label={t`Your name`}
             value={name}
@@ -180,13 +188,13 @@ function AcceptForm({ secret, invite }: { secret: string; invite: Offer }) {
               <Trans>Open the link in a browser that makes passkeys, such as a recent Chrome, Safari or Firefox.</Trans>
             </Callout>
           )}
-          <div className="auth-actions">
+          <div className="signin-buttons">
             <Button type="submit" variant="primary" size="lg" icon="key" loading={busy} disabled={!canUsePasskeys}>
               {busy ? t`Creating passkey` : t`Create passkey and join`}
             </Button>
           </div>
-        </Panel>
-      </form>
-    </StandalonePage>
+        </form>
+      </section>
+    </AuthLayout>
   );
 }

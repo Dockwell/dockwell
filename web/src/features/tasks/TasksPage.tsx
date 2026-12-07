@@ -27,6 +27,7 @@ import { useEffect, useRef, useState } from "react";
 import { sentence } from "../../lib/errors";
 import { dateLocale } from "../../lib/format";
 import { useNow, useTimeWords } from "../../lib/time";
+import { useFleetView } from "../servers/useFleet";
 import type { MenuAction } from "../shell/ActionMenu";
 import { EmptyState } from "../shell/EmptyState";
 import {
@@ -46,6 +47,7 @@ import {
   useRowSelection,
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { TaskPanel } from "./TaskPanel";
 import { TaskSheet } from "./TaskSheet";
@@ -261,18 +263,21 @@ export function TasksPage({ search, onSearch }: { search: TasksSearch; onSearch:
     .filter((n): n is { task: TaskInfo; at: Date } => n.at !== undefined)
     .sort((a, b) => a.at.getTime() - b.at.getTime())[0];
 
+  const { only, fleet } = useFleetView();
   const count = tasks.length;
-  const where =
-    servers.length === 1 ? (servers[0] ?? "") : plural(servers.length, { one: "# server", other: "# servers" });
+  const serverName = only?.name ?? (servers.length === 1 ? servers[0] : undefined);
+  const countLabel = useListCount("tasks", count, { server: fleet ? undefined : serverName });
   const lead =
-    count === 0
-      ? t`Run a shell command, a command in an app or an HTTP request on a schedule`
-      : [
-          plural(count, { one: `# task on ${where}`, other: `# tasks on ${where}` }),
-          failedLately === 0
-            ? t`no failures in the last 24 h`
-            : plural(failedLately, { one: "# failed in the last 24 h", other: "# failed in the last 24 h" }),
-        ].join(" · ");
+    query.isPending || (query.error && count === 0)
+      ? undefined
+      : count === 0
+        ? countLabel
+        : [
+            countLabel,
+            failedLately === 0
+              ? t`no failures in the last 24 h`
+              : plural(failedLately, { one: "# failed in the last 24 h", other: "# failed in the last 24 h" }),
+          ].join(" · ");
 
   const columns: TableColumn<TaskInfo>[] = [
     {
@@ -371,7 +376,7 @@ export function TasksPage({ search, onSearch }: { search: TasksSearch; onSearch:
   return (
     <Page
       title={t`Scheduled tasks`}
-      lead={lead}
+      lead={query.isPending ? PENDING_LEAD : lead}
       phoneSub={lead}
       back="/more"
       // With none yet the empty state offers it, and a view has one primary button.

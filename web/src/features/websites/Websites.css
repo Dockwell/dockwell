@@ -393,6 +393,15 @@
   box-shadow: var(--focus-ring);
 }
 
+@media (max-width: 639.98px) {
+  .website-folder-action {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
 /* The runtimes, as Websites-List draws them under the list. */
 .websites-runtimes {
   display: flex;
@@ -660,12 +669,33 @@
   text-decoration: underline;
 }
 
+@media (max-width: 639.98px) {
+  .website-part-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
 .website-fact {
   display: contents;
 }
 
-.website-serves {
+.website-main {
+  display: flex;
   flex: 2 1 560px;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.website-aside {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: var(--space-4);
   min-width: 0;
 }
 

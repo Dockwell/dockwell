@@ -242,11 +242,6 @@
     justify-content: flex-start;
     margin-left: 44px;
   }
-
-  /* The theme's options are as tall as the rows' buttons, for a finger. */
-  .profile-pref .dw-seg-item {
-    height: var(--control-sm);
-  }
 }
 
 /* Each preference a row of its own, as Profile has them. */
@@ -522,6 +517,11 @@
   .tz-picker-search,
   .tz-picker-trigger {
     font-size: 16px;
+  }
+
+  /* A finger's size on a phone, as every control there is (#1073, G9). */
+  .tz-picker-trigger {
+    min-height: var(--touch-target);
   }
 }
 

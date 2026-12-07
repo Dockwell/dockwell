@@ -140,6 +140,7 @@ describe("the apps list", () => {
   it("offers the ways to a first app when there is none, each opening its own flow", async () => {
     const { container } = renderAt("/apps", api([]));
     expect(await screen.findByRole("heading", { name: "No apps yet" })).toBeVisible();
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 apps on hz-1");
     const ways = screen.getByRole("list", { name: "Ways to run an app" });
     expect(within(ways).getByRole("link", { name: "From the catalog" })).toHaveAttribute("href", "/catalog");
     expect(within(ways).getByRole("link", { name: "A Git repository" })).toHaveAttribute(
@@ -237,7 +238,7 @@ describe("the apps list", () => {
 
     renderAt("/apps", { ...api([web, anApp("api", "ghcr.io/acme/api:2")]), websites });
     expect(await screen.findByRole("row", { name: /api/ })).toBeVisible();
-    expect(screen.getByText("1 app")).toBeVisible();
+    expect(screen.getByText("1 app on hz-1")).toBeVisible();
     expect(screen.queryByRole("row", { name: /caddy/ })).toBeNull();
   });
 
@@ -255,7 +256,7 @@ describe("the apps list", () => {
     expect(row).not.toHaveTextContent("Live");
     expect(row).toHaveTextContent("r3");
     expect(row).toHaveTextContent("1 h ago");
-    expect(screen.getByText("1 app")).toBeVisible();
+    expect(screen.getByText("1 app on hz-1")).toBeVisible();
     // Nothing to choose, so no choices.
     expect(screen.queryByRole("radiogroup", { name: "Environment" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Server")).not.toBeInTheDocument();
@@ -501,7 +502,7 @@ describe("the apps list", () => {
     // A row for each, and one for the project's head.
     await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(1 + 7 + 1));
     expect(screen.getByRole("row", { name: /shop/ })).toHaveTextContent("3 apps");
-    expect(screen.getByText("7 apps")).toBeVisible();
+    expect(screen.getByText("7 apps on hz-1")).toBeVisible();
     await expectAccessible(container);
   });
 
@@ -516,7 +517,7 @@ describe("the apps list", () => {
     await screen.findByRole("link", { name: /service-0-/ });
     // Fifty to a page, counted, with the rest a click away in the address.
     expect(await screen.findAllByRole("row")).toHaveLength(51);
-    expect(screen.getByText("70 apps")).toBeVisible();
+    expect(screen.getByText("70 apps on hz-1")).toBeVisible();
     expect(screen.getByText("1-50 of 70")).toBeVisible();
     // Every clip says the whole of what it clips.
     expect(container.querySelectorAll(".apps-name[title]").length).toBe(50);
@@ -1040,6 +1041,13 @@ describe("the apps list", () => {
       ["shop", true],
       ["blog", false],
     ]);
+  });
+
+  it("shows a count subtitle and rests the empty state inside a panel when there are no apps (#1073, G5)", async () => {
+    const { container } = renderAt("/apps", api([]));
+    expect(await screen.findByRole("heading", { name: "No apps yet" })).toBeVisible();
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 apps on hz-1");
+    expect(container.querySelector(".dw-empty-state")).not.toBeNull();
   });
 
   it("speaks Chinese", async () => {

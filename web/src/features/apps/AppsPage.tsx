@@ -64,6 +64,7 @@ import {
   useRowSelection,
 } from "../shell/ListTools";
 import { LIST_PAGE_SIZE, type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { useRuntimes } from "../websites/website";
 import {
@@ -639,6 +640,7 @@ export function AppsPage({
     shown,
     environment ? places.label(environment) : "",
     health,
+    true,
   );
   const later = useLaterTrouble(needing, trouble, settled);
   // A list sorted by its head is in the reader's order, not the list's, so nothing is out of place in it.
@@ -739,8 +741,8 @@ export function AppsPage({
       title={t`Apps`}
       // The line is held while they load, so the list doesn't move when it lands.
       lead={
-        pending || count === 0 ? (
-          <span aria-hidden="true">&nbsp;</span>
+        pending || all === undefined ? (
+          PENDING_LEAD
         ) : (
           <>
             {lead}
@@ -970,13 +972,13 @@ export function useAppsLead(
   services: readonly ServiceInfo[],
   where: string,
   health: HealthView,
+  onServer = false,
 ): { lead: string; total: string; going: string; trouble: string; needing: number } {
   const { servers } = useFleetView();
   const { t } = useLingui();
   const count = services.length;
-  const total = where
-    ? plural(count, { one: `# app in ${where}`, other: `# apps in ${where}` })
-    : plural(count, { one: "# app", other: "# apps" });
+  const counted = useListCount("apps", count, { onServer });
+  const total = where ? plural(count, { one: `# app in ${where}`, other: `# apps in ${where}` }) : counted;
   let moving = 0;
   let needing = 0;
   for (const s of services) {

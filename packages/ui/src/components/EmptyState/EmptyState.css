@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
 /*
- * An empty state: an icon, the fact, a line at most and the action, centred on a resting panel with space-12 padding,
- * a 20px icon and at most one large button. Always one layer of card: see the rules after this one.
+ * An empty state: an icon, the fact, a line at most and the action or choices, centred on a resting panel with
+ * space-12 padding, a 20px icon and at most one large button. Layering rule: standing on a page, EmptyState is
+ * always one resting panel that holds the page's edges (including with choices); inside a panel, a table or a
+ * sheet it is that container's body and draws no second card around itself (#1073, G5).
  */
-.empty-state {
+.dw-empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -20,25 +22,14 @@
  * Inside a panel, a table or a sheet it is that container's body, so it draws no second card around itself, and it
  * keeps to the container's scale.
  */
-:is(.dw-panel, .dw-table-wrap, .dw-sheet) .empty-state {
+:is(.dw-panel, .dw-table-wrap, .dw-sheet) .dw-empty-state {
   padding: var(--space-8) var(--space-4);
   border: 0;
   border-radius: 0;
   background: none;
 }
 
-/*
- * With choices, the choices are the cards, so it draws none around them: its head stays centred above them, and they
- * take the width a row of cards reads well at.
- */
-.empty-state.has-choices {
-  padding: var(--space-6) 0 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-}
-
-.empty-state-icon {
+.dw-empty-state-icon {
   display: grid;
   place-items: center;
   width: 40px;
@@ -49,11 +40,11 @@
   color: var(--ink-muted);
 }
 
-.empty-state-title {
+.dw-empty-state-title {
   margin: 0;
 }
 
-.empty-state-text {
+.dw-empty-state-text {
   max-width: 440px;
   color: var(--ink-muted);
   text-wrap: pretty;
@@ -61,28 +52,37 @@
 
 /* On a phone it, and its words, keep inside the width they're given. */
 @media (max-width: 639.98px) {
-  .empty-state {
+  .dw-empty-state {
     max-width: 100%;
     min-width: 0;
+    padding: var(--space-8) var(--space-4);
   }
 
-  .empty-state-text {
+  .dw-empty-state.has-choices {
+    padding-inline: var(--space-3);
+  }
+
+  .dw-empty-state-text {
     max-width: min(440px, 100%);
     min-width: 0;
   }
+
+  .dw-empty-state-choices {
+    margin-top: var(--space-4);
+  }
 }
 
-.empty-state-text p {
+.dw-empty-state-text p {
   margin: 0;
 }
 
-.empty-state-text code {
+.dw-empty-state-text code {
   color: var(--ink);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-.empty-state-action {
+.dw-empty-state-action {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -90,27 +90,13 @@
   margin-top: var(--space-4);
 }
 
-.empty-state-action > .dw-btn {
+.dw-empty-state-action > .dw-btn {
   text-decoration: none;
 }
 
-.empty-state-choices {
+.dw-empty-state-choices {
   width: 100%;
   max-width: 920px;
   margin-top: var(--space-6);
   text-align: left;
-}
-
-@media (max-width: 639.98px) {
-  .empty-state {
-    padding: var(--space-8) var(--space-4);
-  }
-
-  .empty-state.has-choices {
-    padding: var(--space-4) 0 0;
-  }
-
-  .empty-state-choices {
-    margin-top: var(--space-4);
-  }
 }

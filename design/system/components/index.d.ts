@@ -374,6 +374,20 @@ export interface TimelineEvent {
 export interface TimelineProps { events: TimelineEvent[]; onUndo?: (event: TimelineEvent) => void; className?: string }
 export declare function Timeline(props: TimelineProps): React.ReactElement;
 
+export interface EmptyStateProps {
+  icon: IconName;
+  /** The fact, short. */
+  title: React.ReactNode;
+  /** What it means, when the title and the action don't say it. One line. */
+  children?: React.ReactNode;
+  /** One large button or link, when there is a next step. */
+  action?: React.ReactNode;
+  /** Tiles or cards to choose the next step from, inside the same resting panel. */
+  choices?: React.ReactNode;
+  className?: string;
+}
+export declare function EmptyState(props: EmptyStateProps): React.ReactElement;
+
 export interface CalloutProps {
   tone?: Tone;
   title?: React.ReactNode;

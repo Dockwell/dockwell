@@ -9,13 +9,14 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { reasonOf } from "../../lib/errors";
 import { setDisplayTimeZone, syncDisplayTimeZone } from "../../lib/format";
 import { ShellPending } from "../shell/ShellPending";
-import { StandalonePage } from "../system/StandalonePage";
 import { Unreachable } from "../system/Unreachable";
+import { AuthLayout } from "./AuthLayout";
 import { useAuthError } from "./messages";
 import { PasskeyHerePrompt } from "./PasskeyHerePrompt";
 import { SignInPage } from "./SignInPage";
 import { Unclaimed } from "./Unclaimed";
 import { hasSignedInHint, setSignedInHint, useAuthState } from "./useAuthState";
+import "./auth.css";
 import "../system/Unreachable.css";
 
 /**
@@ -54,32 +55,38 @@ function SignedInOnly({ children }: { children: ReactNode }) {
   if (state.isPending && !state.isError && !shownError) {
     if (inShell && hasSignedInHint()) return <ShellPending />;
     return (
-      <StandalonePage title={t`Checking your session`}>
-        <Loading
-          label={t`Checking your session`}
-          slow={t`The control server is slow to answer`}
-          className="auth-reserve"
-        >
-          <div className="standalone-head">
-            <Skeleton text="title" width={240} />
-            <Skeleton width={320} />
-          </div>
-          <Skeleton shape="block" width={280} height={40} />
-        </Loading>
-      </StandalonePage>
+      <AuthLayout title={t`Checking your session`}>
+        <section className="dw-panel signin-panel">
+          <Loading
+            label={t`Checking your session`}
+            slow={t`The control server is slow to answer`}
+            className="auth-reserve"
+          >
+            <div className="signin-head">
+              <Skeleton text="title" width={200} />
+              <Skeleton width="100%" />
+            </div>
+            <Skeleton shape="block" width="100%" height={40} />
+          </Loading>
+        </section>
+      </AuthLayout>
     );
   }
   if (!state.data) {
     // The control plane names its reason when it answers with a refusal,
     // such as for another address; with none, it didn't answer at all.
     return reasonOf(shownError) ? (
-      <StandalonePage title={t`Can't check your session`}>
-        <Refused error={shownError} retrying={state.isFetching} onRetry={() => void state.refetch()} />
-      </StandalonePage>
+      <AuthLayout title={t`Can't check your session`}>
+        <section className="dw-panel signin-panel">
+          <Refused error={shownError} retrying={state.isFetching} onRetry={() => void state.refetch()} />
+        </section>
+      </AuthLayout>
     ) : (
-      <StandalonePage title={t`Can't reach the control plane`}>
-        <Unreachable error={shownError} retrying={state.isFetching} onRetry={() => void state.refetch()} />
-      </StandalonePage>
+      <AuthLayout title={t`Can't reach the control plane`}>
+        <section className="dw-panel signin-panel">
+          <Unreachable error={shownError} retrying={state.isFetching} onRetry={() => void state.refetch()} />
+        </section>
+      </AuthLayout>
     );
   }
   // A later check that failed leaves what the last one said in place, and
@@ -119,12 +126,12 @@ function Refused({ error, retrying, onRetry }: FailedProps) {
   const err = ConnectError.from(error);
   return (
     <>
-      <header className="standalone-head">
+      <header className="signin-head">
         <StatusBadge status="down" label={t`Refused`} />
         <h1 className="dw-text-title">
           <Trans>Can't check your session</Trans>
         </h1>
-        <p className="standalone-lead">{explain(error)}</p>
+        <p>{explain(error)}</p>
       </header>
       <div className="unreachable-actions">
         <Button icon="refresh" loading={retrying} onClick={onRetry}>

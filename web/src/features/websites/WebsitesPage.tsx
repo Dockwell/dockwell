@@ -67,6 +67,7 @@ import {
   useRowSelection,
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
 import { PauseSheet } from "./PauseSheet";
@@ -222,9 +223,7 @@ export function WebsitesPage({
       },
     ),
   );
-  const lead = only
-    ? plural(count, { one: `# site on ${only.name}`, other: `# sites on ${only.name}` })
-    : plural(count, { one: "# site", other: "# sites" });
+  const lead = useListCount("websites", count, { onServer: true });
   const pending = websites.isPending;
   const newWebsite = (size?: "lg") => (
     <RouterButtonLink to="/websites/new" variant="primary" icon="plus" {...(size ? { size } : {})}>
@@ -322,9 +321,8 @@ export function WebsitesPage({
   return (
     <Page
       title={t`Websites`}
-      // The line is held while they load, so the list doesn't move when it lands. With none, there is no line
-      // to hold, and Files stands level with the title rather than under an empty one.
-      lead={pending ? <Skeleton width={96} inline /> : count === 0 ? undefined : lead}
+      // The line is held while they load, so the list doesn't move when it lands (#1073, G5).
+      lead={pending ? <Skeleton width={96} inline /> : websites.data ? lead : undefined}
       className="websites-page"
       actions={
         <>

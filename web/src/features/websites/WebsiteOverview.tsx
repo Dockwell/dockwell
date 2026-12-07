@@ -90,7 +90,11 @@ export function WebsiteOverview() {
         </Callout>
       ) : null}
       <div className="website-columns dw-card-columns">
-        <div className="website-settings">
+        <div className="website-main">
+          <WhatItServes kind={kind} />
+          <DomainPanel />
+        </div>
+        <div className="website-aside">
           <Panel title={<Trans>How it serves</Trans>} flush>
             <ul className="website-parts">
               <DomainPart />
@@ -123,10 +127,8 @@ export function WebsiteOverview() {
               ) : null}
             </ul>
           </Panel>
-          <DomainPanel />
           {kind === "folder" || kind === "php" ? <WebsiteBackupsCard /> : null}
         </div>
-        <WhatItServes kind={kind} />
       </div>
     </div>
   );
@@ -366,7 +368,6 @@ function WhatItServes({ kind }: { kind: ReturnType<typeof kindOf> }) {
   return (
     <Panel
       title={<Trans>What it serves</Trans>}
-      className="website-serves"
       actions={
         <RouterButtonLink to="/websites/$websiteId/configuration" params={{ websiteId: site.id }} size="sm">
           <Trans>Change it</Trans>

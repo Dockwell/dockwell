@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -158,5 +160,10 @@ describe("ConnectionCard", () => {
   it("keeps an acronym's capitals in a button's name", () => {
     render(<ConnectionCard items={[{ label: "API key", value: "k" }]} />);
     expect(screen.getByRole("button", { name: "Copy API key" })).toBeInTheDocument();
+  });
+
+  it("keeps the secret action button at a 44 px tap target on phones (#1073, G9)", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "ConnectionCard.css"), "utf8");
+    expect(css).toMatch(/\.dw-conn-action\s+\.dw-btn\s*\{[^}]*min-height:\s*var\(--touch-target\)/);
   });
 });

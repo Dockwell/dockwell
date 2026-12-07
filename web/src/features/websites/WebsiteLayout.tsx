@@ -88,10 +88,18 @@ export function WebsiteLayout({ websiteId, children }: { websiteId: string; chil
         {websites.isPending || websites.isFetching ? (
           <Loading label={t`Loading the website`} className="website-loading">
             <SkeletonTabs count={4} />
-            <SkeletonCard>
-              <SkeletonFacts count={4} />
-            </SkeletonCard>
-            <SkeletonCard lines={3} />
+            <div className="website-columns">
+              <div className="website-main">
+                <SkeletonCard>
+                  <SkeletonFacts count={4} />
+                </SkeletonCard>
+                <SkeletonCard lines={2} />
+              </div>
+              <div className="website-aside">
+                <SkeletonCard lines={2} />
+                <SkeletonCard lines={2} />
+              </div>
+            </div>
           </Loading>
         ) : websites.error ? (
           <Callout tone="critical" title={t`Can't load this website`}>

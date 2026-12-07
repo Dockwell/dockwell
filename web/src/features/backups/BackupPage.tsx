@@ -60,9 +60,17 @@ export function BackupPage({ backupId }: { backupId: string }) {
     return (
       <Page title={t`Backup`} back="/more" pending>
         <Loading label={t`Reading the backup`}>
-          <SkeletonCard title={t`What it is`}>
-            <SkeletonFacts count={6} layout="rows" className="backup-facts" />
-          </SkeletonCard>
+          <div className="backups-columns dw-card-columns">
+            <div className="backups-main">
+              <SkeletonCard title={t`What it is`}>
+                <SkeletonFacts count={6} layout="rows" className="backup-facts" />
+              </SkeletonCard>
+            </div>
+            <div className="backups-side">
+              <SkeletonCard title={t`Where copies are`} lines={2} />
+              <SkeletonCard title={t`Restore tests`} lines={1} />
+            </div>
+          </div>
         </Loading>
       </Page>
     );
@@ -95,7 +103,15 @@ export function BackupPage({ backupId }: { backupId: string }) {
       phoneSub={<Lead backup={backup} />}
       actions={<Actions backup={backup} download={download} />}
     >
-      <Facts backup={backup} />
+      <div className="backups-columns dw-card-columns">
+        <div className="backups-main">
+          <Facts backup={backup} />
+        </div>
+        <div className="backups-side">
+          <WhereCopiesAre backup={backup} />
+          <RestoreTests backup={backup} />
+        </div>
+      </div>
       {download.dialog}
       {/* A phone's header has no room for actions, so they come after what it is. */}
       {phone ? (
@@ -242,16 +258,6 @@ function Facts({ backup }: { backup: Backup }) {
     ]);
   }
   if (policy) facts.push([t`Schedule`, policy.name]);
-  const destination = backup.destination;
-  const kept =
-    backup.copy === BackupCopy.STORED
-      ? backup.onServer
-        ? t`The server's disk, and ${destination}`
-        : destination
-      : backup.onServer
-        ? t`The server's disk`
-        : t`Nowhere it can be restored from now`;
-  facts.push([t`Kept on`, kept]);
   if (backup.sha256)
     facts.push([
       t`Fingerprint`,
@@ -260,7 +266,7 @@ function Facts({ backup }: { backup: Backup }) {
       </code>,
     ]);
   return (
-    <Panel title={t`What it is`}>
+    <Panel title={t`What it is`} className="backup-facts-panel">
       <dl className="backup-facts">
         {facts.map(([label, value]) => (
           <div key={label} className="backup-fact">
@@ -268,11 +274,76 @@ function Facts({ backup }: { backup: Backup }) {
             <dd>{value}</dd>
           </div>
         ))}
-        <div className="backup-fact">
-          <dt>{t`Tested`}</dt>
-          <dd>{backup.drill ? <DrillLine backup={backup} /> : <span className="backup-why">{t`Not yet`}</span>}</dd>
-        </div>
       </dl>
+    </Panel>
+  );
+}
+
+/** Where this backup's copies live: the server's disk and any off-site destination (#1073, G3). */
+function WhereCopiesAre({ backup }: { backup: Backup }) {
+  const { t } = useLingui();
+  const server = backup.serverName;
+  const copyBadge =
+    backup.copy === BackupCopy.STORED ? (
+      <StatusBadge status="healthy" label={t`Stored`} labelIsState />
+    ) : backup.copy === BackupCopy.PENDING ? (
+      <StatusBadge status="deploying" label={t`Sending`} labelIsState />
+    ) : backup.copy === BackupCopy.FAILED ? (
+      <StatusBadge status="down" label={t`Failed`} labelIsState />
+    ) : (
+      <StatusBadge status="unknown" label={t`Not sent`} labelIsState />
+    );
+  return (
+    <Panel title={t`Where copies are`}>
+      <div className="backup-copies">
+        <div className="backup-copy-row">
+          <span className="backup-copy-place">
+            <Trans>The server's disk</Trans>
+          </span>
+          <StatusBadge
+            status={backup.onServer ? "healthy" : "stopped"}
+            label={backup.onServer ? t`On ${server}` : t`Not on ${server}`}
+            labelIsState
+          />
+        </div>
+        {backup.fetchError ? <p className="backup-why is-failed">{backup.fetchError}</p> : null}
+        {backup.destination ? (
+          <>
+            <div className="backup-copy-row">
+              <span className="backup-copy-place">{backup.destination}</span>
+              {copyBadge}
+            </div>
+            {backup.copyError ? <p className="backup-why is-failed">{backup.copyError}</p> : null}
+            {backup.sealedEarlier ? (
+              <p className="backup-why">
+                <Trans>Sealed with an earlier passphrase.</Trans>
+              </p>
+            ) : null}
+          </>
+        ) : backup.onServer ? (
+          <p className="backup-why">{t`Only on ${server}'s disk, unencrypted.`}</p>
+        ) : (
+          <p className="backup-why">
+            <Trans>Nowhere it can be restored from now.</Trans>
+          </p>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+/** This backup's newest restore drill (#1073, G3). */
+function RestoreTests({ backup }: { backup: Backup }) {
+  const { t } = useLingui();
+  return (
+    <Panel title={t`Restore tests`}>
+      {backup.drill ? (
+        <DrillLine backup={backup} />
+      ) : (
+        <p className="backup-why">
+          <Trans>Not tested yet</Trans>
+        </p>
+      )}
     </Panel>
   );
 }

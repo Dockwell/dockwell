@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { create, fromBinary, type MessageInitShape, toBinary } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { EditorView } from "@codemirror/view";
@@ -1169,5 +1171,71 @@ describe("FilesPage on a phone", () => {
     });
     expect(await screen.findByRole("table")).toBeVisible();
     expect(editorValue(screen.getByRole("textbox", { name: "Contents of .user.ini" }))).toBe("old\ntyped");
+  });
+
+  it("collapses deep paths into an ellipsis menu with Copy path and selects rows via a 44 px leading hit target (#1073, G8)", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const deep = create(ListFilesResponseSchema, {
+      path: "/var/lib/dockwell/srv/shop",
+      directory: folderEntry("shop"),
+      entries: [entry("README.md"), folderEntry("public")],
+    });
+    const readFile = vi.fn(() => text("hi\n"));
+    const { container } = await renderFiles("/servers/srv_1/files?path=%2Fvar%2Flib%2Fdockwell%2Fsrv%2Fshop", {
+      listFiles: () => deep,
+      readFile,
+    });
+    await screen.findByText("README.md");
+    const menuTrigger = screen.getByRole("button", { name: "Parent folders and path" });
+    expect(menuTrigger).toBeVisible();
+    // Parent crumb and current folder use dedicated classes so long names truncate inside 390 px.
+    expect(container.querySelector(".files-crumb.is-parent .files-crumb-label")).toHaveTextContent("srv");
+    expect(container.querySelector(".files-crumb-here")).toHaveTextContent("shop");
+    // Copy path lives inside the breadcrumb menu on deep phone paths, not beside the breadcrumb or duplicated in More.
+    expect(container.querySelector(".files-where button[aria-label^='Copy path']")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Folder actions" }));
+    expect(
+      within(screen.getByRole("menu", { name: "Folder actions" })).queryByRole("menuitem", { name: "Copy path" }),
+    ).toBeNull();
+    await user.keyboard("{Escape}");
+
+    await user.click(menuTrigger);
+    const menu = screen.getByRole("menu", { name: "Parent folders and path" });
+    expect(within(menu).getByRole("menuitem", { name: "/" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "/var" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "/var/lib" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "/var/lib/dockwell" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Copy path" })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    // Tapping the leading .files-select-hit label checks the row without opening the file.
+    const checkbox = screen.getByRole("checkbox", { name: "Select README.md" });
+    const hit = checkbox.closest(".files-select-hit") as HTMLElement;
+    expect(hit).not.toBeNull();
+    await user.click(hit);
+    expect(checkbox).toBeChecked();
+    expect(readFile).not.toHaveBeenCalled();
+
+    const css = readFileSync(resolve(import.meta.dirname, "FilesPage.css"), "utf8");
+    expect(css).toMatch(/\.files-places\s+nav\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(css).toMatch(/\.files-select-hit\s*\{[^}]*min-width:\s*var\(--touch-target\)/);
+  });
+
+  it("keeps Copy path in the phone More menu on shallow paths where no breadcrumb ellipsis menu is shown", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const shallow = create(ListFilesResponseSchema, {
+      path: "/var",
+      directory: folderEntry("var"),
+      entries: [entry("README.md")],
+    });
+    await renderFiles("/servers/srv_1/files?path=%2Fvar", { listFiles: () => shallow });
+    await screen.findByText("README.md");
+    expect(screen.queryByRole("button", { name: "Parent folders and path" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Folder actions" }));
+    expect(
+      within(screen.getByRole("menu", { name: "Folder actions" })).getByRole("menuitem", { name: "Copy path" }),
+    ).toBeVisible();
   });
 });

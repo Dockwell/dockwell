@@ -9028,9 +9028,6 @@ msgstr "This page needs the whole link from your invite"
 msgid "You're signed in as {name}"
 msgstr "You're signed in as {name}"
 
-msgid "Your account"
-msgstr "Your account"
-
 msgid "Your account wasn't created"
 msgstr "Your account wasn't created"
 
@@ -9124,6 +9121,10 @@ msgstr "What you see may be out of date. Check that dockwell run is still runnin
 msgid "What you see may be out of date. {0}"
 msgstr "What you see may be out of date. {0}"
 
+#. placeholder {0}: shortVersion(version.data.build.version)
+msgid "Version <0>{0}</0>"
+msgstr "Version <0>{0}</0>"
+
 msgid "A claim link works only until someone claims the install. Sign in instead."
 msgstr "A claim link works only until someone claims the install. Sign in instead."
 
@@ -9190,8 +9191,8 @@ msgstr "It's live with HTTPS"
 msgid "Link expires"
 msgstr "Link expires"
 
-msgid "Lost your passkey? Run this on the server over SSH. It prints a sign-in link that works once."
-msgstr "Lost your passkey? Run this on the server over SSH. It prints a sign-in link that works once."
+msgid "Lost your passkey?"
+msgstr "Lost your passkey?"
 
 msgid "Open the claim link through your SSH tunnel at <0>http://localhost</0>, or on the panel's domain over HTTPS."
 msgstr "Open the claim link through your SSH tunnel at <0>http://localhost</0>, or on the panel's domain over HTTPS."
@@ -9210,6 +9211,9 @@ msgstr "Paste the claim link or code you got on the server."
 
 msgid "Public IP"
 msgstr "Public IP"
+
+msgid "Run this on the server over SSH. It prints a sign-in link that works once."
+msgstr "Run this on the server over SSH. It prints a sign-in link that works once."
 
 msgid "Sign in"
 msgstr "Sign in"
@@ -9451,6 +9455,9 @@ msgstr "Unlink"
 msgid "Unlink {account}"
 msgstr "Unlink {account}"
 
+msgid "Need a new link?"
+msgstr "Need a new link?"
+
 msgid "Run this on the server over SSH for a new link. It works once, for 15 min."
 msgstr "Run this on the server over SSH for a new link. It works once, for 15 min."
 
@@ -9515,9 +9522,6 @@ msgstr "Enter the 6-digit code from your authenticator app, or a recovery code."
 msgid "Enter the email of your account."
 msgstr "Enter the email of your account."
 
-msgid "Lost your passkey?"
-msgstr "Lost your passkey?"
-
 msgid "No passkey for this address?"
 msgstr "No passkey for this address?"
 
@@ -9526,9 +9530,6 @@ msgstr "One made through the SSH tunnel works only there. Add one here once you'
 
 msgid "Open the panel through your SSH tunnel at <0>http://localhost</0>, or on its domain over HTTPS. You can still sign in with a code."
 msgstr "Open the panel through your SSH tunnel at <0>http://localhost</0>, or on its domain over HTTPS. You can still sign in with a code."
-
-msgid "Run this on the server over SSH. It prints a sign-in link that works once."
-msgstr "Run this on the server over SSH. It prints a sign-in link that works once."
 
 msgid "Run this on {server} over SSH. It prints a sign-in link that works once."
 msgstr "Run this on {server} over SSH. It prints a sign-in link that works once."
@@ -9553,10 +9554,6 @@ msgstr "Use a passkey instead"
 
 msgid "Use a security key or another device"
 msgstr "Use a security key or another device"
-
-#. placeholder {0}: shortVersion(version.data.build.version)
-msgid "Version <0>{0}</0>"
-msgstr "Version <0>{0}</0>"
 
 msgid "You're not signed in"
 msgstr "You're not signed in"
@@ -10031,14 +10028,20 @@ msgstr "Fingerprint"
 msgid "How"
 msgstr "How"
 
-msgid "Kept on"
-msgstr "Kept on"
+msgid "Not on {server}"
+msgstr "Not on {server}"
 
-msgid "Not yet"
-msgstr "Not yet"
+msgid "Not sent"
+msgstr "Not sent"
 
-msgid "Nowhere it can be restored from now"
-msgstr "Nowhere it can be restored from now"
+msgid "Nowhere it can be restored from now."
+msgstr "Nowhere it can be restored from now."
+
+msgid "On {server}"
+msgstr "On {server}"
+
+msgid "Only on {server}'s disk, unencrypted."
+msgstr "Only on {server}'s disk, unencrypted."
 
 msgid "Reading the backup"
 msgstr "Reading the backup"
@@ -10046,23 +10049,29 @@ msgstr "Reading the backup"
 msgid "Restore"
 msgstr "Restore"
 
+msgid "Restore tests"
+msgstr "Restore tests"
+
 msgid "Schedule"
 msgstr "Schedule"
+
+msgid "Sealed with an earlier passphrase."
+msgstr "Sealed with an earlier passphrase."
+
+msgid "Stored"
+msgstr "Stored"
 
 msgid "Test restore"
 msgstr "Test restore"
 
-msgid "Tested"
-msgstr "Tested"
-
 msgid "The server's disk"
 msgstr "The server's disk"
 
-msgid "The server's disk, and {destination}"
-msgstr "The server's disk, and {destination}"
-
 msgid "What it is"
 msgstr "What it is"
+
+msgid "Where copies are"
+msgstr "Where copies are"
 
 msgid "At least 16 characters."
 msgstr "At least 16 characters."
@@ -10212,9 +10221,6 @@ msgstr "Restore test failed {ago}: {why}"
 msgid "Restore tested {ago}"
 msgstr "Restore tested {ago}"
 
-msgid "Restore tests"
-msgstr "Restore tests"
-
 msgid "Sealed with an earlier passphrase"
 msgstr "Sealed with an earlier passphrase"
 
@@ -10280,9 +10286,6 @@ msgstr "{0, plural, one {# schedule} other {# schedules}}"
 #. placeholder {0}: unchecked.length
 msgid "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
 msgstr "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
-
-msgid "{shown, plural, one {# backup} other {# backups}}"
-msgstr "{shown, plural, one {# backup} other {# backups}}"
 
 msgid "{shown, plural, one {Matches from the newest # backup.} other {Matches from the newest # backups.}}"
 msgstr "{shown, plural, one {Matches from the newest # backup.} other {Matches from the newest # backups.}}"
@@ -10535,9 +10538,6 @@ msgstr "Set up {0}"
 
 msgid "Show passphrase"
 msgstr "Show passphrase"
-
-msgid "Stored"
-msgstr "Stored"
 
 msgid "Strength: enter a longer phrase on one line"
 msgstr "Strength: enter a longer phrase on one line"
@@ -17285,11 +17285,6 @@ msgstr "used by {usageList}"
 msgid "{0, plural, one {# backup destination with its own keys} other {# backup destinations with their own keys}}"
 msgstr "{0, plural, one {# backup destination with its own keys} other {# backup destinations with their own keys}}"
 
-#. placeholder {0}: Number(d.connections)
-#. placeholder {0}: connections.length
-msgid "{0, plural, one {# connection} other {# connections}}"
-msgstr "{0, plural, one {# connection} other {# connections}}"
-
 #. placeholder {0}: alertChannels.length
 msgid "{0, plural, one {Alerts} other {# alert channels}}"
 msgstr "{0, plural, one {Alerts} other {# alert channels}}"
@@ -18100,6 +18095,9 @@ msgstr "Its server didn't say"
 msgid "Kept in the secret <0>{secret}</0>"
 msgstr "Kept in the secret <0>{secret}</0>"
 
+msgid "Kept on"
+msgstr "Kept on"
+
 msgid "Keys asked for that were there"
 msgstr "Keys asked for that were there"
 
@@ -18387,6 +18385,10 @@ msgstr "No server has said yet"
 msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "Used by {linked}. Disconnect or stop using it first"
 
+#. placeholder {0}: Number(d.connections)
+msgid "{0, plural, one {# connection} other {# connections}}"
+msgstr "{0, plural, one {# connection} other {# connections}}"
+
 #. placeholder {0}: read.unlisted
 msgid "{0, plural, one {# more database or user isn't listed here} other {# more databases and users aren't listed here}}"
 msgstr "{0, plural, one {# more database or user isn't listed here} other {# more databases and users aren't listed here}}"
@@ -18596,9 +18598,6 @@ msgstr "the last failed, {ago}"
 
 msgid "{count, plural, one {# database runs in a container Dockwell didn't make} other {# databases run in containers Dockwell didn't make}}"
 msgstr "{count, plural, one {# database runs in a container Dockwell didn't make} other {# databases run in containers Dockwell didn't make}}"
-
-msgid "{count, plural, one {# on {where}} other {# on {where}}}"
-msgstr "{count, plural, one {# on {where}} other {# on {where}}}"
 
 msgid "{engine} on {server}"
 msgstr "{engine} on {server}"
@@ -21418,9 +21417,6 @@ msgstr "Until then, a domain doesn't lead to its app, and you can't add one here
 msgid "What your domains serve isn't affected."
 msgstr "What your domains serve isn't affected."
 
-msgid "{count, plural, one {# domain} other {# domains}}"
-msgstr "{count, plural, one {# domain} other {# domains}}"
-
 msgid "{days, plural, one {in # day} other {in # days}}"
 msgstr "{days, plural, one {in # day} other {in # days}}"
 
@@ -22255,6 +22251,9 @@ msgstr "Only {count} of its items are here. Update the agent on {0} to search an
 
 msgid "Open in terminal"
 msgstr "Open in terminal"
+
+msgid "Parent folders and path"
+msgstr "Parent folders and path"
 
 msgid "Permissions and ownership updated"
 msgstr "Permissions and ownership updated"
@@ -28495,6 +28494,9 @@ msgstr "The webhook secret didn't change."
 msgid "Update permissions on GitHub"
 msgstr "Update permissions on GitHub"
 
+msgid "Your account"
+msgstr "Your account"
+
 msgid "{live} connections"
 msgstr "{live} connections"
 
@@ -30060,6 +30062,48 @@ msgstr "{docker} can't read Docker"
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} in an unknown state"
 
+msgid "{count, plural, one {# app on {where}} other {# apps on {where}}}"
+msgstr "{count, plural, one {# app on {where}} other {# apps on {where}}}"
+
+msgid "{count, plural, one {# backup on {where}} other {# backups on {where}}}"
+msgstr "{count, plural, one {# backup on {where}} other {# backups on {where}}}"
+
+msgid "{count, plural, one {# backup} other {# backups}}"
+msgstr "{count, plural, one {# backup} other {# backups}}"
+
+msgid "{count, plural, one {# connection on {where}} other {# connections on {where}}}"
+msgstr "{count, plural, one {# connection on {where}} other {# connections on {where}}}"
+
+msgid "{count, plural, one {# connection} other {# connections}}"
+msgstr "{count, plural, one {# connection} other {# connections}}"
+
+msgid "{count, plural, one {# database on {where}} other {# databases on {where}}}"
+msgstr "{count, plural, one {# database on {where}} other {# databases on {where}}}"
+
+msgid "{count, plural, one {# database} other {# databases}}"
+msgstr "{count, plural, one {# database} other {# databases}}"
+
+msgid "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
+msgstr "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
+
+msgid "{count, plural, one {# domain} other {# domains}}"
+msgstr "{count, plural, one {# domain} other {# domains}}"
+
+msgid "{count, plural, one {# project on {where}} other {# projects on {where}}}"
+msgstr "{count, plural, one {# project on {where}} other {# projects on {where}}}"
+
+msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
+msgstr "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
+
+msgid "{count, plural, one {# task} other {# tasks}}"
+msgstr "{count, plural, one {# task} other {# tasks}}"
+
+msgid "{count, plural, one {# website on {where}} other {# websites on {where}}}"
+msgstr "{count, plural, one {# website on {where}} other {# websites on {where}}}"
+
+msgid "{count, plural, one {# website} other {# websites}}"
+msgstr "{count, plural, one {# website} other {# websites}}"
+
 msgid "A route may then let in anyone who signs in."
 msgstr "A route may then let in anyone who signs in."
 
@@ -30496,6 +30540,9 @@ msgstr "Next: {0} {1}"
 msgid "No scheduled tasks yet"
 msgstr "No scheduled tasks yet"
 
+msgid "Not yet"
+msgstr "Not yet"
+
 msgid "On its own schedule"
 msgstr "On its own schedule"
 
@@ -30504,9 +30551,6 @@ msgstr "Pause {count}"
 
 msgid "Resume {count}"
 msgstr "Resume {count}"
-
-msgid "Run a shell command, a command in an app or an HTTP request on a schedule"
-msgstr "Run a shell command, a command in an app or an HTTP request on a schedule"
 
 #. placeholder {0}: server.serverName
 msgid "Run now on {0}"
@@ -30534,9 +30578,6 @@ msgstr "{0, plural, one {# server isn't connected} other {# servers aren't conne
 #. placeholder {0}: away.join(", ")
 msgid "{0} runs its tasks all the same, on its own clock. Its runs show here once it's back."
 msgstr "{0} runs its tasks all the same, on its own clock. Its runs show here once it's back."
-
-msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
-msgstr "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
 
 msgid "{failedLately, plural, one {# failed in the last 24 h} other {# failed in the last 24 h}}"
 msgstr "{failedLately, plural, one {# failed in the last 24 h} other {# failed in the last 24 h}}"
@@ -33115,14 +33156,6 @@ msgstr "{0, plural, one {Resume # website} other {Resume # websites}}"
 #. placeholder {0}: phpModal.sites.length
 msgid "{0, plural, one {Switch PHP version for # website} other {Switch PHP version for # websites}}"
 msgstr "{0, plural, one {Switch PHP version for # website} other {Switch PHP version for # websites}}"
-
-#. placeholder {0}: only.name
-#. placeholder {1}: only.name
-msgid "{count, plural, one {# site on {0}} other {# sites on {1}}}"
-msgstr "{count, plural, one {# site on {0}} other {# sites on {1}}}"
-
-msgid "{count, plural, one {# site} other {# sites}}"
-msgstr "{count, plural, one {# site} other {# sites}}"
 
 msgid "Can't reach the control plane. Check your connection and try again."
 msgstr "Can't reach the control plane. Check your connection and try again."

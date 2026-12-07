@@ -24,6 +24,7 @@ export {
 export { ContextMenu, type ContextMenuItem, type ContextMenuProps } from "./components/ContextMenu/ContextMenu";
 export { CopyButton, type CopyButtonProps } from "./components/CopyButton/CopyButton";
 export { DnsRecord, type DnsRecordProps } from "./components/DnsRecord/DnsRecord";
+export { EmptyState, type EmptyStateProps } from "./components/EmptyState/EmptyState";
 export { FleetGrid, type FleetGridProps, type FleetGroup, type FleetServer } from "./components/FleetGrid/FleetGrid";
 export { type FolderListing, FolderPicker, type FolderPickerProps } from "./components/FolderPicker/FolderPicker";
 export { Glyph, type GlyphProps } from "./components/Glyph/Glyph";

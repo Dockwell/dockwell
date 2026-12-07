@@ -84,6 +84,7 @@ import {
   useRowMenu,
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { ReadFailed } from "../shell/ReadFailed";
 import { RefLink } from "../shell/RefLink";
@@ -169,13 +170,8 @@ export function DatabasesPage({
     );
   }, [databases, search.engine, place.query, place.sort, shownName]);
   const page = pagedRows(shown, place.page);
-  const where = view.fleet
-    ? plural(view.servers?.length ?? 0, { one: "# server", other: "# servers" })
-    : (view.only?.name ?? "");
-  const lead =
-    query.isPending || (query.error && count === 0) || !where
-      ? undefined
-      : plural(count, { one: `# on ${where}`, other: `# on ${where}` });
+  const counted = useListCount("databases", count, { onServer: true });
+  const lead = query.isPending || (query.error && count === 0) ? undefined : counted;
   const engines = useEngineGroups();
   // PostgreSQL first, where the catalog makes it, as the database most apps take.
   const firstEngine = (engines.groups.find((g) => g.engine === Engine.POSTGRESQL) ?? engines.groups[0])?.entries[0]?.id;
@@ -187,7 +183,7 @@ export function DatabasesPage({
   return (
     <Page
       title={t`Databases`}
-      lead={lead}
+      lead={query.isPending ? PENDING_LEAD : lead}
       phoneSub={lead}
       back="/more"
       actions={count > 0 ? newDatabase : null}

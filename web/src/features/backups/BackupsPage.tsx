@@ -46,6 +46,7 @@ import { usePlaces } from "../apps/useServices";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useControlPlaneNow, useFleetView } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
+import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { BackUpSheet } from "./BackUpSheet";
 import { DestinationsPanel, useDestinations } from "./DestinationsPanel";
@@ -175,19 +176,26 @@ export function BackupsPage({
 
   const failed = backups.filter((b) => b.state === BackupState.FAILED).length;
   const shown = backups.length;
+  const backupCount = useListCount("backups", shown);
+  const zeroBackups = useListCount("backups", 0);
   const runs = [
-    hasNextPage ? t`${shown} newest` : plural(shown, { one: "# backup", other: "# backups" }),
+    hasNextPage ? t`${shown} newest` : backupCount,
     failed > 0 ? plural(failed, { one: "# failed", other: "# failed" }) : "",
   ]
     .filter(Boolean)
     .join(" · ");
-  // What's here, counted; where backups are kept is said once, in Destinations (#1073, C3).
-  const where = [
-    policies.length > 0 ? plural(policies.length, { one: "# schedule", other: "# schedules" }) : "",
-    shown > 0 ? (hasNextPage ? t`${shown}+ backups` : plural(shown, { one: "# backup", other: "# backups" })) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // What's here, counted; where backups are kept is said once, in Destinations (#1073, C3, G5).
+  const where =
+    query.isPending || (query.error && shown === 0 && policies.length === 0)
+      ? ""
+      : policies.length === 0 && shown === 0
+        ? zeroBackups
+        : [
+            policies.length > 0 ? plural(policies.length, { one: "# schedule", other: "# schedules" }) : "",
+            shown > 0 ? (hasNextPage ? t`${shown}+ backups` : backupCount) : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
   const recent = (
     <section className="backups-runs" aria-labelledby="backups-runs">
       <div className="backups-runs-head">
@@ -301,8 +309,8 @@ export function BackupsPage({
   return (
     <Page
       title={t`Backups`}
-      lead={where}
-      phoneSub={where}
+      lead={query.isPending ? PENDING_LEAD : where || undefined}
+      phoneSub={where || undefined}
       back="/more"
       actions={
         <>

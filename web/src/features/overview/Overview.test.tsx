@@ -856,15 +856,19 @@ describe("what the overview shows below the numbers", () => {
     }),
   };
 
-  it("puts the updates last beside them, as Overview-Single has them", async () => {
-    renderAt("/", { ...overviewApi(), updates });
+  it("places Backups and Updates in a balanced row under Apps and Recent changes (#1073, G1)", async () => {
+    const { container } = renderAt("/", { ...overviewApi(), updates });
 
     const card = await screen.findByRole("region", { name: "Updates" });
     expect(await within(card).findByText("1 security update for Ubuntu")).toBeVisible();
     const backups = screen.getByRole("region", { name: "Backups" });
-    expect(card.parentElement).toBe(backups.parentElement);
-    expect(card.parentElement?.lastElementChild).toBe(card);
-    expect(screen.getByRole("region", { name: "Recent changes" }).parentElement).toBe(card.parentElement);
+    const changes = screen.getByRole("region", { name: "Recent changes" });
+    const lower = container.querySelector(".overview-lower");
+    expect(lower).not.toBeNull();
+    expect(card.parentElement).toBe(lower);
+    expect(backups.parentElement).toBe(lower);
+    expect(changes.parentElement).not.toBe(lower);
+    expect(changes.closest(".overview-side")).not.toBeNull();
   });
 
   it("puts the updates right after the apps on a phone, as M-Overview-Single has them", async () => {

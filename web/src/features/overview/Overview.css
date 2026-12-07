@@ -23,6 +23,44 @@
   min-width: 0;
 }
 
+/* Control plane backup, Backups and Updates share a balanced lower band under Apps and Recent changes (#1073, G1). */
+.overview-lower-wrap {
+  container: overview-lower / inline-size;
+  min-width: 0;
+}
+
+.overview-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@container overview-lower (min-width: 580px) {
+  .overview-lower {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* When three cards sit in a two-column container, let the odd third span full width instead of leaving a half-empty row. */
+  .overview-lower > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container overview-lower (min-width: 900px) {
+  /* However many cards there are (a member sees one, an admin up to three), they share the row equally,
+     so none leaves an empty column beside it (#1073 G1, re-check N1). */
+  .overview-lower {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  .overview-lower > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}
+
 .overview-section {
   display: flex;
   flex-direction: column;

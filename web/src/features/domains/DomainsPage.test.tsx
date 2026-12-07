@@ -3140,4 +3140,11 @@ describe("Cloudflare on the list (#820)", () => {
     expect(panel).not.toHaveTextContent("managed by Dockwell");
     expect(within(panel).queryByRole("button", { name: "Sync now" })).toBeNull();
   });
+
+  it("shows a count subtitle and rests the empty state inside a panel when there are no domains (#1073, G5)", async () => {
+    const { container } = renderAt("/domains", api([]));
+    expect(await screen.findByRole("heading", { name: "No domains yet" })).toBeVisible();
+    expect(container.querySelector(".page-lead")).toHaveTextContent("0 domains");
+    expect(container.querySelector(".dw-empty-state")).not.toBeNull();
+  });
 });

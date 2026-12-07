@@ -50,6 +50,7 @@ import {
   useRowMenu,
 } from "../shell/ListTools";
 import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
+import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { ConnectionSheet } from "./ConnectionSheet";
 import { LastCheckCell, useLastCheck } from "./LastCheck";
@@ -134,10 +135,12 @@ export function ConnectionsPage({
     const conn = channelConnection(ch);
     return conn !== "" && connections.some((c) => c.name === conn);
   }).length;
+  const connectionCount = useListCount("connections", connections.length);
+  const zeroConnections = useListCount("connections", 0);
   // One shape whatever is there: the connections, the backup destinations that hold
   // keys of their own, then what uses the connections.
   const countParts = [
-    connections.length > 0 ? plural(connections.length, { one: "# connection", other: "# connections" }) : "",
+    connections.length > 0 ? connectionCount : "",
     standaloneDests.length > 0
       ? plural(standaloneDests.length, {
           one: "# backup destination with its own keys",
@@ -174,7 +177,12 @@ export function ConnectionsPage({
             : connections.length > 0
               ? t`no app uses them yet`
               : "";
-  const lead = query.isPending || totalRows === 0 ? undefined : [...countParts, usage].filter(Boolean).join(" · ");
+  const lead =
+    query.isPending || (query.error && totalRows === 0)
+      ? undefined
+      : totalRows === 0
+        ? zeroConnections
+        : [...countParts, usage].filter(Boolean).join(" · ");
   const rows: ListRow[] = [
     ...connections.map((connection): ListRow => ({ kind: "connection", id: connection.id, connection })),
     ...standaloneDests.map(
@@ -277,7 +285,7 @@ export function ConnectionsPage({
   return (
     <Page
       title={t`Connections`}
-      lead={lead}
+      lead={query.isPending ? PENDING_LEAD : lead}
       phoneSub={lead}
       back="/more"
       actions={totalRows > 0 ? add : null}

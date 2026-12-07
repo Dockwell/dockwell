@@ -9028,9 +9028,6 @@ msgstr "此页面需要你邀请中的完整链接"
 msgid "You're signed in as {name}"
 msgstr "你已以 {name} 的身份登录"
 
-msgid "Your account"
-msgstr "你的账户"
-
 msgid "Your account wasn't created"
 msgstr "你的账户未能创建"
 
@@ -9124,6 +9121,10 @@ msgstr "你看到的内容可能已过时。请确认服务器上的 dockwell ru
 msgid "What you see may be out of date. {0}"
 msgstr "你看到的内容可能已过时。{0}"
 
+#. placeholder {0}: shortVersion(version.data.build.version)
+msgid "Version <0>{0}</0>"
+msgstr "版本 <0>{0}</0>"
+
 msgid "A claim link works only until someone claims the install. Sign in instead."
 msgstr "认领链接只在有人认领之前有效。请直接登录。"
 
@@ -9190,8 +9191,8 @@ msgstr "通过 HTTPS 上线"
 msgid "Link expires"
 msgstr "链接过期"
 
-msgid "Lost your passkey? Run this on the server over SSH. It prints a sign-in link that works once."
-msgstr "丢了通行密钥？请通过 SSH 在服务器上运行这条命令。它会打印一个只能用一次的登录链接。"
+msgid "Lost your passkey?"
+msgstr "丢了通行密钥？"
 
 msgid "Open the claim link through your SSH tunnel at <0>http://localhost</0>, or on the panel's domain over HTTPS."
 msgstr "请通过 SSH 隧道在 <0>http://localhost</0> 打开认领链接，或通过 HTTPS 在面板的域名上打开。"
@@ -9210,6 +9211,9 @@ msgstr "请粘贴你在服务器上得到的认领链接或认领码。"
 
 msgid "Public IP"
 msgstr "公网 IP"
+
+msgid "Run this on the server over SSH. It prints a sign-in link that works once."
+msgstr "请通过 SSH 在服务器上运行这条命令。它会打印一个只能用一次的登录链接。"
 
 msgid "Sign in"
 msgstr "登录"
@@ -9451,6 +9455,9 @@ msgstr "取消关联"
 msgid "Unlink {account}"
 msgstr "取消关联 {account}"
 
+msgid "Need a new link?"
+msgstr "需要新的链接？"
+
 msgid "Run this on the server over SSH for a new link. It works once, for 15 min."
 msgstr "请通过 SSH 在服务器上运行这条命令获取新链接。它只能用一次，15 分钟内有效。"
 
@@ -9515,9 +9522,6 @@ msgstr "请输入身份验证器应用里的 6 位验证码，或一个恢复码
 msgid "Enter the email of your account."
 msgstr "请输入你账户的邮箱。"
 
-msgid "Lost your passkey?"
-msgstr "丢了通行密钥？"
-
 msgid "No passkey for this address?"
 msgstr "此地址没有通行密钥？"
 
@@ -9526,9 +9530,6 @@ msgstr "通过 SSH 隧道创建的通行密钥只在那里有效。登录后在�
 
 msgid "Open the panel through your SSH tunnel at <0>http://localhost</0>, or on its domain over HTTPS. You can still sign in with a code."
 msgstr "请通过 SSH 隧道在 <0>http://localhost</0> 打开面板，或通过 HTTPS 在它的域名上打开。你仍然可以用验证码登录。"
-
-msgid "Run this on the server over SSH. It prints a sign-in link that works once."
-msgstr "请通过 SSH 在服务器上运行这条命令。它会打印一个只能用一次的登录链接。"
 
 msgid "Run this on {server} over SSH. It prints a sign-in link that works once."
 msgstr "通过 SSH 在 {server} 上运行此命令。它会打印一个只能使用一次的登录链接。"
@@ -9553,10 +9554,6 @@ msgstr "改用通行密钥"
 
 msgid "Use a security key or another device"
 msgstr "使用安全密钥或其他设备"
-
-#. placeholder {0}: shortVersion(version.data.build.version)
-msgid "Version <0>{0}</0>"
-msgstr "版本 <0>{0}</0>"
 
 msgid "You're not signed in"
 msgstr "你尚未登录"
@@ -10031,14 +10028,20 @@ msgstr "指纹"
 msgid "How"
 msgstr "方式"
 
-msgid "Kept on"
-msgstr "存放于"
+msgid "Not on {server}"
+msgstr "不在 {server} 上"
 
-msgid "Not yet"
-msgstr "尚未运行"
+msgid "Not sent"
+msgstr "尚未发送"
 
-msgid "Nowhere it can be restored from now"
-msgstr "目前无处可以恢复"
+msgid "Nowhere it can be restored from now."
+msgstr "目前没有可用于恢复的副本。"
+
+msgid "On {server}"
+msgstr "在 {server} 上"
+
+msgid "Only on {server}'s disk, unencrypted."
+msgstr "仅保存在 {server} 的磁盘上，未加密。"
 
 msgid "Reading the backup"
 msgstr "正在读取备份"
@@ -10046,23 +10049,29 @@ msgstr "正在读取备份"
 msgid "Restore"
 msgstr "恢复"
 
+msgid "Restore tests"
+msgstr "恢复测试"
+
 msgid "Schedule"
 msgstr "计划"
+
+msgid "Sealed with an earlier passphrase."
+msgstr "使用早先的密码短语加密。"
+
+msgid "Stored"
+msgstr "已存放"
 
 msgid "Test restore"
 msgstr "测试恢复"
 
-msgid "Tested"
-msgstr "已测试"
-
 msgid "The server's disk"
 msgstr "服务器磁盘"
 
-msgid "The server's disk, and {destination}"
-msgstr "服务器磁盘和 {destination}"
-
 msgid "What it is"
 msgstr "基本信息"
+
+msgid "Where copies are"
+msgstr "副本位置"
 
 msgid "At least 16 characters."
 msgstr "至少 16 个字符。"
@@ -10212,9 +10221,6 @@ msgstr "恢复测试{ago}失败：{why}"
 msgid "Restore tested {ago}"
 msgstr "{ago}已测试恢复"
 
-msgid "Restore tests"
-msgstr "恢复测试"
-
 msgid "Sealed with an earlier passphrase"
 msgstr "使用较早的密码短语加密"
 
@@ -10280,9 +10286,6 @@ msgstr "{0, plural, other {# 个备份计划}}"
 #. placeholder {0}: unchecked.length
 msgid "{0, plural, one {Test a restore of # schedule's backups weekly} other {Test a restore of # schedules' backups weekly}}"
 msgstr "{0, plural, other {每周测试 # 个计划的备份能否恢复}}"
-
-msgid "{shown, plural, one {# backup} other {# backups}}"
-msgstr "{shown, plural, other {# 个备份}}"
 
 msgid "{shown, plural, one {Matches from the newest # backup.} other {Matches from the newest # backups.}}"
 msgstr "{shown, plural, other {仅匹配最新的 # 个备份。}}"
@@ -10535,9 +10538,6 @@ msgstr "设置 {0}"
 
 msgid "Show passphrase"
 msgstr "显示口令"
-
-msgid "Stored"
-msgstr "已存放"
 
 msgid "Strength: enter a longer phrase on one line"
 msgstr "强度：请输入更长的密码短语，请勿换行"
@@ -17285,11 +17285,6 @@ msgstr "被{usageList}使用"
 msgid "{0, plural, one {# backup destination with its own keys} other {# backup destinations with their own keys}}"
 msgstr "{0, plural, other {# 个自带密钥的备份目的地}}"
 
-#. placeholder {0}: Number(d.connections)
-#. placeholder {0}: connections.length
-msgid "{0, plural, one {# connection} other {# connections}}"
-msgstr "{0, plural, other {# 个连接}}"
-
 #. placeholder {0}: alertChannels.length
 msgid "{0, plural, one {Alerts} other {# alert channels}}"
 msgstr "{0, plural, =1 {告警} other {# 个告警渠道}}"
@@ -18100,6 +18095,9 @@ msgstr "它的服务器没有说明"
 msgid "Kept in the secret <0>{secret}</0>"
 msgstr "保存在密钥 <0>{secret}</0> 中"
 
+msgid "Kept on"
+msgstr "存放于"
+
 msgid "Keys asked for that were there"
 msgstr "查询的键中命中的比例"
 
@@ -18387,6 +18385,10 @@ msgstr "还没有服务器报告"
 msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "正被 {linked} 使用，请先断开或停止使用"
 
+#. placeholder {0}: Number(d.connections)
+msgid "{0, plural, one {# connection} other {# connections}}"
+msgstr "{0, plural, other {# 个连接}}"
+
 #. placeholder {0}: read.unlisted
 msgid "{0, plural, one {# more database or user isn't listed here} other {# more databases and users aren't listed here}}"
 msgstr "{0, plural, other {还有 # 个数据库或用户未在此列出}}"
@@ -18596,9 +18598,6 @@ msgstr "最近一次失败，{ago}"
 
 msgid "{count, plural, one {# database runs in a container Dockwell didn't make} other {# databases run in containers Dockwell didn't make}}"
 msgstr "{count, plural, other {# 个数据库运行在非 Dockwell 创建的容器中}}"
-
-msgid "{count, plural, one {# on {where}} other {# on {where}}}"
-msgstr "{count, plural, other {{where} 上有 # 个}}"
 
 msgid "{engine} on {server}"
 msgstr "{server} 上的 {engine}"
@@ -21418,9 +21417,6 @@ msgstr "在此之前，域名无法跳转到它的应用，你也无法在这里
 msgid "What your domains serve isn't affected."
 msgstr "你的域名所提供的服务不受影响。"
 
-msgid "{count, plural, one {# domain} other {# domains}}"
-msgstr "{count, plural, other {# 个域名}}"
-
 msgid "{days, plural, one {in # day} other {in # days}}"
 msgstr "{days, plural, other {# 天后}}"
 
@@ -22255,6 +22251,9 @@ msgstr "这里只列出了其中 {count} 项。更新 {0} 上的代理后，即�
 
 msgid "Open in terminal"
 msgstr "在终端中打开"
+
+msgid "Parent folders and path"
+msgstr "上级文件夹与路径"
 
 msgid "Permissions and ownership updated"
 msgstr "已更新权限和所有权"
@@ -28495,6 +28494,9 @@ msgstr "Webhook 密钥未更改。"
 msgid "Update permissions on GitHub"
 msgstr "在 GitHub 更新权限"
 
+msgid "Your account"
+msgstr "你的账户"
+
 msgid "{live} connections"
 msgstr "{live} 个连接"
 
@@ -30060,6 +30062,48 @@ msgstr "{docker} 台无法读取 Docker"
 msgid "{unknown} in an unknown state"
 msgstr "{unknown} 台状态未知"
 
+msgid "{count, plural, one {# app on {where}} other {# apps on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个应用}}"
+
+msgid "{count, plural, one {# backup on {where}} other {# backups on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个备份}}"
+
+msgid "{count, plural, one {# backup} other {# backups}}"
+msgstr "{count, plural, other {# 个备份}}"
+
+msgid "{count, plural, one {# connection on {where}} other {# connections on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个连接}}"
+
+msgid "{count, plural, one {# connection} other {# connections}}"
+msgstr "{count, plural, other {# 个连接}}"
+
+msgid "{count, plural, one {# database on {where}} other {# databases on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个数据库}}"
+
+msgid "{count, plural, one {# database} other {# databases}}"
+msgstr "{count, plural, other {# 个数据库}}"
+
+msgid "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个域名}}"
+
+msgid "{count, plural, one {# domain} other {# domains}}"
+msgstr "{count, plural, other {# 个域名}}"
+
+msgid "{count, plural, one {# project on {where}} other {# projects on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个项目}}"
+
+msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个任务}}"
+
+msgid "{count, plural, one {# task} other {# tasks}}"
+msgstr "{count, plural, other {# 个任务}}"
+
+msgid "{count, plural, one {# website on {where}} other {# websites on {where}}}"
+msgstr "{count, plural, other {{where} 上有 # 个网站}}"
+
+msgid "{count, plural, one {# website} other {# websites}}"
+msgstr "{count, plural, other {# 个网站}}"
+
 msgid "A route may then let in anyone who signs in."
 msgstr "这样路由就可以放行任何登录的人。"
 
@@ -30496,6 +30540,9 @@ msgstr "下一个：{0}，{1}"
 msgid "No scheduled tasks yet"
 msgstr "还没有计划任务"
 
+msgid "Not yet"
+msgstr "尚未运行"
+
 msgid "On its own schedule"
 msgstr "按自定义计划"
 
@@ -30504,9 +30551,6 @@ msgstr "暂停 {count} 项"
 
 msgid "Resume {count}"
 msgstr "恢复 {count} 项"
-
-msgid "Run a shell command, a command in an app or an HTTP request on a schedule"
-msgstr "按计划运行 shell 命令、应用中的命令或 HTTP 请求"
 
 #. placeholder {0}: server.serverName
 msgid "Run now on {0}"
@@ -30534,9 +30578,6 @@ msgstr "{0, plural, other {# 台服务器未连接}}"
 #. placeholder {0}: away.join(", ")
 msgid "{0} runs its tasks all the same, on its own clock. Its runs show here once it's back."
 msgstr "{0} 仍会按自己的时钟照常运行任务。它重新连接后，运行记录会显示在这里。"
-
-msgid "{count, plural, one {# task on {where}} other {# tasks on {where}}}"
-msgstr "{count, plural, other {{where} 上有 # 个任务}}"
 
 msgid "{failedLately, plural, one {# failed in the last 24 h} other {# failed in the last 24 h}}"
 msgstr "{failedLately, plural, other {过去 24 小时有 # 次失败}}"
@@ -33115,14 +33156,6 @@ msgstr "{0, plural, other {恢复 # 个网站}}"
 #. placeholder {0}: phpModal.sites.length
 msgid "{0, plural, one {Switch PHP version for # website} other {Switch PHP version for # websites}}"
 msgstr "{0, plural, other {切换 # 个网站的 PHP 版本}}"
-
-#. placeholder {0}: only.name
-#. placeholder {1}: only.name
-msgid "{count, plural, one {# site on {0}} other {# sites on {1}}}"
-msgstr "{count, plural, other {{1} 上有 # 个网站}}"
-
-msgid "{count, plural, one {# site} other {# sites}}"
-msgstr "{count, plural, other {# 个网站}}"
 
 msgid "Can't reach the control plane. Check your connection and try again."
 msgstr "无法连接到控制平面。请检查网络后重试。"

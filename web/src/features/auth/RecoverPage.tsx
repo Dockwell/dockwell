@@ -9,7 +9,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { CopyCommand } from "../system/CopyCommand";
-import { StandalonePage } from "../system/StandalonePage";
+import { AuthLayout } from "./AuthLayout";
 import { useFragmentToken } from "./ClaimPage";
 import { useAuthError } from "./messages";
 import { useRefreshAuth } from "./useAuthState";
@@ -50,33 +50,48 @@ export function RecoverPage() {
 
   if (!problem) {
     return (
-      <StandalonePage title={t`Sign in with a link`}>
-        <header className="standalone-head">
-          <StatusBadge status="deploying" label={t`Signing in`} />
-          <h1 className="dw-text-title">
-            <Trans>Signing you in with a one-time link</Trans>
-          </h1>
-        </header>
-      </StandalonePage>
+      <AuthLayout title={t`Sign in with a link`}>
+        <section className="dw-panel signin-panel" aria-labelledby="recover-signing-in">
+          <div className="signin-head">
+            <StatusBadge status="deploying" label={t`Signing in`} />
+            <h1 id="recover-signing-in" className="dw-text-title">
+              <Trans>Signing you in with a one-time link</Trans>
+            </h1>
+          </div>
+        </section>
+      </AuthLayout>
     );
   }
   return (
-    <StandalonePage title={t`Sign in with a link`}>
-      <header className="standalone-head">
-        <h1 className="dw-text-title">
-          <Trans>This sign-in link didn't work</Trans>
-        </h1>
-        <p className="standalone-lead">{problem}</p>
-      </header>
-      <p className="auth-small">
-        <Trans>Run this on the server over SSH for a new link. It works once, for 15 min.</Trans>
-      </p>
-      <CopyCommand command="dockwell recover" />
-      <div className="auth-actions">
-        <Button icon="key" onClick={() => void navigate({ to: "/sign-in" })}>
-          <Trans>Sign in another way</Trans>
-        </Button>
-      </div>
-    </StandalonePage>
+    <AuthLayout
+      title={t`Sign in with a link`}
+      after={
+        <section className="signin-recover" aria-labelledby="recover-new-title">
+          <div className="signin-recover-text">
+            <h2 id="recover-new-title">
+              <Trans>Need a new link?</Trans>
+            </h2>
+            <p>
+              <Trans>Run this on the server over SSH for a new link. It works once, for 15 min.</Trans>
+            </p>
+          </div>
+          <CopyCommand command="dockwell recover" />
+        </section>
+      }
+    >
+      <section className="dw-panel signin-panel" aria-labelledby="recover-failed-title">
+        <div className="signin-head">
+          <h1 id="recover-failed-title" className="dw-text-title">
+            <Trans>This sign-in link didn't work</Trans>
+          </h1>
+          <p>{problem}</p>
+        </div>
+        <div className="signin-buttons">
+          <Button size="lg" icon="key" onClick={() => void navigate({ to: "/sign-in" })}>
+            <Trans>Sign in another way</Trans>
+          </Button>
+        </div>
+      </section>
+    </AuthLayout>
   );
 }

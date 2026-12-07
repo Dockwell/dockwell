@@ -90,6 +90,14 @@
 .dw-conn-action .dw-btn[data-off]:hover {
   text-decoration: none;
 }
+@media (pointer: coarse), (max-width: 639.98px) {
+  .dw-conn-action .dw-btn {
+    height: auto;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    margin-block: 0;
+  }
+}
 .dw-conn-hint {
   font-size: 12px;
   line-height: 18px;
