@@ -6609,6 +6609,11 @@ msgstr "Waiting for the server"
 msgid "port {hostPort} on the server"
 msgstr "port {hostPort} on the server"
 
+#. placeholder {0}: heldCount.serving
+#. placeholder {1}: heldCount.total
+msgid "{0} of {1} servers"
+msgstr "{0} of {1} servers"
+
 msgid "{days, plural, one {Valid for # day} other {Valid for # days}}"
 msgstr "{days, plural, one {Valid for # day} other {Valid for # days}}"
 
@@ -8105,6 +8110,12 @@ msgstr "you"
 msgid "{kept}, not available to this project"
 msgstr "{kept}, not available to this project"
 
+msgid "Could not read fleet traffic."
+msgstr "Could not read fleet traffic."
+
+msgid "Could not refresh fleet traffic. These states may be out of date."
+msgstr "Could not refresh fleet traffic. These states may be out of date."
+
 msgid "Draining"
 msgstr "Draining"
 
@@ -8116,6 +8127,12 @@ msgstr "Held out · failing health check"
 
 msgid "Held out · starting"
 msgstr "Held out · starting"
+
+msgid "Its own server alone reaches it"
+msgstr "Its own server alone reaches it"
+
+msgid "No ingress server can reach it"
+msgstr "No ingress server can reach it"
 
 msgid "No replica taking traffic"
 msgstr "No replica taking traffic"
@@ -8131,9 +8148,6 @@ msgstr "Not taking traffic · not running"
 
 msgid "Open the traffic path of {domain}"
 msgstr "Open the traffic path of {domain}"
-
-msgid "Own server only"
-msgstr "Own server only"
 
 msgid "Private network is off, so each server sends only to its own replicas."
 msgstr "Private network is off, so each server sends only to its own replicas."
@@ -21566,20 +21580,11 @@ msgstr "{days, plural, one {in # day} other {in # days}}"
 msgid "+{extraServing} more"
 msgstr "+{extraServing} more"
 
-msgid "Added within a minute"
-msgstr "Added within a minute"
-
-msgid "Can't give replicas fleet addresses"
-msgstr "Can't give replicas fleet addresses"
-
 msgid "Cloudflare, proxied"
 msgstr "Cloudflare, proxied"
 
 msgid "Direct DNS"
 msgstr "Direct DNS"
-
-msgid "Down · added when it's back"
-msgstr "Down · added when it's back"
 
 msgid "Each server serves its own replicas"
 msgstr "Each server serves its own replicas"
@@ -21599,15 +21604,6 @@ msgstr "Manual DNS"
 msgid "No ingress server"
 msgstr "No ingress server"
 
-msgid "Not serving yet"
-msgstr "Not serving yet"
-
-msgid "Outdated agent"
-msgstr "Outdated agent"
-
-msgid "Own replicas only (can't reach other servers)"
-msgstr "Own replicas only (can't reach other servers)"
-
 msgid "Private network off"
 msgstr "Private network off"
 
@@ -21617,12 +21613,6 @@ msgstr "Servers that need attention for {0}"
 
 msgid "Through a tunnel"
 msgstr "Through a tunnel"
-
-msgid "Waiting for its agent"
-msgstr "Waiting for its agent"
-
-msgid "Waiting for its agent · added when it connects"
-msgstr "Waiting for its agent · added when it connects"
 
 #. placeholder {0}: awaiting.length
 msgid "{0, plural, one {# server waiting} other {# servers waiting}}"
@@ -21639,9 +21629,13 @@ msgstr "{0} of {1}"
 msgid "{0} of {1} serving"
 msgstr "{0} of {1} serving"
 
+msgid "{problems, plural, one {# with a problem} other {# with problems}}"
+msgstr "{problems, plural, one {# with a problem} other {# with problems}}"
+
+#. placeholder {0}: path.ingress.length
 #. placeholder {0}: rows.length
-msgid "{healthy} of {0} serving"
-msgstr "{healthy} of {0} serving"
+msgid "{serving} of {0} serving"
+msgstr "{serving} of {0} serving"
 
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
@@ -21712,6 +21706,9 @@ msgstr "Back · added within a minute"
 msgid "Back · its agent can't give replicas fleet addresses"
 msgstr "Back · its agent can't give replicas fleet addresses"
 
+msgid "Back · its agent is too old"
+msgstr "Back · its agent is too old"
+
 msgid "Back · its agent is too old to serve {domain}"
 msgstr "Back · its agent is too old to serve {domain}"
 
@@ -21747,6 +21744,9 @@ msgstr "Copy addresses"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 
+msgid "Down · added when it's back"
+msgstr "Down · added when it's back"
+
 msgid "Each server sends to its own replicas"
 msgstr "Each server sends to its own replicas"
 
@@ -21765,11 +21765,11 @@ msgstr "It doesn't answer for the domain with its certificate"
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "Its agent is outdated, so it doesn't serve the domain"
 
-msgid "Its own server alone reaches it"
-msgstr "Its own server alone reaches it"
-
 msgid "Method"
 msgstr "Method"
+
+msgid "Not serving yet"
+msgstr "Not serving yet"
 
 msgid "Not serving {domain} yet"
 msgstr "Not serving {domain} yet"
@@ -21817,6 +21817,9 @@ msgstr "This server doesn't answer with this domain's certificate"
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
 
+msgid "Waiting for its agent · added when it connects"
+msgstr "Waiting for its agent · added when it connects"
+
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
 msgstr "Website · {0}"
@@ -21842,10 +21845,6 @@ msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
 #. placeholder {0}: replicas.length
 msgid "{replicasHealthy} of {0} healthy"
 msgstr "{replicasHealthy} of {0} healthy"
-
-#. placeholder {0}: path.ingress.length
-msgid "{serving} of {0} serving"
-msgstr "{serving} of {0} serving"
 
 msgid "Can't tell where it points"
 msgstr "Can't tell where it points"
@@ -28125,6 +28124,9 @@ msgstr "{service} mounts {what} from its server"
 
 msgid "{service} runs {what}, which keeps its data on its server"
 msgstr "{service} runs {what}, which keeps its data on its server"
+
+msgid "Waiting for its agent"
+msgstr "Waiting for its agent"
 
 msgid "up {uptime}"
 msgstr "up {uptime}"

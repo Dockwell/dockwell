@@ -119,9 +119,10 @@ var idNames = map[string]string{
 // serviceFields are the calls whose service field names a service to read, by
 // its name or its ID. Elsewhere a service field names one to make.
 var serviceFields = map[string]bool{
-	dockwellv1connect.HealthServiceListHealthProcedure:     true,
-	dockwellv1connect.ComposeServiceExportComposeProcedure: true,
-	dockwellv1connect.DomainServiceListDomainsProcedure:    true,
+	dockwellv1connect.HealthServiceListHealthProcedure:       true,
+	dockwellv1connect.ComposeServiceExportComposeProcedure:   true,
+	dockwellv1connect.DomainServiceListDomainsProcedure:      true,
+	dockwellv1connect.DomainServiceListTrafficPathsProcedure: true,
 }
 
 // domainFields are the calls whose domain field names an existing route's domain

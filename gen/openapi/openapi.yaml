@@ -5144,6 +5144,43 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/domains/traffic:
+        get:
+            tags:
+                - DomainService
+            description: |-
+                ListTrafficPaths says how requests travel for every fleet domain the caller
+                 may see, reading routes once and asking each involved server's agent for
+                 status once per call instead of once per domain.
+            operationId: DomainService_ListTrafficPaths
+            parameters:
+                - name: environment
+                  in: query
+                  description: |-
+                    Only fleet domains with a route in this environment, by ID. Empty means
+                     every environment the caller may see.
+                  schema:
+                    type: string
+                - name: service
+                  in: query
+                  description: |-
+                    Only fleet domains with a route to this service, by name. It needs
+                     environment, as a service's name is unique only in its environment.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListTrafficPathsResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/domains/{domain}/traffic:
         get:
             tags:
@@ -31336,6 +31373,16 @@ components:
                         $ref: '#/components/schemas/Token'
                     description: Tokens that still work, newest first.
             description: ListTokensResponse lists tokens.
+        ListTrafficPathsResponse:
+            type: object
+            properties:
+                paths:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficPath'
+                    description: The fleet domains' traffic paths, sorted by domain
+                        name.
+            description: ListTrafficPathsResponse lists fleet domains' traffic paths.
         ListVariablesResponse:
             type: object
             properties:
@@ -43528,6 +43575,9 @@ components:
                         The servers the plan that served it from every server left out, which the
                          control plane adds once each is back and can serve it (ADR 0120), each with
                          why it isn't added yet. Numbered apart, as open work adds to this message.
+                environmentId:
+                    type: string
+                    description: The environment that holds the domain, by ID.
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

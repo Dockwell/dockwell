@@ -361,6 +361,274 @@ func byHandNames(domain, zone string, on []string, fleet []*dockwellv1.Server) [
 	return names
 }
 
+type replicaAt struct {
+	route   boundRoute
+	service string
+	server  string
+}
+
+type trafficDomainPlan struct {
+	domain        string
+	envID         string
+	routes        []boundRoute
+	entries       []string
+	trafficRoutes []*dockwellv1.TrafficRoute
+	replicas      []replicaAt
+	cfRecords     []store.CloudflareRecord
+}
+
+type rawFleetStatus struct {
+	server string
+	ok     bool
+	res    *agentv1.FleetStatusResult
+}
+
+type svcPlacementKey struct {
+	scope, service string
+}
+
+type svcPlacement struct {
+	id     string
+	placed []string
+}
+
+func (h *Handler) statusWaitDuration() time.Duration {
+	if h.statusTimeout > 0 {
+		return h.statusTimeout
+	}
+	return statusWait
+}
+
+func (h *Handler) buildTrafficPlan(
+	ctx context.Context,
+	tx *store.Tx,
+	domain, envID, envName, projectName string,
+	routes []boundRoute,
+	servers map[string]*dockwellv1.Server,
+	svcCache map[svcPlacementKey]svcPlacement,
+) (*trafficDomainPlan, error) {
+	plan := &trafficDomainPlan{
+		domain: domain,
+		envID:  envID,
+		routes: routes,
+	}
+	for iBr := range routes {
+		br := &routes[iBr]
+		for _, s := range br.placed {
+			if !slices.Contains(plan.entries, s) {
+				plan.entries = append(plan.entries, s)
+			}
+		}
+		tr := &dockwellv1.TrafficRoute{
+			Path:        br.spec.GetPath(),
+			Service:     br.spec.GetService(),
+			Environment: envName,
+			Project:     projectName,
+			Sticky:      br.spec.GetFleet().GetSticky(),
+		}
+		key := svcPlacementKey{scope: br.res.Scope, service: br.spec.GetService()}
+		sp, cached := svcCache[key]
+		if !cached {
+			if svc, err := tx.GetResource(ctx, "service", br.res.Scope, br.spec.GetService()); err == nil && svc.Spec != nil {
+				sp.id = svc.ID
+				placed, err := tx.Placement(ctx, svc.ID, svc.Revision)
+				if err != nil {
+					return nil, err
+				}
+				sp.placed = placed
+			}
+			svcCache[key] = sp
+		}
+		tr.ServiceId = sp.id
+		placed := slices.Clone(sp.placed)
+		for id := range servers {
+			if !slices.Contains(placed, id) && len(h.Fleet.Addresses(fleetingress.Replica{Server: id, Environment: br.res.Scope, Service: br.spec.GetService()})) > 0 {
+				placed = append(placed, id)
+			}
+		}
+		slices.Sort(placed)
+		for _, s := range placed {
+			if !slices.ContainsFunc(plan.replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == s }) {
+				plan.replicas = append(plan.replicas, replicaAt{route: *br, service: br.spec.GetService(), server: s})
+			}
+		}
+		plan.trafficRoutes = append(plan.trafficRoutes, tr)
+		rows, err := tx.CloudflareRecordsOf(ctx, br.res.ID)
+		if err != nil {
+			return nil, err
+		}
+		plan.cfRecords = append(plan.cfRecords, rows...)
+	}
+	slices.Sort(plan.entries)
+	return plan, nil
+}
+
+func (h *Handler) fetchRawStatuses(ctx context.Context, reporters []string) map[string]*rawFleetStatus {
+	wait := h.statusWaitDuration()
+	results := make([]*rawFleetStatus, len(reporters))
+	var wg sync.WaitGroup
+	for i, s := range reporters {
+		wg.Go(func() {
+			cctx, cancel := context.WithTimeout(ctx, wait)
+			defer cancel()
+			st, err := h.Fleet.Status(cctx, s)
+			results[i] = &rawFleetStatus{server: s, ok: err == nil, res: st}
+		})
+	}
+	wg.Wait()
+	byServer := make(map[string]*rawFleetStatus, len(reporters))
+	for _, r := range results {
+		byServer[r.server] = r
+	}
+	return byServer
+}
+
+func domainStatuses(plan *trafficDomainPlan, raw map[string]*rawFleetStatus) []*fleetStatus {
+	reporters := slices.Clone(plan.entries)
+	for i := range plan.replicas {
+		if s := plan.replicas[i].server; !slices.Contains(reporters, s) {
+			reporters = append(reporters, s)
+		}
+	}
+	byRoute := make(map[string]string, len(plan.routes))
+	for i := range plan.routes {
+		r := &plan.routes[i]
+		byRoute[r.res.Name] = r.spec.GetService()
+	}
+	statuses := make([]*fleetStatus, len(reporters))
+	for i, s := range reporters {
+		r := raw[s]
+		if r == nil || !r.ok {
+			statuses[i] = &fleetStatus{server: s, ok: false}
+			continue
+		}
+		fs := &fleetStatus{
+			server:        s,
+			ok:            true,
+			remotesClosed: r.res.GetRemotesClosed(),
+			targets:       r.res.GetTargets(),
+		}
+		for _, u := range r.res.GetUpstreams() {
+			service := byRoute[u.GetName()]
+			if u.GetEnvironment() != plan.envID || service == "" {
+				continue
+			}
+			to := u.GetServerId()
+			if to == "" {
+				to = s
+			}
+			fs.sampled += u.GetSampled()
+			fs.to = append(fs.to, sampledAt{
+				server: to, service: service, sampled: u.GetSampled(),
+				direct: u.GetFleetAddress() != "", ready: u.GetFleetAddressReady(),
+				legacy: u.GetAddress() != "" && !u.GetFleetAddressSelected(),
+			})
+		}
+		statuses[i] = fs
+	}
+	return statuses
+}
+
+func (h *Handler) buildTrafficPath(
+	ctx context.Context,
+	plan *trafficDomainPlan,
+	servers map[string]*dockwellv1.Server,
+	mesh map[string]bool,
+	raw map[string]*rawFleetStatus,
+	mayOpenNetworks bool,
+) (*dockwellv1.TrafficPath, error) {
+	path := &dockwellv1.TrafficPath{
+		Domain:        plan.domain,
+		EnvironmentId: plan.envID,
+		Balancing:     dockwellv1.TrafficBalancing_TRAFFIC_BALANCING_LEAST_CONNECTIONS,
+		ProbeSeconds:  uint32(ingress.FleetProbeEvery / time.Second),
+		DrainSeconds:  uint32(fleetingress.DrainFor / time.Second),
+		Routes:        plan.trafficRoutes,
+	}
+	for iBr := range plan.routes {
+		br := &plan.routes[iBr]
+		if br.spec.GetFleet().GetSticky() {
+			path.Balancing = dockwellv1.TrafficBalancing_TRAFFIC_BALANCING_STICKY
+		}
+	}
+	statuses := domainStatuses(plan, raw)
+	var total uint64
+	for _, st := range statuses[:len(plan.entries)] {
+		total += st.sampled
+	}
+	share := func(n uint64) float64 {
+		if total == 0 {
+			return 0
+		}
+		return float64(n) / float64(total)
+	}
+	for i, s := range plan.entries {
+		srv := servers[s]
+		ti := &dockwellv1.TrafficIngress{ServerId: s, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel], Share: share(statuses[i].sampled)}
+		ti.Stale = srv.GetConnection() != dockwellv1.Connection_CONNECTION_CONNECTED
+		healthy, known := h.Fleet.Standing(s, plan.domain)
+		old := false
+		if h.Agents != nil {
+			if session, ok := h.Agents.Session(s); ok && !session.BalancesFleet() {
+				old = true
+			}
+		}
+		remotesClosed := statuses[i].remotesClosed && slices.ContainsFunc(plan.replicas, func(r replicaAt) bool { return r.server != s })
+		ti.Problem, ti.Message = ingressProblem(srv, old, remotesClosed, known, healthy)
+		ti.Healthy = ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED ||
+			ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy)
+		path.Ingress = append(path.Ingress, ti)
+	}
+	for iR := range plan.replicas {
+		r := &plan.replicas[iR]
+		srv := servers[r.server]
+		n := replicaSampled(statuses[:len(plan.entries)], r.server, r.service)
+		replica := fleetingress.Replica{Server: r.server, Environment: plan.envID, Service: r.service}
+		problem := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
+		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
+			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
+			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: plan.envID, Name: r.service}, r.server),
+			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
+			FleetAddressProblem: problem.text, FleetAddressReason: problem.reason, RangeConflict: shownConflict(problem.conflict, mayOpenNetworks),
+			ReplicaNetworks: problem.networks,
+			EnvironmentId:   plan.envID,
+			AgentOutdated:   problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED,
+		})
+		path.Mesh = path.GetMesh() || mesh[r.server]
+	}
+	path.Entry = h.trafficEntryFromRecords(plan, servers)
+	if h.CloudTrafficEntry != nil {
+		entry, err := h.CloudTrafficEntry(ctx, plan.domain)
+		if err != nil {
+			return nil, err
+		}
+		if entry.GetRemovalPending() {
+			path.PendingCloudEntry = entry
+		} else {
+			path.CloudEntry = entry
+		}
+	}
+	// The servers its plan left out and the control plane still waits for, each with why it isn't ingress yet
+	// (#1049's review, M4): what the plan promised, kept in sight until it's kept.
+	for iBr := range plan.routes {
+		br := &plan.routes[iBr]
+		for _, id := range br.spec.GetFleet().GetAwaiting() {
+			srv := servers[id]
+			if srv == nil || slices.Contains(br.placed, id) || slices.ContainsFunc(path.Awaiting, func(a *dockwellv1.TrafficAwaited) bool { return a.GetServerId() == id }) {
+				continue
+			}
+			runs := slices.ContainsFunc(plan.replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == id })
+			path.Awaiting = append(path.Awaiting, &dockwellv1.TrafficAwaited{
+				ServerId: id, ServerName: srv.GetName(), Reason: h.awaitedNow(srv, mesh, runs),
+			})
+		}
+	}
+	slices.SortFunc(path.Awaiting, func(a, b *dockwellv1.TrafficAwaited) int {
+		return strings.Compare(a.GetServerName(), b.GetServerName())
+	})
+	return path, nil
+}
+
 // GetTrafficPath says how a request for a fleet domain travels (ADR 0120).
 func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockwellv1.GetTrafficPathRequest]) (*connect.Response[dockwellv1.GetTrafficPathResponse], error) {
 	b, err := h.findDomain(ctx, req.Msg.GetDomain())
@@ -381,26 +649,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	for _, s := range h.Fleet.Servers() {
 		servers[s.GetId()] = s
 	}
-	mesh := h.Fleet.MeshRunning()
-	path := &dockwellv1.TrafficPath{
-		Domain: domain, Balancing: dockwellv1.TrafficBalancing_TRAFFIC_BALANCING_LEAST_CONNECTIONS,
-		ProbeSeconds: uint32(ingress.FleetProbeEvery / time.Second), DrainSeconds: uint32(fleetingress.DrainFor / time.Second),
-	}
-	for iBr := range b.routes {
-		br := &b.routes[iBr]
-		if br.spec.GetFleet().GetSticky() {
-			path.Balancing = dockwellv1.TrafficBalancing_TRAFFIC_BALANCING_STICKY
-		}
-	}
-	// The servers, the routes and their services' replicas.
-	var entries []string
-	type replicaAt struct {
-		route   boundRoute
-		service string
-		server  string
-	}
-	var replicas []replicaAt
-	var routeIDs []string
+	var plan *trafficDomainPlan
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		tree, err := scope.Load(ctx, tx)
 		if err != nil {
@@ -414,163 +663,169 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 				}
 			}
 		}
-		for iBr := range b.routes {
-			br := &b.routes[iBr]
-			routeIDs = append(routeIDs, br.res.ID)
-			for _, s := range br.placed {
-				if !slices.Contains(entries, s) {
-					entries = append(entries, s)
-				}
+		plan, err = h.buildTrafficPlan(ctx, tx, domain, b.envID, envName, projectName, b.routes, servers, map[svcPlacementKey]svcPlacement{})
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	reporters := slices.Clone(plan.entries)
+	for i := range plan.replicas {
+		if s := plan.replicas[i].server; !slices.Contains(reporters, s) {
+			reporters = append(reporters, s)
+		}
+	}
+	raw := h.fetchRawStatuses(ctx, reporters)
+	path, err := h.buildTrafficPath(ctx, plan, servers, h.Fleet.MeshRunning(), raw, callerIsInstallAdmin(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
+}
+
+// ListTrafficPaths returns the traffic path of every fleet domain the caller
+// may see, reading routes once and asking each involved server's agent for
+// status once per call (ADR 0120, #1049).
+func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[dockwellv1.ListTrafficPathsRequest]) (*connect.Response[dockwellv1.ListTrafficPathsResponse], error) {
+	env, svc := req.Msg.GetEnvironment(), req.Msg.GetService()
+	if svc != "" && env == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a service's name is unique only in its environment, so name the environment too"))
+	}
+	servers := map[string]*dockwellv1.Server{}
+	if h.Fleet != nil && h.Fleet.Servers != nil {
+		for _, s := range h.Fleet.Servers() {
+			servers[s.GetId()] = s
+		}
+	}
+	type groupedDomain struct {
+		envID       string
+		envName     string
+		projectID   string
+		projectName string
+		routes      []boundRoute
+		fleet       bool
+	}
+	var plans []*trafficDomainPlan
+	hasFleet := false
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		type envInfo struct {
+			envName     string
+			projectID   string
+			projectName string
+		}
+		envs := map[string]envInfo{}
+		for _, p := range tree.Projects {
+			for _, e := range p.Environments {
+				envs[e.ID] = envInfo{envName: e.Name, projectID: p.ID, projectName: p.Name}
 			}
-			tr := &dockwellv1.TrafficRoute{Path: br.spec.GetPath(), Service: br.spec.GetService(), Environment: envName, Project: projectName, Sticky: br.spec.GetFleet().GetSticky()}
-			var placed []string
-			if svc, err := tx.GetResource(ctx, "service", br.res.Scope, br.spec.GetService()); err == nil && svc.Spec != nil {
-				tr.ServiceId = svc.ID
-				if placed, err = tx.Placement(ctx, svc.ID, svc.Revision); err != nil {
+		}
+		stored, err := tx.ListKind(ctx, string(route.Kind))
+		if err != nil {
+			return err
+		}
+		byDomain := map[string]*groupedDomain{}
+		for i := range stored {
+			r := stored[i]
+			if env != "" && r.Scope != env {
+				continue
+			}
+			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			spec, err := h.kinds.Decode(route.Kind, plain)
+			if err != nil {
+				return err
+			}
+			rt := spec.(*resourcev1.Route)
+			domain := strings.ToLower(strings.TrimSpace(rt.GetDomain()))
+			if domain == "" {
+				continue
+			}
+			info := envs[r.Scope]
+			g := byDomain[domain]
+			if g == nil {
+				g = &groupedDomain{envID: r.Scope, envName: info.envName, projectID: info.projectID, projectName: info.projectName}
+				byDomain[domain] = g
+			}
+			g.fleet = g.fleet || rt.GetFleet() != nil
+			g.routes = append(g.routes, boundRoute{res: r, spec: rt})
+		}
+		var names []string
+		for domain, g := range byDomain {
+			if !g.fleet {
+				continue
+			}
+			if svc != "" && !slices.ContainsFunc(g.routes, func(br boundRoute) bool { return br.spec.GetService() == svc }) {
+				continue
+			}
+			if err := checkDomainRole(ctx, &domainBinding{projectID: g.projectID}, store.RoleViewer); err != nil {
+				continue
+			}
+			names = append(names, domain)
+		}
+		if len(names) == 0 {
+			return nil
+		}
+		hasFleet = true
+		if h.Fleet == nil || h.Fleet.Servers == nil {
+			return nil
+		}
+		slices.Sort(names)
+		svcCache := map[svcPlacementKey]svcPlacement{}
+		for _, domain := range names {
+			g := byDomain[domain]
+			for i := range g.routes {
+				placed, err := tx.Placement(ctx, g.routes[i].res.ID, g.routes[i].res.Revision)
+				if err != nil {
 					return err
 				}
+				g.routes[i].placed = placed
 			}
-			for id := range servers {
-				if !slices.Contains(placed, id) && len(h.Fleet.Addresses(fleetingress.Replica{Server: id, Environment: br.res.Scope, Service: br.spec.GetService()})) > 0 {
-					placed = append(placed, id)
-				}
+			plan, err := h.buildTrafficPlan(ctx, tx, domain, g.envID, g.envName, g.projectName, g.routes, servers, svcCache)
+			if err != nil {
+				return err
 			}
-			slices.Sort(placed)
-			for _, s := range placed {
-				if !slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == s }) {
-					replicas = append(replicas, replicaAt{route: *br, service: br.spec.GetService(), server: s})
-				}
-			}
-			path.Routes = append(path.Routes, tr)
+			plans = append(plans, plan)
 		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	slices.Sort(entries)
-	// Ingresses report traffic and replica probes. Targets also report stamping
-	// problems when they run on servers that don't serve the domain themselves.
-	reporters := slices.Clone(entries)
-	byRoute := make(map[string]string, len(b.routes))
-	for i := range b.routes {
-		r := &b.routes[i]
-		byRoute[r.res.Name] = r.spec.GetService()
+	if !hasFleet {
+		return connect.NewResponse(&dockwellv1.ListTrafficPathsResponse{}), nil
 	}
-	for i := range replicas {
-		if s := replicas[i].server; !slices.Contains(reporters, s) {
-			reporters = append(reporters, s)
-		}
+	if h.Fleet == nil || h.Fleet.Servers == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("this control plane doesn't serve domains from several servers"))
 	}
-	statuses := make([]*fleetStatus, len(reporters))
-	var wg sync.WaitGroup
-	for i, s := range reporters {
-		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(ctx, statusWait)
-			defer cancel()
-			st, err := h.Fleet.Status(ctx, s)
-			statuses[i] = &fleetStatus{server: s, ok: err == nil, remotesClosed: st.GetRemotesClosed(), targets: st.GetTargets()}
-			if err != nil {
-				return
-			}
-			for _, u := range st.GetUpstreams() {
-				service := byRoute[u.GetName()]
-				if u.GetEnvironment() != b.envID || service == "" {
-					continue
-				}
-				to := u.GetServerId()
-				if to == "" {
-					to = s
-				}
-				statuses[i].sampled += u.GetSampled()
-				statuses[i].to = append(statuses[i].to, sampledAt{
-					server: to, service: service, sampled: u.GetSampled(),
-					direct: u.GetFleetAddress() != "", ready: u.GetFleetAddressReady(),
-					legacy: u.GetAddress() != "" && !u.GetFleetAddressSelected(),
-				})
-			}
-		})
-	}
-	wg.Wait()
-	var total uint64
-	for _, st := range statuses[:len(entries)] {
-		total += st.sampled
-	}
-	share := func(n uint64) float64 {
-		if total == 0 {
-			return 0
-		}
-		return float64(n) / float64(total)
-	}
-	for i, s := range entries {
-		srv := servers[s]
-		ti := &dockwellv1.TrafficIngress{ServerId: s, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel], Share: share(statuses[i].sampled)}
-		ti.Stale = srv.GetConnection() != dockwellv1.Connection_CONNECTION_CONNECTED
-		healthy, known := h.Fleet.Standing(s, domain)
-		old := false
-		if h.Agents != nil {
-			if session, ok := h.Agents.Session(s); ok && !session.BalancesFleet() {
-				old = true
+	var reporters []string
+	for _, plan := range plans {
+		for _, s := range plan.entries {
+			if !slices.Contains(reporters, s) {
+				reporters = append(reporters, s)
 			}
 		}
-		remotesClosed := statuses[i].remotesClosed && slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.server != s })
-		ti.Problem, ti.Message = ingressProblem(srv, old, remotesClosed, known, healthy)
-		ti.Healthy = ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED ||
-			ti.Problem == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy)
-		path.Ingress = append(path.Ingress, ti)
+		for i := range plan.replicas {
+			if s := plan.replicas[i].server; !slices.Contains(reporters, s) {
+				reporters = append(reporters, s)
+			}
+		}
 	}
+	raw := h.fetchRawStatuses(ctx, reporters)
+	mesh := h.Fleet.MeshRunning()
 	mayOpenNetworks := callerIsInstallAdmin(ctx)
-	for iR := range replicas {
-		r := &replicas[iR]
-		srv := servers[r.server]
-		n := replicaSampled(statuses[:len(entries)], r.server, r.service)
-		replica := fleetingress.Replica{Server: r.server, Environment: b.envID, Service: r.service}
-		problem := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
-		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
-			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
-			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: b.envID, Name: r.service}, r.server),
-			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
-			FleetAddressProblem: problem.text, FleetAddressReason: problem.reason, RangeConflict: shownConflict(problem.conflict, mayOpenNetworks),
-			ReplicaNetworks: problem.networks,
-			EnvironmentId:   b.envID,
-			AgentOutdated:   problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED,
-		})
-		path.Mesh = path.GetMesh() || mesh[r.server]
-	}
-	entry, err := h.trafficEntry(ctx, b, routeIDs, entries, servers)
-	if err != nil {
-		return nil, err
-	}
-	path.Entry = entry
-	if h.CloudTrafficEntry != nil {
-		entry, err := h.CloudTrafficEntry(ctx, domain)
+	res := &dockwellv1.ListTrafficPathsResponse{Paths: make([]*dockwellv1.TrafficPath, 0, len(plans))}
+	for _, plan := range plans {
+		path, err := h.buildTrafficPath(ctx, plan, servers, mesh, raw, mayOpenNetworks)
 		if err != nil {
 			return nil, err
 		}
-		if entry.GetRemovalPending() {
-			path.PendingCloudEntry = entry
-		} else {
-			path.CloudEntry = entry
-		}
+		res.Paths = append(res.Paths, path)
 	}
-	// The servers its plan left out and the control plane still waits for, each with why it isn't ingress yet
-	// (#1049's review, M4): what the plan promised, kept in sight until it's kept.
-	for iBr := range b.routes {
-		br := &b.routes[iBr]
-		for _, id := range br.spec.GetFleet().GetAwaiting() {
-			srv := servers[id]
-			if srv == nil || slices.Contains(br.placed, id) || slices.ContainsFunc(path.Awaiting, func(a *dockwellv1.TrafficAwaited) bool { return a.GetServerId() == id }) {
-				continue
-			}
-			runs := slices.ContainsFunc(replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == id })
-			path.Awaiting = append(path.Awaiting, &dockwellv1.TrafficAwaited{
-				ServerId: id, ServerName: srv.GetName(), Reason: h.awaitedNow(srv, mesh, runs),
-			})
-		}
-	}
-	slices.SortFunc(path.Awaiting, func(a, b *dockwellv1.TrafficAwaited) int {
-		return strings.Compare(a.GetServerName(), b.GetServerName())
-	})
-	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
+	return connect.NewResponse(res), nil
 }
 
 // ingressProblem is why an ingress server doesn't serve a fleet domain, with its
@@ -729,13 +984,14 @@ type addressProblem struct {
 	networks []*dockwellv1.FleetReplicaNetwork
 }
 
-// trafficEntry is how clients find an entries server: the records Dockwell keeps
-// at Cloudflare, each with its server, or the addresses to point the domain at.
-func (h *Handler) trafficEntry(ctx context.Context, b *domainBinding, routeIDs, entries []string, servers map[string]*dockwellv1.Server) (*dockwellv1.TrafficEntry, error) {
+// trafficEntryFromRecords is how clients find an ingress server: the records
+// Dockwell keeps at Cloudflare, each with its server, or the addresses to point
+// the domain at.
+func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[string]*dockwellv1.Server) *dockwellv1.TrafficEntry {
 	entry := &dockwellv1.TrafficEntry{}
 	byAddress := map[netip.Addr]string{}
 	var pointAt []string
-	for _, s := range entries {
+	for _, s := range plan.entries {
 		for _, a := range publicOf(servers[s]) {
 			byAddress[a] = s
 			if !slices.Contains(pointAt, a.String()) {
@@ -743,8 +999,8 @@ func (h *Handler) trafficEntry(ctx context.Context, b *domainBinding, routeIDs, 
 			}
 		}
 	}
-	for iBr := range b.routes {
-		br := &b.routes[iBr]
+	for iBr := range plan.routes {
+		br := &plan.routes[iBr]
 		switch br.spec.GetPublish().GetWay() {
 		case resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL, resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL:
 			entry.Tunnel = true
@@ -756,33 +1012,22 @@ func (h *Handler) trafficEntry(ctx context.Context, b *domainBinding, routeIDs, 
 			entry.Provider = p
 		}
 	}
-	if err := h.db.View(ctx, func(tx *store.Tx) error {
-		for _, id := range routeIDs {
-			rows, err := tx.CloudflareRecordsOf(ctx, id)
-			if err != nil {
-				return err
-			}
-			for iRow := range rows {
-				row := &rows[iRow]
-				if row.Type != "A" && row.Type != "AAAA" {
-					continue
-				}
-				entry.Zone, entry.Ttl = row.Zone, uint32(max(row.TTL, 0)) //nolint:gosec // a TTL
-				rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
-				if rec.Withdrawn && row.CheckedAt != nil {
-					rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
-				}
-				if a, err := netip.ParseAddr(row.Content); err == nil {
-					if s, ok := byAddress[a.Unmap()]; ok {
-						rec.ServerId, rec.ServerName = s, servers[s].GetName()
-					}
-				}
-				entry.Records = append(entry.Records, rec)
+	for iRow := range plan.cfRecords {
+		row := &plan.cfRecords[iRow]
+		if row.Type != "A" && row.Type != "AAAA" {
+			continue
+		}
+		entry.Zone, entry.Ttl = row.Zone, uint32(max(row.TTL, 0)) //nolint:gosec // a TTL
+		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
+		if rec.Withdrawn && row.CheckedAt != nil {
+			rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
+		}
+		if a, err := netip.ParseAddr(row.Content); err == nil {
+			if s, ok := byAddress[a.Unmap()]; ok {
+				rec.ServerId, rec.ServerName = s, servers[s].GetName()
 			}
 		}
-		return nil
-	}); err != nil {
-		return nil, err
+		entry.Records = append(entry.Records, rec)
 	}
 	if entry.Ttl == 0 && len(entry.Records) > 0 {
 		entry.Ttl = publish.FleetTTL
@@ -792,7 +1037,7 @@ func (h *Handler) trafficEntry(ctx context.Context, b *domainBinding, routeIDs, 
 		entry.PointAt = pointAt
 	}
 	entry.Ipv6Unchecked = h.Fleet.IPv6Unchecked() && slices.ContainsFunc(entry.GetRecords(), func(r *dockwellv1.TrafficRecord) bool { return r.GetType() == "AAAA" })
-	return entry, nil
+	return entry
 }
 
 // publicOf is a server's public addresses, as the fleet knows them.

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient } from "@connectrpc/connect";
-import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
   DomainService,
   HealthState,
   type ServiceInfo,
   type TrafficPath,
+  TrafficProblem,
   type TrafficReplica,
 } from "@dockwell/api";
-import { Button, StatusBadge } from "@dockwell/ui";
+import { Button, Icon, StatusBadge } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useQueries } from "@tanstack/react-query";
 
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
@@ -28,11 +28,11 @@ import {
 } from "../domains/replicaProblem";
 import { Problem, percent, replicaStatus, Share } from "../domains/TrafficPath";
 import { type ServerState, ServerStateFixButton } from "../servers/serverState";
-import { nameOf } from "./app";
+import { environmentOf, nameOf } from "./app";
 import { useAppDomains } from "./domains";
 
-/** How often fleet domains' traffic paths refresh while the app page is open. */
-const REFRESH_MS = 15_000;
+/** How long the app page's batched traffic-path read stays fresh before a manual refresh or re-entry. */
+const STALE_MS = 60_000;
 
 /** What one replica's fleet traffic looks like across every fleet domain that reaches this app. */
 export interface AppReplicaTraffic {
@@ -40,10 +40,14 @@ export interface AppReplicaTraffic {
   serverName: string;
   health: HealthState;
   draining: boolean;
-  /** Taking traffic on at least one fleet domain. */
+  /** Taking traffic on at least one fleet domain from an ingress server that can reach it. */
   taking: boolean;
   /** Private network runs, and only this replica's own server reaches it. */
   alone: boolean;
+  /** Healthy and not draining, yet unreachable over the private network with no local ingress. */
+  unreachableByMesh: boolean;
+  /** Healthy and not draining, reachable over mesh, yet no healthy ingress can forward to it. */
+  blockedByIngress: boolean;
   /** At least one fleet domain runs with the private network off. */
   meshOff: boolean;
   domains: { domain: string; share: number }[];
@@ -52,30 +56,56 @@ export interface AppReplicaTraffic {
 }
 
 export interface AppTrafficView {
+  /** Whether the app has at least one fleet domain configured. */
+  hasFleetDomains: boolean;
   /** Fleet domains whose traffic path loaded for this app. */
   domains: string[];
   /** Per-server traffic state for this app's replicas. */
   byServer: ReadonlyMap<string, AppReplicaTraffic>;
   /** True when at least one fleet domain runs with the private network off. */
   meshOff: boolean;
+  /** True when reading or refreshing the app's fleet traffic paths failed. */
+  isError: boolean;
+  /** True while a read or retry is in flight. */
+  isFetching: boolean;
+  /** Re-reads the app's fleet traffic paths. */
+  refetch: () => void;
 }
 
 /**
- * Reads each fleet domain that routes to service, and collects each replica's live traffic
- * state (taking traffic and share, draining, held out and why, fleet address problems) so
- * the app page's Replicas panel shows it beside each server (#1049, E5).
+ * Whether at least one ingress server on path can actually route requests to replica r (#1049, H4):
+ * either r's own server is a healthy ingress for this domain, or the private network reaches r,
+ * some healthy ingress isn't on REMOTES_CLOSED, and r has no fleet address problem or outdated agent.
+ */
+function replicaCanTakeTraffic(path: TrafficPath, r: TrafficReplica): boolean {
+  if (r.draining || replicaStatus(r.health) !== "healthy") return false;
+  const localIngress = path.ingress.some((i) => i.serverId === r.serverId && i.healthy);
+  if (localIngress) return true;
+  if (!path.mesh || !r.reachable || r.fleetAddressProblem || r.agentOutdated) return false;
+  return path.ingress.some(
+    (i) => i.serverId !== r.serverId && i.healthy && i.problem !== TrafficProblem.REMOTES_CLOSED,
+  );
+}
+
+/**
+ * Reads every fleet domain that routes to service in one batched RPC, and collects each replica's
+ * live traffic state (taking traffic and share, draining, held out and why, fleet address problems)
+ * so the app page's Replicas panel shows it beside each server (#1049, E5).
  */
 export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): AppTrafficView {
-  const transport = useTransport();
   const { domains } = useAppDomains(service);
   const appName = nameOf(service);
-  const fleetDomains = enabled ? domains.filter((d) => d.fleet && d.routes.some((r) => r.service === appName)) : [];
-  const reads = useQueries({
-    queries: fleetDomains.map((d) => ({
-      ...createQueryOptions(DomainService.method.getTrafficPath, { domain: d.name }, { transport }),
-      refetchInterval: REFRESH_MS,
-    })),
-  });
+  const envId = environmentOf(service);
+  const hasFleetDomains = enabled && domains.some((d) => d.fleet && d.routes.some((r) => r.service === appName));
+  const read = useQuery(
+    DomainService.method.listTrafficPaths,
+    { environment: envId, service: appName },
+    {
+      enabled: hasFleetDomains,
+      staleTime: STALE_MS,
+      refetchOnWindowFocus: false,
+    },
+  );
   const problemOf = useReplicaProblem();
 
   const loaded: string[] = [];
@@ -92,6 +122,8 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
         draining: false,
         taking: false,
         alone: false,
+        unreachableByMesh: false,
+        blockedByIngress: false,
         meshOff: false,
         domains: [],
         problems: [],
@@ -104,8 +136,17 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
     if (replicaStatus(entry.health) === "healthy" && replicaStatus(r.health) !== "healthy") {
       entry.health = r.health;
     }
+    const takesHere = replicaCanTakeTraffic(path, r);
+    entry.taking ||= takesHere;
     entry.alone ||= path.mesh && !r.reachable;
     entry.meshOff ||= !path.mesh;
+    if (!takesHere && !r.draining && replicaStatus(r.health) === "healthy") {
+      if (!path.mesh || !r.reachable) {
+        entry.unreachableByMesh = true;
+      } else if (!r.fleetAddressProblem && !r.agentOutdated) {
+        entry.blockedByIngress = true;
+      }
+    }
     if (!entry.domains.some((item) => item.domain === path.domain)) {
       entry.domains.push({ domain: path.domain, share: r.share });
     }
@@ -115,9 +156,8 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
     if (wide && !entry.serverWide.some((w) => sameServerWide(w, wide))) entry.serverWide.push(wide);
   };
 
-  fleetDomains.forEach((_d, i) => {
-    const path = reads[i]?.data?.path;
-    if (!path || loaded.includes(path.domain)) return;
+  for (const path of read.data?.paths ?? []) {
+    if (loaded.includes(path.domain)) continue;
     loaded.push(path.domain);
     if (!path.mesh) meshOff = true;
     const matchedNames = new Set(
@@ -130,13 +170,24 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
       if (!matchedNames.has(r.service)) continue;
       mergeReplica(path, r);
     }
-  });
-
-  for (const entry of byServer.values()) {
-    entry.taking = !entry.draining && replicaStatus(entry.health) === "healthy";
   }
 
-  return { domains: loaded, byServer, meshOff };
+  for (const entry of byServer.values()) {
+    // A replica that is draining or non-healthy on any domain is not taking traffic overall.
+    if (entry.draining || replicaStatus(entry.health) !== "healthy") {
+      entry.taking = false;
+    }
+  }
+
+  return {
+    hasFleetDomains,
+    domains: loaded,
+    byServer,
+    meshOff,
+    isError: hasFleetDomains && read.isError,
+    isFetching: read.isFetching,
+    refetch: () => void read.refetch(),
+  };
 }
 
 /** Summary bar above the replicas list when the app has fleet domains: how many take traffic, and Traffic path. */
@@ -155,7 +206,23 @@ export function ReplicasTrafficBar({
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const sheet = useChangeSheet();
   const transport = useTransport();
-  if (traffic.domains.length === 0) return null;
+
+  if (traffic.domains.length === 0) {
+    if (!traffic.isError || !traffic.hasFleetDomains) return null;
+    return (
+      <div className="replicas-traffic-bar">
+        <div className="replicas-traffic-error" aria-live="polite">
+          <Icon name="alert" size={14} />
+          <span>
+            <Trans>Could not read fleet traffic.</Trans>
+          </span>
+          <Button variant="ghost" size="sm" loading={traffic.isFetching} onClick={traffic.refetch}>
+            <Trans>Try again</Trans>
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   const total = replicaServerIds.length;
   const taking = replicaServerIds.filter((id) => !awayIds.has(id) && traffic.byServer.get(id)?.taking).length;
@@ -168,6 +235,17 @@ export function ReplicasTrafficBar({
 
   return (
     <div className="replicas-traffic-bar">
+      {traffic.isError ? (
+        <div className="replicas-traffic-error" aria-live="polite">
+          <Icon name="alert" size={14} />
+          <span>
+            <Trans>Could not refresh fleet traffic. These states may be out of date.</Trans>
+          </span>
+          <Button variant="ghost" size="sm" loading={traffic.isFetching} onClick={traffic.refetch}>
+            <Trans>Try again</Trans>
+          </Button>
+        </div>
+      ) : null}
       <div className="replicas-traffic-summary">
         <StatusBadge status={status} label={label} labelIsState />
         <span className="replicas-traffic-domains">
@@ -218,8 +296,14 @@ export function ReplicaTrafficLine({
 }) {
   const { t } = useLingui();
   const serverProblemOf = useServerProblem();
+  const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
+  const sheet = useChangeSheet();
+  const transport = useTransport();
 
   if (!hasFleetDomains) return null;
+
+  const planMesh = () =>
+    sheet.open({ kind: "plan", make: () => createClient(ChangeService, transport).planServerMesh({}) });
 
   // A server that's down or waiting for its agent takes no traffic, with its shared fix right beside it.
   if (away) {
@@ -281,8 +365,29 @@ export function ReplicaTrafficLine({
           ))}
           {traffic.alone ? (
             <span className="replicas-traffic-note">
-              <Trans>Own server only</Trans>
+              <Trans>Its own server alone reaches it</Trans>
             </span>
+          ) : null}
+        </span>
+      );
+    }
+    if (replicaStatus(traffic.health) === "healthy") {
+      return (
+        <span className="replicas-traffic-state">
+          <Trans>Not taking traffic</Trans>
+          {traffic.alone || traffic.unreachableByMesh ? (
+            <span className="replicas-traffic-note">
+              <Trans>Its own server alone reaches it</Trans>
+            </span>
+          ) : traffic.blockedByIngress ? (
+            <span className="replicas-traffic-note">
+              <Trans>No ingress server can reach it</Trans>
+            </span>
+          ) : null}
+          {(traffic.alone || traffic.unreachableByMesh) && mayMesh.allowed ? (
+            <Button variant="secondary" size="sm" onClick={planMesh}>
+              <Trans>Set up private network</Trans>
+            </Button>
           ) : null}
         </span>
       );

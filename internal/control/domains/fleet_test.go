@@ -3,13 +3,30 @@
 package domains
 
 import (
+	"context"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"connectrpc.com/connect"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 // Serving a domain from every server takes the connected ones, and says of each
@@ -77,5 +94,282 @@ func TestAnIngressWaitingForItsAgentIsNotDown(t *testing.T) {
 		if got != c.want || message != c.message {
 			t.Errorf("%s: problem %v %q, want %v %q", c.name, got, message, c.want, c.message)
 		}
+	}
+}
+
+type fakeFleetBalancer struct {
+	server string
+	fn     func(ctx context.Context) (*agentv1.FleetStatusResult, error)
+}
+
+func (f *fakeFleetBalancer) BalancesFleet() bool { return true }
+func (f *fakeFleetBalancer) PutFleet(context.Context, *agentv1.PutFleetCall) (uint64, error) {
+	return 0, nil
+}
+
+func (f *fakeFleetBalancer) FleetStatus(ctx context.Context) (*agentv1.FleetStatusResult, error) {
+	return f.fn(ctx)
+}
+
+type fakeFleetAgents struct {
+	mu        sync.Mutex
+	calls     map[string]int
+	balancers map[string]func(ctx context.Context) (*agentv1.FleetStatusResult, error)
+}
+
+func (f *fakeFleetAgents) Connected() []string {
+	out := make([]string, 0, len(f.balancers))
+	for id := range f.balancers {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (f *fakeFleetAgents) Balancer(server string) (fleetingress.Balancer, bool) {
+	fn, ok := f.balancers[server]
+	if !ok {
+		return nil, false
+	}
+	return &fakeFleetBalancer{
+		server: server,
+		fn: func(ctx context.Context) (*agentv1.FleetStatusResult, error) {
+			f.mu.Lock()
+			f.calls[server]++
+			f.mu.Unlock()
+			return fn(ctx)
+		},
+	}, true
+}
+
+func (f *fakeFleetAgents) count(server string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[server]
+}
+
+// ListTrafficPaths reads routes once and asks each involved server's agent for
+// status once per call, even across several fleet domains; a down server or a
+// timed-out agent reads as unavailable without failing the rest, and callers
+// scoped to a project see only that project's domains (#1049).
+func TestListTrafficPathsBatchesServerStatusAndHandlesDownAndSlowAgents(t *testing.T) {
+	db, _ := storetest.Open(t, store.SQLite)
+	logger := slog.New(slog.DiscardHandler)
+	if _, err := revision.Setup(t.Context(), db, logger); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := db.Update(t.Context(), func(tx *store.Tx) error {
+		for _, srv := range []struct{ id, name string }{
+			{"srv_1", "web-1"},
+			{"srv_2", "web-2"},
+			{"srv_3", "web-3"},
+		} {
+			if err := tx.CreateServer(t.Context(), store.Server{ID: srv.id, Name: srv.name, CreatedAt: now, CertSerial: srv.id, CertNotAfter: now}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kinds := resource.NewRegistry(&dnsprovider.Type{}, &service.Driver{}, &route.Driver{})
+	e := revision.New(db, kinds, agents{}, secretstest.Keeper(db, kinds), logger)
+	apply := func(summary string, edits ...revision.Edit) {
+		t.Helper()
+		p, err := e.Propose(t.Context(), revision.Proposal{Summary: summary, Actor: "usr_test", Edits: edits})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Apply(t.Context(), p.Change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loadTree := func() scope.Tree {
+		var tr scope.Tree
+		if err := db.View(t.Context(), func(tx *store.Tx) (err error) {
+			tr, err = scope.Load(t.Context(), tx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	orgID := loadTree().Organization.ID
+	projA := loadTree().Projects[0].ID
+	envA := loadTree().Projects[0].Environments[0].ID
+
+	// Add a second project + environment to test project-scoped filtering.
+	apply("Add second project", revision.Edit{
+		Ref:  resource.Ref{Kind: scope.ProjectKind, Scope: orgID, Name: "other"},
+		Spec: &resourcev1.Project{},
+	})
+	var projB, envB string
+	for _, p := range loadTree().Projects {
+		if p.Name == "other" {
+			projB = p.ID
+		}
+	}
+	apply("Add other env", revision.Edit{
+		Ref:  resource.Ref{Kind: scope.EnvironmentKind, Scope: projB, Name: "prod"},
+		Spec: &resourcev1.Environment{},
+	})
+	for _, p := range loadTree().Projects {
+		if p.ID == projB {
+			envB = p.Environments[0].ID
+		}
+	}
+
+	svcEdit := func(env, name string, servers ...string) revision.Edit {
+		return revision.Edit{
+			Ref:     resource.Ref{Kind: service.Kind, Scope: env, Name: name},
+			Spec:    &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}},
+			Servers: servers,
+		}
+	}
+	fleetRouteEdit := func(env, name, domain, svc string, servers ...string) revision.Edit {
+		return revision.Edit{
+			Ref:     resource.Ref{Kind: route.Kind, Scope: env, Name: name},
+			Spec:    &resourcev1.Route{Domain: domain, Service: svc, Port: 80, Fleet: &resourcev1.RouteFleet{}},
+			Servers: servers,
+		}
+	}
+	plainRouteEdit := func(env, name, domain, svc, srv string) revision.Edit {
+		return revision.Edit{
+			Ref:     resource.Ref{Kind: route.Kind, Scope: env, Name: name},
+			Spec:    &resourcev1.Route{Domain: domain, Service: svc, Port: 80},
+			Servers: []string{srv},
+		}
+	}
+
+	apply("Create apps and routes",
+		revision.Edit{
+			Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cf"},
+			Spec: &resourcev1.DnsProvider{
+				Provider: "cloudflare",
+				ApiToken: "tok_test_1234567890",
+				Zones:    []string{"example.com"},
+				Projects: []string{projA, projB},
+			},
+		},
+		svcEdit(envA, "web", "srv_1", "srv_2"),
+		svcEdit(envA, "api", "srv_2"),
+		svcEdit(envB, "docs", "srv_1"),
+		fleetRouteEdit(envA, "r-shop", "shop.example.com", "web", "srv_1", "srv_2", "srv_3"),
+		fleetRouteEdit(envA, "r-blog", "blog.example.com", "web", "srv_1", "srv_2", "srv_3"),
+		fleetRouteEdit(envA, "r-api", "api.example.com", "api", "srv_1", "srv_2"),
+		plainRouteEdit(envA, "r-plain", "plain.example.com", "web", "srv_1"),
+		fleetRouteEdit(envB, "r-other", "other.example.com", "docs", "srv_1", "srv_2"),
+	)
+
+	fa := &fakeFleetAgents{
+		calls: map[string]int{},
+		balancers: map[string]func(ctx context.Context) (*agentv1.FleetStatusResult, error){
+			"srv_1": func(context.Context) (*agentv1.FleetStatusResult, error) {
+				return &agentv1.FleetStatusResult{
+					Upstreams: []*agentv1.FleetUpstreamStatus{
+						{Environment: envA, Name: "r-shop", ServerId: "srv_1", Sampled: 60},
+						{Environment: envA, Name: "r-shop", ServerId: "srv_2", Sampled: 40},
+						{Environment: envA, Name: "r-blog", ServerId: "srv_1", Sampled: 10},
+						{Environment: envA, Name: "r-api", ServerId: "srv_2", Sampled: 25},
+					},
+				}, nil
+			},
+			// srv_2 hangs until statusWait expires; it must not fail srv_1 or the RPC.
+			"srv_2": func(ctx context.Context) (*agentv1.FleetStatusResult, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		},
+	}
+
+	h := New(kinds, db, reports{}, nil, logger)
+	h.statusTimeout = 50 * time.Millisecond
+	h.Fleet = &fleetingress.View{
+		Keeper: &fleetingress.Keeper{Agents: fa},
+		Servers: func() []*dockwellv1.Server {
+			return []*dockwellv1.Server{
+				{Id: "srv_1", Name: "web-1", Connection: dockwellv1.Connection_CONNECTION_CONNECTED},
+				{Id: "srv_2", Name: "web-2", Connection: dockwellv1.Connection_CONNECTION_CONNECTED},
+				{Id: "srv_3", Name: "web-3", Connection: dockwellv1.Connection_CONNECTION_UNREACHABLE},
+			}
+		},
+	}
+
+	res, err := h.ListTrafficPaths(t.Context(), connect.NewRequest(&dockwellv1.ListTrafficPathsRequest{}))
+	if err != nil {
+		t.Fatalf("ListTrafficPaths failed: %v", err)
+	}
+	var gotDomains []string
+	byDomain := map[string]*dockwellv1.TrafficPath{}
+	for _, p := range res.Msg.GetPaths() {
+		gotDomains = append(gotDomains, p.GetDomain())
+		byDomain[p.GetDomain()] = p
+	}
+	wantDomains := []string{"api.example.com", "blog.example.com", "other.example.com", "shop.example.com"}
+	if !slices.Equal(gotDomains, wantDomains) {
+		t.Fatalf("domains = %v, want %v (plain.example.com must be excluded)", gotDomains, wantDomains)
+	}
+	// Crucial H3 invariant: exactly ONE Status call per connected server per request across all 4 fleet domains.
+	if fa.count("srv_1") != 1 || fa.count("srv_2") != 1 || fa.count("srv_3") != 0 {
+		t.Errorf("Status calls = srv_1:%d srv_2:%d srv_3:%d, want 1, 1, 0", fa.count("srv_1"), fa.count("srv_2"), fa.count("srv_3"))
+	}
+
+	shop := byDomain["shop.example.com"]
+	if shop.GetEnvironmentId() != envA {
+		t.Errorf("shop environment_id = %q, want %q", shop.GetEnvironmentId(), envA)
+	}
+	if len(shop.GetIngress()) != 3 {
+		t.Fatalf("shop ingress len = %d, want 3", len(shop.GetIngress()))
+	}
+	// srv_1 answered and carried 100% of sampled traffic; srv_2 timed out cleanly; srv_3 is down.
+	if !shop.GetIngress()[0].GetHealthy() || shop.GetIngress()[0].GetShare() != 1.0 {
+		t.Errorf("shop srv_1 ingress = %+v, want healthy with share 1.0", shop.GetIngress()[0])
+	}
+	if shop.GetIngress()[2].GetProblem() != dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_OFFLINE || !shop.GetIngress()[2].GetStale() {
+		t.Errorf("shop srv_3 ingress = %+v, want OFFLINE + stale", shop.GetIngress()[2])
+	}
+	// Replicas for shop got 0.6 and 0.4 from srv_1's upstream samples.
+	if len(shop.GetReplicas()) != 2 || shop.GetReplicas()[0].GetShare() != 0.6 || shop.GetReplicas()[1].GetShare() != 0.4 {
+		t.Errorf("shop replica shares = %+v, want 0.6 and 0.4", shop.GetReplicas())
+	}
+
+	// Filtering by environment + service returns only that service's fleet domains
+	// and does not query unrelated servers (srv_3 is not on api.example.com).
+	apiRes, err := h.ListTrafficPaths(t.Context(), connect.NewRequest(&dockwellv1.ListTrafficPathsRequest{
+		Environment: envA,
+		Service:     "api",
+	}))
+	if err != nil {
+		t.Fatalf("filtered ListTrafficPaths failed: %v", err)
+	}
+	if len(apiRes.Msg.GetPaths()) != 1 || apiRes.Msg.GetPaths()[0].GetDomain() != "api.example.com" {
+		t.Fatalf("filtered paths = %v, want [api.example.com]", apiRes.Msg.GetPaths())
+	}
+	if fa.count("srv_1") != 2 || fa.count("srv_2") != 2 {
+		t.Errorf("after filtered call, Status calls = srv_1:%d srv_2:%d, want 2, 2", fa.count("srv_1"), fa.count("srv_2"))
+	}
+
+	// Service without environment is invalid.
+	if _, err := h.ListTrafficPaths(t.Context(), connect.NewRequest(&dockwellv1.ListTrafficPathsRequest{Service: "api"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("service without env err = %v, want InvalidArgument", err)
+	}
+
+	// Project-scoped caller sees only their project's fleet domains.
+	projACtx := place.WithCaller(t.Context(), place.Caller{
+		UserID: "usr_viewer",
+		Grants: []store.Grant{{ProjectID: projA, Role: store.RoleViewer}},
+	})
+	scopedRes, err := h.ListTrafficPaths(projACtx, connect.NewRequest(&dockwellv1.ListTrafficPathsRequest{}))
+	if err != nil {
+		t.Fatalf("scoped ListTrafficPaths failed: %v", err)
+	}
+	var scopedDomains []string
+	for _, p := range scopedRes.Msg.GetPaths() {
+		scopedDomains = append(scopedDomains, p.GetDomain())
+	}
+	wantScoped := []string{"api.example.com", "blog.example.com", "shop.example.com"}
+	if !slices.Equal(scopedDomains, wantScoped) {
+		t.Errorf("scoped domains = %v, want %v", scopedDomains, wantScoped)
 	}
 }

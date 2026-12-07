@@ -2,6 +2,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   CertificateSchema,
   CertificateState,
@@ -69,6 +70,7 @@ function renderDomains(
     services: { listServices: () => ({ services: [anApp("web", "nginx:1.27")] }), ...extra.services },
     domains: {
       listDomains: () => ({ domains }),
+      listTrafficPaths: () => ({ paths: Object.values(traffic) }),
       getTrafficPath: ({ domain }) => ({ path: traffic[domain] }),
       ...extra.domains,
     },
@@ -80,10 +82,15 @@ describe("Domains fleet serving view (E4)", () => {
   const web2 = aServer({ id: "srv_2", name: "web-2", connection: Connection.CONNECTED });
   const web3 = aServer({ id: "srv_3", name: "web-3", connection: Connection.CONNECTED });
 
-  it("shows serving servers, entry method, Ingress side panel, and opens Traffic path directly", async () => {
+  it("shows serving servers, entry method, Ingress side panel, batches paths into one RPC, and opens Traffic path", async () => {
     const user = userEvent.setup();
-    const path = create(TrafficPathSchema, {
+    const listPaths = vi.fn(() => ({ paths: [path1, path2] }));
+    const getPath = vi.fn(({ domain }: { domain: string }) => ({
+      path: domain === "shop.example.com" ? path1 : path2,
+    }));
+    const path1 = create(TrafficPathSchema, {
       domain: "shop.example.com",
+      environmentId: ENV,
       mesh: true,
       balancing: TrafficBalancing.LEAST_CONNECTIONS,
       probeSeconds: 2,
@@ -103,6 +110,16 @@ describe("Domains fleet serving view (E4)", () => {
       ],
       routes: [{ service: "web", serviceId: "svc_web", environment: "production", project: "default" }],
     });
+    const path2 = create(TrafficPathSchema, {
+      domain: "blog.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+        { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.5 },
+      ],
+      routes: [{ service: "web", serviceId: "svc_web", environment: "production", project: "default" }],
+    });
 
     renderDomains(
       [web1, web2],
@@ -111,8 +128,13 @@ describe("Domains fleet serving view (E4)", () => {
           { id: "srv_1", name: "web-1" },
           { id: "srv_2", name: "web-2" },
         ]),
+        aFleetDomain("blog.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_2", name: "web-2" },
+        ]),
       ],
-      { "shop.example.com": path },
+      { "shop.example.com": path1, "blog.example.com": path2 },
+      { domains: { listTrafficPaths: listPaths, getTrafficPath: getPath } },
     );
 
     const row = await screen.findByRole("row", { name: /shop\.example\.com/ });
@@ -121,12 +143,101 @@ describe("Domains fleet serving view (E4)", () => {
     expect(within(row).getByText("web-2")).toBeVisible();
     expect(within(row).getByText(/Cloudflare, proxied/)).toBeVisible();
 
+    // H3: both fleet domains loaded via ONE ListTrafficPaths RPC, zero per-domain GetTrafficPath calls on mount.
+    expect(listPaths).toHaveBeenCalledTimes(1);
+    expect(getPath).not.toHaveBeenCalled();
+
     const ingressPanel = screen.getByRole("region", { name: "Ingress" });
     expect(within(ingressPanel).getByText("2 of 2 serving")).toBeVisible();
     expect(within(ingressPanel).getByRole("link", { name: "web-1" })).toHaveAttribute("href", "/servers/srv_1");
 
     await user.click(within(row).getByRole("button", { name: "Traffic path" }));
     expect(await screen.findByRole("dialog", { name: "Traffic path" })).toBeVisible();
+  });
+
+  it("counts REMOTES_CLOSED and partial-serving servers as serving with degraded status and problem count (H2, L2)", async () => {
+    const path1 = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        {
+          serverId: "srv_1",
+          serverName: "web-1",
+          healthy: true,
+          problem: TrafficProblem.REMOTES_CLOSED,
+          share: 0.5,
+        },
+        {
+          serverId: "srv_2",
+          serverName: "web-2",
+          healthy: true,
+          problem: TrafficProblem.REMOTES_CLOSED,
+          share: 0.5,
+        },
+      ],
+    });
+
+    const { unmount } = renderDomains(
+      [web1, web2],
+      [
+        aFleetDomain("shop.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_2", name: "web-2" },
+        ]),
+      ],
+      { "shop.example.com": path1 },
+    );
+
+    const row = await screen.findByRole("row", { name: /shop\.example\.com/ });
+    await within(row).findByText("2 of 2 serving");
+    // L2: same words as TrafficPath.tsx on both the row and the Ingress panel.
+    expect(within(row).getAllByText("It can't reach replicas on other servers")).toHaveLength(2);
+
+    const ingressPanel = screen.getByRole("region", { name: "Ingress" });
+    const summaryBadge = within(ingressPanel).getByText("2 of 2 serving").closest(".dw-status");
+    expect(summaryBadge).toHaveClass("dw-tone-warning");
+    expect(within(ingressPanel).getByText("2 with problems")).toBeVisible();
+    unmount();
+
+    // Also verify a server serving 1 of 2 domains still counts as serving (with degraded panel status and down row glyph).
+    const pA = create(TrafficPathSchema, {
+      domain: "a.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+        { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.5 },
+      ],
+    });
+    const pB = create(TrafficPathSchema, {
+      domain: "b.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: false, problem: TrafficProblem.NOT_SERVING },
+        { serverId: "srv_2", serverName: "web-2", healthy: true, share: 1 },
+      ],
+    });
+    renderDomains(
+      [web1, web2],
+      [
+        aFleetDomain("a.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_2", name: "web-2" },
+        ]),
+        aFleetDomain("b.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_2", name: "web-2" },
+        ]),
+      ],
+      { "a.example.com": pA, "b.example.com": pB },
+    );
+    const panel2 = await screen.findByRole("region", { name: "Ingress" });
+    const badge2 = (await within(panel2).findByText("2 of 2 serving")).closest(".dw-status");
+    expect(badge2).toHaveClass("dw-tone-warning");
+    expect(within(panel2).getByText("1 with a problem")).toBeVisible();
+    expect(within(panel2).getByText("1 of 2")).toBeVisible();
   });
 
   it("shows local-only fallback, withdrawn DNS records, and private network off with Set up private network", async () => {
@@ -142,6 +253,7 @@ describe("Domains fleet serving view (E4)", () => {
     });
     const path = create(TrafficPathSchema, {
       domain: "api.example.com",
+      environmentId: ENV,
       mesh: false,
       entry: {
         provider: "cloudflare",
@@ -185,7 +297,7 @@ describe("Domains fleet serving view (E4)", () => {
     const row = await screen.findByRole("row", { name: /api\.example\.com/ });
     await within(row).findByText("2 of 2 serving");
     expect(within(row).getByText(/Direct DNS · 1 record out/)).toBeVisible();
-    expect(within(row).getByText("Own replicas only (can't reach other servers)")).toBeVisible();
+    expect(within(row).getByText("It can't reach replicas on other servers")).toBeVisible();
     expect(within(row).getByText("Private network off")).toBeVisible();
 
     await user.click(within(row).getByRole("button", { name: "Set up private network" }));
@@ -202,6 +314,7 @@ describe("Domains fleet serving view (E4)", () => {
     });
     const path = create(TrafficPathSchema, {
       domain: "app.example.com",
+      environmentId: ENV,
       mesh: true,
       ingress: [
         { serverId: "srv_1", serverName: "web-1", healthy: true, share: 1 },
@@ -226,20 +339,25 @@ describe("Domains fleet serving view (E4)", () => {
     expect(within(row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
   });
 
-  it("shows a server waiting for its agent and an awaited server with outdated agent action", async () => {
+  it("uses shared awaited words and offers ServerStateFixButton for a down awaited server on row and panel (M1, M4)", async () => {
     const waiting2 = aServer({ id: "srv_2", name: "web-2", connection: Connection.PENDING });
+    const down4 = aServer({ id: "srv_4", name: "web-4", connection: Connection.UNREACHABLE });
     const path = create(TrafficPathSchema, {
       domain: "wait.example.com",
+      environmentId: ENV,
       mesh: true,
       ingress: [
         { serverId: "srv_1", serverName: "web-1", healthy: true, share: 1 },
         { serverId: "srv_2", serverName: "web-2", healthy: false, problem: TrafficProblem.WAITING_AGENT },
       ],
-      awaiting: [{ serverId: "srv_3", serverName: "web-3", reason: TrafficAwaitedReason.OLD_AGENT }],
+      awaiting: [
+        { serverId: "srv_3", serverName: "web-3", reason: TrafficAwaitedReason.OLD_AGENT },
+        { serverId: "srv_4", serverName: "web-4", reason: TrafficAwaitedReason.DOWN },
+      ],
     });
 
     renderDomains(
-      [web1, waiting2, web3],
+      [web1, waiting2, web3, down4],
       [
         aFleetDomain("wait.example.com", [
           { id: "srv_1", name: "web-1" },
@@ -253,30 +371,145 @@ describe("Domains fleet serving view (E4)", () => {
     await within(row).findByText("1 of 2 serving");
     expect(within(row).getByText("Waiting for its agent")).toBeVisible();
     expect(within(row).getByRole("button", { name: "Copy the start command" })).toBeVisible();
-    expect(within(row).getByText("Outdated agent")).toBeVisible();
+    // M1: exact same awaited wording as TrafficPath.tsx.
+    expect(within(row).getByText("Back · its agent is too old to serve wait.example.com")).toBeVisible();
     expect(within(row).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
       "href",
       "/fleet-actions?servers=srv_3&action=upgrade",
     );
+    // M4: awaited down server web-4 gets its restart command button on BOTH row and Ingress panel.
+    expect(within(row).getByText("Down · added when it's back")).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+
+    const ingressPanel = screen.getByRole("region", { name: "Ingress" });
+    expect(within(ingressPanel).getByText("Down · added when it's back")).toBeVisible();
+    expect(within(ingressPanel).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
   });
 
-  it("shows No ingress server when a fleet domain has no ingress or awaiting servers, and works on a phone", async () => {
-    const emptyPath = create(TrafficPathSchema, { domain: "empty.example.com", mesh: true });
+  it("keeps the Ingress panel summed across all fleet domains even when the list is filtered (M5)", async () => {
+    const user = userEvent.setup();
+    const pathShop = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+        { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.5 },
+      ],
+    });
+    const pathBlog = create(TrafficPathSchema, {
+      domain: "blog.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+        { serverId: "srv_3", serverName: "web-3", healthy: true, share: 0.5 },
+      ],
+    });
+
+    renderDomains(
+      [web1, web2, web3],
+      [
+        aFleetDomain("shop.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_2", name: "web-2" },
+        ]),
+        aFleetDomain("blog.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_3", name: "web-3" },
+        ]),
+      ],
+      { "shop.example.com": pathShop, "blog.example.com": pathBlog },
+    );
+
+    await screen.findByRole("row", { name: /shop\.example\.com/ });
+    const search = screen.getByRole("searchbox", { name: /Filter domains/i });
+    await user.type(search, "shop");
+    await waitFor(() => expect(screen.queryByRole("row", { name: /blog\.example\.com/ })).toBeNull());
+
+    // Ingress panel still includes web-3 from blog.example.com and web-1's 2 of 2 count.
+    const ingressPanel = screen.getByRole("region", { name: "Ingress" });
+    expect(within(ingressPanel).getByText("3 of 3 serving")).toBeVisible();
+    expect(within(ingressPanel).getByRole("link", { name: "web-3" })).toBeVisible();
+  });
+
+  it("shows an error with Try again when reading fleet traffic fails, and recovers on retry (M3)", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    const path = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+        { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.5 },
+      ],
+    });
+    renderDomains(
+      [web1, web2],
+      [
+        aFleetDomain("shop.example.com", [
+          { id: "srv_1", name: "web-1" },
+          { id: "srv_2", name: "web-2" },
+        ]),
+      ],
+      { "shop.example.com": path },
+      {
+        domains: {
+          listTrafficPaths: () => {
+            if (fail) throw new ConnectError("agent unavailable", Code.Unavailable);
+            return { paths: [path] };
+          },
+        },
+      },
+    );
+
+    const ingressPanel = await screen.findByRole("region", { name: "Ingress" });
+    await within(ingressPanel).findByText("Could not read fleet traffic.");
+    fail = false;
+    await user.click(within(ingressPanel).getByRole("button", { name: "Try again" }));
+    await within(ingressPanel).findByText("2 of 2 serving");
+  });
+
+  it("offers Serve from every server for No ingress server, and works on a phone (L5)", async () => {
+    const user = userEvent.setup();
+    let plannedFleet = "";
+    const change = create(ChangeSchema, {
+      id: "chg_fleet",
+      state: ChangeState.PLANNED,
+      plan: {
+        summary: { change: 1 },
+        resources: [{ id: "rte_empty", resource: { kind: "route", name: "empty" }, action: PlanAction.UPDATE }],
+      },
+    });
+    const emptyPath = create(TrafficPathSchema, {
+      domain: "empty.example.com",
+      environmentId: ENV,
+      mesh: true,
+    });
     const { unmount } = renderDomains(
       [web1, web2],
       [aFleetDomain("empty.example.com", [{ id: "srv_1", name: "web-1" }])],
+      { "empty.example.com": emptyPath },
       {
-        "empty.example.com": emptyPath,
+        domains: {
+          planFleetDomain: (req) => {
+            plannedFleet = req.domain;
+            return { change };
+          },
+        },
       },
     );
     const row = await screen.findByRole("row", { name: /empty\.example\.com/ });
     await within(row).findByText("No ingress server");
+    await user.click(within(row).getByRole("button", { name: "Serve from every server" }));
+    expect(plannedFleet).toBe("empty.example.com");
     unmount();
 
     onPhone();
-    const user = userEvent.setup();
     const livePath = create(TrafficPathSchema, {
       domain: "mobile.example.com",
+      environmentId: ENV,
       mesh: true,
       ingress: [
         { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },

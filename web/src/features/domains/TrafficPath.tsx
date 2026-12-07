@@ -602,47 +602,88 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
   );
 }
 
+/** How an awaited server stands, shared across Traffic path, Domains rows, and the Ingress panel (#1049). */
+export interface AwaitedLook {
+  status: Status;
+  reason: string;
+  oldAgent: boolean;
+  meshOff: boolean;
+  fix?: ServerStateFix | undefined;
+}
+
+export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => AwaitedLook {
+  const { t } = useLingui();
+  const { servers } = useFleetView();
+  const stateOf = useServerState();
+  return (awaited, domain) => {
+    const away = awaited.reason === TrafficAwaitedReason.DOWN || awaited.reason === TrafficAwaitedReason.WAITING_AGENT;
+    const known = servers?.find((s) => s.id === awaited.serverId);
+    const state = away
+      ? stateOf(
+          known && known.connection !== Connection.CONNECTED
+            ? known
+            : {
+                name: awaited.serverName,
+                connection:
+                  awaited.reason === TrafficAwaitedReason.WAITING_AGENT ? Connection.PENDING : Connection.UNREACHABLE,
+              },
+        )
+      : undefined;
+    const status: Status =
+      awaited.reason === TrafficAwaitedReason.DOWN
+        ? "down"
+        : awaited.reason === TrafficAwaitedReason.WAITING_AGENT
+          ? "stopped"
+          : awaited.reason === TrafficAwaitedReason.READY
+            ? "deploying"
+            : "degraded";
+    const reason = (() => {
+      switch (awaited.reason) {
+        case TrafficAwaitedReason.DOWN:
+          return t`Down · added when it's back`;
+        case TrafficAwaitedReason.WAITING_AGENT:
+          return t`Waiting for its agent · added when it connects`;
+        case TrafficAwaitedReason.OLD_AGENT:
+          return domain ? t`Back · its agent is too old to serve ${domain}` : t`Back · its agent is too old`;
+        case TrafficAwaitedReason.NO_FLEET_ADDRESS:
+          return t`Back · its agent can't give replicas fleet addresses`;
+        case TrafficAwaitedReason.MESH_OFF:
+          return t`Back · its private network is off`;
+        case TrafficAwaitedReason.READY:
+          return t`Back · added within a minute`;
+        default:
+          return domain ? t`Not serving ${domain} yet` : t`Not serving yet`;
+      }
+    })();
+    return {
+      status,
+      reason,
+      oldAgent: awaited.reason === TrafficAwaitedReason.OLD_AGENT,
+      meshOff: awaited.reason === TrafficAwaitedReason.MESH_OFF,
+      fix: state?.fix,
+    };
+  };
+}
+
 /**
  * A server the plan left out, which the control plane adds once it's back and can serve the domain (ADR 0120), with
  * why it isn't added yet and the way to it (#1049's review, M4).
  */
 function AwaitedRow({ awaited, domain }: { awaited: TrafficAwaited; domain: string }) {
-  const { t } = useLingui();
+  const look = useAwaitedLook()(awaited, domain);
   const mayUpdate = useMayUpgradeAgents();
   const sheet = useChangeSheet();
   const transport = useTransport();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
-  const name = awaited.serverName;
-  const back = awaited.reason !== TrafficAwaitedReason.DOWN && awaited.reason !== TrafficAwaitedReason.WAITING_AGENT;
-  const why = (() => {
-    switch (awaited.reason) {
-      case TrafficAwaitedReason.DOWN:
-        return t`Down · added when it's back`;
-      case TrafficAwaitedReason.WAITING_AGENT:
-        return t`Waiting for its agent · added when it connects`;
-      case TrafficAwaitedReason.OLD_AGENT:
-        return t`Back · its agent is too old to serve ${domain}`;
-      case TrafficAwaitedReason.NO_FLEET_ADDRESS:
-        return t`Back · its agent can't give replicas fleet addresses`;
-      case TrafficAwaitedReason.MESH_OFF:
-        return t`Back · its private network is off`;
-      case TrafficAwaitedReason.READY:
-        return t`Back · added within a minute`;
-    }
-    return t`Not serving ${domain} yet`;
-  })();
   return (
     <li className="traffic-item traffic-awaited">
-      <StatusBadge
-        status={back ? "deploying" : awaited.reason === TrafficAwaitedReason.DOWN ? "down" : "stopped"}
-        label={<ServerName id={awaited.serverId} name={name} />}
-      />
-      <span className="traffic-reason">{why}</span>
-      {awaited.reason === TrafficAwaitedReason.OLD_AGENT && mayUpdate ? (
+      <StatusBadge status={look.status} label={<ServerName id={awaited.serverId} name={awaited.serverName} />} />
+      <span className="traffic-reason">{look.reason}</span>
+      {look.oldAgent && mayUpdate ? (
         <span className="traffic-actions">
           <UpgradeAgentLink serverIds={[awaited.serverId]} />
         </span>
-      ) : awaited.reason === TrafficAwaitedReason.MESH_OFF && mayMesh.allowed ? (
+      ) : look.meshOff && mayMesh.allowed ? (
         <span className="traffic-actions">
           <Button
             size="sm"
@@ -652,6 +693,10 @@ function AwaitedRow({ awaited, domain }: { awaited: TrafficAwaited; domain: stri
           >
             <Trans>Set up private network</Trans>
           </Button>
+        </span>
+      ) : look.fix ? (
+        <span className="traffic-actions">
+          <ServerStateFixButton state={look} />
         </span>
       ) : null}
     </li>

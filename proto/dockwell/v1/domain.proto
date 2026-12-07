@@ -214,6 +214,22 @@ service DomainService {
     option (google.api.http) = {get: "/v1/domains/{domain}/traffic"};
   }
 
+  // ListTrafficPaths says how requests travel for every fleet domain the caller
+  // may see, reading routes once and asking each involved server's agent for
+  // status once per call instead of once per domain.
+  rpc ListTrafficPaths(ListTrafficPathsRequest) returns (ListTrafficPathsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {
+      noun: "domains"
+      verb: "traffic-paths"
+    };
+    option (google.api.http) = {get: "/v1/domains/traffic"};
+  }
+
   // RenewCertificate requests an immediate certificate renewal for a domain,
   // respecting certificate authority rate limits. Refuses when renewal is not
   // yet due unless force is set, explaining why.
@@ -1116,6 +1132,22 @@ message GetTrafficPathResponse {
   TrafficPath path = 1;
 }
 
+// ListTrafficPathsRequest says which fleet domains' traffic paths to return.
+message ListTrafficPathsRequest {
+  // Only fleet domains with a route in this environment, by ID. Empty means
+  // every environment the caller may see.
+  string environment = 1;
+  // Only fleet domains with a route to this service, by name. It needs
+  // environment, as a service's name is unique only in its environment.
+  string service = 2;
+}
+
+// ListTrafficPathsResponse lists fleet domains' traffic paths.
+message ListTrafficPathsResponse {
+  // The fleet domains' traffic paths, sorted by domain name.
+  repeated TrafficPath paths = 1;
+}
+
 // TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
 // ingress, route and replica (ADR 0120).
 message TrafficPath {
@@ -1144,6 +1176,8 @@ message TrafficPath {
   // control plane adds once each is back and can serve it (ADR 0120), each with
   // why it isn't added yet. Numbered apart, as open work adds to this message.
   repeated TrafficAwaited awaiting = 650;
+  // The environment that holds the domain, by ID.
+  string environment_id = 651;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.

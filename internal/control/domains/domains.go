@@ -94,6 +94,8 @@ type Handler struct {
 	// Fleet is fleet ingress, for a domain served from every server (ADR 0120); nil
 	// serves none that way.
 	Fleet *fleetingress.View
+	// statusTimeout overrides statusWait in tests.
+	statusTimeout time.Duration
 
 	renewMu     sync.Mutex
 	renewLoaded bool

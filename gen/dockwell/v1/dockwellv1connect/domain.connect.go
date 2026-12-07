@@ -71,6 +71,9 @@ const (
 	// DomainServiceGetTrafficPathProcedure is the fully-qualified name of the DomainService's
 	// GetTrafficPath RPC.
 	DomainServiceGetTrafficPathProcedure = "/dockwell.v1.DomainService/GetTrafficPath"
+	// DomainServiceListTrafficPathsProcedure is the fully-qualified name of the DomainService's
+	// ListTrafficPaths RPC.
+	DomainServiceListTrafficPathsProcedure = "/dockwell.v1.DomainService/ListTrafficPaths"
 	// DomainServiceRenewCertificateProcedure is the fully-qualified name of the DomainService's
 	// RenewCertificate RPC.
 	DomainServiceRenewCertificateProcedure = "/dockwell.v1.DomainService/RenewCertificate"
@@ -147,6 +150,10 @@ type DomainServiceClient interface {
 	// requests, the routes, and the replicas behind them with their health and
 	// share. A domain on one server has none of this.
 	GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error)
+	// ListTrafficPaths says how requests travel for every fleet domain the caller
+	// may see, reading routes once and asking each involved server's agent for
+	// status once per call instead of once per domain.
+	ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -253,6 +260,13 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		listTrafficPaths: connect.NewClient[v1.ListTrafficPathsRequest, v1.ListTrafficPathsResponse](
+			httpClient,
+			baseURL+DomainServiceListTrafficPathsProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("ListTrafficPaths")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		renewCertificate: connect.NewClient[v1.RenewCertificateRequest, v1.RenewCertificateResponse](
 			httpClient,
 			baseURL+DomainServiceRenewCertificateProcedure,
@@ -288,6 +302,7 @@ type domainServiceClient struct {
 	checkSigninProvider  *connect.Client[v1.CheckSigninProviderRequest, v1.CheckSigninProviderResponse]
 	planFleetDomain      *connect.Client[v1.PlanFleetDomainRequest, v1.PlanFleetDomainResponse]
 	getTrafficPath       *connect.Client[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse]
+	listTrafficPaths     *connect.Client[v1.ListTrafficPathsRequest, v1.ListTrafficPathsResponse]
 	renewCertificate     *connect.Client[v1.RenewCertificateRequest, v1.RenewCertificateResponse]
 	setCustomCertificate *connect.Client[v1.SetCustomCertificateRequest, v1.SetCustomCertificateResponse]
 	downloadCertificate  *connect.Client[v1.DownloadCertificateRequest, v1.DownloadCertificateResponse]
@@ -351,6 +366,11 @@ func (c *domainServiceClient) PlanFleetDomain(ctx context.Context, req *connect.
 // GetTrafficPath calls dockwell.v1.DomainService.GetTrafficPath.
 func (c *domainServiceClient) GetTrafficPath(ctx context.Context, req *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error) {
 	return c.getTrafficPath.CallUnary(ctx, req)
+}
+
+// ListTrafficPaths calls dockwell.v1.DomainService.ListTrafficPaths.
+func (c *domainServiceClient) ListTrafficPaths(ctx context.Context, req *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error) {
+	return c.listTrafficPaths.CallUnary(ctx, req)
 }
 
 // RenewCertificate calls dockwell.v1.DomainService.RenewCertificate.
@@ -433,6 +453,10 @@ type DomainServiceHandler interface {
 	// requests, the routes, and the replicas behind them with their health and
 	// share. A domain on one server has none of this.
 	GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error)
+	// ListTrafficPaths says how requests travel for every fleet domain the caller
+	// may see, reading routes once and asking each involved server's agent for
+	// status once per call instead of once per domain.
+	ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -535,6 +559,13 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServiceListTrafficPathsHandler := connect.NewUnaryHandler(
+		DomainServiceListTrafficPathsProcedure,
+		svc.ListTrafficPaths,
+		connect.WithSchema(domainServiceMethods.ByName("ListTrafficPaths")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceRenewCertificateHandler := connect.NewUnaryHandler(
 		DomainServiceRenewCertificateProcedure,
 		svc.RenewCertificate,
@@ -579,6 +610,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServicePlanFleetDomainHandler.ServeHTTP(w, r)
 		case DomainServiceGetTrafficPathProcedure:
 			domainServiceGetTrafficPathHandler.ServeHTTP(w, r)
+		case DomainServiceListTrafficPathsProcedure:
+			domainServiceListTrafficPathsHandler.ServeHTTP(w, r)
 		case DomainServiceRenewCertificateProcedure:
 			domainServiceRenewCertificateHandler.ServeHTTP(w, r)
 		case DomainServiceSetCustomCertificateProcedure:
@@ -640,6 +673,10 @@ func (UnimplementedDomainServiceHandler) PlanFleetDomain(context.Context, *conne
 
 func (UnimplementedDomainServiceHandler) GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.GetTrafficPath is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.ListTrafficPaths is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResponse], error) {

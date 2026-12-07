@@ -90,7 +90,13 @@ import { useServicesWatch } from "../apps/ServicesLive";
 import { useDnsProviders } from "../dns/dns";
 import { CloudflarePanels } from "./CloudflarePanel";
 import { DnsReadsContext, useDnsOf, useDnsReads, useDnsReadsHere, useDnsWord } from "./dns";
-import { FleetIngressPanel, FleetServingRow, useFleetPaths } from "./FleetServing";
+import {
+  FleetIngressPanel,
+  type FleetPathsState,
+  FleetServingError,
+  FleetServingRow,
+  useFleetPaths,
+} from "./FleetServing";
 import { ManageNameContext, PublishedCell, PublishedNote, ZonesContext } from "./Published";
 import { TrafficPathSheet } from "./TrafficPath";
 
@@ -345,11 +351,10 @@ export function DomainsPage({
   const sortState = place.sort;
   const listed = sortedRows(rows, sortState, (r) => routeWhere(r.domain, r.route));
   const listPage = pagedRows(listed, place.page);
-  // Read live traffic paths for fleet domains on the visible page, so Domains shows how each is served (#1049, E4).
-  const fleetPaths = useFleetPaths(
-    listPage.rows.map((r) => r.domain),
-    fleet && read === "read",
-  );
+  // Read every fleet domain's traffic path in one batched RPC so both the visible rows
+  // and the side Ingress panel stay complete across filters and pages (#1049, E4).
+  const hasFleetDomains = (all ?? []).some((d) => d.fleet);
+  const fleetPaths = useFleetPaths(fleet && read === "read" && hasFleetDomains);
 
   const privateAt = privateId
     ? (all ?? [])
@@ -699,7 +704,7 @@ export function DomainsPage({
                 <div className={cx("domains-layout", atCloudflare && "is-wide")}>
                   <div className="domains-main">{body}</div>
                   <div className="domains-side">
-                    <FleetIngressPanel paths={fleetPaths} />
+                    <FleetIngressPanel fleetPaths={fleetPaths} hasFleetDomains={fleet && hasFleetDomains} />
                     <CloudflarePanels providers={providers} />
                     <Certificates standings={standings} />
                   </div>
@@ -1132,7 +1137,7 @@ function DomainsTable({
   rows: readonly Row[];
   read: DomainRead;
   fleet: boolean;
-  fleetPaths: ReadonlyMap<string, TrafficPath>;
+  fleetPaths: FleetPathsState;
   onTraffic: (domain: string) => void;
   environment: ((id: string) => string) | undefined;
   onMoveBehind: (row: Row) => void;
@@ -1165,8 +1170,15 @@ function DomainsTable({
           <Unserved row={row} />
           {row.first && fleet && row.domain.fleet && read === "read"
             ? (() => {
-                const path = fleetPaths.get(row.domain.name);
-                return path ? <FleetServingRow path={path} onTraffic={onTraffic} /> : null;
+                const path = fleetPaths.paths.get(row.domain.name);
+                if (path) {
+                  return <FleetServingRow path={path} environmentId={row.domain.environmentId} onTraffic={onTraffic} />;
+                }
+                return fleetPaths.isError ? (
+                  <div className="domains-fleet">
+                    <FleetServingError isFetching={fleetPaths.isFetching} onRetry={fleetPaths.refetch} />
+                  </div>
+                ) : null;
               })()
             : null}
           <RowNote row={row} read={read} onMoveBehind={onMoveBehind} />
@@ -1269,7 +1281,7 @@ function PhoneRows({
   rows: readonly Row[];
   read: DomainRead;
   fleet: boolean;
-  fleetPaths: ReadonlyMap<string, TrafficPath>;
+  fleetPaths: FleetPathsState;
   onTraffic: (domain: string) => void;
   environment: ((id: string) => string) | undefined;
   onMoveBehind: (row: Row) => void;
@@ -1284,7 +1296,10 @@ function PhoneRows({
           row={row}
           read={read}
           fleet={fleet}
-          fleetPath={row.first && fleet && row.domain.fleet ? fleetPaths.get(row.domain.name) : undefined}
+          fleetPath={row.first && fleet && row.domain.fleet ? fleetPaths.paths.get(row.domain.name) : undefined}
+          fleetPathsError={row.first && fleet && row.domain.fleet && fleetPaths.isError}
+          fleetPathsFetching={fleetPaths.isFetching}
+          onRetryFleetPaths={fleetPaths.refetch}
           onTraffic={onTraffic}
           environment={environment}
           onMoveBehind={onMoveBehind}
@@ -1301,6 +1316,9 @@ function PhoneRow({
   read,
   fleet,
   fleetPath,
+  fleetPathsError,
+  fleetPathsFetching,
+  onRetryFleetPaths,
   onTraffic,
   environment,
   onMoveBehind,
@@ -1311,6 +1329,9 @@ function PhoneRow({
   read: DomainRead;
   fleet: boolean;
   fleetPath: TrafficPath | undefined;
+  fleetPathsError?: boolean | undefined;
+  fleetPathsFetching?: boolean | undefined;
+  onRetryFleetPaths?: (() => void) | undefined;
   onTraffic: (domain: string) => void;
   environment: ((id: string) => string) | undefined;
   onMoveBehind: (row: Row) => void;
@@ -1387,7 +1408,15 @@ function PhoneRow({
       <PrivateFact domain={row.domain} route={row.route} open={row.open} />
       <Folded row={row} />
       <Unserved row={row} />
-      {fleetPath && read === "read" ? <FleetServingRow path={fleetPath} onTraffic={onTraffic} /> : null}
+      {read === "read" ? (
+        fleetPath ? (
+          <FleetServingRow path={fleetPath} environmentId={row.domain.environmentId} onTraffic={onTraffic} />
+        ) : fleetPathsError && onRetryFleetPaths ? (
+          <div className="domains-fleet">
+            <FleetServingError isFetching={fleetPathsFetching} onRetry={onRetryFleetPaths} />
+          </div>
+        ) : null
+      ) : null}
       <RowNote row={row} read={read} onMoveBehind={onMoveBehind} />
       {row.first ? <PublishedNote domain={row.domain} /> : null}
     </div>

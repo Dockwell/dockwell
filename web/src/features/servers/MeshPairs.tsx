@@ -54,6 +54,8 @@ export interface PairState {
   word: string;
   /** The end whose server is down or waiting for its agent, in the server list's words. */
   end?: { id: string; name: string; state: ServerState } | undefined;
+  /** True on a server's own page when this server itself is down or waiting while the peer is live. */
+  selfAway?: boolean | undefined;
   /** The relay whose agent a person has to update or reconnect, for a pair the relay keeps (relay_exit_blocked). */
   relay?: { id: string; state: ServerState | undefined } | undefined;
 }
@@ -102,22 +104,39 @@ export function usePairStates(forServerId?: string): (pair: MeshPair) => PairSta
   };
   return (pair) => {
     const peer = pair.peer;
-    // On one server's own page, check its peer first so a peer that's down still names itself even when both are away.
-    const ends =
-      forServerId !== undefined
-        ? pair.from.id === forServerId
-          ? [pair.to, pair.from]
-          : [pair.from, pair.to]
-        : [pair.to, pair.from];
-    for (const end of ends) {
-      const state = away(end.id);
-      if (state) {
+    // On one server's own page, only a peer that is itself away carries a Down/Waiting state on its row;
+    // when this server itself is down or waiting (already shown in the panel header), live peers render
+    // muted with their last reported path instead of borrowing this server's Down state (#1049).
+    if (forServerId !== undefined) {
+      const other = pair.from.id === forServerId ? pair.to : pair.from;
+      const peerAway = away(other.id);
+      if (peerAway) {
         return {
-          key: state.kind === "down" ? "down" : "waiting",
-          status: state.status,
-          word: state.word,
-          end: { id: end.id, name: end.name, state },
+          key: peerAway.kind === "down" ? "down" : "waiting",
+          status: peerAway.status,
+          word: peerAway.word,
+          end: { id: other.id, name: other.name, state: peerAway },
         };
+      }
+      if (away(forServerId)) {
+        return {
+          key: "not_connected",
+          status: "unknown",
+          word: "",
+          selfAway: true,
+        };
+      }
+    } else {
+      for (const end of [pair.to, pair.from]) {
+        const state = away(end.id);
+        if (state) {
+          return {
+            key: state.kind === "down" ? "down" : "waiting",
+            status: state.status,
+            word: state.word,
+            end: { id: end.id, name: end.name, state },
+          };
+        }
       }
     }
     const code = peer.reason?.code ?? "";
@@ -192,6 +211,7 @@ export function calmPair(pair: MeshPair, state: PairState): boolean {
 export function switchToReview(pair: MeshPair, state: PairState): boolean {
   return (
     pair.peer.pathSwitch !== undefined &&
+    !state.selfAway &&
     state.key !== "proving" &&
     state.key !== "down" &&
     state.key !== "waiting" &&
@@ -422,32 +442,29 @@ function MeshPairRow({
   const first = pair.from.name;
   const second = pair.to.name;
   const other = forServerId ? (pair.from.id === forServerId ? pair.to : pair.from) : undefined;
-  const selfAway = forServerId !== undefined && state.end?.id === forServerId;
+  const selfAway = state.selfAway === true;
   const planned = path(peer.plannedPath);
-  const note =
-    state.end !== undefined ? (
-      selfAway ? (
-        (state.end.state.heard ?? null)
-      ) : other ? (
-        (state.end.state.heard ?? null)
-      ) : (
-        <>
-          {state.end.name}
-          {state.end.state.heard ? ` · ${state.end.state.heard}` : null}
-        </>
-      )
-    ) : NOTE_HISTORY.has(state.key) ? (
-      history(peer, now)
-    ) : !peer.path && peer.plannedPath ? (
-      <Trans>Proposed path {planned}</Trans>
-    ) : null;
+  const note = selfAway ? null : state.end !== undefined ? (
+    other ? (
+      (state.end.state.heard ?? null)
+    ) : (
+      <>
+        {state.end.name}
+        {state.end.state.heard ? ` · ${state.end.state.heard}` : null}
+      </>
+    )
+  ) : NOTE_HISTORY.has(state.key) ? (
+    history(peer, now)
+  ) : !peer.path && peer.plannedPath ? (
+    <Trans>Proposed path {planned}</Trans>
+  ) : null;
   const pathSwitch = peer.pathSwitch;
   // Never mid-proof, whatever the row's word: a reviewed switch would end the proof (#1049's re-check, N6).
-  const switchable = pathSwitch !== undefined && !pair.proving && state.end === undefined;
-  const reason = state.end === undefined ? why(pair, state, now) : null;
+  const switchable = pathSwitch !== undefined && !pair.proving && state.end === undefined && !selfAway;
+  const reason = state.end === undefined && !selfAway ? why(pair, state, now) : null;
   const measured = useMeasured()(peer);
   return (
-    <li className="mesh-pair-row" data-state={state.key}>
+    <li className="mesh-pair-row" data-state={state.key} data-self-away={selfAway ? "true" : undefined}>
       <div className="mesh-pair-head">
         <button
           type="button"
@@ -475,7 +492,9 @@ function MeshPairRow({
           {peer.path ? path(peer.path) : null}
           {relay ? <span className="mesh-pair-via"> {t`via ${relay}`}</span> : null}
         </span>
-        <StatusBadge status={state.status} label={state.word} labelIsState className="mesh-pair-state" />
+        {!selfAway ? (
+          <StatusBadge status={state.status} label={state.word} labelIsState className="mesh-pair-state" />
+        ) : null}
         {note ? <span className="mesh-pair-note">{note}</span> : null}
       </div>
       {reason ? <p className="mesh-pair-why">{reason}</p> : null}

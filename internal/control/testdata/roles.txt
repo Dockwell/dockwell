@@ -201,6 +201,7 @@ DomainService.ListCertificates                       read         viewer     vie
 DomainService.ListDnsProviders                       read         viewer     viewer     named
 DomainService.ListDomains                            read         viewer     viewer     project
 DomainService.ListSigninProviders                    read         viewer     viewer     named
+DomainService.ListTrafficPaths                       read         viewer     viewer     project
 DomainService.PlanFleetDomain                        plan         developer  developer  project
 DomainService.PlanTestAddress                        plan         developer  developer  project
 DomainService.PreviewTestAddress                     read         developer  developer  project

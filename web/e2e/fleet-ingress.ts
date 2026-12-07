@@ -140,8 +140,10 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     route.fulfill({ status: 200, contentType: "application/proto", body });
   const listDomains = /\/dockwell\.v1\.DomainService\/ListDomains(\?|$)/;
   const traffic = /\/dockwell\.v1\.DomainService\/GetTrafficPath(\?|$)/;
+  const listTraffic = /\/dockwell\.v1\.DomainService\/ListTrafficPaths(\?|$)/;
   await page.route(listDomains, (route) => answer(domains(app, env, replicas))(route));
   await page.route(traffic, (route) => answer(trafficPath(app, service.id, replicas, phase))(route));
+  await page.route(listTraffic, (route) => answer(trafficPath(app, service.id, replicas, phase))(route));
   try {
     step("fleet ingress: a domain served from every server reaches the replicas on all three");
     await atWidth(page, { width: 1440, height: 900 });
@@ -155,7 +157,10 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await ingressSide.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
     await row.getByRole("button", { name: `Actions for ${DOMAIN}` }).click();
     await page.getByRole("menuitem", { name: "Serve from one server" }).waitFor();
-    await page.keyboard.press("Escape");
+    await page.getByRole("menuitem", { name: "Traffic path" }).click();
+    const fromMenu = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+    await fromMenu.getByRole("listitem", { name: "Ingress" }).waitFor({ timeout: SEEN_WITHIN });
+    await fromMenu.getByRole("button", { name: "Close" }).click();
     await row.getByRole("button", { name: "Traffic path" }).click();
     const sheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
     const ingress = sheet.getByRole("listitem", { name: "Ingress" });
@@ -262,5 +267,6 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
   } finally {
     await page.unroute(listDomains);
     await page.unroute(traffic);
+    await page.unroute(listTraffic);
   }
 }

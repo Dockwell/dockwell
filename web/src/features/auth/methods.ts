@@ -239,6 +239,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DomainService.checkSigninProvider": "may",
   "DomainService.listDomains": "read",
   "DomainService.getTrafficPath": "read",
+  "DomainService.listTrafficPaths": "read",
   "DomainService.planFleetDomain": "may",
   "DomainService.planTestAddress": "may",
   "DomainService.previewTestAddress": "may",

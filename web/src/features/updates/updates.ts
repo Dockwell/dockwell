@@ -12,6 +12,8 @@ import {
 } from "@dockwell/api";
 import type { QueryClient } from "@tanstack/react-query";
 
+import { compareVersions, isRelease, splitVersion } from "../../lib/versions";
+
 /**
  * How often an open page asks again while the server's agent reads its updates, and
  * otherwise. Asking is cheap, as the control plane answers from what it read until
@@ -139,8 +141,6 @@ export function upgradeCommand(m: PackageManager | undefined): string {
   }
   return "";
 }
-
-import { compareVersions, isRelease, splitVersion } from "../../lib/versions";
 
 export { compareVersions, isRelease, splitVersion };
 

@@ -250,8 +250,73 @@ describe("ServerMeshPanel (E3)", () => {
 
     const downCard = await screen.findByRole("region", { name: "Private network" });
     await within(downCard).findByText("10.111.255.1");
-    expect(within(downCard).getAllByText("Down").length).toBeGreaterThanOrEqual(1);
+    // H1: panel summary shows Down + Last heard, while live peer rows (web-2, web-3) do NOT inherit Down or Last heard.
+    expect(within(downCard).getAllByText("Down")).toHaveLength(1);
+    expect(within(downCard).getAllByText("Last heard 3 min ago")).toHaveLength(1);
+    const peerList = within(downCard).getByRole("list", { name: "Each peer" });
+    const web2Row = within(peerList).getByRole("button", { name: "web-2" }).closest("li") as HTMLElement;
+    expect(web2Row).toHaveTextContent("web-2");
+    expect(web2Row).toHaveTextContent("Public IPv4");
+    expect(web2Row).not.toHaveTextContent("Down");
+    expect(web2Row).not.toHaveTextContent("Last heard");
     expect(within(downCard).queryByRole("button", { name: "Copy the restart command" })).toBeNull();
+  });
+
+  it("still marks a down peer with its own Down state and fix when both this server and the peer are away (H1, L1)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+    const downSelf = aServer({
+      id: "srv_1",
+      name: "web-1",
+      connection: Connection.UNREACHABLE,
+      lastSeenTime: timestampFromDate(new Date(NOW.getTime() - 3 * 60_000)),
+    });
+    const downPeer = aServer({
+      id: "srv_2",
+      name: "web-2",
+      connection: Connection.UNREACHABLE,
+      lastSeenTime: timestampFromDate(new Date(NOW.getTime() - 9 * 60_000)),
+    });
+    renderPanel(downSelf, [downSelf, downPeer, web3], {
+      servers: [
+        {
+          serverId: "srv_1",
+          name: "web-1",
+          address: "10.111.255.1",
+          state: "running",
+          peers: [
+            { serverId: "srv_2", name: "web-2", running: false, path: "public_ipv4" },
+            { serverId: "srv_3", name: "web-3", running: true, path: "public_ipv4" },
+          ],
+        },
+        {
+          serverId: "srv_2",
+          name: "web-2",
+          address: "10.111.255.2",
+          state: "running",
+          peers: [{ serverId: "srv_1", name: "web-1", running: false, path: "public_ipv4" }],
+        },
+        {
+          serverId: "srv_3",
+          name: "web-3",
+          address: "10.111.255.3",
+          state: "running",
+          peers: [{ serverId: "srv_1", name: "web-1", running: false, path: "public_ipv4" }],
+        },
+      ],
+    });
+
+    const card = await screen.findByRole("region", { name: "Private network" });
+    await within(card).findByText("10.111.255.1");
+    const peerList = within(card).getByRole("list", { name: "Each peer" });
+    const web2Row = within(peerList).getByRole("button", { name: "web-2" }).closest("li") as HTMLElement;
+    const web3Row = within(peerList).getByRole("button", { name: "web-3" }).closest("li") as HTMLElement;
+    // Peer web-2 is itself down: shows its own Down badge, its own Last heard (9 min), and restart fix.
+    expect(within(web2Row).getByText("Down")).toBeVisible();
+    expect(within(web2Row).getByText("Last heard 9 min ago")).toBeVisible();
+    expect(within(web2Row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+    // Peer web-3 is live: does NOT show Down or Last heard.
+    expect(web3Row).not.toHaveTextContent("Down");
+    expect(web3Row).not.toHaveTextContent("Last heard");
   });
 
   it("shows Waiting for its agent when this server or a peer has never connected", async () => {

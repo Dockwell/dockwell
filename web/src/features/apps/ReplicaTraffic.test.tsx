@@ -2,6 +2,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   CertificateSchema,
   CertificateState,
@@ -16,6 +17,7 @@ import {
   HealthState,
   PlanAction,
   TrafficPathSchema,
+  TrafficProblem,
   type WatchServersResponse,
 } from "@dockwell/api";
 import { screen, within } from "@testing-library/react";
@@ -39,25 +41,26 @@ const issued = create(CertificateSchema, {
 
 const web = anApp("web", "nginx:1.27");
 
-function fleetDomain(name = "shop.example.com") {
+function fleetDomain(
+  name = "shop.example.com",
+  servers: { id: string; name: string }[] = [
+    { id: SERVER, name: "hz-1" },
+    { id: "srv_2", name: "hz-2" },
+  ],
+) {
   return create(DomainSchema, {
     name,
     environmentId: "env_prod",
     url: `https://${name}`,
     fleet: true,
-    routes: [{ id: "rte_shop", name: "shop", service: "web", port: 80 }],
-    servers: [
+    routes: [{ id: `rte_${name}`, name: name.replace(/\./g, "-"), service: "web", port: 80 }],
+    servers: servers.map((s) =>
       create(DomainServerSchema, {
-        serverId: SERVER,
-        serverName: "hz-1",
+        serverId: s.id,
+        serverName: s.name,
         status: create(DomainStatusSchema, { domain: name, certificate: issued }),
       }),
-      create(DomainServerSchema, {
-        serverId: "srv_2",
-        serverName: "hz-2",
-        status: create(DomainStatusSchema, { domain: name, certificate: issued }),
-      }),
-    ],
+    ),
   });
 }
 
@@ -94,6 +97,7 @@ function renderApp(
     },
     domains: {
       listDomains: () => ({ domains }),
+      listTrafficPaths: () => ({ paths: Object.values(traffic) }),
       getTrafficPath: ({ domain }) => ({ path: traffic[domain] }),
       ...extra.domains,
     },
@@ -105,10 +109,13 @@ describe("an app's replicas' traffic state (E5)", () => {
   const hz2 = aServer({ id: "srv_2", name: "hz-2" });
   const hz3 = aServer({ id: "srv_3", name: "hz-3" });
 
-  it("shows healthy replicas taking traffic with shares, opens Traffic path, and marks fleet domains on What runs", async () => {
+  it("shows healthy replicas taking traffic with shares, batches paths, opens Traffic path, and marks Every server only when all servers serve (H3, M2)", async () => {
     const user = userEvent.setup();
+    const listPaths = vi.fn(() => ({ paths: [path] }));
+    const getPath = vi.fn(() => ({ path }));
     const path = create(TrafficPathSchema, {
       domain: "shop.example.com",
+      environmentId: "env_prod",
       mesh: true,
       ingress: [
         { serverId: SERVER, serverName: "hz-1", healthy: true, share: 0.5 },
@@ -135,22 +142,166 @@ describe("an app's replicas' traffic state (E5)", () => {
       ],
     });
 
-    renderApp([hz1, hz2], [SERVER, "srv_2"], [fleetDomain()], { "shop.example.com": path });
+    const { unmount } = renderApp(
+      [hz1, hz2],
+      [SERVER, "srv_2"],
+      [fleetDomain()],
+      { "shop.example.com": path },
+      { domains: { listTrafficPaths: listPaths, getTrafficPath: getPath } },
+    );
 
     const replicas = await screen.findByRole("region", { name: "Replicas" });
     await within(replicas).findByText("2 of 2 taking traffic");
     expect(within(replicas).getAllByText("Taking traffic")).toHaveLength(2);
     expect(replicas).toHaveTextContent(/60% of shop\.example\.com/);
     expect(replicas).toHaveTextContent(/40% of shop\.example\.com/);
+    expect(listPaths).toHaveBeenCalledTimes(1);
+    expect(getPath).not.toHaveBeenCalled();
 
-    // Domain row in What runs shows Every server and a Traffic path button.
+    // All 2 of 2 fleet servers are in domain.servers -> shows Every server.
     const runs = screen.getByRole("region", { name: "What runs" });
     expect(within(runs).getByText("Every server")).toBeVisible();
     await user.click(within(runs).getByRole("button", { name: "Traffic path" }));
     expect(await screen.findByRole("dialog", { name: "Traffic path" })).toBeVisible();
+    unmount();
+
+    // M2: on a 3-server fleet where only 2 servers are in domain.servers (hz-3 is awaited/not placed),
+    // What runs names the servers ("On hz-1, hz-2") instead of claiming "Every server".
+    renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain("shop.example.com")], { "shop.example.com": path });
+    const runsPartial = await screen.findByRole("region", { name: "What runs" });
+    await within(runsPartial).findByText("hz-1, hz-2");
+    expect(within(runsPartial).queryByText("Every server")).toBeNull();
   });
 
-  it("shows draining, failing health check, unreachable fallback, private network off, and fleet address fixes", async () => {
+  it("marks a healthy unreachable non-ingress replica, REMOTES_CLOSED-only, and fleet-address-broken replica as Not taking traffic (H4, L2)", async () => {
+    const user = userEvent.setup();
+    let plannedMesh = false;
+    const change = create(ChangeSchema, {
+      id: "chg_mesh",
+      state: ChangeState.PLANNED,
+      plan: {
+        summary: { change: 1 },
+        resources: [{ id: "mesh", resource: { kind: "fleet.mesh", name: "mesh" }, action: PlanAction.UPDATE }],
+      },
+    });
+    // Case 1: hz-1 is ingress + healthy replica; hz-3 is NOT ingress and unreachable over mesh (mesh: true, reachable: false).
+    const unreachablePath = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [{ serverId: SERVER, serverName: "hz-1", healthy: true, share: 1 }],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 1,
+          reachable: true,
+        },
+        {
+          service: "web",
+          serverId: "srv_3",
+          serverName: "hz-3",
+          health: HealthState.HEALTHY,
+          share: 0,
+          reachable: false,
+        },
+      ],
+    });
+
+    const { unmount } = renderApp(
+      [hz1, hz3],
+      [SERVER, "srv_3"],
+      [fleetDomain("shop.example.com", [{ id: SERVER, name: "hz-1" }])],
+      { "shop.example.com": unreachablePath },
+      {
+        changes: {
+          planServerMesh: () => {
+            plannedMesh = true;
+            return { change };
+          },
+        },
+      },
+    );
+
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText("1 of 2 taking traffic");
+    expect(within(replicas).getAllByText("Taking traffic")).toHaveLength(1);
+    expect(within(replicas).getByText("Not taking traffic")).toBeVisible();
+    expect(within(replicas).getByText("Its own server alone reaches it")).toBeVisible();
+    await user.click(within(replicas).getByRole("button", { name: "Set up private network" }));
+    expect(plannedMesh).toBe(true);
+    unmount();
+
+    // Case 2: every ingress is REMOTES_CLOSED, and hz-2 is not ingress -> hz-2 is Not taking traffic.
+    // Case 3: hz-3 is not ingress and has a fleet address problem -> hz-3 is Not taking traffic.
+    const blockedPath = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [
+        {
+          serverId: SERVER,
+          serverName: "hz-1",
+          healthy: true,
+          problem: TrafficProblem.REMOTES_CLOSED,
+          share: 1,
+        },
+      ],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 1,
+          reachable: true,
+        },
+        {
+          service: "web",
+          serverId: "srv_2",
+          serverName: "hz-2",
+          health: HealthState.HEALTHY,
+          share: 0,
+          reachable: true,
+        },
+        {
+          service: "web",
+          serverId: "srv_3",
+          serverName: "hz-3",
+          health: HealthState.HEALTHY,
+          share: 0,
+          reachable: true,
+          fleetAddressProblem: "range conflict",
+          fleetAddressReason: FleetAddressReason.RANGE_CONFLICT,
+          rangeConflict: {
+            range: "10.233.255.192/26",
+            kind: FleetRangeConflictKind.DOCKER_NETWORK,
+            name: "dw_old",
+            networkId: "net_1",
+            leased: true,
+          },
+        },
+      ],
+    });
+    renderApp(
+      [hz1, hz2, hz3],
+      [SERVER, "srv_2", "srv_3"],
+      [fleetDomain("shop.example.com", [{ id: SERVER, name: "hz-1" }])],
+      { "shop.example.com": blockedPath },
+    );
+    const replicas2 = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas2).findByText("1 of 3 taking traffic");
+    expect(within(replicas2).getAllByText("Taking traffic")).toHaveLength(1);
+    expect(within(replicas2).getAllByText("Not taking traffic")).toHaveLength(2);
+    expect(within(replicas2).getByText("No ingress server can reach it")).toBeVisible();
+    expect(within(replicas2).getByRole("button", { name: "Move network" })).toBeVisible();
+  });
+
+  it("shows draining, failing health check, local-ingress fallback, private network off, and fleet address fixes", async () => {
     const user = userEvent.setup();
     let plannedMesh = false;
     const change = create(ChangeSchema, {
@@ -163,7 +314,12 @@ describe("an app's replicas' traffic state (E5)", () => {
     });
     const path = create(TrafficPathSchema, {
       domain: "shop.example.com",
+      environmentId: "env_prod",
       mesh: false,
+      ingress: [
+        { serverId: SERVER, serverName: "hz-1", healthy: true, share: 0 },
+        { serverId: "srv_3", serverName: "hz-3", healthy: true, share: 1 },
+      ],
       routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
       replicas: [
         {
@@ -239,7 +395,9 @@ describe("an app's replicas' traffic state (E5)", () => {
     const waiting3 = aServer({ id: "srv_3", name: "hz-3", connection: Connection.PENDING });
     const path = create(TrafficPathSchema, {
       domain: "shop.example.com",
+      environmentId: "env_prod",
       mesh: true,
+      ingress: [{ serverId: SERVER, serverName: "hz-1", healthy: true, share: 1 }],
       routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
       replicas: [
         {
@@ -266,9 +424,63 @@ describe("an app's replicas' traffic state (E5)", () => {
     expect(within(replicas).getByRole("button", { name: "Copy the start command" })).toBeVisible();
   });
 
+  it("shows an error with Try again when reading fleet traffic fails, and recovers on retry (M3)", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    const path = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [
+        { serverId: SERVER, serverName: "hz-1", healthy: true, share: 0.5 },
+        { serverId: "srv_2", serverName: "hz-2", healthy: true, share: 0.5 },
+      ],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 0.5,
+          reachable: true,
+        },
+        {
+          service: "web",
+          serverId: "srv_2",
+          serverName: "hz-2",
+          health: HealthState.HEALTHY,
+          share: 0.5,
+          reachable: true,
+        },
+      ],
+    });
+    renderApp(
+      [hz1, hz2],
+      [SERVER, "srv_2"],
+      [fleetDomain()],
+      { "shop.example.com": path },
+      {
+        domains: {
+          listTrafficPaths: () => {
+            if (fail) throw new ConnectError("agent unavailable", Code.Unavailable);
+            return { paths: [path] };
+          },
+        },
+      },
+    );
+
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText("Could not read fleet traffic.");
+    fail = false;
+    await user.click(within(replicas).getByRole("button", { name: "Try again" }));
+    await within(replicas).findByText("2 of 2 taking traffic");
+  });
+
   it("shows Not taking traffic yet when a fleet domain has no replicas listed, and nothing when no fleet domains exist", async () => {
     const emptyPath = create(TrafficPathSchema, {
       domain: "shop.example.com",
+      environmentId: "env_prod",
       mesh: true,
       routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
       replicas: [],

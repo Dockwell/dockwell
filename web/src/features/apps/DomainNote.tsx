@@ -132,10 +132,16 @@ export function DomainFacts({
   const [status, word] = useDomainState(domain, look, silent, read);
   const port = route?.hostPort || route?.port;
   const { servers } = useFleetView();
-  // With one server, there's only one it can be; a fleet domain runs on every server.
+  // With one server, there's only one it can be; show "Every server" only when every fleet server actually serves it.
   const fleet = (servers?.length ?? 0) > 1;
-  const everywhere = fleet && domain.fleet;
-  const held = fleet && !everywhere ? domain.servers.map((server) => server.serverName).join(", ") : "";
+  const serverIds = new Set(domain.servers.map((server) => server.serverId));
+  const everywhere =
+    fleet && domain.fleet && servers !== undefined && servers.length > 0 && servers.every((s) => serverIds.has(s.id));
+  const heldCount =
+    fleet && !everywhere && domain.servers.length > 3 && servers !== undefined
+      ? { serving: domain.servers.length, total: servers.length }
+      : undefined;
+  const held = fleet && !everywhere && !heldCount ? domain.servers.map((server) => server.serverName).join(", ") : "";
   return (
     <span className="domain-facts">
       <StatusBadge status={status} label={word} labelIsState />
@@ -149,6 +155,12 @@ export function DomainFacts({
       {everywhere ? (
         <span className="domain-held">
           <Trans>Every server</Trans>
+        </span>
+      ) : heldCount ? (
+        <span className="domain-held">
+          <Trans>
+            {heldCount.serving} of {heldCount.total} servers
+          </Trans>
         </span>
       ) : held ? (
         <span className="domain-held">

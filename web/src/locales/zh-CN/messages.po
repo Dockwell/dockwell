@@ -6609,6 +6609,11 @@ msgstr "正在等待服务器"
 msgid "port {hostPort} on the server"
 msgstr "服务器上的端口 {hostPort}"
 
+#. placeholder {0}: heldCount.serving
+#. placeholder {1}: heldCount.total
+msgid "{0} of {1} servers"
+msgstr "{0} / {1} 台服务器"
+
 msgid "{days, plural, one {Valid for # day} other {Valid for # days}}"
 msgstr "{days, plural, other {有效期还有 # 天}}"
 
@@ -8105,6 +8110,12 @@ msgstr "你"
 msgid "{kept}, not available to this project"
 msgstr "{kept}，这个项目不可用"
 
+msgid "Could not read fleet traffic."
+msgstr "无法读取服务器群流量。"
+
+msgid "Could not refresh fleet traffic. These states may be out of date."
+msgstr "无法刷新服务器群流量。以下状态可能已过期。"
+
 msgid "Draining"
 msgstr "正在排空"
 
@@ -8116,6 +8127,12 @@ msgstr "未接入流量 · 健康检查失败"
 
 msgid "Held out · starting"
 msgstr "未接入流量 · 正在启动"
+
+msgid "Its own server alone reaches it"
+msgstr "只有它所在的服务器能访问它"
+
+msgid "No ingress server can reach it"
+msgstr "没有任何入口服务器可以访问它"
 
 msgid "No replica taking traffic"
 msgstr "没有副本在接收流量"
@@ -8132,9 +8149,6 @@ msgstr "未接收流量 · 未运行"
 msgid "Open the traffic path of {domain}"
 msgstr "打开 {domain} 的流量路径"
 
-msgid "Own server only"
-msgstr "仅本机可达"
-
 msgid "Private network is off, so each server sends only to its own replicas."
 msgstr "私有网络已关闭，因此每台服务器只将流量发往自己的副本。"
 
@@ -8149,7 +8163,7 @@ msgstr "流量状态未知"
 
 #. placeholder {0}: percent(share)
 msgid "{0} of <0>{domain}</0>"
-msgstr "<0>{domain}</0> 的 {0}"
+msgstr "占 <0>{domain}</0> 的 {0}"
 
 msgid "{taking} of {total} taking traffic"
 msgstr "{total} 个中有 {taking} 个正在接收流量"
@@ -21566,20 +21580,11 @@ msgstr "{days, plural, other {# 天后}}"
 msgid "+{extraServing} more"
 msgstr "另有 {extraServing} 台"
 
-msgid "Added within a minute"
-msgstr "一分钟内加入"
-
-msgid "Can't give replicas fleet addresses"
-msgstr "无法为副本分配集群地址"
-
 msgid "Cloudflare, proxied"
 msgstr "Cloudflare，已代理"
 
 msgid "Direct DNS"
 msgstr "直接 DNS"
-
-msgid "Down · added when it's back"
-msgstr "已宕机 · 恢复后自动加入"
 
 msgid "Each server serves its own replicas"
 msgstr "每台服务器仅提供自己的副本"
@@ -21599,15 +21604,6 @@ msgstr "手动 DNS"
 msgid "No ingress server"
 msgstr "没有入口服务器"
 
-msgid "Not serving yet"
-msgstr "尚未提供服务"
-
-msgid "Outdated agent"
-msgstr "代理已过时"
-
-msgid "Own replicas only (can't reach other servers)"
-msgstr "仅本机副本（无法连接其他服务器）"
-
 msgid "Private network off"
 msgstr "私有网络已关闭"
 
@@ -21617,12 +21613,6 @@ msgstr "{0} 需要关注的服务器"
 
 msgid "Through a tunnel"
 msgstr "通过隧道"
-
-msgid "Waiting for its agent"
-msgstr "等待代理连接"
-
-msgid "Waiting for its agent · added when it connects"
-msgstr "正在等待代理连接 · 连接后自动加入"
 
 #. placeholder {0}: awaiting.length
 msgid "{0, plural, one {# server waiting} other {# servers waiting}}"
@@ -21639,9 +21629,13 @@ msgstr "{0} / {1}"
 msgid "{0} of {1} serving"
 msgstr "{1} 台中有 {0} 台在提供服务"
 
+msgid "{problems, plural, one {# with a problem} other {# with problems}}"
+msgstr "{problems, plural, one {# 台存在问题} other {# 台存在问题}}"
+
+#. placeholder {0}: path.ingress.length
 #. placeholder {0}: rows.length
-msgid "{healthy} of {0} serving"
-msgstr "{0} 台中有 {healthy} 台在提供服务"
+msgid "{serving} of {0} serving"
+msgstr "{0} 台中有 {serving} 台在提供服务"
 
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, other {# 条记录已移出}}"
@@ -21712,6 +21706,9 @@ msgstr "已恢复 · 一分钟内自动加入"
 msgid "Back · its agent can't give replicas fleet addresses"
 msgstr "已恢复 · 它的代理无法为副本分配集群地址"
 
+msgid "Back · its agent is too old"
+msgstr "已恢复 · 它的代理版本过旧"
+
 msgid "Back · its agent is too old to serve {domain}"
 msgstr "已恢复 · 它的代理过旧，无法提供 {domain}"
 
@@ -21747,6 +21744,9 @@ msgstr "复制地址"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
 
+msgid "Down · added when it's back"
+msgstr "已宕机 · 恢复后自动加入"
+
 msgid "Each server sends to its own replicas"
 msgstr "每台服务器只发往自己的副本"
 
@@ -21765,11 +21765,11 @@ msgstr "它没有用该域名的证书响应"
 msgid "Its agent is outdated, so it doesn't serve the domain"
 msgstr "它的代理已过时，因此不提供这个域名"
 
-msgid "Its own server alone reaches it"
-msgstr "只有它所在的服务器能访问它"
-
 msgid "Method"
 msgstr "方法"
+
+msgid "Not serving yet"
+msgstr "尚未提供服务"
 
 msgid "Not serving {domain} yet"
 msgstr "尚未提供 {domain}"
@@ -21817,6 +21817,9 @@ msgstr "这台服务器没有用这个域名的证书响应"
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的 agent 已过时，因此不提供这个域名"
 
+msgid "Waiting for its agent · added when it connects"
+msgstr "正在等待代理连接 · 连接后自动加入"
+
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
 msgstr "网站 · {0}"
@@ -21842,10 +21845,6 @@ msgstr "{attention, plural, other {# 个需要关注}}"
 #. placeholder {0}: replicas.length
 msgid "{replicasHealthy} of {0} healthy"
 msgstr "{0} 个中有 {replicasHealthy} 个正常"
-
-#. placeholder {0}: path.ingress.length
-msgid "{serving} of {0} serving"
-msgstr "{0} 台中有 {serving} 台在提供服务"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"
@@ -28126,6 +28125,9 @@ msgstr "{service} 挂载了它服务器上的 {what}"
 msgid "{service} runs {what}, which keeps its data on its server"
 msgstr "{service} 运行 {what}，其数据保存在它的服务器上"
 
+msgid "Waiting for its agent"
+msgstr "等待代理连接"
+
 msgid "up {uptime}"
 msgstr "已运行 {uptime}"
 
@@ -28133,7 +28135,7 @@ msgid "Copy the start command"
 msgstr "复制启动命令"
 
 msgid "Last heard {seen}"
-msgstr "最后一次收到于{seen}"
+msgstr "最后一次收到于 {seen}"
 
 msgid "Start command copied"
 msgstr "已复制启动命令"

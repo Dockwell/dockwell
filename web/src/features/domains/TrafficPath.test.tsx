@@ -938,10 +938,11 @@ describe("a fleet domain's traffic path", () => {
       domains: { getTrafficPath: () => ({ path: waits }) },
     });
     const ingress = await screen.findByRole("listitem", { name: "Ingress" });
-    expect(within(ingress).getByText("Down · added when it's back")).toBeInTheDocument();
-    expect(within(ingress).getByText("Back · its agent is too old to serve app.example.com")).toBeInTheDocument();
-    expect(within(ingress).getByText("Back · its private network is off")).toBeInTheDocument();
-    expect(within(ingress).getByRole("button", { name: "Set up private network" })).toBeInTheDocument();
+    expect(within(ingress).getByText("Down · added when it's back")).toBeVisible();
+    expect(within(ingress).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+    expect(within(ingress).getByText("Back · its agent is too old to serve app.example.com")).toBeVisible();
+    expect(within(ingress).getByText("Back · its private network is off")).toBeVisible();
+    expect(within(ingress).getByRole("button", { name: "Set up private network" })).toBeVisible();
   });
 
   it("links a website route to the website rather than its internal web service (M1)", async () => {

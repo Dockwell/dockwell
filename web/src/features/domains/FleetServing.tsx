@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient } from "@connectrpc/connect";
-import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
-  type Domain,
   DomainService,
   type TrafficAwaited,
   TrafficAwaitedReason,
@@ -12,46 +11,96 @@ import {
   type TrafficPath,
   TrafficProblem,
 } from "@dockwell/api";
-import { Button, Panel, type Status, StatusBadge } from "@dockwell/ui";
+import { Button, Icon, Panel, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useQueries } from "@tanstack/react-query";
-import type { MouseEvent } from "react";
+import { type MouseEvent, useMemo } from "react";
 
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { ServerStateFixButton } from "../servers/serverState";
 import { RefLink } from "../shell/RefLink";
-import { useIngressLook } from "./TrafficPath";
+import { type AwaitedLook, useAwaitedLook, useIngressLook } from "./TrafficPath";
 import "./FleetServing.css";
 
-/** How often loaded fleet domains' traffic paths refresh while Domains is open. */
-const REFRESH_MS = 15_000;
+/** How long a Domains page's batched traffic-path read stays fresh before a manual refresh or re-entry. */
+const STALE_MS = 60_000;
 
 /** How many serving server names a domain row spells out before counting the rest. */
 const NAMES_SHOWN = 3;
 
+/** Live fleet traffic paths across the install, with error and retry state (#1049, E4). */
+export interface FleetPathsState {
+  paths: ReadonlyMap<string, TrafficPath>;
+  isError: boolean;
+  isFetching: boolean;
+  refetch: () => void;
+}
+
 /**
- * Reads the live TrafficPath for each visible fleet domain on Domains (#1049, E4).
- * Returns a map keyed by domain name; domains whose path hasn't arrived or can't be
- * read are simply omitted so rows stay calm until data arrives.
+ * Reads every visible fleet domain's TrafficPath in one batched RPC on mount (#1049, E4):
+ * no per-domain fan-out and no background polling while Domains sits open (opening a
+ * domain's Traffic path sheet polls that one domain every 15 s when live inspection is needed).
  */
-export function useFleetPaths(domains: readonly Domain[], enabled: boolean): ReadonlyMap<string, TrafficPath> {
-  const transport = useTransport();
-  const names = enabled ? [...new Set(domains.filter((d) => d.fleet).map((d) => d.name))] : [];
-  const reads = useQueries({
-    queries: names.map((domain) => ({
-      ...createQueryOptions(DomainService.method.getTrafficPath, { domain }, { transport }),
-      refetchInterval: REFRESH_MS,
-    })),
-  });
-  const map = new Map<string, TrafficPath>();
-  names.forEach((name, i) => {
-    const path = reads[i]?.data?.path;
-    if (path) map.set(name, path);
-  });
-  return map;
+export function useFleetPaths(enabled: boolean): FleetPathsState {
+  const read = useQuery(
+    DomainService.method.listTrafficPaths,
+    {},
+    {
+      enabled,
+      staleTime: STALE_MS,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const paths = useMemo(() => {
+    const map = new Map<string, TrafficPath>();
+    for (const path of read.data?.paths ?? []) {
+      map.set(path.domain, path);
+    }
+    return map;
+  }, [read.data]);
+  return {
+    paths,
+    isError: enabled && read.isError,
+    isFetching: read.isFetching,
+    refetch: () => void read.refetch(),
+  };
+}
+
+/** Inline error or stale notice when fleet traffic paths could not be read or refreshed. */
+export function FleetServingError({
+  stale,
+  isFetching,
+  onRetry,
+}: {
+  stale?: boolean | undefined;
+  isFetching?: boolean | undefined;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="domains-fleet-error" aria-live="polite">
+      <Icon name="alert" size={14} />
+      <span>
+        {stale ? (
+          <Trans>Could not refresh fleet traffic. These states may be out of date.</Trans>
+        ) : (
+          <Trans>Could not read fleet traffic.</Trans>
+        )}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        loading={isFetching}
+        onClick={(event: MouseEvent) => {
+          event.stopPropagation();
+          onRetry();
+        }}
+      >
+        <Trans>Try again</Trans>
+      </Button>
+    </div>
+  );
 }
 
 /** How traffic enters a fleet domain, in a few words. */
@@ -83,18 +132,36 @@ function useEntryWords(): (path: TrafficPath) => string {
  * which ingress servers are taking traffic, how traffic enters, any down, waiting,
  * awaited or local-fallback servers with their buttons, and a direct Traffic path trigger.
  */
-export function FleetServingRow({ path, onTraffic }: { path: TrafficPath; onTraffic: (domain: string) => void }) {
+export function FleetServingRow({
+  path,
+  environmentId,
+  onTraffic,
+}: {
+  path: TrafficPath;
+  environmentId?: string | undefined;
+  onTraffic: (domain: string) => void;
+}) {
   const { t } = useLingui();
   const entryWords = useEntryWords();
   const lookOf = useIngressLook();
+  const awaitedLookOf = useAwaitedLook();
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
+  const envScope = environmentId || path.environmentId;
+  const mayFleet = useMay()(DomainService.method.planFleetDomain, envScope ? { environment: envScope } : undefined);
   const sheet = useChangeSheet();
   const transport = useTransport();
 
   const planMesh = (event: MouseEvent) => {
     event.stopPropagation();
     sheet.open({ kind: "plan", make: () => createClient(ChangeService, transport).planServerMesh({}) });
+  };
+  const planFleet = (event: MouseEvent) => {
+    event.stopPropagation();
+    sheet.open({
+      kind: "plan",
+      make: () => createClient(DomainService, transport).planFleetDomain({ domain: path.domain, fleet: true }),
+    });
   };
 
   const ingress = path.ingress;
@@ -104,22 +171,21 @@ export function FleetServingRow({ path, onTraffic }: { path: TrafficPath; onTraf
   const notServing = ingress.filter((i) => !i.healthy);
   const meshOff = !path.mesh && ingress.length > 0;
   const entry = entryWords(path);
+  const noIngress = ingress.length === 0 && awaiting.length === 0;
 
-  const summaryStatus: Status =
-    ingress.length === 0 && awaiting.length === 0
-      ? "stopped"
-      : ingress.length > 0 && serving.length === 0
-        ? "down"
-        : notServing.length > 0 || remotesClosed.length > 0 || awaiting.length > 0 || meshOff
-          ? "degraded"
-          : "healthy";
+  const summaryStatus: Status = noIngress
+    ? "stopped"
+    : ingress.length > 0 && serving.length === 0
+      ? "down"
+      : notServing.length > 0 || remotesClosed.length > 0 || awaiting.length > 0 || meshOff
+        ? "degraded"
+        : "healthy";
 
-  const summaryLabel =
-    ingress.length === 0 && awaiting.length === 0
-      ? t`No ingress server`
-      : ingress.length === 0
-        ? plural(awaiting.length, { one: "# server waiting", other: "# servers waiting" })
-        : t`${serving.length} of ${ingress.length} serving`;
+  const summaryLabel = noIngress
+    ? t`No ingress server`
+    : ingress.length === 0
+      ? plural(awaiting.length, { one: "# server waiting", other: "# servers waiting" })
+      : t`${serving.length} of ${ingress.length} serving`;
 
   const shownServing = serving.slice(0, NAMES_SHOWN);
   const extraServing = serving.length - shownServing.length;
@@ -129,6 +195,11 @@ export function FleetServingRow({ path, onTraffic }: { path: TrafficPath; onTraf
     <div className="domains-fleet">
       <div className="domains-fleet-line">
         <StatusBadge status={summaryStatus} label={summaryLabel} labelIsState />
+        {noIngress && mayFleet.allowed ? (
+          <Button variant="secondary" size="sm" onClick={planFleet}>
+            <Trans>Serve from every server</Trans>
+          </Button>
+        ) : null}
         {shownServing.length > 0 ? (
           <span className="domains-fleet-servers">
             {shownServing.map((s, i) => (
@@ -161,27 +232,29 @@ export function FleetServingRow({ path, onTraffic }: { path: TrafficPath; onTraf
           {notServing.map((i) => (
             <IngressIssue key={i.serverId} ingress={i} look={lookOf(i)} mayUpdate={mayUpdate} />
           ))}
-          {remotesClosed.map((i) => (
-            <li key={`rc-${i.serverId}`} className="domains-fleet-issue">
-              <StatusBadge
-                status="degraded"
-                label={
-                  <code>
-                    <RefLink kind="server" id={i.serverId} look="plain">
-                      {i.serverName}
-                    </RefLink>
-                  </code>
-                }
-              />
-              <span className="domains-fleet-reason">
-                <Trans>Own replicas only (can't reach other servers)</Trans>
-              </span>
-            </li>
-          ))}
+          {remotesClosed.map((i) => {
+            const look = lookOf(i);
+            return (
+              <li key={`rc-${i.serverId}`} className="domains-fleet-issue">
+                <StatusBadge
+                  status={look.status}
+                  label={
+                    <code>
+                      <RefLink kind="server" id={i.serverId} look="plain">
+                        {i.serverName}
+                      </RefLink>
+                    </code>
+                  }
+                />
+                {look.reason ? <span className="domains-fleet-reason">{look.reason}</span> : null}
+              </li>
+            );
+          })}
           {awaiting.map((a) => (
             <AwaitedIssue
               key={`await-${a.serverId}`}
               awaited={a}
+              look={awaitedLookOf(a, path.domain)}
               mayUpdate={mayUpdate}
               mayMesh={mayMesh.allowed}
               onPlanMesh={planMesh}
@@ -239,46 +312,21 @@ function IngressIssue({
 
 function AwaitedIssue({
   awaited,
+  look,
   mayUpdate,
   mayMesh,
   onPlanMesh,
 }: {
   awaited: TrafficAwaited;
+  look: AwaitedLook;
   mayUpdate: boolean;
   mayMesh: boolean;
   onPlanMesh: (event: MouseEvent) => void;
 }) {
-  const { t } = useLingui();
-  const status: Status =
-    awaited.reason === TrafficAwaitedReason.DOWN
-      ? "down"
-      : awaited.reason === TrafficAwaitedReason.WAITING_AGENT
-        ? "stopped"
-        : awaited.reason === TrafficAwaitedReason.READY
-          ? "deploying"
-          : "degraded";
-  const reason = (() => {
-    switch (awaited.reason) {
-      case TrafficAwaitedReason.DOWN:
-        return t`Down · added when it's back`;
-      case TrafficAwaitedReason.WAITING_AGENT:
-        return t`Waiting for its agent · added when it connects`;
-      case TrafficAwaitedReason.OLD_AGENT:
-        return t`Outdated agent`;
-      case TrafficAwaitedReason.NO_FLEET_ADDRESS:
-        return t`Can't give replicas fleet addresses`;
-      case TrafficAwaitedReason.MESH_OFF:
-        return t`Private network is off`;
-      case TrafficAwaitedReason.READY:
-        return t`Added within a minute`;
-      default:
-        return t`Not serving yet`;
-    }
-  })();
   return (
     <li className="domains-fleet-issue">
       <StatusBadge
-        status={status}
+        status={look.status}
         label={
           <code>
             <RefLink kind="server" id={awaited.serverId} look="plain">
@@ -287,19 +335,21 @@ function AwaitedIssue({
           </code>
         }
       />
-      <span className="domains-fleet-reason">{reason}</span>
-      {awaited.reason === TrafficAwaitedReason.OLD_AGENT && mayUpdate ? (
+      <span className="domains-fleet-reason">{look.reason}</span>
+      {look.oldAgent && mayUpdate ? (
         <UpgradeAgentLink serverIds={[awaited.serverId]} />
-      ) : awaited.reason === TrafficAwaitedReason.MESH_OFF && mayMesh ? (
+      ) : look.meshOff && mayMesh ? (
         <Button variant="secondary" size="sm" onClick={onPlanMesh}>
           <Trans>Set up private network</Trans>
         </Button>
+      ) : look.fix ? (
+        <ServerStateFixButton state={look} size="sm" />
       ) : null}
     </li>
   );
 }
 
-/** One server's aggregate standing across every fleet domain on the page, for the side Ingress panel. */
+/** One server's aggregate standing across every fleet domain in the install, for the side Ingress panel. */
 interface IngressSummary {
   serverId: string;
   serverName: string;
@@ -324,18 +374,35 @@ const STATUS_SEVERITY: Record<Status, number> = {
 
 /**
  * The fleet Ingress panel beside the Domains list (as Domains-Fleet.dc.html has it):
- * every ingress server across the fleet domains, whether it's serving, down, waiting
- * or on a local fallback, with its action. Shown only when fleet domains are present.
+ * every ingress server across all fleet domains in the install, whether it's serving,
+ * down, waiting or on a local fallback, with its action. Shown only when fleet domains are present.
  */
-export function FleetIngressPanel({ paths }: { paths: ReadonlyMap<string, TrafficPath> }) {
+export function FleetIngressPanel({
+  fleetPaths,
+  hasFleetDomains = true,
+}: {
+  fleetPaths: FleetPathsState;
+  hasFleetDomains?: boolean | undefined;
+}) {
   const { t } = useLingui();
   const lookOf = useIngressLook();
+  const awaitedLookOf = useAwaitedLook();
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const sheet = useChangeSheet();
   const transport = useTransport();
 
-  if (paths.size === 0) return null;
+  const { paths, isError, isFetching, refetch } = fleetPaths;
+  if (!hasFleetDomains && paths.size === 0) return null;
+  if (paths.size === 0 && !isError) return null;
+
+  if (paths.size === 0 && isError) {
+    return (
+      <Panel className="domains-ingress" title={t`Ingress`}>
+        <FleetServingError isFetching={isFetching} onRetry={refetch} />
+      </Panel>
+    );
+  }
 
   const byServer = new Map<string, IngressSummary>();
   const ensure = (id: string, name: string): IngressSummary => {
@@ -373,33 +440,14 @@ export function FleetIngressPanel({ paths }: { paths: ReadonlyMap<string, Traffi
     }
     for (const awaited of path.awaiting) {
       const row = ensure(awaited.serverId, awaited.serverName);
-      const st: Status =
-        awaited.reason === TrafficAwaitedReason.DOWN
-          ? "down"
-          : awaited.reason === TrafficAwaitedReason.WAITING_AGENT
-            ? "stopped"
-            : awaited.reason === TrafficAwaitedReason.READY
-              ? "deploying"
-              : "degraded";
-      if (STATUS_SEVERITY[st] < STATUS_SEVERITY[row.status] || row.total === 0) {
-        row.status = st;
-        if (!row.note) {
-          row.note =
-            awaited.reason === TrafficAwaitedReason.DOWN
-              ? t`Down · added when it's back`
-              : awaited.reason === TrafficAwaitedReason.WAITING_AGENT
-                ? t`Waiting for its agent`
-                : awaited.reason === TrafficAwaitedReason.OLD_AGENT
-                  ? t`Outdated agent`
-                  : awaited.reason === TrafficAwaitedReason.MESH_OFF
-                    ? t`Private network is off`
-                    : awaited.reason === TrafficAwaitedReason.READY
-                      ? t`Added within a minute`
-                      : t`Not serving yet`;
-        }
+      const look = awaitedLookOf(awaited);
+      if (STATUS_SEVERITY[look.status] < STATUS_SEVERITY[row.status] || row.total === 0) {
+        row.status = look.status;
+        if (!row.note) row.note = look.reason;
       }
-      row.oldAgent ||= awaited.reason === TrafficAwaitedReason.OLD_AGENT;
-      row.meshOff ||= awaited.reason === TrafficAwaitedReason.MESH_OFF;
+      row.oldAgent ||= look.oldAgent;
+      row.meshOff ||= look.meshOff;
+      if (look.fix && !row.fix) row.fix = look.fix;
     }
   }
 
@@ -408,8 +456,11 @@ export function FleetIngressPanel({ paths }: { paths: ReadonlyMap<string, Traffi
   );
   if (rows.length === 0) return null;
 
-  const healthy = rows.filter((r) => r.status === "healthy").length;
-  const panelStatus: Status = healthy === rows.length ? "healthy" : healthy === 0 ? "down" : "degraded";
+  // A server counts as serving whenever it serves at least one fleet domain (including on REMOTES_CLOSED),
+  // while the panel status stays degraded if any row has a problem (#1049).
+  const serving = rows.filter((r) => r.serving > 0).length;
+  const problems = rows.filter((r) => r.status !== "healthy").length;
+  const panelStatus: Status = problems === 0 ? "healthy" : serving === 0 ? "down" : "degraded";
 
   const planMesh = () =>
     sheet.open({ kind: "plan", make: () => createClient(ChangeService, transport).planServerMesh({}) });
@@ -418,8 +469,18 @@ export function FleetIngressPanel({ paths }: { paths: ReadonlyMap<string, Traffi
     <Panel
       className="domains-ingress"
       title={t`Ingress`}
-      actions={<StatusBadge status={panelStatus} label={t`${healthy} of ${rows.length} serving`} labelIsState />}
+      actions={
+        <span className="domains-ingress-summary">
+          <StatusBadge status={panelStatus} label={t`${serving} of ${rows.length} serving`} labelIsState />
+          {problems > 0 && serving > 0 ? (
+            <span className="domains-ingress-problems">
+              {plural(problems, { one: "# with a problem", other: "# with problems" })}
+            </span>
+          ) : null}
+        </span>
+      }
     >
+      {isError ? <FleetServingError stale isFetching={isFetching} onRetry={refetch} /> : null}
       <ul className="domains-ingress-list">
         {rows.map((r) => (
           <li key={r.serverId} className="domains-ingress-row">
