@@ -11924,10 +11924,10 @@ msgid "· a change to how it runs is out"
 msgstr "· 它的运行方式有了变更"
 
 msgid "· recorded under {recordedCatalog}"
-msgstr "· 来源记录为 {recordedCatalog}"
+msgstr "· 来源记录为：{recordedCatalog}"
 
 msgid "· recorded under {recordedCatalog}, installed from {originalCatalog}"
-msgstr "· 来源记录为 {recordedCatalog}，安装自 {originalCatalog}"
+msgstr "· 来源记录为：{recordedCatalog}，安装自：{originalCatalog}"
 
 msgid "· withdrawn by its catalog, so it stays on {version} until a later release"
 msgstr "· 应用目录已撤回此版本，它会停留在 {version}，直到有更新的发布"
