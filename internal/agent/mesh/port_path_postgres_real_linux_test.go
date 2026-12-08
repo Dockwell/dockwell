@@ -38,6 +38,16 @@ import (
 // restart of B's Docker, an address taken from the database, and the database
 // made again.
 func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
+	// The helpers below fail the step that runs them, never the test around it,
+	// which can't fail from a step's goroutine.
+	cur := t
+	phase := func(name string, f func(t *testing.T)) {
+		t.Run(name, func(st *testing.T) {
+			cur = st
+			defer func() { cur = t }()
+			f(st)
+		})
+	}
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
 		t.Skip("set DOCKWELL_TEST_REAL_MESH=1 to run in Docker with NET_ADMIN")
 	}
@@ -46,15 +56,15 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		password = "a-password-for-blog"
 	)
 	run := func(name string, args ...string) string {
-		t.Helper()
+		cur.Helper()
 		out, err := exec.CommandContext(t.Context(), name, args...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+			cur.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
 	d := func(args ...string) string {
-		t.Helper()
+		cur.Helper()
 		return run("docker", args...)
 	}
 	wan := d("network", "create", "--subnet", "198.51.101.0/24", "dockwell-pg-test")
@@ -62,7 +72,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	// Each server is a Docker in a container, in the host's process namespace, so
 	// the process IDs its Docker gives are the host's, as the agent reads them.
 	node := func(ip string) dockerNode {
-		t.Helper()
+		cur.Helper()
 		top := t.TempDir()
 		c := d("run", "-d", "--network", wan, "--ip", ip, "--privileged", "--cgroupns=private", "--pid=host",
 			"--sysctl", "net.ipv4.ip_forward=1", "--entrypoint", "", "-v", top+":/dw", "-v", top+":"+top,
@@ -72,11 +82,11 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	}
 	a, b := node("198.51.101.10"), node("198.51.101.11")
 	in := func(n dockerNode, args ...string) string {
-		t.Helper()
+		cur.Helper()
 		return run("nsenter", append([]string{"-t", n.pid, "-n", "--"}, args...)...)
 	}
 	daemon := func(n dockerNode) {
-		t.Helper()
+		cur.Helper()
 		d("exec", "-d", n.id, "sh", "-ec",
 			`exec /usr/local/bin/dind dockerd --host=unix:///dw/docker.sock --pidfile=/dw/dockerd.pid --storage-driver=vfs --data-root "$1" >>/dw/dockerd.log 2>&1`,
 			"sh", filepath.Join(filepath.Dir(n.socket), "docker-data"))
@@ -86,7 +96,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 				return
 			} else if time.Now().After(until) {
 				logs, _ := os.ReadFile(filepath.Join(filepath.Dir(n.socket), "dockerd.log"))
-				t.Fatalf("nested Docker did not start: %v\n%s", err, logs)
+				cur.Fatalf("nested Docker did not start: %v\n%s", err, logs)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
@@ -96,7 +106,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		daemon(n)
 	}
 	on := func(n dockerNode, args ...string) string {
-		t.Helper()
+		cur.Helper()
 		return d(append([]string{"--host=unix://" + n.socket}, args...)...)
 	}
 	saved := filepath.Join(t.TempDir(), "postgres.tar")
@@ -114,7 +124,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		local, block := fleet.Server(hostRange, pool, uint32(i+1))
 		m := Manager{Dir: n.dir}
 		if err := m.loadKey(); err != nil {
-			t.Fatal(err)
+			cur.Fatal(err)
 		}
 		keys[i] = m.key.PublicKey()
 		n.d = &agentv1.MeshDesired{
@@ -123,15 +133,15 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		}
 	}
 	network := func(n dockerNode, scope string) (string, *agentv1.MeshNetwork) {
-		t.Helper()
+		cur.Helper()
 		client := docker.New(n.socket)
 		m := &Manager{Dir: n.dir, Docker: client, running: true, desired: n.d}
 		req := &docker.NetworkCreate{Name: docker.Project(scope) + "_default", Driver: "bridge"}
 		if err := m.ConfigureNetwork(t.Context(), req, docker.Project(scope)); err != nil {
-			t.Fatal(err)
+			cur.Fatal(err)
 		}
 		if _, err := client.CreateNetwork(t.Context(), req); err != nil {
-			t.Fatal(err)
+			cur.Fatal(err)
 		}
 		return req.Name, &agentv1.MeshNetwork{Scope: scope, Subnet: req.Labels[labelSubnet]}
 	}
@@ -160,7 +170,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		manager := &Manager{Docker: docker.New(n.socket)}
 		networks, err := manager.localNetworks(t.Context())
 		if err != nil {
-			t.Fatal(err)
+			cur.Fatal(err)
 		}
 		var bridges []string
 		for _, nw := range networks {
@@ -168,25 +178,25 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		}
 		base, err := (nftables.Table{DenyRest: true, DockerInterfaces: bridges}).Script()
 		if err != nil {
-			t.Fatal(err)
+			cur.Fatal(err)
 		}
 		cmd := exec.CommandContext(t.Context(), "nsenter", "-t", n.pid, "-n", "--", "nft", "-f", "-")
 		cmd.Stdin = strings.NewReader(base)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("load Dockwell's standard firewall: %v %s", err, out)
+			cur.Fatalf("load Dockwell's standard firewall: %v %s", err, out)
 		}
 	}
 	in(a, "sysctl", "-qw", "net.ipv4.conf.all.rp_filter=0", "net.ipv4.conf.default.rp_filter=0")
 	exe, err := os.Executable()
 	if err != nil {
-		t.Fatal(err)
+		cur.Fatal(err)
 	}
 	agentA := startPortAgent(t, "a", []string{"nsenter", "-t", a.pid, "-n", "--"}, exe, portAgentCase{Desired: a.d, Socket: a.socket, Dir: a.dir, Whole: true})
 	agentB := startPortAgent(t, "b", []string{"nsenter", "-t", b.pid, "-n", "--"}, exe, portAgentCase{Desired: b.d, Socket: b.socket, Dir: b.dir, Whole: true})
-	said := agentA.ask(t, "dns "+na)
+	said := agentA.ask(cur, "dns "+na)
 	resolvers, _, _ := strings.Cut(strings.TrimPrefix(said, "dns "), " ")
 	if !strings.HasPrefix(said, "dns ") || resolvers == "" {
-		t.Fatalf("the agent on A gives the app's network no resolver: %q", said)
+		cur.Fatalf("the agent on A gives the app's network no resolver: %q", said)
 	}
 	var dns []string
 	for _, r := range strings.Split(resolvers, ",") {
@@ -201,7 +211,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		}
 	}
 	startDatabase := func(service, addr, volume string) string {
-		t.Helper()
+		cur.Helper()
 		args := append([]string{
 			"run", "-d", "--restart=always", "--name", docker.ContainerName(docker.Project(dbEnv), service),
 			"--network", nb, "--ip", addr, "-e", "POSTGRES_PASSWORD=the-administrators", "-v", volume + ":/var/lib/postgresql/data",
@@ -215,13 +225,13 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	step := resource.Step{Ref: resource.Ref{Kind: database.UserKind, Scope: dbEnv, Name: "blog"}, Action: resource.ActionCreate}
 	if err := users.Apply(resource.WithValues(t.Context(), map[string]string{"PASSWORD": password}), step,
 		&resourcev1.DatabaseUser{Service: "shared-db", Password: "BLOG_DATABASE_PASSWORD"}); err != nil {
-		t.Fatalf("B's agent making the app's user: %v", err)
+		cur.Fatalf("B's agent making the app's user: %v", err)
 	}
 
 	// The app's reader and a container beside it that doesn't read the link, each
 	// with psql, on A's bridge for the app's environment.
 	app := func(service string) string {
-		t.Helper()
+		cur.Helper()
 		args := append([]string{
 			"run", "-d", "--name", docker.ContainerName(docker.Project(appEnv), service),
 			"--network", na, "--entrypoint", "sleep",
@@ -238,7 +248,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		return strings.TrimSpace(out.String()), err
 	}
 	signsIn := func(container, host string, within time.Duration) {
-		t.Helper()
+		cur.Helper()
 		var said string
 		for until := time.Now().Add(within); ; {
 			got, err := signIn(container, host)
@@ -247,48 +257,48 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 			}
 			said = got
 			if time.Now().After(until) {
-				t.Fatalf("%s can't sign in at %s: %s", container[:12], host, said)
+				cur.Fatalf("%s can't sign in at %s: %s", container[:12], host, said)
 			}
 			time.Sleep(time.Second)
 		}
 	}
 	refused := func(container, host string) {
-		t.Helper()
+		cur.Helper()
 		if got, err := signIn(container, host); err == nil {
-			t.Fatalf("%s signed in at %s: %s", container[:12], host, got)
+			cur.Fatalf("%s signed in at %s: %s", container[:12], host, got)
 		}
 	}
 	state := func(agent *portAgent, want func(*agentv1.MeshPortPathState) bool, within time.Duration) *agentv1.MeshPortPathState {
-		t.Helper()
+		cur.Helper()
 		var last []*agentv1.MeshPortPathState
 		for until := time.Now().Add(within); ; {
-			last = agent.states(t)
+			last = agent.states(cur)
 			for _, s := range last {
 				if s.GetKey() == path.GetKey() && want(s) {
 					return s
 				}
 			}
 			if time.Now().After(until) {
-				t.Fatalf("no state came as asked: %v", last)
+				cur.Fatalf("no state came as asked: %v", last)
 			}
 			time.Sleep(time.Second)
 		}
 	}
 	running := func(container string) {
-		t.Helper()
+		cur.Helper()
 		if got := on(b, "inspect", "-f", "{{.State.Running}}", container); got != "true" {
-			t.Fatalf("%s isn't running: %s", container[:12], got)
+			cur.Fatalf("%s isn't running: %s", container[:12], got)
 		}
 	}
 	addressOf := func(container string) string {
-		t.Helper()
+		cur.Helper()
 		return on(b, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container)
 	}
 
-	t.Run("a reader signs in by the private name", func(t *testing.T) {
+	phase("a reader signs in by the private name", func(t *testing.T) {
 		signsIn(reader, name, 2*time.Minute)
 	})
-	t.Run("a non-reader neither finds nor reaches it", func(t *testing.T) {
+	phase("a non-reader neither finds nor reaches it", func(t *testing.T) {
 		got, err := signIn(worker, name)
 		if err == nil || !strings.Contains(got, "could not translate host name") {
 			t.Fatalf("the private name answered a non-reader: %v %s", err, got)
@@ -296,14 +306,14 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		refused(worker, dbAddr)
 		refused(reader, otherAddr)
 	})
-	t.Run("the check reports a round trip", func(t *testing.T) {
+	phase("the check reports a round trip", func(t *testing.T) {
 		s := state(agentA, func(s *agentv1.MeshPortPathState) bool { return s.GetOk() && s.GetRttMicros() > 0 }, 30*time.Second)
 		if s.GetReaders() != 1 {
 			t.Fatalf("A's check counts %d readers", s.GetReaders())
 		}
 		state(agentB, func(s *agentv1.MeshPortPathState) bool { return s.GetOk() && s.GetBound() }, 30*time.Second)
 	})
-	t.Run("two databases on one bridge after Docker restarts", func(t *testing.T) {
+	phase("two databases on one bridge after Docker restarts", func(t *testing.T) {
 		pidFile := filepath.Join(filepath.Dir(b.socket), "dockerd.pid")
 		pid, err := os.ReadFile(pidFile)
 		if err != nil {
@@ -341,7 +351,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		running(sharedDB)
 		running(otherDB)
 	})
-	t.Run("an address taken from the database is reported and nothing is stopped", func(t *testing.T) {
+	phase("an address taken from the database is reported and nothing is stopped", func(t *testing.T) {
 		on(b, "stop", sharedDB)
 		args := append([]string{"run", "-d", "--name", "squatter", "--network", nb, "--ip", dbAddr, "-e", "POSTGRES_PASSWORD=the-administrators"},
 			labels(dbEnv, "squatter")...)
@@ -359,7 +369,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		on(b, "start", sharedDB)
 		signsIn(reader, name, 2*time.Minute)
 	})
-	t.Run("the database made again keeps its address and the app reconnects", func(t *testing.T) {
+	phase("the database made again keeps its address and the app reconnects", func(t *testing.T) {
 		on(b, "rm", "-f", sharedDB)
 		sharedDB = startDatabase("shared-db", dbAddr, "shared-db-data")
 		if got := addressOf(sharedDB); got != dbAddr {
