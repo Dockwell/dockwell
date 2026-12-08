@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package control
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	agentlogs "github.com/dockwell/dockwell/internal/agent/logs"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/container"
+	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+// The private network's addresses the two servers' Docker gives the link's two
+// environments, inside each server's container block, and the database's.
+const (
+	acrossAppSubnet = "10.112.0.0/26"
+	acrossDBSubnet  = "10.112.16.0/26"
+	acrossDBAddress = "10.112.16.10"
+)
+
+// meshAgent stands in for a server's agent on the private network: it holds the
+// policy the control plane sends, says it applied it, and reports its bridges,
+// its peers' handshakes and what it observes.
+type meshAgent struct {
+	mu      sync.Mutex
+	server  string
+	key     []byte
+	report  *agentv1.MeshReport
+	held    *agentv1.MeshDesired
+	publish func(*agentv1.MeshReport)
+}
+
+func (a *meshAgent) desired() *agentv1.MeshDesired {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.held
+}
+
+// tell reports what the agent holds now, with change applied to its report.
+func (a *meshAgent) tell(change func(*agentv1.MeshReport)) {
+	a.mu.Lock()
+	if change != nil {
+		change(a.report)
+	}
+	r := proto.CloneOf(a.report)
+	if a.held != nil {
+		r.Applied, r.Generation = fleet.PolicyDigest(a.held), a.held.GetGeneration()
+	}
+	a.mu.Unlock()
+	for _, p := range r.GetPeers() {
+		p.LastHandshakeUnix = time.Now().Unix()
+	}
+	a.publish(r)
+}
+
+// acrossServers is two servers on the private network, web-1 and vps-2, each with a
+// Docker of its own: PostgreSQL runs on vps-2 in the data project, and the blog in
+// the tools project on web-1, its environment's bridge on each server in the
+// server's container block.
+type acrossServers struct {
+	f            *fullServer
+	b            *browser
+	web, vps     *meshAgent
+	webID, vpsID string
+	appEnv       string
+	dbEnv        string
+	pg           *pgState
+	vpsEngine    *dockertest.Engine
+}
+
+func newAcrossServers(t *testing.T, backend store.Backend) *acrossServers {
+	t.Helper()
+	ctx := t.Context()
+	x := &acrossServers{f: startFull(t, backend, nil)}
+	f := x.f
+	x.b = signedIn(t, f)
+	x.pg = &pgState{roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"}}
+	// The test stands in for each agent's private network, which keeps port paths.
+	f.agentHello = func(h *agentv1.Hello) { h.PortPaths = true }
+	// Each environment's services run on its private network bridge, in the
+	// server's container block, as the agent's mesh makes it.
+	f.agentRuntime = func(e *dockertest.Engine, r *container.Docker) {
+		r.MeshBridge = func(ctx context.Context, scope string) (string, error) {
+			name := fleet.DefaultBridgePrefix + scope
+			if _, err := r.Client.NetworkNamed(ctx, name); !docker.IsNotFound(err) {
+				return name, err
+			}
+			_, err := r.Client.CreateNetwork(ctx, &docker.NetworkCreate{
+				Name: name, Driver: "bridge",
+				Labels: map[string]string{docker.LabelMeshScope: scope, docker.LabelMeshSubnet: e.PickSubnet},
+				IPAM:   &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: e.PickSubnet}}},
+			})
+			return name, err
+		}
+	}
+	f.addServerNamed(t, "web-1", nil, func(e *dockertest.Engine, _ *agentlogs.Archive) { e.PickSubnet = acrossAppSubnet })
+	x.vpsEngine = f.addServerNamed(t, "vps-2", nil, func(e *dockertest.Engine, _ *agentlogs.Archive) {
+		e.PickSubnet = acrossDBSubnet
+		img := x.pg.image()
+		img.Address = acrossDBAddress
+		e.Registry["postgres:17"] = img
+	})
+	var org string
+	if err := f.store.View(ctx, func(tx *store.Tx) error {
+		o, err := tx.Organization(ctx)
+		if err != nil {
+			return err
+		}
+		org = o.ID
+		servers, err := tx.ListServers(ctx)
+		for i := range servers {
+			switch servers[i].Name {
+			case "web-1":
+				x.webID = servers[i].ID
+			case "vps-2":
+				x.vpsID = servers[i].ID
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if x.webID == "" || x.vpsID == "" {
+		t.Fatal("the two servers didn't join")
+	}
+
+	// The private network, with web-1 in slot 1 and vps-2 in slot 2.
+	keys := [][]byte{bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)}
+	cfg := &resourcev1.FleetMesh{Overlay: fleet.DefaultOverlay, ContainerPool: fleet.DefaultPool, Members: []*resourcev1.FleetMeshMember{
+		{ServerId: x.webID, Slot: 1, PublicKey: keys[0], TransitPublicKey: bytes.Repeat([]byte{3}, 32), Endpoint: "198.51.100.1:51820", OuterAddress: "198.51.100.1"},
+		{ServerId: x.vpsID, Slot: 2, PublicKey: keys[1], TransitPublicKey: bytes.Repeat([]byte{4}, 32), Endpoint: "198.51.100.2:51820", OuterAddress: "198.51.100.2"},
+	}}
+	legacy := revision.New(f.store, f.kinds, nil, f.keeper, slog.New(slog.DiscardHandler))
+	p, err := legacy.Propose(ctx, revision.Proposal{
+		Summary: "Set up the private network", Actor: revision.SystemActor,
+		Edits: []revision.Edit{{Ref: resource.Ref{Kind: fleetmesh.Kind, Scope: org, Name: fleetmesh.Name}, Spec: cfg}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Apply(ctx, p.Change); err != nil {
+		t.Fatal(err)
+	}
+
+	// The two projects and their environments.
+	ch := changeClient(x.b, x.b.origin)
+	apply(t, ch, propose(t, ch, "Add the projects",
+		&dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Name: "data"}, Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: &resourcev1.Project{DisplayName: "Data"}}}},
+		&dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Name: "tools"}, Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: &resourcev1.Project{DisplayName: "Tools"}}}},
+	))
+	envOf := func(project string) string {
+		var id string
+		if err := f.store.View(ctx, func(tx *store.Tx) error {
+			p, err := tx.GetResource(ctx, "project", org, project)
+			if err != nil {
+				return err
+			}
+			e, err := tx.GetResource(ctx, "environment", p.ID, "production")
+			id = e.ID
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	x.dbEnv, x.appEnv = envOf("data"), envOf("tools")
+	for _, env := range []string{x.dbEnv, x.appEnv} {
+		protectEnv(t, ch, f, env, resourcev1.Protection_PROTECTION_OPEN)
+	}
+
+	agent := func(id string, key []byte, report *agentv1.MeshReport) *meshAgent {
+		a := &meshAgent{server: id, key: key, report: report}
+		report.PublicKey, report.Running = key, true
+		a.publish = f.server.mesh.Connect(ctx, id, func(d *agentv1.MeshDesired) error {
+			a.mu.Lock()
+			a.held = d
+			a.mu.Unlock()
+			go a.tell(nil)
+			return nil
+		})
+		a.tell(nil)
+		return a
+	}
+	x.web = agent(x.webID, keys[0], &agentv1.MeshReport{
+		Networks: []*agentv1.MeshNetwork{{Scope: x.appEnv, Subnet: acrossAppSubnet}},
+		Peers:    []*agentv1.MeshHandshake{{ServerId: x.vpsID, ProbePassed: true, RttMicros: 800}},
+	})
+	x.vps = agent(x.vpsID, keys[1], &agentv1.MeshReport{
+		Networks:        []*agentv1.MeshNetwork{{Scope: x.dbEnv, Subnet: acrossDBSubnet}},
+		Peers:           []*agentv1.MeshHandshake{{ServerId: x.webID, ProbePassed: true, RttMicros: 800}},
+		DnsObservations: []*agentv1.MeshDNSObservation{{Scope: x.dbEnv, Service: "shared-db", Address: acrossDBAddress, Serving: true}},
+	})
+	x.waitFor(t, "each server to hold its peer", func() bool {
+		return f.server.mesh.HasPeerPath(x.webID, x.vpsID)
+	})
+
+	// PostgreSQL on vps-2, and the blog on web-1 with the names it reads.
+	apply(t, ch, propose(t, ch, "Run the shared database",
+		inEnv(x.dbEnv, secretSpec("ADMIN_PASSWORD", "the-administrators")),
+		inEnv(x.dbEnv, postgres(serviceSpec("shared-db", map[string]string{"POSTGRES_PASSWORD": "ADMIN_PASSWORD"}, x.vpsID))),
+	))
+	apply(t, ch, propose(t, ch, "Run the blog",
+		inEnv(x.appEnv, secretSpec("DB_PASSWORD", "unset")),
+		inEnv(x.appEnv, variableSpec("DB_HOST", "unset")),
+		inEnv(x.appEnv, &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Name: "blog"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: &resourcev1.Service{
+				Runs:      &resourcev1.Service_App{App: &resourcev1.Container{Image: "ghcr.io/acme/shop:1.4"}},
+				Variables: map[string]string{"DB_HOST": "DB_HOST"},
+				Secrets:   map[string]string{"DB_PASSWORD": "DB_PASSWORD"},
+			}}},
+			Servers: []string{x.webID},
+		}),
+		inEnv(x.appEnv, &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Name: "wiki"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: &resourcev1.Service{
+				Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "ghcr.io/acme/shop:1.4"}},
+			}}},
+			Servers: []string{x.webID},
+		}),
+	))
+	return x
+}
+
+// inEnv puts an edit in an environment.
+func inEnv(scope string, e *dockwellv1.Edit) *dockwellv1.Edit {
+	e.Resource.Scope = scope
+	return e
+}
+
+func (x *acrossServers) waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for until := time.Now().Add(20 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatalf("waited for %s", what)
+		}
+	}
+}
+
+// pathOf is the port path a server's policy holds for key.
+func pathOf(d *agentv1.MeshDesired, key string) *agentv1.MeshPortPath {
+	for _, p := range d.GetPortPaths() {
+		if p.GetKey() == key {
+			return p
+		}
+	}
+	return nil
+}
+
+// connectAcross connects the blog to shared-db and applies the plan, and returns
+// the plan as it was shown.
+func (x *acrossServers) connectAcross(t *testing.T) *dockwellv1.Change {
+	t.Helper()
+	dc := databaseClient(x.b, x.b.origin)
+	res, err := dc.ConnectDatabase(t.Context(), connect.NewRequest(&dockwellv1.ConnectDatabaseRequest{
+		Id: "shared-db", Project: "data", App: "blog", AppProject: "tools",
+		Sets: map[string]resourcev1.LinkPart{"DB_HOST": resourcev1.LinkPart_LINK_PART_HOST, "DB_PASSWORD": resourcev1.LinkPart_LINK_PART_PASSWORD},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := res.Msg.GetChange()
+	if done := apply(t, changeClient(x.b, x.b.origin), change); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("connecting ended %v: %v", done.GetState(), done.GetError())
+	}
+	return change
+}
+
+// A link across servers (ADR 0134): Connect a database plans the link by the
+// database's private name, pins its address with no restart, and names the path
+// it opens; once applied, each server's policy carries the port path, with the
+// app's bridge, the database's address and the link's readers, and the database's
+// page lists the app with its reach. On SQLite and Postgres.
+func TestALinkAcrossServersOpensItsPortPath(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, testALinkAcrossServersOpensItsPortPath)
+}
+
+func testALinkAcrossServersOpensItsPortPath(t *testing.T, backend store.Backend) {
+	x := newAcrossServers(t, backend)
+	ctx := t.Context()
+	before, err := x.vpsEngine.Client().ContainerOf(ctx, docker.Project(x.dbEnv), "shared-db", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := x.connectAcross(t)
+	name := fleet.LinkedDNSName("shared-db", "production", "data")
+
+	// The plan says what it opens, and nothing in it restarts the database.
+	var notes []string
+	for _, n := range change.GetPlan().GetNotes() {
+		notes = append(notes, n.GetReason()+": "+n.GetMessage())
+	}
+	if !slices.ContainsFunc(notes, func(n string) bool {
+		return strings.HasPrefix(n, "port_path: Opens shared-db's port 5432 on vps-2 to blog on web-1")
+	}) {
+		t.Errorf("the plan's notes: %q", notes)
+	}
+	after, err := x.vpsEngine.Client().ContainerOf(ctx, docker.Project(x.dbEnv), "shared-db", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ID != before.ID {
+		for _, r := range change.GetPlan().GetResources() {
+			t.Logf("planned %s %s %s: %v", r.GetResource().GetKind(), r.GetResource().GetName(), r.GetAction(), r.GetChanges())
+		}
+	}
+	if after.ID != before.ID || !after.State.Running {
+		t.Errorf("pinning shared-db's address made it again: %s became %s", before.ID[:12], after.ID[:12])
+	}
+
+	// The link holds the private name, and so does what the blog reads.
+	var link *resourcev1.Link
+	var db *resourcev1.Service
+	var host *resourcev1.Variable
+	var dbID string
+	if err := x.f.store.View(ctx, func(tx *store.Tx) error {
+		read := func(kind, scope, name string) (proto.Message, string, error) {
+			row, err := tx.GetResource(ctx, kind, scope, name)
+			if err != nil {
+				return nil, "", err
+			}
+			msg, err := x.f.keeper.Decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+			return msg, row.ID, err
+		}
+		msg, _, err := read("link", x.appEnv, "db")
+		if err != nil {
+			return err
+		}
+		link, _ = msg.(*resourcev1.Link)
+		if msg, dbID, err = read("service", x.dbEnv, "shared-db"); err != nil {
+			return err
+		}
+		db, _ = msg.(*resourcev1.Service)
+		msg, _, err = read("variable", x.appEnv, "DB_HOST")
+		host, _ = msg.(*resourcev1.Variable)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if link.GetPrivateName() != name || link.GetMeetsEnvironment() != x.dbEnv {
+		t.Errorf("the link: %v", link)
+	}
+	if db.GetApp().GetPostgresPrimaryAddress() != acrossDBAddress {
+		t.Errorf("shared-db is pinned at %q", db.GetApp().GetPostgresPrimaryAddress())
+	}
+	if host.GetValue() != name {
+		t.Errorf("DB_HOST holds %q", host.GetValue())
+	}
+
+	// Each server's policy carries the path: from the blog's bridge on web-1 to
+	// shared-db's port on vps-2, for the blog alone.
+	key := x.appEnv + "/db"
+	x.waitFor(t, "both servers' policies to carry the path", func() bool {
+		return pathOf(x.web.desired(), key) != nil && pathOf(x.vps.desired(), key) != nil
+	})
+	for _, d := range []*agentv1.MeshDesired{x.web.desired(), x.vps.desired()} {
+		p := pathOf(d, key)
+		if p.GetAppServer() != x.webID || p.GetAppSubnet() != acrossAppSubnet || p.GetAppScope() != x.appEnv || !slices.Equal(p.GetReaders(), []string{"blog"}) ||
+			p.GetDatabaseServer() != x.vpsID || p.GetDatabaseAddress() != acrossDBAddress || p.GetPort() != 5432 || p.GetDatabaseScope() != x.dbEnv ||
+			p.GetDatabaseService() != "shared-db" || p.GetPrivateName() != name {
+			t.Errorf("the path: %v", p)
+		}
+	}
+
+	// Once the agents check it, the database's page lists the blog with its reach.
+	x.web.tell(func(r *agentv1.MeshReport) {
+		r.PortPaths = []*agentv1.MeshPortPathState{{Key: key, Ok: true, RttMicros: 900, Readers: 1}}
+	})
+	x.vps.tell(func(r *agentv1.MeshReport) {
+		r.PortPaths = []*agentv1.MeshPortPathState{{Key: key, Ok: true, Bound: true}}
+	})
+	dc := databaseClient(x.b, x.b.origin)
+	var links []*dockwellv1.DatabaseLinkedApp
+	x.waitFor(t, "the reach of the link", func() bool {
+		res, err := dc.ListLinkReach(ctx, connect.NewRequest(&dockwellv1.ListLinkReachRequest{ServiceId: dbID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		links = res.Msg.GetLinks()
+		return len(links) == 1 && len(links[0].GetReach()) == 1 && links[0].GetReach()[0].GetRttMicros() == 900
+	})
+	if l, r := links[0], links[0].GetReach()[0]; l.GetApp() != "blog" || l.GetProject() != "Tools" || l.GetLink() != "db" ||
+		r.GetServer() != "web-1" || r.GetDatabaseServer() != "vps-2" || r.GetProblem() != dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED {
+		t.Errorf("the reach: %v", l)
+	}
+}

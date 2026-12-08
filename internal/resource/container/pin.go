@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/resource"
 )
@@ -55,6 +56,31 @@ func (d *Docker) MeshAddress(ctx context.Context, t Target, addr string) (string
 	if err != nil || c == nil {
 		return "", false, err
 	}
+	return d.meshAddressOf(ctx, c, addr)
+}
+
+// heldPin reads back the pin a container's spec asks for where the pin changes
+// nothing that runs, as its judgement does: the spec takes the pin off, or the
+// container holds the pinned address on its environment's bridge, or another
+// container there does. A rollout then keeps it, as the step took nothing.
+func (d *Docker) heldPin(ctx context.Context, c *docker.Container, got, spec *resourcev1.Container) error {
+	want := spec.GetPostgresPrimaryAddress()
+	switch {
+	case got.GetPostgresPrimaryAddress() == want:
+		return nil
+	case want == "":
+		got.PostgresPrimaryAddress = ""
+		return nil
+	}
+	held, taken, err := d.meshAddressOf(ctx, c, want)
+	if err == nil && (held == want || taken) {
+		got.PostgresPrimaryAddress = want
+	}
+	return err
+}
+
+// meshAddressOf is MeshAddress for a container read already.
+func (d *Docker) meshAddressOf(ctx context.Context, c *docker.Container, addr string) (string, bool, error) {
 	bridge := c.Config.Labels[docker.LabelMeshDefault]
 	ep := c.NetworkSettings.Networks[bridge]
 	if ep == nil {

@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -63,5 +64,33 @@ func TestPinningTheAddressItHoldsRestartsNothing(t *testing.T) {
 	other.Image = "postgres:18"
 	if got := judge(pinRuntime{held: "10.112.16.10"}, actual, other); got != resource.ActionReplace {
 		t.Fatalf("a new image beside the pin took %v", got)
+	}
+}
+
+// A rollout reads a container back as its judgement does: one that holds the
+// pinned address on its environment's bridge meets a spec that pins it, label or
+// not, and taking the pin off changes nothing it reads back, so the settle after
+// a step that took nothing keeps it.
+func TestARolloutKeepsADatabaseThatHoldsItsPin(t *testing.T) {
+	c := &docker.Container{
+		Config:          docker.Config{Labels: map[string]string{docker.LabelMeshDefault: "dockwell-mesh-env_data"}},
+		NetworkSettings: docker.ContainerNetworkSettings{Networks: map[string]*docker.EndpointSettings{"dockwell-mesh-env_data": {IPAddress: "10.112.16.10"}}},
+	}
+	read := func(had, want string) string {
+		t.Helper()
+		got := &resourcev1.Container{PostgresPrimaryAddress: had}
+		if err := (&Docker{}).heldPin(t.Context(), c, got, &resourcev1.Container{PostgresPrimaryAddress: want}); err != nil {
+			t.Fatal(err)
+		}
+		return got.GetPostgresPrimaryAddress()
+	}
+	if got := read("", "10.112.16.10"); got != "10.112.16.10" {
+		t.Fatalf("a database at its pinned address reads back pinned at %q", got)
+	}
+	if got := read("10.112.16.10", ""); got != "" {
+		t.Fatalf("with the pin taken off, it reads back pinned at %q", got)
+	}
+	if got := read("", "10.112.16.11"); got != "" {
+		t.Fatalf("a database at another address reads back pinned at %q", got)
 	}
 }

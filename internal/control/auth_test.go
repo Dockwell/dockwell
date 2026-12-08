@@ -33,6 +33,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/agent"
@@ -49,6 +50,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/identity"
 	logapi "github.com/dockwell/dockwell/internal/control/logs"
 	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/gitfetch/gitfetchtest"
 	"github.com/dockwell/dockwell/internal/health"
 	"github.com/dockwell/dockwell/internal/https"
@@ -141,6 +143,12 @@ type fullServer struct {
 	// lastDocker is the server addDockerServer last added.
 	lastDocker        *testServer
 	keepDockerDesired bool
+	// agentHello changes what the next Docker servers' agents say they do, as an
+	// agent whose private network the test stands in for says it keeps port paths.
+	agentHello func(*agentv1.Hello)
+	// agentRuntime changes the next Docker servers' container runtime, as one that
+	// puts each environment's services on its private network bridge.
+	agentRuntime func(*dockertest.Engine, *container.Docker)
 	// cloudflare is Cloudflare's stand-in, which takes dnsToken for its zones.
 	cloudflare *cftest.API
 	// tunnels finds the tunnels cloudflared runs on the next server added (ADR 0104).

@@ -203,6 +203,9 @@ func (d *Docker) matches(ctx context.Context, t Target, c *docker.Container, spe
 		}
 	}
 	leaveOutValues(got, spec)
+	if err := d.heldPin(ctx, c, got, spec); err != nil {
+		return false, err
+	}
 	return resource.Equal(got, spec), nil
 }
 
