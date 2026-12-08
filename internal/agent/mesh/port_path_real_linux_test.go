@@ -709,3 +709,92 @@ iifname "dockwell-mesh" ip saddr %s tcp sport %d counter name stale
 		}
 	}
 }
+
+// TestMeshDerivedPortPathsHelper applies, with two real agents, the policies the
+// control plane derived for a link across servers, which
+// TestDerivedPortPathsOnRealKernel in internal/control hands it in a file: the
+// app's server's and the database's. It lays the two servers out at the
+// addresses those policies name, with a reader of the link, a container beside
+// it that doesn't read it, and one of another environment, and asks that the
+// path admit the reader and nothing else.
+func TestMeshDerivedPortPathsHelper(t *testing.T) {
+	file := os.Getenv("DOCKWELL_DERIVED_PORT_PATHS")
+	if file == "" {
+		t.Skip("this helper runs in TestDerivedPortPathsOnRealKernel")
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var derived struct{ App, Database json.RawMessage }
+	if err := json.Unmarshal(raw, &derived); err != nil {
+		t.Fatal(err)
+	}
+	desiredA, desiredB := &agentv1.MeshDesired{}, &agentv1.MeshDesired{}
+	if err := protojson.Unmarshal(derived.App, desiredA); err != nil {
+		t.Fatal(err)
+	}
+	if err := protojson.Unmarshal(derived.Database, desiredB); err != nil {
+		t.Fatal(err)
+	}
+	if len(desiredA.GetPortPaths()) != 1 || len(desiredB.GetPortPaths()) != 1 {
+		t.Fatalf("the derived policies carry %d and %d paths", len(desiredA.GetPortPaths()), len(desiredB.GetPortPaths()))
+	}
+	p := desiredA.GetPortPaths()[0]
+	if p.GetAppSubnet() != bindAppSubnet || p.GetDatabaseAddress() != bindDB || p.GetPort() != bindPort || len(p.GetReaders()) != 1 ||
+		desiredA.GetContainerBlock() != "10.112.0.0/20" || desiredB.GetContainerBlock() != "10.112.16.0/20" {
+		t.Fatalf("the derived path isn't laid out as this fixture is: %v, blocks %s and %s", p, desiredA.GetContainerBlock(), desiredB.GetContainerBlock())
+	}
+	appNet, otherNet, dataNet := fakeID("app"), fakeID("oth"), fakeID("dat")
+	names := bindingBridges{"br-" + appNet[:12], "br-" + otherNet[:12], "br-" + dataNet[:12]}
+	f := newBindingFixtureOf(t, "", "dp", names)
+	sandbox := func(role string) string { return "/var/run/netns/" + f.ns[role] }
+	ea, eb := newFakeEngine(t, "a"), newFakeEngine(t, "b")
+	ea.nets[appNet] = fakeNet{appNet, "app_default", p.GetAppScope(), bindAppSubnet}
+	ea.nets[otherNet] = fakeNet{otherNet, "other_default", "env_OTHER", "10.112.0.64/26"}
+	eb.nets[dataNet] = fakeNet{dataNet, "data_default", p.GetDatabaseScope(), "10.112.16.0/26"}
+	con := func(id, project, service, role, network, ip, mac string) fakeCon {
+		return fakeCon{id: fakeID(id), project: project, service: service, sandbox: sandbox(role), network: network, ip: ip, mac: mac, endpoint: fakeID("ep-" + id)}
+	}
+	app, data := docker.Project(p.GetAppScope()), docker.Project(p.GetDatabaseScope())
+	for _, c := range []fakeCon{
+		con("rd1", app, p.GetReaders()[0], "reader", appNet, bindReader, bindReaderMAC),
+		con("int", app, "wiki", "intruder", appNet, bindIntruder, bindIntrMAC),
+		con("oth", "env_other", p.GetReaders()[0], "other", otherNet, bindOther, bindOtherMAC),
+	} {
+		ea.cons[c.id] = c
+	}
+	db := con("db1", data, p.GetDatabaseService(), "db", dataNet, bindDB, bindDBContMAC)
+	eb.cons[db.id] = db
+	f.startAgent("a", portAgentCase{Desired: desiredA, Socket: ea.socket, Dir: t.TempDir()})
+	f.startAgent("b", portAgentCase{Desired: desiredB, Socket: eb.socket, Dir: t.TempDir()})
+	target := bindDB + ":5432"
+	resolver := fleet.DNSAddress(netip.MustParsePrefix(bindAppSubnet), 0).String() + ":53"
+	t.Run("a_reader_connects", func(t *testing.T) {
+		for until := time.Now().Add(15 * time.Second); ; {
+			if got := f.dial("reader", target, ""); got == "db" {
+				return
+			} else if time.Now().After(until) {
+				t.Fatalf("the reader read %q from the database", got)
+			}
+		}
+	})
+	t.Run("a_reader_resolves_the_name", func(t *testing.T) {
+		if got := f.resolve("reader", resolver, p.GetPrivateName()); got != "answer "+bindDB {
+			t.Fatalf("the reader's resolver said %s", got)
+		}
+	})
+	t.Run("nothing_else_resolves_or_connects", func(t *testing.T) {
+		if got := f.resolve("intruder", resolver, p.GetPrivateName()); got != "rcode "+strconv.Itoa(int(dnsmessage.RCodeNameError)) {
+			t.Fatalf("a container that doesn't read the link got %s", got)
+		}
+		for _, role := range []string{"intruder", "other"} {
+			if got := f.dial(role, target, ""); got != "" {
+				t.Fatalf("%s read %q from the database", role, got)
+			}
+		}
+		if got := f.dial("reader", bindDB+":5433", ""); got != "" {
+			t.Fatalf("the reader read %q from another port", got)
+		}
+	})
+}

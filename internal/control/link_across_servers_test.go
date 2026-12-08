@@ -374,6 +374,11 @@ func testALinkAcrossServersOpensItsPortPath(t *testing.T, backend store.Backend)
 	x.waitFor(t, "both servers' policies to carry the path", func() bool {
 		return pathOf(x.web.desired(), key) != nil && pathOf(x.vps.desired(), key) != nil
 	})
+	// Each server's block holds its bridge, as the agents' real-kernel test lays
+	// them out (TestDerivedPortPathsOnRealKernel).
+	if a, b := x.web.desired().GetContainerBlock(), x.vps.desired().GetContainerBlock(); a != "10.112.0.0/20" || b != "10.112.16.0/20" {
+		t.Errorf("the servers' container blocks: %s and %s", a, b)
+	}
 	for _, d := range []*agentv1.MeshDesired{x.web.desired(), x.vps.desired()} {
 		p := pathOf(d, key)
 		if p.GetAppServer() != x.webID || p.GetAppSubnet() != acrossAppSubnet || p.GetAppScope() != x.appEnv || !slices.Equal(p.GetReaders(), []string{"blog"}) ||

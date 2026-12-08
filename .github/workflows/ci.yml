@@ -297,8 +297,10 @@ jobs:
           grep -q '^[[:space:]]*--- PASS: TestMeshIsolationAndNATOnRealDocker/TestFleetBuildArrivesByDigestOnRealDocker/TestFleetBuildRefusesUnauthorizedAndCorruptLayersOnRealDocker ' "$RUNNER_TEMP/mesh.out"
           grep -q '^    --- PASS: TestMeshIsolationAndNATOnRealDocker/FleetVolumeMoves ' "$RUNNER_TEMP/mesh.out"
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 DOCKWELL_TEST_MESH_HELPER="$RUNNER_TEMP/mesh.test" "$RUNNER_TEMP/control-mesh.test" \
-            -test.v -test.timeout=15m -test.run '^TestMeshReviewedRelayGroupRestoresOnRealKernel$' | tee "$RUNNER_TEMP/control-mesh.out"
+            -test.v -test.timeout=15m -test.run '^(TestMeshReviewedRelayGroupRestoresOnRealKernel|TestDerivedPortPathsOnRealKernel)$' | tee "$RUNNER_TEMP/control-mesh.out"
           grep -q '^--- PASS: TestMeshReviewedRelayGroupRestoresOnRealKernel ' "$RUNNER_TEMP/control-mesh.out"
+          # ADR 0134: the control plane's derived port path, applied by two real agents.
+          grep -q '^--- PASS: TestDerivedPortPathsOnRealKernel ' "$RUNNER_TEMP/control-mesh.out"
           # Two agents' first WireGuard handshake, 50 rounds with both ends at once and 50 with
           # the agent's hold (#1086). It prints the median and worst of each and every crossing.
           # Its own run, as the list above takes most of its 15 minutes.
