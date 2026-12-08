@@ -87,6 +87,7 @@ func (h *Handler) pinHistory(ctx context.Context, p store.Resource) (hist pinHis
 		}
 		at := originOf(pin)
 		hist = pinHistory{project: project, change: p.ChangeID, first: at, own: []origin{at}}
+		newer, newerPin := p, pin
 		for before := p.Revision; before > 1; {
 			page, err := tx.PageRevisions(ctx, p.ID, before, 32)
 			if err != nil || len(page) == 0 {
@@ -120,18 +121,52 @@ func (h *Handler) pinHistory(ctx context.Context, p store.Resource) (hist pinHis
 				case ownPin(old):
 					hist.change = r.ChangeID
 					hist.first = originOf(old)
-					hist.changed = hist.changed || !samePinnedRelease(pin, old)
+					if !hist.changed && !samePinnedRelease(pin, old) {
+						undone, err := h.undidPinnedRelease(ctx, tx, newer.ChangeID, *r, newerPin)
+						if err != nil {
+							return err
+						}
+						hist.changed = !undone
+					}
 					if !slices.Contains(hist.own, hist.first) {
 						hist.own = append(hist.own, hist.first)
 					}
 				default:
 					hist.foreign = old
 				}
+				newer, newerPin = r.Resource, old
 			}
 		}
 		return nil
 	})
 	return hist, err
+}
+
+// undidPinnedRelease recognizes an undo of the preceding project revision only
+// when it put back the catalog release and origin from before that revision.
+// Returning to the same version by another upgrade is insufficient evidence.
+func (h *Handler) undidPinnedRelease(ctx context.Context, tx *store.Tx, newer string, previous store.Revision, pin *resourcev1.CatalogPin) (bool, error) {
+	change, err := tx.GetChange(ctx, newer)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || change.Reverts != previous.ChangeID || previous.Revision <= 1 {
+		return false, err
+	}
+	before, err := tx.GetRevision(ctx, previous.ID, previous.Revision-1)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || before.Spec == nil {
+		return false, err
+	}
+	spec, err := h.keeper.Decode(ctx, tx, store.InRevision(before.ID, before.Kind, before.Revision), before.Spec)
+	if err != nil {
+		return false, err
+	}
+	project, _ := spec.(*resourcev1.Project)
+	prior := project.GetCatalog()
+	return prior.GetEntry() == pin.GetEntry() && originOf(prior) == originOf(pin) && samePinnedRelease(prior, pin), nil
 }
 
 // repairSource reads the store's source at the time the relabelling change was
@@ -262,14 +297,15 @@ func (f *Follower) planPinRepair(ctx context.Context, p store.Resource) error {
 	if p.Revision < 2 {
 		return nil
 	}
-	if done, err := f.checkPinRepair(ctx, p); err != nil || done {
+	previous, done, err := f.checkPinRepair(ctx, p)
+	if err != nil || done {
 		return err
 	}
 	hist, err := h.pinHistory(ctx, p)
 	if err != nil || hist.project == nil {
 		return err
 	}
-	checked := pinRepairCheck{Revision: p.Revision}
+	checked := pinRepairCheck{Revision: p.Revision, Dismissed: previous.Dismissed}
 	if hist.foreign != nil {
 		offered, err := f.assessPinRepair(ctx, p, hist, &checked)
 		if err != nil || offered {
@@ -284,8 +320,21 @@ func (f *Follower) planPinRepair(ctx context.Context, p store.Resource) error {
 func (f *Follower) assessPinRepair(ctx context.Context, p store.Resource, hist pinHistory, checked *pinRepairCheck) (bool, error) {
 	h := f.h
 	pin := hist.project.GetCatalog()
+	origin := revision.CatalogOrigin{
+		Source:       resource.Ref{Kind: catalogsource.Kind, Scope: p.Scope, Name: hist.foreign.GetCatalog()},
+		Repository:   hist.foreign.GetRepository(),
+		Path:         hist.foreign.GetPath(),
+		RelabelledBy: hist.change,
+	}
+	dismissed := checked.Dismissed != nil && *checked.Dismissed == origin
+	if !dismissed {
+		checked.Dismissed = nil
+	}
 	if hist.changed {
-		checked.Kept = true
+		checked.KeptRelease = pinRepairRelease(pin)
+		return false, nil
+	}
+	if dismissed {
 		return false, nil
 	}
 	// A directory overlay can supply an entry with the same recorded source and
@@ -318,7 +367,7 @@ func (f *Follower) assessPinRepair(ctx context.Context, p store.Resource, hist p
 			return false, nil
 		}
 		if matchesPinnedRelease(pin, dockwells, false) {
-			checked.Kept = true
+			checked.KeptRelease = pinRepairRelease(pin)
 			return false, nil
 		}
 		if own == hist.first {
@@ -347,13 +396,10 @@ func (f *Follower) assessPinRepair(ctx context.Context, p store.Resource, hist p
 	_, err = f.engine.Propose(ctx, revision.Proposal{
 		Summary: "Restore the catalog source for " + p.Name,
 		Actor:   revision.SystemActor, Via: revision.ViaAutomatic,
-		Edits:       []revision.Edit{{Ref: ref, Spec: next, Base: p.Revision, Pin: true}},
-		Notes:       notes,
-		OnceSetting: pinRepairKey(p.ID),
-		CatalogOrigin: &revision.CatalogOrigin{
-			Source:     resource.Ref{Kind: catalogsource.Kind, Scope: p.Scope, Name: name},
-			Repository: from.GetRepository(), Path: from.GetPath(),
-		},
+		Edits:         []revision.Edit{{Ref: ref, Spec: next, Base: p.Revision, Pin: true}},
+		Notes:         notes,
+		OnceSetting:   pinRepairKey(p.ID),
+		CatalogOrigin: &origin,
 	})
 	return err == nil, err
 }

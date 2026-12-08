@@ -34,16 +34,17 @@ func TestStartupOffersCatalogPinRepairs(t *testing.T) {
 
 func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	const (
-		source    = "other"
-		folder    = "entries"
-		repair    = "repair-db"
-		needs     = "needs-db"
-		switched  = "switched-db"
-		genuine   = "genuine-db"
-		identical = "identical-db"
-		repointed = "repointed-db"
-		guarded   = "guarded-db"
-		dismissed = "dismissed-db"
+		source     = "other"
+		folder     = "entries"
+		repair     = "repair-db"
+		needs      = "needs-db"
+		switched   = "switched-db"
+		rolledBack = "rolled-back-db"
+		genuine    = "genuine-db"
+		identical  = "identical-db"
+		repointed  = "repointed-db"
+		guarded    = "guarded-db"
+		dismissed  = "dismissed-db"
 	)
 	dir := t.TempDir()
 	useCatalogDir(t, dir)
@@ -140,7 +141,7 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	}
 
 	first := publish(1)
-	for _, name := range []string{repair, needs, switched, dismissed} {
+	for _, name := range []string{repair, needs, switched, rolledBack, dismissed} {
 		install(source, name)
 	}
 	for _, alias := range []string{"repoint", "guard"} {
@@ -156,12 +157,16 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	setSource("repoint", replacement.URL, replacementCommit)
 	install(catalogapi.DefaultName, genuine)
 	second := publish(2)
-	for _, name := range []string{repair, switched} {
+	for _, name := range []string{repair, switched, rolledBack} {
 		applyRelabelledPin(t, f, name, upgrade(name).GetId())
 	}
 	applyRelabelledPin(t, f, needs, "")
 	if done := applyReviewed(upgrade(switched)); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("taking Dockwell's release: %s", done.GetError())
+	}
+	tookDockwell := applyReviewed(upgrade(rolledBack))
+	if tookDockwell.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("taking the release to undo: %s", tookDockwell.GetError())
 	}
 	// The same release exists at both origins. Proving the store match alone
 	// is insufficient to determine which catalog should supply future upgrades.
@@ -175,7 +180,7 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	applyRelabelledPin(t, f, identical, "")
 	third := publish(3)
 	before := map[string]*resourcev1.CatalogPin{}
-	for _, name := range []string{repair, needs, switched, genuine, identical, repointed, guarded, dismissed} {
+	for _, name := range []string{repair, needs, switched, rolledBack, genuine, identical, repointed, guarded, dismissed} {
 		before[name] = installed(name).GetPin()
 		if before[name].GetCatalog() != catalogapi.DefaultName {
 			t.Fatalf("%s has no Dockwell origin in the fixture: %v", name, before[name])
@@ -200,9 +205,9 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 				count++
 			}
 		}
-		return count == 6
+		return count == 7
 	})
-	for _, name := range []string{switched, identical} {
+	for _, name := range []string{switched, rolledBack, identical} {
 		if got := installed(name).GetOriginRepairChange(); got != "" {
 			t.Fatalf("%s received repair %s for a release Dockwell also supplies", name, got)
 		}
@@ -241,16 +246,27 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	}
 	planCount(4)
 	stale := installed(repair).GetOriginRepairChange()
-	apply(t, c, propose(t, c, "Change the project's display name", &dockwellv1.Edit{
-		Resource: &dockwellv1.ResourceRef{Kind: string(scope.ProjectKind), Name: repair},
-		Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: &resourcev1.Project{DisplayName: "Database for apps"}}},
-	}))
+	rename := func(project, display string) {
+		t.Helper()
+		apply(t, c, propose(t, c, "Change the project's display name", &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(scope.ProjectKind), Name: project},
+			Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: &resourcev1.Project{DisplayName: display}}},
+		}))
+	}
+	rename(repair, "Database for apps")
 	if got := installed(repair).OriginRepairChange; got != nil {
 		t.Fatal("the app page exposed a stale plan")
 	}
 	dropped := installed(dismissed).GetOriginRepairChange()
 	if _, err := c.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: dropped})); err != nil {
 		t.Fatal(err)
+	}
+	// The decision must survive both an edit before the discard is read at
+	// startup and a later edit after the startup saved it.
+	rename(dismissed, "Dismissed database")
+	rename(switched, "Dockwell database")
+	if got := installed(switched).OriginRepairChange; got == nil || *got != "" {
+		t.Fatal("the kept state vanished after an unrelated change")
 	}
 	guard := getPlan(installed(guarded).GetOriginRepairChange())
 	setSource("guard", replacement.URL, replacementCommit)
@@ -276,6 +292,13 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	rename(dismissed, "Renamed again")
+	if err := srv.catalogs.PlanPinRepairs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := installed(dismissed).OriginRepairChange; got != nil {
+		t.Fatalf("the dismissed repair came back after an unrelated change: %s", *got)
 	}
 	plans := planCount(2)
 	for _, ch := range plans {
@@ -316,6 +339,26 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	}
 	if got := installed(repair).GetPin(); got.GetCatalog() != source || got.GetCommit() != third || got.GetRelease() != 3 {
 		t.Fatalf("the next upgrade went to %v", got)
+	}
+	undo, err := c.UndoChange(t.Context(), connect.NewRequest(&dockwellv1.UndoChangeRequest{Id: tookDockwell.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := applyReviewed(undo.Msg.GetChange()); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("undoing Dockwell's release: %s", done.GetError())
+	}
+	returned := installed(rolledBack)
+	if pin := returned.GetPin(); pin.GetRelease() != 2 || pin.GetCatalog() != catalogapi.DefaultName {
+		t.Fatalf("undo didn't put back the relabelled release: %v", pin)
+	}
+	if returned.OriginRepairChange != nil {
+		t.Fatal("the kept state survived a change to the pinned release")
+	}
+	if err := srv.catalogs.PlanPinRepairs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := installed(rolledBack).GetOriginRepairChange(); got == "" {
+		t.Fatal("the install that undid Dockwell's release did not get a repair plan")
 	}
 }
 

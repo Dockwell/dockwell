@@ -4,12 +4,15 @@ package catalogapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -17,12 +20,20 @@ import (
 const settingPinRepair = "catalog.pin-repair-1101"
 
 type pinRepairCheck struct {
-	Revision int
-	Kept     bool      `json:",omitempty"`
-	RetryAt  time.Time `json:",omitzero"`
+	Revision    int
+	KeptRelease string                  `json:",omitempty"`
+	Dismissed   *revision.CatalogOrigin `json:",omitempty"`
+	RetryAt     time.Time               `json:",omitzero"`
 }
 
 func pinRepairKey(project string) string { return settingPinRepair + "/" + project }
+
+// pinRepairRelease identifies the catalog release the decision was about. Edits
+// to inputs, companions and ways of meeting needs can keep the same release.
+func pinRepairRelease(pin *resourcev1.CatalogPin) string {
+	return fmt.Sprintf("%q %q %q %q %q %q %d %x", pin.GetCatalog(), pin.GetRepository(), pin.GetPath(), pin.GetCommit(),
+		pin.GetEntry(), pin.GetVersion(), pin.GetRelease(), sha256.Sum256(pin.GetFile()))
+}
 
 func readPinRepairCheck(ctx context.Context, tx *store.Tx, key string) (pinRepairCheck, error) {
 	var checked pinRepairCheck
@@ -81,7 +92,7 @@ func readPinRepairOffer(ctx context.Context, tx *store.Tx, key string) (pinRepai
 	if len(c.Items) == 1 {
 		offer.base = c.Items[0].BaseRevision
 	}
-	if c.State == store.ChangePlanned {
+	if c.State == store.ChangePlanned || c.State == store.ChangeDiscarded {
 		plan, err := revision.DecodePlan(c.Plan)
 		if err != nil {
 			return offer, err
@@ -104,41 +115,44 @@ func (o pinRepairOffer) current(ctx context.Context, tx *store.Tx, base int) (bo
 
 // pinRepairNotice reads only the saved decision and the live plan. An app page
 // never walks history, and stops offering a plan as soon as it becomes stale.
-func pinRepairNotice(ctx context.Context, tx *store.Tx, project string) (*string, error) {
+func pinRepairNotice(ctx context.Context, tx *store.Tx, project string, pin *resourcev1.CatalogPin) (*string, error) {
 	key := pinRepairKey(project)
 	offer, err := readPinRepairOffer(ctx, tx, key)
 	if err != nil {
 		return nil, err
 	}
 	checked, err := readPinRepairCheck(ctx, tx, key)
-	if err != nil || (offer.state != store.ChangePlanned && !checked.Kept) {
-		return nil, err
-	}
-	p, err := tx.GetResourceByID(ctx, project)
 	if err != nil {
 		return nil, err
 	}
-	current, err := offer.current(ctx, tx, p.Revision)
-	if err != nil {
-		return nil, err
+	if offer.state == store.ChangePlanned {
+		p, err := tx.GetResourceByID(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		current, err := offer.current(ctx, tx, p.Revision)
+		if err != nil {
+			return nil, err
+		}
+		if current {
+			return proto.String(offer.change), nil
+		}
 	}
-	if current {
-		return proto.String(offer.change), nil
-	}
-	if checked.Kept && checked.Revision == p.Revision {
+	if checked.KeptRelease != "" && checked.KeptRelease == pinRepairRelease(pin) {
 		return proto.String(""), nil
 	}
 	return nil, nil
 }
 
-// checkPinRepair retires a discarded or stale offer at startup. A discard of a
-// current plan is the person's decision for that revision. A stale plan needs
-// a new decision based on the current revision and source.
-func (f *Follower) checkPinRepair(ctx context.Context, p store.Resource) (bool, error) {
+// checkPinRepair retires a discarded or stale offer at startup. A person's
+// discard follows the evidence in the plan. Dockwell's own retirement of a
+// stale plan makes no decision on the person's behalf.
+func (f *Follower) checkPinRepair(ctx context.Context, p store.Resource) (pinRepairCheck, bool, error) {
 	key := pinRepairKey(p.ID)
 	var checked pinRepairCheck
 	var offer pinRepairOffer
 	var current bool
+	var dismissed bool
 	err := f.h.db.View(ctx, func(tx *store.Tx) (err error) {
 		if offer, err = readPinRepairOffer(ctx, tx, key); err != nil {
 			return err
@@ -156,21 +170,27 @@ func (f *Follower) checkPinRepair(ctx context.Context, p store.Resource) (bool, 
 		if current, err = offer.current(ctx, tx, p.Revision); err != nil || current {
 			return err
 		}
+		if offer.state == store.ChangeDiscarded && offer.origin != nil && offer.origin.RelabelledBy != "" {
+			event, found, err := tx.LatestEvent(ctx, "change.discarded", offer.change, "")
+			if err != nil {
+				return err
+			}
+			dismissed = found && event.Actor != "" && event.Actor != revision.SystemActor
+		}
 		checked, err = readPinRepairCheck(ctx, tx, key)
 		return err
 	})
 	if err != nil || current || offer.state == store.ChangeApplying {
-		return true, err
+		return checked, true, err
 	}
 	if offer.change != "" {
-		dismissed := offer.state == store.ChangeDiscarded && offer.base == p.Revision
 		if offer.state == store.ChangePlanned {
 			err := f.engine.Discard(ctx, offer.change, revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic})
 			if errors.Is(err, revision.ErrNotPlanned) {
-				return true, nil // its state moved while we read it
+				return checked, true, nil // its state moved while we read it
 			}
 			if err != nil {
-				return true, err
+				return checked, true, err
 			}
 		}
 		if err := f.h.db.Update(ctx, func(tx *store.Tx) error {
@@ -185,15 +205,16 @@ func (f *Follower) checkPinRepair(ctx context.Context, p store.Resource) (bool, 
 				return err
 			}
 			if dismissed {
-				return savePinRepairCheck(ctx, tx, p, pinRepairCheck{Revision: p.Revision})
+				checked.Dismissed = offer.origin
+				// The receipt belongs to the evidence, even if the project has
+				// advanced since this scan read its revision.
+				return writePinRepairCheck(ctx, tx, key, checked)
 			}
 			return nil
 		}); err != nil {
-			return true, err
-		}
-		if dismissed {
-			return true, nil
+			return checked, true, err
 		}
 	}
-	return checked.Revision == p.Revision && (checked.RetryAt.IsZero() || f.h.sources.now().Before(checked.RetryAt)), nil
+	done := checked.Revision == p.Revision && (checked.RetryAt.IsZero() || f.h.sources.now().Before(checked.RetryAt))
+	return checked, done, nil
 }

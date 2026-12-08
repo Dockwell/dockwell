@@ -18,9 +18,10 @@ import (
 // CatalogOrigin is the source a catalog pin repair restores. Its commit may
 // advance while the plan waits for review, but its repository and folder must match.
 type CatalogOrigin struct {
-	Source     resource.Ref
-	Repository string
-	Path       string
+	Source       resource.Ref
+	Repository   string
+	Path         string
+	RelabelledBy string `json:",omitempty"` // the project change that first recorded the wrong origin
 }
 
 // Check verifies the source in the same store snapshot as a plan that uses it.
