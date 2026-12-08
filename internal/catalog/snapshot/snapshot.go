@@ -25,6 +25,12 @@ const (
 	Branch = "main"
 )
 
+// IsSource reports whether the repository and folder point to Dockwell's catalog.
+func IsSource(repository, path string) bool {
+	repo := strings.TrimSuffix(strings.TrimSuffix(repository, "/"), ".git")
+	return strings.EqualFold(repo, Repository) && path == Path
+}
+
 //go:embed commit
 var commit string
 

@@ -4,15 +4,13 @@ package databases
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
-
-	"google.golang.org/protobuf/proto"
+	"strings"
 
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/catalog"
+	"github.com/dockwell/dockwell/internal/catalog/snapshot"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
@@ -28,38 +26,16 @@ const linkKind = "link"
 // pinnable reports the entry's own service for a need of its name, which the plan
 // that first shares it pins apart from the app, so the app's upgrades leave it as it
 // runs (ADR 0084).
-//
-// release is the release of the install's entry its pin is at.
-func pinnedApart(ctx context.Context, tx *store.Tx, environment, service string, engine catalogv1.Engine) (kept, pinnable bool, release uint32, err error) {
-	env, err := tx.GetResourceByID(ctx, environment)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, false, 0, nil
-	}
-	if err != nil {
-		return false, false, 0, err
-	}
-	project, err := tx.GetResourceByID(ctx, env.Scope)
-	if errors.Is(err, store.ErrNotFound) || err == nil && project.Spec == nil {
-		return false, false, 0, nil
-	}
-	if err != nil {
-		return false, false, 0, err
-	}
-	// A project is never sealed (ADR 0022).
-	spec := &resourcev1.Project{}
-	if err := proto.Unmarshal(project.Spec, spec); err != nil {
-		return false, false, 0, fmt.Errorf("can't read the project %s: %w", project.Name, err)
-	}
-	release = spec.GetCatalog().GetRelease()
-	key, ok := catalog.NeedOf(spec.GetCatalog(), service, engine)
+func pinnedApart(pin *resourcev1.CatalogPin, service string, engine catalogv1.Engine) (kept, pinnable bool) {
+	key, ok := catalog.NeedOf(pin, service, engine)
 	if !ok {
-		return false, false, release, nil
+		return false, false
 	}
-	n := spec.GetCatalog().GetNeeds()[key]
-	return len(n.GetFile()) > 0, len(n.GetFile()) == 0 && len(spec.GetCatalog().GetFile()) > 0, release, nil
+	kept = len(pin.GetNeeds()[key].GetFile()) > 0
+	return kept, !kept && len(pin.GetFile()) > 0
 }
 
-// databaseEntries are the catalog's entries that install a database of its own.
+// databaseEntries are Dockwell's entries that install a database of its own.
 var databaseEntries = map[string]bool{"postgres": true, "mysql": true, "mariadb": true, "redis": true, "valkey": true, "mongo": true, "clickhouse": true}
 
 // Candidates are the database servers Dockwell runs, as ways to meet an app's need
@@ -128,13 +104,18 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 			// upgrades; one installed as a database of its own is its own, and so is one
 			// a need's new one from the catalog added, which the install's pin keeps as
 			// it ran.
-			if entry := db.GetCatalogEntry(); entry != "" && !databaseEntries[entry] {
-				kept, pinnable, release, err := pinnedApart(ctx, tx, env, p.ref.Name, catalogv1.Engine(db.GetEngine()))
-				if err != nil {
-					return err
-				}
+			pin := p.pin
+			ownCatalog := pin.GetCatalog() == "" || snapshot.IsSource(pin.GetRepository(), pin.GetPath())
+			entry := pin.GetEntry()
+			c.OwnCatalogDatabase = ownCatalog && databaseEntries[entry]
+			if entry != "" && !c.OwnCatalogDatabase {
+				kept, pinnable := pinnedApart(pin, p.ref.Name, c.Engine)
 				if !kept {
-					c.PartOf, c.Pinnable, c.PartOfRelease = entry, pinnable, release
+					c.PartOf, c.Pinnable, c.PartOfRelease = entry, pinnable, pin.GetRelease()
+					if !ownCatalog && len(db.GetBeside()) == 0 {
+						repo := strings.TrimSuffix(strings.TrimRight(strings.TrimPrefix(pin.GetRepository(), "https://"), "/"), ".git")
+						c.SingleServiceCatalog = pin.GetCatalog() + " (" + strings.TrimRight(repo, "/") + ")"
+					}
 				}
 			}
 			for i := range p.servers {

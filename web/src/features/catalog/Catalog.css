@@ -1540,15 +1540,19 @@
   line-height: 16px;
 }
 
-/* Another app's install keeps it until it upgrades: the state, and the upgrade beside it. */
-.catalog-need-upgrade {
+/* What keeps this database unavailable, with its action beside it when there is one. */
+.catalog-need-action {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-3);
 }
 
-.catalog-need-server.is-off .catalog-need-upgrade .dw-btn {
+.catalog-need-action > span {
+  overflow-wrap: anywhere;
+}
+
+.catalog-need-server.is-off .catalog-need-action .dw-btn {
   cursor: pointer;
 }
 

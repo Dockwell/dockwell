@@ -3,6 +3,7 @@
 import { clone, create } from "@bufbuild/protobuf";
 import {
   CatalogNeedOptionSchema,
+  CatalogSourceInfoSchema,
   ChangeSchema,
   ChangeState,
   CloudflareName,
@@ -241,15 +242,25 @@ const administered = create(CatalogNeedOptionSchema, {
   service: "db",
   why: "nextcloud signs in to it as its administrator",
 });
+const storeDatabase = create(CatalogNeedOptionSchema, {
+  ...sharedDB,
+  choice: "service:store-db/production/db",
+  project: "store-db",
+  serviceId: "svc_store_db",
+  why: "This database can't be shared.",
+  blockingCatalog: "dockwell (github.com/acme/apps)",
+});
+const storeSource = create(CatalogSourceInfoSchema, { name: "dockwell", also: ["mariadb"] });
 
 describe("A server you run, shared because you pick it", () => {
   it("is listed after the new ones, greyed with why where it can't be shared, and picked into the plan", async () => {
     const user = userEvent.setup();
     let asked: InstallCatalogEntryRequest | undefined;
     const change = create(ChangeSchema, { id: "chg_wp", summary: "Install WordPress", state: ChangeState.PLANNED });
+    const dockwellDatabase = create(CatalogNeedOptionSchema, { ...sharedDB, ownCatalogDatabase: true });
     const { container } = renderAt(
       "/catalog/wordpress/install",
-      api([ownMariaDB, catalogMySQL, sharedDB, administered], {
+      api([ownMariaDB, catalogMySQL, dockwellDatabase, administered, storeDatabase], {
         installCatalogEntry: (req) => {
           asked = req;
           return { change };
@@ -266,11 +277,54 @@ describe("A server you run, shared because you pick it", () => {
     const off = within(picker).getByRole("radio", { name: /db in cloud/ });
     expect(off).toBeDisabled();
     expect(picker).toHaveTextContent("nextcloud signs in to it as its administrator");
+    expect(within(picker).getByRole("radio", { name: /db in store-db/ })).toBeDisabled();
+    expect(picker).toHaveTextContent(
+      "Upgrades from the catalog dockwell (github.com/acme/apps) can change this database. Choose a database from Dockwell's own catalog.",
+    );
+    expect(within(picker).queryByRole("link", { name: "Install MariaDB" })).not.toBeInTheDocument();
     await user.click(within(picker).getByRole("radio", { name: /db in data/ }));
     await expectAccessible(container);
     await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
     await waitFor(() => expect(asked).toBeDefined());
     expect(asked?.needs).toEqual({ db: "service:data/production/db" });
+  });
+
+  it("links to the engine in Dockwell's actual source when no database from it can be selected", async () => {
+    const mysql = create(CatalogNeedOptionSchema, { ...sharedDB, engine: Engine.MYSQL, ownCatalogDatabase: true });
+    const own = create(CatalogSourceInfoSchema, { name: "official", own: true, entries: ["mariadb"] });
+    const { container } = renderAt(
+      "/catalog/wordpress/install",
+      api([mysql, storeDatabase], {
+        listCatalogSources: () => ({ sources: [own, storeSource] }),
+        listCatalogEntries: () => ({ entries: [create(EntrySchema, { id: "mariadb" })] }),
+      }),
+    );
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    const picker = await within(sheet).findByRole("group", { name: "Database" });
+    expect(await within(picker).findByRole("link", { name: "Install MariaDB" })).toHaveAttribute(
+      "href",
+      "/catalog/mariadb/install?catalog=official",
+    );
+    expect(picker).not.toHaveTextContent("Choose a database from Dockwell's own catalog.");
+    await expectAccessible(container);
+  });
+
+  it("links to restoring Dockwell's own catalog when a store has the engine ID and the dockwell source name", async () => {
+    const store = create(CatalogSourceInfoSchema, { ...storeSource, entries: ["mariadb"], also: [] });
+    renderAt(
+      "/catalog/wordpress/install",
+      api([storeDatabase], {
+        listCatalogSources: () => ({ sources: [store] }),
+        listCatalogEntries: () => ({ entries: [create(EntrySchema, { id: "mariadb" })] }),
+      }),
+    );
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    const picker = await within(sheet).findByRole("group", { name: "Database" });
+    expect(await within(picker).findByRole("link", { name: "Add Dockwell's own catalog" })).toHaveAttribute(
+      "href",
+      "/catalog/sources#add-dockwell-catalog",
+    );
+    expect(within(picker).queryByRole("link", { name: "Install MariaDB" })).not.toBeInTheDocument();
   });
 
   it("says a shared Redis's apps can read and change each other's data, where the need sets no prefix", async () => {

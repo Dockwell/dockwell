@@ -736,6 +736,9 @@ type Way struct {
 	// and UpgradeApp the app's name.
 	UpgradeRelease uint32
 	UpgradeApp     string
+	// BlockingCatalog is the catalog named by the reason for a single-service
+	// database that can't be shared while the catalog manages its upgrades.
+	BlockingCatalog string
 	// From is the catalog entry a new one comes from, nil for the entry's own
 	// service, and FromCatalog the source it's in.
 	From        *catalogv1.Entry

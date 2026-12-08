@@ -746,6 +746,11 @@ type CatalogNeedOption struct {
 	UpgradeInstall string `protobuf:"bytes,42,opt,name=upgrade_install,json=upgradeInstall,proto3" json:"upgrade_install,omitempty"`
 	UpgradeRelease uint32 `protobuf:"varint,43,opt,name=upgrade_release,json=upgradeRelease,proto3" json:"upgrade_release,omitempty"`
 	UpgradeApp     string `protobuf:"bytes,44,opt,name=upgrade_app,json=upgradeApp,proto3" json:"upgrade_app,omitempty"`
+	// Where why is that a third-party catalog manages this single-service database,
+	// its catalog's name and repository, for the panel's translated reason.
+	BlockingCatalog string `protobuf:"bytes,45,opt,name=blocking_catalog,json=blockingCatalog,proto3" json:"blocking_catalog,omitempty"`
+	// An existing database installed on its own from Dockwell's catalog.
+	OwnCatalogDatabase bool `protobuf:"varint,46,opt,name=own_catalog_database,json=ownCatalogDatabase,proto3" json:"own_catalog_database,omitempty"`
 	// A connection that meets it, by name, as choice names it ("connection:<name>"),
 	// and what the panel calls it, such as "Cloudflare R2 · outline-uploads": one the
 	// app's project may use, of the need's kind (ADR 0099). Below an admin, a
@@ -917,6 +922,20 @@ func (x *CatalogNeedOption) GetUpgradeApp() string {
 		return x.UpgradeApp
 	}
 	return ""
+}
+
+func (x *CatalogNeedOption) GetBlockingCatalog() string {
+	if x != nil {
+		return x.BlockingCatalog
+	}
+	return ""
+}
+
+func (x *CatalogNeedOption) GetOwnCatalogDatabase() bool {
+	if x != nil {
+		return x.OwnCatalogDatabase
+	}
+	return false
 }
 
 func (x *CatalogNeedOption) GetConnection() string {
@@ -4529,7 +4548,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x05needs\x18P \x03(\v2\x1e.dockwell.v1.CatalogNeedOptionR\x05needs\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe3\x05\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc0\x06\n" +
 	"\x11CatalogNeedOption\x12\x12\n" +
 	"\x04need\x18\x01 \x01(\tR\x04need\x12\x16\n" +
 	"\x06choice\x18\x02 \x01(\tR\x06choice\x129\n" +
@@ -4555,7 +4574,9 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x0fupgrade_install\x18* \x01(\tR\x0eupgradeInstall\x12'\n" +
 	"\x0fupgrade_release\x18+ \x01(\rR\x0eupgradeRelease\x12\x1f\n" +
 	"\vupgrade_app\x18, \x01(\tR\n" +
-	"upgradeApp\x12\x1e\n" +
+	"upgradeApp\x12)\n" +
+	"\x10blocking_catalog\x18- \x01(\tR\x0fblockingCatalog\x120\n" +
+	"\x14own_catalog_database\x18. \x01(\bR\x12ownCatalogDatabase\x12\x1e\n" +
 	"\n" +
 	"connection\x18Z \x01(\tR\n" +
 	"connection\x12)\n" +

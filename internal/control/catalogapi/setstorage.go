@@ -33,7 +33,7 @@ import (
 // checked first, from the app's server, as an install's is. Its files stay in the
 // bucket it uses now, as Dockwell copies none to another, so moving off one is
 // refused with cant_copy unless the request asks to start empty.
-func (h *Handler) setStorageNeed(ctx context.Context, s sourced, f found, entry *catalogv1.Entry, need *catalogv1.Need, m *dockwellv1.SetCatalogNeedRequest) (*connect.Response[dockwellv1.SetCatalogNeedResponse], error) {
+func (h *Handler) setStorageNeed(ctx context.Context, s sourced, f found, entry *catalogv1.Entry, from origin, need *catalogv1.Need, m *dockwellv1.SetCatalogNeedRequest) (*connect.Response[dockwellv1.SetCatalogNeedResponse], error) {
 	// Below an install admin, it's refused before any check reaches the bucket: it
 	// changes the install's pin, which is an admin's (slice 2 review, L1).
 	if c, ok := place.CallerFrom(ctx); ok && store.RoleRank(place.Holds(c.Grants, place.Install)) < store.RoleRank(store.RoleAdmin) {
@@ -167,7 +167,7 @@ func (h *Handler) setStorageNeed(ctx context.Context, s sourced, f found, entry 
 	// A port an install from before answered on every address moves to the server
 	// alone with it, as at an upgrade, which says so (ADR 0101; #752's review, M1).
 	notes = append(notes, f.movedAlone(chosen, filled.Variables, old, oldVariables)...)
-	newPin := pinTo(entry, s.origins[entry.GetId()], filled, choice)
+	newPin := pinTo(entry, from, filled, choice)
 	newPin.Version, newPin.Release, newPin.File, newPin.Needs, newPin.Written = pin.GetVersion(), pin.GetRelease(), pin.GetFile(), needed.Pinned, needed.Written
 	newPin.Given = pin.GetGiven()
 	summary := fmt.Sprintf("Connect %s's %s to %s", install.GetProject(), what, labelOf(name))

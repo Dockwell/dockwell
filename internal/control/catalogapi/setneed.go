@@ -49,13 +49,15 @@ func (h *Handler) SetCatalogNeed(ctx context.Context, req *connect.Request[dockw
 	}
 	install := found.install
 	pin := install.GetPin()
-	entry, ok := s.entryFor(pin)
+	entry, from, ok := s.entryFor(pin)
 	switch {
 	case !ok:
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s came from %s, which has no %s now, so what meets its needs stays as it is", install.GetProject(), originOf(pin).words(), pin.GetEntry()), "not_in_catalog")
 	case len(pin.GetFile()) == 0:
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s was installed before Dockwell kept what its entry's file gave, so what meets its needs stays as it is", install.GetProject()), "no_record")
 	}
+	// This changes how the installed release meets a need, so keep its commit.
+	from.commit = pin.GetCommit()
 	i := slices.IndexFunc(entry.GetNeeds(), func(n *catalogv1.Need) bool { return n.GetName() == m.GetNeed() })
 	was, met := pin.GetNeeds()[m.GetNeed()]
 	switch {
@@ -65,7 +67,7 @@ func (h *Handler) SetCatalogNeed(ctx context.Context, req *connect.Request[dockw
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s runs %s %s, which doesn't need %s. Upgrade it first", install.GetProject(), entry.GetName(), pin.GetVersion(), m.GetNeed()), "upgrade_first")
 	case entry.GetNeeds()[i].GetKind() == catalogv1.Kind_KIND_S3 || entry.GetNeeds()[i].GetKind() == catalogv1.Kind_KIND_SMTP:
 		// Storage and mail are met by a connection, from the app's need card (ADR 0099).
-		return h.setStorageNeed(ctx, s, found, entry, entry.GetNeeds()[i], m)
+		return h.setStorageNeed(ctx, s, found, entry, from, entry.GetNeeds()[i], m)
 	case !strings.HasPrefix(m.GetChoice(), "service:"):
 		return nil, authapi.ReasonError(connect.CodeInvalidArgument, fmt.Errorf("%s's %s moves to a server Dockwell runs, named as service:<project>/<environment>/<service>, as its install offers them. A new one beside it comes once Dockwell copies the data across", install.GetProject(), m.GetNeed()), "invalid")
 	}
@@ -171,7 +173,7 @@ func (h *Handler) SetCatalogNeed(ctx context.Context, req *connect.Request[dockw
 			Names:   keeps,
 		})
 	}
-	newPin := pinTo(entry, s.origins[entry.GetId()], filled, choice)
+	newPin := pinTo(entry, from, filled, choice)
 	newPin.Version, newPin.Release, newPin.File, newPin.Needs, newPin.Written = pin.GetVersion(), pin.GetRelease(), pin.GetFile(), needed.Pinned, needed.Written
 	newPin.Given = pin.GetGiven()
 	// Its address stays as Dockwell last wrote it (ADR 0103).
@@ -396,7 +398,7 @@ func (h *Handler) OpenCatalogInstall(ctx context.Context, req *connect.Request[d
 	// A store's app that starts with a password everyone knows, which no steps
 	// change (ADR 0105).
 	var known *revision.Note
-	if entry, found := s.entryFor(pin); found {
+	if entry, _, found := s.entryFor(pin); found {
 		app = cmp.Or(entry.GetName(), app)
 		known = knownPasswordNote(entry, app)
 		if entry.GetSignups().GetVariable() != "" && !pin.GetSignupsOpen() {

@@ -11,6 +11,7 @@ import {
   type Change,
   ChangeState,
   type Companion,
+  type Engine,
   type HostAccess,
   HostAccessKind,
   type Input,
@@ -55,6 +56,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useM
 import { methodCommand } from "../../lib/cli";
 import { reasonOf, sentence } from "../../lib/errors";
 import { useHandOn } from "../../lib/handOn";
+import { RouterButtonLink } from "../../lib/links";
 import { onApple } from "../../lib/platform";
 import { portRefusal, SERVICE_NAME, tidyMessage } from "../apps/app";
 import { RunsOnField } from "../apps/NewAppSheet";
@@ -81,6 +83,7 @@ import { useInstallDomain } from "./InstallDomain";
 import { projectLink } from "./media";
 import {
   ENGINE_ENTRY_IDS,
+  engineEntryId,
   engineName,
   entriesFor,
   keepsApart,
@@ -396,6 +399,12 @@ export function InstallSheet({
   // Where it comes from decides what the sheet says of it, so a plan waits until that's read.
   const origins = useOrigins();
   const named = useSourceNames();
+  const hasOwnCatalog = origins.data?.sources.some((s) => s.own) ?? false;
+  const ownEngineEntry = (engine: Engine) => {
+    const id = engineEntryId(engine);
+    if (!id || !catalogIds.has(id) || !origins.data || stranger(origins.origins, id)) return undefined;
+    return { id, catalog: origins.origins.get(id)?.name };
+  };
   // The catalog it installs from, the one picked or the one it's listed from, when it's another catalog than Dockwell's own (ADR 0077).
   const pickedSource = catalog ? origins.data?.sources.find((s) => s.name === catalog) : undefined;
   const source = catalog ? (pickedSource?.own ? undefined : catalog) : stranger(origins.origins, id)?.name;
@@ -875,7 +884,11 @@ export function InstallSheet({
                     />
                   );
                 }
-                if ((changing.has(`need:${need.name}`) || (!pick && usable.length > 0)) && options.length > 0) {
+                const hasCatalogRefusal = options.some((o) => o.blockingCatalog);
+                if (
+                  (changing.has(`need:${need.name}`) || (!pick && (usable.length > 0 || hasCatalogRefusal))) &&
+                  options.length > 0
+                ) {
                   return (
                     <NeedPicker
                       key={need.name}
@@ -883,6 +896,8 @@ export function InstallSheet({
                       options={options}
                       value={pick?.choice ?? ""}
                       disabled={busy}
+                      ownEngineEntry={ownEngineEntry}
+                      hasOwnCatalog={hasOwnCatalog}
                       onPick={(choice) => setNeedPicks((was) => ({ ...was, [need.name]: choice }))}
                       onUpgrade={upgradeFor}
                     />
@@ -1277,6 +1292,8 @@ function NeedPicker({
   value,
   onPick,
   onUpgrade,
+  ownEngineEntry,
+  hasOwnCatalog,
   disabled,
 }: {
   need: Need;
@@ -1285,6 +1302,8 @@ function NeedPicker({
   onPick: (choice: string) => void;
   // Plans the upgrade of the install a server is part of, which lets it be shared.
   onUpgrade: (option: CatalogNeedOption) => void;
+  ownEngineEntry: (engine: Engine) => { id: string; catalog?: string } | undefined;
+  hasOwnCatalog: boolean;
   // While its plan is asked for, the pick stays as it is.
   disabled?: boolean;
 }) {
@@ -1292,6 +1311,7 @@ function NeedPicker({
   const id = useId();
   const fresh = options.filter((o) => o.service === "");
   const yours = options.filter((o) => o.service !== "");
+  const shareableOwnEngines = new Set(yours.filter((o) => o.ownCatalogDatabase && !o.why).map((o) => o.engine));
   // Sharing without a prefix a server whose apps keep apart ends that, for apps in
   // the projects named, which choosing it takes a role in.
   const endsApart = (apps: string) =>
@@ -1353,13 +1373,25 @@ function NeedPicker({
               const project = option.project;
               const engine = engineName(option.engine);
               const apps = option.sharedWith.join(", ");
+              const source = option.blockingCatalog;
               // Another app's install keeps it, at a release from before its own database
               // was a need: the row says so with the upgrade that lets it be shared, rather
               // than leaving a person nowhere to go (ADR 0084).
-              if (option.upgradeInstall !== "") {
+              if (option.upgradeInstall || source) {
                 const upgraded = option.upgradeApp;
+                const chooseOwn = source && shareableOwnEngines.has(option.engine);
+                const target = source && !chooseOwn ? ownEngineEntry(option.engine) : undefined;
                 return (
                   <div key={option.choice} className="catalog-need-server is-off">
+                    {source ? (
+                      <input
+                        type="radio"
+                        name={id}
+                        value={option.choice}
+                        disabled
+                        aria-label={t`${service} in ${project}`}
+                      />
+                    ) : null}
                     <span className="catalog-need-server-name">
                       <Trans>
                         {service} in {project}
@@ -1368,11 +1400,44 @@ function NeedPicker({
                     <code className="catalog-engine-version">
                       {engine} {option.version}
                     </code>
-                    <span className="catalog-need-server-state catalog-need-upgrade">
-                      <span>{option.why}</span>
-                      <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onUpgrade(option)}>
-                        <Trans>Upgrade {upgraded}</Trans>
-                      </Button>
+                    <span className="catalog-need-server-state catalog-need-action">
+                      {source ? (
+                        <span>
+                          <Trans>Upgrades from the catalog {source} can change this database.</Trans>
+                          {chooseOwn ? (
+                            <>
+                              {" "}
+                              <Trans>Choose a database from Dockwell's own catalog.</Trans>
+                            </>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <span>{option.why}</span>
+                      )}
+                      {option.upgradeInstall ? (
+                        <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onUpgrade(option)}>
+                          <Trans>Upgrade {upgraded}</Trans>
+                        </Button>
+                      ) : target ? (
+                        <RouterButtonLink
+                          to="/catalog/$entryId/install"
+                          params={{ entryId: target.id }}
+                          search={{ catalog: target.catalog }}
+                          size="sm"
+                          disabled={disabled}
+                        >
+                          <Trans>Install {engine}</Trans>
+                        </RouterButtonLink>
+                      ) : !chooseOwn ? (
+                        <RouterButtonLink
+                          to="/catalog/sources"
+                          hash={hasOwnCatalog ? undefined : "add-dockwell-catalog"}
+                          size="sm"
+                          disabled={disabled}
+                        >
+                          {hasOwnCatalog ? t`Check Dockwell's own catalog` : t`Add Dockwell's own catalog`}
+                        </RouterButtonLink>
+                      ) : null}
                     </span>
                   </div>
                 );

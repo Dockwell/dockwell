@@ -320,7 +320,7 @@ func (h *Handler) installedHere(ctx context.Context, s sourced) (map[string]int,
 			if pin == nil {
 				continue
 			}
-			if _, ok := s.entryFor(pin); ok {
+			if _, _, ok := s.entryFor(pin); ok {
 				out[pin.GetEntry()]++
 			}
 		}

@@ -58,6 +58,11 @@ type Candidate struct {
 	// upgrade to one whose need its service meets lets the plan that first shares it
 	// pin it apart (ADR 0084).
 	PartOfRelease uint32
+	// OwnCatalogDatabase marks a database installed on its own from Dockwell's catalog.
+	OwnCatalogDatabase bool
+	// SingleServiceCatalog labels the third-party catalog, with its repository,
+	// for an install running only this database whose upgrades manage the service.
+	SingleServiceCatalog string
 }
 
 // KeepsApart reports a Redis or Valkey shared way on which each app keeps to its own
@@ -133,6 +138,11 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 			if upgrade, name := upgradeShares(c, lookup); upgrade > 0 {
 				w.Why = fmt.Sprintf("%s's release %d keeps it in its own install", name, c.PartOfRelease)
 				w.UpgradeRelease, w.UpgradeApp = upgrade, name
+				break
+			}
+			if c.SingleServiceCatalog != "" {
+				w.BlockingCatalog = c.SingleServiceCatalog
+				w.Why = fmt.Sprintf("Upgrades from the catalog %s can change this database", w.BlockingCatalog)
 				break
 			}
 			w.Why = fmt.Sprintf("Part of %s's install, whose upgrades would change it", c.PartOf)

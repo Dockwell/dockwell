@@ -549,7 +549,7 @@ func (h *Handler) ListCatalogInstalls(ctx context.Context, _ *connect.Request[do
 			return err
 		}
 		for _, install := range installs {
-			if entry, ok := s.entryFor(install.GetPin()); ok {
+			if entry, _, ok := s.entryFor(install.GetPin()); ok {
 				if err := h.addressState(ctx, tx, install, entry); err != nil {
 					return err
 				}
@@ -607,7 +607,7 @@ func (h *Handler) InstallUpgrades(ctx context.Context) (map[string]InstallUpgrad
 				FromVersion: in.GetPin().GetVersion(), Release: in.GetPin().GetRelease(), ToVersion: in.GetUpgrade().GetVersion(), ToRelease: in.GetUpgrade().GetRelease(),
 				WithdrawnTo: in.GetWithdrawn().GetVersion(),
 			}
-			if entry, known := s.entryFor(in.GetPin()); known {
+			if entry, _, known := s.entryFor(in.GetPin()); known {
 				u.AppSource = entry.GetAppSource()
 				if u.ToRelease > 0 {
 					if u.Unavailable, err = runsWhereItIs(ctx, tx, in.GetEnvironmentId(), entry, in.GetPin()); err != nil {
@@ -656,7 +656,7 @@ func (h *Handler) installs(ctx context.Context, tx *store.Tx, s sourced) ([]*doc
 			continue
 		}
 		install := &dockwellv1.CatalogInstall{ProjectId: p.ID, Project: p.Name, Pin: pin}
-		entry, known := s.entryFor(pin)
+		entry, _, known := s.entryFor(pin)
 		if known {
 			install.Companions = catalog.Resolve(entry, pin)
 			install.Name, install.FirstSteps = entry.GetName(), catalog.FirstWords(entry, install.GetCompanions())
@@ -754,7 +754,7 @@ func (h *Handler) upgrade(ctx context.Context, m *dockwellv1.UpgradeCatalogInsta
 	}
 	install := found.install
 	pin := install.GetPin()
-	entry, ok := s.entryFor(pin)
+	entry, from, ok := s.entryFor(pin)
 	// A tag that moves, such as latest, names no version, so a new build of it is the
 	// only way such an app moves on: with no newer release, it's what an upgrade takes
 	// (ADR 0085).
@@ -938,7 +938,7 @@ func (h *Handler) upgrade(ctx context.Context, m *dockwellv1.UpgradeCatalogInsta
 	if err != nil {
 		return nil, h.internal(ctx, err)
 	}
-	newPin := pinTo(entry, s.origins[entry.GetId()], filled, choice)
+	newPin := pinTo(entry, from, filled, choice)
 	newPin.Needs, newPin.Written, newPin.Given = needed.Pinned, needed.Written, givenNames(pin, m.GetValues())
 	// What follows the app's address takes the release's values at the address it
 	// has now, and keeps a value a person set (ADR 0103).
@@ -1044,7 +1044,7 @@ func (h *Handler) SetCatalogCompanion(ctx context.Context, req *connect.Request[
 	}
 	install := found.install
 	pin := install.GetPin()
-	entry, ok := s.entryFor(pin)
+	entry, _, ok := s.entryFor(pin)
 	if !ok {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s came from %s, which has no %s now, so its companions stay as they are", install.GetProject(), originOf(pin).words(), pin.GetEntry()), "not_in_catalog")
 	}

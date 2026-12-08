@@ -186,7 +186,7 @@ func (h *Handler) FollowAddress(ctx context.Context, edits []revision.Edit) ([]r
 				if err != nil {
 					return err
 				}
-				entry, ok := s.entryFor(pin)
+				entry, _, ok := s.entryFor(pin)
 				if pin == nil || !ok || len(entry.GetAddressVariables()) == 0 || entry.GetWeb().GetService() == "" {
 					continue
 				}
