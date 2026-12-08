@@ -211,12 +211,14 @@ function FirewallRead({
   const others = there.filter((tool) => !weighed(tool));
   const filtered = primary.some((tool) => tool.active && !tool.unreadable);
   const dockwell = fw.dockwell;
+  const imported = !!dockwell?.policy?.ufwEvidence;
   // Dockwell's own table filters too, once it holds a rule or the policy.
   const dockwellFilters =
     (dockwell?.rules.length ?? 0) > 0 ||
     (dockwell?.policy?.denyEverythingElse ?? false) ||
     (dockwell?.policy?.guardDockerPorts ?? false) ||
     (dockwell?.waitingChange ?? "") !== "";
+  const onChanged = () => void read.refetch();
   return (
     <>
       <ListToolbar place={place} label={t`Filter firewall rules and ports`} />
@@ -225,12 +227,14 @@ function FirewallRead({
         fw={fw}
         yourAddress={read.data?.yourAddress ?? ""}
         place={place}
-        onChanged={() => void read.refetch()}
+        onChanged={onChanged}
       />
       {there.length === 0 ? (
         <Panel title={t`Inbound traffic`}>
           <p className="firewall-note">
-            {dockwellFilters ? (
+            {imported ? (
+              <Trans>Dockwell took over the ufw rules and turned ufw off.</Trans>
+            ) : dockwellFilters ? (
               <Trans>
                 Only Dockwell's rules filter what comes in to {server.name}: it has no ufw, firewalld or other nftables
                 or iptables rules of its own.
@@ -245,19 +249,19 @@ function FirewallRead({
         </Panel>
       ) : (
         primary.map((tool) => (
-          <ToolPanel key={`${tool.kind}-${tool.name}`} server={server} fw={fw} tool={tool} query={place.query} />
+          <ToolPanel
+            key={`${tool.kind}-${tool.name}`}
+            server={server}
+            fw={fw}
+            tool={tool}
+            query={place.query}
+            onChanged={onChanged}
+          />
         ))
       )}
       {ssh}
       <ListeningPanel server={server} listening={fw.listening} query={place.query} />
-      <PublishedPanel
-        server={server}
-        onChanged={() => void read.refetch()}
-        fw={fw}
-        filtered={filtered}
-        dockwellDenies={dockwell?.policy?.denyEverythingElse ?? false}
-        query={place.query}
-      />
+      <PublishedPanel server={server} onChanged={onChanged} fw={fw} filtered={filtered} query={place.query} />
       {others.length > 0 ? <OtherRulesPanel tools={others} query={place.query} /> : null}
     </>
   );
@@ -311,17 +315,21 @@ function ToolPanel({
   fw,
   tool,
   query,
+  onChanged,
 }: {
   server: Server;
   fw: ServerFirewall;
   tool: FirewallTool;
   query: string;
+  onChanged: () => void;
 }) {
   const { t } = useLingui();
+  const phone = useMediaQuery(PHONE_QUERY);
   const words = useVerdictWords();
   const ruleTo = useRuleTo();
   const user = usePortUser(server, fw);
   const sheet = useChangeSheet();
+  const readAgain = useReadAgainOnceOver(onChanged);
   const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true });
   const takeover = tool.kind === FirewallToolKind.UFW ? tool.ufwTakeover : undefined;
   const evidence = takeover?.evidence ?? "";
@@ -343,38 +351,69 @@ function ToolPanel({
       spec: { kind: { case: "firewallPolicy", value: { denyEverythingElse: true, ufwEvidence: evidence } } },
     });
     const name = server.name;
-    sheet.open({ kind: "propose", summary: t`Take over ufw on ${name}`, edits });
+    sheet.open({ kind: "propose", summary: t`Take over ufw on ${name}`, edits, onClose: readAgain });
   };
+  const waiting = fw.dockwell?.waitingChange;
+  // Dockwell's rules offers the action whenever its table can be shown.
+  const reviewWaiting =
+    waiting && fw.dockwell?.unusable
+      ? () => sheet.open({ kind: "change", id: waiting, onClose: readAgain })
+      : undefined;
   const title =
     tool.kind === FirewallToolKind.UFW ? t`ufw` : tool.name ? t`firewalld, zone ${tool.name}` : t`firewalld`;
   const rows: RuleRow[] = tool.rules.map((rule, i) => ({ id: `${i}`, rule }));
-  const columns: TableColumn<RuleRow>[] = [
-    {
-      key: "verdict",
-      header: t`Action`,
-      width: 96,
-      render: ({ rule }) => <strong>{words[rule.verdict] ?? "–"}</strong>,
-    },
-    { key: "port", primary: true, header: t`Port`, mono: true, render: ({ rule }) => ruleTo(rule) },
-    {
-      key: "source",
-      header: t`From`,
-      className: "firewall-from",
-      // Its note names where it lets in from, as the mock's "Office" under an address.
-      render: ({ rule }) => {
-        const from = rule.source ? <code>{rule.source}</code> : rule.ipv6 ? t`Anywhere, IPv6` : t`Anywhere`;
-        return rule.comment ? (
-          <span className="firewall-stack">
-            {from}
-            <span className="firewall-sub">{rule.comment}</span>
-          </span>
-        ) : (
-          from
-        );
-      },
-    },
-    { key: "used", header: t`Used by`, muted: true, render: ({ rule }) => user(portsOf(rule.port)) },
-  ];
+  const verdict = (rule: FirewallSeenRule) => <strong>{words[rule.verdict] ?? "–"}</strong>;
+  const from = (rule: FirewallSeenRule) =>
+    rule.source ? <code>{rule.source}</code> : rule.ipv6 ? t`Anywhere, IPv6` : t`Anywhere`;
+  const used: TableColumn<RuleRow> = {
+    key: "used",
+    header: t`Used by`,
+    muted: true,
+    render: ({ rule }) => user(portsOf(rule.port)),
+  };
+  const columns: TableColumn<RuleRow>[] = phone
+    ? [
+        {
+          key: "rule",
+          primary: true,
+          header: t`Rule`,
+          render: ({ rule }) => (
+            <span className="firewall-stack firewall-sub-lines">
+              <span>
+                {verdict(rule)} <code>{ruleTo(rule)}</code>
+              </span>
+              <span className="firewall-line">{from(rule)}</span>
+              {rule.comment ? <span className="firewall-line">{rule.comment}</span> : null}
+            </span>
+          ),
+        },
+        used,
+      ]
+    : [
+        {
+          key: "verdict",
+          header: t`Action`,
+          width: 96,
+          render: ({ rule }) => verdict(rule),
+        },
+        { key: "port", primary: true, header: t`Port`, mono: true, render: ({ rule }) => ruleTo(rule) },
+        {
+          key: "source",
+          header: t`From`,
+          className: "firewall-from",
+          // Its note names where it lets in from, as the mock's "Office" under an address.
+          render: ({ rule }) =>
+            rule.comment ? (
+              <span className="firewall-stack">
+                {from(rule)}
+                <span className="firewall-sub">{rule.comment}</span>
+              </span>
+            ) : (
+              from(rule)
+            ),
+        },
+        used,
+      ];
   return (
     <Panel
       title={title}
@@ -396,7 +435,9 @@ function ToolPanel({
         <p className="firewall-note">{sentence(new Error(tool.unreadable))}</p>
       ) : (
         <>
-          {takeover && !evidence ? <UfwRefusal reason={takeover.refusalReason} rule={takeover.ruleNumber} /> : null}
+          {takeover && !evidence ? (
+            <UfwRefusal reason={takeover.refusalReason} rule={takeover.ruleNumber} onReview={reviewWaiting} />
+          ) : null}
           <p className="firewall-note">
             <ZoneWords tool={tool} /> <DefaultWords tool={tool} />
           </p>
@@ -431,7 +472,15 @@ function ToolPanel({
   );
 }
 
-function UfwRefusal({ reason, rule }: { reason: UfwRefusalReason; rule: number }) {
+function UfwRefusal({
+  reason,
+  rule,
+  onReview,
+}: {
+  reason: UfwRefusalReason;
+  rule: number;
+  onReview: (() => void) | undefined;
+}) {
   const { t } = useLingui();
   const words = {
     [UfwRefusalReason.DOCKER]: t`Docker manages this server's firewall chains, so ufw stays read-only.`,
@@ -440,12 +489,21 @@ function UfwRefusal({ reason, rule }: { reason: UfwRefusalReason; rule: number }
     [UfwRefusalReason.SSH]: t`The agent couldn't verify SSH access through ufw, so its rules stay read-only.`,
     [UfwRefusalReason.BOOT]: t`The agent can't guarantee firewall protection at startup, so ufw stays read-only.`,
     [UfwRefusalReason.EXISTING_SETTINGS]: t`This server already has Dockwell firewall or SSH settings, so ufw stays read-only.`,
-    [UfwRefusalReason.WAITING]: t`A firewall change is waiting for Keep. Review it before taking over ufw.`,
+    [UfwRefusalReason.WAITING]: t`A firewall change is waiting for Keep.`,
     [UfwRefusalReason.UNAVAILABLE]: t`The agent's firewall is unavailable, so ufw stays read-only.`,
     [UfwRefusalReason.POLICY]: t`The agent couldn't verify an equivalent policy, so ufw stays read-only.`,
     [UfwRefusalReason.UNSPECIFIED]: t`ufw stays read-only until the agent verifies its policy.`,
   };
-  return <p className="firewall-note">{words[reason] ?? words[UfwRefusalReason.UNSPECIFIED]}</p>;
+  return (
+    <p className="firewall-note firewall-note-action">
+      <span>{words[reason] ?? words[UfwRefusalReason.UNSPECIFIED]}</span>
+      {reason === UfwRefusalReason.WAITING && onReview ? (
+        <Button variant="secondary" size="sm" onClick={onReview}>
+          <Trans>Review change</Trans>
+        </Button>
+      ) : null}
+    </p>
+  );
 }
 
 /** What traffic a firewalld zone takes. */
@@ -668,15 +726,12 @@ function PublishedPanel({
   onChanged,
   fw,
   filtered,
-  dockwellDenies,
   query,
 }: {
   server: Server;
   onChanged: () => void;
   fw: ServerFirewall;
   filtered: boolean;
-  /** Dockwell denies everything else, which covers what Docker publishes too. */
-  dockwellDenies: boolean;
   query: string;
 }) {
   const { t } = useLingui();
@@ -685,6 +740,8 @@ function PublishedPanel({
   const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true });
   const readAgain = useReadAgainOnceOver(onChanged);
   const dockwell = fw.dockwell;
+  const imported = !!dockwell?.policy?.ufwEvidence;
+  const dockwellDenies = dockwell?.policy?.denyEverythingElse ?? false;
   const waiting = !!dockwell?.waitingChange;
   const guards = !!dockwell?.policy?.guardDockerPorts;
   const waitingGuard = waiting && !!dockwell?.waitingPolicy?.guardDockerPorts !== guards;
@@ -782,9 +839,7 @@ function PublishedPanel({
       actions={<span className="firewall-meta">{plural(ports.length, { one: "# port", other: "# ports" })}</span>}
       flush
     >
-      {dockwell?.canGuardDockerPorts &&
-      !dockwell.policy?.ufwEvidence &&
-      (guards || waitingGuard || (publicPort && !dockwellDenies)) ? (
+      {dockwell?.canGuardDockerPorts && !imported && (guards || waitingGuard || (publicPort && !dockwellDenies)) ? (
         <div className="firewall-policy">
           <Switch
             checked={guardOn}
@@ -813,7 +868,15 @@ function PublishedPanel({
           })}
         </p>
       ) : null}
-      {dockwellDenies ? (
+      {imported && past.length > 0 ? (
+        <p className="firewall-note">
+          {plural(past.length, {
+            one: "The imported ufw policy doesn't cover # port here, as Docker forwards it first.",
+            other: "The imported ufw policy doesn't cover # ports here, as Docker forwards them first.",
+          })}
+        </p>
+      ) : null}
+      {dockwellDenies && !imported ? (
         <p className="firewall-note">
           <Trans>Deny everything else covers these too: only a port Dockwell allows reaches its container.</Trans>
         </p>

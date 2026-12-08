@@ -14559,6 +14559,9 @@ msgstr "data taken out of use"
 msgid "database user"
 msgstr "database user"
 
+msgid "deny everything else"
+msgstr "deny everything else"
+
 msgid "display name"
 msgstr "display name"
 
@@ -25261,8 +25264,8 @@ msgstr "{tries, plural, one {# failed sign-in} other {# failed sign-ins}}"
 msgid "{ways} also let people in, which Dockwell can't check."
 msgstr "{ways} also let people in, which Dockwell can't check."
 
-msgid "A firewall change is waiting for Keep. Review it before taking over ufw."
-msgstr "A firewall change is waiting for Keep. Review it before taking over ufw."
+msgid "A firewall change is waiting for Keep."
+msgstr "A firewall change is waiting for Keep."
 
 msgid "Allow"
 msgstr "Allow"
@@ -25324,6 +25327,9 @@ msgstr "Dockwell can't preserve ufw rule {rule}, so the rules stay read-only."
 #. placeholder {0}: server.name
 msgid "Dockwell can't read {0}'s firewall"
 msgstr "Dockwell can't read {0}'s firewall"
+
+msgid "Dockwell took over the ufw rules and turned ufw off."
+msgstr "Dockwell took over the ufw rules and turned ufw off."
 
 msgid "Every IPv4 address"
 msgstr "Every IPv4 address"
@@ -25436,6 +25442,9 @@ msgstr "Reading what filters {0}'s traffic"
 msgid "Reject"
 msgstr "Reject"
 
+msgid "Review change"
+msgstr "Review change"
+
 msgid "Rich rules, which run before the rest"
 msgstr "Rich rules, which run before the rest"
 
@@ -25540,6 +25549,10 @@ msgstr "{0, plural, one {Its one port is closed by a firewall.} other {All # are
 #. placeholder {0}: closed.length
 msgid "{0, plural, one {Show # closed port} other {Show # closed ports}}"
 msgstr "{0, plural, one {Show # closed port} other {Show # closed ports}}"
+
+#. placeholder {0}: past.length
+msgid "{0, plural, one {The imported ufw policy doesn't cover # port here, as Docker forwards it first.} other {The imported ufw policy doesn't cover # ports here, as Docker forwards them first.}}"
+msgstr "{0, plural, one {The imported ufw policy doesn't cover # port here, as Docker forwards it first.} other {The imported ufw policy doesn't cover # ports here, as Docker forwards them first.}}"
 
 #. placeholder {0}: past.length
 msgid "{0, plural, one {ufw and firewalld don't cover # port here, as Docker forwards it first.} other {ufw and firewalld don't cover # ports here, as Docker forwards them first.}}"
@@ -25682,6 +25695,12 @@ msgstr "The deny rule {rule} covers your current address. Leave your address out
 
 msgid "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
 msgstr "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
+
+msgid "The imported ufw policy is waiting for Keep."
+msgstr "The imported ufw policy is waiting for Keep."
+
+msgid "The imported ufw policy loads before networking at startup."
+msgstr "The imported ufw policy loads before networking at startup."
 
 msgid "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."
 msgstr "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."

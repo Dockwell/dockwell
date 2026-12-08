@@ -13792,7 +13792,7 @@ msgid "Destroys data"
 msgstr "会销毁数据"
 
 msgid "Disable ufw when you select Keep"
-msgstr "选择「保留」后停用 ufw"
+msgstr "选择“保留”后停用 ufw"
 
 msgid "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 msgstr "Docker 会重启，期间容器保持运行：这是补丁版本，且已开启 live-restore"
@@ -14558,6 +14558,9 @@ msgstr "不再使用的数据"
 
 msgid "database user"
 msgstr "数据库用户"
+
+msgid "deny everything else"
+msgstr "拒绝其他一切流量"
 
 msgid "display name"
 msgstr "显示名称"
@@ -25261,8 +25264,8 @@ msgstr "{tries, plural, other {登录失败 # 次}}"
 msgid "{ways} also let people in, which Dockwell can't check."
 msgstr "{ways} 也能让人登录，Dockwell 无法检查这些方式。"
 
-msgid "A firewall change is waiting for Keep. Review it before taking over ufw."
-msgstr "有一项防火墙变更正在等待保留。请先查看该变更，再接管 ufw。"
+msgid "A firewall change is waiting for Keep."
+msgstr "有一项防火墙变更正在等待保留。"
 
 msgid "Allow"
 msgstr "允许"
@@ -25324,6 +25327,9 @@ msgstr "Dockwell 无法保留 ufw 的第 {rule} 条规则，因此这些规则�
 #. placeholder {0}: server.name
 msgid "Dockwell can't read {0}'s firewall"
 msgstr "Dockwell 无法读取 {0} 的防火墙"
+
+msgid "Dockwell took over the ufw rules and turned ufw off."
+msgstr "Dockwell 已接管 ufw 的规则，并停用了 ufw。"
 
 msgid "Every IPv4 address"
 msgstr "所有 IPv4 地址"
@@ -25436,6 +25442,9 @@ msgstr "正在读取过滤 {0} 流量的规则"
 msgid "Reject"
 msgstr "拒收"
 
+msgid "Review change"
+msgstr "审查变更"
+
 msgid "Rich rules, which run before the rest"
 msgstr "富规则，先于其他规则执行"
 
@@ -25540,6 +25549,10 @@ msgstr "{0, plural, other {全部 # 个端口都已被防火墙关闭。}}"
 #. placeholder {0}: closed.length
 msgid "{0, plural, one {Show # closed port} other {Show # closed ports}}"
 msgstr "{0, plural, other {显示 # 个已关闭的端口}}"
+
+#. placeholder {0}: past.length
+msgid "{0, plural, one {The imported ufw policy doesn't cover # port here, as Docker forwards it first.} other {The imported ufw policy doesn't cover # ports here, as Docker forwards them first.}}"
+msgstr "{0, plural, other {导入的 ufw 策略管不到这里的 # 个端口，因为 Docker 会先转发这些端口的流量。}}"
 
 #. placeholder {0}: past.length
 msgid "{0, plural, one {ufw and firewalld don't cover # port here, as Docker forwards it first.} other {ufw and firewalld don't cover # ports here, as Docker forwards them first.}}"
@@ -25682,6 +25695,12 @@ msgstr "拒绝规则 {rule} 涵盖你的当前地址。将你的地址排除在�
 
 msgid "The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable."
 msgstr "导入的 ufw 策略过滤入站流量，并通过放行规则保留 SSH 访问。"
+
+msgid "The imported ufw policy is waiting for Keep."
+msgstr "导入的 ufw 策略正在等待保留。"
+
+msgid "The imported ufw policy loads before networking at startup."
+msgstr "服务器启动时，导入的 ufw 策略会在网络启用前加载。"
 
 msgid "The name {rule} is reserved for database external access. Rename the rule, or set access on the database page."
 msgstr "名称 {rule} 保留给数据库外部访问。请重命名规则，或在数据库页面上配置访问。"

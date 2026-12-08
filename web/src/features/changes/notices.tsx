@@ -1975,6 +1975,9 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "fleet_address_slot",
     "fleet_ingress_away",
     "fleet_ingress_waiting",
+    "ufw_takeover",
+    "ufw_restore",
+    "ufw_restore_traffic",
   ]);
   const fromRollouts = rollouts
     .filter((line) => line.warn)
@@ -2021,8 +2024,32 @@ export function useAsides(plan: Plan | undefined): Notice[] {
         title: t`Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked.`,
       });
     }
+    // The firewall policy step also says when ufw comes back.
+    if (
+      note.reason === "ufw_restore" &&
+      !plan?.servers.some((server) =>
+        server.steps.some(
+          (step) =>
+            step.resource?.kind === "firewall.policy" &&
+            step.resource.scope === note.resource?.scope &&
+            step.changes.some((field) => field.path === "ufw_evidence" && !field.to),
+        ),
+      )
+    ) {
+      out.push({
+        key: `ufw-restore-${i}`,
+        title: t`Enable ufw before removing the imported rules`,
+      });
+    }
     if (note.reason === "ufw_restore_traffic") {
-      const rules = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
+      // Separate words that the list formatter would attach to a rule name.
+      // Punctuation and the names themselves keep their original spacing.
+      const rules = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" })
+        .formatToParts(note.names)
+        .map(({ type, value }) =>
+          type === "literal" ? value.replace(/^\p{Letter}/u, " $&").replace(/\p{Letter}$/u, "$& ") : value,
+        )
+        .join("");
       out.push({
         key: `ufw-restore-traffic-${i}`,
         title:

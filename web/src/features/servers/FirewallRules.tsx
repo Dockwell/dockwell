@@ -165,8 +165,10 @@ export function DockwellRules({
   const usedBy = useUsedBy(server, fw);
   const table = fw?.dockwell;
   const name = server.name;
+  const imported = !!table?.policy?.ufwEvidence;
   const denies = table?.policy?.denyEverythingElse ?? false;
   const waiting = table?.waitingChange ?? "";
+  const importing = !imported && waiting !== "" && !!table?.waitingPolicy?.ufwEvidence;
   const policyWaits = waiting !== "" && (table?.waitingPolicy?.denyEverythingElse ?? false) !== denies;
   const rows = rowsOf(table);
   const exportable = (table?.rules ?? []).filter((r) => r.rule && !reservedRule(r.name));
@@ -366,6 +368,11 @@ export function DockwellRules({
       ) : null,
   };
   const columns = mayPlan.allowed ? [selection, ...dataColumns] : dataColumns;
+  const reviewChange = (
+    <Button variant="secondary" size="sm" onClick={() => sheet.open({ kind: "change", id: waiting })}>
+      <Trans>Review change</Trans>
+    </Button>
+  );
   return (
     <Panel
       title={t`Dockwell's rules`}
@@ -411,7 +418,14 @@ export function DockwellRules({
       />
       {fileError ? <Callout tone="critical">{fileError}</Callout> : null}
       <div className="firewall-policy">
-        {table?.policy?.ufwEvidence ? (
+        {importing ? (
+          <p className="firewall-note firewall-note-action">
+            <span>
+              <Trans>The imported ufw policy is waiting for Keep.</Trans>
+            </span>
+            {reviewChange}
+          </p>
+        ) : imported ? (
           <p className="firewall-note">
             <Trans>The imported ufw policy filters incoming traffic. Its allow rules keep SSH reachable.</Trans>
           </p>
@@ -425,12 +439,15 @@ export function DockwellRules({
           />
         )}
       </div>
-      {waiting ? (
-        <p className="firewall-note">
-          <Trans>
-            A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name}{" "}
-            puts it back.
-          </Trans>
+      {waiting && !importing ? (
+        <p className="firewall-note firewall-note-action">
+          <span>
+            <Trans>
+              A change to this firewall waits for you to keep it, so nothing else here changes until it's kept or {name}{" "}
+              puts it back.
+            </Trans>
+          </span>
+          {reviewChange}
         </p>
       ) : null}
       {rows.length > 0 ? (
@@ -462,7 +479,7 @@ export function DockwellRules({
           <ListPager page={page} onPage={place.setPage} />
           {context.element}
         </>
-      ) : denies ? (
+      ) : imported ? null : denies ? (
         <p className="firewall-note">
           <Trans>
             Dockwell has no rules for {name}, and denies everything else: only connections already open, SSH from the
@@ -474,9 +491,11 @@ export function DockwellRules({
           <Trans>Dockwell has no rules for {name} yet. What comes in is as the server's own firewall leaves it.</Trans>
         </p>
       )}
-      {rows.length > 0 || denies ? (
+      {imported || (!importing && (rows.length > 0 || denies)) ? (
         <p className="firewall-note">
-          {denies ? (
+          {imported ? (
+            <Trans>The imported ufw policy loads before networking at startup.</Trans>
+          ) : denies ? (
             <Trans>
               As {name} starts, these are off until its agent is up, a few seconds in, and loads them again: for those
               seconds, everything they'd drop gets in. Nothing is lost, and nobody is locked out.

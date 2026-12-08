@@ -766,6 +766,8 @@ func (f ufwPlanFixture) Inspect(context.Context) (*nftables.UFW, []*dockwellv1.D
 
 func (ufwPlanFixture) SetUFW(context.Context, *nftables.UFW, bool) error { return nil }
 
+func (ufwPlanFixture) SetUFWBoot(context.Context, string, bool) error { return nil }
+
 func (ufwPlanFixture) CheckUFWRestore(context.Context, *nftables.UFW, map[string]*resourcev1.FirewallRule) error {
 	return nil
 }
@@ -813,7 +815,8 @@ func TestProposeChangePlansTheImportedUFWRulesTogether(t *testing.T) {
 		t.Fatalf("takeover did not plan its rules before the switch: %v", change.GetPlan())
 	}
 	if !slices.ContainsFunc(change.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
-		return note.GetReason() == "ufw_takeover" && strings.Contains(note.GetMessage(), "Podman, LXD or libvirt")
+		return note.GetReason() == "ufw_takeover" && note.GetNamed() &&
+			note.GetResource().GetKind() == "firewall.policy" && strings.Contains(note.GetMessage(), "Podman, LXD or libvirt")
 	}) {
 		t.Fatalf("takeover did not disclose the forwarding limit: %v", change.GetPlan().GetNotes())
 	}
@@ -839,8 +842,15 @@ func TestProposeChangePlansTheImportedUFWRulesTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if notes := undo.Msg.GetChange().GetPlan().GetNotes(); !slices.ContainsFunc(notes, func(note *dockwellv1.PlanNote) bool {
-		return note.GetReason() == "ufw_restore_traffic" && slices.Equal(note.GetNames(), []string{"agents", "home"})
+	notes := undo.Msg.GetChange().GetPlan().GetNotes()
+	if !slices.ContainsFunc(notes, func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "ufw_restore" && note.GetNamed() &&
+			note.GetResource().GetKind() == "firewall.policy"
+	}) {
+		t.Fatalf("Undo did not describe the ufw restore as a structured note: %v", notes)
+	}
+	if !slices.ContainsFunc(notes, func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "ufw_restore_traffic" && note.GetNamed() && slices.Equal(note.GetNames(), []string{"agents", "home"})
 	}) {
 		t.Fatalf("Undo did not name the later rules ufw does not cover: %v", notes)
 	}

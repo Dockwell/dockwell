@@ -153,22 +153,15 @@ func (f *firewallReader) readNow(ctx context.Context) *dockwellv1.ServerFirewall
 		now = f.now
 	}
 	out := &dockwellv1.ServerFirewall{Time: timestamppb.New(now())}
-	ufwThere := f.installed("ufw")
-	if ufwThere {
-		tool := f.ufw(ctx)
-		if tool.GetActive() {
-			if backend, ok := f.dockwell.(interface {
-				UFWPreview(context.Context) *dockwellv1.UfwTakeover
-			}); ok {
-				tool.UfwTakeover = backend.UFWPreview(ctx)
-			}
-		}
-		out.Tools = append(out.Tools, tool)
+	var ufw *dockwellv1.FirewallTool
+	if f.installed("ufw") {
+		ufw = f.ufw(ctx)
+		out.Tools = append(out.Tools, ufw)
 	}
 	if f.installed("firewall-cmd") {
 		out.Tools = append(out.Tools, f.firewalld(ctx)...)
 	}
-	kernel, dockerUser := f.kernelRules(ctx, ufwThere, nil)
+	kernel, dockerUser := f.kernelRules(ctx, ufw != nil, nil)
 	out.Tools = append(out.Tools, kernel...)
 	out.DockerUserRules = dockerUser
 	// A Docker that doesn't answer leaves the firewalls to say: the ports it
@@ -195,9 +188,18 @@ func (f *firewallReader) readNow(ctx context.Context) *dockwellv1.ServerFirewall
 	}
 	opts := reachOptions{dockerUnknown: out.GetPublishedUnreadable() != ""}
 	if f.dockwell != nil {
-		applied := f.dockwell.Applied()
+		var applied access.Applied
+		backend, previews := f.dockwell.(interface {
+			AppliedWithUFW(context.Context) (access.Applied, *dockwellv1.UfwTakeover)
+		})
+		if ufw.GetActive() && previews {
+			applied, ufw.UfwTakeover = backend.AppliedWithUFW(ctx)
+		} else {
+			applied = f.dockwell.Applied()
+		}
 		out.Dockwell = dockwellTable(applied)
-		out.Dockwell.CanGuardDockerPorts = f.docker != nil && applied.Unusable == ""
+		out.Dockwell.CanGuardDockerPorts = f.docker != nil && applied.Unusable == "" &&
+			applied.Policy.GetUfwEvidence() == "" && applied.WaitingPolicy.GetUfwEvidence() == ""
 		opts.dockwell = applied.Live
 	}
 	for _, l := range found {

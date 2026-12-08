@@ -757,6 +757,33 @@ func (h holding) Confirm(context.Context, string) resource.AccessVerdict {
 }
 func (h holding) Applied() access.Applied { return h.applied }
 
+func TestImportedUFWCannotGuardDockerPorts(t *testing.T) {
+	engine := dockertest.New(t)
+	f := reader(&fakeTools{}, proc(22))
+	f.docker = engine.Client()
+	imported := &resourcev1.FirewallPolicy{DenyEverythingElse: true, UfwEvidence: "verified"}
+	for _, tc := range []struct {
+		name    string
+		applied access.Applied
+		want    bool
+	}{
+		{name: "ordinary", want: true},
+		{name: "imported", applied: access.Applied{Policy: imported}},
+		{name: "pending takeover", applied: access.Applied{Waiting: "chg_ufw", WaitingPolicy: imported}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.dockwell = holding{tc.applied}
+			read, err := f.read(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := read.GetDockwell().GetCanGuardDockerPorts(); got != tc.want {
+				t.Errorf("can guard Docker ports = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Dockwell's own table counts in how far what listens reaches, as nft runs it:
 // its pins, its allows, its denies, then deny everything else, the first that
 // matches deciding; and the read says the table's rules and policy as

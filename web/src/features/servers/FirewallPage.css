@@ -288,12 +288,19 @@
   padding-top: 0;
 }
 
+.firewall-note-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 /* The panel is the table's edge, so the table draws only the line above it. */
 .firewall .dw-table-wrap {
   border-width: 1px 0 0;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
-  /* A port, the column a rule is named by, is a few characters: its floor is what a
-     phone's screen gives it beside Action, From and Used by (#1206 audit's review, M5). */
+  /* The port or rule names each row, so it keeps room beside its other
+     columns even on a phone (#1206 audit's review, M5). */
   --dw-table-primary-min: 5.5rem;
 }
 
@@ -450,8 +457,8 @@
   gap: var(--space-1);
 }
 
-/* Where a rule lets in from keeps its words whole, "Anywhere" never "Anywh / ere": a phone's
-   table scrolls a little rather than break one (#1206 audit's re-check, N4). */
+/* Prefer scrolling the table to splitting a source label such as "Anywhere"
+   inside the From column (#1206 audit's re-check, N4). */
 .firewall .dw-table td.firewall-from {
   overflow-wrap: break-word;
 }

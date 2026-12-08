@@ -161,6 +161,7 @@ export function useFieldRows(): FieldRows {
       for_route: t`for route`,
       port: t`port`,
       action: t`action`,
+      deny_everything_else: t`deny everything else`,
       protocol: t`protocol`,
       sources: t`sources`,
       destination: t`Destination address`,
@@ -205,6 +206,7 @@ export function useFieldRows(): FieldRows {
     };
     const kinds: Readonly<Record<string, string>> = {
       "database.user": t`database user`,
+      "firewall.policy": t({ message: "firewall policy", context: "a kind of resource, in a change's title" }),
       // A server's own record, which holds its labels (ADR 0091).
       "server.host": t`server`,
       "updates.schedule": t`automatic update schedule`,

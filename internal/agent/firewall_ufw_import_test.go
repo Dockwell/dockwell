@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/access"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
@@ -162,6 +163,16 @@ func TestUFWBootUnitIsRequiredBeforeNetworking(t *testing.T) {
 	}
 	if !strings.Contains(unit, "\nRequiredBy=network-pre.target\n") {
 		t.Fatalf("network-pre.target does not require the unit: %s", unit)
+	}
+}
+
+func TestUFWInspectRefusesTakeoverWithoutSystemd(t *testing.T) {
+	host, _ := ufwRestoreFixture(access.Pins{SSHPorts: []uint16{22}})
+	host.reader.tools = &hosttool.Runner{Off: true}
+	_, _, err := host.Inspect(t.Context())
+	var refusal *access.UFWRefusal
+	if !errors.As(err, &refusal) || refusal.Reason != dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_BOOT {
+		t.Fatalf("inspect without systemd returned %v, want a boot refusal", err)
 	}
 }
 

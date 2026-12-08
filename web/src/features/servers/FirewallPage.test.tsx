@@ -26,7 +26,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
 import { authError } from "../../test/auth";
-import { type Api, feed, onPhone, renderAt } from "../../test/render";
+import { webPlanned } from "../../test/changes";
+import { type Api, feed, onPhone, quietWatch, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { readRuleFile, writeRuleFile } from "./FirewallRules";
 
@@ -144,6 +145,112 @@ describe("a server's Firewall tab", () => {
     const panel = await screen.findByRole("region", { name: "ufw" });
     expect(panel).toHaveTextContent("Docker manages this server's firewall chains, so ufw stays read-only.");
     expect(within(panel).queryByRole("button", { name: "Take these over" })).toBeNull();
+  });
+
+  it("offers one action to review the waiting ufw takeover", async () => {
+    const change = webPlanned();
+    const requested: string[] = [];
+    await renderFirewall(
+      {
+        tools: [{ ...ufw, ufwTakeover: { refusalReason: UfwRefusalReason.WAITING } }],
+        dockwell: {
+          waitingChange: change.id,
+          waitingPolicy: { denyEverythingElse: true, ufwEvidence: "verified" },
+          waitingRules: [{ name: "ufw-001", rule: { port: 22, action: FirewallAction.ALLOW, protocol: Protocol.TCP } }],
+        },
+      },
+      hz1,
+      {
+        changes: {
+          getChange: ({ id }) => {
+            requested.push(id);
+            return { change };
+          },
+          watchChange: quietWatch,
+        },
+      },
+    );
+    const panel = await screen.findByRole("region", { name: "ufw" });
+    expect(panel).toHaveTextContent("A firewall change is waiting for Keep.");
+    const managed = screen.getByRole("region", { name: "Dockwell's rules" });
+    expect(managed).not.toHaveTextContent("until its agent is up");
+    expect(screen.getAllByRole("button", { name: "Review change" })).toHaveLength(1);
+    await userEvent.click(within(managed).getByRole("button", { name: "Review change" }));
+    expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+    expect(requested).toEqual([change.id]);
+  });
+
+  it("shows the imported ufw policy while takeover waits for Keep", async () => {
+    await renderFirewall({
+      tools: [{ ...ufw, ufwTakeover: { refusalReason: UfwRefusalReason.WAITING } }],
+      dockwell: {
+        waitingChange: "chg_takeover",
+        waitingPolicy: { denyEverythingElse: true, ufwEvidence: "verified" },
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+    expect(panel).toHaveTextContent("The imported ufw policy is waiting for Keep.");
+    expect(within(panel).getByRole("button", { name: "Review change" })).toBeVisible();
+    expect(within(panel).queryByRole("switch", { name: /Deny everything else/ })).toBeNull();
+    expect(panel).not.toHaveTextContent("loads before networking at startup");
+  });
+
+  it("shows a pending rule change after the ufw takeover was kept", async () => {
+    const policy = { denyEverythingElse: true, ufwEvidence: "verified" };
+    const ssh = { name: "ufw-001", rule: { port: 22, action: FirewallAction.ALLOW, protocol: Protocol.TCP } };
+    await renderFirewall({
+      tools: [{ ...ufw, active: false }],
+      dockwell: {
+        policy,
+        rules: [ssh],
+        waitingChange: "chg_add_https",
+        waitingPolicy: policy,
+        waitingRules: [
+          ssh,
+          { name: "allow-https", rule: { port: 443, action: FirewallAction.ALLOW, protocol: Protocol.TCP } },
+        ],
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+    expect(panel).toHaveTextContent("The imported ufw policy filters incoming traffic.");
+    expect(panel).toHaveTextContent("A change to this firewall waits for you to keep it");
+    expect(within(panel).getByRole("button", { name: "Review change" })).toBeVisible();
+    expect(panel).not.toHaveTextContent("The imported ufw policy is waiting for Keep.");
+    expect(rowsOf(panel)).toContain("Allow443/tcpAnywhereNothing listensWaiting for Keep");
+  });
+
+  it("reads the firewall again when the takeover plan closes", async () => {
+    const { getServerFirewall } = await renderFirewall(
+      { tools: [{ ...ufw, ufwTakeover: { evidence: "a".repeat(64) } }] },
+      hz1,
+      {
+        changes: {
+          proposeChange: () => ({ change: webPlanned() }),
+          discardChange: () => ({}),
+          watchChange: quietWatch,
+        },
+      },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Take these over" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    const before = getServerFirewall.mock.calls.length;
+    await userEvent.click(within(sheet).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(getServerFirewall).toHaveBeenCalledTimes(before + 1));
+  });
+
+  it("stacks each ufw rule's source and comment under its port on a phone", async () => {
+    onPhone();
+    await renderFirewall({
+      tools: [{ ...ufw, rules: [{ ...ufw.rules[4], verdict: FirewallVerdict.ALLOW, comment: "Office" }] }],
+    });
+    const panel = await screen.findByRole("region", { name: "ufw" });
+    expect(
+      within(panel)
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent),
+    ).toEqual(["Rule", "Used by"]);
+    expect(within(panel).getByRole("cell", { name: /Allow 5432\/tcp/ })).toHaveTextContent("203.0.113.0/24");
+    expect(within(panel).getByRole("cell", { name: /Allow 5432\/tcp/ })).toHaveTextContent("Office");
   });
 
   it("lists the firewall already there, read-only, with its default, its rules as ufw says them, and what uses each", async () => {
@@ -700,6 +807,27 @@ describe("a server's Firewall tab", () => {
     expect(panel).toHaveTextContent("A change to this firewall waits for you to keep it");
   });
 
+  it("reviews the pending change from Dockwell's rules on a server without ufw", async () => {
+    const change = webPlanned();
+    const requested: string[] = [];
+    const { getServerFirewall } = await renderFirewall({ dockwell: { waitingChange: change.id } }, hz1, {
+      changes: {
+        getChange: ({ id }) => {
+          requested.push(id);
+          return { change };
+        },
+        watchChange: quietWatch,
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+    await userEvent.click(within(panel).getByRole("button", { name: "Review change" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(requested).toEqual([change.id]);
+    const reads = getServerFirewall.mock.calls.length;
+    await userEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(getServerFirewall).toHaveBeenCalledTimes(reads + 1));
+  });
+
   it("names Dockwell as what filters, with deny everything else on, and says what gets in as the server starts", async () => {
     await renderFirewall({
       published,
@@ -720,6 +848,41 @@ describe("a server's Firewall tab", () => {
     expect(await screen.findByRole("region", { name: "Ports Docker publishes" })).toHaveTextContent(
       "Deny everything else covers these too: only a port Dockwell allows reaches its container.",
     );
+  });
+
+  it("says the imported ufw policy loads before networking", async () => {
+    await renderFirewall({ dockwell: { policy: { denyEverythingElse: true, ufwEvidence: "verified" } } });
+    const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+    expect(panel).toHaveTextContent("The imported ufw policy loads before networking at startup.");
+    expect(panel).not.toHaveTextContent("until its agent is up");
+    expect(panel).not.toHaveTextContent("only connections already open");
+  });
+
+  it("says Dockwell turned off ufw after importing its rules", async () => {
+    await renderFirewall({
+      tools: [{ ...ufw, active: false }],
+      dockwell: { policy: { denyEverythingElse: true, ufwEvidence: "verified" } },
+    });
+    const panel = await screen.findByRole("region", { name: "Inbound traffic" });
+    expect(panel).toHaveTextContent("Dockwell took over the ufw rules and turned ufw off.");
+    expect(panel).not.toHaveTextContent("it has no ufw");
+  });
+
+  it.each([
+    { additional: [], coverage: "1 port here, as Docker forwards it first." },
+    {
+      additional: [{ container: "cache-1", hostIp: "0.0.0.0", hostPort: 6379, protocol: "tcp", containerPort: 6379 }],
+      coverage: "2 ports here, as Docker forwards them first.",
+    },
+  ])("counts forwarded ports under an import ($coverage)", async ({ additional, coverage }) => {
+    await renderFirewall({
+      published: [...published, ...additional],
+      dockwell: { canGuardDockerPorts: true, policy: { denyEverythingElse: true, ufwEvidence: "verified" } },
+    });
+    const panel = await screen.findByRole("region", { name: "Ports Docker publishes" });
+    expect(panel).toHaveTextContent(`The imported ufw policy doesn't cover ${coverage}`);
+    expect(panel).not.toHaveTextContent("Deny everything else covers these too");
+    expect(within(panel).queryByRole("switch", { name: "Guard Docker ports" })).toBeNull();
   });
 
   it("says why a server that can't hold Dockwell's firewall offers no rule or policy", async () => {

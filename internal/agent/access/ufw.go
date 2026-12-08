@@ -22,14 +22,12 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/firewall"
 )
 
-// UFWBackend reads the live ufw policy and switches the package's firewall.
+// UFWBackend reads the live ufw policy, switches the package's firewall, and
+// installs or removes the replacement's boot loader.
 type UFWBackend interface {
 	Inspect(context.Context) (*nftables.UFW, []*dockwellv1.DockwellFirewallRule, error)
 	CheckUFWRestore(context.Context, *nftables.UFW, map[string]*resourcev1.FirewallRule) error
 	SetUFW(context.Context, *nftables.UFW, bool) error
-}
-
-type ufwBoot interface {
 	SetUFWBoot(context.Context, string, bool) error
 }
 
@@ -44,36 +42,37 @@ type UFWRefusal struct {
 func (e *UFWRefusal) Error() string { return e.Err.Error() }
 func (e *UFWRefusal) Unwrap() error { return e.Err }
 
-// UFWPreview reports the outcome of checking the live firewall on this agent.
-func (m *Manager) UFWPreview(ctx context.Context) *dockwellv1.UfwTakeover {
-	if m.UFW == nil {
-		return nil
-	}
-	if m.DeadMan == nil {
-		return &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_BOOT}
-	}
+// AppliedWithUFW reads the managed firewall and the ufw takeover preview. A
+// waiting refusal and the ID of the change to review come from the same read.
+func (m *Manager) AppliedWithUFW(ctx context.Context) (Applied, *dockwellv1.UfwTakeover) {
 	m.mu.Lock()
+	applied := m.appliedLocked()
 	ready := m.probed && m.unrestored == nil
 	empty := m.confirmed.empty() && m.confirmed.SSH == nil
-	waiting := m.waiting != nil
 	m.mu.Unlock()
-	if !ready {
-		return &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_UNAVAILABLE}
+	if m.UFW == nil {
+		return applied, nil
 	}
-	if waiting {
-		return &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_WAITING}
+	if !ready {
+		return applied, &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_UNAVAILABLE}
+	}
+	if applied.Waiting != "" {
+		return applied, &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_WAITING}
+	}
+	if m.DeadMan == nil {
+		return applied, &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_BOOT}
 	}
 	if !empty {
-		return &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_EXISTING_SETTINGS}
+		return applied, &dockwellv1.UfwTakeover{RefusalReason: dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_EXISTING_SETTINGS}
 	}
 	m.ufwPreviewMu.Lock()
 	defer m.ufwPreviewMu.Unlock()
 	if m.ufwPreview != nil && m.clock().Before(m.ufwPreviewAt.Add(time.Minute)) {
-		return proto.CloneOf(m.ufwPreview)
+		return applied, proto.CloneOf(m.ufwPreview)
 	}
 	m.ufwPreviewAt = m.clock()
 	m.ufwPreview = m.inspectUFWPreview(ctx)
-	return proto.CloneOf(m.ufwPreview)
+	return applied, proto.CloneOf(m.ufwPreview)
 }
 
 func (m *Manager) inspectUFWPreview(ctx context.Context) *dockwellv1.UfwTakeover {
@@ -259,10 +258,8 @@ func (m *Manager) switchUFWLocked(ctx context.Context, next confirmedState) erro
 		if err != nil {
 			return err
 		}
-		if boot, ok := m.UFW.(ufwBoot); ok {
-			if err := boot.SetUFWBoot(ctx, m.Dir, true); err != nil {
-				return err
-			}
+		if err := m.UFW.SetUFWBoot(ctx, m.Dir, true); err != nil {
+			return err
 		}
 		if err := m.DeadMan.Arm(ctx, m.deadManFile(), m.timer()+deadManGrace); err != nil {
 			return err
@@ -343,8 +340,8 @@ func (m *Manager) recoverUFWLocked(ctx context.Context) error {
 }
 
 func (m *Manager) clearUFWBoot(ctx context.Context) error {
-	if boot, ok := m.UFW.(ufwBoot); ok {
-		return boot.SetUFWBoot(context.WithoutCancel(ctx), m.Dir, false)
+	if m.UFW != nil {
+		return m.UFW.SetUFWBoot(context.WithoutCancel(ctx), m.Dir, false)
 	}
 	return nil
 }
