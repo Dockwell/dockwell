@@ -1008,8 +1008,19 @@ func verifyProductionRollback(ctx context.Context, t *testing.T, ns []string, re
 	}
 	reviewed := tailscale[0].GetGeneration() + 1
 	t.Logf("production rollback: approved the reviewed IPv4 move at revision %d", reviewed)
+	// The controller counts every pinned echo report on the reviewed path
+	// from its first, so this does too, through the blackhole.
+	echoes := pathStreamEchoCount{generation: reviewed, mtu: paths.PathMTUIPv4}
+	for i := range echoes.endpoints {
+		echoes.endpoints[i] = ipv4[i].GetPeers()[0].GetEndpoint()
+	}
 	var installed, healthy [2]bool
-	wait("pinned full-size echoes on the reviewed IPv4 path", 20*time.Second, func(event pathStreamEvent) bool {
+	// Block full-size packets only once each peer's latest pinned full-size
+	// echo passed, so the controller's count of misses starts at zero. When
+	// one agent installs the move later than the other, as one finishing a
+	// sample first does, either can report a real full-size miss in between,
+	// which the controller counts.
+	wait("a full-size pass as each peer's latest pinned echo on the reviewed IPv4 path", 20*time.Second, func(event pathStreamEvent) bool {
 		i := event.Peer
 		destination := ipv4[i].GetPeers()[0].GetEndpoint()
 		if d := event.Applied; d.GetGeneration() == reviewed && !installed[i] {
@@ -1020,11 +1031,17 @@ func verifyProductionRollback(ctx context.Context, t *testing.T, ns []string, re
 			installed[i] = true
 			t.Logf("production rollback: peer %d installed reviewed IPv4 in %s", i+1, event.At.Sub(reviewedAt).Round(time.Millisecond))
 		}
-		if row := pathStreamPinnedEcho(event.Report, reviewed, destination, paths.PathMTUIPv4); row.GetFullProbePassed() && !healthy[i] {
-			healthy[i] = true
-			t.Logf("production rollback: peer %d reported a full-size IPv4 pass", i+1)
+		if row := echoes.observe(event); row != nil {
+			switch {
+			case row.GetFullProbePassed() && !healthy[i]:
+				healthy[i] = true
+				t.Logf("production rollback: peer %d reported a full-size IPv4 pass", i+1)
+			case !row.GetFullProbePassed():
+				t.Logf("production rollback: peer %d reported a full-size IPv4 miss before the blackhole (small echo passed=%t, misses the controller can count=%d)",
+					i+1, row.GetProbePassed(), echoes.full[i].count)
+			}
 		}
-		return installed[0] && installed[1] && healthy[0] && healthy[1]
+		return installed[0] && installed[1] && echoes.latestFull[0] && echoes.latestFull[1]
 	})
 
 	blackhole := time.Now()
@@ -1044,7 +1061,6 @@ table inet reviewed_path_fixture {
 
 	const rollbackLimit = 20 * time.Second
 	var firstMiss time.Time
-	var fullSize, liveness [2]pathStreamMisses
 	var sent, arrived [2]time.Time
 	installed = [2]bool{}
 	checkRestore := func(i int, d *agentv1.MeshDesired) {
@@ -1065,23 +1081,12 @@ table inet reviewed_path_fixture {
 	observe := func(event pathStreamEvent) bool {
 		recordInstall(event)
 		i := event.Peer
-		endpoint := ipv4[i].GetPeers()[0].GetEndpoint()
-		if row := pathStreamPinnedEcho(event.Report, reviewed, endpoint, paths.PathMTUIPv4); row != nil && !event.Sampled.Before(blackhole) {
-			if row.GetProbePassed() || row.GetFullProbePassed() {
-				liveness[i].reset()
-			} else {
-				liveness[i].add(event.Received, 3*time.Second)
+		if row := echoes.observe(event); row != nil && !row.GetFullProbePassed() {
+			if !event.Sampled.Before(blackhole) && (firstMiss.IsZero() || event.Sampled.Before(firstMiss)) {
+				firstMiss = event.Sampled
 			}
-			if row.GetFullProbePassed() {
-				fullSize[i].reset()
-			} else {
-				if firstMiss.IsZero() || event.Sampled.Before(firstMiss) {
-					firstMiss = event.Sampled
-				}
-				fullSize[i].add(event.Received, 3*time.Second)
-				t.Logf("production rollback +%s: peer %d full-size echo missed (small echo passed=%t, observed misses at least 3s apart=%d, report accepted after %s)",
-					event.Sampled.Sub(blackhole).Round(time.Millisecond), i+1, row.GetProbePassed(), fullSize[i].count, event.Accepted.Sub(event.Sampled).Round(time.Millisecond))
-			}
+			t.Logf("production rollback +%s: peer %d full-size echo missed (small echo passed=%t, misses the controller can count=%d, report accepted after %s)",
+				event.Sampled.Sub(blackhole).Round(time.Millisecond), i+1, row.GetProbePassed(), echoes.full[i].count, event.Accepted.Sub(event.Sampled).Round(time.Millisecond))
 		}
 		if event.Sent.GetGeneration() > reviewed && sent[i].IsZero() {
 			checkRestore(i, event.Sent)
@@ -1115,10 +1120,10 @@ table inet reviewed_path_fixture {
 	reachedBeforeSend := func(streak pathStreamMisses) bool {
 		return !streak.third.IsZero() && !streak.third.After(firstSend)
 	}
-	if !slices.ContainsFunc(fullSize[:], reachedBeforeSend) {
+	if !slices.ContainsFunc(echoes.full[:], reachedBeforeSend) {
 		t.Fatal("rollback was sent before either peer reported three consecutive full-size misses")
 	}
-	if slices.ContainsFunc(liveness[:], reachedBeforeSend) {
+	if slices.ContainsFunc(echoes.liveness[:], reachedBeforeSend) {
 		t.Fatal("three liveness misses could have triggered the restore during a full-size-only blackhole")
 	}
 	for _, name := range ns {
@@ -1154,6 +1159,50 @@ func pathStreamPinnedEcho(report *agentv1.MeshReport, generation uint64, endpoin
 	return row
 }
 
+// pathStreamEchoSpacing is the controller's pathEchoSpacing: after a peer's
+// first miss in a row, the next counts only 3 s or more after the last one
+// counted.
+const pathStreamEchoSpacing = 3 * time.Second
+
+// pathStreamEchoCount follows the controller's count of each peer's misses
+// in a row on a pinned path, liveness and full-size, as observeEchoes
+// counts them: every report whose pinned row measured the path, from the
+// first, whenever it was sampled.
+type pathStreamEchoCount struct {
+	generation     uint64
+	endpoints      [2]string
+	mtu            uint32
+	full, liveness [2]pathStreamMisses
+	latestFull     [2]bool // the peer's latest pinned full-size echo passed
+}
+
+// observe counts the event's report and returns its pinned row, or nil.
+func (c *pathStreamEchoCount) observe(event pathStreamEvent) *agentv1.MeshHandshake {
+	i := event.Peer
+	row := pathStreamPinnedEcho(event.Report, c.generation, c.endpoints[i], c.mtu)
+	if row == nil {
+		return nil
+	}
+	if row.GetProbePassed() || row.GetFullProbePassed() {
+		c.liveness[i].reset()
+	} else {
+		c.liveness[i].add(event.Received, event.Accepted)
+	}
+	if row.GetFullProbePassed() {
+		c.full[i].reset()
+	} else {
+		c.full[i].add(event.Received, event.Accepted)
+	}
+	c.latestFull[i] = row.GetFullProbePassed()
+	return row
+}
+
+// pathStreamMisses counts misses in a row as the controller can have. The
+// controller reads its clock as it takes a report, between the test handing
+// the report over (received) and the call returning (accepted), so each
+// miss counts at the earliest time in that window that keeps the spacing.
+// third is the earliest the count can have reached three, which a later
+// pass doesn't clear.
 type pathStreamMisses struct {
 	count       int
 	last, third time.Time
@@ -1164,12 +1213,89 @@ func (m *pathStreamMisses) reset() {
 	m.last = time.Time{}
 }
 
-func (m *pathStreamMisses) add(at time.Time, spacing time.Duration) {
-	if m.count < 3 && (m.count == 0 || at.Sub(m.last) >= spacing) {
-		m.count++
-		m.last = at
-		if m.count == 3 && m.third.IsZero() {
-			m.third = at
+func (m *pathStreamMisses) add(received, accepted time.Time) {
+	if m.count >= 3 {
+		return
+	}
+	at := received
+	if m.count > 0 {
+		next := m.last.Add(pathStreamEchoSpacing)
+		if accepted.Before(next) {
+			return
 		}
+		at = maxTime(received, next)
+	}
+	m.count++
+	m.last = at
+	if m.count == 3 && m.third.IsZero() {
+		m.third = at
+	}
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func TestPathStreamEchoCountFollowsTheController(t *testing.T) {
+	blackhole := time.Unix(1_765_160_565, 0)
+	c := pathStreamEchoCount{generation: 4, mtu: paths.PathMTUIPv4, endpoints: [2]string{"198.51.100.2:51820", "198.51.100.1:51820"}}
+	echo := func(peer int, after time.Duration, small, full bool) pathStreamEvent {
+		received := blackhole.Add(after)
+		return pathStreamEvent{
+			Peer: peer, Sampled: received.Add(-time.Millisecond), Received: received, Accepted: received.Add(time.Millisecond),
+			Report: &agentv1.MeshReport{Running: true, Generation: 4, Peers: []*agentv1.MeshHandshake{{
+				ProbeGeneration: 4, ProbeEndpoint: c.endpoints[peer], ProbeMtu: paths.PathMTUIPv4, ProbePassed: small, FullProbePassed: full,
+			}}},
+		}
+	}
+
+	// Main's failing run: a pass, a full-size miss before the blackhole
+	// while the other end was still settling the move, then misses about
+	// every second. The controller counts the early miss, so the miss at
+	// +6.85 s is its third, and it restored 0.34 s later.
+	c.observe(echo(0, -2574*time.Millisecond, true, true))
+	if !c.latestFull[0] {
+		t.Fatal("a full-size pass is not the latest")
+	}
+	c.observe(echo(0, -1500*time.Millisecond, true, false))
+	if c.latestFull[0] || c.full[0].count != 1 {
+		t.Fatalf("a full-size miss before the blackhole: latest passed %t, count %d", c.latestFull[0], c.full[0].count)
+	}
+	for _, after := range []time.Duration{1469, 2470, 3375, 4470, 6849} {
+		c.observe(echo(0, after*time.Millisecond, true, false))
+	}
+	if want := blackhole.Add(6849 * time.Millisecond); c.full[0].count != 3 || !c.full[0].third.Equal(want) {
+		t.Fatalf("full-size misses %d, third at %s, want 3 at %s", c.full[0].count, c.full[0].third, want)
+	}
+	if c.liveness[0].count != 0 {
+		t.Fatalf("small echoes passed, but %d liveness misses counted", c.liveness[0].count)
+	}
+
+	// The controller's clock falls between handing a report over and the
+	// call returning, so a miss 3 s after the last counted one, by that
+	// window, can count.
+	c.observe(echo(1, 0, false, false))
+	c.observe(echo(1, 2999*time.Millisecond+500*time.Microsecond, false, false))
+	if c.full[1].count != 2 || c.liveness[1].count != 2 {
+		t.Fatalf("a miss whose window reaches 3 s: full %d, liveness %d", c.full[1].count, c.liveness[1].count)
+	}
+	// One that comes too soon even at the end of its window doesn't.
+	c.observe(echo(1, 5990*time.Millisecond, false, false))
+	if c.full[1].count != 2 {
+		t.Fatalf("a miss 2.99 s after the last counted one counted: %d", c.full[1].count)
+	}
+	// A small pass ends the liveness streak; only a full-size pass ends the other.
+	c.observe(echo(1, 5995*time.Millisecond, true, false))
+	if c.liveness[1].count != 0 || c.full[1].count != 2 {
+		t.Fatalf("after a small pass: liveness %d, full %d", c.liveness[1].count, c.full[1].count)
+	}
+	// Rows of another revision or endpoint aren't the pinned path.
+	other := echo(1, 9*time.Second, false, false)
+	other.Report.Peers[0].ProbeEndpoint = "100.64.0.1:51820"
+	if c.observe(other) != nil || c.full[1].count != 2 {
+		t.Fatalf("a row on another endpoint counted: %d", c.full[1].count)
 	}
 }
