@@ -72,7 +72,7 @@ export function InstalledPanel({ service }: { service: ServiceInfo }) {
             {name} {version}
           </code>{" "}
           <span className="card-row-quiet">
-            <Trans>· recorded under Dockwell’s catalog</Trans>
+            <Trans>· catalog source needs review</Trans>
           </span>
         </>
       ) : install.upgrade ? (

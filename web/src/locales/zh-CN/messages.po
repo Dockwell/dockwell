@@ -11917,8 +11917,8 @@ msgstr "{0, plural, other {来自其目录的 # 条说明}}"
 msgid "· a change to how it runs is out"
 msgstr "· 它的运行方式有了变更"
 
-msgid "· recorded under Dockwell’s catalog"
-msgstr "· 当前记录的来源是 Dockwell 的应用目录"
+msgid "· catalog source needs review"
+msgstr "· 应用来源待审核"
 
 msgid "· withdrawn by its catalog, so it stays on {version} until a later release"
 msgstr "· 应用目录已撤回此版本，它会停留在 {version}，直到有更新的发布"

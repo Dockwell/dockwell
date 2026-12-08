@@ -121,10 +121,6 @@ func pinRepairNotice(ctx context.Context, tx *store.Tx, project string, pin *res
 	if err != nil {
 		return nil, err
 	}
-	checked, err := readPinRepairCheck(ctx, tx, key)
-	if err != nil {
-		return nil, err
-	}
 	if offer.state == store.ChangePlanned {
 		p, err := tx.GetResourceByID(ctx, project)
 		if err != nil {
@@ -137,6 +133,13 @@ func pinRepairNotice(ctx context.Context, tx *store.Tx, project string, pin *res
 		if current {
 			return proto.String(offer.change), nil
 		}
+	}
+	if !ownPin(pin) {
+		return nil, nil
+	}
+	checked, err := readPinRepairCheck(ctx, tx, key)
+	if err != nil {
+		return nil, err
 	}
 	if checked.KeptRelease != "" && checked.KeptRelease == pinRepairRelease(pin) {
 		return proto.String(""), nil

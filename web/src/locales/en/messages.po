@@ -11917,8 +11917,8 @@ msgstr "{0, plural, one {# note from its catalog} other {# notes from its catalo
 msgid "· a change to how it runs is out"
 msgstr "· a change to how it runs is out"
 
-msgid "· recorded under Dockwell’s catalog"
-msgstr "· recorded under Dockwell’s catalog"
+msgid "· catalog source needs review"
+msgstr "· catalog source needs review"
 
 msgid "· withdrawn by its catalog, so it stays on {version} until a later release"
 msgstr "· withdrawn by its catalog, so it stays on {version} until a later release"
