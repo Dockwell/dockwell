@@ -662,8 +662,9 @@ func TestEveryEntryHasACatalogJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An install it runs, by its helper or the CLI, and not words in a message.
-	for _, m := range regexp.MustCompile(`(?m)^\s*catalog_install ([a-z0-9-]+)|"\$bin" catalog install ([a-z0-9-]+)`).FindAllSubmatch(script, -1) {
+	// An install it runs, by its helpers or the CLI, and not words in a message:
+	// catalog_plan plans one a person then applies, as one that opens public ports.
+	for _, m := range regexp.MustCompile(`(?m)^\s*catalog_(?:install|plan) ([a-z0-9-]+)|"\$bin" catalog install ([a-z0-9-]+)`).FindAllSubmatch(script, -1) {
 		tried[string(m[1])+string(m[2])] = "scripts/docker-e2e.sh"
 	}
 	// Each entry a Catalog on Docker group tries proves an upgrade, from the release
