@@ -1540,7 +1540,7 @@ function NeedPicker({
           </span>
         ) : null}
         <span className="catalog-need-takes">{takesLine(need)}</span>
-        {yours.length > 0 ? (
+        {yours.length > 0 || onlyBeside !== "" ? (
           <div className="catalog-need-yours">
             <span className="catalog-need-yours-title">
               <Trans>Use one you have</Trans>

@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { openHowItWorks } from "../../test/changes";
-import { feed, onPhone, renderWithApi } from "../../test/render";
+import { feed, onPhone, renderAt, renderWithApi } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { MeshCard } from "./MeshCard";
@@ -976,4 +976,69 @@ it("says a server down or waiting for its agent so in its row, as the server lis
   expect(within(down).getByText("Down")).toBeVisible();
   expect(down.querySelector(".dw-tone-critical")).not.toBeNull();
   expect(down).not.toHaveTextContent("No network report yet");
+});
+
+// The private network card lists each port path a link across servers opens, once,
+// from its app's server, and each peer's round trip (ADR 0134).
+describe("database paths", () => {
+  it("lists each path with its app, database, port and last check, and each peer's round trip", async () => {
+    const path = {
+      app: "blog",
+      appProject: "shop",
+      appEnvironment: "production",
+      appServerId: "srv_north",
+      appServer: "North",
+      database: "shared-db",
+      databaseProject: "data",
+      databaseEnvironment: "production",
+      databaseServerId: "srv_south",
+      databaseServer: "South",
+      port: 5432,
+      readers: 1,
+      rttMicros: 800,
+      link: "db",
+    };
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_north", name: "North" })),
+      changed(aServer({ id: "srv_south", name: "South" })),
+      snapshotComplete,
+    );
+    const mesh = () =>
+      fleet(0, [
+        {
+          serverId: "srv_north",
+          name: "North",
+          state: "running",
+          address: "10.111.255.10",
+          peers: [{ serverId: "srv_south", name: "South", running: true, rttMicros: 1200 }],
+          portPaths: [path],
+        },
+        {
+          serverId: "srv_south",
+          name: "South",
+          state: "running",
+          address: "10.111.255.11",
+          peers: [{ serverId: "srv_north", name: "North", running: true }],
+          portPaths: [path, { ...path, appServerId: "srv_third", appServer: "Third", rttMicros: 0, problem: 2 }],
+        },
+      ]);
+    renderAt("/servers", { servers: { watchServers: watch.stream, getServerMesh: mesh } });
+    await card();
+    const paths = (await screen.findByText("Database paths")).closest("details") as HTMLElement;
+    const rows = within(paths).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("blog in shop on North reaches shared-db in data on South, port 5432 · 0.8 ms");
+    expect(within(rows[0] as HTMLElement).getByRole("link", { name: "North" })).toHaveAttribute(
+      "href",
+      "/servers/srv_north",
+    );
+    expect(rows[1]).toHaveTextContent(
+      "blog in shop on Third reaches shared-db in data on South, port 5432 · No working path",
+    );
+    const row = await pairRow("North", "South");
+    await userEvent.setup().click(within(row).getByRole("button", { name: "North and South" }));
+    const facts = row.querySelector("dl") as HTMLElement;
+    expect(within(facts).getByText("Round trip").nextElementSibling).toHaveTextContent("1.2 ms");
+  });
 });
