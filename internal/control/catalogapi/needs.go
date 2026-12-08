@@ -51,6 +51,7 @@ func needOptions(e *catalogv1.Entry, ways map[string][]catalog.Way) []*dockwellv
 				o.Connection, o.ConnectionLabel = c.Name, c.Label
 				o.ConnectionShared = c.Shared && c.Serves
 				o.ConnectionSender = c.Sender
+				o.ConnectionBlock = w.ConnectionBlock
 			}
 			if w.From != nil {
 				o.Entry, o.EntryName = w.From.GetId(), w.From.GetName()

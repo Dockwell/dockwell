@@ -11504,6 +11504,34 @@ msgctxt "companions"
 msgid "Tools"
 msgstr "Tools"
 
+msgid "Another app's files aren't isolated by a prefix, so they could mix with {app}'s"
+msgstr "Another app's files aren't isolated by a prefix, so they could mix with {app}'s"
+
+msgctxt "show less of the rest"
+msgid "Less"
+msgstr "Less"
+
+msgid "Serves another app and isn't shared"
+msgstr "Serves another app and isn't shared"
+
+msgid "This bucket already serves another app, and {app} needs the whole bucket"
+msgstr "This bucket already serves another app, and {app} needs the whole bucket"
+
+msgid "This connection can't meet the app's needs"
+msgstr "This connection can't meet the app's needs"
+
+msgid "Uses STARTTLS, which {app} can't be told to require"
+msgstr "Uses STARTTLS, which {app} can't be told to require"
+
+msgid "Uses TLS from the start, but {app} can't be told to use that mode"
+msgstr "Uses TLS from the start, but {app} can't be told to use that mode"
+
+msgid "Uses unencrypted SMTP, but {app} can't be told to go without TLS"
+msgstr "Uses unencrypted SMTP, but {app} can't be told to go without TLS"
+
+msgid "{app} needs a single storage URL, which saved connections can't supply yet"
+msgstr "{app} needs a single storage URL, which saved connections can't supply yet"
+
 msgid "Not open yet"
 msgstr "Not open yet"
 
@@ -12406,10 +12434,6 @@ msgstr "Any mail server"
 msgid "Checked from {app}'s server before it's planned"
 msgstr "Checked from {app}'s server before it's planned"
 
-msgctxt "show less of the rest"
-msgid "Less"
-msgstr "Less"
-
 msgid "Needs {list}"
 msgstr "Needs {list}"
 
@@ -12419,8 +12443,14 @@ msgstr "No connection meets it yet"
 msgid "No mail server yet, and {app} needs one"
 msgstr "No mail server yet, and {app} needs one"
 
+msgid "Open connection"
+msgstr "Open connection"
+
 msgid "Sends as {sender}"
 msgstr "Sends as {sender}"
+
+msgid "Share it"
+msgstr "Share it"
 
 msgid "Shared with other apps, each under its own prefix"
 msgstr "Shared with other apps, each under its own prefix"
@@ -17314,20 +17344,11 @@ msgstr "See every connection"
 msgid "Sends as"
 msgstr "Sends as"
 
-msgid "Share it"
-msgstr "Share it"
-
 msgid "Share it to link another app beside them."
 msgstr "Share it to link another app beside them."
 
-msgid "Share the connection {label}"
-msgstr "Share the connection {label}"
-
 msgid "Sign-in"
 msgstr "Sign-in"
-
-msgid "Stop sharing the connection {label}"
-msgstr "Stop sharing the connection {label}"
 
 msgid "TCP connection"
 msgstr "TCP connection"
@@ -17846,6 +17867,12 @@ msgstr "mail set by hand"
 
 msgid "no mail yet"
 msgstr "no mail yet"
+
+msgid "Share the connection {label}"
+msgstr "Share the connection {label}"
+
+msgid "Stop sharing the connection {label}"
+msgstr "Stop sharing the connection {label}"
 
 msgid "Access denied"
 msgstr "Access denied"

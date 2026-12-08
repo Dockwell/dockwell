@@ -11504,6 +11504,34 @@ msgctxt "companions"
 msgid "Tools"
 msgstr "附带工具"
 
+msgid "Another app's files aren't isolated by a prefix, so they could mix with {app}'s"
+msgstr "另一个应用的文件未用独立前缀隔离，可能和 {app} 的文件混在一起"
+
+msgctxt "show less of the rest"
+msgid "Less"
+msgstr "收起"
+
+msgid "Serves another app and isn't shared"
+msgstr "已供另一个应用使用，尚未开启共享"
+
+msgid "This bucket already serves another app, and {app} needs the whole bucket"
+msgstr "这个存储桶已供另一个应用使用，而 {app} 需要独占整个存储桶"
+
+msgid "This connection can't meet the app's needs"
+msgstr "这个连接无法满足应用的要求"
+
+msgid "Uses STARTTLS, which {app} can't be told to require"
+msgstr "此连接使用 STARTTLS，但无法将 {app} 配置为强制使用 STARTTLS"
+
+msgid "Uses TLS from the start, but {app} can't be told to use that mode"
+msgstr "此连接从一开始就使用 TLS，但无法将 {app} 配置为使用这种模式"
+
+msgid "Uses unencrypted SMTP, but {app} can't be told to go without TLS"
+msgstr "此连接使用未加密的 SMTP，但无法将 {app} 配置为在不使用 TLS 的情况下发送邮件"
+
+msgid "{app} needs a single storage URL, which saved connections can't supply yet"
+msgstr "{app} 需要单个存储 URL，已保存的连接暂不支持这种格式"
+
 msgid "Not open yet"
 msgstr "尚未开放"
 
@@ -12406,10 +12434,6 @@ msgstr "任意邮件服务器"
 msgid "Checked from {app}'s server before it's planned"
 msgstr "在规划之前从 {app} 的服务器检查"
 
-msgctxt "show less of the rest"
-msgid "Less"
-msgstr "收起"
-
 msgid "Needs {list}"
 msgstr "需要{list}"
 
@@ -12419,8 +12443,14 @@ msgstr "还没有满足它的连接"
 msgid "No mail server yet, and {app} needs one"
 msgstr "还没有邮件服务器，而 {app} 需要一个"
 
+msgid "Open connection"
+msgstr "打开连接"
+
 msgid "Sends as {sender}"
 msgstr "以 {sender} 发信"
+
+msgid "Share it"
+msgstr "共享它"
 
 msgid "Shared with other apps, each under its own prefix"
 msgstr "与其他应用共享，每个应用使用各自的前缀"
@@ -17314,20 +17344,11 @@ msgstr "查看所有连接"
 msgid "Sends as"
 msgstr "发件人"
 
-msgid "Share it"
-msgstr "共享它"
-
 msgid "Share it to link another app beside them."
 msgstr "共享后可在它们旁边连接另一个应用。"
 
-msgid "Share the connection {label}"
-msgstr "共享连接 {label}"
-
 msgid "Sign-in"
 msgstr "登录"
-
-msgid "Stop sharing the connection {label}"
-msgstr "停止共享连接 {label}"
 
 msgid "TCP connection"
 msgstr "TCP 连接"
@@ -17846,6 +17867,12 @@ msgstr "邮件为手动设置"
 
 msgid "no mail yet"
 msgstr "尚无邮件"
+
+msgid "Share the connection {label}"
+msgstr "共享连接 {label}"
+
+msgid "Stop sharing the connection {label}"
+msgstr "停止共享连接 {label}"
 
 msgid "Access denied"
 msgstr "拒绝访问"

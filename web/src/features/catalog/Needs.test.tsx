@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { clone, create } from "@bufbuild/protobuf";
 import {
+  CatalogConnectionBlock,
   CatalogDatabaseBlock,
   CatalogNeedOptionSchema,
   CatalogSourceInfoSchema,
@@ -11,16 +12,24 @@ import {
   ChangeState,
   CloudflareName,
   Connection,
+  ConnectionInfoSchema,
+  ConnectionReach,
   Engine,
   EntrySchema,
   Feature,
   InputType,
   type InstallCatalogEntryRequest,
   Kind,
+  LinkKind,
   NeedSchema,
+  NeedSetSchema,
   Part,
+  PlanAction,
+  type ProposeChangeRequest,
+  Role,
   RouteWay,
   TranslationSchema,
+  type WatchChangeResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
@@ -29,6 +38,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
+import { authState, mira } from "../../test/auth";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { keepsApart } from "./needs";
@@ -470,8 +480,8 @@ describe("A server you run, shared because you pick it", () => {
     expect(off).toBeDisabled();
     const offered = within(picker).getByRole("radio", { name: "db in data" });
     expect(off.closest("label")?.className).toBe(offered.closest("label")?.className);
-    expect(off.closest(".catalog-need-database")).toHaveClass("is-off");
-    expect(offered.closest(".catalog-need-database")).not.toHaveClass("is-off");
+    expect(off.closest(".catalog-need-card")).toHaveClass("is-off");
+    expect(offered.closest(".catalog-need-card")).not.toHaveClass("is-off");
     expect(offered).toHaveAccessibleDescription("Shared with shop · each app has a user of its own");
     expect(picker).toHaveTextContent("nextcloud signs in to it as its administrator");
     expect(within(picker).getByRole("radio", { name: /db in store-db/ })).toBeDisabled();
@@ -688,7 +698,7 @@ describe("A server you run, shared because you pick it", () => {
       );
       expect(screen.getByRole("radio", { name: "other 中的 db" })).toHaveAccessibleDescription("此数据库无法共享");
       const upgrade = screen.getByRole("button", { name: "升级 Ghost" });
-      expect(upgrade.closest(".catalog-need-database")).toContainElement(
+      expect(upgrade.closest(".catalog-need-card")).toContainElement(
         screen.getByRole("radio", { name: "blog 中的 db" }),
       );
     } finally {
@@ -707,9 +717,9 @@ describe("A server you run, shared because you pick it", () => {
 });
 
 it.each([
-  { name: "S3", api: () => storageApi(), radio: /Media/, change: "Use a connection" },
-  { name: "SMTP", api: () => mailApi(), radio: /Office relay/, change: "Change mail" },
-])("draws the disabled card state on a refused $name connection", async ({ api, radio, change }) => {
+  { name: "S3", api: () => storageApi(), radio: /Media/, change: "Use a connection", unset: "On its own disk" },
+  { name: "SMTP", api: () => mailApi(), radio: /Office relay/, change: "Change mail", unset: "Not set" },
+])("draws every $name option as a card, with disabled styling for a refusal", async ({ api, radio, change, unset }) => {
   const styles = document.createElement("style");
   styles.textContent = readFileSync(resolve(import.meta.dirname, "Catalog.css"), "utf8");
   document.head.append(styles);
@@ -719,9 +729,10 @@ it.each([
     await userEvent.click(await within(sheet).findByRole("button", { name: change }));
     const input = await within(sheet).findByRole("radio", { name: radio });
     expect(input).toBeDisabled();
-    const card = input.closest("label");
+    const card = input.closest(".catalog-need-card");
     if (!card) throw new Error("The connection has no card");
     expect(getComputedStyle(card).borderStyle).toBe("dashed");
+    expect(within(sheet).getByRole("radio", { name: unset }).closest(".catalog-need-card")).toBeInTheDocument();
   } finally {
     styles.remove();
   }
@@ -793,16 +804,17 @@ const busy = create(CatalogNeedOptionSchema, {
   connection: "media",
   connectionLabel: "Media",
   why: "it serves another app already, and isn't shared",
+  connectionBlock: CatalogConnectionBlock.NOT_SHARED,
 });
 
-function storageApi(options = [onItsOwnDisk, uploads, busy], more: Api["catalog"] = {}): Api {
+function storageApi(options = [onItsOwnDisk, uploads, busy], more: Api["catalog"] = {}, entry = withStorage): Api {
   const base = api([ownMariaDB, ...options], more);
   return {
     ...base,
     catalog: {
       ...base.catalog,
       getCatalogEntry: () => ({
-        entry: withStorage,
+        entry,
         project: "wordpress",
         values: { PORT: "8085" },
         parts: [{ service: "wordpress", image: "wordpress:7.1.3-apache", opens: true }],
@@ -835,11 +847,9 @@ describe("An app's storage as it's installed (ADR 0099)", () => {
     const picker = within(sheet).getByRole("group", { name: "Storage" });
     expect(picker).toHaveTextContent("Needs signed URLs");
     expect(within(picker).getByRole("radio", { name: /On its own disk/ })).toBeChecked();
-    expect(within(picker).getByRole("radio", { name: /Media/ })).toBeDisabled();
-    // A line, with the whole reason a step away (slice 2 review, L3).
-    expect(picker).not.toHaveTextContent("isn't shared");
-    await user.click(within(picker).getByRole("button", { name: "Why" }));
-    expect(picker).toHaveTextContent("It serves another app already, and isn't shared");
+    const unavailable = within(picker).getByRole("radio", { name: "Media" });
+    expect(unavailable).toBeDisabled();
+    expect(unavailable).toHaveAccessibleDescription("Serves another app and isn't shared");
     await expectAccessible(container);
     await user.click(within(picker).getByRole("radio", { name: /Uploads/ }));
     await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
@@ -850,7 +860,12 @@ describe("An app's storage as it's installed (ADR 0099)", () => {
   // ADR 0099: a shared connection another app uses is a way, and says it's shared.
   it("offers a shared connection another app uses, and says it's shared", async () => {
     const user = userEvent.setup();
-    const shared = create(CatalogNeedOptionSchema, { ...busy, why: "", connectionShared: true });
+    const shared = create(CatalogNeedOptionSchema, {
+      ...busy,
+      why: "",
+      connectionBlock: CatalogConnectionBlock.UNSPECIFIED,
+      connectionShared: true,
+    });
     renderAt("/catalog/wordpress/install", storageApi([onItsOwnDisk, uploads, shared]));
     const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
     await user.click(await within(sheet).findByRole("button", { name: "Use a connection" }));
@@ -899,6 +914,127 @@ describe("An app's storage as it's installed (ADR 0099)", () => {
     expect(adding).toHaveTextContent("ReachesWordPress's project, once it's installed");
     expect(within(adding).queryByRole("switch", { name: /Only some projects/ })).not.toBeInTheDocument();
     expect(within(adding).queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+});
+
+describe("Sharing a refused connection from the install picker", () => {
+  const media = create(ConnectionInfoSchema, {
+    name: "media",
+    displayName: "Media",
+    kind: LinkKind.S3,
+    reach: ConnectionReach.EVERY,
+    endpoint: "https://s3.example.com",
+    bucket: "media",
+    revision: 42n,
+  });
+
+  it("proposes a share, applies it and offers the shared bucket when you return", async () => {
+    const user = userEvent.setup();
+    let shared = false;
+    let proposed: ProposeChangeRequest | undefined;
+    const change = create(ChangeSchema, {
+      id: "chg_share",
+      summary: "Share the connection Media",
+      state: ChangeState.PLANNED,
+      plan: {
+        fingerprint: "share-plan",
+        resources: [{ resource: { kind: "connection", name: "media" }, action: PlanAction.UPDATE }],
+      },
+    });
+    const base = storageApi();
+    renderAt("/catalog/wordpress/install", {
+      ...base,
+      catalog: {
+        ...base.catalog,
+        getCatalogEntry: () => ({
+          entry: withStorage,
+          project: "wordpress",
+          needs: [
+            ownMariaDB,
+            onItsOwnDisk,
+            uploads,
+            shared
+              ? create(CatalogNeedOptionSchema, {
+                  ...busy,
+                  why: "",
+                  connectionBlock: CatalogConnectionBlock.UNSPECIFIED,
+                  connectionShared: true,
+                })
+              : busy,
+          ],
+        }),
+      },
+      connections: { listConnections: () => ({ connections: [{ ...media, shared }] }) },
+      changes: {
+        proposeChange: (req) => {
+          proposed = req;
+          return { change };
+        },
+        applyChange: () => {
+          shared = true;
+          return { change: { ...change, state: ChangeState.APPLIED } };
+        },
+        watchChange: feed<WatchChangeResponse>().stream,
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    await user.click(await within(sheet).findByRole("button", { name: "Use a connection" }));
+    expect(within(sheet).getByRole("radio", { name: "Media" })).toBeDisabled();
+    await user.click(await within(sheet).findByRole("button", { name: "Share it" }));
+    await waitFor(() =>
+      expect(proposed?.edits).toEqual([
+        expect.objectContaining({
+          resource: expect.objectContaining({ kind: "connection", name: "media" }),
+          baseRevision: 42n,
+          spec: expect.objectContaining({
+            kind: {
+              case: "connection",
+              value: expect.objectContaining({
+                shared: true,
+                reach: ConnectionReach.EVERY,
+                s3: expect.objectContaining({ endpoint: media.endpoint, bucket: media.bucket, secretKey: "" }),
+              }),
+            },
+          }),
+        }),
+      ]),
+    );
+    expect(shared).toBe(false);
+    await user.click(await screen.findByRole("button", { name: /Apply plan/ }));
+    await user.click(await screen.findByRole("button", { name: "Back to WordPress" }));
+    await waitFor(() => expect(within(sheet).getByRole("radio", { name: "Media" })).toBeEnabled());
+  });
+
+  it("links to the connection for a viewer who cannot share it", async () => {
+    const user = userEvent.setup();
+    renderAt("/catalog/wordpress/install", {
+      ...storageApi(),
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.VIEWER } }) },
+      connections: { listConnections: () => ({ connections: [media] }) },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    await user.click(await within(sheet).findByRole("button", { name: "Use a connection" }));
+    expect(within(sheet).getByRole("link", { name: "Open connection" })).toHaveAttribute("href", "/connections/media");
+    expect(within(sheet).queryByRole("button", { name: "Share it" })).not.toBeInTheDocument();
+  });
+
+  it("waits for the connection list before showing the card action", async () => {
+    const user = userEvent.setup();
+    let receiveConnections = () => {};
+    const pending = new Promise<{ connections: (typeof media)[] }>((resolve) => {
+      receiveConnections = () => resolve({ connections: [media] });
+    });
+    renderAt("/catalog/wordpress/install", {
+      ...storageApi(),
+      connections: { listConnections: () => pending },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    await user.click(await within(sheet).findByRole("button", { name: "Use a connection" }));
+    expect(within(sheet).getByRole("radio", { name: "Media" })).toBeDisabled();
+    expect(within(sheet).queryByRole("button", { name: "Share it" })).not.toBeInTheDocument();
+    expect(within(sheet).queryByRole("link", { name: "Open connection" })).not.toBeInTheDocument();
+    receiveConnections();
+    expect(await within(sheet).findByRole("button", { name: "Share it" })).toBeEnabled();
   });
 });
 
@@ -966,6 +1102,7 @@ const plain = create(CatalogNeedOptionSchema, {
   connection: "plain",
   connectionLabel: "Office relay",
   why: "the app can't be told to require STARTTLS",
+  connectionBlock: CatalogConnectionBlock.SMTP_STARTTLS_UNSUPPORTED,
 });
 
 function mailApi(more: Api["catalog"] = {}): Api {
@@ -997,7 +1134,7 @@ describe("An app's mail as it's installed (ADR 0099)", () => {
     expect(within(row).getByRole("link", { name: "Pick one" })).toHaveAttribute("href", "/catalog/wordpress/install");
   });
 
-  it("says in a line that an app that can't go without mail has no mail server yet, with Add a mail server beside it", async () => {
+  it("explains why the only mail server is unavailable and offers to add another", async () => {
     const needsMail = create(EntrySchema, {
       ...withMail,
       needs: withMail.needs.map((n) => (n.name === "mail" ? create(NeedSchema, { ...n, optional: false }) : n)),
@@ -1020,7 +1157,7 @@ describe("An app's mail as it's installed (ADR 0099)", () => {
     });
     const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
     const row = await within(sheet).findByRole("group", { name: "Mail" });
-    expect(row).toHaveTextContent("No mail server yet, and WordPress needs one");
+    expect(row).toHaveTextContent("Uses STARTTLS, which WordPress can't be told to require");
     expect(within(row).getByRole("button", { name: "Add a mail server" })).toBeVisible();
   });
 
@@ -1052,12 +1189,151 @@ describe("An app's mail as it's installed (ADR 0099)", () => {
         .closest("label"),
     ).toHaveTextContent("Sends as notes@example.com");
     expect(within(picker).getByRole("radio", { name: /Office relay/ })).toBeDisabled();
-    expect(picker).toHaveTextContent("The app can't be told to require STARTTLS");
+    expect(picker).toHaveTextContent("Uses STARTTLS, which WordPress can't be told to require");
     await expectAccessible(container);
     await user.click(within(picker).getByRole("radio", { name: /Resend/ }));
     await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
     await waitFor(() => expect(asked).toBeDefined());
     expect(asked?.needs).toEqual({ db: "new:mariadb", mail: "connection:relay" });
+  });
+});
+
+describe.each(["en", "zh-CN"] as const)("Connection refusals in %s", (locale) => {
+  it.each([
+    {
+      code: CatalogConnectionBlock.NOT_SHARED,
+      need: "storage",
+      en: "Serves another app and isn't shared",
+      "zh-CN": "已供另一个应用使用，尚未开启共享",
+    },
+    {
+      code: CatalogConnectionBlock.APP_NEEDS_BUCKET_ROOT,
+      need: "storage",
+      en: "This bucket already serves another app, and WordPress needs the whole bucket",
+      "zh-CN": "这个存储桶已供另一个应用使用，而 WordPress 需要独占整个存储桶",
+    },
+    {
+      code: CatalogConnectionBlock.BUCKET_PREFIX_NOT_ISOLATED,
+      need: "storage",
+      en: "Another app's files aren't isolated by a prefix, so they could mix with WordPress's",
+      "zh-CN": "另一个应用的文件未用独立前缀隔离，可能和 WordPress 的文件混在一起",
+    },
+    {
+      code: CatalogConnectionBlock.STORAGE_URL_UNSUPPORTED,
+      need: "storage",
+      en: "WordPress needs a single storage URL, which saved connections can't supply yet",
+      "zh-CN": "WordPress 需要单个存储 URL，已保存的连接暂不支持这种格式",
+    },
+    {
+      code: CatalogConnectionBlock.SMTP_STARTTLS_UNSUPPORTED,
+      need: "mail",
+      en: "Uses STARTTLS, which WordPress can't be told to require",
+      "zh-CN": "此连接使用 STARTTLS，但无法将 WordPress 配置为强制使用 STARTTLS",
+    },
+    {
+      code: CatalogConnectionBlock.SMTP_IMPLICIT_TLS_UNSUPPORTED,
+      need: "mail",
+      en: "Uses TLS from the start, but WordPress can't be told to use that mode",
+      "zh-CN": "此连接从一开始就使用 TLS，但无法将 WordPress 配置为使用这种模式",
+    },
+    {
+      code: CatalogConnectionBlock.SMTP_PLAINTEXT_UNSUPPORTED,
+      need: "mail",
+      en: "Uses unencrypted SMTP, but WordPress can't be told to go without TLS",
+      "zh-CN": "此连接使用未加密的 SMTP，但无法将 WordPress 配置为在不使用 TLS 的情况下发送邮件",
+    },
+  ])("explains $en beside its disabled choice", async (test) => {
+    const user = userEvent.setup();
+    const mail = test.need === "mail";
+    const url = test.code === CatalogConnectionBlock.STORAGE_URL_UNSUPPORTED;
+    const refused = create(CatalogNeedOptionSchema, {
+      ...(mail ? plain : busy),
+      connectionBlock: test.code,
+      why: url ? "" : "Legacy reason from the server",
+    });
+    const storage = clone(EntrySchema, withStorage);
+    if (url) {
+      const need = storage.needs.find((n) => n.name === test.need);
+      if (!need) throw new Error("the fixture has no storage need");
+      need.sets = [create(NeedSetSchema, { name: "S3_URL", part: Part.URL })];
+    }
+    await activateLocale(locale);
+    try {
+      renderAt(
+        "/catalog/wordpress/install",
+        mail
+          ? mailApi({
+              getCatalogEntry: () => ({
+                entry: withMail,
+                project: "wordpress",
+                needs: [ownMariaDB, noMail, relay, refused],
+              }),
+            })
+          : storageApi(url ? [onItsOwnDisk, refused] : [onItsOwnDisk, uploads, refused], {}, storage),
+      );
+      const row = await screen.findByRole("group", { name: mail ? "Mail" : "Storage" });
+      const open = mail
+        ? locale === "en"
+          ? "Change mail"
+          : "更改 mail"
+        : locale === "en"
+          ? "Use a connection"
+          : "使用连接";
+      await user.click(within(row).getByRole("button", { name: open }));
+      const picker = screen.getByRole("group", { name: mail ? "Mail" : "Storage" });
+      const radio = within(picker).getByRole("radio", { name: refused.connectionLabel });
+      expect(radio).toBeDisabled();
+      expect(radio).toHaveAccessibleDescription(test[locale]);
+      expect(radio.closest(".catalog-need-card")).toHaveClass("is-off");
+      expect(picker).not.toHaveTextContent("Legacy reason from the server");
+      const add = mail
+        ? locale === "en"
+          ? "Add a mail server"
+          : "添加邮件服务器"
+        : locale === "en"
+          ? "Add a connection"
+          : "添加连接";
+      if (url) {
+        expect(within(picker).queryByRole("button", { name: add })).not.toBeInTheDocument();
+      } else {
+        expect(within(picker).getByRole("radio", { name: mail ? /Resend/ : "Uploads" })).toBeEnabled();
+        const action = within(picker).getByRole("button", { name: add });
+        expect(action).toBeEnabled();
+        if (test.code === CatalogConnectionBlock.SMTP_STARTTLS_UNSUPPORTED) {
+          await user.click(action);
+          const form = await screen.findByRole("dialog", { name: locale === "en" ? "Add a connection" : "添加连接" });
+          expect(within(form).getByRole("button", { name: "Resend" })).toBeVisible();
+        }
+      }
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
+  it("shows the short legacy reason and lets the person reveal the rest", async () => {
+    const user = userEvent.setup();
+    const legacy = create(CatalogNeedOptionSchema, { ...busy, connectionBlock: CatalogConnectionBlock.UNSPECIFIED });
+    await activateLocale(locale);
+    try {
+      renderAt("/catalog/wordpress/install", storageApi([onItsOwnDisk, uploads, legacy]));
+      const row = await screen.findByRole("group", { name: "Storage" });
+      await user.click(within(row).getByRole("button", { name: locale === "en" ? "Use a connection" : "使用连接" }));
+      const radio = screen.getByRole("radio", { name: "Media" });
+      expect(radio).toBeDisabled();
+      const card = radio.closest(".catalog-need-card");
+      if (!card) throw new Error("the legacy option has no card");
+      if (locale === "en") {
+        expect(card).toHaveTextContent("It serves another app already");
+      } else {
+        expect(card).toHaveTextContent("这个连接无法满足应用的要求");
+        expect(card).not.toHaveTextContent("It serves another app already");
+      }
+      expect(card).not.toHaveTextContent("isn't shared");
+      await user.click(within(card as HTMLElement).getByRole("button", { name: locale === "en" ? "Why" : "原因" }));
+      expect(card).toHaveTextContent("It serves another app already, and isn't shared");
+    } finally {
+      await activateLocale("en");
+    }
   });
 });
 

@@ -351,6 +351,11 @@ func checkMailNeed(n *catalogv1.Need, services map[string]any) error {
 // upgrades to STARTTLS only if the server offers it, and a server between can strip
 // that offer (ADR 0099).
 func SecurityWhy(n *catalogv1.Need, security string) string {
+	_, why := securityBlock(n, security)
+	return why
+}
+
+func securityBlock(n *catalogv1.Need, security string) (dockwellv1.CatalogConnectionBlock, string) {
 	var sets []*catalogv1.NeedSet
 	for _, s := range n.GetSets() {
 		if s.GetPart() == catalogv1.Part_PART_SECURITY {
@@ -361,23 +366,27 @@ func SecurityWhy(n *catalogv1.Need, security string) string {
 		// A need of a URL alone says its security in the URL's scheme, and no app
 		// reads smtp:// as requiring STARTTLS.
 		if security == "starttls" {
-			return "the app can't be told to require STARTTLS"
+			return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED, "the app can't be told to require STARTTLS"
 		}
-		return ""
+		return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED, ""
 	}
 	for _, other := range []string{"starttls", "tls", "none"} {
 		if other == security {
 			continue
 		}
 		if !slices.ContainsFunc(sets, func(s *catalogv1.NeedSet) bool { return fixedWord(s, security) != fixedWord(s, other) }) {
-			return map[string]string{
-				"starttls": "the app can't be told to require STARTTLS",
-				"tls":      "the app can't be told to use TLS from the start",
-				"none":     "the app can't be told to go without TLS",
-			}[security]
+			switch security {
+			case "starttls":
+				return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED, "the app can't be told to require STARTTLS"
+			case "tls":
+				return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED, "the app can't be told to use TLS from the start"
+			case "none":
+				return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED, "the app can't be told to go without TLS"
+			}
+			break
 		}
 	}
-	return ""
+	return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED, ""
 }
 
 // checkOptional refuses what only an optional need says on one that isn't, and an
@@ -766,7 +775,8 @@ type Way struct {
 	CopyFrom *resourcev1.DatabaseCopy
 	// Connection is a connection that meets a need of its kind, through a link named
 	// for the need (ADR 0099).
-	Connection *ConnectionWay
+	Connection      *ConnectionWay
+	ConnectionBlock dockwellv1.CatalogConnectionBlock
 	// Own says the app's own values meet the need, as a Disconnect left them: the
 	// install keeps them, and links to nothing (ADR 0099).
 	Own bool
@@ -817,27 +827,24 @@ func keepsToPrefix(n *catalogv1.Need) bool {
 	return slices.ContainsFunc(n.GetSets(), func(s *catalogv1.NeedSet) bool { return s.GetPart() == catalogv1.Part_PART_KEY_PREFIX })
 }
 
-// servesWhy is why a connection another app uses already can't meet a need, or ""
+// servesBlock is why a connection another app uses already can't meet a need, or no block
 // where it can: a shared one, for an app that keeps to a prefix of the bucket, beside
 // apps that each keep to theirs. It names no other app, which may be another
 // project's.
-func servesWhy(n *catalogv1.Need, c *ConnectionWay) string {
+func servesBlock(n *catalogv1.Need, c *ConnectionWay) (dockwellv1.CatalogConnectionBlock, string) {
+	// A mail server keeps no files, so a shared one has nothing to keep apart.
+	mail := n.GetKind() == catalogv1.Kind_KIND_SMTP
 	switch {
 	case !c.Serves:
-		return ""
-	case n.GetKind() == catalogv1.Kind_KIND_SMTP && !c.Shared:
-		// A mail server keeps no files, so a shared one has nothing to keep apart.
-		return "it serves another app already, and isn't shared"
-	case n.GetKind() == catalogv1.Kind_KIND_SMTP:
-		return ""
-	case !keepsToPrefix(n):
-		return "it serves another app already, and this app can't keep to a prefix of the bucket, so their files would mix"
+		return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED, ""
+	case !mail && !keepsToPrefix(n):
+		return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_APP_NEEDS_BUCKET_ROOT, "it serves another app already, and this app can't keep to a prefix of the bucket, so their files would mix"
+	case !mail && !c.Apart:
+		return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_BUCKET_PREFIX_NOT_ISOLATED, "another app's link doesn't say which prefix its app keeps to, so nothing keeps their files apart"
 	case !c.Shared:
-		return "it serves another app already, and isn't shared"
-	case !c.Apart:
-		return "another app's link doesn't say which prefix its app keeps to, so nothing keeps their files apart"
+		return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_NOT_SHARED, "it serves another app already, and isn't shared"
 	}
-	return ""
+	return dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED, ""
 }
 
 // ChoiceConnection starts the choice of a connection, as "connection:uploads".
@@ -997,11 +1004,15 @@ func WithConnections(e *catalogv1.Entry, ways map[string][]Way, conns []Connecti
 			w := Way{Need: n, Connection: &c}
 			switch {
 			case n.GetKind() == catalogv1.Kind_KIND_SMTP:
-				w.Why = cmp.Or(SecurityWhy(n, c.Security), servesWhy(n, &c))
+				w.ConnectionBlock, w.Why = securityBlock(n, c.Security)
+				if w.Why == "" {
+					w.ConnectionBlock, w.Why = servesBlock(n, &c)
+				}
 			case slices.ContainsFunc(n.GetSets(), func(s *catalogv1.NeedSet) bool { return s.GetPart() == catalogv1.Part_PART_URL }):
+				w.ConnectionBlock = dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED
 				w.Why = "the app reads its storage as one URL, which a connection can't give yet"
 			default:
-				w.Why = servesWhy(n, &c)
+				w.ConnectionBlock, w.Why = servesBlock(n, &c)
 			}
 			ways[n.GetName()] = append(ways[n.GetName()], w)
 		}
@@ -1190,14 +1201,16 @@ func pinnedWay(n *catalogv1.Need, p *resourcev1.PinnedNeed, options []Way) (Way,
 			return Way{}, fmt.Errorf("this release of the app needs a database for its %s, which the install meets with the connection %s, so it stays on its release", what, name)
 		case i < 0:
 			return Way{}, fmt.Errorf("the install meets its %s with the connection %s, which this project can't use any more, so it stays on its release. Let the project use %s, or meet the need another way", what, name, name)
-		// Another app that reads the connection since doesn't move this one off it.
-		case options[i].Why != "" && options[i].Why != servesWhy(n, options[i].Connection):
-			return Way{}, fmt.Errorf("this release of the app can't keep its %s on the connection %s: %s, so it stays on its release", what, name, options[i].Why)
 		}
 		w := options[i]
+		// Another app that reads the connection since doesn't move this one off it.
+		if usageBlock, _ := servesBlock(n, w.Connection); w.Why != "" && w.ConnectionBlock != usageBlock {
+			return Way{}, fmt.Errorf("this release of the app can't keep its %s on the connection %s: %s, so it stays on its release", what, name, w.Why)
+		}
 		c := *w.Connection
 		c.Prefix = p.GetPrefix()
 		w.Connection, w.pin, w.Why = &c, p, ""
+		w.ConnectionBlock = dockwellv1.CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED
 		return w, nil
 	}
 	if eng != catalogv1.Engine_ENGINE_UNSPECIFIED {

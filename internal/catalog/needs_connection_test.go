@@ -179,7 +179,7 @@ func TestANeedMetByAConnectionLinksToIt(t *testing.T) {
 // to a prefix is told so. An install it meets already keeps it through an upgrade
 // (the slice 1 review, H3).
 func TestAConnectionThatServesAnotherAppIsNoWay(t *testing.T) {
-	busy := catalog.ConnectionWay{Name: "uploads", Prefix: "site/", Serves: true}
+	busy := catalog.ConnectionWay{Name: "uploads", Prefix: "site/", Serves: true, Apart: true}
 	required := requiredStorage(t)
 	ways := catalog.WithConnections(required, catalog.Ways(required, lookupBuiltIn(t)), []catalog.ConnectionWay{busy})
 	if w := ways["storage"]; len(w) != 1 || !strings.Contains(w[0].Why, "it serves another app already, and this app can't keep to a prefix of the bucket") {
@@ -202,7 +202,7 @@ func TestAConnectionThatServesAnotherAppIsNoWay(t *testing.T) {
 	// Shared, it's a way for an app that keeps to a prefix, and the default as the only
 	// one, but only beside apps that keep to prefixes of their own (ADR 0099).
 	shared := busy
-	shared.Shared, shared.Apart = true, true
+	shared.Shared = true
 	sw := catalog.WithConnections(prefixed, catalog.Ways(prefixed, lookupBuiltIn(t)), []catalog.ConnectionWay{shared})
 	if w := sw["storage"]; len(w) != 1 || w[0].Why != "" {
 		t.Errorf("shared, with a key prefix, the connection is offered as %+v", w)
