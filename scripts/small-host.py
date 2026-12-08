@@ -392,8 +392,12 @@ class Stand:
         self.cookie = cookie_path.read_text().strip()
         self.origin = claim.split("/claim#", 1)[0]
         self.cli("login", "--local")
-        own = until("the embedded agent", lambda: next((s["id"] for s in
-                    self.get("/v1/servers").get("servers", []) if s.get("controlServer")), None))
+        # The control server is listed as it starts, before its own agent has
+        # connected, and a change for a server whose agent isn't connected is
+        # refused, so wait for the connection, not the listing.
+        own = until("the embedded agent's connection", lambda: next((s["id"] for s in
+                    self.get("/v1/servers").get("servers", [])
+                    if s.get("controlServer") and s.get("connection") == "CONNECTION_CONNECTED"), None))
         self.server = own
         for volume in ("archive-data", "db-data"):
             self.cli("volumes", "create", volume, "--on", own, "--yes")
