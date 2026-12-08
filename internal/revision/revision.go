@@ -610,6 +610,9 @@ type Proposal struct {
 	Records func(change string) []store.Event
 	// PinDockerArchive holds the reviewed bytes before this plan becomes visible.
 	PinDockerArchive func(ctx context.Context, change string) error
+	// OnceSetting records the ID of a one-time maintenance plan with the plan
+	// itself, so a restarted worker can resume without offering another copy.
+	OnceSetting string
 }
 
 // OneBackup is an app's database dumped alone before its update: the server's
@@ -1644,10 +1647,23 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		Fingerprint: plan.Fingerprint, Plan: record, CreatedAt: e.now(), ProposedVia: p.Via, Servers: serversOf(plan),
 		ActsFor: actsFor(ctx, p.Actor), Fleet: FleetOf(plan),
 	}
-	raced := errors.New("another request planned this CI deploy")
+	raced := errors.New("another request already planned this change")
 	var existing string
 	enqueuedCI := false
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if p.OnceSetting != "" {
+			planned, err := tx.GetSetting(ctx, p.OnceSetting)
+			if err == nil {
+				existing = string(planned)
+				return raced
+			}
+			if !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if err := tx.PutSetting(ctx, p.OnceSetting, []byte(c.ID)); err != nil {
+				return err
+			}
+		}
 		if ci != nil {
 			var err error
 			existing, err = e.reusableCIDeploy(ctx, tx.Tx, ci.CIDeployKey)

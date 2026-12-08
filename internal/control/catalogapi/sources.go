@@ -224,11 +224,9 @@ func (s *Sources) files(ctx context.Context, spec *resourcev1.CatalogSource) (co
 	}
 	if s.fetching == nil {
 		s.fetching = map[string]*fetching{}
-		s.slot = make(chan struct{}, 1)
 	}
 	f := &fetching{done: make(chan struct{})}
 	s.fetching[key] = f
-	slot := s.slot
 	s.mu.Unlock()
 	// The fetch is every waiting read's, so one that gives up doesn't end it. It's
 	// done however it ends, so a later read of the commit never waits on one that
@@ -240,7 +238,7 @@ func (s *Sources) files(ctx context.Context, spec *resourcev1.CatalogSource) (co
 			s.mu.Unlock()
 			close(f.done)
 		}()
-		f.files, f.err = s.fetchOne(context.WithoutCancel(ctx), slot, spec)
+		f.files, f.err = s.fetchOne(context.WithoutCancel(ctx), spec, true)
 	}()
 	return f.files, f.err
 }
@@ -321,9 +319,9 @@ func (s *Sources) releaseBefore(spec *resourcev1.CatalogSource) uint32 {
 }
 
 // fetchOne fetches a commit's files once the slot is free, within fetchWait of
-// asking, and keeps them for a plan. Another store's commit is fetched and converted
-// within budgets of their own (convertOne).
-func (s *Sources) fetchOne(parent context.Context, slot chan struct{}, spec *resourcev1.CatalogSource) (_ commitFiles, err error) {
+// asking. Historical reads can leave the catalog's plan cache alone. Another
+// store's commit is fetched and converted within budgets of their own (convertOne).
+func (s *Sources) fetchOne(parent context.Context, spec *resourcev1.CatalogSource, keepForPlan bool) (_ commitFiles, err error) {
 	// A source is a stranger's repository: whatever reading its commit stops on, as
 	// fetching or preparing its files, leaves the commit unread, saying so, as
 	// convertOne does a store's (#570's re-check, N2).
@@ -336,6 +334,12 @@ func (s *Sources) fetchOne(parent context.Context, slot chan struct{}, spec *res
 	}()
 	ctx, cancel := context.WithTimeout(parent, fetchWait)
 	defer cancel()
+	s.mu.Lock()
+	if s.slot == nil {
+		s.slot = make(chan struct{}, 1)
+	}
+	slot := s.slot
+	s.mu.Unlock()
 	select {
 	case slot <- struct{}{}:
 		defer func() { <-slot }()
@@ -347,6 +351,9 @@ func (s *Sources) fetchOne(parent context.Context, slot chan struct{}, spec *res
 		return files, nil
 	}
 	_, plan := s.folders(spec)
+	if !keepForPlan {
+		plan = ""
+	}
 	if converted(spec) {
 		out, images, err := s.convertOne(parent, spec)
 		if err != nil {
