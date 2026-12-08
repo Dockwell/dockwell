@@ -28,9 +28,10 @@ import { keptPrefix } from "../connections/storage";
 import { useConnections } from "../connections/useConnections";
 import { useAllVariables } from "../variables/VariablesPage";
 import type { CardRow } from "./CardRows";
+import { Reason, useConnectionBlockWords } from "./ConnectionReason";
 import { NeedBackups, NeedBackupsSaid } from "./NeedBackups";
-import { engineName } from "./needs";
-import { isMail, isStorage, Reason, useMayLink } from "./StorageNeed";
+import { engineName, unavailable } from "./needs";
+import { isMail, isStorage, useMayLink } from "./StorageNeed";
 
 /**
  * What meets each of an install's needs, on its app's card, as rows (#722): the need,
@@ -60,9 +61,10 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
     .data?.needs;
   // An action on what you can see stays where it is, off, with why (ADR 0059).
   const may = useMay()(CatalogService.method.setCatalogNeed, { project: install.projectId });
+  const app = install.name || entry?.name || "";
+  const blockWords = useConnectionBlockWords(app);
   if (!entry) return [];
   const needs = entry.needs.filter((n) => install.pin?.needs[n.name]);
-  const app = install.name || entry.name;
   const use = (need: string, choice: string, startEmpty = false) =>
     sheet.open({
       kind: "plan",
@@ -290,14 +292,21 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
               // app uses it unshared, as the server refuses that too.
               const said = (options ?? []).find((o) => o.need === need.name && o.connection === c.name);
               const serves = c.uses.some((u) => !(u.environment === install.environmentId && u.link === need.name));
+              const off = (said && unavailable(said)) || (serves && !c.shared);
+              const reason = said && blockWords(said.connectionBlock);
               const why = said?.why || (serves && !c.shared ? t`It serves another app already, and isn't shared` : "");
               return (
                 <li key={c.name}>
                   <span className="catalog-need-line-way">
                     <span>{c.displayName || c.name}</span>
-                    {why ? (
+                    {off ? (
                       <span className="catalog-need-line-now is-reason">
-                        <Reason why={why} />
+                        {reason ??
+                          (why ? (
+                            <Reason why={why} fromServer={!!said?.why} />
+                          ) : (
+                            t`This connection can't meet the app's needs`
+                          ))}
                       </span>
                     ) : (
                       <span className="catalog-need-line-now">
@@ -310,7 +319,7 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
                     variant="secondary"
                     size="sm"
                     onClick={() => use(need.name, `connection:${c.name}`)}
-                    {...(why ? { disabled: true } : mayLink.off)}
+                    {...(off ? { disabled: true } : mayLink.off)}
                   >
                     <Trans>Use it</Trans>
                   </Button>

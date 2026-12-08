@@ -80,6 +80,71 @@ func (CatalogOrder) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{0}
 }
 
+// CatalogConnectionBlock is what prevents using an S3 or SMTP connection.
+type CatalogConnectionBlock int32
+
+const (
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED                   CatalogConnectionBlock = 0
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_NOT_SHARED                    CatalogConnectionBlock = 1
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_APP_NEEDS_BUCKET_ROOT         CatalogConnectionBlock = 2
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_BUCKET_PREFIX_NOT_ISOLATED    CatalogConnectionBlock = 3
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED       CatalogConnectionBlock = 4
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED     CatalogConnectionBlock = 5
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED CatalogConnectionBlock = 6
+	CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED    CatalogConnectionBlock = 7
+)
+
+// Enum value maps for CatalogConnectionBlock.
+var (
+	CatalogConnectionBlock_name = map[int32]string{
+		0: "CATALOG_CONNECTION_BLOCK_UNSPECIFIED",
+		1: "CATALOG_CONNECTION_BLOCK_NOT_SHARED",
+		2: "CATALOG_CONNECTION_BLOCK_APP_NEEDS_BUCKET_ROOT",
+		3: "CATALOG_CONNECTION_BLOCK_BUCKET_PREFIX_NOT_ISOLATED",
+		4: "CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED",
+		5: "CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED",
+		6: "CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED",
+		7: "CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED",
+	}
+	CatalogConnectionBlock_value = map[string]int32{
+		"CATALOG_CONNECTION_BLOCK_UNSPECIFIED":                   0,
+		"CATALOG_CONNECTION_BLOCK_NOT_SHARED":                    1,
+		"CATALOG_CONNECTION_BLOCK_APP_NEEDS_BUCKET_ROOT":         2,
+		"CATALOG_CONNECTION_BLOCK_BUCKET_PREFIX_NOT_ISOLATED":    3,
+		"CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED":       4,
+		"CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED":     5,
+		"CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED": 6,
+		"CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED":    7,
+	}
+)
+
+func (x CatalogConnectionBlock) Enum() *CatalogConnectionBlock {
+	p := new(CatalogConnectionBlock)
+	*p = x
+	return p
+}
+
+func (x CatalogConnectionBlock) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CatalogConnectionBlock) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_catalog_proto_enumTypes[1].Descriptor()
+}
+
+func (CatalogConnectionBlock) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_catalog_proto_enumTypes[1]
+}
+
+func (x CatalogConnectionBlock) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CatalogConnectionBlock.Descriptor instead.
+func (CatalogConnectionBlock) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{1}
+}
+
 // CatalogDatabaseBlock is what prevents sharing an existing database.
 type CatalogDatabaseBlock int32
 
@@ -156,11 +221,11 @@ func (x CatalogDatabaseBlock) String() string {
 }
 
 func (CatalogDatabaseBlock) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_catalog_proto_enumTypes[1].Descriptor()
+	return file_dockwell_v1_catalog_proto_enumTypes[2].Descriptor()
 }
 
 func (CatalogDatabaseBlock) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_catalog_proto_enumTypes[1]
+	return &file_dockwell_v1_catalog_proto_enumTypes[2]
 }
 
 func (x CatalogDatabaseBlock) Number() protoreflect.EnumNumber {
@@ -169,7 +234,7 @@ func (x CatalogDatabaseBlock) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CatalogDatabaseBlock.Descriptor instead.
 func (CatalogDatabaseBlock) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{1}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{2}
 }
 
 // CatalogOwnerState is how making an install's owner stands.
@@ -220,11 +285,11 @@ func (x CatalogOwnerState) String() string {
 }
 
 func (CatalogOwnerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_v1_catalog_proto_enumTypes[2].Descriptor()
+	return file_dockwell_v1_catalog_proto_enumTypes[3].Descriptor()
 }
 
 func (CatalogOwnerState) Type() protoreflect.EnumType {
-	return &file_dockwell_v1_catalog_proto_enumTypes[2]
+	return &file_dockwell_v1_catalog_proto_enumTypes[3]
 }
 
 func (x CatalogOwnerState) Number() protoreflect.EnumNumber {
@@ -233,7 +298,7 @@ func (x CatalogOwnerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CatalogOwnerState.Descriptor instead.
 func (CatalogOwnerState) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{2}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{3}
 }
 
 // ListCatalogEntriesRequest asks for a page of the catalog. The filters narrow it,
@@ -865,8 +930,10 @@ type CatalogNeedOption struct {
 	// Who the mail comes from, on a mail server's connection, such as
 	// "notes@example.com".
 	ConnectionSender string `protobuf:"bytes,93,opt,name=connection_sender,json=connectionSender,proto3" json:"connection_sender,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// A connection refusal the panel can translate. why still carries its English text.
+	ConnectionBlock CatalogConnectionBlock `protobuf:"varint,94,opt,name=connection_block,json=connectionBlock,proto3,enum=dockwell.v1.CatalogConnectionBlock" json:"connection_block,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CatalogNeedOption) Reset() {
@@ -1093,6 +1160,13 @@ func (x *CatalogNeedOption) GetConnectionSender() string {
 		return x.ConnectionSender
 	}
 	return ""
+}
+
+func (x *CatalogNeedOption) GetConnectionBlock() CatalogConnectionBlock {
+	if x != nil {
+		return x.ConnectionBlock
+	}
+	return CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED
 }
 
 // CatalogPart is one service an entry installs.
@@ -4677,7 +4751,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x05needs\x18P \x03(\v2\x1e.dockwell.v1.CatalogNeedOptionR\x05needs\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8d\b\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xdd\b\n" +
 	"\x11CatalogNeedOption\x12\x12\n" +
 	"\x04need\x18\x01 \x01(\tR\x04need\x12\x16\n" +
 	"\x06choice\x18\x02 \x01(\tR\x06choice\x129\n" +
@@ -4715,7 +4789,8 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"connection\x12)\n" +
 	"\x10connection_label\x18[ \x01(\tR\x0fconnectionLabel\x12+\n" +
 	"\x11connection_shared\x18\\ \x01(\bR\x10connectionShared\x12+\n" +
-	"\x11connection_sender\x18] \x01(\tR\x10connectionSender\"\xf9\x03\n" +
+	"\x11connection_sender\x18] \x01(\tR\x10connectionSender\x12N\n" +
+	"\x10connection_block\x18^ \x01(\x0e2#.dockwell.v1.CatalogConnectionBlockR\x0fconnectionBlock\"\xf9\x03\n" +
 	"\vCatalogPart\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12\x1a\n" +
@@ -4987,7 +5062,16 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change*I\n" +
 	"\fCatalogOrder\x12\x1d\n" +
 	"\x19CATALOG_ORDER_UNSPECIFIED\x10\x00\x12\x1a\n" +
-	"\x16CATALOG_ORDER_FEATURED\x10\x01*\xbd\x06\n" +
+	"\x16CATALOG_ORDER_FEATURED\x10\x01*\xbb\x03\n" +
+	"\x16CatalogConnectionBlock\x12(\n" +
+	"$CATALOG_CONNECTION_BLOCK_UNSPECIFIED\x10\x00\x12'\n" +
+	"#CATALOG_CONNECTION_BLOCK_NOT_SHARED\x10\x01\x122\n" +
+	".CATALOG_CONNECTION_BLOCK_APP_NEEDS_BUCKET_ROOT\x10\x02\x127\n" +
+	"3CATALOG_CONNECTION_BLOCK_BUCKET_PREFIX_NOT_ISOLATED\x10\x03\x124\n" +
+	"0CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED\x10\x04\x126\n" +
+	"2CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED\x10\x05\x12:\n" +
+	"6CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED\x10\x06\x127\n" +
+	"3CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED\x10\a*\xbd\x06\n" +
 	"\x14CatalogDatabaseBlock\x12&\n" +
 	"\"CATALOG_DATABASE_BLOCK_UNSPECIFIED\x10\x00\x12,\n" +
 	"(CATALOG_DATABASE_BLOCK_USERS_UNSUPPORTED\x10\x01\x120\n" +
@@ -5056,215 +5140,217 @@ func file_dockwell_v1_catalog_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_catalog_proto_rawDescData
 }
 
-var file_dockwell_v1_catalog_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_dockwell_v1_catalog_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_dockwell_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 73)
 var file_dockwell_v1_catalog_proto_goTypes = []any{
 	(CatalogOrder)(0),                                 // 0: dockwell.v1.CatalogOrder
-	(CatalogDatabaseBlock)(0),                         // 1: dockwell.v1.CatalogDatabaseBlock
-	(CatalogOwnerState)(0),                            // 2: dockwell.v1.CatalogOwnerState
-	(*ListCatalogEntriesRequest)(nil),                 // 3: dockwell.v1.ListCatalogEntriesRequest
-	(*ListCatalogEntriesResponse)(nil),                // 4: dockwell.v1.ListCatalogEntriesResponse
-	(*CatalogCategoryCount)(nil),                      // 5: dockwell.v1.CatalogCategoryCount
-	(*CatalogAlternative)(nil),                        // 6: dockwell.v1.CatalogAlternative
-	(*GetCatalogEntryRequest)(nil),                    // 7: dockwell.v1.GetCatalogEntryRequest
-	(*GetCatalogEntryResponse)(nil),                   // 8: dockwell.v1.GetCatalogEntryResponse
-	(*CatalogNeedOption)(nil),                         // 9: dockwell.v1.CatalogNeedOption
-	(*CatalogPart)(nil),                               // 10: dockwell.v1.CatalogPart
-	(*ListCatalogInstallsRequest)(nil),                // 11: dockwell.v1.ListCatalogInstallsRequest
-	(*ListCatalogInstallsResponse)(nil),               // 12: dockwell.v1.ListCatalogInstallsResponse
-	(*CatalogInstall)(nil),                            // 13: dockwell.v1.CatalogInstall
-	(*CatalogOwner)(nil),                              // 14: dockwell.v1.CatalogOwner
-	(*ResetCatalogOwnerPasswordRequest)(nil),          // 15: dockwell.v1.ResetCatalogOwnerPasswordRequest
-	(*ResetCatalogOwnerPasswordResponse)(nil),         // 16: dockwell.v1.ResetCatalogOwnerPasswordResponse
-	(*RevealCatalogOwnerPendingPasswordRequest)(nil),  // 17: dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
-	(*RevealCatalogOwnerPendingPasswordResponse)(nil), // 18: dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
-	(*KeepCatalogOwnerPasswordRequest)(nil),           // 19: dockwell.v1.KeepCatalogOwnerPasswordRequest
-	(*KeepCatalogOwnerPasswordResponse)(nil),          // 20: dockwell.v1.KeepCatalogOwnerPasswordResponse
-	(*SettleCatalogOwnerRequest)(nil),                 // 21: dockwell.v1.SettleCatalogOwnerRequest
-	(*SettleCatalogOwnerResponse)(nil),                // 22: dockwell.v1.SettleCatalogOwnerResponse
-	(*SetUpCatalogInstallRequest)(nil),                // 23: dockwell.v1.SetUpCatalogInstallRequest
-	(*SetUpCatalogInstallResponse)(nil),               // 24: dockwell.v1.SetUpCatalogInstallResponse
-	(*RetryCatalogOwnerRequest)(nil),                  // 25: dockwell.v1.RetryCatalogOwnerRequest
-	(*RetryCatalogOwnerResponse)(nil),                 // 26: dockwell.v1.RetryCatalogOwnerResponse
-	(*SetCatalogOwnerEmailRequest)(nil),               // 27: dockwell.v1.SetCatalogOwnerEmailRequest
-	(*SetCatalogOwnerEmailResponse)(nil),              // 28: dockwell.v1.SetCatalogOwnerEmailResponse
-	(*CatalogWithdrawal)(nil),                         // 29: dockwell.v1.CatalogWithdrawal
-	(*CatalogUpgrade)(nil),                            // 30: dockwell.v1.CatalogUpgrade
-	(*InstallCatalogEntryRequest)(nil),                // 31: dockwell.v1.InstallCatalogEntryRequest
-	(*InstallCatalogEntryResponse)(nil),               // 32: dockwell.v1.InstallCatalogEntryResponse
-	(*UpgradeCatalogInstallRequest)(nil),              // 33: dockwell.v1.UpgradeCatalogInstallRequest
-	(*UpgradeCatalogInstallResponse)(nil),             // 34: dockwell.v1.UpgradeCatalogInstallResponse
-	(*SetCatalogCompanionRequest)(nil),                // 35: dockwell.v1.SetCatalogCompanionRequest
-	(*SetCatalogCompanionResponse)(nil),               // 36: dockwell.v1.SetCatalogCompanionResponse
-	(*SetCatalogNeedRequest)(nil),                     // 37: dockwell.v1.SetCatalogNeedRequest
-	(*SetCatalogNeedResponse)(nil),                    // 38: dockwell.v1.SetCatalogNeedResponse
-	(*BackUpCatalogNeedRequest)(nil),                  // 39: dockwell.v1.BackUpCatalogNeedRequest
-	(*BackUpCatalogNeedResponse)(nil),                 // 40: dockwell.v1.BackUpCatalogNeedResponse
-	(*ListCatalogNeedBackupsRequest)(nil),             // 41: dockwell.v1.ListCatalogNeedBackupsRequest
-	(*ListCatalogNeedBackupsResponse)(nil),            // 42: dockwell.v1.ListCatalogNeedBackupsResponse
-	(*RestoreCatalogNeedRequest)(nil),                 // 43: dockwell.v1.RestoreCatalogNeedRequest
-	(*RestoreCatalogNeedResponse)(nil),                // 44: dockwell.v1.RestoreCatalogNeedResponse
-	(*OpenCatalogInstallRequest)(nil),                 // 45: dockwell.v1.OpenCatalogInstallRequest
-	(*OpenCatalogInstallResponse)(nil),                // 46: dockwell.v1.OpenCatalogInstallResponse
-	(*SetCatalogSourceRequest)(nil),                   // 47: dockwell.v1.SetCatalogSourceRequest
-	(*SetCatalogSourceResponse)(nil),                  // 48: dockwell.v1.SetCatalogSourceResponse
-	(*ListCatalogSourcesRequest)(nil),                 // 49: dockwell.v1.ListCatalogSourcesRequest
-	(*ListCatalogSourcesResponse)(nil),                // 50: dockwell.v1.ListCatalogSourcesResponse
-	(*CatalogSourceInfo)(nil),                         // 51: dockwell.v1.CatalogSourceInfo
-	(*CatalogSourceRefusal)(nil),                      // 52: dockwell.v1.CatalogSourceRefusal
-	(*ListCatalogStoresRequest)(nil),                  // 53: dockwell.v1.ListCatalogStoresRequest
-	(*ListCatalogStoresResponse)(nil),                 // 54: dockwell.v1.ListCatalogStoresResponse
-	(*CatalogStore)(nil),                              // 55: dockwell.v1.CatalogStore
-	(*ListCatalogSourceRefsRequest)(nil),              // 56: dockwell.v1.ListCatalogSourceRefsRequest
-	(*ListCatalogSourceRefsResponse)(nil),             // 57: dockwell.v1.ListCatalogSourceRefsResponse
-	(*CatalogSourceGuess)(nil),                        // 58: dockwell.v1.CatalogSourceGuess
-	(*CatalogSourceRef)(nil),                          // 59: dockwell.v1.CatalogSourceRef
-	(*CheckCatalogSourceRequest)(nil),                 // 60: dockwell.v1.CheckCatalogSourceRequest
-	(*CheckCatalogSourceResponse)(nil),                // 61: dockwell.v1.CheckCatalogSourceResponse
-	(*RemoveCatalogSourceRequest)(nil),                // 62: dockwell.v1.RemoveCatalogSourceRequest
-	(*RemoveCatalogSourceResponse)(nil),               // 63: dockwell.v1.RemoveCatalogSourceResponse
-	nil,                                               // 64: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
-	nil,                                               // 65: dockwell.v1.GetCatalogEntryResponse.ValuesEntry
-	nil,                                               // 66: dockwell.v1.CatalogPart.PathInputsEntry
-	nil,                                               // 67: dockwell.v1.CatalogInstall.CompanionsEntry
-	nil,                                               // 68: dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
-	nil,                                               // 69: dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
-	nil,                                               // 70: dockwell.v1.InstallCatalogEntryRequest.CpusEntry
-	nil,                                               // 71: dockwell.v1.InstallCatalogEntryRequest.RestartEntry
-	nil,                                               // 72: dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
-	nil,                                               // 73: dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
-	nil,                                               // 74: dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
-	nil,                                               // 75: dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
-	(*v1alpha1.Entry)(nil),                            // 76: dockwell.catalog.v1alpha1.Entry
-	(v1alpha1.Engine)(0),                              // 77: dockwell.catalog.v1alpha1.Engine
-	(*HostAccess)(nil),                                // 78: dockwell.v1.HostAccess
-	(v1alpha11.RestartPolicy)(0),                      // 79: dockwell.resource.v1alpha1.RestartPolicy
-	(*v1alpha11.CatalogPin)(nil),                      // 80: dockwell.resource.v1alpha1.CatalogPin
-	(*Change)(nil),                                    // 81: dockwell.v1.Change
-	(*timestamppb.Timestamp)(nil),                     // 82: google.protobuf.Timestamp
-	(*v1alpha11.Route)(nil),                           // 83: dockwell.resource.v1alpha1.Route
-	(*Backup)(nil),                                    // 84: dockwell.v1.Backup
-	(v1alpha11.CatalogFormat)(0),                      // 85: dockwell.resource.v1alpha1.CatalogFormat
-	(*v1alpha11.CatalogSource)(nil),                   // 86: dockwell.resource.v1alpha1.CatalogSource
+	(CatalogConnectionBlock)(0),                       // 1: dockwell.v1.CatalogConnectionBlock
+	(CatalogDatabaseBlock)(0),                         // 2: dockwell.v1.CatalogDatabaseBlock
+	(CatalogOwnerState)(0),                            // 3: dockwell.v1.CatalogOwnerState
+	(*ListCatalogEntriesRequest)(nil),                 // 4: dockwell.v1.ListCatalogEntriesRequest
+	(*ListCatalogEntriesResponse)(nil),                // 5: dockwell.v1.ListCatalogEntriesResponse
+	(*CatalogCategoryCount)(nil),                      // 6: dockwell.v1.CatalogCategoryCount
+	(*CatalogAlternative)(nil),                        // 7: dockwell.v1.CatalogAlternative
+	(*GetCatalogEntryRequest)(nil),                    // 8: dockwell.v1.GetCatalogEntryRequest
+	(*GetCatalogEntryResponse)(nil),                   // 9: dockwell.v1.GetCatalogEntryResponse
+	(*CatalogNeedOption)(nil),                         // 10: dockwell.v1.CatalogNeedOption
+	(*CatalogPart)(nil),                               // 11: dockwell.v1.CatalogPart
+	(*ListCatalogInstallsRequest)(nil),                // 12: dockwell.v1.ListCatalogInstallsRequest
+	(*ListCatalogInstallsResponse)(nil),               // 13: dockwell.v1.ListCatalogInstallsResponse
+	(*CatalogInstall)(nil),                            // 14: dockwell.v1.CatalogInstall
+	(*CatalogOwner)(nil),                              // 15: dockwell.v1.CatalogOwner
+	(*ResetCatalogOwnerPasswordRequest)(nil),          // 16: dockwell.v1.ResetCatalogOwnerPasswordRequest
+	(*ResetCatalogOwnerPasswordResponse)(nil),         // 17: dockwell.v1.ResetCatalogOwnerPasswordResponse
+	(*RevealCatalogOwnerPendingPasswordRequest)(nil),  // 18: dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
+	(*RevealCatalogOwnerPendingPasswordResponse)(nil), // 19: dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
+	(*KeepCatalogOwnerPasswordRequest)(nil),           // 20: dockwell.v1.KeepCatalogOwnerPasswordRequest
+	(*KeepCatalogOwnerPasswordResponse)(nil),          // 21: dockwell.v1.KeepCatalogOwnerPasswordResponse
+	(*SettleCatalogOwnerRequest)(nil),                 // 22: dockwell.v1.SettleCatalogOwnerRequest
+	(*SettleCatalogOwnerResponse)(nil),                // 23: dockwell.v1.SettleCatalogOwnerResponse
+	(*SetUpCatalogInstallRequest)(nil),                // 24: dockwell.v1.SetUpCatalogInstallRequest
+	(*SetUpCatalogInstallResponse)(nil),               // 25: dockwell.v1.SetUpCatalogInstallResponse
+	(*RetryCatalogOwnerRequest)(nil),                  // 26: dockwell.v1.RetryCatalogOwnerRequest
+	(*RetryCatalogOwnerResponse)(nil),                 // 27: dockwell.v1.RetryCatalogOwnerResponse
+	(*SetCatalogOwnerEmailRequest)(nil),               // 28: dockwell.v1.SetCatalogOwnerEmailRequest
+	(*SetCatalogOwnerEmailResponse)(nil),              // 29: dockwell.v1.SetCatalogOwnerEmailResponse
+	(*CatalogWithdrawal)(nil),                         // 30: dockwell.v1.CatalogWithdrawal
+	(*CatalogUpgrade)(nil),                            // 31: dockwell.v1.CatalogUpgrade
+	(*InstallCatalogEntryRequest)(nil),                // 32: dockwell.v1.InstallCatalogEntryRequest
+	(*InstallCatalogEntryResponse)(nil),               // 33: dockwell.v1.InstallCatalogEntryResponse
+	(*UpgradeCatalogInstallRequest)(nil),              // 34: dockwell.v1.UpgradeCatalogInstallRequest
+	(*UpgradeCatalogInstallResponse)(nil),             // 35: dockwell.v1.UpgradeCatalogInstallResponse
+	(*SetCatalogCompanionRequest)(nil),                // 36: dockwell.v1.SetCatalogCompanionRequest
+	(*SetCatalogCompanionResponse)(nil),               // 37: dockwell.v1.SetCatalogCompanionResponse
+	(*SetCatalogNeedRequest)(nil),                     // 38: dockwell.v1.SetCatalogNeedRequest
+	(*SetCatalogNeedResponse)(nil),                    // 39: dockwell.v1.SetCatalogNeedResponse
+	(*BackUpCatalogNeedRequest)(nil),                  // 40: dockwell.v1.BackUpCatalogNeedRequest
+	(*BackUpCatalogNeedResponse)(nil),                 // 41: dockwell.v1.BackUpCatalogNeedResponse
+	(*ListCatalogNeedBackupsRequest)(nil),             // 42: dockwell.v1.ListCatalogNeedBackupsRequest
+	(*ListCatalogNeedBackupsResponse)(nil),            // 43: dockwell.v1.ListCatalogNeedBackupsResponse
+	(*RestoreCatalogNeedRequest)(nil),                 // 44: dockwell.v1.RestoreCatalogNeedRequest
+	(*RestoreCatalogNeedResponse)(nil),                // 45: dockwell.v1.RestoreCatalogNeedResponse
+	(*OpenCatalogInstallRequest)(nil),                 // 46: dockwell.v1.OpenCatalogInstallRequest
+	(*OpenCatalogInstallResponse)(nil),                // 47: dockwell.v1.OpenCatalogInstallResponse
+	(*SetCatalogSourceRequest)(nil),                   // 48: dockwell.v1.SetCatalogSourceRequest
+	(*SetCatalogSourceResponse)(nil),                  // 49: dockwell.v1.SetCatalogSourceResponse
+	(*ListCatalogSourcesRequest)(nil),                 // 50: dockwell.v1.ListCatalogSourcesRequest
+	(*ListCatalogSourcesResponse)(nil),                // 51: dockwell.v1.ListCatalogSourcesResponse
+	(*CatalogSourceInfo)(nil),                         // 52: dockwell.v1.CatalogSourceInfo
+	(*CatalogSourceRefusal)(nil),                      // 53: dockwell.v1.CatalogSourceRefusal
+	(*ListCatalogStoresRequest)(nil),                  // 54: dockwell.v1.ListCatalogStoresRequest
+	(*ListCatalogStoresResponse)(nil),                 // 55: dockwell.v1.ListCatalogStoresResponse
+	(*CatalogStore)(nil),                              // 56: dockwell.v1.CatalogStore
+	(*ListCatalogSourceRefsRequest)(nil),              // 57: dockwell.v1.ListCatalogSourceRefsRequest
+	(*ListCatalogSourceRefsResponse)(nil),             // 58: dockwell.v1.ListCatalogSourceRefsResponse
+	(*CatalogSourceGuess)(nil),                        // 59: dockwell.v1.CatalogSourceGuess
+	(*CatalogSourceRef)(nil),                          // 60: dockwell.v1.CatalogSourceRef
+	(*CheckCatalogSourceRequest)(nil),                 // 61: dockwell.v1.CheckCatalogSourceRequest
+	(*CheckCatalogSourceResponse)(nil),                // 62: dockwell.v1.CheckCatalogSourceResponse
+	(*RemoveCatalogSourceRequest)(nil),                // 63: dockwell.v1.RemoveCatalogSourceRequest
+	(*RemoveCatalogSourceResponse)(nil),               // 64: dockwell.v1.RemoveCatalogSourceResponse
+	nil,                                               // 65: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
+	nil,                                               // 66: dockwell.v1.GetCatalogEntryResponse.ValuesEntry
+	nil,                                               // 67: dockwell.v1.CatalogPart.PathInputsEntry
+	nil,                                               // 68: dockwell.v1.CatalogInstall.CompanionsEntry
+	nil,                                               // 69: dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
+	nil,                                               // 70: dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
+	nil,                                               // 71: dockwell.v1.InstallCatalogEntryRequest.CpusEntry
+	nil,                                               // 72: dockwell.v1.InstallCatalogEntryRequest.RestartEntry
+	nil,                                               // 73: dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
+	nil,                                               // 74: dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
+	nil,                                               // 75: dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
+	nil,                                               // 76: dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
+	(*v1alpha1.Entry)(nil),                            // 77: dockwell.catalog.v1alpha1.Entry
+	(v1alpha1.Engine)(0),                              // 78: dockwell.catalog.v1alpha1.Engine
+	(*HostAccess)(nil),                                // 79: dockwell.v1.HostAccess
+	(v1alpha11.RestartPolicy)(0),                      // 80: dockwell.resource.v1alpha1.RestartPolicy
+	(*v1alpha11.CatalogPin)(nil),                      // 81: dockwell.resource.v1alpha1.CatalogPin
+	(*Change)(nil),                                    // 82: dockwell.v1.Change
+	(*timestamppb.Timestamp)(nil),                     // 83: google.protobuf.Timestamp
+	(*v1alpha11.Route)(nil),                           // 84: dockwell.resource.v1alpha1.Route
+	(*Backup)(nil),                                    // 85: dockwell.v1.Backup
+	(v1alpha11.CatalogFormat)(0),                      // 86: dockwell.resource.v1alpha1.CatalogFormat
+	(*v1alpha11.CatalogSource)(nil),                   // 87: dockwell.resource.v1alpha1.CatalogSource
 }
 var file_dockwell_v1_catalog_proto_depIdxs = []int32{
 	0,  // 0: dockwell.v1.ListCatalogEntriesRequest.order:type_name -> dockwell.v1.CatalogOrder
-	76, // 1: dockwell.v1.ListCatalogEntriesResponse.entries:type_name -> dockwell.catalog.v1alpha1.Entry
-	6,  // 2: dockwell.v1.ListCatalogEntriesResponse.also:type_name -> dockwell.v1.CatalogAlternative
-	5,  // 3: dockwell.v1.ListCatalogEntriesResponse.categories:type_name -> dockwell.v1.CatalogCategoryCount
-	64, // 4: dockwell.v1.ListCatalogEntriesResponse.engines:type_name -> dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
-	76, // 5: dockwell.v1.CatalogAlternative.entry:type_name -> dockwell.catalog.v1alpha1.Entry
-	76, // 6: dockwell.v1.GetCatalogEntryResponse.entry:type_name -> dockwell.catalog.v1alpha1.Entry
-	65, // 7: dockwell.v1.GetCatalogEntryResponse.values:type_name -> dockwell.v1.GetCatalogEntryResponse.ValuesEntry
-	10, // 8: dockwell.v1.GetCatalogEntryResponse.parts:type_name -> dockwell.v1.CatalogPart
-	9,  // 9: dockwell.v1.GetCatalogEntryResponse.needs:type_name -> dockwell.v1.CatalogNeedOption
-	77, // 10: dockwell.v1.CatalogNeedOption.engine:type_name -> dockwell.catalog.v1alpha1.Engine
-	1,  // 11: dockwell.v1.CatalogNeedOption.database_block:type_name -> dockwell.v1.CatalogDatabaseBlock
-	78, // 12: dockwell.v1.CatalogPart.host_access:type_name -> dockwell.v1.HostAccess
-	66, // 13: dockwell.v1.CatalogPart.path_inputs:type_name -> dockwell.v1.CatalogPart.PathInputsEntry
-	79, // 14: dockwell.v1.CatalogPart.restart:type_name -> dockwell.resource.v1alpha1.RestartPolicy
-	77, // 15: dockwell.v1.CatalogPart.engine:type_name -> dockwell.catalog.v1alpha1.Engine
-	13, // 16: dockwell.v1.ListCatalogInstallsResponse.installs:type_name -> dockwell.v1.CatalogInstall
-	80, // 17: dockwell.v1.CatalogInstall.pin:type_name -> dockwell.resource.v1alpha1.CatalogPin
-	30, // 18: dockwell.v1.CatalogInstall.upgrade:type_name -> dockwell.v1.CatalogUpgrade
-	67, // 19: dockwell.v1.CatalogInstall.companions:type_name -> dockwell.v1.CatalogInstall.CompanionsEntry
-	29, // 20: dockwell.v1.CatalogInstall.withdrawn:type_name -> dockwell.v1.CatalogWithdrawal
-	14, // 21: dockwell.v1.CatalogInstall.owner:type_name -> dockwell.v1.CatalogOwner
-	2,  // 22: dockwell.v1.CatalogOwner.state:type_name -> dockwell.v1.CatalogOwnerState
-	14, // 23: dockwell.v1.ResetCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
-	14, // 24: dockwell.v1.KeepCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
-	81, // 25: dockwell.v1.SettleCatalogOwnerResponse.change:type_name -> dockwell.v1.Change
-	82, // 26: dockwell.v1.SetUpCatalogInstallResponse.until:type_name -> google.protobuf.Timestamp
-	81, // 27: dockwell.v1.SetUpCatalogInstallResponse.change:type_name -> dockwell.v1.Change
-	14, // 28: dockwell.v1.RetryCatalogOwnerResponse.owner:type_name -> dockwell.v1.CatalogOwner
-	81, // 29: dockwell.v1.SetCatalogOwnerEmailResponse.change:type_name -> dockwell.v1.Change
-	68, // 30: dockwell.v1.InstallCatalogEntryRequest.values:type_name -> dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
-	69, // 31: dockwell.v1.InstallCatalogEntryRequest.memory:type_name -> dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
-	70, // 32: dockwell.v1.InstallCatalogEntryRequest.cpus:type_name -> dockwell.v1.InstallCatalogEntryRequest.CpusEntry
-	71, // 33: dockwell.v1.InstallCatalogEntryRequest.restart:type_name -> dockwell.v1.InstallCatalogEntryRequest.RestartEntry
-	72, // 34: dockwell.v1.InstallCatalogEntryRequest.companions:type_name -> dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
-	73, // 35: dockwell.v1.InstallCatalogEntryRequest.needs:type_name -> dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
-	83, // 36: dockwell.v1.InstallCatalogEntryRequest.route:type_name -> dockwell.resource.v1alpha1.Route
-	81, // 37: dockwell.v1.InstallCatalogEntryResponse.change:type_name -> dockwell.v1.Change
-	74, // 38: dockwell.v1.UpgradeCatalogInstallRequest.values:type_name -> dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
-	81, // 39: dockwell.v1.UpgradeCatalogInstallResponse.change:type_name -> dockwell.v1.Change
-	75, // 40: dockwell.v1.SetCatalogCompanionRequest.values:type_name -> dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
-	81, // 41: dockwell.v1.SetCatalogCompanionResponse.change:type_name -> dockwell.v1.Change
-	81, // 42: dockwell.v1.SetCatalogNeedResponse.change:type_name -> dockwell.v1.Change
-	84, // 43: dockwell.v1.BackUpCatalogNeedResponse.backup:type_name -> dockwell.v1.Backup
-	84, // 44: dockwell.v1.ListCatalogNeedBackupsResponse.backups:type_name -> dockwell.v1.Backup
-	81, // 45: dockwell.v1.RestoreCatalogNeedResponse.change:type_name -> dockwell.v1.Change
-	81, // 46: dockwell.v1.OpenCatalogInstallResponse.change:type_name -> dockwell.v1.Change
-	85, // 47: dockwell.v1.SetCatalogSourceRequest.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	81, // 48: dockwell.v1.SetCatalogSourceResponse.change:type_name -> dockwell.v1.Change
-	51, // 49: dockwell.v1.ListCatalogSourcesResponse.sources:type_name -> dockwell.v1.CatalogSourceInfo
-	86, // 50: dockwell.v1.CatalogSourceInfo.source:type_name -> dockwell.resource.v1alpha1.CatalogSource
-	52, // 51: dockwell.v1.CatalogSourceInfo.refused:type_name -> dockwell.v1.CatalogSourceRefusal
-	82, // 52: dockwell.v1.CatalogSourceInfo.checked:type_name -> google.protobuf.Timestamp
-	82, // 53: dockwell.v1.CatalogSourceInfo.next_check:type_name -> google.protobuf.Timestamp
-	55, // 54: dockwell.v1.ListCatalogStoresResponse.stores:type_name -> dockwell.v1.CatalogStore
-	85, // 55: dockwell.v1.CatalogStore.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	59, // 56: dockwell.v1.ListCatalogSourceRefsResponse.refs:type_name -> dockwell.v1.CatalogSourceRef
-	58, // 57: dockwell.v1.ListCatalogSourceRefsResponse.formats:type_name -> dockwell.v1.CatalogSourceGuess
-	85, // 58: dockwell.v1.CatalogSourceGuess.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	51, // 59: dockwell.v1.CheckCatalogSourceResponse.source:type_name -> dockwell.v1.CatalogSourceInfo
-	81, // 60: dockwell.v1.CheckCatalogSourceResponse.change:type_name -> dockwell.v1.Change
-	81, // 61: dockwell.v1.RemoveCatalogSourceResponse.change:type_name -> dockwell.v1.Change
-	77, // 62: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry.value:type_name -> dockwell.catalog.v1alpha1.Engine
-	79, // 63: dockwell.v1.InstallCatalogEntryRequest.RestartEntry.value:type_name -> dockwell.resource.v1alpha1.RestartPolicy
-	3,  // 64: dockwell.v1.CatalogService.ListCatalogEntries:input_type -> dockwell.v1.ListCatalogEntriesRequest
-	7,  // 65: dockwell.v1.CatalogService.GetCatalogEntry:input_type -> dockwell.v1.GetCatalogEntryRequest
-	11, // 66: dockwell.v1.CatalogService.ListCatalogInstalls:input_type -> dockwell.v1.ListCatalogInstallsRequest
-	33, // 67: dockwell.v1.CatalogService.UpgradeCatalogInstall:input_type -> dockwell.v1.UpgradeCatalogInstallRequest
-	35, // 68: dockwell.v1.CatalogService.SetCatalogCompanion:input_type -> dockwell.v1.SetCatalogCompanionRequest
-	37, // 69: dockwell.v1.CatalogService.SetCatalogNeed:input_type -> dockwell.v1.SetCatalogNeedRequest
-	25, // 70: dockwell.v1.CatalogService.RetryCatalogOwner:input_type -> dockwell.v1.RetryCatalogOwnerRequest
-	27, // 71: dockwell.v1.CatalogService.SetCatalogOwnerEmail:input_type -> dockwell.v1.SetCatalogOwnerEmailRequest
-	15, // 72: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:input_type -> dockwell.v1.ResetCatalogOwnerPasswordRequest
-	17, // 73: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:input_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
-	19, // 74: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:input_type -> dockwell.v1.KeepCatalogOwnerPasswordRequest
-	21, // 75: dockwell.v1.CatalogService.SettleCatalogOwner:input_type -> dockwell.v1.SettleCatalogOwnerRequest
-	23, // 76: dockwell.v1.CatalogService.SetUpCatalogInstall:input_type -> dockwell.v1.SetUpCatalogInstallRequest
-	45, // 77: dockwell.v1.CatalogService.OpenCatalogInstall:input_type -> dockwell.v1.OpenCatalogInstallRequest
-	39, // 78: dockwell.v1.CatalogService.BackUpCatalogNeed:input_type -> dockwell.v1.BackUpCatalogNeedRequest
-	41, // 79: dockwell.v1.CatalogService.ListCatalogNeedBackups:input_type -> dockwell.v1.ListCatalogNeedBackupsRequest
-	43, // 80: dockwell.v1.CatalogService.RestoreCatalogNeed:input_type -> dockwell.v1.RestoreCatalogNeedRequest
-	31, // 81: dockwell.v1.CatalogService.InstallCatalogEntry:input_type -> dockwell.v1.InstallCatalogEntryRequest
-	47, // 82: dockwell.v1.CatalogService.SetCatalogSource:input_type -> dockwell.v1.SetCatalogSourceRequest
-	49, // 83: dockwell.v1.CatalogService.ListCatalogSources:input_type -> dockwell.v1.ListCatalogSourcesRequest
-	53, // 84: dockwell.v1.CatalogService.ListCatalogStores:input_type -> dockwell.v1.ListCatalogStoresRequest
-	56, // 85: dockwell.v1.CatalogService.ListCatalogSourceRefs:input_type -> dockwell.v1.ListCatalogSourceRefsRequest
-	60, // 86: dockwell.v1.CatalogService.CheckCatalogSource:input_type -> dockwell.v1.CheckCatalogSourceRequest
-	62, // 87: dockwell.v1.CatalogService.RemoveCatalogSource:input_type -> dockwell.v1.RemoveCatalogSourceRequest
-	4,  // 88: dockwell.v1.CatalogService.ListCatalogEntries:output_type -> dockwell.v1.ListCatalogEntriesResponse
-	8,  // 89: dockwell.v1.CatalogService.GetCatalogEntry:output_type -> dockwell.v1.GetCatalogEntryResponse
-	12, // 90: dockwell.v1.CatalogService.ListCatalogInstalls:output_type -> dockwell.v1.ListCatalogInstallsResponse
-	34, // 91: dockwell.v1.CatalogService.UpgradeCatalogInstall:output_type -> dockwell.v1.UpgradeCatalogInstallResponse
-	36, // 92: dockwell.v1.CatalogService.SetCatalogCompanion:output_type -> dockwell.v1.SetCatalogCompanionResponse
-	38, // 93: dockwell.v1.CatalogService.SetCatalogNeed:output_type -> dockwell.v1.SetCatalogNeedResponse
-	26, // 94: dockwell.v1.CatalogService.RetryCatalogOwner:output_type -> dockwell.v1.RetryCatalogOwnerResponse
-	28, // 95: dockwell.v1.CatalogService.SetCatalogOwnerEmail:output_type -> dockwell.v1.SetCatalogOwnerEmailResponse
-	16, // 96: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:output_type -> dockwell.v1.ResetCatalogOwnerPasswordResponse
-	18, // 97: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:output_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
-	20, // 98: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:output_type -> dockwell.v1.KeepCatalogOwnerPasswordResponse
-	22, // 99: dockwell.v1.CatalogService.SettleCatalogOwner:output_type -> dockwell.v1.SettleCatalogOwnerResponse
-	24, // 100: dockwell.v1.CatalogService.SetUpCatalogInstall:output_type -> dockwell.v1.SetUpCatalogInstallResponse
-	46, // 101: dockwell.v1.CatalogService.OpenCatalogInstall:output_type -> dockwell.v1.OpenCatalogInstallResponse
-	40, // 102: dockwell.v1.CatalogService.BackUpCatalogNeed:output_type -> dockwell.v1.BackUpCatalogNeedResponse
-	42, // 103: dockwell.v1.CatalogService.ListCatalogNeedBackups:output_type -> dockwell.v1.ListCatalogNeedBackupsResponse
-	44, // 104: dockwell.v1.CatalogService.RestoreCatalogNeed:output_type -> dockwell.v1.RestoreCatalogNeedResponse
-	32, // 105: dockwell.v1.CatalogService.InstallCatalogEntry:output_type -> dockwell.v1.InstallCatalogEntryResponse
-	48, // 106: dockwell.v1.CatalogService.SetCatalogSource:output_type -> dockwell.v1.SetCatalogSourceResponse
-	50, // 107: dockwell.v1.CatalogService.ListCatalogSources:output_type -> dockwell.v1.ListCatalogSourcesResponse
-	54, // 108: dockwell.v1.CatalogService.ListCatalogStores:output_type -> dockwell.v1.ListCatalogStoresResponse
-	57, // 109: dockwell.v1.CatalogService.ListCatalogSourceRefs:output_type -> dockwell.v1.ListCatalogSourceRefsResponse
-	61, // 110: dockwell.v1.CatalogService.CheckCatalogSource:output_type -> dockwell.v1.CheckCatalogSourceResponse
-	63, // 111: dockwell.v1.CatalogService.RemoveCatalogSource:output_type -> dockwell.v1.RemoveCatalogSourceResponse
-	88, // [88:112] is the sub-list for method output_type
-	64, // [64:88] is the sub-list for method input_type
-	64, // [64:64] is the sub-list for extension type_name
-	64, // [64:64] is the sub-list for extension extendee
-	0,  // [0:64] is the sub-list for field type_name
+	77, // 1: dockwell.v1.ListCatalogEntriesResponse.entries:type_name -> dockwell.catalog.v1alpha1.Entry
+	7,  // 2: dockwell.v1.ListCatalogEntriesResponse.also:type_name -> dockwell.v1.CatalogAlternative
+	6,  // 3: dockwell.v1.ListCatalogEntriesResponse.categories:type_name -> dockwell.v1.CatalogCategoryCount
+	65, // 4: dockwell.v1.ListCatalogEntriesResponse.engines:type_name -> dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
+	77, // 5: dockwell.v1.CatalogAlternative.entry:type_name -> dockwell.catalog.v1alpha1.Entry
+	77, // 6: dockwell.v1.GetCatalogEntryResponse.entry:type_name -> dockwell.catalog.v1alpha1.Entry
+	66, // 7: dockwell.v1.GetCatalogEntryResponse.values:type_name -> dockwell.v1.GetCatalogEntryResponse.ValuesEntry
+	11, // 8: dockwell.v1.GetCatalogEntryResponse.parts:type_name -> dockwell.v1.CatalogPart
+	10, // 9: dockwell.v1.GetCatalogEntryResponse.needs:type_name -> dockwell.v1.CatalogNeedOption
+	78, // 10: dockwell.v1.CatalogNeedOption.engine:type_name -> dockwell.catalog.v1alpha1.Engine
+	2,  // 11: dockwell.v1.CatalogNeedOption.database_block:type_name -> dockwell.v1.CatalogDatabaseBlock
+	1,  // 12: dockwell.v1.CatalogNeedOption.connection_block:type_name -> dockwell.v1.CatalogConnectionBlock
+	79, // 13: dockwell.v1.CatalogPart.host_access:type_name -> dockwell.v1.HostAccess
+	67, // 14: dockwell.v1.CatalogPart.path_inputs:type_name -> dockwell.v1.CatalogPart.PathInputsEntry
+	80, // 15: dockwell.v1.CatalogPart.restart:type_name -> dockwell.resource.v1alpha1.RestartPolicy
+	78, // 16: dockwell.v1.CatalogPart.engine:type_name -> dockwell.catalog.v1alpha1.Engine
+	14, // 17: dockwell.v1.ListCatalogInstallsResponse.installs:type_name -> dockwell.v1.CatalogInstall
+	81, // 18: dockwell.v1.CatalogInstall.pin:type_name -> dockwell.resource.v1alpha1.CatalogPin
+	31, // 19: dockwell.v1.CatalogInstall.upgrade:type_name -> dockwell.v1.CatalogUpgrade
+	68, // 20: dockwell.v1.CatalogInstall.companions:type_name -> dockwell.v1.CatalogInstall.CompanionsEntry
+	30, // 21: dockwell.v1.CatalogInstall.withdrawn:type_name -> dockwell.v1.CatalogWithdrawal
+	15, // 22: dockwell.v1.CatalogInstall.owner:type_name -> dockwell.v1.CatalogOwner
+	3,  // 23: dockwell.v1.CatalogOwner.state:type_name -> dockwell.v1.CatalogOwnerState
+	15, // 24: dockwell.v1.ResetCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
+	15, // 25: dockwell.v1.KeepCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
+	82, // 26: dockwell.v1.SettleCatalogOwnerResponse.change:type_name -> dockwell.v1.Change
+	83, // 27: dockwell.v1.SetUpCatalogInstallResponse.until:type_name -> google.protobuf.Timestamp
+	82, // 28: dockwell.v1.SetUpCatalogInstallResponse.change:type_name -> dockwell.v1.Change
+	15, // 29: dockwell.v1.RetryCatalogOwnerResponse.owner:type_name -> dockwell.v1.CatalogOwner
+	82, // 30: dockwell.v1.SetCatalogOwnerEmailResponse.change:type_name -> dockwell.v1.Change
+	69, // 31: dockwell.v1.InstallCatalogEntryRequest.values:type_name -> dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
+	70, // 32: dockwell.v1.InstallCatalogEntryRequest.memory:type_name -> dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
+	71, // 33: dockwell.v1.InstallCatalogEntryRequest.cpus:type_name -> dockwell.v1.InstallCatalogEntryRequest.CpusEntry
+	72, // 34: dockwell.v1.InstallCatalogEntryRequest.restart:type_name -> dockwell.v1.InstallCatalogEntryRequest.RestartEntry
+	73, // 35: dockwell.v1.InstallCatalogEntryRequest.companions:type_name -> dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
+	74, // 36: dockwell.v1.InstallCatalogEntryRequest.needs:type_name -> dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
+	84, // 37: dockwell.v1.InstallCatalogEntryRequest.route:type_name -> dockwell.resource.v1alpha1.Route
+	82, // 38: dockwell.v1.InstallCatalogEntryResponse.change:type_name -> dockwell.v1.Change
+	75, // 39: dockwell.v1.UpgradeCatalogInstallRequest.values:type_name -> dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
+	82, // 40: dockwell.v1.UpgradeCatalogInstallResponse.change:type_name -> dockwell.v1.Change
+	76, // 41: dockwell.v1.SetCatalogCompanionRequest.values:type_name -> dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
+	82, // 42: dockwell.v1.SetCatalogCompanionResponse.change:type_name -> dockwell.v1.Change
+	82, // 43: dockwell.v1.SetCatalogNeedResponse.change:type_name -> dockwell.v1.Change
+	85, // 44: dockwell.v1.BackUpCatalogNeedResponse.backup:type_name -> dockwell.v1.Backup
+	85, // 45: dockwell.v1.ListCatalogNeedBackupsResponse.backups:type_name -> dockwell.v1.Backup
+	82, // 46: dockwell.v1.RestoreCatalogNeedResponse.change:type_name -> dockwell.v1.Change
+	82, // 47: dockwell.v1.OpenCatalogInstallResponse.change:type_name -> dockwell.v1.Change
+	86, // 48: dockwell.v1.SetCatalogSourceRequest.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
+	82, // 49: dockwell.v1.SetCatalogSourceResponse.change:type_name -> dockwell.v1.Change
+	52, // 50: dockwell.v1.ListCatalogSourcesResponse.sources:type_name -> dockwell.v1.CatalogSourceInfo
+	87, // 51: dockwell.v1.CatalogSourceInfo.source:type_name -> dockwell.resource.v1alpha1.CatalogSource
+	53, // 52: dockwell.v1.CatalogSourceInfo.refused:type_name -> dockwell.v1.CatalogSourceRefusal
+	83, // 53: dockwell.v1.CatalogSourceInfo.checked:type_name -> google.protobuf.Timestamp
+	83, // 54: dockwell.v1.CatalogSourceInfo.next_check:type_name -> google.protobuf.Timestamp
+	56, // 55: dockwell.v1.ListCatalogStoresResponse.stores:type_name -> dockwell.v1.CatalogStore
+	86, // 56: dockwell.v1.CatalogStore.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
+	60, // 57: dockwell.v1.ListCatalogSourceRefsResponse.refs:type_name -> dockwell.v1.CatalogSourceRef
+	59, // 58: dockwell.v1.ListCatalogSourceRefsResponse.formats:type_name -> dockwell.v1.CatalogSourceGuess
+	86, // 59: dockwell.v1.CatalogSourceGuess.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
+	52, // 60: dockwell.v1.CheckCatalogSourceResponse.source:type_name -> dockwell.v1.CatalogSourceInfo
+	82, // 61: dockwell.v1.CheckCatalogSourceResponse.change:type_name -> dockwell.v1.Change
+	82, // 62: dockwell.v1.RemoveCatalogSourceResponse.change:type_name -> dockwell.v1.Change
+	78, // 63: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry.value:type_name -> dockwell.catalog.v1alpha1.Engine
+	80, // 64: dockwell.v1.InstallCatalogEntryRequest.RestartEntry.value:type_name -> dockwell.resource.v1alpha1.RestartPolicy
+	4,  // 65: dockwell.v1.CatalogService.ListCatalogEntries:input_type -> dockwell.v1.ListCatalogEntriesRequest
+	8,  // 66: dockwell.v1.CatalogService.GetCatalogEntry:input_type -> dockwell.v1.GetCatalogEntryRequest
+	12, // 67: dockwell.v1.CatalogService.ListCatalogInstalls:input_type -> dockwell.v1.ListCatalogInstallsRequest
+	34, // 68: dockwell.v1.CatalogService.UpgradeCatalogInstall:input_type -> dockwell.v1.UpgradeCatalogInstallRequest
+	36, // 69: dockwell.v1.CatalogService.SetCatalogCompanion:input_type -> dockwell.v1.SetCatalogCompanionRequest
+	38, // 70: dockwell.v1.CatalogService.SetCatalogNeed:input_type -> dockwell.v1.SetCatalogNeedRequest
+	26, // 71: dockwell.v1.CatalogService.RetryCatalogOwner:input_type -> dockwell.v1.RetryCatalogOwnerRequest
+	28, // 72: dockwell.v1.CatalogService.SetCatalogOwnerEmail:input_type -> dockwell.v1.SetCatalogOwnerEmailRequest
+	16, // 73: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:input_type -> dockwell.v1.ResetCatalogOwnerPasswordRequest
+	18, // 74: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:input_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
+	20, // 75: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:input_type -> dockwell.v1.KeepCatalogOwnerPasswordRequest
+	22, // 76: dockwell.v1.CatalogService.SettleCatalogOwner:input_type -> dockwell.v1.SettleCatalogOwnerRequest
+	24, // 77: dockwell.v1.CatalogService.SetUpCatalogInstall:input_type -> dockwell.v1.SetUpCatalogInstallRequest
+	46, // 78: dockwell.v1.CatalogService.OpenCatalogInstall:input_type -> dockwell.v1.OpenCatalogInstallRequest
+	40, // 79: dockwell.v1.CatalogService.BackUpCatalogNeed:input_type -> dockwell.v1.BackUpCatalogNeedRequest
+	42, // 80: dockwell.v1.CatalogService.ListCatalogNeedBackups:input_type -> dockwell.v1.ListCatalogNeedBackupsRequest
+	44, // 81: dockwell.v1.CatalogService.RestoreCatalogNeed:input_type -> dockwell.v1.RestoreCatalogNeedRequest
+	32, // 82: dockwell.v1.CatalogService.InstallCatalogEntry:input_type -> dockwell.v1.InstallCatalogEntryRequest
+	48, // 83: dockwell.v1.CatalogService.SetCatalogSource:input_type -> dockwell.v1.SetCatalogSourceRequest
+	50, // 84: dockwell.v1.CatalogService.ListCatalogSources:input_type -> dockwell.v1.ListCatalogSourcesRequest
+	54, // 85: dockwell.v1.CatalogService.ListCatalogStores:input_type -> dockwell.v1.ListCatalogStoresRequest
+	57, // 86: dockwell.v1.CatalogService.ListCatalogSourceRefs:input_type -> dockwell.v1.ListCatalogSourceRefsRequest
+	61, // 87: dockwell.v1.CatalogService.CheckCatalogSource:input_type -> dockwell.v1.CheckCatalogSourceRequest
+	63, // 88: dockwell.v1.CatalogService.RemoveCatalogSource:input_type -> dockwell.v1.RemoveCatalogSourceRequest
+	5,  // 89: dockwell.v1.CatalogService.ListCatalogEntries:output_type -> dockwell.v1.ListCatalogEntriesResponse
+	9,  // 90: dockwell.v1.CatalogService.GetCatalogEntry:output_type -> dockwell.v1.GetCatalogEntryResponse
+	13, // 91: dockwell.v1.CatalogService.ListCatalogInstalls:output_type -> dockwell.v1.ListCatalogInstallsResponse
+	35, // 92: dockwell.v1.CatalogService.UpgradeCatalogInstall:output_type -> dockwell.v1.UpgradeCatalogInstallResponse
+	37, // 93: dockwell.v1.CatalogService.SetCatalogCompanion:output_type -> dockwell.v1.SetCatalogCompanionResponse
+	39, // 94: dockwell.v1.CatalogService.SetCatalogNeed:output_type -> dockwell.v1.SetCatalogNeedResponse
+	27, // 95: dockwell.v1.CatalogService.RetryCatalogOwner:output_type -> dockwell.v1.RetryCatalogOwnerResponse
+	29, // 96: dockwell.v1.CatalogService.SetCatalogOwnerEmail:output_type -> dockwell.v1.SetCatalogOwnerEmailResponse
+	17, // 97: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:output_type -> dockwell.v1.ResetCatalogOwnerPasswordResponse
+	19, // 98: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:output_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
+	21, // 99: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:output_type -> dockwell.v1.KeepCatalogOwnerPasswordResponse
+	23, // 100: dockwell.v1.CatalogService.SettleCatalogOwner:output_type -> dockwell.v1.SettleCatalogOwnerResponse
+	25, // 101: dockwell.v1.CatalogService.SetUpCatalogInstall:output_type -> dockwell.v1.SetUpCatalogInstallResponse
+	47, // 102: dockwell.v1.CatalogService.OpenCatalogInstall:output_type -> dockwell.v1.OpenCatalogInstallResponse
+	41, // 103: dockwell.v1.CatalogService.BackUpCatalogNeed:output_type -> dockwell.v1.BackUpCatalogNeedResponse
+	43, // 104: dockwell.v1.CatalogService.ListCatalogNeedBackups:output_type -> dockwell.v1.ListCatalogNeedBackupsResponse
+	45, // 105: dockwell.v1.CatalogService.RestoreCatalogNeed:output_type -> dockwell.v1.RestoreCatalogNeedResponse
+	33, // 106: dockwell.v1.CatalogService.InstallCatalogEntry:output_type -> dockwell.v1.InstallCatalogEntryResponse
+	49, // 107: dockwell.v1.CatalogService.SetCatalogSource:output_type -> dockwell.v1.SetCatalogSourceResponse
+	51, // 108: dockwell.v1.CatalogService.ListCatalogSources:output_type -> dockwell.v1.ListCatalogSourcesResponse
+	55, // 109: dockwell.v1.CatalogService.ListCatalogStores:output_type -> dockwell.v1.ListCatalogStoresResponse
+	58, // 110: dockwell.v1.CatalogService.ListCatalogSourceRefs:output_type -> dockwell.v1.ListCatalogSourceRefsResponse
+	62, // 111: dockwell.v1.CatalogService.CheckCatalogSource:output_type -> dockwell.v1.CheckCatalogSourceResponse
+	64, // 112: dockwell.v1.CatalogService.RemoveCatalogSource:output_type -> dockwell.v1.RemoveCatalogSourceResponse
+	89, // [89:113] is the sub-list for method output_type
+	65, // [65:89] is the sub-list for method input_type
+	65, // [65:65] is the sub-list for extension type_name
+	65, // [65:65] is the sub-list for extension extendee
+	0,  // [0:65] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_catalog_proto_init() }
@@ -5280,7 +5366,7 @@ func file_dockwell_v1_catalog_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_catalog_proto_rawDesc), len(file_dockwell_v1_catalog_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   73,
 			NumExtensions: 0,
 			NumServices:   1,

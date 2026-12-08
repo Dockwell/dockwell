@@ -637,6 +637,20 @@ message CatalogNeedOption {
   // Who the mail comes from, on a mail server's connection, such as
   // "notes@example.com".
   string connection_sender = 93;
+  // A connection refusal the panel can translate. why still carries its English text.
+  CatalogConnectionBlock connection_block = 94;
+}
+
+// CatalogConnectionBlock is what prevents using an S3 or SMTP connection.
+enum CatalogConnectionBlock {
+  CATALOG_CONNECTION_BLOCK_UNSPECIFIED = 0;
+  CATALOG_CONNECTION_BLOCK_NOT_SHARED = 1;
+  CATALOG_CONNECTION_BLOCK_APP_NEEDS_BUCKET_ROOT = 2;
+  CATALOG_CONNECTION_BLOCK_BUCKET_PREFIX_NOT_ISOLATED = 3;
+  CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED = 4;
+  CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED = 5;
+  CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED = 6;
+  CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED = 7;
 }
 
 // CatalogDatabaseBlock is what prevents sharing an existing database.

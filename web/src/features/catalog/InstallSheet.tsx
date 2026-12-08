@@ -13,6 +13,7 @@ import {
   ChangeState,
   type Companion,
   Connection,
+  type ConnectionInfo,
   type Engine,
   type HostAccess,
   HostAccessKind,
@@ -72,6 +73,7 @@ import { useSignedInUser } from "../auth/useAuthState";
 import { type Opening, PlanView } from "../changes/ChangeSheet";
 import { asGoodAsRoot } from "../changes/plan";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
+import { useConnectionSharingPlan } from "../connections/useConnectionSharingPlan";
 import { useConnections } from "../connections/useConnections";
 import { AddServerSheet, useJoinStart } from "../servers/AddServerSheet";
 import { UpgradeAgentLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
@@ -87,6 +89,7 @@ import { nextFree } from "./freeName";
 // The form is New app's, so its fields sit apart the same way, however the sheet is reached.
 import { useInstallDomain } from "./InstallDomain";
 import { projectLink } from "./media";
+import { NeedOptionCard } from "./NeedOptionCard";
 import {
   ENGINE_ENTRY_IDS,
   engineEntryId,
@@ -97,6 +100,7 @@ import {
   optionsByNeed,
   pickedWay,
   takesLine,
+  unavailable,
 } from "./needs";
 import { type OwnFault, ownFault, ownRule, strongValue } from "./ownSecret";
 import { isConnected, isMail, StorageNeed } from "./StorageNeed";
@@ -232,6 +236,7 @@ export function InstallSheet({
   // sheet that adds it stands in for this one until it's saved (ADR 0099).
   const [addingFor, setAddingFor] = useState<string>();
   const connections = useConnections();
+  const connectionSharingPlan = useConnectionSharingPlan();
   // Another engine starts from its own defaults.
   const [shown, setShown] = useState(id);
   if (shown !== id) {
@@ -442,7 +447,7 @@ export function InstallSheet({
       needs.some((n) => n.name === name && isMail(n)),
     );
   const unmet = needs.find((need) => pickOf(need.name) === undefined);
-  const unmetShares = unmet !== undefined && (needOptions.get(unmet.name) ?? []).some((o) => o.why === "");
+  const unmetShares = unmet !== undefined && (needOptions.get(unmet.name) ?? []).some((o) => !unavailable(o));
   // Where it runs, as its catalog says: a server of another architecture, or one that
   // hasn't said its own yet, can't be chosen, and the only server's says why it can't
   // go there (ADR 0102). The control plane refuses the same.
@@ -561,6 +566,17 @@ export function InstallSheet({
       doneLabel: t`Back to ${app}`,
       onClose: () => {
         setPlan(undefined);
+        void got.refetch();
+      },
+    });
+
+  const shareConnection = (connection: ConnectionInfo) =>
+    setPlan({
+      ...connectionSharingPlan(connection, true),
+      doneLabel: t`Back to ${app}`,
+      onClose: () => {
+        setPlan(undefined);
+        void connections.refetch();
         void got.refetch();
       },
     });
@@ -887,6 +903,7 @@ export function InstallSheet({
                       onChange={() => change(`need:${need.name}`)}
                       onPick={(choice) => setNeedPicks((was) => ({ ...was, [need.name]: choice }))}
                       onAdd={() => setAddingFor(need.name)}
+                      onShare={shareConnection}
                     />
                   );
                 }
@@ -1451,13 +1468,11 @@ function NeedPicker({
             <span className="catalog-need-yours-title">
               <Trans>Use one you have</Trans>
             </span>
-            {yours.map((option, index) => {
+            {yours.map((option) => {
               const { service, project, blockingCatalog: source, upgradeInstall, upgradeApp: upgraded } = option;
               const engine = engineName(option.engine);
               const off = option.why !== "";
               const selected = option.choice === value;
-              const nameId = `${id}-database-${index}`;
-              const stateId = `${nameId}-state`;
               const chooseOwn = source && shareableOwnEngines.has(option.engine);
               const target = source ? installTargets.get(option.engine) : undefined;
               const serverName = option.servers[0];
@@ -1477,38 +1492,21 @@ function NeedPicker({
                     ? endsApart(option.endsApart.join(", "))
                     : sharedState(keepsApart(option), option.sharedWith.join(", "));
               return (
-                <div
+                <NeedOptionCard
                   key={option.choice}
-                  className={cx(
-                    "catalog-need-server",
-                    "catalog-need-database",
-                    selected && "is-picked",
-                    off && "is-off",
-                  )}
+                  group={id}
+                  choice={option.choice}
+                  selected={selected}
+                  off={off}
+                  name={
+                    <Trans>
+                      {service} in {project}
+                    </Trans>
+                  }
+                  detail={`${engine} ${option.version}`}
+                  state={state}
+                  onPick={onPick}
                 >
-                  <label className="catalog-need-database-choice">
-                    <input
-                      type="radio"
-                      name={id}
-                      value={option.choice}
-                      checked={selected}
-                      disabled={off}
-                      aria-labelledby={nameId}
-                      aria-describedby={stateId}
-                      onChange={() => onPick(option.choice)}
-                    />
-                    <span id={nameId} className="catalog-need-server-name">
-                      <Trans>
-                        {service} in {project}
-                      </Trans>
-                    </span>
-                    <code className="catalog-engine-version">
-                      {engine} {option.version}
-                    </code>
-                    <span id={stateId} className="catalog-need-server-state">
-                      {state}
-                    </span>
-                  </label>
                   {upgradeInstall ? (
                     <Button
                       className="catalog-need-action"
@@ -1560,7 +1558,7 @@ function NeedPicker({
                       <Trans>Server updates</Trans>
                     </RouterButtonLink>
                   ) : null}
-                </div>
+                </NeedOptionCard>
               );
             })}
           </div>

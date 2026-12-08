@@ -1,13 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type CatalogNeedOption, ChangeService, Feature, Kind, type Need } from "@dockwell/api";
-import { BrandMark, Button, cx, Icon } from "@dockwell/ui";
+import {
+  CatalogConnectionBlock,
+  type CatalogNeedOption,
+  ChangeService,
+  type ConnectionInfo,
+  Feature,
+  Kind,
+  type Need,
+  Part,
+} from "@dockwell/api";
+import { BrandMark, Button, Icon } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useId, useState } from "react";
+import { useId } from "react";
 
+import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { ConnectionMark, MailMark, StorageMark } from "../connections/ProviderMark";
 import { useConnections } from "../connections/useConnections";
+import { Reason, useConnectionBlockWords } from "./ConnectionReason";
+import { NeedOptionCard } from "./NeedOptionCard";
+import { unavailable } from "./needs";
 
 /** The choice that leaves an optional need unmet, as the control plane names it. */
 export const UNSET = "unset";
@@ -77,6 +90,7 @@ export function StorageNeed({
   onChange,
   onPick,
   onAdd,
+  onShare,
 }: {
   need: Need;
   app: string;
@@ -90,8 +104,10 @@ export function StorageNeed({
   onPick: (choice: string) => void;
   /** Opens the sheet that adds a connection, whose name then meets the need. */
   onAdd: () => void;
+  onShare: (connection: ConnectionInfo) => void;
 }) {
   const { t } = useLingui();
+  const blockWords = useConnectionBlockWords(app);
   const id = useId();
   const may = useMayLink();
   const mail = isMail(need);
@@ -101,16 +117,18 @@ export function StorageNeed({
   const own = options.find((o) => o.choice === UNSET);
   const connections = options.filter((o) => o.connection !== "");
   // Each connection's provider, for its mark: the list names connections only.
-  const saved = useConnections().data?.connections ?? [];
+  const { data: savedConnections } = useConnections();
+  const saved = savedConnections?.connections ?? [];
   const markOf = (name: string, size?: number) => {
     const c = saved.find((x) => x.name === name);
     if (c) return <ConnectionMark connection={c} size={size} />;
     return mail ? <MailMark size={size} /> : <StorageMark size={size} />;
   };
   const ownMark = (size?: number) => <BrandMark icon={mail ? "minus" : "server"} size={size} />;
-  const usable = connections.filter((o) => o.why === "");
-  const picked = options.find((o) => o.choice === value && o.why === "");
-  const add = may.allowed ? (
+  const usable = connections.filter((o) => !unavailable(o));
+  const picked = options.find((o) => o.choice === value && !unavailable(o));
+  const canAdd = may.allowed && (mail || !need.sets.some((set) => set.part === Part.URL));
+  const add = canAdd ? (
     <Button
       size="sm"
       variant={usable.length === 0 ? "secondary" : "ghost"}
@@ -121,10 +139,9 @@ export function StorageNeed({
       {mail ? <Trans>Add a mail server</Trans> : <Trans>Add a connection</Trans>}
     </Button>
   ) : null;
-
   // Nothing meets it, and the app can't go without it: that, in a line, with the way
   // to add one beside it, never an empty card (#792).
-  if (!picking && !picked && usable.length === 0 && !own) {
+  if (!picking && !picked && connections.length === 0 && !own) {
     return (
       <fieldset className="catalog-chosen is-warning" aria-labelledby={id}>
         <span id={id} className="catalog-chosen-label">
@@ -144,7 +161,7 @@ export function StorageNeed({
   if (!picking && picked) {
     const label = picked.connectionLabel || picked.connection;
     const what = need.label.toLowerCase();
-    const canChange = (own ? 1 : 0) + usable.length > 1 || may.allowed;
+    const canChange = (own ? 1 : 0) + connections.length > 1 || canAdd;
     return (
       <fieldset className="catalog-chosen" aria-labelledby={id}>
         <span id={id} className="catalog-chosen-label">
@@ -173,49 +190,75 @@ export function StorageNeed({
       <span id={id} className="catalog-chosen-label">
         {need.label}
       </span>
-      <span className="catalog-need-ways">
+      <div className="catalog-need-ways">
         <span className="catalog-need-takes">{takes}</span>
         {own ? (
-          <label className={cx("catalog-need-server", value === UNSET && "is-picked")}>
-            <input type="radio" name={id} value={UNSET} checked={value === UNSET} onChange={() => onPick(UNSET)} />
-            {ownMark()}
-            <span className="catalog-need-server-name">{unsetWords}</span>
-            <span className="catalog-need-server-state">
-              {mail ? <Trans>{app} sends no mail</Trans> : <Trans>{app} keeps its files beside it</Trans>}
-            </span>
-          </label>
+          <NeedOptionCard
+            group={id}
+            choice={UNSET}
+            selected={value === UNSET}
+            off={false}
+            name={unsetWords}
+            mark={ownMark(20)}
+            state={mail ? <Trans>{app} sends no mail</Trans> : <Trans>{app} keeps its files beside it</Trans>}
+            onPick={onPick}
+          />
         ) : null}
-        {connections.map((o) => (
-          <label
-            key={o.choice}
-            className={cx("catalog-need-server", o.choice === value && "is-picked", o.why && "is-off")}
-          >
-            <input
-              type="radio"
-              name={id}
-              value={o.choice}
-              checked={o.choice === value}
-              disabled={o.why !== ""}
-              onChange={() => onPick(o.choice)}
-            />
-            {markOf(o.connection)}
-            <span className="catalog-need-server-name">{o.connectionLabel || o.connection}</span>{" "}
-            {o.connectionLabel && o.connectionLabel !== o.connection ? (
-              <code className="catalog-engine-version">{o.connection}</code>
-            ) : null}
-            <span className="catalog-need-server-state">
-              {o.why ? (
-                <Reason why={o.why} />
-              ) : mail ? (
-                <MailState option={o} app={app} />
-              ) : o.connectionShared ? (
-                t`Shared with other apps, each under its own prefix`
-              ) : (
-                t`Checked from ${app}'s server before it's planned`
-              )}
-            </span>
-          </label>
-        ))}
+        {connections.map((o) => {
+          const off = unavailable(o);
+          const reason = blockWords(o.connectionBlock);
+          const standalone = o.connectionBlock === CatalogConnectionBlock.NOT_SHARED;
+          const connection = standalone ? saved.find((c) => c.name === o.connection) : undefined;
+          return (
+            <NeedOptionCard
+              key={o.choice}
+              group={id}
+              choice={o.choice}
+              selected={o.choice === value}
+              off={off}
+              name={o.connectionLabel || o.connection}
+              detail={o.connectionLabel && o.connectionLabel !== o.connection ? o.connection : undefined}
+              mark={markOf(o.connection, 20)}
+              state={
+                off ? (
+                  (reason ??
+                  (o.why ? <Reason why={o.why} fromServer /> : t`This connection can't meet the app's needs`))
+                ) : mail ? (
+                  <MailState option={o} app={app} />
+                ) : o.connectionShared ? (
+                  t`Shared with other apps, each under its own prefix`
+                ) : (
+                  t`Checked from ${app}'s server before it's planned`
+                )
+              }
+              onPick={onPick}
+            >
+              {standalone && savedConnections ? (
+                may.allowed && connection && (connection.host || connection.endpoint) ? (
+                  <Button
+                    className="catalog-need-action"
+                    size="sm"
+                    variant="secondary"
+                    disabled={disabled}
+                    onClick={() => onShare(connection)}
+                  >
+                    <Trans>Share it</Trans>
+                  </Button>
+                ) : (
+                  <RouterButtonLink
+                    className="catalog-need-action"
+                    to="/connections/$name"
+                    params={{ name: o.connection }}
+                    size="sm"
+                    disabled={disabled}
+                  >
+                    <Trans>Open connection</Trans>
+                  </RouterButtonLink>
+                )
+              ) : null}
+            </NeedOptionCard>
+          );
+        })}
         {usable.length === 0 && !own ? (
           <span className="catalog-need-server is-off">
             <Icon name="shield" size={14} className="catalog-chosen-icon" />
@@ -225,7 +268,7 @@ export function StorageNeed({
           </span>
         ) : null}
         {add ? <span>{add}</span> : null}
-      </span>
+      </div>
     </fieldset>
   );
 }
@@ -240,44 +283,6 @@ function MailState({ option, app }: { option: CatalogNeedOption; app: string }) 
   return (
     <>
       {sender ? `${t`Sends as ${sender}`}${shared}` : `${t`Checked from ${app}'s server before it's planned`}${shared}`}
-    </>
-  );
-}
-
-/** A reason the control plane words to follow a colon, as a sentence of its own. */
-function capital(why: string): string {
-  return why.charAt(0).toUpperCase() + why.slice(1);
-}
-
-/** A reason's first clause, which fits a line, as "It serves another app already". */
-function firstClause(why: string): string {
-  // A ", which" clause says why, so it stays (slice 2 re-check, N5).
-  return why.match(/^(.*?)(?:, and |, so |\. )/)?.[1] ?? why.replace(/\.$/, "");
-}
-
-/**
- * Why a way can't be taken: its first clause in a line, on a phone too, with the
- * whole a step away behind Why (slice 2 review, L3).
- */
-export function Reason({ why }: { why: string }) {
-  const [open, setOpen] = useState(false);
-  const full = capital(why);
-  const short = firstClause(full);
-  if (short === full) return <>{full}</>;
-  return (
-    <>
-      {open ? full : short}{" "}
-      <button
-        type="button"
-        className="catalog-change"
-        aria-expanded={open}
-        onClick={(event) => {
-          event.preventDefault();
-          setOpen(!open);
-        }}
-      >
-        {open ? <Trans context="show less of the rest">Less</Trans> : <Trans>Why</Trans>}
-      </button>
     </>
   );
 }

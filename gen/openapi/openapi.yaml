@@ -16506,6 +16506,20 @@ components:
                     description: |-
                         Who the mail comes from, on a mail server's connection, such as
                          "notes@example.com".
+                connectionBlock:
+                    enum:
+                        - CATALOG_CONNECTION_BLOCK_UNSPECIFIED
+                        - CATALOG_CONNECTION_BLOCK_NOT_SHARED
+                        - CATALOG_CONNECTION_BLOCK_APP_NEEDS_BUCKET_ROOT
+                        - CATALOG_CONNECTION_BLOCK_BUCKET_PREFIX_NOT_ISOLATED
+                        - CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED
+                        - CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED
+                        - CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED
+                        - CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED
+                    type: string
+                    description: A connection refusal the panel can translate. why
+                        still carries its English text.
+                    format: enum
             description: CatalogNeedOption is one way to meet an entry's need.
         CatalogOwner:
             type: object

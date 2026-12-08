@@ -5,6 +5,7 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   BackupState,
+  CatalogConnectionBlock,
   CatalogFormat,
   CatalogNeedOptionSchema,
   CatalogOrder,
@@ -943,7 +944,7 @@ describe("A database's admin tool", () => {
     );
   });
 
-  it("sets up an app's mail from its card, through a connection its project may use, with who it sends as", async () => {
+  it("sets up an app's mail from its card and translates a refused relay", async () => {
     const user = userEvent.setup();
     const asked: { need: string; choice: string; startEmpty: boolean }[] = [];
     const withMail = create(EntrySchema, {
@@ -986,13 +987,33 @@ describe("A database's admin tool", () => {
         reach: ConnectionReach.EVERY,
         uses: [{ link: "mail", environment: "env_other", project: "prj_2" }],
       }),
+      create(ConnectionInfoSchema, { name: "office", kind: LinkKind.SMTP, reach: ConnectionReach.EVERY }),
+      create(ConnectionInfoSchema, { name: "legacy", kind: LinkKind.SMTP, reach: ConnectionReach.EVERY }),
       // Storage's is no way to send mail.
       create(ConnectionInfoSchema, { name: "uploads", kind: LinkKind.S3, reach: ConnectionReach.EVERY }),
     ];
     const render = (mail: object) =>
       renderAt("/apps/svc_db", {
         ...api({
-          getCatalogEntry: () => ({ entry: withMail, project: "postgres", needs: [] }),
+          getCatalogEntry: () => ({
+            entry: withMail,
+            project: "postgres",
+            needs: [
+              create(CatalogNeedOptionSchema, {
+                need: "mail",
+                choice: "connection:office",
+                connection: "office",
+                why: "the app can't be told to require STARTTLS",
+                connectionBlock: CatalogConnectionBlock.SMTP_STARTTLS_UNSUPPORTED,
+              }),
+              create(CatalogNeedOptionSchema, {
+                need: "mail",
+                choice: "connection:legacy",
+                connection: "legacy",
+                why: "the app can't be told to go without TLS",
+              }),
+            ],
+          }),
           listCatalogInstalls: () => installed(mail),
           setCatalogNeed: (req) => {
             asked.push({ need: req.need, choice: req.choice, startEmpty: req.startEmpty });
@@ -1031,10 +1052,29 @@ describe("A database's admin tool", () => {
     expect(within(own).getByRole("button", { name: "Use a connection" })).toBeVisible();
     typed.unmount();
 
-    render({ connection: "relay" });
-    const on = await waitFor(() => rowLabelled(screen.getByRole("region", { name: "From the catalog" }), "Mail"));
-    expect(on).toHaveTextContent("relay · sends as notes@example.com");
-    expect(within(on).getByRole("button", { name: "Use another connection" })).toBeVisible();
+    await activateLocale("zh-CN");
+    try {
+      render({ connection: "relay" });
+      const on = await waitFor(() => rowLabelled(screen.getByRole("region", { name: "来自应用目录" }), "Mail"));
+      await user.click(within(on).getByRole("button", { name: "使用其他连接" }));
+      const office = within(on)
+        .getAllByRole("listitem")
+        .find((li) => li.textContent?.includes("office"));
+      if (!office) throw new Error("the refused office relay was not listed");
+      expect(office).toHaveTextContent("此连接使用 STARTTLS，但无法将 PostgreSQL 配置为强制使用 STARTTLS");
+      expect(office).not.toHaveTextContent("the app can't be told to require STARTTLS");
+      expect(within(office).getByRole("button", { name: "使用它" })).toBeDisabled();
+      const legacy = within(on)
+        .getAllByRole("listitem")
+        .find((li) => li.textContent?.includes("legacy"));
+      if (!legacy) throw new Error("the refused legacy relay was not listed");
+      expect(legacy).toHaveTextContent("这个连接无法满足应用的要求");
+      expect(legacy).not.toHaveTextContent("can't be told to go without TLS");
+      await user.click(within(legacy).getByRole("button", { name: "原因" }));
+      expect(legacy).toHaveTextContent("The app can't be told to go without TLS");
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("connects an app's storage from its card to a connection its project may use, one serving another app off", async () => {

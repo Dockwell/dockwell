@@ -61,6 +61,7 @@ import { ConnectStorageSheet, useConnectableApps } from "./ConnectStorageSheet";
 import { useCustomTypeLabels } from "./CustomConnectionSheet";
 import { mailCheckOf, useLastCheck } from "./LastCheck";
 import { appsOn } from "./storage";
+import { useConnectionSharingPlan } from "./useConnectionSharingPlan";
 import {
   AGENT_UPDATE,
   checkServer,
@@ -955,59 +956,13 @@ function BackToConnections() {
 
 /** Plans sharing a connection, or unsharing it, as a change of that alone. */
 function useShare(connection: ConnectionInfo, onSaved: () => void) {
-  const { t } = useLingui();
+  const plan = useConnectionSharingPlan();
   const sheet = useChangeSheet();
-  const label = connection.displayName || connection.name;
   return (shared: boolean) =>
     sheet.open({
-      kind: "propose",
-      summary: shared ? t`Share the connection ${label}` : t`Stop sharing the connection ${label}`,
-      edits: [
-        {
-          resource: { kind: "connection", name: connection.name },
-          spec: { kind: { case: "connection", value: { ...specOf(connection), shared } } },
-        },
-      ],
+      ...plan(connection, shared),
       onClose: (change) => {
         if (change) onSaved();
       },
     });
-}
-
-/**
- * A connection's spec as ConnectionInfo shows it to an admin, with no keys, which an
- * update keeps where its address stays (ADR 0099): for a change of one setting, such
- * as whether it's shared.
- */
-export function specOf(c: ConnectionInfo) {
-  const at =
-    c.kind === LinkKind.CUSTOM
-      ? {
-          custom: {
-            initial: c.custom?.initial ?? "",
-            check: c.custom?.check,
-            fields: c.custom?.fields.map(({ name, type, value }) => ({ name, type, value })) ?? [],
-          },
-        }
-      : c.kind === LinkKind.SMTP
-        ? {
-            smtp: { host: c.host, port: c.port, security: c.security, sender: c.sender, senderName: c.senderName },
-          }
-        : {
-            s3: {
-              endpoint: c.endpoint,
-              region: c.region,
-              bucket: c.bucket,
-              pathStyle: c.pathStyle,
-              publicUrl: c.publicUrl,
-            },
-          };
-  return {
-    displayName: c.displayName,
-    kind: c.kind,
-    ...at,
-    reach: c.reach,
-    projects: [...c.projects],
-    shared: c.shared,
-  };
 }

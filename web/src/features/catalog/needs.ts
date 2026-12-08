@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type CatalogNeedOption, Engine, Kind, type Need } from "@dockwell/api";
+import { CatalogConnectionBlock, type CatalogNeedOption, Engine, Kind, type Need } from "@dockwell/api";
 
 // What an app needs, and how an install meets it (ADR 0084). For now each need is
 // met by a new one beside the app: the entry's own service, or the catalog's entry
@@ -98,6 +98,11 @@ export function optionsByNeed(
   return out;
 }
 
+/** New connection blocks and the refusal text from older servers both make a way unavailable. */
+export function unavailable(option: CatalogNeedOption): boolean {
+  return option.connectionBlock !== CatalogConnectionBlock.UNSPECIFIED || option.why !== "";
+}
+
 /**
  * The way a need is met unless someone picks another: for mail, the only mail server
  * that can meet it, where there's one, as a person would pick it (#792); else the
@@ -106,9 +111,9 @@ export function optionsByNeed(
  * can't meet the need, as one serving another app, is never the default (ADR 0099).
  */
 export function defaultWay(options: readonly CatalogNeedOption[], mail = false): CatalogNeedOption | undefined {
-  const connections = options.filter((o) => o.connection !== "" && o.why === "");
+  const connections = options.filter((o) => o.connection !== "" && !unavailable(o));
   if (mail && connections.length === 1) return connections[0];
-  return options.find((o) => o.service === "" && (o.connection === "" || o.why === ""));
+  return options.find((o) => o.service === "" && (o.connection === "" || !unavailable(o)));
 }
 
 /**
@@ -120,7 +125,7 @@ export function pickedWay(
   picked: string | undefined,
   mail = false,
 ): CatalogNeedOption | undefined {
-  return options.find((o) => o.choice === picked && o.why === "") ?? defaultWay(options, mail);
+  return options.find((o) => o.choice === picked && !unavailable(o)) ?? defaultWay(options, mail);
 }
 
 /**
