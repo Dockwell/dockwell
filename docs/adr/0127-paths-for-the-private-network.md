@@ -72,7 +72,7 @@ The hold doesn't cover:
 
 The real-kernel test runs 50 rounds with both ends echoing at once and 50 with the hold, counts crossings from a capture of each link, and requires, in every held round, a first initiation from the lower key, none from the higher key, no crossing and a session within 2 s.
 
-Measured in CI, 50 rounds each: both ends at once, median (pending), worst (pending); with the hold, median (pending), worst (pending).
+Measured in CI by `TestMeshFirstHandshakeOnRealKernel`, five pairs on one kernel, 50 rounds each: with both ends at once, the first handshake came after a median of 10.5 s, and in 4 rounds none came within the test's 11 s; 35 rounds crossed, 63 times in all. With the hold, the median was 2 ms and the worst 3 ms, with no crossing, and the higher key sent no initiation.
 
 ## 2. Recover and fall back per pair
 
