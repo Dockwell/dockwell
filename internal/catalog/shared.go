@@ -65,7 +65,28 @@ type Candidate struct {
 	// SingleServiceCatalog labels the third-party catalog, with its repository,
 	// for an install running only this database whose upgrades manage the service.
 	SingleServiceCatalog string
+	// Across checks how an app's servers would reach it over the private network,
+	// where it runs on another server (ADR 0134): nil keeps it on its own server,
+	// OTHER_SERVER to an app elsewhere. Nil servers are every server the app could
+	// run on, as the install sheet lists them.
+	Across func(app string, servers []string, entryNetwork string) Across
 }
+
+// Across is how an app's servers would reach a database on another server: each
+// server's row, and a refusal that holds for all of them, or the first server's
+// that can't; the database's address now, which the link's plan pins, and the
+// private name the link holds.
+type Across struct {
+	Block       dockwellv1.CatalogDatabaseBlock
+	Why         string
+	Reach       []*dockwellv1.CatalogNeedReach
+	Address     string
+	PrivateName string
+}
+
+// CarriesAcross says links to the engine cross servers in this slice of ADR 0134:
+// PostgreSQL. Another engine's databases on other servers stay OTHER_SERVER.
+func CarriesAcross(e catalogv1.Engine) bool { return e == catalogv1.Engine_ENGINE_POSTGRESQL }
 
 // KeepsApart reports a Redis or Valkey shared way on which each app keeps to its own
 // keys: the need sets a key prefix, and every user there has one.
@@ -162,9 +183,19 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		case len(c.Servers) != 1:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MULTIPLE_SERVERS
 			w.Why = "Runs on more than one server"
-		case on != "" && c.Servers[0] != on:
+		case on != "" && c.Servers[0] != on && (!CarriesAcross(c.Engine) || c.Across == nil):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER
 			w.Why = "Runs on another server"
+		case on != "" && c.Servers[0] != on:
+			// The app reaches it by its private name, over a port path to its readers
+			// alone (ADR 0134).
+			across := c.Across(app, []string{on}, "")
+			w.Reach = across.Reach
+			if across.Block != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
+				w.DatabaseBlock, w.Why = across.Block, across.Why
+				break
+			}
+			w.PrivateName, w.Pin, w.Alias = across.PrivateName, across.Address, across.PrivateName
 		case c.ServerNotConnected:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED
 			w.Why = "Its server isn't connected"

@@ -433,23 +433,35 @@ func (h *Handler) sharedEdits(ctx context.Context, needed *catalog.Needed, fille
 						Source: &resourcev1.ValueFrom_Value{Value: &resourcev1.ValueRef{Environment: c.EnvironmentID, Secret: true, Name: w.Password, Link: n.GetName()}},
 					}}}},
 				},
-				&dockwellv1.Edit{
+			)
+			if w.PrivateName != "" {
+				// On another server, the app reaches it by its private name over a port
+				// path, and it keeps the address it has now, with no restart (ADR 0134).
+				pin, err := h.pinEdit(ctx, tx, c, w.Pin)
+				if err != nil {
+					return err
+				}
+				if pin != nil {
+					out.Extra = append(out.Extra, pin)
+				}
+			} else {
+				out.Extra = append(out.Extra, &dockwellv1.Edit{
 					Resource: &dockwellv1.ResourceRef{Kind: string(network.Kind), Name: linkNet},
 					Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Network{Network: &resourcev1.Network{
 						Internal: true, Subnet: subnet,
 						Members: []*resourcev1.NetworkMember{{Environment: c.EnvironmentID, Service: c.Service, Alias: w.Service()}},
 					}}},
-				},
-			)
-			if out.Joins == nil {
-				out.Joins = map[string][]string{}
-			}
-			for _, s := range n.GetSets() {
-				out.Joins[linkNet] = append(out.Joins[linkNet], s.GetName())
-			}
-			for _, s := range c.Servers {
-				if !slices.Contains(servers, s) {
-					servers = append(servers, s)
+				})
+				if out.Joins == nil {
+					out.Joins = map[string][]string{}
+				}
+				for _, s := range n.GetSets() {
+					out.Joins[linkNet] = append(out.Joins[linkNet], s.GetName())
+				}
+				for _, s := range c.Servers {
+					if !slices.Contains(servers, s) {
+						servers = append(servers, s)
+					}
 				}
 			}
 			if c.PartOf != "" && c.Pinnable {
@@ -642,4 +654,31 @@ func keptPasswords(renames map[string]renamed, f found, filled *catalog.Filled) 
 		})
 	}
 	return out, notes
+}
+
+// pinEdit pins a shared database at the address it holds now, where it isn't
+// pinned yet: an edit of its service the agent takes with no restart (ADR 0134).
+func (h *Handler) pinEdit(ctx context.Context, tx *store.Tx, c *catalog.Candidate, address string) (*dockwellv1.Edit, error) {
+	if address == "" {
+		return nil, nil
+	}
+	r, err := tx.GetResource(ctx, "service", c.EnvironmentID, c.Service)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := h.keeper.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+	if err != nil {
+		return nil, err
+	}
+	svc, ok := decoded.(*resourcev1.Service)
+	if !ok || svc.GetApp() == nil || svc.GetApp().GetPostgresPrimaryAddress() != "" {
+		return nil, nil
+	}
+	svc = proto.CloneOf(svc)
+	svc.Revisions = nil
+	svc.GetApp().PostgresPrimaryAddress = address
+	return &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: "service", Scope: c.EnvironmentID, Name: c.Service},
+		Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: svc}},
+	}, nil
 }

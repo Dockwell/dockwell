@@ -61,63 +61,63 @@ type reader struct {
 	spec *resourcev1.Service
 }
 
+// meshNow reads the private network once, for the checks of one request.
+func (h *Handler) meshNow(ctx context.Context) (*dockwellv1.GetServerMeshResponse, error) {
+	if h.replicaMesh == nil {
+		return nil, nil
+	}
+	return h.replicaMesh(ctx)
+}
+
 // crossReach checks each of the app's servers that isn't the database's against
-// it. readers may be empty, as on the install sheet, where entryNetwork names the
-// entry's own network the app would run on, if any.
-func (h *Handler) crossReach(ctx context.Context, c catalog.Candidate, db *resourcev1.Service, app string, appServers []string, readers []reader, entryNetwork string) crossCheck {
+// it, each in a row of its own, and what holds for all of them, which each row
+// says too. The check refuses with what holds for all, or else with the first
+// server's that can't. readers may be empty, as on the install sheet, where
+// entryNetwork names the entry's own network the app would run on, if any, and
+// nil appServers are every server on the private network. mesh is the private
+// network as the request read it.
+func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMeshResponse, c catalog.Candidate, db *resourcev1.Service, app string, appServers []string, readers []reader, entryNetwork string) crossCheck {
 	dbServer := c.Servers[0]
 	dbName := c.ServerNames[0]
-	var out crossCheck
-	refuse := func(block dockwellv1.CatalogDatabaseBlock, reason, why string) crossCheck {
-		return crossCheck{block: block, reason: reason, why: why}
-	}
-	if h.portMesh == nil || h.replicaMesh == nil {
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER, "other_server", "Runs on another server")
-	}
-	if dbApp := db.GetApp(); len(dbApp.GetNetworks())+len(dbApp.GetExternalNetworks()) > 0 || dbApp.GetHostNetwork() {
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWN_NETWORKS, "own_networks",
-			c.Service+" runs on networks of its own, so its address can't be kept")
-	}
-	for _, r := range readers {
-		switch a := r.spec.GetApp(); {
-		case a.GetHostNetwork():
-			return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK, "app_host_network",
-				r.name+" runs on the server's own network, so it can't use a private network path")
-		case len(a.GetNetworks())+len(a.GetExternalNetworks()) > 0:
-			return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS, "app_own_networks",
-				r.name+" runs on a network of its own, which the private network doesn't carry")
-		}
-	}
-	if entryNetwork != "" {
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS, "app_own_networks",
-			fmt.Sprintf("%s runs on its own network, %s, which the private network doesn't carry", app, entryNetwork))
-	}
-	mesh, err := h.replicaMesh(ctx)
-	if err != nil {
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK, "no_private_network",
-			"The private network couldn't be read, so the servers' paths can't be checked")
+	if h.portMesh == nil || mesh == nil {
+		return crossCheck{block: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER, reason: "other_server", why: "Runs on another server"}
 	}
 	rows := map[string]*dockwellv1.ServerMesh{}
 	for _, s := range mesh.GetServers() {
 		rows[s.GetServerId()] = s
 	}
 	name := func(id string) string { return cmp.Or(rows[id].GetName(), id) }
-	if !h.portMesh.Keeps(dbServer) {
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
-			dbName+"'s agent can't keep this link's path")
+	if appServers == nil {
+		// Every server the app could run on, as the install sheet lists them.
+		for _, row := range mesh.GetServers() {
+			appServers = append(appServers, row.GetServerId())
+		}
 	}
+	var out crossCheck
+	var blocked *dockwellv1.CatalogNeedReach
+	reasons := map[*dockwellv1.CatalogNeedReach]string{}
 	for _, s := range appServers {
 		if s == dbServer {
 			continue
 		}
+		row := &dockwellv1.CatalogNeedReach{FromServerId: s, FromServer: name(s), ToServerId: dbServer, ToServer: dbName}
+		block := func(b dockwellv1.CatalogDatabaseBlock, reason, why string) {
+			row.Block, row.Why, reasons[row] = b, why, reason
+			if blocked == nil {
+				blocked = row
+			}
+		}
+		out.reach = append(out.reach, row)
 		from, to := rows[s], rows[dbServer]
 		if from.GetAddress() == "" || to.GetAddress() == "" {
-			return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK, "no_private_network",
+			block(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK, "no_private_network",
 				fmt.Sprintf("%s and %s aren't on a private network, so %s can't reach %s", name(s), dbName, app, c.Service))
+			continue
 		}
 		if !h.portMesh.Keeps(s) {
-			return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
+			block(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
 				name(s)+"'s agent can't keep this link's path")
+			continue
 		}
 		i := slices.IndexFunc(from.GetPeers(), func(p *dockwellv1.ServerMeshPeer) bool { return p.GetServerId() == dbServer })
 		if i < 0 || !from.GetPeers()[i].GetRunning() {
@@ -126,40 +126,78 @@ func (h *Handler) crossReach(ctx context.Context, c catalog.Candidate, db *resou
 				why = fmt.Sprintf("%s has no working path to %s since %s, so %s can't reach %s", name(s), dbName,
 					from.GetPeers()[i].GetLastHandshake().AsTime().UTC().Format("15:04 UTC"), app, c.Service)
 			}
-			return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH, "no_private_path", why)
+			block(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH, "no_private_path", why)
+			continue
 		}
-		row := &dockwellv1.CatalogNeedReach{FromServerId: s, FromServer: name(s), ToServerId: dbServer, ToServer: dbName}
 		if rtt, ok := h.portMesh.RTT(s, dbServer); ok {
 			row.RttMicros, row.Far = rtt, rtt >= FarMicros
 		}
 		if relay := from.GetPeers()[i].GetRelayServer(); relay != "" {
 			row.RelayServer = relay
 		}
-		out.reach = append(out.reach, row)
 	}
-	observed := h.portMesh.Observed(dbServer, c.EnvironmentID, c.Service)
-	switch {
-	case observed.GetNeedsRedeploy():
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH, "network_predates_mesh",
-			c.Service+" was deployed before the private network, so other servers can't reach it")
-	case observed == nil || !observed.GetServing() || observed.GetAddress() == "":
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NOT_SERVING, "not_serving",
-			c.Service+" isn't running, so its name has no address")
-	}
-	pinned := db.GetApp().GetPostgresPrimaryAddress()
-	if pinned != "" && pinned != observed.GetAddress() {
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NOT_SERVING, "not_serving",
-			fmt.Sprintf("%s came back at another address, so its name has no address. Redeploy %s first", c.Service, c.Service))
-	}
-	if to := h.movingTo(ctx, c, dbServer); to != "" {
-		return refuse(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MOVING, "moving",
-			fmt.Sprintf("%s is moving to %s", c.Service, name(to)))
-	}
-	out.address = observed.GetAddress()
 	slices.SortFunc(out.reach, func(a, b *dockwellv1.CatalogNeedReach) int {
 		return strings.Compare(a.GetFromServer(), b.GetFromServer())
 	})
+	common, reason, why := h.acrossAll(ctx, c, db, app, readers, entryNetwork, name)
+	if common != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
+		for _, row := range out.reach {
+			row.Block, row.Why = common, why
+		}
+		out.block, out.reason, out.why = common, reason, why
+		return out
+	}
+	out.address = h.portMesh.Observed(dbServer, c.EnvironmentID, c.Service).GetAddress()
+	if blocked != nil {
+		out.block, out.why, out.reason = blocked.GetBlock(), blocked.GetWhy(), reasons[blocked]
+	}
 	return out
+}
+
+// acrossAll is what refuses a database on another server whichever server the app
+// runs on: its own networks or the readers', its server's agent, whether it serves
+// at the address it keeps, and a move.
+func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resourcev1.Service, app string, readers []reader, entryNetwork string, name func(string) string) (dockwellv1.CatalogDatabaseBlock, string, string) {
+	dbServer := c.Servers[0]
+	if dbApp := db.GetApp(); len(dbApp.GetNetworks())+len(dbApp.GetExternalNetworks()) > 0 || dbApp.GetHostNetwork() {
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWN_NETWORKS, "own_networks",
+			c.Service + " runs on networks of its own, so its address can't be kept"
+	}
+	for _, r := range readers {
+		switch a := r.spec.GetApp(); {
+		case a.GetHostNetwork():
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK, "app_host_network",
+				r.name + " runs on the server's own network, so it can't use a private network path"
+		case len(a.GetNetworks())+len(a.GetExternalNetworks()) > 0:
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS, "app_own_networks",
+				r.name + " runs on a network of its own, which the private network doesn't carry"
+		}
+	}
+	if entryNetwork != "" {
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS, "app_own_networks",
+			fmt.Sprintf("%s runs on its own network, %s, which the private network doesn't carry", app, entryNetwork)
+	}
+	if !h.portMesh.Keeps(dbServer) {
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
+			name(dbServer) + "'s agent can't keep this link's path"
+	}
+	observed := h.portMesh.Observed(dbServer, c.EnvironmentID, c.Service)
+	switch pinned := db.GetApp().GetPostgresPrimaryAddress(); {
+	case observed.GetNeedsRedeploy():
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH, "network_predates_mesh",
+			c.Service + " was deployed before the private network, so other servers can't reach it"
+	case observed == nil || !observed.GetServing() || observed.GetAddress() == "":
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NOT_SERVING, "not_serving",
+			c.Service + " isn't running, so its name has no address"
+	case pinned != "" && pinned != observed.GetAddress():
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NOT_SERVING, "not_serving",
+			fmt.Sprintf("%s came back at another address, so its name has no address. Redeploy %s first", c.Service, c.Service)
+	}
+	if to := h.movingTo(ctx, c, dbServer); to != "" {
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MOVING, "moving",
+			fmt.Sprintf("%s is moving to %s", c.Service, name(to))
+	}
+	return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED, "", ""
 }
 
 // privateName is the name a link across servers holds for its database: its

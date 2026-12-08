@@ -662,6 +662,11 @@ message CatalogNeedReach {
   string relay_server = 6;
   // From 10 ms, each query waits that long: a warning, never a refusal.
   bool far = 7;
+  // Why the app couldn't reach it from this server, where it couldn't: one of
+  // codes 17 to 24, or SERVER_NOT_CONNECTED and AGENT_UPDATE_REQUIRED, with its
+  // English words. Unspecified where it could.
+  CatalogDatabaseBlock block = 8;
+  string why = 9;
 }
 
 // CatalogConnectionBlock is what prevents using an S3 or SMTP connection.

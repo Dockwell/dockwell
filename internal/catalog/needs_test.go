@@ -1287,3 +1287,65 @@ func TestAValkeyPinnedApartBeforeItsCatalogEntryIsFound(t *testing.T) {
 		t.Errorf("the saved Valkey meets %q as Redis", need)
 	}
 }
+
+// A PostgreSQL on another server than the app's is a way where its across check
+// says the app's server reaches it, holding its private name, and greyed with the
+// check's why where it can't (ADR 0134). Another engine there stays OTHER_SERVER.
+func TestASharedServerOnAnotherServer(t *testing.T) {
+	e := fromAnotherStore(t)
+	e.Needs[0].Accepts = []*catalogv1.NeedAccept{{Engine: catalogv1.Engine_ENGINE_POSTGRESQL}, {Engine: catalogv1.Engine_ENGINE_MARIADB}}
+	reach := []*dockwellv1.CatalogNeedReach{{FromServerId: "srv_1", FromServer: "web-1", ToServerId: "srv_2", ToServer: "vps-2", RttMicros: 800}}
+	pg := catalog.Candidate{
+		ServiceID: "svc_1", Service: "shared-db", Project: "data", Environment: "production", EnvironmentID: "env_DATA",
+		Engine: catalogv1.Engine_ENGINE_POSTGRESQL, Version: "17.2", Servers: []string{"srv_2"}, ServerNames: []string{"vps-2"}, JoinsInPlace: true,
+		Across: func(app string, servers []string, _ string) catalog.Across {
+			if app != "Blog" || len(servers) != 1 || servers[0] != "srv_1" {
+				t.Errorf("checked %s from %v", app, servers)
+			}
+			return catalog.Across{Reach: reach, Address: "10.112.16.10", PrivateName: "shared-db.production.data.dockwell.internal"}
+		},
+	}
+	blocked := pg
+	blocked.Service, blocked.ServiceID = "down-db", "svc_2"
+	blocked.Across = func(string, []string, string) catalog.Across {
+		return catalog.Across{Block: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH, Why: "web-1 has no working path to vps-2, so Blog can't reach down-db"}
+	}
+	maria := pg
+	maria.Service, maria.ServiceID, maria.Engine, maria.Version = "maria", "svc_3", catalogv1.Engine_ENGINE_MARIADB, "11.4.4"
+	ways := catalog.WaysWith(e, lookupBuiltIn(t), []catalog.Candidate{pg, blocked, maria}, "srv_1")["db"]
+	byChoice := map[string]catalog.Way{}
+	for _, w := range ways {
+		byChoice[w.Choice()] = w
+	}
+	if w := byChoice[pg.Choice()]; w.Why != "" || w.PrivateName != "shared-db.production.data.dockwell.internal" || w.Pin != "10.112.16.10" || len(w.Reach) != 1 || w.Service() != w.PrivateName {
+		t.Fatalf("a reachable PostgreSQL on another server: %+v", w)
+	}
+	if w := byChoice[blocked.Choice()]; w.DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH || w.Why != "web-1 has no working path to vps-2, so Blog can't reach down-db" {
+		t.Fatalf("one with no working path: %+v", w)
+	}
+	if w := byChoice[maria.Choice()]; w.DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER {
+		t.Fatalf("a MariaDB on another server: %+v", w)
+	}
+	met, err := catalog.Meet(e, map[string][]catalog.Way{"db": ways}, map[string]string{"db": pg.Choice()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := met["db"]
+	w.Database, w.User, w.Password = "blog", "blog", "BLOG_DATABASE_PASSWORD"
+	needed, err := catalog.Need(e, map[string]catalog.Way{"db": w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := needed.Links["db"]; l.GetPrivateName() != "shared-db.production.data.dockwell.internal" || l.GetService() != "shared-db" || l.GetMeetsEnvironment() != "env_DATA" {
+		t.Fatalf("the link: %v", l)
+	}
+	host := ""
+	for _, in := range needed.Entry.GetInputs() {
+		if in.GetName() == "PANEL_DB_HOST" {
+			host = in.GetDefaultValue()
+		}
+	}
+	if host != "shared-db.production.data.dockwell.internal" {
+		t.Fatalf("the app's host is %q", host)
+	}
+}

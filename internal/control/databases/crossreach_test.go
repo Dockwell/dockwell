@@ -57,7 +57,7 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 	blog := []reader{{name: "blog", spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "blog:1"}}}}}
 
 	f := newCrossFixture()
-	got := f.handler().crossReach(t.Context(), sharedDB, db, "blog", []string{"s1"}, blog, "")
+	got := f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "")
 	if got.block != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED || got.address != "10.112.16.10" ||
 		len(got.reach) != 1 || got.reach[0].GetFromServer() != "web-1" || got.reach[0].GetRttMicros() != 800 || got.reach[0].GetFar() {
 		t.Fatalf("a database a working path reaches: %+v", got)
@@ -68,7 +68,7 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 	}
 	f.rtt = 41_000
 	f.mesh.Servers[0].Peers[0].RelayServer = "vps-3"
-	got = f.handler().crossReach(t.Context(), sharedDB, db, "blog", []string{"s1"}, blog, "")
+	got = f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "")
 	notes = reachNotes(sharedDB, "blog", got)
 	if !got.reach[0].GetFar() || len(notes) != 3 || !strings.HasPrefix(notes[1], "shared-db is 41 ms from web-1, so each query waits that long, and a page that makes 30 queries one after another takes over a second more") ||
 		notes[2] != "web-1 reaches vps-2 through vps-3, which carries it encrypted" {
@@ -130,7 +130,7 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 			readers := []reader{{name: "blog", spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "blog:1"}}}}}
 			network := ""
 			tc.change(f, db, &readers, &network)
-			got := f.handler().crossReach(t.Context(), sharedDB, db, "blog", []string{"s1"}, readers, network)
+			got := f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, readers, network)
 			if got.block != tc.block || got.why != tc.says {
 				t.Fatalf("got %v %q, want %v %q", got.block, got.why, tc.block, tc.says)
 			}

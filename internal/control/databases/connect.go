@@ -132,7 +132,11 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 				fmt.Errorf("%s runs on another server from %s. Choose a local database or an available read replica", m.GetApp(), c.Service), "other_server")
 		}
-		check := h.crossReach(ctx, c, server.spec, m.GetApp(), app.servers, readersOf(app, m.GetApp(), m.GetSets()), "")
+		mesh, err := h.meshNow(ctx)
+		if err != nil {
+			return nil, h.fail(ctx, err)
+		}
+		check := h.crossReach(ctx, mesh, c, server.spec, m.GetApp(), app.servers, readersOf(app, m.GetApp(), m.GetSets()), "")
 		if check.block != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
 			return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s", check.why), check.reason)
 		}
