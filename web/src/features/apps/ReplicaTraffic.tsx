@@ -154,7 +154,8 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
     if (!entry.domains.some((item) => item.domain === path.domain)) {
       entry.domains.push({ domain: path.domain, share: r.share });
     }
-    const prob = problemOf(r, { serviceId: service.id });
+    // Already on this app's page, so omit serviceId to avoid a self-referential "Open app" link.
+    const prob = problemOf(r, {});
     if (prob?.words && !entry.problems.some((p) => p.words === prob.words)) entry.problems.push(prob);
     const wide = serverWideOf(r);
     if (wide && !entry.serverWide.some((w) => sameServerWide(w, wide))) entry.serverWide.push(wide);
@@ -332,6 +333,17 @@ export function ReplicaTrafficLine({
     );
   }
 
+  const wideProblems = traffic.serverWide
+    .map((wide) => ({
+      key: `${wide.reason}:${wide.conflict?.range ?? ""}:${wide.conflict?.name ?? ""}`,
+      problem: serverProblemOf(wide, serverId, <code>{serverName}</code>),
+    }))
+    .filter(
+      (entry): entry is { key: string; problem: NonNullable<typeof entry.problem> } => entry.problem !== undefined,
+    );
+
+  const hasProblem = wideProblems.length > 0 || traffic.problems.length > 0;
+
   const stateLine = (() => {
     if (traffic.draining) {
       return (
@@ -388,9 +400,9 @@ export function ReplicaTrafficLine({
               <Trans>No ingress server can reach it</Trans>
             </span>
           ) : null}
-          {(traffic.alone || traffic.unreachableByMesh) && mayMesh.allowed ? (
+          {!traffic.meshOff && !hasProblem && (traffic.alone || traffic.unreachableByMesh) && mayMesh.allowed ? (
             <Button variant="secondary" size="sm" onClick={planMesh}>
-              <Trans>Set up private network</Trans>
+              <Trans>Review network plan</Trans>
             </Button>
           ) : null}
         </span>
@@ -423,15 +435,6 @@ export function ReplicaTrafficLine({
         );
     }
   })();
-
-  const wideProblems = traffic.serverWide
-    .map((wide) => ({
-      key: `${wide.reason}:${wide.conflict?.range ?? ""}:${wide.conflict?.name ?? ""}`,
-      problem: serverProblemOf(wide, serverId, <code>{serverName}</code>),
-    }))
-    .filter(
-      (entry): entry is { key: string; problem: NonNullable<typeof entry.problem> } => entry.problem !== undefined,
-    );
 
   return (
     <div className="replicas-traffic">

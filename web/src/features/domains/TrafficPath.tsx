@@ -32,6 +32,7 @@ import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { useWebsites } from "../websites/website";
+import { useLiveServerCheck } from "./fleetLive";
 import {
   ReplicaActionButton,
   ServerProblemActions,
@@ -59,7 +60,7 @@ export function replicaStatus(h: HealthState): Status {
     case HealthState.STARTING:
       return "deploying";
     case HealthState.UNHEALTHY:
-      return "down";
+      return "degraded";
     case HealthState.NOT_RUNNING:
       return "stopped";
     default:
@@ -156,8 +157,11 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
 export function TrafficPathView({ path }: { path: Path }) {
   const { t } = useLingui();
   const entry = path.entry;
+  const isLive = useLiveServerCheck();
   const serving = path.ingress.filter((i) => i.healthy).length;
-  const replicasHealthy = path.replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
+  const replicasHealthy = path.replicas.filter(
+    (r) => isLive(r.serverId) && !r.draining && replicaStatus(r.health) === "healthy",
+  ).length;
   // What each replica's server says it should check: a problem's words come from the agent,
   // so the line counts them as needing attention, not as one known state.
   const attention = path.replicas.filter((r) => r.fleetAddressProblem).length;
@@ -741,11 +745,27 @@ function ReplicaRow({
   serviceId?: string;
 }) {
   const { t } = useLingui();
-  const problem = useReplicaProblem()(replica, { serviceId: serviceId || undefined });
-  const status = replica.draining ? "deploying" : replicaStatus(replica.health);
-  // A share is of requests a replica can take: one that's down or stopped takes none, which its badge says.
-  const serves = status === "healthy" || status === "deploying";
-  const alone = mesh && !replica.reachable;
+  const { servers } = useFleetView();
+  const stateOf = useServerState();
+  const problemOf = useReplicaProblem();
+  const known = servers?.find((s) => s.id === replica.serverId);
+  const away = known && serverStateKind(known.connection) !== "live" ? stateOf(known) : undefined;
+  const problem = away ? undefined : problemOf(replica, { serviceId: serviceId || undefined });
+  const status: Status = away ? away.status : replica.draining ? "deploying" : replicaStatus(replica.health);
+  // A share is of requests a replica can take: one that's away, draining, unhealthy or stopped takes none.
+  const serves = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
+  const alone = serves && mesh && !replica.reachable;
+  const awayReason = away ? (away.heard ? `${away.word} · ${away.heard}` : away.word) : "";
+  const heldOut =
+    !away && !replica.draining && !serves
+      ? replica.health === HealthState.UNHEALTHY
+        ? t`Held out · failing health check`
+        : replica.health === HealthState.STARTING
+          ? t`Held out · starting`
+          : replica.health === HealthState.NOT_RUNNING
+            ? t`Not taking traffic · not running`
+            : ""
+      : "";
   return (
     <li className="traffic-item">
       <StatusBadge
@@ -753,25 +773,40 @@ function ReplicaRow({
         label={<ServerName id={replica.serverId} name={replica.serverName} />}
         meta={replica.region || undefined}
       />
-      {serves || alone ? (
-        <span className="traffic-meta traffic-share-line">
-          {replica.draining ? (
-            <span>{t`Draining`}</span>
-          ) : serves ? (
-            <>
-              <Share share={replica.share} />
-              <span>{t`${percent(replica.share)} of requests`}</span>
-            </>
+      {away ? (
+        <>
+          <span className="traffic-reason">{awayReason}</span>
+          {away.fix ? (
+            <span className="traffic-actions">
+              <ServerStateFixButton state={away} size="sm" />
+            </span>
           ) : null}
-          {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
-        </span>
-      ) : null}
-      {problem?.words ? <Problem>{problem.words}</Problem> : null}
-      {problem?.action ? (
-        <span className="traffic-actions">
-          <ReplicaActionButton action={problem.action} />
-        </span>
-      ) : null}
+        </>
+      ) : (
+        <>
+          {replica.draining || serves || alone || heldOut ? (
+            <span className="traffic-meta traffic-share-line">
+              {replica.draining ? (
+                <span>{t`Draining`}</span>
+              ) : serves ? (
+                <>
+                  <Share share={replica.share} />
+                  <span>{t`${percent(replica.share)} of requests`}</span>
+                </>
+              ) : heldOut ? (
+                <span>{heldOut}</span>
+              ) : null}
+              {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
+            </span>
+          ) : null}
+          {problem?.words ? <Problem>{problem.words}</Problem> : null}
+          {problem?.action ? (
+            <span className="traffic-actions">
+              <ReplicaActionButton action={problem.action} />
+            </span>
+          ) : null}
+        </>
+      )}
     </li>
   );
 }

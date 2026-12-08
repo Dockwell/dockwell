@@ -4,7 +4,7 @@ import { createQueryOptions, useTransport } from "@connectrpc/connect-query";
 import {
   type Domain,
   DomainService,
-  type HealthState,
+  HealthState,
   type Server,
   type ServiceInfo,
   type TrafficIngress,
@@ -33,6 +33,7 @@ import {
   useServerProblem,
 } from "../domains/replicaProblem";
 import { Problem, percent, replicaStatus, Share, TrafficPathSheet, useIngressLook } from "../domains/TrafficPath";
+import { type ServerState, useServerState } from "./serverState";
 import "./FleetTraffic.css";
 
 /** How often each fleet domain's path is read again while the page is open: shares and health move. */
@@ -113,6 +114,8 @@ export function FleetTraffic({ server }: { server: Server }) {
   });
   const problemOf = useReplicaProblem();
   const serverProblemOf = useServerProblem();
+  const serverState = useServerState()(server);
+  const away = serverState.kind !== "live" ? serverState : undefined;
   // What this server's agent says as it connects, which holds for every replica here: said once.
   const serverWide: ServerWide[] = [];
   const [open, setOpen] = useState<string>();
@@ -152,9 +155,11 @@ export function FleetTraffic({ server }: { server: Server }) {
   // A domain this server is ingress for is still being read: its row holds its place, and nothing is counted yet.
   const pending = ingress.some((i) => i.kind === "pending");
   const read = ingress.flatMap((i) => (i.kind === "read" ? [i] : []));
-  const serving = read.filter((i) => i.ingress.healthy).length;
-  const replicasHealthy = replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
-  const attention = replicas.filter((r) => r.attention).length;
+  const serving = away ? 0 : read.filter((i) => i.ingress.healthy).length;
+  const replicasHealthy = away
+    ? 0
+    : replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
+  const attention = away ? 0 : replicas.filter((r) => r.attention).length;
   const openPath = (domain: string) => setOpen(domain);
   const retryOthers = () => {
     for (const r of otherUnread) r.run();
@@ -163,25 +168,27 @@ export function FleetTraffic({ server }: { server: Server }) {
   return (
     <Panel title={t`Fleet traffic`} className="fleet-traffic" flush>
       {pending ? <LoadingStatus label={t`Reading the fleet's traffic`} /> : null}
-      {serverWide.map((wide) => {
-        const problem = serverProblemOf(wide, server.id);
-        return problem ? (
-          <div
-            key={`${wide.reason}:${wide.conflict?.range ?? ""}:${wide.conflict?.name ?? ""}`}
-            className="fleet-traffic-server"
-          >
-            <Problem>{problem.words}</Problem>
-            {/* Upgrade agent is the page's, in its header and the Agent card (#1049's review, L1). */}
-            {problem.copy || (problem.action && problem.action.kind !== "agent") ? (
-              <span className="traffic-actions">
-                <ServerProblemActions
-                  problem={{ ...problem, action: problem.action?.kind === "agent" ? undefined : problem.action }}
-                />
-              </span>
-            ) : null}
-          </div>
-        ) : null;
-      })}
+      {!away
+        ? serverWide.map((wide) => {
+            const problem = serverProblemOf(wide, server.id);
+            return problem ? (
+              <div
+                key={`${wide.reason}:${wide.conflict?.range ?? ""}:${wide.conflict?.name ?? ""}`}
+                className="fleet-traffic-server"
+              >
+                <Problem>{problem.words}</Problem>
+                {/* Upgrade agent is the page's, in its header and the Agent card (#1049's review, L1). */}
+                {problem.copy || (problem.action && problem.action.kind !== "agent") ? (
+                  <span className="traffic-actions">
+                    <ServerProblemActions
+                      problem={{ ...problem, action: problem.action?.kind === "agent" ? undefined : problem.action }}
+                    />
+                  </span>
+                ) : null}
+              </div>
+            ) : null;
+          })
+        : null}
       {ingress.length > 0 || replicas.length > 0 ? (
         <div className="fleet-traffic-parts">
           {ingress.length > 0 ? (
@@ -222,7 +229,7 @@ export function FleetTraffic({ server }: { server: Server }) {
               </div>
               <ul className="fleet-traffic-rows">
                 {replicas.map((r) => (
-                  <ReplicaRow key={r.key} replica={r} onOpen={openPath} />
+                  <ReplicaRow key={r.key} replica={r} away={away} onOpen={openPath} />
                 ))}
               </ul>
             </section>
@@ -361,7 +368,7 @@ function IngressRow({ row, onOpen }: { row: IngressHere; onOpen: (domain: string
         <span className="fleet-traffic-end">
           <TryAgain retry={stale} />
         </span>
-      ) : ingress.healthy ? (
+      ) : ingress.healthy && (state.status === "healthy" || state.status === "degraded") ? (
         <span className="fleet-traffic-shares">
           <span className="traffic-meta traffic-share-line">
             <Share share={ingress.share} />
@@ -381,11 +388,31 @@ function IngressRow({ row, onOpen }: { row: IngressHere; onOpen: (domain: string
   );
 }
 
-function ReplicaRow({ replica, onOpen }: { replica: ReplicaHere; onOpen: (domain: string) => void }) {
+function ReplicaRow({
+  replica,
+  away,
+  onOpen,
+}: {
+  replica: ReplicaHere;
+  away: ServerState | undefined;
+  onOpen: (domain: string) => void;
+}) {
   const { t } = useLingui();
-  const status: Status = replica.draining ? "deploying" : replicaStatus(replica.health);
-  // A share is of requests a replica can take: one that's down or stopped takes none, which its badge says.
-  const serves = status === "healthy" || (status === "deploying" && !replica.draining);
+  const status: Status = away ? away.status : replica.draining ? "deploying" : replicaStatus(replica.health);
+  // A share is of requests a replica can take: one that's away, draining, unhealthy or stopped takes none.
+  const serves = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
+  const alone = serves && replica.alone;
+  const awayReason = away ? (away.heard ? `${away.word} · ${away.heard}` : away.word) : "";
+  const heldOut =
+    !away && !replica.draining && !serves
+      ? replica.health === HealthState.UNHEALTHY
+        ? t`Held out · failing health check`
+        : replica.health === HealthState.STARTING
+          ? t`Held out · starting`
+          : replica.health === HealthState.NOT_RUNNING
+            ? t`Not taking traffic · not running`
+            : ""
+      : "";
   const name = replica.serviceId ? (
     <Link to="/apps/$serviceId" params={{ serviceId: replica.serviceId }} className="fleet-traffic-link">
       {replica.service}
@@ -414,11 +441,15 @@ function ReplicaRow({ replica, onOpen }: { replica: ReplicaHere; onOpen: (domain
           </span>
         ))}
       </span>
-      {replica.draining || replica.alone || replica.problems.length > 0 ? (
+      {away ? (
         <div className="fleet-traffic-notes">
-          {replica.draining || replica.alone ? (
+          <span className="traffic-reason">{awayReason}</span>
+        </div>
+      ) : replica.draining || alone || heldOut || replica.problems.length > 0 ? (
+        <div className="fleet-traffic-notes">
+          {replica.draining || alone || heldOut ? (
             <span className="traffic-meta">
-              {[replica.draining ? t`Draining` : "", replica.alone ? t`Only this server reaches it` : ""]
+              {[replica.draining ? t`Draining` : "", heldOut, alone ? t`Only this server reaches it` : ""]
                 .filter(Boolean)
                 .join(" · ")}
             </span>

@@ -17,6 +17,7 @@ import { bytes, number } from "./wire.ts";
 const SEEN_WITHIN = 30_000;
 const DOMAIN = "shop.example.com";
 const HEALTHY = 4;
+const UNHEALTHY = 5;
 
 /** A field of a double. */
 function double(field: number, value: number): Buffer {
@@ -36,6 +37,7 @@ export interface FleetServer {
 interface Phase {
   replicas: FleetServer[];
   draining?: string;
+  unhealthy?: string;
 }
 
 function encodeTrafficPath(app: string, serviceId: string, ingress: FleetServer[], phase: Phase): Buffer {
@@ -51,7 +53,7 @@ function encodeTrafficPath(app: string, serviceId: string, ingress: FleetServer[
     ),
   );
   const entry = Buffer.concat([bytes(1, "cloudflare"), bytes(2, "example.com"), ...records, number(6, 60)]);
-  const serving = phase.replicas.filter((r) => r.serverId !== phase.draining);
+  const serving = phase.replicas.filter((r) => r.serverId !== phase.draining && r.serverId !== phase.unhealthy);
   const share = serving.length > 0 ? 1 / serving.length : 0;
   const ingresses = ingress.map((s) =>
     bytes(
@@ -70,16 +72,17 @@ function encodeTrafficPath(app: string, serviceId: string, ingress: FleetServer[
   );
   const replicas = phase.replicas.map((r) => {
     const draining = r.serverId === phase.draining;
+    const unhealthy = r.serverId === phase.unhealthy;
     return bytes(
       5,
       Buffer.concat([
         bytes(1, app),
         bytes(2, r.serverId ?? ""),
         bytes(3, r.serverName ?? ""),
-        number(5, HEALTHY),
+        number(5, unhealthy ? UNHEALTHY : HEALTHY),
         flag(6, draining),
-        draining ? Buffer.alloc(0) : double(7, share),
-        number(8, 1),
+        draining || unhealthy ? Buffer.alloc(0) : double(7, share),
+        flag(8, !unhealthy),
       ]),
     );
   });
@@ -276,6 +279,23 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await appReplicas.getByText("Taking traffic").first().waitFor();
     await appReplicas.getByText("Held out for new requests").waitFor();
     await appReplicas.getByText(`50% of ${DOMAIN}`).first().waitFor();
+    // E5 + F9/F18: the app page and Traffic path agree on held-out replicas and don't offer Set up private network when mesh runs.
+    step("fleet ingress: held-out replica reads the same on the app page and Traffic path (F9, F18)");
+    phase = { replicas, unhealthy: drained.serverId ?? "" };
+    await page.goto(`${origin}/apps/${service.id}`);
+    await appReplicas.getByText("Held out · failing health check").waitFor({ timeout: SEEN_WITHIN });
+    if ((await appReplicas.getByRole("button", { name: "Set up private network" }).count()) !== 0) {
+      throw new Error("Replicas offered 'Set up private network' while the private network is running");
+    }
+    await appReplicas.getByRole("button", { name: DOMAIN }).first().click();
+    const heldSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+    const heldReplicas = heldSheet.getByRole("listitem", { name: "Replicas" });
+    await heldReplicas.getByText("Held out · failing health check").waitFor({ timeout: SEEN_WITHIN });
+    if ((await heldReplicas.getByText("Its own server alone reaches it").count()) !== 0) {
+      throw new Error("Traffic path claimed 'Its own server alone reaches it' for a held-out replica");
+    }
+    await heldSheet.getByRole("button", { name: "Close" }).click();
+
     await atWidth(page, { width: 390, height: 844 });
     await run.fitsPhone(page, "App replicas traffic");
     await atWidth(page, { width: 1440, height: 900 });

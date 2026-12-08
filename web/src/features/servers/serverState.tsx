@@ -5,6 +5,7 @@ import { Connection } from "@dockwell/api";
 import { CopyButton, type Status, useUIStrings } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
+import { useMemo } from "react";
 
 import { useTimeWords } from "../../lib/time";
 import { serviceCommands } from "./commands";
@@ -99,10 +100,13 @@ export function useServerState(every = 15_000): (server: ServerStateOf) => Serve
 /** How many servers are down, or waiting for their agents, in the words of a count beside its glyph. */
 export function useServerStateCounts(): { down: (count: number) => string; waiting: (count: number) => string } {
   const strings = useUIStrings();
-  return {
-    down: (count) => strings.fleetGrid.count(count, "down"),
-    waiting: (count) => plural(count, { one: "# waiting for its agent", other: "# waiting for their agents" }),
-  };
+  return useMemo(
+    () => ({
+      down: (count) => strings.fleetGrid.count(count, "down"),
+      waiting: (count) => plural(count, { one: "# waiting for its agent", other: "# waiting for their agents" }),
+    }),
+    [strings],
+  );
 }
 
 /** A server's fix, the command to copy, where it has one. */

@@ -29,6 +29,9 @@ const RANGE_CONFLICT_DOCS = "move-what-conflicts-with-the-fleet-range";
 /** docs/fleet.md's section on putting an app on a bridge network, for its fleet address (#1060). */
 const NO_BRIDGE_DOCS = "put-the-app-on-a-bridge-network";
 
+/** docs/fleet.md's section on making an app listen on every address, for its fleet address. */
+const NOT_ANSWERING_DOCS = "make-the-app-answer-on-its-fleet-address";
+
 /** The one action beside a replica's fleet address problem. */
 export type ReplicaAction =
   | { kind: "docs"; href: string; label: string }
@@ -385,10 +388,11 @@ export function useReplicaProblem(): (
           action: docs("check-the-drain-fence", t`How to check the drain fence`),
         };
       case FleetAddressReason.NOT_ANSWERING:
-        // Opening the app is where its fix is, not the fix, so the words still say it.
+        // Opening the app is where its fix is, not the fix, so the words still say it; on the app's
+        // own page (no serviceId), fall back to the listen-address docs, as NO_BRIDGE does.
         return {
           words: t`Its fleet address doesn't answer. Make the app listen on every address, not only its Docker one`,
-          action: serviceId ? { kind: "app", serviceId } : undefined,
+          action: serviceId ? { kind: "app", serviceId } : docs(NOT_ANSWERING_DOCS, t`How to make it answer`),
         };
       case FleetAddressReason.DOCKER_ADDRESS_HELD:
         return {

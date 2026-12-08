@@ -16,6 +16,7 @@ import {
   FleetRangeConflictKind,
   HealthState,
   PlanAction,
+  Role,
   TrafficPathSchema,
   TrafficProblem,
   type WatchServersResponse,
@@ -25,6 +26,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { anApp, places, SERVER } from "../../test/apps";
+import { authState, mira } from "../../test/auth";
 import { type Api, feed, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 
@@ -232,7 +234,9 @@ describe("an app's replicas' traffic state (E5)", () => {
     expect(within(replicas).getAllByText("Taking traffic")).toHaveLength(1);
     expect(within(replicas).getByText("Not taking traffic")).toBeVisible();
     expect(within(replicas).getByText("Its own server alone reaches it")).toBeVisible();
-    await user.click(within(replicas).getByRole("button", { name: "Set up private network" }));
+    // F18: private network is already running (mesh: true), so offer Review network plan instead of Set up private network.
+    expect(within(replicas).queryByRole("button", { name: "Set up private network" })).toBeNull();
+    await user.click(within(replicas).getByRole("button", { name: "Review network plan" }));
     expect(plannedMesh).toBe(true);
     unmount();
 
@@ -300,6 +304,112 @@ describe("an app's replicas' traffic state (E5)", () => {
     expect(within(replicas2).getAllByText("Not taking traffic")).toHaveLength(2);
     expect(within(replicas2).getByText("No ingress server can reach it")).toBeVisible();
     expect(within(replicas2).getByRole("button", { name: "Move network" })).toBeVisible();
+  });
+
+  it("hides Set up private network when mesh is running and a replica has a range conflict, and drops self-referential Open app links (F18, F19)", async () => {
+    const conflictAndProblems = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [{ serverId: SERVER, serverName: "hz-1", healthy: true, share: 1 }],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 1,
+          reachable: true,
+        },
+        {
+          service: "web",
+          serverId: "srv_2",
+          serverName: "hz-2",
+          health: HealthState.HEALTHY,
+          share: 0,
+          reachable: false,
+          fleetAddressProblem: "range conflict",
+          fleetAddressReason: FleetAddressReason.RANGE_CONFLICT,
+          rangeConflict: {
+            range: "10.200.3.0/24",
+            kind: FleetRangeConflictKind.UNSPECIFIED,
+            name: "",
+          },
+        },
+        {
+          service: "web",
+          serverId: "srv_3",
+          serverName: "hz-3",
+          health: HealthState.HEALTHY,
+          share: 0,
+          reachable: false,
+          fleetAddressProblem: "not answering",
+          fleetAddressReason: FleetAddressReason.NOT_ANSWERING,
+        },
+      ],
+    });
+    const { unmount } = renderApp(
+      [hz1, hz2, hz3],
+      [SERVER, "srv_2", "srv_3"],
+      [fleetDomain("shop.example.com", [{ id: SERVER, name: "hz-1" }])],
+      { "shop.example.com": conflictAndProblems },
+    );
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText("1 of 3 taking traffic");
+    // F18: mesh is already running and both unreachable replicas have explicit problems below.
+    expect(within(replicas).queryByRole("button", { name: "Set up private network" })).toBeNull();
+    expect(within(replicas).queryByRole("button", { name: "Review network plan" })).toBeNull();
+    expect(within(replicas).getByRole("link", { name: "How to clear the conflict" })).toBeVisible();
+    // F19 & N4: already on /apps/svc_web, so NOT_ANSWERING drops the self-referential Open app link
+    // and falls back to the listen-address docs.
+    expect(within(replicas).getByText(/Its fleet address doesn't answer/)).toBeVisible();
+    expect(within(replicas).queryByRole("link", { name: "Open app" })).toBeNull();
+    expect(within(replicas).getByRole("link", { name: "How to make it answer" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("#make-the-app-answer-on-its-fleet-address"),
+    );
+    unmount();
+
+    // F19: NO_BRIDGE for a developer (cannot edit Compose) falls back to docs instead of a self-referential Open app link.
+    const noBridgePath = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [{ serverId: SERVER, serverName: "hz-1", healthy: true, share: 1 }],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 1,
+          reachable: true,
+        },
+        {
+          service: "web",
+          serverId: "srv_2",
+          serverName: "hz-2",
+          health: HealthState.HEALTHY,
+          share: 0,
+          reachable: false,
+          fleetAddressProblem: "no bridge",
+          fleetAddressReason: FleetAddressReason.NO_BRIDGE,
+        },
+      ],
+    });
+    renderApp(
+      [hz1, hz2],
+      [SERVER, "srv_2"],
+      [fleetDomain("shop.example.com", [{ id: SERVER, name: "hz-1" }])],
+      { "shop.example.com": noBridgePath },
+      { auth: { getAuthState: () => authState({ user: { ...mira, role: Role.DEVELOPER } }) } },
+    );
+    const replicasDev = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicasDev).findByText(/It's on no Docker bridge/);
+    expect(within(replicasDev).queryByRole("link", { name: "Open app" })).toBeNull();
+    expect(within(replicasDev).getByRole("link", { name: "How to put it on a bridge" })).toBeVisible();
   });
 
   it("shows draining, failing health check, local-ingress fallback, private network off, and fleet address fixes", async () => {

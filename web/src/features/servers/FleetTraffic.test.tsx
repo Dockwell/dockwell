@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
+  Connection,
   FleetAddressReason,
   FleetRangeConflictKind,
   HealthState,
@@ -295,11 +297,106 @@ describe("a server's fleet traffic", () => {
     expect(shop).not.toHaveTextContent("%");
     const api = (await within(replicas).findByRole("link", { name: "api" })).closest("li") as HTMLElement;
     expect(within(api).getByRole("button", { name: "api.example.com" })).toBeInTheDocument();
+    expect(within(api).getByText("Held out · failing health check")).toBeInTheDocument();
+    expect(api.querySelector(".dw-status")).toHaveClass("dw-tone-warning");
     expect(api).not.toHaveTextContent("%");
+    expect(api).not.toHaveTextContent("Only this server reaches it");
     // Taking no share, its name and domain keep to one line on a phone, its reason under them (#1049, G7).
     expect(shop).toHaveClass("is-idle");
     expect(api).toHaveClass("is-idle");
     expect(within(replicas).getByText("0 of 2 healthy")).toBeInTheDocument();
+  });
+
+  it("shows shared Down and Waiting states on replica rows instead of stopped/unknown or Only this server reaches it (F9)", async () => {
+    const downServer = aServer({
+      id: "srv_2",
+      name: "web-2",
+      connection: Connection.UNREACHABLE,
+      lastSeenTime: timestampFromDate(new Date(Date.now() - 4 * 60_000)),
+    });
+    const downPath = {
+      ...shopPath,
+      ingress: [
+        shopPath.ingress[0],
+        { serverId: "srv_2", serverName: "web-2", healthy: false, problem: TrafficProblem.OFFLINE },
+      ],
+      replicas: [
+        shopPath.replicas[0],
+        {
+          service: "shop",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.NOT_RUNNING,
+          share: 0,
+          reachable: false,
+        },
+      ],
+    };
+    const { unmount } = open(
+      {
+        getTrafficPath: (req) => ({
+          path: (req.domain === "shop.example.com" ? downPath : blogPath) as typeof shopPath,
+        }),
+      },
+      authState(),
+      downServer,
+    );
+    const replicasDown = await screen.findByRole("region", { name: "Replicas" });
+    const shopDown = (await within(replicasDown).findByRole("link", { name: "shop" })).closest("li") as HTMLElement;
+    expect(shopDown.querySelector(".dw-status")).toHaveClass("dw-tone-critical");
+    expect(within(shopDown).getByText(/Down · Last heard/)).toBeInTheDocument();
+    expect(shopDown).not.toHaveTextContent("Only this server reaches it");
+    expect(within(replicasDown).getByText("0 of 1 healthy")).toBeInTheDocument();
+    unmount();
+
+    const waitingServer = aServer({ id: "srv_2", name: "web-2", connection: Connection.PENDING });
+    const waitingPath = {
+      ...shopPath,
+      ingress: [
+        shopPath.ingress[0],
+        { serverId: "srv_2", serverName: "web-2", healthy: false, problem: TrafficProblem.WAITING_AGENT },
+      ],
+      replicas: [
+        shopPath.replicas[0],
+        {
+          service: "shop",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.UNKNOWN,
+          share: 0,
+          reachable: false,
+        },
+      ],
+    };
+    open(
+      {
+        getTrafficPath: (req) => ({
+          path: (req.domain === "shop.example.com" ? waitingPath : blogPath) as typeof shopPath,
+        }),
+      },
+      authState(),
+      waitingServer,
+    );
+    const replicasWait = await screen.findByRole("region", { name: "Replicas" });
+    const shopWait = (await within(replicasWait).findByRole("link", { name: "shop" })).closest("li") as HTMLElement;
+    expect(shopWait.querySelector(".dw-status")).toHaveClass("dw-tone-idle");
+    expect(within(shopWait).getByText("Waiting for its agent")).toBeInTheDocument();
+    expect(shopWait).not.toHaveTextContent("Only this server reaches it");
+  });
+
+  it("uses 代理 consistently in zh-CN for outdated agent ingress warnings (F11)", async () => {
+    await activateLocale("zh-CN");
+    try {
+      open({
+        getTrafficPath: (req) => ({
+          path: (req.domain === "blog.example.com" ? oldBlogPath : shopPath) as typeof shopPath,
+        }),
+      });
+      const ingress = await screen.findByRole("region", { name: "入口" });
+      expect(await within(ingress).findByText("这台服务器的代理已过时，因此不提供这个域名")).toBeInTheDocument();
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("says where each of two apps with one name is, and nothing where a name is its own", async () => {

@@ -5,6 +5,7 @@ import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { useMemo } from "react";
 
+import { useServerStateCounts } from "../servers/serverState";
 import type { AppState } from "./app";
 
 /** The words the app screens share, in the active locale. */
@@ -12,7 +13,7 @@ export interface AppWords {
   /** A field of a service, as a change names it, in words. */
   field(name: string): string;
   /** Where an app's record stands, in a word or two: "Deployed", "Waiting for server". How it runs is useHealthWords'. */
-  state(state: AppState): string;
+  state(state: AppState, options?: { compact?: boolean }): string;
   /** How a deployment went: "Deployed", "Failed". */
   deployment(state: DeploymentState): string;
   restart(policy: RestartPolicy): string;
@@ -21,9 +22,10 @@ export interface AppWords {
 
 export function useAppWords(): AppWords {
   const { t } = useLingui();
+  const serverCounts = useServerStateCounts();
   return useMemo<AppWords>(
     () => ({
-      state(state) {
+      state(state, options) {
         const servers = state.servers.join(", ");
         switch (state.kind) {
           case "live":
@@ -36,14 +38,31 @@ export function useAppWords(): AppWords {
             return t`Failed`;
           case "rollback-failed":
             return t`Rollback failed`;
-          case "offline":
+          case "offline": {
             // Down, or waiting for its agent, as every fleet screen says a server is (#1049).
-            return state.away === "waiting"
-              ? plural(state.servers.length, {
-                  one: `${servers} waiting for its agent`,
-                  other: `${servers} waiting for their agents`,
-                })
-              : t`${servers} down`;
+            const downList = state.downServers ?? (state.away === "waiting" ? [] : state.servers);
+            const waitingList = state.waitingServers ?? (state.away === "waiting" ? state.servers : []);
+            if (options?.compact) {
+              const parts = [
+                downList.length > 0 ? serverCounts.down(downList.length) : "",
+                waitingList.length > 0 ? serverCounts.waiting(waitingList.length) : "",
+              ].filter(Boolean);
+              if (parts.length > 0) return parts.join(" · ");
+            }
+            const downServers = downList.join(", ") || servers;
+            const waitingServers = waitingList.join(", ");
+            const waitingPart =
+              waitingList.length > 0
+                ? plural(waitingList.length, {
+                    one: `${waitingServers} waiting for its agent`,
+                    other: `${waitingServers} waiting for their agents`,
+                  })
+                : "";
+            if (downList.length > 0 && waitingList.length > 0) {
+              return `${t`${downServers} down`} · ${waitingPart}`;
+            }
+            return waitingPart || t`${downServers} down`;
+          }
           case "rolled-back":
             return t`Rolled back`;
           case "unplaced":
@@ -106,6 +125,6 @@ export function useAppWords(): AppWords {
         return protocol === Protocol.UDP ? "UDP" : "TCP";
       },
     }),
-    [t],
+    [t, serverCounts],
   );
 }

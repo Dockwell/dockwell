@@ -54,8 +54,8 @@ export interface PairState {
   word: string;
   /** The end whose server is down or waiting for its agent, in the server list's words. */
   end?: { id: string; name: string; state: ServerState } | undefined;
-  /** Set on a server's own page when this server itself is down or waiting while the peer is live. */
-  selfAway?: "down" | "waiting" | undefined;
+  /** Set on a server's own page when this server itself is down while the peer is live. */
+  selfAway?: boolean | undefined;
   /** The relay whose agent a person has to update or reconnect, for a pair the relay keeps (relay_exit_blocked). */
   relay?: { id: string; state: ServerState | undefined } | undefined;
 }
@@ -118,13 +118,12 @@ export function usePairStates(forServerId?: string): (pair: MeshPair) => PairSta
           end: { id: other.id, name: other.name, state: peerAway },
         };
       }
-      const selfState = away(forServerId);
-      if (selfState) {
+      if (away(forServerId)) {
         return {
           key: "not_connected",
           status: "unknown",
           word: "",
-          selfAway: selfState.kind === "down" ? "down" : "waiting",
+          selfAway: true,
         };
       }
     } else {
@@ -355,7 +354,7 @@ export function MeshPairs({
   const names = forServerId
     ? Math.min(24, Math.max(4, ...rows.map((row) => peerEnd(row.pair).name.length)))
     : Math.min(36, Math.max(...rows.map((row) => row.pair.from.name.length + row.pair.to.name.length + 4)));
-  const selfAwayKind = rows.find((row) => row.state.selfAway !== undefined)?.state.selfAway;
+  const selfAway = rows.some((row) => row.state.selfAway);
   return (
     <section className="mesh-pairs" aria-labelledby={headingId}>
       <div className="mesh-pairs-head">
@@ -383,13 +382,9 @@ export function MeshPairs({
           </button>
         ) : null}
       </div>
-      {selfAwayKind ? (
+      {selfAway ? (
         <p className="mesh-pairs-note">
-          {selfAwayKind === "down" ? (
-            <Trans>As last reported before this server went down.</Trans>
-          ) : (
-            <Trans>As last reported.</Trans>
-          )}
+          <Trans>As last reported before this server went down.</Trans>
         </p>
       ) : null}
       <ul
@@ -453,7 +448,7 @@ function MeshPairRow({
   const first = pair.from.name;
   const second = pair.to.name;
   const other = forServerId ? (pair.from.id === forServerId ? pair.to : pair.from) : undefined;
-  const selfAway = state.selfAway !== undefined;
+  const selfAway = state.selfAway === true;
   const planned = path(peer.plannedPath);
   const note = selfAway ? null : state.end !== undefined ? (
     other ? (
@@ -499,9 +494,12 @@ function MeshPairRow({
             )}
           </span>
         </button>
-        <span className="mesh-pair-path" title={relay ? `${path(peer.path)} · ${t`via ${relay}`}` : undefined}>
-          {peer.path ? path(peer.path) : null}
-          {relay ? <span className="mesh-pair-via"> {t`via ${relay}`}</span> : null}
+        <span
+          className="mesh-pair-path"
+          title={relay && state.key !== "waiting" ? `${path(peer.path)} · ${t`via ${relay}`}` : undefined}
+        >
+          {peer.path && state.key !== "waiting" ? path(peer.path) : null}
+          {relay && state.key !== "waiting" ? <span className="mesh-pair-via"> {t`via ${relay}`}</span> : null}
         </span>
         {!selfAway ? (
           <StatusBadge status={state.status} label={state.word} labelIsState className="mesh-pair-state" />

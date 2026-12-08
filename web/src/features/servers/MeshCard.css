@@ -315,6 +315,12 @@ details[open] > summary > .mesh-chevron,
   white-space: nowrap;
 }
 
+.mesh-pair-row[data-state="down"] .mesh-pair-path,
+.mesh-pair-row[data-state="waiting"] .mesh-pair-path,
+.mesh-pair-row[data-self-away="true"] .mesh-pair-path {
+  color: var(--ink-muted);
+}
+
 .mesh-pair-via,
 .mesh-pair-note {
   color: var(--ink-muted);
@@ -385,14 +391,15 @@ details[open] > summary > .mesh-chevron,
   color: var(--ink-muted);
 }
 
-/* Where the list is narrow, as in a 1024 px window with an action beside, what happened goes under the path and state. */
+/* Where the list is narrow, as in a 1024 px window with an action beside, what happened goes under the peer name, aligned with why and facts. */
 @container mesh-pairs (max-width: 52rem) {
   .mesh-pair-head {
     grid-template-columns: max-content minmax(0, 11rem) minmax(0, 1fr);
   }
 
   .mesh-pair-note {
-    grid-column: 2 / -1;
+    grid-column: 1 / -1;
+    padding-inline-start: calc(14px + var(--space-3));
   }
 }
 
@@ -476,6 +483,7 @@ details[open] > summary > .mesh-chevron,
 
   .mesh-pair-note {
     grid-column: 2 / -1;
+    padding-inline-start: 0;
   }
 
   /* A term over its value, so neither wraps in a column a third of a phone wide. */

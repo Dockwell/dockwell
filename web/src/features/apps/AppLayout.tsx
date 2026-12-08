@@ -265,6 +265,11 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
     state.kind === "rolled-back" &&
     revisions?.find((r) => r.change?.id === service.rolledBackChangeId)?.build?.state === BuildState.CANCELLED;
   const recordWord = cancelled ? t`Build cancelled` : recordSaysMore(state) ? words.state(state) : "";
+  const phoneRecordWord = cancelled
+    ? t`Build cancelled`
+    : recordSaysMore(state)
+      ? words.state(state, state.kind === "offline" ? { compact: true } : undefined)
+      : "";
   const moving = isMoving(state);
   // Nothing changes what can't be read, which the overview says.
   const changeable = state.kind !== "unreadable";
@@ -601,7 +606,12 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
             phoneAction: <LogsSearchAction opens={searchButton} />,
           }
         : {})}
-      phoneSub={[revision, runsWord, recordWord, phone && !onLogs ? runsOn || shortImage(image) : ""]
+      phoneSub={[
+        revision,
+        runsWord,
+        phoneRecordWord,
+        phone && !onLogs && state.kind !== "offline" ? runsOn || shortImage(image) : "",
+      ]
         .filter(Boolean)
         .join(" · ")}
       status={reconnecting ? <Reconnecting /> : undefined}

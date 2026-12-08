@@ -60,6 +60,7 @@ export function LossPolicyControls({
     <div className="loss-policy-controls">
       <SelectField
         label={t`When a server is lost`}
+        size="sm"
         value={want.policy}
         onChange={(e) => {
           const policy = e.currentTarget.value;
@@ -75,6 +76,7 @@ export function LossPolicyControls({
         <TextField
           type="number"
           min={2}
+          size="sm"
           label={t`Wait (minutes)`}
           value={want.minutes}
           onChange={(e) => setSettings({ ...want, minutes: e.currentTarget.value })}
@@ -100,13 +102,14 @@ export function RebalanceButton({
   const transport = useTransport();
   const client = useMemo(() => createClient(ChangeService, transport), [transport]);
   const sheet = useChangeSheet();
-  const { t } = useLingui();
   const [source, destination] = servers;
   if (!may.allowed || !source || !destination) return null;
   return (
-    <div className="loss-policy-controls">
+    <div className="loss-policy-rebalance">
       <span className="loss-policy-sentence">
-        {t`Move one replica from ${source} to the preferred server ${destination}`}
+        <Trans>
+          Move one replica from <code>{source}</code> to the preferred server <code>{destination}</code>
+        </Trans>
       </span>
       <Button
         size="sm"

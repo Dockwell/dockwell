@@ -232,6 +232,33 @@ describe("each server's row (#1049)", () => {
       await activateLocale("en");
     }
   });
+
+  it("sets server names in monospace code inside the rebalance row and separates field/rebalance rows (F20)", async () => {
+    const longSource = "ip-198-51-100-42.eu-central-1.compute.internal";
+    const longDest = "ip-203-0-113-88.ap-northeast-1.compute.internal";
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: (req) => ({
+            ...placement(req),
+            canReschedule: true,
+            rebalanceServers: [longSource, longDest],
+          }),
+        },
+        hz1,
+        hz2,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("button", { name: "Review recovery policy" })).toBeVisible();
+    expect(panel.querySelector(".loss-policy-controls")).not.toBeNull();
+    const rebalance = panel.querySelector(".loss-policy-rebalance") as HTMLElement;
+    expect(rebalance).not.toBeNull();
+    expect(within(rebalance).getByText(longSource, { selector: "code" })).toBeVisible();
+    expect(within(rebalance).getByText(longDest, { selector: "code" })).toBeVisible();
+    expect(within(rebalance).getByRole("button", { name: "Rebalance" })).toBeVisible();
+  });
 });
 
 function fail(): never {
