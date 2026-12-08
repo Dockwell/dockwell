@@ -768,6 +768,9 @@ message CatalogInstall {
   // True while it's held: its routes answer that it isn't open yet, and its ports
   // listen on the server alone, until its owner is made or a person opens it.
   bool held = 14;
+  // The plan to restore this install's original catalog source. Present with an
+  // empty ID when the install took a Dockwell release and now follows that catalog.
+  optional string origin_repair_change = 70;
 }
 
 // CatalogOwner is the owner's account in an install, as Dockwell makes it.

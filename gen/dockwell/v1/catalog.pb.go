@@ -1447,9 +1447,12 @@ type CatalogInstall struct {
 	Owner *CatalogOwner `protobuf:"bytes,13,opt,name=owner,proto3" json:"owner,omitempty"`
 	// True while it's held: its routes answer that it isn't open yet, and its ports
 	// listen on the server alone, until its owner is made or a person opens it.
-	Held          bool `protobuf:"varint,14,opt,name=held,proto3" json:"held,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Held bool `protobuf:"varint,14,opt,name=held,proto3" json:"held,omitempty"`
+	// The plan to restore this install's original catalog source. Present with an
+	// empty ID when the install took a Dockwell release and now follows that catalog.
+	OriginRepairChange *string `protobuf:"bytes,70,opt,name=origin_repair_change,json=originRepairChange,proto3,oneof" json:"origin_repair_change,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *CatalogInstall) Reset() {
@@ -1578,6 +1581,13 @@ func (x *CatalogInstall) GetHeld() bool {
 		return x.Held
 	}
 	return false
+}
+
+func (x *CatalogInstall) GetOriginRepairChange() string {
+	if x != nil && x.OriginRepairChange != nil {
+		return *x.OriginRepairChange
+	}
+	return ""
 }
 
 // CatalogOwner is the owner's account in an install, as Dockwell makes it.
@@ -4811,7 +4821,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x1c\n" +
 	"\x1aListCatalogInstallsRequest\"V\n" +
 	"\x1bListCatalogInstallsResponse\x127\n" +
-	"\binstalls\x18\x01 \x03(\v2\x1b.dockwell.v1.CatalogInstallR\binstalls\"\x88\x05\n" +
+	"\binstalls\x18\x01 \x03(\v2\x1b.dockwell.v1.CatalogInstallR\binstalls\"\xd8\x05\n" +
 	"\x0eCatalogInstall\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x18\n" +
@@ -4831,10 +4841,12 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\aaddress\x18\v \x01(\tR\aaddress\x12!\n" +
 	"\faddress_kept\x18\f \x03(\tR\vaddressKept\x12/\n" +
 	"\x05owner\x18\r \x01(\v2\x19.dockwell.v1.CatalogOwnerR\x05owner\x12\x12\n" +
-	"\x04held\x18\x0e \x01(\bR\x04held\x1a=\n" +
+	"\x04held\x18\x0e \x01(\bR\x04held\x125\n" +
+	"\x14origin_repair_change\x18F \x01(\tH\x00R\x12originRepairChange\x88\x01\x01\x1a=\n" +
 	"\x0fCompanionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\xd6\x01\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01B\x17\n" +
+	"\x15_origin_repair_change\"\xd6\x01\n" +
 	"\fCatalogOwner\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x12\n" +
 	"\x04user\x18\x02 \x01(\tR\x04user\x124\n" +
@@ -5361,6 +5373,7 @@ func file_dockwell_v1_catalog_proto_init() {
 	file_dockwell_v1_backup_proto_init()
 	file_dockwell_v1_change_proto_init()
 	file_dockwell_v1_options_proto_init()
+	file_dockwell_v1_catalog_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

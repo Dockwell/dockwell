@@ -12,6 +12,7 @@ import { RouterButtonLink } from "../../lib/links";
 import { environmentOf } from "../apps/app";
 import { useUpgrade } from "../apps/upgrade";
 import { useServices } from "../apps/useServices";
+import { useChangeSheet } from "../changes/ChangeSheet";
 import { SignInCard, useInstallFacts } from "./access";
 import { type CardRow, CardRows } from "./CardRows";
 import { useCompanionRows } from "./Companions";
@@ -29,6 +30,7 @@ import "./Catalog.css";
  */
 export function InstalledPanel({ service }: { service: ServiceInfo }) {
   const { t } = useLingui();
+  const sheet = useChangeSheet();
   const environment = environmentOf(service);
   const install = installIn(useInstalls().data?.installs ?? [], environment);
   const id = install?.pin?.entry ?? "";
@@ -59,11 +61,21 @@ export function InstalledPanel({ service }: { service: ServiceInfo }) {
   const notes = facts.filter((f) => !f.label);
   const owner = ownerStatus(install);
   const heldHere = owner === "held" && service.id === install.webServiceId;
+  const repair = install.originRepairChange;
   const rows: CardRow[] = [
     {
       key: "installed",
       label: <Trans context="catalog card">Installed</Trans>,
-      value: install.upgrade ? (
+      value: repair ? (
+        <>
+          <code>
+            {name} {version}
+          </code>{" "}
+          <span className="card-row-quiet">
+            <Trans>· recorded under Dockwell’s catalog</Trans>
+          </span>
+        </>
+      ) : install.upgrade ? (
         <>
           <code>
             {name} {version}
@@ -87,7 +99,11 @@ export function InstalledPanel({ service }: { service: ServiceInfo }) {
           {name} {version}
         </code>
       ),
-      action: unavailable ? undefined : install.upgrade ? (
+      action: repair ? (
+        <Button variant="primary" size="sm" onClick={() => sheet.open({ kind: "change", id: repair })}>
+          <Trans>Review plan</Trans>
+        </Button>
+      ) : unavailable ? undefined : install.upgrade ? (
         <Button variant="primary" size="sm" onClick={upgrade} {...mayUpgrade.off}>
           {next === version ? <Trans>Review the change</Trans> : <Trans>Upgrade to {next}</Trans>}
         </Button>
@@ -97,6 +113,15 @@ export function InstalledPanel({ service }: { service: ServiceInfo }) {
         </RouterButtonLink>
       ) : undefined,
     },
+    ...(repair === ""
+      ? [
+          {
+            key: "catalog-source",
+            label: <Trans>Catalog source</Trans>,
+            value: <Trans>Updates come from Dockwell’s catalog</Trans>,
+          },
+        ]
+      : []),
     ...facts.flatMap((f) =>
       f.label
         ? [

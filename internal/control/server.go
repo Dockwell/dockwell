@@ -1600,6 +1600,13 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	if s.connectionChecks != nil && !s.manualConnectionChecks {
 		api.Go(func() { s.connectionChecks.Run(apiCtx) })
 	}
+	if s.catalogs != nil {
+		api.Go(func() {
+			if err := s.catalogs.PlanPinRepairs(apiCtx); err != nil && apiCtx.Err() == nil {
+				s.logger.WarnContext(apiCtx, "Could not finish checking catalog pins. Check the control plane store before restarting Dockwell", slog.String("error", err.Error()))
+			}
+		})
+	}
 	// Installs from before Dockwell showed an app's plain values show them, once its
 	// servers' agents are back (ADR 0081).
 	if s.catalogs != nil && s.connected != nil {

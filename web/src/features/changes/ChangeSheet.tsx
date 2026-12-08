@@ -639,11 +639,16 @@ function ChangeSheet({
     return () => abort.abort();
   }, [transport, id, moving]);
 
-  // Once a change applies, or fails partway, what the command bar and Activity
-  // read about resources and changes may be out of date.
+  // A finished change may have changed resources. Discarding a stored catalog
+  // repair also removes the offer from the app's card.
   const state = change?.state;
   useEffect(() => {
     if (state === ChangeState.APPLIED || state === ChangeState.FAILED) refreshAfter(queryClient);
+    if (state === ChangeState.DISCARDED) {
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({ schema: CatalogService.method.listCatalogInstalls, cardinality: undefined }),
+      });
+    }
   }, [state, queryClient]);
 
   // "Another change is applying this" stops being true without anyone saying so,

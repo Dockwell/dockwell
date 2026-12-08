@@ -35,9 +35,6 @@ func pinnedApart(pin *resourcev1.CatalogPin, service string, engine catalogv1.En
 	return kept, !kept && len(pin.GetFile()) > 0
 }
 
-// databaseEntries are Dockwell's entries that install a database of its own.
-var databaseEntries = map[string]bool{"postgres": true, "mysql": true, "mariadb": true, "redis": true, "valkey": true, "mongo": true, "clickhouse": true}
-
 // Candidates are the database servers Dockwell runs, as ways to meet an app's need
 // (ADR 0084): each with its engine, the version it says of itself where a reading
 // says it, its server, what its reading lists, the projects whose apps link to it
@@ -107,7 +104,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 			pin := p.pin
 			ownCatalog := pin.GetCatalog() == "" || snapshot.IsSource(pin.GetRepository(), pin.GetPath())
 			entry := pin.GetEntry()
-			c.OwnCatalogDatabase = ownCatalog && databaseEntries[entry]
+			c.OwnCatalogDatabase = ownCatalog && catalog.StandaloneDatabase(entry)
 			if entry != "" && !c.OwnCatalogDatabase {
 				kept, pinnable := pinnedApart(pin, p.ref.Name, c.Engine)
 				if !kept {
