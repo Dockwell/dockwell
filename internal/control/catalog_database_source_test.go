@@ -128,6 +128,13 @@ func TestAStandaloneDatabaseComesFromDockwellsCatalog(t *testing.T) {
 	if got := options["single-db"].GetBlockingCatalog(); got != label {
 		t.Errorf("the single-service database's blocking catalog is %q, want %q", got, label)
 	}
+	if option := options["single-db"]; option.GetDatabaseBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_THIRD_PARTY_CATALOG {
+		t.Errorf("the single-service database's structured reason is %v", option)
+	}
+	if option := options["bundled-db"]; option.GetDatabaseBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWNED_BY_INSTALL ||
+		option.GetBlockingApp() != "postgres" || option.GetBlockingRelease() != 0 {
+		t.Errorf("the bundled database's structured reason is %v", option)
+	}
 	for _, project := range []string{"official-db", "built-in-db"} {
 		if !options[project].GetOwnCatalogDatabase() {
 			t.Errorf("%s did not get marked as a database from Dockwell's own catalog", project)

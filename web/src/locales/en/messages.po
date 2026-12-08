@@ -11549,6 +11549,9 @@ msgstr "App you open"
 msgid "Architecture not known yet"
 msgstr "Architecture not known yet"
 
+msgid "Asks no one for a password, so every app on it is its administrator"
+msgstr "Asks no one for a password, so every app on it is its administrator"
+
 #. placeholder {0}: rule.min
 msgid "At least {0} characters"
 msgstr "At least {0} characters"
@@ -11566,14 +11569,14 @@ msgstr "Change {what}"
 msgid "Check Dockwell's own catalog"
 msgstr "Check Dockwell's own catalog"
 
-msgid "Choose a database from Dockwell's own catalog."
-msgstr "Choose a database from Dockwell's own catalog."
-
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "Choose its {unmetWord} to review the plan"
 
 msgid "Copy {label}"
 msgstr "Copy {label}"
+
+msgid "Dockwell can't make an app its own user on {name} yet"
+msgstr "Dockwell can't make an app its own user on {name} yet"
 
 msgid "Each app has a user of its own"
 msgstr "Each app has a user of its own"
@@ -11622,8 +11625,17 @@ msgstr "Install {engine}"
 msgid "Its apps can read and change each other's data"
 msgstr "Its apps can read and change each other's data"
 
+msgid "Its apps keep to their own keys, and this one keeps no prefix: sharing it takes a role in each of their projects"
+msgstr "Its apps keep to their own keys, and this one keeps no prefix: sharing it takes a role in each of their projects"
+
 msgid "Its apps keep to their own keys, and this one keeps no prefix: {apps} and it could read and change each other's data"
 msgstr "Its apps keep to their own keys, and this one keeps no prefix: {apps} and it could read and change each other's data"
+
+msgid "Its server isn't connected"
+msgstr "Its server isn't connected"
+
+msgid "Its server's agent is out of date"
+msgstr "Its server's agent is out of date"
 
 msgid "Its site"
 msgstr "Its site"
@@ -11652,21 +11664,48 @@ msgstr "Nothing here can make one yet"
 msgid "Open {app}"
 msgstr "Open {app}"
 
+msgid "Part of {blockingApp}'s install, whose upgrades would change it"
+msgstr "Part of {blockingApp}'s install, whose upgrades would change it"
+
+msgid "Part of {blockingApp}'s install. Its upgrade can't run on the servers it uses"
+msgstr "Part of {blockingApp}'s install. Its upgrade can't run on the servers it uses"
+
+msgid "Part of {blockingApp}'s install. Its upgrade runs only on {architectures}"
+msgstr "Part of {blockingApp}'s install. Its upgrade runs only on {architectures}"
+
 msgid "Public"
 msgstr "Public"
 
 msgid "Reading the sources"
 msgstr "Reading the sources"
 
+msgid "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
+msgstr "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
+
+msgid "Redis {version} keeps one password, so an app can't have a user of its own on it"
+msgstr "Redis {version} keeps one password, so an app can't have a user of its own on it"
+
 #. placeholder {0}: inSentence(words.restart(restartOf(part)))
 msgid "Restarts {0}"
 msgstr "Restarts {0}"
+
+msgid "Runs on another server"
+msgstr "Runs on another server"
+
+msgid "Runs on more than one server"
+msgstr "Runs on more than one server"
 
 msgid "Runs on {archList} alone, and none of your servers is {archList}."
 msgstr "Runs on {archList} alone, and none of your servers is {archList}."
 
 msgid "Runs on {archList} alone."
 msgstr "Runs on {archList} alone."
+
+msgid "Runs without access control, so every app on it reaches every other's data"
+msgstr "Runs without access control, so every app on it reaches every other's data"
+
+msgid "Server updates"
+msgstr "Server updates"
 
 msgid "Set my own"
 msgstr "Set my own"
@@ -11699,11 +11738,17 @@ msgstr "Take away the space at its start or end."
 msgid "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 msgstr "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 
+msgid "This database can't be shared"
+msgstr "This database can't be shared"
+
 msgid "Upgrade {upgraded}"
 msgstr "Upgrade {upgraded}"
 
 msgid "Upgrades from the catalog {source} can change this database."
 msgstr "Upgrades from the catalog {source} can change this database."
+
+msgid "Upgrades from the catalog {source} can change this database. Choose a database from Dockwell's own catalog."
+msgstr "Upgrades from the catalog {source} can change this database. Choose a database from Dockwell's own catalog."
 
 msgid "Use a generated {label}"
 msgstr "Use a generated {label}"
@@ -11741,6 +11786,9 @@ msgstr "capability"
 msgid "group"
 msgstr "group"
 
+msgid "or"
+msgstr "or"
+
 msgid "reaches"
 msgstr "reaches"
 
@@ -11771,6 +11819,18 @@ msgstr "{0} · Not tested by Dockwell"
 
 msgid "{app} is under the {license} licence."
 msgstr "{app} is under the {license} licence."
+
+msgid "{app} sends a password alone, so it would sign in as the server's administrator"
+msgstr "{app} sends a password alone, so it would sign in as the server's administrator"
+
+msgid "{app} takes {accepted}"
+msgstr "{app} takes {accepted}"
+
+msgid "{blockingApp} signs in to it as its administrator"
+msgstr "{blockingApp} signs in to it as its administrator"
+
+msgid "{blockingApp}'s release {blockingRelease} keeps it in its own install"
+msgstr "{blockingApp}'s release {blockingRelease} keeps it in its own install"
 
 msgid "{cpus} vCPU"
 msgstr "{cpus} vCPU"
@@ -13346,9 +13406,6 @@ msgstr "Verified from {0}."
 #. placeholder {0}: wait.sshAccount
 msgid "Waiting for the test command for {0} on port {port}."
 msgstr "Waiting for the test command for {0} on port {port}."
-
-msgid "or"
-msgstr "or"
 
 msgid "{name} is down, so it puts back its firewall when its time runs out."
 msgstr "{name} is down, so it puts back its firewall when its time runs out."
@@ -18802,6 +18859,9 @@ msgstr "{count, plural, one {# database runs in a container Dockwell didn't make
 
 msgid "{engine} on {server}"
 msgstr "{engine} on {server}"
+
+msgid "{engine}, {when}"
+msgstr "{engine}, {when}"
 
 msgid "{failedAt}, which failed: {failedWhy}"
 msgstr "{failedAt}, which failed: {failedWhy}"
@@ -27057,9 +27117,6 @@ msgstr "Public IPv6"
 msgid "Reachable"
 msgstr "Reachable"
 
-msgid "Runs on another server"
-msgstr "Runs on another server"
-
 msgid "Runs on this server"
 msgstr "Runs on this server"
 
@@ -30620,9 +30677,6 @@ msgstr "It printed nothing."
 
 msgid "It runs on its schedule all the same, and its runs show here once the server is back."
 msgstr "It runs on its schedule all the same, and its runs show here once the server is back."
-
-msgid "Its server isn't connected"
-msgstr "Its server isn't connected"
 
 msgid "Last output"
 msgstr "Last output"

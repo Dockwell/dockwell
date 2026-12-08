@@ -11549,6 +11549,9 @@ msgstr "你打开的应用"
 msgid "Architecture not known yet"
 msgstr "尚不知道架构"
 
+msgid "Asks no one for a password, so every app on it is its administrator"
+msgstr "此数据库不要求密码，所有应用都拥有管理员权限"
+
 #. placeholder {0}: rule.min
 msgid "At least {0} characters"
 msgstr "至少 {0} 个字符"
@@ -11561,19 +11564,19 @@ msgid "Back to {app}"
 msgstr "返回 {app}"
 
 msgid "Change {what}"
-msgstr "更改{what}"
+msgstr "更改 {what}"
 
 msgid "Check Dockwell's own catalog"
 msgstr "检查 Dockwell 自带的应用目录"
-
-msgid "Choose a database from Dockwell's own catalog."
-msgstr "请选择 Dockwell 自带的应用目录中的数据库。"
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "选择它的 {unmetWord} 后即可审查计划"
 
 msgid "Copy {label}"
 msgstr "复制 {label}"
+
+msgid "Dockwell can't make an app its own user on {name} yet"
+msgstr "Dockwell 暂时无法在 {name} 上为应用创建专用用户"
 
 msgid "Each app has a user of its own"
 msgstr "每个应用都有自己的用户"
@@ -11622,8 +11625,17 @@ msgstr "安装 {engine}"
 msgid "Its apps can read and change each other's data"
 msgstr "其上的应用可以读取和修改彼此的数据"
 
+msgid "Its apps keep to their own keys, and this one keeps no prefix: sharing it takes a role in each of their projects"
+msgstr "现有应用使用各自的键前缀，而此应用不使用前缀。要共享此数据库，你须在这些应用的每个项目中拥有相应角色"
+
 msgid "Its apps keep to their own keys, and this one keeps no prefix: {apps} and it could read and change each other's data"
 msgstr "其上的应用只使用自己的键，而此应用没有前缀：{apps} 与它将可以读取和修改彼此的数据"
+
+msgid "Its server isn't connected"
+msgstr "它的服务器未连接"
+
+msgid "Its server's agent is out of date"
+msgstr "其服务器上的代理版本过旧"
 
 msgid "Its site"
 msgstr "官网"
@@ -11652,21 +11664,48 @@ msgstr "这里还无法创建"
 msgid "Open {app}"
 msgstr "打开 {app}"
 
+msgid "Part of {blockingApp}'s install, whose upgrades would change it"
+msgstr "此数据库属于 {blockingApp} 的安装，升级该应用时会改动此数据库"
+
+msgid "Part of {blockingApp}'s install. Its upgrade can't run on the servers it uses"
+msgstr "此数据库属于 {blockingApp} 的安装，而新版应用无法在当前服务器上运行"
+
+msgid "Part of {blockingApp}'s install. Its upgrade runs only on {architectures}"
+msgstr "此数据库属于 {blockingApp} 的安装，新版应用仅支持 {architectures}"
+
 msgid "Public"
 msgstr "公开"
 
 msgid "Reading the sources"
 msgstr "正在读取来源"
 
+msgid "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
+msgstr "Redis {version} 无法限制频道访问，应用可读取彼此的消息。需使用 6.2 或更高版本"
+
+msgid "Redis {version} keeps one password, so an app can't have a user of its own on it"
+msgstr "Redis {version} 只使用一个密码，无法为应用创建专用用户"
+
 #. placeholder {0}: inSentence(words.restart(restartOf(part)))
 msgid "Restarts {0}"
 msgstr "重启：{0}"
+
+msgid "Runs on another server"
+msgstr "运行在另一台服务器上"
+
+msgid "Runs on more than one server"
+msgstr "运行在多台服务器上"
 
 msgid "Runs on {archList} alone, and none of your servers is {archList}."
 msgstr "只能在 {archList} 上运行，而你的服务器都不是 {archList}。"
 
 msgid "Runs on {archList} alone."
 msgstr "只能在 {archList} 上运行。"
+
+msgid "Runs without access control, so every app on it reaches every other's data"
+msgstr "此数据库没有访问控制，应用可访问彼此的数据"
+
+msgid "Server updates"
+msgstr "服务器更新"
 
 msgid "Set my own"
 msgstr "自己设置"
@@ -11699,11 +11738,17 @@ msgstr "请去掉开头或结尾的空格。"
 msgid "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 msgstr "此应用只能在 {archList} 上运行，而 {onlyName} 是 {onlyUnfit}。"
 
+msgid "This database can't be shared"
+msgstr "此数据库无法共享"
+
 msgid "Upgrade {upgraded}"
 msgstr "升级 {upgraded}"
 
 msgid "Upgrades from the catalog {source} can change this database."
 msgstr "来自 {source} 应用目录的升级可能会改动此数据库。"
+
+msgid "Upgrades from the catalog {source} can change this database. Choose a database from Dockwell's own catalog."
+msgstr "来自 {source} 应用目录的升级可能会改动此数据库。请选择 Dockwell 自带的应用目录中的数据库。"
 
 msgid "Use a generated {label}"
 msgstr "改用生成的 {label}"
@@ -11741,6 +11786,9 @@ msgstr "能力"
 msgid "group"
 msgstr "用户组"
 
+msgid "or"
+msgstr "或"
+
 msgid "reaches"
 msgstr "可访问"
 
@@ -11771,6 +11819,18 @@ msgstr "{0} · 未经 Dockwell 测试"
 
 msgid "{app} is under the {license} licence."
 msgstr "{app} 采用 {license} 许可证。"
+
+msgid "{app} sends a password alone, so it would sign in as the server's administrator"
+msgstr "{app} 只提供密码，会以服务器管理员身份登录"
+
+msgid "{app} takes {accepted}"
+msgstr "{app} 需要 {accepted}"
+
+msgid "{blockingApp} signs in to it as its administrator"
+msgstr "{blockingApp} 以管理员身份登录此数据库"
+
+msgid "{blockingApp}'s release {blockingRelease} keeps it in its own install"
+msgstr "此数据库由 {blockingApp} 的第 {blockingRelease} 个发行版随应用安装"
 
 msgid "{cpus} vCPU"
 msgstr "{cpus} 个 vCPU"
@@ -13346,9 +13406,6 @@ msgstr "已验证来自 {0} 的登录。"
 #. placeholder {0}: wait.sshAccount
 msgid "Waiting for the test command for {0} on port {port}."
 msgstr "正在等待 {0} 在端口 {port} 上的测试命令。"
-
-msgid "or"
-msgstr "或"
 
 msgid "{name} is down, so it puts back its firewall when its time runs out."
 msgstr "{name} 已宕机，所以时间到后它会自行恢复防火墙。"
@@ -18802,6 +18859,9 @@ msgstr "{count, plural, other {# 个数据库运行在非 Dockwell 创建的容�
 
 msgid "{engine} on {server}"
 msgstr "{server} 上的 {engine}"
+
+msgid "{engine}, {when}"
+msgstr "{engine}，{when}"
 
 msgid "{failedAt}, which failed: {failedWhy}"
 msgstr "{failedAt}，失败：{failedWhy}"
@@ -27057,9 +27117,6 @@ msgstr "公网 IPv6"
 msgid "Reachable"
 msgstr "可访问"
 
-msgid "Runs on another server"
-msgstr "运行在另一台服务器上"
-
 msgid "Runs on this server"
 msgstr "运行在这台服务器上"
 
@@ -30620,9 +30677,6 @@ msgstr "没有任何输出。"
 
 msgid "It runs on its schedule all the same, and its runs show here once the server is back."
 msgstr "它仍会按计划运行，服务器重新连接后，运行记录会显示在这里。"
-
-msgid "Its server isn't connected"
-msgstr "它的服务器未连接"
 
 msgid "Last output"
 msgstr "最近输出"

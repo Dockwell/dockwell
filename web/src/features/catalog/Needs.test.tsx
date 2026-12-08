@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { clone, create } from "@bufbuild/protobuf";
 import {
+  CatalogDatabaseBlock,
   CatalogNeedOptionSchema,
   CatalogSourceInfoSchema,
   ChangeSchema,
   ChangeState,
   CloudflareName,
+  Connection,
   Engine,
   EntrySchema,
   Feature,
@@ -241,6 +245,8 @@ const administered = create(CatalogNeedOptionSchema, {
   environment: "production",
   service: "db",
   why: "nextcloud signs in to it as its administrator",
+  databaseBlock: CatalogDatabaseBlock.EXTERNAL_ADMINISTRATOR,
+  blockingApp: "nextcloud",
 });
 const storeDatabase = create(CatalogNeedOptionSchema, {
   ...sharedDB,
@@ -248,11 +254,197 @@ const storeDatabase = create(CatalogNeedOptionSchema, {
   project: "store-db",
   serviceId: "svc_store_db",
   why: "This database can't be shared.",
+  databaseBlock: CatalogDatabaseBlock.THIRD_PARTY_CATALOG,
   blockingCatalog: "dockwell (github.com/acme/apps)",
 });
 const storeSource = create(CatalogSourceInfoSchema, { name: "dockwell", also: ["mariadb"] });
 
 describe("A server you run, shared because you pick it", () => {
+  it("offers the engine's catalog entry when every database is refused and none can be made", async () => {
+    const mysql = create(EntrySchema, { id: "mysql", name: "MySQL", category: "databases" });
+    renderAt(
+      "/catalog/wordpress/install",
+      api([administered], { listCatalogEntries: () => ({ entries: [wordpress, mysql] }) }),
+    );
+    const picker = await screen.findByRole("group", { name: "Database" });
+    expect(picker).toHaveTextContent("Nothing here can make one yet");
+    expect(within(picker).getByRole("radio", { name: "db in cloud" })).toBeDisabled();
+    expect(await within(picker).findByRole("link", { name: "MySQL in the catalog" })).toHaveAttribute(
+      "href",
+      "/catalog/mysql",
+    );
+  });
+
+  it.each([
+    { version: "0.11.0", action: "Upgrade agent", href: "/fleet-actions?servers=srv_old&action=upgrade" },
+    { version: "0.11.0-dev", action: "Server updates", href: "/servers/srv_old/updates" },
+  ])("offers $action for the older agent hosting a refused database", async ({ version, action, href }) => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_local", name: "hz-1" })),
+      changed(aServer({ id: "srv_old", name: "web-2", agentBuild: { version: "0.10.0" } })),
+      snapshotComplete,
+    );
+    const blocked = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      why: "Its server's agent needs updating first",
+      servers: ["web-2"],
+      databaseBlock: CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED,
+    });
+    renderAt("/catalog/wordpress/install", {
+      ...api([blocked]),
+      servers: { watchServers: watch.stream },
+      system: { getVersion: () => ({ build: { version } }) },
+    });
+    const picker = await screen.findByRole("group", { name: "Database" });
+    expect(within(picker).getByRole("radio", { name: "db in data" })).toHaveAccessibleDescription(
+      "Its server's agent is out of date",
+    );
+    expect(await within(picker).findByRole("link", { name: action })).toHaveAttribute("href", href);
+  });
+
+  it.each([
+    { connection: Connection.UNREACHABLE, reason: "web-2 is down", action: "Copy the restart command" },
+    { connection: Connection.PENDING, reason: "web-2 is waiting for its agent", action: "Copy the start command" },
+  ])("uses the shared server state and $action for a disconnected database", async ({ connection, reason, action }) => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_old", name: "web-2", connection, agentBuild: { version: "0.10.0" } })),
+      snapshotComplete,
+    );
+    const blocked = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      why: "Its server isn't connected",
+      servers: ["web-2"],
+      databaseBlock: CatalogDatabaseBlock.SERVER_NOT_CONNECTED,
+    });
+    renderAt("/catalog/wordpress/install", {
+      ...api([blocked]),
+      servers: { watchServers: watch.stream },
+      system: { getVersion: () => ({ build: { version: "0.11.0" } }) },
+    });
+    const picker = await screen.findByRole("group", { name: "Database" });
+    expect(await within(picker).findByRole("button", { name: action })).toBeEnabled();
+    expect(within(picker).getByRole("radio", { name: "db in data" })).toHaveAccessibleDescription(reason);
+    expect(within(picker).queryByRole("link", { name: /Upgrade agent|Server updates/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps Upgrade agent visible and disabled while the install plan is being requested", async () => {
+    const user = userEvent.setup();
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_old", name: "web-2", agentBuild: { version: "0.10.0" } })), snapshotComplete);
+    const blocked = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      why: "Its server's agent needs updating first",
+      servers: ["web-2"],
+      databaseBlock: CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED,
+    });
+    const change = create(ChangeSchema, { id: "chg_wp", summary: "Install WordPress", state: ChangeState.PLANNED });
+    let finish!: (res: { change: typeof change }) => void;
+    const pending = new Promise<{ change: typeof change }>((resolve) => {
+      finish = resolve;
+    });
+    const install = vi.fn(() => pending);
+    renderAt("/catalog/wordpress/install", {
+      ...api([ownMariaDB, blocked], { installCatalogEntry: install }),
+      servers: { watchServers: watch.stream },
+      system: { getVersion: () => ({ build: { version: "0.11.0" } }) },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    await user.click(await within(sheet).findByRole("button", { name: "Change database" }));
+    expect(await within(sheet).findByRole("link", { name: "Upgrade agent" })).toHaveAttribute("href");
+    try {
+      await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+      await waitFor(() => expect(install).toHaveBeenCalledOnce());
+      expect(within(sheet).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute("aria-disabled", "true");
+      expect(within(sheet).queryByRole("link", { name: "Server updates" })).not.toBeInTheDocument();
+    } finally {
+      finish({ change });
+      await screen.findByText("Install WordPress", { selector: "h2" });
+    }
+  });
+
+  it("uses the server's English reason for an unknown refusal", async () => {
+    const unknown = create(CatalogNeedOptionSchema, { ...sharedDB, why: "This database is reserved for reporting" });
+    renderAt("/catalog/wordpress/install", api([unknown]));
+    const picker = await screen.findByRole("group", { name: "Database" });
+    expect(within(picker).getByRole("radio", { name: "db in data" })).toHaveAccessibleDescription(unknown.why);
+  });
+
+  it.each([
+    { locale: "en" as const, name: "db in old", reason: "WordPress takes MariaDB ≥10.6" },
+    { locale: "zh-CN" as const, name: "old 中的 db", reason: "WordPress 需要 MariaDB ≥10.6" },
+  ])(
+    "says what the app takes for a database outside the version range in $locale",
+    async ({ locale, name, reason }) => {
+      const old = create(CatalogNeedOptionSchema, {
+        ...sharedDB,
+        choice: "service:old/production/db",
+        project: "old",
+        version: "10.5",
+        why: "The server's version is outside the allowed range",
+        databaseBlock: CatalogDatabaseBlock.INCOMPATIBLE_VERSION,
+      });
+      await activateLocale(locale);
+      try {
+        renderAt("/catalog/wordpress/install", api([old]));
+        const picker = await screen.findByRole("group", { name: "Database" });
+        expect(within(picker).getByRole("radio", { name })).toHaveAccessibleDescription(reason);
+      } finally {
+        await activateLocale("en");
+      }
+    },
+  );
+
+  it("joins the two Chinese catalog sentences without a space", async () => {
+    const dockwellDB = create(CatalogNeedOptionSchema, { ...sharedDB, ownCatalogDatabase: true });
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/catalog/wordpress/install", api([dockwellDB, storeDatabase]));
+      const picker = await screen.findByRole("group", { name: "Database" });
+      expect(within(picker).getByRole("radio", { name: "store-db 中的 db" })).toHaveAccessibleDescription(
+        "来自 dockwell (github.com/acme/apps) 应用目录的升级可能会改动此数据库。请选择 Dockwell 自带的应用目录中的数据库。",
+      );
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
+  it("shows the new Redis default beside Valkey, and opens its choices with a spaced Chinese label", async () => {
+    const user = userEvent.setup();
+    const entry = clone(EntrySchema, wordpress);
+    entry.needs = [
+      create(NeedSchema, {
+        name: "db",
+        label: "Cache",
+        accepts: [
+          { engine: Engine.REDIS, versions: ">=6.2" },
+          { engine: Engine.VALKEY, versions: ">=7.2" },
+        ],
+      }),
+    ];
+    const needs = [
+      create(CatalogNeedOptionSchema, { need: "db", choice: "new:redis", engine: Engine.REDIS, version: "8.10.3" }),
+      create(CatalogNeedOptionSchema, { need: "db", choice: "new:valkey", engine: Engine.VALKEY, version: "9.2.1" }),
+    ];
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/catalog/wordpress/install", api(needs, { getCatalogEntry: () => ({ entry, needs }) }));
+      const row = await screen.findByRole("group", { name: "Cache" });
+      expect(row).toHaveTextContent("Redis 8.10.3");
+      await user.click(within(row).getByRole("button", { name: "更改 cache" }));
+      const picker = screen.getByRole("group", { name: "Cache" });
+      const redis = within(picker).getByRole("radio", { name: /Redis 8\.10\.3/ });
+      const valkey = within(picker).getByRole("radio", { name: /Valkey 9\.2\.1/ });
+      expect(redis.closest(".catalog-engines-list")).toContainElement(valkey);
+      expect(redis).toBeChecked();
+      await user.click(valkey);
+      expect(valkey).toBeChecked();
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
   it("is listed after the new ones, greyed with why where it can't be shared, and picked into the plan", async () => {
     const user = userEvent.setup();
     let asked: InstallCatalogEntryRequest | undefined;
@@ -276,13 +468,19 @@ describe("A server you run, shared because you pick it", () => {
     expect(picker).toHaveTextContent("Shared with shop · each app has a user of its own");
     const off = within(picker).getByRole("radio", { name: /db in cloud/ });
     expect(off).toBeDisabled();
+    const offered = within(picker).getByRole("radio", { name: "db in data" });
+    expect(off.closest("label")?.className).toBe(offered.closest("label")?.className);
+    expect(off.closest(".catalog-need-database")).toHaveClass("is-off");
+    expect(offered.closest(".catalog-need-database")).not.toHaveClass("is-off");
+    expect(offered).toHaveAccessibleDescription("Shared with shop · each app has a user of its own");
     expect(picker).toHaveTextContent("nextcloud signs in to it as its administrator");
     expect(within(picker).getByRole("radio", { name: /db in store-db/ })).toBeDisabled();
     expect(picker).toHaveTextContent(
       "Upgrades from the catalog dockwell (github.com/acme/apps) can change this database. Choose a database from Dockwell's own catalog.",
     );
     expect(within(picker).queryByRole("link", { name: "Install MariaDB" })).not.toBeInTheDocument();
-    await user.click(within(picker).getByRole("radio", { name: /db in data/ }));
+    await user.click(offered);
+    expect(offered).toBeChecked();
     await expectAccessible(container);
     await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
     await waitFor(() => expect(asked).toBeDefined());
@@ -305,8 +503,36 @@ describe("A server you run, shared because you pick it", () => {
       "href",
       "/catalog/mariadb/install?catalog=official",
     );
+    const off = within(picker).getByRole("radio", { name: "db in store-db" });
+    expect(off).toHaveAccessibleDescription(
+      "Upgrades from the catalog dockwell (github.com/acme/apps) can change this database.",
+    );
+    expect(off.closest("label")).not.toContainElement(within(picker).getByRole("link", { name: "Install MariaDB" }));
     expect(picker).not.toHaveTextContent("Choose a database from Dockwell's own catalog.");
     await expectAccessible(container);
+  });
+
+  it("offers only one path to MariaDB when its refused card can link to the install", async () => {
+    const own = create(CatalogSourceInfoSchema, { name: "official", own: true, entries: ["mariadb"] });
+    renderAt(
+      "/catalog/wordpress/install",
+      api([storeDatabase], {
+        listCatalogSources: () => ({ sources: [own, storeSource] }),
+        listCatalogEntries: () => ({
+          entries: [create(EntrySchema, { id: "mariadb" }), create(EntrySchema, { id: "mysql" })],
+        }),
+      }),
+    );
+    const picker = await screen.findByRole("group", { name: "Database" });
+    expect(await within(picker).findByRole("link", { name: "Install MariaDB" })).toHaveAttribute(
+      "href",
+      "/catalog/mariadb/install?catalog=official",
+    );
+    expect(within(picker).queryByRole("link", { name: "MariaDB in the catalog" })).not.toBeInTheDocument();
+    expect(within(picker).getByRole("link", { name: "MySQL in the catalog" })).toHaveAttribute(
+      "href",
+      "/catalog/mysql",
+    );
   });
 
   it("links to restoring Dockwell's own catalog when a store has the engine ID and the dockwell source name", async () => {
@@ -355,6 +581,9 @@ describe("A server you run, shared because you pick it", () => {
       service: "db",
       serviceId: "svc_site_db",
       why: "Ghost's release 4 keeps it in its own install",
+      databaseBlock: CatalogDatabaseBlock.OWNED_BY_INSTALL,
+      blockingApp: "Ghost",
+      blockingRelease: 4,
       upgradeInstall: "prj_site",
       upgradeRelease: 5,
       upgradeApp: "Ghost",
@@ -362,6 +591,9 @@ describe("A server you run, shared because you pick it", () => {
     const offered = create(CatalogNeedOptionSchema, {
       ...kept,
       why: "",
+      databaseBlock: CatalogDatabaseBlock.UNSPECIFIED,
+      blockingApp: "",
+      blockingRelease: 0,
       upgradeInstall: "",
       upgradeRelease: 0,
       upgradeApp: "",
@@ -389,7 +621,7 @@ describe("A server you run, shared because you pick it", () => {
     await user.click(within(row).getByRole("button", { name: "Change database" }));
     const picker = within(sheet).getByRole("group", { name: "Database" });
     expect(picker).toHaveTextContent("Ghost's release 4 keeps it in its own install");
-    expect(within(picker).queryByRole("radio", { name: /db in site/ })).toBeNull();
+    expect(within(picker).getByRole("radio", { name: "db in site" })).toBeDisabled();
     await expectAccessible(container);
     await user.click(within(picker).getByRole("button", { name: "Upgrade Ghost" }));
     await waitFor(() => expect(upgraded).toBe("prj_site"));
@@ -400,6 +632,70 @@ describe("A server you run, shared because you pick it", () => {
     expect(again).toBeEnabled();
   });
 
+  it("explains why an app keeps its database in Chinese, including when an upgrade can't run", async () => {
+    const user = userEvent.setup();
+    const kept = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      why: "Part of Ghost's install, whose upgrades would change it",
+      databaseBlock: CatalogDatabaseBlock.OWNED_BY_INSTALL,
+      blockingApp: "Ghost",
+    });
+    const unfit = create(CatalogNeedOptionSchema, {
+      ...kept,
+      choice: "service:site/production/db",
+      project: "site",
+      why: "Ghost's release 4 keeps it in its own install. The next release can't run there",
+      databaseBlock: CatalogDatabaseBlock.UPGRADE_ARCHITECTURE,
+      blockingRelease: 4,
+    });
+    const unknown = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      choice: "service:other/production/db",
+      project: "other",
+      why: "An older server describes the reason in English",
+    });
+    const unfitWithArchitectures = create(CatalogNeedOptionSchema, {
+      ...unfit,
+      choice: "service:admin/production/db",
+      project: "admin",
+      upgradeArchitectures: ["arm64", "amd64"],
+    });
+    const upgradeable = create(CatalogNeedOptionSchema, {
+      ...kept,
+      choice: "service:blog/production/db",
+      project: "blog",
+      why: "Ghost's release 4 keeps it in its own install",
+      blockingRelease: 4,
+      upgradeInstall: "prj_blog",
+      upgradeApp: "Ghost",
+      upgradeRelease: 5,
+    });
+    await activateLocale("zh-CN");
+    try {
+      renderAt(
+        "/catalog/wordpress/install",
+        api([ownMariaDB, kept, unfit, unknown, upgradeable, unfitWithArchitectures]),
+      );
+      await user.click(await screen.findByRole("button", { name: "更改 database" }));
+      expect(screen.getByRole("radio", { name: "data 中的 db" })).toHaveAccessibleDescription(
+        "此数据库属于 Ghost 的安装，升级该应用时会改动此数据库",
+      );
+      expect(screen.getByRole("radio", { name: "site 中的 db" })).toHaveAccessibleDescription(
+        "此数据库属于 Ghost 的安装，而新版应用无法在当前服务器上运行",
+      );
+      expect(screen.getByRole("radio", { name: "admin 中的 db" })).toHaveAccessibleDescription(
+        "此数据库属于 Ghost 的安装，新版应用仅支持 arm64 或 amd64",
+      );
+      expect(screen.getByRole("radio", { name: "other 中的 db" })).toHaveAccessibleDescription("此数据库无法共享");
+      const upgrade = screen.getByRole("button", { name: "升级 Ghost" });
+      expect(upgrade.closest(".catalog-need-database")).toContainElement(
+        screen.getByRole("radio", { name: "blog 中的 db" }),
+      );
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
   it("asks you to choose one where nothing new can be made", async () => {
     renderAt("/catalog/wordpress/install", api([sharedDB]));
     const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
@@ -408,6 +704,27 @@ describe("A server you run, shared because you pick it", () => {
     expect(within(sheet).getByText("Choose its database to review the plan")).toBeVisible();
     expect(within(sheet).getByRole("button", { name: /Review plan/ })).toBeDisabled();
   });
+});
+
+it.each([
+  { name: "S3", api: () => storageApi(), radio: /Media/, change: "Use a connection" },
+  { name: "SMTP", api: () => mailApi(), radio: /Office relay/, change: "Change mail" },
+])("draws the disabled card state on a refused $name connection", async ({ api, radio, change }) => {
+  const styles = document.createElement("style");
+  styles.textContent = readFileSync(resolve(import.meta.dirname, "Catalog.css"), "utf8");
+  document.head.append(styles);
+  try {
+    renderAt("/catalog/wordpress/install", api());
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    await userEvent.click(await within(sheet).findByRole("button", { name: change }));
+    const input = await within(sheet).findByRole("radio", { name: radio });
+    expect(input).toBeDisabled();
+    const card = input.closest("label");
+    if (!card) throw new Error("The connection has no card");
+    expect(getComputedStyle(card).borderStyle).toBe("dashed");
+  } finally {
+    styles.remove();
+  }
 });
 
 describe("How apps sharing a server keep apart", () => {
@@ -550,6 +867,20 @@ describe("An app's storage as it's installed (ADR 0099)", () => {
     const row = await within(sheet).findByRole("group", { name: "Storage" });
     expect(row).toHaveTextContent("Uploads");
     expect(within(row).getByRole("button", { name: "Change storage" })).toBeVisible();
+  });
+
+  it("opens the selected connection in Chinese with a space before its need label", async () => {
+    const user = userEvent.setup();
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/catalog/wordpress/install", storageApi([uploads]));
+      const row = await screen.findByRole("group", { name: "Storage" });
+      await user.click(within(row).getByRole("button", { name: "更改 storage" }));
+      const picker = screen.getByRole("group", { name: "Storage" });
+      expect(within(picker).getByRole("radio", { name: /Uploads/ })).toBeChecked();
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("says no connection meets it yet where none can, and adds one from the sheet", async () => {

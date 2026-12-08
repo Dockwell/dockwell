@@ -1470,6 +1470,14 @@
   margin-inline-start: var(--space-2);
 }
 
+.catalog-need-unavailable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
 /* Servers you run that could meet a need, shared because you pick one (ADR 0084). */
 .catalog-need-yours {
   display: flex;
@@ -1500,7 +1508,7 @@
   cursor: pointer;
 }
 
-.catalog-need-server input {
+.catalog-need-server > input {
   position: absolute;
   opacity: 0;
   pointer-events: none;
@@ -1517,6 +1525,9 @@
 }
 
 .catalog-need-server.is-off {
+  border-style: dashed;
+  border-color: var(--line);
+  background: var(--surface-sunken);
   color: var(--ink-muted);
   cursor: not-allowed;
 }
@@ -1540,20 +1551,46 @@
   line-height: 16px;
 }
 
-/* What keeps this database unavailable, with its action beside it when there is one. */
-.catalog-need-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
+.catalog-need-database {
+  align-items: start;
 }
 
-.catalog-need-action > span {
+.catalog-need-database-choice {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  row-gap: 2px;
+  cursor: inherit;
+}
+
+.catalog-need-database-choice input {
+  margin: 0;
+  accent-color: var(--cobalt);
+  cursor: inherit;
+}
+
+.catalog-need-database-choice input:focus-visible {
+  outline: none;
+}
+
+.catalog-need-database .catalog-need-server-name,
+.catalog-need-database .catalog-need-server-state {
   overflow-wrap: anywhere;
 }
 
-.catalog-need-server.is-off .catalog-need-action .dw-btn {
-  cursor: pointer;
+.catalog-need-database .catalog-need-server-name {
+  white-space: normal;
+}
+
+.catalog-need-database-choice input:disabled {
+  opacity: 0.45;
+}
+
+.catalog-need-action {
+  grid-column: 2 / -1;
+  justify-self: start;
+  margin-top: var(--space-1);
 }
 
 .catalog-need-line-now {

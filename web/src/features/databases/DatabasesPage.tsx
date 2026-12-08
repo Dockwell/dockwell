@@ -1156,14 +1156,14 @@ function BackupsPanel({ databases }: { databases: readonly Database[] }) {
               const hasBackup = backsUp(db);
               const isUnscheduled = hasBackup && !policy;
               const mayPlan = may(ChangeService.method.proposeChange, { environment: db.resource?.scope ?? "" });
+              const engine =
+                method(db.newestBackup?.method ?? 0, db.newestBackup?.database ?? "") || engineName(db.engine);
+              const when = policy?.spec ? schedule(policy.spec) : t`not scheduled`;
               const how = !db.volume
                 ? t`No volume, so its data goes with its container`
                 : db.volumeExternal
                   ? t`In a volume Dockwell didn't make`
-                  : [
-                      method(db.newestBackup?.method ?? 0, db.newestBackup?.database ?? "") || engineName(db.engine),
-                      policy?.spec ? schedule(policy.spec) : t`not scheduled`,
-                    ].join(", ");
+                  : t`${engine}, ${when}`;
               const place = databaseContext(
                 db,
                 shownName(db, "database").app,

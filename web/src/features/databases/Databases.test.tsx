@@ -711,6 +711,7 @@ describe("the databases list", () => {
       renderAt("/databases", api([aDatabase()]));
       expect(await screen.findByRole("heading", { level: 2, name: "创建数据库" })).toBeVisible();
       expect(screen.getByRole("link", { name: "新建数据库" })).toBeVisible();
+      expect(screen.getByText(/PostgreSQL.*，未安排/)).toBeVisible();
     } finally {
       await activateLocale("en");
     }

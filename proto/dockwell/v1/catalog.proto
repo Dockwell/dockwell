@@ -615,6 +615,15 @@ message CatalogNeedOption {
   string blocking_catalog = 45;
   // An existing database installed on its own from Dockwell's catalog.
   bool own_catalog_database = 46;
+  // A database refusal the panel can translate. why still carries its English text.
+  CatalogDatabaseBlock database_block = 47;
+  // The app that uses the database as its administrator or whose install owns it.
+  string blocking_app = 48;
+  // The owning install's current release, when there is an upgrade that would
+  // allow sharing, including when that upgrade can't run on its servers.
+  uint32 blocking_release = 49;
+  // Architectures on which the blocked upgrade can run. Only for install admins.
+  repeated string upgrade_architectures = 50;
   // A connection that meets it, by name, as choice names it ("connection:<name>"),
   // and what the panel calls it, such as "Cloudflare R2 · outline-uploads": one the
   // app's project may use, of the need's kind (ADR 0099). Below an admin, a
@@ -628,6 +637,27 @@ message CatalogNeedOption {
   // Who the mail comes from, on a mail server's connection, such as
   // "notes@example.com".
   string connection_sender = 93;
+}
+
+// CatalogDatabaseBlock is what prevents sharing an existing database.
+enum CatalogDatabaseBlock {
+  CATALOG_DATABASE_BLOCK_UNSPECIFIED = 0;
+  CATALOG_DATABASE_BLOCK_USERS_UNSUPPORTED = 1;
+  CATALOG_DATABASE_BLOCK_REDIS_SINGLE_PASSWORD = 2;
+  CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED = 3;
+  CATALOG_DATABASE_BLOCK_NO_PASSWORD = 4;
+  CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL = 5;
+  CATALOG_DATABASE_BLOCK_APP_SENDS_NO_USER = 6;
+  CATALOG_DATABASE_BLOCK_INCOMPATIBLE_VERSION = 7;
+  CATALOG_DATABASE_BLOCK_EXTERNAL_ADMINISTRATOR = 8;
+  CATALOG_DATABASE_BLOCK_OWNED_BY_INSTALL = 9;
+  CATALOG_DATABASE_BLOCK_THIRD_PARTY_CATALOG = 10;
+  CATALOG_DATABASE_BLOCK_MULTIPLE_SERVERS = 11;
+  CATALOG_DATABASE_BLOCK_OTHER_SERVER = 12;
+  CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED = 13;
+  CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED = 14;
+  CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE = 15;
+  CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED = 16;
 }
 
 // CatalogPart is one service an entry installs.

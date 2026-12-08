@@ -114,11 +114,13 @@ export function ServerStateFixButton({
   state,
   size,
   variant = "secondary",
+  disabled,
   className,
 }: {
   state: { fix?: ServerStateFix | undefined };
   size?: "sm" | "md";
   variant?: "secondary" | "ghost";
+  disabled?: boolean;
   className?: string;
 }) {
   if (!state.fix) return null;
@@ -128,6 +130,7 @@ export function ServerStateFixButton({
       label={state.fix.label}
       copiedLabel={state.fix.copied}
       variant={variant}
+      disabled={disabled}
       {...(size ? { size } : {})}
       {...(className ? { className } : {})}
     />

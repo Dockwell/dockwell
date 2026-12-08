@@ -681,6 +681,18 @@ func TestAnInstallSharesAServerYouRun(t *testing.T) {
 		!strings.Contains(err.Error(), "restarts an app in a protected environment") || strings.Contains(err.Error(), "blog") {
 		t.Errorf("applying a change that restarts a protected app = %v", err)
 	}
+
+	f.lastDocker.stop()
+	eventually(t, "the database's server to disconnect", func() bool {
+		_, connected := f.agents.Session(f.lastDocker.id.ServerID)
+		return !connected
+	})
+	options := offered()
+	if len(options) != 1 ||
+		options[0].GetDatabaseBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED ||
+		options[0].GetWhy() != "Its server isn't connected" {
+		t.Errorf("the disconnected database's option is %v", options)
+	}
 }
 
 // An app that brings no database gets a new PostgreSQL from the catalog by default,

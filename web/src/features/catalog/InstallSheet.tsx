@@ -4,6 +4,7 @@ import { create } from "@bufbuild/protobuf";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
+  CatalogDatabaseBlock,
   type CatalogNeedOption,
   CatalogNeedOptionSchema,
   type CatalogPart,
@@ -11,6 +12,7 @@ import {
   type Change,
   ChangeState,
   type Companion,
+  Connection,
   type Engine,
   type HostAccess,
   HostAccessKind,
@@ -19,6 +21,7 @@ import {
   type Need,
   RestartPolicy,
   ServerService,
+  UpdateService,
 } from "@dockwell/api";
 import {
   Advanced,
@@ -71,7 +74,10 @@ import { asGoodAsRoot } from "../changes/plan";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { useConnections } from "../connections/useConnections";
 import { AddServerSheet, useJoinStart } from "../servers/AddServerSheet";
+import { UpgradeAgentLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { lentRangeOf, type PortHolder, useServerPorts } from "../servers/ports";
+import type { ServerSummary } from "../servers/server";
+import { ServerStateFixButton, useServerState } from "../servers/serverState";
 import { useFleet, useFleetView } from "../servers/useFleet";
 import { CopyAsCommand } from "../system/CopyCommand";
 import { Facts, useEntryFacts } from "./access";
@@ -445,7 +451,8 @@ export function InstallSheet({
     why === undefined ? undefined : why === "unknown" ? t`Architecture not known yet` : why;
   const onlyUnfit = !fleet && only ? unfitOn(runsOn, only) : undefined;
   const onlyName = only?.name ?? "";
-  const archList = runsOn.join(" or ");
+  const or = t`or`;
+  const archList = runsOn.join(` ${or} `);
   const runsOnHint = runsOn.length > 0 ? t`Runs on ${archList} alone.` : undefined;
   const fitting = (servers ?? []).filter((s) => unfitOn(runsOn, s) === undefined).map((s) => s.id);
   // A fleet where no server can take it says so, and plans nothing (#570's arm64
@@ -866,7 +873,6 @@ export function InstallSheet({
               {top.map(line)}
               {needs.map((need) => {
                 const options = needOptions.get(need.name) ?? [];
-                const usable = options.filter((o) => o.why === "");
                 const pick = pickOf(need.name);
                 if (isConnected(need)) {
                   return (
@@ -884,47 +890,33 @@ export function InstallSheet({
                     />
                   );
                 }
-                const hasCatalogRefusal = options.some((o) => o.blockingCatalog);
-                if (
-                  (changing.has(`need:${need.name}`) || (!pick && (usable.length > 0 || hasCatalogRefusal))) &&
-                  options.length > 0
-                ) {
+                const catalogEntries = pick ? [] : entriesFor(need, (id) => catalogIds.has(id));
+                if ((changing.has(`need:${need.name}`) || !pick) && options.length > 0) {
                   return (
                     <NeedPicker
                       key={need.name}
                       need={need}
+                      app={app}
                       options={options}
                       value={pick?.choice ?? ""}
                       disabled={busy}
                       ownEngineEntry={ownEngineEntry}
                       hasOwnCatalog={hasOwnCatalog}
+                      catalogEntries={catalogEntries}
+                      serverFor={(name) => servers?.find((server) => server.name === name)}
                       onPick={(choice) => setNeedPicks((was) => ({ ...was, [need.name]: choice }))}
                       onUpgrade={upgradeFor}
                     />
                   );
                 }
                 if (!pick) {
-                  const where = entriesFor(need, (id) => catalogIds.has(id));
                   return (
                     <Chosen
                       key={need.name}
                       label={need.label}
                       value={t`Nothing here can make one yet`}
                       tone="warning"
-                      state={
-                        where.length > 0 ? (
-                          <span className="catalog-need-where">
-                            {where.map(({ id, engine }) => {
-                              const name = engineName(engine);
-                              return (
-                                <Link key={id} to="/catalog/$entryId" params={{ entryId: id }} className="catalog-link">
-                                  <Trans>{name} in the catalog</Trans>
-                                </Link>
-                              );
-                            })}
-                          </span>
-                        ) : undefined
-                      }
+                      state={<NeedCatalogLinks entries={catalogEntries} />}
                     />
                   );
                 }
@@ -944,7 +936,7 @@ export function InstallSheet({
                           : t`New ${engine} beside ${app}`
                     }
                     plain
-                    onChange={usable.length > 1 ? () => change(`need:${need.name}`) : undefined}
+                    onChange={options.length > 1 ? () => change(`need:${need.name}`) : undefined}
                   />
                 );
               })}
@@ -1282,21 +1274,42 @@ function EnginePicker({
   );
 }
 
+/** The catalog entries that may provide the engine a need takes. */
+function NeedCatalogLinks({ entries }: { entries: ReturnType<typeof entriesFor> }) {
+  if (entries.length === 0) return null;
+  return (
+    <span className="catalog-need-where">
+      {entries.map(({ id, engine }) => {
+        const name = engineName(engine);
+        return (
+          <Link key={id} to="/catalog/$entryId" params={{ entryId: id }} className="catalog-link">
+            <Trans>{name} in the catalog</Trans>
+          </Link>
+        );
+      })}
+    </span>
+  );
+}
+
 /**
  * How a need is met, picked from what can make a new one beside the app, each with
  * the version it installs, and what the app takes beneath them.
  */
 function NeedPicker({
   need,
+  app,
   options,
   value,
   onPick,
   onUpgrade,
   ownEngineEntry,
   hasOwnCatalog,
+  catalogEntries,
+  serverFor,
   disabled,
 }: {
   need: Need;
+  app: string;
   options: readonly CatalogNeedOption[];
   value: string;
   onPick: (choice: string) => void;
@@ -1304,14 +1317,75 @@ function NeedPicker({
   onUpgrade: (option: CatalogNeedOption) => void;
   ownEngineEntry: (engine: Engine) => { id: string; catalog?: string } | undefined;
   hasOwnCatalog: boolean;
+  catalogEntries: ReturnType<typeof entriesFor>;
+  serverFor: (name: string) => ServerSummary | undefined;
   // While its plan is asked for, the pick stays as it is.
   disabled?: boolean;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
+  const agentBehind = useAgentBehind();
+  const serverState = useServerState();
+  const mayUpgrade = useMayUpgradeAgents();
+  const mayReadUpdates = useMay()(UpdateService.method.getServerUpdates).allowed;
   const id = useId();
   const fresh = options.filter((o) => o.service === "");
   const yours = options.filter((o) => o.service !== "");
   const shareableOwnEngines = new Set(yours.filter((o) => o.ownCatalogDatabase && !o.why).map((o) => o.engine));
+  const installTargets = new Map<Engine, { id: string; catalog?: string }>();
+  for (const option of yours) {
+    if (!option.blockingCatalog || shareableOwnEngines.has(option.engine) || installTargets.has(option.engine))
+      continue;
+    const target = ownEngineEntry(option.engine);
+    if (target) installTargets.set(option.engine, target);
+  }
+  const or = t`or`;
+  const blocked = (option: CatalogNeedOption) => {
+    const { blockingApp, blockingRelease, engine, version } = option;
+    const name = engineName(engine);
+    switch (option.databaseBlock) {
+      case CatalogDatabaseBlock.USERS_UNSUPPORTED:
+        return t`Dockwell can't make an app its own user on ${name} yet`;
+      case CatalogDatabaseBlock.REDIS_SINGLE_PASSWORD:
+        return t`Redis ${version} keeps one password, so an app can't have a user of its own on it`;
+      case CatalogDatabaseBlock.REDIS_CHANNELS_UNSUPPORTED:
+        return t`Redis ${version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later`;
+      case CatalogDatabaseBlock.NO_PASSWORD:
+        return t`Asks no one for a password, so every app on it is its administrator`;
+      case CatalogDatabaseBlock.NO_ACCESS_CONTROL:
+        return t`Runs without access control, so every app on it reaches every other's data`;
+      case CatalogDatabaseBlock.APP_SENDS_NO_USER:
+        return t`${app} sends a password alone, so it would sign in as the server's administrator`;
+      case CatalogDatabaseBlock.INCOMPATIBLE_VERSION: {
+        const accepted = takesLine(need, engine);
+        return t`${app} takes ${accepted}`;
+      }
+      case CatalogDatabaseBlock.EXTERNAL_ADMINISTRATOR:
+        return t`${blockingApp} signs in to it as its administrator`;
+      case CatalogDatabaseBlock.OWNED_BY_INSTALL:
+        return blockingRelease
+          ? t`${blockingApp}'s release ${blockingRelease} keeps it in its own install`
+          : t`Part of ${blockingApp}'s install, whose upgrades would change it`;
+      case CatalogDatabaseBlock.UPGRADE_ARCHITECTURE: {
+        if (option.upgradeArchitectures.length > 0) {
+          const architectures = option.upgradeArchitectures.join(` ${or} `);
+          return t`Part of ${blockingApp}'s install. Its upgrade runs only on ${architectures}`;
+        }
+        return t`Part of ${blockingApp}'s install. Its upgrade can't run on the servers it uses`;
+      }
+      case CatalogDatabaseBlock.MULTIPLE_SERVERS:
+        return t`Runs on more than one server`;
+      case CatalogDatabaseBlock.OTHER_SERVER:
+        return t`Runs on another server`;
+      case CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED:
+        return t`Its server's agent is out of date`;
+      case CatalogDatabaseBlock.SERVER_NOT_CONNECTED:
+        return t`Its server isn't connected`;
+      case CatalogDatabaseBlock.OTHER_PROJECT_ROLES_REQUIRED:
+        return t`Its apps keep to their own keys, and this one keeps no prefix: sharing it takes a role in each of their projects`;
+      default:
+        return i18n.locale === "en" ? option.why : t`This database can't be shared`;
+    }
+  };
   // Sharing without a prefix a server whose apps keep apart ends that, for apps in
   // the projects named, which choosing it takes a role in.
   const endsApart = (apps: string) =>
@@ -1336,145 +1410,162 @@ function NeedPicker({
       <span id={id} className="catalog-chosen-label">
         {need.label}
       </span>
-      <span className="catalog-need-ways">
-        <span className="catalog-engines-list">
-          {fresh.map((option) => {
-            const name = engineName(option.engine);
-            return (
-              <label key={option.choice} className={cx("catalog-engine", option.choice === value && "is-picked")}>
-                <input
-                  type="radio"
-                  name={id}
-                  value={option.choice}
-                  checked={option.choice === value}
-                  onChange={() => onPick(option.choice)}
-                />
-                <span className="catalog-engine-name">
-                  <Trans>New {name}</Trans>
-                </span>
-                {option.version ? (
-                  <>
-                    {" "}
-                    <code className="catalog-engine-version">{option.version}</code>
-                  </>
-                ) : null}
-              </label>
-            );
-          })}
-        </span>
-        <span className="catalog-need-takes">{takesLine(need)}</span>
-        {yours.length > 0 ? (
-          <span className="catalog-need-yours">
-            <span className="catalog-need-yours-title">
-              <Trans>Use one you have</Trans>
-            </span>
-            {yours.map((option) => {
-              const service = option.service;
-              const project = option.project;
-              const engine = engineName(option.engine);
-              const apps = option.sharedWith.join(", ");
-              const source = option.blockingCatalog;
-              // Another app's install keeps it, at a release from before its own database
-              // was a need: the row says so with the upgrade that lets it be shared, rather
-              // than leaving a person nowhere to go (ADR 0084).
-              if (option.upgradeInstall || source) {
-                const upgraded = option.upgradeApp;
-                const chooseOwn = source && shareableOwnEngines.has(option.engine);
-                const target = source && !chooseOwn ? ownEngineEntry(option.engine) : undefined;
-                return (
-                  <div key={option.choice} className="catalog-need-server is-off">
-                    {source ? (
-                      <input
-                        type="radio"
-                        name={id}
-                        value={option.choice}
-                        disabled
-                        aria-label={t`${service} in ${project}`}
-                      />
-                    ) : null}
-                    <span className="catalog-need-server-name">
-                      <Trans>
-                        {service} in {project}
-                      </Trans>
-                    </span>{" "}
-                    <code className="catalog-engine-version">
-                      {engine} {option.version}
-                    </code>
-                    <span className="catalog-need-server-state catalog-need-action">
-                      {source ? (
-                        <span>
-                          <Trans>Upgrades from the catalog {source} can change this database.</Trans>
-                          {chooseOwn ? (
-                            <>
-                              {" "}
-                              <Trans>Choose a database from Dockwell's own catalog.</Trans>
-                            </>
-                          ) : null}
-                        </span>
-                      ) : (
-                        <span>{option.why}</span>
-                      )}
-                      {option.upgradeInstall ? (
-                        <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onUpgrade(option)}>
-                          <Trans>Upgrade {upgraded}</Trans>
-                        </Button>
-                      ) : target ? (
-                        <RouterButtonLink
-                          to="/catalog/$entryId/install"
-                          params={{ entryId: target.id }}
-                          search={{ catalog: target.catalog }}
-                          size="sm"
-                          disabled={disabled}
-                        >
-                          <Trans>Install {engine}</Trans>
-                        </RouterButtonLink>
-                      ) : !chooseOwn ? (
-                        <RouterButtonLink
-                          to="/catalog/sources"
-                          hash={hasOwnCatalog ? undefined : "add-dockwell-catalog"}
-                          size="sm"
-                          disabled={disabled}
-                        >
-                          {hasOwnCatalog ? t`Check Dockwell's own catalog` : t`Add Dockwell's own catalog`}
-                        </RouterButtonLink>
-                      ) : null}
-                    </span>
-                  </div>
-                );
-              }
+      <div className="catalog-need-ways">
+        {value === "" && options.every((o) => o.why !== "") ? (
+          <div className="catalog-need-unavailable">
+            <Icon name="shield" size={14} className="catalog-chosen-icon" />
+            <Trans>Nothing here can make one yet</Trans>
+            <NeedCatalogLinks entries={catalogEntries.filter(({ engine }) => !installTargets.has(engine))} />
+          </div>
+        ) : null}
+        {fresh.length > 0 ? (
+          <span className="catalog-engines-list">
+            {fresh.map((option) => {
+              const name = engineName(option.engine);
               return (
-                <label
-                  key={option.choice}
-                  className={cx("catalog-need-server", option.choice === value && "is-picked", option.why && "is-off")}
-                >
+                <label key={option.choice} className={cx("catalog-engine", option.choice === value && "is-picked")}>
                   <input
                     type="radio"
                     name={id}
                     value={option.choice}
                     checked={option.choice === value}
-                    disabled={option.why !== ""}
                     onChange={() => onPick(option.choice)}
                   />
-                  <span className="catalog-need-server-name">
-                    <Trans>
-                      {service} in {project}
-                    </Trans>
-                  </span>{" "}
-                  <code className="catalog-engine-version">
-                    {engine} {option.version}
-                  </code>
-                  <span className="catalog-need-server-state">
-                    {option.why ||
-                      (option.endsApart.length > 0
-                        ? endsApart(option.endsApart.join(", "))
-                        : sharedState(keepsApart(option), apps))}
+                  <span className="catalog-engine-name">
+                    <Trans>New {name}</Trans>
                   </span>
+                  {option.version ? (
+                    <>
+                      {" "}
+                      <code className="catalog-engine-version">{option.version}</code>
+                    </>
+                  ) : null}
                 </label>
               );
             })}
           </span>
         ) : null}
-      </span>
+        <span className="catalog-need-takes">{takesLine(need)}</span>
+        {yours.length > 0 ? (
+          <div className="catalog-need-yours">
+            <span className="catalog-need-yours-title">
+              <Trans>Use one you have</Trans>
+            </span>
+            {yours.map((option, index) => {
+              const { service, project, blockingCatalog: source, upgradeInstall, upgradeApp: upgraded } = option;
+              const engine = engineName(option.engine);
+              const off = option.why !== "";
+              const selected = option.choice === value;
+              const nameId = `${id}-database-${index}`;
+              const stateId = `${nameId}-state`;
+              const chooseOwn = source && shareableOwnEngines.has(option.engine);
+              const target = source ? installTargets.get(option.engine) : undefined;
+              const serverName = option.servers[0];
+              const agentBlocked = option.databaseBlock === CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED;
+              const disconnected = option.databaseBlock === CatalogDatabaseBlock.SERVER_NOT_CONNECTED;
+              const server = (agentBlocked || disconnected) && serverName ? serverFor(serverName) : undefined;
+              const seen = server ? serverState(server) : undefined;
+              const offline = seen && seen.kind !== "live" ? seen : undefined;
+              const updateServer = agentBlocked && server?.connection === Connection.CONNECTED ? server.id : undefined;
+              const state = source
+                ? chooseOwn
+                  ? t`Upgrades from the catalog ${source} can change this database. Choose a database from Dockwell's own catalog.`
+                  : t`Upgrades from the catalog ${source} can change this database.`
+                : off
+                  ? (offline?.title ?? blocked(option))
+                  : option.endsApart.length > 0
+                    ? endsApart(option.endsApart.join(", "))
+                    : sharedState(keepsApart(option), option.sharedWith.join(", "));
+              return (
+                <div
+                  key={option.choice}
+                  className={cx(
+                    "catalog-need-server",
+                    "catalog-need-database",
+                    selected && "is-picked",
+                    off && "is-off",
+                  )}
+                >
+                  <label className="catalog-need-database-choice">
+                    <input
+                      type="radio"
+                      name={id}
+                      value={option.choice}
+                      checked={selected}
+                      disabled={off}
+                      aria-labelledby={nameId}
+                      aria-describedby={stateId}
+                      onChange={() => onPick(option.choice)}
+                    />
+                    <span id={nameId} className="catalog-need-server-name">
+                      <Trans>
+                        {service} in {project}
+                      </Trans>
+                    </span>
+                    <code className="catalog-engine-version">
+                      {engine} {option.version}
+                    </code>
+                    <span id={stateId} className="catalog-need-server-state">
+                      {state}
+                    </span>
+                  </label>
+                  {upgradeInstall ? (
+                    <Button
+                      className="catalog-need-action"
+                      size="sm"
+                      variant="secondary"
+                      disabled={disabled}
+                      onClick={() => onUpgrade(option)}
+                    >
+                      <Trans>Upgrade {upgraded}</Trans>
+                    </Button>
+                  ) : target ? (
+                    <RouterButtonLink
+                      className="catalog-need-action"
+                      to="/catalog/$entryId/install"
+                      params={{ entryId: target.id }}
+                      search={{ catalog: target.catalog }}
+                      size="sm"
+                      disabled={disabled}
+                    >
+                      <Trans>Install {engine}</Trans>
+                    </RouterButtonLink>
+                  ) : source && !chooseOwn ? (
+                    <RouterButtonLink
+                      className="catalog-need-action"
+                      to="/catalog/sources"
+                      hash={hasOwnCatalog ? undefined : "add-dockwell-catalog"}
+                      size="sm"
+                      disabled={disabled}
+                    >
+                      {hasOwnCatalog ? t`Check Dockwell's own catalog` : t`Add Dockwell's own catalog`}
+                    </RouterButtonLink>
+                  ) : offline?.fix ? (
+                    <ServerStateFixButton
+                      className="catalog-need-action"
+                      state={offline}
+                      size="sm"
+                      disabled={disabled}
+                    />
+                  ) : updateServer && mayUpgrade && agentBehind(updateServer) ? (
+                    <UpgradeAgentLink className="catalog-need-action" serverIds={[updateServer]} disabled={disabled} />
+                  ) : updateServer && mayReadUpdates ? (
+                    <RouterButtonLink
+                      className="catalog-need-action"
+                      to="/servers/$serverId/updates"
+                      params={{ serverId: updateServer }}
+                      size="sm"
+                      disabled={disabled}
+                    >
+                      <Trans>Server updates</Trans>
+                    </RouterButtonLink>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
     </fieldset>
   );
 }

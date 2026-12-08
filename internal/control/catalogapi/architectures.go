@@ -121,12 +121,15 @@ func (h *Handler) upgradesThatRun(ctx context.Context, s sourced, options []*doc
 			if why == "" {
 				continue
 			}
-			if !installAdmin(ctx) {
+			if installAdmin(ctx) {
+				o.UpgradeArchitectures = release.GetArchitectures()
+			} else {
 				why = catalog.UnfitBrief(why)
 			}
 			// The server stays kept apart, now with no way out to offer: the row says
 			// both, and has no Upgrade.
 			o.Why = o.GetWhy() + ". " + why
+			o.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE
 			o.UpgradeInstall, o.UpgradeRelease, o.UpgradeApp = "", 0, ""
 		}
 		return nil
