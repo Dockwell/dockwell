@@ -304,6 +304,23 @@ jobs:
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
             -test.v -test.timeout=10m -test.run '^TestMeshFirstHandshakeOnRealKernel$' | tee "$RUNNER_TEMP/mesh-handshake.out"
           grep -q '^--- PASS: TestMeshFirstHandshakeOnRealKernel ' "$RUNNER_TEMP/mesh-handshake.out"
+          # ADR 0134's proof: the bridge's prerouting hook sees what a container
+          # sends to its bridge's own address, a mark set there reaches the forward
+          # chain, and the binding keeps every other container off a port path.
+          # With br_netfilter and without, last, as loading it changes the host.
+          had_br_netfilter=$(grep -c '^br_netfilter ' /proc/modules || true)
+          sudo modprobe br_netfilter
+          sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
+            -test.v -test.timeout=5m -test.run '^TestMeshPortBindingOnRealKernel$' | tee "$RUNNER_TEMP/mesh-binding.out"
+          if [ "$had_br_netfilter" = 0 ]; then sudo modprobe -r br_netfilter || true; fi
+          grep -q '^--- PASS: TestMeshPortBindingOnRealKernel ' "$RUNNER_TEMP/mesh-binding.out"
+          for mode in bridge_netfilter_off bridge_netfilter_on; do
+            for name in bound unbound bound/a_reader_connects bound/a_forged_address_and_MAC_are_dropped bound/an_ARP_claim_takes_nothing \
+              bound/replies_stay_on_the_readers_port bound/an_injected_packet_is_dropped bound/the_database_keeps_its_address \
+              unbound/the_mark_is_what_admits_the_reader unbound/a_forged_address_and_MAC_connect; do
+              grep -q "^[[:space:]]*--- PASS: TestMeshPortBindingOnRealKernel/$mode/$name " "$RUNNER_TEMP/mesh-binding.out"
+            done
+          done
       - name: Fleet address self-test under systemd and OpenRC
         if: steps.pick.outputs.run == 'true'
         run: |
