@@ -1031,6 +1031,10 @@ message PlanRemoveServerRequest {
   string summary = 5;
   // Delete the Hetzner server and its local disks after evacuation.
   bool delete_cloud_server = 610;
+  // For a compromised server: give a new password to the users of links whose
+  // app keeps the password it installed with, too, which cuts that app off until
+  // it's given the new one (ADR 0134).
+  bool rotate_set_once = 680;
 }
 
 // PlanRemoveServerResponse carries the planned removal.

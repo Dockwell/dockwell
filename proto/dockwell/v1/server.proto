@@ -5,6 +5,7 @@ syntax = "proto3";
 package dockwell.v1;
 
 import "dockwell/v1/change.proto";
+import "dockwell/v1/database.proto";
 import "dockwell/v1/domain.proto";
 import "dockwell/v1/log.proto";
 import "dockwell/v1/options.proto";
@@ -1505,6 +1506,35 @@ message ServerMesh {
   ServerMeshReason reason = 13;
   // Independent packet filter selected on this server, if known.
   string firewall_guard = 14;
+  // Each port path this server is an end of: which app, in which environment, on
+  // which server, reaches which database on which port, with its readers' state
+  // (ADR 0134, which holds 680 to 689).
+  repeated ServerMeshPortPath port_paths = 680;
+}
+
+// ServerMeshPortPath is one link's port path through the private network.
+message ServerMeshPortPath {
+  // The app's service, its project and environment, by name, and its server.
+  string app = 1;
+  string app_project = 2;
+  string app_environment = 3;
+  string app_server_id = 4;
+  string app_server = 5;
+  // The database's service, its project and environment, by name, its server,
+  // and the port the path opens.
+  string database = 6;
+  string database_project = 7;
+  string database_environment = 8;
+  string database_server_id = 9;
+  string database_server = 10;
+  uint32 port = 11;
+  // How many of the app's readers run on the app's server now.
+  uint32 readers = 12;
+  // The last check, as LinkReach has it.
+  uint32 rtt_micros = 13;
+  LinkReachProblem problem = 14;
+  // The link, by name, in the app's environment.
+  string link = 15;
 }
 
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.
@@ -1541,6 +1571,9 @@ message ServerMeshPeer {
   // A shadow tunnel is proving path_switch now, before the pair moves to it;
   // path_switch then names the path under proof.
   bool switch_proving = 22;
+  // The round trip of the agents' last echo through the tunnel, in microseconds,
+  // zero before one came back (ADR 0134).
+  uint32 rtt_micros = 680;
 }
 
 // ServerMeshReason supplies localization arguments for a mesh status problem.

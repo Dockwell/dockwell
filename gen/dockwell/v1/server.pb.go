@@ -5831,6 +5831,10 @@ type ServerMesh struct {
 	Reason      *ServerMeshReason `protobuf:"bytes,13,opt,name=reason,proto3" json:"reason,omitempty"`
 	// Independent packet filter selected on this server, if known.
 	FirewallGuard string `protobuf:"bytes,14,opt,name=firewall_guard,json=firewallGuard,proto3" json:"firewall_guard,omitempty"`
+	// Each port path this server is an end of: which app, in which environment, on
+	// which server, reaches which database on which port, with its readers' state
+	// (ADR 0134, which holds 680 to 689).
+	PortPaths     []*ServerMeshPortPath `protobuf:"bytes,680,rep,name=port_paths,json=portPaths,proto3" json:"port_paths,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5977,6 +5981,176 @@ func (x *ServerMesh) GetFirewallGuard() string {
 	return ""
 }
 
+func (x *ServerMesh) GetPortPaths() []*ServerMeshPortPath {
+	if x != nil {
+		return x.PortPaths
+	}
+	return nil
+}
+
+// ServerMeshPortPath is one link's port path through the private network.
+type ServerMeshPortPath struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The app's service, its project and environment, by name, and its server.
+	App            string `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	AppProject     string `protobuf:"bytes,2,opt,name=app_project,json=appProject,proto3" json:"app_project,omitempty"`
+	AppEnvironment string `protobuf:"bytes,3,opt,name=app_environment,json=appEnvironment,proto3" json:"app_environment,omitempty"`
+	AppServerId    string `protobuf:"bytes,4,opt,name=app_server_id,json=appServerId,proto3" json:"app_server_id,omitempty"`
+	AppServer      string `protobuf:"bytes,5,opt,name=app_server,json=appServer,proto3" json:"app_server,omitempty"`
+	// The database's service, its project and environment, by name, its server,
+	// and the port the path opens.
+	Database            string `protobuf:"bytes,6,opt,name=database,proto3" json:"database,omitempty"`
+	DatabaseProject     string `protobuf:"bytes,7,opt,name=database_project,json=databaseProject,proto3" json:"database_project,omitempty"`
+	DatabaseEnvironment string `protobuf:"bytes,8,opt,name=database_environment,json=databaseEnvironment,proto3" json:"database_environment,omitempty"`
+	DatabaseServerId    string `protobuf:"bytes,9,opt,name=database_server_id,json=databaseServerId,proto3" json:"database_server_id,omitempty"`
+	DatabaseServer      string `protobuf:"bytes,10,opt,name=database_server,json=databaseServer,proto3" json:"database_server,omitempty"`
+	Port                uint32 `protobuf:"varint,11,opt,name=port,proto3" json:"port,omitempty"`
+	// How many of the app's readers run on the app's server now.
+	Readers uint32 `protobuf:"varint,12,opt,name=readers,proto3" json:"readers,omitempty"`
+	// The last check, as LinkReach has it.
+	RttMicros uint32           `protobuf:"varint,13,opt,name=rtt_micros,json=rttMicros,proto3" json:"rtt_micros,omitempty"`
+	Problem   LinkReachProblem `protobuf:"varint,14,opt,name=problem,proto3,enum=dockwell.v1.LinkReachProblem" json:"problem,omitempty"`
+	// The link, by name, in the app's environment.
+	Link          string `protobuf:"bytes,15,opt,name=link,proto3" json:"link,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServerMeshPortPath) Reset() {
+	*x = ServerMeshPortPath{}
+	mi := &file_dockwell_v1_server_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServerMeshPortPath) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServerMeshPortPath) ProtoMessage() {}
+
+func (x *ServerMeshPortPath) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_server_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServerMeshPortPath.ProtoReflect.Descriptor instead.
+func (*ServerMeshPortPath) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *ServerMeshPortPath) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetAppProject() string {
+	if x != nil {
+		return x.AppProject
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetAppEnvironment() string {
+	if x != nil {
+		return x.AppEnvironment
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetAppServerId() string {
+	if x != nil {
+		return x.AppServerId
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetAppServer() string {
+	if x != nil {
+		return x.AppServer
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetDatabase() string {
+	if x != nil {
+		return x.Database
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetDatabaseProject() string {
+	if x != nil {
+		return x.DatabaseProject
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetDatabaseEnvironment() string {
+	if x != nil {
+		return x.DatabaseEnvironment
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetDatabaseServerId() string {
+	if x != nil {
+		return x.DatabaseServerId
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetDatabaseServer() string {
+	if x != nil {
+		return x.DatabaseServer
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *ServerMeshPortPath) GetReaders() uint32 {
+	if x != nil {
+		return x.Readers
+	}
+	return 0
+}
+
+func (x *ServerMeshPortPath) GetRttMicros() uint32 {
+	if x != nil {
+		return x.RttMicros
+	}
+	return 0
+}
+
+func (x *ServerMeshPortPath) GetProblem() LinkReachProblem {
+	if x != nil {
+		return x.Problem
+	}
+	return LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED
+}
+
+func (x *ServerMeshPortPath) GetLink() string {
+	if x != nil {
+		return x.Link
+	}
+	return ""
+}
+
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.
 type ServerMeshPeer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6012,13 +6186,16 @@ type ServerMeshPeer struct {
 	// A shadow tunnel is proving path_switch now, before the pair moves to it;
 	// path_switch then names the path under proof.
 	SwitchProving bool `protobuf:"varint,22,opt,name=switch_proving,json=switchProving,proto3" json:"switch_proving,omitempty"`
+	// The round trip of the agents' last echo through the tunnel, in microseconds,
+	// zero before one came back (ADR 0134).
+	RttMicros     uint32 `protobuf:"varint,680,opt,name=rtt_micros,json=rttMicros,proto3" json:"rtt_micros,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServerMeshPeer) Reset() {
 	*x = ServerMeshPeer{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[60]
+	mi := &file_dockwell_v1_server_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6030,7 +6207,7 @@ func (x *ServerMeshPeer) String() string {
 func (*ServerMeshPeer) ProtoMessage() {}
 
 func (x *ServerMeshPeer) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[60]
+	mi := &file_dockwell_v1_server_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6043,7 +6220,7 @@ func (x *ServerMeshPeer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMeshPeer.ProtoReflect.Descriptor instead.
 func (*ServerMeshPeer) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{60}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ServerMeshPeer) GetRelayServer() string {
@@ -6207,6 +6384,13 @@ func (x *ServerMeshPeer) GetSwitchProving() bool {
 	return false
 }
 
+func (x *ServerMeshPeer) GetRttMicros() uint32 {
+	if x != nil {
+		return x.RttMicros
+	}
+	return 0
+}
+
 // ServerMeshReason supplies localization arguments for a mesh status problem.
 type ServerMeshReason struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -6219,7 +6403,7 @@ type ServerMeshReason struct {
 
 func (x *ServerMeshReason) Reset() {
 	*x = ServerMeshReason{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[61]
+	mi := &file_dockwell_v1_server_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6231,7 +6415,7 @@ func (x *ServerMeshReason) String() string {
 func (*ServerMeshReason) ProtoMessage() {}
 
 func (x *ServerMeshReason) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[61]
+	mi := &file_dockwell_v1_server_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6244,7 +6428,7 @@ func (x *ServerMeshReason) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMeshReason.ProtoReflect.Descriptor instead.
 func (*ServerMeshReason) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{61}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ServerMeshReason) GetCode() string {
@@ -6279,7 +6463,7 @@ type ServerMeshAction struct {
 
 func (x *ServerMeshAction) Reset() {
 	*x = ServerMeshAction{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[62]
+	mi := &file_dockwell_v1_server_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6291,7 +6475,7 @@ func (x *ServerMeshAction) String() string {
 func (*ServerMeshAction) ProtoMessage() {}
 
 func (x *ServerMeshAction) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[62]
+	mi := &file_dockwell_v1_server_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6304,7 +6488,7 @@ func (x *ServerMeshAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMeshAction.ProtoReflect.Descriptor instead.
 func (*ServerMeshAction) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{62}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ServerMeshAction) GetKind() string {
@@ -6338,7 +6522,7 @@ type ServerMeshPathTest struct {
 
 func (x *ServerMeshPathTest) Reset() {
 	*x = ServerMeshPathTest{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[63]
+	mi := &file_dockwell_v1_server_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6350,7 +6534,7 @@ func (x *ServerMeshPathTest) String() string {
 func (*ServerMeshPathTest) ProtoMessage() {}
 
 func (x *ServerMeshPathTest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[63]
+	mi := &file_dockwell_v1_server_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6363,7 +6547,7 @@ func (x *ServerMeshPathTest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMeshPathTest.ProtoReflect.Descriptor instead.
 func (*ServerMeshPathTest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{63}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ServerMeshPathTest) GetFromServer() string {
@@ -6435,7 +6619,7 @@ type ServerMeshNetwork struct {
 
 func (x *ServerMeshNetwork) Reset() {
 	*x = ServerMeshNetwork{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[64]
+	mi := &file_dockwell_v1_server_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6447,7 +6631,7 @@ func (x *ServerMeshNetwork) String() string {
 func (*ServerMeshNetwork) ProtoMessage() {}
 
 func (x *ServerMeshNetwork) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[64]
+	mi := &file_dockwell_v1_server_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6460,7 +6644,7 @@ func (x *ServerMeshNetwork) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMeshNetwork.ProtoReflect.Descriptor instead.
 func (*ServerMeshNetwork) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{64}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ServerMeshNetwork) GetSubnet() string {
@@ -6504,7 +6688,7 @@ type ServerMeshLink struct {
 
 func (x *ServerMeshLink) Reset() {
 	*x = ServerMeshLink{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[65]
+	mi := &file_dockwell_v1_server_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6516,7 +6700,7 @@ func (x *ServerMeshLink) String() string {
 func (*ServerMeshLink) ProtoMessage() {}
 
 func (x *ServerMeshLink) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[65]
+	mi := &file_dockwell_v1_server_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6529,7 +6713,7 @@ func (x *ServerMeshLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMeshLink.ProtoReflect.Descriptor instead.
 func (*ServerMeshLink) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{65}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ServerMeshLink) GetFromSubnet() string {
@@ -6572,7 +6756,7 @@ type ServerMeshRetirement struct {
 
 func (x *ServerMeshRetirement) Reset() {
 	*x = ServerMeshRetirement{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[66]
+	mi := &file_dockwell_v1_server_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6584,7 +6768,7 @@ func (x *ServerMeshRetirement) String() string {
 func (*ServerMeshRetirement) ProtoMessage() {}
 
 func (x *ServerMeshRetirement) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[66]
+	mi := &file_dockwell_v1_server_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6597,7 +6781,7 @@ func (x *ServerMeshRetirement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMeshRetirement.ProtoReflect.Descriptor instead.
 func (*ServerMeshRetirement) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{66}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ServerMeshRetirement) GetServer() string {
@@ -6632,7 +6816,7 @@ type ListHetznerOptionsRequest struct {
 
 func (x *ListHetznerOptionsRequest) Reset() {
 	*x = ListHetznerOptionsRequest{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[67]
+	mi := &file_dockwell_v1_server_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6644,7 +6828,7 @@ func (x *ListHetznerOptionsRequest) String() string {
 func (*ListHetznerOptionsRequest) ProtoMessage() {}
 
 func (x *ListHetznerOptionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[67]
+	mi := &file_dockwell_v1_server_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6657,7 +6841,7 @@ func (x *ListHetznerOptionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHetznerOptionsRequest.ProtoReflect.Descriptor instead.
 func (*ListHetznerOptionsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{67}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ListHetznerOptionsRequest) GetCatalog() bool {
@@ -6685,7 +6869,7 @@ type ListHetznerOptionsResponse struct {
 
 func (x *ListHetznerOptionsResponse) Reset() {
 	*x = ListHetznerOptionsResponse{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[68]
+	mi := &file_dockwell_v1_server_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6697,7 +6881,7 @@ func (x *ListHetznerOptionsResponse) String() string {
 func (*ListHetznerOptionsResponse) ProtoMessage() {}
 
 func (x *ListHetznerOptionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[68]
+	mi := &file_dockwell_v1_server_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6710,7 +6894,7 @@ func (x *ListHetznerOptionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHetznerOptionsResponse.ProtoReflect.Descriptor instead.
 func (*ListHetznerOptionsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{68}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ListHetznerOptionsResponse) GetConnected() bool {
@@ -6790,7 +6974,7 @@ type CloudChoice struct {
 
 func (x *CloudChoice) Reset() {
 	*x = CloudChoice{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[69]
+	mi := &file_dockwell_v1_server_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6802,7 +6986,7 @@ func (x *CloudChoice) String() string {
 func (*CloudChoice) ProtoMessage() {}
 
 func (x *CloudChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[69]
+	mi := &file_dockwell_v1_server_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6815,7 +6999,7 @@ func (x *CloudChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudChoice.ProtoReflect.Descriptor instead.
 func (*CloudChoice) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{69}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *CloudChoice) GetName() string {
@@ -6866,7 +7050,7 @@ type CloudPrice struct {
 
 func (x *CloudPrice) Reset() {
 	*x = CloudPrice{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[70]
+	mi := &file_dockwell_v1_server_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6878,7 +7062,7 @@ func (x *CloudPrice) String() string {
 func (*CloudPrice) ProtoMessage() {}
 
 func (x *CloudPrice) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[70]
+	mi := &file_dockwell_v1_server_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6891,7 +7075,7 @@ func (x *CloudPrice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudPrice.ProtoReflect.Descriptor instead.
 func (*CloudPrice) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{70}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *CloudPrice) GetLocation() string {
@@ -6937,7 +7121,7 @@ type CloudServer struct {
 
 func (x *CloudServer) Reset() {
 	*x = CloudServer{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[71]
+	mi := &file_dockwell_v1_server_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6949,7 +7133,7 @@ func (x *CloudServer) String() string {
 func (*CloudServer) ProtoMessage() {}
 
 func (x *CloudServer) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[71]
+	mi := &file_dockwell_v1_server_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6962,7 +7146,7 @@ func (x *CloudServer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudServer.ProtoReflect.Descriptor instead.
 func (*CloudServer) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{71}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CloudServer) GetProvider() string {
@@ -7017,7 +7201,7 @@ type PreviewServerLossRequest struct {
 
 func (x *PreviewServerLossRequest) Reset() {
 	*x = PreviewServerLossRequest{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[72]
+	mi := &file_dockwell_v1_server_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7029,7 +7213,7 @@ func (x *PreviewServerLossRequest) String() string {
 func (*PreviewServerLossRequest) ProtoMessage() {}
 
 func (x *PreviewServerLossRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[72]
+	mi := &file_dockwell_v1_server_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7042,7 +7226,7 @@ func (x *PreviewServerLossRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewServerLossRequest.ProtoReflect.Descriptor instead.
 func (*PreviewServerLossRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{72}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *PreviewServerLossRequest) GetServerId() string {
@@ -7067,7 +7251,7 @@ type PreviewServerLossResponse struct {
 
 func (x *PreviewServerLossResponse) Reset() {
 	*x = PreviewServerLossResponse{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[73]
+	mi := &file_dockwell_v1_server_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7079,7 +7263,7 @@ func (x *PreviewServerLossResponse) String() string {
 func (*PreviewServerLossResponse) ProtoMessage() {}
 
 func (x *PreviewServerLossResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[73]
+	mi := &file_dockwell_v1_server_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7092,7 +7276,7 @@ func (x *PreviewServerLossResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewServerLossResponse.ProtoReflect.Descriptor instead.
 func (*PreviewServerLossResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{73}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *PreviewServerLossResponse) GetCandidates() []*ServerLossCandidate {
@@ -7150,7 +7334,7 @@ type ServerLossCandidate struct {
 
 func (x *ServerLossCandidate) Reset() {
 	*x = ServerLossCandidate{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[74]
+	mi := &file_dockwell_v1_server_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7162,7 +7346,7 @@ func (x *ServerLossCandidate) String() string {
 func (*ServerLossCandidate) ProtoMessage() {}
 
 func (x *ServerLossCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[74]
+	mi := &file_dockwell_v1_server_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7175,7 +7359,7 @@ func (x *ServerLossCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerLossCandidate.ProtoReflect.Descriptor instead.
 func (*ServerLossCandidate) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{74}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ServerLossCandidate) GetServiceId() string {
@@ -7242,7 +7426,7 @@ type ServerLossTarget struct {
 
 func (x *ServerLossTarget) Reset() {
 	*x = ServerLossTarget{}
-	mi := &file_dockwell_v1_server_proto_msgTypes[75]
+	mi := &file_dockwell_v1_server_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7254,7 +7438,7 @@ func (x *ServerLossTarget) String() string {
 func (*ServerLossTarget) ProtoMessage() {}
 
 func (x *ServerLossTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_server_proto_msgTypes[75]
+	mi := &file_dockwell_v1_server_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7267,7 +7451,7 @@ func (x *ServerLossTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerLossTarget.ProtoReflect.Descriptor instead.
 func (*ServerLossTarget) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{75}
+	return file_dockwell_v1_server_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ServerLossTarget) GetServerId() string {
@@ -7309,7 +7493,7 @@ var File_dockwell_v1_server_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\n" +
-	"\x18dockwell/v1/server.proto\x12\vdockwell.v1\x1a\x18dockwell/v1/change.proto\x1a\x18dockwell/v1/domain.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x18dockwell/v1/system.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"h\n" +
+	"\x18dockwell/v1/server.proto\x12\vdockwell.v1\x1a\x18dockwell/v1/change.proto\x1a\x1adockwell/v1/database.proto\x1a\x18dockwell/v1/domain.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x18dockwell/v1/system.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"h\n" +
 	"\x17CreateJoinTicketRequest\x12\x1f\n" +
 	"\vttl_seconds\x18\x01 \x01(\rR\n" +
 	"ttlSeconds\x12\x14\n" +
@@ -7724,7 +7908,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\tchange_id\x18\x04 \x01(\tR\bchangeId\x121\n" +
 	"\x05links\x18\x05 \x03(\v2\x1b.dockwell.v1.ServerMeshLinkR\x05links\x12C\n" +
 	"\vretirements\x18\x06 \x03(\v2!.dockwell.v1.ServerMeshRetirementR\vretirements\x12\x10\n" +
-	"\x03mtu\x18\a \x01(\rR\x03mtu\"\xe5\x04\n" +
+	"\x03mtu\x18\a \x01(\rR\x03mtu\"\xa6\x05\n" +
 	"\n" +
 	"ServerMesh\x12%\n" +
 	"\x0ecan_rotate_key\x18\xba\x04 \x01(\bR\fcanRotateKey\x12\x1c\n" +
@@ -7743,7 +7927,29 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x06action\x18\v \x01(\v2\x1d.dockwell.v1.ServerMeshActionR\x06action\x12!\n" +
 	"\fblocked_peer\x18\f \x01(\tR\vblockedPeer\x125\n" +
 	"\x06reason\x18\r \x01(\v2\x1d.dockwell.v1.ServerMeshReasonR\x06reason\x12%\n" +
-	"\x0efirewall_guard\x18\x0e \x01(\tR\rfirewallGuard\"\xe0\a\n" +
+	"\x0efirewall_guard\x18\x0e \x01(\tR\rfirewallGuard\x12?\n" +
+	"\n" +
+	"port_paths\x18\xa8\x05 \x03(\v2\x1f.dockwell.v1.ServerMeshPortPathR\tportPaths\"\x9e\x04\n" +
+	"\x12ServerMeshPortPath\x12\x10\n" +
+	"\x03app\x18\x01 \x01(\tR\x03app\x12\x1f\n" +
+	"\vapp_project\x18\x02 \x01(\tR\n" +
+	"appProject\x12'\n" +
+	"\x0fapp_environment\x18\x03 \x01(\tR\x0eappEnvironment\x12\"\n" +
+	"\rapp_server_id\x18\x04 \x01(\tR\vappServerId\x12\x1d\n" +
+	"\n" +
+	"app_server\x18\x05 \x01(\tR\tappServer\x12\x1a\n" +
+	"\bdatabase\x18\x06 \x01(\tR\bdatabase\x12)\n" +
+	"\x10database_project\x18\a \x01(\tR\x0fdatabaseProject\x121\n" +
+	"\x14database_environment\x18\b \x01(\tR\x13databaseEnvironment\x12,\n" +
+	"\x12database_server_id\x18\t \x01(\tR\x10databaseServerId\x12'\n" +
+	"\x0fdatabase_server\x18\n" +
+	" \x01(\tR\x0edatabaseServer\x12\x12\n" +
+	"\x04port\x18\v \x01(\rR\x04port\x12\x18\n" +
+	"\areaders\x18\f \x01(\rR\areaders\x12\x1d\n" +
+	"\n" +
+	"rtt_micros\x18\r \x01(\rR\trttMicros\x127\n" +
+	"\aproblem\x18\x0e \x01(\x0e2\x1d.dockwell.v1.LinkReachProblemR\aproblem\x12\x12\n" +
+	"\x04link\x18\x0f \x01(\tR\x04link\"\x80\b\n" +
 	"\x0eServerMeshPeer\x12\"\n" +
 	"\frelay_server\x18\xba\x04 \x01(\tR\vrelayServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
@@ -7771,7 +7977,9 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\fswitch_state\x18\x13 \x01(\tR\vswitchState\x12O\n" +
 	"\x14switch_review_reason\x18\x14 \x01(\v2\x1d.dockwell.v1.ServerMeshReasonR\x12switchReviewReason\x12B\n" +
 	"\x0fswitch_retry_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\rswitchRetryAt\x12%\n" +
-	"\x0eswitch_proving\x18\x16 \x01(\bR\rswitchProving\"R\n" +
+	"\x0eswitch_proving\x18\x16 \x01(\bR\rswitchProving\x12\x1e\n" +
+	"\n" +
+	"rtt_micros\x18\xa8\x05 \x01(\rR\trttMicros\"R\n" +
 	"\x10ServerMeshReason\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +
@@ -8009,7 +8217,7 @@ func file_dockwell_v1_server_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_server_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_dockwell_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 78)
+var file_dockwell_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 79)
 var file_dockwell_v1_server_proto_goTypes = []any{
 	(JoinTicketState)(0),                   // 0: dockwell.v1.JoinTicketState
 	(JoinReach)(0),                         // 1: dockwell.v1.JoinReach
@@ -8085,35 +8293,37 @@ var file_dockwell_v1_server_proto_goTypes = []any{
 	(*GetServerMeshRequest)(nil),           // 71: dockwell.v1.GetServerMeshRequest
 	(*GetServerMeshResponse)(nil),          // 72: dockwell.v1.GetServerMeshResponse
 	(*ServerMesh)(nil),                     // 73: dockwell.v1.ServerMesh
-	(*ServerMeshPeer)(nil),                 // 74: dockwell.v1.ServerMeshPeer
-	(*ServerMeshReason)(nil),               // 75: dockwell.v1.ServerMeshReason
-	(*ServerMeshAction)(nil),               // 76: dockwell.v1.ServerMeshAction
-	(*ServerMeshPathTest)(nil),             // 77: dockwell.v1.ServerMeshPathTest
-	(*ServerMeshNetwork)(nil),              // 78: dockwell.v1.ServerMeshNetwork
-	(*ServerMeshLink)(nil),                 // 79: dockwell.v1.ServerMeshLink
-	(*ServerMeshRetirement)(nil),           // 80: dockwell.v1.ServerMeshRetirement
-	(*ListHetznerOptionsRequest)(nil),      // 81: dockwell.v1.ListHetznerOptionsRequest
-	(*ListHetznerOptionsResponse)(nil),     // 82: dockwell.v1.ListHetznerOptionsResponse
-	(*CloudChoice)(nil),                    // 83: dockwell.v1.CloudChoice
-	(*CloudPrice)(nil),                     // 84: dockwell.v1.CloudPrice
-	(*CloudServer)(nil),                    // 85: dockwell.v1.CloudServer
-	(*PreviewServerLossRequest)(nil),       // 86: dockwell.v1.PreviewServerLossRequest
-	(*PreviewServerLossResponse)(nil),      // 87: dockwell.v1.PreviewServerLossResponse
-	(*ServerLossCandidate)(nil),            // 88: dockwell.v1.ServerLossCandidate
-	(*ServerLossTarget)(nil),               // 89: dockwell.v1.ServerLossTarget
-	nil,                                    // 90: dockwell.v1.JoinTicket.LabelsEntry
-	nil,                                    // 91: dockwell.v1.Server.LabelsEntry
-	(*timestamppb.Timestamp)(nil),          // 92: google.protobuf.Timestamp
-	(*BuildInfo)(nil),                      // 93: dockwell.v1.BuildInfo
-	(*IngressStatus)(nil),                  // 94: dockwell.v1.IngressStatus
-	(*Actor)(nil),                          // 95: dockwell.v1.Actor
-	(*durationpb.Duration)(nil),            // 96: google.protobuf.Duration
-	(SystemServiceGuard)(0),                // 97: dockwell.v1.SystemServiceGuard
-	(LogLevel)(0),                          // 98: dockwell.v1.LogLevel
-	(DockerCleanupKind)(0),                 // 99: dockwell.v1.DockerCleanupKind
-	(DockerCleanupReason)(0),               // 100: dockwell.v1.DockerCleanupReason
-	(*HostToolboxStatus)(nil),              // 101: dockwell.v1.HostToolboxStatus
-	(*ServerMeshPathSwitch)(nil),           // 102: dockwell.v1.ServerMeshPathSwitch
+	(*ServerMeshPortPath)(nil),             // 74: dockwell.v1.ServerMeshPortPath
+	(*ServerMeshPeer)(nil),                 // 75: dockwell.v1.ServerMeshPeer
+	(*ServerMeshReason)(nil),               // 76: dockwell.v1.ServerMeshReason
+	(*ServerMeshAction)(nil),               // 77: dockwell.v1.ServerMeshAction
+	(*ServerMeshPathTest)(nil),             // 78: dockwell.v1.ServerMeshPathTest
+	(*ServerMeshNetwork)(nil),              // 79: dockwell.v1.ServerMeshNetwork
+	(*ServerMeshLink)(nil),                 // 80: dockwell.v1.ServerMeshLink
+	(*ServerMeshRetirement)(nil),           // 81: dockwell.v1.ServerMeshRetirement
+	(*ListHetznerOptionsRequest)(nil),      // 82: dockwell.v1.ListHetznerOptionsRequest
+	(*ListHetznerOptionsResponse)(nil),     // 83: dockwell.v1.ListHetznerOptionsResponse
+	(*CloudChoice)(nil),                    // 84: dockwell.v1.CloudChoice
+	(*CloudPrice)(nil),                     // 85: dockwell.v1.CloudPrice
+	(*CloudServer)(nil),                    // 86: dockwell.v1.CloudServer
+	(*PreviewServerLossRequest)(nil),       // 87: dockwell.v1.PreviewServerLossRequest
+	(*PreviewServerLossResponse)(nil),      // 88: dockwell.v1.PreviewServerLossResponse
+	(*ServerLossCandidate)(nil),            // 89: dockwell.v1.ServerLossCandidate
+	(*ServerLossTarget)(nil),               // 90: dockwell.v1.ServerLossTarget
+	nil,                                    // 91: dockwell.v1.JoinTicket.LabelsEntry
+	nil,                                    // 92: dockwell.v1.Server.LabelsEntry
+	(*timestamppb.Timestamp)(nil),          // 93: google.protobuf.Timestamp
+	(*BuildInfo)(nil),                      // 94: dockwell.v1.BuildInfo
+	(*IngressStatus)(nil),                  // 95: dockwell.v1.IngressStatus
+	(*Actor)(nil),                          // 96: dockwell.v1.Actor
+	(*durationpb.Duration)(nil),            // 97: google.protobuf.Duration
+	(SystemServiceGuard)(0),                // 98: dockwell.v1.SystemServiceGuard
+	(LogLevel)(0),                          // 99: dockwell.v1.LogLevel
+	(DockerCleanupKind)(0),                 // 100: dockwell.v1.DockerCleanupKind
+	(DockerCleanupReason)(0),               // 101: dockwell.v1.DockerCleanupReason
+	(*HostToolboxStatus)(nil),              // 102: dockwell.v1.HostToolboxStatus
+	(LinkReachProblem)(0),                  // 103: dockwell.v1.LinkReachProblem
+	(*ServerMeshPathSwitch)(nil),           // 104: dockwell.v1.ServerMeshPathSwitch
 }
 var file_dockwell_v1_server_proto_depIdxs = []int32{
 	22,  // 0: dockwell.v1.CreateJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
@@ -8121,9 +8331,9 @@ var file_dockwell_v1_server_proto_depIdxs = []int32{
 	22,  // 2: dockwell.v1.ListJoinTicketsResponse.tickets:type_name -> dockwell.v1.JoinTicket
 	22,  // 3: dockwell.v1.RevokeJoinTicketResponse.ticket:type_name -> dockwell.v1.JoinTicket
 	0,   // 4: dockwell.v1.JoinTicket.state:type_name -> dockwell.v1.JoinTicketState
-	92,  // 5: dockwell.v1.JoinTicket.expire_time:type_name -> google.protobuf.Timestamp
+	93,  // 5: dockwell.v1.JoinTicket.expire_time:type_name -> google.protobuf.Timestamp
 	23,  // 6: dockwell.v1.JoinTicket.addresses:type_name -> dockwell.v1.JoinAddress
-	90,  // 7: dockwell.v1.JoinTicket.labels:type_name -> dockwell.v1.JoinTicket.LabelsEntry
+	91,  // 7: dockwell.v1.JoinTicket.labels:type_name -> dockwell.v1.JoinTicket.LabelsEntry
 	1,   // 8: dockwell.v1.JoinAddress.reach:type_name -> dockwell.v1.JoinReach
 	42,  // 9: dockwell.v1.ListServersResponse.servers:type_name -> dockwell.v1.Server
 	42,  // 10: dockwell.v1.GetServerResponse.server:type_name -> dockwell.v1.Server
@@ -8131,155 +8341,157 @@ var file_dockwell_v1_server_proto_depIdxs = []int32{
 	31,  // 12: dockwell.v1.CheckServerPortsResponse.ports:type_name -> dockwell.v1.ServerPortHeld
 	34,  // 13: dockwell.v1.GetServerDiskUseResponse.disk_use:type_name -> dockwell.v1.ServerDiskUse
 	68,  // 14: dockwell.v1.ServerDiskUse.docker_breakdown:type_name -> dockwell.v1.DockerDiskCategory
-	92,  // 15: dockwell.v1.ServerDiskUse.time:type_name -> google.protobuf.Timestamp
+	93,  // 15: dockwell.v1.ServerDiskUse.time:type_name -> google.protobuf.Timestamp
 	35,  // 16: dockwell.v1.ServerDiskUse.volume_use:type_name -> dockwell.v1.VolumeDiskUse
 	42,  // 17: dockwell.v1.SetServerPublicAddressResponse.server:type_name -> dockwell.v1.Server
 	42,  // 18: dockwell.v1.RenameServerResponse.server:type_name -> dockwell.v1.Server
 	42,  // 19: dockwell.v1.WatchServersResponse.server:type_name -> dockwell.v1.Server
-	92,  // 20: dockwell.v1.Server.create_time:type_name -> google.protobuf.Timestamp
+	93,  // 20: dockwell.v1.Server.create_time:type_name -> google.protobuf.Timestamp
 	2,   // 21: dockwell.v1.Server.connection:type_name -> dockwell.v1.Connection
-	92,  // 22: dockwell.v1.Server.last_seen_time:type_name -> google.protobuf.Timestamp
+	93,  // 22: dockwell.v1.Server.last_seen_time:type_name -> google.protobuf.Timestamp
 	45,  // 23: dockwell.v1.Server.inventory:type_name -> dockwell.v1.ServerInventory
 	48,  // 24: dockwell.v1.Server.stats:type_name -> dockwell.v1.ServerStats
 	48,  // 25: dockwell.v1.Server.history:type_name -> dockwell.v1.ServerStats
-	93,  // 26: dockwell.v1.Server.agent_build:type_name -> dockwell.v1.BuildInfo
-	92,  // 27: dockwell.v1.Server.connect_time:type_name -> google.protobuf.Timestamp
-	94,  // 28: dockwell.v1.Server.ingress:type_name -> dockwell.v1.IngressStatus
-	92,  // 29: dockwell.v1.Server.docker_unreadable_since:type_name -> google.protobuf.Timestamp
+	94,  // 26: dockwell.v1.Server.agent_build:type_name -> dockwell.v1.BuildInfo
+	93,  // 27: dockwell.v1.Server.connect_time:type_name -> google.protobuf.Timestamp
+	95,  // 28: dockwell.v1.Server.ingress:type_name -> dockwell.v1.IngressStatus
+	93,  // 29: dockwell.v1.Server.docker_unreadable_since:type_name -> google.protobuf.Timestamp
 	43,  // 30: dockwell.v1.Server.network:type_name -> dockwell.v1.ServerNetwork
-	92,  // 31: dockwell.v1.Server.strained_since:type_name -> google.protobuf.Timestamp
+	93,  // 31: dockwell.v1.Server.strained_since:type_name -> google.protobuf.Timestamp
 	3,   // 32: dockwell.v1.Server.strain:type_name -> dockwell.v1.ServerStrain
-	91,  // 33: dockwell.v1.Server.labels:type_name -> dockwell.v1.Server.LabelsEntry
-	85,  // 34: dockwell.v1.Server.cloud:type_name -> dockwell.v1.CloudServer
+	92,  // 33: dockwell.v1.Server.labels:type_name -> dockwell.v1.Server.LabelsEntry
+	86,  // 34: dockwell.v1.Server.cloud:type_name -> dockwell.v1.CloudServer
 	44,  // 35: dockwell.v1.ServerNetwork.ipv4:type_name -> dockwell.v1.PublicAddress
 	44,  // 36: dockwell.v1.ServerNetwork.ipv6:type_name -> dockwell.v1.PublicAddress
 	6,   // 37: dockwell.v1.ServerNetwork.reachable:type_name -> dockwell.v1.Reachable
-	92,  // 38: dockwell.v1.ServerNetwork.reachable_time:type_name -> google.protobuf.Timestamp
+	93,  // 38: dockwell.v1.ServerNetwork.reachable_time:type_name -> google.protobuf.Timestamp
 	7,   // 39: dockwell.v1.ServerNetwork.provider:type_name -> dockwell.v1.CloudProvider
 	4,   // 40: dockwell.v1.ServerNetwork.shape:type_name -> dockwell.v1.NetworkShape
 	5,   // 41: dockwell.v1.PublicAddress.source:type_name -> dockwell.v1.PublicAddressSource
-	92,  // 42: dockwell.v1.PublicAddress.known_time:type_name -> google.protobuf.Timestamp
-	95,  // 43: dockwell.v1.PublicAddress.set_by:type_name -> dockwell.v1.Actor
+	93,  // 42: dockwell.v1.PublicAddress.known_time:type_name -> google.protobuf.Timestamp
+	96,  // 43: dockwell.v1.PublicAddress.set_by:type_name -> dockwell.v1.Actor
 	47,  // 44: dockwell.v1.ServerInventory.disks:type_name -> dockwell.v1.Disk
 	46,  // 45: dockwell.v1.ServerInventory.tunnels:type_name -> dockwell.v1.CloudflaredTunnel
-	92,  // 46: dockwell.v1.ServerStats.time:type_name -> google.protobuf.Timestamp
+	93,  // 46: dockwell.v1.ServerStats.time:type_name -> google.protobuf.Timestamp
 	58,  // 47: dockwell.v1.ServerStats.disks:type_name -> dockwell.v1.DiskUsage
-	96,  // 48: dockwell.v1.ServerStats.uptime:type_name -> google.protobuf.Duration
-	96,  // 49: dockwell.v1.ServerStats.interval:type_name -> google.protobuf.Duration
+	97,  // 48: dockwell.v1.ServerStats.uptime:type_name -> google.protobuf.Duration
+	97,  // 49: dockwell.v1.ServerStats.interval:type_name -> google.protobuf.Duration
 	57,  // 50: dockwell.v1.ServerStats.containers:type_name -> dockwell.v1.ContainerUsage
 	49,  // 51: dockwell.v1.ServerStats.disk_io:type_name -> dockwell.v1.DiskIOStats
 	50,  // 52: dockwell.v1.ServerStats.network_io:type_name -> dockwell.v1.NetworkIOStats
 	8,   // 53: dockwell.v1.ServerStats.containers_unread:type_name -> dockwell.v1.ContainerUsageUnread
 	9,   // 54: dockwell.v1.GetServerHistoryRequest.range:type_name -> dockwell.v1.HistoryRange
-	92,  // 55: dockwell.v1.GetServerHistoryResponse.since:type_name -> google.protobuf.Timestamp
-	92,  // 56: dockwell.v1.GetServerHistoryResponse.until:type_name -> google.protobuf.Timestamp
-	96,  // 57: dockwell.v1.GetServerHistoryResponse.bucket:type_name -> google.protobuf.Duration
-	92,  // 58: dockwell.v1.GetServerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
+	93,  // 55: dockwell.v1.GetServerHistoryResponse.since:type_name -> google.protobuf.Timestamp
+	93,  // 56: dockwell.v1.GetServerHistoryResponse.until:type_name -> google.protobuf.Timestamp
+	97,  // 57: dockwell.v1.GetServerHistoryResponse.bucket:type_name -> google.protobuf.Duration
+	93,  // 58: dockwell.v1.GetServerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
 	53,  // 59: dockwell.v1.GetServerHistoryResponse.points:type_name -> dockwell.v1.ServerHistoryPoint
-	92,  // 60: dockwell.v1.ServerHistoryPoint.time:type_name -> google.protobuf.Timestamp
+	93,  // 60: dockwell.v1.ServerHistoryPoint.time:type_name -> google.protobuf.Timestamp
 	10,  // 61: dockwell.v1.ServerHistoryPoint.state:type_name -> dockwell.v1.HistoryPointState
 	9,   // 62: dockwell.v1.GetContainerHistoryRequest.range:type_name -> dockwell.v1.HistoryRange
-	92,  // 63: dockwell.v1.GetContainerHistoryRequest.created_at:type_name -> google.protobuf.Timestamp
-	92,  // 64: dockwell.v1.GetContainerHistoryResponse.since:type_name -> google.protobuf.Timestamp
-	92,  // 65: dockwell.v1.GetContainerHistoryResponse.until:type_name -> google.protobuf.Timestamp
-	96,  // 66: dockwell.v1.GetContainerHistoryResponse.bucket:type_name -> google.protobuf.Duration
-	92,  // 67: dockwell.v1.GetContainerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
+	93,  // 63: dockwell.v1.GetContainerHistoryRequest.created_at:type_name -> google.protobuf.Timestamp
+	93,  // 64: dockwell.v1.GetContainerHistoryResponse.since:type_name -> google.protobuf.Timestamp
+	93,  // 65: dockwell.v1.GetContainerHistoryResponse.until:type_name -> google.protobuf.Timestamp
+	97,  // 66: dockwell.v1.GetContainerHistoryResponse.bucket:type_name -> google.protobuf.Duration
+	93,  // 67: dockwell.v1.GetContainerHistoryResponse.joined_at:type_name -> google.protobuf.Timestamp
 	56,  // 68: dockwell.v1.GetContainerHistoryResponse.points:type_name -> dockwell.v1.ContainerHistoryPoint
-	92,  // 69: dockwell.v1.ContainerHistoryPoint.time:type_name -> google.protobuf.Timestamp
+	93,  // 69: dockwell.v1.ContainerHistoryPoint.time:type_name -> google.protobuf.Timestamp
 	10,  // 70: dockwell.v1.ContainerHistoryPoint.state:type_name -> dockwell.v1.HistoryPointState
 	61,  // 71: dockwell.v1.WatchSystemServicesResponse.list:type_name -> dockwell.v1.SystemServiceList
-	92,  // 72: dockwell.v1.SystemServiceList.time:type_name -> google.protobuf.Timestamp
+	93,  // 72: dockwell.v1.SystemServiceList.time:type_name -> google.protobuf.Timestamp
 	11,  // 73: dockwell.v1.SystemServiceList.init:type_name -> dockwell.v1.SystemInit
 	62,  // 74: dockwell.v1.SystemServiceList.services:type_name -> dockwell.v1.SystemServiceInfo
 	12,  // 75: dockwell.v1.SystemServiceInfo.state:type_name -> dockwell.v1.SystemServiceState
-	92,  // 76: dockwell.v1.SystemServiceInfo.since:type_name -> google.protobuf.Timestamp
-	97,  // 77: dockwell.v1.SystemServiceInfo.guard:type_name -> dockwell.v1.SystemServiceGuard
-	98,  // 78: dockwell.v1.ReadSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
-	92,  // 79: dockwell.v1.ReadSystemLogRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 80: dockwell.v1.ReadSystemLogRequest.until:type_name -> google.protobuf.Timestamp
+	93,  // 76: dockwell.v1.SystemServiceInfo.since:type_name -> google.protobuf.Timestamp
+	98,  // 77: dockwell.v1.SystemServiceInfo.guard:type_name -> dockwell.v1.SystemServiceGuard
+	99,  // 78: dockwell.v1.ReadSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
+	93,  // 79: dockwell.v1.ReadSystemLogRequest.since:type_name -> google.protobuf.Timestamp
+	93,  // 80: dockwell.v1.ReadSystemLogRequest.until:type_name -> google.protobuf.Timestamp
 	67,  // 81: dockwell.v1.ReadSystemLogResponse.lines:type_name -> dockwell.v1.SystemLogLine
 	13,  // 82: dockwell.v1.ReadSystemLogResponse.source:type_name -> dockwell.v1.SystemLogSource
-	92,  // 83: dockwell.v1.ReadSystemLogResponse.searched_to:type_name -> google.protobuf.Timestamp
-	98,  // 84: dockwell.v1.WatchSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
+	93,  // 83: dockwell.v1.ReadSystemLogResponse.searched_to:type_name -> google.protobuf.Timestamp
+	99,  // 84: dockwell.v1.WatchSystemLogRequest.level:type_name -> dockwell.v1.LogLevel
 	67,  // 85: dockwell.v1.WatchSystemLogResponse.lines:type_name -> dockwell.v1.SystemLogLine
-	92,  // 86: dockwell.v1.SystemLogLine.time:type_name -> google.protobuf.Timestamp
-	98,  // 87: dockwell.v1.SystemLogLine.level:type_name -> dockwell.v1.LogLevel
-	99,  // 88: dockwell.v1.DockerDiskCategory.kind:type_name -> dockwell.v1.DockerCleanupKind
-	92,  // 89: dockwell.v1.DockerDiskCategory.observed_at:type_name -> google.protobuf.Timestamp
-	100, // 90: dockwell.v1.DockerDiskCategory.blockers:type_name -> dockwell.v1.DockerCleanupReason
-	101, // 91: dockwell.v1.GetHostToolboxResponse.status:type_name -> dockwell.v1.HostToolboxStatus
+	93,  // 86: dockwell.v1.SystemLogLine.time:type_name -> google.protobuf.Timestamp
+	99,  // 87: dockwell.v1.SystemLogLine.level:type_name -> dockwell.v1.LogLevel
+	100, // 88: dockwell.v1.DockerDiskCategory.kind:type_name -> dockwell.v1.DockerCleanupKind
+	93,  // 89: dockwell.v1.DockerDiskCategory.observed_at:type_name -> google.protobuf.Timestamp
+	101, // 90: dockwell.v1.DockerDiskCategory.blockers:type_name -> dockwell.v1.DockerCleanupReason
+	102, // 91: dockwell.v1.GetHostToolboxResponse.status:type_name -> dockwell.v1.HostToolboxStatus
 	73,  // 92: dockwell.v1.GetServerMeshResponse.servers:type_name -> dockwell.v1.ServerMesh
-	79,  // 93: dockwell.v1.GetServerMeshResponse.links:type_name -> dockwell.v1.ServerMeshLink
-	80,  // 94: dockwell.v1.GetServerMeshResponse.retirements:type_name -> dockwell.v1.ServerMeshRetirement
-	74,  // 95: dockwell.v1.ServerMesh.peers:type_name -> dockwell.v1.ServerMeshPeer
-	78,  // 96: dockwell.v1.ServerMesh.networks:type_name -> dockwell.v1.ServerMeshNetwork
-	76,  // 97: dockwell.v1.ServerMesh.action:type_name -> dockwell.v1.ServerMeshAction
-	75,  // 98: dockwell.v1.ServerMesh.reason:type_name -> dockwell.v1.ServerMeshReason
-	92,  // 99: dockwell.v1.ServerMeshPeer.last_handshake:type_name -> google.protobuf.Timestamp
-	77,  // 100: dockwell.v1.ServerMeshPeer.tests:type_name -> dockwell.v1.ServerMeshPathTest
-	75,  // 101: dockwell.v1.ServerMeshPeer.reason:type_name -> dockwell.v1.ServerMeshReason
-	92,  // 102: dockwell.v1.ServerMeshPeer.switched_at:type_name -> google.protobuf.Timestamp
-	102, // 103: dockwell.v1.ServerMeshPeer.path_switch:type_name -> dockwell.v1.ServerMeshPathSwitch
-	75,  // 104: dockwell.v1.ServerMeshPeer.switch_review_reason:type_name -> dockwell.v1.ServerMeshReason
-	92,  // 105: dockwell.v1.ServerMeshPeer.switch_retry_at:type_name -> google.protobuf.Timestamp
-	92,  // 106: dockwell.v1.ServerMeshPathTest.checked_at:type_name -> google.protobuf.Timestamp
-	78,  // 107: dockwell.v1.ServerMeshLink.from:type_name -> dockwell.v1.ServerMeshNetwork
-	78,  // 108: dockwell.v1.ServerMeshLink.to:type_name -> dockwell.v1.ServerMeshNetwork
-	83,  // 109: dockwell.v1.ListHetznerOptionsResponse.locations:type_name -> dockwell.v1.CloudChoice
-	83,  // 110: dockwell.v1.ListHetznerOptionsResponse.server_types:type_name -> dockwell.v1.CloudChoice
-	83,  // 111: dockwell.v1.ListHetznerOptionsResponse.images:type_name -> dockwell.v1.CloudChoice
-	83,  // 112: dockwell.v1.ListHetznerOptionsResponse.ssh_keys:type_name -> dockwell.v1.CloudChoice
-	85,  // 113: dockwell.v1.ListHetznerOptionsResponse.servers:type_name -> dockwell.v1.CloudServer
-	83,  // 114: dockwell.v1.ListHetznerOptionsResponse.load_balancer_types:type_name -> dockwell.v1.CloudChoice
-	84,  // 115: dockwell.v1.ListHetznerOptionsResponse.floating_ip_prices:type_name -> dockwell.v1.CloudPrice
-	84,  // 116: dockwell.v1.CloudChoice.prices:type_name -> dockwell.v1.CloudPrice
-	88,  // 117: dockwell.v1.PreviewServerLossResponse.candidates:type_name -> dockwell.v1.ServerLossCandidate
-	89,  // 118: dockwell.v1.ServerLossCandidate.targets:type_name -> dockwell.v1.ServerLossTarget
-	81,  // 119: dockwell.v1.ServerService.ListHetznerOptions:input_type -> dockwell.v1.ListHetznerOptionsRequest
-	69,  // 120: dockwell.v1.ServerService.GetHostToolbox:input_type -> dockwell.v1.GetHostToolboxRequest
-	71,  // 121: dockwell.v1.ServerService.GetServerMesh:input_type -> dockwell.v1.GetServerMeshRequest
-	86,  // 122: dockwell.v1.ServerService.PreviewServerLoss:input_type -> dockwell.v1.PreviewServerLossRequest
-	24,  // 123: dockwell.v1.ServerService.ListServers:input_type -> dockwell.v1.ListServersRequest
-	26,  // 124: dockwell.v1.ServerService.GetServer:input_type -> dockwell.v1.GetServerRequest
-	40,  // 125: dockwell.v1.ServerService.WatchServers:input_type -> dockwell.v1.WatchServersRequest
-	32,  // 126: dockwell.v1.ServerService.GetServerDiskUse:input_type -> dockwell.v1.GetServerDiskUseRequest
-	28,  // 127: dockwell.v1.ServerService.CheckServerPorts:input_type -> dockwell.v1.CheckServerPortsRequest
-	36,  // 128: dockwell.v1.ServerService.SetServerPublicAddress:input_type -> dockwell.v1.SetServerPublicAddressRequest
-	38,  // 129: dockwell.v1.ServerService.RenameServer:input_type -> dockwell.v1.RenameServerRequest
-	14,  // 130: dockwell.v1.ServerService.CreateJoinTicket:input_type -> dockwell.v1.CreateJoinTicketRequest
-	16,  // 131: dockwell.v1.ServerService.GetJoinTicket:input_type -> dockwell.v1.GetJoinTicketRequest
-	18,  // 132: dockwell.v1.ServerService.ListJoinTickets:input_type -> dockwell.v1.ListJoinTicketsRequest
-	20,  // 133: dockwell.v1.ServerService.RevokeJoinTicket:input_type -> dockwell.v1.RevokeJoinTicketRequest
-	59,  // 134: dockwell.v1.ServerService.WatchSystemServices:input_type -> dockwell.v1.WatchSystemServicesRequest
-	63,  // 135: dockwell.v1.ServerService.ReadSystemLog:input_type -> dockwell.v1.ReadSystemLogRequest
-	65,  // 136: dockwell.v1.ServerService.WatchSystemLog:input_type -> dockwell.v1.WatchSystemLogRequest
-	51,  // 137: dockwell.v1.ServerService.GetServerHistory:input_type -> dockwell.v1.GetServerHistoryRequest
-	54,  // 138: dockwell.v1.ServerService.GetContainerHistory:input_type -> dockwell.v1.GetContainerHistoryRequest
-	82,  // 139: dockwell.v1.ServerService.ListHetznerOptions:output_type -> dockwell.v1.ListHetznerOptionsResponse
-	70,  // 140: dockwell.v1.ServerService.GetHostToolbox:output_type -> dockwell.v1.GetHostToolboxResponse
-	72,  // 141: dockwell.v1.ServerService.GetServerMesh:output_type -> dockwell.v1.GetServerMeshResponse
-	87,  // 142: dockwell.v1.ServerService.PreviewServerLoss:output_type -> dockwell.v1.PreviewServerLossResponse
-	25,  // 143: dockwell.v1.ServerService.ListServers:output_type -> dockwell.v1.ListServersResponse
-	27,  // 144: dockwell.v1.ServerService.GetServer:output_type -> dockwell.v1.GetServerResponse
-	41,  // 145: dockwell.v1.ServerService.WatchServers:output_type -> dockwell.v1.WatchServersResponse
-	33,  // 146: dockwell.v1.ServerService.GetServerDiskUse:output_type -> dockwell.v1.GetServerDiskUseResponse
-	30,  // 147: dockwell.v1.ServerService.CheckServerPorts:output_type -> dockwell.v1.CheckServerPortsResponse
-	37,  // 148: dockwell.v1.ServerService.SetServerPublicAddress:output_type -> dockwell.v1.SetServerPublicAddressResponse
-	39,  // 149: dockwell.v1.ServerService.RenameServer:output_type -> dockwell.v1.RenameServerResponse
-	15,  // 150: dockwell.v1.ServerService.CreateJoinTicket:output_type -> dockwell.v1.CreateJoinTicketResponse
-	17,  // 151: dockwell.v1.ServerService.GetJoinTicket:output_type -> dockwell.v1.GetJoinTicketResponse
-	19,  // 152: dockwell.v1.ServerService.ListJoinTickets:output_type -> dockwell.v1.ListJoinTicketsResponse
-	21,  // 153: dockwell.v1.ServerService.RevokeJoinTicket:output_type -> dockwell.v1.RevokeJoinTicketResponse
-	60,  // 154: dockwell.v1.ServerService.WatchSystemServices:output_type -> dockwell.v1.WatchSystemServicesResponse
-	64,  // 155: dockwell.v1.ServerService.ReadSystemLog:output_type -> dockwell.v1.ReadSystemLogResponse
-	66,  // 156: dockwell.v1.ServerService.WatchSystemLog:output_type -> dockwell.v1.WatchSystemLogResponse
-	52,  // 157: dockwell.v1.ServerService.GetServerHistory:output_type -> dockwell.v1.GetServerHistoryResponse
-	55,  // 158: dockwell.v1.ServerService.GetContainerHistory:output_type -> dockwell.v1.GetContainerHistoryResponse
-	139, // [139:159] is the sub-list for method output_type
-	119, // [119:139] is the sub-list for method input_type
-	119, // [119:119] is the sub-list for extension type_name
-	119, // [119:119] is the sub-list for extension extendee
-	0,   // [0:119] is the sub-list for field type_name
+	80,  // 93: dockwell.v1.GetServerMeshResponse.links:type_name -> dockwell.v1.ServerMeshLink
+	81,  // 94: dockwell.v1.GetServerMeshResponse.retirements:type_name -> dockwell.v1.ServerMeshRetirement
+	75,  // 95: dockwell.v1.ServerMesh.peers:type_name -> dockwell.v1.ServerMeshPeer
+	79,  // 96: dockwell.v1.ServerMesh.networks:type_name -> dockwell.v1.ServerMeshNetwork
+	77,  // 97: dockwell.v1.ServerMesh.action:type_name -> dockwell.v1.ServerMeshAction
+	76,  // 98: dockwell.v1.ServerMesh.reason:type_name -> dockwell.v1.ServerMeshReason
+	74,  // 99: dockwell.v1.ServerMesh.port_paths:type_name -> dockwell.v1.ServerMeshPortPath
+	103, // 100: dockwell.v1.ServerMeshPortPath.problem:type_name -> dockwell.v1.LinkReachProblem
+	93,  // 101: dockwell.v1.ServerMeshPeer.last_handshake:type_name -> google.protobuf.Timestamp
+	78,  // 102: dockwell.v1.ServerMeshPeer.tests:type_name -> dockwell.v1.ServerMeshPathTest
+	76,  // 103: dockwell.v1.ServerMeshPeer.reason:type_name -> dockwell.v1.ServerMeshReason
+	93,  // 104: dockwell.v1.ServerMeshPeer.switched_at:type_name -> google.protobuf.Timestamp
+	104, // 105: dockwell.v1.ServerMeshPeer.path_switch:type_name -> dockwell.v1.ServerMeshPathSwitch
+	76,  // 106: dockwell.v1.ServerMeshPeer.switch_review_reason:type_name -> dockwell.v1.ServerMeshReason
+	93,  // 107: dockwell.v1.ServerMeshPeer.switch_retry_at:type_name -> google.protobuf.Timestamp
+	93,  // 108: dockwell.v1.ServerMeshPathTest.checked_at:type_name -> google.protobuf.Timestamp
+	79,  // 109: dockwell.v1.ServerMeshLink.from:type_name -> dockwell.v1.ServerMeshNetwork
+	79,  // 110: dockwell.v1.ServerMeshLink.to:type_name -> dockwell.v1.ServerMeshNetwork
+	84,  // 111: dockwell.v1.ListHetznerOptionsResponse.locations:type_name -> dockwell.v1.CloudChoice
+	84,  // 112: dockwell.v1.ListHetznerOptionsResponse.server_types:type_name -> dockwell.v1.CloudChoice
+	84,  // 113: dockwell.v1.ListHetznerOptionsResponse.images:type_name -> dockwell.v1.CloudChoice
+	84,  // 114: dockwell.v1.ListHetznerOptionsResponse.ssh_keys:type_name -> dockwell.v1.CloudChoice
+	86,  // 115: dockwell.v1.ListHetznerOptionsResponse.servers:type_name -> dockwell.v1.CloudServer
+	84,  // 116: dockwell.v1.ListHetznerOptionsResponse.load_balancer_types:type_name -> dockwell.v1.CloudChoice
+	85,  // 117: dockwell.v1.ListHetznerOptionsResponse.floating_ip_prices:type_name -> dockwell.v1.CloudPrice
+	85,  // 118: dockwell.v1.CloudChoice.prices:type_name -> dockwell.v1.CloudPrice
+	89,  // 119: dockwell.v1.PreviewServerLossResponse.candidates:type_name -> dockwell.v1.ServerLossCandidate
+	90,  // 120: dockwell.v1.ServerLossCandidate.targets:type_name -> dockwell.v1.ServerLossTarget
+	82,  // 121: dockwell.v1.ServerService.ListHetznerOptions:input_type -> dockwell.v1.ListHetznerOptionsRequest
+	69,  // 122: dockwell.v1.ServerService.GetHostToolbox:input_type -> dockwell.v1.GetHostToolboxRequest
+	71,  // 123: dockwell.v1.ServerService.GetServerMesh:input_type -> dockwell.v1.GetServerMeshRequest
+	87,  // 124: dockwell.v1.ServerService.PreviewServerLoss:input_type -> dockwell.v1.PreviewServerLossRequest
+	24,  // 125: dockwell.v1.ServerService.ListServers:input_type -> dockwell.v1.ListServersRequest
+	26,  // 126: dockwell.v1.ServerService.GetServer:input_type -> dockwell.v1.GetServerRequest
+	40,  // 127: dockwell.v1.ServerService.WatchServers:input_type -> dockwell.v1.WatchServersRequest
+	32,  // 128: dockwell.v1.ServerService.GetServerDiskUse:input_type -> dockwell.v1.GetServerDiskUseRequest
+	28,  // 129: dockwell.v1.ServerService.CheckServerPorts:input_type -> dockwell.v1.CheckServerPortsRequest
+	36,  // 130: dockwell.v1.ServerService.SetServerPublicAddress:input_type -> dockwell.v1.SetServerPublicAddressRequest
+	38,  // 131: dockwell.v1.ServerService.RenameServer:input_type -> dockwell.v1.RenameServerRequest
+	14,  // 132: dockwell.v1.ServerService.CreateJoinTicket:input_type -> dockwell.v1.CreateJoinTicketRequest
+	16,  // 133: dockwell.v1.ServerService.GetJoinTicket:input_type -> dockwell.v1.GetJoinTicketRequest
+	18,  // 134: dockwell.v1.ServerService.ListJoinTickets:input_type -> dockwell.v1.ListJoinTicketsRequest
+	20,  // 135: dockwell.v1.ServerService.RevokeJoinTicket:input_type -> dockwell.v1.RevokeJoinTicketRequest
+	59,  // 136: dockwell.v1.ServerService.WatchSystemServices:input_type -> dockwell.v1.WatchSystemServicesRequest
+	63,  // 137: dockwell.v1.ServerService.ReadSystemLog:input_type -> dockwell.v1.ReadSystemLogRequest
+	65,  // 138: dockwell.v1.ServerService.WatchSystemLog:input_type -> dockwell.v1.WatchSystemLogRequest
+	51,  // 139: dockwell.v1.ServerService.GetServerHistory:input_type -> dockwell.v1.GetServerHistoryRequest
+	54,  // 140: dockwell.v1.ServerService.GetContainerHistory:input_type -> dockwell.v1.GetContainerHistoryRequest
+	83,  // 141: dockwell.v1.ServerService.ListHetznerOptions:output_type -> dockwell.v1.ListHetznerOptionsResponse
+	70,  // 142: dockwell.v1.ServerService.GetHostToolbox:output_type -> dockwell.v1.GetHostToolboxResponse
+	72,  // 143: dockwell.v1.ServerService.GetServerMesh:output_type -> dockwell.v1.GetServerMeshResponse
+	88,  // 144: dockwell.v1.ServerService.PreviewServerLoss:output_type -> dockwell.v1.PreviewServerLossResponse
+	25,  // 145: dockwell.v1.ServerService.ListServers:output_type -> dockwell.v1.ListServersResponse
+	27,  // 146: dockwell.v1.ServerService.GetServer:output_type -> dockwell.v1.GetServerResponse
+	41,  // 147: dockwell.v1.ServerService.WatchServers:output_type -> dockwell.v1.WatchServersResponse
+	33,  // 148: dockwell.v1.ServerService.GetServerDiskUse:output_type -> dockwell.v1.GetServerDiskUseResponse
+	30,  // 149: dockwell.v1.ServerService.CheckServerPorts:output_type -> dockwell.v1.CheckServerPortsResponse
+	37,  // 150: dockwell.v1.ServerService.SetServerPublicAddress:output_type -> dockwell.v1.SetServerPublicAddressResponse
+	39,  // 151: dockwell.v1.ServerService.RenameServer:output_type -> dockwell.v1.RenameServerResponse
+	15,  // 152: dockwell.v1.ServerService.CreateJoinTicket:output_type -> dockwell.v1.CreateJoinTicketResponse
+	17,  // 153: dockwell.v1.ServerService.GetJoinTicket:output_type -> dockwell.v1.GetJoinTicketResponse
+	19,  // 154: dockwell.v1.ServerService.ListJoinTickets:output_type -> dockwell.v1.ListJoinTicketsResponse
+	21,  // 155: dockwell.v1.ServerService.RevokeJoinTicket:output_type -> dockwell.v1.RevokeJoinTicketResponse
+	60,  // 156: dockwell.v1.ServerService.WatchSystemServices:output_type -> dockwell.v1.WatchSystemServicesResponse
+	64,  // 157: dockwell.v1.ServerService.ReadSystemLog:output_type -> dockwell.v1.ReadSystemLogResponse
+	66,  // 158: dockwell.v1.ServerService.WatchSystemLog:output_type -> dockwell.v1.WatchSystemLogResponse
+	52,  // 159: dockwell.v1.ServerService.GetServerHistory:output_type -> dockwell.v1.GetServerHistoryResponse
+	55,  // 160: dockwell.v1.ServerService.GetContainerHistory:output_type -> dockwell.v1.GetContainerHistoryResponse
+	141, // [141:161] is the sub-list for method output_type
+	121, // [121:141] is the sub-list for method input_type
+	121, // [121:121] is the sub-list for extension type_name
+	121, // [121:121] is the sub-list for extension extendee
+	0,   // [0:121] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_server_proto_init() }
@@ -8288,6 +8500,7 @@ func file_dockwell_v1_server_proto_init() {
 		return
 	}
 	file_dockwell_v1_change_proto_init()
+	file_dockwell_v1_database_proto_init()
 	file_dockwell_v1_domain_proto_init()
 	file_dockwell_v1_log_proto_init()
 	file_dockwell_v1_options_proto_init()
@@ -8300,7 +8513,7 @@ func file_dockwell_v1_server_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_server_proto_rawDesc), len(file_dockwell_v1_server_proto_rawDesc)),
 			NumEnums:      14,
-			NumMessages:   78,
+			NumMessages:   79,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

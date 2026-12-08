@@ -5051,8 +5051,12 @@ type PlanRemoveServerRequest struct {
 	Summary string `protobuf:"bytes,5,opt,name=summary,proto3" json:"summary,omitempty"`
 	// Delete the Hetzner server and its local disks after evacuation.
 	DeleteCloudServer bool `protobuf:"varint,610,opt,name=delete_cloud_server,json=deleteCloudServer,proto3" json:"delete_cloud_server,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// For a compromised server: give a new password to the users of links whose
+	// app keeps the password it installed with, too, which cuts that app off until
+	// it's given the new one (ADR 0134).
+	RotateSetOnce bool `protobuf:"varint,680,opt,name=rotate_set_once,json=rotateSetOnce,proto3" json:"rotate_set_once,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PlanRemoveServerRequest) Reset() {
@@ -5123,6 +5127,13 @@ func (x *PlanRemoveServerRequest) GetSummary() string {
 func (x *PlanRemoveServerRequest) GetDeleteCloudServer() bool {
 	if x != nil {
 		return x.DeleteCloudServer
+	}
+	return false
+}
+
+func (x *PlanRemoveServerRequest) GetRotateSetOnce() bool {
+	if x != nil {
+		return x.RotateSetOnce
 	}
 	return false
 }
@@ -17586,14 +17597,15 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x18PlanAgentUpgradeResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"A\n" +
 	"\x12PlanRebootResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xec\x01\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x95\x02\n" +
 	"\x17PlanRemoveServerRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12.\n" +
 	"\x04apps\x18\x02 \x01(\x0e2\x1a.dockwell.v1.AppsOnRemovalR\x04apps\x12\x17\n" +
 	"\amove_to\x18\x03 \x01(\tR\x06moveTo\x12 \n" +
 	"\vcompromised\x18\x04 \x01(\bR\vcompromised\x12\x18\n" +
 	"\asummary\x18\x05 \x01(\tR\asummary\x12/\n" +
-	"\x13delete_cloud_server\x18\xe2\x04 \x01(\bR\x11deleteCloudServer\"G\n" +
+	"\x13delete_cloud_server\x18\xe2\x04 \x01(\bR\x11deleteCloudServer\x12'\n" +
+	"\x0frotate_set_once\x18\xa8\x05 \x01(\bR\rrotateSetOnce\"G\n" +
 	"\x18PlanRemoveServerResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"|\n" +
 	"\x17PlanServerLabelsRequest\x12\x1d\n" +

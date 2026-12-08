@@ -4232,6 +4232,36 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/databases/{serviceId}/link-reach:
+        get:
+            tags:
+                - DatabaseService
+            description: |-
+                ListLinkReach lists how each link across servers that a database, or an app,
+                 is an end of reaches it: the servers at each end, the last check's round trip,
+                 and a problem where one can't reach it (ADR 0134). Apps the caller can't see
+                 are left out.
+            operationId: DatabaseService_ListLinkReach
+            parameters:
+                - name: serviceId
+                  in: path
+                  description: The database's service, or the app's, by ID.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListLinkReachResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/dnsProviders:
         get:
             tags:
@@ -16546,6 +16576,14 @@ components:
                         - CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED
                         - CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE
                         - CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED
+                        - CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK
+                        - CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH
+                        - CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH
+                        - CATALOG_DATABASE_BLOCK_OWN_NETWORKS
+                        - CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS
+                        - CATALOG_DATABASE_BLOCK_MOVING
+                        - CATALOG_DATABASE_BLOCK_NOT_SERVING
+                        - CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK
                     type: string
                     description: A database refusal the panel can translate. why still
                         carries its English text.
@@ -16600,7 +16638,46 @@ components:
                     description: A connection refusal the panel can translate. why
                         still carries its English text.
                     format: enum
+                reach:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CatalogNeedReach'
+                    description: |-
+                        For a database on another server than the app's, how the app's servers reach
+                         it over the private network, nearest first (ADR 0134, which holds 680 to 689).
+                         Empty for one on the app's server, and with one server.
             description: CatalogNeedOption is one way to meet an entry's need.
+        CatalogNeedReach:
+            type: object
+            properties:
+                fromServerId:
+                    type: string
+                    description: The app's server, by ID and name, and the database's.
+                fromServer:
+                    type: string
+                toServerId:
+                    type: string
+                toServer:
+                    type: string
+                rttMicros:
+                    type: integer
+                    description: |-
+                        The round trip of the echo the two servers' agents send each other, in
+                         microseconds. Zero before one is measured.
+                    format: uint32
+                relayServer:
+                    type: string
+                    description: |-
+                        The two servers reach each other through a third, which carries it encrypted,
+                         by name.
+                far:
+                    type: boolean
+                    description: 'From 10 ms, each query waits that long: a warning,
+                        never a refusal.'
+            description: |-
+                CatalogNeedReach is how one of the app's servers reaches a database on another
+                 over the private network: the link's state, shown to whoever may use the
+                 database (ADR 0134).
         CatalogOwner:
             type: object
             properties:
@@ -21249,6 +21326,31 @@ components:
             description: |-
                 DatabaseExternalAccess is a database's port on its server's every address, and
                  who its firewall lets in there: the listed addresses, and nobody else.
+        DatabaseLinkedApp:
+            type: object
+            properties:
+                app:
+                    type: string
+                    description: The app's service, by name, and its environment and
+                        project, by ID and name.
+                environmentId:
+                    type: string
+                environment:
+                    type: string
+                projectId:
+                    type: string
+                project:
+                    type: string
+                link:
+                    type: string
+                    description: The link, by name, in the app's environment.
+                reach:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/LinkReach'
+                    description: How each of the app's servers reaches the database.
+            description: DatabaseLinkedApp is an app linked to a database, and how
+                it reaches it.
         DatabaseMove:
             type: object
             properties:
@@ -29770,6 +29872,14 @@ components:
                     type: string
                     description: The database engine reported by ClickHouse, such
                         as Atomic.
+                linked:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DatabaseLinkedApp'
+                    description: |-
+                        Each app linked to this database that the caller can see, with the servers it
+                         runs on and a problem where one can't reach it (ADR 0134, which holds 680 to
+                         689). linked_by stays, for older clients and the CLI.
             description: |-
                 InnerDatabase is one database inside a database server, as PostgreSQL has
                  them, or a schema, as MySQL and MariaDB call one.
@@ -30559,6 +30669,14 @@ components:
                     type: string
                     description: The app whose environment receives a Custom mapping,
                         by service name.
+                privateName:
+                    type: string
+                    description: |-
+                        The private name the link's values hold for the database's host, such as
+                         "shared-db.production.data.dockwell.internal", where the link's ends run on
+                         different servers or once did: a move or a promotion of the database keeps it,
+                         and nothing restarts. Empty holds the need's name, or a replica's address
+                         (ADR 0134, which holds 680 to 689 here).
             description: |-
                 Link is how one of an app's needs is met, such as its database: what meets it,
                  and the variables and secrets it sets in its environment, which the app's
@@ -30586,6 +30704,41 @@ components:
                         Empty takes any.
             description: LinkAccept is an engine a link's app takes, at the versions
                 it takes.
+        LinkReach:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                    description: The app's server, by ID and name, and the database's.
+                server:
+                    type: string
+                databaseServerId:
+                    type: string
+                databaseServer:
+                    type: string
+                rttMicros:
+                    type: integer
+                    description: The last check's round trip, in microseconds, zero
+                        before one passed.
+                    format: uint32
+                problem:
+                    enum:
+                        - LINK_REACH_PROBLEM_UNSPECIFIED
+                        - LINK_REACH_PROBLEM_NOT_ANSWERED
+                        - LINK_REACH_PROBLEM_NO_PATH
+                        - LINK_REACH_PROBLEM_REFUSED
+                        - LINK_REACH_PROBLEM_TIMED_OUT
+                        - LINK_REACH_PROBLEM_ADDRESS_TAKEN
+                        - LINK_REACH_PROBLEM_AGENT_OUTDATED
+                    type: string
+                    description: Why the last check failed, where it did.
+                    format: enum
+                since:
+                    type: string
+                    description: Since when it has been as it is.
+                    format: date-time
+            description: LinkReach is how one of an app's servers reaches the database
+                a link names.
         LinkSet:
             type: object
             properties:
@@ -31290,6 +31443,15 @@ components:
                         secret.
             description: ListJoinTicketsResponse carries the waiting tickets, newest
                 first.
+        ListLinkReachResponse:
+            type: object
+            properties:
+                links:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DatabaseLinkedApp'
+            description: ListLinkReachResponse lists each link across servers the
+                service is an end of.
         ListLogSourcesResponse:
             type: object
             properties:
@@ -34997,6 +35159,12 @@ components:
                     type: boolean
                     description: Delete the Hetzner server and its local disks after
                         evacuation.
+                rotateSetOnce:
+                    type: boolean
+                    description: |-
+                        For a compromised server: give a new password to the users of links whose
+                         app keeps the password it installed with, too, which cuts that app off until
+                         it's given the new one (ADR 0134).
             description: |-
                 PlanRemoveServerRequest names a server to take out of the fleet, and what
                  happens to what it runs.
@@ -39616,6 +39784,14 @@ components:
                     type: string
                     description: Independent packet filter selected on this server,
                         if known.
+                portPaths:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ServerMeshPortPath'
+                    description: |-
+                        Each port path this server is an end of: which app, in which environment, on
+                         which server, reaches which database on which port, with its readers' state
+                         (ADR 0134, which holds 680 to 689).
             description: ServerMesh is a server's allocation and recent view of its
                 mesh peers.
         ServerMeshAction:
@@ -39759,8 +39935,70 @@ components:
                     description: |-
                         A shadow tunnel is proving path_switch now, before the pair moves to it;
                          path_switch then names the path under proof.
+                rttMicros:
+                    type: integer
+                    description: |-
+                        The round trip of the agents' last echo through the tunnel, in microseconds,
+                         zero before one came back (ADR 0134).
+                    format: uint32
             description: ServerMeshPeer describes a peer handshake, transfer and observed
                 problem.
+        ServerMeshPortPath:
+            type: object
+            properties:
+                app:
+                    type: string
+                    description: The app's service, its project and environment, by
+                        name, and its server.
+                appProject:
+                    type: string
+                appEnvironment:
+                    type: string
+                appServerId:
+                    type: string
+                appServer:
+                    type: string
+                database:
+                    type: string
+                    description: |-
+                        The database's service, its project and environment, by name, its server,
+                         and the port the path opens.
+                databaseProject:
+                    type: string
+                databaseEnvironment:
+                    type: string
+                databaseServerId:
+                    type: string
+                databaseServer:
+                    type: string
+                port:
+                    type: integer
+                    format: uint32
+                readers:
+                    type: integer
+                    description: How many of the app's readers run on the app's server
+                        now.
+                    format: uint32
+                rttMicros:
+                    type: integer
+                    description: The last check, as LinkReach has it.
+                    format: uint32
+                problem:
+                    enum:
+                        - LINK_REACH_PROBLEM_UNSPECIFIED
+                        - LINK_REACH_PROBLEM_NOT_ANSWERED
+                        - LINK_REACH_PROBLEM_NO_PATH
+                        - LINK_REACH_PROBLEM_REFUSED
+                        - LINK_REACH_PROBLEM_TIMED_OUT
+                        - LINK_REACH_PROBLEM_ADDRESS_TAKEN
+                        - LINK_REACH_PROBLEM_AGENT_OUTDATED
+                    type: string
+                    format: enum
+                link:
+                    type: string
+                    description: The link, by name, in the app's environment.
+            description: ServerMeshPortPath is one link's port path through the private
+                network.
         ServerMeshReason:
             type: object
             properties:

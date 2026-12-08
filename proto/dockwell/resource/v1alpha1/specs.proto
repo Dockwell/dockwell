@@ -2966,6 +2966,12 @@ message Link {
   string sender_name = 95;
   // The app whose environment receives a Custom mapping, by service name.
   string custom_app = 96;
+  // The private name the link's values hold for the database's host, such as
+  // "shared-db.production.data.dockwell.internal", where the link's ends run on
+  // different servers or once did: a move or a promotion of the database keeps it,
+  // and nothing restarts. Empty holds the need's name, or a replica's address
+  // (ADR 0134, which holds 680 to 689 here).
+  string private_name = 680;
 }
 
 // LinkKind is what a link reaches beyond a database, numbered as the catalog

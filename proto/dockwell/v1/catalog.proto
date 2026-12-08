@@ -639,6 +639,29 @@ message CatalogNeedOption {
   string connection_sender = 93;
   // A connection refusal the panel can translate. why still carries its English text.
   CatalogConnectionBlock connection_block = 94;
+  // For a database on another server than the app's, how the app's servers reach
+  // it over the private network, nearest first (ADR 0134, which holds 680 to 689).
+  // Empty for one on the app's server, and with one server.
+  repeated CatalogNeedReach reach = 680;
+}
+
+// CatalogNeedReach is how one of the app's servers reaches a database on another
+// over the private network: the link's state, shown to whoever may use the
+// database (ADR 0134).
+message CatalogNeedReach {
+  // The app's server, by ID and name, and the database's.
+  string from_server_id = 1;
+  string from_server = 2;
+  string to_server_id = 3;
+  string to_server = 4;
+  // The round trip of the echo the two servers' agents send each other, in
+  // microseconds. Zero before one is measured.
+  uint32 rtt_micros = 5;
+  // The two servers reach each other through a third, which carries it encrypted,
+  // by name.
+  string relay_server = 6;
+  // From 10 ms, each query waits that long: a warning, never a refusal.
+  bool far = 7;
 }
 
 // CatalogConnectionBlock is what prevents using an S3 or SMTP connection.
@@ -672,6 +695,25 @@ enum CatalogDatabaseBlock {
   CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED = 14;
   CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE = 15;
   CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED = 16;
+  // A database on another server than the app's (ADR 0134). The two servers
+  // aren't both on a private network.
+  CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK = 17;
+  // They are, and have no working path now.
+  CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH = 18;
+  // The database was deployed before the private network, on a bridge it doesn't
+  // lease.
+  CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH = 19;
+  // The database runs on networks of its own, so its address can't be kept.
+  CATALOG_DATABASE_BLOCK_OWN_NETWORKS = 20;
+  // A service of the app that reads the link runs on a network the private
+  // network doesn't carry.
+  CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS = 21;
+  // The database is being moved or promoted.
+  CATALOG_DATABASE_BLOCK_MOVING = 22;
+  // The database is stopped or failing its health check.
+  CATALOG_DATABASE_BLOCK_NOT_SERVING = 23;
+  // A service of the app that reads the link runs on the server's own network.
+  CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK = 24;
 }
 
 // CatalogPart is one service an entry installs.

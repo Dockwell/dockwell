@@ -166,6 +166,25 @@ const (
 	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED CatalogDatabaseBlock = 14
 	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE         CatalogDatabaseBlock = 15
 	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED         CatalogDatabaseBlock = 16
+	// A database on another server than the app's (ADR 0134). The two servers
+	// aren't both on a private network.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK CatalogDatabaseBlock = 17
+	// They are, and have no working path now.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH CatalogDatabaseBlock = 18
+	// The database was deployed before the private network, on a bridge it doesn't
+	// lease.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH CatalogDatabaseBlock = 19
+	// The database runs on networks of its own, so its address can't be kept.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWN_NETWORKS CatalogDatabaseBlock = 20
+	// A service of the app that reads the link runs on a network the private
+	// network doesn't carry.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS CatalogDatabaseBlock = 21
+	// The database is being moved or promoted.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MOVING CatalogDatabaseBlock = 22
+	// The database is stopped or failing its health check.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NOT_SERVING CatalogDatabaseBlock = 23
+	// A service of the app that reads the link runs on the server's own network.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK CatalogDatabaseBlock = 24
 )
 
 // Enum value maps for CatalogDatabaseBlock.
@@ -188,6 +207,14 @@ var (
 		14: "CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED",
 		15: "CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE",
 		16: "CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED",
+		17: "CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK",
+		18: "CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH",
+		19: "CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH",
+		20: "CATALOG_DATABASE_BLOCK_OWN_NETWORKS",
+		21: "CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS",
+		22: "CATALOG_DATABASE_BLOCK_MOVING",
+		23: "CATALOG_DATABASE_BLOCK_NOT_SERVING",
+		24: "CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK",
 	}
 	CatalogDatabaseBlock_value = map[string]int32{
 		"CATALOG_DATABASE_BLOCK_UNSPECIFIED":                  0,
@@ -207,6 +234,14 @@ var (
 		"CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED": 14,
 		"CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE":         15,
 		"CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED":         16,
+		"CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK":           17,
+		"CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH":              18,
+		"CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH":        19,
+		"CATALOG_DATABASE_BLOCK_OWN_NETWORKS":                 20,
+		"CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS":             21,
+		"CATALOG_DATABASE_BLOCK_MOVING":                       22,
+		"CATALOG_DATABASE_BLOCK_NOT_SERVING":                  23,
+		"CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK":             24,
 	}
 )
 
@@ -932,8 +967,12 @@ type CatalogNeedOption struct {
 	ConnectionSender string `protobuf:"bytes,93,opt,name=connection_sender,json=connectionSender,proto3" json:"connection_sender,omitempty"`
 	// A connection refusal the panel can translate. why still carries its English text.
 	ConnectionBlock CatalogConnectionBlock `protobuf:"varint,94,opt,name=connection_block,json=connectionBlock,proto3,enum=dockwell.v1.CatalogConnectionBlock" json:"connection_block,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// For a database on another server than the app's, how the app's servers reach
+	// it over the private network, nearest first (ADR 0134, which holds 680 to 689).
+	// Empty for one on the app's server, and with one server.
+	Reach         []*CatalogNeedReach `protobuf:"bytes,680,rep,name=reach,proto3" json:"reach,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CatalogNeedOption) Reset() {
@@ -1169,6 +1208,114 @@ func (x *CatalogNeedOption) GetConnectionBlock() CatalogConnectionBlock {
 	return CatalogConnectionBlock_CATALOG_CONNECTION_BLOCK_UNSPECIFIED
 }
 
+func (x *CatalogNeedOption) GetReach() []*CatalogNeedReach {
+	if x != nil {
+		return x.Reach
+	}
+	return nil
+}
+
+// CatalogNeedReach is how one of the app's servers reaches a database on another
+// over the private network: the link's state, shown to whoever may use the
+// database (ADR 0134).
+type CatalogNeedReach struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The app's server, by ID and name, and the database's.
+	FromServerId string `protobuf:"bytes,1,opt,name=from_server_id,json=fromServerId,proto3" json:"from_server_id,omitempty"`
+	FromServer   string `protobuf:"bytes,2,opt,name=from_server,json=fromServer,proto3" json:"from_server,omitempty"`
+	ToServerId   string `protobuf:"bytes,3,opt,name=to_server_id,json=toServerId,proto3" json:"to_server_id,omitempty"`
+	ToServer     string `protobuf:"bytes,4,opt,name=to_server,json=toServer,proto3" json:"to_server,omitempty"`
+	// The round trip of the echo the two servers' agents send each other, in
+	// microseconds. Zero before one is measured.
+	RttMicros uint32 `protobuf:"varint,5,opt,name=rtt_micros,json=rttMicros,proto3" json:"rtt_micros,omitempty"`
+	// The two servers reach each other through a third, which carries it encrypted,
+	// by name.
+	RelayServer string `protobuf:"bytes,6,opt,name=relay_server,json=relayServer,proto3" json:"relay_server,omitempty"`
+	// From 10 ms, each query waits that long: a warning, never a refusal.
+	Far           bool `protobuf:"varint,7,opt,name=far,proto3" json:"far,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CatalogNeedReach) Reset() {
+	*x = CatalogNeedReach{}
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogNeedReach) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogNeedReach) ProtoMessage() {}
+
+func (x *CatalogNeedReach) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogNeedReach.ProtoReflect.Descriptor instead.
+func (*CatalogNeedReach) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *CatalogNeedReach) GetFromServerId() string {
+	if x != nil {
+		return x.FromServerId
+	}
+	return ""
+}
+
+func (x *CatalogNeedReach) GetFromServer() string {
+	if x != nil {
+		return x.FromServer
+	}
+	return ""
+}
+
+func (x *CatalogNeedReach) GetToServerId() string {
+	if x != nil {
+		return x.ToServerId
+	}
+	return ""
+}
+
+func (x *CatalogNeedReach) GetToServer() string {
+	if x != nil {
+		return x.ToServer
+	}
+	return ""
+}
+
+func (x *CatalogNeedReach) GetRttMicros() uint32 {
+	if x != nil {
+		return x.RttMicros
+	}
+	return 0
+}
+
+func (x *CatalogNeedReach) GetRelayServer() string {
+	if x != nil {
+		return x.RelayServer
+	}
+	return ""
+}
+
+func (x *CatalogNeedReach) GetFar() bool {
+	if x != nil {
+		return x.Far
+	}
+	return false
+}
+
 // CatalogPart is one service an entry installs.
 type CatalogPart struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1212,7 +1359,7 @@ type CatalogPart struct {
 
 func (x *CatalogPart) Reset() {
 	*x = CatalogPart{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[7]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1224,7 +1371,7 @@ func (x *CatalogPart) String() string {
 func (*CatalogPart) ProtoMessage() {}
 
 func (x *CatalogPart) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[7]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1237,7 +1384,7 @@ func (x *CatalogPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogPart.ProtoReflect.Descriptor instead.
 func (*CatalogPart) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *CatalogPart) GetService() string {
@@ -1326,7 +1473,7 @@ type ListCatalogInstallsRequest struct {
 
 func (x *ListCatalogInstallsRequest) Reset() {
 	*x = ListCatalogInstallsRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[8]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1338,7 +1485,7 @@ func (x *ListCatalogInstallsRequest) String() string {
 func (*ListCatalogInstallsRequest) ProtoMessage() {}
 
 func (x *ListCatalogInstallsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[8]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1351,7 +1498,7 @@ func (x *ListCatalogInstallsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogInstallsRequest.ProtoReflect.Descriptor instead.
 func (*ListCatalogInstallsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{9}
 }
 
 // ListCatalogInstallsResponse lists what's installed from the catalog.
@@ -1365,7 +1512,7 @@ type ListCatalogInstallsResponse struct {
 
 func (x *ListCatalogInstallsResponse) Reset() {
 	*x = ListCatalogInstallsResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[9]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1377,7 +1524,7 @@ func (x *ListCatalogInstallsResponse) String() string {
 func (*ListCatalogInstallsResponse) ProtoMessage() {}
 
 func (x *ListCatalogInstallsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[9]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1390,7 +1537,7 @@ func (x *ListCatalogInstallsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogInstallsResponse.ProtoReflect.Descriptor instead.
 func (*ListCatalogInstallsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListCatalogInstallsResponse) GetInstalls() []*CatalogInstall {
@@ -1459,7 +1606,7 @@ type CatalogInstall struct {
 
 func (x *CatalogInstall) Reset() {
 	*x = CatalogInstall{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[10]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +1618,7 @@ func (x *CatalogInstall) String() string {
 func (*CatalogInstall) ProtoMessage() {}
 
 func (x *CatalogInstall) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[10]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +1631,7 @@ func (x *CatalogInstall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogInstall.ProtoReflect.Descriptor instead.
 func (*CatalogInstall) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CatalogInstall) GetProjectId() string {
@@ -1629,7 +1776,7 @@ type CatalogOwner struct {
 
 func (x *CatalogOwner) Reset() {
 	*x = CatalogOwner{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[11]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1641,7 +1788,7 @@ func (x *CatalogOwner) String() string {
 func (*CatalogOwner) ProtoMessage() {}
 
 func (x *CatalogOwner) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[11]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1654,7 +1801,7 @@ func (x *CatalogOwner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogOwner.ProtoReflect.Descriptor instead.
 func (*CatalogOwner) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CatalogOwner) GetEmail() string {
@@ -1720,7 +1867,7 @@ type ResetCatalogOwnerPasswordRequest struct {
 
 func (x *ResetCatalogOwnerPasswordRequest) Reset() {
 	*x = ResetCatalogOwnerPasswordRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[12]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1732,7 +1879,7 @@ func (x *ResetCatalogOwnerPasswordRequest) String() string {
 func (*ResetCatalogOwnerPasswordRequest) ProtoMessage() {}
 
 func (x *ResetCatalogOwnerPasswordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[12]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1745,7 +1892,7 @@ func (x *ResetCatalogOwnerPasswordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResetCatalogOwnerPasswordRequest.ProtoReflect.Descriptor instead.
 func (*ResetCatalogOwnerPasswordRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ResetCatalogOwnerPasswordRequest) GetId() string {
@@ -1773,7 +1920,7 @@ type ResetCatalogOwnerPasswordResponse struct {
 
 func (x *ResetCatalogOwnerPasswordResponse) Reset() {
 	*x = ResetCatalogOwnerPasswordResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[13]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1785,7 +1932,7 @@ func (x *ResetCatalogOwnerPasswordResponse) String() string {
 func (*ResetCatalogOwnerPasswordResponse) ProtoMessage() {}
 
 func (x *ResetCatalogOwnerPasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[13]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1798,7 +1945,7 @@ func (x *ResetCatalogOwnerPasswordResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ResetCatalogOwnerPasswordResponse.ProtoReflect.Descriptor instead.
 func (*ResetCatalogOwnerPasswordResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ResetCatalogOwnerPasswordResponse) GetOwner() *CatalogOwner {
@@ -1822,7 +1969,7 @@ type RevealCatalogOwnerPendingPasswordRequest struct {
 
 func (x *RevealCatalogOwnerPendingPasswordRequest) Reset() {
 	*x = RevealCatalogOwnerPendingPasswordRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[14]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1834,7 +1981,7 @@ func (x *RevealCatalogOwnerPendingPasswordRequest) String() string {
 func (*RevealCatalogOwnerPendingPasswordRequest) ProtoMessage() {}
 
 func (x *RevealCatalogOwnerPendingPasswordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[14]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1847,7 +1994,7 @@ func (x *RevealCatalogOwnerPendingPasswordRequest) ProtoReflect() protoreflect.M
 
 // Deprecated: Use RevealCatalogOwnerPendingPasswordRequest.ProtoReflect.Descriptor instead.
 func (*RevealCatalogOwnerPendingPasswordRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RevealCatalogOwnerPendingPasswordRequest) GetId() string {
@@ -1875,7 +2022,7 @@ type RevealCatalogOwnerPendingPasswordResponse struct {
 
 func (x *RevealCatalogOwnerPendingPasswordResponse) Reset() {
 	*x = RevealCatalogOwnerPendingPasswordResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[15]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1887,7 +2034,7 @@ func (x *RevealCatalogOwnerPendingPasswordResponse) String() string {
 func (*RevealCatalogOwnerPendingPasswordResponse) ProtoMessage() {}
 
 func (x *RevealCatalogOwnerPendingPasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[15]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1900,7 +2047,7 @@ func (x *RevealCatalogOwnerPendingPasswordResponse) ProtoReflect() protoreflect.
 
 // Deprecated: Use RevealCatalogOwnerPendingPasswordResponse.ProtoReflect.Descriptor instead.
 func (*RevealCatalogOwnerPendingPasswordResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RevealCatalogOwnerPendingPasswordResponse) GetPassword() string {
@@ -1924,7 +2071,7 @@ type KeepCatalogOwnerPasswordRequest struct {
 
 func (x *KeepCatalogOwnerPasswordRequest) Reset() {
 	*x = KeepCatalogOwnerPasswordRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[16]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1936,7 +2083,7 @@ func (x *KeepCatalogOwnerPasswordRequest) String() string {
 func (*KeepCatalogOwnerPasswordRequest) ProtoMessage() {}
 
 func (x *KeepCatalogOwnerPasswordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[16]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1949,7 +2096,7 @@ func (x *KeepCatalogOwnerPasswordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepCatalogOwnerPasswordRequest.ProtoReflect.Descriptor instead.
 func (*KeepCatalogOwnerPasswordRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *KeepCatalogOwnerPasswordRequest) GetId() string {
@@ -1976,7 +2123,7 @@ type KeepCatalogOwnerPasswordResponse struct {
 
 func (x *KeepCatalogOwnerPasswordResponse) Reset() {
 	*x = KeepCatalogOwnerPasswordResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[17]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1988,7 +2135,7 @@ func (x *KeepCatalogOwnerPasswordResponse) String() string {
 func (*KeepCatalogOwnerPasswordResponse) ProtoMessage() {}
 
 func (x *KeepCatalogOwnerPasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[17]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2001,7 +2148,7 @@ func (x *KeepCatalogOwnerPasswordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeepCatalogOwnerPasswordResponse.ProtoReflect.Descriptor instead.
 func (*KeepCatalogOwnerPasswordResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *KeepCatalogOwnerPasswordResponse) GetOwner() *CatalogOwner {
@@ -2023,7 +2170,7 @@ type SettleCatalogOwnerRequest struct {
 
 func (x *SettleCatalogOwnerRequest) Reset() {
 	*x = SettleCatalogOwnerRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[18]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2035,7 +2182,7 @@ func (x *SettleCatalogOwnerRequest) String() string {
 func (*SettleCatalogOwnerRequest) ProtoMessage() {}
 
 func (x *SettleCatalogOwnerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[18]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2048,7 +2195,7 @@ func (x *SettleCatalogOwnerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleCatalogOwnerRequest.ProtoReflect.Descriptor instead.
 func (*SettleCatalogOwnerRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{18}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SettleCatalogOwnerRequest) GetId() string {
@@ -2068,7 +2215,7 @@ type SettleCatalogOwnerResponse struct {
 
 func (x *SettleCatalogOwnerResponse) Reset() {
 	*x = SettleCatalogOwnerResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[19]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2080,7 +2227,7 @@ func (x *SettleCatalogOwnerResponse) String() string {
 func (*SettleCatalogOwnerResponse) ProtoMessage() {}
 
 func (x *SettleCatalogOwnerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[19]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2093,7 +2240,7 @@ func (x *SettleCatalogOwnerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleCatalogOwnerResponse.ProtoReflect.Descriptor instead.
 func (*SettleCatalogOwnerResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{19}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SettleCatalogOwnerResponse) GetChange() *Change {
@@ -2120,7 +2267,7 @@ type SetUpCatalogInstallRequest struct {
 
 func (x *SetUpCatalogInstallRequest) Reset() {
 	*x = SetUpCatalogInstallRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[20]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2132,7 +2279,7 @@ func (x *SetUpCatalogInstallRequest) String() string {
 func (*SetUpCatalogInstallRequest) ProtoMessage() {}
 
 func (x *SetUpCatalogInstallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[20]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2145,7 +2292,7 @@ func (x *SetUpCatalogInstallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetUpCatalogInstallRequest.ProtoReflect.Descriptor instead.
 func (*SetUpCatalogInstallRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{20}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SetUpCatalogInstallRequest) GetId() string {
@@ -2184,7 +2331,7 @@ type SetUpCatalogInstallResponse struct {
 
 func (x *SetUpCatalogInstallResponse) Reset() {
 	*x = SetUpCatalogInstallResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[21]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2196,7 +2343,7 @@ func (x *SetUpCatalogInstallResponse) String() string {
 func (*SetUpCatalogInstallResponse) ProtoMessage() {}
 
 func (x *SetUpCatalogInstallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[21]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2209,7 +2356,7 @@ func (x *SetUpCatalogInstallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetUpCatalogInstallResponse.ProtoReflect.Descriptor instead.
 func (*SetUpCatalogInstallResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{21}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SetUpCatalogInstallResponse) GetUrl() string {
@@ -2244,7 +2391,7 @@ type RetryCatalogOwnerRequest struct {
 
 func (x *RetryCatalogOwnerRequest) Reset() {
 	*x = RetryCatalogOwnerRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[22]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2256,7 +2403,7 @@ func (x *RetryCatalogOwnerRequest) String() string {
 func (*RetryCatalogOwnerRequest) ProtoMessage() {}
 
 func (x *RetryCatalogOwnerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[22]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2269,7 +2416,7 @@ func (x *RetryCatalogOwnerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryCatalogOwnerRequest.ProtoReflect.Descriptor instead.
 func (*RetryCatalogOwnerRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RetryCatalogOwnerRequest) GetId() string {
@@ -2289,7 +2436,7 @@ type RetryCatalogOwnerResponse struct {
 
 func (x *RetryCatalogOwnerResponse) Reset() {
 	*x = RetryCatalogOwnerResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[23]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2301,7 +2448,7 @@ func (x *RetryCatalogOwnerResponse) String() string {
 func (*RetryCatalogOwnerResponse) ProtoMessage() {}
 
 func (x *RetryCatalogOwnerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[23]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2314,7 +2461,7 @@ func (x *RetryCatalogOwnerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryCatalogOwnerResponse.ProtoReflect.Descriptor instead.
 func (*RetryCatalogOwnerResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{23}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RetryCatalogOwnerResponse) GetOwner() *CatalogOwner {
@@ -2338,7 +2485,7 @@ type SetCatalogOwnerEmailRequest struct {
 
 func (x *SetCatalogOwnerEmailRequest) Reset() {
 	*x = SetCatalogOwnerEmailRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[24]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2350,7 +2497,7 @@ func (x *SetCatalogOwnerEmailRequest) String() string {
 func (*SetCatalogOwnerEmailRequest) ProtoMessage() {}
 
 func (x *SetCatalogOwnerEmailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[24]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2363,7 +2510,7 @@ func (x *SetCatalogOwnerEmailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogOwnerEmailRequest.ProtoReflect.Descriptor instead.
 func (*SetCatalogOwnerEmailRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{24}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SetCatalogOwnerEmailRequest) GetId() string {
@@ -2390,7 +2537,7 @@ type SetCatalogOwnerEmailResponse struct {
 
 func (x *SetCatalogOwnerEmailResponse) Reset() {
 	*x = SetCatalogOwnerEmailResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[25]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2402,7 +2549,7 @@ func (x *SetCatalogOwnerEmailResponse) String() string {
 func (*SetCatalogOwnerEmailResponse) ProtoMessage() {}
 
 func (x *SetCatalogOwnerEmailResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[25]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2415,7 +2562,7 @@ func (x *SetCatalogOwnerEmailResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogOwnerEmailResponse.ProtoReflect.Descriptor instead.
 func (*SetCatalogOwnerEmailResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{25}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SetCatalogOwnerEmailResponse) GetChange() *Change {
@@ -2438,7 +2585,7 @@ type CatalogWithdrawal struct {
 
 func (x *CatalogWithdrawal) Reset() {
 	*x = CatalogWithdrawal{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[26]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2450,7 +2597,7 @@ func (x *CatalogWithdrawal) String() string {
 func (*CatalogWithdrawal) ProtoMessage() {}
 
 func (x *CatalogWithdrawal) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[26]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2463,7 +2610,7 @@ func (x *CatalogWithdrawal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogWithdrawal.ProtoReflect.Descriptor instead.
 func (*CatalogWithdrawal) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{26}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CatalogWithdrawal) GetVersion() string {
@@ -2493,7 +2640,7 @@ type CatalogUpgrade struct {
 
 func (x *CatalogUpgrade) Reset() {
 	*x = CatalogUpgrade{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[27]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2505,7 +2652,7 @@ func (x *CatalogUpgrade) String() string {
 func (*CatalogUpgrade) ProtoMessage() {}
 
 func (x *CatalogUpgrade) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[27]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2518,7 +2665,7 @@ func (x *CatalogUpgrade) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogUpgrade.ProtoReflect.Descriptor instead.
 func (*CatalogUpgrade) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{27}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CatalogUpgrade) GetVersion() string {
@@ -2595,7 +2742,7 @@ type InstallCatalogEntryRequest struct {
 
 func (x *InstallCatalogEntryRequest) Reset() {
 	*x = InstallCatalogEntryRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[28]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2607,7 +2754,7 @@ func (x *InstallCatalogEntryRequest) String() string {
 func (*InstallCatalogEntryRequest) ProtoMessage() {}
 
 func (x *InstallCatalogEntryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[28]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2620,7 +2767,7 @@ func (x *InstallCatalogEntryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallCatalogEntryRequest.ProtoReflect.Descriptor instead.
 func (*InstallCatalogEntryRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *InstallCatalogEntryRequest) GetId() string {
@@ -2725,7 +2872,7 @@ type InstallCatalogEntryResponse struct {
 
 func (x *InstallCatalogEntryResponse) Reset() {
 	*x = InstallCatalogEntryResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[29]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2737,7 +2884,7 @@ func (x *InstallCatalogEntryResponse) String() string {
 func (*InstallCatalogEntryResponse) ProtoMessage() {}
 
 func (x *InstallCatalogEntryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[29]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2750,7 +2897,7 @@ func (x *InstallCatalogEntryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallCatalogEntryResponse.ProtoReflect.Descriptor instead.
 func (*InstallCatalogEntryResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *InstallCatalogEntryResponse) GetChange() *Change {
@@ -2776,7 +2923,7 @@ type UpgradeCatalogInstallRequest struct {
 
 func (x *UpgradeCatalogInstallRequest) Reset() {
 	*x = UpgradeCatalogInstallRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[30]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2788,7 +2935,7 @@ func (x *UpgradeCatalogInstallRequest) String() string {
 func (*UpgradeCatalogInstallRequest) ProtoMessage() {}
 
 func (x *UpgradeCatalogInstallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[30]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2801,7 +2948,7 @@ func (x *UpgradeCatalogInstallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpgradeCatalogInstallRequest.ProtoReflect.Descriptor instead.
 func (*UpgradeCatalogInstallRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{30}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *UpgradeCatalogInstallRequest) GetId() string {
@@ -2836,7 +2983,7 @@ type UpgradeCatalogInstallResponse struct {
 
 func (x *UpgradeCatalogInstallResponse) Reset() {
 	*x = UpgradeCatalogInstallResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[31]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2848,7 +2995,7 @@ func (x *UpgradeCatalogInstallResponse) String() string {
 func (*UpgradeCatalogInstallResponse) ProtoMessage() {}
 
 func (x *UpgradeCatalogInstallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[31]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2861,7 +3008,7 @@ func (x *UpgradeCatalogInstallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpgradeCatalogInstallResponse.ProtoReflect.Descriptor instead.
 func (*UpgradeCatalogInstallResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{31}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UpgradeCatalogInstallResponse) GetChange() *Change {
@@ -2889,7 +3036,7 @@ type SetCatalogCompanionRequest struct {
 
 func (x *SetCatalogCompanionRequest) Reset() {
 	*x = SetCatalogCompanionRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[32]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2901,7 +3048,7 @@ func (x *SetCatalogCompanionRequest) String() string {
 func (*SetCatalogCompanionRequest) ProtoMessage() {}
 
 func (x *SetCatalogCompanionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[32]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2914,7 +3061,7 @@ func (x *SetCatalogCompanionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogCompanionRequest.ProtoReflect.Descriptor instead.
 func (*SetCatalogCompanionRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{32}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SetCatalogCompanionRequest) GetId() string {
@@ -2956,7 +3103,7 @@ type SetCatalogCompanionResponse struct {
 
 func (x *SetCatalogCompanionResponse) Reset() {
 	*x = SetCatalogCompanionResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[33]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2968,7 +3115,7 @@ func (x *SetCatalogCompanionResponse) String() string {
 func (*SetCatalogCompanionResponse) ProtoMessage() {}
 
 func (x *SetCatalogCompanionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[33]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2981,7 +3128,7 @@ func (x *SetCatalogCompanionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogCompanionResponse.ProtoReflect.Descriptor instead.
 func (*SetCatalogCompanionResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{33}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SetCatalogCompanionResponse) GetChange() *Change {
@@ -3020,7 +3167,7 @@ type SetCatalogNeedRequest struct {
 
 func (x *SetCatalogNeedRequest) Reset() {
 	*x = SetCatalogNeedRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[34]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3032,7 +3179,7 @@ func (x *SetCatalogNeedRequest) String() string {
 func (*SetCatalogNeedRequest) ProtoMessage() {}
 
 func (x *SetCatalogNeedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[34]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3045,7 +3192,7 @@ func (x *SetCatalogNeedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogNeedRequest.ProtoReflect.Descriptor instead.
 func (*SetCatalogNeedRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{34}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SetCatalogNeedRequest) GetId() string {
@@ -3087,7 +3234,7 @@ type SetCatalogNeedResponse struct {
 
 func (x *SetCatalogNeedResponse) Reset() {
 	*x = SetCatalogNeedResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[35]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3099,7 +3246,7 @@ func (x *SetCatalogNeedResponse) String() string {
 func (*SetCatalogNeedResponse) ProtoMessage() {}
 
 func (x *SetCatalogNeedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[35]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3112,7 +3259,7 @@ func (x *SetCatalogNeedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogNeedResponse.ProtoReflect.Descriptor instead.
 func (*SetCatalogNeedResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{35}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SetCatalogNeedResponse) GetChange() *Change {
@@ -3137,7 +3284,7 @@ type BackUpCatalogNeedRequest struct {
 
 func (x *BackUpCatalogNeedRequest) Reset() {
 	*x = BackUpCatalogNeedRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[36]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3149,7 +3296,7 @@ func (x *BackUpCatalogNeedRequest) String() string {
 func (*BackUpCatalogNeedRequest) ProtoMessage() {}
 
 func (x *BackUpCatalogNeedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[36]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3162,7 +3309,7 @@ func (x *BackUpCatalogNeedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackUpCatalogNeedRequest.ProtoReflect.Descriptor instead.
 func (*BackUpCatalogNeedRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{36}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *BackUpCatalogNeedRequest) GetId() string {
@@ -3196,7 +3343,7 @@ type BackUpCatalogNeedResponse struct {
 
 func (x *BackUpCatalogNeedResponse) Reset() {
 	*x = BackUpCatalogNeedResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[37]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3208,7 +3355,7 @@ func (x *BackUpCatalogNeedResponse) String() string {
 func (*BackUpCatalogNeedResponse) ProtoMessage() {}
 
 func (x *BackUpCatalogNeedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[37]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3221,7 +3368,7 @@ func (x *BackUpCatalogNeedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackUpCatalogNeedResponse.ProtoReflect.Descriptor instead.
 func (*BackUpCatalogNeedResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{37}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *BackUpCatalogNeedResponse) GetBackup() *Backup {
@@ -3248,7 +3395,7 @@ type ListCatalogNeedBackupsRequest struct {
 
 func (x *ListCatalogNeedBackupsRequest) Reset() {
 	*x = ListCatalogNeedBackupsRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[38]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3260,7 +3407,7 @@ func (x *ListCatalogNeedBackupsRequest) String() string {
 func (*ListCatalogNeedBackupsRequest) ProtoMessage() {}
 
 func (x *ListCatalogNeedBackupsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[38]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3273,7 +3420,7 @@ func (x *ListCatalogNeedBackupsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogNeedBackupsRequest.ProtoReflect.Descriptor instead.
 func (*ListCatalogNeedBackupsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{38}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListCatalogNeedBackupsRequest) GetId() string {
@@ -3316,7 +3463,7 @@ type ListCatalogNeedBackupsResponse struct {
 
 func (x *ListCatalogNeedBackupsResponse) Reset() {
 	*x = ListCatalogNeedBackupsResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[39]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3328,7 +3475,7 @@ func (x *ListCatalogNeedBackupsResponse) String() string {
 func (*ListCatalogNeedBackupsResponse) ProtoMessage() {}
 
 func (x *ListCatalogNeedBackupsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[39]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3341,7 +3488,7 @@ func (x *ListCatalogNeedBackupsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogNeedBackupsResponse.ProtoReflect.Descriptor instead.
 func (*ListCatalogNeedBackupsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{39}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListCatalogNeedBackupsResponse) GetBackups() []*Backup {
@@ -3375,7 +3522,7 @@ type RestoreCatalogNeedRequest struct {
 
 func (x *RestoreCatalogNeedRequest) Reset() {
 	*x = RestoreCatalogNeedRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[40]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3387,7 +3534,7 @@ func (x *RestoreCatalogNeedRequest) String() string {
 func (*RestoreCatalogNeedRequest) ProtoMessage() {}
 
 func (x *RestoreCatalogNeedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[40]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3400,7 +3547,7 @@ func (x *RestoreCatalogNeedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreCatalogNeedRequest.ProtoReflect.Descriptor instead.
 func (*RestoreCatalogNeedRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{40}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RestoreCatalogNeedRequest) GetId() string {
@@ -3442,7 +3589,7 @@ type RestoreCatalogNeedResponse struct {
 
 func (x *RestoreCatalogNeedResponse) Reset() {
 	*x = RestoreCatalogNeedResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[41]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3454,7 +3601,7 @@ func (x *RestoreCatalogNeedResponse) String() string {
 func (*RestoreCatalogNeedResponse) ProtoMessage() {}
 
 func (x *RestoreCatalogNeedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[41]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3467,7 +3614,7 @@ func (x *RestoreCatalogNeedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreCatalogNeedResponse.ProtoReflect.Descriptor instead.
 func (*RestoreCatalogNeedResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{41}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *RestoreCatalogNeedResponse) GetChange() *Change {
@@ -3488,7 +3635,7 @@ type OpenCatalogInstallRequest struct {
 
 func (x *OpenCatalogInstallRequest) Reset() {
 	*x = OpenCatalogInstallRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[42]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3500,7 +3647,7 @@ func (x *OpenCatalogInstallRequest) String() string {
 func (*OpenCatalogInstallRequest) ProtoMessage() {}
 
 func (x *OpenCatalogInstallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[42]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3513,7 +3660,7 @@ func (x *OpenCatalogInstallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenCatalogInstallRequest.ProtoReflect.Descriptor instead.
 func (*OpenCatalogInstallRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{42}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *OpenCatalogInstallRequest) GetId() string {
@@ -3534,7 +3681,7 @@ type OpenCatalogInstallResponse struct {
 
 func (x *OpenCatalogInstallResponse) Reset() {
 	*x = OpenCatalogInstallResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[43]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3546,7 +3693,7 @@ func (x *OpenCatalogInstallResponse) String() string {
 func (*OpenCatalogInstallResponse) ProtoMessage() {}
 
 func (x *OpenCatalogInstallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[43]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3559,7 +3706,7 @@ func (x *OpenCatalogInstallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenCatalogInstallResponse.ProtoReflect.Descriptor instead.
 func (*OpenCatalogInstallResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{43}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *OpenCatalogInstallResponse) GetChange() *Change {
@@ -3594,7 +3741,7 @@ type SetCatalogSourceRequest struct {
 
 func (x *SetCatalogSourceRequest) Reset() {
 	*x = SetCatalogSourceRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[44]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3606,7 +3753,7 @@ func (x *SetCatalogSourceRequest) String() string {
 func (*SetCatalogSourceRequest) ProtoMessage() {}
 
 func (x *SetCatalogSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[44]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3619,7 +3766,7 @@ func (x *SetCatalogSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogSourceRequest.ProtoReflect.Descriptor instead.
 func (*SetCatalogSourceRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{44}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SetCatalogSourceRequest) GetName() string {
@@ -3675,7 +3822,7 @@ type SetCatalogSourceResponse struct {
 
 func (x *SetCatalogSourceResponse) Reset() {
 	*x = SetCatalogSourceResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[45]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3687,7 +3834,7 @@ func (x *SetCatalogSourceResponse) String() string {
 func (*SetCatalogSourceResponse) ProtoMessage() {}
 
 func (x *SetCatalogSourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[45]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3700,7 +3847,7 @@ func (x *SetCatalogSourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCatalogSourceResponse.ProtoReflect.Descriptor instead.
 func (*SetCatalogSourceResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{45}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SetCatalogSourceResponse) GetChange() *Change {
@@ -3719,7 +3866,7 @@ type ListCatalogSourcesRequest struct {
 
 func (x *ListCatalogSourcesRequest) Reset() {
 	*x = ListCatalogSourcesRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[46]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3731,7 +3878,7 @@ func (x *ListCatalogSourcesRequest) String() string {
 func (*ListCatalogSourcesRequest) ProtoMessage() {}
 
 func (x *ListCatalogSourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[46]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3744,7 +3891,7 @@ func (x *ListCatalogSourcesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogSourcesRequest.ProtoReflect.Descriptor instead.
 func (*ListCatalogSourcesRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{46}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{47}
 }
 
 // ListCatalogSourcesResponse is every source.
@@ -3758,7 +3905,7 @@ type ListCatalogSourcesResponse struct {
 
 func (x *ListCatalogSourcesResponse) Reset() {
 	*x = ListCatalogSourcesResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[47]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3770,7 +3917,7 @@ func (x *ListCatalogSourcesResponse) String() string {
 func (*ListCatalogSourcesResponse) ProtoMessage() {}
 
 func (x *ListCatalogSourcesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[47]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3783,7 +3930,7 @@ func (x *ListCatalogSourcesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogSourcesResponse.ProtoReflect.Descriptor instead.
 func (*ListCatalogSourcesResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{47}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ListCatalogSourcesResponse) GetSources() []*CatalogSourceInfo {
@@ -3842,7 +3989,7 @@ type CatalogSourceInfo struct {
 
 func (x *CatalogSourceInfo) Reset() {
 	*x = CatalogSourceInfo{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[48]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3854,7 +4001,7 @@ func (x *CatalogSourceInfo) String() string {
 func (*CatalogSourceInfo) ProtoMessage() {}
 
 func (x *CatalogSourceInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[48]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3867,7 +4014,7 @@ func (x *CatalogSourceInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogSourceInfo.ProtoReflect.Descriptor instead.
 func (*CatalogSourceInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{48}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *CatalogSourceInfo) GetName() string {
@@ -3981,7 +4128,7 @@ type CatalogSourceRefusal struct {
 
 func (x *CatalogSourceRefusal) Reset() {
 	*x = CatalogSourceRefusal{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[49]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3993,7 +4140,7 @@ func (x *CatalogSourceRefusal) String() string {
 func (*CatalogSourceRefusal) ProtoMessage() {}
 
 func (x *CatalogSourceRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[49]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4006,7 +4153,7 @@ func (x *CatalogSourceRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogSourceRefusal.ProtoReflect.Descriptor instead.
 func (*CatalogSourceRefusal) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{49}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CatalogSourceRefusal) GetFile() string {
@@ -4046,7 +4193,7 @@ type ListCatalogStoresRequest struct {
 
 func (x *ListCatalogStoresRequest) Reset() {
 	*x = ListCatalogStoresRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[50]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4058,7 +4205,7 @@ func (x *ListCatalogStoresRequest) String() string {
 func (*ListCatalogStoresRequest) ProtoMessage() {}
 
 func (x *ListCatalogStoresRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[50]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4071,7 +4218,7 @@ func (x *ListCatalogStoresRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogStoresRequest.ProtoReflect.Descriptor instead.
 func (*ListCatalogStoresRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{50}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{51}
 }
 
 // ListCatalogStoresResponse is every store Dockwell reads directly.
@@ -4085,7 +4232,7 @@ type ListCatalogStoresResponse struct {
 
 func (x *ListCatalogStoresResponse) Reset() {
 	*x = ListCatalogStoresResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[51]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4097,7 +4244,7 @@ func (x *ListCatalogStoresResponse) String() string {
 func (*ListCatalogStoresResponse) ProtoMessage() {}
 
 func (x *ListCatalogStoresResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[51]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4110,7 +4257,7 @@ func (x *ListCatalogStoresResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogStoresResponse.ProtoReflect.Descriptor instead.
 func (*ListCatalogStoresResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{51}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ListCatalogStoresResponse) GetStores() []*CatalogStore {
@@ -4161,7 +4308,7 @@ type CatalogStore struct {
 
 func (x *CatalogStore) Reset() {
 	*x = CatalogStore{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[52]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4173,7 +4320,7 @@ func (x *CatalogStore) String() string {
 func (*CatalogStore) ProtoMessage() {}
 
 func (x *CatalogStore) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[52]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4186,7 +4333,7 @@ func (x *CatalogStore) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogStore.ProtoReflect.Descriptor instead.
 func (*CatalogStore) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{52}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CatalogStore) GetId() string {
@@ -4291,7 +4438,7 @@ type ListCatalogSourceRefsRequest struct {
 
 func (x *ListCatalogSourceRefsRequest) Reset() {
 	*x = ListCatalogSourceRefsRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[53]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4303,7 +4450,7 @@ func (x *ListCatalogSourceRefsRequest) String() string {
 func (*ListCatalogSourceRefsRequest) ProtoMessage() {}
 
 func (x *ListCatalogSourceRefsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[53]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4316,7 +4463,7 @@ func (x *ListCatalogSourceRefsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogSourceRefsRequest.ProtoReflect.Descriptor instead.
 func (*ListCatalogSourceRefsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{53}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ListCatalogSourceRefsRequest) GetRepository() string {
@@ -4348,7 +4495,7 @@ type ListCatalogSourceRefsResponse struct {
 
 func (x *ListCatalogSourceRefsResponse) Reset() {
 	*x = ListCatalogSourceRefsResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[54]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4360,7 +4507,7 @@ func (x *ListCatalogSourceRefsResponse) String() string {
 func (*ListCatalogSourceRefsResponse) ProtoMessage() {}
 
 func (x *ListCatalogSourceRefsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[54]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4373,7 +4520,7 @@ func (x *ListCatalogSourceRefsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCatalogSourceRefsResponse.ProtoReflect.Descriptor instead.
 func (*ListCatalogSourceRefsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{54}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ListCatalogSourceRefsResponse) GetRefs() []*CatalogSourceRef {
@@ -4420,7 +4567,7 @@ type CatalogSourceGuess struct {
 
 func (x *CatalogSourceGuess) Reset() {
 	*x = CatalogSourceGuess{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[55]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4432,7 +4579,7 @@ func (x *CatalogSourceGuess) String() string {
 func (*CatalogSourceGuess) ProtoMessage() {}
 
 func (x *CatalogSourceGuess) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[55]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4445,7 +4592,7 @@ func (x *CatalogSourceGuess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogSourceGuess.ProtoReflect.Descriptor instead.
 func (*CatalogSourceGuess) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{55}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *CatalogSourceGuess) GetFormat() v1alpha11.CatalogFormat {
@@ -4482,7 +4629,7 @@ type CatalogSourceRef struct {
 
 func (x *CatalogSourceRef) Reset() {
 	*x = CatalogSourceRef{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[56]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4494,7 +4641,7 @@ func (x *CatalogSourceRef) String() string {
 func (*CatalogSourceRef) ProtoMessage() {}
 
 func (x *CatalogSourceRef) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[56]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4507,7 +4654,7 @@ func (x *CatalogSourceRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogSourceRef.ProtoReflect.Descriptor instead.
 func (*CatalogSourceRef) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{56}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *CatalogSourceRef) GetName() string {
@@ -4535,7 +4682,7 @@ type CheckCatalogSourceRequest struct {
 
 func (x *CheckCatalogSourceRequest) Reset() {
 	*x = CheckCatalogSourceRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[57]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4547,7 +4694,7 @@ func (x *CheckCatalogSourceRequest) String() string {
 func (*CheckCatalogSourceRequest) ProtoMessage() {}
 
 func (x *CheckCatalogSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[57]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4560,7 +4707,7 @@ func (x *CheckCatalogSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckCatalogSourceRequest.ProtoReflect.Descriptor instead.
 func (*CheckCatalogSourceRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{57}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *CheckCatalogSourceRequest) GetName() string {
@@ -4584,7 +4731,7 @@ type CheckCatalogSourceResponse struct {
 
 func (x *CheckCatalogSourceResponse) Reset() {
 	*x = CheckCatalogSourceResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[58]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4596,7 +4743,7 @@ func (x *CheckCatalogSourceResponse) String() string {
 func (*CheckCatalogSourceResponse) ProtoMessage() {}
 
 func (x *CheckCatalogSourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[58]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4609,7 +4756,7 @@ func (x *CheckCatalogSourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckCatalogSourceResponse.ProtoReflect.Descriptor instead.
 func (*CheckCatalogSourceResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{58}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *CheckCatalogSourceResponse) GetSource() *CatalogSourceInfo {
@@ -4637,7 +4784,7 @@ type RemoveCatalogSourceRequest struct {
 
 func (x *RemoveCatalogSourceRequest) Reset() {
 	*x = RemoveCatalogSourceRequest{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[59]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4649,7 +4796,7 @@ func (x *RemoveCatalogSourceRequest) String() string {
 func (*RemoveCatalogSourceRequest) ProtoMessage() {}
 
 func (x *RemoveCatalogSourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[59]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4662,7 +4809,7 @@ func (x *RemoveCatalogSourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveCatalogSourceRequest.ProtoReflect.Descriptor instead.
 func (*RemoveCatalogSourceRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{59}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *RemoveCatalogSourceRequest) GetName() string {
@@ -4683,7 +4830,7 @@ type RemoveCatalogSourceResponse struct {
 
 func (x *RemoveCatalogSourceResponse) Reset() {
 	*x = RemoveCatalogSourceResponse{}
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[60]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4695,7 +4842,7 @@ func (x *RemoveCatalogSourceResponse) String() string {
 func (*RemoveCatalogSourceResponse) ProtoMessage() {}
 
 func (x *RemoveCatalogSourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_catalog_proto_msgTypes[60]
+	mi := &file_dockwell_v1_catalog_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4708,7 +4855,7 @@ func (x *RemoveCatalogSourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveCatalogSourceResponse.ProtoReflect.Descriptor instead.
 func (*RemoveCatalogSourceResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{60}
+	return file_dockwell_v1_catalog_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *RemoveCatalogSourceResponse) GetChange() *Change {
@@ -4770,7 +4917,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x05needs\x18P \x03(\v2\x1e.dockwell.v1.CatalogNeedOptionR\x05needs\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xdd\b\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x93\t\n" +
 	"\x11CatalogNeedOption\x12\x12\n" +
 	"\x04need\x18\x01 \x01(\tR\x04need\x12\x16\n" +
 	"\x06choice\x18\x02 \x01(\tR\x06choice\x129\n" +
@@ -4809,7 +4956,19 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x10connection_label\x18[ \x01(\tR\x0fconnectionLabel\x12+\n" +
 	"\x11connection_shared\x18\\ \x01(\bR\x10connectionShared\x12+\n" +
 	"\x11connection_sender\x18] \x01(\tR\x10connectionSender\x12N\n" +
-	"\x10connection_block\x18^ \x01(\x0e2#.dockwell.v1.CatalogConnectionBlockR\x0fconnectionBlock\"\xf9\x03\n" +
+	"\x10connection_block\x18^ \x01(\x0e2#.dockwell.v1.CatalogConnectionBlockR\x0fconnectionBlock\x124\n" +
+	"\x05reach\x18\xa8\x05 \x03(\v2\x1d.dockwell.v1.CatalogNeedReachR\x05reach\"\xec\x01\n" +
+	"\x10CatalogNeedReach\x12$\n" +
+	"\x0efrom_server_id\x18\x01 \x01(\tR\ffromServerId\x12\x1f\n" +
+	"\vfrom_server\x18\x02 \x01(\tR\n" +
+	"fromServer\x12 \n" +
+	"\fto_server_id\x18\x03 \x01(\tR\n" +
+	"toServerId\x12\x1b\n" +
+	"\tto_server\x18\x04 \x01(\tR\btoServer\x12\x1d\n" +
+	"\n" +
+	"rtt_micros\x18\x05 \x01(\rR\trttMicros\x12!\n" +
+	"\frelay_server\x18\x06 \x01(\tR\vrelayServer\x12\x10\n" +
+	"\x03far\x18\a \x01(\bR\x03far\"\xf9\x03\n" +
 	"\vCatalogPart\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12\x1a\n" +
@@ -5094,7 +5253,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"0CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED\x10\x04\x126\n" +
 	"2CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED\x10\x05\x12:\n" +
 	"6CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED\x10\x06\x127\n" +
-	"3CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED\x10\a*\xbd\x06\n" +
+	"3CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED\x10\a*\x98\t\n" +
 	"\x14CatalogDatabaseBlock\x12&\n" +
 	"\"CATALOG_DATABASE_BLOCK_UNSPECIFIED\x10\x00\x12,\n" +
 	"(CATALOG_DATABASE_BLOCK_USERS_UNSUPPORTED\x10\x01\x120\n" +
@@ -5113,7 +5272,15 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	",CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED\x10\r\x127\n" +
 	"3CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED\x10\x0e\x12/\n" +
 	"+CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE\x10\x0f\x12/\n" +
-	"+CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED\x10\x10*\xde\x01\n" +
+	"+CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED\x10\x10\x12-\n" +
+	")CATALOG_DATABASE_BLOCK_NO_PRIVATE_NETWORK\x10\x11\x12*\n" +
+	"&CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH\x10\x12\x120\n" +
+	",CATALOG_DATABASE_BLOCK_NETWORK_PREDATES_MESH\x10\x13\x12'\n" +
+	"#CATALOG_DATABASE_BLOCK_OWN_NETWORKS\x10\x14\x12+\n" +
+	"'CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS\x10\x15\x12!\n" +
+	"\x1dCATALOG_DATABASE_BLOCK_MOVING\x10\x16\x12&\n" +
+	"\"CATALOG_DATABASE_BLOCK_NOT_SERVING\x10\x17\x12+\n" +
+	"'CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK\x10\x18*\xde\x01\n" +
 	"\x11CatalogOwnerState\x12#\n" +
 	"\x1fCATALOG_OWNER_STATE_UNSPECIFIED\x10\x00\x12%\n" +
 	"!CATALOG_OWNER_STATE_WAITING_EMAIL\x10\x01\x12\x1f\n" +
@@ -5164,7 +5331,7 @@ func file_dockwell_v1_catalog_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_catalog_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_dockwell_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 73)
+var file_dockwell_v1_catalog_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_dockwell_v1_catalog_proto_goTypes = []any{
 	(CatalogOrder)(0),                                 // 0: dockwell.v1.CatalogOrder
 	(CatalogConnectionBlock)(0),                       // 1: dockwell.v1.CatalogConnectionBlock
@@ -5177,203 +5344,205 @@ var file_dockwell_v1_catalog_proto_goTypes = []any{
 	(*GetCatalogEntryRequest)(nil),                    // 8: dockwell.v1.GetCatalogEntryRequest
 	(*GetCatalogEntryResponse)(nil),                   // 9: dockwell.v1.GetCatalogEntryResponse
 	(*CatalogNeedOption)(nil),                         // 10: dockwell.v1.CatalogNeedOption
-	(*CatalogPart)(nil),                               // 11: dockwell.v1.CatalogPart
-	(*ListCatalogInstallsRequest)(nil),                // 12: dockwell.v1.ListCatalogInstallsRequest
-	(*ListCatalogInstallsResponse)(nil),               // 13: dockwell.v1.ListCatalogInstallsResponse
-	(*CatalogInstall)(nil),                            // 14: dockwell.v1.CatalogInstall
-	(*CatalogOwner)(nil),                              // 15: dockwell.v1.CatalogOwner
-	(*ResetCatalogOwnerPasswordRequest)(nil),          // 16: dockwell.v1.ResetCatalogOwnerPasswordRequest
-	(*ResetCatalogOwnerPasswordResponse)(nil),         // 17: dockwell.v1.ResetCatalogOwnerPasswordResponse
-	(*RevealCatalogOwnerPendingPasswordRequest)(nil),  // 18: dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
-	(*RevealCatalogOwnerPendingPasswordResponse)(nil), // 19: dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
-	(*KeepCatalogOwnerPasswordRequest)(nil),           // 20: dockwell.v1.KeepCatalogOwnerPasswordRequest
-	(*KeepCatalogOwnerPasswordResponse)(nil),          // 21: dockwell.v1.KeepCatalogOwnerPasswordResponse
-	(*SettleCatalogOwnerRequest)(nil),                 // 22: dockwell.v1.SettleCatalogOwnerRequest
-	(*SettleCatalogOwnerResponse)(nil),                // 23: dockwell.v1.SettleCatalogOwnerResponse
-	(*SetUpCatalogInstallRequest)(nil),                // 24: dockwell.v1.SetUpCatalogInstallRequest
-	(*SetUpCatalogInstallResponse)(nil),               // 25: dockwell.v1.SetUpCatalogInstallResponse
-	(*RetryCatalogOwnerRequest)(nil),                  // 26: dockwell.v1.RetryCatalogOwnerRequest
-	(*RetryCatalogOwnerResponse)(nil),                 // 27: dockwell.v1.RetryCatalogOwnerResponse
-	(*SetCatalogOwnerEmailRequest)(nil),               // 28: dockwell.v1.SetCatalogOwnerEmailRequest
-	(*SetCatalogOwnerEmailResponse)(nil),              // 29: dockwell.v1.SetCatalogOwnerEmailResponse
-	(*CatalogWithdrawal)(nil),                         // 30: dockwell.v1.CatalogWithdrawal
-	(*CatalogUpgrade)(nil),                            // 31: dockwell.v1.CatalogUpgrade
-	(*InstallCatalogEntryRequest)(nil),                // 32: dockwell.v1.InstallCatalogEntryRequest
-	(*InstallCatalogEntryResponse)(nil),               // 33: dockwell.v1.InstallCatalogEntryResponse
-	(*UpgradeCatalogInstallRequest)(nil),              // 34: dockwell.v1.UpgradeCatalogInstallRequest
-	(*UpgradeCatalogInstallResponse)(nil),             // 35: dockwell.v1.UpgradeCatalogInstallResponse
-	(*SetCatalogCompanionRequest)(nil),                // 36: dockwell.v1.SetCatalogCompanionRequest
-	(*SetCatalogCompanionResponse)(nil),               // 37: dockwell.v1.SetCatalogCompanionResponse
-	(*SetCatalogNeedRequest)(nil),                     // 38: dockwell.v1.SetCatalogNeedRequest
-	(*SetCatalogNeedResponse)(nil),                    // 39: dockwell.v1.SetCatalogNeedResponse
-	(*BackUpCatalogNeedRequest)(nil),                  // 40: dockwell.v1.BackUpCatalogNeedRequest
-	(*BackUpCatalogNeedResponse)(nil),                 // 41: dockwell.v1.BackUpCatalogNeedResponse
-	(*ListCatalogNeedBackupsRequest)(nil),             // 42: dockwell.v1.ListCatalogNeedBackupsRequest
-	(*ListCatalogNeedBackupsResponse)(nil),            // 43: dockwell.v1.ListCatalogNeedBackupsResponse
-	(*RestoreCatalogNeedRequest)(nil),                 // 44: dockwell.v1.RestoreCatalogNeedRequest
-	(*RestoreCatalogNeedResponse)(nil),                // 45: dockwell.v1.RestoreCatalogNeedResponse
-	(*OpenCatalogInstallRequest)(nil),                 // 46: dockwell.v1.OpenCatalogInstallRequest
-	(*OpenCatalogInstallResponse)(nil),                // 47: dockwell.v1.OpenCatalogInstallResponse
-	(*SetCatalogSourceRequest)(nil),                   // 48: dockwell.v1.SetCatalogSourceRequest
-	(*SetCatalogSourceResponse)(nil),                  // 49: dockwell.v1.SetCatalogSourceResponse
-	(*ListCatalogSourcesRequest)(nil),                 // 50: dockwell.v1.ListCatalogSourcesRequest
-	(*ListCatalogSourcesResponse)(nil),                // 51: dockwell.v1.ListCatalogSourcesResponse
-	(*CatalogSourceInfo)(nil),                         // 52: dockwell.v1.CatalogSourceInfo
-	(*CatalogSourceRefusal)(nil),                      // 53: dockwell.v1.CatalogSourceRefusal
-	(*ListCatalogStoresRequest)(nil),                  // 54: dockwell.v1.ListCatalogStoresRequest
-	(*ListCatalogStoresResponse)(nil),                 // 55: dockwell.v1.ListCatalogStoresResponse
-	(*CatalogStore)(nil),                              // 56: dockwell.v1.CatalogStore
-	(*ListCatalogSourceRefsRequest)(nil),              // 57: dockwell.v1.ListCatalogSourceRefsRequest
-	(*ListCatalogSourceRefsResponse)(nil),             // 58: dockwell.v1.ListCatalogSourceRefsResponse
-	(*CatalogSourceGuess)(nil),                        // 59: dockwell.v1.CatalogSourceGuess
-	(*CatalogSourceRef)(nil),                          // 60: dockwell.v1.CatalogSourceRef
-	(*CheckCatalogSourceRequest)(nil),                 // 61: dockwell.v1.CheckCatalogSourceRequest
-	(*CheckCatalogSourceResponse)(nil),                // 62: dockwell.v1.CheckCatalogSourceResponse
-	(*RemoveCatalogSourceRequest)(nil),                // 63: dockwell.v1.RemoveCatalogSourceRequest
-	(*RemoveCatalogSourceResponse)(nil),               // 64: dockwell.v1.RemoveCatalogSourceResponse
-	nil,                                               // 65: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
-	nil,                                               // 66: dockwell.v1.GetCatalogEntryResponse.ValuesEntry
-	nil,                                               // 67: dockwell.v1.CatalogPart.PathInputsEntry
-	nil,                                               // 68: dockwell.v1.CatalogInstall.CompanionsEntry
-	nil,                                               // 69: dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
-	nil,                                               // 70: dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
-	nil,                                               // 71: dockwell.v1.InstallCatalogEntryRequest.CpusEntry
-	nil,                                               // 72: dockwell.v1.InstallCatalogEntryRequest.RestartEntry
-	nil,                                               // 73: dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
-	nil,                                               // 74: dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
-	nil,                                               // 75: dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
-	nil,                                               // 76: dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
-	(*v1alpha1.Entry)(nil),                            // 77: dockwell.catalog.v1alpha1.Entry
-	(v1alpha1.Engine)(0),                              // 78: dockwell.catalog.v1alpha1.Engine
-	(*HostAccess)(nil),                                // 79: dockwell.v1.HostAccess
-	(v1alpha11.RestartPolicy)(0),                      // 80: dockwell.resource.v1alpha1.RestartPolicy
-	(*v1alpha11.CatalogPin)(nil),                      // 81: dockwell.resource.v1alpha1.CatalogPin
-	(*Change)(nil),                                    // 82: dockwell.v1.Change
-	(*timestamppb.Timestamp)(nil),                     // 83: google.protobuf.Timestamp
-	(*v1alpha11.Route)(nil),                           // 84: dockwell.resource.v1alpha1.Route
-	(*Backup)(nil),                                    // 85: dockwell.v1.Backup
-	(v1alpha11.CatalogFormat)(0),                      // 86: dockwell.resource.v1alpha1.CatalogFormat
-	(*v1alpha11.CatalogSource)(nil),                   // 87: dockwell.resource.v1alpha1.CatalogSource
+	(*CatalogNeedReach)(nil),                          // 11: dockwell.v1.CatalogNeedReach
+	(*CatalogPart)(nil),                               // 12: dockwell.v1.CatalogPart
+	(*ListCatalogInstallsRequest)(nil),                // 13: dockwell.v1.ListCatalogInstallsRequest
+	(*ListCatalogInstallsResponse)(nil),               // 14: dockwell.v1.ListCatalogInstallsResponse
+	(*CatalogInstall)(nil),                            // 15: dockwell.v1.CatalogInstall
+	(*CatalogOwner)(nil),                              // 16: dockwell.v1.CatalogOwner
+	(*ResetCatalogOwnerPasswordRequest)(nil),          // 17: dockwell.v1.ResetCatalogOwnerPasswordRequest
+	(*ResetCatalogOwnerPasswordResponse)(nil),         // 18: dockwell.v1.ResetCatalogOwnerPasswordResponse
+	(*RevealCatalogOwnerPendingPasswordRequest)(nil),  // 19: dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
+	(*RevealCatalogOwnerPendingPasswordResponse)(nil), // 20: dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
+	(*KeepCatalogOwnerPasswordRequest)(nil),           // 21: dockwell.v1.KeepCatalogOwnerPasswordRequest
+	(*KeepCatalogOwnerPasswordResponse)(nil),          // 22: dockwell.v1.KeepCatalogOwnerPasswordResponse
+	(*SettleCatalogOwnerRequest)(nil),                 // 23: dockwell.v1.SettleCatalogOwnerRequest
+	(*SettleCatalogOwnerResponse)(nil),                // 24: dockwell.v1.SettleCatalogOwnerResponse
+	(*SetUpCatalogInstallRequest)(nil),                // 25: dockwell.v1.SetUpCatalogInstallRequest
+	(*SetUpCatalogInstallResponse)(nil),               // 26: dockwell.v1.SetUpCatalogInstallResponse
+	(*RetryCatalogOwnerRequest)(nil),                  // 27: dockwell.v1.RetryCatalogOwnerRequest
+	(*RetryCatalogOwnerResponse)(nil),                 // 28: dockwell.v1.RetryCatalogOwnerResponse
+	(*SetCatalogOwnerEmailRequest)(nil),               // 29: dockwell.v1.SetCatalogOwnerEmailRequest
+	(*SetCatalogOwnerEmailResponse)(nil),              // 30: dockwell.v1.SetCatalogOwnerEmailResponse
+	(*CatalogWithdrawal)(nil),                         // 31: dockwell.v1.CatalogWithdrawal
+	(*CatalogUpgrade)(nil),                            // 32: dockwell.v1.CatalogUpgrade
+	(*InstallCatalogEntryRequest)(nil),                // 33: dockwell.v1.InstallCatalogEntryRequest
+	(*InstallCatalogEntryResponse)(nil),               // 34: dockwell.v1.InstallCatalogEntryResponse
+	(*UpgradeCatalogInstallRequest)(nil),              // 35: dockwell.v1.UpgradeCatalogInstallRequest
+	(*UpgradeCatalogInstallResponse)(nil),             // 36: dockwell.v1.UpgradeCatalogInstallResponse
+	(*SetCatalogCompanionRequest)(nil),                // 37: dockwell.v1.SetCatalogCompanionRequest
+	(*SetCatalogCompanionResponse)(nil),               // 38: dockwell.v1.SetCatalogCompanionResponse
+	(*SetCatalogNeedRequest)(nil),                     // 39: dockwell.v1.SetCatalogNeedRequest
+	(*SetCatalogNeedResponse)(nil),                    // 40: dockwell.v1.SetCatalogNeedResponse
+	(*BackUpCatalogNeedRequest)(nil),                  // 41: dockwell.v1.BackUpCatalogNeedRequest
+	(*BackUpCatalogNeedResponse)(nil),                 // 42: dockwell.v1.BackUpCatalogNeedResponse
+	(*ListCatalogNeedBackupsRequest)(nil),             // 43: dockwell.v1.ListCatalogNeedBackupsRequest
+	(*ListCatalogNeedBackupsResponse)(nil),            // 44: dockwell.v1.ListCatalogNeedBackupsResponse
+	(*RestoreCatalogNeedRequest)(nil),                 // 45: dockwell.v1.RestoreCatalogNeedRequest
+	(*RestoreCatalogNeedResponse)(nil),                // 46: dockwell.v1.RestoreCatalogNeedResponse
+	(*OpenCatalogInstallRequest)(nil),                 // 47: dockwell.v1.OpenCatalogInstallRequest
+	(*OpenCatalogInstallResponse)(nil),                // 48: dockwell.v1.OpenCatalogInstallResponse
+	(*SetCatalogSourceRequest)(nil),                   // 49: dockwell.v1.SetCatalogSourceRequest
+	(*SetCatalogSourceResponse)(nil),                  // 50: dockwell.v1.SetCatalogSourceResponse
+	(*ListCatalogSourcesRequest)(nil),                 // 51: dockwell.v1.ListCatalogSourcesRequest
+	(*ListCatalogSourcesResponse)(nil),                // 52: dockwell.v1.ListCatalogSourcesResponse
+	(*CatalogSourceInfo)(nil),                         // 53: dockwell.v1.CatalogSourceInfo
+	(*CatalogSourceRefusal)(nil),                      // 54: dockwell.v1.CatalogSourceRefusal
+	(*ListCatalogStoresRequest)(nil),                  // 55: dockwell.v1.ListCatalogStoresRequest
+	(*ListCatalogStoresResponse)(nil),                 // 56: dockwell.v1.ListCatalogStoresResponse
+	(*CatalogStore)(nil),                              // 57: dockwell.v1.CatalogStore
+	(*ListCatalogSourceRefsRequest)(nil),              // 58: dockwell.v1.ListCatalogSourceRefsRequest
+	(*ListCatalogSourceRefsResponse)(nil),             // 59: dockwell.v1.ListCatalogSourceRefsResponse
+	(*CatalogSourceGuess)(nil),                        // 60: dockwell.v1.CatalogSourceGuess
+	(*CatalogSourceRef)(nil),                          // 61: dockwell.v1.CatalogSourceRef
+	(*CheckCatalogSourceRequest)(nil),                 // 62: dockwell.v1.CheckCatalogSourceRequest
+	(*CheckCatalogSourceResponse)(nil),                // 63: dockwell.v1.CheckCatalogSourceResponse
+	(*RemoveCatalogSourceRequest)(nil),                // 64: dockwell.v1.RemoveCatalogSourceRequest
+	(*RemoveCatalogSourceResponse)(nil),               // 65: dockwell.v1.RemoveCatalogSourceResponse
+	nil,                                               // 66: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
+	nil,                                               // 67: dockwell.v1.GetCatalogEntryResponse.ValuesEntry
+	nil,                                               // 68: dockwell.v1.CatalogPart.PathInputsEntry
+	nil,                                               // 69: dockwell.v1.CatalogInstall.CompanionsEntry
+	nil,                                               // 70: dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
+	nil,                                               // 71: dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
+	nil,                                               // 72: dockwell.v1.InstallCatalogEntryRequest.CpusEntry
+	nil,                                               // 73: dockwell.v1.InstallCatalogEntryRequest.RestartEntry
+	nil,                                               // 74: dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
+	nil,                                               // 75: dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
+	nil,                                               // 76: dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
+	nil,                                               // 77: dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
+	(*v1alpha1.Entry)(nil),                            // 78: dockwell.catalog.v1alpha1.Entry
+	(v1alpha1.Engine)(0),                              // 79: dockwell.catalog.v1alpha1.Engine
+	(*HostAccess)(nil),                                // 80: dockwell.v1.HostAccess
+	(v1alpha11.RestartPolicy)(0),                      // 81: dockwell.resource.v1alpha1.RestartPolicy
+	(*v1alpha11.CatalogPin)(nil),                      // 82: dockwell.resource.v1alpha1.CatalogPin
+	(*Change)(nil),                                    // 83: dockwell.v1.Change
+	(*timestamppb.Timestamp)(nil),                     // 84: google.protobuf.Timestamp
+	(*v1alpha11.Route)(nil),                           // 85: dockwell.resource.v1alpha1.Route
+	(*Backup)(nil),                                    // 86: dockwell.v1.Backup
+	(v1alpha11.CatalogFormat)(0),                      // 87: dockwell.resource.v1alpha1.CatalogFormat
+	(*v1alpha11.CatalogSource)(nil),                   // 88: dockwell.resource.v1alpha1.CatalogSource
 }
 var file_dockwell_v1_catalog_proto_depIdxs = []int32{
 	0,  // 0: dockwell.v1.ListCatalogEntriesRequest.order:type_name -> dockwell.v1.CatalogOrder
-	77, // 1: dockwell.v1.ListCatalogEntriesResponse.entries:type_name -> dockwell.catalog.v1alpha1.Entry
+	78, // 1: dockwell.v1.ListCatalogEntriesResponse.entries:type_name -> dockwell.catalog.v1alpha1.Entry
 	7,  // 2: dockwell.v1.ListCatalogEntriesResponse.also:type_name -> dockwell.v1.CatalogAlternative
 	6,  // 3: dockwell.v1.ListCatalogEntriesResponse.categories:type_name -> dockwell.v1.CatalogCategoryCount
-	65, // 4: dockwell.v1.ListCatalogEntriesResponse.engines:type_name -> dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
-	77, // 5: dockwell.v1.CatalogAlternative.entry:type_name -> dockwell.catalog.v1alpha1.Entry
-	77, // 6: dockwell.v1.GetCatalogEntryResponse.entry:type_name -> dockwell.catalog.v1alpha1.Entry
-	66, // 7: dockwell.v1.GetCatalogEntryResponse.values:type_name -> dockwell.v1.GetCatalogEntryResponse.ValuesEntry
-	11, // 8: dockwell.v1.GetCatalogEntryResponse.parts:type_name -> dockwell.v1.CatalogPart
+	66, // 4: dockwell.v1.ListCatalogEntriesResponse.engines:type_name -> dockwell.v1.ListCatalogEntriesResponse.EnginesEntry
+	78, // 5: dockwell.v1.CatalogAlternative.entry:type_name -> dockwell.catalog.v1alpha1.Entry
+	78, // 6: dockwell.v1.GetCatalogEntryResponse.entry:type_name -> dockwell.catalog.v1alpha1.Entry
+	67, // 7: dockwell.v1.GetCatalogEntryResponse.values:type_name -> dockwell.v1.GetCatalogEntryResponse.ValuesEntry
+	12, // 8: dockwell.v1.GetCatalogEntryResponse.parts:type_name -> dockwell.v1.CatalogPart
 	10, // 9: dockwell.v1.GetCatalogEntryResponse.needs:type_name -> dockwell.v1.CatalogNeedOption
-	78, // 10: dockwell.v1.CatalogNeedOption.engine:type_name -> dockwell.catalog.v1alpha1.Engine
+	79, // 10: dockwell.v1.CatalogNeedOption.engine:type_name -> dockwell.catalog.v1alpha1.Engine
 	2,  // 11: dockwell.v1.CatalogNeedOption.database_block:type_name -> dockwell.v1.CatalogDatabaseBlock
 	1,  // 12: dockwell.v1.CatalogNeedOption.connection_block:type_name -> dockwell.v1.CatalogConnectionBlock
-	79, // 13: dockwell.v1.CatalogPart.host_access:type_name -> dockwell.v1.HostAccess
-	67, // 14: dockwell.v1.CatalogPart.path_inputs:type_name -> dockwell.v1.CatalogPart.PathInputsEntry
-	80, // 15: dockwell.v1.CatalogPart.restart:type_name -> dockwell.resource.v1alpha1.RestartPolicy
-	78, // 16: dockwell.v1.CatalogPart.engine:type_name -> dockwell.catalog.v1alpha1.Engine
-	14, // 17: dockwell.v1.ListCatalogInstallsResponse.installs:type_name -> dockwell.v1.CatalogInstall
-	81, // 18: dockwell.v1.CatalogInstall.pin:type_name -> dockwell.resource.v1alpha1.CatalogPin
-	31, // 19: dockwell.v1.CatalogInstall.upgrade:type_name -> dockwell.v1.CatalogUpgrade
-	68, // 20: dockwell.v1.CatalogInstall.companions:type_name -> dockwell.v1.CatalogInstall.CompanionsEntry
-	30, // 21: dockwell.v1.CatalogInstall.withdrawn:type_name -> dockwell.v1.CatalogWithdrawal
-	15, // 22: dockwell.v1.CatalogInstall.owner:type_name -> dockwell.v1.CatalogOwner
-	3,  // 23: dockwell.v1.CatalogOwner.state:type_name -> dockwell.v1.CatalogOwnerState
-	15, // 24: dockwell.v1.ResetCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
-	15, // 25: dockwell.v1.KeepCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
-	82, // 26: dockwell.v1.SettleCatalogOwnerResponse.change:type_name -> dockwell.v1.Change
-	83, // 27: dockwell.v1.SetUpCatalogInstallResponse.until:type_name -> google.protobuf.Timestamp
-	82, // 28: dockwell.v1.SetUpCatalogInstallResponse.change:type_name -> dockwell.v1.Change
-	15, // 29: dockwell.v1.RetryCatalogOwnerResponse.owner:type_name -> dockwell.v1.CatalogOwner
-	82, // 30: dockwell.v1.SetCatalogOwnerEmailResponse.change:type_name -> dockwell.v1.Change
-	69, // 31: dockwell.v1.InstallCatalogEntryRequest.values:type_name -> dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
-	70, // 32: dockwell.v1.InstallCatalogEntryRequest.memory:type_name -> dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
-	71, // 33: dockwell.v1.InstallCatalogEntryRequest.cpus:type_name -> dockwell.v1.InstallCatalogEntryRequest.CpusEntry
-	72, // 34: dockwell.v1.InstallCatalogEntryRequest.restart:type_name -> dockwell.v1.InstallCatalogEntryRequest.RestartEntry
-	73, // 35: dockwell.v1.InstallCatalogEntryRequest.companions:type_name -> dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
-	74, // 36: dockwell.v1.InstallCatalogEntryRequest.needs:type_name -> dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
-	84, // 37: dockwell.v1.InstallCatalogEntryRequest.route:type_name -> dockwell.resource.v1alpha1.Route
-	82, // 38: dockwell.v1.InstallCatalogEntryResponse.change:type_name -> dockwell.v1.Change
-	75, // 39: dockwell.v1.UpgradeCatalogInstallRequest.values:type_name -> dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
-	82, // 40: dockwell.v1.UpgradeCatalogInstallResponse.change:type_name -> dockwell.v1.Change
-	76, // 41: dockwell.v1.SetCatalogCompanionRequest.values:type_name -> dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
-	82, // 42: dockwell.v1.SetCatalogCompanionResponse.change:type_name -> dockwell.v1.Change
-	82, // 43: dockwell.v1.SetCatalogNeedResponse.change:type_name -> dockwell.v1.Change
-	85, // 44: dockwell.v1.BackUpCatalogNeedResponse.backup:type_name -> dockwell.v1.Backup
-	85, // 45: dockwell.v1.ListCatalogNeedBackupsResponse.backups:type_name -> dockwell.v1.Backup
-	82, // 46: dockwell.v1.RestoreCatalogNeedResponse.change:type_name -> dockwell.v1.Change
-	82, // 47: dockwell.v1.OpenCatalogInstallResponse.change:type_name -> dockwell.v1.Change
-	86, // 48: dockwell.v1.SetCatalogSourceRequest.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	82, // 49: dockwell.v1.SetCatalogSourceResponse.change:type_name -> dockwell.v1.Change
-	52, // 50: dockwell.v1.ListCatalogSourcesResponse.sources:type_name -> dockwell.v1.CatalogSourceInfo
-	87, // 51: dockwell.v1.CatalogSourceInfo.source:type_name -> dockwell.resource.v1alpha1.CatalogSource
-	53, // 52: dockwell.v1.CatalogSourceInfo.refused:type_name -> dockwell.v1.CatalogSourceRefusal
-	83, // 53: dockwell.v1.CatalogSourceInfo.checked:type_name -> google.protobuf.Timestamp
-	83, // 54: dockwell.v1.CatalogSourceInfo.next_check:type_name -> google.protobuf.Timestamp
-	56, // 55: dockwell.v1.ListCatalogStoresResponse.stores:type_name -> dockwell.v1.CatalogStore
-	86, // 56: dockwell.v1.CatalogStore.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	60, // 57: dockwell.v1.ListCatalogSourceRefsResponse.refs:type_name -> dockwell.v1.CatalogSourceRef
-	59, // 58: dockwell.v1.ListCatalogSourceRefsResponse.formats:type_name -> dockwell.v1.CatalogSourceGuess
-	86, // 59: dockwell.v1.CatalogSourceGuess.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	52, // 60: dockwell.v1.CheckCatalogSourceResponse.source:type_name -> dockwell.v1.CatalogSourceInfo
-	82, // 61: dockwell.v1.CheckCatalogSourceResponse.change:type_name -> dockwell.v1.Change
-	82, // 62: dockwell.v1.RemoveCatalogSourceResponse.change:type_name -> dockwell.v1.Change
-	78, // 63: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry.value:type_name -> dockwell.catalog.v1alpha1.Engine
-	80, // 64: dockwell.v1.InstallCatalogEntryRequest.RestartEntry.value:type_name -> dockwell.resource.v1alpha1.RestartPolicy
-	4,  // 65: dockwell.v1.CatalogService.ListCatalogEntries:input_type -> dockwell.v1.ListCatalogEntriesRequest
-	8,  // 66: dockwell.v1.CatalogService.GetCatalogEntry:input_type -> dockwell.v1.GetCatalogEntryRequest
-	12, // 67: dockwell.v1.CatalogService.ListCatalogInstalls:input_type -> dockwell.v1.ListCatalogInstallsRequest
-	34, // 68: dockwell.v1.CatalogService.UpgradeCatalogInstall:input_type -> dockwell.v1.UpgradeCatalogInstallRequest
-	36, // 69: dockwell.v1.CatalogService.SetCatalogCompanion:input_type -> dockwell.v1.SetCatalogCompanionRequest
-	38, // 70: dockwell.v1.CatalogService.SetCatalogNeed:input_type -> dockwell.v1.SetCatalogNeedRequest
-	26, // 71: dockwell.v1.CatalogService.RetryCatalogOwner:input_type -> dockwell.v1.RetryCatalogOwnerRequest
-	28, // 72: dockwell.v1.CatalogService.SetCatalogOwnerEmail:input_type -> dockwell.v1.SetCatalogOwnerEmailRequest
-	16, // 73: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:input_type -> dockwell.v1.ResetCatalogOwnerPasswordRequest
-	18, // 74: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:input_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
-	20, // 75: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:input_type -> dockwell.v1.KeepCatalogOwnerPasswordRequest
-	22, // 76: dockwell.v1.CatalogService.SettleCatalogOwner:input_type -> dockwell.v1.SettleCatalogOwnerRequest
-	24, // 77: dockwell.v1.CatalogService.SetUpCatalogInstall:input_type -> dockwell.v1.SetUpCatalogInstallRequest
-	46, // 78: dockwell.v1.CatalogService.OpenCatalogInstall:input_type -> dockwell.v1.OpenCatalogInstallRequest
-	40, // 79: dockwell.v1.CatalogService.BackUpCatalogNeed:input_type -> dockwell.v1.BackUpCatalogNeedRequest
-	42, // 80: dockwell.v1.CatalogService.ListCatalogNeedBackups:input_type -> dockwell.v1.ListCatalogNeedBackupsRequest
-	44, // 81: dockwell.v1.CatalogService.RestoreCatalogNeed:input_type -> dockwell.v1.RestoreCatalogNeedRequest
-	32, // 82: dockwell.v1.CatalogService.InstallCatalogEntry:input_type -> dockwell.v1.InstallCatalogEntryRequest
-	48, // 83: dockwell.v1.CatalogService.SetCatalogSource:input_type -> dockwell.v1.SetCatalogSourceRequest
-	50, // 84: dockwell.v1.CatalogService.ListCatalogSources:input_type -> dockwell.v1.ListCatalogSourcesRequest
-	54, // 85: dockwell.v1.CatalogService.ListCatalogStores:input_type -> dockwell.v1.ListCatalogStoresRequest
-	57, // 86: dockwell.v1.CatalogService.ListCatalogSourceRefs:input_type -> dockwell.v1.ListCatalogSourceRefsRequest
-	61, // 87: dockwell.v1.CatalogService.CheckCatalogSource:input_type -> dockwell.v1.CheckCatalogSourceRequest
-	63, // 88: dockwell.v1.CatalogService.RemoveCatalogSource:input_type -> dockwell.v1.RemoveCatalogSourceRequest
-	5,  // 89: dockwell.v1.CatalogService.ListCatalogEntries:output_type -> dockwell.v1.ListCatalogEntriesResponse
-	9,  // 90: dockwell.v1.CatalogService.GetCatalogEntry:output_type -> dockwell.v1.GetCatalogEntryResponse
-	13, // 91: dockwell.v1.CatalogService.ListCatalogInstalls:output_type -> dockwell.v1.ListCatalogInstallsResponse
-	35, // 92: dockwell.v1.CatalogService.UpgradeCatalogInstall:output_type -> dockwell.v1.UpgradeCatalogInstallResponse
-	37, // 93: dockwell.v1.CatalogService.SetCatalogCompanion:output_type -> dockwell.v1.SetCatalogCompanionResponse
-	39, // 94: dockwell.v1.CatalogService.SetCatalogNeed:output_type -> dockwell.v1.SetCatalogNeedResponse
-	27, // 95: dockwell.v1.CatalogService.RetryCatalogOwner:output_type -> dockwell.v1.RetryCatalogOwnerResponse
-	29, // 96: dockwell.v1.CatalogService.SetCatalogOwnerEmail:output_type -> dockwell.v1.SetCatalogOwnerEmailResponse
-	17, // 97: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:output_type -> dockwell.v1.ResetCatalogOwnerPasswordResponse
-	19, // 98: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:output_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
-	21, // 99: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:output_type -> dockwell.v1.KeepCatalogOwnerPasswordResponse
-	23, // 100: dockwell.v1.CatalogService.SettleCatalogOwner:output_type -> dockwell.v1.SettleCatalogOwnerResponse
-	25, // 101: dockwell.v1.CatalogService.SetUpCatalogInstall:output_type -> dockwell.v1.SetUpCatalogInstallResponse
-	47, // 102: dockwell.v1.CatalogService.OpenCatalogInstall:output_type -> dockwell.v1.OpenCatalogInstallResponse
-	41, // 103: dockwell.v1.CatalogService.BackUpCatalogNeed:output_type -> dockwell.v1.BackUpCatalogNeedResponse
-	43, // 104: dockwell.v1.CatalogService.ListCatalogNeedBackups:output_type -> dockwell.v1.ListCatalogNeedBackupsResponse
-	45, // 105: dockwell.v1.CatalogService.RestoreCatalogNeed:output_type -> dockwell.v1.RestoreCatalogNeedResponse
-	33, // 106: dockwell.v1.CatalogService.InstallCatalogEntry:output_type -> dockwell.v1.InstallCatalogEntryResponse
-	49, // 107: dockwell.v1.CatalogService.SetCatalogSource:output_type -> dockwell.v1.SetCatalogSourceResponse
-	51, // 108: dockwell.v1.CatalogService.ListCatalogSources:output_type -> dockwell.v1.ListCatalogSourcesResponse
-	55, // 109: dockwell.v1.CatalogService.ListCatalogStores:output_type -> dockwell.v1.ListCatalogStoresResponse
-	58, // 110: dockwell.v1.CatalogService.ListCatalogSourceRefs:output_type -> dockwell.v1.ListCatalogSourceRefsResponse
-	62, // 111: dockwell.v1.CatalogService.CheckCatalogSource:output_type -> dockwell.v1.CheckCatalogSourceResponse
-	64, // 112: dockwell.v1.CatalogService.RemoveCatalogSource:output_type -> dockwell.v1.RemoveCatalogSourceResponse
-	89, // [89:113] is the sub-list for method output_type
-	65, // [65:89] is the sub-list for method input_type
-	65, // [65:65] is the sub-list for extension type_name
-	65, // [65:65] is the sub-list for extension extendee
-	0,  // [0:65] is the sub-list for field type_name
+	11, // 13: dockwell.v1.CatalogNeedOption.reach:type_name -> dockwell.v1.CatalogNeedReach
+	80, // 14: dockwell.v1.CatalogPart.host_access:type_name -> dockwell.v1.HostAccess
+	68, // 15: dockwell.v1.CatalogPart.path_inputs:type_name -> dockwell.v1.CatalogPart.PathInputsEntry
+	81, // 16: dockwell.v1.CatalogPart.restart:type_name -> dockwell.resource.v1alpha1.RestartPolicy
+	79, // 17: dockwell.v1.CatalogPart.engine:type_name -> dockwell.catalog.v1alpha1.Engine
+	15, // 18: dockwell.v1.ListCatalogInstallsResponse.installs:type_name -> dockwell.v1.CatalogInstall
+	82, // 19: dockwell.v1.CatalogInstall.pin:type_name -> dockwell.resource.v1alpha1.CatalogPin
+	32, // 20: dockwell.v1.CatalogInstall.upgrade:type_name -> dockwell.v1.CatalogUpgrade
+	69, // 21: dockwell.v1.CatalogInstall.companions:type_name -> dockwell.v1.CatalogInstall.CompanionsEntry
+	31, // 22: dockwell.v1.CatalogInstall.withdrawn:type_name -> dockwell.v1.CatalogWithdrawal
+	16, // 23: dockwell.v1.CatalogInstall.owner:type_name -> dockwell.v1.CatalogOwner
+	3,  // 24: dockwell.v1.CatalogOwner.state:type_name -> dockwell.v1.CatalogOwnerState
+	16, // 25: dockwell.v1.ResetCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
+	16, // 26: dockwell.v1.KeepCatalogOwnerPasswordResponse.owner:type_name -> dockwell.v1.CatalogOwner
+	83, // 27: dockwell.v1.SettleCatalogOwnerResponse.change:type_name -> dockwell.v1.Change
+	84, // 28: dockwell.v1.SetUpCatalogInstallResponse.until:type_name -> google.protobuf.Timestamp
+	83, // 29: dockwell.v1.SetUpCatalogInstallResponse.change:type_name -> dockwell.v1.Change
+	16, // 30: dockwell.v1.RetryCatalogOwnerResponse.owner:type_name -> dockwell.v1.CatalogOwner
+	83, // 31: dockwell.v1.SetCatalogOwnerEmailResponse.change:type_name -> dockwell.v1.Change
+	70, // 32: dockwell.v1.InstallCatalogEntryRequest.values:type_name -> dockwell.v1.InstallCatalogEntryRequest.ValuesEntry
+	71, // 33: dockwell.v1.InstallCatalogEntryRequest.memory:type_name -> dockwell.v1.InstallCatalogEntryRequest.MemoryEntry
+	72, // 34: dockwell.v1.InstallCatalogEntryRequest.cpus:type_name -> dockwell.v1.InstallCatalogEntryRequest.CpusEntry
+	73, // 35: dockwell.v1.InstallCatalogEntryRequest.restart:type_name -> dockwell.v1.InstallCatalogEntryRequest.RestartEntry
+	74, // 36: dockwell.v1.InstallCatalogEntryRequest.companions:type_name -> dockwell.v1.InstallCatalogEntryRequest.CompanionsEntry
+	75, // 37: dockwell.v1.InstallCatalogEntryRequest.needs:type_name -> dockwell.v1.InstallCatalogEntryRequest.NeedsEntry
+	85, // 38: dockwell.v1.InstallCatalogEntryRequest.route:type_name -> dockwell.resource.v1alpha1.Route
+	83, // 39: dockwell.v1.InstallCatalogEntryResponse.change:type_name -> dockwell.v1.Change
+	76, // 40: dockwell.v1.UpgradeCatalogInstallRequest.values:type_name -> dockwell.v1.UpgradeCatalogInstallRequest.ValuesEntry
+	83, // 41: dockwell.v1.UpgradeCatalogInstallResponse.change:type_name -> dockwell.v1.Change
+	77, // 42: dockwell.v1.SetCatalogCompanionRequest.values:type_name -> dockwell.v1.SetCatalogCompanionRequest.ValuesEntry
+	83, // 43: dockwell.v1.SetCatalogCompanionResponse.change:type_name -> dockwell.v1.Change
+	83, // 44: dockwell.v1.SetCatalogNeedResponse.change:type_name -> dockwell.v1.Change
+	86, // 45: dockwell.v1.BackUpCatalogNeedResponse.backup:type_name -> dockwell.v1.Backup
+	86, // 46: dockwell.v1.ListCatalogNeedBackupsResponse.backups:type_name -> dockwell.v1.Backup
+	83, // 47: dockwell.v1.RestoreCatalogNeedResponse.change:type_name -> dockwell.v1.Change
+	83, // 48: dockwell.v1.OpenCatalogInstallResponse.change:type_name -> dockwell.v1.Change
+	87, // 49: dockwell.v1.SetCatalogSourceRequest.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
+	83, // 50: dockwell.v1.SetCatalogSourceResponse.change:type_name -> dockwell.v1.Change
+	53, // 51: dockwell.v1.ListCatalogSourcesResponse.sources:type_name -> dockwell.v1.CatalogSourceInfo
+	88, // 52: dockwell.v1.CatalogSourceInfo.source:type_name -> dockwell.resource.v1alpha1.CatalogSource
+	54, // 53: dockwell.v1.CatalogSourceInfo.refused:type_name -> dockwell.v1.CatalogSourceRefusal
+	84, // 54: dockwell.v1.CatalogSourceInfo.checked:type_name -> google.protobuf.Timestamp
+	84, // 55: dockwell.v1.CatalogSourceInfo.next_check:type_name -> google.protobuf.Timestamp
+	57, // 56: dockwell.v1.ListCatalogStoresResponse.stores:type_name -> dockwell.v1.CatalogStore
+	87, // 57: dockwell.v1.CatalogStore.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
+	61, // 58: dockwell.v1.ListCatalogSourceRefsResponse.refs:type_name -> dockwell.v1.CatalogSourceRef
+	60, // 59: dockwell.v1.ListCatalogSourceRefsResponse.formats:type_name -> dockwell.v1.CatalogSourceGuess
+	87, // 60: dockwell.v1.CatalogSourceGuess.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
+	53, // 61: dockwell.v1.CheckCatalogSourceResponse.source:type_name -> dockwell.v1.CatalogSourceInfo
+	83, // 62: dockwell.v1.CheckCatalogSourceResponse.change:type_name -> dockwell.v1.Change
+	83, // 63: dockwell.v1.RemoveCatalogSourceResponse.change:type_name -> dockwell.v1.Change
+	79, // 64: dockwell.v1.ListCatalogEntriesResponse.EnginesEntry.value:type_name -> dockwell.catalog.v1alpha1.Engine
+	81, // 65: dockwell.v1.InstallCatalogEntryRequest.RestartEntry.value:type_name -> dockwell.resource.v1alpha1.RestartPolicy
+	4,  // 66: dockwell.v1.CatalogService.ListCatalogEntries:input_type -> dockwell.v1.ListCatalogEntriesRequest
+	8,  // 67: dockwell.v1.CatalogService.GetCatalogEntry:input_type -> dockwell.v1.GetCatalogEntryRequest
+	13, // 68: dockwell.v1.CatalogService.ListCatalogInstalls:input_type -> dockwell.v1.ListCatalogInstallsRequest
+	35, // 69: dockwell.v1.CatalogService.UpgradeCatalogInstall:input_type -> dockwell.v1.UpgradeCatalogInstallRequest
+	37, // 70: dockwell.v1.CatalogService.SetCatalogCompanion:input_type -> dockwell.v1.SetCatalogCompanionRequest
+	39, // 71: dockwell.v1.CatalogService.SetCatalogNeed:input_type -> dockwell.v1.SetCatalogNeedRequest
+	27, // 72: dockwell.v1.CatalogService.RetryCatalogOwner:input_type -> dockwell.v1.RetryCatalogOwnerRequest
+	29, // 73: dockwell.v1.CatalogService.SetCatalogOwnerEmail:input_type -> dockwell.v1.SetCatalogOwnerEmailRequest
+	17, // 74: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:input_type -> dockwell.v1.ResetCatalogOwnerPasswordRequest
+	19, // 75: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:input_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordRequest
+	21, // 76: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:input_type -> dockwell.v1.KeepCatalogOwnerPasswordRequest
+	23, // 77: dockwell.v1.CatalogService.SettleCatalogOwner:input_type -> dockwell.v1.SettleCatalogOwnerRequest
+	25, // 78: dockwell.v1.CatalogService.SetUpCatalogInstall:input_type -> dockwell.v1.SetUpCatalogInstallRequest
+	47, // 79: dockwell.v1.CatalogService.OpenCatalogInstall:input_type -> dockwell.v1.OpenCatalogInstallRequest
+	41, // 80: dockwell.v1.CatalogService.BackUpCatalogNeed:input_type -> dockwell.v1.BackUpCatalogNeedRequest
+	43, // 81: dockwell.v1.CatalogService.ListCatalogNeedBackups:input_type -> dockwell.v1.ListCatalogNeedBackupsRequest
+	45, // 82: dockwell.v1.CatalogService.RestoreCatalogNeed:input_type -> dockwell.v1.RestoreCatalogNeedRequest
+	33, // 83: dockwell.v1.CatalogService.InstallCatalogEntry:input_type -> dockwell.v1.InstallCatalogEntryRequest
+	49, // 84: dockwell.v1.CatalogService.SetCatalogSource:input_type -> dockwell.v1.SetCatalogSourceRequest
+	51, // 85: dockwell.v1.CatalogService.ListCatalogSources:input_type -> dockwell.v1.ListCatalogSourcesRequest
+	55, // 86: dockwell.v1.CatalogService.ListCatalogStores:input_type -> dockwell.v1.ListCatalogStoresRequest
+	58, // 87: dockwell.v1.CatalogService.ListCatalogSourceRefs:input_type -> dockwell.v1.ListCatalogSourceRefsRequest
+	62, // 88: dockwell.v1.CatalogService.CheckCatalogSource:input_type -> dockwell.v1.CheckCatalogSourceRequest
+	64, // 89: dockwell.v1.CatalogService.RemoveCatalogSource:input_type -> dockwell.v1.RemoveCatalogSourceRequest
+	5,  // 90: dockwell.v1.CatalogService.ListCatalogEntries:output_type -> dockwell.v1.ListCatalogEntriesResponse
+	9,  // 91: dockwell.v1.CatalogService.GetCatalogEntry:output_type -> dockwell.v1.GetCatalogEntryResponse
+	14, // 92: dockwell.v1.CatalogService.ListCatalogInstalls:output_type -> dockwell.v1.ListCatalogInstallsResponse
+	36, // 93: dockwell.v1.CatalogService.UpgradeCatalogInstall:output_type -> dockwell.v1.UpgradeCatalogInstallResponse
+	38, // 94: dockwell.v1.CatalogService.SetCatalogCompanion:output_type -> dockwell.v1.SetCatalogCompanionResponse
+	40, // 95: dockwell.v1.CatalogService.SetCatalogNeed:output_type -> dockwell.v1.SetCatalogNeedResponse
+	28, // 96: dockwell.v1.CatalogService.RetryCatalogOwner:output_type -> dockwell.v1.RetryCatalogOwnerResponse
+	30, // 97: dockwell.v1.CatalogService.SetCatalogOwnerEmail:output_type -> dockwell.v1.SetCatalogOwnerEmailResponse
+	18, // 98: dockwell.v1.CatalogService.ResetCatalogOwnerPassword:output_type -> dockwell.v1.ResetCatalogOwnerPasswordResponse
+	20, // 99: dockwell.v1.CatalogService.RevealCatalogOwnerPendingPassword:output_type -> dockwell.v1.RevealCatalogOwnerPendingPasswordResponse
+	22, // 100: dockwell.v1.CatalogService.KeepCatalogOwnerPassword:output_type -> dockwell.v1.KeepCatalogOwnerPasswordResponse
+	24, // 101: dockwell.v1.CatalogService.SettleCatalogOwner:output_type -> dockwell.v1.SettleCatalogOwnerResponse
+	26, // 102: dockwell.v1.CatalogService.SetUpCatalogInstall:output_type -> dockwell.v1.SetUpCatalogInstallResponse
+	48, // 103: dockwell.v1.CatalogService.OpenCatalogInstall:output_type -> dockwell.v1.OpenCatalogInstallResponse
+	42, // 104: dockwell.v1.CatalogService.BackUpCatalogNeed:output_type -> dockwell.v1.BackUpCatalogNeedResponse
+	44, // 105: dockwell.v1.CatalogService.ListCatalogNeedBackups:output_type -> dockwell.v1.ListCatalogNeedBackupsResponse
+	46, // 106: dockwell.v1.CatalogService.RestoreCatalogNeed:output_type -> dockwell.v1.RestoreCatalogNeedResponse
+	34, // 107: dockwell.v1.CatalogService.InstallCatalogEntry:output_type -> dockwell.v1.InstallCatalogEntryResponse
+	50, // 108: dockwell.v1.CatalogService.SetCatalogSource:output_type -> dockwell.v1.SetCatalogSourceResponse
+	52, // 109: dockwell.v1.CatalogService.ListCatalogSources:output_type -> dockwell.v1.ListCatalogSourcesResponse
+	56, // 110: dockwell.v1.CatalogService.ListCatalogStores:output_type -> dockwell.v1.ListCatalogStoresResponse
+	59, // 111: dockwell.v1.CatalogService.ListCatalogSourceRefs:output_type -> dockwell.v1.ListCatalogSourceRefsResponse
+	63, // 112: dockwell.v1.CatalogService.CheckCatalogSource:output_type -> dockwell.v1.CheckCatalogSourceResponse
+	65, // 113: dockwell.v1.CatalogService.RemoveCatalogSource:output_type -> dockwell.v1.RemoveCatalogSourceResponse
+	90, // [90:114] is the sub-list for method output_type
+	66, // [66:90] is the sub-list for method input_type
+	66, // [66:66] is the sub-list for extension type_name
+	66, // [66:66] is the sub-list for extension extendee
+	0,  // [0:66] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_catalog_proto_init() }
@@ -5384,14 +5553,14 @@ func file_dockwell_v1_catalog_proto_init() {
 	file_dockwell_v1_backup_proto_init()
 	file_dockwell_v1_change_proto_init()
 	file_dockwell_v1_options_proto_init()
-	file_dockwell_v1_catalog_proto_msgTypes[10].OneofWrappers = []any{}
+	file_dockwell_v1_catalog_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_catalog_proto_rawDesc), len(file_dockwell_v1_catalog_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   73,
+			NumMessages:   74,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

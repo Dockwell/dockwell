@@ -13652,7 +13652,13 @@ type Link struct {
 	Sender     string `protobuf:"bytes,94,opt,name=sender,proto3" json:"sender,omitempty"`
 	SenderName string `protobuf:"bytes,95,opt,name=sender_name,json=senderName,proto3" json:"sender_name,omitempty"`
 	// The app whose environment receives a Custom mapping, by service name.
-	CustomApp     string `protobuf:"bytes,96,opt,name=custom_app,json=customApp,proto3" json:"custom_app,omitempty"`
+	CustomApp string `protobuf:"bytes,96,opt,name=custom_app,json=customApp,proto3" json:"custom_app,omitempty"`
+	// The private name the link's values hold for the database's host, such as
+	// "shared-db.production.data.dockwell.internal", where the link's ends run on
+	// different servers or once did: a move or a promotion of the database keeps it,
+	// and nothing restarts. Empty holds the need's name, or a replica's address
+	// (ADR 0134, which holds 680 to 689 here).
+	PrivateName   string `protobuf:"bytes,680,opt,name=private_name,json=privateName,proto3" json:"private_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13816,6 +13822,13 @@ func (x *Link) GetSenderName() string {
 func (x *Link) GetCustomApp() string {
 	if x != nil {
 		return x.CustomApp
+	}
+	return ""
+}
+
+func (x *Link) GetPrivateName() string {
+	if x != nil {
+		return x.PrivateName
 	}
 	return ""
 }
@@ -16931,7 +16944,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bcordoned\x18\xa4\x03 \x01(\bR\bcordoned\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xea\x05\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8e\x06\n" +
 	"\x04Link\x12&\n" +
 	"\x0ereplica_server\x18\xaf\x03 \x01(\tR\rreplicaServer\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x18\n" +
@@ -16956,7 +16969,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vsender_name\x18_ \x01(\tR\n" +
 	"senderName\x12\x1d\n" +
 	"\n" +
-	"custom_app\x18` \x01(\tR\tcustomApp\"h\n" +
+	"custom_app\x18` \x01(\tR\tcustomApp\x12\"\n" +
+	"\fprivate_name\x18\xa8\x05 \x01(\tR\vprivateName\"h\n" +
 	"\n" +
 	"LinkAccept\x12>\n" +
 	"\x06engine\x18\x01 \x01(\x0e2&.dockwell.resource.v1alpha1.LinkEngineR\x06engine\x12\x1a\n" +

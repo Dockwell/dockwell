@@ -466,6 +466,12 @@ message Draining {}
 
 // Hello introduces the agent at the start of a stream.
 message Hello {
+  // True when the agent keeps the port paths of links whose database runs on
+  // another server (MeshDesired.port_paths), with their readers, bindings and
+  // checks. The control plane opens no such link to a server whose agent doesn't
+  // say so. See docs/adr/0134-an-apps-database-on-another-server.md, whose
+  // track holds 680 to 689 in agent messages.
+  bool port_paths = 680;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -4106,6 +4112,74 @@ message MeshDesired {
   MeshTransit transit = 571;
   // Temporary receive permissions and WireGuard verification for a path handoff.
   MeshPathLease path_lease = 630;
+  // Each link whose database runs on one server and whose app runs on another, in
+  // another environment, that this server is an end of: the database's one port,
+  // open to the link's readers on the app's server alone, which that server's
+  // agent keeps from Docker (ADR 0134).
+  repeated MeshPortPath port_paths = 680;
+}
+
+// MeshPortPath is one link's way from its readers on one server to its database's
+// port on another, over the private network (ADR 0134). Each end binds its server,
+// environment and subnet, as a subnet link does, so a bridge leased to another
+// environment later grants nothing.
+message MeshPortPath {
+  // The link, as "<environment ID>/<name>", which the path's state is reported by.
+  string key = 1;
+  // The app's end: its server, by ID, the app environment's bridge there, by its
+  // subnet, and that environment, as the mesh scopes it.
+  string app_server = 2;
+  string app_subnet = 3;
+  string app_scope = 4;
+  // The app's services that read the link, by name. Each container of the app's
+  // environment that Dockwell's labels give one of these names, on the app's
+  // bridge, is a reader.
+  repeated string readers = 5;
+  // The database's end: its server, by ID, its pinned address on its
+  // environment's bridge, the port it listens on in its container, its
+  // environment, as the mesh scopes it, and its service, by name.
+  string database_server = 6;
+  string database_address = 7;
+  uint32 port = 8;
+  string database_scope = 9;
+  string database_service = 10;
+  // The name the link holds, which the app's server answers to its readers alone,
+  // such as "shared-db.production.data.dockwell.internal".
+  string private_name = 11;
+}
+
+// MeshPortPathState is the last check of one port path from this server.
+message MeshPortPathState {
+  // The path's MeshPortPath.key.
+  string key = 1;
+  // The last check reached the database, and how long its connection took.
+  bool ok = 2;
+  uint32 rtt_micros = 3;
+  // Why it didn't, where it didn't.
+  MeshPortPathProblem problem = 4;
+  // Since when it has been as it is.
+  int64 since_unix = 5;
+  // At the app's end, how many readers run on this server now.
+  uint32 readers = 6;
+  // At the database's end, the database holds its pinned address, by its labels.
+  bool bound = 7;
+}
+
+// MeshPortPathProblem is why a link's check failed (ADR 0134).
+enum MeshPortPathProblem {
+  MESH_PORT_PATH_PROBLEM_UNSPECIFIED = 0;
+  // No container holds the database's address: it isn't running.
+  MESH_PORT_PATH_PROBLEM_NOT_ANSWERED = 1;
+  // The two servers have no working path.
+  MESH_PORT_PATH_PROBLEM_NO_PATH = 2;
+  // The database's server answered that nothing takes connections on the port.
+  MESH_PORT_PATH_PROBLEM_REFUSED = 3;
+  // Nothing answered within 5 s.
+  MESH_PORT_PATH_PROBLEM_TIMED_OUT = 4;
+  // Another container holds the database's pinned address.
+  MESH_PORT_PATH_PROBLEM_ADDRESS_TAKEN = 5;
+  // An end's agent can't keep port paths. The control plane says it.
+  MESH_PORT_PATH_PROBLEM_AGENT_OUTDATED = 6;
 }
 
 // MeshPathLease bounds temporary policy independently of the control stream.
@@ -4263,6 +4337,8 @@ message MeshReport {
   bool shadow_inconclusive = 642;
   // Independent packet filter selected on this server, if known.
   string firewall_guard = 643;
+  // The last check of each port path this server is an end of (ADR 0134).
+  repeated MeshPortPathState port_paths = 680;
 }
 
 // MeshPathProbeConfig authorizes tests with currently connected fleet peers.
@@ -4344,6 +4420,9 @@ message MeshHandshake {
   // Installed route ceiling tested with a DF echo, or zero if untested.
   uint32 probe_mtu = 11;
   bool full_probe_passed = 12;
+  // The round trip of the last inner echo that came back, in microseconds, zero
+  // before one has (ADR 0134).
+  uint32 rtt_micros = 680;
 }
 
 // MeshLink allows traffic between the two named environment subnets on these peers.

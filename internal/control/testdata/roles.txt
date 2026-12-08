@@ -167,6 +167,7 @@ DatabaseService.DeleteLogicalDatabase                plan         developer  dev
 DatabaseService.GetDatabase                          read         viewer     viewer     project
 DatabaseService.ListDatabaseReplicas                 read         viewer     viewer     project
 DatabaseService.ListDatabases                        read         viewer     viewer     project
+DatabaseService.ListLinkReach                        read         viewer     viewer     project
 DatabaseService.PlanDatabaseImport                   plan         admin      admin      project  session
 DatabaseService.PromoteDatabaseReplica               plan         admin      admin      project
 DatabaseService.RemoveDatabaseReplica                plan         admin      admin      project
