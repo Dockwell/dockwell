@@ -251,8 +251,11 @@ func NeedOf(pin *resourcev1.CatalogPin, service string, engine catalogv1.Engine)
 		n := needs[key]
 		switch {
 		case n.GetEnvironment() != "":
-		case n.GetService() == service && len(n.GetFile()) > 0 && n.GetEntry() == engines[engine].entry:
-			return key, true
+		case n.GetService() == service && len(n.GetFile()) > 0:
+			// Valkey pins written before the catalog offered Valkey have no entry name.
+			if n.GetEntry() == engines[engine].entry || n.GetEntry() == "" && catalogv1.Engine(n.GetEngine()) == engine {
+				return key, true
+			}
 		case n.GetEntry() == "" && len(n.GetFile()) == 0 && catalogv1.Engine(n.GetEngine()) == engine:
 			own = append(own, key)
 		}

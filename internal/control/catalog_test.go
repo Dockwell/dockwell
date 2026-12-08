@@ -83,10 +83,10 @@ func testInstallingFromTheCatalog(t *testing.T, backend store.Backend) {
 	// on the server, which the plan marks red when it's as good as root.
 	for id, want := range map[string][]string{
 		"postgres":    {"adminer adminer:6.2.0 database=false opens=true [] []", "db postgres:17.11 database=true opens=false [data] []"},
-		"jellyfin":    {"jellyfin jellyfin/jellyfin:12.3 database=false opens=true [config cache] [HOST_ACCESS_KIND_SERVER_PATH /srv/media read-only from MEDIA_DIR]"},
+		"jellyfin":    {"jellyfin jellyfin/jellyfin:12.4 database=false opens=true [config cache] [HOST_ACCESS_KIND_SERVER_PATH /srv/media read-only from MEDIA_DIR]"},
 		"plausible":   {"plausible ghcr.io/plausible/community-edition:v3.2.1 database=false opens=true [data] []", "db postgres:17.11 database=true opens=false [db] []", "events clickhouse/clickhouse-server:24.12.6.70-alpine database=true opens=false [events] []"},
 		"coder":       {"coder ghcr.io/coder/coder:v2.38.6 database=false opens=true [home] [HOST_ACCESS_KIND_DOCKER_SOCKET /var/run/docker.sock root]", "db postgres:17.11 database=true opens=false [data] []"},
-		"cloudflared": {"tunnel cloudflare/cloudflared:2026.10.3 database=false opens=false [] [HOST_ACCESS_KIND_HOST_NETWORK  root]"},
+		"cloudflared": {"tunnel cloudflare/cloudflared:2026.11.1 database=false opens=false [] [HOST_ACCESS_KIND_HOST_NETWORK  root]"},
 		// An input no one has given yet still says what it runs.
 		"nextcloud": {"nextcloud nextcloud:35.0.2-apache database=false opens=true [html] []", "db postgres:17.11 database=true opens=false [data] []"},
 	} {

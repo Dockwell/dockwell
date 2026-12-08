@@ -32,10 +32,10 @@ import (
 //
 // A need is met by a new one beside the app: the entry's own service, or the
 // catalog's entry for another engine the need accepts, where that engine's image makes
-// the app a user who isn't its administrator (MySQL and MariaDB), or where the plan
-// makes one (PostgreSQL), or where the server is the app's alone and it signs in with
-// the server's password (Redis); or a server Dockwell runs already, shared because a
-// person chose it. MongoDB from the catalog waits for users Dockwell makes on it.
+// the app a user who isn't its administrator (MySQL and MariaDB), where the plan
+// makes one (PostgreSQL, MongoDB, Redis or Valkey), or where the app sends only a
+// password to a Redis or Valkey of its own; or a server Dockwell runs already, shared
+// because a person chose it.
 // A URL is a value Dockwell writes from the need's parts (Written).
 
 // engine is what the catalog knows of an engine a need can name.
@@ -44,9 +44,8 @@ type engine struct {
 	word string
 	// name is what people call it.
 	name string
-	// entry is the catalog entry a new one beside an app comes from, where its image
-	// makes the app's user, with its database, from first-start variables, and that
-	// user isn't its administrator. Empty where none comes from the catalog yet.
+	// entry is the catalog entry a new one beside an app comes from. Empty where
+	// none comes from the catalog yet.
 	entry string
 	// database, user and password are those first-start variables.
 	database, user, password string
@@ -54,9 +53,8 @@ type engine struct {
 	// database, is a database user the install's plan makes once the server is up,
 	// and the administrator's password stays the server's own (ADR 0084).
 	planned bool
-	// alone names the entry's input that holds the server's one password, which an
-	// install from before an app had a user of its own on its new Redis gave the app,
-	// as the need's: its pin keeps the server so, and plans it no user (ADR 0084).
+	// alone names the entry's password input when an app signs in as the server's
+	// default user. Older Redis pins that use the app's password keep doing so.
 	alone string
 }
 
@@ -71,7 +69,7 @@ var engines = map[catalogv1.Engine]engine{
 		database: "MARIADB_DATABASE", user: "MARIADB_USER", password: "MARIADB_PASSWORD",
 	},
 	catalogv1.Engine_ENGINE_REDIS:      {word: "redis", name: "Redis", entry: "redis", planned: true, alone: "REDIS_PASSWORD"},
-	catalogv1.Engine_ENGINE_VALKEY:     {word: "valkey", name: "Valkey"},
+	catalogv1.Engine_ENGINE_VALKEY:     {word: "valkey", name: "Valkey", entry: "valkey", planned: true, alone: "VALKEY_PASSWORD"},
 	catalogv1.Engine_ENGINE_MONGODB:    {word: "mongodb", name: "MongoDB", entry: "mongo", planned: true},
 	catalogv1.Engine_ENGINE_CLICKHOUSE: {word: "clickhouse", name: "ClickHouse"},
 }

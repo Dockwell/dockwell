@@ -266,6 +266,19 @@ func TestWays(t *testing.T) {
 	}
 }
 
+func TestTheBuiltInValkeyIsOfferedForACacheNeed(t *testing.T) {
+	app := &catalogv1.Entry{Needs: []*catalogv1.Need{{
+		Name:    "cache",
+		Label:   "Cache",
+		Accepts: []*catalogv1.NeedAccept{{Engine: catalogv1.Engine_ENGINE_VALKEY}},
+		Sets:    []*catalogv1.NeedSet{{Name: "CACHE_URL", Part: catalogv1.Part_PART_URL}},
+	}}}
+	ways := catalog.Ways(app, lookupBuiltIn(t))["cache"]
+	if len(ways) != 1 || ways[0].Choice() != "new:valkey" || ways[0].From.GetId() != "valkey" {
+		t.Fatalf("a need that accepts Valkey is offered %v, want the built-in Valkey", ways)
+	}
+}
+
 func TestMeet(t *testing.T) {
 	e := wordpressNeeds(t)
 	ways := catalog.Ways(e, lookupBuiltIn(t))
@@ -1231,5 +1244,22 @@ func TestAnOwnServerOfANeedNamedApartIsPinnedApart(t *testing.T) {
 	}
 	if got := upgraded.Links[need].GetService(); got != "db" {
 		t.Errorf("the app reaches its database as %q", got)
+	}
+}
+
+func TestAValkeyPinnedApartBeforeItsCatalogEntryIsFound(t *testing.T) {
+	pin := &resourcev1.CatalogPin{Needs: map[string]*resourcev1.PinnedNeed{
+		"cache": {
+			Engine:  resourcev1.LinkEngine_LINK_ENGINE_VALKEY,
+			Entry:   "",
+			Service: "valkey",
+			File:    []byte("services:\n  valkey:\n    image: valkey/valkey:8.1\n"),
+		},
+	}}
+	if need, ok := catalog.NeedOf(pin, "valkey", catalogv1.Engine_ENGINE_VALKEY); !ok || need != "cache" {
+		t.Errorf("the saved Valkey meets %q, %t, want cache", need, ok)
+	}
+	if need, ok := catalog.NeedOf(pin, "valkey", catalogv1.Engine_ENGINE_REDIS); ok {
+		t.Errorf("the saved Valkey meets %q as Redis", need)
 	}
 }

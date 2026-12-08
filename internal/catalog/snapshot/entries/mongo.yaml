@@ -15,8 +15,8 @@ features:
   - "A user for each app, in its own database"
   - "Persistent database storage"
 category: databases
-version: "8.0.38"
-release: 2
+version: "9.0.8"
+release: 4
 homepage: https://www.mongodb.com
 license: AGPL-3.0-only
 appLicense: SSPL-1.0
@@ -34,7 +34,7 @@ databases: [db]
 compose: |
   services:
     db:
-      image: mongo:8.0.38@sha256:d97fea17ccb8d004cd137be8dab54d70d0df11be69c9f422aefe4484c8414ab7
+      image: mongo:9.0.8@sha256:b0c835c26e5997413e985000f1013c275377cd9607761c1784d486f6dd620b7f
       restart: unless-stopped
       environment:
         MONGO_INITDB_ROOT_USERNAME: root

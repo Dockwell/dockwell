@@ -560,7 +560,7 @@ jobs:
       - name: Apps share a Redis and Valkey of each release
         if: steps.pick.outputs.run == 'true'
         run: |
-          for image in redis:6.2-alpine redis:7.2-alpine redis:7.4-alpine redis:8.2-alpine valkey/valkey:7.2-alpine valkey/valkey:8-alpine; do
+          for image in redis:6.2-alpine redis:7.2-alpine redis:7.4-alpine redis:8.2-alpine valkey/valkey:7.2-alpine valkey/valkey:8-alpine valkey/valkey:9.2.1; do
             grep -q -- "--- PASS: TestAppsHaveRedisACLUsersOnRealDocker/$image" "$RUNNER_TEMP/docker.out" || {
               echo "TestAppsHaveRedisACLUsersOnRealDocker didn't pass on $image, so apps sharing it may not keep apart. Read its output in Tests against Docker above."
               exit 1
@@ -733,7 +733,7 @@ jobs:
       fail-fast: false
       matrix:
         apps:
-          - pgadmin redis mariadb coder
+          - pgadmin redis valkey mariadb coder
           - uptime-kuma n8n gitea vaultwarden
           - nextcloud rustfs grafana umami
           - plausible ghost wordpress memos

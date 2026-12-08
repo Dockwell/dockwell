@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+id: valkey
+name: Valkey
+summary: BSD-licensed, Redis-compatible in-memory data store
+description: |-
+  Valkey is a BSD-licensed, open-source fork of Redis that speaks the Redis protocol.
+
+  This entry enables append-only persistence and requires a generated password. It is a database service with no bundled web interface. Its port is initially available on this server's loopback address.
+icon: media/valkey-icon.webp
+documentation: https://valkey.io/topics/
+appSource: https://github.com/valkey-io/valkey
+features:
+  - "In-memory data structures"
+  - "Caching and session storage"
+  - "Queues, counters and pub/sub"
+  - "Append-only persistence"
+category: databases
+version: "9.2.1"
+release: 1
+homepage: https://valkey.io
+license: AGPL-3.0-only
+appLicense: BSD-3-Clause
+source:
+  repository: https://github.com/Dockwell/catalog
+  path: entries/valkey.yaml
+notes:
+  - "Keeps what you write on its volume, in an append-only file."
+inputs:
+  - name: PORT
+    label: Port on this server
+    hint: "Only this server reaches it, on 127.0.0.1."
+    type: INPUT_TYPE_PORT
+    defaultValue: "6379"
+  - name: VALKEY_PASSWORD
+    label: Password
+    type: INPUT_TYPE_SECRET
+    generate: 32
+databases: [valkey]
+compose: |
+  services:
+    valkey:
+      image: valkey/valkey:9.2.1@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70
+      restart: unless-stopped
+      command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--appendonly", "yes"]
+      environment:
+        REDISCLI_AUTH: ${VALKEY_PASSWORD}
+      ports:
+        - "127.0.0.1:${PORT}:6379"
+      volumes:
+        - data:/data
+      healthcheck:
+        test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+        interval: 5s
+        timeout: 5s
+        retries: 12
+  volumes:
+    data: {}
