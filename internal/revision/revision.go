@@ -613,6 +613,8 @@ type Proposal struct {
 	// OnceSetting records the ID of a one-time maintenance plan with the plan
 	// itself, so a restarted worker can resume without offering another copy.
 	OnceSetting string
+	// CatalogOrigin is the source a catalog pin repair restores.
+	CatalogOrigin *CatalogOrigin
 }
 
 // OneBackup is an app's database dumped alone before its update: the server's
@@ -679,6 +681,7 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
+	CatalogOrigin  *CatalogOrigin        `json:",omitempty"`
 	FleetBuilds    []resource.FleetBuild `json:",omitempty"`
 	LossMove       *LossMove             `json:",omitempty"`
 	FleetMove      *FleetMove            `json:",omitempty"`
@@ -1619,6 +1622,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	}
 	plan.Change, plan.Summary, plan.Reverts, plan.Notes, plan.RollsBackTo, plan.Intent = changeID, p.Summary, reverts, p.Notes, p.RollsBackTo, p.Intent
 	plan.SummaryMessage = p.SummaryMessage
+	plan.CatalogOrigin = p.CatalogOrigin
 	plan.Drains = slices.Clone(p.Drains)
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
@@ -1651,6 +1655,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	var existing string
 	enqueuedCI := false
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := p.CatalogOrigin.Check(ctx, tx.Tx); err != nil {
+			return err
+		}
 		if p.OnceSetting != "" {
 			planned, err := tx.GetSetting(ctx, p.OnceSetting)
 			if err == nil {
@@ -5198,6 +5205,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
 		if create != nil {
 			if err := e.recordPlanned(ctx, tx, c, items); err != nil {
+				return err
+			}
+		}
+		if asked != nil && asked.plan != nil {
+			if err := asked.plan.CatalogOrigin.Check(ctx, tx.Tx); err != nil {
 				return err
 			}
 		}

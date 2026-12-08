@@ -78,6 +78,16 @@ func ClickHouseLogConfig() (string, error) {
 	return content, nil
 }
 
+// StandaloneDatabase reports whether Dockwell's entry installs a database to share.
+func StandaloneDatabase(entry string) bool {
+	switch entry {
+	case "postgres", "mysql", "mariadb", "redis", "valkey", "mongo", "clickhouse":
+		return true
+	default:
+		return false
+	}
+}
+
 // WithNativeDatabase fills in the database entry supplied by this build when the
 // configured catalogs do not carry it.
 func (c *Catalog) WithNativeDatabase() (*Catalog, error) {

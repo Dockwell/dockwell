@@ -1603,7 +1603,7 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	if s.catalogs != nil {
 		api.Go(func() {
 			if err := s.catalogs.PlanPinRepairs(apiCtx); err != nil && apiCtx.Err() == nil {
-				s.logger.ErrorContext(apiCtx, "could not finish checking catalog pins. Dockwell tries again at the next start", slog.String("error", err.Error()))
+				s.logger.WarnContext(apiCtx, "Could not finish checking catalog pins. Check the control plane store before restarting Dockwell", slog.String("error", err.Error()))
 			}
 		})
 	}

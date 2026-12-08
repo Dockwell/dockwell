@@ -4,11 +4,13 @@ package catalogapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/catalog/folder"
 	"github.com/dockwell/dockwell/internal/catalog/snapshot"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/catalogsource"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -24,24 +27,16 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-const settingPinRepair = "catalog.pin-repair-1101"
-
 // PlanPinRepairs offers repairs for the origin older upgrades and need changes
 // wrote over (#1101). The startup pass only proposes changes. Activity shows each
 // plan for a person to review and apply.
 func (f *Follower) PlanPinRepairs(ctx context.Context) error {
 	h := f.h
 	var projects []store.Resource
-	var done bool
 	if err := h.db.View(ctx, func(tx *store.Tx) (err error) {
-		_, err = tx.GetSetting(ctx, settingPinRepair)
-		if !errors.Is(err, store.ErrNotFound) {
-			done = err == nil
-			return err
-		}
 		projects, err = tx.ListKind(ctx, string(scope.ProjectKind))
 		return err
-	}); err != nil || done {
+	}); err != nil {
 		return err
 	}
 	var failed error
@@ -53,10 +48,7 @@ func (f *Follower) PlanPinRepairs(ctx context.Context) error {
 			failed = errors.Join(failed, fmt.Errorf("checking the catalog pin of %s: %w", p.Name, err))
 		}
 	}
-	if failed != nil {
-		return failed
-	}
-	return h.db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, settingPinRepair, []byte("made")) })
+	return failed
 }
 
 // ownPin identifies Dockwell's catalog by its repository and folder. A pin from
@@ -81,7 +73,7 @@ type pinHistory struct {
 // pinHistory walks the current installation, stopping at the last deletion or
 // revision without a pin. A pin with a different entry or a second change of
 // source has a different history from the bug and is left alone.
-func (h *Handler) pinHistory(ctx context.Context, p store.Resource, offered string) (hist pinHistory, err error) {
+func (h *Handler) pinHistory(ctx context.Context, p store.Resource) (hist pinHistory, err error) {
 	err = h.db.View(ctx, func(tx *store.Tx) error {
 		decode := func(r store.Resource) (*resourcev1.Project, error) {
 			spec, err := h.keeper.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
@@ -91,9 +83,6 @@ func (h *Handler) pinHistory(ctx context.Context, p store.Resource, offered stri
 		project, err := decode(p)
 		pin := project.GetCatalog()
 		if err != nil || !ownPin(pin) || len(pin.GetFile()) == 0 || pin.GetCommit() == "" {
-			return err
-		}
-		if _, err := tx.GetSetting(ctx, offered); !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		at := originOf(pin)
@@ -174,6 +163,16 @@ func (h *Handler) repairSource(ctx context.Context, p store.Resource, hist pinHi
 		if err != nil {
 			return err
 		}
+		live := &resourcev1.CatalogSource{}
+		if source.Spec == nil {
+			return nil
+		}
+		if err := proto.Unmarshal(source.Spec, live); err != nil {
+			return err
+		}
+		if live.GetRepository() != from.repository || live.GetPath() != from.path {
+			return nil
+		}
 		for before := 0; ; {
 			page, err := tx.PageRevisions(ctx, source.ID, before, 32)
 			if err != nil || len(page) == 0 {
@@ -206,7 +205,7 @@ func (h *Handler) repairSource(ctx context.Context, p store.Resource, hist pinHi
 	return spec, err
 }
 
-func (h *Handler) repairEntry(ctx context.Context, name string, spec *resourcev1.CatalogSource, id string) (*catalogv1.Entry, error) {
+func (h *Handler) repairEntry(ctx context.Context, name string, spec *resourcev1.CatalogSource, id string, tags bool) (*catalogv1.Entry, error) {
 	files, ok := h.sources.kept(spec)
 	if !ok {
 		var err error
@@ -218,11 +217,12 @@ func (h *Handler) repairEntry(ctx context.Context, name string, spec *resourcev1
 	// Check just the entry and leave old catalogs out of the regular read cache.
 	file := id + ".yaml"
 	files.entries = map[string][]byte{file: files.entries[file]}
-	got := checkSource(ctx, name, spec, files, claims{})
-	if err := settled(got, ctx.Err()); err != nil {
+	// Older stores could leave their plain image tags for the install to pin.
+	entries := folder.Check(ctx, name, files.entries, files.images(), claims{}, folder.Options{Tagged: tags, Proved: atSnapshot(spec)})
+	if err := settled(sourceRead{unsettled: entries.Unsettled}, ctx.Err()); err != nil {
 		return nil, err
 	}
-	for _, e := range got.entries {
+	for _, e := range entries.Entries {
 		if e.GetId() == id {
 			return e, nil
 		}
@@ -230,7 +230,7 @@ func (h *Handler) repairEntry(ctx context.Context, name string, spec *resourcev1
 	return nil, nil
 }
 
-// matchesPinnedRelease repeats pinTo's file normalization. For a converted store
+// matchesPinnedRelease repeats pinTo's file normalization. For a store that uses tags
 // it supplies the digests the install recorded for the entry's tags. Digests the
 // entry declared itself, including Dockwell's, must match exactly.
 func matchesPinnedRelease(pin *resourcev1.CatalogPin, entry *catalogv1.Entry, byTag bool) bool {
@@ -245,37 +245,81 @@ func matchesPinnedRelease(pin *resourcev1.CatalogPin, entry *catalogv1.Entry, by
 	return err == nil && string(pin.GetFile()) == normalized.GetCompose()
 }
 
+func (h *Handler) repairStoreRelease(ctx context.Context, name string, from *resourcev1.CatalogSource, pin *resourcev1.CatalogPin) (*catalogv1.Entry, error) {
+	entry, err := h.repairEntry(ctx, name, from, pin.GetEntry(), true)
+	if err != nil || !matchesPinnedRelease(pin, entry, true) {
+		return nil, err
+	}
+	return entry, nil
+}
+
+const retryPinRepairAfter = 24 * time.Hour
+
+// planPinRepair checks the latest project revision once. A failed historical read
+// gets a longer retry interval than an ordinary restart.
 func (f *Follower) planPinRepair(ctx context.Context, p store.Resource) error {
 	h := f.h
-	offered := settingPinRepair + "/" + p.ID
-	hist, err := h.pinHistory(ctx, p, offered)
-	if err != nil || hist.foreign == nil {
+	if p.Revision < 2 {
+		return nil
+	}
+	if done, err := f.checkPinRepair(ctx, p); err != nil || done {
 		return err
 	}
+	hist, err := h.pinHistory(ctx, p)
+	if err != nil || hist.project == nil {
+		return err
+	}
+	checked := pinRepairCheck{Revision: p.Revision}
+	if hist.foreign != nil {
+		offered, err := f.assessPinRepair(ctx, p, hist, &checked)
+		if err != nil || offered {
+			return err
+		}
+	}
+	return h.db.Update(ctx, func(tx *store.Tx) error {
+		return savePinRepairCheck(ctx, tx, p, checked)
+	})
+}
+
+func (f *Follower) assessPinRepair(ctx context.Context, p store.Resource, hist pinHistory, checked *pinRepairCheck) (bool, error) {
+	h := f.h
 	pin := hist.project.GetCatalog()
 	if hist.changed {
-		h.logger.InfoContext(ctx, "Kept the catalog pin because its release changed while it followed Dockwell's catalog", slog.String("project", p.Name))
-		return nil
+		checked.Kept = true
+		return false, nil
 	}
 	// A directory overlay can supply an entry with the same recorded source and
 	// commit. Its file has no historical commit record to use as evidence.
 	local, err := catalog.FromDir(h.entriesDir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, overrides := local.Entry(pin.GetEntry()); overrides {
+		return false, nil
+	}
+	unread := func(spec *resourcev1.CatalogSource, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		checked.RetryAt = h.sources.now().Add(retryPinRepairAfter)
+		h.logger.WarnContext(ctx, "Could not check the catalog release for a pin repair. Check that the repository and commit can be reached, then restart Dockwell after the retry time",
+			slog.String("project", p.Name), slog.String("repository", spec.GetRepository()), slog.String("commit", spec.GetCommit()),
+			slog.Time("retry_after", checked.RetryAt), slog.String("error", err.Error()))
 		return nil
 	}
 	var firstOwn *catalogv1.Entry
 	for _, own := range hist.own {
 		at := &resourcev1.CatalogSource{Repository: own.repository, Path: own.path, Commit: own.commit}
-		dockwells, err := h.repairEntry(ctx, own.catalog, at, pin.GetEntry())
-		if err != nil || dockwells == nil {
-			return err
+		dockwells, err := h.repairEntry(ctx, own.catalog, at, pin.GetEntry(), false)
+		if err != nil {
+			return false, unread(at, err)
+		}
+		if dockwells == nil {
+			return false, nil
 		}
 		if matchesPinnedRelease(pin, dockwells, false) {
-			h.logger.InfoContext(ctx, "Kept the catalog pin because it matches a release from Dockwell's catalog", slog.String("project", p.Name))
-			return nil
+			checked.Kept = true
+			return false, nil
 		}
 		if own == hist.first {
 			firstOwn = dockwells
@@ -283,30 +327,87 @@ func (f *Follower) planPinRepair(ctx context.Context, p store.Resource) error {
 	}
 	from, err := h.repairSource(ctx, p, hist)
 	if err != nil || from == nil {
-		return err
+		return false, err
 	}
-	entry, err := h.repairEntry(ctx, hist.foreign.GetCatalog(), from, pin.GetEntry())
-	if err != nil || !matchesPinnedRelease(pin, entry, converted(from)) || !folder.SameApp(entry, firstOwn) {
-		return err
+	name := hist.foreign.GetCatalog()
+	entry, err := h.repairStoreRelease(ctx, name, from, pin)
+	if err != nil {
+		return false, unread(from, err)
+	}
+	if !folder.SameApp(entry, firstOwn) {
+		return false, nil
 	}
 	next := proto.CloneOf(hist.project)
-	next.Catalog.Catalog, next.Catalog.Repository, next.Catalog.Path, next.Catalog.Commit = hist.foreign.GetCatalog(), from.GetRepository(), from.GetPath(), from.GetCommit()
+	next.Catalog.Catalog, next.Catalog.Repository, next.Catalog.Path, next.Catalog.Commit = name, from.GetRepository(), from.GetPath(), from.GetCommit()
 	ref := resource.Ref{Kind: scope.ProjectKind, Scope: p.Scope, Name: p.Name}
-	summary := "Restore the catalog source for " + p.Name
+	notes, err := h.pinRepairNotes(ctx, p, pin, from, name, ref)
+	if err != nil {
+		return false, err
+	}
 	_, err = f.engine.Propose(ctx, revision.Proposal{
-		Summary: summary, Actor: revision.SystemActor, Via: revision.ViaAutomatic,
-		Edits: []revision.Edit{{Ref: ref, Spec: next, Base: p.Revision, Pin: true}},
-		Notes: []revision.Note{{Ref: ref, Reason: "catalog_pin_repair", Message: fmt.Sprintf(
-			"An earlier change recorded this install as coming from Dockwell's catalog. Its release still matches %s at commit %s, in %s. Applying restores that catalog name, repository (%s), folder and commit. Future upgrades come from that source. The running release stays the same.",
-			next.Catalog.GetCatalog(), from.GetCommit(), folderWords(from.GetPath()), from.GetRepository())}},
-		OnceSetting: offered,
+		Summary: "Restore the catalog source for " + p.Name,
+		Actor:   revision.SystemActor, Via: revision.ViaAutomatic,
+		Edits:       []revision.Edit{{Ref: ref, Spec: next, Base: p.Revision, Pin: true}},
+		Notes:       notes,
+		OnceSetting: pinRepairKey(p.ID),
+		CatalogOrigin: &revision.CatalogOrigin{
+			Source:     resource.Ref{Kind: catalogsource.Kind, Scope: p.Scope, Name: name},
+			Repository: from.GetRepository(), Path: from.GetPath(),
+		},
 	})
-	return err
+	return err == nil, err
 }
 
-func folderWords(path string) string {
-	if path == "" {
-		return "the repository root"
+func (h *Handler) pinRepairNotes(ctx context.Context, p store.Resource, pin *resourcev1.CatalogPin, from *resourcev1.CatalogSource, name string, ref resource.Ref) ([]revision.Note, error) {
+	what := "so its upgrades came from Dockwell"
+	if catalog.StandaloneDatabase(pin.GetEntry()) {
+		what += " and other apps could choose its database"
 	}
-	return "folder " + path
+	sharing, err := h.pinRepairSharing(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	path := cmp.Or(from.GetPath(), "repository root")
+	commit := from.GetCommit()
+	message := fmt.Sprintf("An earlier change recorded %s as installed from Dockwell's catalog, %s. Applying restores %s (%s, %s, %s) for future upgrades. The running release stays the same.",
+		p.Name, what, name, from.GetRepository(), path, commit[:min(12, len(commit))])
+	if len(sharing) > 0 {
+		message += fmt.Sprintf(" Connections from %s stay in place. Future upgrades from %s can change the database they share.", human.List(sharing), name)
+	}
+	return []revision.Note{{Ref: ref, Reason: "catalog_pin_repair", Message: message}}, nil
+}
+
+func (h *Handler) pinRepairSharing(ctx context.Context, project string) (names []string, err error) {
+	err = h.db.View(ctx, func(tx *store.Tx) error {
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		owners := map[string]scope.Project{}
+		for _, p := range tree.Projects {
+			for _, env := range p.Environments {
+				owners[env.ID] = p
+			}
+		}
+		links, err := tx.ListKind(ctx, "link")
+		if err != nil {
+			return err
+		}
+		for i := range links {
+			r := &links[i]
+			value, err := h.keeper.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			link, _ := value.(*resourcev1.Link)
+			owner := owners[r.Scope]
+			if link.GetKind() == resourcev1.LinkKind_LINK_KIND_UNSPECIFIED && owners[link.GetMeetsEnvironment()].ID == project && owner.ID != project && owner.Name != "" {
+				names = append(names, owner.Name)
+			}
+		}
+		slices.Sort(names)
+		names = slices.Compact(names)
+		return nil
+	})
+	return names, err
 }

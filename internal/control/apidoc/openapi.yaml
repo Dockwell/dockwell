@@ -16340,6 +16340,11 @@ components:
                     description: |-
                         True while it's held: its routes answer that it isn't open yet, and its ports
                          listen on the server alone, until its owner is made or a person opens it.
+                originRepairChange:
+                    type: string
+                    description: |-
+                        The plan to restore this install's original catalog source. Present with an
+                         empty ID when the install took a Dockwell release and now follows that catalog.
             description: CatalogInstall is one project installed from the catalog.
         CatalogNeedOption:
             type: object

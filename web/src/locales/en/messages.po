@@ -11878,6 +11878,9 @@ msgstr "{ownCount, plural, one {# secret of your own} other {# secrets of your o
 msgid "{service} in {project}"
 msgstr "{service} in {project}"
 
+msgid "Catalog source"
+msgstr "Catalog source"
+
 msgid "From the catalog"
 msgstr "From the catalog"
 
@@ -11898,6 +11901,9 @@ msgstr "Read"
 msgid "Secrets"
 msgstr "Secrets"
 
+msgid "Updates come from Dockwell’s catalog"
+msgstr "Updates come from Dockwell’s catalog"
+
 msgid "Upgrade to {next}"
 msgstr "Upgrade to {next}"
 
@@ -11907,6 +11913,9 @@ msgstr "{0, plural, one {# note from its catalog} other {# notes from its catalo
 
 msgid "· a change to how it runs is out"
 msgstr "· a change to how it runs is out"
+
+msgid "· recorded under Dockwell’s catalog"
+msgstr "· recorded under Dockwell’s catalog"
 
 msgid "· withdrawn by its catalog, so it stays on {version} until a later release"
 msgstr "· withdrawn by its catalog, so it stays on {version} until a later release"

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,40 +34,53 @@ func TestStartupOffersCatalogPinRepairs(t *testing.T) {
 
 func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	const (
-		source   = "other"
-		folder   = "entries"
-		repair   = "repair-db"
-		needs    = "needs-db"
-		switched = "switched-db"
-		genuine  = "genuine-db"
-		setting  = "catalog.pin-repair-1101"
+		source    = "other"
+		folder    = "entries"
+		repair    = "repair-db"
+		needs     = "needs-db"
+		switched  = "switched-db"
+		genuine   = "genuine-db"
+		identical = "identical-db"
+		repointed = "repointed-db"
+		guarded   = "guarded-db"
+		dismissed = "dismissed-db"
 	)
 	dir := t.TempDir()
 	useCatalogDir(t, dir)
 	if err := os.WriteFile(filepath.Join(dir, "blog.yaml"), []byte(blogEntry), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logged := &syncBuffer{}
-	f := startFullLogging(t, backend, nil, slog.New(slog.NewTextHandler(logged, nil)))
+	f := startFull(t, backend, nil)
 	b := signedIn(t, f)
-	pullsAnything(f.addDockerServer(t))
+	e := f.addDockerServer(t)
+	pullsAnything(e)
+	pg := &pgState{roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"}}
+	e.Registry["postgres:17.11@sha256:"+digest1] = pg.image()
 	c, cat := changeClient(b, b.origin), catalogClient(b)
 	other := gitfetchtest.New(t)
-	publish := func(release int) string {
+	setSource := func(name, repository, commit string) {
 		t.Helper()
-		entry := strings.NewReplacer(
-			"release: 5", fmt.Sprintf("release: %d", release),
-			"inputs:\n", "web:\n  service: adminer\ninputs:\n",
-			"    adminer:\n", fmt.Sprintf("        RELEASE: '%d'\n    adminer:\n", release),
-		).Replace(bundledPostgresSourceFixture)
-		commit := other.Commit(map[string]string{folder + "/postgres.yaml": entry})
 		res, err := cat.SetCatalogSource(t.Context(), connect.NewRequest(&dockwellv1.SetCatalogSourceRequest{
-			Name: source, Repository: other.URL, Path: folder, Commit: commit, Format: resourcev1.CatalogFormat_CATALOG_FORMAT_DOCKWELL,
+			Name: name, Repository: repository, Path: folder, Commit: commit, Format: resourcev1.CatalogFormat_CATALOG_FORMAT_DOCKWELL,
 		}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		apply(t, c, res.Msg.GetChange())
+		if done := apply(t, c, res.Msg.GetChange()); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("setting %s: %s", name, done.GetError())
+		}
+	}
+	entryAt := func(release int) string {
+		return strings.NewReplacer(
+			"release: 5", fmt.Sprintf("release: %d", release),
+			"inputs:\n", "web:\n  service: adminer\ninputs:\n",
+			"    adminer:\n", fmt.Sprintf("        RELEASE: '%d'\n    adminer:\n", release),
+		).Replace(bundledPostgresSourceFixture)
+	}
+	publish := func(release int) string {
+		t.Helper()
+		commit := other.Commit(map[string]string{folder + "/postgres.yaml": entryAt(release)})
+		setSource(source, other.URL, commit)
 		return commit
 	}
 	install := func(from, project string) {
@@ -85,6 +97,15 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 		}
 		return res.Msg.GetChange()
 	}
+	applyReviewed := func(ch *dockwellv1.Change) *dockwellv1.Change {
+		t.Helper()
+		if _, err := applyChange(t, c, &dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint()}); err != nil {
+			t.Fatalf("applying %s: %v", ch.GetSummary(), err)
+		}
+		return waitChange(t, c, ch.GetId(), "the reviewed change", func(ch *dockwellv1.Change) bool {
+			return ch.GetState() == dockwellv1.ChangeState_CHANGE_STATE_APPLIED || ch.GetState() == dockwellv1.ChangeState_CHANGE_STATE_FAILED
+		})
+	}
 	installed := func(name string) *dockwellv1.CatalogInstall {
 		t.Helper()
 		res, err := cat.ListCatalogInstalls(t.Context(), connect.NewRequest(&dockwellv1.ListCatalogInstallsRequest{}))
@@ -99,7 +120,7 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 		t.Fatalf("missing %s", name)
 		return nil
 	}
-	checkShared := func(want bool) {
+	checkShared := func(want bool) string {
 		t.Helper()
 		res, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: "blog"}))
 		if err != nil {
@@ -112,78 +133,151 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 			if offered := option.GetWhy() == "" && option.GetOwnCatalogDatabase(); offered != want {
 				t.Fatalf("sharing offered = %v, want %v: %v", offered, want, option)
 			}
-			return
+			return option.GetChoice()
 		}
 		t.Fatal("missing the installed database in the picker")
+		return ""
 	}
 
 	first := publish(1)
-	for _, name := range []string{repair, needs, switched} {
+	for _, name := range []string{repair, needs, switched, dismissed} {
 		install(source, name)
 	}
+	for _, alias := range []string{"repoint", "guard"} {
+		setSource(alias, other.URL, first)
+	}
+	install("repoint", repointed)
+	install("guard", guarded)
+	applyRelabelledPin(t, f, repointed, "")
+	applyRelabelledPin(t, f, guarded, "")
+	applyRelabelledPin(t, f, dismissed, "")
+	replacement := gitfetchtest.New(t)
+	replacementCommit := replacement.Commit(map[string]string{folder + "/postgres.yaml": entryAt(1)})
+	setSource("repoint", replacement.URL, replacementCommit)
 	install(catalogapi.DefaultName, genuine)
 	second := publish(2)
 	for _, name := range []string{repair, switched} {
 		applyRelabelledPin(t, f, name, upgrade(name).GetId())
 	}
 	applyRelabelledPin(t, f, needs, "")
-	if done := apply(t, c, upgrade(switched)); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+	if done := applyReviewed(upgrade(switched)); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("taking Dockwell's release: %s", done.GetError())
 	}
+	// The same release exists at both origins. Proving the store match alone
+	// is insufficient to determine which catalog should supply future upgrades.
+	absolute, err := os.ReadFile(filepath.Join("..", "catalog", "snapshot", "entries", "postgres.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identicalCommit := other.Commit(map[string]string{folder + "/postgres.yaml": string(absolute)})
+	setSource(source, other.URL, identicalCommit)
+	install(source, identical)
+	applyRelabelledPin(t, f, identical, "")
 	third := publish(3)
 	before := map[string]*resourcev1.CatalogPin{}
-	for _, name := range []string{repair, needs, switched, genuine} {
+	for _, name := range []string{repair, needs, switched, genuine, identical, repointed, guarded, dismissed} {
 		before[name] = installed(name).GetPin()
 		if before[name].GetCatalog() != catalogapi.DefaultName {
 			t.Fatalf("%s has no Dockwell origin in the fixture: %v", name, before[name])
 		}
 	}
-	checkShared(true)
+	sharing := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{Id: "blog", Project: "sharing-blog", Needs: map[string]string{"db": checkShared(true)}})
+	if done := applyReviewed(sharing); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("sharing the relabelled database: %s", done.GetError())
+	}
 
 	// The existing control plane has never scanned this history. Restart with no
 	// agents connected and let Activity show the proposals while they are still away.
-	if err := f.stop(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.Update(t.Context(), func(tx *store.Tx) error { return tx.DeleteSetting(t.Context(), setting) }); err != nil {
-		t.Fatal(err)
-	}
 	srv, letIn := f.restart(t, func(*Server) {})
 	eventually(t, "the startup pin scan", func() bool {
-		var done bool
-		if err := f.store.View(t.Context(), func(tx *store.Tx) error {
-			_, err := tx.GetSetting(t.Context(), setting)
-			done = err == nil
-			if errors.Is(err, store.ErrNotFound) {
-				return nil
+		res, err := cat.ListCatalogInstalls(t.Context(), connect.NewRequest(&dockwellv1.ListCatalogInstallsRequest{}))
+		if err != nil {
+			return false
+		}
+		var count int
+		for _, app := range res.Msg.GetInstalls() {
+			if app.OriginRepairChange != nil {
+				count++
 			}
-			return err
-		}); err != nil {
+		}
+		return count == 6
+	})
+	for _, name := range []string{switched, identical} {
+		if got := installed(name).GetOriginRepairChange(); got != "" {
+			t.Fatalf("%s received repair %s for a release Dockwell also supplies", name, got)
+		}
+	}
+	for _, name := range []string{genuine, repointed} {
+		if got := installed(name).OriginRepairChange; got != nil {
+			t.Fatalf("%s has an unexpected catalog source notice %q", name, *got)
+		}
+	}
+	for name, pin := range before {
+		if got := installed(name).GetPin(); !proto.Equal(got, pin) {
+			t.Fatalf("the scan changed %s before review: %v", name, got)
+		}
+	}
+	planCount := func(want int) []*dockwellv1.Change {
+		t.Helper()
+		plans := slices.DeleteFunc(listChanges(t, c), func(ch *dockwellv1.Change) bool {
+			return !strings.HasPrefix(ch.GetSummary(), "Restore the catalog source for ") ||
+				ch.GetState() != dockwellv1.ChangeState_CHANGE_STATE_PLANNED
+		})
+		if len(plans) != want {
+			t.Fatalf("got %d pending repairs, want %d", len(plans), want)
+		}
+		return plans
+	}
+	getPlan := func(id string) *dockwellv1.Change {
+		t.Helper()
+		res, err := c.GetChange(t.Context(), connect.NewRequest(&dockwellv1.GetChangeRequest{Id: id}))
+		if err != nil {
 			t.Fatal(err)
 		}
-		return done
-	})
-	if !strings.Contains(logged.String(), "its release changed while it followed Dockwell's catalog\" project="+switched) {
-		t.Error("the scan did not report why the install that took Dockwell's release kept its pin")
-	}
-	// Simulate a stop after the proposals committed but before the pass marked done.
-	if err := f.store.Update(t.Context(), func(tx *store.Tx) error { return tx.DeleteSetting(t.Context(), setting) }); err != nil {
-		t.Fatal(err)
+		return res.Msg.GetChange()
 	}
 	if err := srv.catalogs.PlanPinRepairs(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	plans := slices.DeleteFunc(listChanges(t, c), func(ch *dockwellv1.Change) bool {
-		return !strings.HasPrefix(ch.GetSummary(), "Restore the catalog source for ")
-	})
-	if len(plans) != 2 {
-		t.Fatalf("got %d repair plans, want one each for %s and %s", len(plans), repair, needs)
+	planCount(4)
+	stale := installed(repair).GetOriginRepairChange()
+	apply(t, c, propose(t, c, "Change the project's display name", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(scope.ProjectKind), Name: repair},
+		Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Project{Project: &resourcev1.Project{DisplayName: "Database for apps"}}},
+	}))
+	if got := installed(repair).OriginRepairChange; got != nil {
+		t.Fatal("the app page exposed a stale plan")
 	}
-	for _, name := range []string{repair, needs, switched, genuine} {
-		if got := installed(name).GetPin(); !proto.Equal(got, before[name]) {
-			t.Fatalf("the scan changed %s before review: %v", name, got)
+	dropped := installed(dismissed).GetOriginRepairChange()
+	if _, err := c.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: dropped})); err != nil {
+		t.Fatal(err)
+	}
+	guard := getPlan(installed(guarded).GetOriginRepairChange())
+	setSource("guard", replacement.URL, replacementCommit)
+	_, err = c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: guard.GetId(), Fingerprint: guard.GetPlan().GetFingerprint()}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("applying a repair after the store was repointed: %v", err)
+	}
+	if err := srv.catalogs.PlanPinRepairs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := installed(repair).GetOriginRepairChange(); got == "" || got == stale {
+		t.Fatalf("a later scan failed to replan stale repair %s: %s", stale, got)
+	}
+	if getPlan(stale).GetState() != dockwellv1.ChangeState_CHANGE_STATE_DISCARDED || installed(dismissed).OriginRepairChange != nil {
+		t.Fatal("a retired plan can still be reviewed from the app page")
+	}
+	dismissedID := installed(dismissed).GetProjectId()
+	if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.GetSetting(t.Context(), "catalog.pin-repair-1101/"+dismissedID)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("discarded repair kept its offer: %v", err)
 		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
+	plans := planCount(2)
 	for _, ch := range plans {
 		name := strings.TrimPrefix(ch.GetSummary(), "Restore the catalog source for ")
 		commit, ok := map[string]string{repair: second, needs: first}[name]
@@ -196,8 +290,11 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 		}
 		plan := res.Msg.GetChange()
 		notes := notesOf(plan, "catalog_pin_repair")
-		if len(notes) != 1 || !strings.Contains(notes[0], commit) || !strings.Contains(notes[0], other.URL) || len(plan.GetPlan().GetServers()) != 0 || len(plan.GetPlan().GetResources()) != 1 {
+		if len(notes) != 1 || !strings.Contains(notes[0], commit[:12]) || strings.Contains(notes[0], commit) || !strings.Contains(notes[0], other.URL) || len(plan.GetPlan().GetServers()) != 0 || len(plan.GetPlan().GetResources()) != 1 {
 			t.Fatalf("bad review plan for %s: %v", name, plan.GetPlan())
+		}
+		if name == repair && (!strings.Contains(notes[0], "Connections from sharing-blog stay in place") || !strings.Contains(notes[0], "can change the database they share")) {
+			t.Fatalf("the plan does not tell sharing-blog what changes: %v", notes)
 		}
 		if done := apply(t, c, plan); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("applying the pin repair: %s", done.GetError())
@@ -214,7 +311,7 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	if got := installed(repair).GetUpgrade().GetRelease(); got != 3 {
 		t.Fatalf("next offered release = %d, want 3 from the repaired source", got)
 	}
-	if done := apply(t, c, upgrade(repair)); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+	if done := applyReviewed(upgrade(repair)); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("upgrading from the repaired source: %s", done.GetError())
 	}
 	if got := installed(repair).GetPin(); got.GetCatalog() != source || got.GetCommit() != third || got.GetRelease() != 3 {
