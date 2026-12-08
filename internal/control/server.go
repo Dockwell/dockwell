@@ -80,6 +80,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/identity"
 	"github.com/dockwell/dockwell/internal/control/images"
 	"github.com/dockwell/dockwell/internal/control/importapi"
+	"github.com/dockwell/dockwell/internal/control/linkpaths"
 	logapi "github.com/dockwell/dockwell/internal/control/logs"
 	"github.com/dockwell/dockwell/internal/control/members"
 	meshcontrol "github.com/dockwell/dockwell/internal/control/mesh"
@@ -484,6 +485,17 @@ func New(cfg Config) (*Server, error) {
 			cfg.mesh.Discovery(cfg.Agents)
 			cfg.Changes.SetMeshDNSDrain(cfg.mesh.DrainDNS)
 			cfg.Changes.SetMeshPeerPath(cfg.mesh.HasPeerPath)
+		}
+		if cfg.Secrets != nil {
+			// Port paths of links whose database runs on another server (ADR 0134).
+			db, decoder, agents := cfg.Store, cfg.Secrets, cfg.Agents
+			cfg.mesh.SetPortPaths(func(ctx context.Context) (links []linkpaths.Link, err error) {
+				err = db.View(ctx, func(tx *store.Tx) error {
+					links, err = linkpaths.Links(ctx, tx, decoder)
+					return err
+				})
+				return links, err
+			}, func(server string) bool { return agents != nil && agents.KeepsPortPaths(server) })
 		}
 	}
 	// Fleet routes: each ingress server's replicas on the others, and their DNS
@@ -1196,6 +1208,8 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		})
 		if cfg.mesh != nil {
 			dbs.ReplicasWith(cfg.Changes, cfg.mesh.Status)
+			dbs.ReachWith(cfg.mesh.ReachByLink)
+			dbs.PortPathsWith(databases.PortPathMesh{RTT: cfg.mesh.RTT, Observed: cfg.mesh.Observed, Keeps: cfg.Agents.KeepsPortPaths})
 			(*alertsOut).Replicas = dbs.ReplicaReadings
 			*replicaJobs = dbs.RunReplicaJobs
 		}

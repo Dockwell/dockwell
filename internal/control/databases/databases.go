@@ -73,8 +73,14 @@ type Changes interface {
 
 // Handler implements DatabaseService.
 type Handler struct {
-	replicaEngine    replicaChangeEngine
-	replicaMesh      func(context.Context) (*dockwellv1.GetServerMeshResponse, error)
+	replicaEngine replicaChangeEngine
+	replicaMesh   func(context.Context) (*dockwellv1.GetServerMeshResponse, error)
+	// reachByLink is how each link across servers' app servers reach its
+	// database, by the link's key (ADR 0134).
+	reachByLink func() map[string][]*dockwellv1.LinkReach
+	// portMesh is what checking a link across servers reads of the private
+	// network (ADR 0134); nil keeps links on one server.
+	portMesh         *PortPathMesh
 	replicaRPC       func(context.Context, string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
 	replicaConnected func(string) bool
 	replicaJobWake   chan struct{}
@@ -986,17 +992,24 @@ func (h *Handler) made(ctx context.Context, list []*placed) error {
 	return h.db.View(ctx, func(tx *store.Tx) error {
 		// Collect active links pointing to logical databases so the UI knows which
 		// apps depend on each logical database (respecting caller visibility).
-		linkedBy := map[string][]string{}       // key: meetsEnv+"/"+service+"/"+dbName
+		linkedBy := map[string][]string{} // key: meetsEnv+"/"+service+"/"+dbName
+		linkedApps := map[string][]*dockwellv1.DatabaseLinkedApp{}
 		clickHouseApps := map[string][]string{} // key: meetsEnv+"/"+service+"/"+user
 		if tree, err := scope.Load(ctx, tx); err == nil {
 			visible := place.Reachable(ctx, tree)
 			envProject := map[string]string{}
 			visibleEnv := map[string]bool{}
+			envOf := map[string]linkedPlace{}
 			for _, p := range visible.Projects {
 				for _, e := range p.Environments {
 					visibleEnv[e.ID] = true
 					envProject[e.ID] = p.Name
+					envOf[e.ID] = linkedPlace{project: p.ID, projectName: cmp.Or(p.DisplayName, p.Name), environment: cmp.Or(e.DisplayName, e.Name)}
 				}
+			}
+			reach := map[string][]*dockwellv1.LinkReach{}
+			if h.reachByLink != nil {
+				reach = h.reachByLink()
 			}
 			if links, err := tx.ListKind(ctx, linkKind); err == nil {
 				var stored []store.StoredSpec
@@ -1021,6 +1034,14 @@ func (h *Handler) made(ctx context.Context, list []*placed) error {
 						}
 						if !slices.Contains(linkedBy[key], label) {
 							linkedBy[key] = append(linkedBy[key], label)
+						}
+						if where, ok := envOf[live[i].Scope]; ok {
+							app, err := h.linkedApp(ctx, tx, live[i], l, where)
+							if err != nil {
+								return err
+							}
+							app.Reach = reach[live[i].Scope+"/"+live[i].Name]
+							linkedApps[key] = append(linkedApps[key], app)
 						}
 						if l.GetDedicatedUser() {
 							linkEnv := live[i].Scope
@@ -1237,6 +1258,7 @@ func (h *Handler) made(ctx context.Context, list []*placed) error {
 						if linked := linkedBy[env+"/"+p.ref.Name+"/"+dbName]; len(linked) > 0 {
 							d.LinkedBy = slices.Clone(linked)
 						}
+						d.Linked = linkedApps[env+"/"+p.ref.Name+"/"+dbName]
 						for _, nv := range envVals {
 							if valNamesDB(nv.spec, hosts, dbName) {
 								appendUnique(&d.LinkedBy, usedByKind(nv.kind, nv.name, p.ref.Name))

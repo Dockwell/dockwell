@@ -948,13 +948,13 @@ func TestCacheReplicaLinkKeepsTheAppPrefixAndOwnPassword(t *testing.T) {
 		conflict := &v1.ConnectDatabaseRequest{App: "a", Sets: map[string]spec.LinkPart{
 			"CACHE_URL": spec.LinkPart_LINK_PART_URL, "CACHE_PREFIX": spec.LinkPart_LINK_PART_KEY_PREFIX,
 		}}
-		if _, err := f.connectPlan(ctx, conflict, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement); err == nil || !strings.Contains(err.Error(), "already set by link primary") {
+		if _, err := f.connectPlan(ctx, conflict, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement, nil); err == nil || !strings.Contains(err.Error(), "already set by link primary") {
 			t.Fatalf("a replica link can replace a primary link's prefix variable: %v", err)
 		}
 		for _, name := range []string{"a", "b", "c"} {
 			in := &v1.ConnectDatabaseRequest{App: name, Sets: map[string]spec.LinkPart{"CACHE_URL": spec.LinkPart_LINK_PART_URL}}
 			plan, err := f.connectPlan(ctx, in, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db,
-				replica, placement)
+				replica, placement, nil)
 			if name == "c" {
 				if err == nil || !strings.Contains(err.Error(), "scoped app users") {
 					t.Fatalf("an unscoped app can read another app's data: %v", err)
@@ -1001,7 +1001,7 @@ func TestUnscopedCacheReplicaLinkSetsNoPrefix(t *testing.T) {
 		c := catalog.Candidate{EnvironmentID: replicaEnv, Service: "db"}
 		replica := &v1.DatabaseReplica{ServerId: placement.GetServer(), Host: "10.112.0.62", Port: 6379}
 		req := &v1.ConnectDatabaseRequest{App: "app", Sets: map[string]spec.LinkPart{"CACHE_URL": spec.LinkPart_LINK_PART_URL}}
-		plan, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement)
+		plan, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1022,7 +1022,7 @@ func TestUnscopedCacheReplicaLinkSetsNoPrefix(t *testing.T) {
 			t.Fatal("the unscoped link should set only its URL and use a read-only account without a key prefix")
 		}
 		req.Sets["CACHE_PREFIX"] = spec.LinkPart_LINK_PART_KEY_PREFIX
-		if _, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement); err == nil || !strings.Contains(err.Error(), "no scoped app users") {
+		if _, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement, nil); err == nil || !strings.Contains(err.Error(), "no scoped app users") {
 			t.Fatalf("the unscoped link accepted a prefix mapping: %v", err)
 		}
 	})

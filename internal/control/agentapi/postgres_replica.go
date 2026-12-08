@@ -15,6 +15,15 @@ import (
 // PostgresReplicas reports whether the agent manages PostgreSQL replication.
 func (s *Session) PostgresReplicas() bool { return s.postgresReplicas }
 
+// PortPaths says the agent keeps the port paths of links across servers (ADR 0134).
+func (s *Session) PortPaths() bool { return s.portPaths }
+
+// KeepsPortPaths says a server's agent, connected now, keeps port paths.
+func (a *Agents) KeepsPortPaths(server string) bool {
+	s, ok := a.Session(server)
+	return ok && s.PortPaths()
+}
+
 // DatabaseReplicaEngines reports support for replicas beyond PostgreSQL.
 func (s *Session) DatabaseReplicaEngines() bool { return s.databaseReplicaEngines }
 

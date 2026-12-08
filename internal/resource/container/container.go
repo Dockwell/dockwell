@@ -1067,6 +1067,10 @@ func (d *Driver) JudgeAt(ctx context.Context, t Target, actual, desired proto.Me
 	if err != nil {
 		return dec, err
 	}
+	if dec.Action == resource.ActionReplace && desired != nil && pinOnly(changes) &&
+		keepsPin(ctx, d.Runtime, t, desired.(*resourcev1.Container).GetPostgresPrimaryAddress()) {
+		return resource.Decision{Action: resource.ActionNone}, nil
+	}
 	if j, ok := d.Runtime.(judge); ok {
 		var spec *resourcev1.Container
 		if desired != nil {

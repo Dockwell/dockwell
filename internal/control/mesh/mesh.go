@@ -27,6 +27,7 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/control/linkpaths"
 	"github.com/dockwell/dockwell/internal/fault"
 	addresses "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -78,6 +79,12 @@ type Manager struct {
 	inconclusiveTrials map[trialFailureKey]int
 	pathConfirmations  map[string]map[[32]byte]bool
 	removalGeneration  uint64
+	// Port paths of links across servers (ADR 0134): where links come from, who
+	// keeps them, the links last read, and each pair of servers' round trip.
+	portLinks     PortLinks
+	portSupport   PortSupport
+	lastPortLinks []linkpaths.Link
+	rtts          map[string]map[string]uint32
 }
 
 // Member is one server of the private network, as last distributed: its address,
@@ -190,6 +197,10 @@ type snapshot struct {
 	dnsHeld           map[string]bool
 	transitCapable    map[string]bool
 	paths             pathInventory
+	// portLinks are the links across environments, and portPaths each server's
+	// port paths, for this distribution.
+	portLinks []linkpaths.Link
+	portPaths map[string][]*agentv1.MeshPortPath
 }
 
 // New makes the install's private network controller.
@@ -222,7 +233,8 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			len(report.GetPeers()) > addresses.MaxServers || len(report.GetUnavailable()) > 240 || len(report.GetDnsProblem()) > 240 || len(report.GetFirewallGuard()) > 32 ||
 			len(report.GetPathReceipts()) > addresses.ProbeBatchSize ||
 			len(report.GetPathResults()) > (addresses.MaxServers-1)*addresses.MaxProbeCandidates ||
-			report.GetPathResultsDelta() && len(report.GetPathResults()) > addresses.ProbeBatchSize || len(report.GetTailscaleAddresses()) > addresses.MaxTailscaleIPs {
+			report.GetPathResultsDelta() && len(report.GetPathResults()) > addresses.ProbeBatchSize || len(report.GetTailscaleAddresses()) > addresses.MaxTailscaleIPs ||
+			len(report.GetPortPaths()) > 4096 {
 			report = &agentv1.MeshReport{Unavailable: "the agent sent too much mesh inventory. Summarize its routes or update the agent"}
 		}
 		m.mu.Lock()
@@ -256,6 +268,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			report.Applied = nil
 		}
 		dirty := first || echoChanged || !samePolicyInputs(m.reports[server], report)
+		m.rememberRTT(server, report)
 		m.reports[server] = report
 		trial := m.pathTrial
 		immediate := pathProgress && trial != nil && trial.agents[server] != nil && m.fallbackAcknowledged(trial, now)
@@ -592,6 +605,10 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	if err := m.collectNetworks(ctx, &s, true); err != nil {
 		return err
 	}
+	if err := m.collectPortPaths(ctx, &s); err != nil {
+		m.log.WarnContext(ctx, "can't read the links across servers, so their paths stay as they were", "error", err)
+		s.portPaths = m.heldPortPaths()
+	}
 	m.mu.Lock()
 	m.pathConfirmations = s.paths.confirmed
 	m.mu.Unlock()
@@ -861,6 +878,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			d.ListenPort, d.Transit = 0, nil
 		} else {
 			d.Ingress = paths[id]
+			d.PortPaths = s.portPaths[id]
 			if !admitting[id] {
 				d.DnsRecords = s.dnsRecords(id, d.GetPeers())
 			}
@@ -1459,6 +1477,9 @@ func (m *Manager) Status(ctx context.Context) (*v1.GetServerMeshResponse, error)
 	if err := m.collectNetworks(ctx, &s, false); err != nil {
 		return nil, err
 	}
+	if err := m.collectPortPaths(ctx, &s); err != nil {
+		return nil, err
+	}
 	if err := m.describe(ctx, &s, false); err != nil {
 		return nil, err
 	}
@@ -1511,6 +1532,14 @@ func (m *Manager) Status(ctx context.Context) (*v1.GetServerMeshResponse, error)
 		out.Servers = append(out.Servers, s.serverStatus(srv, members, proposal, proposed.GetRelayServer(), notes, host, pool, out.GetChangeId()))
 	}
 	markProving(out.Servers, m.provingPairs())
+	for _, row := range out.Servers {
+		row.PortPaths = m.portPathStatus(&s, row.GetServerId())
+		for _, peer := range row.GetPeers() {
+			if rtt, ok := m.RTT(row.GetServerId(), peer.GetServerId()); ok {
+				peer.RttMicros = rtt
+			}
+		}
+	}
 	return out, nil
 }
 

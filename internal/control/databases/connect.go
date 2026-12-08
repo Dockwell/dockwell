@@ -123,13 +123,20 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	if len(app.servers) == 0 {
 		return nil, authapi.Invalid(fmt.Errorf("%s runs on no server now, and it connects to a database on the server it runs on. Deploy it first", m.GetApp()))
 	}
-	if m.GetReplicaServer() == "" {
-		for _, s := range app.servers {
-			if !slices.Contains(c.Servers, s) {
-				return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-					fmt.Errorf("%s runs on another server from %s. Choose a local database or an available read replica", m.GetApp(), c.Service), "other_server")
-			}
+	// A database on another server is reached by its private name, over a port
+	// path to the app's readers alone, where the private network can carry it
+	// (ADR 0134). Another engine waits for its slice.
+	var cross *crossCheck
+	if m.GetReplicaServer() == "" && slices.ContainsFunc(app.servers, func(s string) bool { return !slices.Contains(c.Servers, s) }) {
+		if !carriesAcross(eng) || len(c.Servers) != 1 {
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+				fmt.Errorf("%s runs on another server from %s. Choose a local database or an available read replica", m.GetApp(), c.Service), "other_server")
 		}
+		check := h.crossReach(ctx, c, server.spec, m.GetApp(), app.servers, readersOf(app, m.GetApp(), m.GetSets()), "")
+		if check.block != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s", check.why), check.reason)
+		}
+		cross = &check
 	}
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE {
 		h.read(ctx, []*placed{server})
@@ -153,7 +160,7 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 			return nil, replicaProblem("replica_not_streaming", "This replica is not streaming. Restore its private path or connect the app to the primary")
 		}
 	}
-	plan, err := h.connectPlan(ctx, m, link, eng, c, app, server, replica, placement)
+	plan, err := h.connectPlan(ctx, m, link, eng, c, app, server, replica, placement, cross)
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
@@ -167,6 +174,11 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 			Reason: "database_replica_link", Ref: server.ref,
 			Message: fmt.Sprintf("%s reads from the %s replica on %s. Writes fail while the app uses this connection", m.GetApp(), database.Of(server.db.GetEngine()).Name, replica.GetServerName()),
 		})
+	}
+	if cross != nil {
+		for _, words := range reachNotes(c, m.GetApp(), *cross) {
+			also.Notes = append(also.Notes, revision.Note{Reason: "port_path", Ref: server.ref, Message: words})
+		}
 	}
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE && !dedicated {
 		also.Notes = []revision.Note{{
@@ -304,7 +316,7 @@ type connected struct {
 // on the server, the user's password and the user; in the app's environment, the
 // link, the names it sets, and where the server is in another environment, the link
 // network it joins in place, which the app's services that read the names join.
-func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabaseRequest, link string, eng catalogv1.Engine, c catalog.Candidate, app *appEnv, server *placed, replica *dockwellv1.DatabaseReplica, placement *resourcev1.PostgresReplica) (*connected, error) {
+func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabaseRequest, link string, eng catalogv1.Engine, c catalog.Candidate, app *appEnv, server *placed, replica *dockwellv1.DatabaseReplica, placement *resourcev1.PostgresReplica, cross *crossCheck) (*connected, error) {
 	across := c.EnvironmentID != app.id
 	clickHouse := eng == catalogv1.Engine_ENGINE_CLICKHOUSE
 	dedicated := m.GetDedicatedUser()
@@ -542,6 +554,11 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 				alias = link + "-link"
 			}
 		}
+		if cross != nil {
+			// Across servers, the link holds the database's private name, which a
+			// move or a promotion keeps (ADR 0134).
+			alias = privateName(c, app.id)
+		}
 		w := catalog.Way{Need: need, Engine: eng, Version: c.Version, Existing: &c, Database: out.database, User: out.user, Password: secret, Alias: alias, KeyPrefix: keyPrefix}
 		if replica != nil {
 			w.Alias, w.Port = replica.GetHost(), replica.GetPort()
@@ -557,6 +574,20 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 		got.Link.Service = c.Service
 		got.Link.ReplicaServer = replica.GetServerId()
 		got.Link.DedicatedUser = dedicated
+		if cross != nil {
+			got.Link.PrivateName = alias
+			// The database keeps the address it has now, with no restart: the agent
+			// reads a container already at its pinned address as pinned.
+			if server.spec.GetApp().GetPostgresPrimaryAddress() == "" && cross.address != "" {
+				pinned := proto.CloneOf(server.spec)
+				pinned.Revisions = nil
+				pinned.GetApp().PostgresPrimaryAddress = cross.address
+				plan = append(plan, &dockwellv1.Edit{
+					Resource: &dockwellv1.ResourceRef{Kind: string(service.Kind), Scope: c.EnvironmentID, Name: c.Service},
+					Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: pinned}},
+				})
+			}
+		}
 		if across {
 			got.Link.MeetsEnvironment = c.EnvironmentID
 		}
@@ -606,12 +637,14 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Variable{Variable: &resourcev1.Variable{Value: got.Added[name]}}},
 			})
 		}
-		if !across {
+		if !across || cross != nil && !slices.ContainsFunc(app.servers, func(s string) bool { return slices.Contains(c.Servers, s) }) {
 			return nil
 		}
 
 		// Across, the server answers on a network of the app's own to the name the app
 		// reads, and each of the app's services that reads one of the names joins it.
+		// Across servers too, where the app runs on the database's server as well:
+		// there it answers to the link's private name (ADR 0134).
 		subnet, err := h.linkSubnet(ctx, tx)
 		if err != nil {
 			return err
@@ -914,4 +947,17 @@ func (h *Handler) keptDatabases(ctx context.Context, tx *store.Tx, c catalog.Can
 		}
 	}
 	return out, nil
+}
+
+// readersOf are the app's services that would read what a link sets: the app
+// itself, and any other that reads one of the names.
+func readersOf(app *appEnv, name string, sets map[string]resourcev1.LinkPart) []reader {
+	names := slices.Collect(maps.Keys(sets))
+	var out []reader
+	for _, n := range slices.Sorted(maps.Keys(app.services)) {
+		if s := app.services[n]; n == name || readsAny(s, names) {
+			out = append(out, reader{name: n, spec: s})
+		}
+	}
+	return out
 }
