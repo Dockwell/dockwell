@@ -971,7 +971,8 @@ jobs:
     runs-on: ubuntu-24.04
     # About 14 minutes on 2026-11-07, 28 to 30 on 2026-11-23 and 34 on 2026-11-28 before the phone-zh flow, as it
     # grows with each flow, so this leaves room for a slow runner rather than cutting off a run that's still going.
-    timeout-minutes: 50
+    # By 2026-12-08 passing runs took 44 to 48 minutes, and one on main ran past 50 and was cut off while passing.
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The steps after this one run only when this change needs this job,
