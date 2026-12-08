@@ -886,17 +886,39 @@ function Private({ row, onPrivate }: { row: Row; onPrivate: (row: Row) => void }
 }
 
 /** Where a row's domain is, once there's a choice: its servers, and its environment. */
+/**
+ * A serving server's name: a link to its page, or its name alone inside a row that
+ * is itself a link (a phone's row opens the app), where a second link can't nest
+ * and a tap would open the server instead of the row.
+ */
+function ServerName({ id, name, inLink }: { id: string; name: string; inLink: boolean | undefined }) {
+  if (inLink) {
+    // stays words: inside the row's own link
+    return <code>{name}</code>;
+  }
+  return (
+    <code>
+      <RefLink kind="server" id={id} look="plain">
+        {name}
+      </RefLink>
+    </code>
+  );
+}
+
 function Where({
   row,
   fleet,
   showPlacement = true,
   environment,
+  inLink,
 }: {
   row: Row;
   fleet: boolean;
   /** False when FleetServingRow already lists the serving servers for this fleet domain (F14). */
   showPlacement?: boolean;
   environment: ((id: string) => string) | undefined;
+  /** True inside a row that is itself a link (a phone's row), where a link can't nest. */
+  inLink?: boolean;
 }) {
   const { t } = useLingui();
   const { servers } = useFleetView();
@@ -910,21 +932,13 @@ function Where({
       {placement.kind === "count" ? t`${placement.serving} of ${placement.total} servers` : null}
       {placement.kind === "named" ? (
         row.domain.servers.length === 1 && row.domain.servers[0] ? (
-          <code>
-            <RefLink kind="server" id={row.domain.servers[0].serverId} look="plain">
-              {row.domain.servers[0].serverName}
-            </RefLink>
-          </code>
+          <ServerName id={row.domain.servers[0].serverId} name={row.domain.servers[0].serverName} inLink={inLink} />
         ) : (
           row.domain.servers.map((s, i) => (
             <Fragment key={s.serverId}>
               {i > 0 ? " " : null}
               <span className="domains-server-token">
-                <code>
-                  <RefLink kind="server" id={s.serverId} look="plain">
-                    {s.serverName}
-                  </RefLink>
-                </code>
+                <ServerName id={s.serverId} name={s.serverName} inLink={inLink} />
                 {i < row.domain.servers.length - 1 ? "," : null}
               </span>
             </Fragment>
@@ -1425,7 +1439,7 @@ function PhoneRow({
         ) : null}
         {says ? (
           <span className="domains-where">
-            <Where row={row} fleet={fleet} showPlacement={showPlacement} environment={environment} />
+            <Where row={row} fleet={fleet} showPlacement={showPlacement} environment={environment} inLink />
           </span>
         ) : null}
       </span>
