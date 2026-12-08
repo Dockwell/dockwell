@@ -134,6 +134,16 @@ type Manager struct {
 	// configureWireGuard stands in for configureKernelKeyed in a test; nil
 	// runs it.
 	configureWireGuard func(desired, previous *agentv1.MeshDesired, key *wgtypes.Key) (time.Time, error)
+
+	// Port paths of links whose database runs on another server (ADR 0134): what
+	// the agent knows of the containers on their bridges, the paths as last
+	// loaded, with their binding and sets, and a nudge for a read and a check.
+	ports     portBook
+	portCache portCache
+	portPaths []portPath
+	portBind  portBinding
+	portSets  map[string][]netip.Addr
+	portKick  chan struct{}
 }
 
 func (m *Manager) file(name string) string { return filepath.Join(m.Dir, name) }
@@ -857,7 +867,8 @@ func (m *Manager) applyFirewallFor(ctx context.Context, policy *agentv1.MeshDesi
 		sockets.volumePull = m.volumePull
 	}
 	builds := m.activeBuildPaths()
-	script := firewall(policy, local, true, sockets, builds)
+	ports := m.portRulesFor(policy, local)
+	script := firewallWith(policy, local, true, sockets, builds, ports)
 	if loaded := m.loaded.Load(); !force && script == m.lastFirewall && dns == m.dnsRules && loaded != nil && *loaded == sockets {
 		if policy != nil && policy.GetTransit() == nil {
 			return pauseTransit()
@@ -868,7 +879,7 @@ func (m *Manager) applyFirewallFor(ctx context.Context, policy *agentv1.MeshDesi
 	if err == nil || len(sockets.matches()) == 0 {
 		return err
 	}
-	if retry := m.loadFirewall(ctx, policy, firewall(policy, local, true, ingressSockets{}, builds), dns, ingressSockets{}); retry != nil {
+	if retry := m.loadFirewall(ctx, policy, firewallWith(policy, local, true, ingressSockets{}, builds, ports), dns, ingressSockets{}); retry != nil {
 		return errors.Join(err, retry)
 	}
 	return nil
@@ -1029,6 +1040,7 @@ func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *a
 	}
 	if m.Fake {
 		if m.running {
+			out.PortPaths = fakePortStates(m.desired)
 			for _, p := range m.desired.GetPeers() {
 				out.Peers = append(out.Peers, &agentv1.MeshHandshake{ServerId: p.GetServerId(), LastHandshakeUnix: time.Now().Unix(), ReceivedBytes: 128, SentBytes: 128, ProbePassed: true})
 			}
@@ -1056,6 +1068,7 @@ func (m *Manager) readReportLocked(ctx context.Context) (*agentv1.MeshReport, *a
 			}
 		}
 	}
+	out.PortPaths = m.ports.portStates(m.portPaths)
 	out.Peers, err = readKernel(m.desired)
 	if err != nil {
 		out.Unavailable = "the WireGuard interface couldn't be read. Check that the mesh interface and its routes are present"

@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/docker"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+)
+
+// TestMeshPortPathKeepsToReadersOnRealKernel runs the agent's own port path at
+// both ends (ADR 0134): its forward rules, its readers' set and binding, which
+// it keeps from Docker's events and reads, and its resolver, on two servers in
+// network namespaces, each agent with a Docker of its own that answers as the
+// engine does. The guard the agent keeps beside its rules holds the path closed
+// while they're flushed.
+
+const (
+	portAgentPrefix = "port-agent "
+	ppReader2       = "10.112.0.13"
+	ppReader2MAC    = "02:00:00:00:00:13"
+	ppReader3       = "10.112.0.14"
+	ppReader3MAC    = "02:00:00:00:00:14"
+	ppHostPort      = 40013
+	ppStalePort     = 40014
+	ppPrivateName   = "shared-db.production.data.dockwell.internal"
+)
+
+// fakeEngine answers what the agent asks of Docker for port paths: networks,
+// containers and the event stream.
+type fakeEngine struct {
+	t      *testing.T
+	socket string
+	mu     sync.Mutex
+	nets   map[string]fakeNet
+	cons   map[string]fakeCon
+	subs   map[chan string]bool
+}
+
+type fakeNet struct{ id, name, scope, subnet string }
+
+type fakeCon struct {
+	id, project, service, sandbox string
+	network, ip, mac, endpoint    string
+}
+
+func fakeID(seed string) string {
+	return strings.Repeat(fmt.Sprintf("%x", seed), 64)[:64]
+}
+
+func newFakeEngine(t *testing.T, name string) *fakeEngine {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "dw-pp-docker-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	e := &fakeEngine{t: t, socket: filepath.Join(dir, name+".sock"), nets: map[string]fakeNet{}, cons: map[string]fakeCon{}, subs: map[chan string]bool{}}
+	l, err := net.Listen("unix", e.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(e.serve), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return e
+}
+
+var apiPrefix = regexp.MustCompile(`^/v[0-9.]+`)
+
+func (e *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
+	path := apiPrefix.ReplaceAllString(r.URL.Path, "")
+	reply := func(v any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	switch {
+	case path == "/version" || path == "/_ping":
+		reply(map[string]string{"Version": "28.2.2", "ApiVersion": "1.50", "MinAPIVersion": "1.24"})
+	case path == "/networks":
+		e.mu.Lock()
+		var out []any
+		for _, n := range e.nets {
+			out = append(out, e.network(n))
+		}
+		e.mu.Unlock()
+		reply(out)
+	case strings.HasPrefix(path, "/networks/"):
+		id := strings.TrimPrefix(path, "/networks/")
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		for _, n := range e.nets {
+			if n.id == id || n.name == id {
+				reply(e.network(n))
+				return
+			}
+		}
+		http.Error(w, `{"message":"network not found"}`, http.StatusNotFound)
+	case strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json")
+		e.mu.Lock()
+		c, ok := e.cons[id]
+		n := e.nets[c.network]
+		e.mu.Unlock()
+		if !ok {
+			http.Error(w, `{"message":"no such container"}`, http.StatusNotFound)
+			return
+		}
+		reply(map[string]any{
+			"Id": c.id, "Name": "/" + c.service, "State": map[string]any{"Running": true},
+			"Config": map[string]any{"Labels": map[string]string{docker.LabelProject: c.project, docker.LabelService: c.service}},
+			"NetworkSettings": map[string]any{"SandboxKey": c.sandbox, "Networks": map[string]any{
+				n.name: map[string]string{"NetworkID": c.network, "IPAddress": c.ip, "MacAddress": c.mac, "EndpointID": c.endpoint},
+			}},
+		})
+	case path == "/events":
+		ch := make(chan string, 16)
+		e.mu.Lock()
+		e.subs[ch] = true
+		e.mu.Unlock()
+		defer func() {
+			e.mu.Lock()
+			delete(e.subs, ch)
+			e.mu.Unlock()
+		}()
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case line := <-ch:
+				_, _ = fmt.Fprintln(w, line)
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+			}
+		}
+	default:
+		http.Error(w, `{"message":"not here"}`, http.StatusNotFound)
+	}
+}
+
+func (e *fakeEngine) network(n fakeNet) map[string]any {
+	containers := map[string]any{}
+	for id := range e.cons {
+		if c := e.cons[id]; c.network == n.id {
+			containers[c.id] = map[string]string{"Name": c.service, "EndpointID": c.endpoint, "MacAddress": c.mac, "IPv4Address": c.ip + "/26"}
+		}
+	}
+	return map[string]any{
+		"Id": n.id, "Name": n.name, "Driver": "bridge",
+		"Labels":     map[string]string{labelScope: n.scope, labelSubnet: n.subnet},
+		"IPAM":       map[string]any{"Config": []map[string]string{{"Subnet": n.subnet}}},
+		"Containers": containers,
+	}
+}
+
+func (e *fakeEngine) emit(event string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for ch := range e.subs {
+		select {
+		case ch <- event:
+		default:
+		}
+	}
+}
+
+// join puts a container on its network, and says so as Docker does.
+func (e *fakeEngine) join(c fakeCon) {
+	e.mu.Lock()
+	e.cons[c.id] = c
+	e.mu.Unlock()
+	e.emit(fmt.Sprintf(`{"Type":"network","Action":"connect","Actor":{"ID":%q,"Attributes":{"container":%q}}}`, c.network, c.id))
+}
+
+// leave takes a container off its network and away.
+func (e *fakeEngine) leave(id string) {
+	e.mu.Lock()
+	c := e.cons[id]
+	delete(e.cons, id)
+	e.mu.Unlock()
+	e.emit(fmt.Sprintf(`{"Type":"network","Action":"disconnect","Actor":{"ID":%q,"Attributes":{"container":%q}}}`, c.network, id))
+	e.emit(fmt.Sprintf(`{"Type":"container","Action":"destroy","Actor":{"ID":%q}}`, id))
+}
+
+// portAgentCase is what an agent in a server's namespace runs with.
+type portAgentCase struct {
+	Desired     *agentv1.MeshDesired
+	Socket, Dir string
+}
+
+// TestMeshPortPathAgentHelper is an agent's port paths in a server's namespace:
+// its guard, its rules and resolver, its reads and Docker's events, and a
+// command for each step the test asks of it on stdin.
+func TestMeshPortPathAgentHelper(t *testing.T) {
+	raw := os.Getenv("DOCKWELL_PORT_AGENT")
+	if raw == "" {
+		t.Skip("this helper runs inside the port path test's namespaces")
+	}
+	var c portAgentCase
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	say := func(format string, args ...any) { fmt.Printf(portAgentPrefix+format+"\n", args...) }
+	m := &Manager{Dir: c.Dir, Docker: docker.New(c.Socket), Tools: &hosttool.Runner{}, portKick: make(chan struct{}, 1)}
+	m.desired, m.running = c.Desired, true
+	for _, rule := range meshGuardRules() {
+		if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := []netip.AddrPort{}
+	m.dns.upstreams.Store(&none)
+	m.mu.Lock()
+	err := m.refreshDNS(ctx)
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := m.askPorts
+	m.dns.portRead.Store(&ask)
+	go m.watchPorts(ctx)
+	say("ready")
+	lines := make(chan string)
+	go func() {
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.portKick:
+			m.readPorts(ctx, "")
+			m.checkPorts(ctx)
+		case line, ok := <-lines:
+			switch {
+			case !ok:
+				return
+			case line == "reload":
+				m.mu.Lock()
+				err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules)
+				m.mu.Unlock()
+				say("done %v", err)
+			case line == "check":
+				m.checkPorts(ctx)
+				m.mu.Lock()
+				out := &agentv1.MeshReport{PortPaths: m.ports.portStates(m.portPaths)}
+				m.mu.Unlock()
+				body, _ := protojson.Marshal(out)
+				say("states %s", body)
+			}
+		}
+	}
+}
+
+// portAgent is a running agent helper, and how the test talks to it.
+type portAgent struct {
+	cmd   *exec.Cmd
+	in    *bufio.Writer
+	lines chan string
+	stop  context.CancelFunc
+	pipe  interface{ Close() error }
+}
+
+func (f *bindingFixture) startAgent(server string, c portAgentCase) *portAgent {
+	f.t.Helper()
+	raw, err := json.Marshal(c)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(f.t.Context())
+	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", f.ns[server], f.exe, "-test.run=^TestMeshPortPathAgentHelper$")
+	cmd.Env = append(os.Environ(), "DOCKWELL_PORT_AGENT="+string(raw), "GORACE=atexit_sleep_ms=0")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	a := &portAgent{cmd: cmd, in: bufio.NewWriter(stdin), lines: make(chan string, 8), stop: cancel, pipe: stdin}
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 1<<16), 1<<20)
+		for scanner.Scan() {
+			if line, ok := strings.CutPrefix(scanner.Text(), portAgentPrefix); ok {
+				a.lines <- line
+			}
+		}
+		close(a.lines)
+	}()
+	f.t.Cleanup(a.kill)
+	if got := a.next(f.t); got != "ready" {
+		f.t.Fatalf("the agent on %s said %q", server, got)
+	}
+	return a
+}
+
+func (a *portAgent) next(t *testing.T) string {
+	t.Helper()
+	select {
+	case line, ok := <-a.lines:
+		if !ok {
+			t.Fatal("the agent stopped")
+		}
+		return line
+	case <-time.After(30 * time.Second):
+		t.Fatal("the agent didn't answer")
+		return ""
+	}
+}
+
+func (a *portAgent) ask(t *testing.T, command string) string {
+	t.Helper()
+	if _, err := a.in.WriteString(command + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.in.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	return a.next(t)
+}
+
+func (a *portAgent) states(t *testing.T) []*agentv1.MeshPortPathState {
+	t.Helper()
+	line := a.ask(t, "check")
+	var r agentv1.MeshReport
+	if err := protojson.Unmarshal([]byte(strings.TrimPrefix(line, "states ")), &r); err != nil {
+		t.Fatalf("read the agent's states %q: %v", line, err)
+	}
+	return r.GetPortPaths()
+}
+
+func (a *portAgent) kill() {
+	a.stop()
+	_ = a.pipe.Close()
+	_ = a.cmd.Wait()
+}
+
+// resolve asks the resolver for name from role, as the app's own resolver
+// would: the answer's address, or "rcode N".
+func (f *bindingFixture) resolve(role, server, name string) string {
+	f.t.Helper()
+	cmd := f.helper(f.t.Context(), role, portBindingCase{Mode: "resolve", Addr: server, Banner: name})
+	out, _ := cmd.CombinedOutput()
+	if m := regexp.MustCompile(bindHelperPrefix + `(answer \S+|rcode \S+)`).FindSubmatch(out); m != nil {
+		return string(m[1])
+	}
+	return "no answer: " + string(out)
+}
+
+// resolveOnce sends one DNS query for c.Banner to c.Addr over UDP.
+func resolveOnce(t *testing.T, c portBindingCase) string {
+	t.Helper()
+	q := dnsmessage.Message{Header: dnsmessage.Header{ID: 9, RecursionDesired: true}, Questions: []dnsmessage.Question{{
+		Name: dnsmessage.MustNewName(c.Banner + "."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET,
+	}}}
+	raw, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("udp4", c.Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 512)
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply dnsmessage.Message
+	if err := reply.Unpack(buf[:n]); err != nil {
+		t.Fatal(err)
+	}
+	for i := range reply.Answers {
+		if r, ok := reply.Answers[i].Body.(*dnsmessage.AResource); ok {
+			return "answer " + netip.AddrFrom4(r.A).String()
+		}
+	}
+	return "rcode " + strconv.Itoa(int(reply.RCode))
+}
+
+// addContainer makes another container's namespace on a server's bridge.
+func (f *bindingFixture) addContainer(role, server, bridge, mac, address, gw string) {
+	f.t.Helper()
+	name := fmt.Sprintf("dw-pp-%s-%d", role, os.Getpid())
+	f.run("ip", "netns", "add", name)
+	f.t.Cleanup(func() { _ = exec.Command("ip", "netns", "delete", name).Run() })
+	f.ns[role] = name
+	f.ip(role, "link", "set", "lo", "up")
+	f.run("ip", "link", "add", "eth0", "netns", name, "type", "veth", "peer", "name", "pbv-"+role, "netns", f.ns[server])
+	f.ip(server, "link", "set", "pbv-"+role, "master", bridge, "up")
+	f.ip(role, "link", "set", "eth0", "address", mac)
+	f.ip(role, "addr", "add", address+"/26", "dev", "eth0")
+	f.ip(role, "link", "set", "eth0", "up")
+	f.ip(role, "route", "add", "default", "via", gw)
+}
+
+// removeContainer takes a container's namespace, and its port, away.
+func (f *bindingFixture) removeContainer(role, server string) {
+	f.t.Helper()
+	f.ip(server, "link", "del", "pbv-"+role)
+	f.run("ip", "netns", "delete", f.ns[role])
+}
+
+func TestMeshPortPathKeepsToReadersOnRealKernel(t *testing.T) {
+	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
+		t.Skip("creating network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and root")
+	}
+	appNet, otherNet, dataNet := fakeID("app"), fakeID("oth"), fakeID("dat")
+	names := bindingBridges{"br-" + appNet[:12], "br-" + otherNet[:12], "br-" + dataNet[:12]}
+	f := newBindingFixtureOf(t, "", "pp", names)
+	f.nft("b", fmt.Sprintf(`table inet port_path_count {
+counter host {}
+counter stale {}
+chain count { type filter hook prerouting priority -400; policy accept;
+iifname "dockwell-mesh" tcp sport %d counter name host
+iifname "dockwell-mesh" ip saddr %s tcp sport %d counter name stale
+}
+}
+`, ppHostPort, bindReader, ppStalePort))
+	countIn := func(name string) int {
+		t.Helper()
+		out := f.run("ip", "netns", "exec", f.ns["b"], "nft", "list", "counter", "inet", "port_path_count", name)
+		m := regexp.MustCompile(`packets (\d+)`).FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("read counter %s: %s", name, out)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+
+	sandbox := func(role string) string { return "/var/run/netns/" + f.ns[role] }
+	ea, eb := newFakeEngine(t, "a"), newFakeEngine(t, "b")
+	ea.nets[appNet] = fakeNet{appNet, "app_default", appScope, "10.112.0.0/26"}
+	ea.nets[otherNet] = fakeNet{otherNet, "other_default", "env_OTHER", "10.112.0.64/26"}
+	eb.nets[dataNet] = fakeNet{dataNet, "data_default", dataScope, "10.112.16.0/26"}
+	con := func(id, project, service, role, network, ip, mac string) fakeCon {
+		return fakeCon{id: fakeID(id), project: project, service: service, sandbox: sandbox(role), network: network, ip: ip, mac: mac, endpoint: fakeID("ep-" + id)}
+	}
+	readerCon := con("rd1", "env_app", "blog", "reader", appNet, bindReader, bindReaderMAC)
+	ea.cons[readerCon.id] = readerCon
+	ea.cons[fakeID("int")] = con("int", "env_app", "wiki", "intruder", appNet, bindIntruder, bindIntrMAC)
+	ea.cons[fakeID("oth")] = con("oth", "env_other", "blog", "other", otherNet, bindOther, bindOtherMAC)
+	dbCon := con("db1", "env_data", "shared-db", "db", dataNet, bindDB, bindDBContMAC)
+	eb.cons[dbCon.id] = dbCon
+	eb.cons[fakeID("sqt")] = con("sqt", "env_data", "cache", "squat", dataNet, bindSquat, bindSquatMAC)
+
+	path := &agentv1.MeshPortPath{
+		Key: "env_APP/db", AppServer: "a", AppSubnet: "10.112.0.0/26", AppScope: appScope, Readers: []string{"blog"},
+		DatabaseServer: "b", DatabaseAddress: bindDB, Port: bindPort, DatabaseScope: dataScope, DatabaseService: "shared-db", PrivateName: ppPrivateName,
+	}
+	desiredA := &agentv1.MeshDesired{
+		Address: "10.111.255.1/32", ContainerBlock: "10.112.0.0/20", ListenPort: fleet.Port, PortPaths: []*agentv1.MeshPortPath{path},
+		Peers: []*agentv1.MeshPeer{{ServerId: "b", Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20", Networks: []*agentv1.MeshNetwork{{Scope: dataScope, Subnet: "10.112.16.0/26"}}}},
+	}
+	desiredB := &agentv1.MeshDesired{
+		Address: "10.111.255.2/32", ContainerBlock: "10.112.16.0/20", ListenPort: fleet.Port, PortPaths: []*agentv1.MeshPortPath{path},
+		Peers: []*agentv1.MeshPeer{{ServerId: "a", Address: "10.111.255.1/32", ContainerBlock: "10.112.0.0/20", Networks: []*agentv1.MeshNetwork{{Scope: appScope, Subnet: "10.112.0.0/26"}}}},
+	}
+	caseA := portAgentCase{Desired: desiredA, Socket: ea.socket, Dir: t.TempDir()}
+	agentA := f.startAgent("a", caseA)
+	agentB := f.startAgent("b", portAgentCase{Desired: desiredB, Socket: eb.socket, Dir: t.TempDir()})
+	db := bindDB + ":5432"
+	resolver := fleet.DNSAddress(netip.MustParsePrefix("10.112.0.0/26"), 0).String() + ":53"
+	connects := func(t *testing.T, role string, within time.Duration) {
+		t.Helper()
+		for until := time.Now().Add(within); ; {
+			if got := f.dial(role, db, ""); got == "db" {
+				return
+			} else if time.Now().After(until) {
+				t.Fatalf("%s read %q from the database", role, got)
+			}
+		}
+	}
+	refused := func(t *testing.T, role, addr, local string) {
+		t.Helper()
+		if got := f.dial(role, addr, local); got != "" {
+			t.Fatalf("%s read %q from %s", role, got, addr)
+		}
+	}
+	steps := []struct {
+		name string
+		fn   func(t *testing.T)
+	}{
+		{"a_reader_connects", func(t *testing.T) { connects(t, "reader", 15*time.Second) }},
+		{"a_reader_resolves_the_name", func(t *testing.T) {
+			if got := f.resolve("reader", resolver, ppPrivateName); got != "answer "+bindDB {
+				t.Fatalf("the reader's resolver said %s", got)
+			}
+		}},
+		{"the_checks_report_the_path", func(t *testing.T) {
+			states := agentA.states(t)
+			if len(states) != 1 || !states[0].GetOk() || states[0].GetRttMicros() == 0 || states[0].GetReaders() != 1 {
+				t.Fatalf("the app's end reports %v", states)
+			}
+			states = agentB.states(t)
+			if len(states) != 1 || !states[0].GetBound() {
+				t.Fatalf("the database's end reports %v", states)
+			}
+		}},
+		{"a_non-reader_neither_resolves_nor_connects", func(t *testing.T) {
+			if got := f.resolve("intruder", resolver, ppPrivateName); got != "rcode "+strconv.Itoa(int(dnsmessage.RCodeNameError)) {
+				t.Fatalf("a container that doesn't read the link got %s", got)
+			}
+			refused(t, "intruder", db, "")
+		}},
+		{"another_environment_port_address_and_the_reverse_are_refused", func(t *testing.T) {
+			refused(t, "other", db, "")
+			refused(t, "reader", bindDB+":5433", "")
+			refused(t, "reader", bindSquat+":5432", "")
+			refused(t, "db", bindReader+":8080", "")
+		}},
+		{"a_forged_address_MAC_and_ARP_get_nothing", func(t *testing.T) {
+			f.ip("intruder", "addr", "add", bindReader+"/32", "dev", "eth0")
+			f.ip("intruder", "neigh", "replace", bindAppGW, "lladdr", bindAppMAC, "dev", "eth0", "nud", "permanent")
+			f.dial("intruder", db, bindReader+":"+strconv.Itoa(bindForgedPort))
+			f.ip("intruder", "addr", "del", bindReader+"/32", "dev", "eth0")
+			f.setMAC(bindReaderMAC)
+			f.ip("intruder", "addr", "add", bindReader+"/32", "dev", "eth0")
+			refused(t, "intruder", db, bindReader+":"+strconv.Itoa(bindForgedMACPort))
+			f.ip("intruder", "addr", "del", bindReader+"/32", "dev", "eth0")
+			f.setMAC(bindIntrMAC)
+			if n, m := f.counter("forged"), f.counter("forged_mac"); n != 0 || m != 0 {
+				t.Fatalf("%d and %d packets as the reader reached the database's server", n, m)
+			}
+			f.send("intruder", portBindingCase{Mode: "arp", Iface: "eth0", Op: 1, SrcIP: bindReader, DstIP: bindAppGW})
+			f.send("intruder", portBindingCase{Mode: "arp", Iface: "eth0", Op: 1, SrcIP: bindReader, DstIP: bindAppGW, VLAN: true})
+			f.send("squat", portBindingCase{Mode: "arp", Iface: "eth0", Op: 1, SrcIP: bindDB, DstIP: bindDBGW})
+			time.Sleep(200 * time.Millisecond)
+			if mac := f.neighbor("a", names.app, bindReader); mac != bindReaderMAC {
+				t.Fatalf("after a claim, the app's server holds %q for the reader", mac)
+			}
+			if mac := f.neighbor("b", names.db, bindDB); mac != bindDBContMAC {
+				t.Fatalf("after a claim, the database's server holds %q for it", mac)
+			}
+			f.send("intruder", portBindingCase{
+				Mode: "inject", Iface: "eth0", DstMAC: bindAppMAC, SrcIP: bindReader, DstIP: bindDB, SrcPort: bindHeldPort, DstPort: bindPort,
+			})
+			time.Sleep(200 * time.Millisecond)
+			if n := f.counter("injected"); n != 0 {
+				t.Fatalf("%d injected packets reached the database's server", n)
+			}
+			connects(t, "reader", 5*time.Second)
+		}},
+		{"replies_stay_on_the_readers_port", func(t *testing.T) {
+			defer f.flood("a", "pbv-reader", bindReaderMAC)()
+			wait := f.start("intruder", portBindingCase{Mode: "sniff", Iface: "eth0", SrcIP: bindDB, DstIP: bindReader, For: 3 * time.Second})
+			connects(t, "reader", 5*time.Second)
+			if got := wait(); got != "count 0" {
+				t.Fatalf("the intruder saw the database's replies: %s", got)
+			}
+		}},
+		{"the_server_itself_cannot_use_the_path", func(t *testing.T) {
+			f.run("ip", "netns", "exec", f.ns["a"], "sysctl", "-qw", "net.ipv4.ip_nonlocal_bind=1")
+			refused(t, "a", db, bindReader+":"+strconv.Itoa(ppHostPort))
+			if n := countIn("host"); n != 0 {
+				t.Fatalf("%d packets the app's server sent as the reader reached the database's server", n)
+			}
+		}},
+		{"a_reader_remade_with_no_new_policy_connects", func(t *testing.T) {
+			ea.leave(readerCon.id)
+			f.removeContainer("reader", "a")
+			f.addContainer("reader2", "a", names.app, ppReader2MAC, ppReader2, bindAppGW)
+			ea.join(con("rd2", "env_app", "blog", "reader2", appNet, ppReader2, ppReader2MAC))
+			connects(t, "reader2", 10*time.Second)
+			if got := f.resolve("reader2", resolver, ppPrivateName); got != "answer "+bindDB {
+				t.Fatalf("the remade reader's resolver said %s", got)
+			}
+			// The old reader's address admits nothing now.
+			f.ip("intruder", "addr", "add", bindReader+"/32", "dev", "eth0")
+			refused(t, "intruder", db, bindReader+":"+strconv.Itoa(ppStalePort))
+			f.ip("intruder", "addr", "del", bindReader+"/32", "dev", "eth0")
+			if n := countIn("stale"); n != 0 {
+				t.Fatalf("%d packets from the old reader's address reached the database's server", n)
+			}
+		}},
+		{"a_policy_reload_keeps_the_set", func(t *testing.T) {
+			if got := agentA.ask(t, "reload"); got != "done <nil>" {
+				t.Fatalf("reload: %s", got)
+			}
+			if got := f.dial("reader2", db, ""); got != "db" {
+				t.Fatalf("right after a reload, the reader read %q", got)
+			}
+		}},
+		{"a_flush_keeps_the_path_closed_and_a_load_puts_it_back", func(t *testing.T) {
+			f.run("ip", "netns", "exec", f.ns["a"], "nft", "flush", "ruleset")
+			refused(t, "reader2", db, "")
+			refused(t, "intruder", db, "")
+			if got := agentA.ask(t, "reload"); got != "done <nil>" {
+				t.Fatalf("reload: %s", got)
+			}
+			connects(t, "reader2", 5*time.Second)
+		}},
+		{"an_agent_restart_puts_it_back", func(t *testing.T) {
+			agentA.kill()
+			// While the agent is stopped, the kernel keeps the set as it was: a
+			// reader that comes back with another address waits for the agent.
+			ea.leave(fakeID("rd2"))
+			f.removeContainer("reader2", "a")
+			f.addContainer("reader3", "a", names.app, ppReader3MAC, ppReader3, bindAppGW)
+			ea.mu.Lock()
+			r3 := con("rd3", "env_app", "blog", "reader3", appNet, ppReader3, ppReader3MAC)
+			ea.cons[r3.id] = r3
+			ea.mu.Unlock()
+			refused(t, "reader3", db, "")
+			agentA = f.startAgent("a", caseA)
+			connects(t, "reader3", 15*time.Second)
+			refused(t, "intruder", db, "")
+		}},
+		{"the_database_end_holds_only_the_database", func(t *testing.T) {
+			// The container at the pinned address is no longer the database, by its
+			// labels: the path admits nothing, and the end says ADDRESS_TAKEN.
+			eb.leave(dbCon.id)
+			other := dbCon
+			other.id, other.service, other.endpoint = fakeID("db2"), "other", fakeID("ep-db2")
+			eb.join(other)
+			for until := time.Now().Add(10 * time.Second); ; {
+				states := agentB.states(t)
+				if len(states) == 1 && states[0].GetProblem() == agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_ADDRESS_TAKEN {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatalf("the database's end reports %v", states)
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			refused(t, "reader3", db, "")
+			eb.leave(other.id)
+			eb.join(dbCon)
+			connects(t, "reader3", 10*time.Second)
+		}},
+	}
+	for _, step := range steps {
+		if !t.Run(step.name, step.fn) {
+			return
+		}
+	}
+}

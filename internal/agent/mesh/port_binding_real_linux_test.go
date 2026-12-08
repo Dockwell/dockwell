@@ -54,10 +54,10 @@ const (
 
 // portBindingCase is one instruction to the helper in a namespace.
 type portBindingCase struct {
-	Mode   string // serve, dial, arp, inject or sniff
-	Addr   string // serve: where to listen; dial: what to dial
+	Mode   string // serve, dial, arp, inject, sniff or resolve
+	Addr   string // serve: where to listen; dial: what to dial; resolve: the resolver
 	Local  string // dial: the local address and port
-	Banner string
+	Banner string // serve: what to say; resolve: the name
 	Hold   time.Duration
 	Iface  string
 	// ARP and injected frames: the sender's MAC (the interface's own when
@@ -129,6 +129,8 @@ func TestMeshPortBindingHelper(t *testing.T) {
 		bindingSendFrame(t, c.Iface, bindingTCP(t, c))
 	case "sniff":
 		say("count %d", bindingSniff(t, c))
+	case "resolve":
+		say("%s", resolveOnce(t, c))
 	default:
 		t.Fatalf("unknown mode %q", c.Mode)
 	}
@@ -465,7 +467,16 @@ func (f *bindingFixture) setMAC(mac string) {
 	f.ip("intruder", "neigh", "replace", bindAppGW, "lladdr", bindAppMAC, "dev", "eth0", "nud", "permanent")
 }
 
+// bindingBridges name the fixture's three bridges: the app environment's and
+// another environment's on the app's server, and the database environment's.
+type bindingBridges struct{ app, other, db string }
+
 func newBindingFixture(t *testing.T, bridgeNF string) *bindingFixture {
+	t.Helper()
+	return newBindingFixtureOf(t, bridgeNF, "bind", bindingBridges{"pbbr-app", "pbbr-other", "pbbr-db"})
+}
+
+func newBindingFixtureOf(t *testing.T, bridgeNF, prefix string, names bindingBridges) *bindingFixture {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -473,9 +484,12 @@ func newBindingFixture(t *testing.T, bridgeNF string) *bindingFixture {
 	}
 	f := &bindingFixture{t: t, exe: exe, ns: map[string]string{}}
 	for _, role := range []string{"a", "b", "reader", "intruder", "other", "db", "squat"} {
-		name := fmt.Sprintf("dw-bind-%s-%d", role, os.Getpid())
+		name := fmt.Sprintf("dw-%s-%s-%d", prefix, role, os.Getpid())
 		f.run("ip", "netns", "add", name)
 		t.Cleanup(func() {
+			if _, err := os.Stat("/var/run/netns/" + name); err != nil {
+				return
+			}
 			if out, err := exec.Command("ip", "netns", "delete", name).CombinedOutput(); err != nil {
 				t.Errorf("remove namespace %s: %v: %s", name, err, out)
 			}
@@ -497,9 +511,9 @@ func newBindingFixture(t *testing.T, bridgeNF string) *bindingFixture {
 		f.ip(server, "addr", "add", cidr, "dev", name)
 		f.ip(server, "link", "set", name, "up")
 	}
-	bridge("a", "pbbr-app", bindAppMAC, bindAppGW+"/26")
-	bridge("a", "pbbr-other", "02:00:00:00:01:41", "10.112.0.65/26")
-	bridge("b", "pbbr-db", bindDBMAC, bindDBGW+"/26")
+	bridge("a", names.app, bindAppMAC, bindAppGW+"/26")
+	bridge("a", names.other, "02:00:00:00:01:41", "10.112.0.65/26")
+	bridge("b", names.db, bindDBMAC, bindDBGW+"/26")
 	container := func(role, server, bridge, mac, address, gw string) {
 		f.run("ip", "link", "add", "eth0", "netns", f.ns[role], "type", "veth", "peer", "name", "pbv-"+role, "netns", f.ns[server])
 		f.ip(server, "link", "set", "pbv-"+role, "master", bridge, "up")
@@ -508,11 +522,11 @@ func newBindingFixture(t *testing.T, bridgeNF string) *bindingFixture {
 		f.ip(role, "link", "set", "eth0", "up")
 		f.ip(role, "route", "add", "default", "via", gw)
 	}
-	container("reader", "a", "pbbr-app", bindReaderMAC, bindReader, bindAppGW)
-	container("intruder", "a", "pbbr-app", bindIntrMAC, bindIntruder, bindAppGW)
-	container("other", "a", "pbbr-other", bindOtherMAC, bindOther, "10.112.0.65")
-	container("db", "b", "pbbr-db", bindDBContMAC, bindDB, bindDBGW)
-	container("squat", "b", "pbbr-db", bindSquatMAC, bindSquat, bindDBGW)
+	container("reader", "a", names.app, bindReaderMAC, bindReader, bindAppGW)
+	container("intruder", "a", names.app, bindIntrMAC, bindIntruder, bindAppGW)
+	container("other", "a", names.other, bindOtherMAC, bindOther, "10.112.0.65")
+	container("db", "b", names.db, bindDBContMAC, bindDB, bindDBGW)
+	container("squat", "b", names.db, bindSquatMAC, bindSquat, bindDBGW)
 	f.run("ip", "link", "add", "dockwell-mesh", "netns", f.ns["a"], "type", "veth", "peer", "name", "dockwell-mesh", "netns", f.ns["b"])
 	f.ip("a", "addr", "add", "192.0.2.1/30", "dev", "dockwell-mesh")
 	f.ip("b", "addr", "add", "192.0.2.2/30", "dev", "dockwell-mesh")

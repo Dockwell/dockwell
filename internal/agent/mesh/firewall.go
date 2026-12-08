@@ -48,9 +48,25 @@ func (s ingressSockets) matches() []string {
 }
 
 func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sockets ingressSockets, builds []buildPath) string {
+	return firewallWith(desired, local, reserved, sockets, builds, nil)
+}
+
+// portRules are the port paths a load writes (ADR 0134): each path's end here,
+// its set's members, and the binding table, which a load with ports writes or
+// takes away.
+type portRules struct {
+	paths []portPath
+	sets  map[string][]netip.Addr
+	bind  portBinding
+}
+
+func firewallWith(desired *agentv1.MeshDesired, local []network, reserved bool, sockets ingressSockets, builds []buildPath, ports *portRules) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table %s {}\ndelete table %s\ntable %s {\n", table, table, table)
 	writeTrialSets(&b)
+	if ports != nil {
+		writePortPathSets(&b, ports.paths, ports.sets)
+	}
 	w := strconv.Quote(fleet.Interface)
 	transit := desired.GetTransit()
 	fmt.Fprintln(&b, "chain input { type filter hook input priority -160; policy accept;")
@@ -184,6 +200,9 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 			fmt.Fprintf(&b, "iifname %s oifname %s ip saddr %s ip daddr %s meta mark set meta mark | %#x accept\n", w, bridge, remote, n.subnet, nftables.MeshForwardMark)
 		}
 	}
+	if ports != nil {
+		writePortPathRules(&b, ports.paths)
+	}
 	for _, p := range paths.in {
 		// Another server's ingress, to a replica here, and its replies (ADR 0120).
 		bridge := strconv.Quote(p.bridge)
@@ -201,6 +220,9 @@ func firewall(desired *agentv1.MeshDesired, local []network, reserved bool, sock
 	fmt.Fprintln(&b, "chain preserve_source { type nat hook postrouting priority 90; policy accept;")
 	fmt.Fprintf(&b, "oifname %s meta mark & %#x == %#x snat ip to ip saddr\n}\n}\n",
 		w, nftables.MeshForwardMark, nftables.MeshForwardMark)
+	if ports != nil {
+		b.WriteString(bindingTable(ports.bind))
+	}
 	return b.String()
 }
 
