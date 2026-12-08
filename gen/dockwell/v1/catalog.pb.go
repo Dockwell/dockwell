@@ -1451,8 +1451,10 @@ type CatalogInstall struct {
 	// The plan to restore this install's original catalog source. Present with an
 	// empty ID when the install took a Dockwell release and now follows that catalog.
 	OriginRepairChange *string `protobuf:"bytes,70,opt,name=origin_repair_change,json=originRepairChange,proto3,oneof" json:"origin_repair_change,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The original source's name while a repair plan can be reviewed.
+	OriginRepairCatalog *string `protobuf:"bytes,71,opt,name=origin_repair_catalog,json=originRepairCatalog,proto3,oneof" json:"origin_repair_catalog,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CatalogInstall) Reset() {
@@ -1586,6 +1588,13 @@ func (x *CatalogInstall) GetHeld() bool {
 func (x *CatalogInstall) GetOriginRepairChange() string {
 	if x != nil && x.OriginRepairChange != nil {
 		return *x.OriginRepairChange
+	}
+	return ""
+}
+
+func (x *CatalogInstall) GetOriginRepairCatalog() string {
+	if x != nil && x.OriginRepairCatalog != nil {
+		return *x.OriginRepairCatalog
 	}
 	return ""
 }
@@ -4821,7 +4830,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x1c\n" +
 	"\x1aListCatalogInstallsRequest\"V\n" +
 	"\x1bListCatalogInstallsResponse\x127\n" +
-	"\binstalls\x18\x01 \x03(\v2\x1b.dockwell.v1.CatalogInstallR\binstalls\"\xd8\x05\n" +
+	"\binstalls\x18\x01 \x03(\v2\x1b.dockwell.v1.CatalogInstallR\binstalls\"\xab\x06\n" +
 	"\x0eCatalogInstall\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x18\n" +
@@ -4842,11 +4851,13 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\faddress_kept\x18\f \x03(\tR\vaddressKept\x12/\n" +
 	"\x05owner\x18\r \x01(\v2\x19.dockwell.v1.CatalogOwnerR\x05owner\x12\x12\n" +
 	"\x04held\x18\x0e \x01(\bR\x04held\x125\n" +
-	"\x14origin_repair_change\x18F \x01(\tH\x00R\x12originRepairChange\x88\x01\x01\x1a=\n" +
+	"\x14origin_repair_change\x18F \x01(\tH\x00R\x12originRepairChange\x88\x01\x01\x127\n" +
+	"\x15origin_repair_catalog\x18G \x01(\tH\x01R\x13originRepairCatalog\x88\x01\x01\x1a=\n" +
 	"\x0fCompanionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01B\x17\n" +
-	"\x15_origin_repair_change\"\xd6\x01\n" +
+	"\x15_origin_repair_changeB\x18\n" +
+	"\x16_origin_repair_catalog\"\xd6\x01\n" +
 	"\fCatalogOwner\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x12\n" +
 	"\x04user\x18\x02 \x01(\tR\x04user\x124\n" +

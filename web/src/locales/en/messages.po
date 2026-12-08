@@ -11884,6 +11884,9 @@ msgstr "{service} in {project}"
 msgid "Catalog source"
 msgstr "Catalog source"
 
+msgid "Dockwell’s catalog"
+msgstr "Dockwell’s catalog"
+
 msgid "From the catalog"
 msgstr "From the catalog"
 
@@ -11910,6 +11913,9 @@ msgstr "Updates come from Dockwell’s catalog"
 msgid "Upgrade to {next}"
 msgstr "Upgrade to {next}"
 
+msgid "the catalog {catalog}"
+msgstr "the catalog {catalog}"
+
 #. placeholder {0}: notes.length
 msgid "{0, plural, one {# note from its catalog} other {# notes from its catalog}}"
 msgstr "{0, plural, one {# note from its catalog} other {# notes from its catalog}}"
@@ -11917,8 +11923,11 @@ msgstr "{0, plural, one {# note from its catalog} other {# notes from its catalo
 msgid "· a change to how it runs is out"
 msgstr "· a change to how it runs is out"
 
-msgid "· recorded under Dockwell’s catalog"
-msgstr "· recorded under Dockwell’s catalog"
+msgid "· recorded under {recordedCatalog}"
+msgstr "· recorded under {recordedCatalog}"
+
+msgid "· recorded under {recordedCatalog}, installed from {originalCatalog}"
+msgstr "· recorded under {recordedCatalog}, installed from {originalCatalog}"
 
 msgid "· withdrawn by its catalog, so it stays on {version} until a later release"
 msgstr "· withdrawn by its catalog, so it stays on {version} until a later release"

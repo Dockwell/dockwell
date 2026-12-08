@@ -21,7 +21,15 @@ type CatalogOrigin struct {
 	Source       resource.Ref
 	Repository   string
 	Path         string
-	RelabelledBy string `json:",omitempty"` // the project change that first recorded the wrong origin
+	RelabelledBy string                `json:",omitempty"` // the project change that first recorded the wrong origin
+	RecordedAs   CatalogSourceLocation `json:",omitzero"`
+}
+
+// CatalogSourceLocation is the store a relabelled pin currently names.
+type CatalogSourceLocation struct {
+	Source     resource.Ref
+	Repository string
+	Path       string
 }
 
 // Check verifies the source in the same store snapshot as a plan that uses it.
@@ -29,7 +37,17 @@ func (o *CatalogOrigin) Check(ctx context.Context, tx *store.Tx) error {
 	if o == nil {
 		return nil
 	}
-	r, err := tx.GetResource(ctx, string(catalogsource.Kind), o.Source.Scope, o.Source.Name)
+	if err := checkRepairSource(ctx, tx, o.Source, o.Repository, o.Path, false); err != nil {
+		return err
+	}
+	if s := o.RecordedAs; s.Source.Name != "" {
+		return checkRepairSource(ctx, tx, s.Source, s.Repository, s.Path, true)
+	}
+	return nil
+}
+
+func checkRepairSource(ctx context.Context, tx *store.Tx, source resource.Ref, repository, path string, recorded bool) error {
+	r, err := tx.GetResource(ctx, string(catalogsource.Kind), source.Scope, source.Name)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
@@ -39,9 +57,15 @@ func (o *CatalogOrigin) Check(ctx context.Context, tx *store.Tx) error {
 		if err := proto.Unmarshal(r.Spec, spec); err != nil {
 			return err
 		}
-		if spec.GetRepository() == o.Repository && spec.GetPath() == o.Path {
+		if spec.GetRepository() == repository && spec.GetPath() == path {
 			return nil
 		}
 	}
-	return fault.New(ErrStale, "the catalog %s no longer reads the original repository and folder. Restore the source before reviewing a repair", o.Source.Name)
+	if recorded {
+		if r.Spec == nil {
+			return fault.New(ErrStale, "the catalog %s was removed, so this repair can no longer be checked. Discard the plan", source.Name)
+		}
+		return fault.New(ErrStale, "the catalog %s now reads a different repository or folder, so this repair can no longer be checked. Discard the plan", source.Name)
+	}
+	return fault.New(ErrStale, "the catalog %s no longer reads the repository and folder recorded in the repair. Restore the source before reviewing a repair", source.Name)
 }

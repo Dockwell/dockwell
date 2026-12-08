@@ -11884,6 +11884,9 @@ msgstr "{project} 中的 {service}"
 msgid "Catalog source"
 msgstr "应用目录来源"
 
+msgid "Dockwell’s catalog"
+msgstr "Dockwell 的应用目录"
+
 msgid "From the catalog"
 msgstr "来自应用目录"
 
@@ -11910,6 +11913,9 @@ msgstr "后续更新来自 Dockwell 的应用目录"
 msgid "Upgrade to {next}"
 msgstr "升级到 {next}"
 
+msgid "the catalog {catalog}"
+msgstr "应用目录 {catalog}"
+
 #. placeholder {0}: notes.length
 msgid "{0, plural, one {# note from its catalog} other {# notes from its catalog}}"
 msgstr "{0, plural, other {来自其目录的 # 条说明}}"
@@ -11917,8 +11923,11 @@ msgstr "{0, plural, other {来自其目录的 # 条说明}}"
 msgid "· a change to how it runs is out"
 msgstr "· 它的运行方式有了变更"
 
-msgid "· recorded under Dockwell’s catalog"
-msgstr "· 当前记录的来源是 Dockwell 的应用目录"
+msgid "· recorded under {recordedCatalog}"
+msgstr "· 来源记录为：{recordedCatalog}"
+
+msgid "· recorded under {recordedCatalog}, installed from {originalCatalog}"
+msgstr "· 来源记录为：{recordedCatalog}，安装自：{originalCatalog}"
 
 msgid "· withdrawn by its catalog, so it stays on {version} until a later release"
 msgstr "· 应用目录已撤回此版本，它会停留在 {version}，直到有更新的发布"

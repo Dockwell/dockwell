@@ -162,36 +162,59 @@ describe("an app's history", () => {
 });
 
 describe("an app's frame", () => {
-  it("lets you review a catalog source repair before the upgrade offered by the recorded source", async () => {
-    const plan = webPlanned();
-    const getChange = vi.fn(() => ({ change: plan }));
-    renderAt(
-      "/apps/svc_web",
-      api([web], {
-        catalog: {
-          listCatalogInstalls: () => ({
-            installs: [
-              {
-                projectId: "prj_1",
-                project: "web",
-                environmentId: ENV,
-                pin: { entry: "web", version: "1.0" },
-                upgrade: { version: "2.0", release: 2 },
-                originRepairChange: plan.id,
-              },
-            ],
-          }),
-        },
-        changes: { getChange, watchChange: feed<WatchChangeResponse>().stream },
-      }),
-    );
-    const card = await screen.findByRole("region", { name: "From the catalog" });
-    expect(within(card).getByText(/recorded under Dockwell’s catalog/)).toBeVisible();
-    expect(within(card).queryByRole("button", { name: "Upgrade to 2.0" })).not.toBeInTheDocument();
-    await userEvent.click(within(card).getByRole("button", { name: "Review plan" }));
-    expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
-    expect(getChange).toHaveBeenCalledWith(expect.objectContaining({ id: plan.id }), expect.anything());
-  });
+  it.each([
+    {
+      catalog: "dockwell-alias",
+      repository: "https://github.com/Dockwell/catalog.git/",
+      original: "zeta-store",
+      notice: "· recorded under Dockwell’s catalog, installed from zeta-store",
+    },
+    {
+      catalog: "alpha-store",
+      repository: "https://example.com/alpha-store",
+      original: "zeta-store",
+      notice: "· recorded under the catalog alpha-store, installed from zeta-store",
+    },
+    {
+      catalog: "dockwell",
+      repository: "https://github.com/Dockwell/catalog",
+      original: undefined,
+      notice: "· recorded under Dockwell’s catalog",
+    },
+  ])(
+    "lets you review a catalog source repair before an upgrade from $catalog",
+    async ({ catalog, repository, original, notice }) => {
+      const plan = webPlanned();
+      const getChange = vi.fn(() => ({ change: plan }));
+      renderAt(
+        "/apps/svc_web",
+        api([web], {
+          catalog: {
+            listCatalogInstalls: () => ({
+              installs: [
+                {
+                  projectId: "prj_1",
+                  project: "web",
+                  environmentId: ENV,
+                  pin: { entry: "web", version: "1.0", catalog, repository, path: "entries" },
+                  upgrade: { version: "2.0", release: 2 },
+                  originRepairChange: plan.id,
+                  originRepairCatalog: original,
+                },
+              ],
+            }),
+          },
+          changes: { getChange, watchChange: feed<WatchChangeResponse>().stream },
+        }),
+      );
+      const card = await screen.findByRole("region", { name: "From the catalog" });
+      expect(within(card).getByText(notice)).toBeVisible();
+      expect(within(card).queryByRole("button", { name: "Upgrade to 2.0" })).not.toBeInTheDocument();
+      await userEvent.click(within(card).getByRole("button", { name: "Review plan" }));
+      expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+      expect(getChange).toHaveBeenCalledWith(expect.objectContaining({ id: plan.id }), expect.anything());
+    },
+  );
 
   it("says the install now takes Dockwell releases after it switched sources", async () => {
     renderAt(

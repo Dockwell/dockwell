@@ -22,6 +22,9 @@ import { storeLabel } from "./storeMarks";
  * as a fact, or as a choice where Dockwell can't tell.
  */
 
+/** Dockwell's own catalog, which every install starts with (ADR 0077). */
+export const OWN_CATALOG_REPOSITORY = "https://github.com/Dockwell/catalog";
+
 /** A repository's address as it compares: lowercase, with no trailing slash or .git. */
 export function repositoryKey(url: string): string {
   return url
