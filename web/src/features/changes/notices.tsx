@@ -1715,6 +1715,26 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`If more than half of the source pool is unreachable, recovery waits because the control plane's network may be down.`,
         };
       // A link across servers (ADR 0134): the path it opens, how far, and how.
+      case "promotion_no_path": {
+        const [app = "", server = "", target = "", database = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`${app} on ${server} has no working path to ${target}, so it loses ${database}`,
+        };
+      }
+      case "drain_no_path":
+        return {
+          key,
+          amber: true,
+          title: t`Some replicas stay, as no other server has a private path to their database`,
+          detail: (
+            <Link to="/servers">
+              <Trans>Open private network</Trans>
+            </Link>
+          ),
+          more: note.message,
+        };
       case "port_path": {
         const [database = "", port = "", on = "", app = "", from = ""] = note.names;
         return { key, title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}` };

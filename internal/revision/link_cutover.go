@@ -295,3 +295,62 @@ func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Reso
 	}
 	return nil
 }
+
+// ReadersAway are notes for each server a reader of a link to ref runs on that has
+// no working path to target, where a promotion puts the database: a warning, never
+// a refusal, as a person may need to promote in an emergency (ADR 0134). path says
+// whether one server reaches another.
+func ReadersAway(ctx context.Context, tx *store.Tx, ref resource.Ref, target string, path func(from, to string) bool) ([]Note, error) {
+	links, err := tx.ListKind(ctx, "link")
+	if err != nil {
+		return nil, err
+	}
+	name := func(id string) string {
+		if s, err := tx.GetServer(ctx, id); err == nil {
+			return s.Name
+		}
+		return id
+	}
+	var out []Note
+	for i := range links {
+		row := &links[i]
+		var l spec.Link
+		if row.Spec == nil || proto.Unmarshal(row.Spec, &l) != nil || l.GetService() != ref.Name || cmp.Or(l.GetMeetsEnvironment(), row.Scope) != ref.Scope {
+			continue
+		}
+		var names []string
+		for _, set := range l.GetSets() {
+			names = append(names, set.GetName())
+		}
+		if len(names) == 0 {
+			continue
+		}
+		uses, err := tx.UsersOf(ctx, row.Scope, "", names...)
+		if err != nil {
+			return nil, err
+		}
+		readers := map[string]string{}
+		for j := range uses {
+			if u := &uses[j]; u.Scope == row.Scope && u.Kind == "service" {
+				readers[u.ID] = u.Name
+			}
+		}
+		deps, err := tx.LatestDeployments(ctx, slices.Collect(maps.Keys(readers)))
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range slices.Sorted(maps.Keys(readers)) {
+			for j := range deps[id] {
+				d := &deps[id][j]
+				if d.State == store.DeploymentSuperseded || d.Server == target || path(d.Server, target) {
+					continue
+				}
+				out = append(out, Note{
+					Reason: "promotion_no_path", Ref: ref, Names: []string{readers[id], name(d.Server), name(target), ref.Name},
+					Message: fmt.Sprintf("%s on %s has no working path to %s, so it loses %s", readers[id], name(d.Server), name(target), ref.Name),
+				})
+			}
+		}
+	}
+	return out, nil
+}

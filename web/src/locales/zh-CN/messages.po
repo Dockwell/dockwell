@@ -15937,6 +15937,9 @@ msgstr "将 {server} 选为后续中继路径的服务器"
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
 
+msgid "Some replicas stay, as no other server has a private path to their database"
+msgstr "部分副本保持不变，因为没有其他服务器有到其数据库的私有路径"
+
 msgid "Something may still manage {container}"
 msgstr "可能还有其他工具在管理 {container}"
 
@@ -16289,6 +16292,9 @@ msgstr "{apps} 保留安装时的密码，因此其旧密码仍能登录 {databa
 
 msgid "{app} connects as administrator {user}"
 msgstr "{app} 以管理员 {user} 的身份连接"
+
+msgid "{app} on {server} has no working path to {target}, so it loses {database}"
+msgstr "{server} 上的 {app} 到 {target} 没有可用的路径，因此会失去 {database}"
 
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app} 的数据留在 {before} 中；{after} 从空库开始"
@@ -26994,6 +27000,9 @@ msgstr "它的应用"
 msgid "Its local disks and backups stored only there will be lost"
 msgstr "本地磁盘和仅保存在此服务器上的备份将丢失"
 
+msgid "Keep them"
+msgstr "保留"
+
 msgid "Leave them running"
 msgstr "让它们继续运行"
 
@@ -27009,6 +27018,9 @@ msgstr "移到 {onlyName}"
 msgid "Nothing on the server changes"
 msgstr "服务器上的一切保持不变"
 
+msgid "Passwords an app keeps"
+msgstr "应用保留的密码"
+
 msgid "Plan removal"
 msgstr "规划移除"
 
@@ -27023,6 +27035,9 @@ msgstr "立即吊销，连同它的密钥，不在它上面执行任何步骤"
 
 msgid "Revoked once its steps have passed"
 msgstr "它的步骤完成后吊销"
+
+msgid "Rotate anyway"
+msgstr "仍然轮换"
 
 msgid "Stop them"
 msgstr "停止它们"

@@ -64,6 +64,23 @@ func TestARemovalSaysWhatItDoesToLinksAcrossServers(t *testing.T) {
 			!strings.Contains(err.Error(), "srv_C has no working path to srv_B, so blog would lose shared-db") {
 			t.Errorf("moving the app to a server with no path: %v", err)
 		}
+		// A promotion to a server a reader can't reach warns, never refuses.
+		if err := db.View(t.Context(), func(tx *store.Tx) error {
+			away, err := ReadersAway(t.Context(), tx, database.Ref, "srv_C", func(a, b string) bool { return paths[[2]string{a, b}] })
+			if err != nil {
+				return err
+			}
+			if len(away) != 1 || away[0].Message != "blog on srv_A has no working path to srv_C, so it loses shared-db" {
+				t.Errorf("a promotion to srv_C: %+v", away)
+			}
+			near, err := ReadersAway(t.Context(), tx, database.Ref, "srv_B", func(a, b string) bool { return paths[[2]string{a, b}] })
+			if err != nil || len(near) != 0 {
+				t.Errorf("a promotion to srv_B: %+v %v", near, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 		p = removeServer(t, e, RemoveServer{Server: "srv_A", Compromised: true})
 		if !hasNote(p, "link_set_once", "blog keeps the password it installed with, so its old password still signs in to shared-db") {
 			t.Errorf("a compromised app server: %+v", p.Notes)

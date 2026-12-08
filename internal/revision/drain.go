@@ -178,6 +178,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 		return nil, nil, err
 	}
 	var stays, stuck, pinned []string
+	noPath := false
 	for _, id := range servers {
 		placed, err := tx.ListPlaced(ctx, id)
 		if err != nil {
@@ -216,6 +217,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 					return nil, nil, err
 				}
 				stuck = append(stuck, fmt.Sprintf("%s, as no other server may take it: %s", ref.Name, r.Message))
+				noPath = noPath || r.NoPath
 				continue
 			}
 			edits = append(edits, Edit{Ref: ref, Spec: it.current, Base: it.base, Leaving: leaving})
@@ -226,7 +228,12 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 		notes = append(notes, Note{Reason: "drain_stays", Message: fmt.Sprintf("Stays on %s, as moving data is a plan of its own: %s", where, strings.Join(stays, "; "))})
 	}
 	if len(stuck) > 0 {
-		notes = append(notes, Note{Reason: "drain_stuck", Message: fmt.Sprintf("Left on %s: %s", where, strings.Join(stuck, "; "))})
+		reason := "drain_stuck"
+		if noPath {
+			// Its fix is the private network's, not another server (ADR 0134).
+			reason = "drain_no_path"
+		}
+		notes = append(notes, Note{Reason: reason, Message: fmt.Sprintf("Left on %s: %s", where, strings.Join(stuck, "; "))})
 	}
 	if len(pinned) > 0 {
 		msg := fmt.Sprintf("%s is pinned to %s, so it stays there and is down while that reboots. Give it a placement to have a reboot move it first", pinned[0], where)

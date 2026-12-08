@@ -146,8 +146,13 @@ type Verdict struct {
 }
 
 // Refusal is a count the servers that may take one can't hold, or a replica
-// that can't go, said as fact, consequence and fix.
-type Refusal struct{ Message string }
+// that can't go, said as fact, consequence and fix. NoPath says a server was left
+// out for having no private path to a database the service reads, whose fix is
+// the private network's, not more servers (ADR 0134).
+type Refusal struct {
+	Message string
+	NoPath  bool
+}
 
 func (r *Refusal) Error() string { return r.Message }
 
@@ -226,7 +231,7 @@ func archFits(want []string, has string) bool {
 // *Refusal.
 func Place(ask Ask, fleet []Server) (Result, error) {
 	if ask.Replicas < 1 || ask.Replicas > MaxReplicas {
-		return Result{}, &Refusal{fmt.Sprintf("%s asks for %s, and a service runs 1 to %d, one on each server. Ask for a count in that range", ask.Service, Replicas(ask.Replicas), MaxReplicas)}
+		return Result{}, &Refusal{Message: fmt.Sprintf("%s asks for %s, and a service runs 1 to %d, one on each server. Ask for a count in that range", ask.Service, Replicas(ask.Replicas), MaxReplicas)}
 	}
 	byID := make(map[string]Server, len(fleet))
 	for _, s := range fleet {
@@ -263,7 +268,7 @@ func Place(ask Ask, fleet []Server) (Result, error) {
 		}
 		for _, s := range kept[:extra] {
 			if why := ask.Held[s.ID]; why != "" {
-				return Result{}, &Refusal{fmt.Sprintf("%s's replica on %s stays, as %s, so %s can't run fewer than %d. Keep %d, or move that first", ask.Service, s.Name, why, ask.Service, held, held)}
+				return Result{}, &Refusal{Message: fmt.Sprintf("%s's replica on %s stays, as %s, so %s can't run fewer than %d. Keep %d, or move that first", ask.Service, s.Name, why, ask.Service, held, held)}
 			}
 			reason, code, args := "fewer replicas asked", CodeFewer, []string(nil)
 			switch {
@@ -362,9 +367,16 @@ func percent(share float64) int {
 // one, which may not and why, and the fix.
 func refuse(ask Ask, fleet []Server, may int) error {
 	var nots []string
+	noPath := false
 	verdicts := Judge(ask, fleet)
 	for i := range verdicts {
-		if v := &verdicts[i]; !v.Eligible && !v.Runs {
+		v := &verdicts[i]
+		switch {
+		case v.Eligible || v.Runs:
+		case v.WhyCode == CodeNoPath:
+			noPath = true
+			nots = append(nots, v.Name+" has no private path to "+v.WhyArgs[0])
+		default:
 			nots = append(nots, v.Name+" is "+v.Why)
 		}
 	}
@@ -393,7 +405,10 @@ func refuse(ask Ask, fleet []Server, may int) error {
 			fix += ", or uncordon " + human.Either(cordoned)
 		}
 	}
-	return &Refusal{msg + fix}
+	if noPath {
+		fix += ", or open the private network to repair its paths"
+	}
+	return &Refusal{Message: msg + fix, NoPath: noPath}
 }
 
 // Replicas says a count of them: "1 replica", "3 replicas".

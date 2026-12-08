@@ -15937,6 +15937,9 @@ msgstr "Select {server} for future relay paths"
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
 
+msgid "Some replicas stay, as no other server has a private path to their database"
+msgstr "Some replicas stay, as no other server has a private path to their database"
+
 msgid "Something may still manage {container}"
 msgstr "Something may still manage {container}"
 
@@ -16289,6 +16292,9 @@ msgstr "{apps} keeps the password it installed with, so its old password still s
 
 msgid "{app} connects as administrator {user}"
 msgstr "{app} connects as administrator {user}"
+
+msgid "{app} on {server} has no working path to {target}, so it loses {database}"
+msgstr "{app} on {server} has no working path to {target}, so it loses {database}"
 
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app}'s data stays in {before}; {after} starts empty"
@@ -26994,6 +27000,9 @@ msgstr "Its apps"
 msgid "Its local disks and backups stored only there will be lost"
 msgstr "Its local disks and backups stored only there will be lost"
 
+msgid "Keep them"
+msgstr "Keep them"
+
 msgid "Leave them running"
 msgstr "Leave them running"
 
@@ -27009,6 +27018,9 @@ msgstr "Move them to {onlyName}"
 msgid "Nothing on the server changes"
 msgstr "Nothing on the server changes"
 
+msgid "Passwords an app keeps"
+msgstr "Passwords an app keeps"
+
 msgid "Plan removal"
 msgstr "Plan removal"
 
@@ -27023,6 +27035,9 @@ msgstr "Revoked now, with its keys, and no step on it"
 
 msgid "Revoked once its steps have passed"
 msgstr "Revoked once its steps have passed"
+
+msgid "Rotate anyway"
+msgstr "Rotate anyway"
 
 msgid "Stop them"
 msgstr "Stop them"
