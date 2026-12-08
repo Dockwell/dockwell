@@ -80,6 +80,7 @@ import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
 import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { ReadFailed } from "../shell/ReadFailed";
+import { RefLink } from "../shell/RefLink";
 import { useWebsiteOfEnvironment } from "../websites/website";
 // The add sheet's form and the list's filters are the apps' own, and this page can be where you land.
 import "../apps/Apps.css";
@@ -908,14 +909,22 @@ function Where({
       {placement.kind === "every" ? t`Every server` : null}
       {placement.kind === "count" ? t`${placement.serving} of ${placement.total} servers` : null}
       {placement.kind === "named" ? (
-        row.domain.servers.length === 1 ? (
-          <code>{placement.names}</code>
+        row.domain.servers.length === 1 && row.domain.servers[0] ? (
+          <code>
+            <RefLink kind="server" id={row.domain.servers[0].serverId} look="plain">
+              {row.domain.servers[0].serverName}
+            </RefLink>
+          </code>
         ) : (
           row.domain.servers.map((s, i) => (
             <Fragment key={s.serverId}>
               {i > 0 ? " " : null}
               <span className="domains-server-token">
-                <code>{s.serverName}</code>
+                <code>
+                  <RefLink kind="server" id={s.serverId} look="plain">
+                    {s.serverName}
+                  </RefLink>
+                </code>
                 {i < row.domain.servers.length - 1 ? "," : null}
               </span>
             </Fragment>
