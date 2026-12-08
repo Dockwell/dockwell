@@ -212,6 +212,10 @@ func (e *fakeEngine) leave(id string) {
 type portAgentCase struct {
 	Desired     *agentv1.MeshDesired
 	Socket, Dir string
+	// Whole runs the agent's mesh whole, as it runs on a server: its WireGuard,
+	// rules and resolver from Apply, kept by Maintain, with Docker's events and
+	// the checks it makes on its own.
+	Whole bool
 }
 
 // TestMeshPortPathAgentHelper is an agent's port paths in a server's namespace:
@@ -229,23 +233,39 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 	ctx := t.Context()
 	say := func(format string, args ...any) { fmt.Printf(portAgentPrefix+format+"\n", args...) }
 	m := &Manager{Dir: c.Dir, Docker: docker.New(c.Socket), Tools: &hosttool.Runner{}, portKick: make(chan struct{}, 1)}
-	m.desired, m.running = c.Desired, true
-	for _, rule := range meshGuardRules() {
-		if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
-			t.Fatal(err)
-		}
-	}
 	none := []netip.AddrPort{}
 	m.dns.upstreams.Store(&none)
-	m.mu.Lock()
-	err := m.refreshDNS(ctx)
-	m.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	kick := m.portKick
+	if c.Whole {
+		if err := m.Apply(ctx, c.Desired); err != nil {
+			t.Fatal(err)
+		}
+		m.mu.Lock()
+		err := m.refreshDNS(ctx)
+		m.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go m.Maintain(ctx)
+		// Maintain takes the kicks.
+		kick = nil
+	} else {
+		m.desired, m.running = c.Desired, true
+		for _, rule := range meshGuardRules() {
+			if err := m.setRule(ctx, iptablesLegacy, rule, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.mu.Lock()
+		err := m.refreshDNS(ctx)
+		m.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ask := m.askPorts
+		m.dns.portRead.Store(&ask)
+		go m.watchPorts(ctx)
 	}
-	ask := m.askPorts
-	m.dns.portRead.Store(&ask)
-	go m.watchPorts(ctx)
 	say("ready")
 	lines := make(chan string)
 	go func() {
@@ -259,7 +279,7 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-m.portKick:
+		case <-kick:
 			m.readPorts(ctx, "")
 			m.checkPorts(ctx)
 		case line, ok := <-lines:
@@ -271,6 +291,11 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 				err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules)
 				m.mu.Unlock()
 				say("done %v", err)
+			case strings.HasPrefix(line, "dns "):
+				// The resolver a container on this network is given.
+				req := &docker.CreateRequest{HostConfig: docker.HostConfig{NetworkMode: strings.TrimPrefix(line, "dns ")}}
+				err := m.ConfigureDNS(ctx, req)
+				say("dns %s %v", strings.Join(req.HostConfig.DNS, ","), err)
 			case line == "check":
 				m.checkPorts(ctx)
 				m.mu.Lock()
@@ -294,24 +319,31 @@ type portAgent struct {
 
 func (f *bindingFixture) startAgent(server string, c portAgentCase) *portAgent {
 	f.t.Helper()
+	return startPortAgent(f.t, server, []string{"ip", "netns", "exec", f.ns[server]}, f.exe, c)
+}
+
+// startPortAgent runs the agent helper through enter, a command that runs what
+// follows it in a server's network namespace.
+func startPortAgent(t *testing.T, server string, enter []string, exe string, c portAgentCase) *portAgent {
+	t.Helper()
 	raw, err := json.Marshal(c)
 	if err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(f.t.Context())
-	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", f.ns[server], f.exe, "-test.run=^TestMeshPortPathAgentHelper$")
+	ctx, cancel := context.WithCancel(t.Context())
+	cmd := exec.CommandContext(ctx, enter[0], append(enter[1:], exe, "-test.run=^TestMeshPortPathAgentHelper$")...)
 	cmd.Env = append(os.Environ(), "DOCKWELL_PORT_AGENT="+string(raw), "GORACE=atexit_sleep_ms=0")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
 	a := &portAgent{cmd: cmd, in: bufio.NewWriter(stdin), lines: make(chan string, 8), stop: cancel, pipe: stdin}
 	go func() {
@@ -324,9 +356,9 @@ func (f *bindingFixture) startAgent(server string, c portAgentCase) *portAgent {
 		}
 		close(a.lines)
 	}()
-	f.t.Cleanup(a.kill)
-	if got := a.next(f.t); got != "ready" {
-		f.t.Fatalf("the agent on %s said %q", server, got)
+	t.Cleanup(a.kill)
+	if got := a.next(t); got != "ready" {
+		t.Fatalf("the agent on %s said %q", server, got)
 	}
 	return a
 }
