@@ -22,15 +22,42 @@ type streamManager interface {
 }
 
 type streamSampler interface {
-	sampleReport(context.Context, bool) *agentv1.MeshReport
+	sampleReport(context.Context, sampleEcho) *agentv1.MeshReport
 	attachPathReports(*agentv1.MeshReport)
 }
 
+// sampleEcho says whether a health sample sends inner echoes, and whether
+// the other end may be sampling at the same moment.
+type sampleEcho uint8
+
+const (
+	// noEcho reads WireGuard without echoes, as a fallback's report does.
+	noEcho sampleEcho = iota
+	// echoOwn echoes on this agent's own clock: the stream's start and its
+	// 4 s and 15 s ticks.
+	echoOwn
+	// echoInStep echoes after a policy push or any change signal. A policy
+	// push reaches both ends at once, and so does a probe's change signal: a
+	// result here and its receipt there. Local change signals, such as a
+	// Docker network created or removed, the DNS probe's verdict, a repair
+	// or a shadow proof's progress, hold the same way. Its first echoes to a
+	// peer without a session may be held (#1086).
+	echoInStep
+)
+
 // RunStream applies policies and reports health for one authenticated stream.
 func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, desired <-chan *agentv1.MeshDesired, send func(*agentv1.MeshReport) error) error {
-	sample := time.NewTicker(15 * time.Second)
+	return runStream(ctx, manager, log, desired, send, 15*time.Second, fleet.PathEchoInterval)
+}
+
+// runStream is RunStream with its two sample intervals, which a test
+// shortens: every, and pathEvery for sized peers with an endpoint.
+func runStream(ctx context.Context, manager streamManager, log *slog.Logger, desired <-chan *agentv1.MeshDesired, send func(*agentv1.MeshReport) error,
+	every, pathEvery time.Duration,
+) error {
+	sample := time.NewTicker(every)
 	defer sample.Stop()
-	pathSample := time.NewTicker(fleet.PathEchoInterval)
+	pathSample := time.NewTicker(pathEvery)
 	defer pathSample.Stop()
 	var changed <-chan struct{}
 	if source, ok := manager.(interface{ Changed() <-chan struct{} }); ok {
@@ -52,9 +79,9 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 		}
 	}()
 	sampler, canSample := manager.(streamSampler)
-	readSample := manager.Report
+	readSample := func(work context.Context, _ sampleEcho) *agentv1.MeshReport { return manager.Report(work) }
 	if canSample {
-		readSample = func(work context.Context) *agentv1.MeshReport { return sampler.sampleReport(work, true) }
+		readSample = sampler.sampleReport
 	}
 	var sent time.Time
 	report := func(now *agentv1.MeshReport, force bool) error {
@@ -74,13 +101,13 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 	var sampled <-chan *agentv1.MeshReport
 	var cancelSample context.CancelFunc
 	var forceSample bool
-	startSample := func(force bool) {
+	startSample := func(force bool, echo sampleEcho) {
 		work, cancel := context.WithCancel(ctx)
 		result := make(chan *agentv1.MeshReport, 1)
 		sampled, cancelSample, forceSample = result, cancel, force
 		go func() {
 			defer cancel()
-			result <- readSample(work)
+			result <- readSample(work, echo)
 		}()
 	}
 	stopSample := func() {
@@ -95,7 +122,7 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 		return report(next, forceSample)
 	}
 	defer stopSample()
-	startSample(true)
+	startSample(true, echoOwn)
 	for {
 		var updates <-chan struct{}
 		var ticks, pathTicks <-chan time.Time
@@ -167,26 +194,26 @@ func RunStream(ctx context.Context, manager streamManager, log *slog.Logger, des
 			if fallback && canSample {
 				// Send the prepared digest or the verdict after restoration
 				// without starting another echo on the failed path.
-				if err := report(sampler.sampleReport(ctx, false), true); err != nil {
+				if err := report(sampler.sampleReport(ctx, noEcho), true); err != nil {
 					return err
 				}
 			} else {
-				startSample(true)
+				startSample(true, echoInStep)
 			}
 		case <-updates:
-			startSample(false)
+			startSample(false, echoInStep)
 		case <-pathTicks:
 			if !slices.ContainsFunc(policy.GetPeers(), func(peer *agentv1.MeshPeer) bool {
 				return peer.GetEndpoint() != "" && peer.GetRouteMtu() != 0
 			}) {
 				continue
 			}
-			startSample(true) // Consecutive liveness misses can have identical reports.
+			startSample(true, echoOwn) // Consecutive liveness misses can have identical reports.
 		case <-ticks:
 			// The controller needs consecutive samples during the rollback window,
 			// even when each sample reports the same failure.
 			lease := policy.GetPathLease()
-			startSample(lease.GetId() == "" && lease.GetExpiresUnix() > time.Now().Unix())
+			startSample(lease.GetId() == "" && lease.GetExpiresUnix() > time.Now().Unix(), echoOwn)
 		}
 	}
 }

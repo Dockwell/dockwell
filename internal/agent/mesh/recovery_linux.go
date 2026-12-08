@@ -867,7 +867,8 @@ func (m *Manager) selfRestore(lease *agentv1.MeshPathLease, settled *agentv1.Mes
 			m.logShadow("can't read WireGuard to confirm an automatic return", "error", err)
 			return nil
 		}
-		probePeerEchoes(settled, rows, true)
+		// Both ends' leases end together, so the other end may echo now too.
+		exchangePeerEchoes(context.Background(), settled, rows, true, m.firstEchoHold(echoInStep))
 		return rows
 	}
 	out, restored := restoreAfterMisses(lease, settled, sample, func() { time.Sleep(time.Second) })

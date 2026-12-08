@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -32,7 +33,23 @@ func probePeerEchoes(desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake
 	probePeerEchoesContext(context.Background(), desired, rows, full)
 }
 
+// probePeerEchoesContext sends every echo at once. It suits an echo on this
+// agent's own clock, which the other end isn't likely to be sending at the
+// same moment.
 func probePeerEchoesContext(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool) {
+	exchangePeerEchoes(ctx, desired, rows, full, nil)
+}
+
+// probePeerEchoesHolding is for an echo the other end may be sending at the
+// same moment, after an event both see: it holds the echoes holdsFirstEcho
+// names (#1086). keySet is when this agent last gave the interface a new
+// private key.
+func probePeerEchoesHolding(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool, keySet time.Time) {
+	exchangePeerEchoes(ctx, desired, rows, full, &keySet)
+}
+
+// exchangePeerEchoes holds the first echoes when keySet isn't nil.
+func exchangePeerEchoes(ctx context.Context, desired *agentv1.MeshDesired, rows []*agentv1.MeshHandshake, full bool, keySet *time.Time) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -71,25 +88,28 @@ func probePeerEchoesContext(ctx context.Context, desired *agentv1.MeshDesired, r
 	}
 	relayBefore := relayProbeEndpoint(c, desired)
 	// Both sizes use independent nonces and share one deadline and endpoint
-	// observation. A dead path costs one timeout for both checks.
-	deadline := time.Now().Add(900 * time.Millisecond)
-	smallPassed := make(map[netip.Addr]bool, len(small))
-	fullPassed := make(map[netip.Addr]bool, len(ceilings))
-	var fullDone chan struct{}
-	if len(ceilings) != 0 {
-		fullDone = make(chan struct{})
-		go func() {
-			probeEchoesContext(ctx, local.Addr(), deadline, ceilings, func(ip netip.Addr) { fullPassed[ip] = true })
-			close(fullDone)
-		}()
+	// observation. A dead path costs one timeout for both checks. Echoes this
+	// end holds until the other end has started the tunnel (#1086) go out
+	// together after the hold, with their own deadline.
+	now := time.Now()
+	later := now
+	var held map[netip.Addr]bool
+	if keySet != nil {
+		held = heldEchoes(before, desired.GetPeers(), index, now, *keySet)
 	}
-	probeEchoesContext(ctx, local.Addr(), deadline, small, func(ip netip.Addr) { smallPassed[ip] = true })
-	if fullDone != nil {
-		<-fullDone
+	if len(held) != 0 {
+		later = now.Add(firstEchoDelay())
 	}
+	smallGroups, fullGroups := splitEchoes(small, held, now, later), splitEchoes(ceilings, held, now, later)
+	var wg sync.WaitGroup
+	for _, group := range slices.Concat(smallGroups, fullGroups) {
+		wg.Go(func() { group.run(ctx, local.Addr()) })
+	}
+	wg.Wait()
 	if ctx.Err() != nil {
 		return
 	}
+	smallPassed, fullPassed := passedIn(smallGroups), passedIn(fullGroups)
 	after, err := c.Device(fleet.Interface)
 	if err != nil {
 		return
@@ -125,6 +145,21 @@ func relayProbeEndpoint(c *wgctrl.Client, desired *agentv1.MeshDesired) string {
 		}
 	}
 	return ""
+}
+
+// run sends the group's echoes at its time, unless ctx ends first, and
+// waits for their replies until echoTimeout after it.
+func (g *echoGroup) run(ctx context.Context, local netip.Addr) {
+	if wait := time.Until(g.at); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
+	probeEchoesContext(ctx, local, g.at.Add(echoTimeout), g.sizes, func(ip netip.Addr) { g.passed[ip] = true })
 }
 
 // probeEchoes requires an exact, nonce-bound reply at the requested IP size.

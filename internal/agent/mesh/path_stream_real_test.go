@@ -59,7 +59,7 @@ type pathStreamAgent struct {
 	sampled time.Time
 }
 
-func (a *pathStreamAgent) sampleReport(ctx context.Context, echo bool) *agentv1.MeshReport {
+func (a *pathStreamAgent) sampleReport(ctx context.Context, echo sampleEcho) *agentv1.MeshReport {
 	report := a.Manager.sampleReport(ctx, echo)
 	// RunStream joins the sample before it sends the report. Timestamp the
 	// completed kernel read in the namespace, before encoding or delivery.
