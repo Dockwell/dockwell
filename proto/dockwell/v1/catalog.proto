@@ -610,6 +610,11 @@ message CatalogNeedOption {
   string upgrade_install = 42;
   uint32 upgrade_release = 43;
   string upgrade_app = 44;
+  // Where why is that a third-party catalog manages this single-service database,
+  // its catalog's name and repository, for the panel's translated reason.
+  string blocking_catalog = 45;
+  // An existing database installed on its own from Dockwell's catalog.
+  bool own_catalog_database = 46;
   // A connection that meets it, by name, as choice names it ("connection:<name>"),
   // and what the panel calls it, such as "Cloudflare R2 · outline-uploads": one the
   // app's project may use, of the need's kind (ADR 0099). Below an admin, a

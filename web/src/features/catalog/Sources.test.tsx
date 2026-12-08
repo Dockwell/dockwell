@@ -210,7 +210,7 @@ describe("Catalog sources", () => {
     // Its own buttons, not a second set in the header.
     expect(screen.getAllByRole("button", { name: "Add another source" })).toHaveLength(1);
     await expectAccessible(container);
-    await user.click(within(empty).getByRole("button", { name: "Add Dockwell's catalog" }));
+    await user.click(within(empty).getByRole("button", { name: "Add Dockwell's own catalog" }));
     await waitFor(() => expect(asked).toBeDefined());
     expect(asked).toMatchObject({
       name: "dockwell",
@@ -220,6 +220,29 @@ describe("Catalog sources", () => {
       commit: "",
     });
     expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+  });
+
+  it("adds Dockwell's own catalog under a free name when a different source is called dockwell", async () => {
+    const user = userEvent.setup();
+    let asked: SetCatalogSourceRequest | undefined;
+    const store = create(CatalogSourceInfoSchema, { ...community, name: "dockwell" });
+    renderAt(
+      "/catalog/sources#add-dockwell-catalog",
+      api({
+        listCatalogSources: () => ({ sources: [store] }),
+        setCatalogSource: (req) => {
+          asked = req;
+          return { change: planned(["catalog_source_follows", ["refs/heads/main"]]) };
+        },
+      }),
+    );
+    const add = await screen.findByRole("button", { name: "Add Dockwell's own catalog" });
+    expect(add).toHaveAttribute("id", "add-dockwell-catalog");
+    await user.click(add);
+    await waitFor(() =>
+      expect(asked).toMatchObject({ repository: "https://github.com/Dockwell/catalog", path: "entries" }),
+    );
+    expect(asked?.name).not.toBe("dockwell");
   });
 
   it("opens the form for another repository from the empty state", async () => {

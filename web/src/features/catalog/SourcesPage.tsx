@@ -155,8 +155,8 @@ export function SourcesPage({ search, onSearch }: ListRouteProps) {
             title={<Trans>No sources to install from</Trans>}
             action={
               <>
-                <Button variant="primary" size="lg" icon="plus" {...set.off} onClick={addOwn}>
-                  <Trans>Add Dockwell's catalog</Trans>
+                <Button id="add-dockwell-catalog" variant="primary" size="lg" icon="plus" {...set.off} onClick={addOwn}>
+                  <Trans>Add Dockwell's own catalog</Trans>
                 </Button>
                 <Button size="lg" icon="plus" {...set.off} onClick={() => setEditing({})}>
                   <Trans>Add another source</Trans>
@@ -172,6 +172,11 @@ export function SourcesPage({ search, onSearch }: ListRouteProps) {
         </>
       ) : (
         <>
+          {!list.some((source) => source.own) ? (
+            <Button id="add-dockwell-catalog" icon="plus" {...set.off} onClick={addOwn}>
+              <Trans>Add Dockwell's own catalog</Trans>
+            </Button>
+          ) : null}
           <StoreGallery sources={list} off={set.off} />
           <section className="sources-list" aria-labelledby="sources-list-heading">
             <h2 id="sources-list-heading" className="sources-list-heading">

@@ -142,6 +142,7 @@ type placed struct {
 	db      *dockwellv1.Database
 	ref     resource.Ref
 	servers []store.Server
+	pin     *resourcev1.CatalogPin
 	// made is what Dockwell last changed of it: its service's revision, and each of
 	// its users' revisions. A reading kept from before a change is no reading of it.
 	made string
@@ -847,7 +848,7 @@ func (h *Handler) list(ctx context.Context) ([]*placed, error) {
 		for i := range services {
 			inScope[services[i].Scope] = append(inScope[services[i].Scope], services[i].Name)
 		}
-		entries := map[string]string{}
+		pins := map[string]*resourcev1.CatalogPin{}
 		for i := range services {
 			r := &services[i]
 			if unreadable[i] != nil {
@@ -889,16 +890,16 @@ func (h *Handler) list(ctx context.Context) ([]*placed, error) {
 					return err
 				}
 			}
-			entry, ok := entries[r.Scope]
+			pin, ok := pins[r.Scope]
 			if !ok {
-				if entry, err = catalogEntry(ctx, tx, r.Scope); err != nil {
+				if pin, err = catalogPin(ctx, tx, r.Scope); err != nil {
 					return err
 				}
-				entries[r.Scope] = entry
+				pins[r.Scope] = pin
 			}
-			db.CatalogEntry = entry
+			db.CatalogEntry = pin.GetEntry()
 			p := &placed{
-				db: db, ref: resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}, made: strconv.Itoa(r.Revision),
+				db: db, ref: resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}, made: strconv.Itoa(r.Revision), pin: pin,
 				firstUser: firstUserOf(f.Engine, svc.GetApp().GetEnv()), unguarded: f.Unguarded, unprefixed: unprefixed[r.Scope+"/"+r.Name], prefixed: prefixed[r.Scope+"/"+r.Name],
 				spec: svc, revision: r.Revision,
 			}
@@ -919,29 +920,28 @@ func (h *Handler) list(ctx context.Context) ([]*placed, error) {
 	return out, err
 }
 
-// catalogEntry is the catalog entry an environment's project was installed from,
-// or "".
-func catalogEntry(ctx context.Context, tx *store.Tx, environment string) (string, error) {
+// catalogPin is the catalog install's pin for the environment's project, or nil.
+func catalogPin(ctx context.Context, tx *store.Tx, environment string) (*resourcev1.CatalogPin, error) {
 	env, err := tx.GetResourceByID(ctx, environment)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	project, err := tx.GetResourceByID(ctx, env.Scope)
 	if errors.Is(err, store.ErrNotFound) || err == nil && project.Spec == nil {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	// A project is never sealed (ADR 0022).
 	spec := &resourcev1.Project{}
 	if err := proto.Unmarshal(project.Spec, spec); err != nil {
-		return "", fmt.Errorf("can't read the project %s: %w", project.Name, err)
+		return nil, fmt.Errorf("can't read the project %s: %w", project.Name, err)
 	}
-	return spec.GetCatalog().GetEntry(), nil
+	return spec.GetCatalog(), nil
 }
 
 // complete adds what's not in the store: each database's newest backups, and what

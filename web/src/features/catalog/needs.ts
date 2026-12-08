@@ -25,12 +25,15 @@ const ENGINE_ENTRIES: Partial<Record<Engine, string>> = {
   [Engine.MARIADB]: "mariadb",
   [Engine.REDIS]: "redis",
   [Engine.VALKEY]: "valkey",
-  [Engine.MONGODB]: "mongodb",
+  [Engine.MONGODB]: "mongo",
   [Engine.CLICKHOUSE]: "clickhouse",
 };
 
 /** The catalog's entries for every engine, which a need may be met from. */
 export const ENGINE_ENTRY_IDS: readonly string[] = Object.values(ENGINE_ENTRIES);
+
+/** The entry ID Dockwell's catalog uses for this engine. */
+export const engineEntryId = (engine: Engine) => ENGINE_ENTRIES[engine];
 
 /**
  * The catalog's entries for the engines a need takes, of those the catalog has, in the

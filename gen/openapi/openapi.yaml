@@ -16438,6 +16438,15 @@ components:
                     format: uint32
                 upgradeApp:
                     type: string
+                blockingCatalog:
+                    type: string
+                    description: |-
+                        Where why is that a third-party catalog manages this single-service database,
+                         its catalog's name and repository, for the panel's translated reason.
+                ownCatalogDatabase:
+                    type: boolean
+                    description: An existing database installed on its own from Dockwell's
+                        catalog.
                 connection:
                     type: string
                     description: |-

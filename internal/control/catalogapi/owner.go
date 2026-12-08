@@ -160,7 +160,7 @@ func (h *Handler) OwnerRun(ctx context.Context, environment string) (*resourcev1
 	if pin == nil || owner == nil {
 		return nil, nil, nil, fmt.Errorf("%w: this environment has no catalog install whose owner Dockwell makes", store.ErrNotFound)
 	}
-	entry, known := s.entryFor(pin)
+	entry, _, known := s.entryFor(pin)
 	if !known || entry.GetRelease() != pin.GetRelease() {
 		return nil, nil, nil, fmt.Errorf("%w: its catalog no longer has release %d of %s, whose steps make its owner. Upgrade it, then try again", ErrNoRelease, pin.GetRelease(), pin.GetEntry())
 	}
@@ -422,7 +422,7 @@ func (h *Handler) SetCatalogOwnerEmail(ctx context.Context, req *connect.Request
 	}
 	spec := proto.CloneOf(o.spec)
 	spec.Email = email
-	if entry, known := s.entryFor(install.GetPin()); known {
+	if entry, _, known := s.entryFor(install.GetPin()); known {
 		if eo := entry.GetOwner(); eo.GetUserInput() != "" && spec.GetUser() == "" {
 			spec.User = userFrom(email, eo.GetUserPattern())
 		}

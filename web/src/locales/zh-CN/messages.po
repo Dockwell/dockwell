@@ -11515,6 +11515,9 @@ msgstr "已有名为 {name} 的项目"
 msgid "A project named {name} was here before, and its data may come back"
 msgstr "之前有过名为 {name} 的项目，它的数据可能会回来"
 
+msgid "Add Dockwell's own catalog"
+msgstr "添加 Dockwell 自带的应用目录"
+
 msgid "Add server"
 msgstr "添加服务器"
 
@@ -11537,6 +11540,12 @@ msgstr "返回 {app}"
 
 msgid "Change {what}"
 msgstr "更改{what}"
+
+msgid "Check Dockwell's own catalog"
+msgstr "检查 Dockwell 自带的应用目录"
+
+msgid "Choose a database from Dockwell's own catalog."
+msgstr "请选择 Dockwell 自带的应用目录中的数据库。"
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "选择它的 {unmetWord} 后即可审查计划"
@@ -11584,6 +11593,9 @@ msgstr "隐藏 {label}"
 
 msgid "In {low} to {high}, which the server lends to outgoing connections, so one may hold it as the app starts"
 msgstr "在 {low} 到 {high} 之间，服务器会把这些端口借给出站连接，应用启动时可能已被占用"
+
+msgid "Install {engine}"
+msgstr "安装 {engine}"
 
 msgid "Its apps can read and change each other's data"
 msgstr "其上的应用可以读取和修改彼此的数据"
@@ -11667,6 +11679,9 @@ msgstr "此应用只能在 {archList} 上运行，而 {onlyName} 是 {onlyUnfit}
 
 msgid "Upgrade {upgraded}"
 msgstr "升级 {upgraded}"
+
+msgid "Upgrades from the catalog {source} can change this database."
+msgstr "来自 {source} 应用目录的升级可能会改动此数据库。"
 
 msgid "Use a generated {label}"
 msgstr "改用生成的 {label}"
@@ -12150,9 +12165,6 @@ msgstr "{left, plural, other {未收录的 # 个文件及原因}}"
 
 msgid "A source is already named {name}. Use another name."
 msgstr "已有名为 {name} 的来源。请换一个名称。"
-
-msgid "Add Dockwell's catalog"
-msgstr "添加 Dockwell 的目录"
 
 msgid "Add a source"
 msgstr "添加来源"

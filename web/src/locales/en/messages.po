@@ -11515,6 +11515,9 @@ msgstr "A project named {name} is here already"
 msgid "A project named {name} was here before, and its data may come back"
 msgstr "A project named {name} was here before, and its data may come back"
 
+msgid "Add Dockwell's own catalog"
+msgstr "Add Dockwell's own catalog"
+
 msgid "Add server"
 msgstr "Add server"
 
@@ -11537,6 +11540,12 @@ msgstr "Back to {app}"
 
 msgid "Change {what}"
 msgstr "Change {what}"
+
+msgid "Check Dockwell's own catalog"
+msgstr "Check Dockwell's own catalog"
+
+msgid "Choose a database from Dockwell's own catalog."
+msgstr "Choose a database from Dockwell's own catalog."
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "Choose its {unmetWord} to review the plan"
@@ -11584,6 +11593,9 @@ msgstr "Hide {label}"
 
 msgid "In {low} to {high}, which the server lends to outgoing connections, so one may hold it as the app starts"
 msgstr "In {low} to {high}, which the server lends to outgoing connections, so one may hold it as the app starts"
+
+msgid "Install {engine}"
+msgstr "Install {engine}"
 
 msgid "Its apps can read and change each other's data"
 msgstr "Its apps can read and change each other's data"
@@ -11667,6 +11679,9 @@ msgstr "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 
 msgid "Upgrade {upgraded}"
 msgstr "Upgrade {upgraded}"
+
+msgid "Upgrades from the catalog {source} can change this database."
+msgstr "Upgrades from the catalog {source} can change this database."
 
 msgid "Use a generated {label}"
 msgstr "Use a generated {label}"
@@ -12150,9 +12165,6 @@ msgstr "{left, plural, one {# file left out, and why} other {# files left out, a
 
 msgid "A source is already named {name}. Use another name."
 msgstr "A source is already named {name}. Use another name."
-
-msgid "Add Dockwell's catalog"
-msgstr "Add Dockwell's catalog"
 
 msgid "Add a source"
 msgstr "Add a source"

@@ -110,7 +110,7 @@ func (h *Handler) upgradesThatRun(ctx context.Context, s sourced, options []*doc
 			if i < 0 {
 				continue
 			}
-			release, ok := s.entryFor(installs[i].GetPin())
+			release, _, ok := s.entryFor(installs[i].GetPin())
 			if !ok || release.GetRelease() != o.GetUpgradeRelease() {
 				continue
 			}

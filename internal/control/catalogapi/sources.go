@@ -963,8 +963,7 @@ func order(list []stored) {
 // Dockwell's format, whatever its name, and whether it follows main or stands at a
 // commit.
 func isOwn(spec *resourcev1.CatalogSource) bool {
-	repo := strings.TrimSuffix(strings.TrimSuffix(spec.GetRepository(), "/"), ".git")
-	return strings.EqualFold(repo, snapshot.Repository) && spec.GetPath() == snapshot.Path && !converted(spec)
+	return snapshot.IsSource(spec.GetRepository(), spec.GetPath()) && !converted(spec)
 }
 
 // origin is where an entry comes from, as the control plane knows it: a source, at the
@@ -1013,20 +1012,20 @@ type sourced struct {
 	unread map[string]error
 }
 
-// entryFor is the catalog's entry for an install: its ID's, where it comes from the
-// catalog the install came from, or the same app's from that catalog, where another
-// lists it.
-func (s sourced) entryFor(pin *resourcev1.CatalogPin) (*catalogv1.Entry, bool) {
-	e, ok := s.catalog.Entry(pin.GetEntry())
-	if ok && s.origins[pin.GetEntry()].same(pin) {
-		return e, true
+// entryFor returns the entry and origin from the catalog the install came from,
+// even when another catalog lists the entry first.
+func (s sourced) entryFor(pin *resourcev1.CatalogPin) (*catalogv1.Entry, origin, bool) {
+	id := pin.GetEntry()
+	e, ok := s.catalog.Entry(id)
+	if from := s.origins[id]; ok && from.same(pin) {
+		return e, from, true
 	}
-	for _, a := range s.also[pin.GetEntry()] {
+	for _, a := range s.also[id] {
 		if a.from.same(pin) {
-			return a.entry, true
+			return a.entry, a.from, true
 		}
 	}
-	return nil, false
+	return nil, origin{}, false
 }
 
 // alternative is an app's entry in a catalog after the one it's listed from.
@@ -1206,8 +1205,8 @@ func (h *Handler) handsNotes(ctx context.Context, ref resource.Ref, name string,
 		all, err := h.installs(ctx, tx, before)
 		for _, in := range all {
 			pin := in.GetPin()
-			_, was := before.entryFor(pin)
-			_, now := after.entryFor(pin)
+			_, _, was := before.entryFor(pin)
+			_, _, now := after.entryFor(pin)
 			switch {
 			case was && !now:
 				stranded = append(stranded, fmt.Sprintf("%s, from %s", in.GetProject(), originOf(pin).words()))

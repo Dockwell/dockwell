@@ -60,7 +60,7 @@ func (h *Handler) ResetCatalogOwnerPassword(ctx context.Context, req *connect.Re
 	if o.state.Rotation != "" {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("a new password for %s's owner is being set already. Wait for it, then try again", install.GetProject()), "rotating")
 	}
-	entry, known := s.entryFor(install.GetPin())
+	entry, _, known := s.entryFor(install.GetPin())
 	if !known || entry.GetRelease() != install.GetPin().GetRelease() {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			fmt.Errorf("its catalog no longer has release %d of %s, whose steps set a new password. Upgrade it, then try again", install.GetPin().GetRelease(), install.GetPin().GetEntry()), "no_release")
@@ -171,7 +171,7 @@ func (h *Handler) OwnerResetRun(ctx context.Context, environment string) (*resou
 	if pin == nil {
 		return nil, nil, nil, fmt.Errorf("%w: this environment has no catalog install", store.ErrNotFound)
 	}
-	entry, known := s.entryFor(pin)
+	entry, _, known := s.entryFor(pin)
 	if !known || entry.GetRelease() != pin.GetRelease() || len(entry.GetOwner().GetResetSteps()) == 0 {
 		return nil, nil, nil, fmt.Errorf("%w: its catalog no longer has release %d of %s, whose steps set a new password. Upgrade it, then try again", ErrNoRelease, pin.GetRelease(), pin.GetEntry())
 	}
@@ -208,7 +208,7 @@ func (h *Handler) OwnerUnset(ctx context.Context, environment string) (string, [
 	if err != nil || pin == nil {
 		return "", nil, err
 	}
-	entry, known := s.entryFor(pin)
+	entry, _, known := s.entryFor(pin)
 	if !known || entry.GetRelease() != pin.GetRelease() {
 		return "", nil, nil
 	}
