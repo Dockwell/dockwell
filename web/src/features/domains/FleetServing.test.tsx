@@ -23,6 +23,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { activateLocale } from "../../app/i18n";
 import { anApp, ENV } from "../../test/apps";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
@@ -143,6 +144,8 @@ describe("Domains fleet serving view (E4)", () => {
     expect(within(row).getByText("web-1")).toBeVisible();
     expect(within(row).getByText("web-2")).toBeVisible();
     expect(within(row).getByText(/Cloudflare, proxied/)).toBeVisible();
+    // F14: Routes to does not duplicate the serving server names already listed in the Domain cell.
+    expect(row.querySelector(".domains-where")).toBeNull();
 
     // H3: both fleet domains loaded via ONE ListTrafficPaths RPC, zero per-domain GetTrafficPath calls on mount.
     expect(listPaths).toHaveBeenCalledTimes(1);
@@ -156,7 +159,8 @@ describe("Domains fleet serving view (E4)", () => {
     expect(await screen.findByRole("dialog", { name: "Traffic path" })).toBeVisible();
   });
 
-  it("counts REMOTES_CLOSED and partial-serving servers as serving with degraded status and problem count (H2, L2)", async () => {
+  it("counts REMOTES_CLOSED and partial-serving servers as serving with degraded status and non-contradictory healthy count (H2, L2, F14, F15)", async () => {
+    const user = userEvent.setup();
     const path1 = create(TrafficPathSchema, {
       domain: "shop.example.com",
       environmentId: ENV,
@@ -192,16 +196,28 @@ describe("Domains fleet serving view (E4)", () => {
 
     const row = await screen.findByRole("row", { name: /shop\.example\.com/ });
     await within(row).findByText("2 of 2 serving");
+    // F14 + L3 + L5: multiple server issues collapse behind one disclosure carrying the worst status mark,
+    // and aria-controls is only set once the list is mounted.
+    const toggle = within(row).getByRole("button", { name: "2 servers need attention" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).not.toHaveAttribute("aria-controls");
+    expect(toggle.querySelector(".dw-status")).toHaveClass("dw-tone-warning");
+    expect(within(row).queryByText("It can't reach replicas on other servers")).toBeNull();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const controlsId = toggle.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
+    expect(document.getElementById(controlsId as string)).toBeVisible();
     // L2: same words as TrafficPath.tsx on both the row and the Ingress panel.
     expect(within(row).getAllByText("It can't reach replicas on other servers")).toHaveLength(2);
 
     const ingressPanel = screen.getByRole("region", { name: "Ingress" });
     const summaryBadge = within(ingressPanel).getByText("2 of 2 serving").closest(".dw-status");
     expect(summaryBadge).toHaveClass("dw-tone-warning");
-    expect(within(ingressPanel).getByText("2 with problems")).toBeVisible();
+    expect(within(ingressPanel).getByText("0 healthy")).toBeVisible();
     unmount();
 
-    // Also verify a server serving 1 of 2 domains still counts as serving (with degraded panel status and down row glyph).
+    // Also verify a server serving 1 of 2 domains still counts as serving (with degraded panel status and healthy count).
     const pA = create(TrafficPathSchema, {
       domain: "a.example.com",
       environmentId: ENV,
@@ -237,7 +253,7 @@ describe("Domains fleet serving view (E4)", () => {
     const panel2 = await screen.findByRole("region", { name: "Ingress" });
     const badge2 = (await within(panel2).findByText("2 of 2 serving")).closest(".dw-status");
     expect(badge2).toHaveClass("dw-tone-warning");
-    expect(within(panel2).getByText("1 with a problem")).toBeVisible();
+    expect(within(panel2).getByText("1 healthy")).toBeVisible();
     expect(within(panel2).getByText("1 of 2")).toBeVisible();
   });
 
@@ -340,15 +356,24 @@ describe("Domains fleet serving view (E4)", () => {
     expect(within(row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
   });
 
-  it("uses shared awaited words and offers ServerStateFixButton for a down awaited server on row and panel (M1, M4)", async () => {
+  it("uses shared awaited words, counts awaited servers in Ingress, and collapses multi-server row issues (M1, M4, F14, F15)", async () => {
+    const user = userEvent.setup();
     const waiting2 = aServer({ id: "srv_2", name: "web-2", connection: Connection.PENDING });
     const down4 = aServer({ id: "srv_4", name: "web-4", connection: Connection.UNREACHABLE });
+    const degraded5 = aServer({ id: "srv_5", name: "web-5", connection: Connection.CONNECTED });
     const path = create(TrafficPathSchema, {
       domain: "wait.example.com",
       environmentId: ENV,
       mesh: true,
       ingress: [
-        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 1 },
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.6 },
+        {
+          serverId: "srv_5",
+          serverName: "web-5",
+          healthy: true,
+          problem: TrafficProblem.REMOTES_CLOSED,
+          share: 0.4,
+        },
         { serverId: "srv_2", serverName: "web-2", healthy: false, problem: TrafficProblem.WAITING_AGENT },
       ],
       awaiting: [
@@ -358,10 +383,11 @@ describe("Domains fleet serving view (E4)", () => {
     });
 
     renderDomains(
-      [web1, waiting2, web3, down4],
+      [web1, waiting2, web3, down4, degraded5],
       [
         aFleetDomain("wait.example.com", [
           { id: "srv_1", name: "web-1" },
+          { id: "srv_5", name: "web-5" },
           { id: "srv_2", name: "web-2" },
         ]),
       ],
@@ -369,7 +395,14 @@ describe("Domains fleet serving view (E4)", () => {
     );
 
     const row = await screen.findByRole("row", { name: /wait\.example\.com/ });
-    await within(row).findByText("1 of 2 serving");
+    await within(row).findByText("2 of 3 serving");
+
+    // F14 + L3: multiple server issues collapse behind one toggle carrying the worst status (down -> critical);
+    // clicking expands them with all actions.
+    const toggle = within(row).getByRole("button", { name: "4 servers need attention" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle.querySelector(".dw-status")).toHaveClass("dw-tone-critical");
+    await user.click(toggle);
     expect(within(row).getByText("Waiting for its agent")).toBeVisible();
     expect(within(row).getByRole("button", { name: "Copy the start command" })).toBeVisible();
     // M1: exact same awaited wording as TrafficPath.tsx.
@@ -383,8 +416,96 @@ describe("Domains fleet serving view (E4)", () => {
     expect(within(row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
 
     const ingressPanel = screen.getByRole("region", { name: "Ingress" });
+    // F15: 2 of 5 serving · 1 healthy (never "2 of 5 serving 4 with problems") and awaited rows show 0 of 1.
+    expect(within(ingressPanel).getByText("2 of 5 serving")).toBeVisible();
+    expect(within(ingressPanel).getByText("1 healthy")).toBeVisible();
+    expect(ingressPanel).not.toHaveTextContent(/with problems/);
     expect(within(ingressPanel).getByText("Down · added when it's back")).toBeVisible();
     expect(within(ingressPanel).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+    const awaitedRow3 = within(ingressPanel).getByRole("link", { name: "web-3" }).closest("li") as HTMLElement;
+    expect(within(awaitedRow3).getByText("0 of 1")).toBeVisible();
+    const awaitedRow4 = within(ingressPanel).getByRole("link", { name: "web-4" }).closest("li") as HTMLElement;
+    expect(within(awaitedRow4).getByText("0 of 1")).toBeVisible();
+  });
+
+  it("keeps Routes to server names on a fleet domain's second route row on desktop (M2)", async () => {
+    const twoRoutes = create(DomainSchema, {
+      name: "shop.example.com",
+      environmentId: ENV,
+      url: "https://shop.example.com",
+      fleet: true,
+      routes: [
+        { id: "rte_root", name: "root", path: "", service: "web", port: 80 },
+        { id: "rte_api", name: "api", path: "/api", service: "web", port: 80 },
+      ],
+      servers: [
+        create(DomainServerSchema, {
+          serverId: "srv_1",
+          serverName: "web-1",
+          status: create(DomainStatusSchema, { domain: "shop.example.com", certificate: issued }),
+        }),
+        create(DomainServerSchema, {
+          serverId: "srv_2",
+          serverName: "web-2",
+          status: create(DomainStatusSchema, { domain: "shop.example.com", certificate: issued }),
+        }),
+      ],
+    });
+    const path = create(TrafficPathSchema, {
+      domain: "shop.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+        { serverId: "srv_2", serverName: "web-2", healthy: true, share: 0.5 },
+      ],
+    });
+
+    renderDomains([web1, web2, web3], [twoRoutes], { "shop.example.com": path });
+
+    const rootRow = await screen.findByRole("row", { name: /^shop\.example\.com(?!\/api)/ });
+    await within(rootRow).findByText("2 of 2 serving");
+    expect(rootRow.querySelector(".domains-where")).toBeNull();
+
+    const apiRow = screen.getByRole("row", { name: /shop\.example\.com\/api/ });
+    expect(apiRow.querySelector(".domains-where")).toHaveTextContent("web-1, web-2");
+  });
+
+  it("uses one consistent zh-CN wording for local-only private-network-off replicas and healthy server counts (F16, L1)", async () => {
+    await activateLocale("zh-CN");
+    try {
+      const path = create(TrafficPathSchema, {
+        domain: "blog.example.com",
+        environmentId: ENV,
+        mesh: false,
+        ingress: [
+          { serverId: "srv_1", serverName: "web-1", healthy: true, share: 0.5 },
+          {
+            serverId: "srv_2",
+            serverName: "web-2",
+            healthy: true,
+            problem: TrafficProblem.REMOTES_CLOSED,
+            share: 0.5,
+          },
+        ],
+      });
+      renderDomains(
+        [web1, web2],
+        [
+          aFleetDomain("blog.example.com", [
+            { id: "srv_1", name: "web-1" },
+            { id: "srv_2", name: "web-2" },
+          ]),
+        ],
+        { "blog.example.com": path },
+      );
+      const row = await screen.findByRole("row", { name: /blog\.example\.com/ });
+      expect(await within(row).findByText("每台服务器只将流量发往自己的副本")).toBeVisible();
+      const ingressPanel = screen.getByRole("region", { name: "入口" });
+      expect(within(ingressPanel).getByText("1 台健康")).toBeVisible();
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("keeps the Ingress panel summed across all fleet domains even when the list is filtered (M5)", async () => {
@@ -581,7 +702,7 @@ describe("Domains fleet serving view (E4)", () => {
     expect(within(row).getByText(/Down · Last heard/)).toBeVisible();
     expect(within(row).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
     expect(within(ingressPanel).getByText("1 of 2 serving")).toBeVisible();
-    expect(within(ingressPanel).getByText("1 with a problem")).toBeVisible();
+    expect(within(ingressPanel).getByText("1 of 2 serving").closest(".dw-status")).toHaveClass("dw-tone-warning");
     expect(within(ingressPanel).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
 
     // Debounced refetch runs once after server state changes; since refresh failed, N4 shows the stale notice above the list too.

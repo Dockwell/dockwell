@@ -87,6 +87,29 @@
   min-width: 0;
 }
 
+/* Long server names wrap cleanly instead of clipping in the sheet's columns. */
+.traffic-item > .dw-status {
+  align-items: flex-start;
+  min-width: 0;
+  white-space: normal;
+}
+
+.traffic-item > .dw-status .dw-glyph {
+  flex: none;
+  margin-top: 4px;
+}
+
+.traffic-item > .dw-status .dw-status-label {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.traffic-item > .dw-status .dw-status-meta {
+  flex: none;
+}
+
 .traffic-mono {
   font-family: var(--font-mono);
   font-size: 12px;
@@ -283,6 +306,14 @@ a.traffic-name:hover {
     align-items: center;
     min-width: var(--touch-target);
     min-height: var(--touch-target);
+  }
+
+  .traffic-item > .dw-status {
+    align-items: center;
+  }
+
+  .traffic-item > .dw-status .dw-glyph {
+    margin-top: 0;
   }
 
   /* In a sentence, a name is a word of it, a link in running text: it sets no line's height and

@@ -228,7 +228,7 @@ describe("a server's fleet traffic", () => {
   it("shows the apps whose replicas here a fleet domain reaches, with health, share and problem", async () => {
     open();
     const replicas = await screen.findByRole("region", { name: "Replicas" });
-    expect(within(replicas).getByText("1 of 1 healthy · 1 needs attention")).toBeInTheDocument();
+    expect(within(replicas).getByText("1 of 1 taking traffic · 1 needs attention")).toBeInTheDocument();
     expect(within(replicas).getByRole("link", { name: "shop" })).toHaveAttribute("href", "/apps/svc_1");
     expect(within(replicas).getByText(/^50% of/)).toHaveTextContent("50% of shop.example.com");
     expect(within(replicas).getByText("The replica's fleet address has not answered")).toBeInTheDocument();
@@ -267,7 +267,7 @@ describe("a server's fleet traffic", () => {
     const shop = within(replicas).getByRole("link", { name: "shop" }).closest("li") as HTMLElement;
     expect(within(shop).getByText(/^50% of/)).toHaveTextContent("50% of shop.example.com");
     expect(within(shop).getByText(/^25% of/)).toHaveTextContent("25% of blog.example.com");
-    expect(within(replicas).getByText("1 of 1 healthy · 1 needs attention")).toBeInTheDocument();
+    expect(within(replicas).getByText("1 of 1 taking traffic · 1 needs attention")).toBeInTheDocument();
   });
 
   it("shows a replica that takes no share with its domain and no percentage", async () => {
@@ -304,7 +304,7 @@ describe("a server's fleet traffic", () => {
     // Taking no share, its name and domain keep to one line on a phone, its reason under them (#1049, G7).
     expect(shop).toHaveClass("is-idle");
     expect(api).toHaveClass("is-idle");
-    expect(within(replicas).getByText("0 of 2 healthy")).toBeInTheDocument();
+    expect(within(replicas).getByText("0 of 2 taking traffic")).toBeInTheDocument();
   });
 
   it("shows shared Down and Waiting states on replica rows instead of stopped/unknown or Only this server reaches it (F9)", async () => {
@@ -346,7 +346,7 @@ describe("a server's fleet traffic", () => {
     expect(shopDown.querySelector(".dw-status")).toHaveClass("dw-tone-critical");
     expect(within(shopDown).getByText(/Down · Last heard/)).toBeInTheDocument();
     expect(shopDown).not.toHaveTextContent("Only this server reaches it");
-    expect(within(replicasDown).getByText("0 of 1 healthy")).toBeInTheDocument();
+    expect(within(replicasDown).getByText("0 of 1 taking traffic")).toBeInTheDocument();
     unmount();
 
     const waitingServer = aServer({ id: "srv_2", name: "web-2", connection: Connection.PENDING });
@@ -497,7 +497,7 @@ describe("a server's fleet traffic", () => {
     expect(await screen.findAllByText("This server's agent is too old to check its replicas")).toHaveLength(1);
     // The rows say nothing of it, but count it.
     expect(replicas).not.toHaveTextContent("too old");
-    expect(within(replicas).getByText("2 of 2 healthy · 2 need attention")).toBeInTheDocument();
+    expect(within(replicas).getByText("2 of 2 taking traffic · 2 need attention")).toBeInTheDocument();
     expect(screen.queryByText("Update the agent on web-2 to check its replicas")).not.toBeInTheDocument();
     // Upgrade agent is the page's, in its header and Agent card (#1049's review, L1).
     expect(screen.queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
@@ -574,7 +574,7 @@ describe("a server's fleet traffic", () => {
       );
       // The rows say nothing of it, but count it.
       expect(within(replicas).queryByText(/cgroup v1|What the agent said/)).not.toBeInTheDocument();
-      expect(within(replicas).getByText("2 of 2 healthy · 2 need attention")).toBeInTheDocument();
+      expect(within(replicas).getByText("2 of 2 taking traffic · 2 need attention")).toBeInTheDocument();
     });
 
     it.each([
@@ -751,7 +751,7 @@ describe("a server's fleet traffic", () => {
         expect(screen.queryByRole("button", { name: "Copy the command" })).not.toBeInTheDocument();
         // The rows say nothing of it, but count it.
         expect(within(replicas).queryByText(/fleet range/)).not.toBeInTheDocument();
-        expect(within(replicas).getByText("2 of 2 healthy · 2 need attention")).toBeInTheDocument();
+        expect(within(replicas).getByText("2 of 2 taking traffic · 2 need attention")).toBeInTheDocument();
       });
 
       it.each([
@@ -973,5 +973,80 @@ describe("a server's fleet traffic", () => {
     expect(calls["shop.example.com"]).toBe(before["shop.example.com"]);
     expect(calls["blog.example.com"]).toBe(before["blog.example.com"]);
     expect(screen.queryByText(/more fleet domain/)).not.toBeInTheDocument();
+  });
+
+  it("hides stale shares and counts taking traffic via replicaCanTakeTraffic on blocked or unreachable domains (P1, #1106)", async () => {
+    // Case A: healthy replica on web-2 is NOT taking traffic on api.example.com (remote ingress web-1 on REMOTES_CLOSED)
+    // even with a stale sampled share (35%), so count is 0 of 1 taking traffic and no percentage shows.
+    const blockedApi = {
+      ...apiPath,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 1, problem: TrafficProblem.REMOTES_CLOSED },
+      ],
+      replicas: [
+        apiPath.replicas[0],
+        {
+          service: "api",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.HEALTHY,
+          share: 0.35,
+          reachable: true,
+        },
+      ],
+    };
+    const { unmount } = open({
+      listDomains: () => ({ domains: [fleetDomain("api.example.com", ["srv_1"], "api")] }),
+      listServices: () => ({ services: [anAppOn("svc_3", "api", ["srv_1", "srv_2"])] }),
+      getTrafficPath: () => ({ path: blockedApi as typeof shopPath }),
+    });
+    const replicasBlocked = await screen.findByRole("region", { name: "Replicas" });
+    const apiRow = (await within(replicasBlocked).findByRole("link", { name: "api" })).closest("li") as HTMLElement;
+    expect(within(replicasBlocked).getByText("0 of 1 taking traffic")).toBeInTheDocument();
+    expect(apiRow).toHaveClass("is-idle");
+    expect(apiRow).not.toHaveTextContent("35%");
+    expect(within(apiRow).getByText("Not taking traffic · No ingress server can reach it")).toBeInTheDocument();
+    unmount();
+
+    // Case B: shop replica takes traffic on shop.example.com (local ingress web-2) but NOT on blocked.example.com
+    // (remote ingress web-1 on REMOTES_CLOSED with stale 35% share): shows 50% of shop.example.com and
+    // "Not taking traffic from blocked.example.com · No ingress server can reach it" with no stale 35%.
+    const blockedShop = {
+      domain: "blocked.example.com",
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "web-1", healthy: true, share: 1, problem: TrafficProblem.REMOTES_CLOSED },
+      ],
+      routes: [{ path: "", service: "shop", serviceId: "svc_1", environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "shop",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.HEALTHY,
+          share: 0.35,
+          reachable: true,
+        },
+      ],
+    };
+    open({
+      listDomains: () => ({
+        domains: [
+          fleetDomain("shop.example.com", ["srv_1", "srv_2"], "shop"),
+          fleetDomain("blocked.example.com", ["srv_1"], "shop"),
+        ],
+      }),
+      listServices: () => ({ services: [anAppOn("svc_1", "shop", ["srv_1", "srv_2"])] }),
+      getTrafficPath: (req) => ({
+        path: (req.domain === "blocked.example.com" ? blockedShop : shopPath) as typeof shopPath,
+      }),
+    });
+    const replicasMixed = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicasMixed).findByText(/^50% of/);
+    const shopRow = within(replicasMixed).getByRole("link", { name: "shop" }).closest("li") as HTMLElement;
+    expect(within(replicasMixed).getByText("1 of 1 taking traffic · 1 needs attention")).toBeInTheDocument();
+    expect(shopRow).toHaveTextContent(/50% of shop\.example\.com/);
+    expect(shopRow).not.toHaveTextContent("35%");
+    expect(shopRow).toHaveTextContent(/Not taking traffic from blocked\.example\.com · No ingress server can reach it/);
   });
 });

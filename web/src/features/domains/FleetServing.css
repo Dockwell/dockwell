@@ -10,7 +10,8 @@
   line-height: 18px;
 }
 
-.domains-fleet-line {
+.domains-fleet-line,
+.domains-fleet-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 2px var(--space-2);
@@ -18,10 +19,26 @@
   min-width: 0;
 }
 
+.domains-fleet-servers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  min-width: 0;
+}
+
 .domains-fleet-servers,
-.domains-fleet-entry {
+.domains-fleet-entry,
+.domains-fleet-sep {
   color: var(--ink-muted);
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Keep short server names whole when wrapping between servers; long hostnames still wrap inside the column (F14). */
+.domains-fleet-server {
+  display: inline;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 
@@ -30,11 +47,14 @@
   color: var(--ink);
 }
 
-.domains-fleet-link {
+.domains-fleet-link,
+.domains-fleet-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--link);
   font: inherit;
   font-weight: 500;
   text-decoration: none;
@@ -42,12 +62,33 @@
   cursor: pointer;
 }
 
+.domains-fleet-link {
+  color: var(--link);
+}
+
+.domains-fleet-toggle {
+  align-self: flex-start;
+  color: var(--ink-muted);
+}
+
+.domains-fleet-toggle .dw-status {
+  font-size: inherit;
+  line-height: inherit;
+}
+
 .domains-fleet-link:hover,
 .domains-fleet-link:focus-visible {
   text-decoration: underline;
 }
 
-.domains-fleet-link:focus-visible {
+.domains-fleet-toggle:hover,
+.domains-fleet-toggle:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.domains-fleet-link:focus-visible,
+.domains-fleet-toggle:focus-visible {
   border-radius: var(--radius-xs);
   outline: none;
   box-shadow: var(--focus-ring);
@@ -86,12 +127,33 @@
 }
 
 @media (max-width: 639.98px) {
-  .domains-fleet-link {
-    display: inline-flex;
+  .domains-fleet {
+    gap: var(--space-1);
+  }
+
+  .domains-fleet-line,
+  .domains-fleet-meta {
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .domains-fleet-servers {
     align-items: center;
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .domains-fleet-comma {
+    display: none;
+  }
+
+  .domains-fleet-link,
+  .domains-fleet-toggle {
+    min-width: var(--touch-target);
     min-height: var(--touch-target);
     padding-inline: var(--space-1);
-    margin-block: -10px;
+  }
+
+  .domains-fleet-issues {
+    gap: var(--space-2);
   }
 }
 
@@ -126,9 +188,27 @@
 .domains-ingress-head {
   display: flex;
   gap: var(--space-2);
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   min-width: 0;
+}
+
+.domains-ingress-head .dw-status {
+  align-items: flex-start;
+  min-width: 0;
+  white-space: normal;
+}
+
+.domains-ingress-head .dw-status .dw-glyph {
+  flex: none;
+  margin-top: 4px;
+}
+
+.domains-ingress-head .dw-status .dw-status-label {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 .domains-ingress-name {
@@ -140,6 +220,7 @@
   color: var(--ink-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  line-height: 18px;
 }
 
 .domains-ingress-note {
@@ -157,12 +238,13 @@
 .domains-ingress-summary {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
+  gap: var(--space-1) 6px;
   align-items: center;
   justify-content: flex-end;
 }
 
-.domains-ingress-problems {
+.domains-ingress-sep,
+.domains-ingress-healthy {
   color: var(--ink-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;

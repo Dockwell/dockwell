@@ -68,6 +68,29 @@ export function replicaStatus(h: HealthState): Status {
   }
 }
 
+/**
+ * Whether at least one ingress server on path can actually route requests to replica r (#1049, H4; #1106):
+ * either r's own server is a healthy live ingress for this domain, or the private network reaches r,
+ * some healthy live ingress isn't on REMOTES_CLOSED, and r has no fleet address problem or outdated agent.
+ */
+export function replicaCanTakeTraffic(
+  path: Pick<Path, "mesh" | "ingress">,
+  r: TrafficReplica,
+  isLive: (serverId: string) => boolean,
+): boolean {
+  if (r.draining || replicaStatus(r.health) !== "healthy" || !isLive(r.serverId)) return false;
+  const liveIngress = (i: TrafficIngress) =>
+    i.healthy &&
+    isLive(i.serverId) &&
+    i.problem !== TrafficProblem.OFFLINE &&
+    i.problem !== TrafficProblem.WAITING_AGENT;
+  if (path.ingress.some((i) => i.serverId === r.serverId && liveIngress(i))) return true;
+  if (!path.mesh || !r.reachable || r.fleetAddressProblem || r.agentOutdated) return false;
+  return path.ingress.some(
+    (i) => i.serverId !== r.serverId && liveIngress(i) && i.problem !== TrafficProblem.REMOTES_CLOSED,
+  );
+}
+
 /** A bar as wide as a share, which the number beside it says for screen readers. */
 export function Share({ share }: { share: number }) {
   return (
@@ -158,10 +181,10 @@ export function TrafficPathView({ path }: { path: Path }) {
   const { t } = useLingui();
   const entry = path.entry;
   const isLive = useLiveServerCheck();
-  const serving = path.ingress.filter((i) => i.healthy).length;
-  const replicasHealthy = path.replicas.filter(
-    (r) => isLive(r.serverId) && !r.draining && replicaStatus(r.health) === "healthy",
-  ).length;
+  const ingressLookOf = useIngressLook();
+  const serving = path.ingress.filter((i) => ingressLookOf(i).serving).length;
+  const taking = path.replicas.filter((r) => replicaCanTakeTraffic(path, r, isLive)).length;
+  const total = path.replicas.length;
   // What each replica's server says it should check: a problem's words come from the agent,
   // so the line counts them as needing attention, not as one known state.
   const attention = path.replicas.filter((r) => r.fleetAddressProblem).length;
@@ -284,7 +307,7 @@ export function TrafficPathView({ path }: { path: Path }) {
           </h3>
           <p className="traffic-step-sub">
             {[
-              t`${replicasHealthy} of ${path.replicas.length} healthy`,
+              t`${taking} of ${total} taking traffic`,
               attention > 0 ? plural(attention, { one: "# needs attention", other: "# need attention" }) : "",
             ]
               .filter(Boolean)
@@ -313,8 +336,8 @@ export function TrafficPathView({ path }: { path: Path }) {
                       {replicas.map((r) => (
                         <ReplicaRow
                           key={`${r.service}@${r.serverId}`}
+                          path={path}
                           replica={r}
-                          mesh={path.mesh}
                           serviceId={site ? undefined : route?.serviceId}
                         />
                       ))}
@@ -328,8 +351,8 @@ export function TrafficPathView({ path }: { path: Path }) {
               {path.replicas.map((r) => (
                 <ReplicaRow
                   key={`${r.service}@${r.serverId}`}
+                  path={path}
                   replica={r}
-                  mesh={path.mesh}
                   serviceId={path.routes.find((route) => route.service === r.service)?.serviceId}
                 />
               ))}
@@ -508,6 +531,8 @@ export function Problem({ children }: { children: ReactNode }) {
 /** How an ingress server stands for a fleet domain: its badge's state, and why, in words, where it isn't plain serving. */
 export interface IngressLook {
   status: Status;
+  /** Whether this server is live and serving the domain (including on REMOTES_CLOSED). */
+  serving: boolean;
   /** Why it isn't serving, or serves only from its own replicas. Empty while it serves. */
   reason: string;
   /** Its agent is too old to serve the domain, so upgrading that agent is the fix. */
@@ -536,7 +561,7 @@ export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingr
     // The fleet's own word for the server where it knows it; the control plane's otherwise, from before it said waiting.
     const state = away
       ? stateOf(
-          known && known.connection !== Connection.CONNECTED
+          known && serverStateKind(known.connection) !== "live"
             ? known
             : {
                 name: i.serverName,
@@ -547,6 +572,7 @@ export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingr
     if (state) {
       return {
         status: state.status,
+        serving: false,
         reason: state.heard ? `${state.word} · ${state.heard}` : state.word,
         oldAgent: false,
         fix: state.fix,
@@ -573,7 +599,7 @@ export function useIngressLook({ here = false }: { here?: boolean } = {}): (ingr
       }
     })();
     const status: Status = i.healthy ? (i.problem === TrafficProblem.REMOTES_CLOSED ? "degraded" : "healthy") : "down";
-    return { status, reason, oldAgent: i.problem === TrafficProblem.OLD_AGENT };
+    return { status, serving: i.healthy, reason, oldAgent: i.problem === TrafficProblem.OLD_AGENT };
   };
 }
 
@@ -588,7 +614,7 @@ function IngressRow({ ingress }: { ingress: TrafficIngress }) {
         label={<ServerName id={ingress.serverId} name={ingress.serverName} />}
         meta={ingress.region || undefined}
       />
-      {ingress.healthy ? (
+      {look.serving ? (
         <span className="traffic-meta traffic-share-line">
           <Share share={ingress.share} />
           <span>{t`${percent(ingress.share)} of requests`}</span>
@@ -623,11 +649,14 @@ export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => 
   const { servers } = useFleetView();
   const stateOf = useServerState();
   return (awaited, domain) => {
-    const away = awaited.reason === TrafficAwaitedReason.DOWN || awaited.reason === TrafficAwaitedReason.WAITING_AGENT;
+    // Overlay live WatchServers state on every awaited row so an offline transition shows immediately (F12).
     const known = servers?.find((s) => s.id === awaited.serverId);
+    const liveAway = known !== undefined && serverStateKind(known.connection) !== "live";
+    const away =
+      liveAway || awaited.reason === TrafficAwaitedReason.DOWN || awaited.reason === TrafficAwaitedReason.WAITING_AGENT;
     const state = away
       ? stateOf(
-          known && known.connection !== Connection.CONNECTED
+          known && serverStateKind(known.connection) !== "live"
             ? known
             : {
                 name: awaited.serverName,
@@ -636,20 +665,19 @@ export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => 
               },
         )
       : undefined;
-    const status: Status =
-      awaited.reason === TrafficAwaitedReason.DOWN
-        ? "down"
-        : awaited.reason === TrafficAwaitedReason.WAITING_AGENT
-          ? "stopped"
-          : awaited.reason === TrafficAwaitedReason.READY
-            ? "deploying"
-            : "degraded";
+    if (state) {
+      const when = state.kind === "waiting" ? t`added when it connects` : t`added when it's back`;
+      return {
+        status: state.status,
+        reason: [state.word, state.heard, when].filter(Boolean).join(" · "),
+        oldAgent: false,
+        meshOff: false,
+        fix: state.fix,
+      };
+    }
+    const status: Status = awaited.reason === TrafficAwaitedReason.READY ? "deploying" : "degraded";
     const reason = (() => {
       switch (awaited.reason) {
-        case TrafficAwaitedReason.DOWN:
-          return t`Down · added when it's back`;
-        case TrafficAwaitedReason.WAITING_AGENT:
-          return t`Waiting for its agent · added when it connects`;
         case TrafficAwaitedReason.OLD_AGENT:
           return domain ? t`Back · its agent is too old to serve ${domain}` : t`Back · its agent is too old`;
         case TrafficAwaitedReason.NO_FLEET_ADDRESS:
@@ -667,7 +695,6 @@ export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => 
       reason,
       oldAgent: awaited.reason === TrafficAwaitedReason.OLD_AGENT,
       meshOff: awaited.reason === TrafficAwaitedReason.MESH_OFF,
-      fix: state?.fix,
     };
   };
 }
@@ -735,29 +762,41 @@ function ServerWideRow({
 }
 
 function ReplicaRow({
+  path,
   replica,
-  mesh,
   serviceId,
 }: {
+  path: Path;
   replica: TrafficReplica;
-  mesh: boolean;
   /** Its app, which its fix may be in. */
   serviceId?: string;
 }) {
   const { t } = useLingui();
   const { servers } = useFleetView();
+  const isLive = useLiveServerCheck();
   const stateOf = useServerState();
   const problemOf = useReplicaProblem();
+  const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
+  const sheet = useChangeSheet();
+  const transport = useTransport();
   const known = servers?.find((s) => s.id === replica.serverId);
   const away = known && serverStateKind(known.connection) !== "live" ? stateOf(known) : undefined;
   const problem = away ? undefined : problemOf(replica, { serviceId: serviceId || undefined });
   const status: Status = away ? away.status : replica.draining ? "deploying" : replicaStatus(replica.health);
-  // A share is of requests a replica can take: one that's away, draining, unhealthy or stopped takes none.
-  const serves = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
-  const alone = serves && mesh && !replica.reachable;
+  // Share the same "takes traffic" rule as the app page's Replicas (#1106): a stale sampled share never shows
+  // when the replica cannot actually receive requests from any live ingress server.
+  const takes = !away && replicaCanTakeTraffic(path, replica, isLive);
+  const healthy = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
+  const alone = healthy && path.mesh && !replica.reachable;
+  const unreachableByMesh = healthy && !takes && (!path.mesh || !replica.reachable);
+  const blockedByIngress =
+    healthy && !takes && !unreachableByMesh && !replica.fleetAddressProblem && !replica.agentOutdated;
+  const hasProblem = Boolean(problem || serverWideOf(replica));
+  const canReviewMesh =
+    healthy && !takes && path.mesh && !hasProblem && (alone || unreachableByMesh) && mayMesh.allowed;
   const awayReason = away ? (away.heard ? `${away.word} · ${away.heard}` : away.word) : "";
   const heldOut =
-    !away && !replica.draining && !serves
+    !away && !replica.draining && !healthy
       ? replica.health === HealthState.UNHEALTHY
         ? t`Held out · failing health check`
         : replica.health === HealthState.STARTING
@@ -766,6 +805,8 @@ function ReplicaRow({
             ? t`Not taking traffic · not running`
             : ""
       : "";
+  const planMesh = () =>
+    sheet.open({ kind: "plan", make: () => createClient(ChangeService, transport).planServerMesh({}) });
   return (
     <li className="traffic-item">
       <StatusBadge
@@ -784,19 +825,35 @@ function ReplicaRow({
         </>
       ) : (
         <>
-          {replica.draining || serves || alone || heldOut ? (
+          {replica.draining || takes || healthy || heldOut ? (
             <span className="traffic-meta traffic-share-line">
               {replica.draining ? (
                 <span>{t`Draining`}</span>
-              ) : serves ? (
+              ) : takes ? (
                 <>
                   <Share share={replica.share} />
                   <span>{t`${percent(replica.share)} of requests`}</span>
+                  {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
+                </>
+              ) : healthy ? (
+                <>
+                  <span>{t`Not taking traffic`}</span>
+                  {alone || unreachableByMesh ? (
+                    <span>{t`Its own server alone reaches it`}</span>
+                  ) : blockedByIngress ? (
+                    <span>{t`No ingress server can reach it`}</span>
+                  ) : null}
                 </>
               ) : heldOut ? (
                 <span>{heldOut}</span>
               ) : null}
-              {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
+            </span>
+          ) : null}
+          {canReviewMesh ? (
+            <span className="traffic-actions">
+              <Button variant="secondary" size="sm" onClick={planMesh}>
+                <Trans>Review network plan</Trans>
+              </Button>
             </span>
           ) : null}
           {problem?.words ? <Problem>{problem.words}</Problem> : null}

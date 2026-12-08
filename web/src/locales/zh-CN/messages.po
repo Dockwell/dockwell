@@ -8160,6 +8160,9 @@ msgstr "没有副本在接收流量"
 msgid "Not taking traffic"
 msgstr "未接收流量"
 
+msgid "Not taking traffic from <0>{domain}</0>"
+msgstr "未接收来自 <0>{domain}</0> 的流量"
+
 msgid "Not taking traffic yet"
 msgstr "尚未接收流量"
 
@@ -21684,8 +21687,8 @@ msgstr "Cloudflare，已代理"
 msgid "Direct DNS"
 msgstr "直接 DNS"
 
-msgid "Each server serves its own replicas"
-msgstr "每台服务器仅提供自己的副本"
+msgid "Each server sends to its own replicas"
+msgstr "每台服务器只将流量发往自己的副本"
 
 msgid "Hetzner floating IP"
 msgstr "Hetzner 浮动 IP"
@@ -21727,8 +21730,11 @@ msgstr "{0} / {1}"
 msgid "{0} of {1} serving"
 msgstr "{1} 台中有 {0} 台在提供服务"
 
-msgid "{problems, plural, one {# with a problem} other {# with problems}}"
-msgstr "{problems, plural, one {# 台存在问题} other {# 台存在问题}}"
+msgid "{healthy} healthy"
+msgstr "{healthy} 台健康"
+
+msgid "{serverIssueCount, plural, one {# server needs attention} other {# servers need attention}}"
+msgstr "{serverIssueCount, plural, other {# 台服务器需要关注}}"
 
 #. placeholder {0}: path.ingress.length
 #. placeholder {0}: rows.length
@@ -21842,12 +21848,6 @@ msgstr "复制地址"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
 
-msgid "Down · added when it's back"
-msgstr "已宕机 · 恢复后自动加入"
-
-msgid "Each server sends to its own replicas"
-msgstr "每台服务器只发往自己的副本"
-
 msgid "Hetzner entry is being removed"
 msgstr "正在移除 Hetzner 入口"
 
@@ -21915,12 +21915,15 @@ msgstr "这台服务器没有用这个域名的证书响应"
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的代理已过时，因此不提供这个域名"
 
-msgid "Waiting for its agent · added when it connects"
-msgstr "正在等待代理连接 · 连接后自动加入"
-
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
 msgstr "网站 · {0}"
+
+msgid "added when it connects"
+msgstr "连接后自动加入"
+
+msgid "added when it's back"
+msgstr "恢复后自动加入"
 
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
@@ -21938,11 +21941,6 @@ msgstr "副本停止前 {0} 秒"
 
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, other {# 个需要关注}}"
-
-#. placeholder {0}: path.replicas.length
-#. placeholder {0}: replicas.length
-msgid "{replicasHealthy} of {0} healthy"
-msgstr "{0} 个中有 {replicasHealthy} 个正常"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"
@@ -25856,6 +25854,9 @@ msgstr "暂时无法读取这个域名的流量路径，以下是上次读取的
 
 msgid "Fleet traffic"
 msgstr "集群流量"
+
+msgid "Not taking traffic from <0/>"
+msgstr "未接收来自 <0/> 的流量"
 
 msgid "Only this server reaches it"
 msgstr "只有这台服务器能访问它"

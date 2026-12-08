@@ -31,7 +31,7 @@ import {
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isRoleRefusal, sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useHeldRows } from "../../lib/loading";
@@ -888,23 +888,40 @@ function Private({ row, onPrivate }: { row: Row; onPrivate: (row: Row) => void }
 function Where({
   row,
   fleet,
+  showPlacement = true,
   environment,
 }: {
   row: Row;
   fleet: boolean;
+  /** False when FleetServingRow already lists the serving servers for this fleet domain (F14). */
+  showPlacement?: boolean;
   environment: ((id: string) => string) | undefined;
 }) {
   const { t } = useLingui();
   const { servers } = useFleetView();
   // Server names read as names, in code; every server or a count reads as words, shared with the app page (#1049, N2).
-  const placement = fleet ? domainPlacement(row.domain, servers) : ({ kind: "none" } as const);
+  const placement = fleet && showPlacement ? domainPlacement(row.domain, servers) : ({ kind: "none" } as const);
   const place = environment?.(row.domain.environmentId) ?? "";
   const hasPlacement = placement.kind !== "none";
   return (
     <>
       {placement.kind === "every" ? t`Every server` : null}
       {placement.kind === "count" ? t`${placement.serving} of ${placement.total} servers` : null}
-      {placement.kind === "named" ? <code>{placement.names}</code> : null}
+      {placement.kind === "named" ? (
+        row.domain.servers.length === 1 ? (
+          <code>{placement.names}</code>
+        ) : (
+          row.domain.servers.map((s, i) => (
+            <Fragment key={s.serverId}>
+              {i > 0 ? " " : null}
+              <span className="domains-server-token">
+                <code>{s.serverName}</code>
+                {i < row.domain.servers.length - 1 ? "," : null}
+              </span>
+            </Fragment>
+          ))
+        )
+      ) : null}
       {hasPlacement && place ? " · " : null}
       {place}
     </>
@@ -915,14 +932,16 @@ function Where({
 function Reaches({
   row,
   fleet,
+  showPlacement = true,
   environment,
 }: {
   row: Row;
   fleet: boolean;
+  showPlacement?: boolean;
   environment: ((id: string) => string) | undefined;
 }) {
   const target = useTargetWords()(row.route, row.website);
-  const says = fleet || environment?.(row.domain.environmentId);
+  const says = (fleet && showPlacement) || Boolean(environment?.(row.domain.environmentId));
   const redirects = row.route.redirect !== undefined;
   // Repeat the site's primary domain as a muted subline only when this row is for another domain (L1).
   const siteSub = !redirects && row.website?.domain && row.website.domain !== row.domain.name ? row.website.domain : "";
@@ -964,7 +983,7 @@ function Reaches({
           <span className="dw-cell-sub domains-where">
             {siteSub ? <code>{siteSub}</code> : null}
             {siteSub && says ? " · " : null}
-            {says ? <Where row={row} fleet={fleet} environment={environment} /> : null}
+            {says ? <Where row={row} fleet={fleet} showPlacement={showPlacement} environment={environment} /> : null}
           </span>
         ) : null}
       </span>
@@ -1103,8 +1122,8 @@ function DomainsSkeleton({ phone }: { phone: boolean }) {
     () => [
       { key: "domain", primary: true, header: t`Domain`, render: () => null, skeleton: "mono" },
       { key: "reaches", header: t`Routes to`, width: "22%", render: () => null },
-      { key: "dns", header: t`DNS`, width: 184, render: () => null, skeleton: "pill" },
-      { key: "status", header: t`Status`, width: 168, render: () => null },
+      { key: "dns", header: t`DNS`, width: 156, render: () => null, skeleton: "pill" },
+      { key: "status", header: t`Status`, width: 136, render: () => null },
     ],
     [t],
   );
@@ -1197,10 +1216,18 @@ function DomainsTable({
     {
       key: "reaches",
       header: t`Routes to`,
-      // Narrower than it was alone, as the DNS column and the panel beside the list take room the name needs,
-      // and narrower again beside Cloudflare's columns (#820).
+      // Balanced with the Domain column as Domains-Fleet.dc.html draws it, narrower beside Cloudflare's columns (#820, F14).
       width: atCloudflare ? "17%" : "22%",
-      render: (row) => <Reaches row={row} fleet={fleet} environment={environment} />,
+      render: (row) => (
+        <Reaches
+          row={row}
+          fleet={fleet}
+          showPlacement={
+            !(row.first && fleet && row.domain.fleet && read === "read" && fleetPaths.paths.has(row.domain.name))
+          }
+          environment={environment}
+        />
+      ),
     },
     ...(narrow
       ? []
@@ -1208,14 +1235,14 @@ function DomainsTable({
           {
             key: "dns",
             header: t`DNS`,
-            width: atCloudflare ? 140 : 184,
+            width: atCloudflare ? 136 : 156,
             render: (row: Row) => <DnsCell domain={row.domain} read={read} />,
           },
         ]),
     {
       key: "status",
       header: narrow ? t`Status and DNS` : t`Status`,
-      width: narrow ? 184 : 168,
+      width: narrow ? 168 : 136,
       render: (row) =>
         narrow ? (
           <div className="domains-status-dns">
@@ -1356,7 +1383,8 @@ function PhoneRow({
   const check = useDnsOf()(row.domain);
   const dns = useDnsWord()(check);
   const { tone, shape } = STATUS[status];
-  const says = fleet || environment?.(row.domain.environmentId);
+  const showPlacement = !(fleet && row.domain.fleet && read === "read" && fleetPath !== undefined);
+  const says = (fleet && showPlacement) || Boolean(environment?.(row.domain.environmentId));
   const body = (
     <>
       <span className={cx("apps-phone-glyph", `dw-tone-${tone}`)}>
@@ -1388,7 +1416,7 @@ function PhoneRow({
         ) : null}
         {says ? (
           <span className="domains-where">
-            <Where row={row} fleet={fleet} environment={environment} />
+            <Where row={row} fleet={fleet} showPlacement={showPlacement} environment={environment} />
           </span>
         ) : null}
       </span>
