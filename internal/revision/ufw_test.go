@@ -27,6 +27,13 @@ func TestUFWPlanSwitchesAfterInstallingAndBeforeRemovingRules(t *testing.T) {
 		if err != nil || len(notes) != 1 {
 			t.Fatalf("undo %v: notes %v, error %v", undo, notes, err)
 		}
+		reason := "ufw_takeover"
+		if undo {
+			reason = "ufw_restore"
+		}
+		if got := notes[0]; got.Reason != reason || got.Ref != policy || !got.Named || got.Message == "" {
+			t.Fatalf("undo %v: want structured %q with text for API clients, got %+v", undo, reason, got)
+		}
 		want := []resource.Ref{rule, policy}
 		if undo {
 			slices.Reverse(want)

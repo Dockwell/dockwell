@@ -28,6 +28,7 @@ type ufwFixture struct {
 	rule    *dockwellv1.DockwellFirewallRule
 	changes []bool
 	fail    bool
+	bootErr error
 	boot    bool
 	restore func() error
 }
@@ -59,6 +60,9 @@ func (u *ufwFixture) SetUFW(_ context.Context, _ *nftables.UFW, enable bool) err
 
 func (u *ufwFixture) SetUFWBoot(_ context.Context, dir string, enable bool) error {
 	if enable {
+		if u.bootErr != nil {
+			return u.bootErr
+		}
 		got, err := os.ReadFile(filepath.Join(dir, "confirmed.nft"))
 		if err != nil {
 			return err
@@ -73,6 +77,19 @@ func (u *ufwFixture) SetUFWBoot(_ context.Context, dir string, enable bool) erro
 	}
 	u.boot = enable
 	return nil
+}
+
+func TestUFWWaitingRefusalIdentifiesTheChangeToReview(t *testing.T) {
+	m := &Manager{UFW: &ufwFixture{}, probed: true, waiting: &pending{change: "chg_waiting"}}
+	applied, preview := m.AppliedWithUFW(t.Context())
+	if applied.Waiting != "chg_waiting" || preview.GetRefusalReason() != dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_WAITING {
+		t.Fatalf("while an access change waits for Keep: change %q, preview %v", applied.Waiting, preview)
+	}
+	m.waiting = nil
+	applied, preview = m.AppliedWithUFW(t.Context())
+	if applied.Waiting != "" || preview.GetRefusalReason() == dockwellv1.UfwRefusalReason_UFW_REFUSAL_REASON_WAITING {
+		t.Fatalf("after the access change ends: change %q, preview %v", applied.Waiting, preview)
+	}
 }
 
 func awaitUFWKeep(t *testing.T, m *Manager, change string, result <-chan error) {
@@ -96,15 +113,20 @@ func awaitUFWKeep(t *testing.T, m *Manager, change string, result <-chan error) 
 }
 
 func TestUFWKeepAndUndoSwitchInSafeOrder(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		name := "keep and undo"
-		if fail {
-			name = "roll back a failed switch"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fail    bool
+		bootErr error
+	}{
+		{name: "keep and undo"},
+		{name: "roll back a failed switch", fail: true},
+		{name: "keep ufw active when enabling the boot unit fails", bootErr: errors.New("systemd could not enable the unit")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			tbl := &table{}
 			ufw := &ufwFixture{
-				table: tbl, base: &nftables.UFW{Evidence: "known", Files: "same", Imported: []string{"ufw-001"}}, fail: fail,
+				table: tbl, base: &nftables.UFW{Evidence: "known", Files: "same", Imported: []string{"ufw-001"}},
+				fail: tc.fail, bootErr: tc.bootErr,
 				rule: &dockwellv1.DockwellFirewallRule{Name: "ufw-001", Rule: &resourcev1.FirewallRule{
 					Port: 22, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW,
 				}},
@@ -127,8 +149,17 @@ func TestUFWKeepAndUndoSwitchInSafeOrder(t *testing.T) {
 			if tbl.current().UFW == nil || len(ufw.changes) != 0 {
 				t.Fatal("replacement was not staged independently before Keep")
 			}
-			verdict := m.Confirm(t.Context(), "takeover")
-			if fail {
+			verdict, why := m.ConfirmDetails(t.Context(), "takeover")
+			if tc.bootErr != nil {
+				if err := <-result; err == nil || verdict != resource.AccessRolledBack || !strings.Contains(why, tc.bootErr.Error()) {
+					t.Fatalf("failed boot setup gave %v, %q, %v", verdict, why, err)
+				}
+				if slices.Contains(ufw.changes, false) || m.Applied().Live != nil || ufw.boot {
+					t.Fatalf("failed boot setup switched ufw or left the candidate active: %v, %v", ufw.changes, m.Applied().Live)
+				}
+				return
+			}
+			if tc.fail {
 				if err := <-result; err == nil || verdict != resource.AccessRolledBack {
 					t.Fatalf("failed cutover gave %v, %v", verdict, err)
 				}

@@ -344,6 +344,10 @@ type Applied struct {
 func (m *Manager) Applied() Applied {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appliedLocked()
+}
+
+func (m *Manager) appliedLocked() Applied {
 	var out Applied
 	if m.unusable != nil {
 		out.Unusable = m.unusable.Error()

@@ -314,7 +314,7 @@ func testUFWTakeoverInContainer(t *testing.T) {
 	if err := m.Ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	preview := m.UFWPreview(t.Context())
+	_, preview := m.AppliedWithUFW(t.Context())
 	if preview.GetEvidence() == "" || len(preview.GetRules()) != 2 {
 		_, _, diagnostic := backend.Inspect(t.Context())
 		t.Fatalf("eligible ufw should have two managed rules: %v\nufw inspection: %v", preview, diagnostic)

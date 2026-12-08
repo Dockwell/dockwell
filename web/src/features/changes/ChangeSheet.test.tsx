@@ -99,19 +99,124 @@ describe("the plan sheet", () => {
   it("discloses the forwarding limit while reviewing a ufw takeover", async () => {
     const planned = webPlanned();
     if (!planned.plan) throw new Error("webPlanned has no plan");
-    planned.plan.notes = [create(PlanNoteSchema, { reason: "ufw_takeover" })];
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "ufw_takeover",
+        message:
+          "Disable ufw after the replacement loads. Forwarding for Podman, LXD or libvirt installed later stays blocked.",
+      }),
+    ];
     renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
     const sheet = await screen.findByRole("dialog", { name: /plan/i });
-    await within(sheet).findByText(/Forwarding for Podman, LXD or libvirt installed later stays blocked/);
+    expect(
+      within(sheet).getAllByText(/Forwarding for Podman, LXD or libvirt installed later stays blocked/),
+    ).toHaveLength(1);
+    expect(sheet).not.toHaveTextContent("Disable ufw after the replacement loads.");
   });
 
   it("names the later firewall rules affected by restoring ufw", async () => {
     const planned = webPlanned();
     if (!planned.plan) throw new Error("webPlanned has no plan");
-    planned.plan.notes = [create(PlanNoteSchema, { reason: "ufw_restore_traffic", names: ["agents", "home"] })];
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "ufw_restore",
+        message: "Enable ufw before removing the rules the takeover added",
+      }),
+      create(PlanNoteSchema, {
+        reason: "ufw_restore_traffic",
+        names: ["agents", "home"],
+        message: "Rules agents, home allow traffic that ufw will block after it is restored.",
+      }),
+    ];
     renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
     const sheet = await screen.findByRole("dialog", { name: /plan/i });
     await within(sheet).findByText("Rules agents and home allow traffic that ufw will block after it is restored.");
+    expect(within(sheet).getByText("Enable ufw before removing the imported rules")).toBeVisible();
+    expect(sheet).not.toHaveTextContent("rules the takeover added");
+    expect(sheet).not.toHaveTextContent("agents, home");
+  });
+
+  it("localizes the ufw plan diff, Keep step, and rule names in Chinese", async () => {
+    await activateLocale("zh-CN");
+    try {
+      const planned = webPlanned();
+      if (!planned.plan) throw new Error("webPlanned has no plan");
+      const policy = { kind: "firewall.policy", name: "default", scope: "srv_1" };
+      planned.plan.resources = [
+        create(PlannedResourceSchema, {
+          resource: policy,
+          action: PlanAction.UPDATE,
+          changes: [{ path: "deny_everything_else", op: FieldOp.MODIFIED, from: "false", to: "true" }],
+        }),
+      ];
+      planned.plan.servers = [
+        create(ServerPlanSchema, {
+          serverId: "srv_1",
+          serverName: "hz-1",
+          steps: [{ resource: policy, action: PlanAction.UPDATE, changes: [{ path: "ufw_evidence", to: "verified" }] }],
+        }),
+      ];
+      planned.plan.notes = [
+        create(PlanNoteSchema, { reason: "ufw_takeover", message: "Disable ufw after the replacement loads" }),
+      ];
+      const undo = webPlanned();
+      if (!undo.plan) throw new Error("webPlanned has no plan");
+      undo.plan.notes = [
+        create(PlanNoteSchema, {
+          reason: "ufw_restore",
+          message: "Enable ufw before removing the rules the takeover added",
+        }),
+        create(PlanNoteSchema, {
+          reason: "ufw_restore_traffic",
+          message: "Rules agents, home allow traffic that ufw will block after it is restored.",
+          names: ["agents", "home"],
+        }),
+      ];
+      const takeoverSheet = renderSheet(proposeWeb, {
+        changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch },
+      });
+      const sheet = await screen.findByRole("dialog", { name: "审查计划" });
+      expect(sheet).toHaveTextContent("防火墙策略");
+      expect(sheet).toHaveTextContent("拒绝其他一切流量");
+      expect(sheet).toHaveTextContent("选择“保留”后停用 ufw");
+      expect(sheet).not.toHaveTextContent(/firewall policy|deny everything else|Disable ufw after/);
+      takeoverSheet.unmount();
+
+      renderSheet(
+        { kind: "undo", id: planned.id },
+        { changes: { undoChange: () => ({ change: undo }), watchChange: quietWatch } },
+      );
+      const undoSheet = await screen.findByRole("dialog", { name: "审查计划" });
+      expect(undoSheet).toHaveTextContent("先启用 ufw，再移除导入的规则");
+      expect(undoSheet).toHaveTextContent("恢复 ufw 后，规则 agents 和 home 当前放行的部分流量会被阻止。");
+      expect(undoSheet).not.toHaveTextContent(/Enable ufw before|Rules agents/);
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
+  it("spaces words between rule names and keeps the locale's list punctuation", async () => {
+    await activateLocale("zh-CN");
+    const list = vi.spyOn(Intl.ListFormat.prototype, "formatToParts").mockReturnValue([
+      { type: "element", value: "agents" },
+      { type: "literal", value: "、" },
+      { type: "element", value: "https" },
+      { type: "literal", value: "以及" },
+      { type: "element", value: "home" },
+    ]);
+    try {
+      const planned = webPlanned();
+      if (!planned.plan) throw new Error("webPlanned has no plan");
+      planned.plan.notes = [
+        create(PlanNoteSchema, { reason: "ufw_restore_traffic", names: ["agents", "https", "home"] }),
+      ];
+      renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+      const sheet = await screen.findByRole("dialog", { name: "审查计划" });
+      expect(sheet).toHaveTextContent("规则 agents、https 以及 home 当前放行的部分流量会被阻止");
+    } finally {
+      list.mockRestore();
+      await activateLocale("en");
+    }
   });
 
   it("reviews a plan, applies it, and follows its steps inline", async () => {
