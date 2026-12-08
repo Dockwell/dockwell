@@ -163,16 +163,39 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await atWidth(page, { width: 1440, height: 900 });
     await page.goto(`${origin}/domains`);
     const row = page.getByRole("row", { name: new RegExp(DOMAIN) });
-    // N2: 3 of the 4 fleet servers are in domain.servers, so Where names those 3 servers instead of claiming Every server.
-    await row
-      .locator(".domains-where")
-      .getByText(replicas.map((r) => r.serverName ?? "").join(", "))
-      .waitFor({ timeout: SEEN_WITHIN });
-    // E4: Domains shows how the fleet domain is served directly on the row and in the Ingress side panel.
+    // E4 + F14: Domains shows how the fleet domain is served directly in the Domain cell (without duplicating server names in Routes to)
+    // and in the Ingress side panel.
     await row.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
+    for (const r of replicas) {
+      await row
+        .locator(".domains-fleet-servers")
+        .getByRole("link", { name: r.serverName ?? "", exact: true })
+        .waitFor();
+    }
+    const routesToCell = row.getByRole("cell").nth(1);
+    const routesToText = await routesToCell.innerText();
+    if (!routesToText.includes(app)) {
+      throw new Error(`Routes to cell did not name ${app}: ${routesToText}`);
+    }
+    for (const r of replicas) {
+      if (r.serverName && routesToText.includes(r.serverName)) {
+        throw new Error(`Routes to duplicated server name ${r.serverName} on a loaded fleet domain: ${routesToText}`);
+      }
+    }
     await row.getByText(/Direct DNS/).waitFor();
     const ingressSide = page.getByRole("region", { name: "Ingress" });
     await ingressSide.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
+
+    // F13: on a phone, serving server links and Traffic path keep non-overlapping 44 px touch targets.
+    await atWidth(page, { width: 390, height: 844 });
+    await run.fitsPhone(page, "Domains fleet serving");
+    const fleetSmall = (await checkTouchTargets(page)).filter((found) =>
+      /domains-fleet|dw-ref-plain/.test(found.detail),
+    );
+    if (fleetSmall.length > 0) {
+      throw new Error(`on Domains phone row, ${fleetSmall.map((found) => found.detail).join("; ")}`);
+    }
+    await atWidth(page, { width: 1440, height: 900 });
     await row.getByRole("button", { name: `Actions for ${DOMAIN}` }).click();
     await page.getByRole("menuitem", { name: "Serve from one server" }).waitFor();
     await page.getByRole("menuitem", { name: "Traffic path" }).click();
@@ -185,7 +208,7 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await ingress.getByText(`${replicas.length} of ${replicas.length} serving`).waitFor({ timeout: SEEN_WITHIN });
     const reached = sheet.getByRole("listitem", { name: "Replicas" });
     for (const r of replicas) await reached.getByText(r.serverName ?? "", { exact: true }).waitFor();
-    await reached.getByText(`${replicas.length} of ${replicas.length} healthy`).waitFor();
+    await reached.getByText(`${replicas.length} of ${replicas.length} taking traffic`).waitFor();
     // Each server's name opens its page, where what's wrong with it, and the fix, are.
     for (const r of replicas) {
       const href = await reached.getByRole("link", { name: r.serverName ?? "", exact: true }).getAttribute("href");
@@ -236,7 +259,7 @@ export async function fleetIngressStep(page: Page, run: FleetIngressRun): Promis
     await served.getByText("1 of 1 serving").waitFor({ timeout: SEEN_WITHIN });
     await served.getByText(`${Math.round(100 / replicas.length)}% of requests`).waitFor();
     const here = card.getByRole("region", { name: "Replicas" });
-    await here.getByText("1 of 1 healthy").waitFor();
+    await here.getByText("1 of 1 taking traffic").waitFor();
     const appHref = await here.getByRole("link", { name: app, exact: true }).getAttribute("href");
     if (appHref !== `/apps/${service.id}`) throw new Error(`${app} on the server's page opens ${appHref}`);
     await here.getByText(`50% of ${DOMAIN}`).waitFor();

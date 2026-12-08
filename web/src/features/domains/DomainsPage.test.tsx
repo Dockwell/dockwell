@@ -2364,6 +2364,16 @@ describe("the list of domains on a phone", () => {
     expect(screen.getByRole("link", { name: /^unread\.example\.com/ })).not.toHaveTextContent("Not read yet");
   });
 
+  it("keeps a fleet domain's server names as words inside the row's own link, which a link can't nest in", async () => {
+    onPhone();
+    const partial = { ...aDomain({ name: "app.example.com", certificate: issued }), fleet: true };
+    renderAt("/domains", api([partial], { servers: [hz1, hz2], more: { resources: places("staging") } }));
+    const row = await screen.findByRole("link", { name: /^app\.example\.com/ });
+    await waitFor(() => expect(row).toHaveTextContent("hz-1"));
+    // A tap on the row opens its app: a server link inside it would take the tap.
+    expect(row.querySelector("a")).toBeNull();
+  });
+
   it("clips neither what a row reaches nor where", async () => {
     onPhone();
     const name = "a-service-with-a-name-long-enough-to-wrap-on-a-phone";

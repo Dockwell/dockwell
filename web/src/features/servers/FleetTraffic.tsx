@@ -21,6 +21,7 @@ import { useState } from "react";
 import { environmentOf } from "../apps/app";
 import { useAllDomains } from "../apps/domains";
 import { useServices } from "../apps/useServices";
+import { useLiveServerCheck } from "../domains/fleetLive";
 import {
   type ReplicaAction,
   ReplicaActionButton,
@@ -32,7 +33,15 @@ import {
   useReplicaProblem,
   useServerProblem,
 } from "../domains/replicaProblem";
-import { Problem, percent, replicaStatus, Share, TrafficPathSheet, useIngressLook } from "../domains/TrafficPath";
+import {
+  Problem,
+  percent,
+  replicaCanTakeTraffic,
+  replicaStatus,
+  Share,
+  TrafficPathSheet,
+  useIngressLook,
+} from "../domains/TrafficPath";
 import { type ServerState, useServerState } from "./serverState";
 import "./FleetTraffic.css";
 
@@ -55,6 +64,17 @@ type IngressHere =
   | { kind: "unread"; domain: string; retry: Retry }
   | { kind: "pending"; domain: string };
 
+/** One fleet domain's state for a replica on this server (P1, #1106). */
+interface ReplicaDomainHere {
+  domain: string;
+  share: number;
+  takes: boolean;
+  /** Only this server reaches it on this domain, though the private network runs. */
+  alone: boolean;
+  /** Healthy and reachable over mesh, yet no live ingress can forward to it on this domain. */
+  blockedByIngress: boolean;
+}
+
 /** One app with replicas here that fleet domains send traffic to, each domain with this replica's share of it. */
 interface ReplicaHere {
   key: string;
@@ -64,13 +84,17 @@ interface ReplicaHere {
   where: string;
   health: HealthState;
   draining: boolean;
+  /** Taking traffic on at least one fleet domain from a live ingress server that can reach it. */
+  taking: boolean;
   /** Only this server reaches it, though the private network runs. */
   alone: boolean;
+  /** Healthy and not draining, yet no live ingress can forward to it. */
+  blockedByIngress: boolean;
   /** Each problem once, however many domains say it. */
   problems: ReplicaProblem[];
   /** It has a fleet address problem, its own or this server's. */
   attention: boolean;
-  domains: { domain: string; share: number }[];
+  domains: ReplicaDomainHere[];
 }
 
 /**
@@ -114,8 +138,10 @@ export function FleetTraffic({ server }: { server: Server }) {
   });
   const problemOf = useReplicaProblem();
   const serverProblemOf = useServerProblem();
+  const isLive = useLiveServerCheck();
   const serverState = useServerState()(server);
   const away = serverState.kind !== "live" ? serverState : undefined;
+  const serverIsLive = (id: string) => (id === server.id ? !away && isLive(id) : isLive(id));
   // What this server's agent says as it connects, which holds for every replica here: said once.
   const serverWide: ServerWide[] = [];
   const [open, setOpen] = useState<string>();
@@ -144,11 +170,14 @@ export function FleetTraffic({ server }: { server: Server }) {
     for (const r of path.replicas) {
       if (r.serverId !== server.id) continue;
       const serviceId = path.routes.find((x) => x.service === r.service)?.serviceId;
-      addReplica(replicas, path, r, problemOf(r, { serviceId: serviceId || undefined }));
+      addReplica(replicas, path, r, problemOf(r, { serviceId: serviceId || undefined }), serverIsLive);
       const wide = serverWideOf(r);
       if (wide && !serverWide.some((w) => sameServerWide(w, wide))) serverWide.push(wide);
     }
   });
+  for (const row of replicas) {
+    if (row.draining || replicaStatus(row.health) !== "healthy") row.taking = false;
+  }
   nameClashes(replicas);
 
   if (ingress.length === 0 && replicas.length === 0 && otherUnread.length === 0) return null;
@@ -156,9 +185,8 @@ export function FleetTraffic({ server }: { server: Server }) {
   const pending = ingress.some((i) => i.kind === "pending");
   const read = ingress.flatMap((i) => (i.kind === "read" ? [i] : []));
   const serving = away ? 0 : read.filter((i) => i.ingress.healthy).length;
-  const replicasHealthy = away
-    ? 0
-    : replicas.filter((r) => !r.draining && replicaStatus(r.health) === "healthy").length;
+  const taking = away ? 0 : replicas.filter((r) => r.taking).length;
+  const total = replicas.length;
   const attention = away ? 0 : replicas.filter((r) => r.attention).length;
   const openPath = (domain: string) => setOpen(domain);
   const retryOthers = () => {
@@ -220,7 +248,7 @@ export function FleetTraffic({ server }: { server: Server }) {
                 </h3>
                 <span className="fleet-traffic-sub">
                   {[
-                    t`${replicasHealthy} of ${replicas.length} healthy`,
+                    t`${taking} of ${total} taking traffic`,
                     attention > 0 ? plural(attention, { one: "# needs attention", other: "# need attention" }) : "",
                   ]
                     .filter(Boolean)
@@ -253,7 +281,13 @@ export function FleetTraffic({ server }: { server: Server }) {
 }
 
 /** A replica here, once per app however many fleet domains reach it. */
-function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, problem: ReplicaProblem | undefined) {
+function addReplica(
+  into: ReplicaHere[],
+  path: TrafficPath,
+  r: TrafficReplica,
+  problem: ReplicaProblem | undefined,
+  isLive: (serverId: string) => boolean,
+) {
   const route = path.routes.find((x) => x.service === r.service);
   const key = route?.serviceId || `${route?.project ?? ""}/${route?.environment ?? ""}/${r.service}`;
   let row = into.find((x) => x.key === key);
@@ -265,7 +299,9 @@ function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, p
       where: route?.project ? `${route.project} / ${route.environment}` : "",
       health: r.health,
       draining: false,
+      taking: false,
       alone: false,
+      blockedByIngress: false,
       problems: [],
       attention: false,
       domains: [],
@@ -273,10 +309,33 @@ function addReplica(into: ReplicaHere[], path: TrafficPath, r: TrafficReplica, p
     into.push(row);
   }
   row.draining ||= r.draining;
-  row.alone ||= path.mesh && !r.reachable;
+  if (replicaStatus(row.health) === "healthy" && replicaStatus(r.health) !== "healthy") {
+    row.health = r.health;
+  }
+  const takesHere = replicaCanTakeTraffic(path, r, isLive);
+  const aloneHere = path.mesh && !r.reachable;
+  const blockedByIngressHere =
+    !takesHere &&
+    !r.draining &&
+    replicaStatus(r.health) === "healthy" &&
+    path.mesh &&
+    r.reachable &&
+    !r.fleetAddressProblem &&
+    !r.agentOutdated;
+  row.taking ||= takesHere;
+  row.alone ||= aloneHere;
+  row.blockedByIngress ||= blockedByIngressHere;
   if (problem?.words && !row.problems.some((p) => p.words === problem.words)) row.problems.push(problem);
   row.attention ||= r.agentOutdated || r.fleetAddressProblem !== "";
-  row.domains.push({ domain: path.domain, share: r.share });
+  if (!row.domains.some((d) => d.domain === path.domain)) {
+    row.domains.push({
+      domain: path.domain,
+      share: r.share,
+      takes: takesHere,
+      alone: aloneHere,
+      blockedByIngress: blockedByIngressHere,
+    });
+  }
 }
 
 /** Each docs section a row's problems link to, once. */
@@ -399,12 +458,28 @@ function ReplicaRow({
 }) {
   const { t } = useLingui();
   const status: Status = away ? away.status : replica.draining ? "deploying" : replicaStatus(replica.health);
-  // A share is of requests a replica can take: one that's away, draining, unhealthy or stopped takes none.
-  const serves = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
-  const alone = serves && replica.alone;
+  const healthyActive = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
+  // A share is of requests a replica can take: one that's away, draining, unhealthy, stopped, or unreachable takes none.
+  const serves = healthyActive && replica.taking;
+  const takingDomains = serves ? replica.domains.filter((d) => d.takes) : [];
+  const blockedDomains = serves ? replica.domains.filter((d) => !d.takes) : [];
+  const alone = serves ? takingDomains.some((d) => d.alone) : healthyActive && replica.alone;
+  const notTakingReason =
+    healthyActive && !serves
+      ? [
+          t`Not taking traffic`,
+          replica.alone
+            ? t`Only this server reaches it`
+            : replica.blockedByIngress
+              ? t`No ingress server can reach it`
+              : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
   const awayReason = away ? (away.heard ? `${away.word} · ${away.heard}` : away.word) : "";
   const heldOut =
-    !away && !replica.draining && !serves
+    !away && !replica.draining && !healthyActive
       ? replica.health === HealthState.UNHEALTHY
         ? t`Held out · failing health check`
         : replica.health === HealthState.STARTING
@@ -420,11 +495,19 @@ function ReplicaRow({
   ) : (
     <span className="fleet-traffic-name">{replica.service}</span>
   );
+  const shownDomains = serves ? takingDomains : replica.domains;
+  const hasNotes =
+    replica.draining ||
+    (serves && alone) ||
+    Boolean(notTakingReason) ||
+    Boolean(heldOut) ||
+    blockedDomains.length > 0 ||
+    replica.problems.length > 0;
   return (
     <li className={cx("fleet-traffic-row", !serves && "is-idle")}>
       <StatusBadge status={status} label={name} meta={replica.where || undefined} />
       <span className="fleet-traffic-shares">
-        {replica.domains.map(({ domain, share }) => (
+        {shownDomains.map(({ domain, share }) => (
           <span key={domain} className="traffic-meta traffic-share-line">
             {serves ? (
               <>
@@ -445,15 +528,32 @@ function ReplicaRow({
         <div className="fleet-traffic-notes">
           <span className="traffic-reason">{awayReason}</span>
         </div>
-      ) : replica.draining || alone || heldOut || replica.problems.length > 0 ? (
+      ) : hasNotes ? (
         <div className="fleet-traffic-notes">
-          {replica.draining || alone || heldOut ? (
+          {replica.draining || (serves && alone) || notTakingReason || heldOut ? (
             <span className="traffic-meta">
-              {[replica.draining ? t`Draining` : "", heldOut, alone ? t`Only this server reaches it` : ""]
+              {[
+                replica.draining ? t`Draining` : "",
+                heldOut,
+                notTakingReason,
+                serves && alone ? t`Only this server reaches it` : "",
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
           ) : null}
+          {blockedDomains.map(({ domain, alone: aloneHere, blockedByIngress }) => (
+            <span key={domain} className="traffic-meta">
+              <Trans>
+                Not taking traffic from <DomainButton domain={domain} onOpen={onOpen} />
+              </Trans>
+              {aloneHere
+                ? ` · ${t`Only this server reaches it`}`
+                : blockedByIngress
+                  ? ` · ${t`No ingress server can reach it`}`
+                  : null}
+            </span>
+          ))}
           {replica.problems.map((p) => (
             <Problem key={p.words}>{p.words}</Problem>
           ))}

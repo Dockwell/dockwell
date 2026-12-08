@@ -8,7 +8,6 @@ import {
   HealthState,
   type ServiceInfo,
   type TrafficPath,
-  TrafficProblem,
   type TrafficReplica,
 } from "@dockwell/api";
 import { Button, Icon, StatusBadge } from "@dockwell/ui";
@@ -27,13 +26,29 @@ import {
   useReplicaProblem,
   useServerProblem,
 } from "../domains/replicaProblem";
-import { Problem, percent, replicaStatus, Share } from "../domains/TrafficPath";
+import { Problem, percent, replicaCanTakeTraffic, replicaStatus, Share } from "../domains/TrafficPath";
 import { type ServerState, ServerStateFixButton } from "../servers/serverState";
 import { environmentOf, nameOf } from "./app";
 import { useAppDomains } from "./domains";
 
 /** How long the app page's batched traffic-path read stays fresh before a manual refresh or re-entry. */
 const STALE_MS = 60_000;
+
+/** Why a healthy replica isn't taking traffic on one of its app's fleet domains (M1). */
+export type ReplicaDomainReason = "alone" | "blockedByIngress" | "problem";
+
+/** One fleet domain's traffic state for a replica on the app page (M1, #1106). */
+export interface AppReplicaDomain {
+  domain: string;
+  share: number;
+  takes: boolean;
+  /** Private network runs, and only this replica's own server reaches it on this domain. */
+  alone: boolean;
+  /** Why this healthy replica isn't taking traffic on this domain (unset while taking). */
+  reason?: ReplicaDomainReason | undefined;
+  /** Whether this domain runs with the private network off. */
+  meshOff: boolean;
+}
 
 /** What one replica's fleet traffic looks like across every fleet domain that reaches this app. */
 export interface AppReplicaTraffic {
@@ -51,7 +66,7 @@ export interface AppReplicaTraffic {
   blockedByIngress: boolean;
   /** At least one fleet domain runs with the private network off. */
   meshOff: boolean;
-  domains: { domain: string; share: number }[];
+  domains: AppReplicaDomain[];
   problems: ReplicaProblem[];
   serverWide: ServerWide[];
 }
@@ -73,20 +88,7 @@ export interface AppTrafficView {
   refetch: () => void;
 }
 
-/**
- * Whether at least one ingress server on path can actually route requests to replica r (#1049, H4):
- * either r's own server is a healthy ingress for this domain, or the private network reaches r,
- * some healthy ingress isn't on REMOTES_CLOSED, and r has no fleet address problem or outdated agent.
- */
-function replicaCanTakeTraffic(path: TrafficPath, r: TrafficReplica, isLive: (serverId: string) => boolean): boolean {
-  if (r.draining || replicaStatus(r.health) !== "healthy" || !isLive(r.serverId)) return false;
-  const localIngress = path.ingress.some((i) => i.serverId === r.serverId && i.healthy && isLive(i.serverId));
-  if (localIngress) return true;
-  if (!path.mesh || !r.reachable || r.fleetAddressProblem || r.agentOutdated) return false;
-  return path.ingress.some(
-    (i) => i.serverId !== r.serverId && i.healthy && isLive(i.serverId) && i.problem !== TrafficProblem.REMOTES_CLOSED,
-  );
-}
+export { replicaCanTakeTraffic };
 
 /**
  * Reads every fleet domain that routes to service in one batched RPC, and collects each replica's
@@ -141,18 +143,31 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
       entry.health = r.health;
     }
     const takesHere = replicaCanTakeTraffic(path, r, isLive);
+    const aloneHere = path.mesh && !r.reachable;
     entry.taking ||= takesHere;
-    entry.alone ||= path.mesh && !r.reachable;
+    entry.alone ||= aloneHere;
     entry.meshOff ||= !path.mesh;
+    let reason: ReplicaDomainReason | undefined;
     if (!takesHere && !r.draining && replicaStatus(r.health) === "healthy") {
       if (!path.mesh || !r.reachable) {
+        reason = "alone";
         entry.unreachableByMesh = true;
       } else if (!r.fleetAddressProblem && !r.agentOutdated) {
+        reason = "blockedByIngress";
         entry.blockedByIngress = true;
+      } else {
+        reason = "problem";
       }
     }
     if (!entry.domains.some((item) => item.domain === path.domain)) {
-      entry.domains.push({ domain: path.domain, share: r.share });
+      entry.domains.push({
+        domain: path.domain,
+        share: r.share,
+        takes: takesHere,
+        alone: aloneHere,
+        reason,
+        meshOff: !path.mesh,
+      });
     }
     // Already on this app's page, so omit serviceId to avoid a self-referential "Open app" link.
     const prob = problemOf(r, {});
@@ -231,8 +246,17 @@ export function ReplicasTrafficBar({
 
   const total = replicaServerIds.length;
   const taking = replicaServerIds.filter((id) => !awayIds.has(id) && traffic.byServer.get(id)?.taking).length;
+  const hasBlockedDomain = replicaServerIds.some(
+    (id) => !awayIds.has(id) && traffic.byServer.get(id)?.domains.some((d) => !d.takes),
+  );
   const status =
-    total === 0 ? "stopped" : taking === 0 ? "down" : taking < total || traffic.meshOff ? "degraded" : "healthy";
+    total === 0
+      ? "stopped"
+      : taking === 0
+        ? "down"
+        : taking < total || hasBlockedDomain || traffic.meshOff
+          ? "degraded"
+          : "healthy";
   const label = total === 0 ? t`No replica taking traffic` : t`${taking} of ${total} taking traffic`;
 
   const planMesh = () =>
@@ -356,35 +380,71 @@ export function ReplicaTrafficLine({
       );
     }
     if (traffic.taking) {
+      const takingDomains = traffic.domains.filter((d) => d.takes);
+      const blockedDomains = traffic.domains.filter((d) => !d.takes);
+      const aloneOnTaking = takingDomains.some((d) => d.alone);
+      const offerNetworkPlan =
+        !hasProblem && mayMesh.allowed && blockedDomains.some((d) => !d.meshOff && d.reason === "alone");
       return (
-        <span className="replicas-traffic-state">
-          <span className="replicas-traffic-taking">
-            <Trans>Taking traffic</Trans>
-          </span>
-          {traffic.domains.map(({ domain, share }) => (
-            <span key={domain} className="traffic-meta traffic-share-line">
-              <Share share={share} />
-              <span>
-                <Trans>
-                  {percent(share)} of{" "}
-                  <button
-                    type="button"
-                    className="replicas-traffic-domain"
-                    title={t`Open the traffic path of ${domain}`}
-                    onClick={() => onOpenTraffic(domain)}
-                  >
-                    {domain}
-                  </button>
-                </Trans>
+        <>
+          <span className="replicas-traffic-state">
+            <span className="replicas-traffic-taking">
+              <Trans>Taking traffic</Trans>
+            </span>
+            {takingDomains.map(({ domain, share }) => (
+              <span key={domain} className="traffic-meta traffic-share-line">
+                <Share share={share} />
+                <span>
+                  <Trans>
+                    {percent(share)} of{" "}
+                    <button
+                      type="button"
+                      className="replicas-traffic-domain"
+                      title={t`Open the traffic path of ${domain}`}
+                      onClick={() => onOpenTraffic(domain)}
+                    >
+                      {domain}
+                    </button>
+                  </Trans>
+                </span>
               </span>
+            ))}
+            {aloneOnTaking ? (
+              <span className="replicas-traffic-note">
+                <Trans>Its own server alone reaches it</Trans>
+              </span>
+            ) : null}
+          </span>
+          {blockedDomains.map(({ domain, reason }) => (
+            <span key={domain} className="replicas-traffic-state">
+              <Trans>
+                Not taking traffic from{" "}
+                <button
+                  type="button"
+                  className="replicas-traffic-domain"
+                  title={t`Open the traffic path of ${domain}`}
+                  onClick={() => onOpenTraffic(domain)}
+                >
+                  {domain}
+                </button>
+              </Trans>
+              {reason === "alone" ? (
+                <span className="replicas-traffic-note">
+                  <Trans>Its own server alone reaches it</Trans>
+                </span>
+              ) : reason === "blockedByIngress" ? (
+                <span className="replicas-traffic-note">
+                  <Trans>No ingress server can reach it</Trans>
+                </span>
+              ) : null}
             </span>
           ))}
-          {traffic.alone ? (
-            <span className="replicas-traffic-note">
-              <Trans>Its own server alone reaches it</Trans>
-            </span>
+          {offerNetworkPlan ? (
+            <Button variant="secondary" size="sm" onClick={planMesh}>
+              <Trans>Review network plan</Trans>
+            </Button>
           ) : null}
-        </span>
+        </>
       );
     }
     if (replicaStatus(traffic.health) === "healthy") {

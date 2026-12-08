@@ -187,7 +187,8 @@ describe("an app's replicas' traffic state (E5)", () => {
         resources: [{ id: "mesh", resource: { kind: "fleet.mesh", name: "mesh" }, action: PlanAction.UPDATE }],
       },
     });
-    // Case 1: hz-1 is ingress + healthy replica; hz-3 is NOT ingress and unreachable over mesh (mesh: true, reachable: false).
+    // Case 1: hz-1 is ingress + healthy replica; hz-3 is NOT ingress and unreachable over mesh (mesh: true, reachable: false),
+    // carrying a stale sampled share > 0 (#1106).
     const unreachablePath = create(TrafficPathSchema, {
       domain: "shop.example.com",
       environmentId: "env_prod",
@@ -200,7 +201,7 @@ describe("an app's replicas' traffic state (E5)", () => {
           serverId: SERVER,
           serverName: "hz-1",
           health: HealthState.HEALTHY,
-          share: 1,
+          share: 0.65,
           reachable: true,
         },
         {
@@ -208,7 +209,7 @@ describe("an app's replicas' traffic state (E5)", () => {
           serverId: "srv_3",
           serverName: "hz-3",
           health: HealthState.HEALTHY,
-          share: 0,
+          share: 0.35,
           reachable: false,
         },
       ],
@@ -232,6 +233,8 @@ describe("an app's replicas' traffic state (E5)", () => {
     const replicas = await screen.findByRole("region", { name: "Replicas" });
     await within(replicas).findByText("1 of 2 taking traffic");
     expect(within(replicas).getAllByText("Taking traffic")).toHaveLength(1);
+    expect(replicas).toHaveTextContent(/65% of shop\.example\.com/);
+    expect(replicas).not.toHaveTextContent(/35% of shop\.example\.com/);
     expect(within(replicas).getByText("Not taking traffic")).toBeVisible();
     expect(within(replicas).getByText("Its own server alone reaches it")).toBeVisible();
     // F18: private network is already running (mesh: true), so offer Review network plan instead of Set up private network.
@@ -660,5 +663,136 @@ describe("an app's replicas' traffic state (E5)", () => {
     await screen.findByRole("button", { name: "Copy the restart command" });
     await new Promise((r) => setTimeout(r, 400));
     expect(listPaths).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows Not taking traffic from a second fleet domain with its reason and action instead of going silent or showing a stale share (M1, L2)", async () => {
+    const user = userEvent.setup();
+    let plannedMesh = false;
+    const change = create(ChangeSchema, {
+      id: "chg_mesh",
+      state: ChangeState.PLANNED,
+      plan: {
+        summary: { change: 1 },
+        resources: [{ id: "mesh", resource: { kind: "fleet.mesh", name: "mesh" }, action: PlanAction.UPDATE }],
+      },
+    });
+    // Case A: hz-1 takes traffic on a.example.com (60%), while on b.example.com its only ingress (hz-2) is REMOTES_CLOSED
+    // and hz-1 carries a stale sampled share (35%).
+    const pathA = create(TrafficPathSchema, {
+      domain: "a.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [{ serverId: SERVER, serverName: "hz-1", healthy: true, share: 1 }],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 0.6,
+          reachable: true,
+        },
+      ],
+    });
+    const pathBBlocked = create(TrafficPathSchema, {
+      domain: "b.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [
+        {
+          serverId: "srv_2",
+          serverName: "hz-2",
+          healthy: true,
+          problem: TrafficProblem.REMOTES_CLOSED,
+          share: 1,
+        },
+      ],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 0.35,
+          reachable: true,
+        },
+      ],
+    });
+
+    const { unmount } = renderApp(
+      [hz1, hz2],
+      [SERVER],
+      [
+        fleetDomain("a.example.com", [{ id: SERVER, name: "hz-1" }]),
+        fleetDomain("b.example.com", [{ id: "srv_2", name: "hz-2" }]),
+      ],
+      { "a.example.com": pathA, "b.example.com": pathBBlocked },
+    );
+
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText("1 of 1 taking traffic");
+    // Summary bar is degraded when any fleet domain cannot reach the replica.
+    expect(within(replicas).getByText("1 of 1 taking traffic").closest(".dw-status")).toHaveClass("dw-tone-warning");
+    expect(replicas).toHaveTextContent(/60% of a\.example\.com/);
+    // L2: stale share from the non-taking domain must not show.
+    expect(replicas).not.toHaveTextContent(/35% of b\.example\.com/);
+    expect(replicas).toHaveTextContent(/Not taking traffic from b\.example\.com/);
+    expect(within(replicas).getByText("No ingress server can reach it")).toBeVisible();
+    unmount();
+
+    // Case B: hz-1 takes a.example.com via local ingress, while on b.example.com and c.example.com (mesh on, remote
+    // ingress hz-2) hz-1 is unreachable with stale shares -> offers ONE Review network plan button for the row (M1, R2).
+    const pathBUnreachable = create(TrafficPathSchema, {
+      domain: "b.example.com",
+      environmentId: "env_prod",
+      mesh: true,
+      ingress: [{ serverId: "srv_2", serverName: "hz-2", healthy: true, share: 1 }],
+      routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: SERVER,
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          share: 0.25,
+          reachable: false,
+        },
+      ],
+    });
+    const pathCUnreachable = create(TrafficPathSchema, {
+      ...pathBUnreachable,
+      domain: "c.example.com",
+    });
+    renderApp(
+      [hz1, hz2],
+      [SERVER],
+      [
+        fleetDomain("a.example.com", [{ id: SERVER, name: "hz-1" }]),
+        fleetDomain("b.example.com", [{ id: "srv_2", name: "hz-2" }]),
+        fleetDomain("c.example.com", [{ id: "srv_2", name: "hz-2" }]),
+      ],
+      { "a.example.com": pathA, "b.example.com": pathBUnreachable, "c.example.com": pathCUnreachable },
+      {
+        changes: {
+          planServerMesh: () => {
+            plannedMesh = true;
+            return { change };
+          },
+        },
+      },
+    );
+
+    const replicas2 = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas2).findByText("1 of 1 taking traffic");
+    expect(replicas2).toHaveTextContent(/Not taking traffic from b\.example\.com/);
+    expect(replicas2).toHaveTextContent(/Not taking traffic from c\.example\.com/);
+    expect(replicas2).not.toHaveTextContent(/25% of (b|c)\.example\.com/);
+    expect(within(replicas2).getAllByText("Its own server alone reaches it")).toHaveLength(2);
+    const planButtons = within(replicas2).getAllByRole("button", { name: "Review network plan" });
+    expect(planButtons).toHaveLength(1);
+    await user.click(planButtons[0] as HTMLElement);
+    expect(plannedMesh).toBe(true);
   });
 });

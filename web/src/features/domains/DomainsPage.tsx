@@ -31,7 +31,7 @@ import {
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isRoleRefusal, sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useHeldRows } from "../../lib/loading";
@@ -80,6 +80,7 @@ import { type ListSearch, pagedRows, sortedRows } from "../shell/list";
 import { PENDING_LEAD, useListCount } from "../shell/listLead";
 import { Page } from "../shell/Page";
 import { ReadFailed } from "../shell/ReadFailed";
+import { RefLink } from "../shell/RefLink";
 import { useWebsiteOfEnvironment } from "../websites/website";
 // The add sheet's form and the list's filters are the apps' own, and this page can be where you land.
 import "../apps/Apps.css";
@@ -885,26 +886,65 @@ function Private({ row, onPrivate }: { row: Row; onPrivate: (row: Row) => void }
 }
 
 /** Where a row's domain is, once there's a choice: its servers, and its environment. */
+/**
+ * A serving server's name: a link to its page, or its name alone inside a row that
+ * is itself a link (a phone's row opens the app), where a second link can't nest
+ * and a tap would open the server instead of the row.
+ */
+function ServerName({ id, name, inLink }: { id: string; name: string; inLink: boolean | undefined }) {
+  if (inLink) {
+    // stays words: inside the row's own link
+    return <code>{name}</code>;
+  }
+  return (
+    <code>
+      <RefLink kind="server" id={id} look="plain">
+        {name}
+      </RefLink>
+    </code>
+  );
+}
+
 function Where({
   row,
   fleet,
+  showPlacement = true,
   environment,
+  inLink,
 }: {
   row: Row;
   fleet: boolean;
+  /** False when FleetServingRow already lists the serving servers for this fleet domain (F14). */
+  showPlacement?: boolean;
   environment: ((id: string) => string) | undefined;
+  /** True inside a row that is itself a link (a phone's row), where a link can't nest. */
+  inLink?: boolean;
 }) {
   const { t } = useLingui();
   const { servers } = useFleetView();
   // Server names read as names, in code; every server or a count reads as words, shared with the app page (#1049, N2).
-  const placement = fleet ? domainPlacement(row.domain, servers) : ({ kind: "none" } as const);
+  const placement = fleet && showPlacement ? domainPlacement(row.domain, servers) : ({ kind: "none" } as const);
   const place = environment?.(row.domain.environmentId) ?? "";
   const hasPlacement = placement.kind !== "none";
   return (
     <>
       {placement.kind === "every" ? t`Every server` : null}
       {placement.kind === "count" ? t`${placement.serving} of ${placement.total} servers` : null}
-      {placement.kind === "named" ? <code>{placement.names}</code> : null}
+      {placement.kind === "named" ? (
+        row.domain.servers.length === 1 && row.domain.servers[0] ? (
+          <ServerName id={row.domain.servers[0].serverId} name={row.domain.servers[0].serverName} inLink={inLink} />
+        ) : (
+          row.domain.servers.map((s, i) => (
+            <Fragment key={s.serverId}>
+              {i > 0 ? " " : null}
+              <span className="domains-server-token">
+                <ServerName id={s.serverId} name={s.serverName} inLink={inLink} />
+                {i < row.domain.servers.length - 1 ? "," : null}
+              </span>
+            </Fragment>
+          ))
+        )
+      ) : null}
       {hasPlacement && place ? " · " : null}
       {place}
     </>
@@ -915,14 +955,16 @@ function Where({
 function Reaches({
   row,
   fleet,
+  showPlacement = true,
   environment,
 }: {
   row: Row;
   fleet: boolean;
+  showPlacement?: boolean;
   environment: ((id: string) => string) | undefined;
 }) {
   const target = useTargetWords()(row.route, row.website);
-  const says = fleet || environment?.(row.domain.environmentId);
+  const says = (fleet && showPlacement) || Boolean(environment?.(row.domain.environmentId));
   const redirects = row.route.redirect !== undefined;
   // Repeat the site's primary domain as a muted subline only when this row is for another domain (L1).
   const siteSub = !redirects && row.website?.domain && row.website.domain !== row.domain.name ? row.website.domain : "";
@@ -964,7 +1006,7 @@ function Reaches({
           <span className="dw-cell-sub domains-where">
             {siteSub ? <code>{siteSub}</code> : null}
             {siteSub && says ? " · " : null}
-            {says ? <Where row={row} fleet={fleet} environment={environment} /> : null}
+            {says ? <Where row={row} fleet={fleet} showPlacement={showPlacement} environment={environment} /> : null}
           </span>
         ) : null}
       </span>
@@ -1103,8 +1145,8 @@ function DomainsSkeleton({ phone }: { phone: boolean }) {
     () => [
       { key: "domain", primary: true, header: t`Domain`, render: () => null, skeleton: "mono" },
       { key: "reaches", header: t`Routes to`, width: "22%", render: () => null },
-      { key: "dns", header: t`DNS`, width: 184, render: () => null, skeleton: "pill" },
-      { key: "status", header: t`Status`, width: 168, render: () => null },
+      { key: "dns", header: t`DNS`, width: 156, render: () => null, skeleton: "pill" },
+      { key: "status", header: t`Status`, width: 136, render: () => null },
     ],
     [t],
   );
@@ -1197,10 +1239,18 @@ function DomainsTable({
     {
       key: "reaches",
       header: t`Routes to`,
-      // Narrower than it was alone, as the DNS column and the panel beside the list take room the name needs,
-      // and narrower again beside Cloudflare's columns (#820).
+      // Balanced with the Domain column as Domains-Fleet.dc.html draws it, narrower beside Cloudflare's columns (#820, F14).
       width: atCloudflare ? "17%" : "22%",
-      render: (row) => <Reaches row={row} fleet={fleet} environment={environment} />,
+      render: (row) => (
+        <Reaches
+          row={row}
+          fleet={fleet}
+          showPlacement={
+            !(row.first && fleet && row.domain.fleet && read === "read" && fleetPaths.paths.has(row.domain.name))
+          }
+          environment={environment}
+        />
+      ),
     },
     ...(narrow
       ? []
@@ -1208,14 +1258,14 @@ function DomainsTable({
           {
             key: "dns",
             header: t`DNS`,
-            width: atCloudflare ? 140 : 184,
+            width: atCloudflare ? 136 : 156,
             render: (row: Row) => <DnsCell domain={row.domain} read={read} />,
           },
         ]),
     {
       key: "status",
       header: narrow ? t`Status and DNS` : t`Status`,
-      width: narrow ? 184 : 168,
+      width: narrow ? 168 : 136,
       render: (row) =>
         narrow ? (
           <div className="domains-status-dns">
@@ -1356,7 +1406,8 @@ function PhoneRow({
   const check = useDnsOf()(row.domain);
   const dns = useDnsWord()(check);
   const { tone, shape } = STATUS[status];
-  const says = fleet || environment?.(row.domain.environmentId);
+  const showPlacement = !(fleet && row.domain.fleet && read === "read" && fleetPath !== undefined);
+  const says = (fleet && showPlacement) || Boolean(environment?.(row.domain.environmentId));
   const body = (
     <>
       <span className={cx("apps-phone-glyph", `dw-tone-${tone}`)}>
@@ -1388,7 +1439,7 @@ function PhoneRow({
         ) : null}
         {says ? (
           <span className="domains-where">
-            <Where row={row} fleet={fleet} environment={environment} />
+            <Where row={row} fleet={fleet} showPlacement={showPlacement} environment={environment} inLink />
           </span>
         ) : null}
       </span>

@@ -8160,6 +8160,9 @@ msgstr "No replica taking traffic"
 msgid "Not taking traffic"
 msgstr "Not taking traffic"
 
+msgid "Not taking traffic from <0>{domain}</0>"
+msgstr "Not taking traffic from <0>{domain}</0>"
+
 msgid "Not taking traffic yet"
 msgstr "Not taking traffic yet"
 
@@ -21684,8 +21687,8 @@ msgstr "Cloudflare, proxied"
 msgid "Direct DNS"
 msgstr "Direct DNS"
 
-msgid "Each server serves its own replicas"
-msgstr "Each server serves its own replicas"
+msgid "Each server sends to its own replicas"
+msgstr "Each server sends to its own replicas"
 
 msgid "Hetzner floating IP"
 msgstr "Hetzner floating IP"
@@ -21727,8 +21730,11 @@ msgstr "{0} of {1}"
 msgid "{0} of {1} serving"
 msgstr "{0} of {1} serving"
 
-msgid "{problems, plural, one {# with a problem} other {# with problems}}"
-msgstr "{problems, plural, one {# with a problem} other {# with problems}}"
+msgid "{healthy} healthy"
+msgstr "{healthy} healthy"
+
+msgid "{serverIssueCount, plural, one {# server needs attention} other {# servers need attention}}"
+msgstr "{serverIssueCount, plural, one {# server needs attention} other {# servers need attention}}"
 
 #. placeholder {0}: path.ingress.length
 #. placeholder {0}: rows.length
@@ -21842,12 +21848,6 @@ msgstr "Copy addresses"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 
-msgid "Down · added when it's back"
-msgstr "Down · added when it's back"
-
-msgid "Each server sends to its own replicas"
-msgstr "Each server sends to its own replicas"
-
 msgid "Hetzner entry is being removed"
 msgstr "Hetzner entry is being removed"
 
@@ -21915,12 +21915,15 @@ msgstr "This server doesn't answer with this domain's certificate"
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
 
-msgid "Waiting for its agent · added when it connects"
-msgstr "Waiting for its agent · added when it connects"
-
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
 msgstr "Website · {0}"
+
+msgid "added when it connects"
+msgstr "added when it connects"
+
+msgid "added when it's back"
+msgstr "added when it's back"
 
 #. placeholder {0}: r.project
 #. placeholder {1}: r.environment
@@ -21938,11 +21941,6 @@ msgstr "{0} s before a replica stops"
 
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
-
-#. placeholder {0}: path.replicas.length
-#. placeholder {0}: replicas.length
-msgid "{replicasHealthy} of {0} healthy"
-msgstr "{replicasHealthy} of {0} healthy"
 
 msgid "Can't tell where it points"
 msgstr "Can't tell where it points"
@@ -25856,6 +25854,9 @@ msgstr "Can't read this domain's traffic path now, so this is what it said last"
 
 msgid "Fleet traffic"
 msgstr "Fleet traffic"
+
+msgid "Not taking traffic from <0/>"
+msgstr "Not taking traffic from <0/>"
 
 msgid "Only this server reaches it"
 msgstr "Only this server reaches it"

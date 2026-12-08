@@ -71,9 +71,10 @@ vi.mock("@tanstack/react-router", async (actual) => ({
 
 import { activateLocale } from "../../app/i18n";
 import { authState, mira } from "../../test/auth";
-import { quietWatch, renderWithApi, version } from "../../test/render";
+import { feed, quietWatch, renderWithApi, version } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
+import { FleetProvider } from "../servers/useFleet";
 import { removeCommand } from "./replicaProblem";
 import { TrafficPathSheet } from "./TrafficPath";
 
@@ -199,7 +200,7 @@ describe("a fleet domain's traffic path", () => {
     const replicas = screen.getByRole("listitem", { name: "Replicas" });
     // One app's replicas need no heading of their own: the route names it.
     expect(within(replicas).queryByRole("heading", { name: "shop" })).not.toBeInTheDocument();
-    expect(within(replicas).getByText("2 of 3 healthy · 1 needs attention")).toBeInTheDocument();
+    expect(within(replicas).getByText("2 of 3 taking traffic · 1 needs attention")).toBeInTheDocument();
     expect(within(replicas).getAllByText("50% of requests")).toHaveLength(2);
     expect(within(replicas).getByText("Update the agent on web-2 to check its replicas")).toBeInTheDocument();
     expect(within(replicas).getByText("Draining")).toBeInTheDocument();
@@ -314,7 +315,7 @@ describe("a fleet domain's traffic path", () => {
       expect(within(dns).getByText("Out while web-3 is unhealthy")).toBeInTheDocument();
 
       const replicas = screen.getByRole("listitem", { name: "Replicas" });
-      expect(within(replicas).getByText("5 of 8 healthy · 5 need attention")).toBeInTheDocument();
+      expect(within(replicas).getByText("3 of 8 taking traffic · 5 need attention")).toBeInTheDocument();
       const shop = within(replicas).getByRole("region", { name: "shop" });
       expect(within(shop).getAllByRole("listitem")).toHaveLength(3);
       const api = within(replicas).getByRole("region", { name: "shop-api" });
@@ -397,7 +398,7 @@ describe("a fleet domain's traffic path", () => {
         system: { getVersion: version },
       });
       const replicas = await screen.findByRole("listitem", { name: "Replicas" });
-      expect(within(replicas).getByText("1 of 4 healthy")).toBeInTheDocument();
+      expect(within(replicas).getByText("1 of 4 taking traffic")).toBeInTheDocument();
 
       const heldOut = within(replicas).getByRole("link", { name: "web-3" }).closest("li") as HTMLElement;
       expect(heldOut.querySelector(".dw-status")).toHaveClass("dw-tone-warning");
@@ -415,6 +416,246 @@ describe("a fleet domain's traffic path", () => {
       expect(waitingRow.querySelector(".dw-status")).toHaveClass("dw-tone-idle");
       expect(within(waitingRow).getByRole("button", { name: "Copy the start command" })).toBeVisible();
       expect(waitingRow).not.toHaveTextContent("Its own server alone reaches it");
+    });
+
+    it("overlays live WatchServers state on IngressRow, serving count, and awaited rows (F12)", async () => {
+      const watch = feed<import("@dockwell/api").WatchServersResponse>();
+      const livePath = {
+        ...kept,
+        ingress: [
+          { serverId: "srv_1", serverName: "web-1", region: "eu", healthy: true, share: 0.6 },
+          { serverId: "srv_2", serverName: "web-2", region: "eu", healthy: true, share: 0.4 },
+        ],
+        awaiting: [
+          { serverId: "srv_3", serverName: "web-3", reason: TrafficAwaitedReason.READY },
+          { serverId: "srv_4", serverName: "web-4", reason: TrafficAwaitedReason.OLD_AGENT },
+        ],
+      };
+      watch.push(
+        changed(aServer({ id: "srv_1", name: "web-1", connection: Connection.CONNECTED })),
+        changed(aServer({ id: "srv_2", name: "web-2", connection: Connection.CONNECTED })),
+        changed(aServer({ id: "srv_3", name: "web-3", connection: Connection.CONNECTED })),
+        changed(aServer({ id: "srv_4", name: "web-4", connection: Connection.CONNECTED })),
+        snapshotComplete,
+      );
+      renderWithApi(
+        <FleetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </FleetProvider>,
+        {
+          domains: { getTrafficPath: () => ({ path: livePath }) },
+          servers: { watchServers: watch.stream },
+          auth: { getAuthState: () => authState() },
+          system: { getVersion: version },
+        },
+      );
+
+      const ingress = await screen.findByRole("listitem", { name: "Ingress" });
+      await within(ingress).findByText("2 of 2 serving");
+      expect(within(ingress).getByText("60% of requests")).toBeVisible();
+      expect(within(ingress).getByText("40% of requests")).toBeVisible();
+      expect(within(ingress).getByText("Back · added within a minute")).toBeVisible();
+      expect(within(ingress).getByText("Back · its agent is too old to serve app.example.com")).toBeVisible();
+
+      // web-2 drops offline, web-1 becomes waiting, web-3 (READY) drops offline, web-4 (OLD_AGENT) becomes waiting.
+      watch.push(
+        changed(
+          aServer({
+            id: "srv_2",
+            name: "web-2",
+            connection: Connection.UNREACHABLE,
+            lastSeenTime: timestampFromDate(new Date(Date.now() - 3 * 60_000)),
+          }),
+        ),
+        changed(aServer({ id: "srv_1", name: "web-1", connection: Connection.PENDING })),
+        changed(
+          aServer({
+            id: "srv_3",
+            name: "web-3",
+            connection: Connection.UNREACHABLE,
+            lastSeenTime: timestampFromDate(new Date(Date.now() - 5 * 60_000)),
+          }),
+        ),
+        changed(aServer({ id: "srv_4", name: "web-4", connection: Connection.PENDING })),
+      );
+
+      await within(ingress).findByText("0 of 2 serving");
+      expect(within(ingress).queryByText("60% of requests")).not.toBeInTheDocument();
+      expect(within(ingress).queryByText("40% of requests")).not.toBeInTheDocument();
+
+      const row2 = within(ingress).getByRole("link", { name: "web-2" }).closest("li") as HTMLElement;
+      expect(within(row2).getByText(/Down · Last heard/)).toBeVisible();
+      expect(within(row2).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+
+      const row1 = within(ingress).getByRole("link", { name: "web-1" }).closest("li") as HTMLElement;
+      expect(within(row1).getByText("Waiting for its agent")).toBeVisible();
+      expect(within(row1).getByRole("button", { name: "Copy the start command" })).toBeVisible();
+
+      const row3 = within(ingress).getByRole("link", { name: "web-3" }).closest("li") as HTMLElement;
+      expect(within(row3).getByText(/Down · Last heard .* · added when it's back/)).toBeVisible();
+      expect(within(row3).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+
+      const row4 = within(ingress).getByRole("link", { name: "web-4" }).closest("li") as HTMLElement;
+      expect(within(row4).getByText("Waiting for its agent · added when it connects")).toBeVisible();
+      expect(within(row4).getByRole("button", { name: "Copy the start command" })).toBeVisible();
+      expect(within(row4).queryByRole("link", { name: "Upgrade agent" })).not.toBeInTheDocument();
+
+      // L5: a server with Connection.UNSPECIFIED (a live kind) and cached OFFLINE problem still reads Down,
+      // not its live word, because useIngressLook checks serverStateKind !== "live".
+      const unspecifiedPath = {
+        ...kept,
+        ingress: [
+          { serverId: "srv_9", serverName: "web-9", region: "eu", healthy: false, problem: TrafficProblem.OFFLINE },
+        ],
+      };
+      const watchUnspecified = feed<import("@dockwell/api").WatchServersResponse>();
+      watchUnspecified.push(
+        changed(aServer({ id: "srv_9", name: "web-9", connection: Connection.UNSPECIFIED })),
+        snapshotComplete,
+      );
+      renderWithApi(
+        <FleetProvider>
+          <TrafficPathSheet domain="unspecified.example.com" onClose={() => {}} />
+        </FleetProvider>,
+        {
+          domains: { getTrafficPath: () => ({ path: unspecifiedPath }) },
+          servers: { watchServers: watchUnspecified.stream },
+          auth: { getAuthState: () => authState() },
+          system: { getVersion: version },
+        },
+      );
+      const unspecifiedRow = (await screen.findByRole("link", { name: "web-9" })).closest("li") as HTMLElement;
+      expect(within(unspecifiedRow).getByText("Down")).toBeVisible();
+      expect(within(unspecifiedRow).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+    });
+
+    it("hides stale share bars and shows Not taking traffic with matching reason and action for unreachable replicas (#1106)", async () => {
+      const user = userEvent.setup();
+      let plannedMesh = false;
+      const change = create(ChangeSchema, {
+        id: "chg_mesh",
+        state: ChangeState.PLANNED,
+        plan: {
+          summary: { change: 1 },
+          resources: [{ id: "mesh", resource: { kind: "fleet.mesh", name: "mesh" }, action: PlanAction.UPDATE }],
+        },
+      });
+      const staleSharePath = {
+        ...kept,
+        mesh: true,
+        ingress: [{ serverId: "srv_1", serverName: "web-1", region: "eu", healthy: true, share: 1 }],
+        replicas: [
+          {
+            service: "shop",
+            serverId: "srv_1",
+            serverName: "web-1",
+            health: HealthState.HEALTHY,
+            share: 0.65,
+            reachable: true,
+          },
+          // Healthy non-ingress replica unreachable over mesh, carrying a stale sampled share > 0.
+          {
+            service: "shop",
+            serverId: "srv_2",
+            serverName: "web-2",
+            health: HealthState.HEALTHY,
+            share: 0.35,
+            reachable: false,
+          },
+          // Healthy non-ingress replica unreachable with a range conflict and stale share > 0.
+          {
+            service: "shop",
+            serverId: "srv_3",
+            serverName: "web-3",
+            health: HealthState.HEALTHY,
+            share: 0.25,
+            reachable: false,
+            fleetAddressProblem: "range conflict",
+            fleetAddressReason: FleetAddressReason.RANGE_CONFLICT,
+            rangeConflict: { range: "10.200.3.0/24", kind: FleetRangeConflictKind.UNSPECIFIED, name: "" },
+          },
+        ],
+      };
+      const { unmount } = renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: { getTrafficPath: () => ({ path: staleSharePath }) },
+          changes: {
+            planServerMesh: () => {
+              plannedMesh = true;
+              return { change };
+            },
+          },
+          auth: { getAuthState: () => authState() },
+          system: { getVersion: version },
+        },
+      );
+
+      const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+      // L4: Replicas header counts replicas taking traffic (1 of 3), matching the app page rather than 3 of 3 healthy.
+      expect(within(replicas).getByText("1 of 3 taking traffic · 1 needs attention")).toBeVisible();
+      const replicaList = replicas.querySelector(".traffic-replicas") as HTMLElement;
+      const row1 = within(replicaList).getByRole("link", { name: "web-1" }).closest("li") as HTMLElement;
+      expect(within(row1).getByText("65% of requests")).toBeVisible();
+
+      const row2 = within(replicaList).getByRole("link", { name: "web-2" }).closest("li") as HTMLElement;
+      expect(row2).not.toHaveTextContent("35% of requests");
+      expect(within(row2).getByText("Not taking traffic")).toBeVisible();
+      expect(within(row2).getByText("Its own server alone reaches it")).toBeVisible();
+      await user.click(within(row2).getByRole("button", { name: "Review network plan" }));
+      expect(plannedMesh).toBe(true);
+
+      const row3 = within(replicaList).getByRole("link", { name: "web-3" }).closest("li") as HTMLElement;
+      expect(row3).not.toHaveTextContent("25% of requests");
+      expect(within(row3).getByText("Not taking traffic")).toBeVisible();
+      expect(within(row3).getByText("Its own server alone reaches it")).toBeVisible();
+      // Server-wide conflict is already shown above, so no redundant Review network plan button.
+      expect(within(row3).queryByRole("button", { name: "Review network plan" })).not.toBeInTheDocument();
+      unmount();
+
+      // When every ingress is REMOTES_CLOSED, a remote reachable replica with stale share shows Not taking traffic.
+      const blockedPath = {
+        ...kept,
+        mesh: true,
+        ingress: [
+          {
+            serverId: "srv_1",
+            serverName: "web-1",
+            region: "eu",
+            healthy: true,
+            problem: TrafficProblem.REMOTES_CLOSED,
+            share: 1,
+          },
+        ],
+        replicas: [
+          {
+            service: "shop",
+            serverId: "srv_1",
+            serverName: "web-1",
+            health: HealthState.HEALTHY,
+            share: 0.6,
+            reachable: true,
+          },
+          {
+            service: "shop",
+            serverId: "srv_2",
+            serverName: "web-2",
+            health: HealthState.HEALTHY,
+            share: 0.4,
+            reachable: true,
+          },
+        ],
+      };
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path: blockedPath }) },
+      });
+      const replicas2 = await screen.findByRole("listitem", { name: "Replicas" });
+      const blockedRow = within(replicas2).getByRole("link", { name: "web-2" }).closest("li") as HTMLElement;
+      expect(blockedRow).not.toHaveTextContent("40% of requests");
+      expect(within(blockedRow).getByText("Not taking traffic")).toBeVisible();
+      expect(within(blockedRow).getByText("No ingress server can reach it")).toBeVisible();
     });
 
     it("offers to update an agent where that's the fix and it's known to be behind", async () => {
@@ -562,7 +803,7 @@ describe("a fleet domain's traffic path", () => {
       expect(within(replicas).getAllByRole("link", { name })).toHaveLength(1);
       expect(within(replicas).getByRole("link", { name })).toHaveAttribute("href", href);
       expect(within(replicas).queryByText("What the agent said")).not.toBeInTheDocument();
-      expect(within(replicas).getByText("3 of 3 healthy · 2 need attention")).toBeInTheDocument();
+      expect(within(replicas).getByText("3 of 3 taking traffic · 2 need attention")).toBeInTheDocument();
     });
 
     // A replica on no Docker bridge says what it's on and what that costs, and opens where its
@@ -743,7 +984,7 @@ describe("a fleet domain's traffic path", () => {
         expect(copy).toHaveLength(0);
       }
       expect(within(replicas).queryByText(/Use a fleet range outside/)).not.toBeInTheDocument();
-      expect(within(replicas).getByText("3 of 3 healthy · 2 need attention")).toBeInTheDocument();
+      expect(within(replicas).getByText("3 of 3 taking traffic · 2 need attention")).toBeInTheDocument();
     });
 
     it.each([
@@ -1009,24 +1250,41 @@ describe("a fleet domain's traffic path", () => {
     expect(screen.getByText("Each server sends to its own replicas")).toBeInTheDocument();
   });
 
-  it("keeps the servers its plan left out in sight, each with why it waits and its way on (#1049's review, M4)", async () => {
+  it("keeps the servers its plan left out in sight, each with why it waits and its way on (#1049's review, M4; F12)", async () => {
     const waits = {
       ...kept,
       awaiting: [
         { serverId: "srv_3", serverName: "web-3", reason: TrafficAwaitedReason.DOWN },
+        { serverId: "srv_6", serverName: "web-6", reason: TrafficAwaitedReason.WAITING_AGENT },
         { serverId: "srv_4", serverName: "web-4", reason: TrafficAwaitedReason.OLD_AGENT },
         { serverId: "srv_5", serverName: "web-5", reason: TrafficAwaitedReason.MESH_OFF },
       ],
     };
-    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+    const { unmount } = renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
       domains: { getTrafficPath: () => ({ path: waits }) },
     });
     const ingress = await screen.findByRole("listitem", { name: "Ingress" });
     expect(within(ingress).getByText("Down · added when it's back")).toBeVisible();
     expect(within(ingress).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+    expect(within(ingress).getByText("Waiting for its agent · added when it connects")).toBeVisible();
+    expect(within(ingress).getByRole("button", { name: "Copy the start command" })).toBeVisible();
     expect(within(ingress).getByText("Back · its agent is too old to serve app.example.com")).toBeVisible();
     expect(within(ingress).getByText("Back · its private network is off")).toBeVisible();
     expect(within(ingress).getByRole("button", { name: "Set up private network" })).toBeVisible();
+    unmount();
+
+    // F12: zh-CN awaited away wording reuses shared useServerState words (宕机 / 等待代理连接).
+    await activateLocale("zh-CN");
+    try {
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path: waits }) },
+      });
+      const zhIngress = await screen.findByRole("listitem", { name: "入口" });
+      expect(within(zhIngress).getByText("宕机 · 恢复后自动加入")).toBeVisible();
+      expect(within(zhIngress).getByText("等待代理连接 · 连接后自动加入")).toBeVisible();
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("links a website route to the website rather than its internal web service (M1)", async () => {

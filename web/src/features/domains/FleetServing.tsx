@@ -14,14 +14,15 @@ import {
 import { Button, Icon, Panel, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type MouseEvent, useMemo } from "react";
+import { type MouseEvent, useId, useMemo, useState } from "react";
 
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
+import { NEED } from "../servers/server";
 import { ServerStateFixButton } from "../servers/serverState";
 import { RefLink } from "../shell/RefLink";
-import { useLiveServerCheck, useRefetchOnFleetChange } from "./fleetLive";
+import { useRefetchOnFleetChange } from "./fleetLive";
 import { type AwaitedLook, useAwaitedLook, useIngressLook } from "./TrafficPath";
 import "./FleetServing.css";
 
@@ -148,7 +149,6 @@ export function FleetServingRow({
   const entryWords = useEntryWords();
   const lookOf = useIngressLook();
   const awaitedLookOf = useAwaitedLook();
-  const isLive = useLiveServerCheck();
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const envScope = environmentId || path.environmentId;
@@ -170,9 +170,13 @@ export function FleetServingRow({
 
   const ingress = path.ingress;
   const awaiting = path.awaiting;
-  const serving = ingress.filter((i) => i.healthy && isLive(i.serverId));
-  const remotesClosed = ingress.filter((i) => i.problem === TrafficProblem.REMOTES_CLOSED && isLive(i.serverId));
-  const notServing = ingress.filter((i) => !i.healthy || !isLive(i.serverId));
+  const ingressLooks = ingress.map((i) => ({ ingress: i, look: lookOf(i) }));
+  const serving = ingressLooks.filter(({ look }) => look.serving).map(({ ingress: i }) => i);
+  const remotesClosed = ingressLooks.filter(
+    ({ ingress: i, look }) => look.serving && i.problem === TrafficProblem.REMOTES_CLOSED,
+  );
+  const notServing = ingressLooks.filter(({ look }) => !look.serving);
+  const awaitingLooks = awaiting.map((a) => ({ awaited: a, look: awaitedLookOf(a, path.domain) }));
   const meshOff = !path.mesh && ingress.length > 0;
   const entry = entryWords(path);
   const noIngress = ingress.length === 0 && awaiting.length === 0;
@@ -193,7 +197,21 @@ export function FleetServingRow({
 
   const shownServing = serving.slice(0, NAMES_SHOWN);
   const extraServing = serving.length - shownServing.length;
-  const hasIssues = notServing.length > 0 || remotesClosed.length > 0 || awaiting.length > 0 || meshOff;
+  const serverIssueCount = notServing.length + remotesClosed.length + awaitingLooks.length;
+  const issueStatuses = [
+    ...notServing.map(({ look }) => look.status),
+    ...remotesClosed.map(({ look }) => look.status),
+    ...awaitingLooks.map(({ look }) => look.status),
+  ];
+  const worstIssueStatus = issueStatuses.reduce<Status>(
+    (worst, s) => (NEED[s] < NEED[worst] ? s : worst),
+    issueStatuses[0] ?? "degraded",
+  );
+  const showMeshOff = meshOff && !awaiting.some((a) => a.reason === TrafficAwaitedReason.MESH_OFF);
+  const collapseIssues = serverIssueCount > 1;
+  const [issuesOpen, setIssuesOpen] = useState(false);
+  const issuesId = useId();
+  const showServerIssues = serverIssueCount > 0 && (!collapseIssues || issuesOpen);
 
   return (
     <div className="domains-fleet">
@@ -207,19 +225,32 @@ export function FleetServingRow({
         {shownServing.length > 0 ? (
           <span className="domains-fleet-servers">
             {shownServing.map((s, i) => (
-              <span key={s.serverId}>
-                {i > 0 ? ", " : null}
+              <span key={s.serverId} className="domains-fleet-server">
                 <code>
                   <RefLink kind="server" id={s.serverId} look="plain">
                     {s.serverName}
                   </RefLink>
                 </code>
+                {i < shownServing.length - 1 ? (
+                  <span className="domains-fleet-comma" aria-hidden="true">
+                    ,
+                  </span>
+                ) : null}
               </span>
             ))}
             {extraServing > 0 ? ` ${t`+${extraServing} more`}` : null}
           </span>
         ) : null}
-        {entry ? <span className="domains-fleet-entry">{entry}</span> : null}
+      </div>
+      <div className="domains-fleet-meta">
+        {entry ? (
+          <>
+            <span className="domains-fleet-entry">{entry}</span>
+            <span className="domains-fleet-sep" aria-hidden="true">
+              ·
+            </span>
+          </>
+        ) : null}
         <button
           type="button"
           className="domains-fleet-link"
@@ -231,53 +262,73 @@ export function FleetServingRow({
           <Trans>Traffic path</Trans>
         </button>
       </div>
-      {hasIssues ? (
-        <ul className="domains-fleet-issues" aria-label={t`Servers that need attention for ${path.domain}`}>
-          {notServing.map((i) => (
-            <IngressIssue key={i.serverId} ingress={i} look={lookOf(i)} mayUpdate={mayUpdate} />
+      {collapseIssues ? (
+        <button
+          type="button"
+          className="domains-fleet-toggle"
+          aria-expanded={issuesOpen}
+          aria-controls={issuesOpen ? issuesId : undefined}
+          onClick={(event) => {
+            event.stopPropagation();
+            setIssuesOpen((open) => !open);
+          }}
+        >
+          <Icon name={issuesOpen ? "chevron-down" : "chevron-right"} size={12} />
+          <StatusBadge
+            status={worstIssueStatus}
+            label={plural(serverIssueCount, { one: "# server needs attention", other: "# servers need attention" })}
+            labelIsState
+          />
+        </button>
+      ) : null}
+      {showServerIssues ? (
+        <ul
+          id={issuesId}
+          className="domains-fleet-issues"
+          aria-label={t`Servers that need attention for ${path.domain}`}
+        >
+          {notServing.map(({ ingress: i, look }) => (
+            <IngressIssue key={i.serverId} ingress={i} look={look} mayUpdate={mayUpdate} />
           ))}
-          {remotesClosed.map((i) => {
-            const look = lookOf(i);
-            return (
-              <li key={`rc-${i.serverId}`} className="domains-fleet-issue">
-                <StatusBadge
-                  status={look.status}
-                  label={
-                    <code>
-                      <RefLink kind="server" id={i.serverId} look="plain">
-                        {i.serverName}
-                      </RefLink>
-                    </code>
-                  }
-                />
-                {look.reason ? <span className="domains-fleet-reason">{look.reason}</span> : null}
-              </li>
-            );
-          })}
-          {awaiting.map((a) => (
+          {remotesClosed.map(({ ingress: i, look }) => (
+            <li key={`rc-${i.serverId}`} className="domains-fleet-issue">
+              <StatusBadge
+                status={look.status}
+                label={
+                  <code>
+                    <RefLink kind="server" id={i.serverId} look="plain">
+                      {i.serverName}
+                    </RefLink>
+                  </code>
+                }
+              />
+              {look.reason ? <span className="domains-fleet-reason">{look.reason}</span> : null}
+            </li>
+          ))}
+          {awaitingLooks.map(({ awaited: a, look }) => (
             <AwaitedIssue
               key={`await-${a.serverId}`}
               awaited={a}
-              look={awaitedLookOf(a, path.domain)}
+              look={look}
               mayUpdate={mayUpdate}
               mayMesh={mayMesh.allowed}
               onPlanMesh={planMesh}
             />
           ))}
-          {meshOff && !awaiting.some((a) => a.reason === TrafficAwaitedReason.MESH_OFF) ? (
-            <li className="domains-fleet-issue">
-              <StatusBadge status="degraded" label={t`Private network off`} labelIsState />
-              <span className="domains-fleet-reason">
-                <Trans>Each server serves its own replicas</Trans>
-              </span>
-              {mayMesh.allowed ? (
-                <Button variant="secondary" size="sm" onClick={planMesh}>
-                  <Trans>Set up private network</Trans>
-                </Button>
-              ) : null}
-            </li>
-          ) : null}
         </ul>
+      ) : null}
+      {showMeshOff ? (
+        <div className="domains-fleet-issue">
+          <StatusBadge status="degraded" label={t`Private network off`} labelIsState />
+          <span className="domains-fleet-reason">
+            <Trans>Each server sends to its own replicas</Trans>
+          </span>
+          {mayMesh.allowed ? (
+            <Button variant="secondary" size="sm" onClick={planMesh}>
+              <Trans>Set up private network</Trans>
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -366,16 +417,6 @@ interface IngressSummary {
   fix?: ReturnType<ReturnType<typeof useIngressLook>>["fix"];
 }
 
-const STATUS_SEVERITY: Record<Status, number> = {
-  down: 0,
-  degraded: 1,
-  stopped: 2,
-  deploying: 3,
-  unknown: 4,
-  running: 5,
-  healthy: 6,
-};
-
 /**
  * The fleet Ingress panel beside the Domains list (as Domains-Fleet.dc.html has it):
  * every ingress server across all fleet domains in the install, whether it's serving,
@@ -391,7 +432,6 @@ export function FleetIngressPanel({
   const { t } = useLingui();
   const lookOf = useIngressLook();
   const awaitedLookOf = useAwaitedLook();
-  const isLive = useLiveServerCheck();
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const sheet = useChangeSheet();
@@ -429,12 +469,14 @@ export function FleetIngressPanel({
   };
 
   for (const path of paths.values()) {
+    const seenInPath = new Set<string>();
     for (const ing of path.ingress) {
       const row = ensure(ing.serverId, ing.serverName);
+      seenInPath.add(ing.serverId);
       row.total++;
-      if (ing.healthy && isLive(ing.serverId)) row.serving++;
       const look = lookOf(ing);
-      if (STATUS_SEVERITY[look.status] < STATUS_SEVERITY[row.status]) {
+      if (look.serving) row.serving++;
+      if (NEED[look.status] < NEED[row.status]) {
         row.status = look.status;
         row.note = look.reason;
       } else if (!row.note && look.reason) {
@@ -445,8 +487,13 @@ export function FleetIngressPanel({
     }
     for (const awaited of path.awaiting) {
       const row = ensure(awaited.serverId, awaited.serverName);
+      const wasEmpty = row.total === 0;
+      if (!seenInPath.has(awaited.serverId)) {
+        seenInPath.add(awaited.serverId);
+        row.total++;
+      }
       const look = awaitedLookOf(awaited);
-      if (STATUS_SEVERITY[look.status] < STATUS_SEVERITY[row.status] || row.total === 0) {
+      if (NEED[look.status] < NEED[row.status] || wasEmpty) {
         row.status = look.status;
         if (!row.note) row.note = look.reason;
       }
@@ -457,13 +504,14 @@ export function FleetIngressPanel({
   }
 
   const rows = [...byServer.values()].sort(
-    (a, b) => STATUS_SEVERITY[a.status] - STATUS_SEVERITY[b.status] || a.serverName.localeCompare(b.serverName),
+    (a, b) => NEED[a.status] - NEED[b.status] || a.serverName.localeCompare(b.serverName),
   );
   if (rows.length === 0) return null;
 
   // A server counts as serving whenever it serves at least one fleet domain (including on REMOTES_CLOSED),
-  // while the panel status stays degraded if any row has a problem (#1049).
+  // while healthy counts servers with no problem at all (0 <= healthy <= serving <= total, never contradictory; F15).
   const serving = rows.filter((r) => r.serving > 0).length;
+  const healthy = rows.filter((r) => r.status === "healthy").length;
   const problems = rows.filter((r) => r.status !== "healthy").length;
   const panelStatus: Status = problems === 0 ? "healthy" : serving === 0 ? "down" : "degraded";
 
@@ -477,10 +525,13 @@ export function FleetIngressPanel({
       actions={
         <span className="domains-ingress-summary">
           <StatusBadge status={panelStatus} label={t`${serving} of ${rows.length} serving`} labelIsState />
-          {problems > 0 && serving > 0 ? (
-            <span className="domains-ingress-problems">
-              {plural(problems, { one: "# with a problem", other: "# with problems" })}
-            </span>
+          {serving > 0 && healthy < serving ? (
+            <>
+              <span className="domains-ingress-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="domains-ingress-healthy">{t`${healthy} healthy`}</span>
+            </>
           ) : null}
         </span>
       }
