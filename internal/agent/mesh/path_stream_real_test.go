@@ -541,6 +541,24 @@ func TestPathStreamSessionStateNamesAMissingHandshake(t *testing.T) {
 	}
 }
 
+func TestFreshSampleStateNamesWhatTheWaitSaw(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	// #1082: the TCP client never connected, so no sample could count.
+	got := freshSampleState(tcpProgress{}, [2]time.Time{}, true, now)
+	want := "TCP echoed 0 of 0 frames sent (needs 5, longest stall 0s), peer 1 reported no installed path pass with live TCP, " +
+		"peer 2 reported no installed path pass with live TCP, Tailscale evidence ready"
+	if got != want {
+		t.Fatalf("no TCP:\n got %s\nwant %s", got, want)
+	}
+	got = freshSampleState(tcpProgress{Sent: 40, Received: 39, MaxStall: 1234567 * time.Microsecond},
+		[2]time.Time{now.Add(-1500 * time.Millisecond), now.Add(-31 * time.Second)}, false, now)
+	want = "TCP echoed 39 of 40 frames sent (needs 5, longest stall 1.235s), peer 1 reported its last installed path pass with live TCP 1.5s ago (needs under 3s), " +
+		"peer 2 reported its last installed path pass with live TCP 31s ago (needs under 3s), Tailscale evidence not ready"
+	if got != want {
+		t.Fatalf("stale sample:\n got %s\nwant %s", got, want)
+	}
+}
+
 func TestPathStreamEvidenceCountsCorroboratedPasses(t *testing.T) {
 	now := time.Now()
 	padded := paths.PathProbePayload(paths.PathTailscale)
@@ -612,6 +630,31 @@ func pathStreamSessionState(reports [2]*agentv1.MeshReport) string {
 		}
 	}
 	return strings.Join(rows, "; ")
+}
+
+// pathStreamSampleFrames is how many TCP frames must have come back before an
+// installed-path pass counts as a sample taken with live TCP.
+const pathStreamSampleFrames = 5
+
+// freshSampleState says what the wait for fresh installed-path samples with
+// live TCP last saw of each thing it waits for: TCP frames echoed, each
+// peer's latest installed-path pass with live TCP, and the Tailscale
+// evidence fallback needs (#1082).
+func freshSampleState(tcp tcpProgress, sampled [2]time.Time, tailscaleReady bool, now time.Time) string {
+	rows := []string{fmt.Sprintf("TCP echoed %d of %d frames sent (needs %d, longest stall %s)",
+		tcp.Received, tcp.Sent, pathStreamSampleFrames, tcp.MaxStall.Round(time.Millisecond))}
+	for i, at := range sampled {
+		if at.IsZero() {
+			rows = append(rows, fmt.Sprintf("peer %d reported no installed path pass with live TCP", i+1))
+			continue
+		}
+		rows = append(rows, fmt.Sprintf("peer %d reported its last installed path pass with live TCP %s ago (needs under 3s)", i+1, now.Sub(at).Round(time.Millisecond)))
+	}
+	ready := "not ready"
+	if tailscaleReady {
+		ready = "ready"
+	}
+	return strings.Join(append(rows, "Tailscale evidence "+ready), ", ")
 }
 
 // lastLines returns up to n of the last non-empty lines of out, joined by " | ".
@@ -812,7 +855,7 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 	// is running, so the break comes just after the second agent's report.
 	var sampled [2]time.Time
 	sample := func(event pathStreamEvent) {
-		if event.Report.GetGeneration() == 2 && progress().Received >= 5 && slices.ContainsFunc(event.Report.GetPathResults(), func(row *agentv1.MeshPathProbeResult) bool {
+		if event.Report.GetGeneration() == 2 && progress().Received >= pathStreamSampleFrames && slices.ContainsFunc(event.Report.GetPathResults(), func(row *agentv1.MeshPathProbeResult) bool {
 			return row.GetPayloadSize() == 0 && row.GetEndpoint().GetAddress() == installed[event.Peer].GetPeers()[0].GetEndpoint() &&
 				row.GetOutcome() == paths.ProbePassed && event.At.Sub(time.Unix(row.GetCheckedUnix(), 0)) < 3*time.Second
 		}) {
@@ -839,11 +882,17 @@ func verifyProductionHandoff(ctx context.Context, t *testing.T, ns, ids []string
 		}
 		return !corroborated.IsZero()
 	})
+	evidenceState := waitState
+	waitState = func() string {
+		now := time.Now()
+		return freshSampleState(progress(), sampled, evidence.tailscaleReady(now), now) + "; " + evidenceState()
+	}
 	wait("fresh installed path samples with live TCP", 45*time.Second, func(event pathStreamEvent) bool {
 		sample(event)
 		return !sampled[0].IsZero() && !sampled[1].IsZero() && time.Since(sampled[0]) < 3*time.Second && time.Since(sampled[1]) < 3*time.Second &&
 			evidence.tailscaleReady(time.Now())
 	})
+	waitState = evidenceState
 	broken := time.Now()
 	blockMeshWAN(ctx, t, ns...)
 	t.Logf("production fallback +0s: WAN drop after samples %s and %s ago", broken.Sub(sampled[0]).Round(time.Millisecond), broken.Sub(sampled[1]).Round(time.Millisecond))
