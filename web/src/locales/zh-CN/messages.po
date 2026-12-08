@@ -2439,6 +2439,9 @@ msgstr "重启 {name}"
 msgid "Restart {unit} on {on}"
 msgstr "在 {on} 上重启 {unit}"
 
+msgid "Restore the catalog source for {name}"
+msgstr "恢复 {name} 的应用目录源"
+
 msgid "Restore {name}"
 msgstr "恢复 {name}"
 

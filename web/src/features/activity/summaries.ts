@@ -98,6 +98,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, name = ""], i18n) => i18n._(msg`Update ${name} to its catalog's newer release on its own, in its window`),
   ],
   [
+    /^Restore the catalog source for (\S+)$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Restore the catalog source for ${name}`),
+  ],
+  [
     /^Update (\S+) to the newest build of (\S+) on its own, in its window$/,
     "kw",
     ([, name = "", image = ""], i18n) =>

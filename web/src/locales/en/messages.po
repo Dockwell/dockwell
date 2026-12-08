@@ -2439,6 +2439,9 @@ msgstr "Restart {name}"
 msgid "Restart {unit} on {on}"
 msgstr "Restart {unit} on {on}"
 
+msgid "Restore the catalog source for {name}"
+msgstr "Restore the catalog source for {name}"
+
 msgid "Restore {name}"
 msgstr "Restore {name}"
 
