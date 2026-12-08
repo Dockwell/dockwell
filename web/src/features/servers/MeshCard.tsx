@@ -850,11 +850,14 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
           );
           return (
             <li key={`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}`}>
-              <Trans>
-                {app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port{" "}
-                {port}
-              </Trans>{" "}
-              · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
+              {/* A sentence, so its server links stay in its line on a phone. */}
+              <p className="mesh-port-path">
+                <Trans>
+                  {app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port{" "}
+                  {port}
+                </Trans>{" "}
+                · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
+              </p>
             </li>
           );
         })}

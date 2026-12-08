@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 import type { Flow } from "./flows.ts";
+import { setLocale } from "./phone-zh.ts";
 import { atWidth, onTop, pastTheEdge } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
 
@@ -38,148 +39,173 @@ export const flow: Flow = {
     if (!primary) throw new Error("the database paths flow needs a primary server");
     const ticket = /dockwell join (\S+)/.exec(cli("token", "create"))?.[1];
     if (!ticket) throw new Error("the database paths flow needs a join ticket");
-    execFileSync(bin, ["join", "--data-dir", join(data, "paths-agent"), "--name", "paths-db", ticket], {
+    execFileSync(bin, ["join", "--data-dir", join(data, "paths-agent"), "--name", "vps-2", ticket], {
       encoding: "utf8",
       env: { ...shell, DOCKWELL_DATA_DIR: "" },
     });
-    const second = list().find((s) => s.name === "paths-db");
-    if (!second) throw new Error("paths-db did not appear after join");
-    const appServer = primary.name ?? "primary";
-
-    const path = /\/dockwell\.v1\.ServerService\/GetServerMesh(\?|$)/;
-    const seconds = Math.floor(Date.now() / 1000);
-    const peer = (id: string, name: string) =>
-      Buffer.concat([
-        bytes(1, id),
-        bytes(2, name),
-        bytes(3, number(1, seconds - 30)),
-        number(4, 4096),
-        number(5, 8192),
-        number(8, 1),
-        bytes(9, "public_ipv4"),
-        number(680, 1200),
-      ]);
-    // blog in shop reads shared-db in data: from the primary, checked at 0.8 ms, and
-    // from a third server with no working path to it.
-    const portPath = (server: string, serverName: string, rtt: number, problem: number) =>
-      Buffer.concat([
-        bytes(1, "blog"),
-        bytes(2, "shop"),
-        bytes(3, "env_paths_shop"),
-        bytes(4, server),
-        bytes(5, serverName),
-        bytes(6, "shared-db"),
-        bytes(7, "data"),
-        bytes(8, "env_paths_data"),
-        bytes(9, second.id),
-        bytes(10, "paths-db"),
-        number(11, 5432),
-        number(12, 1),
-        ...(rtt ? [number(13, rtt)] : []),
-        ...(problem ? [number(14, problem)] : []),
-        bytes(15, "database"),
-      ]);
-    const near = portPath(primary.id, appServer, 800, 0);
-    const far = portPath("srv_paths_third", "paths-third", 0, 2);
-    const app = Buffer.concat([
-      bytes(1, primary.id),
-      bytes(2, appServer),
-      bytes(3, "10.111.255.1"),
-      bytes(4, "10.112.0.0/20"),
-      bytes(5, "192.0.2.10:51820"),
-      bytes(6, "running"),
-      bytes(8, peer(second.id, "paths-db")),
-      bytes(680, near),
-    ]);
-    const db = Buffer.concat([
-      bytes(1, second.id),
-      bytes(2, "paths-db"),
-      bytes(3, "10.111.255.2"),
-      bytes(4, "10.112.16.0/20"),
-      bytes(5, "192.0.2.20:51820"),
-      bytes(6, "running"),
-      bytes(8, peer(primary.id, appServer)),
-      // Both ends report the path; the card lists it once.
-      bytes(680, near),
-      bytes(680, far),
-    ]);
-    await page.route(path, (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/proto",
-        body: Buffer.concat([bytes(3, app), bytes(3, db)]),
-      }),
-    );
+    const second = list().find((s) => s.name === "vps-2");
+    if (!second) throw new Error("vps-2 did not appear after join");
+    // A name of its own for the primary while this flow runs, as its own is the
+    // machine's; the flows after this one have it back.
+    const original = primary.name ?? primary.id;
+    const appServer = "web-1";
+    cli("servers", "rename", primary.id, "--name", appServer, "--yes");
     try {
-      for (const width of [1440, 1024, 390]) {
-        step(`database paths: at ${width} px Servers lists each path with its servers as links and its round trip`);
-        await atWidth(page, { width, height: width === 390 ? 844 : 900 });
-        await page.goto(`${origin}/servers`);
+      const path = /\/dockwell\.v1\.ServerService\/GetServerMesh(\?|$)/;
+      const seconds = Math.floor(Date.now() / 1000);
+      const peer = (id: string, name: string) =>
+        Buffer.concat([
+          bytes(1, id),
+          bytes(2, name),
+          bytes(3, number(1, seconds - 30)),
+          number(4, 4096),
+          number(5, 8192),
+          number(8, 1),
+          bytes(9, "public_ipv4"),
+          number(680, 1200),
+        ]);
+      // blog in shop reads shared-db in data: from the primary, checked at 0.8 ms, and
+      // from a third server with no working path to it.
+      const portPath = (server: string, serverName: string, rtt: number, problem: number) =>
+        Buffer.concat([
+          bytes(1, "blog"),
+          bytes(2, "shop"),
+          bytes(3, "env_paths_shop"),
+          bytes(4, server),
+          bytes(5, serverName),
+          bytes(6, "shared-db"),
+          bytes(7, "data"),
+          bytes(8, "env_paths_data"),
+          bytes(9, second.id),
+          bytes(10, "vps-2"),
+          number(11, 5432),
+          number(12, 1),
+          ...(rtt ? [number(13, rtt)] : []),
+          ...(problem ? [number(14, problem)] : []),
+          bytes(15, "database"),
+        ]);
+      const near = portPath(primary.id, appServer, 800, 0);
+      const far = portPath("srv_paths_vps3", "vps-3", 0, 2);
+      const app = Buffer.concat([
+        bytes(1, primary.id),
+        bytes(2, appServer),
+        bytes(3, "10.111.255.1"),
+        bytes(4, "10.112.0.0/20"),
+        bytes(5, "192.0.2.10:51820"),
+        bytes(6, "running"),
+        bytes(8, peer(second.id, "vps-2")),
+        bytes(680, near),
+      ]);
+      const db = Buffer.concat([
+        bytes(1, second.id),
+        bytes(2, "vps-2"),
+        bytes(3, "10.111.255.2"),
+        bytes(4, "10.112.16.0/20"),
+        bytes(5, "192.0.2.20:51820"),
+        bytes(6, "running"),
+        bytes(8, peer(primary.id, appServer)),
+        // Both ends report the path; the card lists it once.
+        bytes(680, near),
+        bytes(680, far),
+      ]);
+      await page.route(path, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/proto",
+          body: Buffer.concat([bytes(3, app), bytes(3, db)]),
+        }),
+      );
+      try {
+        for (const width of [1440, 1024, 390]) {
+          step(`database paths: at ${width} px Servers lists each path with its servers as links and its round trip`);
+          await atWidth(page, { width, height: width === 390 ? 844 : 900 });
+          // The list filtered to vps-2, whose row has no address: web-1's would be the
+          // machine the test runs on.
+          await page.goto(`${origin}/servers?q=vps-2`);
+          const mesh = page.getByRole("region", { name: "Private network" });
+          const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
+          const rows = paths.getByRole("listitem");
+          await rows.first().waitFor({ timeout: 20_000 });
+          if ((await rows.count()) !== 2) {
+            throw new Error(`Database paths lists ${await rows.count()} paths, not the 2 the servers report`);
+          }
+          const reached = rows.filter({ hasText: `on ${appServer} reaches` });
+          const text = (await reached.textContent())?.replace(/\s+/g, " ").trim();
+          if (text !== `blog in shop on ${appServer} reaches shared-db in data on vps-2, port 5432 · 0.8 ms`) {
+            throw new Error(`a checked database path reads "${text}"`);
+          }
+          await rows.filter({ hasText: "on vps-3 reaches" }).getByText("No working path", { exact: true }).waitFor();
+          for (const [name, id] of [
+            [appServer, primary.id],
+            ["vps-2", second.id],
+          ] as const) {
+            const href = await reached.getByRole("link", { name, exact: true }).getAttribute("href");
+            if (href !== `/servers/${id}`) throw new Error(`${name} in a database path links to ${href}`);
+          }
+          const edge = await pastTheEdge(page);
+          if (edge.wider > 0) throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
+        }
+        await shoot(page, "fleet-database-paths-servers");
+
+        await setLocale(page, "zh-CN");
+        try {
+          for (const width of [1440, 1024, 390]) {
+            step(`database paths: at ${width} px the card reads in Chinese`);
+            await atWidth(page, { width, height: width === 390 ? 844 : 900 });
+            const card = page.locator("details", { has: page.getByText("数据库路径", { exact: true }) });
+            await card
+              .getByRole("listitem")
+              .filter({ hasText: `${appServer} 上 shop 中的 blog 连接 vps-2 上 data 中的 shared-db，端口 5432` })
+              .waitFor({ timeout: 20_000 });
+            await card.getByText("没有可用的路径", { exact: true }).waitFor();
+            const edge = await pastTheEdge(page);
+            if (edge.wider > 0)
+              throw new Error(`Servers in Chinese is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
+          }
+          await shoot(page, "fleet-database-paths-servers-zh");
+        } finally {
+          await setLocale(page, null);
+        }
+
+        step("database paths: a pair says its round trip through the tunnel");
+        await atWidth(page, { width: 1440, height: 900 });
         const mesh = page.getByRole("region", { name: "Private network" });
+        const pair = mesh.getByRole("listitem").filter({
+          has: page.getByRole("button", { name: `${appServer} and vps-2` }),
+        });
+        await pair.getByRole("button", { name: `${appServer} and vps-2` }).click();
+        const trip = pair.locator("dt", { hasText: "Round trip" });
+        await trip.waitFor({ timeout: 20_000 });
+        const said = (await trip.locator("xpath=following-sibling::dd[1]").textContent())?.trim();
+        if (said !== "1.2 ms") throw new Error(`a pair's round trip reads "${said}"`);
+
+        step("database paths: a server in a path opens its own page");
         const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
-        const rows = paths.getByRole("listitem");
-        await rows.first().waitFor({ timeout: 20_000 });
-        if ((await rows.count()) !== 2) {
-          throw new Error(`Database paths lists ${await rows.count()} paths, not the 2 the servers report`);
-        }
-        const reached = rows.filter({ hasText: `on ${appServer} reaches` });
-        const text = (await reached.textContent())?.replace(/\s+/g, " ").trim();
-        if (text !== `blog in shop on ${appServer} reaches shared-db in data on paths-db, port 5432 · 0.8 ms`) {
-          throw new Error(`a checked database path reads "${text}"`);
-        }
-        await rows
-          .filter({ hasText: "on paths-third reaches" })
-          .getByText("No working path", { exact: true })
-          .waitFor();
-        for (const [name, id] of [
-          [appServer, primary.id],
-          ["paths-db", second.id],
-        ] as const) {
-          const href = await reached.getByRole("link", { name, exact: true }).getAttribute("href");
-          if (href !== `/servers/${id}`) throw new Error(`${name} in a database path links to ${href}`);
-        }
-        const edge = await pastTheEdge(page);
-        if (edge.wider > 0) throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
+        await paths
+          .getByRole("listitem")
+          .filter({ hasText: `on ${appServer} reaches` })
+          .getByRole("link", { name: "vps-2", exact: true })
+          .click();
+        await page.waitForURL(new RegExp(`/servers/${second.id}(\\?|$)`), { timeout: 20_000 });
+      } finally {
+        await page.unroute(path);
       }
-      await shoot(page, "fleet-database-paths-servers");
 
-      step("database paths: a pair says its round trip through the tunnel");
-      await atWidth(page, { width: 1440, height: 900 });
-      const mesh = page.getByRole("region", { name: "Private network" });
-      const pair = mesh.getByRole("listitem").filter({
-        has: page.getByRole("button", { name: `${appServer} and paths-db` }),
-      });
-      await pair.getByRole("button", { name: `${appServer} and paths-db` }).click();
-      const trip = pair.locator("dt", { hasText: "Round trip" });
-      await trip.waitFor({ timeout: 20_000 });
-      const said = (await trip.locator("xpath=following-sibling::dd[1]").textContent())?.trim();
-      if (said !== "1.2 ms") throw new Error(`a pair's round trip reads "${said}"`);
-
-      step("database paths: a server in a path opens its own page");
-      const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
-      await paths
-        .getByRole("listitem")
-        .filter({ hasText: `on ${appServer} reaches` })
-        .getByRole("link", { name: "paths-db", exact: true })
-        .click();
-      await page.waitForURL(new RegExp(`/servers/${second.id}(\\?|$)`), { timeout: 20_000 });
+      step("database paths: the second server leaves the fleet");
+      await page.goto(`${origin}/servers/${second.id}`);
+      await page.getByRole("button", { name: "Actions for vps-2" }).click();
+      await page.getByRole("menuitem", { name: "Remove from fleet" }).click();
+      const plan = onTop(page.getByRole("dialog", { name: "Review plan" }));
+      const leave = plan.getByRole("button", { name: "Remove vps-2" });
+      await leave.waitFor({ timeout: 20_000 });
+      await leave.click();
+      const done = page.getByRole("dialog").last().getByRole("button", { name: "Done", exact: true });
+      await done.waitFor({ timeout: 60_000 });
+      await done.click();
+      await page.waitForURL(/\/servers(\?|$)/, { timeout: 20_000 });
+      if (list().some((s) => s.id === second.id)) throw new Error(`vps-2 (${second.id}) is still listed after removal`);
     } finally {
-      await page.unroute(path);
+      cli("servers", "rename", primary.id, "--name", original, "--yes");
     }
-
-    step("database paths: the second server leaves the fleet");
-    await page.goto(`${origin}/servers/${second.id}`);
-    await page.getByRole("button", { name: "Actions for paths-db" }).click();
-    await page.getByRole("menuitem", { name: "Remove from fleet" }).click();
-    const plan = onTop(page.getByRole("dialog", { name: "Review plan" }));
-    const leave = plan.getByRole("button", { name: "Remove paths-db" });
-    await leave.waitFor({ timeout: 20_000 });
-    await leave.click();
-    const done = page.getByRole("dialog").last().getByRole("button", { name: "Done", exact: true });
-    await done.waitFor({ timeout: 60_000 });
-    await done.click();
-    await page.waitForURL(/\/servers(\?|$)/, { timeout: 20_000 });
-    if (list().some((s) => s.id === second.id))
-      throw new Error(`paths-db (${second.id}) is still listed after removal`);
   },
 };

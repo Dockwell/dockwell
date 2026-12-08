@@ -175,6 +175,10 @@ details[open] > summary > .mesh-chevron,
   margin: 0;
 }
 
+.mesh-port-path {
+  margin: 0;
+}
+
 /* Something a pair is doing that a person may act on, beside the counts, as text with no state glyph of its own. */
 .mesh-count-review {
   display: inline-flex;
