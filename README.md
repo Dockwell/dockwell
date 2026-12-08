@@ -63,8 +63,8 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 
 **Databases and storage**
 
-- PostgreSQL, MySQL, MariaDB, Redis, MongoDB and ClickHouse, each app with its own user, with a console, connection strings and dump imports.
-- Share one database between apps, or connect S3-compatible storage.
+- PostgreSQL, MySQL, MariaDB, Redis, Valkey, MongoDB and ClickHouse, each app with its own user, with a console, connection strings and dump imports.
+- Share one database from Dockwell's own catalog between apps, or connect S3-compatible storage and mail servers.
 - Backups by hand or daily by default, to S3 or SFTP. Restore into a new database beside the one that runs.
 - Download any backup to keep a copy of your own, confirmed with your passkey. A sealed copy opens with `dockwell open-backup`.
 - Back up the control server itself, sealed with a recovery passphrase.
@@ -77,7 +77,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - Every Docker container, image, network and volume on each server, the ones Dockwell didn't make included, with cleanup that shows what it frees.
 - Each server's own settings in one place: its name, public address, labels and clock, with the tools for the rest a step away.
 - Security updates on a schedule you set, in the server's time, with reboots only in a window you choose.
-- A terminal you can share live, files, SSH settings, a firewall with Fail2ban, swap, DNS, time and system services.
+- A terminal you can share live, files, SSH settings, a firewall with Fail2ban that can take over an existing ufw setup, swap, DNS, time and system services.
 - History over 30 days, uptime checks, and alerts that say what happened and offer the fix.
 
 **Several servers as one**
