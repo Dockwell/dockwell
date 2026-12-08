@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { create } from "@bufbuild/protobuf";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import type { HandlerContext } from "@connectrpc/connect";
 import {
   ChangeSchema,
@@ -326,11 +327,94 @@ describe("a fleet domain's traffic path", () => {
       expect(wide).toHaveClass("dw-tone-warning");
       expect(wide).toHaveTextContent("web-1 runs cgroup v1, so its replicas are reached by their Docker addresses");
       expect(within(api).queryByText(/cgroup v1/)).not.toBeInTheDocument();
-      // A replica that's down or unknown takes no share of requests, which its badge says.
+      // A replica that's down or unknown takes no share of requests, and down/waiting servers use the shared server state (F9).
       const down = within(api).getByRole("link", { name: "web-6" }).closest("li") as HTMLElement;
       expect(down).not.toHaveTextContent("of requests");
+      expect(within(down).getByText("Down")).toBeInTheDocument();
+      expect(within(down).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
       const unknown = within(api).getByRole("link", { name: "cache-1" }).closest("li") as HTMLElement;
       expect(unknown).not.toHaveTextContent("of requests");
+    });
+
+    it("shows shared Down, Waiting, and Held out states on replica rows without claiming Its own server alone reaches it (F9)", async () => {
+      const mixedPath = {
+        ...kept,
+        mesh: true,
+        replicas: [
+          {
+            service: "shop",
+            serverId: "srv_1",
+            serverName: "web-1",
+            health: HealthState.HEALTHY,
+            share: 0.5,
+            reachable: true,
+          },
+          {
+            service: "shop",
+            serverId: "srv_3",
+            serverName: "web-3",
+            health: HealthState.UNHEALTHY,
+            share: 0,
+            reachable: false,
+          },
+          {
+            service: "shop",
+            serverId: "srv_6",
+            serverName: "web-6",
+            health: HealthState.NOT_RUNNING,
+            share: 0,
+            reachable: false,
+          },
+          {
+            service: "shop",
+            serverId: "srv_7",
+            serverName: "web-7",
+            health: HealthState.UNKNOWN,
+            share: 0,
+            reachable: false,
+          },
+        ],
+      };
+      const mixedFleet = async function* (req: unknown, ctx: HandlerContext) {
+        yield changed(aServer({ id: "srv_1", name: "web-1" }));
+        yield changed(aServer({ id: "srv_3", name: "web-3" }));
+        yield changed(
+          aServer({
+            id: "srv_6",
+            name: "web-6",
+            connection: Connection.UNREACHABLE,
+            lastSeenTime: timestampFromDate(new Date(Date.now() - 4 * 60_000)),
+          }),
+        );
+        yield changed(aServer({ id: "srv_7", name: "web-7", connection: Connection.PENDING }));
+        yield snapshotComplete;
+        yield* quietWatch(req, ctx);
+      };
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path: mixedPath }) },
+        servers: { watchServers: mixedFleet },
+        auth: { getAuthState: () => authState() },
+        system: { getVersion: version },
+      });
+      const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+      expect(within(replicas).getByText("1 of 4 healthy")).toBeInTheDocument();
+
+      const heldOut = within(replicas).getByRole("link", { name: "web-3" }).closest("li") as HTMLElement;
+      expect(heldOut.querySelector(".dw-status")).toHaveClass("dw-tone-warning");
+      expect(within(heldOut).getByText("Held out · failing health check")).toBeInTheDocument();
+      expect(heldOut).not.toHaveTextContent("Its own server alone reaches it");
+
+      const downRow = within(replicas).getByRole("link", { name: "web-6" }).closest("li") as HTMLElement;
+      await within(downRow).findByText(/Down · Last heard/);
+      expect(downRow.querySelector(".dw-status")).toHaveClass("dw-tone-critical");
+      expect(within(downRow).getByRole("button", { name: "Copy the restart command" })).toBeVisible();
+      expect(downRow).not.toHaveTextContent("Its own server alone reaches it");
+
+      const waitingRow = within(replicas).getByRole("link", { name: "web-7" }).closest("li") as HTMLElement;
+      await within(waitingRow).findByText("Waiting for its agent");
+      expect(waitingRow.querySelector(".dw-status")).toHaveClass("dw-tone-idle");
+      expect(within(waitingRow).getByRole("button", { name: "Copy the start command" })).toBeVisible();
+      expect(waitingRow).not.toHaveTextContent("Its own server alone reaches it");
     });
 
     it("offers to update an agent where that's the fix and it's known to be behind", async () => {

@@ -311,7 +311,25 @@ function AppNotice() {
   const { service, state, health } = useApp();
   const sheet = useChangeSheet();
   const name = nameOf(service);
-  const servers = state.servers.join(", ");
+  const downList = state.downServers ?? (state.away === "waiting" ? [] : state.servers);
+  const waitingList = state.waitingServers ?? (state.away === "waiting" ? state.servers : []);
+  const downPhrase = (list: readonly string[]) => {
+    const servers = list.join(", ");
+    return plural(list.length, { one: `${servers} is down`, other: `${servers} are down` });
+  };
+  const waitingPhrase = (list: readonly string[]) => {
+    const servers = list.join(", ");
+    return plural(list.length, {
+      one: `${servers} is waiting for its agent`,
+      other: `${servers} are waiting for their agents`,
+    });
+  };
+  const awayTitle =
+    downList.length > 0 && waitingList.length > 0
+      ? `${downPhrase(downList)} · ${waitingPhrase(waitingList)}`
+      : waitingList.length > 0
+        ? waitingPhrase(waitingList)
+        : downPhrase(downList.length > 0 ? downList : state.servers);
   const image = imageOf(service);
   const revision = revisionName(service.revision);
   const runsNow = useRunsNow(health, name);
@@ -344,14 +362,7 @@ function AppNotice() {
       return (
         <Callout
           tone="warning"
-          title={
-            state.away === "waiting"
-              ? plural(state.servers.length, {
-                  one: `${servers} is waiting for its agent`,
-                  other: `${servers} are waiting for their agents`,
-                })
-              : plural(state.servers.length, { one: `${servers} is down`, other: `${servers} are down` })
-          }
+          title={awayTitle}
           actions={
             <>
               <ServerLinks names={state.servers} />
@@ -371,6 +382,14 @@ function AppNotice() {
             <Trans>
               Once it reconnects, Dockwell puts <code>{image}</code> back, after a deploy that failed.
             </Trans>
+          ) : state.away === "waiting" ? (
+            state.servers.length > 1 ? (
+              <Trans>The deploy carries on once their agents connect.</Trans>
+            ) : (
+              <Trans>The deploy carries on once its agent connects.</Trans>
+            )
+          ) : state.away === "mixed" ? (
+            <Trans>The deploy carries on once their agents are back.</Trans>
           ) : (
             <Trans>The deploy carries on once its agent reconnects.</Trans>
           )}
@@ -455,19 +474,21 @@ function AppNotice() {
       );
     case "offline":
       return (
-        <Callout
-          tone="warning"
-          title={
-            state.away === "waiting"
-              ? plural(state.servers.length, {
-                  one: `${servers} is waiting for its agent`,
-                  other: `${servers} are waiting for their agents`,
-                })
-              : plural(state.servers.length, { one: `${servers} is down`, other: `${servers} are down` })
-          }
-          actions={<ServerLinks names={state.servers} />}
-        >
-          <Trans>Dockwell can't see or change {name} there until its agent reconnects. It may well be running.</Trans>
+        <Callout tone="warning" title={awayTitle} actions={<ServerLinks names={state.servers} />}>
+          {state.away === "waiting" ? (
+            state.servers.length > 1 ? (
+              <Trans>Dockwell can't see or change {name} there until their agents connect.</Trans>
+            ) : (
+              <Trans>Dockwell can't see or change {name} there until its agent connects.</Trans>
+            )
+          ) : state.away === "mixed" ? (
+            <Trans>
+              Dockwell can't see or change {name} there until their agents are back. It may still run on{" "}
+              {downList.join(", ")}.
+            </Trans>
+          ) : (
+            <Trans>Dockwell can't see or change {name} there until its agent reconnects. It may well be running.</Trans>
+          )}
         </Callout>
       );
     case "unreadable":

@@ -18,6 +18,8 @@ import { useMemo } from "react";
 
 import type { Unread } from "../../lib/online";
 import { READ_EVERY_MS, READ_TIMEOUT_MS, useStandingRead } from "../../lib/standing";
+import { serverStateKind } from "../servers/serverState";
+import { useSharedFleetView } from "../servers/useFleet";
 
 /** The most ListHealth returns at once. */
 const PAGE_SIZE = 1000;
@@ -319,6 +321,36 @@ export interface HealthView {
 }
 
 /**
+ * Overlays live WatchServers connection state onto a service's health: a server that's down
+ * or waiting for its agent cannot say how a container runs, so it reads as unknown rather than
+ * contradicting the offline callout with a stale Not running or Healthy reading.
+ */
+function overlayFleetHealth(health: AppHealth, awayIds: ReadonlySet<string>): AppHealth {
+  if (awayIds.size === 0 || health.servers.length === 0) return health;
+  let changed = false;
+  const servers = health.servers.map((s) => {
+    if (!awayIds.has(s.serverId)) return s;
+    if (s.kind === "unknown") return s;
+    changed = true;
+    return {
+      ...s,
+      kind: "unknown" as const,
+      status: LOOKS.unknown,
+      stale: true,
+      since: undefined,
+      lastSaid: s.kind,
+      lastKnown: s.scannedAt ?? s.last?.at,
+    };
+  });
+  if (!changed) return health;
+  const kind = servers.reduce<HealthKind>(
+    (worst, s) => (WORST_FIRST.indexOf(s.kind) < WORST_FIRST.indexOf(worst) ? s.kind : worst),
+    "finished",
+  );
+  return { ...health, kind, status: LOOKS[kind], servers };
+}
+
+/**
  * How every service runs, read a page at a time and kept as one list, so a screen of
  * many apps makes one request, and every screen shares it. It reads on a pace of its
  * own (useStandingRead), and soon after a change moves on (readHealthSoon). Past how
@@ -328,6 +360,15 @@ export interface HealthView {
 export function useHealth(): HealthView {
   const transport = useTransport();
   const queryClient = useQueryClient();
+  const fleet = useSharedFleetView()?.servers;
+  // Depend on a signature of away servers only so live heartbeats do not rebuild health objects.
+  const awaySignature = fleet
+    ? fleet
+        .filter((s) => serverStateKind(s.connection) !== "live")
+        .map((s) => `${s.id}:${serverStateKind(s.connection)}`)
+        .sort()
+        .join(",")
+    : "";
   const {
     data,
     reading,
@@ -356,7 +397,10 @@ export function useHealth(): HealthView {
     every: () => ((soonUntil.get(queryClient) ?? 0) > Date.now() ? READ_SOON_MS : READ_EVERY_MS),
   });
   return useMemo(() => {
-    const byId = new Map((data?.services ?? []).map((s) => [s.id, healthOf(s)]));
+    const awayIds = new Set(
+      awaySignature ? awaySignature.split(",").map((entry) => entry.slice(0, entry.lastIndexOf(":"))) : [],
+    );
+    const byId = new Map((data?.services ?? []).map((s) => [s.id, overlayFleetHealth(healthOf(s), awayIds)]));
     return {
       unread: lost,
       settled: !reading,
@@ -369,5 +413,5 @@ export function useHealth(): HealthView {
         return waitingForReport(health, after ?? lastDeployed(service), Date.now()) ? unread("reading") : health;
       },
     };
-  }, [data, reading, lost]);
+  }, [data, reading, lost, awaySignature]);
 }

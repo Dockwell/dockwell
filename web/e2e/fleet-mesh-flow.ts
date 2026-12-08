@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 import type { Flow } from "./flows.ts";
-import { atWidth, pastTheEdge } from "./sheets.ts";
+import { atWidth, onTop, pastTheEdge } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
 
 export const flow: Flow = {
@@ -21,18 +21,35 @@ export const flow: Flow = {
     const cli = (...args: string[]) =>
       execFileSync(bin, [...args, "--data-dir", data, "--log-format", "json"], { encoding: "utf8", env: shell });
     cli("login", "--local");
-    const fleet = JSON.parse(cli("servers", "list", "--json")) as { servers?: { id: string; name?: string }[] };
-    if ((fleet.servers?.length ?? 0) < 2) {
+    const fleet = JSON.parse(cli("servers", "list", "--json")) as {
+      servers?: { id: string; name?: string; connection?: string }[];
+    };
+    const hasPending = fleet.servers?.some((s) => s.connection === "CONNECTION_PENDING") ?? false;
+    let joinedStand = false;
+    if ((fleet.servers?.length ?? 0) < 2 || !hasPending) {
       const ticket = /dockwell join (\S+)/.exec(cli("token", "create"))?.[1];
-      if (!ticket) throw new Error("the mesh stand-in needs a second server");
+      if (!ticket) throw new Error("the mesh stand-in needs a waiting server");
       execFileSync(bin, ["join", "--data-dir", join(data, "mesh-agent"), "--name", "mesh-stand", ticket], {
         encoding: "utf8",
         env: { ...shell, DOCKWELL_DATA_DIR: "" },
       });
+      joinedStand = true;
     }
-    const primary = (JSON.parse(cli("servers", "list", "--json")) as { servers?: { id: string; name?: string }[] })
-      .servers?.[0];
+    const allServers = (
+      JSON.parse(cli("servers", "list", "--json")) as {
+        servers?: { id: string; name?: string; connection?: string }[];
+      }
+    ).servers;
+    const primary = allServers?.[0];
+    const joinedServer = joinedStand
+      ? allServers?.find((s) => s.name === "mesh-stand" && s.connection === "CONNECTION_PENDING")
+      : undefined;
+    if (joinedStand && !joinedServer) {
+      throw new Error("mesh-stand did not appear as a pending server after join");
+    }
+    const waitingServer = joinedServer ?? allServers?.find((s) => s.connection === "CONNECTION_PENDING");
     if (!primary) throw new Error("the mesh stand-in needs a primary server");
+    if (!waitingServer) throw new Error("the mesh flow needs a server waiting for its agent");
     step("fleet mesh: Servers explains failed public tests and opens the Tailscale fix for review");
     const path = /\/dockwell\.v1\.ServerService\/GetServerMesh(\?|$)/;
     const planPath = /\/dockwell\.v1\.ChangeService\/PlanServerMesh(\?|$)/;
@@ -229,7 +246,7 @@ export const flow: Flow = {
           body: Buffer.concat([bytes(3, ownServer), bytes(3, ownThird)]),
         }),
       );
-      for (const width of [1440, 390]) {
+      for (const width of [1440, 1024, 390]) {
         step(`fleet mesh: at ${width} px a server's page shows its private network facts and fallback peer (E3)`);
         await atWidth(page, { width, height: width === 390 ? 844 : 900 });
         await page.goto(`${origin}/servers/${primary.id}`);
@@ -245,6 +262,57 @@ export const flow: Flow = {
         const edge = await pastTheEdge(page);
         if (edge.wider > 0) {
           throw new Error(`Server page private network is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
+        }
+      }
+      step(
+        "fleet mesh: a waiting server's Private network says nothing reported yet and leaves its start action to the top callout (F8, L1)",
+      );
+      const waitingMesh = Buffer.concat([
+        bytes(1, waitingServer.id),
+        bytes(2, waitingServer.name ?? "mesh-stand"),
+        bytes(6, "not_joined"),
+      ]);
+      await page.unroute(path);
+      await page.route(path, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/proto",
+          body: Buffer.concat([bytes(3, ownServer), bytes(3, waitingMesh)]),
+        }),
+      );
+      await atWidth(page, { width: 1440, height: 900 });
+      await page.goto(`${origin}/servers/${waitingServer.id}`);
+      const card = page.getByRole("region", { name: "Private network" });
+      await card.getByText("Waiting for its agent", { exact: true }).waitFor({ timeout: 20_000 });
+      await card.getByText("Nothing reported yet. It joins once its agent connects.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Copy the start command" }).waitFor();
+      if ((await card.getByRole("button", { name: "Copy the start command" }).count()) !== 0) {
+        throw new Error("a waiting server's Private network repeats 'Copy the start command' from the top callout");
+      }
+      if ((await card.getByText("As last reported.").count()) !== 0) {
+        throw new Error("a waiting server's Private network still claims 'As last reported.'");
+      }
+      if ((await card.getByRole("button", { name: "Review network plan" }).count()) !== 0) {
+        throw new Error("a waiting server's Private network still offers 'Review network plan'");
+      }
+      if ((await card.getByRole("button", { name: "Set up private network" }).count()) !== 0) {
+        throw new Error("a waiting server's Private network still offers 'Set up private network'");
+      }
+      if (joinedServer) {
+        await page.goto(`${origin}/servers/${joinedServer.id}`);
+        await page.getByRole("button", { name: "Actions for mesh-stand" }).click();
+        await page.getByRole("menuitem", { name: "Remove from fleet" }).click();
+        const plan = onTop(page.getByRole("dialog", { name: "Review plan" }));
+        const leave = plan.getByRole("button", { name: "Remove mesh-stand" });
+        await leave.waitFor({ timeout: 20_000 });
+        await leave.click();
+        const done = page.getByRole("dialog").last().getByRole("button", { name: "Done", exact: true });
+        await done.waitFor({ timeout: 60_000 });
+        await done.click();
+        await page.waitForURL(/\/servers(\?|$)/, { timeout: 20_000 });
+        const after = JSON.parse(cli("servers", "list", "--json")) as { servers?: { id: string }[] };
+        if (after.servers?.some((s) => s.id === joinedServer.id)) {
+          throw new Error(`mesh-stand (${joinedServer.id}) is still listed after removal`);
         }
       }
       await atWidth(page, { width: 1440, height: 900 });

@@ -97,7 +97,7 @@ export function ServerMeshPanel({ server }: { server: Server }) {
 
   // One primary action in the header when this server or the fleet network asks for a plan.
   const leadAction = (() => {
-    if (!mayPlan.allowed || !mesh) return null;
+    if (!mayPlan.allowed || !mesh || away) return null;
     if (me?.action) {
       return (
         <Button
@@ -186,7 +186,11 @@ export function ServerMeshPanel({ server }: { server: Server }) {
           <div className="server-mesh-summary">
             <StatusBadge status={keyStatus(meshKey)} label={stateLabel} labelIsState />
             {isRelay ? <Tag words>{t`Relay`}</Tag> : null}
-            {away && serverState.heard ? (
+            {serverState.kind === "waiting" ? (
+              <span className="server-mesh-note">
+                <Trans>Nothing reported yet. It joins once its agent connects.</Trans>
+              </span>
+            ) : away && serverState.heard ? (
               <span className="server-mesh-note">{serverState.heard}</span>
             ) : !away && !assigned ? (
               <span className="server-mesh-note">
@@ -250,7 +254,13 @@ export function ServerMeshPanel({ server }: { server: Server }) {
               ) : null}
             </dl>
           ) : null}
-          <MeshPairs pairs={myPairs} forServerId={server.id} onSwitchPath={mayPlan.allowed ? switchPath : undefined} />
+          {serverState.kind === "waiting" ? null : (
+            <MeshPairs
+              pairs={myPairs}
+              forServerId={server.id}
+              onSwitchPath={mayPlan.allowed ? switchPath : undefined}
+            />
+          )}
         </>
       ) : null}
       {editing && mesh ? (

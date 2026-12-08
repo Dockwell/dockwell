@@ -279,7 +279,7 @@ describe("pairs", () => {
     ],
     ["en", "recovery_holding", "Switching on its own needs 10 minutes of passing full-size checks. It waits for them."],
     ["en", "recovery_agent_update", "Switching on its own needs an updated agent on both servers."],
-    ["zh-CN", "recovery_scheduled", "公网 IPv4 已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"],
+    ["zh-CN", "recovery_scheduled", "“公网 IPv4”已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"],
     ["zh-CN", "recovery_exclusive", "自动切换需要一个其他对端都不使用的地址。请审核切换来完成。"],
   ] as const)("says in %s why a measured switch is %s, beside its Switch to", async (locale, code, message) => {
     await activateLocale(locale);
@@ -388,7 +388,7 @@ describe("pairs", () => {
       "Confirming the return",
       /Moved to a faster relay address on its own \d+ min ago/,
     ],
-    ["zh-CN", "preferred_path_returned", "正在确认切回", /已于 \d+ 分钟前 自动回到/],
+    ["zh-CN", "preferred_path_returned", "正在确认切回", /已于 \d+ 分钟前自动回到“公网 IPv4”/],
   ] as const)(
     "shows in %s a pair confirming its return on its own after %s",
     async (locale, switchReason, word, note) => {
@@ -412,6 +412,82 @@ describe("pairs", () => {
       );
     },
   );
+
+  it("quotes path names in zh-CN so Latin and Chinese path words read cleanly without stray spaces (F11, L2)", async () => {
+    await activateLocale("zh-CN");
+    try {
+      const latinPath = renderMesh(() =>
+        both({
+          path: "relay",
+          running: true,
+          previousPath: "public_ipv4",
+          switchReason: "active_path_failed",
+          switchedAt: ago(14),
+          pathSwitch: { firstServerId: "srv_north", secondServerId: "srv_south", kind: "public_ipv4" },
+          switchReviewReason: { code: "recovery_rejected" },
+          switchRetryAt: ahead(8),
+        }),
+      );
+      const latinRow = await pairRow("North", "South");
+      expect(latinRow.querySelector(".mesh-pair-note")).toHaveTextContent("“公网 IPv4”于 14 分钟前停止响应");
+      expect(latinRow.querySelector(".mesh-pair-why")).toHaveTextContent(
+        /“公网 IPv4”上次验证失败。Dockwell 将在 [78] 分钟后重试。/,
+      );
+      expect(within(latinRow).getByRole("button", { name: "切换到“公网 IPv4”" })).toBeVisible();
+      latinPath.unmount();
+
+      const chinesePath = renderMesh(() =>
+        both({
+          path: "relay",
+          running: true,
+          previousPath: "relay",
+          switchReason: "active_path_failed",
+          switchedAt: ago(14),
+          pathSwitch: { firstServerId: "srv_north", secondServerId: "srv_south", kind: "relay" },
+          switchReviewReason: { code: "recovery_rejected" },
+        }),
+      );
+      const chineseRow = await pairRow("North", "South");
+      expect(chineseRow.querySelector(".mesh-pair-why")).toHaveTextContent(
+        "“新中继地址”上次验证失败。检查稳定后，Dockwell 会再次尝试。",
+      );
+      expect(within(chineseRow).getByRole("button", { name: "切换到“新中继地址”" })).toBeVisible();
+      await userEvent.setup().click(within(chineseRow).getByRole("button", { name: /North.*South/ }));
+      expect(chineseRow).toHaveTextContent("“Dockwell 中继”于 14 分钟前停止响应");
+      chinesePath.unmount();
+
+      const relaySwitch = renderMesh(() =>
+        both({
+          path: "tailscale",
+          running: true,
+          pathSwitch: { firstServerId: "srv_north", secondServerId: "srv_south", kind: "relay" },
+          switchReviewReason: { code: "recovery_rejected" },
+        }),
+      );
+      const relayRow = await pairRow("North", "South");
+      expect(relayRow.querySelector(".mesh-pair-why")).toHaveTextContent(
+        "“Dockwell 中继”上次验证失败。检查稳定后，Dockwell 会再次尝试。",
+      );
+      expect(within(relayRow).getByRole("button", { name: "切换到“Dockwell 中继”" })).toBeVisible();
+      relaySwitch.unmount();
+
+      const tailscaleReturn = renderMesh(() =>
+        both({
+          path: "tailscale",
+          running: true,
+          previousPath: "relay",
+          switchReason: "preferred_path_returned",
+          switchState: "returned",
+          switchedAt: ago(2),
+        }),
+      );
+      const returnRow = await pairRow("North", "South");
+      expect(returnRow.querySelector(".mesh-pair-note")).toHaveTextContent(/已于 \d+ 分钟前自动回到“Tailscale”/);
+      tailscaleReturn.unmount();
+    } finally {
+      await activateLocale("en");
+    }
+  });
 
   it.each([
     ["confirmed", "preferred_path_returned", /Back on Public IPv4 on its own 6 min ago, checked at full packet size/],

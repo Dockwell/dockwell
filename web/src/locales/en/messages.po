@@ -5075,8 +5075,18 @@ msgstr "Docker's socket"
 msgid "Dockwell can't read what {name} runs"
 msgstr "Dockwell can't read what {name} runs"
 
+msgid "Dockwell can't see or change {name} there until its agent connects."
+msgstr "Dockwell can't see or change {name} there until its agent connects."
+
 msgid "Dockwell can't see or change {name} there until its agent reconnects. It may well be running."
 msgstr "Dockwell can't see or change {name} there until its agent reconnects. It may well be running."
+
+#. placeholder {0}: downList.join(", ")
+msgid "Dockwell can't see or change {name} there until their agents are back. It may still run on {0}."
+msgstr "Dockwell can't see or change {name} there until their agents are back. It may still run on {0}."
+
+msgid "Dockwell can't see or change {name} there until their agents connect."
+msgstr "Dockwell can't see or change {name} there until their agents connect."
 
 msgid "Dockwell no longer offers this version, so no new app runs on it"
 msgstr "Dockwell no longer offers this version, so no new app runs on it"
@@ -5256,8 +5266,17 @@ msgstr "Stop sending {from} here"
 msgid "The agent on {server} hasn't said how it runs lately. It may well be running."
 msgstr "The agent on {server} hasn't said how it runs lately. It may well be running."
 
+msgid "The deploy carries on once its agent connects."
+msgstr "The deploy carries on once its agent connects."
+
 msgid "The deploy carries on once its agent reconnects."
 msgstr "The deploy carries on once its agent reconnects."
+
+msgid "The deploy carries on once their agents are back."
+msgstr "The deploy carries on once their agents are back."
+
+msgid "The deploy carries on once their agents connect."
+msgstr "The deploy carries on once their agents connect."
 
 msgid "The image's own"
 msgstr "The image's own"
@@ -5335,11 +5354,11 @@ msgstr "port {target}, UDP"
 msgid "{0, plural, one {# change to this app needs your approval} other {# changes to this app need your approval}}"
 msgstr "{0, plural, one {# change to this app needs your approval} other {# changes to this app need your approval}}"
 
-#. placeholder {0}: state.servers.length
+#. placeholder {0}: list.length
 msgid "{0, plural, one {{servers} is down} other {{servers} are down}}"
 msgstr "{0, plural, one {{servers} is down} other {{servers} are down}}"
 
-#. placeholder {0}: state.servers.length
+#. placeholder {0}: list.length
 msgid "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
 msgstr "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
 
@@ -8153,6 +8172,9 @@ msgstr "Open the traffic path of {domain}"
 msgid "Private network is off, so each server sends only to its own replicas."
 msgstr "Private network is off, so each server sends only to its own replicas."
 
+msgid "Review network plan"
+msgstr "Review network plan"
+
 msgid "Set up private network"
 msgstr "Set up private network"
 
@@ -9120,12 +9142,12 @@ msgstr "variables"
 msgid "working directory"
 msgstr "working directory"
 
-#. placeholder {0}: state.servers.length
-msgid "{0, plural, one {{servers} waiting for its agent} other {{servers} waiting for their agents}}"
-msgstr "{0, plural, one {{servers} waiting for its agent} other {{servers} waiting for their agents}}"
+#. placeholder {0}: waitingList.length
+msgid "{0, plural, one {{waitingServers} waiting for its agent} other {{waitingServers} waiting for their agents}}"
+msgstr "{0, plural, one {{waitingServers} waiting for its agent} other {{waitingServers} waiting for their agents}}"
 
-msgid "{servers} down"
-msgstr "{servers} down"
+msgid "{downServers} down"
+msgstr "{downServers} down"
 
 msgid "Accept an invite"
 msgstr "Accept an invite"
@@ -21898,6 +21920,9 @@ msgstr "How to give it network privileges"
 msgid "How to give the agent its own cgroup"
 msgstr "How to give the agent its own cgroup"
 
+msgid "How to make it answer"
+msgstr "How to make it answer"
+
 msgid "How to put it on a bridge"
 msgstr "How to put it on a bridge"
 
@@ -25836,8 +25861,8 @@ msgstr "{badText} can't be read, so no server matches. {badWords}"
 msgid "Keep current placements"
 msgstr "Keep current placements"
 
-msgid "Move one replica from {source} to the preferred server {destination}"
-msgstr "Move one replica from {source} to the preferred server {destination}"
+msgid "Move one replica from <0>{source}</0> to the preferred server <1>{destination}</1>"
+msgstr "Move one replica from <0>{source}</0> to the preferred server <1>{destination}</1>"
 
 msgid "Rebalance"
 msgstr "Rebalance"
@@ -25955,9 +25980,6 @@ msgstr "Remove a link"
 msgid "Review Tailscale plan"
 msgstr "Review Tailscale plan"
 
-msgid "Review network plan"
-msgstr "Review network plan"
-
 msgid "Review options"
 msgstr "Review options"
 
@@ -26067,9 +26089,6 @@ msgstr "A faster path failed its last switch. You can review it again once its c
 
 msgid "As last reported before this server went down."
 msgstr "As last reported before this server went down."
-
-msgid "As last reported."
-msgstr "As last reported."
 
 msgid "Back on {active} <0/>, after the new path failed"
 msgstr "Back on {active} <0/>, after the new path failed"
@@ -26953,6 +26972,9 @@ msgstr "Containers on different servers can't reach each other until the private
 #. placeholder {0}: me.address
 msgid "Copy {0}"
 msgstr "Copy {0}"
+
+msgid "Nothing reported yet. It joins once its agent connects."
+msgstr "Nothing reported yet. It joins once its agent connects."
 
 msgid "Overlay address"
 msgstr "Overlay address"

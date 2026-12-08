@@ -78,11 +78,45 @@ describe("an app's state", () => {
   });
 
   it("says whether the servers it's about are down or waiting for their agents, as every fleet screen does", () => {
-    expect(appState(withState(DeploymentState.LIVE), [offline])).toMatchObject({ kind: "offline", away: "down" });
+    expect(appState(withState(DeploymentState.LIVE), [offline])).toMatchObject({
+      kind: "offline",
+      away: "down",
+      downServers: ["hz-1"],
+      waitingServers: [],
+    });
     const pending = { ...offline, connection: Connection.PENDING };
-    expect(appState(withState(DeploymentState.LIVE), [pending])).toMatchObject({ kind: "offline", away: "waiting" });
+    expect(appState(withState(DeploymentState.LIVE), [pending])).toMatchObject({
+      kind: "offline",
+      away: "waiting",
+      downServers: [],
+      waitingServers: ["hz-1"],
+    });
     expect(appState(withState(DeploymentState.PENDING), [pending])).toMatchObject({ kind: "waiting", away: "waiting" });
     expect(appState(withState(DeploymentState.PENDING), [offline])).toMatchObject({ kind: "waiting", away: "down" });
+
+    // F17: mixed down and waiting servers stay distinct instead of calling a waiting server down.
+    const mixed = anApp(
+      "web",
+      "nginx",
+      {},
+      {
+        deployments: [
+          { serverId: "srv_down", serverName: "ams-1-03", state: DeploymentState.LIVE },
+          { serverId: "srv_wait", serverName: "nyc-1-04", state: DeploymentState.LIVE },
+        ],
+      },
+    );
+    expect(
+      appState(mixed, [
+        { id: "srv_down", name: "ams-1-03", connection: Connection.UNREACHABLE, address: "" },
+        { id: "srv_wait", name: "nyc-1-04", connection: Connection.PENDING, address: "" },
+      ]),
+    ).toMatchObject({
+      kind: "offline",
+      away: "mixed",
+      downServers: ["ams-1-03"],
+      waitingServers: ["nyc-1-04"],
+    });
   });
 
   it("doesn't say live before it knows, while the fleet hasn't answered", () => {

@@ -6,6 +6,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import {
   ChangeSchema,
   ChangeState,
+  Connection,
   DeploymentState,
   EventKind,
   EventSchema,
@@ -23,7 +24,7 @@ import {
   WatchServersResponseSchema,
 } from "@dockwell/api";
 import { focusManager, onlineManager } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -31,9 +32,11 @@ import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
 import { aHealth, anApp, aRevision, type HealthOn, places, running, SERVER } from "../../test/apps";
 import { changeEvent, moved, since, snapshot, webPlanned } from "../../test/changes";
-import { type Api, feed, onPhone, renderAt, untilAborted } from "../../test/render";
+import { type Api, feed, onPhone, renderAt, renderWithApi, untilAborted } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
+import { FleetProvider } from "../servers/useFleet";
 import { resolveHealthCheck } from "./Health";
+import { type AppHealth, type HealthView, useHealth } from "./health";
 
 const hz1 = aServer({ id: SERVER, name: "hz-1", inventory: { addresses: ["49.12.33.7"] } });
 const hz2 = aServer({ id: "srv_2", name: "hz-2", inventory: { addresses: ["49.12.33.8"] } });
@@ -338,6 +341,146 @@ describe("an agent that can't read Docker", () => {
       "The agent on hz-1 hasn't said how it runs lately.",
     );
     expect(document.querySelector(".dw-callout")).not.toHaveTextContent("journalctl");
+  });
+
+  it("keeps down and waiting servers distinct in the header and callout, and overlays WatchServers onto What runs (F17)", async () => {
+    const amsDown = aServer({ id: "srv_down", name: "ams-1-03", connection: Connection.UNREACHABLE });
+    const nycWait = aServer({ id: "srv_wait", name: "nyc-1-04", connection: Connection.PENDING });
+    const multi = anApp(
+      "web",
+      "ghcr.io/acme/web:1.5",
+      {},
+      {
+        deployments: [
+          { serverId: SERVER, serverName: "hz-1", state: DeploymentState.LIVE },
+          { serverId: "srv_down", serverName: "ams-1-03", state: DeploymentState.LIVE },
+          { serverId: "srv_wait", serverName: "nyc-1-04", state: DeploymentState.LIVE },
+        ],
+      },
+    );
+    renderAt(
+      "/apps/svc_web",
+      api(
+        [multi],
+        reading(
+          { server: SERVER, serverName: "hz-1", state: HealthState.HEALTHY },
+          // Stale NOT_RUNNING from ListHealth while WatchServers already reports ams-1-03 as UNREACHABLE (down).
+          { server: "srv_down", serverName: "ams-1-03", state: HealthState.NOT_RUNNING },
+          { server: "srv_wait", serverName: "nyc-1-04", state: HealthState.UNKNOWN },
+        ),
+        {},
+        hz1,
+        amsDown,
+        nycWait,
+      ),
+    );
+
+    const panel = await screen.findByRole("region", { name: "What runs" });
+    await waitFor(() => expect(panel).toHaveTextContent("ams-1-03 is down, so nobody can say how this runs now."));
+    const amsRow = within(panel).getByRole("link", { name: "ams-1-03" }).closest("li") as HTMLElement;
+    expect(within(amsRow).getByText("Unknown")).toBeVisible();
+    expect(amsRow.querySelector(".dw-status")).toHaveClass("dw-tone-unknown");
+    expect(amsRow).not.toHaveTextContent("It has no container on this server.");
+    expect(panel).toHaveTextContent("nyc-1-04 is waiting for its agent, so nobody can say how this runs.");
+
+    const callout = document.querySelector(".dw-callout") as HTMLElement;
+    expect(callout).toHaveTextContent("ams-1-03 is down · nyc-1-04 is waiting for its agent");
+    expect(callout).toHaveTextContent(
+      "Dockwell can't see or change web there until their agents are back. It may still run on ams-1-03.",
+    );
+    expect(callout).not.toHaveTextContent("ams-1-03, nyc-1-04 are down");
+    const head = document.querySelector(".page-head") as HTMLElement;
+    expect(within(head).getByText("ams-1-03 down · nyc-1-04 waiting for its agent")).toBeVisible();
+
+    // L3: on a phone, the narrow mobile header uses server counts so the mixed state isn't clipped.
+    onPhone();
+    const phoneView = renderAt(
+      "/apps/svc_web",
+      api(
+        [multi],
+        reading(
+          { server: SERVER, serverName: "hz-1", state: HealthState.HEALTHY },
+          { server: "srv_down", serverName: "ams-1-03", state: HealthState.NOT_RUNNING },
+          { server: "srv_wait", serverName: "nyc-1-04", state: HealthState.UNKNOWN },
+        ),
+        {},
+        hz1,
+        amsDown,
+        nycWait,
+      ),
+    );
+    await waitFor(() => {
+      const mobileHeader = phoneView.container.querySelector(".mobile-header");
+      expect(mobileHeader).toHaveTextContent("1 down · 1 waiting for its agent");
+    });
+    phoneView.unmount();
+  });
+
+  it("keeps the image name in a phone app header for non-offline states like Deploying on Deployments (R1)", async () => {
+    onPhone();
+    const deploying = anApp(
+      "web",
+      "ghcr.io/acme/web:1.5",
+      {},
+      {
+        deployments: [{ serverId: SERVER, serverName: "hz-1", state: DeploymentState.PENDING }],
+      },
+    );
+    renderAt("/apps/svc_web/deployments", api([deploying], running(deploying), {}, hz1));
+    await waitFor(() => {
+      const mobileHeader = document.querySelector(".mobile-header");
+      expect(mobileHeader).toHaveTextContent("Deploying");
+      expect(mobileHeader).toHaveTextContent("web:1.5");
+    });
+  });
+
+  it("keeps useHealth object identities stable across live heartbeats and rebuilds when a server goes away or returns (N3, R2)", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(hz1), snapshotComplete);
+    const seenViews: HealthView[] = [];
+    const seenHealths: AppHealth[] = [];
+    const Probe = () => {
+      const view = useHealth();
+      seenViews.push(view);
+      seenHealths.push(view.of(web));
+      return <span>{view.of(web).kind}</span>;
+    };
+    renderWithApi(
+      <FleetProvider>
+        <Probe />
+      </FleetProvider>,
+      {
+        servers: { watchServers: watch.stream },
+        health: running(web),
+      },
+    );
+    await screen.findByText("running");
+    const viewBefore = seenViews.at(-1);
+    const healthBefore = seenHealths.at(-1);
+    await act(async () => {
+      watch.push(changed(aServer({ id: SERVER, name: "hz-1", lastSeenTime: timestampFromDate(new Date()) })));
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(seenViews.at(-1)).toBe(viewBefore);
+    expect(seenHealths.at(-1)).toBe(healthBefore);
+
+    // R2: going away changes awaySignature and rebuilds the view to unknown.
+    await act(async () => {
+      watch.push(changed(aServer({ id: SERVER, name: "hz-1", connection: Connection.UNREACHABLE })));
+    });
+    await screen.findByText("unknown");
+    const viewAway = seenViews.at(-1);
+    const healthAway = seenHealths.at(-1);
+    expect(viewAway).not.toBe(viewBefore);
+    expect(healthAway).not.toBe(healthBefore);
+
+    // R2: coming back clears awaySignature and rebuilds the view back to running.
+    await act(async () => {
+      watch.push(changed(aServer({ id: SERVER, name: "hz-1", connection: Connection.CONNECTED })));
+    });
+    await screen.findByText("running");
+    expect(seenViews.at(-1)).not.toBe(viewAway);
+    expect(seenHealths.at(-1)).not.toBe(healthAway);
   });
 });
 

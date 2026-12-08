@@ -5075,8 +5075,18 @@ msgstr "Docker 套接字"
 msgid "Dockwell can't read what {name} runs"
 msgstr "Dockwell 无法读取 {name} 运行的内容"
 
+msgid "Dockwell can't see or change {name} there until its agent connects."
+msgstr "在代理连接之前，Dockwell 无法在那里查看或更改 {name}。"
+
 msgid "Dockwell can't see or change {name} there until its agent reconnects. It may well be running."
 msgstr "在代理重新连接之前，Dockwell 无法在那里查看或更改 {name}。它很可能仍在运行。"
+
+#. placeholder {0}: downList.join(", ")
+msgid "Dockwell can't see or change {name} there until their agents are back. It may still run on {0}."
+msgstr "在这些代理恢复连接之前，Dockwell 无法在那里查看或更改 {name}。它可能仍在 {0} 上运行。"
+
+msgid "Dockwell can't see or change {name} there until their agents connect."
+msgstr "在这些代理连接之前，Dockwell 无法在那里查看或更改 {name}。"
 
 msgid "Dockwell no longer offers this version, so no new app runs on it"
 msgstr "Dockwell 不再提供这个版本，所以不会有新应用运行在它上面"
@@ -5256,8 +5266,17 @@ msgstr "不再把 {from} 发送到这里"
 msgid "The agent on {server} hasn't said how it runs lately. It may well be running."
 msgstr "{server} 上的代理最近没有报告它的运行情况。它很可能仍在运行。"
 
+msgid "The deploy carries on once its agent connects."
+msgstr "代理连接后，部署会继续进行。"
+
 msgid "The deploy carries on once its agent reconnects."
 msgstr "代理重新连接后，部署会继续进行。"
+
+msgid "The deploy carries on once their agents are back."
+msgstr "这些代理恢复连接后，部署会继续进行。"
+
+msgid "The deploy carries on once their agents connect."
+msgstr "这些代理连接后，部署会继续进行。"
 
 msgid "The image's own"
 msgstr "镜像自带"
@@ -5335,11 +5354,11 @@ msgstr "端口 {target}，UDP"
 msgid "{0, plural, one {# change to this app needs your approval} other {# changes to this app need your approval}}"
 msgstr "{0, plural, other {这个应用有 # 个变更等你批准}}"
 
-#. placeholder {0}: state.servers.length
+#. placeholder {0}: list.length
 msgid "{0, plural, one {{servers} is down} other {{servers} are down}}"
 msgstr "{0, plural, other {{servers} 宕机}}"
 
-#. placeholder {0}: state.servers.length
+#. placeholder {0}: list.length
 msgid "{0, plural, one {{servers} is waiting for its agent} other {{servers} are waiting for their agents}}"
 msgstr "{0, plural, other {{servers} 正在等待代理连接}}"
 
@@ -8153,6 +8172,9 @@ msgstr "打开 {domain} 的流量路径"
 msgid "Private network is off, so each server sends only to its own replicas."
 msgstr "私有网络已关闭，因此每台服务器只将流量发往自己的副本。"
 
+msgid "Review network plan"
+msgstr "查看网络计划"
+
 msgid "Set up private network"
 msgstr "设置私有网络"
 
@@ -9120,12 +9142,12 @@ msgstr "变量"
 msgid "working directory"
 msgstr "工作目录"
 
-#. placeholder {0}: state.servers.length
-msgid "{0, plural, one {{servers} waiting for its agent} other {{servers} waiting for their agents}}"
-msgstr "{0, plural, other {{servers} 等待代理连接}}"
+#. placeholder {0}: waitingList.length
+msgid "{0, plural, one {{waitingServers} waiting for its agent} other {{waitingServers} waiting for their agents}}"
+msgstr "{0, plural, other {{waitingServers} 等待代理连接}}"
 
-msgid "{servers} down"
-msgstr "{servers} 宕机"
+msgid "{downServers} down"
+msgstr "{downServers} 宕机"
 
 msgid "Accept an invite"
 msgstr "接受邀请"
@@ -21797,7 +21819,7 @@ msgid "Out while {name} is unhealthy"
 msgstr "{name} 不健康期间已移出"
 
 msgid "Out while {name} is waiting for its agent"
-msgstr "{name} 等待 agent 连接期间已移出"
+msgstr "{name} 等待代理连接期间已移出"
 
 #. placeholder {0}: path.domain
 msgid "Point {0} at"
@@ -21831,7 +21853,7 @@ msgid "This server doesn't answer with this domain's certificate"
 msgstr "这台服务器没有用这个域名的证书响应"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
-msgstr "这台服务器的 agent 已过时，因此不提供这个域名"
+msgstr "这台服务器的代理已过时，因此不提供这个域名"
 
 msgid "Waiting for its agent · added when it connects"
 msgstr "正在等待代理连接 · 连接后自动加入"
@@ -21896,7 +21918,10 @@ msgid "How to give it network privileges"
 msgstr "如何授予它网络权限"
 
 msgid "How to give the agent its own cgroup"
-msgstr "如何让 agent 使用独立的 cgroup"
+msgstr "如何让代理使用独立的 cgroup"
+
+msgid "How to make it answer"
+msgstr "如何让它响应"
 
 msgid "How to put it on a bridge"
 msgstr "如何接入网桥"
@@ -21923,10 +21948,10 @@ msgid "Open network"
 msgstr "打开网络"
 
 msgid "The agent on {server} lacks the network privileges to set up fleet addresses"
-msgstr "{server} 上的 agent 缺少设置集群地址所需的网络权限"
+msgstr "{server} 上的代理缺少设置集群地址所需的网络权限"
 
 msgid "The agent on {server} shares its cgroup, so its replicas are reached by their Docker addresses"
-msgstr "{server} 上的 agent 与其他进程共用 cgroup，因此通过 Docker 地址访问它的副本"
+msgstr "{server} 上的代理与其他进程共用 cgroup，因此通过 Docker 地址访问它的副本"
 
 msgid "The kernel on {server} can't match sockets by cgroup, so its replicas are reached by their Docker addresses"
 msgstr "{server} 的内核无法按 cgroup 匹配套接字，因此通过 Docker 地址访问它的副本"
@@ -21938,16 +21963,16 @@ msgid "This server runs cgroup v1, so its replicas are reached by their Docker a
 msgstr "这台服务器运行的是 cgroup v1，因此通过 Docker 地址访问它的副本"
 
 msgid "This server's agent is too old to check its replicas"
-msgstr "这台服务器的 agent 版本过旧，无法检查其副本"
+msgstr "这台服务器的代理版本过旧，无法检查其副本"
 
 msgid "This server's agent is too old to check its replicas. Updating it fixes this"
-msgstr "这台服务器的 agent 版本过旧，无法检查其副本。更新 agent 即可解决"
+msgstr "这台服务器的代理版本过旧，无法检查其副本。更新代理即可解决"
 
 msgid "This server's agent lacks the network privileges to set up fleet addresses"
-msgstr "这台服务器上的 agent 缺少设置集群地址所需的网络权限"
+msgstr "这台服务器上的代理缺少设置集群地址所需的网络权限"
 
 msgid "This server's agent shares its cgroup, so its replicas are reached by their Docker addresses"
-msgstr "这台服务器上的 agent 与其他进程共用 cgroup，因此通过 Docker 地址访问它的副本"
+msgstr "这台服务器上的代理与其他进程共用 cgroup，因此通过 Docker 地址访问它的副本"
 
 msgid "This server's fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
 msgstr "这台服务器的集群地址段 {range} 与 Docker 网络 {name} 冲突，因此通过 Docker 地址访问它的副本"
@@ -21974,10 +21999,10 @@ msgid "{server} runs cgroup v1, so its replicas are reached by their Docker addr
 msgstr "{server} 运行的是 cgroup v1，因此通过 Docker 地址访问它的副本"
 
 msgid "{server}'s agent is too old to check its replicas"
-msgstr "{server} 的 agent 版本过旧，无法检查其副本"
+msgstr "{server} 的代理版本过旧，无法检查其副本"
 
 msgid "{server}'s agent is too old to check its replicas. Updating it fixes this"
-msgstr "{server} 的 agent 版本过旧，无法检查其副本。更新 agent 即可解决"
+msgstr "{server} 的代理版本过旧，无法检查其副本。更新代理即可解决"
 
 msgid "{server}'s fleet range {range} conflicts with Docker network {name}, so its replicas are reached by their Docker addresses"
 msgstr "{server} 的集群地址段 {range} 与 Docker 网络 {name} 冲突，因此通过 Docker 地址访问它的副本"
@@ -25836,8 +25861,8 @@ msgstr "无法读取 {badText}，因此没有服务器匹配。{badWords}"
 msgid "Keep current placements"
 msgstr "保留当前部署位置"
 
-msgid "Move one replica from {source} to the preferred server {destination}"
-msgstr "将一个副本从 {source} 迁移到首选服务器 {destination}"
+msgid "Move one replica from <0>{source}</0> to the preferred server <1>{destination}</1>"
+msgstr "将一个副本从 <0>{source}</0> 迁移到首选服务器 <1>{destination}</1>"
 
 msgid "Rebalance"
 msgstr "重新平衡"
@@ -25955,9 +25980,6 @@ msgstr "移除链接"
 msgid "Review Tailscale plan"
 msgstr "审核 Tailscale 方案"
 
-msgid "Review network plan"
-msgstr "查看网络计划"
-
 msgid "Review options"
 msgstr "查看可选方案"
 
@@ -26060,7 +26082,7 @@ msgid "A faster path failed its last proof. Dockwell tries again once its checks
 msgstr "更快的路径上次验证失败。检查稳定后，Dockwell 会再次尝试。"
 
 msgid "A faster path failed its last switch. You can review it again in <0/>."
-msgstr "更快的路径上次切换失败。你可以在 <0/> 后再次审核。"
+msgstr "更快的路径上次切换失败。你可以在 <0/>后再次审核。"
 
 msgid "A faster path failed its last switch. You can review it again once its checks hold."
 msgstr "更快的路径上次切换失败。检查稳定后，你可以再次审核。"
@@ -26068,17 +26090,14 @@ msgstr "更快的路径上次切换失败。检查稳定后，你可以再次审
 msgid "As last reported before this server went down."
 msgstr "以下为该服务器宕机前的最后一次报告。"
 
-msgid "As last reported."
-msgstr "以下为最后一次报告。"
-
 msgid "Back on {active} <0/>, after the new path failed"
-msgstr "新路径失败后，已于 <0/> 回到{active}"
+msgstr "新路径失败后，已于 <0/>回到“{active}”"
 
 msgid "Back on {active} on its own <0/>, checked at full packet size"
-msgstr "已于 <0/> 自动回到{active}，并通过了完整包大小的检查"
+msgstr "已于 <0/>自动回到“{active}”，并通过了完整包大小的检查"
 
 msgid "Back on {active} on its own <0/>, checking at full packet size"
-msgstr "已于 <0/> 自动回到{active}，正在以完整包大小检查"
+msgstr "已于 <0/>自动回到“{active}”，正在以完整包大小检查"
 
 msgctxt "private network pair state"
 msgid "Confirming the return"
@@ -26103,7 +26122,7 @@ msgid "Measured alternatives"
 msgstr "已检测的备用路径"
 
 msgid "Moved to a faster relay address on its own <0/>, checking at full packet size"
-msgstr "已于 <0/> 自动切换到更快的中继地址，正在以完整包大小检查"
+msgstr "已于 <0/>自动切换到更快的中继地址，正在以完整包大小检查"
 
 msgid "New relay address"
 msgstr "新中继地址"
@@ -26120,16 +26139,16 @@ msgid "On a fallback"
 msgstr "在回退路径上"
 
 msgid "On the reviewed relay address since <0/>"
-msgstr "自 <0/> 起使用已审核的中继地址"
+msgstr "自 <0/>起使用已审核的中继地址"
 
 msgid "On the reviewed relay address since <0/>, checked at full packet size"
-msgstr "自 <0/> 起使用已审核的中继地址，并通过了完整包大小的检查"
+msgstr "自 <0/>起使用已审核的中继地址，并通过了完整包大小的检查"
 
 msgid "On {active} since your review <0/>"
-msgstr "经你审核，自 <0/> 起使用{active}"
+msgstr "经你审核，自 <0/>起使用“{active}”"
 
 msgid "On {active} since your review <0/>, checked at full packet size"
-msgstr "经你审核，自 <0/> 起使用{active}，并通过了完整包大小的检查"
+msgstr "经你审核，自 <0/>起使用“{active}”，并通过了完整包大小的检查"
 
 msgid "Packet size"
 msgstr "包大小"
@@ -26153,14 +26172,14 @@ msgid "Proposed path"
 msgstr "建议路径"
 
 msgid "Proposed path {planned}"
-msgstr "建议使用 {planned}"
+msgstr "建议使用“{planned}”"
 
 msgctxt "private network pair state"
 msgid "Proving a faster path"
 msgstr "正在验证更快的路径"
 
 msgid "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
-msgstr "正在影子隧道上验证{measured}。验证通过后，该节点对会自动切换过去。"
+msgstr "正在影子隧道上验证“{measured}”。验证通过后，该节点对会自动切换过去。"
 
 msgid "Show all {total} pairs"
 msgstr "显示全部 {total} 个节点对"
@@ -26179,7 +26198,7 @@ msgid "Since"
 msgstr "开始时间"
 
 msgid "Switch to {measured}"
-msgstr "切换到{measured}"
+msgstr "切换到“{measured}”"
 
 msgid "Traffic"
 msgstr "流量"
@@ -26191,22 +26210,22 @@ msgid "{first} and {second}"
 msgstr "{first} 与 {second}"
 
 msgid "{measured} failed its last proof. Dockwell tries again in <0/>."
-msgstr "{measured}上次验证失败。Dockwell 将在 <0/> 后重试。"
+msgstr "“{measured}”上次验证失败。Dockwell 将在 <0/>后重试。"
 
 msgid "{measured} failed its last proof. Dockwell tries again once its checks hold."
-msgstr "{measured}上次验证失败。检查稳定后，Dockwell 会再次尝试。"
+msgstr "“{measured}”上次验证失败。检查稳定后，Dockwell 会再次尝试。"
 
 msgid "{measured} passed its checks. Dockwell proves it on a shadow tunnel, then switches on its own."
-msgstr "{measured} 已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"
+msgstr "“{measured}”已通过检测。Dockwell 先在影子隧道上验证，然后自动切换。"
 
 msgid "{measured} passed its checks. Working paths change only after review."
-msgstr "{measured} 已通过检测。正在使用的路径只会在审核后切换。"
+msgstr "“{measured}”已通过检测。正在使用的路径只会在审核后切换。"
 
 msgid "{mtu} bytes"
 msgstr "{mtu} 字节"
 
 msgid "{previous} stopped answering <0/>"
-msgstr "{previous}于 <0/> 停止响应"
+msgstr "“{previous}”于 <0/>停止响应"
 
 msgid "{received} received · {sent} sent"
 msgstr "已接收 {received} · 已发送 {sent}"
@@ -26953,6 +26972,9 @@ msgstr "设置私有网络之前，不同服务器上的容器无法互相访问
 #. placeholder {0}: me.address
 msgid "Copy {0}"
 msgstr "复制 {0}"
+
+msgid "Nothing reported yet. It joins once its agent connects."
+msgstr "尚未上报任何信息。代理连接后会自动加入。"
 
 msgid "Overlay address"
 msgstr "覆盖网络地址"

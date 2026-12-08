@@ -343,17 +343,36 @@ describe("ServerMeshPanel (E3)", () => {
     const card = await screen.findByRole("region", { name: "Private network" });
     await within(card).findByText("Waiting for its agent");
     expect(within(card).getByRole("button", { name: "Copy the start command" })).toBeVisible();
+    // F10: a waiting peer never renders an active path label.
+    const waitingPeerRow = within(card).getByRole("button", { name: "web-2" }).closest("li") as HTMLElement;
+    expect(waitingPeerRow).toHaveAttribute("data-state", "waiting");
+    expect(waitingPeerRow.querySelector(".mesh-pair-path")).toBeEmptyDOMElement();
     unmount();
 
+    // F8 & L1: a waiting server itself has nothing reported yet, leaves Copy the start command to the
+    // page-top callout (matching a down server), hides empty peer rows / "As last reported.", and
+    // offers no primary Review network plan button.
     const waitingSelf = aServer({ id: "srv_1", name: "web-1", connection: Connection.PENDING });
     renderPanel(waitingSelf, [waitingSelf, web2], {
       servers: [
         { serverId: "srv_1", name: "web-1", state: "not_joined" },
-        { serverId: "srv_2", name: "web-2", address: "10.111.255.2", state: "running" },
+        {
+          serverId: "srv_2",
+          name: "web-2",
+          address: "10.111.255.2",
+          state: "running",
+          peers: [{ serverId: "srv_1", name: "web-1", running: false, problem: "peer offline" }],
+        },
       ],
     });
     const waitingCard = await screen.findByRole("region", { name: "Private network" });
     await within(waitingCard).findByText("Waiting for its agent");
+    expect(within(waitingCard).getByText("Nothing reported yet. It joins once its agent connects.")).toBeVisible();
+    expect(within(waitingCard).queryByRole("button", { name: "Copy the start command" })).toBeNull();
+    expect(within(waitingCard).queryByText("As last reported.")).toBeNull();
+    expect(within(waitingCard).queryByRole("button", { name: "Review network plan" })).toBeNull();
+    expect(within(waitingCard).queryByRole("button", { name: "Set up private network" })).toBeNull();
+    expect(within(waitingCard).queryByRole("list", { name: "Each peer" })).toBeNull();
   });
 
   it("shows Set up private network when the fleet network is off, and hides on a single server or for non-admins", async () => {
