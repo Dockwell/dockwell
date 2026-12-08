@@ -1211,6 +1211,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			dbs.ReachWith(cfg.mesh.ReachByLink)
 			dbs.PortPathsWith(databases.PortPathMesh{RTT: cfg.mesh.RTT, Observed: cfg.mesh.Observed, Keeps: cfg.Agents.KeepsPortPaths})
 			(*alertsOut).Replicas = dbs.ReplicaReadings
+			if cfg.Fleet != nil {
+				(*alertsOut).Unreached = unreachedLinks(cfg.mesh, cfg.Fleet)
+			}
 			*replicaJobs = dbs.RunReplicaJobs
 		}
 		cfg.Changes.FeaturesFrom(dbs.LastFeatures)

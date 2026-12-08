@@ -8,6 +8,8 @@ import {
   type DatabaseReading,
   DatabaseService,
   type InnerDatabase,
+  type LinkReach,
+  LinkReachProblem,
   TerminalService,
 } from "@dockwell/api";
 import { Button, Callout, Panel, PHONE_QUERY, Table, type TableColumn, Tag, useMediaQuery } from "@dockwell/ui";
@@ -167,6 +169,23 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
     return <ActionMenu label={t`Actions for ${d.name}`} actions={actions} />;
   };
 
+  // How one of an app's servers reaches this database on another (ADR 0134).
+  const reachWords = (r: LinkReach) => {
+    const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(r.rttMicros / 1000);
+    const server = r.server;
+    switch (r.problem) {
+      case LinkReachProblem.UNSPECIFIED:
+        return r.rttMicros ? t`on ${server}, ${ms} ms` : t`on ${server}`;
+      case LinkReachProblem.NO_PATH:
+      case LinkReachProblem.TIMED_OUT:
+        return t`on ${server}, can't reach it`;
+      case LinkReachProblem.AGENT_OUTDATED:
+        return t`on ${server}, its agent is out of date`;
+      default:
+        return t`on ${server}, no answer`;
+    }
+  };
+
   const columns: TableColumn<InnerDatabase & { id: string }>[] = [
     {
       key: "name",
@@ -205,7 +224,22 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
       header: t`Used by`,
       width: 200,
       render: (d) =>
-        d.linkedBy.length > 0 ? (
+        d.linked.some((app) => app.reach.length > 0) ? (
+          // An app on another server says where it runs and how it reaches this one (ADR 0134).
+          <span className="databases-tags">
+            {d.linked.map((app) => (
+              <Tag key={`${app.environmentId}/${app.link}`}>
+                {app.app}
+                {app.reach.map((r) => (
+                  <span key={r.serverId} className={r.problem ? "databases-warning" : "databases-muted"}>
+                    {" · "}
+                    {reachWords(r)}
+                  </span>
+                ))}
+              </Tag>
+            ))}
+          </span>
+        ) : d.linkedBy.length > 0 ? (
           <span className="databases-tags">
             {d.linkedBy.map((app) => (
               <Tag key={app}>{app}</Tag>

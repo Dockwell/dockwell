@@ -69,6 +69,11 @@ type Ask struct {
 	// Held are servers whose replica stays, if any of the current must go, such as
 	// one a domain reaches it through until fleet ingress. Each says why.
 	Held map[string]string
+	// NoPath are servers with no working private path to a database the service
+	// reads, each with that database's server, by name: none takes a replica, as
+	// it couldn't reach it (ADR 0134). The database's own server may, as a reader
+	// there joins the link network.
+	NoPath map[string]string
 }
 
 // Choice is a server the scheduler decided on, with why.
@@ -99,6 +104,7 @@ const (
 	CodeNew           = "new"            // the service, the selector or "", "known" or "", then its load
 	CodeRuns          = "runs"           // none
 	CodeMayTake       = "may_take"       // none
+	CodeNoPath        = "no_path"        // the database's server
 )
 
 // Result is where a service's replicas go.
@@ -182,6 +188,8 @@ func whyNotCoded(ask Ask, s Server) (string, string, []string) {
 			CodeArch, append([]string{s.Architecture, ask.Service}, ask.Architectures...)
 	case !s.Connected:
 		return "offline", CodeOffline, nil
+	case ask.NoPath[s.ID] != "":
+		return "no private path to " + ask.NoPath[s.ID], CodeNoPath, []string{ask.NoPath[s.ID]}
 	}
 	return "", "", nil
 }

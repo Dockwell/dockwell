@@ -204,8 +204,10 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			if link.GetService() != ref.Name || cmp.Or(link.GetMeetsEnvironment(), row.Scope) != ref.Scope {
 				continue
 			}
-			if row.Scope != ref.Scope {
-				return fault.New(ErrInvalid, "%s links from another environment. Review its private network link before moving %s", row.Name, ref.Name)
+			// Each reader of the link keeps its database where it goes, so every
+			// server one runs on needs a working path to the target (ADR 0134).
+			if err := e.readersReach(ctx, tx, row, &link, target, ref.Name); err != nil {
+				return err
 			}
 			if svc.GetApp().GetHostNetwork() || len(svc.GetApp().GetNetworks())+len(svc.GetApp().GetExternalNetworks()) > 0 {
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)

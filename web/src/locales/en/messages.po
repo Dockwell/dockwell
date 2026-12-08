@@ -3791,6 +3791,9 @@ msgstr "A server stops answering"
 msgid "Add the alert rule {ruleName}"
 msgstr "Add the alert rule {ruleName}"
 
+msgid "An app can't reach its database on another server"
+msgstr "An app can't reach its database on another server"
+
 msgid "An app has an update"
 msgstr "An app has an update"
 
@@ -4046,6 +4049,9 @@ msgstr "Backup failed"
 
 msgid "Backup late"
 msgstr "Backup late"
+
+msgid "Can't reach its database"
+msgstr "Can't reach its database"
 
 msgid "Catalog source stalled"
 msgstr "Catalog source stalled"
@@ -11764,8 +11770,23 @@ msgstr "Nothing here can make its {unmetWord} yet"
 msgid "Nothing here can make one yet"
 msgstr "Nothing here can make one yet"
 
+msgid "On {to} · round trip not measured yet"
+msgstr "On {to} · round trip not measured yet"
+
+msgid "On {to} · {low} ms"
+msgstr "On {to} · {low} ms"
+
+msgid "On {to} · {low} to {high} ms from {count} servers"
+msgstr "On {to} · {low} to {high} ms from {count} servers"
+
+msgid "Open private network"
+msgstr "Open private network"
+
 msgid "Open {app}"
 msgstr "Open {app}"
+
+msgid "Open {service}"
+msgstr "Open {service}"
 
 msgid "Part of {blockingApp}'s install, whose upgrades would change it"
 msgstr "Part of {blockingApp}'s install, whose upgrades would change it"
@@ -11791,6 +11812,10 @@ msgstr "Redis {version} keeps one password, so an app can't have a user of its o
 #. placeholder {0}: inSentence(words.restart(restartOf(part)))
 msgid "Restarts {0}"
 msgstr "Restarts {0}"
+
+#. placeholder {0}: far.toServer
+msgid "Run on {0}"
+msgstr "Run on {0}"
 
 msgid "Runs on another server"
 msgstr "Runs on another server"
@@ -11829,6 +11854,9 @@ msgstr "Shared with {apps} · its apps can read and change each other's data"
 msgid "Shares {service} in {project}"
 msgstr "Shares {service} in {project}"
 
+msgid "Show databases on every server"
+msgstr "Show databases on every server"
+
 msgid "Show {label}"
 msgstr "Show {label}"
 
@@ -11852,6 +11880,10 @@ msgstr "Upgrades from the catalog {source} can change this database."
 
 msgid "Upgrades from the catalog {source} can change this database. Choose a database from Dockwell's own catalog."
 msgstr "Upgrades from the catalog {source} can change this database. Choose a database from Dockwell's own catalog."
+
+#. placeholder {0}: far.fromServer
+msgid "Use a database on {0}"
+msgstr "Use a database on {0}"
 
 msgid "Use a generated {label}"
 msgstr "Use a generated {label}"
@@ -11923,6 +11955,12 @@ msgstr "{0} · Not tested by Dockwell"
 msgid "{app} is under the {license} licence."
 msgstr "{app} is under the {license} licence."
 
+msgid "{app} runs on a network of its own, which the private network doesn't carry"
+msgstr "{app} runs on a network of its own, which the private network doesn't carry"
+
+msgid "{app} runs on the server's own network, so it can't use a private network path"
+msgstr "{app} runs on the server's own network, so it can't use a private network path"
+
 msgid "{app} sends a password alone, so it would sign in as the server's administrator"
 msgstr "{app} sends a password alone, so it would sign in as the server's administrator"
 
@@ -11938,6 +11976,15 @@ msgstr "{blockingApp}'s release {blockingRelease} keeps it in its own install"
 msgid "{cpus} vCPU"
 msgstr "{cpus} vCPU"
 
+msgid "{from} and {to} aren't on a private network, so {app} can't reach {service}"
+msgstr "{from} and {to} aren't on a private network, so {app} can't reach {service}"
+
+msgid "{from} has no working path to {to}, so {app} can't reach {service}"
+msgstr "{from} has no working path to {to}, so {app} can't reach {service}"
+
+msgid "{from}'s agent can't keep this link's path"
+msgstr "{from}'s agent can't keep this link's path"
+
 msgid "{name} in the catalog"
 msgstr "{name} in the catalog"
 
@@ -11949,6 +11996,22 @@ msgstr "{ownCount, plural, one {# secret of your own} other {# secrets of your o
 
 msgid "{service} in {project}"
 msgstr "{service} in {project}"
+
+msgid "{service} is moving to another server"
+msgstr "{service} is moving to another server"
+
+#. placeholder {0}: far.fromServer
+msgid "{service} is {farMs} ms from {0}, so each query waits that long"
+msgstr "{service} is {farMs} ms from {0}, so each query waits that long"
+
+msgid "{service} isn't running, so its name has no address"
+msgstr "{service} isn't running, so its name has no address"
+
+msgid "{service} runs on networks of its own, so its address can't be kept"
+msgstr "{service} runs on networks of its own, so its address can't be kept"
+
+msgid "{service} was deployed before the private network, so other servers can't reach it"
+msgstr "{service} was deployed before the private network, so other servers can't reach it"
 
 msgid "Catalog source"
 msgstr "Catalog source"
@@ -12090,6 +12153,33 @@ msgstr "Nothing else Dockwell runs takes it"
 
 msgid "On its own disk"
 msgstr "On its own disk"
+
+msgid "On {db}"
+msgstr "On {db}"
+
+msgid "On {db} · it came back at another address"
+msgstr "On {db} · it came back at another address"
+
+msgid "On {db} · it didn't answer within 5 s"
+msgstr "On {db} · it didn't answer within 5 s"
+
+msgid "On {db} · it doesn't take connections on its port"
+msgstr "On {db} · it doesn't take connections on its port"
+
+msgid "On {db} · it isn't running, so its name has no address"
+msgstr "On {db} · it isn't running, so its name has no address"
+
+msgid "On {db} · {from} has no working path to it"
+msgstr "On {db} · {from} has no working path to it"
+
+msgid "On {db} · {from}'s agent can't keep this link's path"
+msgstr "On {db} · {from}'s agent can't keep this link's path"
+
+msgid "On {db} · {ms} ms"
+msgstr "On {db} · {ms} ms"
+
+msgid "Open {meets}"
+msgstr "Open {meets}"
 
 msgid "Sends as what {app} says"
 msgstr "Sends as what {app} says"
@@ -15427,6 +15517,9 @@ msgstr "Don't write a secret in a variable's name."
 msgid "Each keeps running as it is."
 msgstr "Each keeps running as it is."
 
+msgid "Each query waits that long, so a page that makes 30 queries one after another takes {more} more."
+msgstr "Each query waits that long, so a page that makes 30 queries one after another takes {more} more."
+
 msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 msgstr "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 
@@ -15698,6 +15791,9 @@ msgstr "Move back copies the latest data before starting the service there."
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "Move the fail2ban sshd jail with the listener."
 
+msgid "Move {database} first, or use another database for {apps}."
+msgstr "Move {database} first, or use another database for {apps}."
+
 msgid "Moves {names} on, which an install of each can upgrade to."
 msgstr "Moves {names} on, which an install of each can upgrade to."
 
@@ -15742,6 +15838,9 @@ msgstr "Nothing installed from this catalog upgrades to them."
 msgid "Only stateless, automatically placed services move"
 msgstr "Only stateless, automatically placed services move"
 
+msgid "Opens {database}'s port {port} on {on} to {app} on {from}"
+msgstr "Opens {database}'s port {port} on {on} to {app} on {from}"
+
 msgid "Pauses on every placed server"
 msgstr "Pauses on every placed server"
 
@@ -15770,6 +15869,12 @@ msgstr "Reboot may wait until the next day"
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "Recovery waits for the control plane to reach the same bound"
 
+msgid "Removing {server} cuts the link of {apps} on it to {database}, whose path closes"
+msgstr "Removing {server} cuts the link of {apps} on it to {database}, whose path closes"
+
+msgid "Removing {server} cuts the link of {apps} to {database}, which runs there"
+msgstr "Removing {server} cuts the link of {apps} to {database}, which runs there"
+
 msgid "Replace a replica of {name} from {source} on {destination}"
 msgstr "Replace a replica of {name} from {source} on {destination}"
 
@@ -15790,6 +15895,9 @@ msgstr "Restores the distribution’s catch-up and delay settings"
 
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
+
+msgid "Rotate anyway gives it a new one, which cuts {apps} off until it's given that."
+msgstr "Rotate anyway gives it a new one, which cuts {apps} off until it's given that."
 
 msgid "Route encrypted traffic through {server} on UDP {port}"
 msgstr "Route encrypted traffic through {server} on UDP {port}"
@@ -16146,6 +16254,9 @@ msgstr "https:// addresses get an error, and browsers that saw HSTS from it refu
 msgid "no path"
 msgstr "no path"
 
+msgid "over a second"
+msgstr "over a second"
+
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
 msgstr "the branch {0}"
@@ -16172,6 +16283,9 @@ msgstr "{0, plural, one {{list} stops while it loads, and what was made since go
 #. placeholder {0}: restore.stops.length
 msgid "{0, plural, one {{list} stops while this happens} other {{list} stop while this happens}}"
 msgstr "{0, plural, one {{list} stops while this happens} other {{list} stop while this happens}}"
+
+msgid "{apps} keeps the password it installed with, so its old password still signs in to {database}"
+msgstr "{apps} keeps the password it installed with, so its old password still signs in to {database}"
 
 msgid "{app} connects as administrator {user}"
 msgstr "{app} connects as administrator {user}"
@@ -16203,6 +16317,9 @@ msgstr "{count, plural, one {The catalog shows # app from this commit: {names}.}
 msgid "{counts} {lifting}"
 msgstr "{counts} {lifting}"
 
+msgid "{database} is {ms} ms from {from}"
+msgstr "{database} is {ms} ms from {from}"
+
 msgid "{database} runs only while the dump loads, then stops again."
 msgstr "{database} runs only while the dump loads, then stops again."
 
@@ -16229,6 +16346,9 @@ msgstr "{firstServer} and {secondServer} will relay through {relayServer}"
 
 msgid "{firstServer} and {secondServer} will use {kind}"
 msgstr "{firstServer} and {secondServer} will use {kind}"
+
+msgid "{from} reaches {to} through {relay}, which carries it encrypted"
+msgstr "{from} reaches {to} through {relay}, which carries it encrypted"
 
 msgid "{heldBy} can move what {path} leads to on {server}"
 msgstr "{heldBy} can move what {path} leads to on {server}"
@@ -16481,6 +16601,9 @@ msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgstr "{server} can't serve fleet addresses, so it won't serve {domain}"
 
+msgid "{server} held its password. {apps} on other servers restarts with the new one."
+msgstr "{server} held its password. {apps} on other servers restarts with the new one."
+
 msgid "{server} is down · added when it's back"
 msgstr "{server} is down · added when it's back"
 
@@ -16513,6 +16636,12 @@ msgstr "{target} on {server} goes back to what was there before"
 
 msgid "{tool} still manages {container}"
 msgstr "{tool} still manages {container}"
+
+msgid "{total} ms"
+msgstr "{total} ms"
+
+msgid "{user} gets a new password on {database}, and every session it has open ends"
+msgstr "{user} gets a new password on {database}, and every session it has open ends"
 
 msgid "{writtenBy} wrote these files, and {runsOn} runs on them now"
 msgstr "{writtenBy} wrote these files, and {runsOn} runs on them now"
@@ -18817,6 +18946,21 @@ msgstr "No server has said yet"
 
 msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "Used by {linked}. Disconnect or stop using it first"
+
+msgid "on {server}"
+msgstr "on {server}"
+
+msgid "on {server}, can't reach it"
+msgstr "on {server}, can't reach it"
+
+msgid "on {server}, its agent is out of date"
+msgstr "on {server}, its agent is out of date"
+
+msgid "on {server}, no answer"
+msgstr "on {server}, no answer"
+
+msgid "on {server}, {ms} ms"
+msgstr "on {server}, {ms} ms"
 
 #. placeholder {0}: Number(d.connections)
 msgid "{0, plural, one {# connection} other {# connections}}"
@@ -26121,6 +26265,9 @@ msgstr "When a server is lost"
 msgid "Addresses held after removal"
 msgstr "Addresses held after removal"
 
+msgid "An agent can't keep it"
+msgstr "An agent can't keep it"
+
 #. placeholder {0}: removal.server
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
@@ -26153,6 +26300,9 @@ msgstr "Could not read the private network."
 msgid "Could not refresh the private network. These states may be out of date."
 msgstr "Could not refresh the private network. These states may be out of date."
 
+msgid "Database paths"
+msgstr "Database paths"
+
 msgid "Down: {away}."
 msgstr "Down: {away}."
 
@@ -26182,6 +26332,9 @@ msgctxt "private network state"
 msgid "Needs attention"
 msgstr "Needs attention"
 
+msgid "No answer within 5 s"
+msgstr "No answer within 5 s"
+
 msgctxt "private network state"
 msgid "No network report yet"
 msgstr "No network report yet"
@@ -26190,6 +26343,12 @@ msgstr "No network report yet"
 msgctxt "private network state"
 msgid "No path to {0}"
 msgstr "No path to {0}"
+
+msgid "No reader runs yet"
+msgstr "No reader runs yet"
+
+msgid "No working path"
+msgstr "No working path"
 
 msgctxt "private network state"
 msgid "Not in the network yet"
@@ -26206,6 +26365,10 @@ msgstr "Private network options"
 
 msgid "Reading the private network"
 msgstr "Reading the private network"
+
+#. placeholder {0}: p.port
+msgid "Refused on port {0}"
+msgstr "Refused on port {0}"
 
 msgid "Relay server"
 msgstr "Relay server"
@@ -26254,6 +26417,23 @@ msgstr "Use detected endpoints"
 msgctxt "private network state"
 msgid "Waiting for {peer}"
 msgstr "Waiting for {peer}"
+
+#. placeholder {0}: p.database
+msgid "{0} came back at another address"
+msgstr "{0} came back at another address"
+
+#. placeholder {0}: p.database
+msgid "{0} isn't running"
+msgstr "{0} isn't running"
+
+#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
+#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
+#. placeholder {0}: ms.format(p.rttMicros / 1000)
+msgid "{0} ms"
+msgstr "{0} ms"
+
+msgid "{app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port {port}"
+msgstr "{app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port {port}"
 
 msgctxt "private network pair state"
 msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
@@ -26416,6 +26596,9 @@ msgstr "Proving a faster path"
 
 msgid "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
 msgstr "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
+
+msgid "Round trip"
+msgstr "Round trip"
 
 msgid "Show all {total} pairs"
 msgstr "Show all {total} pairs"
@@ -28378,6 +28561,9 @@ msgstr "its load isn't known yet"
 msgid "may take one"
 msgstr "may take one"
 
+msgid "no private path to {server}"
+msgstr "no private path to {server}"
+
 msgid "no replica of {service} yet"
 msgstr "no replica of {service} yet"
 
@@ -28874,10 +29060,6 @@ msgstr "under 0.1 ms"
 #. placeholder {0}: connected.length
 msgid "{0} connected"
 msgstr "{0} connected"
-
-#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
-msgid "{0} ms"
-msgstr "{0} ms"
 
 #. placeholder {0}: count - behind.length
 #. placeholder {1}: behind.length

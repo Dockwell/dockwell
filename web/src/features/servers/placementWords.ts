@@ -79,6 +79,11 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
           return t`runs a replica`;
         case "may_take":
           return t`may take one`;
+        case "no_path": {
+          // A database the service reads runs there, out of reach (ADR 0134).
+          const server = a[0] ?? "";
+          return t`no private path to ${server}`;
+        }
       }
       return r.reason;
     },

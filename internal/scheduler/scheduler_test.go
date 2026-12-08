@@ -312,3 +312,20 @@ func TestReasonsHaveCodes(t *testing.T) {
 		t.Errorf("remove %v, want %v", got, want)
 	}
 }
+
+// A server with no working private path to a database the service reads takes no
+// replica of it, and says why; the database's own server may (ADR 0134).
+func TestNoPrivatePathTakesNoReplica(t *testing.T) {
+	ask := scheduler.Ask{Service: "blog", Replicas: 1, NoPath: map[string]string{"c": "vps-2"}}
+	got := scheduler.Judge(ask, []scheduler.Server{srv("c", 1, 1), srv("vps-2", 0.1, 0.1)})
+	if got[0].Eligible || got[0].Why != "no private path to vps-2" || got[0].WhyCode != scheduler.CodeNoPath || !slices.Equal(got[0].WhyArgs, []string{"vps-2"}) {
+		t.Errorf("a server with no path: %+v", got[0])
+	}
+	if !got[1].Eligible {
+		t.Errorf("the database's own server: %+v", got[1])
+	}
+	res, err := scheduler.Place(ask, []scheduler.Server{srv("c", 1, 1), srv("vps-2", 0.1, 0.1)})
+	if err != nil || len(res.Add) != 1 || res.Add[0].Name != "vps-2" {
+		t.Errorf("Place chose %+v, %v", res, err)
+	}
+}

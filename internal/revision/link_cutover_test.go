@@ -145,8 +145,33 @@ func TestFleetMoveReviewsLinkedAppEndpointAndRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got[target.Name] != "10.112.16.62" || got[address.Name] != "10.112.16.62:5432" {
+		// A link that held the need's name takes the database's private name, which
+		// a later move keeps (ADR 0134).
+		name := x.service.Name + ".production.dockwell.internal"
+		if got[target.Name] != name || got[address.Name] != name+":5432" {
 			t.Fatalf("endpoint edits: %v", got)
+		}
+		err = e.db.View(t.Context(), func(tx *store.Tx) error {
+			r, err := tx.GetResource(t.Context(), string(link.Kind), env, "db")
+			if err != nil {
+				return err
+			}
+			m, err := e.decode(t.Context(), tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			if l, ok := m.(*spec.Link); !ok || l.GetPrivateName() != name {
+				t.Fatalf("the link holds %v", m)
+			}
+			// A second move keeps the name, and restarts nothing for it.
+			edits, notes, err := RepointServiceLinks(t.Context(), tx, x.service, "10.112.16.62", "10.112.32.7", 0, "", e.decode)
+			if err != nil || len(edits) != 0 || len(notes) != 0 {
+				t.Fatalf("a link with its private name was repointed: %v %v %v", edits, notes, err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 }

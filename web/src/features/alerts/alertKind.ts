@@ -13,6 +13,7 @@ const LABELS = {
   [Condition.CERTIFICATE_EXPIRING]: msg`Certificate expiring`,
   [Condition.CERTIFICATE_FAILED]: msg`Certificate renewal failed`,
   [Condition.DATABASE_REPLICA]: msg`Database replica unhealthy`,
+  [Condition.DATABASE_UNREACHABLE]: msg`Can't reach its database`,
   [Condition.DOMAIN_UNPUBLISHED]: msg`Domain unpublished`,
   [Condition.BACKUP_FAILED]: msg`Backup failed`,
   [Condition.BACKUP_LATE]: msg`Backup late`,

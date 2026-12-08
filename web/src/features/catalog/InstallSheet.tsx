@@ -7,6 +7,7 @@ import {
   CatalogDatabaseBlock,
   type CatalogNeedOption,
   CatalogNeedOptionSchema,
+  type CatalogNeedReach,
   type CatalogPart,
   CatalogService,
   type Change,
@@ -921,6 +922,8 @@ export function InstallSheet({
                       hasOwnCatalog={hasOwnCatalog}
                       catalogEntries={catalogEntries}
                       serverFor={(name) => servers?.find((server) => server.name === name)}
+                      on={serverIds}
+                      onRunOn={fleet ? (id) => setChosenServers([id]) : undefined}
                       onPick={(choice) => setNeedPicks((was) => ({ ...was, [need.name]: choice }))}
                       onUpgrade={upgradeFor}
                     />
@@ -1323,11 +1326,17 @@ function NeedPicker({
   hasOwnCatalog,
   catalogEntries,
   serverFor,
+  on = [],
+  onRunOn,
   disabled,
 }: {
   need: Need;
   app: string;
   options: readonly CatalogNeedOption[];
+  // The servers the app is set to run on, by ID, whose reach to a database on
+  // another server each option says (ADR 0134), and how to set it to one.
+  on?: readonly string[];
+  onRunOn?: (serverId: string) => void;
   value: string;
   onPick: (choice: string) => void;
   // Plans the upgrade of the install a server is part of, which lets it be shared.
@@ -1346,7 +1355,29 @@ function NeedPicker({
   const mayReadUpdates = useMay()(UpdateService.method.getServerUpdates).allowed;
   const id = useId();
   const fresh = options.filter((o) => o.service === "");
-  const yours = options.filter((o) => o.service !== "");
+  // A database on another server than the app's is reached over the private network:
+  // its row for each server the app runs on says how, or why it can't (ADR 0134).
+  const [onlyBeside, setOnlyBeside] = useState("");
+  const dbServerOf = (o: CatalogNeedOption) => o.reach[0]?.toServerId || serverFor(o.servers[0] ?? "")?.id || "";
+  const apart = (o: CatalogNeedOption) => on.length > 0 && dbServerOf(o) !== "" && !on.includes(dbServerOf(o));
+  const rowsFor = (o: CatalogNeedOption) => o.reach.filter((r) => on.includes(r.fromServerId));
+  const acrossBlock = (o: CatalogNeedOption) => {
+    if (o.why !== "" || !apart(o)) return undefined;
+    const rows = rowsFor(o);
+    if (rows.length === 0) return { block: CatalogDatabaseBlock.OTHER_SERVER } as CatalogNeedReach;
+    return rows.find((r) => r.block !== CatalogDatabaseBlock.UNSPECIFIED);
+  };
+  const rankOf = (o: CatalogNeedOption) => {
+    if (o.why !== "" || acrossBlock(o)) return Number.MAX_SAFE_INTEGER;
+    if (!apart(o)) return -1;
+    return Math.max(0, ...rowsFor(o).map((r) => r.rttMicros || 1e9));
+  };
+  const yours = options
+    .filter((o) => o.service !== "")
+    .filter((o) => onlyBeside === "" || dbServerOf(o) === onlyBeside)
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => rankOf(a.o) - rankOf(b.o) || a.i - b.i)
+    .map(({ o }) => o);
   const shareableOwnEngines = new Set(yours.filter((o) => o.ownCatalogDatabase && !o.why).map((o) => o.engine));
   const installTargets = new Map<Engine, { id: string; catalog?: string }>();
   for (const option of yours) {
@@ -1356,6 +1387,52 @@ function NeedPicker({
     if (target) installTargets.set(option.engine, target);
   }
   const or = t`or`;
+  const ms = (micros: number) =>
+    micros < 10_000 ? i18n.number(micros / 1000, { maximumFractionDigits: 1 }) : i18n.number(Math.round(micros / 1000));
+  // How the app's servers reach a database on another: "On vps-2 · 0.8 ms".
+  const reachLine = (o: CatalogNeedOption) => {
+    const rows = rowsFor(o);
+    const to = rows[0]?.toServer ?? o.servers[0] ?? "";
+    const measured = rows.filter((r) => r.rttMicros > 0).map((r) => r.rttMicros);
+    if (measured.length === 0) return t`On ${to} · round trip not measured yet`;
+    const low = ms(Math.min(...measured));
+    const high = ms(Math.max(...measured));
+    if (rows.length === 1) return t`On ${to} · ${low} ms`;
+    const count = rows.length;
+    return t`On ${to} · ${low} to ${high} ms from ${count} servers`;
+  };
+  // Why the app's server can't reach a database on another, in its own words.
+  const blockedAcross = (o: CatalogNeedOption, r: CatalogNeedReach) => {
+    const { service } = o;
+    const from = r.fromServer;
+    const to = r.toServer || o.servers[0] || "";
+    switch (r.block) {
+      case CatalogDatabaseBlock.OTHER_SERVER:
+        return t`Runs on another server`;
+      case CatalogDatabaseBlock.NO_PRIVATE_NETWORK:
+        return t`${from} and ${to} aren't on a private network, so ${app} can't reach ${service}`;
+      case CatalogDatabaseBlock.NO_PRIVATE_PATH:
+        return t`${from} has no working path to ${to}, so ${app} can't reach ${service}`;
+      case CatalogDatabaseBlock.NETWORK_PREDATES_MESH:
+        return t`${service} was deployed before the private network, so other servers can't reach it`;
+      case CatalogDatabaseBlock.OWN_NETWORKS:
+        return t`${service} runs on networks of its own, so its address can't be kept`;
+      case CatalogDatabaseBlock.APP_OWN_NETWORKS:
+        return t`${app} runs on a network of its own, which the private network doesn't carry`;
+      case CatalogDatabaseBlock.APP_HOST_NETWORK:
+        return t`${app} runs on the server's own network, so it can't use a private network path`;
+      case CatalogDatabaseBlock.MOVING:
+        return t`${service} is moving to another server`;
+      case CatalogDatabaseBlock.NOT_SERVING:
+        return t`${service} isn't running, so its name has no address`;
+      case CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED:
+        return t`${from}'s agent can't keep this link's path`;
+      case CatalogDatabaseBlock.SERVER_NOT_CONNECTED:
+        return t`Its server isn't connected`;
+      default:
+        return i18n.locale === "en" && r.why ? r.why : t`This database can't be shared`;
+    }
+  };
   const blocked = (option: CatalogNeedOption) => {
     const { blockingApp, blockingRelease, engine, version } = option;
     const name = engineName(engine);
@@ -1468,10 +1545,18 @@ function NeedPicker({
             <span className="catalog-need-yours-title">
               <Trans>Use one you have</Trans>
             </span>
+            {onlyBeside ? (
+              <Button className="catalog-need-action" size="sm" variant="ghost" onClick={() => setOnlyBeside("")}>
+                <Trans>Show databases on every server</Trans>
+              </Button>
+            ) : null}
             {yours.map((option) => {
               const { service, project, blockingCatalog: source, upgradeInstall, upgradeApp: upgraded } = option;
               const engine = engineName(option.engine);
-              const off = option.why !== "";
+              const across = acrossBlock(option);
+              const off = option.why !== "" || across !== undefined;
+              const far = !off && apart(option) ? rowsFor(option).find((r) => r.far) : undefined;
+              const farMs = far ? ms(far.rttMicros) : "";
               const selected = option.choice === value;
               const chooseOwn = source && shareableOwnEngines.has(option.engine);
               const target = source ? installTargets.get(option.engine) : undefined;
@@ -1486,11 +1571,17 @@ function NeedPicker({
                 ? chooseOwn
                   ? t`Upgrades from the catalog ${source} can change this database. Choose a database from Dockwell's own catalog.`
                   : t`Upgrades from the catalog ${source} can change this database.`
-                : off
-                  ? (offline?.title ?? blocked(option))
-                  : option.endsApart.length > 0
-                    ? endsApart(option.endsApart.join(", "))
-                    : sharedState(keepsApart(option), option.sharedWith.join(", "));
+                : across
+                  ? blockedAcross(option, across)
+                  : far
+                    ? t`${service} is ${farMs} ms from ${far.fromServer}, so each query waits that long`
+                    : off
+                      ? (offline?.title ?? blocked(option))
+                      : option.endsApart.length > 0
+                        ? endsApart(option.endsApart.join(", "))
+                        : apart(option)
+                          ? `${reachLine(option)} · ${sharedState(keepsApart(option), option.sharedWith.join(", "))}`
+                          : sharedState(keepsApart(option), option.sharedWith.join(", "));
               return (
                 <NeedOptionCard
                   key={option.choice}
@@ -1507,7 +1598,50 @@ function NeedPicker({
                   state={state}
                   onPick={onPick}
                 >
-                  {upgradeInstall ? (
+                  {far ? (
+                    <>
+                      {onRunOn ? (
+                        <Button
+                          className="catalog-need-action"
+                          size="sm"
+                          variant="secondary"
+                          disabled={disabled}
+                          onClick={() => onRunOn(far.toServerId)}
+                        >
+                          <Trans>Run on {far.toServer}</Trans>
+                        </Button>
+                      ) : null}
+                      <Button
+                        className="catalog-need-action"
+                        size="sm"
+                        variant="ghost"
+                        disabled={disabled}
+                        onClick={() => setOnlyBeside(far.fromServerId)}
+                      >
+                        <Trans>Use a database on {far.fromServer}</Trans>
+                      </Button>
+                    </>
+                  ) : across &&
+                    (across.block === CatalogDatabaseBlock.NO_PRIVATE_NETWORK ||
+                      across.block === CatalogDatabaseBlock.NO_PRIVATE_PATH) ? (
+                    <RouterButtonLink className="catalog-need-action" to="/servers" size="sm" disabled={disabled}>
+                      {across.block === CatalogDatabaseBlock.NO_PRIVATE_NETWORK ? (
+                        <Trans>Set up private network</Trans>
+                      ) : (
+                        <Trans>Open private network</Trans>
+                      )}
+                    </RouterButtonLink>
+                  ) : across && option.serviceId ? (
+                    <RouterButtonLink
+                      className="catalog-need-action"
+                      to="/databases/$serviceId"
+                      params={{ serviceId: option.serviceId }}
+                      size="sm"
+                      disabled={disabled}
+                    >
+                      <Trans>Open {service}</Trans>
+                    </RouterButtonLink>
+                  ) : upgradeInstall ? (
                     <Button
                       className="catalog-need-action"
                       size="sm"

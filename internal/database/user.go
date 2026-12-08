@@ -909,6 +909,10 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 	if err != nil {
 		return fmt.Errorf("can't give %s the password in %s: %w", ref.Name, u.GetPassword(), err)
 	}
+	if u.GetEndsSessions() && !create {
+		// What the old password opened closes with it (ADR 0134).
+		sql += e.endSessions(ref.Name)
+	}
 	g := &given{
 		Service: u.GetService(), Database: u.GetDatabaseName(), Uses: u.GetPassword(),
 		Revision: u.GetRevisions()[passwordUse], ClickHouse: e.ClickHouse(),
@@ -1338,6 +1342,15 @@ func (d *UserDriver) Verify(ctx context.Context, ref resource.Ref, desired proto
 		return fmt.Errorf("%s can't make tables in its database %s: its public schema belongs to the server, so the app may fail as it starts. Apply the change again to give it to %s", ref.Name, db, ref.Name)
 	}
 	return nil
+}
+
+// endSessions is the SQL that ends every session a user has open, after its new
+// password: PostgreSQL's alone in this slice; another engine's is "".
+func (e *Engine) endSessions(user string) string {
+	if e.Kind != dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL {
+		return ""
+	}
+	return "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '" + user + "' AND pid <> pg_backend_pid();\n"
 }
 
 // make is the SQL that makes a user and its database, or gives a user its password

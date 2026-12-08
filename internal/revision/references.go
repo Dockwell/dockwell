@@ -184,6 +184,9 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 				case !ok && touched && ti.spec == nil && changed:
 					return fault.New(ErrInvalid, "this change deletes %s %s, but %s %s %ss it. Keep %s, or change %s so it doesn't %s it",
 						use.Kind, use.Name, r.ref.Kind, r.ref.Name, use.Verb, use.Name, r.ref.Name, use.Verb)
+				case !ok && touched && ti.spec == nil && ti.forget && r.ref.Kind == linkKind:
+					// A removal lets go of a database a link names on the server leaving:
+					// it cuts the link, which its plan says (ADR 0134).
 				case !ok && touched && ti.spec == nil:
 					return fault.New(ErrInvalid, "%s %s can't go while %s %s %ss it. Change %s so it doesn't, or delete it, first, in this change or an earlier one",
 						use.Kind, use.Name, r.ref.Kind, r.ref.Name, use.Verb, r.ref.Name)

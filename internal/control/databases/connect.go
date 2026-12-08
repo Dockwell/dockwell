@@ -180,9 +180,11 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 		})
 	}
 	if cross != nil {
-		for _, words := range reachNotes(c, m.GetApp(), *cross) {
-			also.Notes = append(also.Notes, revision.Note{Reason: "port_path", Ref: server.ref, Message: words})
+		notes := reachNotes(c, m.GetApp(), *cross)
+		for i := range notes {
+			notes[i].Ref = server.ref
 		}
+		also.Notes = append(also.Notes, notes...)
 	}
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE && !dedicated {
 		also.Notes = []revision.Note{{

@@ -14,6 +14,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog"
+	"github.com/dockwell/dockwell/internal/revision"
 )
 
 // crossFixture is two servers on the private network, web-1 and vps-2, with
@@ -62,14 +63,14 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 		len(got.reach) != 1 || got.reach[0].GetFromServer() != "web-1" || got.reach[0].GetRttMicros() != 800 || got.reach[0].GetFar() {
 		t.Fatalf("a database a working path reaches: %+v", got)
 	}
-	notes := reachNotes(sharedDB, "blog", got)
+	notes := reachWords(reachNotes(sharedDB, "blog", got))
 	if len(notes) != 1 || notes[0] != "Opens shared-db's port 5432 on vps-2 to blog on web-1" {
 		t.Fatalf("the plan's lines: %q", notes)
 	}
 	f.rtt = 41_000
 	f.mesh.Servers[0].Peers[0].RelayServer = "vps-3"
 	got = f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "")
-	notes = reachNotes(sharedDB, "blog", got)
+	notes = reachWords(reachNotes(sharedDB, "blog", got))
 	if !got.reach[0].GetFar() || len(notes) != 3 || !strings.HasPrefix(notes[1], "shared-db is 41 ms from web-1, so each query waits that long, and a page that makes 30 queries one after another takes over a second more") ||
 		notes[2] != "web-1 reaches vps-2 through vps-3, which carries it encrypted" {
 		t.Fatalf("a far database through a relay is warned of, never refused: %+v %q", got, notes)
@@ -145,4 +146,12 @@ func TestThePrivateNameFollowsTheEnvironment(t *testing.T) {
 	if got := privateName(sharedDB, "env_DATA"); got != "shared-db.production.dockwell.internal" {
 		t.Fatalf("from its own: %s", got)
 	}
+}
+
+func reachWords(notes []revision.Note) []string {
+	out := make([]string, len(notes))
+	for i := range notes {
+		out[i] = notes[i].Message
+	}
+	return out
 }

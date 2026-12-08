@@ -13746,6 +13746,7 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DATABASE_UNREACHABLE
                     type: string
                     description: What the rule watches for, and how much it matters,
                         as it did when it fired.
@@ -13848,6 +13849,7 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DATABASE_UNREACHABLE
                     type: string
                     description: The built-in rule's condition, or unset for a rule
                         named by a person.
@@ -14238,6 +14240,7 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DATABASE_UNREACHABLE
                     type: string
                     description: What it watches for.
                     format: enum
@@ -14337,6 +14340,7 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DATABASE_UNREACHABLE
                     type: string
                     description: Message ID for the condition's title, independent
                         of the rule's name.
@@ -21681,6 +21685,13 @@ components:
                 cacheReplicaSlot:
                     type: string
                     description: The standby container that holds the ACL until promotion.
+                endsSessions:
+                    type: boolean
+                    description: |-
+                        Each time the user is given a new password, every session it has open ends in
+                         the same step, as marking the server of an app that used it compromised asks:
+                         what the old password opened closes with it (ADR 0134, whose track holds 680 to
+                         689 here).
             description: |-
                 DatabaseUser is a database inside a database server that a service of its
                  environment runs, with the user who owns it, who signs in with a secret of the
@@ -25330,6 +25341,7 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DATABASE_UNREACHABLE
                     type: string
                     description: |-
                         What its title says, apart, for the panel to say in its own language: the

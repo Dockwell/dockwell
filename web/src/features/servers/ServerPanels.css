@@ -28,6 +28,11 @@
   color: var(--ink-muted);
 }
 
+/* A port path whose check fails, beside its words (ADR 0134). */
+.fact-warning {
+  color: var(--warning);
+}
+
 .fact-copy {
   display: flex;
   align-items: center;

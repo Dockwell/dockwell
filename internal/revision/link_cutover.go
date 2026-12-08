@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/variable"
@@ -22,7 +24,11 @@ import (
 )
 
 // RepointServiceLinks revises the endpoint parts of managed links and lists the
-// apps whose pinned variables cause a rollout as part of the change.
+// apps whose pinned variables cause a rollout as part of the change (ADR 0134): a
+// link that holds the database's private name keeps its values, as the name
+// follows the database; one that holds the need's name, in the database's
+// environment or another, gets the private name, once; and one that holds an
+// address, as a replica's read link does, gets the new address.
 func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, oldAddress, address string, port uint32, promoted string,
 	decode func(context.Context, *store.Tx, store.SpecAt, []byte) (proto.Message, error),
 ) ([]Edit, []Note, error) {
@@ -33,6 +39,7 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 	var edits []Edit
 	apps := map[string]bool{}
 	values := map[string]*spec.Variable{}
+	var private privateNames
 	for i := range links {
 		row := &links[i]
 		var l spec.Link
@@ -42,13 +49,26 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 		if l.GetService() != ref.Name || cmp.Or(l.GetMeetsEnvironment(), row.Scope) != ref.Scope {
 			continue
 		}
-		if row.Scope != ref.Scope {
-			return nil, nil, fault.New(ErrInvalid, "%s links from another environment. Review its private network link before moving %s", row.Name, ref.Name)
-		}
+		linkChanged := false
 		if promoted != "" && l.GetReplicaServer() == promoted {
 			l.ReplicaServer = ""
-			edits = append(edits, Edit{Ref: resource.Ref{Kind: "link", Scope: row.Scope, Name: row.Name}, Base: row.Revision, Spec: &l})
+			linkChanged = true
 		}
+		// A link that holds the private name keeps its values: the name follows.
+		if l.GetPrivateName() != "" {
+			if linkChanged {
+				edits = append(edits, Edit{Ref: resource.Ref{Kind: "link", Scope: row.Scope, Name: row.Name}, Base: row.Revision, Spec: &l})
+			}
+			continue
+		}
+		named, err := private.of(ctx, tx, ref, row.Scope)
+		if err != nil {
+			return nil, nil, err
+		}
+		// What a link network on one server answers to: the service, or the link's
+		// own name where that's taken beside the app.
+		alias := row.Name + "-link"
+		tookName := false
 		names := make(map[string]string)
 		required := make(map[string]bool)
 		kinds := make(map[string]resource.Kind)
@@ -61,14 +81,11 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 			}
 			kinds[name] = kind
 			switch set.GetPart() {
-			case spec.LinkPart_LINK_PART_HOST:
-				names[name] = address
-			case spec.LinkPart_LINK_PART_ADDRESS:
+			case spec.LinkPart_LINK_PART_HOST, spec.LinkPart_LINK_PART_ADDRESS:
+				// Each takes the private name where it holds the need's, and the new
+				// address where it holds the old one, as read below.
 				required[name] = true
 				names[name] = ""
-				if port != 0 {
-					names[name] = fmt.Sprintf("%s:%d", address, port)
-				}
 			default:
 				// Only the endpoint parts change.
 			}
@@ -119,15 +136,15 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 				return nil, nil, err
 			}
 			if value == "" {
+				host, rest := splitHostPort(v.GetValue())
 				switch {
-				case v.GetValue() == ref.Name:
-					value = address
-				case strings.HasPrefix(v.GetValue(), ref.Name+":"):
-					value = address + strings.TrimPrefix(v.GetValue(), ref.Name)
-				case oldAddress != "" && v.GetValue() == oldAddress:
-					value = address
-				case oldAddress != "" && strings.HasPrefix(v.GetValue(), oldAddress+":"):
-					value = address + strings.TrimPrefix(v.GetValue(), oldAddress)
+				case host == ref.Name || host == alias:
+					value, tookName = named+rest, true
+				case oldAddress != "" && host == oldAddress, oldAddress == "" && isAddress(host):
+					value = address + rest
+					if rest == "" && port != 0 && kindIsAddress(&l, name) {
+						value = fmt.Sprintf("%s:%d", address, port)
+					}
 				default:
 					if required[name] {
 						return nil, nil, fault.New(ErrInvalid, "%s has an endpoint in %s that cannot be repointed. Review that link", row.Name, name)
@@ -144,6 +161,12 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 				values[name] = &v
 				edits = append(edits, Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: row.Scope, Name: name}, Base: r.Revision, Spec: values[name]})
 			}
+		}
+		if tookName {
+			l.PrivateName, linkChanged = named, true
+		}
+		if linkChanged {
+			edits = append(edits, Edit{Ref: resource.Ref{Kind: "link", Scope: row.Scope, Name: row.Name}, Base: row.Revision, Spec: &l})
 		}
 		if promoted == "" {
 			for _, name := range slices.Sorted(maps.Keys(urlParts)) {
@@ -174,4 +197,101 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 		})
 	}
 	return edits, notes, nil
+}
+
+// splitHostPort is a value's host and what follows it, ":5432" or "".
+func splitHostPort(value string) (string, string) {
+	if i := strings.LastIndexByte(value, ':'); i > 0 && !strings.Contains(value[:i], ":") {
+		return value[:i], value[i:]
+	}
+	return value, ""
+}
+
+// isAddress says a host is an IP address, as a link that holds one has.
+func isAddress(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
+}
+
+// kindIsAddress says a name a link sets holds its address, host and port.
+func kindIsAddress(l *spec.Link, name string) bool {
+	return slices.ContainsFunc(l.GetSets(), func(s *spec.LinkSet) bool {
+		return s.GetName() == name && s.GetPart() == spec.LinkPart_LINK_PART_ADDRESS
+	})
+}
+
+// privateNames are a database's private names, as a link from an environment holds
+// it: its service and environment from its own, with its project too from another
+// (ADR 0121, 0134), read once.
+type privateNames struct {
+	env, project string
+}
+
+func (p *privateNames) of(ctx context.Context, tx *store.Tx, ref resource.Ref, from string) (string, error) {
+	if p.env == "" {
+		env, err := tx.GetResourceByID(ctx, ref.Scope)
+		if err != nil {
+			return "", err
+		}
+		project, err := tx.GetResourceByID(ctx, env.Scope)
+		if err != nil {
+			return "", err
+		}
+		p.env, p.project = env.Name, project.Name
+	}
+	if from == ref.Scope {
+		return mesh.DNSName(ref.Name, p.env), nil
+	}
+	return mesh.LinkedDNSName(ref.Name, p.env, p.project), nil
+}
+
+// readersReach refuses a change that puts a link's database on target where a
+// server one of its readers runs on has no working path there: "web-1 has no
+// working path to vps-3, so blog would lose shared-db" (ADR 0134). A reader on
+// target itself joins the link network there.
+func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Resource, l *spec.Link, target, database string) error {
+	if e.meshPeerPath == nil {
+		return nil
+	}
+	var names []string
+	for _, set := range l.GetSets() {
+		names = append(names, set.GetName())
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	uses, err := tx.UsersOf(ctx, row.Scope, "", names...)
+	if err != nil {
+		return err
+	}
+	readers := map[string]string{}
+	for i := range uses {
+		if u := &uses[i]; u.Scope == row.Scope && u.Kind == "service" {
+			readers[u.ID] = u.Name
+		}
+	}
+	if len(readers) == 0 {
+		return nil
+	}
+	deps, err := tx.LatestDeployments(ctx, slices.Collect(maps.Keys(readers)))
+	if err != nil {
+		return err
+	}
+	for _, id := range slices.Sorted(maps.Keys(readers)) {
+		for i := range deps[id] {
+			d := &deps[id][i]
+			if d.State == store.DeploymentSuperseded || d.Server == target || e.meshPeerPath(d.Server, target) {
+				continue
+			}
+			from, to := d.Server, target
+			if s, err := tx.GetServer(ctx, d.Server); err == nil {
+				from = s.Name
+			}
+			if s, err := tx.GetServer(ctx, target); err == nil {
+				to = s.Name
+			}
+			return fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or pick another server", from, to, readers[id], database)
+		}
+	}
+	return nil
 }

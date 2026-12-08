@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -15,6 +16,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -212,17 +214,27 @@ func privateName(c catalog.Candidate, appEnv string) string {
 
 // reachNotes are what a link's plan says of the paths it opens: one for each of
 // the app's servers, the distance from 10 ms, and a relay.
-func reachNotes(c catalog.Candidate, app string, check crossCheck) []string {
-	var out []string
+func reachNotes(c catalog.Candidate, app string, check crossCheck) []revision.Note {
+	var out []revision.Note
 	port := uint32(5432)
 	for _, r := range check.reach {
-		out = append(out, fmt.Sprintf("Opens %s's port %d on %s to %s on %s", c.Service, port, r.GetToServer(), app, r.GetFromServer()))
+		out = append(out, revision.Note{
+			Reason: "port_path", Names: []string{c.Service, strconv.Itoa(int(port)), r.GetToServer(), app, r.GetFromServer()},
+			Message: fmt.Sprintf("Opens %s's port %d on %s to %s on %s", c.Service, port, r.GetToServer(), app, r.GetFromServer()),
+		})
 		if r.GetFar() {
-			out = append(out, fmt.Sprintf("%s is %d ms from %s, so each query waits that long, and a page that makes 30 queries one after another takes %s more",
-				c.Service, (r.GetRttMicros()+500)/1000, r.GetFromServer(), thirtyQueries(r.GetRttMicros())))
+			ms := strconv.Itoa(int((r.GetRttMicros() + 500) / 1000))
+			out = append(out, revision.Note{
+				Reason: "port_path_far", Names: []string{c.Service, ms, r.GetFromServer(), strconv.Itoa(int(r.GetRttMicros()) * 30 / 1000)},
+				Message: fmt.Sprintf("%s is %s ms from %s, so each query waits that long, and a page that makes 30 queries one after another takes %s more",
+					c.Service, ms, r.GetFromServer(), thirtyQueries(r.GetRttMicros())),
+			})
 		}
 		if r.GetRelayServer() != "" {
-			out = append(out, fmt.Sprintf("%s reaches %s through %s, which carries it encrypted", r.GetFromServer(), r.GetToServer(), r.GetRelayServer()))
+			out = append(out, revision.Note{
+				Reason: "port_path_relay", Names: []string{r.GetFromServer(), r.GetToServer(), r.GetRelayServer()},
+				Message: fmt.Sprintf("%s reaches %s through %s, which carries it encrypted", r.GetFromServer(), r.GetToServer(), r.GetRelayServer()),
+			})
 		}
 	}
 	return out

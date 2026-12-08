@@ -269,6 +269,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "a domain gone from Cloudflare"
 	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
 		return "a standby that stops or lags"
+	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
+		return "an app that can't reach its database"
 	default:
 		return "that condition"
 	}
@@ -312,6 +314,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "Domain unpublished"
 	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
 		return "Database replica unhealthy"
+	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
+		return "Can't reach its database"
 	default:
 		return "Unknown condition"
 	}
@@ -356,6 +360,8 @@ func Expression(r *resourcev1.AlertRule) string {
 		return "cloudflare.published != written"
 	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
 		return fmt.Sprintf("replica.stopped or replica.lag_seconds > %d", r.GetThreshold())
+	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
+		return "link.reach != ok"
 	default:
 		return ""
 	}
@@ -393,6 +399,8 @@ func Defaults() []Default {
 		{"update-available", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_UPDATE_AVAILABLE, Severity: warning, Disabled: true}},
 		{"catalog-source-stuck", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_CATALOG_SOURCE_STUCK, Duration: "1h", Severity: warning, Repeat: "24h"}},
 		{"database-replica", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_REPLICA, Threshold: 30, Duration: "2m", Severity: warning, Repeat: "4h"}},
+		// A path that falls back commits within 20 s, so 2 minutes waits out one (ADR 0134).
+		{"database-unreachable", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE, Duration: "2m", Severity: critical, Repeat: "4h"}},
 		{"domain-unpublished", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED, Severity: warning, Repeat: "24h"}},
 	}
 	return slices.Clip(rules)

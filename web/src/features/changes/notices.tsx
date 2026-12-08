@@ -1714,6 +1714,50 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`Recovery waits for the control plane to reach the same bound`,
           detail: t`If more than half of the source pool is unreachable, recovery waits because the control plane's network may be down.`,
         };
+      // A link across servers (ADR 0134): the path it opens, how far, and how.
+      case "port_path": {
+        const [database = "", port = "", on = "", app = "", from = ""] = note.names;
+        return { key, title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}` };
+      }
+      case "port_path_far": {
+        const [database = "", ms = "", from = "", total = ""] = note.names;
+        const more = Number(total) >= 1000 ? t`over a second` : t`${total} ms`;
+        return {
+          key,
+          title: t`${database} is ${ms} ms from ${from}`,
+          detail: t`Each query waits that long, so a page that makes 30 queries one after another takes ${more} more.`,
+        };
+      }
+      case "port_path_relay": {
+        const [from = "", to = "", relay = ""] = note.names;
+        return { key, title: t`${from} reaches ${to} through ${relay}, which carries it encrypted` };
+      }
+      case "link_cut": {
+        const [server = "", apps = "", database = "", end = ""] = note.names;
+        return end === "database"
+          ? {
+              key,
+              title: t`Removing ${server} cuts the link of ${apps} to ${database}, which runs there`,
+              detail: t`Move ${database} first, or use another database for ${apps}.`,
+            }
+          : { key, title: t`Removing ${server} cuts the link of ${apps} on it to ${database}, whose path closes` };
+      }
+      case "link_set_once": {
+        const [apps = "", database = ""] = note.names;
+        return {
+          key,
+          title: t`${apps} keeps the password it installed with, so its old password still signs in to ${database}`,
+          detail: t`Rotate anyway gives it a new one, which cuts ${apps} off until it's given that.`,
+        };
+      }
+      case "link_new_password": {
+        const [server = "", user = "", database = "", apps = ""] = note.names;
+        return {
+          key,
+          title: t`${user} gets a new password on ${database}, and every session it has open ends`,
+          detail: t`${server} held its password. ${apps} on other servers restarts with the new one.`,
+        };
+      }
       case "fleet_move_links": {
         const apps = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
         return { key, title: t`Update links and restart ${apps} after the service starts on its destination` };

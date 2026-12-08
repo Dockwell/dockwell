@@ -5,10 +5,12 @@ import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
   type GetServerMeshResponse,
+  LinkReachProblem,
   type ServerMesh,
   type ServerMeshAction,
   type ServerMeshNetwork,
   type ServerMeshPeer,
+  type ServerMeshPortPath,
   ServerService,
 } from "@dockwell/api";
 import {
@@ -33,6 +35,7 @@ import { type CSSProperties, useId, useState } from "react";
 
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { RefLink } from "../shell/RefLink";
 
 import { MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
 import { type MeshPair, meshPairs, needsAttention, onFallback } from "./meshPairs";
@@ -271,6 +274,7 @@ export function MeshCard({ showSetup, fleetSize = 0 }: { showSetup: boolean; fle
           </ul>
         </details>
       ) : null}
+      {mesh ? <PortPaths servers={servers} /> : null}
       {mesh && mesh.links.length > 0 ? (
         <details className="mesh-more">
           <summary>
@@ -787,5 +791,74 @@ export function MeshSettings({
         </Advanced>
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * The port paths the private network opens for links whose database runs on another server (ADR 0134): which app,
+ * in which environment, on which server, reaches which database on which port, with its readers' state. Each path
+ * shows once, from its app's server.
+ */
+function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
+  const { t, i18n } = useLingui();
+  const paths = new Map<string, ServerMeshPortPath>();
+  for (const server of servers) {
+    for (const p of server.portPaths) paths.set(`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}`, p);
+  }
+  if (paths.size === 0) return null;
+  const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
+  const problem = (p: ServerMeshPortPath) => {
+    switch (p.problem) {
+      case LinkReachProblem.NOT_ANSWERED:
+        return t`${p.database} isn't running`;
+      case LinkReachProblem.NO_PATH:
+        return t`No working path`;
+      case LinkReachProblem.REFUSED:
+        return t`Refused on port ${p.port}`;
+      case LinkReachProblem.TIMED_OUT:
+        return t`No answer within 5 s`;
+      case LinkReachProblem.ADDRESS_TAKEN:
+        return t`${p.database} came back at another address`;
+      case LinkReachProblem.AGENT_OUTDATED:
+        return t`An agent can't keep it`;
+      default:
+        return p.rttMicros
+          ? t`${ms.format(p.rttMicros / 1000)} ms`
+          : p.readers === 0
+            ? t`No reader runs yet`
+            : t`Not checked yet`;
+    }
+  };
+  return (
+    <details className="mesh-more" open>
+      <summary>
+        <Icon name="chevron-right" size={14} className="mesh-chevron" />
+        <Trans>Database paths</Trans>
+      </summary>
+      <ul>
+        {[...paths.values()].map((p) => {
+          const { app, appProject, database, databaseProject, port } = p;
+          const appServer = (
+            <RefLink kind="server" id={p.appServerId} look="plain">
+              {p.appServer}
+            </RefLink>
+          );
+          const databaseServer = (
+            <RefLink kind="server" id={p.databaseServerId} look="plain">
+              {p.databaseServer}
+            </RefLink>
+          );
+          return (
+            <li key={`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}`}>
+              <Trans>
+                {app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port{" "}
+                {port}
+              </Trans>{" "}
+              · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }

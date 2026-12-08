@@ -82,6 +82,11 @@
   color: var(--ink-muted);
 }
 
+/* A link to a database on another server that fails its check (ADR 0134). */
+.card-row-warning {
+  color: var(--warning);
+}
+
 @media (max-width: 639.98px) {
   .card-row {
     grid-template-columns: minmax(0, 1fr) auto;

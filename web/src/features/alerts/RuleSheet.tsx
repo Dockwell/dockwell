@@ -63,6 +63,11 @@ export const CONDITIONS: readonly { condition: Condition; label: MessageDescript
   { condition: Condition.CERTIFICATE_FAILED, label: msg`A certificate can't be renewed`, name: "certificate-failed" },
   { condition: Condition.DOMAIN_UNPUBLISHED, label: msg`A published domain goes missing`, name: "domain-unpublished" },
   { condition: Condition.DATABASE_REPLICA, label: msg`A database replica stops or lags`, name: "database-replica" },
+  {
+    condition: Condition.DATABASE_UNREACHABLE,
+    label: msg`An app can't reach its database on another server`,
+    name: "database-unreachable",
+  },
   { condition: Condition.BACKUP_FAILED, label: msg`A backup fails`, name: "backup-failed" },
   { condition: Condition.BACKUP_LATE, label: msg`A backup is late`, name: "backup-late" },
   { condition: Condition.RESTORE_DRILL_FAILED, label: msg`A restore drill fails`, name: "drill-failed" },

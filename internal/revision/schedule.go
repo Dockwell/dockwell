@@ -393,7 +393,79 @@ func (e *Engine) askFor(ctx context.Context, tx *store.Tx, it item, leaving []st
 	if ask.Held, err = e.heldBy(ctx, tx, it, current); err != nil {
 		return ask, nil, err
 	}
+	if ask.NoPath, err = e.noPathTo(ctx, tx, it, fleet); err != nil {
+		return ask, nil, err
+	}
 	return ask, fleet, nil
+}
+
+// noPathTo are the servers of fleet with no working private path to the server of
+// a database the service reads through a link, each with that server's name: a
+// replica there couldn't reach its database (ADR 0134). The database's own server
+// isn't one.
+func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []scheduler.Server) (map[string]string, error) {
+	if e.meshPeerPath == nil || it.ref.Kind != serviceKind {
+		return nil, nil
+	}
+	links, err := tx.ListResources(ctx, it.ref.Scope, string(linkKind))
+	if err != nil {
+		return nil, err
+	}
+	svc, _ := it.spec.(*resourcev1.Service)
+	if svc == nil {
+		svc, _ = it.current.(*resourcev1.Service)
+	}
+	names := map[string]string{}
+	for i := range fleet {
+		names[fleet[i].ID] = fleet[i].Name
+	}
+	var out map[string]string
+	for i := range links {
+		row := &links[i]
+		var l resourcev1.Link
+		if row.Spec == nil || proto.Unmarshal(row.Spec, &l) != nil || l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || !readsLink(svc, &l) {
+			continue
+		}
+		db, err := tx.GetResource(ctx, string(serviceKind), cmp.Or(l.GetMeetsEnvironment(), row.Scope), l.GetService())
+		if err != nil {
+			continue
+		}
+		deps, err := tx.LatestDeployments(ctx, []string{db.ID})
+		if err != nil {
+			return nil, err
+		}
+		for j := range deps[db.ID] {
+			d := &deps[db.ID][j]
+			if d.State == store.DeploymentSuperseded {
+				continue
+			}
+			for k := range fleet {
+				s := fleet[k].ID
+				if s == d.Server || e.meshPeerPath(s, d.Server) {
+					continue
+				}
+				if out == nil {
+					out = map[string]string{}
+				}
+				out[s] = cmp.Or(names[d.Server], d.Server)
+			}
+		}
+	}
+	return out, nil
+}
+
+// readsLink says a service uses a name a link sets.
+func readsLink(svc *resourcev1.Service, l *resourcev1.Link) bool {
+	for _, set := range l.GetSets() {
+		for _, uses := range []map[string]string{svc.GetVariables(), svc.GetSecrets()} {
+			for as, name := range uses {
+				if cmp.Or(name, as) == set.GetName() {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // fleetOf is every server in the fleet as the scheduler reads it: its labels and

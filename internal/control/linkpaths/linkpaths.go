@@ -38,6 +38,8 @@ type Link struct {
 	// services that read the link, by name.
 	AppEnvironment string
 	Readers        []string
+	// ReaderIDs are the readers' service IDs, in Readers' order.
+	ReaderIDs []string
 	// AppServers are the servers the readers run on, by ID.
 	AppServers []string
 	// DatabaseEnvironment and DatabaseService are the database's, and
@@ -149,15 +151,17 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 		return err
 	}
 	link.DatabaseServers = servers(deps[db.ID])
-	for id, name := range readers {
-		link.Readers = append(link.Readers, name)
+	ids = ids[1:]
+	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(readers[a], readers[b]) })
+	for _, id := range ids {
+		link.Readers = append(link.Readers, readers[id])
+		link.ReaderIDs = append(link.ReaderIDs, id)
 		for _, s := range servers(deps[id]) {
 			if !slices.Contains(link.AppServers, s) {
 				link.AppServers = append(link.AppServers, s)
 			}
 		}
 	}
-	slices.Sort(link.Readers)
 	slices.Sort(link.AppServers)
 	return nil
 }

@@ -669,6 +669,7 @@ function PairFacts({
         {peer.path ? path(peer.path) : <span className="fact-muted">{t`None yet`}</span>}
         {relay ? ` · ${t`via ${relay}`}` : null}
       </Fact>
+      {peer.rttMicros ? <Fact term={t`Round trip`}>{t`${milliseconds.format(peer.rttMicros / 1000)} ms`}</Fact> : null}
       {peer.plannedPath ? <Fact term={t`Proposed path`}>{path(peer.plannedPath)}</Fact> : null}
       {since ? <Fact term={t({ context: "private network pair", message: "Since" })}>{since}</Fact> : null}
       {mtu ? <Fact term={t`Packet size`}>{t`${mtu} bytes`}</Fact> : null}

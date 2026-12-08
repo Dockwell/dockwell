@@ -1542,6 +1542,11 @@ message DatabaseUser {
   bool cache_read_only = 86 [(no_flag) = true];
   // The standby container that holds the ACL until promotion.
   string cache_replica_slot = 87 [(no_flag) = true];
+  // Each time the user is given a new password, every session it has open ends in
+  // the same step, as marking the server of an app that used it compromised asks:
+  // what the old password opened closes with it (ADR 0134, whose track holds 680 to
+  // 689 here).
+  bool ends_sessions = 680 [(no_flag) = true];
 }
 
 // DatabaseCopy names a database to copy from: the service that runs its server, in
@@ -2714,6 +2719,10 @@ message AlertRule {
     CONDITION_DOMAIN_UNPUBLISHED = 50;
     // A PostgreSQL standby stopped streaming or its replay exceeds threshold seconds.
     CONDITION_DATABASE_REPLICA = 60;
+    // An app on one server can't reach its database on another: the link's check
+    // from the app's server has failed for duration, 2 minutes by default (ADR
+    // 0134, whose track holds 680 to 689).
+    CONDITION_DATABASE_UNREACHABLE = 680;
   }
   // How much it matters, which a message says and a channel can choose by.
   enum Severity {

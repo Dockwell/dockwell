@@ -61,6 +61,9 @@ type RemoveServer struct {
 	// it re-issues and revokes, which the control plane knows.
 	Notes       []Note
 	CloudDelete *Edit
+	// RotateSetOnce gives a new password to the users of links whose app keeps the
+	// password it installed with too, for a compromised server (ADR 0134).
+	RotateSetOnce bool
 }
 
 // stopsOnServer are the kinds whose copy on a server a removal takes off it with a
@@ -89,7 +92,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 	}
 	var name string
 	var edits []Edit
-	var replicaNotes []Note
+	var replicaNotes, linkNotes []Note
 	var meshNote *Note
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		srv, err := tx.GetServer(ctx, r.Server)
@@ -127,6 +130,12 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 				})
 			}
 		}
+		// The links across servers the removal touches (ADR 0134).
+		more, notes, err := e.removalLinks(ctx, tx, r, apps, name)
+		if err != nil {
+			return err
+		}
+		edits, linkNotes = append(edits, more...), notes
 		org, err := tx.Organization(ctx)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -192,7 +201,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 			summary += ", which may be compromised"
 		}
 	}
-	notes := slices.Concat(r.Notes, replicaNotes)
+	notes := slices.Concat(r.Notes, replicaNotes, linkNotes)
 	if e.cloud != nil {
 		entryEdits, entryNotes, err := e.cloud.PlanServerEntryRemoval(ctx, r.Server, r.Compromised)
 		if err != nil {

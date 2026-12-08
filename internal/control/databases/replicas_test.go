@@ -539,6 +539,8 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		f, ctx, p := newReplicaFixture(t, backend), t.Context(), fixtureReplica()
 		db := &placed{ref: resource.Ref{Kind: "service", Scope: replicaEnv, Name: "db"}, spec: fixturePrimary()}
+		f.save(t, "project", "", "shop", "prj_fixture", &spec.Project{}, "")
+		f.save(t, "environment", "prj_fixture", "production", replicaEnv, &spec.Environment{}, "")
 		for _, v := range []struct{ name, value string }{
 			{"DB_HOST", "db"}, {"DB_ADDRESS", "db:5432"}, {"PRIVATE_ADDRESS", "db:5432"},
 		} {
@@ -560,8 +562,17 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			want := map[string]string{"DB_HOST": "10.112.0.62", "DB_ADDRESS": "10.112.0.62:5432", "PRIVATE_ADDRESS": "10.112.0.62:5432"}
+			// The link held the need's name, so it takes the database's private name,
+			// which a later move or promotion keeps (ADR 0134).
+			name := "db.production.dockwell.internal"
+			want := map[string]string{"DB_HOST": name, "DB_ADDRESS": name + ":5432", "PRIVATE_ADDRESS": name + ":5432"}
 			for _, edit := range edits {
+				if edit.Ref.Kind == "link" {
+					if edit.Spec.(*spec.Link).GetPrivateName() != name {
+						t.Errorf("the link holds %v", edit.Spec)
+					}
+					continue
+				}
 				if got := edit.Spec.(*spec.Variable).GetValue(); got != want[edit.Ref.Name] {
 					t.Errorf("%s becomes %q, want %q", edit.Ref.Name, got, want[edit.Ref.Name])
 				}
@@ -574,13 +585,28 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// A link from another environment takes the name with the project, and is
+		// no longer refused (ADR 0134).
 		l.MeetsEnvironment = replicaEnv
 		f.save(t, "link", "env_other", "client", "lnk_other", l, "")
+		for _, v := range []struct{ name, value string }{{"DB_HOST", "db"}, {"DB_ADDRESS", "db:5432"}} {
+			f.save(t, "variable", "env_other", v.name, "var_other_"+v.name, &spec.Variable{Value: v.value}, "")
+		}
+		f.save(t, "secret", "env_other", "DB_URL", "sec_other_url", url, "")
+		f.save(t, "variable", "env_other", "PRIVATE_ADDRESS", "var_other_private", &spec.Variable{Value: "db:5432"}, "")
 		if err := f.store.View(ctx, func(tx *store.Tx) error {
-			_, _, err := f.repointReplicaLinks(ctx, tx, db, p, "10.112.0.62")
-			return err
-		}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-			t.Fatalf("cross-environment link = %v, want refusal", err)
+			edits, _, err := f.repointReplicaLinks(ctx, tx, db, p, "10.112.0.62")
+			if err != nil {
+				return err
+			}
+			for _, edit := range edits {
+				if v, ok := edit.Spec.(*spec.Variable); ok && edit.Ref.Scope == "env_other" && edit.Ref.Name == "DB_HOST" && v.GetValue() != "db.production.shop.dockwell.internal" {
+					t.Errorf("the other environment's host becomes %q", v.GetValue())
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("cross-environment link = %v", err)
 		}
 	})
 }

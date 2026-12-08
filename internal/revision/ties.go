@@ -26,10 +26,14 @@ func (e *Engine) withTiesGoing(ctx context.Context, tx *store.Tx, items []item, 
 		return items, nil
 	}
 	going := map[resource.Ref]bool{}
+	// let go of are what a removal lets go of on the server leaving, which cuts
+	// what reads it, as its plan warns, rather than refuse it (ADR 0134).
+	letGo := map[resource.Ref]bool{}
 	var scopes []string
 	for i := range items {
 		if it := &items[i]; it.spec == nil && it.current != nil {
 			going[it.ref] = true
+			letGo[it.ref] = it.forget
 			if it.ref.Kind == serviceKind && !slices.Contains(scopes, it.ref.Scope) {
 				scopes = append(scopes, it.ref.Scope)
 			}
@@ -50,7 +54,7 @@ func (e *Engine) withTiesGoing(ctx context.Context, tx *store.Tx, items []item, 
 				if err != nil {
 					return items, err
 				}
-				more, err := e.tiedGoing(ctx, tx, &tied, going)
+				more, err := e.tiedGoing(ctx, tx, &tied, going, letGo)
 				if err != nil {
 					return items, err
 				}
@@ -66,7 +70,7 @@ func (e *Engine) withTiesGoing(ctx context.Context, tx *store.Tx, items []item, 
 
 // tiedGoing is what goes with a tied resource when a change deletes what it names or
 // what reads its values: itself and each of its values nothing left uses, or nothing.
-func (e *Engine) tiedGoing(ctx context.Context, tx *store.Tx, tied *item, going map[resource.Ref]bool) ([]item, error) {
+func (e *Engine) tiedGoing(ctx context.Context, tx *store.Tx, tied *item, going, letGo map[resource.Ref]bool) ([]item, error) {
 	scopeID := tied.ref.Scope
 	meets := map[resource.Ref]bool{}
 	for _, r := range e.kinds.References(tied.ref.Kind, tied.current) {
@@ -105,11 +109,15 @@ func (e *Engine) tiedGoing(ctx context.Context, tx *store.Tx, tied *item, going 
 			}
 		}
 	}
-	meetsGoes := false
+	meetsGoes, removed := false, true
 	for m := range meets {
 		meetsGoes = meetsGoes || going[m]
+		removed = removed && (!going[m] || letGo[m])
 	}
 	switch {
+	case meetsGoes && len(readers) > 0 && removed:
+		// A removal cuts the link; its plan says so.
+		return nil, nil
 	case meetsGoes && len(readers) > 0:
 		slices.Sort(readers)
 		var name string

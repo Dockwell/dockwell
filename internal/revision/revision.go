@@ -2457,6 +2457,8 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 			if it.servers, err = e.place(ctx, tx, it, want); err != nil {
 				return err
 			}
+			// What a removal lets go of, as withTiesGoing reads it.
+			it.forget = ed.Forget
 			items = append(items, it)
 		}
 		var err error
