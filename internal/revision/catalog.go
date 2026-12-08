@@ -37,16 +37,16 @@ func (o *CatalogOrigin) Check(ctx context.Context, tx *store.Tx) error {
 	if o == nil {
 		return nil
 	}
-	if err := checkRepairSource(ctx, tx, o.Source, o.Repository, o.Path); err != nil {
+	if err := checkRepairSource(ctx, tx, o.Source, o.Repository, o.Path, false); err != nil {
 		return err
 	}
 	if s := o.RecordedAs; s.Source.Name != "" {
-		return checkRepairSource(ctx, tx, s.Source, s.Repository, s.Path)
+		return checkRepairSource(ctx, tx, s.Source, s.Repository, s.Path, true)
 	}
 	return nil
 }
 
-func checkRepairSource(ctx context.Context, tx *store.Tx, source resource.Ref, repository, path string) error {
+func checkRepairSource(ctx context.Context, tx *store.Tx, source resource.Ref, repository, path string, recorded bool) error {
 	r, err := tx.GetResource(ctx, string(catalogsource.Kind), source.Scope, source.Name)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
@@ -60,6 +60,12 @@ func checkRepairSource(ctx context.Context, tx *store.Tx, source resource.Ref, r
 		if spec.GetRepository() == repository && spec.GetPath() == path {
 			return nil
 		}
+	}
+	if recorded {
+		if r.Spec == nil {
+			return fault.New(ErrStale, "the catalog %s was removed, so this repair can no longer be checked. Discard the plan", source.Name)
+		}
+		return fault.New(ErrStale, "the catalog %s now reads a different repository or folder, so this repair can no longer be checked. Discard the plan", source.Name)
 	}
 	return fault.New(ErrStale, "the catalog %s no longer reads the repository and folder recorded in the repair. Restore the source before reviewing a repair", source.Name)
 }

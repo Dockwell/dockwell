@@ -34,7 +34,7 @@ func TestPinRepairRejectsAGapBeforeTheStorePin(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		for _, recorded := range []string{DefaultName, "other-store"} {
 			t.Run(recorded, func(t *testing.T) {
-				h, p, location := pinHistoryFixture(t, backend, recorded, "")
+				h, p, location := pinHistoryFixture(t, backend, "", "store", "store", "store", recorded)
 				hist, err := h.pinHistory(t.Context(), p)
 				if err != nil || hist.original == nil {
 					t.Fatalf("the intact history did not identify the store: %v", err)
@@ -61,7 +61,7 @@ func TestPinRepairChecksTheRelabellingChange(t *testing.T) {
 		for _, recorded := range []string{DefaultName, "other-store"} {
 			for _, change := range []string{"ordinary", "revert", "release-without-upgrade"} {
 				t.Run(recorded+"/"+change, func(t *testing.T) {
-					h, p, _ := pinHistoryFixture(t, backend, recorded, change)
+					h, p, _ := pinHistoryFixture(t, backend, change, "store", "store", "store", recorded)
 					hist, err := h.pinHistory(t.Context(), p)
 					if err != nil || hist.original == nil {
 						t.Fatalf("the fixture did not reach the relabelling check: %v", err)
@@ -72,6 +72,45 @@ func TestPinRepairChecksTheRelabellingChange(t *testing.T) {
 					}
 				})
 			}
+		}
+	})
+}
+
+func TestPinRepairRejectsOtherSourceTransitions(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		for _, catalogs := range [][]string{
+			{DefaultName, "other-store"},
+			{"store", DefaultName, "other-store"},
+			{"store", "other-store", DefaultName},
+		} {
+			t.Run(strings.Join(catalogs, "-to-"), func(t *testing.T) {
+				h, p, _ := pinHistoryFixture(t, backend, "", catalogs...)
+				hist, err := h.pinHistory(t.Context(), p)
+				if err != nil || hist.project == nil || hist.original != nil {
+					t.Fatalf("unexpected evidence for a repair: %v, %v", hist.original, err)
+				}
+			})
+		}
+	})
+}
+
+func TestDockwellPinRepairUsesTheSourceHistoryAtRelabelling(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		for _, change := range []string{"repoint-and-return", "later-format", "earlier-pin-without-file"} {
+			t.Run(change, func(t *testing.T) {
+				h, p, _ := pinHistoryFixture(t, backend, change, "store", "store", DefaultName)
+				hist, err := h.pinHistory(t.Context(), p)
+				if err != nil || hist.original == nil {
+					t.Fatalf("the history did not identify the original store: %v", err)
+				}
+				source, err := h.repairSource(t.Context(), p, hist)
+				if err != nil || source.GetCommit() != hist.original.GetCommit() ||
+					source.GetFormat() != resourcev1.CatalogFormat_CATALOG_FORMAT_UNSPECIFIED {
+					t.Fatalf("repair source = %v, error = %v", source, err)
+				}
+			})
 		}
 	})
 }
@@ -117,7 +156,7 @@ func TestPinRepairDismissalAppliesToOneRelabellingAndSource(t *testing.T) {
 
 // pinHistoryFixture writes the minimum revision records needed to check the
 // historical evidence independently of the catalog's normal write paths.
-func pinHistoryFixture(t *testing.T, backend store.Backend, recordedName, changeKind string) (*Handler, store.Resource, string) {
+func pinHistoryFixture(t *testing.T, backend store.Backend, changeKind string, catalogs ...string) (*Handler, store.Resource, string) {
 	t.Helper()
 	db, location := storetest.Open(t, backend)
 	h := &Handler{db: db, keeper: secretstest.Keeper(db, resource.NewRegistry(catalogsource.Type{}))}
@@ -125,18 +164,7 @@ func pinHistoryFixture(t *testing.T, backend store.Backend, recordedName, change
 	if _, err := revision.Setup(ctx, db, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
-	foreign := &resourcev1.CatalogPin{
-		Entry: "postgres", Version: "16", Release: 1, File: []byte("services: {}"),
-		Catalog: "store", Repository: "https://example.com/store", Path: "entries", Commit: strings.Repeat("a", 40),
-	}
-	recorded := proto.CloneOf(foreign)
-	recorded.Catalog, recorded.Repository, recorded.Commit = recordedName, "https://example.com/other-store", strings.Repeat("b", 40)
-	if recordedName == DefaultName {
-		recorded.Repository, recorded.Path, recorded.Commit = snapshot.Repository, snapshot.Path, snapshot.Commit()
-	}
-	if changeKind == "release-without-upgrade" {
-		recorded.Release++
-	}
+	original := &resourcev1.CatalogSource{Repository: "https://example.com/store", Path: "entries", Commit: strings.Repeat("a", 40)}
 	var p store.Resource
 	err := db.Revise(ctx, func(tx *store.RevisionTx) error {
 		organization, err := tx.Organization(ctx)
@@ -144,23 +172,43 @@ func pinHistoryFixture(t *testing.T, backend store.Backend, recordedName, change
 			return err
 		}
 		at := time.Now()
-		if err := tx.CreateChange(ctx, store.Change{ID: "chg_source", State: store.ChangeApplied, CreatedAt: at, Plan: []byte("{}")}); err != nil {
+		addSource := func(id string, source *resourcev1.CatalogSource) error {
+			at = at.Add(time.Second)
+			if err := tx.CreateChange(ctx, store.Change{ID: id, State: store.ChangeApplied, CreatedAt: at, Plan: []byte("{}")}); err != nil {
+				return err
+			}
+			body, err := resource.Encode(source)
+			if err != nil {
+				return err
+			}
+			_, err = tx.AddRevision(ctx, store.NewRevision{
+				ID: "cat_store", Kind: string(catalogsource.Kind), Scope: organization.ID, Name: "store", Spec: body, Change: id, At: at,
+			})
 			return err
 		}
-		source, err := resource.Encode(&resourcev1.CatalogSource{Repository: foreign.GetRepository(), Path: foreign.GetPath(), Commit: foreign.GetCommit()})
-		if err != nil {
+		if err := addSource("chg_source", original); err != nil {
 			return err
 		}
-		if _, err := tx.AddRevision(ctx, store.NewRevision{
-			ID: "cat_store", Kind: string(catalogsource.Kind), Scope: organization.ID, Name: "store", Spec: source, Change: "chg_source", At: at,
-		}); err != nil {
-			return err
-		}
-		for i, pin := range []*resourcev1.CatalogPin{foreign, foreign, foreign, recorded} {
+		for i, name := range catalogs {
+			pin := &resourcev1.CatalogPin{
+				Entry: "postgres", Version: "16", Release: 1, File: []byte("services: {}"),
+				Catalog: name, Repository: "https://example.com/" + name, Path: "entries", Commit: original.GetCommit(),
+			}
+			if name == DefaultName {
+				pin.Repository, pin.Path, pin.Commit = snapshot.Repository, snapshot.Path, snapshot.Commit()
+			}
+			if i == 0 && changeKind == "earlier-pin-without-file" {
+				pin.File = nil
+			}
 			at = at.Add(time.Second)
 			change := store.Change{ID: fmt.Sprintf("chg_pin_%d", i), State: store.ChangeApplied, CreatedAt: at, Plan: []byte("{}")}
-			if i == 3 && changeKind == "revert" {
-				change.Reverts = "chg_pin_2"
+			if i == len(catalogs)-1 {
+				switch changeKind {
+				case "revert":
+					change.Reverts = fmt.Sprintf("chg_pin_%d", i-1)
+				case "release-without-upgrade":
+					pin.Release++
+				}
 			}
 			if err := tx.CreateChange(ctx, change); err != nil {
 				return err
@@ -176,6 +224,19 @@ func pinHistoryFixture(t *testing.T, backend store.Backend, recordedName, change
 				return err
 			}
 			p = r.Resource
+		}
+		switch changeKind {
+		case "repoint-and-return":
+			away := proto.CloneOf(original)
+			away.Repository = "https://example.com/repointed"
+			if err := addSource("chg_repoint", away); err != nil {
+				return err
+			}
+			return addSource("chg_return", original)
+		case "later-format":
+			newer := proto.CloneOf(original)
+			newer.Format = resourcev1.CatalogFormat_CATALOG_FORMAT_COOLIFY
+			return addSource("chg_format", newer)
 		}
 		return nil
 	})

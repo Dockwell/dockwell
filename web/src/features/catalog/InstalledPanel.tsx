@@ -19,6 +19,7 @@ import { useCompanionRows } from "./Companions";
 import { HeldRoutes } from "./HeldRoutes";
 import { useNeedRows } from "./NeedLines";
 import { OwnerCallout, OwnerCard, ownerStatus } from "./Owner";
+import { OWN_CATALOG_REPOSITORY, repositoryKey } from "./SourceFormats";
 import { installIn, useInstalls, useUpgradeUnavailable } from "./useCatalog";
 import "./Catalog.css";
 
@@ -62,6 +63,12 @@ export function InstalledPanel({ service }: { service: ServiceInfo }) {
   const owner = ownerStatus(install);
   const heldHere = owner === "held" && service.id === install.webServiceId;
   const repair = install.originRepairChange;
+  const catalog = install.pin?.catalog ?? "";
+  const originalCatalog = install.originRepairCatalog;
+  const recordedCatalog =
+    install.pin?.path === "entries" && repositoryKey(install.pin.repository) === repositoryKey(OWN_CATALOG_REPOSITORY)
+      ? t`Dockwell’s catalog`
+      : t`the catalog ${catalog}`;
   const rows: CardRow[] = [
     {
       key: "installed",
@@ -72,7 +79,13 @@ export function InstalledPanel({ service }: { service: ServiceInfo }) {
             {name} {version}
           </code>{" "}
           <span className="card-row-quiet">
-            <Trans>· catalog source needs review</Trans>
+            {originalCatalog ? (
+              <Trans>
+                · recorded under {recordedCatalog}, installed from {originalCatalog}
+              </Trans>
+            ) : (
+              <Trans>· recorded under {recordedCatalog}</Trans>
+            )}
           </span>
         </>
       ) : install.upgrade ? (

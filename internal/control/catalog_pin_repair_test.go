@@ -255,8 +255,8 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 		}))
 	}
 	rename(repair, "Database for apps")
-	if got := installed(repair).OriginRepairChange; got != nil {
-		t.Fatal("the app page exposed a stale plan")
+	if install := installed(repair); install.OriginRepairChange != nil || install.OriginRepairCatalog != nil {
+		t.Fatal("the app page exposed a stale repair notice")
 	}
 	dropped := installed(dismissed).GetOriginRepairChange()
 	if _, err := c.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: dropped})); err != nil {
@@ -266,13 +266,13 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 	// startup and a later edit after the startup saved it.
 	rename(dismissed, "Dismissed database")
 	rename(switched, "Dockwell database")
-	if got := installed(switched).OriginRepairChange; got == nil || *got != "" {
+	if install := installed(switched); install.OriginRepairChange == nil || *install.OriginRepairChange != "" || install.OriginRepairCatalog != nil {
 		t.Fatal("the kept state vanished after an unrelated change")
 	}
 	guard := getPlan(installed(guarded).GetOriginRepairChange())
 	setSource("guard", replacement.URL, replacementCommit)
 	_, err = c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: guard.GetId(), Fingerprint: guard.GetPlan().GetFingerprint()}))
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "Restore the source before reviewing a repair") {
 		t.Fatalf("applying a repair after the store was repointed: %v", err)
 	}
 	if err := srv.catalogs.PlanPinRepairs(t.Context()); err != nil {
@@ -307,6 +307,9 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 		commit, ok := map[string]string{repair: second, needs: first}[name]
 		if !ok || ch.GetState() != dockwellv1.ChangeState_CHANGE_STATE_PLANNED {
 			t.Fatalf("unexpected repair: %v", ch)
+		}
+		if got := installed(name).GetOriginRepairCatalog(); got != source {
+			t.Fatalf("the app page for %s names original source %q, want %q", name, got, source)
 		}
 		res, err := c.GetChange(t.Context(), connect.NewRequest(&dockwellv1.GetChangeRequest{Id: ch.GetId()}))
 		if err != nil {
@@ -377,6 +380,7 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 		repair   = "repair-me"
 		dismiss  = "dismiss-me"
 		guarded  = "pending-repoint"
+		removed  = "pending-removal"
 		repoint  = "previous-repoint"
 	)
 	f := startFull(t, backend, nil)
@@ -411,12 +415,13 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 	publish(a, original, 1, 1)
 	wrongCommit := publish(bRepo, recorded, 7, 1)
 	setSource("guard-store", bRepo.URL, wrongCommit)
+	setSource("removed-store", bRepo.URL, wrongCommit)
 	setSource("repointed-store", bRepo.URL, wrongCommit)
 	res, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: entry}))
-	if err != nil || !slices.Equal(res.Msg.GetCatalogs(), []string{recorded, "guard-store", "repointed-store", original}) {
+	if err != nil || !slices.Equal(res.Msg.GetCatalogs(), []string{recorded, "guard-store", "removed-store", "repointed-store", original}) {
 		t.Fatalf("the fixture did not list the recorded store first: %v, %v", res, err)
 	}
-	for _, name := range []string{repair, dismiss, guarded, repoint, matched} {
+	for _, name := range []string{repair, dismiss, guarded, removed, repoint, matched} {
 		id := entry
 		if name == matched {
 			id = matched
@@ -439,7 +444,7 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 	applyRelabelledPin(t, f, repair, upgrade(repair).GetId(), as)
 	applyRelabelledPin(t, f, dismiss, "", as)
 	applyRelabelledPin(t, f, matched, "", as)
-	for name, source := range map[string]string{guarded: "guard-store", repoint: "repointed-store"} {
+	for name, source := range map[string]string{guarded: "guard-store", removed: "removed-store", repoint: "repointed-store"} {
 		pin := proto.CloneOf(as)
 		pin.Catalog = source
 		applyRelabelledPin(t, f, name, "", pin)
@@ -473,23 +478,28 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 		if err != nil {
 			return false
 		}
+		waiting := []string{repair, dismiss, guarded, removed}
 		var count int
 		for _, install := range res.Msg.GetInstalls() {
-			if (install.GetProject() == repair || install.GetProject() == dismiss || install.GetProject() == guarded) && install.GetOriginRepairChange() != "" {
+			if slices.Contains(waiting, install.GetProject()) && install.GetOriginRepairChange() != "" {
 				count++
 			}
 		}
-		return count == 3
+		return count == len(waiting)
 	})
 	if err := srv.catalogs.PlanPinRepairs(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{matched, repoint} {
-		if got := installOf(name).OriginRepairChange; got != nil {
-			t.Fatalf("%s received an unsafe repair notice %s", name, *got)
+		if install := installOf(name); install.OriginRepairChange != nil || install.OriginRepairCatalog != nil {
+			t.Fatalf("%s received an unsafe repair notice: %v", name, install)
 		}
 	}
-	stale := installOf(repair).GetOriginRepairChange()
+	pending := installOf(repair)
+	if pending.GetOriginRepairCatalog() != original {
+		t.Fatalf("app page names original source %q, want %q", pending.GetOriginRepairCatalog(), original)
+	}
+	stale := pending.GetOriginRepairChange()
 	activity := listChanges(t, c)
 	if !slices.ContainsFunc(activity, func(ch *dockwellv1.Change) bool { return ch.GetId() == stale }) {
 		t.Fatalf("the repair %s is missing from Activity", stale)
@@ -511,8 +521,23 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 	setSource("guard-store", replacement.URL, repointedCommit)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
 		Id: guard.GetId(), Fingerprint: guard.GetPlan().GetFingerprint(),
-	})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Fatalf("the repair applied after the recorded store was repointed: %v", err)
+	})); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+		!strings.Contains(err.Error(), "the catalog guard-store now reads a different repository or folder, so this repair can no longer be checked. Discard the plan") {
+		t.Fatalf("applying a repair after repointing the recorded store: %v", err)
+	}
+	removedPlan := getChange(t, c, installOf(removed).GetOriginRepairChange())
+	removal, err := cat.RemoveCatalogSource(t.Context(), connect.NewRequest(&dockwellv1.RemoveCatalogSourceRequest{Name: "removed-store"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := apply(t, c, removal.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("removing the recorded store: %s", got.GetError())
+	}
+	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+		Id: removedPlan.GetId(), Fingerprint: removedPlan.GetPlan().GetFingerprint(),
+	})); connect.CodeOf(err) != connect.CodeFailedPrecondition ||
+		!strings.Contains(err.Error(), "the catalog removed-store was removed, so this repair can no longer be checked. Discard the plan") {
+		t.Fatalf("applying a repair after removing the recorded store: %v", err)
 	}
 	if err := srv.catalogs.PlanPinRepairs(t.Context()); err != nil {
 		t.Fatal(err)
@@ -520,8 +545,10 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 	if got := installOf(dismiss).OriginRepairChange; got != nil {
 		t.Fatalf("a dismissed repair returned after a project edit: %s", *got)
 	}
-	if got := installOf(guarded).OriginRepairChange; got != nil {
-		t.Fatalf("a stale repair returned after the recorded store was repointed: %s", *got)
+	for _, name := range []string{guarded, removed} {
+		if install := installOf(name); install.OriginRepairChange != nil || install.OriginRepairCatalog != nil {
+			t.Fatalf("a stale repair returned after the recorded store changed: %v", install)
+		}
 	}
 	id := installOf(repair).GetOriginRepairChange()
 	if id == "" || id == stale || getChange(t, c, stale).GetState() != dockwellv1.ChangeState_CHANGE_STATE_DISCARDED {
@@ -529,7 +556,8 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 	}
 	plan := getChange(t, c, id)
 	notes := notesOf(plan, "catalog_pin_repair")
-	if len(notes) != 1 || !strings.Contains(notes[0], recorded) || !strings.Contains(notes[0], original) ||
+	if len(notes) != 1 || !strings.Contains(notes[0], "installed from the catalog "+recorded) ||
+		!strings.Contains(notes[0], "Applying restores the catalog "+original) ||
 		!strings.Contains(notes[0], wantCommit[:12]) || len(plan.GetPlan().GetServers()) != 0 || len(plan.GetPlan().GetResources()) != 1 {
 		t.Fatalf("unexpected plan for the store-to-store repair: %v", plan.GetPlan())
 	}

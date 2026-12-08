@@ -57,8 +57,12 @@ func ownPin(pin *resourcev1.CatalogPin) bool {
 	return pin.GetCatalog() != "" && snapshot.IsSource(pin.GetRepository(), pin.GetPath())
 }
 
+func hasPinnedSource(pin *resourcev1.CatalogPin) bool {
+	return pin.GetCatalog() != "" && pin.GetRepository() != "" && pin.GetCommit() != ""
+}
+
 func hasRepairablePin(pin *resourcev1.CatalogPin) bool {
-	return pin.GetCatalog() != "" && pin.GetRepository() != "" && pin.GetCommit() != "" && len(pin.GetFile()) != 0
+	return hasPinnedSource(pin) && len(pin.GetFile()) != 0
 }
 
 func samePinnedRelease(a, b *resourcev1.CatalogPin) bool {
@@ -115,7 +119,7 @@ func (h *Handler) pinHistory(ctx context.Context, p store.Resource) (hist pinHis
 				}
 				old := prev.GetCatalog()
 				switch {
-				case old.GetEntry() != pin.GetEntry() || !hasRepairablePin(old):
+				case old.GetEntry() != pin.GetEntry() || !hasPinnedSource(old) || (!own && len(old.GetFile()) == 0):
 					hist.original = nil
 					return nil
 				case hist.original != nil:
@@ -196,16 +200,17 @@ func (h *Handler) repairSource(ctx context.Context, p store.Resource, hist pinHi
 			}
 			from.commit = ""
 		}
-		spec, err = repairSourceAt(ctx, tx, p.Scope, from, change.CreatedAt)
+		spec, err = repairSourceAt(ctx, tx, p.Scope, from, change.CreatedAt, !ownPin(hist.project.GetCatalog()))
 		return err
 	})
 	return spec, err
 }
 
 // repairSourceAt reads a commit with the source's recorded format. An empty
-// commit means the one the source read at the given time. Only an unbroken run
-// at the same repository, folder and format can supply evidence.
-func repairSourceAt(ctx context.Context, tx *store.Tx, scopeID string, at origin, when time.Time) (*resourcev1.CatalogSource, error) {
+// commit means the one the source read at the given time. For store-to-store
+// repairs the source's repository, folder and format must also be continuous
+// from then to now. Dockwell repairs compare the source as it was read then.
+func repairSourceAt(ctx context.Context, tx *store.Tx, scopeID string, at origin, when time.Time, unbroken bool) (*resourcev1.CatalogSource, error) {
 	source, err := tx.GetResource(ctx, string(catalogsource.Kind), scopeID, at.catalog)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && source.Spec == nil) {
 		return nil, nil
@@ -220,26 +225,32 @@ func repairSourceAt(ctx context.Context, tx *store.Tx, scopeID string, at origin
 	if live.GetRepository() != at.repository || live.GetPath() != at.path {
 		return nil, nil
 	}
-	expected := source.Revision
-	for before := 0; expected > 0; before = expected + 1 {
+	for before := source.Revision + 1; before > 1; {
 		page, err := tx.PageRevisions(ctx, source.ID, before, 32)
 		if err != nil || len(page) == 0 {
 			return nil, err
 		}
 		for i := range page {
 			r := &page[i]
-			if r.Revision != expected || r.Spec == nil {
+			if unbroken && r.Revision != before-1 {
 				return nil, nil
 			}
-			expected--
+			before = r.Revision
+			newer := !when.IsZero() && r.CreatedAt.After(when)
+			if newer && !unbroken {
+				continue
+			}
+			if r.Spec == nil {
+				return nil, nil
+			}
 			found := &resourcev1.CatalogSource{}
 			if err := proto.Unmarshal(r.Spec, found); err != nil {
 				return nil, err
 			}
-			if found.GetRepository() != at.repository || found.GetPath() != at.path || formatOf(found) != formatOf(live) {
+			if found.GetRepository() != at.repository || found.GetPath() != at.path || (unbroken && formatOf(found) != formatOf(live)) {
 				return nil, nil
 			}
-			if (!when.IsZero() && r.CreatedAt.After(when)) || (at.commit != "" && found.GetCommit() != at.commit) {
+			if newer || (at.commit != "" && found.GetCommit() != at.commit) {
 				continue
 			}
 			if found.GetCommit() == "" {
@@ -269,7 +280,7 @@ func (h *Handler) recordedRepairSources(ctx context.Context, scopeID string, his
 			if at == hist.first {
 				when = change.CreatedAt
 			}
-			spec, err := repairSourceAt(ctx, tx, scopeID, at, when)
+			spec, err := repairSourceAt(ctx, tx, scopeID, at, when, true)
 			if err != nil || spec == nil {
 				sources = nil
 				return err
@@ -475,7 +486,7 @@ func (h *Handler) pinRepairNotes(ctx context.Context, p store.Resource, pin *res
 	}
 	path := cmp.Or(from.GetPath(), "repository root")
 	commit := from.GetCommit()
-	message := fmt.Sprintf("An earlier change recorded %s as installed from %s, %s. Applying restores %s (%s, %s, %s) for future upgrades. The running release stays the same.",
+	message := fmt.Sprintf("An earlier change recorded %s as installed from %s, %s. Applying restores the catalog %s (%s, %s, %s) for future upgrades. The running release stays the same.",
 		p.Name, recorded, what, name, from.GetRepository(), path, commit[:min(12, len(commit))])
 	if len(sharing) > 0 {
 		message += fmt.Sprintf(" Connections from %s stay in place. Future upgrades from %s can change the database they share.", human.List(sharing), name)

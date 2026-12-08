@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -113,38 +114,41 @@ func (o pinRepairOffer) current(ctx context.Context, tx *store.Tx, base int) (bo
 	return err == nil, err
 }
 
-// pinRepairNotice reads only the saved decision and the live plan. An app page
+// setPinRepairNotice reads only the saved decision and the live plan. An app page
 // never walks history, and stops offering a plan as soon as it becomes stale.
-func pinRepairNotice(ctx context.Context, tx *store.Tx, project string, pin *resourcev1.CatalogPin) (*string, error) {
+func setPinRepairNotice(ctx context.Context, tx *store.Tx, install *dockwellv1.CatalogInstall) error {
+	project, pin := install.GetProjectId(), install.GetPin()
 	key := pinRepairKey(project)
 	offer, err := readPinRepairOffer(ctx, tx, key)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if offer.state == store.ChangePlanned {
 		p, err := tx.GetResourceByID(ctx, project)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		current, err := offer.current(ctx, tx, p.Revision)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if current {
-			return proto.String(offer.change), nil
+			install.OriginRepairChange = proto.String(offer.change)
+			install.OriginRepairCatalog = proto.String(offer.origin.Source.Name)
+			return nil
 		}
 	}
 	if !ownPin(pin) {
-		return nil, nil
+		return nil
 	}
 	checked, err := readPinRepairCheck(ctx, tx, key)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if checked.KeptRelease != "" && checked.KeptRelease == pinRepairRelease(pin) {
-		return proto.String(""), nil
+		install.OriginRepairChange = proto.String("")
 	}
-	return nil, nil
+	return nil
 }
 
 // checkPinRepair retires a discarded or stale offer at startup. A person's

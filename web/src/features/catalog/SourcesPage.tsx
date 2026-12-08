@@ -36,7 +36,7 @@ import { Page } from "../shell/Page";
 import { CopyButton } from "../system/CopyCommand";
 import { CatalogBack } from "./CatalogBack";
 import { AppIcon } from "./media";
-import { converted, FormatLine, LeftOut, repositoryKey, useFormatWords } from "./SourceFormats";
+import { converted, FormatLine, LeftOut, OWN_CATALOG_REPOSITORY, repositoryKey, useFormatWords } from "./SourceFormats";
 import { RepositoryMark, StoreGallery, StoreMark, useLicenceWords, useStores } from "./Stores";
 import { useCatalog, useSourceNames, useSources } from "./useCatalog";
 import "./Sources.css";
@@ -97,10 +97,10 @@ export function SourcesPage({ search, onSearch }: ListRouteProps) {
       make: () =>
         client.setCatalogSource({
           name: nameFor(
-            OWN_REPOSITORY,
+            OWN_CATALOG_REPOSITORY,
             (list ?? []).map((source) => source.name),
           ),
-          repository: OWN_REPOSITORY,
+          repository: OWN_CATALOG_REPOSITORY,
           path: "entries",
           follow: "main",
         }),
@@ -479,9 +479,6 @@ function FollowLine({
     </>
   );
 }
-
-/** Dockwell's own catalog, which every install starts with (ADR 0077). */
-const OWN_REPOSITORY = "https://github.com/Dockwell/catalog";
 
 /** A commit in full, as a source is pinned by one. */
 const COMMIT = /^[0-9a-f]{40}$/;

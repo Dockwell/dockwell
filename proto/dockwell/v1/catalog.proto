@@ -771,6 +771,8 @@ message CatalogInstall {
   // The plan to restore this install's original catalog source. Present with an
   // empty ID when the install took a Dockwell release and now follows that catalog.
   optional string origin_repair_change = 70;
+  // The original source's name while a repair plan can be reviewed.
+  optional string origin_repair_catalog = 71;
 }
 
 // CatalogOwner is the owner's account in an install, as Dockwell makes it.

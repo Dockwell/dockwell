@@ -551,8 +551,7 @@ func (h *Handler) ListCatalogInstalls(ctx context.Context, _ *connect.Request[do
 		}
 		for _, install := range installs {
 			if hasRepairablePin(install.GetPin()) {
-				install.OriginRepairChange, err = pinRepairNotice(ctx, tx, install.GetProjectId(), install.GetPin())
-				if err != nil {
+				if err := setPinRepairNotice(ctx, tx, install); err != nil {
 					return err
 				}
 			}
