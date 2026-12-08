@@ -81,12 +81,14 @@ export function UpgradeAgentLink({
   serverIds,
   size = "sm",
   variant = "secondary",
+  disabled,
   className,
   onClick,
 }: {
   serverIds: readonly string[];
   size?: "sm" | "md";
   variant?: "primary" | "secondary" | "ghost";
+  disabled?: boolean;
   className?: string;
   onClick?: () => void;
 }) {
@@ -99,6 +101,7 @@ export function UpgradeAgentLink({
       search={{ servers: [...serverIds].join(","), action: "upgrade" }}
       variant={variant}
       size={size}
+      disabled={disabled}
       onClick={onClick}
       {...(className ? { className } : {})}
     >

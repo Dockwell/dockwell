@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ import (
 // was a need, and a catalog moved on to Ghost's release 5, as ghost makes it from the
 // fixture, and WordPress's with needs: the changes and catalog clients, and Ghost's
 // server as WordPress's sheet lists it.
-func ghostShares(t *testing.T, ghost func([]byte) []byte) (dockwellv1connect.ChangeServiceClient, dockwellv1connect.CatalogServiceClient, func() *dockwellv1.CatalogNeedOption) {
+func ghostShares(t *testing.T, ghost func([]byte) []byte) (dockwellv1connect.ChangeServiceClient, dockwellv1connect.CatalogServiceClient, func() *dockwellv1.CatalogNeedOption, *fullServer) {
 	t.Helper()
 	dir := t.TempDir()
 	useCatalogDir(t, dir)
@@ -98,7 +99,7 @@ func ghostShares(t *testing.T, ghost func([]byte) []byte) (dockwellv1connect.Cha
 		return nil
 	}
 
-	return c, cat, server
+	return c, cat, server, f
 }
 
 // A server another app's install keeps in its own file, at a release from before its
@@ -108,10 +109,12 @@ func ghostShares(t *testing.T, ghost func([]byte) []byte) (dockwellv1connect.Cha
 // same server is offered (ADR 0084).
 func TestAServerAnOlderReleaseKeepsSaysWhichUpgradeSharesIt(t *testing.T) {
 	t.Parallel()
-	c, cat, ghostsServer := ghostShares(t, func(raw []byte) []byte { return raw })
+	c, cat, ghostsServer, _ := ghostShares(t, func(raw []byte) []byte { return raw })
 
 	before := ghostsServer()
 	if before.GetWhy() != "Ghost's release 4 keeps it in its own install" || before.GetUpgradeApp() != "Ghost" || before.GetUpgradeRelease() != 5 ||
+		before.GetDatabaseBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWNED_BY_INSTALL ||
+		before.GetBlockingApp() != "Ghost" || before.GetBlockingRelease() != 4 ||
 		!strings.HasPrefix(before.GetUpgradeInstall(), "prj_") {
 		t.Fatalf("before Ghost upgrades, its server reads %v", before)
 	}
@@ -126,7 +129,9 @@ func TestAServerAnOlderReleaseKeepsSaysWhichUpgradeSharesIt(t *testing.T) {
 	}
 
 	after := ghostsServer()
-	if after.GetWhy() != "" || after.GetUpgradeInstall() != "" || after.GetUpgradeRelease() != 0 {
+	if after.GetWhy() != "" || after.GetUpgradeInstall() != "" || after.GetUpgradeRelease() != 0 ||
+		after.GetDatabaseBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED ||
+		after.GetBlockingApp() != "" || after.GetBlockingRelease() != 0 {
 		t.Errorf("once Ghost upgrades, its server reads %v", after)
 	}
 }
@@ -138,7 +143,7 @@ func TestAServerAnOlderReleaseKeepsSaysWhichUpgradeSharesIt(t *testing.T) {
 func TestAServerWhoseUpgradeCantRunWhereItIsOffersNoUpgrade(t *testing.T) {
 	t.Parallel()
 	other := otherArch()
-	_, _, ghostsServer := ghostShares(t, func(raw []byte) []byte {
+	_, _, ghostsServer, f := ghostShares(t, func(raw []byte) []byte {
 		return []byte(strings.Replace(string(raw), "\ncompose: |", "\narchitectures:\n  - "+other+"\ncompose: |", 1))
 	})
 	var got *dockwellv1.CatalogNeedOption
@@ -151,7 +156,17 @@ func TestAServerWhoseUpgradeCantRunWhereItIsOffersNoUpgrade(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !strings.HasPrefix(got.GetWhy(), "Ghost's release 4 keeps it in its own install. Release 5 of 6.72.0 runs on "+other+" alone, and ") ||
+		got.GetDatabaseBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE ||
+		!slices.Equal(got.GetUpgradeArchitectures(), []string{other}) ||
+		got.GetBlockingApp() != "Ghost" || got.GetBlockingRelease() != 4 ||
 		got.GetUpgradeInstall() != "" || got.GetUpgradeRelease() != 0 || got.GetUpgradeApp() != "" {
 		t.Errorf("where Ghost's upgrade can't run where it is, its server reads %v", got)
+	}
+	hold := aMember(t, f)
+	hold(store.Grant{ProjectID: envProjectByName(t, f, "site"), Role: store.RoleDeveloper})
+	developer := ghostsServer()
+	if developer.GetDatabaseBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UPGRADE_ARCHITECTURE ||
+		len(developer.GetUpgradeArchitectures()) != 0 || strings.Contains(developer.GetWhy(), other) {
+		t.Errorf("a project developer's copy of the refusal reads %v", developer)
 	}
 }

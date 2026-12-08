@@ -59,6 +59,7 @@ func needOptions(e *catalogv1.Entry, ways map[string][]catalog.Way) []*dockwellv
 				o.Project, o.Environment, o.Service, o.ServiceId = c.Project, c.Environment, c.Service, c.ServiceID
 				o.SharedWith, o.Servers = c.SharedWith, c.ServerNames
 				o.BlockingCatalog = w.BlockingCatalog
+				o.DatabaseBlock, o.BlockingApp, o.BlockingRelease = w.DatabaseBlock, w.BlockingApp, w.BlockingRelease
 				o.OwnCatalogDatabase = c.OwnCatalogDatabase
 				o.KeepsApart = w.KeepsApart()
 				o.EndsApart, _ = w.EndsApart()

@@ -70,8 +70,9 @@ export function engineName(engine: Engine): string {
  * What a need takes, in one line of names and comparators, such as
  * "MySQL ≥8.0 · MariaDB ≥10.6": names and numbers read the same in every language.
  */
-export function takesLine(need: Need): string {
+export function takesLine(need: Need, engine?: Engine): string {
   return need.accepts
+    .filter((a) => engine === undefined || a.engine === engine)
     .map((a) => {
       const versions = a.versions.replaceAll(">=", "≥").replaceAll("<=", "≤").trim();
       return versions ? `${engineName(a.engine)} ${versions}` : engineName(a.engine);

@@ -236,6 +236,7 @@ func (h *Handler) GetCatalogEntry(ctx context.Context, req *connect.Request[dock
 			o.EndsApart = slices.DeleteFunc(o.EndsApart, func(p string) bool { return !seen[p] })
 			if ends > len(o.GetEndsApart()) && o.GetWhy() == "" {
 				o.Why = "Its apps keep to their own keys, and this one keeps no prefix: sharing it takes a role in each of their projects"
+				o.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_PROJECT_ROLES_REQUIRED
 			}
 		}
 	}

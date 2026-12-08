@@ -14,6 +14,7 @@ import (
 
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/compose"
 )
@@ -683,20 +684,22 @@ func TestASharedRedisNeedsAPasswordAndAUserName(t *testing.T) {
 		e.Needs = append(e.Needs, &catalogv1.Need{Name: "cache", Label: "Cache", Accepts: []*catalogv1.NeedAccept{{Engine: catalogv1.Engine_ENGINE_REDIS}}, Sets: sets})
 		return e
 	}
-	whys := func(e *catalogv1.Entry) map[string]string {
-		out := map[string]string{}
+	cacheWays := func(e *catalogv1.Entry) map[string]catalog.Way {
+		out := map[string]catalog.Way{}
 		for _, w := range catalog.WaysWith(e, lookupBuiltIn(t), []catalog.Candidate{base, open, six}, "srv_1")["cache"] {
-			out[w.Choice()] = w.Why
+			out[w.Choice()] = w
 		}
 		return out
 	}
-	user := whys(entry(&catalogv1.NeedSet{Name: "REDIS_USER", Part: catalogv1.Part_PART_USER}, &catalogv1.NeedSet{Name: "REDIS_PASSWORD", Part: catalogv1.Part_PART_PASSWORD}))
-	if user["service:data/production/cache"] != "" || !strings.Contains(user["service:data/production/open"], "Asks no one for a password") ||
-		!strings.Contains(user["service:data/production/six"], "6.2 or later") {
+	user := cacheWays(entry(&catalogv1.NeedSet{Name: "REDIS_USER", Part: catalogv1.Part_PART_USER}, &catalogv1.NeedSet{Name: "REDIS_PASSWORD", Part: catalogv1.Part_PART_PASSWORD}))
+	if user[base.Choice()].Why != "" || user[base.Choice()].DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED ||
+		!strings.Contains(user[open.Choice()].Why, "Asks no one for a password") || user[open.Choice()].DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PASSWORD ||
+		!strings.Contains(user[six.Choice()].Why, "6.2 or later") || user[six.Choice()].DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED {
 		t.Errorf("with a user name: %v", user)
 	}
-	alone := whys(entry(&catalogv1.NeedSet{Name: "REDIS_PASSWORD", Part: catalogv1.Part_PART_PASSWORD}))
-	if !strings.Contains(alone["service:data/production/cache"], "sends a password alone") {
+	alone := cacheWays(entry(&catalogv1.NeedSet{Name: "REDIS_PASSWORD", Part: catalogv1.Part_PART_PASSWORD}))
+	if !strings.Contains(alone[base.Choice()].Why, "sends a password alone") ||
+		alone[base.Choice()].DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_SENDS_NO_USER {
 		t.Errorf("with a password alone: %v", alone)
 	}
 
@@ -726,9 +729,13 @@ func TestASharedServer(t *testing.T) {
 	admin.Service, admin.ServiceID, admin.AdministeredBy = "nc-db", "svc_3", "Nextcloud"
 	elsewhere := good
 	elsewhere.Service, elsewhere.ServiceID, elsewhere.Servers = "far", "svc_4", []string{"srv_2"}
+	offline := good
+	offline.Service, offline.JoinsInPlace, offline.ServerNotConnected = "offline", false, true
+	behind := good
+	behind.Service, behind.JoinsInPlace = "behind", false
 	pg := good
 	pg.Service, pg.Engine = "pg", catalogv1.Engine_ENGINE_POSTGRESQL
-	ways := catalog.WaysWith(e, lookupBuiltIn(t), []catalog.Candidate{old, admin, good, elsewhere, pg}, "srv_1")["db"]
+	ways := catalog.WaysWith(e, lookupBuiltIn(t), []catalog.Candidate{old, admin, good, elsewhere, offline, behind, pg}, "srv_1")["db"]
 	var got []string
 	for _, w := range ways {
 		got = append(got, w.Choice()+" "+w.Why)
@@ -739,9 +746,26 @@ func TestASharedServer(t *testing.T) {
 		"service:data/production/old Runs MariaDB 10.5.29; WordPress takes 10.6 or later",
 		"service:data/production/nc-db Nextcloud signs in to it as its administrator",
 		"service:data/production/far Runs on another server",
+		"service:data/production/offline Its server isn't connected",
+		"service:data/production/behind Its server's agent needs updating first",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ways\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	wantBlocks := map[string]dockwellv1.CatalogDatabaseBlock{
+		old.Choice():       dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_INCOMPATIBLE_VERSION,
+		admin.Choice():     dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_EXTERNAL_ADMINISTRATOR,
+		elsewhere.Choice(): dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER,
+		offline.Choice():   dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED,
+		behind.Choice():    dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED,
+	}
+	for _, w := range ways {
+		if w.DatabaseBlock != wantBlocks[w.Choice()] {
+			t.Errorf("%s has structured reason %v, want %v", w.Choice(), w.DatabaseBlock, wantBlocks[w.Choice()])
+		}
+		if w.Choice() == admin.Choice() && w.BlockingApp != admin.AdministeredBy {
+			t.Errorf("%s has administrator %q, want %q", w.Choice(), w.BlockingApp, admin.AdministeredBy)
+		}
 	}
 	met, err := catalog.Meet(e, catalog.WaysWith(e, lookupBuiltIn(t), []catalog.Candidate{good}, "srv_1"), nil, nil)
 	if err != nil || met["db"].Shares() {

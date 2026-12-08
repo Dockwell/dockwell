@@ -121,7 +121,11 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 			for i := range p.servers {
 				s := &p.servers[i]
 				c.Servers, c.ServerNames = append(c.Servers, s.ID), append(c.ServerNames, s.Name)
-				if sess, ok := h.agents.Session(s.ID); !ok || !sess.Links() {
+				sess, connected := h.agents.Session(s.ID)
+				if !connected {
+					c.ServerNotConnected = true
+				}
+				if !connected || !sess.Links() {
 					c.JoinsInPlace = false
 				}
 			}

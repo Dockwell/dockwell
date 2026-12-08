@@ -739,6 +739,9 @@ type Way struct {
 	// BlockingCatalog is the catalog named by the reason for a single-service
 	// database that can't be shared while the catalog manages its upgrades.
 	BlockingCatalog string
+	DatabaseBlock   dockwellv1.CatalogDatabaseBlock
+	BlockingApp     string
+	BlockingRelease uint32
 	// From is the catalog entry a new one comes from, nil for the entry's own
 	// service, and FromCatalog the source it's in.
 	From        *catalogv1.Entry

@@ -15,6 +15,7 @@ import (
 
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/resource/link"
 )
 
@@ -45,8 +46,9 @@ type Candidate struct {
 	// Unprefixed says a Redis or Valkey's apps may read and change each other's data: a
 	// user on it that can sign in isn't one Dockwell made with a key prefix, or its
 	// default asks no password, or its users couldn't be read.
-	Unprefixed   bool
-	JoinsInPlace bool // every server it runs on has an agent that joins link networks in place
+	Unprefixed         bool
+	JoinsInPlace       bool // every server it runs on has an agent that joins link networks in place
+	ServerNotConnected bool // a server it runs on has no agent session
 	// PartOf names the app whose catalog install it's part of, as WordPress's own
 	// MariaDB is, where that app's upgrades would change it, and Pinnable says the
 	// plan that first shares it can pin it apart from the app, as the entry's own
@@ -115,42 +117,59 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		w := Way{Need: n, Engine: c.Engine, Version: c.Version, Existing: c}
 		switch {
 		case !usersOwn(c.Engine):
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_USERS_UNSUPPORTED
 			w.Why = fmt.Sprintf("Dockwell can't make an app its own user on %s yet", EngineName(c.Engine))
 		case c.Engine == catalogv1.Engine_ENGINE_REDIS && len(link.Numbers(c.Version)) > 0 && link.Numbers(c.Version)[0] < 6:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_SINGLE_PASSWORD
 			w.Why = fmt.Sprintf("Redis %s keeps one password, so an app can't have a user of its own on it", c.Version)
 		case c.Engine == catalogv1.Engine_ENGINE_REDIS && len(link.Numbers(c.Version)) > 1 && link.Numbers(c.Version)[0] == 6 && link.Numbers(c.Version)[1] < 2:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED
 			w.Why = fmt.Sprintf("Redis %s has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later", c.Version)
 		case c.Unguarded && keyValue(c.Engine):
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PASSWORD
 			w.Why = "Asks no one for a password, so every app on it is its administrator"
 		case c.Unguarded:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL
 			w.Why = "Runs without access control, so every app on it reaches every other's data"
 		case keyValue(c.Engine) && !sendsUser(n):
 			// One that sends no user name would sign in as the server's administrator.
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_SENDS_NO_USER
 			w.Why = app + " sends a password alone, so it would sign in as the server's administrator"
 		case len(link.Numbers(c.Version)) > 0 && !link.Takes(a.GetVersions(), c.Version):
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_INCOMPATIBLE_VERSION
 			w.Why = fmt.Sprintf("Runs %s %s; %s takes %s", EngineName(c.Engine), c.Version, app, versionWords(a.GetVersions()))
 		case c.AdministeredBy != "":
+			w.DatabaseBlock, w.BlockingApp = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_EXTERNAL_ADMINISTRATOR, c.AdministeredBy
 			w.Why = c.AdministeredBy + " signs in to it as its administrator"
 		case c.PartOf != "" && !c.Pinnable:
 			// One its install's release keeps in its own file can be shared once that
 			// install upgrades to a release whose need it meets: the row says so, with the
 			// upgrade, rather than leaving a person nowhere to go.
 			if upgrade, name := upgradeShares(c, lookup); upgrade > 0 {
+				w.DatabaseBlock, w.BlockingApp, w.BlockingRelease = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWNED_BY_INSTALL, name, c.PartOfRelease
 				w.Why = fmt.Sprintf("%s's release %d keeps it in its own install", name, c.PartOfRelease)
 				w.UpgradeRelease, w.UpgradeApp = upgrade, name
 				break
 			}
 			if c.SingleServiceCatalog != "" {
+				w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_THIRD_PARTY_CATALOG
 				w.BlockingCatalog = c.SingleServiceCatalog
 				w.Why = fmt.Sprintf("Upgrades from the catalog %s can change this database", w.BlockingCatalog)
 				break
 			}
+			w.DatabaseBlock, w.BlockingApp = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWNED_BY_INSTALL, c.PartOf
 			w.Why = fmt.Sprintf("Part of %s's install, whose upgrades would change it", c.PartOf)
 		case len(c.Servers) != 1:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MULTIPLE_SERVERS
 			w.Why = "Runs on more than one server"
 		case on != "" && c.Servers[0] != on:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER
 			w.Why = "Runs on another server"
+		case c.ServerNotConnected:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_SERVER_NOT_CONNECTED
+			w.Why = "Its server isn't connected"
 		case !c.JoinsInPlace:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED
 			w.Why = "Its server's agent needs updating first"
 		}
 		if w.Why == "" {
