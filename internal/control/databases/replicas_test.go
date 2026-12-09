@@ -611,6 +611,68 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 	})
 }
 
+func TestCachePromotionChecksReadersLeftOnAnotherServer(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := newReplicaFixture(t, backend)
+		p := fixtureReplica()
+		p.Engine, p.Port, p.Image = spec.ReplicaEngine_REPLICA_ENGINE_REDIS, 6379, "redis:8"
+		db := &placed{ref: resource.Ref{Kind: "service", Scope: replicaEnv, Name: "db"}, spec: &spec.Service{
+			Runs: &spec.Service_App{App: &spec.Container{Image: p.GetImage()}},
+		}}
+		f.save(t, "project", "", "shop", "prj_fixture", &spec.Project{}, "")
+		f.save(t, "environment", "prj_fixture", "production", replicaEnv, &spec.Environment{}, "")
+		f.save(t, "variable", replicaEnv, "DB_HOST", "var_host", &spec.Variable{Value: "db"}, "")
+		f.save(t, "service", replicaEnv, "reader", "svc_reader", &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx"}}}, p.GetPrimaryServer(),
+			store.Use{Kind: "variable", Name: "DB_HOST"})
+		for _, tc := range []struct {
+			name, user string
+			command    []string
+			want       map[string]string
+		}{
+			{name: "default user", want: map[string]string{
+				"promotion_cache_admin_password": "administrator password for db across each server's bridge in clear text. The promotion can go ahead",
+				"promotion_cache_agent":          "can't end sessions",
+			}},
+			{name: "named user", user: "reader", want: map[string]string{
+				"cache_link_password": "clear text", "promotion_cache_agent": "can't end sessions",
+			}},
+			{name: "cluster mode", user: "reader", command: []string{"--cluster-enabled", "yes"}, want: map[string]string{
+				"promotion_cache_topology": "uses cluster discovery", "cache_link_password": "clear text",
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db.spec.GetApp().Command = tc.command
+				f.save(t, "link", replicaEnv, "client", "lnk_client", &spec.Link{
+					Service: "db", Engine: spec.LinkEngine_LINK_ENGINE_REDIS, User: tc.user,
+					Sets: []*spec.LinkSet{{Name: "DB_HOST", Part: spec.LinkPart_LINK_PART_HOST}},
+				}, "")
+				if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+					edits, notes, err := f.repointReplicaLinks(t.Context(), tx, db, p, "10.112.0.62")
+					if err != nil || len(edits) == 0 {
+						t.Fatalf("promoting the cache away from its reader: %v, edits %v", err, edits)
+					}
+					for reason, message := range tc.want {
+						if !slices.ContainsFunc(notes, func(n revision.Note) bool {
+							return n.Reason == reason && strings.Contains(n.Message, message)
+						}) {
+							t.Errorf("promotion is missing %s (%q): %+v", reason, message, notes)
+						}
+					}
+					for _, n := range notes {
+						if n.Reason == "promotion_cache_admin_password" &&
+							!slices.Equal(n.Names, []string{"reader", "svc_reader", replicaEnv, "db", p.GetServer(), p.GetServer()}) {
+							t.Errorf("the warning has no reader and destination for its placement action: %+v", n)
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	})
+}
+
 func TestAdditionalReplicaEnginesReviewTheirSeedAndFencing(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		for _, engine := range []struct {
@@ -961,11 +1023,14 @@ func TestCacheReplicaLinkKeepsTheAppPrefixAndOwnPassword(t *testing.T) {
 				Service: "db", Shared: true, KeyPrefix: name + ":", Password: "PASSWORD_" + strings.ToUpper(name),
 			}, placement.GetPrimaryServer())
 		}
-		app := &appEnv{id: replicaEnv, services: map[string]*spec.Service{
-			"a": {Secrets: map[string]string{"CACHE_PASSWORD": "PASSWORD_A"}, Variables: map[string]string{"KEY_PREFIX": "CACHE_PREFIX"}},
-			"b": {Secrets: map[string]string{"CACHE_PASSWORD": "PASSWORD_B"}},
-			"c": {},
-		}, secrets: map[string]*spec.Secret{"CACHE_URL": {}}, variables: map[string]bool{"CACHE_PREFIX": true}}
+		app := &appEnv{
+			id: replicaEnv, services: map[string]*spec.Service{
+				"a": {Secrets: map[string]string{"CACHE_PASSWORD": "PASSWORD_A"}, Variables: map[string]string{"KEY_PREFIX": "CACHE_PREFIX"}},
+				"b": {Secrets: map[string]string{"CACHE_PASSWORD": "PASSWORD_B"}},
+				"c": {},
+			}, secrets: map[string]*spec.Secret{"CACHE_URL": {}}, variables: map[string]bool{"CACHE_PREFIX": true},
+			servers: []string{placement.GetPrimaryServer()},
+		}
 		c := catalog.Candidate{EnvironmentID: replicaEnv, Service: "db"}
 		f.save(t, string(linkKind), replicaEnv, "primary", "lnk_primary", &spec.Link{
 			Service: "db", User: "a", Sets: []*spec.LinkSet{{Name: "CACHE_PREFIX", Part: spec.LinkPart_LINK_PART_KEY_PREFIX}},
@@ -989,6 +1054,11 @@ func TestCacheReplicaLinkKeepsTheAppPrefixAndOwnPassword(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(plan.notes, func(n revision.Note) bool {
+				return n.Reason == "cache_link_password" && n.Ref == db.ref && strings.Contains(n.Message, "clear text")
+			}) {
+				t.Fatalf("the remote replica link didn't disclose the cache password: %+v", plan.notes)
 			}
 			var user *spec.DatabaseUser
 			var secret string

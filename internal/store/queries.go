@@ -126,6 +126,47 @@ func (t *Tx) KeepMongoTopology(ctx context.Context, service string, topology Mon
 	return t.PutSetting(ctx, "database.mongo_topology."+service, v)
 }
 
+// RedisVersion is the last successful INFO version for a managed image.
+type RedisVersion struct {
+	Image, Version string
+	ReadAt         time.Time
+}
+
+func (t *Tx) redisVersion(ctx context.Context, service string) (RedisVersion, error) {
+	var r RedisVersion
+	v, err := t.GetSetting(ctx, "database.redis_version."+service)
+	if err != nil {
+		return r, err
+	}
+	err = json.Unmarshal(v, &r)
+	return r, err
+}
+
+// RedisImageVersion returns the observed version only for the image that was read.
+func (t *Tx) RedisImageVersion(ctx context.Context, service, image string) string {
+	r, err := t.redisVersion(ctx, service)
+	if err != nil || r.Image != image {
+		return ""
+	}
+	return r.Version
+}
+
+// KeepRedisVersion rejects an older reading that returned after a newer one.
+func (t *Tx) KeepRedisVersion(ctx context.Context, service string, r RedisVersion) error {
+	previous, err := t.redisVersion(ctx, service)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if !r.ReadAt.After(previous.ReadAt) {
+		return nil
+	}
+	v, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return t.PutSetting(ctx, "database.redis_version."+service, v)
+}
+
 // PostgresReplicaJobs returns the durable, non-secret operations awaiting an agent.
 func (t *Tx) PostgresReplicaJobs(ctx context.Context) (map[string][]byte, error) {
 	rows, err := t.query(ctx, "SELECT key, value FROM settings WHERE key LIKE 'postgres.replica.job.%'")

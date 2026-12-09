@@ -80,6 +80,7 @@ func (l Link) SameEnvironment() bool { return l.AppEnvironment == l.DatabaseEnvi
 // Carried says the agents hold port paths or reader checks for this link.
 func (l Link) Carried() bool {
 	return !l.Unreadable && database.LinkCarriesAcross(l.Engine) && l.Across() && l.Address != "" && len(l.Readers) > 0 &&
+		(!database.CacheLink(l.Engine) || l.PrivateName != "") &&
 		(!l.SameEnvironment() || database.LinkChecksInEnvironment(l.Engine))
 }
 
@@ -152,7 +153,9 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 		}
 		if svc, ok := msg.(*resourcev1.Service); ok {
 			cmd = svc.GetApp().GetCommand()
-			if link.Engine != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || database.MongoStandaloneCommand(cmd) {
+			if (link.Engine != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || database.MongoStandaloneCommand(cmd)) &&
+				database.CacheLinkProblem(link.Engine, svc.GetApp()) == "" &&
+				(link.Engine != resourcev1.LinkEngine_LINK_ENGINE_REDIS || database.RedisLinkVersionAt(ctx, tx, db.ID, svc.GetApp().GetImage())) {
 				link.Address = svc.GetApp().GetPostgresPrimaryAddress()
 			}
 		}

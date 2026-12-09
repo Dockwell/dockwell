@@ -35,9 +35,11 @@ import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../se
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
+import { RefLink } from "../shell/RefLink";
 import { When } from "../shell/When";
 import { useScheduleWords } from "../updates/scheduleWords";
 import { gitHookResumeEffect } from "./GitHookReview";
+import { PlaceCacheReader } from "./PlaceCacheReader";
 import {
   asGoodAsRoot,
   changing,
@@ -1745,6 +1747,55 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`${app} on ${server} has no working path to ${target}, so it loses ${database}`,
         };
       }
+      case "promotion_cache_admin_password": {
+        const [reader = "", readerId = "", environment = "", cache = "", target = "", targetId = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: (
+            <Trans>
+              <RefLink kind="app" id={readerId} look="plain">
+                {reader}
+              </RefLink>{" "}
+              will send the administrator password for {cache} across each server's bridge in clear text
+            </Trans>
+          ),
+          detail: (
+            <>
+              <Trans>The promotion can go ahead. Give the app its own cache user or move it beside the cache.</Trans>{" "}
+              {!applied && <PlaceCacheReader {...{ reader, readerId, environment, cache, target, targetId }} />}
+            </>
+          ),
+        };
+      }
+      case "promotion_cache_topology": {
+        const [cache = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`The promoted ${cache} may be unreachable to apps on other servers`,
+          detail: t`For connections across servers, use a supported standalone Redis or Valkey.`,
+          more: note.message,
+        };
+      }
+      case "promotion_cache_agent": {
+        const [target = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`The agent on ${target} can't end sessions when it rotates a cache password`,
+          detail: t`Update the agent so it can disconnect sessions that used the old password.`,
+        };
+      }
+      case "promotion_cache_scope": {
+        const [cache = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`A remote app in another environment uses a login without its own key prefix on ${cache}`,
+          detail: t`Reconnect the app with its own prefixed cache user or run it beside the cache.`,
+        };
+      }
       case "drain_no_path":
         return {
           key,
@@ -1758,13 +1809,29 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           more: note.message,
         };
       case "drain_beside":
-        // A replica stays beside a database only its own server reaches (ADR 0134).
+        // The scheduler says why a replica needs to stay beside its database (ADR 0134).
         return {
           key,
           amber: true,
-          title: t`Some replicas stay beside the database they read, as no other server can reach it`,
+          title: t`Some replicas stay beside the database they read`,
           more: note.message,
         };
+      case "cache_link_password":
+        return {
+          key,
+          amber: true,
+          title: t`The app's cache password crosses each server's bridge in clear text`,
+          detail: t`WireGuard encrypts it between servers.`,
+        };
+      case "cache_admin_link_password": {
+        const [cache = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`The administrator password for ${cache} crosses each server's bridge in clear text`,
+          detail: t`WireGuard encrypts it between servers.`,
+        };
+      }
       case "clickhouse_link_password":
         return {
           key,
@@ -1862,6 +1929,21 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                 : {}),
             }
           : { key, title: t`Removing ${server} cuts the link of ${apps} on it to ${database}, whose path closes` };
+      }
+      case "cache_admin_password_stays": {
+        const [server = "", database = "", databaseId = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`${server} may have held the administrator password for ${database}`,
+          detail: databaseId ? (
+            <Link to="/databases/$serviceId" params={{ serviceId: databaseId }} hash="connect">
+              <Trans>Change password</Trans>
+            </Link>
+          ) : (
+            t`Change it from the database page.`
+          ),
+        };
       }
       case "link_set_once": {
         const [apps = "", database = ""] = note.names;

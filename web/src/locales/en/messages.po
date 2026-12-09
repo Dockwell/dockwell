@@ -2508,6 +2508,9 @@ msgstr "Run {name} on a schedule"
 msgid "Run {name} on {language} {version}, from {source}"
 msgstr "Run {name} on {language} {version}, from {source}"
 
+msgid "Run {reader} on {target} so it can reach {cache} on the same server after the cache moves"
+msgstr "Run {reader} on {target} so it can reach {cache} on the same server after the cache moves"
+
 msgctxt "a kind of resource, in a change's title"
 msgid "SSH settings"
 msgstr "SSH settings"
@@ -8423,6 +8426,9 @@ msgstr "{0} of <0>{domain}</0>"
 msgid "{taking} of {total} taking traffic"
 msgstr "{taking} of {total} taking traffic"
 
+msgid "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
+msgstr "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
+
 msgid "Can't place {asking} replicas"
 msgstr "Can't place {asking} replicas"
 
@@ -8473,6 +8479,9 @@ msgstr "No other server can take {0} now, so it can't move. Each server below sa
 msgid "No server it may run on takes one."
 msgstr "No server it may run on takes one."
 
+msgid "Open database replicas"
+msgstr "Open database replicas"
+
 msgid "Open servers"
 msgstr "Open servers"
 
@@ -8505,6 +8514,9 @@ msgstr "Review move"
 
 msgid "Servers matching"
 msgstr "Servers matching"
+
+msgid "This move copies the cache data. Its managed users stay on the source server."
+msgstr "This move copies the cache data. Its managed users stay on the source server."
 
 msgid "Use {fits}"
 msgstr "Use {fits}"
@@ -11830,6 +11842,9 @@ msgstr "Type the app's domain, or install it on the server alone."
 msgid "<0>{path}</0>, read-only"
 msgstr "<0>{path}</0>, read-only"
 
+msgid "A cross-server cache link needs a standalone instance with a known port"
+msgstr "A cross-server cache link needs a standalone instance with a known port"
+
 msgid "A project named {name} is here already"
 msgstr "A project named {name} is here already"
 
@@ -11867,6 +11882,9 @@ msgstr "Change {what}"
 
 msgid "Check Dockwell's own catalog"
 msgstr "Check Dockwell's own catalog"
+
+msgid "Choose a cache with a confirmed Redis version of 6.2 or later"
+msgstr "Choose a cache with a confirmed Redis version of 6.2 or later"
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "Choose its {unmetWord} to review the plan"
@@ -11975,6 +11993,9 @@ msgstr "On {to} · {low} to {high} ms from {count} servers"
 msgid "Open private network"
 msgstr "Open private network"
 
+msgid "Open server updates"
+msgstr "Open server updates"
+
 msgid "Open {app}"
 msgstr "Open {app}"
 
@@ -11996,16 +12017,17 @@ msgstr "Public"
 msgid "Reading the sources"
 msgstr "Reading the sources"
 
-msgid "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
-msgstr "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
+msgid "Redis {version} can't limit apps to their own channels. Upgrade to Redis 6.2 or later."
+msgstr "Redis {version} can't limit apps to their own channels. Upgrade to Redis 6.2 or later."
 
-msgid "Redis {version} keeps one password, so an app can't have a user of its own on it"
-msgstr "Redis {version} keeps one password, so an app can't have a user of its own on it"
+msgid "Redis {version} keeps one password. Upgrade to Redis 6.2 or later so each app can have its own user."
+msgstr "Redis {version} keeps one password. Upgrade to Redis 6.2 or later so each app can have its own user."
 
 #. placeholder {0}: inSentence(words.restart(restartOf(part)))
 msgid "Restarts {0}"
 msgstr "Restarts {0}"
 
+#. placeholder {0}: across.toServer
 #. placeholder {0}: far.toServer
 msgid "Run on {0}"
 msgstr "Run on {0}"
@@ -12059,13 +12081,19 @@ msgstr "Show {label}"
 msgid "Such as 512M or 2G."
 msgstr "Such as 512M or 2G."
 
+#. placeholder {0}: (r.ports.length ? r.ports : [db.port]).join(", ")
 #. placeholder {0}: option.databasePorts.join(", ")
-#. placeholder {0}: r.ports.join(", ")
 msgid "TCP {0}"
 msgstr "TCP {0}"
 
 msgid "Take away the space at its start or end."
 msgstr "Take away the space at its start or end."
+
+msgid "The agent on {to} can't end cache sessions after a password change"
+msgstr "The agent on {to} can't end cache sessions after a password change"
+
+msgid "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
+msgstr "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
 
 msgid "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 msgstr "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
@@ -14309,6 +14337,12 @@ msgstr "What {name} ran keeps running, and nothing of {name} is deleted"
 msgid "{stays} keeps serving the domains of what was taken on"
 msgstr "{stays} keeps serving the domains of what was taken on"
 
+msgid "Checking placement for {reader}"
+msgstr "Checking placement for {reader}"
+
+msgid "Review moving {reader} to {target}"
+msgstr "Review moving {reader} to {target}"
+
 msgid "About {span} down, and up to {bound} until healthy"
 msgstr "About {span} down, and up to {bound} until healthy"
 
@@ -15468,11 +15502,17 @@ msgstr "<0>{path}</0> gives it control of Docker on the server, the same as root
 msgid "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 msgstr "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 
+msgid "<0>{reader}</0> will send the administrator password for {cache} across each server's bridge in clear text"
+msgstr "<0>{reader}</0> will send the administrator password for {cache} across each server's bridge in clear text"
+
 msgid "A lost server can still serve direct traffic"
 msgstr "A lost server can still serve direct traffic"
 
 msgid "A native backup runs before the ClickHouse upgrade"
 msgstr "A native backup runs before the ClickHouse upgrade"
+
+msgid "A remote app in another environment uses a login without its own key prefix on {cache}"
+msgstr "A remote app in another environment uses a login without its own key prefix on {cache}"
 
 msgid "A request answered 404, which says nothing of a login."
 msgstr "A request answered 404, which says nothing of a login."
@@ -15634,11 +15674,17 @@ msgstr "Change Docker daemon settings on {server}"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 
+msgid "Change it from the database page."
+msgstr "Change it from the database page."
+
 msgid "Change it in {apps} first, then <0>in its secret</0>."
 msgstr "Change it in {apps} first, then <0>in its secret</0>."
 
 msgid "Change it in {apps} first, then in its secret."
 msgstr "Change it in {apps} first, then in its secret."
+
+msgid "Change password"
+msgstr "Change password"
 
 msgid "Changed outside Dockwell"
 msgstr "Changed outside Dockwell"
@@ -15786,6 +15832,9 @@ msgstr "Firewall edits on {server} that widen access run first to keep the serve
 
 msgid "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 msgstr "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
+
+msgid "For connections across servers, use a supported standalone Redis or Valkey."
+msgstr "For connections across servers, use a supported standalone Redis or Valkey."
 
 msgid "For {what}."
 msgstr "For {what}."
@@ -16109,6 +16158,9 @@ msgstr "Read it for the rest before you pass one a secret."
 msgid "Reboot may wait until the next day"
 msgstr "Reboot may wait until the next day"
 
+msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
+msgstr "Reconnect the app with its own prefixed cache user or run it beside the cache."
+
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "Recovery waits for the control plane to reach the same bound"
 
@@ -16180,8 +16232,8 @@ msgstr "Select {server} for future relay paths"
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
 
-msgid "Some replicas stay beside the database they read, as no other server can reach it"
-msgstr "Some replicas stay beside the database they read, as no other server can reach it"
+msgid "Some replicas stay beside the database they read"
+msgstr "Some replicas stay beside the database they read"
 
 msgid "Some replicas stay, as no other server has a private path to their database"
 msgstr "Some replicas stay, as no other server has a private path to their database"
@@ -16227,6 +16279,15 @@ msgstr "That takes away some of what Docker confines a container in."
 
 msgid "That's what the server kept on {taken}, {size}."
 msgstr "That's what the server kept on {taken}, {size}."
+
+msgid "The administrator password for {cache} crosses each server's bridge in clear text"
+msgstr "The administrator password for {cache} crosses each server's bridge in clear text"
+
+msgid "The agent on {target} can't end sessions when it rotates a cache password"
+msgstr "The agent on {target} can't end sessions when it rotates a cache password"
+
+msgid "The app's cache password crosses each server's bridge in clear text"
+msgstr "The app's cache password crosses each server's bridge in clear text"
 
 msgid "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
 msgstr "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
@@ -16275,6 +16336,12 @@ msgstr "The old version may not read its data"
 
 msgid "The private network is off on them."
 msgstr "The private network is off on them."
+
+msgid "The promoted {cache} may be unreachable to apps on other servers"
+msgstr "The promoted {cache} may be unreachable to apps on other servers"
+
+msgid "The promotion can go ahead. Give the app its own cache user or move it beside the cache."
+msgstr "The promotion can go ahead. Give the app its own cache user or move it beside the cache."
 
 msgid "The registry can accept another write between the final check and publication."
 msgstr "The registry can accept another write between the final check and publication."
@@ -16407,6 +16474,9 @@ msgstr "Unpauses on every placed server"
 
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "Update links and restart {apps} after the service starts on its destination"
+
+msgid "Update the agent so it can disconnect sessions that used the old password."
+msgstr "Update the agent so it can disconnect sessions that used the old password."
 
 msgid "Updates can run soon after applying"
 msgstr "Updates can run soon after applying"
@@ -16897,6 +16967,9 @@ msgstr "{server} is offline, so what it kept of {name} stays on its disk until i
 
 msgid "{server} is waiting for its agent · added when it connects"
 msgstr "{server} is waiting for its agent · added when it connects"
+
+msgid "{server} may have held the administrator password for {database}"
+msgstr "{server} may have held the administrator password for {database}"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
@@ -18876,9 +18949,6 @@ msgstr "Can do anything"
 msgid "Can't reach the database"
 msgstr "Can't reach the database"
 
-msgid "Change password"
-msgstr "Change password"
-
 msgid "ClickHouse logs can fill its disk"
 msgstr "ClickHouse logs can fill its disk"
 
@@ -19549,8 +19619,8 @@ msgstr "Off until you apply its plan"
 msgid "Off. An admin can turn it on"
 msgstr "Off. An admin can turn it on"
 
-msgid "Off. Only apps on {where} reach it"
-msgstr "Off. Only apps on {where} reach it"
+msgid "Off. Private connections still work"
+msgstr "Off. Private connections still work"
 
 msgid "On port {port}, from {list}"
 msgstr "On port {port}, from {list}"
@@ -26739,6 +26809,9 @@ msgstr "Review options"
 msgid "Rotate WireGuard key"
 msgstr "Rotate WireGuard key"
 
+msgid "Round trip <0>{delay}</0>"
+msgstr "Round trip <0>{delay}</0>"
+
 msgctxt "private network state"
 msgid "Running"
 msgstr "Running"
@@ -28908,6 +28981,9 @@ msgstr "away from {database}, and the agent on {server} can't keep a port path"
 
 msgid "away from {database}, whose address {server} hasn't reported yet"
 msgstr "away from {database}, whose address {server} hasn't reported yet"
+
+msgid "away from {database}, whose cache link can't be placed here"
+msgstr "away from {database}, whose cache link can't be placed here"
 
 msgid "cordoned"
 msgstr "cordoned"

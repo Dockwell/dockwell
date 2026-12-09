@@ -500,6 +500,10 @@ func New(cfg Config) (*Server, error) {
 				session, ok := cfg.Agents.Session(server)
 				return !ok || session.SameEnvironmentPortChecks()
 			})
+			cfg.Changes.SetCacheSessionRevocation(func(server string) bool {
+				session, ok := cfg.Agents.Session(server)
+				return !ok || session.CacheSessionRevocation()
+			})
 			cfg.Changes.SetMeshAddress(func(server, env, service string) string {
 				if o := cfg.mesh.Observed(server, env, service); o.GetServing() {
 					return o.GetAddress()

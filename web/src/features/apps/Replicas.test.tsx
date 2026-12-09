@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Code, ConnectError } from "@connectrpc/connect";
 import type {
   GetServicePlacementRequest,
   RelocateServiceRequest,
@@ -11,7 +12,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { anApp, places, SERVER } from "../../test/apps";
+import { anApp, ENV, places, SERVER } from "../../test/apps";
+import { webPlanned } from "../../test/changes";
 import { type Api, feed, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 
@@ -103,6 +105,70 @@ describe("an app's replicas", () => {
     await user.click(review);
     await waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0]).toMatchObject({ id: web.id, targetServerId: "srv_2" });
+  });
+
+  async function reviewRefusedCacheMove(reason: string, details: Record<string, string> = {}) {
+    const user = userEvent.setup();
+    const placements: ScaleServiceRequest[] = [];
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: (req) => ({ ...placement(req), canMoveData: true }),
+          relocateService: () => {
+            throw new ConnectError("The cache cannot move", Code.FailedPrecondition, {
+              "Dockwell-Error": reason,
+              ...details,
+            });
+          },
+          scaleService: (req) => {
+            placements.push(req);
+            return { change: webPlanned() };
+          },
+        },
+        hz1,
+        hz2,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    await user.click(await within(panel).findByRole("button", { name: /^Move$/ }));
+    await user.selectOptions(within(panel).getByRole("combobox", { name: "Destination server" }), "srv_2");
+    await user.click(within(panel).getByRole("button", { name: "Review move" }));
+    return { user, placements };
+  }
+
+  it("opens database replicas when a volume move would leave managed cache users behind", async () => {
+    await reviewRefusedCacheMove("fleet_move_cache_users");
+    expect(await screen.findByRole("link", { name: "Open database replicas" })).toHaveAttribute(
+      "href",
+      "/databases/svc_web#replicas",
+    );
+    expect(
+      screen.getByText("This move copies the cache data. Its managed users stay on the source server."),
+    ).toBeVisible();
+  });
+
+  it("offers to review moving the cache's default-user reader first", async () => {
+    const { user, placements } = await reviewRefusedCacheMove("fleet_move_cache_default_user", {
+      "Dockwell-Reader": "reader",
+      "Dockwell-Reader-Id": "svc_reader",
+      "Dockwell-Environment": ENV,
+      "Dockwell-Target": "hz-2",
+      "Dockwell-Target-Id": "srv_2",
+      "Dockwell-Cache": "web",
+    });
+    const action = await screen.findByRole("button", { name: "Review moving reader to hz-2" });
+    expect(screen.getByRole("link", { name: "reader" })).toHaveAttribute("href", "/apps/svc_reader");
+    await user.click(action);
+    await waitFor(() =>
+      expect(placements).toMatchObject([
+        {
+          id: "svc_reader",
+          serverIds: ["srv_2"],
+          summary: "Run reader on hz-2 so it can reach web on the same server after the cache moves",
+        },
+      ]),
+    );
   });
 
   // A way here to move it, as a plan note's Move shared-db, opens Move once, and leaves the address as it was

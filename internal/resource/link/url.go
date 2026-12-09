@@ -32,6 +32,12 @@ func URLHostNames(text string) []string {
 		}
 		return URLHostNames(text[start : start+end])
 	case pdoScheme.MatchString(text) || strings.Contains(text, "="):
+		// StackExchange.Redis puts the endpoint before its comma-separated
+		// options. Once options start, none of their values can supply a host.
+		if endpoint, options, ok := strings.Cut(text, ","); ok &&
+			!strings.ContainsAny(endpoint, "= \t\r\n;/") && strings.Contains(options, "=") {
+			return URLHostNames(endpoint)
+		}
 		var names []string
 		for _, host := range connectionHosts(text) {
 			for _, match := range urlValuePlaceholder.FindAllStringSubmatch(host, -1) {

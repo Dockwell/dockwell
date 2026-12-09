@@ -474,6 +474,8 @@ message Hello {
   bool port_paths = 680;
   // Checks database links on an environment’s own network without opening a path.
   bool same_environment_port_checks = 681;
+  // Rotating a Redis or Valkey app user's password can also end its sessions.
+  bool cache_session_revocation = 682;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;

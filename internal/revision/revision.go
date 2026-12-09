@@ -172,6 +172,7 @@ type Engine struct {
 	// 0134); nil reads as every agent does.
 	keepsPortPaths            func(server string) bool
 	sameEnvironmentPortChecks func(server string) bool
+	cacheSessionRevocation    func(server string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -374,6 +375,9 @@ type Edit struct {
 	DockerLoggingTarget *DockerLoggingTarget
 	Ref                 resource.Ref
 	Spec                proto.Message
+
+	// endsDatabaseSessions is set by the compromise plan for its password edit.
+	endsDatabaseSessions bool
 	// Unholds says the edit may lift a catalog install's hold, as an applied
 	// OpenCatalogInstall does, which no other write of its pin may (ADR 0105).
 	Unholds bool
@@ -1184,8 +1188,9 @@ type item struct {
 	// apart says why a link this change gives its database's private name takes
 	// it: a reader the change puts on a server its database doesn't run on (ADR
 	// 0134).
-	apart     *linkApart
-	partAgain []linkApart
+	apart         *linkApart
+	partAgain     []linkApart
+	cacheLinkEdit Note
 	// together says why a link network joins the change: a reader it puts beside
 	// its database (ADR 0134).
 	together *linkTogether
@@ -2418,6 +2423,9 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 					return err
 				}
 				it.spec = proto.Clone(ed.Spec)
+				if user, ok := it.spec.(*resourcev1.DatabaseUser); ok {
+					user.EndsSessions = ed.endsDatabaseSessions
+				}
 				registryPushOnly := false
 				if login, ok := it.spec.(*resourcev1.RegistryLogin); ok && login.AllowPush != nil &&
 					proto.Equal(login, &resourcev1.RegistryLogin{AllowPush: login.AllowPush}) {
@@ -5416,12 +5424,31 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 		// Two plans can each see a ClickHouse service without a link. Check
 		// again while committing so only one can give an app its administrator.
+		// A cache's reader may also have moved since the link edit was planned.
+		reviewed := plan.Notes
+		if asked != nil && asked.plan != nil {
+			reviewed = asked.plan.Notes
+		}
 		for i := range items {
 			it := &items[i]
 			link, ok := it.spec.(*resourcev1.Link)
-			if ok && link.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+			if !ok {
+				continue
+			}
+			if link.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
 				if err := e.checkLinkUser(ctx, tx.Tx, items, it, link); err != nil {
 					return err
+				}
+			}
+			if !rollback {
+				note, err := e.cacheLinkEditNote(ctx, tx.Tx, items, it, link)
+				if err != nil {
+					return err
+				}
+				if note.Reason != "" && !slices.ContainsFunc(reviewed, func(n Note) bool {
+					return n.Reason == note.Reason && n.Ref == note.Ref
+				}) {
+					return fault.New(ErrPlanChanged, "%s now has a reader on another server. Review a new plan for the cache password", note.Ref.Name)
 				}
 			}
 		}
@@ -7931,6 +7958,15 @@ func (e *Engine) SetSameEnvironmentPortChecks(fn func(server string) bool) {
 
 func (e *Engine) checksPortsInEnvironment(server string) bool {
 	return e.sameEnvironmentPortChecks == nil || e.sameEnvironmentPortChecks(server)
+}
+
+// SetCacheSessionRevocation supplies support for ending cache sessions on the database's server.
+func (e *Engine) SetCacheSessionRevocation(fn func(server string) bool) {
+	e.cacheSessionRevocation = fn
+}
+
+func (e *Engine) revokesCacheSessions(server string) bool {
+	return e.cacheSessionRevocation == nil || e.cacheSessionRevocation(server)
 }
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.

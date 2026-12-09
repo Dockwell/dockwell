@@ -149,10 +149,10 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 			w.Why = fmt.Sprintf("Dockwell can't make an app its own user on %s yet", EngineName(c.Engine))
 		case c.Engine == catalogv1.Engine_ENGINE_REDIS && len(link.Numbers(c.Version)) > 0 && link.Numbers(c.Version)[0] < 6:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_SINGLE_PASSWORD
-			w.Why = fmt.Sprintf("Redis %s keeps one password, so an app can't have a user of its own on it", c.Version)
+			w.Why = fmt.Sprintf("Redis %s keeps one password, so an app can't have its own user. Upgrade to Redis 6.2 or later, or choose another cache", c.Version)
 		case c.Engine == catalogv1.Engine_ENGINE_REDIS && len(link.Numbers(c.Version)) > 1 && link.Numbers(c.Version)[0] == 6 && link.Numbers(c.Version)[1] < 2:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED
-			w.Why = fmt.Sprintf("Redis %s has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later", c.Version)
+			w.Why = fmt.Sprintf("Redis %s has no rules for channels, so its apps would read each other's messages. Upgrade to Redis 6.2 or later, or choose another cache", c.Version)
 		case c.Unguarded && keyValue(c.Engine):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PASSWORD
 			w.Why = "Asks no one for a password, so every app on it is its administrator"
@@ -196,13 +196,10 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		case on != "" && c.Servers[0] != on && (!CarriesAcross(c.Engine) || c.Across == nil):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER
 			w.Why = "Runs on another server"
-		case on != "" && c.Servers[0] != on && c.Engine == catalogv1.Engine_ENGINE_MONGODB && UsesMongoSRV(n):
-			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV
-			w.Why = MongoSRVLink
-		case on != "" && c.Servers[0] != on && !HasManagedEndpoint(n):
-			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
-			w.Why = "Set a host, address or URL with a managed host before connecting across servers"
 		case on != "" && c.Servers[0] != on:
+			if w.DatabaseBlock, w.Why = RemoteDatabaseBlock(n, c.Engine); w.Why != "" {
+				break
+			}
 			// The app reaches it by its private name, over a port path to its readers
 			// alone (ADR 0134).
 			across := c.Across(app, []string{on}, "")
@@ -226,6 +223,24 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		}
 	}
 	return append(usable, not...)
+}
+
+// RemoteDatabaseBlock checks whether a need can use one managed private endpoint.
+func RemoteDatabaseBlock(n *catalogv1.Need, engine catalogv1.Engine) (dockwellv1.CatalogDatabaseBlock, string) {
+	switch {
+	case engine == catalogv1.Engine_ENGINE_MONGODB && UsesMongoSRV(n):
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV, MongoSRVLink
+	case KeyValue(engine) && slices.ContainsFunc(n.GetSets(), func(s *catalogv1.NeedSet) bool {
+		return s.GetPart() == catalogv1.Part_PART_URL && dbengine.CacheDiscoveryURL(s.GetTemplate())
+	}):
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY, dbengine.CacheStandaloneLink
+	case !HasManagedEndpoint(n):
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT, "Set a host, address or URL with a managed host before connecting across servers"
+	case KeyValue(engine) && !keepsPrefix(n):
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX, dbengine.CacheKeyPrefixLink
+	default:
+		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED, ""
+	}
 }
 
 // versionWords says a range of versions as a person reads it: ">=10.6" as "10.6 or later".

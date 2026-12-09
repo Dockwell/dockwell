@@ -727,6 +727,12 @@ enum CatalogDatabaseBlock {
   CATALOG_DATABASE_BLOCK_MONGODB_SRV = 26;
   // The app cannot use the private hostname as a managed value.
   CATALOG_DATABASE_BLOCK_LINK_ENDPOINT = 27;
+  // A cache link needs a single server whose topology Dockwell can verify.
+  CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY = 28;
+  // The app needs a key prefix to share a cache across servers.
+  CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX = 29;
+  // The cache's agent can't end sessions after it rotates a password.
+  CATALOG_DATABASE_BLOCK_CACHE_AGENT_UPDATE_REQUIRED = 30;
 }
 
 // CatalogPart is one service an entry installs.

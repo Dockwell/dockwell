@@ -179,6 +179,14 @@ details[open] > summary > .mesh-chevron,
   margin: 0;
 }
 
+.mesh-port-latency {
+  display: inline-block;
+  margin-inline-end: var(--space-2);
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* A path's action: in its line, and on a line of its own on a phone, where its label shortens rather than pass
    the card's edge (the re-check's R4). */
 .mesh-port-action {

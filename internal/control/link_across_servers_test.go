@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +34,118 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
+
+func TestCatalogCacheLinksAcrossServers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		cache, image string
+		engine       dockwellv1.DatabaseEngine
+	}{
+		{"redis", "redis:7.4", dockwellv1.DatabaseEngine_DATABASE_ENGINE_REDIS},
+		{"redis-floating", "redis:latest", dockwellv1.DatabaseEngine_DATABASE_ENGINE_REDIS},
+		{"valkey", "valkey/valkey:9.2", dockwellv1.DatabaseEngine_DATABASE_ENGINE_VALKEY},
+	} {
+		t.Run(tc.cache, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, backend store.Backend) {
+				dir := t.TempDir()
+				useCatalogDir(t, dir)
+				entry := boardWithUser
+				if tc.cache == "valkey" {
+					entry = strings.Replace(entry, "ENGINE_REDIS", "ENGINE_VALKEY", 1)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "board-user.yaml"), []byte(entry), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				x := newAcrossServers(t, backend)
+				ch, cat := changeClient(x.b, x.b.origin), catalogClient(x.b)
+				var mu sync.Mutex
+				acl := map[string]string{}
+				const cache = "shared-cache"
+				const cacheAddress = "10.112.16.11"
+				cacheImage := fakeRedisImage(&mu, acl)
+				cacheImage.Address = cacheAddress
+				x.vpsEngine.AddLocalImage(tc.image, cacheImage)
+				x.webEngine.AddLocalImage("ghcr.io/acme/board@sha256:"+digest1, dockertest.Image{})
+				service := serviceSpec(cache, nil, x.vpsID)
+				app := service.GetSpec().GetService()
+				app.GetApp().Image = tc.image
+				app.GetApp().Command = []string{"--requirepass", "${CACHE_ADMIN}", "--port", "6380"}
+				app.Secrets = map[string]string{"CACHE_ADMIN": "CACHE_ADMIN"}
+				running := apply(t, ch, propose(t, ch, "Run the standalone cache",
+					inEnv(x.dbEnv, secretSpec("CACHE_ADMIN", "the-administrators")),
+					inEnv(x.dbEnv, service),
+				))
+				if running.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+					t.Fatalf("starting the standalone cache ended %v: %s", running.GetState(), running.GetError())
+				}
+				if _, err := x.vpsEngine.Client().ContainerOf(t.Context(), docker.Project(x.dbEnv), cache, 1); err != nil {
+					t.Fatalf("the cache isn't running before sharing: %v", err)
+				}
+				x.vps.tell(func(r *agentv1.MeshReport) {
+					r.DnsObservations = append(r.DnsObservations, &agentv1.MeshDNSObservation{
+						Scope: x.dbEnv, Service: cache, Address: cacheAddress, Serving: true,
+					})
+				})
+				options, err := cat.GetCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.GetCatalogEntryRequest{Id: "board-user"}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(options.Msg.GetNeeds(), func(o *dockwellv1.CatalogNeedOption) bool { return o.GetService() == cache })
+				if i < 0 {
+					t.Fatalf("the cache is missing from the catalog picker: %v", options.Msg.GetNeeds())
+				}
+				option := options.Msg.GetNeeds()[i]
+				if option.GetWhy() != "" || !slices.Equal(option.GetDatabasePorts(), []uint32{6380}) ||
+					!slices.ContainsFunc(option.GetReach(), func(r *dockwellv1.CatalogNeedReach) bool {
+						return r.GetFromServerId() == x.webID && r.GetBlock() == 0 && r.GetRttMicros() == 800
+					}) {
+					t.Fatalf("the picker didn't offer the cache from web-1: %v", option)
+				}
+				planned := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{
+					Id: "board-user", Servers: []string{x.webID}, Needs: map[string]string{"cache": option.GetChoice()},
+				})
+				if got := notesOf(planned, "cache_link_password"); len(got) != 1 || !strings.Contains(got[0], "clear text on each server's bridge") {
+					t.Fatalf("the cache plan disclosure: %v", got)
+				}
+				var readerEnv string
+				for _, p := range planned.GetPlan().GetResources() {
+					ref := p.GetResource()
+					if ref.GetKind() == "link" && ref.GetName() == "cache" {
+						readerEnv = ref.GetScope()
+					}
+				}
+				if readerEnv == "" {
+					t.Fatal("the install didn't plan a cache link")
+				}
+				x.web.tell(func(r *agentv1.MeshReport) {
+					r.Networks = append(r.Networks, &agentv1.MeshNetwork{Scope: readerEnv, Subnet: "10.112.0.64/26"})
+				})
+				if done := applyWithin(t, ch, planned, time.Minute); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+					t.Fatalf("the cross-server install ended %v: %s", done.GetState(), done.GetError())
+				}
+				reader := x.webEngine.Newest(docker.Project(readerEnv), "app")
+				if reader == nil {
+					t.Fatal("the app isn't on its selected server")
+				}
+				env := strings.Join(reader.Config.Env, "\n")
+				if !strings.Contains(env, "REDIS_HOST="+fleet.LinkedDNSName(cache, "production", "data")) ||
+					!strings.Contains(env, "REDIS_PREFIX=cache:") || !strings.Contains(env, "REDIS_USER=cache") {
+					t.Errorf("the reader's values don't match its scoped cache link: %s", env)
+				}
+				mu.Lock()
+				rules := acl["cache"]
+				mu.Unlock()
+				if !strings.Contains(rules, "~cache:* resetchannels &cache:* -@all ") {
+					t.Errorf("the cache's agent didn't make a scoped ACL user: %q", rules)
+				}
+				path := pathOf(x.web.desired(), readerEnv+"/cache")
+				if path.GetPort() != 6380 || path.GetDatabaseAddress() != cacheAddress || !slices.Equal(path.GetReaders(), []string{"app"}) {
+					t.Errorf("the port path for %s: %v", tc.engine, path)
+				}
+			})
+		})
+	}
+}
 
 // The private network's addresses the two servers' Docker gives the link's two
 // environments, inside each server's container block, and the database's.

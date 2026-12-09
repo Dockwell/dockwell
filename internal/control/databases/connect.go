@@ -182,7 +182,7 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	if plan.takenOn && eng != catalogv1.Engine_ENGINE_CLICKHOUSE {
 		summary = fmt.Sprintf("Connect %s to %s, taking on %s on %s", m.GetApp(), c.Service, plan.user, plan.database)
 	}
-	var also changes.Also
+	also := changes.Also{Notes: plan.notes}
 	if replica != nil {
 		also.Notes = append(also.Notes, revision.Note{
 			Reason: "database_replica_link", Ref: server.ref,
@@ -327,6 +327,7 @@ func (h *Handler) appEnv(ctx context.Context, appProject, appEnvironment, app st
 // connected is what connecting plans.
 type connected struct {
 	edits          []*dockwellv1.Edit
+	notes          []revision.Note
 	database, user string
 	takenOn        bool
 }
@@ -708,6 +709,9 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 		return nil, err
 	}
 	out.edits = plan
+	if cacheLink && slices.ContainsFunc(app.servers, func(s string) bool { return s != replica.GetServerId() }) {
+		out.notes = append(out.notes, revision.CacheLinkPasswordNote(server.ref))
+	}
 	return out, nil
 }
 

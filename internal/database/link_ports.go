@@ -4,6 +4,7 @@ package database
 
 import (
 	"cmp"
+	"context"
 	"path"
 	"slices"
 	"strconv"
@@ -18,11 +19,113 @@ func LinkCarriesAcross(engine resourcev1.LinkEngine) bool {
 	switch engine {
 	case resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, resourcev1.LinkEngine_LINK_ENGINE_MYSQL,
 		resourcev1.LinkEngine_LINK_ENGINE_MARIADB, resourcev1.LinkEngine_LINK_ENGINE_MONGODB,
-		resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE:
+		resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE, resourcev1.LinkEngine_LINK_ENGINE_REDIS,
+		resourcev1.LinkEngine_LINK_ENGINE_VALKEY:
 		return true
 	default:
 		return false
 	}
+}
+
+// CacheLink reports whether the link uses Redis or Valkey.
+func CacheLink(engine resourcev1.LinkEngine) bool {
+	return engine == resourcev1.LinkEngine_LINK_ENGINE_REDIS || engine == resourcev1.LinkEngine_LINK_ENGINE_VALKEY
+}
+
+// CacheLinkProblem checks what can be proved from the managed service spec. The
+// official image's direct command is readable. Config files and scripts can
+// start a cluster, Sentinel, or a listener whose port we can't derive.
+func CacheLinkProblem(engine resourcev1.LinkEngine, app *resourcev1.Container) (reason string) {
+	if !CacheLink(engine) {
+		return ""
+	}
+	e := Recognise(app.GetImage())
+	if e == nil || e.Kind != dockwellv1.DatabaseEngine(engine) || app.GetNoEntrypoint() {
+		return "has no confirmed cache topology"
+	}
+	if ep := app.GetEntrypoint(); len(ep) != 0 && (len(ep) != 1 || !slices.Contains(entrypoints, path.Base(ep[0]))) {
+		return "has no confirmed cache topology"
+	}
+	cmd := app.GetCommand()
+	if len(cmd) != 0 && slices.Contains(e.Servers, path.Base(cmd[0])) {
+		cmd = cmd[1:]
+	}
+	if len(cmd) != 0 && !strings.HasPrefix(cmd[0], "--") {
+		return "has no confirmed cache topology"
+	}
+	portSet := false
+	for i, arg := range cmd {
+		flag, value, combined := strings.Cut(arg, "=")
+		if !combined && i+1 < len(cmd) {
+			value = cmd[i+1]
+		}
+		switch flag {
+		case "--sentinel":
+			return "runs Sentinel"
+		case "--include":
+			return "has no confirmed cache topology"
+		case "--cluster-enabled":
+			if !strings.EqualFold(value, "no") {
+				return "uses cluster discovery"
+			}
+		case "--port":
+			if p, err := strconv.ParseUint(value, 10, 16); err != nil || p == 0 || portSet {
+				return "has no confirmed TCP port"
+			}
+			portSet = true
+		}
+	}
+	return ""
+}
+
+// RedisLinkVersion reports whether the image identifies a Redis release with
+// both key and channel ACLs. Redis 6 needs an explicit minor version.
+func RedisLinkVersion(image string) bool {
+	n := versionNumbers(Version(image))
+	return len(n) > 0 && (n[0] > 6 || n[0] == 6 && len(n) > 1 && n[1] >= 2)
+}
+
+// RedisLinkVersionNeedsReading identifies official Redis tags that can use a
+// live version check. An explicit older release can't pass this check.
+func RedisLinkVersionNeedsReading(image string) bool {
+	if Repository(image) != "redis" {
+		return false
+	}
+	switch Tag(image) {
+	case "6", "6-alpine", "latest", "alpine":
+		return true
+	}
+	return false
+}
+
+// RedisLinkVersionAt uses the successful INFO reading for this image when the
+// tag alone doesn't establish support. Keep the same evidence for picker,
+// plan and path derivation, including after a control-plane restart.
+func RedisLinkVersionAt(ctx context.Context, readings interface {
+	RedisImageVersion(ctx context.Context, service, image string) string
+}, service, image string,
+) bool {
+	if RedisLinkVersion(image) {
+		return true
+	}
+	if service == "" || !RedisLinkVersionNeedsReading(image) {
+		return false
+	}
+	n := versionNumbers(readings.RedisImageVersion(ctx, service, image))
+	return len(n) >= 2 && (n[0] > 6 || n[0] == 6 && n[1] >= 2)
+}
+
+// CacheStandaloneLink is the fix for a cache that can't be reached at one address.
+const CacheStandaloneLink = "Choose a standalone Redis or Valkey with an explicit server command and port, or keep the app beside the cache"
+
+// CacheKeyPrefixLink is the fix for an app that can't keep to its own keys.
+const CacheKeyPrefixLink = "Choose an app that sets a key prefix, or run the app beside the cache"
+
+// CacheDiscoveryURL reports a connection template that asks its client to
+// discover other cache servers, whose addresses aren't carried by one link.
+func CacheDiscoveryURL(text string) bool {
+	scheme, _, ok := strings.Cut(strings.ToLower(strings.TrimSpace(text)), "://")
+	return ok && (strings.Contains(scheme, "sentinel") || strings.Contains(scheme, "cluster"))
 }
 
 // LinkChecksInEnvironment reports whether a link needs a reader-side check when

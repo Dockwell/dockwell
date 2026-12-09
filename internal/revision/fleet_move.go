@@ -53,6 +53,9 @@ func fleetMoveIn(p *planRead) *FleetMove {
 	return p.plan.FleetMove
 }
 
+// ErrFleetMoveCacheUsers identifies a move whose cache ACLs would be lost.
+var ErrFleetMoveCacheUsers = errors.New("cache uses agent-managed ACLs")
+
 // PlanFleetMove reviews a relocation of a service and its exclusively used volumes.
 // Passing a change ID requests the reverse move before its retained data expires.
 func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, back string, by By) (*Plan, error) {
@@ -63,7 +66,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	var edits []Edit
 	var notes []Note
 	var sourceName, targetName string
-	var linked, clickHouseLink bool
+	var linked bool
 	var oldAddress string
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		it, err := e.load(ctx, tx, ref)
@@ -166,6 +169,23 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 		if len(move.Volumes) == 0 {
 			return fault.New(ErrInvalid, "%s has no managed volumes to copy. Use placement to move a stateless service", ref.Name)
 		}
+		if engine := database.Recognise(svc.GetApp().GetImage()); engine != nil && engine.KeyValue() {
+			// A database user's reference to its service isn't a value use.
+			// Cache ACL records live on the agent, outside the copied volumes.
+			accounts, err := tx.ListResources(ctx, ref.Scope, string(database.UserKind))
+			if err != nil {
+				return err
+			}
+			for _, row := range accounts {
+				var account spec.DatabaseUser
+				if err := proto.Unmarshal(row.Spec, &account); err != nil {
+					return err
+				}
+				if account.GetService() == ref.Name {
+					return fault.New(errors.Join(ErrInvalid, ErrFleetMoveCacheUsers), "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies", ref.Name, sourceName)
+				}
+			}
+		}
 		// Account data travels with the volume. Managed link endpoints are
 		// revised below once the destination can supply its mesh address.
 		users, err := tx.UsersOf(ctx, ref.Scope, string(ref.Kind), ref.Name)
@@ -207,14 +227,35 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			}
 			// Each reader of the link keeps its database where it goes, so every
 			// server one runs on needs a working path to the target (ADR 0134).
-			away, err := e.readersReach(ctx, tx, row, &link, target, ref.Name)
+			readers, err := remoteLinkReaders(ctx, tx, row, &link, target, it.id)
 			if err != nil {
 				return err
 			}
 			if svc.GetApp().GetHostNetwork() || len(svc.GetApp().GetNetworks())+len(svc.GetApp().GetExternalNetworks()) > 0 {
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
 			}
-			if away {
+			if len(readers) > 0 {
+				if database.CacheLink(link.GetEngine()) {
+					if cacheDefaultUser(&link) {
+						first := slices.Sorted(maps.Keys(readers))[0]
+						app, err := tx.GetResource(ctx, string(serviceKind), row.Scope, first)
+						if err != nil {
+							return err
+						}
+						return &CacheMoveReaderError{Reader: first, ReaderID: app.ID, Environment: row.Scope, Target: targetName, TargetID: target, Cache: ref.Name}
+					}
+					problems, err := cacheCutoverProblems(ctx, tx, row.Scope, &link, ref, svc.GetApp(), it.id, targetName, e.revokesCacheSessions(target))
+					if err != nil {
+						return err
+					}
+					if len(problems) > 0 {
+						return fault.New(ErrInvalid, "%s", problems[0].Message)
+					}
+				}
+				if err := e.readersReach(ctx, tx, &link, readers, target, ref.Name, row.Scope != ref.Scope); err != nil {
+					return err
+				}
+				notes = appendLinkPasswordNote(notes, linkPasswordNote(ref, &link))
 				topology, err := mongoLinkTopology(ctx, tx, link.GetEngine(), it.id, it.base, svc.GetApp())
 				if err != nil {
 					return err
@@ -223,7 +264,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 					return fault.New(ErrInvalid, "%s %s. %s before moving it", ref.Name, topology, database.MongoStandaloneLink)
 				}
 			}
-			linked, clickHouseLink = true, clickHouseLink || away && link.GetEngine() == spec.LinkEngine_LINK_ENGINE_CLICKHOUSE && link.GetDedicatedUser()
+			linked = true
 		}
 		oldAddress = svc.GetApp().GetPostgresPrimaryAddress()
 		routes, err := e.routesTo(ctx, tx, it)
@@ -260,9 +301,6 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	})
 	if err != nil {
 		return nil, err
-	}
-	if clickHouseLink {
-		notes = append(notes, ClickHouseLinkPasswordNote(ref))
 	}
 	if linked || oldAddress != "" {
 		reply, err := e.fleetVolume(ctx, move.Target, &agentv1.FleetVolumeCall{

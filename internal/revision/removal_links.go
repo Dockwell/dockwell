@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
@@ -179,7 +180,19 @@ func (e *Engine) removalLinks(ctx context.Context, tx *store.Tx, r RemoveServer,
 				Message: fmt.Sprintf("Removing %s cuts the link of %s on it to %s, whose path closes", name, joinNames(readersHere), db),
 			})
 		}
-		if !r.Compromised || onRemoved || len(readersHere) == 0 || l.GetUser() == "" {
+		if !r.Compromised || onRemoved || len(readersHere) == 0 {
+			continue
+		}
+		if l.GetUser() == "" || database.CacheLink(l.GetEngine()) && l.GetUser() == "default" {
+			if database.CacheLink(l.GetEngine()) {
+				ref := resource.Ref{Kind: serviceKind, Scope: c.dbEnv, Name: db}
+				if !slices.ContainsFunc(notes, func(n Note) bool { return n.Reason == "cache_admin_password_stays" && n.Ref == ref }) {
+					notes = append(notes, Note{
+						Reason: "cache_admin_password_stays", Ref: ref, Names: []string{name, db, c.dbID},
+						Message: fmt.Sprintf("%s may have held the administrator password for %s. Change it from the database page", name, db),
+					})
+				}
+			}
 			continue
 		}
 		// The server held the user's password, sealed to it: it gets a new one,
@@ -214,10 +227,12 @@ func (e *Engine) removalLinks(ctx context.Context, tx *store.Tx, r RemoveServer,
 			continue
 		}
 		edits = append(edits, more...)
-		// Only PostgreSQL's sessions end with the new password; another engine
-		// keeps those open until they close (ADR 0134 slice 1).
+		// An older cache agent still rotates the password. The removal can
+		// revoke the server's access even when the database agent needs updating.
+		endsCache := database.CacheLink(l.GetEngine()) && len(c.dbServer) > 0 &&
+			!slices.ContainsFunc(c.dbServer, func(s string) bool { return !e.revokesCacheSessions(s) })
 		ends, words := "ends", "every session it has open ends"
-		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
+		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL && !endsCache {
 			ends, words = "stays", fmt.Sprintf("the sessions it has open keep running until they close, which restarting %s ends", db)
 		}
 		notes = append(notes, Note{
@@ -261,10 +276,9 @@ func (e *Engine) newPassword(ctx context.Context, tx *store.Tx, env, user string
 		return nil, false, err
 	}
 	next := proto.CloneOf(spec)
-	next.EndsSessions = true
 	return []Edit{
 		{Ref: secret.ref, Spec: &resourcev1.Secret{Value: rand.Text()}, Base: secret.base},
-		{Ref: u.ref, Spec: next, Base: u.base, Servers: slices.Clone(u.placed)},
+		{Ref: u.ref, Spec: next, Base: u.base, Servers: slices.Clone(u.placed), endsDatabaseSessions: true},
 	}, false, nil
 }
 

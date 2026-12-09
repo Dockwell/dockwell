@@ -1824,7 +1824,7 @@ describe("external access", () => {
     const panel = await screen.findByRole("region", { name: "External access" });
     const toggle = within(panel).getByRole("switch", { name: "Let addresses in" });
     expect(toggle).not.toBeChecked();
-    expect(panel).toHaveTextContent("Off. Only apps on hz-1 reach it");
+    expect(panel).toHaveTextContent("Off. Private connections still work");
     await user.click(toggle);
     const allow = await within(panel).findByRole("textbox", { name: "Allow from" });
     await waitFor(() => expect(allow).toHaveValue("203.0.113.7"));

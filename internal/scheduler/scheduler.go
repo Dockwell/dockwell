@@ -86,12 +86,15 @@ type Ask struct {
 // path to it; else as its server hasn't reported its address yet.
 type Beside struct {
 	Database, Engine, Server, OldAgent, Action string
-	SameEnvironment, ReaderCheck               bool
+	SameEnvironment, ReaderCheck, Cache        bool
 }
 
 // words are why a server away from b can't take a replica, as words after "is".
 func (b Beside) words() (string, string, []string) {
 	switch {
+	case b.Cache:
+		return fmt.Sprintf("away from %s, whose cache link can't be placed here", b.Database),
+			CodeBeside, []string{b.Database, "", "cache"}
 	case b.Engine != "" && b.SameEnvironment:
 		return fmt.Sprintf("away from %s, a %s that needs a different connection across servers", b.Database, b.Engine),
 			CodeBeside, []string{b.Database, b.Engine, "same_environment"}

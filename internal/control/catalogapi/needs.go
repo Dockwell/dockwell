@@ -78,16 +78,9 @@ func needOptions(e *catalogv1.Entry, ways map[string][]catalog.Way) []*dockwellv
 					// How each other server the app could run on reaches it, which the
 					// sheet reads by Runs on, nearest first (ADR 0134).
 					o.Reach = c.Across(e.GetName(), nil, "").Reach
-					if !catalog.HasManagedEndpoint(n) {
+					if block, why := catalog.RemoteDatabaseBlock(n, c.Engine); why != "" {
 						for _, reach := range o.Reach {
-							reach.Block = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
-							reach.Why = "Set a host, address or URL with a managed host before connecting across servers"
-						}
-					}
-					if catalog.UsesMongoSRV(n) && c.Engine == catalogv1.Engine_ENGINE_MONGODB {
-						for _, reach := range o.Reach {
-							reach.Block = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV
-							reach.Why = catalog.MongoSRVLink
+							reach.Block, reach.Why = block, why
 						}
 					}
 					slices.SortStableFunc(o.Reach, func(a, b *dockwellv1.CatalogNeedReach) int {

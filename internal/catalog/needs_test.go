@@ -1405,3 +1405,26 @@ func TestSliceTwoSharedDatabaseNeeds(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteCacheNeedRequiresAPrefixAndOneManagedEndpoint(t *testing.T) {
+	for _, engine := range []catalogv1.Engine{catalogv1.Engine_ENGINE_REDIS, catalogv1.Engine_ENGINE_VALKEY} {
+		need := &catalogv1.Need{Name: "cache", Sets: []*catalogv1.NeedSet{
+			{Name: "CACHE_URL", Part: catalogv1.Part_PART_URL, Template: "redis://{user}:{password}@{host}:{port}"},
+		}}
+		if got, why := catalog.RemoteDatabaseBlock(need, engine); got != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX || why == "" {
+			t.Errorf("%s without a prefix: %v %q", engine, got, why)
+		}
+		need.Sets = append(need.Sets, &catalogv1.NeedSet{Name: "CACHE_PREFIX", Part: catalogv1.Part_PART_KEY_PREFIX})
+		if got, why := catalog.RemoteDatabaseBlock(need, engine); got != 0 || why != "" {
+			t.Errorf("%s with a prefix and a managed host: %v %q", engine, got, why)
+		}
+		need.Sets[0].Template = "redis+sentinel://{user}:{password}@{host}:{port}/service"
+		if got, why := catalog.RemoteDatabaseBlock(need, engine); got != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY || why == "" {
+			t.Errorf("%s with Sentinel discovery: %v %q", engine, got, why)
+		}
+		need.Sets[0].Template = "rediss://{user}:{password}@literal:6379/0?client={host}"
+		if got, why := catalog.RemoteDatabaseBlock(need, engine); got != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT || why == "" {
+			t.Errorf("%s without a managed host: %v %q", engine, got, why)
+		}
+	}
+}

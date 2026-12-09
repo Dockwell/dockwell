@@ -2310,6 +2310,7 @@ var codes = []struct {
 	{revision.ErrOutOfReach, connect.CodeNotFound, "not_found"},
 	{revision.ErrNeedsRole, connect.CodePermissionDenied, "needs_role"},
 	{scope.ErrNotFound, connect.CodeNotFound, "not_found"},
+	{revision.ErrFleetMoveCacheUsers, connect.CodeFailedPrecondition, "fleet_move_cache_users"},
 	{revision.ErrInvalid, connect.CodeInvalidArgument, "invalid"},
 	{revision.ErrAlreadyExists, connect.CodeInvalidArgument, "already_exists"},
 	{revision.ErrStale, connect.CodeFailedPrecondition, "plan_stale"},
@@ -2368,6 +2369,17 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		// Where the server is, so a client can offer to delete it anyway (ADR 0084).
 		refusal := authapi.ReasonError(connect.CodeInvalidArgument, err, "in_use")
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
+		return refusal
+	}
+	var cacheReader *revision.CacheMoveReaderError
+	if errors.As(err, &cacheReader) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "fleet_move_cache_default_user")
+		refusal.Meta().Set("Dockwell-Reader", cacheReader.Reader)
+		refusal.Meta().Set("Dockwell-Reader-Id", cacheReader.ReaderID)
+		refusal.Meta().Set("Dockwell-Environment", cacheReader.Environment)
+		refusal.Meta().Set("Dockwell-Target", cacheReader.Target)
+		refusal.Meta().Set("Dockwell-Target-Id", cacheReader.TargetID)
+		refusal.Meta().Set("Dockwell-Cache", cacheReader.Cache)
 		return refusal
 	}
 	h.logUnreadable(ctx, err)

@@ -10,7 +10,7 @@ import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 
 import type { DockerProbe } from "./docker-probe.ts";
 
@@ -21,7 +21,7 @@ export interface FlowRun {
   /** Reports each step. */
   step: (what: string) => void;
   /** Saves screenshots of a screen, if the run was asked to. */
-  shoot: (page: Page, name: string) => Promise<void>;
+  shoot: (page: Page, name: string, focus?: Locator) => Promise<void>;
   browser: Browser;
   context: BrowserContext;
   /** Says what the fake Docker Engine runs. */

@@ -70,14 +70,14 @@ func TestARemovalSaysWhatItDoesToLinksAcrossServers(t *testing.T) {
 		}
 		// A promotion to a server a reader can't reach warns, never refuses.
 		if err := db.View(t.Context(), func(tx *store.Tx) error {
-			away, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "srv_C", func(a, b string) bool { return paths[[2]string{a, b}] })
+			away, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "", "srv_C", func(a, b string) bool { return paths[[2]string{a, b}] }, nil, false)
 			if err != nil {
 				return err
 			}
 			if len(away) != 1 || away[0].Message != "blog on srv_A has no working path to srv_C, so it loses shared-db" {
 				t.Errorf("a promotion to srv_C: %+v", away)
 			}
-			near, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "srv_B", func(a, b string) bool { return paths[[2]string{a, b}] })
+			near, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "", "srv_B", func(a, b string) bool { return paths[[2]string{a, b}] }, nil, false)
 			if err != nil || len(near) != 0 {
 				t.Errorf("a promotion to srv_B: %+v %v", near, err)
 			}
@@ -171,4 +171,30 @@ func TestACompromisedServerSaysWhatANewPasswordEnds(t *testing.T) {
 			t.Error("a compromise keeps the MySQL user's password")
 		}
 	})
+}
+
+func TestCompromisedCacheReaderRotatesOnTheDatabaseServer(t *testing.T) {
+	for _, engine := range []resourcev1.LinkEngine{resourcev1.LinkEngine_LINK_ENGINE_REDIS, resourcev1.LinkEngine_LINK_ENGINE_VALKEY} {
+		t.Run(engineName(engine), func(t *testing.T) {
+			x := acrossServers(t, store.SQLite, engine, "10.112.16.10")
+			apply(t, x.e, propose(t, x.e, "Scale the cache reader across servers", linkedWeb(x.env, 2)))
+			secret := resource.Ref{Kind: variable.SecretKind, Scope: x.dataEnv, Name: "WEB_DATABASE_PASSWORD"}
+			user := resource.Ref{Kind: database.UserKind, Scope: x.dataEnv, Name: "web"}
+			for _, supported := range []bool{true, false} {
+				x.e.SetCacheSessionRevocation(func(string) bool { return supported })
+				p := removeServer(t, x.e, RemoveServer{Server: "srv_B", Compromised: true})
+				want := "every session it has open ends"
+				if !supported {
+					want = "the sessions it has open keep running until they close"
+				}
+				rotates := slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
+					return r.Ref == user && slices.Equal(r.Servers, []string{"srv_A"}) &&
+						slices.ContainsFunc(r.Changes, func(c resource.Change) bool { return c.Path == "ends_sessions" && c.To == "true" })
+				})
+				if !hasNote(p, "link_new_password", want) || !plans(p, secret) || !rotates {
+					t.Fatalf("the compromised reader didn't plan a password rotation at the cache: %+v", p.Notes)
+				}
+			}
+		})
+	}
 }

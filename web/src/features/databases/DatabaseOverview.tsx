@@ -72,6 +72,7 @@ import {
   engineName,
   firstReading,
   firstUser,
+  isCacheEngine,
   policiesOf,
   readOf,
   speaksSQL,
@@ -117,7 +118,7 @@ export function DatabaseOverview() {
       {hasFleet ? <DatabaseLinkedApps db={db} /> : null}
       {db.engine === DatabaseEngine.MONGODB && read ? <MongoLine read={read} /> : null}
       <Numbers db={db} reading={reading} read={read} />
-      <div className="database-panels dw-card-row">
+      <div id="connect" className="database-panels dw-card-row">
         <BackupsPanel db={db} />
         <ConnectionPanel db={db} read={read} replicas={replicas.data?.replicas ?? []} />
       </div>
@@ -163,10 +164,10 @@ function DatabaseLinkedApps({ db }: { db: Database }) {
               </Trans>
               {" · "}
               {engineName(r.engine || db.engine)}
-              {r.ports.length ? (
+              {r.ports.length || (isCacheEngine(db.engine) && db.port) ? (
                 <>
                   {" · "}
-                  <Trans>TCP {r.ports.join(", ")}</Trans>
+                  <Trans>TCP {(r.ports.length ? r.ports : [db.port]).join(", ")}</Trans>
                 </>
               ) : null}
               {r.problem ? (

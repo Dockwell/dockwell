@@ -2329,6 +2329,8 @@ type Hello struct {
 	PortPaths bool `protobuf:"varint,680,opt,name=port_paths,json=portPaths,proto3" json:"port_paths,omitempty"`
 	// Checks database links on an environment’s own network without opening a path.
 	SameEnvironmentPortChecks bool `protobuf:"varint,681,opt,name=same_environment_port_checks,json=sameEnvironmentPortChecks,proto3" json:"same_environment_port_checks,omitempty"`
+	// Rotating a Redis or Valkey app user's password can also end its sessions.
+	CacheSessionRevocation bool `protobuf:"varint,682,opt,name=cache_session_revocation,json=cacheSessionRevocation,proto3" json:"cache_session_revocation,omitempty"`
 	// Fleet build distribution uses fields 580 through 589 (ADR 0122).
 	FleetImages            bool `protobuf:"varint,580,opt,name=fleet_images,json=fleetImages,proto3" json:"fleet_images,omitempty"`
 	PostgresReplicas       bool `protobuf:"varint,550,opt,name=postgres_replicas,json=postgresReplicas,proto3" json:"postgres_replicas,omitempty"`
@@ -2658,6 +2660,13 @@ func (x *Hello) GetPortPaths() bool {
 func (x *Hello) GetSameEnvironmentPortChecks() bool {
 	if x != nil {
 		return x.SameEnvironmentPortChecks
+	}
+	return false
+}
+
+func (x *Hello) GetCacheSessionRevocation() bool {
+	if x != nil {
+		return x.CacheSessionRevocation
 	}
 	return false
 }
@@ -28404,11 +28413,12 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\x8b\x1e\n" +
+	"\bDraining\"\xc6\x1e\n" +
 	"\x05Hello\x12\x1e\n" +
 	"\n" +
 	"port_paths\x18\xa8\x05 \x01(\bR\tportPaths\x12@\n" +
-	"\x1csame_environment_port_checks\x18\xa9\x05 \x01(\bR\x19sameEnvironmentPortChecks\x12\"\n" +
+	"\x1csame_environment_port_checks\x18\xa9\x05 \x01(\bR\x19sameEnvironmentPortChecks\x129\n" +
+	"\x18cache_session_revocation\x18\xaa\x05 \x01(\bR\x16cacheSessionRevocation\x12\"\n" +
 	"\ffleet_images\x18\xc4\x04 \x01(\bR\vfleetImages\x12,\n" +
 	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
 	"\x18database_replica_engines\x18\xce\x04 \x01(\bR\x16databaseReplicaEngines\x12-\n" +

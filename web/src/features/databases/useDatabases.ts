@@ -86,11 +86,11 @@ export function supportsReplicas(engine: DatabaseEngine | undefined): boolean {
     engine === DatabaseEngine.POSTGRESQL ||
     engine === DatabaseEngine.MYSQL ||
     engine === DatabaseEngine.MARIADB ||
-    isReplicaCache(engine)
+    isCacheEngine(engine)
   );
 }
 
-export function isReplicaCache(engine: DatabaseEngine | undefined): boolean {
+export function isCacheEngine(engine: DatabaseEngine | undefined): boolean {
   return engine === DatabaseEngine.REDIS || engine === DatabaseEngine.VALKEY;
 }
 

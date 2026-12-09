@@ -206,7 +206,7 @@ interface Then {
    */
   fix?: (reason: string) => string | undefined;
   /** Words and an action for a refusal that carries details from the control plane. */
-  fixRefusal?: (error: unknown, leave: () => void) => { message: string; action?: ReactNode } | undefined;
+  fixRefusal?: (error: unknown, leave: () => void) => { message: ReactNode; action?: ReactNode } | undefined;
   /**
    * A choice of what the plan takes, as a switch above it, such as deleting an app's project with the
    * app (ADR 0074). Flipping it plans the other opening in this one's place, and lets go of this plan.

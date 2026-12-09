@@ -1475,6 +1475,7 @@ func (h *Handler) ask(ctx context.Context, server store.Server, dbs []*placed) [
 	// A reader that left took the answer with it.
 	keep = keep && ctx.Err() == nil
 	topologies := map[string]store.MongoTopology{}
+	versions := map[string]store.RedisVersion{}
 	for i, p := range dbs {
 		r := &dockwellv1.DatabaseReading{Unread: why}
 		if why == "" {
@@ -1482,21 +1483,32 @@ func (h *Handler) ask(ctx context.Context, server store.Server, dbs []*placed) [
 		}
 		r.ServerId, r.ServerName, r.ReadTime = server.ID, server.Name, timestamppb.New(at)
 		out[i] = r
-		if keep && p.db.GetEngine() == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && r.GetUnread() == "" {
-			topologies[p.db.GetId()] = store.MongoTopology{ReplicaSet: r.GetReplicaSet() != "", Revision: p.revision, ReadAt: at}
+		if keep && r.GetUnread() == "" {
+			if p.db.GetEngine() == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB {
+				topologies[p.db.GetId()] = store.MongoTopology{ReplicaSet: r.GetReplicaSet() != "", Revision: p.revision, ReadAt: at}
+			}
+			if image := p.spec.GetApp().GetImage(); p.db.GetEngine() == dockwellv1.DatabaseEngine_DATABASE_ENGINE_REDIS &&
+				len(p.servers) == 1 && r.GetVersion() != "" && database.RedisLinkVersionNeedsReading(image) {
+				versions[p.db.GetId()] = store.RedisVersion{Image: image, Version: r.GetVersion(), ReadAt: at}
+			}
 		}
 	}
-	if len(topologies) > 0 {
+	if len(topologies)+len(versions) > 0 {
 		err := h.db.Update(ctx, func(tx *store.Tx) error {
 			for service, topology := range topologies {
 				if err := tx.KeepMongoTopology(ctx, service, topology); err != nil {
 					return err
 				}
 			}
+			for service, version := range versions {
+				if err := tx.KeepRedisVersion(ctx, service, version); err != nil {
+					return err
+				}
+			}
 			return nil
 		})
 		if err != nil && h.logger != nil {
-			h.logger.WarnContext(ctx, "can't keep the MongoDB topology reading", "error", err)
+			h.logger.WarnContext(ctx, "can't keep database readings for link checks", "error", err)
 		}
 	}
 	h.mu.Lock()

@@ -118,6 +118,9 @@ func (e *Engine) withUsers(ctx context.Context, tx *store.Tx, items []item) ([]i
 			return nil, err
 		}
 		it.spec, it.follows = proto.Clone(it.current), true
+		if user, ok := it.spec.(*resourcev1.DatabaseUser); ok {
+			user.EndsSessions = false
+		}
 		// A value the change replaces with one of another kind, by the
 		// same name, is used as the new one.
 		if rb, ok := e.rebinder(ref.Kind); ok {

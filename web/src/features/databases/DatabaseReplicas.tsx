@@ -319,8 +319,8 @@ export function DatabaseReplicas({
         { key: "actions", header: t`Actions`, render: actions },
       ];
   return (
-    <div id="replicas">
-      <Panel title={t`Replicas`}>
+    <div>
+      <Panel id="replicas" title={t`Replicas`}>
         <div className="database-external-body">
           <p className="database-line">
             <Trans>Replicas follow the primary. Keep backups to recover earlier data.</Trans>

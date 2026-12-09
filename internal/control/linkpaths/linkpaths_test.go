@@ -44,9 +44,16 @@ func TestPathsFollowLinksAndPlacements(t *testing.T) {
 	if got := Paths([]Link{beside}, networks); len(got) != 0 {
 		t.Fatalf("a reader beside its database: %v", got)
 	}
-	// Another engine waits for its slice, and an unpinned database has no path.
+	// An unsupported engine, an unpinned database or a cache still holding
+	// its local alias can't serve a remote reader.
 	for _, l := range []Link{
-		func() Link { l := link; l.Engine = resourcev1.LinkEngine_LINK_ENGINE_REDIS; return l }(),
+		func() Link { l := link; l.Engine = resourcev1.LinkEngine_LINK_ENGINE_UNSPECIFIED; return l }(),
+		func() Link {
+			l := link
+			l.Engine = resourcev1.LinkEngine_LINK_ENGINE_REDIS
+			l.PrivateName = ""
+			return l
+		}(),
 		func() Link { l := link; l.Address = ""; return l }(),
 		func() Link { l := link; l.DatabaseServers = []string{"s2", "s3"}; return l }(),
 	} {
@@ -56,6 +63,14 @@ func TestPathsFollowLinksAndPlacements(t *testing.T) {
 	}
 	if PortOf(resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL) != 5432 {
 		t.Fatal("PostgreSQL's port")
+	}
+	for _, engine := range []resourcev1.LinkEngine{resourcev1.LinkEngine_LINK_ENGINE_REDIS, resourcev1.LinkEngine_LINK_ENGINE_VALKEY} {
+		cache := link
+		cache.Engine, cache.Port = engine, 6380
+		got := Paths([]Link{cache}, networks)
+		if len(got["s1"]) != 1 || len(got["s2"]) != 1 || got["s1"][0].GetPort() != 6380 {
+			t.Errorf("%s custom port: %v", engine, got)
+		}
 	}
 }
 
