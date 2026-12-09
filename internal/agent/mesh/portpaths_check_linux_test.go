@@ -114,11 +114,13 @@ func TestAReadThatCantInspectAReaderLeavesItUnknown(t *testing.T) {
 	portAnswerWait = 100 * time.Millisecond
 	web, _, webLocal, _ := portPathFixture()
 	e := newFakeEngine(t, "d2")
-	e.nets[webLocal[0].id] = fakeNet{webLocal[0].id, "app_default", appScope, "10.112.0.0/26"}
+	e.setup(func() { e.nets[webLocal[0].id] = fakeNet{webLocal[0].id, "app_default", appScope, "10.112.0.0/26"} })
 	reader := fakeCon{id: fakeID("rd"), project: "env_app", service: "blog", network: webLocal[0].id, ip: "10.112.0.10", mac: "02:00:00:00:00:10", endpoint: fakeID("ep-rd")}
 	other := fakeCon{id: fakeID("ot"), project: "env_app", service: "wiki", network: webLocal[0].id, ip: "10.112.0.11", mac: "02:00:00:00:00:11", endpoint: fakeID("ep-ot")}
-	e.cons[reader.id], e.cons[other.id] = reader, other
-	e.slow = map[string]time.Duration{reader.id: 3 * time.Second}
+	e.setup(func() {
+		e.cons[reader.id], e.cons[other.id] = reader, other
+		e.slow = map[string]time.Duration{reader.id: 3 * time.Second}
+	})
 	m := &Manager{changed: make(chan struct{}, 1), Docker: docker.New(e.socket)}
 	m.portPaths = resolvePortPaths(web, webLocal)
 	// The agent knows the other container's labels from an earlier event, so its

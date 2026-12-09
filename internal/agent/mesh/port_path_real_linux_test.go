@@ -208,6 +208,14 @@ func (e *fakeEngine) join(c fakeCon) {
 	e.emit(fmt.Sprintf(`{"Type":"network","Action":"connect","Actor":{"ID":%q,"Attributes":{"container":%q}}}`, c.network, c.id))
 }
 
+// setup changes what the engine holds under its lock, as its handlers read it
+// under the lock: an agent from an earlier case may still be reading.
+func (e *fakeEngine) setup(change func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	change()
+}
+
 // leave takes a container off its network and away.
 func (e *fakeEngine) leave(id string) {
 	e.mu.Lock()
@@ -540,19 +548,25 @@ iifname "dockwell-mesh" ip saddr %s tcp sport %d counter name stale
 
 	sandbox := func(role string) string { return "/var/run/netns/" + f.ns[role] }
 	ea, eb := newFakeEngine(t, "a"), newFakeEngine(t, "b")
-	ea.nets[appNet] = fakeNet{appNet, "app_default", appScope, "10.112.0.0/26"}
-	ea.nets[otherNet] = fakeNet{otherNet, "other_default", "env_OTHER", "10.112.0.64/26"}
-	eb.nets[dataNet] = fakeNet{dataNet, "data_default", dataScope, "10.112.16.0/26"}
+	ea.setup(func() {
+		ea.nets[appNet] = fakeNet{appNet, "app_default", appScope, "10.112.0.0/26"}
+		ea.nets[otherNet] = fakeNet{otherNet, "other_default", "env_OTHER", "10.112.0.64/26"}
+	})
+	eb.setup(func() { eb.nets[dataNet] = fakeNet{dataNet, "data_default", dataScope, "10.112.16.0/26"} })
 	con := func(id, project, service, role, network, ip, mac string) fakeCon {
 		return fakeCon{id: fakeID(id), project: project, service: service, sandbox: sandbox(role), network: network, ip: ip, mac: mac, endpoint: fakeID("ep-" + id)}
 	}
 	readerCon := con("rd1", "env_app", "blog", "reader", appNet, bindReader, bindReaderMAC)
-	ea.cons[readerCon.id] = readerCon
-	ea.cons[fakeID("int")] = con("int", "env_app", "wiki", "intruder", appNet, bindIntruder, bindIntrMAC)
-	ea.cons[fakeID("oth")] = con("oth", "env_other", "blog", "other", otherNet, bindOther, bindOtherMAC)
+	ea.setup(func() {
+		ea.cons[readerCon.id] = readerCon
+		ea.cons[fakeID("int")] = con("int", "env_app", "wiki", "intruder", appNet, bindIntruder, bindIntrMAC)
+		ea.cons[fakeID("oth")] = con("oth", "env_other", "blog", "other", otherNet, bindOther, bindOtherMAC)
+	})
 	dbCon := con("db1", "env_data", "shared-db", "db", dataNet, bindDB, bindDBContMAC)
-	eb.cons[dbCon.id] = dbCon
-	eb.cons[fakeID("sqt")] = con("sqt", "env_data", "cache", "squat", dataNet, bindSquat, bindSquatMAC)
+	eb.setup(func() {
+		eb.cons[dbCon.id] = dbCon
+		eb.cons[fakeID("sqt")] = con("sqt", "env_data", "cache", "squat", dataNet, bindSquat, bindSquatMAC)
+	})
 
 	path := &agentv1.MeshPortPath{
 		Key: "env_APP/db", AppServer: "a", AppSubnet: "10.112.0.0/26", AppScope: appScope, Readers: []string{"blog"},
@@ -798,9 +812,11 @@ func TestMeshDerivedPortPathsHelper(t *testing.T) {
 	f := newBindingFixtureOf(t, "", "dp", names)
 	sandbox := func(role string) string { return "/var/run/netns/" + f.ns[role] }
 	ea, eb := newFakeEngine(t, "a"), newFakeEngine(t, "b")
-	ea.nets[appNet] = fakeNet{appNet, "app_default", p.GetAppScope(), bindAppSubnet}
-	ea.nets[otherNet] = fakeNet{otherNet, "other_default", "env_OTHER", "10.112.0.64/26"}
-	eb.nets[dataNet] = fakeNet{dataNet, "data_default", p.GetDatabaseScope(), "10.112.16.0/26"}
+	ea.setup(func() {
+		ea.nets[appNet] = fakeNet{appNet, "app_default", p.GetAppScope(), bindAppSubnet}
+		ea.nets[otherNet] = fakeNet{otherNet, "other_default", "env_OTHER", "10.112.0.64/26"}
+	})
+	eb.setup(func() { eb.nets[dataNet] = fakeNet{dataNet, "data_default", p.GetDatabaseScope(), "10.112.16.0/26"} })
 	con := func(id, project, service, role, network, ip, mac string) fakeCon {
 		return fakeCon{id: fakeID(id), project: project, service: service, sandbox: sandbox(role), network: network, ip: ip, mac: mac, endpoint: fakeID("ep-" + id)}
 	}
@@ -810,10 +826,10 @@ func TestMeshDerivedPortPathsHelper(t *testing.T) {
 		con("int", app, "wiki", "intruder", appNet, bindIntruder, bindIntrMAC),
 		con("oth", "env_other", p.GetReaders()[0], "other", otherNet, bindOther, bindOtherMAC),
 	} {
-		ea.cons[c.id] = c
+		ea.setup(func() { ea.cons[c.id] = c })
 	}
 	db := con("db1", data, p.GetDatabaseService(), "db", dataNet, bindDB, bindDBContMAC)
-	eb.cons[db.id] = db
+	eb.setup(func() { eb.cons[db.id] = db })
 	f.startAgent("a", portAgentCase{Desired: desiredA, Socket: ea.socket, Dir: t.TempDir()})
 	f.startAgent("b", portAgentCase{Desired: desiredB, Socket: eb.socket, Dir: t.TempDir()})
 	target := bindDB + ":5432"
