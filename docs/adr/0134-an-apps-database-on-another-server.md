@@ -201,8 +201,9 @@ Beside what each decision above turns down:
 - An app on one server, or on several, can use a PostgreSQL on another, and later every engine one server shares, checked before the plan with the distance shown.
 - Moving a database or promoting its replica doesn't restart apps in other projects whose links have the private name. A rename of the database's service, environment or project does, and its plan says so.
 - The private network carries a third kind of path, beside an environment's own traffic and ingress, bound to a link's readers and its database by the agents at its ends. Every removal checks links and names what it cuts.
-- Marking a server compromised also sets new passwords for the databases its apps used on other servers, and ends their sessions.
+- Marking a server compromised also sets new passwords for the databases its apps used on other servers, and ends their sessions on PostgreSQL; another engine's open sessions run until they close, which restarting it ends. A user an imported app brought keeps its password, which the person changes in the app, as its plan says.
 - An app's new connections to a database on another server need its server's agent for the name, as fleet routes need it for their upstreams. While the agent is stopped they fail, and connections already open stay.
+- An agent replaced by one that predates port paths loses its paths at both ends, as the control plane sends a path to neither end of an agent that can't keep it. But the older agent doesn't know the binding table, so it stays loaded, and a container Docker later gives a former reader's address on that bridge gets nothing through. Updating the agent again removes the table as it loads, and `nft delete table bridge dockwell_mesh_bind` removes it by hand.
 - Database traffic between servers is in the clear only inside the two servers, and there to root and an admin's host-network workloads alone.
 - Every pair of servers has a measured round trip, which the private network card shows the install admin.
 

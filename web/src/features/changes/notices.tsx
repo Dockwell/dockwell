@@ -1801,7 +1801,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                     detail: (
                       <>
                         {databaseId ? (
-                          <Link to="/apps/$serviceId" params={{ serviceId: databaseId }}>
+                          // Move is on the service's own page, which opens with it (the re-check's R7).
+                          <Link to="/apps/$serviceId" params={{ serviceId: databaseId }} search={{ add: "move" }}>
                             <Trans>Move {database}</Trans>
                           </Link>
                         ) : null}
@@ -1841,13 +1842,23 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         };
       }
       case "link_taken_on": {
-        // The app brought this user with it: its password is the app's own (ADR 0134).
-        const [server = "", user = "", database = "", apps = ""] = note.names;
+        // The app brought this user with it: its password is the app's own (ADR 0134). Its secret is a step away
+        // (the re-check's R7).
+        const [server = "", user = "", database = "", apps = "", appId = ""] = note.names;
         return {
           key,
           amber: true,
           title: t`${user}'s password on ${database} stays as ${apps} set it, though ${server} held it`,
-          detail: t`Dockwell doesn't change a password an app brought. Change it in ${apps}, then in its secret.`,
+          detail: (
+            <>
+              {t`It's the app's own, so Dockwell doesn't change it.`}{" "}
+              {appId ? (
+                <Link to="/apps/$serviceId/environment" params={{ serviceId: appId }}>
+                  <Trans>Change its secret</Trans>
+                </Link>
+              ) : null}
+            </>
+          ),
         };
       }
       case "fleet_move_links": {

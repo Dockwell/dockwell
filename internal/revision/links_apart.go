@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	neturl "net/url"
 	"slices"
 	"strings"
 
@@ -75,12 +76,12 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 			if len(on) == 0 || len(apart) == 0 {
 				continue
 			}
-			edits, why, err := e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
+			edits, why, stands, err := e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
 			if err != nil {
 				return items, err
 			}
 			if why != "" {
-				if db.Scope == it.ref.Scope {
+				if db.Scope == it.ref.Scope && stands {
 					continue // within one environment, a value a person set stands
 				}
 				names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
@@ -152,11 +153,11 @@ func (e *Engine) withEdits(ctx context.Context, tx *store.Tx, items []item, name
 // the variables a URL it sets is made from. why says what stands in the way
 // instead, as words after "its link db": a value that holds something else, or a
 // URL that isn't made from its parts.
-func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env, linkName string, l *resourcev1.Link, db resource.Ref) ([]Edit, string, error) {
+func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env, linkName string, l *resourcev1.Link, db resource.Ref) (edits []Edit, why string, stands bool, err error) {
 	var private privateNames
 	name, err := private.of(ctx, tx, db, env)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	var hosts []string
 	for _, set := range l.GetSets() {
@@ -166,7 +167,7 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 		case resourcev1.LinkPart_LINK_PART_URL:
 			url, err := e.valueAfter(ctx, tx, items, env, set.GetName())
 			if err != nil {
-				return nil, "", err
+				return nil, "", false, err
 			}
 			valued, _ := url.(interface{ GetFrom() *resourcev1.ValueFrom })
 			var template *resourcev1.ValueTemplate
@@ -174,23 +175,30 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 				template = valued.GetFrom().GetTemplate()
 			}
 			if template == nil {
-				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), nil
+				// Within one environment, a URL a person wrote whole stands, unless
+				// its host is the name only the database's own server answers (the
+				// re-check's R5).
+				written, _ := url.(*resourcev1.Variable)
+				host := writtenHost(written.GetValue())
+				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), host != db.Name && host != linkName+"-link", nil
 			}
+			// Only what fills the URL's host changes: its user or database name
+			// may be the service's name too (the re-check's R3).
+			inHost := urlHostNames(template.GetText())
 			for _, part := range template.GetNames() {
-				if !part.GetSecret() && !slices.Contains(hosts, part.GetName()) {
+				if !part.GetSecret() && slices.Contains(inHost, part.GetName()) && !slices.Contains(hosts, part.GetName()) {
 					hosts = append(hosts, part.GetName())
 				}
 			}
 		default:
 		}
 	}
-	var edits []Edit
 	took := false
 	for _, v := range hosts {
 		ref := resource.Ref{Kind: variable.VariableKind, Scope: env, Name: v}
 		spec, err := e.specAfter(ctx, tx, items, ref)
 		if err != nil {
-			return nil, "", err
+			return nil, "", false, err
 		}
 		value, ok := spec.(*resourcev1.Variable)
 		if !ok || value.GetFrom() != nil {
@@ -208,17 +216,27 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 			if l.GetSets() != nil && slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
 				return s.GetName() == v && (s.GetPart() == resourcev1.LinkPart_LINK_PART_HOST || s.GetPart() == resourcev1.LinkPart_LINK_PART_ADDRESS)
 			}) || isAddress(host) {
-				return nil, fmt.Sprintf("holds %s in %s", value.GetValue(), v), nil
+				return nil, fmt.Sprintf("holds %s in %s", value.GetValue(), v), true, nil
 			}
 		}
 	}
 	if !took {
-		return nil, "", nil
+		return nil, "", false, nil
 	}
 	next := proto.CloneOf(l)
 	next.PrivateName = name
 	linkRef := resource.Ref{Kind: linkKind, Scope: env, Name: linkName}
-	return append(edits, Edit{Ref: linkRef, Spec: next, Base: e.baseOf(ctx, tx, items, linkRef)}), "", nil
+	return append(edits, Edit{Ref: linkRef, Spec: next, Base: e.baseOf(ctx, tx, items, linkRef)}), "", false, nil
+}
+
+// writtenHost is the host a URL written whole names, or nothing for one Dockwell
+// can't read, as a secret is.
+func writtenHost(value string) string {
+	if u, err := neturl.Parse(value); err == nil && u.Host != "" {
+		return u.Hostname()
+	}
+	host, _ := splitHostPort(value)
+	return host
 }
 
 // baseOf is the revision an edit of ref builds on: its item's, or the latest.
@@ -530,4 +548,68 @@ func (e *Engine) linkHoldsPrivateName(ctx context.Context, tx *store.Tx, items [
 	}
 	l, ok := spec.(*resourcev1.Link)
 	return ok && l.GetPrivateName() != "", nil
+}
+
+// urlHostNames are the names a URL template writes where its host goes: after
+// the scheme and any user, before the port or the path. A user, password or
+// database name that happens to hold the service's name isn't one (the re-check's
+// R3).
+func urlHostNames(text string) []string {
+	start := 0
+	if i := strings.Index(text, "://"); i >= 0 {
+		start = i + 3
+	}
+	// The authority runs to the path, query or fragment; a name is whole.
+	type piece struct {
+		name string // a ${NAME}, or "" for one character of text
+		char byte
+	}
+	var authority []piece
+	for i := start; i < len(text); {
+		switch {
+		case strings.HasPrefix(text[i:], "$$"):
+			authority = append(authority, piece{char: '$'})
+			i += 2
+			continue
+		case strings.HasPrefix(text[i:], "${"):
+			end := strings.IndexByte(text[i:], '}')
+			if end < 0 {
+				i = len(text)
+				continue
+			}
+			authority = append(authority, piece{name: text[i+2 : i+end]})
+			i += end + 1
+			continue
+		case text[i] == '/' || text[i] == '?' || text[i] == '#':
+			i = len(text)
+			continue
+		}
+		authority = append(authority, piece{char: text[i]})
+		i++
+	}
+	// The host is after the last @, and before a port's colon outside brackets.
+	host := authority
+	for i := len(authority) - 1; i >= 0; i-- {
+		if authority[i].name == "" && authority[i].char == '@' {
+			host = authority[i+1:]
+			break
+		}
+	}
+	var out []string
+	bracket := false
+	for _, p := range host {
+		switch {
+		case p.name != "":
+			if !slices.Contains(out, p.name) {
+				out = append(out, p.name)
+			}
+		case p.char == '[':
+			bracket = true
+		case p.char == ']':
+			bracket = false
+		case p.char == ':' && !bracket:
+			return out
+		}
+	}
+	return out
 }

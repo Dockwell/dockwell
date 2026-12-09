@@ -530,6 +530,9 @@ enum LinkReachProblem {
   LINK_REACH_PROBLEM_ADDRESS_TAKEN = 5;
   // A server's agent can't keep the link's path: Update the agent.
   LINK_REACH_PROBLEM_AGENT_OUTDATED = 6;
+  // Dockwell can't read the link, so its path stays closed until it can: Open
+  // the app.
+  LINK_REACH_PROBLEM_UNREADABLE = 7;
 }
 
 // ListLinkReachRequest names a database, or an app, whose links' reach to list.

@@ -193,6 +193,8 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
         return <Trans>on {server}, can't reach it</Trans>;
       case LinkReachProblem.AGENT_OUTDATED:
         return <Trans>on {server}, its agent is out of date</Trans>;
+      case LinkReachProblem.UNREADABLE:
+        return <Trans>on {server}, its link can't be read</Trans>;
       default:
         return <Trans>on {server}, no answer</Trans>;
     }

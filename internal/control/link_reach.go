@@ -56,6 +56,8 @@ func reachWords(p dockwellv1.LinkReachProblem, db, from, to string, port uint32)
 		return db + " came back at another address"
 	case dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED:
 		return from + "'s agent can't keep this link's path"
+	case dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE:
+		return "Dockwell can't read this link, so its path stays closed until it can"
 	case dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED:
 	}
 	return ""

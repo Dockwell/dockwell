@@ -201,7 +201,10 @@ func (e *Engine) removalLinks(ctx context.Context, tx *store.Tx, r RemoveServer,
 			// sets it, so the person changes it, in the app and then in its
 			// secret (the review's M5).
 			notes = append(notes, Note{
-				Reason: "link_taken_on", Ref: resource.Ref{Kind: linkKind, Scope: c.row.Scope, Name: c.row.Name}, Names: []string{name, l.GetUser(), db, apps},
+				Reason: "link_taken_on", Ref: resource.Ref{Kind: linkKind, Scope: c.row.Scope, Name: c.row.Name},
+				// With the first reader's ID, for the note's way to its secret (the
+				// re-check's R7).
+				Names: []string{name, l.GetUser(), db, apps, c.ids[firstOf(slices.Sorted(maps.Keys(c.readers)))]},
 				Message: fmt.Sprintf("%s held the password %s signs in to %s with, which %s brought with it, so Dockwell doesn't change it. Change it in %s, then in its secret",
 					name, l.GetUser(), db, apps, apps),
 			})

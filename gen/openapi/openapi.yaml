@@ -30777,6 +30777,7 @@ components:
                         - LINK_REACH_PROBLEM_TIMED_OUT
                         - LINK_REACH_PROBLEM_ADDRESS_TAKEN
                         - LINK_REACH_PROBLEM_AGENT_OUTDATED
+                        - LINK_REACH_PROBLEM_UNREADABLE
                     type: string
                     description: Why the last check failed, where it did.
                     format: enum
@@ -40047,6 +40048,7 @@ components:
                         - LINK_REACH_PROBLEM_TIMED_OUT
                         - LINK_REACH_PROBLEM_ADDRESS_TAKEN
                         - LINK_REACH_PROBLEM_AGENT_OUTDATED
+                        - LINK_REACH_PROBLEM_UNREADABLE
                     type: string
                     format: enum
                 link:

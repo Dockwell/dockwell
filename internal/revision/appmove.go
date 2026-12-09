@@ -647,6 +647,12 @@ func (e *Engine) moveEdits(from, to *moveFrom, ask AppMove, moving, copies map[r
 			}
 		case *resourcev1.Service:
 			if app := s.GetApp(); app != nil {
+				// A pinned address is on the old environment's bridge, whose lease the
+				// new environment doesn't have: the service takes an address there,
+				// and a link that needs it pinned pins it again (the re-check's R2).
+				if moving[ref] {
+					app.PostgresPrimaryAddress = ""
+				}
 				for _, n := range joins[ref] {
 					if !slices.Contains(app.GetNetworks(), n) {
 						app.Networks = append(app.Networks, n)

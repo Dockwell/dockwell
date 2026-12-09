@@ -117,6 +117,9 @@ const (
 	LinkReachProblem_LINK_REACH_PROBLEM_ADDRESS_TAKEN LinkReachProblem = 5
 	// A server's agent can't keep the link's path: Update the agent.
 	LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED LinkReachProblem = 6
+	// Dockwell can't read the link, so its path stays closed until it can: Open
+	// the app.
+	LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE LinkReachProblem = 7
 )
 
 // Enum value maps for LinkReachProblem.
@@ -129,6 +132,7 @@ var (
 		4: "LINK_REACH_PROBLEM_TIMED_OUT",
 		5: "LINK_REACH_PROBLEM_ADDRESS_TAKEN",
 		6: "LINK_REACH_PROBLEM_AGENT_OUTDATED",
+		7: "LINK_REACH_PROBLEM_UNREADABLE",
 	}
 	LinkReachProblem_value = map[string]int32{
 		"LINK_REACH_PROBLEM_UNSPECIFIED":    0,
@@ -138,6 +142,7 @@ var (
 		"LINK_REACH_PROBLEM_TIMED_OUT":      4,
 		"LINK_REACH_PROBLEM_ADDRESS_TAKEN":  5,
 		"LINK_REACH_PROBLEM_AGENT_OUTDATED": 6,
+		"LINK_REACH_PROBLEM_UNREADABLE":     7,
 	}
 )
 
@@ -4252,7 +4257,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\xa2\xbb\x18\x06Valkey\x12(\n" +
 	"\x17DATABASE_ENGINE_MONGODB\x10\x06\x1a\v\xa2\xbb\x18\aMongoDB\x12.\n" +
 	"\x1aDATABASE_ENGINE_CLICKHOUSE\x10\a\x1a\x0e\xa2\xbb\x18\n" +
-	"ClickHouse*\x8a\x02\n" +
+	"ClickHouse*\xad\x02\n" +
 	"\x10LinkReachProblem\x12\"\n" +
 	"\x1eLINK_REACH_PROBLEM_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fLINK_REACH_PROBLEM_NOT_ANSWERED\x10\x01\x12\x1e\n" +
@@ -4260,7 +4265,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x1aLINK_REACH_PROBLEM_REFUSED\x10\x03\x12 \n" +
 	"\x1cLINK_REACH_PROBLEM_TIMED_OUT\x10\x04\x12$\n" +
 	" LINK_REACH_PROBLEM_ADDRESS_TAKEN\x10\x05\x12%\n" +
-	"!LINK_REACH_PROBLEM_AGENT_OUTDATED\x10\x062\xb9\x1b\n" +
+	"!LINK_REACH_PROBLEM_AGENT_OUTDATED\x10\x06\x12!\n" +
+	"\x1dLINK_REACH_PROBLEM_UNREADABLE\x10\a2\xb9\x1b\n" +
 	"\x0fDatabaseService\x12\x80\x01\n" +
 	"\rListDatabases\x12!.dockwell.v1.ListDatabasesRequest\x1a\".dockwell.v1.ListDatabasesResponse\"(\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/databases\x90\x02\x01\x12\x7f\n" +
 	"\vGetDatabase\x12\x1f.dockwell.v1.GetDatabaseRequest\x1a .dockwell.v1.GetDatabaseResponse\"-\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/databases/{id}\x90\x02\x01\x12\xae\x01\n" +

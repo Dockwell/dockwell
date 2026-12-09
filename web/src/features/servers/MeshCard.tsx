@@ -830,6 +830,8 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         return t`${p.database} came back at another address`;
       case LinkReachProblem.AGENT_OUTDATED:
         return t`An agent can't keep it`;
+      case LinkReachProblem.UNREADABLE:
+        return t`Dockwell can't read its link`;
       default:
         return p.rttMicros
           ? t`${ms.format(p.rttMicros / 1000)} ms`
@@ -841,7 +843,7 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
   // What fixes a path's problem, one step away. A path with no working way between its servers is this card's own
   // pairs above, so it has none of its own.
   const action = (p: ServerMeshPortPath): ReactNode => {
-    const { database } = p;
+    const { app, database } = p;
     const db = services?.find((s) => s.id === p.databaseId);
     const where = db ? { environment: environmentOf(db) } : undefined;
     switch (p.problem) {
@@ -878,6 +880,12 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         ) : null;
       case LinkReachProblem.AGENT_OUTDATED:
         return <UpgradeAgentTextLink serverId={`${p.appServerId},${p.databaseServerId}`} />;
+      case LinkReachProblem.UNREADABLE:
+        return p.appId ? (
+          <Link to="/apps/$serviceId" params={{ serviceId: p.appId }}>
+            <Trans>Open {app}</Trans>
+          </Link>
+        ) : null;
       default:
         return null;
     }
@@ -911,7 +919,8 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
                   {databaseEnvironment} on {databaseServer}, port {port}
                 </Trans>{" "}
                 · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
-                {fix ? <> {fix}</> : null}
+                {/* On a line of its own on a phone, so a long name can't push it past the card. */}
+                {fix ? <span className="mesh-port-action">{fix}</span> : null}
               </p>
             </li>
           );

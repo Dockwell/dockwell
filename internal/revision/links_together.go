@@ -195,14 +195,19 @@ func (e *Engine) readersOf(ctx context.Context, tx *store.Tx, items []item, db r
 		if err != nil {
 			return nil, err
 		}
+		// Only an environment with a link to db has readers of it: no other's
+		// services are read (the re-check's nit).
+		maps.DeleteFunc(links, func(_ string, l *resourcev1.Link) bool {
+			return l.GetService() != db.Name || l.GetMeetsEnvironment() != db.Scope || l.GetPrivateName() == ""
+		})
+		if len(links) == 0 {
+			continue
+		}
 		services, err := tx.ListResources(ctx, env, string(serviceKind))
 		if err != nil {
 			return nil, err
 		}
 		for _, l := range links {
-			if l.GetService() != db.Name || l.GetMeetsEnvironment() != db.Scope || l.GetPrivateName() == "" {
-				continue
-			}
 			for k := range services {
 				ref := resource.Ref{Kind: serviceKind, Scope: env, Name: services[k].Name}
 				spec, err := e.specAfter(ctx, tx, items, ref)

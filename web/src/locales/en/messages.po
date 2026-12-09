@@ -12157,6 +12157,9 @@ msgstr "On its own disk"
 msgid "On {db}"
 msgstr "On {db}"
 
+msgid "On {db} · Dockwell can't read this link, so its path is closed"
+msgstr "On {db} · Dockwell can't read this link, so its path is closed"
+
 msgid "On {db} · it came back at another address"
 msgstr "On {db} · it came back at another address"
 
@@ -15406,6 +15409,9 @@ msgstr "Change Docker daemon settings on {server}"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 
+msgid "Change its secret"
+msgstr "Change its secret"
+
 msgid "Changed outside Dockwell"
 msgstr "Changed outside Dockwell"
 
@@ -15498,9 +15504,6 @@ msgstr "Dockwell didn't make that network. Whatever else is on it, other project
 
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
-
-msgid "Dockwell doesn't change a password an app brought. Change it in {apps}, then in its secret."
-msgstr "Dockwell doesn't change a password an app brought. Change it in {apps}, then in its secret."
 
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell doesn't keep {domain}'s DNS"
@@ -15721,6 +15724,9 @@ msgstr "It trusts that proxy to report where requests came from. Whatever else i
 
 msgid "It uses the device <0>{path}</0>, which is the same as root."
 msgstr "It uses the device <0>{path}</0>, which is the same as root."
+
+msgid "It's the app's own, so Dockwell doesn't change it."
+msgstr "It's the app's own, so Dockwell doesn't change it."
 
 msgid "Its agent is refused from then on."
 msgstr "Its agent is refused from then on."
@@ -18997,6 +19003,9 @@ msgstr "on {server}, can't reach it"
 
 msgid "on {server}, its agent is out of date"
 msgstr "on {server}, its agent is out of date"
+
+msgid "on {server}, its link can't be read"
+msgstr "on {server}, its link can't be read"
 
 msgid "on {server}, no answer"
 msgstr "on {server}, no answer"
@@ -26344,6 +26353,9 @@ msgstr "Could not refresh the private network. These states may be out of date."
 
 msgid "Database paths"
 msgstr "Database paths"
+
+msgid "Dockwell can't read its link"
+msgstr "Dockwell can't read its link"
 
 msgid "Down: {away}."
 msgstr "Down: {away}."

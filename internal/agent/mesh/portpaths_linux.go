@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
@@ -573,12 +574,17 @@ func (m *Manager) portBindState(ctx context.Context) ([]byte, error) {
 // each of its links before its step fails, as ADR 0134's step 5 says.
 var portPathReach = 30 * time.Second
 
+// dialPort is how a check reaches a database from a reader's own network; a test
+// stands in for it.
+var dialPort = dialFrom
+
 // CheckPortPaths checks each port path named, by key, from the container just
-// started, as the app would reach its database: from its own network, at the
-// address the resolver answers it, on the database's port. A link it doesn't
-// reach within 30 s fails the step, so the change rolls back (ADR 0134, step 5).
+// started, as the app would reach its database: it asks the resolver the link's
+// private name as the container's own address, then dials the answer from the
+// container's network, on the database's port. A link it doesn't reach within
+// 30 s fails the step, so the change rolls back (ADR 0134, step 5).
 func (m *Manager) CheckPortPaths(ctx context.Context, keys []string, container string) error {
-	if m == nil || m.Fake || m.Docker == nil || len(keys) == 0 {
+	if m == nil || m.Fake || len(keys) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, portPathReach)
@@ -640,7 +646,14 @@ func (m *Manager) reachFrom(ctx context.Context, keys []string, container string
 		case down != nil && (*down)[path.path.GetDatabaseServer()]:
 			why[key] = fmt.Sprintf("its link %s has no way to %s's server", link, path.path.GetDatabaseService())
 		default:
-			_, err := dialFrom(ctx, *reader, netip.AddrPortFrom(path.db, path.port))
+			// The name as its resolver answers it (the re-check's R9).
+			name := strings.ToLower(strings.TrimSuffix(path.path.GetPrivateName(), ".")) + "."
+			answer, rcode, ok := m.dns.answerPort(name, path.local.subnet, reader.addr)
+			if !ok || rcode != dnsmessage.RCodeSuccess || !answer.IsValid() {
+				why[key] = fmt.Sprintf("its resolver didn't answer %s to it", strings.TrimSuffix(name, "."))
+				break
+			}
+			_, err := dialPort(ctx, *reader, netip.AddrPortFrom(answer, path.port))
 			if err == nil {
 				continue
 			}

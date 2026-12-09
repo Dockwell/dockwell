@@ -1060,6 +1060,7 @@ describe("database paths", () => {
       databaseServerId: "srv_south",
       databaseServer: "South",
       databaseId: "svc_shared-db",
+      appId: "svc_blog",
       port: 5432,
       link: "db",
     };
@@ -1089,6 +1090,7 @@ describe("database paths", () => {
             at("srv_b", "B", LinkReachProblem.REFUSED),
             at("srv_c", "C", LinkReachProblem.ADDRESS_TAKEN),
             at("srv_d", "D", LinkReachProblem.AGENT_OUTDATED),
+            at("srv_e", "E", LinkReachProblem.UNREADABLE),
           ],
         },
       ]);
@@ -1113,5 +1115,11 @@ describe("database paths", () => {
       "href",
       expect.stringContaining("/fleet-actions"),
     );
+    expect(row("E")).toHaveTextContent("Dockwell can't read its link");
+    expect(within(row("E")).getByRole("link", { name: "Open blog" })).toHaveAttribute("href", "/apps/svc_blog");
+    // Each action sits in a span of its own, which takes a line of its own on a phone (the re-check's R4).
+    for (const server of ["A", "B", "C", "D", "E"]) {
+      expect(row(server).querySelector(".mesh-port-action")).not.toBeNull();
+    }
   });
 });

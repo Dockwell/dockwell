@@ -117,6 +117,8 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
             On {db} · {from}'s agent can't keep this link's path
           </Trans>
         );
+      case LinkReachProblem.UNREADABLE:
+        return <Trans>On {db} · Dockwell can't read this link, so its path is closed</Trans>;
     }
     return <Trans>On {db}</Trans>;
   };

@@ -23,8 +23,9 @@ import (
 // fleet ingress's paths are from routes. Each agent keeps its paths with its
 // policy, so they hold while the control plane is away.
 
-// PortLinks reads the links across environments.
-type PortLinks func(ctx context.Context) ([]linkpaths.Link, error)
+// PortLinks reads the links across environments, and names by key each that
+// couldn't be read.
+type PortLinks func(ctx context.Context) (links []linkpaths.Link, unreadable []string, err error)
 
 // PortSupport says whether a server's agent keeps port paths (Hello.port_paths).
 type PortSupport func(server string) bool
@@ -47,10 +48,22 @@ func (m *Manager) readPortLinks(ctx context.Context, s *snapshot) error {
 	if read == nil {
 		return nil
 	}
-	links, err := read(ctx)
+	links, unreadable, err := read(ctx)
 	if err != nil {
 		return err
 	}
+	// A link that can't be read opens no path, but keeps its reach row, from when
+	// it last read, so its card row and its alert say why its path closed (the
+	// re-check's R6).
+	m.mu.Lock()
+	for _, key := range unreadable {
+		if i := slices.IndexFunc(m.lastPortLinks, func(l linkpaths.Link) bool { return l.Key == key }); i >= 0 {
+			kept := m.lastPortLinks[i]
+			kept.Unreadable = true
+			links = append(links, kept)
+		}
+	}
+	m.mu.Unlock()
 	s.portLinks, s.pathScopes = links, map[string]map[string]bool{}
 	for i := range links {
 		l := &links[i]
@@ -227,6 +240,8 @@ func (m *Manager) LinkReach() []Reach {
 			r := Reach{Link: *l, AppServer: server, DBServer: db}
 			app := portState(m.reports[server], l.Key)
 			switch {
+			case l.Unreadable:
+				r.Problem, r.Checked = v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE, true
 			case m.portSupport != nil && (!m.portSupport(server) || !m.portSupport(db)):
 				r.Problem, r.AgentOutdated = v1.LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED, true
 			case dbState != nil && !dbState.GetOk() && dbState.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED:
@@ -268,7 +283,7 @@ func (m *Manager) portPathStatus(s *snapshot, server string) []*v1.ServerMeshPor
 	var out []*v1.ServerMeshPortPath
 	for k := range s.portLinks {
 		l := &s.portLinks[k]
-		if !l.Carried() {
+		if !l.Carried() && (!l.Unreadable || !l.Across()) {
 			continue
 		}
 		db := l.DatabaseServers[0]

@@ -66,14 +66,16 @@ export const flow: Flow = {
         ]);
       // blog in shop / production reads shared-db in data / production: from the
       // primary, checked at 0.8 ms, and from a third server with no working path to it.
-      const portPath = (server: string, serverName: string, rtt: number, problem: number) =>
+      // A fourth reads a database with a long name that came back at another address,
+      // whose row carries Redeploy, which mustn't pass the card's edge on a phone.
+      const portPath = (server: string, serverName: string, rtt: number, problem: number, database = "shared-db") =>
         Buffer.concat([
           bytes(1, "blog"),
           bytes(2, "shop"),
           bytes(3, "production"),
           bytes(4, server),
           bytes(5, serverName),
-          bytes(6, "shared-db"),
+          bytes(6, database),
           bytes(7, "data"),
           bytes(8, "production"),
           bytes(9, second.id),
@@ -83,9 +85,13 @@ export const flow: Flow = {
           ...(rtt ? [number(13, rtt)] : []),
           ...(problem ? [number(14, problem)] : []),
           bytes(15, "database"),
+          bytes(16, "svc_paths_blog"),
+          bytes(17, `svc_paths_${database}`),
         ]);
       const near = portPath(primary.id, appServer, 800, 0);
       const far = portPath("srv_paths_vps3", "vps-3", 0, 2);
+      const reporting = "reporting-database-for-the-analytics-team";
+      const taken = portPath("srv_paths_vps4", "vps-4", 0, 5, reporting);
       const app = Buffer.concat([
         bytes(1, primary.id),
         bytes(2, appServer),
@@ -94,6 +100,8 @@ export const flow: Flow = {
         bytes(5, "192.0.2.10:51820"),
         bytes(6, "running"),
         bytes(8, peer(second.id, "vps-2")),
+        // First, so a phone's full-page shot has it above the fixed bars at the bottom.
+        bytes(680, taken),
         bytes(680, near),
       ]);
       const db = Buffer.concat([
@@ -126,8 +134,8 @@ export const flow: Flow = {
           const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
           const rows = paths.getByRole("listitem");
           await rows.first().waitFor({ timeout: 20_000 });
-          if ((await rows.count()) !== 2) {
-            throw new Error(`Database paths lists ${await rows.count()} paths, not the 2 the servers report`);
+          if ((await rows.count()) !== 3) {
+            throw new Error(`Database paths lists ${await rows.count()} paths, not the 3 the servers report`);
           }
           const reached = rows.filter({ hasText: `on ${appServer} reaches` });
           const text = (await reached.textContent())?.replace(/\s+/g, " ").trim();
@@ -138,6 +146,15 @@ export const flow: Flow = {
             throw new Error(`a checked database path reads "${text}"`);
           }
           await rows.filter({ hasText: "on vps-3 reaches" }).getByText("No working path", { exact: true }).waitFor();
+          // The action stays inside the card, in its line or, on a phone, below it.
+          const redeploy = rows
+            .filter({ hasText: "on vps-4 reaches" })
+            .getByRole("button", { name: `Redeploy ${reporting}` });
+          await redeploy.waitFor();
+          const [button, card] = await Promise.all([redeploy.boundingBox(), paths.boundingBox()]);
+          if (!button || !card || button.x + button.width > card.x + card.width + 0.5) {
+            throw new Error(`Redeploy ${reporting} passes the card's edge at ${width} px`);
+          }
           for (const [name, id] of [
             [appServer, primary.id],
             ["vps-2", second.id],
@@ -149,6 +166,36 @@ export const flow: Flow = {
           if (edge.wider > 0) throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
         }
         await shoot(page, "fleet-database-paths-servers");
+        // A row with its action fits at both widths, in both themes, in English and Chinese, and is shot in each
+        // language, at every width and in both themes, as shoot does (the re-check's R4).
+        for (const locale of [null, "zh-CN"] as const) {
+          await setLocale(page, locale);
+          for (const colorScheme of ["light", "dark"] as const) {
+            await page.emulateMedia({ colorScheme });
+            for (const width of [1440, 390]) {
+              step(`database paths: at ${width} px, ${colorScheme}, ${locale ?? "en"}, a row with Redeploy fits`);
+              await atWidth(page, { width, height: width === 390 ? 844 : 900 });
+              await page.goto(`${origin}/servers?q=vps-2`);
+              const card = page.locator("details", {
+                has: page.getByText(locale ? "数据库路径" : "Database paths", { exact: true }),
+              });
+              await card
+                .getByRole("listitem")
+                .filter({ hasText: "vps-4" })
+                .getByRole("button")
+                .waitFor({ timeout: 20_000 });
+              const edge = await pastTheEdge(page);
+              if (edge.wider > 0)
+                throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
+            }
+          }
+          await page.emulateMedia({ colorScheme: null });
+          // The server the search opened sits over the list's foot on a phone: closed, the card's rows show.
+          const close = page.getByRole("button", { name: /^(Close|关闭) vps-2$/ });
+          if (await close.isVisible()) await close.click();
+          await shoot(page, `fleet-database-paths-action-${locale ?? "en"}`);
+        }
+        await setLocale(page, null);
 
         await setLocale(page, "zh-CN");
         try {

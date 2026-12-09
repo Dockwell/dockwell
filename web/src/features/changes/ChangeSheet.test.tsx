@@ -172,7 +172,7 @@ describe("the plan sheet", () => {
       }),
       create(PlanNoteSchema, {
         reason: "link_taken_on",
-        names: ["web-1", "blog", "shared-db", "blog"],
+        names: ["web-1", "blog", "shared-db", "blog", "svc_blog"],
         message: "web-1 held the password blog signs in to shared-db with",
       }),
       create(PlanNoteSchema, {
@@ -203,12 +203,19 @@ describe("the plan sheet", () => {
       "blog runs on vps-2 beside shared-db, so it reaches it there on the link network db-link",
     );
     expect(sheet).toHaveTextContent("blog's password on shared-db stays as blog set it, though web-1 held it");
-    expect(sheet).toHaveTextContent("Change it in blog, then in its secret.");
+    expect(sheet).toHaveTextContent("It's the app's own, so Dockwell doesn't change it.");
+    expect(within(sheet).getByRole("link", { name: "Change its secret" })).toHaveAttribute(
+      "href",
+      "/apps/svc_blog/environment",
+    );
     expect(sheet).toHaveTextContent(
       "shop gets a new password on maria, and the sessions it has open keep running until they close",
     );
     expect(sheet).toHaveTextContent("Restarting maria ends the open sessions.");
-    expect(within(sheet).getByRole("link", { name: "Move shared-db" })).toHaveAttribute("href", "/apps/svc_shared-db");
+    expect(within(sheet).getByRole("link", { name: "Move shared-db" })).toHaveAttribute(
+      "href",
+      "/apps/svc_shared-db?add=move",
+    );
     expect(within(sheet).getByRole("link", { name: "Use another database" })).toHaveAttribute("href", "/apps/svc_blog");
   });
 

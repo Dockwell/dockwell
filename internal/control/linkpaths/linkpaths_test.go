@@ -107,7 +107,7 @@ func TestALinkThatCantBeReadIsSkipped(t *testing.T) {
 			if len(links) != 1 || links[0].Key != "env_APP/db" {
 				t.Errorf("the links read: %+v", links)
 			}
-			if len(skipped) != 1 || !strings.Contains(skipped[0].Error(), "link broken in env_APP") {
+			if len(skipped) != 1 || skipped[0].Key != "env_APP/broken" || !strings.Contains(skipped[0].Err.Error(), "link broken in env_APP") {
 				t.Errorf("the links skipped: %v", skipped)
 			}
 			return nil

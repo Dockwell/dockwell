@@ -187,8 +187,21 @@ func linkedWeb(env string, replicas int32) Edit {
 // project, and the link meeting it there, of engine.
 func acrossFleet(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, address string) (e *Engine, db *store.DB, env, dataEnv, projectName string) {
 	t.Helper()
-	var f fleet
-	e, f, db = setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.6, "srv_C": 0.4})
+	a := acrossServers(t, b, engine, address)
+	return a.e, a.db, a.env, a.dataEnv, a.projectName
+}
+
+// across is acrossFleet's install, with its servers, to take one offline.
+type across struct {
+	e                         *Engine
+	f                         fleet
+	db                        *store.DB
+	env, dataEnv, projectName string
+}
+
+func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, address string) across {
+	t.Helper()
+	e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.6, "srv_C": 0.4})
 	e.kinds = e.kinds.With(link.Type{}, &network.Driver{})
 	e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
 	withNetworks(f)
@@ -203,7 +216,7 @@ func acrossFleet(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, ad
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, projectName = production.ID, project.Name
+	env, projectName, dataEnv := production.ID, project.Name, ""
 	apply(t, e, propose(t, e, "Add data", environment(project.ID, "data")))
 	for _, x := range tree(t, db).Projects {
 		for _, en := range x.Environments {
@@ -227,7 +240,7 @@ func acrossFleet(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, ad
 			},
 		}},
 	))
-	return e, db, env, dataEnv, projectName
+	return across{e: e, f: f, db: db, env: env, dataEnv: dataEnv, projectName: projectName}
 }
 
 // Across environments, the plan that parts a PostgreSQL link pins the database at
@@ -266,7 +279,7 @@ func TestALinkAcrossEnvironmentsThatPartsIsPinnedAndNamed(t *testing.T) {
 			t.Errorf("the plan says %q", got)
 		}
 		apply(t, e, p)
-		nw, on := networkOf(t, db, env, "db-link")
+		nw, on := networkOf(t, db, env)
 		if nw == nil || !slices.Equal(on, []string{"srv_A"}) || len(nw.GetMembers()) != 1 || nw.GetMembers()[0].GetAlias() != private || !nw.GetInternal() {
 			t.Errorf("the link network: %v on %v", nw, on)
 		}
@@ -461,6 +474,69 @@ func hostOf(t *testing.T, db *store.DB, env string) (name, host string) {
 	return name, host
 }
 
+// A URL's user and database name keep what they hold when its ends part, though
+// they hold the database service's name, as an imported app's postgres does: only
+// the host takes the private name (the re-check's R3).
+func TestAPartedURLChangesOnlyItsHost(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
+		e.kinds = e.kinds.With(link.Type{})
+		e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+		env := production(t, db)
+		data := named("postgres", env, "postgres:17", "srv_A")
+		data.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
+		value := func(name, v string) Edit {
+			return Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: name}, Spec: &resourcev1.Variable{Value: v}}
+		}
+		apply(t, e, propose(t, e, "Run postgres and web, linked by a URL", data, urlWeb(env, 1),
+			value("DB_HOST", "postgres"), value("DB_USER", "postgres"), value("DB_NAME", "postgres"),
+			Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_URL"}, Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{
+				Source: &resourcev1.ValueFrom_Template{Template: &resourcev1.ValueTemplate{
+					Text:  "postgres://${DB_USER}@${DB_HOST}:5432/${DB_NAME}",
+					Names: []*resourcev1.TemplateName{{Name: "DB_USER"}, {Name: "DB_HOST"}, {Name: "DB_NAME"}},
+				}},
+			}}},
+			Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
+				Label: "Database", Service: "postgres", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+				Accepts: []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+				Sets:    []*resourcev1.LinkSet{{Name: "DB_URL", Part: resourcev1.LinkPart_LINK_PART_URL, Template: "postgres://{user}@{host}:5432/{database}"}},
+			}},
+		))
+		apply(t, e, propose(t, e, "Run web on 2", urlWeb(env, 2)))
+		_ = db.View(t.Context(), func(tx *store.Tx) error {
+			for name, want := range map[string]string{"DB_HOST": "postgres.production.dockwell.internal", "DB_USER": "postgres", "DB_NAME": "postgres"} {
+				r, err := tx.GetResource(t.Context(), string(variable.VariableKind), env, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				v := &resourcev1.Variable{}
+				if err := proto.Unmarshal(r.Spec, v); err != nil {
+					t.Fatal(err)
+				}
+				if v.GetValue() != want {
+					t.Errorf("%s holds %q, want %q", name, v.GetValue(), want)
+				}
+			}
+			return nil
+		})
+	})
+}
+
+func TestURLHostNames(t *testing.T) {
+	for text, want := range map[string][]string{
+		"postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}": {"DB_HOST"},
+		"postgres://${DB_USER}@${DB_ADDRESS}/${DB_NAME}?sslmode=disable":  {"DB_ADDRESS"},
+		"mysql://app@${HOST}.${DOMAIN}:3306/app":                          {"HOST", "DOMAIN"},
+		"postgres://u$$@[${V6}]:5432/db":                                  {"V6"},
+		"${DB_HOST}:${DB_PORT}":                                           {"DB_HOST"},
+		"postgres://db:5432/${DB_NAME}":                                   nil,
+	} {
+		if got := urlHostNames(text); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", text, got, want)
+		}
+	}
+}
+
 // A link that sets only a URL takes the private name too, in the host the URL is
 // made from, on a scale, a drain and a recovery that part it (the review's H1).
 func TestALinkThatSetsOnlyAURLTakesThePrivateName(t *testing.T) {
@@ -585,6 +661,25 @@ func TestALinkAcrossEnvironmentsWithAURLWrittenWholeKeepsItsReader(t *testing.T)
 	})
 }
 
+// Within one environment too, a URL a person wrote whole that names the database
+// by its service's name has no answer on another server, so its reader stays; one
+// that names an address stands, as the environment's traffic crosses servers (the
+// re-check's R5).
+func TestALinkWithinAnEnvironmentWithAURLWrittenWholeKeepsItsReader(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, _, env := urlFleet(t, b)
+		written := func(url string) Edit {
+			return Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_URL"}, Spec: &resourcev1.Variable{Value: url}}
+		}
+		apply(t, e, propose(t, e, "Write DB_URL whole", written("postgres://db:5432/app")))
+		refuseProposal(t, e, "Run web on 2", ErrInvalid, "web on srv_B couldn't reach db: its link db sets DB_URL as written, not from its parts, which only srv_A answers. Keep web on srv_A", urlWeb(env, 2))
+		apply(t, e, propose(t, e, "Write DB_URL with an address", written("postgres://10.112.0.9:5432/app")))
+		if p := propose(t, e, "Run web on 2", urlWeb(env, 2)); noteOf(p, "link_apart") != "" {
+			t.Errorf("a URL with an address changed: %+v", p.Notes)
+		}
+	})
+}
+
 // serviceID is a service's ID.
 func serviceID(t *testing.T, db *store.DB, ref resource.Ref) string {
 	t.Helper()
@@ -643,7 +738,8 @@ func withNetworks(f fleet) {
 }
 
 // networkOf is a network of env as stored, and where it's placed, or nil.
-func networkOf(t *testing.T, db *store.DB, env, name string) (*resourcev1.Network, []string) {
+func networkOf(t *testing.T, db *store.DB, env string) (*resourcev1.Network, []string) {
+	const name = "db-link"
 	t.Helper()
 	var nw *resourcev1.Network
 	var on []string
@@ -680,7 +776,7 @@ func TestADrainThatBringsAReaderBesideItsDatabaseJoinsItsLinkNetwork(t *testing.
 		away.Spec.(*resourcev1.Service).Placement = nil
 		away.Servers = []string{"srv_B"}
 		apply(t, e, propose(t, e, "Run web on srv_B", away))
-		if nw, _ := networkOf(t, db, env, "db-link"); nw != nil {
+		if nw, _ := networkOf(t, db, env); nw != nil {
 			t.Fatalf("web apart from db has a link network: %v", nw)
 		}
 		if name, host, _ := valuesOf(t, db, env); name != private || host != private {
@@ -698,7 +794,7 @@ func TestADrainThatBringsAReaderBesideItsDatabaseJoinsItsLinkNetwork(t *testing.
 		if got := placedOn(t, db, linkedWeb(env, 1).Ref); !slices.Equal(got, []string{"srv_A"}) {
 			t.Fatalf("after the drain web runs on %v", got)
 		}
-		nw, on := networkOf(t, db, env, "db-link")
+		nw, on := networkOf(t, db, env)
 		if nw == nil || !slices.Equal(on, []string{"srv_A"}) || nw.GetMembers()[0].GetAlias() != private {
 			t.Fatalf("the link network after the drain: %v on %v", nw, on)
 		}
@@ -720,6 +816,94 @@ func TestADrainThatBringsAReaderBesideItsDatabaseJoinsItsLinkNetwork(t *testing.
 		if name, host, _ := valuesOf(t, db, env); name != private || host != private {
 			t.Errorf("together, the link holds %q with %q", name, host)
 		}
+		// A scale-out from there puts a replica where the link network isn't,
+		// which reaches db by its port path (the re-check's R1).
+		out := webSpec(t, e, db, env)
+		out.Placement = &resourcev1.Placement{Replicas: 2}
+		apply(t, e, propose(t, e, "Run web on 2", Edit{Ref: linkedWeb(env, 1).Ref, Spec: out, SetsPlacement: true}))
+		if got := placedOn(t, db, linkedWeb(env, 1).Ref); len(got) != 2 || !slices.Contains(got, "srv_A") {
+			t.Fatalf("after the scale-out web runs on %v", got)
+		}
+	})
+}
+
+// webSpec is web's spec as stored, for an edit that changes one thing of it, as
+// the panel sends.
+func webSpec(t *testing.T, e *Engine, db *store.DB, env string) *resourcev1.Service {
+	t.Helper()
+	var svc *resourcev1.Service
+	_ = db.View(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(serviceKind), env, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := e.decode(t.Context(), tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc = proto.CloneOf(msg.(*resourcev1.Service))
+		return nil
+	})
+	return svc
+}
+
+// A reader that runs where its link network isn't, as a link across servers
+// parts it, can still be changed: a new image, its loss policy, and the recovery
+// of a lost replica, which places it on another server away from its database
+// (the re-check's R1). The placement check reads the link network as stored.
+func TestAPartedReaderCanStillChange(t *testing.T) {
+	// parted is web on srv_A beside db, which joins the link network there, and
+	// on srv_B, where it reaches db by its port path.
+	parted := func(t *testing.T, b store.Backend) (*Engine, fleet, *store.DB, string) {
+		t.Helper()
+		a := acrossServers(t, b, resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, "10.112.16.10")
+		e, f, db, env := a.e, a.f, a.db, a.env
+		apply(t, e, propose(t, e, "Run web on 2", linkedWeb(env, 2)))
+		if got := placedOn(t, db, linkedWeb(env, 1).Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) {
+			t.Fatalf("web runs on %v", got)
+		}
+		if nw, on := networkOf(t, db, env); nw == nil || !slices.Equal(on, []string{"srv_A"}) {
+			t.Fatalf("the link network: %v on %v", nw, on)
+		}
+		return e, f, db, env
+	}
+	t.Run("a_new_image", func(t *testing.T) {
+		storetest.Each(t, func(t *testing.T, b store.Backend) {
+			e, _, db, env := parted(t, b)
+			next := webSpec(t, e, db, env)
+			next.GetApp().Image = "web:2"
+			apply(t, e, propose(t, e, "Update web", Edit{Ref: linkedWeb(env, 1).Ref, Spec: next}))
+			if got := webSpec(t, e, db, env).GetApp().GetImage(); got != "web:2" {
+				t.Errorf("web runs %s", got)
+			}
+		})
+	})
+	t.Run("the_recovery_of_a_lost_replica", func(t *testing.T) {
+		storetest.Each(t, func(t *testing.T, b store.Backend) {
+			e, f, db, env := parted(t, b)
+			ctx := t.Context()
+			webRef := linkedWeb(env, 1).Ref
+			enable := true
+			lp, err := e.PlanLossPolicy(ctx, serviceID(t, db, webRef), "", &enable, 0, restoreBy())
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply(t, e, lp)
+			// srv_B is lost: the recovery puts its replica on srv_C, away from db,
+			// as srv_B's was.
+			f["srv_B"].online.Store(false)
+			now := time.Now()
+			useLossClock(e, f, map[string]time.Time{"srv_B": now.Add(-10 * time.Minute)}, now)
+			for range 3 {
+				if err := e.checkFleetLoss(ctx, now.Add(-time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+				e.Wait()
+			}
+			if got := placedOn(t, db, webRef); !slices.Equal(got, []string{"srv_A", "srv_C"}) {
+				t.Fatalf("the recovery put web on %v", got)
+			}
+		})
 	})
 }
 
@@ -785,6 +969,19 @@ func TestMovingTheDatabaseAloneRenamesTheLinksThatFollowIt(t *testing.T) {
 				}
 			}
 		}
+		// With web on srv_B, away from db, db alone can't move: its pinned address
+		// is data's, and it has none in archive until it runs there (the
+		// re-check's R2).
+		if _, _, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: archive, Services: []string{"db"}}); !errors.Is(err, ErrInvalid) ||
+			!strings.Contains(err.Error(), "moving db alone gives it a new address in its new environment, which web on srv_B can't reach until db runs there. Move web with it, or run web beside db while it moves") {
+			t.Fatalf("moving db alone with web apart: %v", err)
+		}
+		// With web beside db, it moves, and the link takes archive's private name.
+		beside := linkedWeb(env, 1)
+		beside.Spec = webSpec(t, e, db, env)
+		beside.Spec.(*resourcev1.Service).Placement = nil
+		beside.SetsPlacement, beside.Servers = true, []string{"srv_A"}
+		apply(t, e, propose(t, e, "Run web beside db", beside))
 		edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: archive, Services: []string{"db"}})
 		if err != nil {
 			t.Fatal(err)
@@ -796,6 +993,25 @@ func TestMovingTheDatabaseAloneRenamesTheLinksThatFollowIt(t *testing.T) {
 		private := mesh.LinkedDNSName("db", "archive", projectName)
 		if name, host, address := valuesOf(t, db, env); name != private || host != private || address != private+":5432" {
 			t.Errorf("after the move the link holds %q with %q and %q", name, host, address)
+		}
+		// Its pin was data's, so it takes an address in archive.
+		_ = db.View(t.Context(), func(tx *store.Tx) error {
+			r, err := tx.GetResource(t.Context(), string(serviceKind), archive, "db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := e.decode(t.Context(), tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pin := msg.(*resourcev1.Service).GetApp().GetPostgresPrimaryAddress(); pin != "" {
+				t.Errorf("db in archive keeps data's pin %s", pin)
+			}
+			return nil
+		})
+		if nw, on := networkOf(t, db, env); nw == nil || !slices.Equal(on, []string{"srv_A"}) ||
+			nw.GetMembers()[0].GetEnvironment() != archive || nw.GetMembers()[0].GetAlias() != private {
+			t.Errorf("the link network after the move: %v on %v", nw, on)
 		}
 	})
 }

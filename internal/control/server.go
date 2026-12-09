@@ -506,16 +506,17 @@ func New(cfg Config) (*Server, error) {
 		if cfg.Secrets != nil {
 			// Port paths of links whose database runs on another server (ADR 0134).
 			db, decoder, agents := cfg.Store, cfg.Secrets, cfg.Agents
-			cfg.mesh.SetPortPaths(func(ctx context.Context) (links []linkpaths.Link, err error) {
+			cfg.mesh.SetPortPaths(func(ctx context.Context) (links []linkpaths.Link, unreadable []string, err error) {
 				err = db.View(ctx, func(tx *store.Tx) error {
-					var skipped []error
+					var skipped []linkpaths.Skipped
 					links, skipped, err = linkpaths.Links(ctx, tx, decoder)
-					for _, why := range skipped {
-						cfg.Logger.WarnContext(ctx, "can't read a link across servers, so its path closes until it reads again. Check the link on its app's page", "error", why)
+					for _, s := range skipped {
+						unreadable = append(unreadable, s.Key)
+						cfg.Logger.WarnContext(ctx, "can't read a link across servers, so its path closes until it reads again. Check the link on its app's page", "error", s.Err)
 					}
 					return err
 				})
-				return links, err
+				return links, unreadable, err
 			}, func(server string) bool {
 				// An agent away says nothing of itself: its path stays as it was sent.
 				if agents == nil {

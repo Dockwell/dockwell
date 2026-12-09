@@ -3,11 +3,15 @@
 package mesh
 
 import (
+	"context"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/linkpaths"
 )
 
 // The database's server is sent a path first, and the app's server only once the
@@ -75,5 +79,51 @@ func TestAPathAnAgentCantKeepGoesToNeitherEnd(t *testing.T) {
 	m.portSupport = nil
 	if got := m.keptByBoth(derived); len(got["web"]) != 1 || len(got["vps"]) != 2 {
 		t.Fatalf("with every agent current: %v", got)
+	}
+}
+
+// A link the control plane can't read opens no path, but keeps its reach row, as
+// it last read, with a problem of its own, so the card and the alert say why its
+// app lost its database (the re-check's R6).
+func TestALinkThatCantBeReadSaysSo(t *testing.T) {
+	link := linkpaths.Link{
+		Key: "env_APP/db", Name: "db", AppEnvironment: "env_APP", Readers: []string{"blog"}, ReaderIDs: []string{"svc_blog"}, AppServers: []string{"web"},
+		DatabaseEnvironment: "env_DATA", DatabaseService: "shared-db", DatabaseServers: []string{"vps"},
+		Address: "10.112.16.10", Port: 5432, Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+	}
+	var unreadable []string
+	m := &Manager{}
+	m.SetPortPaths(func(context.Context) ([]linkpaths.Link, []string, error) {
+		if len(unreadable) > 0 {
+			return nil, unreadable, nil
+		}
+		return []linkpaths.Link{link}, nil, nil
+	}, nil)
+	read := func() *snapshot {
+		t.Helper()
+		s := &snapshot{networks: map[string][]*agentv1.MeshNetwork{"web": {{Scope: "env_APP", Subnet: "10.112.0.0/26"}}}}
+		if err := m.collectPortPaths(t.Context(), s, m.readPortLinks(t.Context(), s)); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	// Read, its path goes out, to the database's end first.
+	if s := read(); len(s.portPaths["vps"]) != 1 {
+		t.Fatalf("a link read: %v", s.portPaths)
+	}
+	unreadable = []string{"env_APP/db"}
+	s := read()
+	if len(s.portPaths["web"]) != 0 || len(s.portPaths["vps"]) != 0 {
+		t.Fatalf("a link that can't be read opened %v", s.portPaths)
+	}
+	reach := m.LinkReach()
+	if len(reach) != 1 || reach[0].Problem != v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE || reach[0].AppServer != "web" {
+		t.Fatalf("its reach: %+v", reach)
+	}
+	// Read again, it's as it was.
+	unreadable = nil
+	read()
+	if reach := m.LinkReach(); len(reach) != 1 || reach[0].Problem == v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE {
+		t.Fatalf("read again: %+v", reach)
 	}
 }

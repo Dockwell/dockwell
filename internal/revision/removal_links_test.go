@@ -146,6 +146,11 @@ func TestACompromisedServerSaysWhatANewPasswordEnds(t *testing.T) {
 		if !hasNote(p, "link_taken_on", "srv_A held the password blog signs in to pg with, which blog brought with it, so Dockwell doesn't change it. Change it in blog, then in its secret") {
 			t.Errorf("a user an app brought: %+v", p.Notes)
 		}
+		for _, n := range p.Notes {
+			if n.Reason == "link_taken_on" && (len(n.Names) != 5 || n.Names[4] != serviceID(t, db, ref(service.Kind, "blog"))) {
+				t.Errorf("the note doesn't name blog's ID for its way to the secret: %+v", n.Names)
+			}
+		}
 		if !hasNote(p, "link_new_password", "the sessions it has open keep running until they close, which restarting maria ends") {
 			t.Errorf("a MySQL user: %+v", p.Notes)
 		}

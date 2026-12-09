@@ -58,6 +58,15 @@ type Link struct {
 	Engine      resourcev1.LinkEngine
 	// Sets are the names the link sets in the app's environment.
 	Sets []string
+	// Unreadable says Dockwell couldn't read the link this time: it's the link as
+	// last read, kept so its reach says why its path closed, and opens no path.
+	Unreadable bool
+}
+
+// Skipped is a link Links couldn't read, by its key, and why.
+type Skipped struct {
+	Key string
+	Err error
 }
 
 // Across says the link's two ends run on different servers.
@@ -69,13 +78,13 @@ func (l Link) Across() bool {
 // PostgreSQL link, the engine slice 1 carries, across servers, and its database
 // keeps its address.
 func (l Link) Carried() bool {
-	return l.Engine == resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL && l.Across() && l.Address != "" && len(l.Readers) > 0
+	return !l.Unreadable && l.Engine == resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL && l.Across() && l.Address != "" && len(l.Readers) > 0
 }
 
 // Links reads every link whose database is in another environment than its app.
 // One that can't be read is skipped, and named in skipped with why, so it
 // doesn't hold every other link's path back (the review's L2).
-func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skipped []error, err error) {
+func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skipped []Skipped, err error) {
 	rows, err := tx.ListKind(ctx, "link")
 	if err != nil {
 		return nil, nil, err
@@ -86,7 +95,7 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 		}
 		msg, err := decoder.Decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
 		if err != nil {
-			skipped = append(skipped, fmt.Errorf("link %s in %s: %w", row.Name, row.Scope, err))
+			skipped = append(skipped, Skipped{Key: row.Scope + "/" + row.Name, Err: fmt.Errorf("link %s in %s: %w", row.Name, row.Scope, err)})
 			continue
 		}
 		l, ok := msg.(*resourcev1.Link)
@@ -103,7 +112,7 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 			link.Sets = append(link.Sets, set.GetName())
 		}
 		if err := fill(ctx, tx, decoder, &link); err != nil {
-			skipped = append(skipped, fmt.Errorf("link %s in %s: %w", row.Name, row.Scope, err))
+			skipped = append(skipped, Skipped{Key: link.Key, Err: fmt.Errorf("link %s in %s: %w", row.Name, row.Scope, err)})
 			continue
 		}
 		out = append(out, link)

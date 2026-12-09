@@ -550,9 +550,10 @@ function RunningPanel() {
   const mayAddPort = useMay()(ServiceService.method.addServicePort, { environment: environmentOf(service) });
   // An arrival sends you here to add one. Going back or reading the page again shouldn't open it again.
   const navigate = useNavigate();
-  const { add }: { add?: "domain" | "port" } = useSearch({ strict: false });
+  const { add }: { add?: "domain" | "port" | "move" } = useSearch({ strict: false });
   useEffect(() => {
-    if (!add) return;
+    // Move is the Replicas panel's, which opens it once it knows where the app runs.
+    if (!add || add === "move") return;
     if (add === "domain") setAddingDomain(true);
     if (add === "port") setAddingPort(true);
     void navigate({ to: "/apps/$serviceId", params: { serviceId: service.id }, search: {}, replace: true });

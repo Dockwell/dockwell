@@ -21,8 +21,8 @@ import {
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { keepPreviousData } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { formatDay } from "../../lib/format";
@@ -109,6 +109,15 @@ function Replicas() {
     { placeholderData: keepPreviousData },
   );
   const placement = read.data;
+  // A way here to move it opens Move, once it's read where the app runs (the re-check's R7). Going back or reading
+  // the page again doesn't open it again.
+  const { add }: { add?: string } = useSearch({ strict: false });
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (add !== "move" || !placement) return;
+    if (placement.canMoveData) setShowMove(true);
+    void navigate({ to: "/apps/$serviceId", params: { serviceId: service.id }, search: {}, replace: true });
+  }, [add, placement, navigate, service.id]);
   if (!placement) {
     return (
       <Panel title={t`Replicas`} className="replicas">

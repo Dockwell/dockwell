@@ -14,6 +14,7 @@ import (
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/store"
@@ -226,8 +227,16 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					}
 					// A link network stays where its database runs, and a service
 					// elsewhere joins none: it reaches the database through a port
-					// path, by the private name its link holds (ADR 0134).
-					if r.ref.Kind == serviceKind && linkNetwork(t.spec, scopeID) {
+					// path, by the private name its link holds (ADR 0134). A network
+					// the change doesn't touch is read as stored, as standing reads
+					// only the specs of kinds that name others (the re-check's R1).
+					spec := t.spec
+					if spec == nil && r.ref.Kind == serviceKind && use.Kind == network.Kind {
+						if spec, err = e.specAfter(ctx, tx, items, target); err != nil {
+							return err
+						}
+					}
+					if r.ref.Kind == serviceKind && linkNetwork(spec, scopeID) {
 						named, err := e.linkHoldsPrivateName(ctx, tx, items, scopeID, use.Name)
 						if err != nil {
 							return err

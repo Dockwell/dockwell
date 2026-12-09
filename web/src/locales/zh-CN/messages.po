@@ -12157,6 +12157,9 @@ msgstr "在它自己的磁盘上"
 msgid "On {db}"
 msgstr "在 {db} 上"
 
+msgid "On {db} · Dockwell can't read this link, so its path is closed"
+msgstr "在 {db} 上 · Dockwell 无法读取此链接，因此其路径已关闭"
+
 msgid "On {db} · it came back at another address"
 msgstr "在 {db} 上 · 它以另一个地址重新运行"
 
@@ -15406,6 +15409,9 @@ msgstr "更改 {server} 上的 Docker 守护进程设置"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "将防火墙规则 {rules} 的 TCP 端口从 {fromPort} 改为 {toPort}。"
 
+msgid "Change its secret"
+msgstr "更改其密钥"
+
 msgid "Changed outside Dockwell"
 msgstr "已在 Dockwell 外更改"
 
@@ -15498,9 +15504,6 @@ msgstr "该网络不是 Dockwell 创建的。网络上的其他内容（包括�
 
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "该卷不是 Dockwell 创建的，Dockwell 也不会删除它。其他挂载它的容器会共享其中的内容。"
-
-msgid "Dockwell doesn't change a password an app brought. Change it in {apps}, then in its secret."
-msgstr "Dockwell 不会更改应用自带的密码。请先在 {apps} 中更改，再更新其密钥。"
 
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell 不管理 {domain} 的 DNS"
@@ -15721,6 +15724,9 @@ msgstr "它信任该代理报告的请求来源。该范围内的其他客户端
 
 msgid "It uses the device <0>{path}</0>, which is the same as root."
 msgstr "它使用设备 <0>{path}</0>，这等同于 root。"
+
+msgid "It's the app's own, so Dockwell doesn't change it."
+msgstr "这是应用自己的密码，因此 Dockwell 不会更改它。"
 
 msgid "Its agent is refused from then on."
 msgstr "此后它的代理会被拒绝。"
@@ -18997,6 +19003,9 @@ msgstr "在 {server} 上，无法连接"
 
 msgid "on {server}, its agent is out of date"
 msgstr "在 {server} 上，其代理版本过旧"
+
+msgid "on {server}, its link can't be read"
+msgstr "在 {server} 上，无法读取其链接"
 
 msgid "on {server}, no answer"
 msgstr "在 {server} 上，没有应答"
@@ -26344,6 +26353,9 @@ msgstr "无法刷新私有网络，以下状态可能已过时。"
 
 msgid "Database paths"
 msgstr "数据库路径"
+
+msgid "Dockwell can't read its link"
+msgstr "Dockwell 无法读取其链接"
 
 msgid "Down: {away}."
 msgstr "宕机：{away}。"

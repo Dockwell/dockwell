@@ -105,6 +105,29 @@ describe("an app's replicas", () => {
     expect(asked[0]).toMatchObject({ id: web.id, targetServerId: "srv_2" });
   });
 
+  // A way here to move it, as a plan note's Move shared-db, opens Move once, and leaves the address as it was
+  // (the re-check's R7).
+  it("opens Move from a link that asks for it", async () => {
+    const { router } = renderAt(
+      "/apps/svc_web?add=move",
+      api(
+        {
+          getServicePlacement: (req) => ({
+            ...placement(req),
+            canMoveData: true,
+            pinnedBecause: "web keeps data on its server",
+          }),
+        },
+        hz1,
+        hz2,
+        hz3,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("combobox", { name: "Destination server" })).toBeVisible();
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
   it("says why each server takes one, stops at what fits, and plans a scale", async () => {
     const asked: ScaleServiceRequest[] = [];
     renderAt(
