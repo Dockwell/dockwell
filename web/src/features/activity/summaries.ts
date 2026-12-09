@@ -67,6 +67,7 @@ export function inReadersZone(written: string, locale: string): string {
 
 /** Most specific first: the first that matches and fits words it. */
 const TEMPLATES: readonly [RegExp, Slots, Say][] = [
+  [/^Resume GitLab webhooks$/, "", (_m, i18n) => i18n._(msg`Resume GitLab webhooks`)],
   // A network moved out of a server's fleet range, or removed there (#1060).
   [
     /^Move network (\S+) out of the fleet range on (\S+)$/,

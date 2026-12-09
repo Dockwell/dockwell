@@ -28545,6 +28545,10 @@ components:
                     type: boolean
                     description: Pushes can still use the last confirmed secret, including
                         during rotation.
+                serviceRemoved:
+                    type: boolean
+                    description: The app itself has been removed, so its name cannot
+                        link to an app page.
             description: GitLabHookStatus describes a managed push hook without exposing
                 credentials.
         GitLabProject:

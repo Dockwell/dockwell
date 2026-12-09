@@ -6,6 +6,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import {
   ChangeSchema,
   ChangeState,
+  ChangeSummaryKind,
   GitHookOutcome,
   type GitHubAppInfo,
   GitHubAppInfoSchema,
@@ -19,6 +20,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { activateLocale } from "../../app/i18n";
 import { formatClock } from "../../lib/format";
 import { expectAccessible } from "../../test/a11y";
 import { authError } from "../../test/auth";
@@ -646,10 +648,18 @@ describe("Back from GitHub", () => {
             serviceId: "svc_new",
             serviceName: "New app",
           },
+          {
+            hookId: "ghk_rotate",
+            project: "acme/rotate",
+            connection: "main-gitlab",
+            action: "rotate",
+            serviceId: "svc_rot",
+            serviceName: "Rotated app",
+          },
         ],
       },
     }));
-    renderAt(
+    const { container } = renderAt(
       "/settings/integrations",
       api([], {
         gitProviders: {
@@ -661,19 +671,30 @@ describe("Back from GitHub", () => {
         hooks: { resumeGitLabHooks: resume },
       }),
     );
-    expect(
-      await screen.findByText("Dockwell makes no changes to these webhooks in GitLab until you resume them."),
-    ).toBeVisible();
+    const heldNotice = await screen.findByText(
+      "Dockwell makes no changes to these webhooks in GitLab until you resume them.",
+    );
+    expect(heldNotice).toBeVisible();
+    // F6: page-level held callout sits above the integrations board grid so section rows align.
+    expect(heldNotice.closest(".integrations-board")).toBeNull();
+    expect(container.querySelector(".integrations-board")).not.toBeNull();
     await userEvent.click(await screen.findByRole("button", { name: "Review resume plan" }));
     const review = within(await screen.findByRole("dialog", { name: "Resume GitLab webhooks" }));
-    expect(review.getByText("acme/keep")).toBeVisible();
+    expect(review.getByText("acme/keep").tagName).toBe("CODE");
     expect(review.getByRole("link", { name: "Kept app" })).toHaveAttribute("href", "/apps/svc_keep");
     expect(review.getByText("Lift the hold in Dockwell and keep the existing webhook in GitLab.")).toBeVisible();
-    expect(review.getByText("other/remove")).toBeVisible();
-    expect(review.getByText("Connection old-gitlab")).toBeVisible();
+    expect(review.getByText("other/remove").tagName).toBe("CODE");
+    expect(review.getByText("old-gitlab").tagName).toBe("CODE");
     expect(review.getByText("Remove the webhook from GitLab.")).toBeVisible();
     expect(review.getByText("billing, removed")).toBeVisible();
     expect(review.queryByRole("link", { name: /billing/ })).toBeNull();
+    expect(review.getByText("Keep")).toBeVisible();
+    expect(review.getByText("Remove")).toBeVisible();
+    expect(review.getByText("Register")).toBeVisible();
+    expect(review.getByText("Rotate secret")).toBeVisible();
+    expect(review.getByText("Nothing changes until you apply the plan")).toBeVisible();
+    expect(review.getByRole("button", { name: "Cancel" })).toHaveClass("dw-btn-ghost");
+    expect(review.getByRole("button", { name: "Apply plan" })).toHaveClass("dw-btn-primary");
     expect(review.getByText(/replaces the secret on the one already there/)).toHaveTextContent(
       "A control plane still using the old secret will stop accepting pushes.",
     );
@@ -681,6 +702,165 @@ describe("Back from GitHub", () => {
     expect(resume).toHaveBeenCalledTimes(1);
     await userEvent.click(review.getByRole("button", { name: "Apply plan" }));
     expect(resume).toHaveBeenLastCalledWith(expect.objectContaining({ planId: "chg_all" }), expect.anything());
+  });
+
+  it("hides test actions on held hooks, links live removing apps, styles attention counts, and links Manage connection", async () => {
+    const user = userEvent.setup();
+    const connection = create(GitLabConnectionInfoSchema, {
+      id: "glc_1",
+      name: "acme-gitlab",
+      url: "https://gitlab.example.com",
+      pushHooks: [
+        {
+          hookId: "ghk_held",
+          serviceId: "svc_held",
+          serviceName: "docs",
+          projectPath: "acme/docs",
+          registered: true,
+          held: true,
+          inSync: true,
+        },
+        {
+          hookId: "ghk_failed",
+          serviceId: "svc_failed",
+          serviceName: "billing",
+          projectPath: "acme/billing",
+          failed: true,
+          reason: "gitlab_hook_permission",
+        },
+        {
+          hookId: "ghk_removing_live",
+          serviceId: "svc_live",
+          serviceName: "worker",
+          projectPath: "acme/worker",
+          removing: true,
+          serviceRemoved: false,
+        },
+        {
+          hookId: "ghk_removing_gone",
+          serviceId: "svc_gone",
+          serviceName: "legacy",
+          projectPath: "acme/legacy",
+          removing: true,
+          serviceRemoved: true,
+        },
+      ],
+    });
+    renderAt(
+      "/settings/integrations",
+      api([], { gitProviders: { listGitProviders: () => ({ gitlabConnections: [connection] }) } }),
+    );
+    const card = await screen.findByRole("article", { name: "GitLab acme-gitlab" });
+    const summaryBtn = within(card).getByRole("button", { name: /2 apps deploy on push/ });
+    const attention = summaryBtn.querySelector(".integrations-push-attention");
+    expect(attention).toHaveTextContent("1 needs attention");
+    expect(attention?.querySelector(".dw-glyph")).not.toBeNull();
+
+    await user.click(summaryBtn);
+    const list = await screen.findByRole("dialog", { name: "Deploy on push" });
+    const rows = Array.from(list.querySelectorAll<HTMLElement>(".integrations-push-hook"));
+    expect(rows).toHaveLength(4);
+
+    // Held hook must never show Send a test, even if registered is true.
+    const heldRow = rows[0] as HTMLElement;
+    expect(within(heldRow).getByRole("button", { name: "Resume webhook" })).toBeVisible();
+    expect(within(heldRow).queryByRole("button", { name: "Send a test" })).toBeNull();
+    expect(heldRow.querySelector(".dw-status.dw-tone-warning")).not.toBeNull();
+
+    // Failed hook leads with fact, formats Maintainer and api in code, and offers Manage connection.
+    const failedRow = rows[1] as HTMLElement;
+    expect(failedRow.querySelector(".dw-status.dw-tone-critical")).not.toBeNull();
+    expect(within(failedRow).getByText("Maintainer").tagName).toBe("CODE");
+    expect(within(failedRow).getByText("api").tagName).toBe("CODE");
+    expect(failedRow.querySelector(".push-hook-reason.is-critical")).not.toBeNull();
+    expect(within(failedRow).getByRole("button", { name: "Try again" })).toBeVisible();
+
+    // Live app whose webhook is being removed keeps its RefLink; removed app renders plain text.
+    const liveRemovingRow = rows[2] as HTMLElement;
+    expect(within(liveRemovingRow).getByRole("link", { name: "worker" })).toHaveAttribute("href", "/apps/svc_live");
+    const goneRemovingRow = rows[3] as HTMLElement;
+    expect(within(goneRemovingRow).queryByRole("link", { name: /legacy/ })).toBeNull();
+    expect(within(goneRemovingRow).getByText("legacy, removed")).toBeVisible();
+
+    // Clicking Manage connection opens the connection's Manage sheet directly.
+    await user.click(within(failedRow).getByRole("button", { name: "Manage connection" }));
+    expect(await screen.findByRole("dialog", { name: "GitLab connection acme-gitlab" })).toBeVisible();
+  });
+
+  it("uses primary and ghost buttons in the GitLab test push confirmation sheet", async () => {
+    const user = userEvent.setup();
+    const connection = create(GitLabConnectionInfoSchema, {
+      id: "glc_1",
+      name: "acme-gitlab",
+      url: "https://gitlab.example.com",
+      pushHooks: [
+        {
+          hookId: "ghk_web",
+          serviceId: "svc_web",
+          serviceName: "web",
+          projectPath: "acme/web",
+          registered: true,
+        },
+      ],
+    });
+    renderAt(
+      "/settings/integrations",
+      api([], { gitProviders: { listGitProviders: () => ({ gitlabConnections: [connection] }) } }),
+    );
+    const card = await screen.findByRole("article", { name: "GitLab acme-gitlab" });
+    await user.click(within(card).getByRole("button", { name: "1 app deploys on push" }));
+    const list = await screen.findByRole("dialog", { name: "Deploy on push" });
+    await user.click(within(list).getByRole("button", { name: "Send a test" }));
+    const confirm = await screen.findByRole("dialog", { name: "Send a test push" });
+    expect(within(confirm).getByRole("button", { name: "Cancel" })).toHaveClass("dw-btn-ghost");
+    expect(within(confirm).getByRole("button", { name: "Send test push" })).toHaveClass("dw-btn-primary");
+  });
+
+  it("renders the resume plan sheet title in zh-CN with or without summaryMessage", async () => {
+    const user = userEvent.setup();
+    await activateLocale("zh-CN");
+    try {
+      for (const withMessage of [true, false]) {
+        const view = renderAt(
+          "/settings/integrations",
+          api([], {
+            gitProviders: {
+              listGitProviders: () => ({
+                gitlabConnections: [{ name: "acme-gitlab", pushHooks: [{ hookId: "ghk_keep", held: true }] }],
+              }),
+            },
+            hooks: {
+              resumeGitLabHooks: () => ({
+                plan: {
+                  id: "chg_all",
+                  summary: "Resume GitLab webhooks",
+                  ...(withMessage
+                    ? { summaryMessage: { kind: ChangeSummaryKind.GIT_HOOK, parts: { verb: "resume_all" } } }
+                    : {}),
+                  resumes: [
+                    {
+                      hookId: "ghk_keep",
+                      project: "acme/docs",
+                      connection: "acme-gitlab",
+                      action: "keep",
+                      serviceId: "svc_docs",
+                      serviceName: "docs",
+                    },
+                  ],
+                },
+              }),
+            },
+          }),
+        );
+        await user.click(await screen.findByRole("button", { name: "查看恢复计划" }));
+        const review = await screen.findByRole("dialog", { name: "恢复 GitLab Webhook" });
+        expect(within(review).getByRole("heading", { name: "恢复 GitLab Webhook" })).toBeVisible();
+        expect(within(review).queryByText("Resume GitLab webhooks")).toBeNull();
+        view.unmount();
+      }
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("shows one-sentence GitLab check callouts for partial scopes and unreachable hosts (L2)", async () => {

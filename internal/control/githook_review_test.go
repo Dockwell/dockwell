@@ -160,3 +160,146 @@ func TestGitHookApplyRequiresTheCallersCurrentReview(t *testing.T) {
 		}
 	})
 }
+
+func TestHeldGitLabWebhookRefusesRemoteActionsAndTracksServiceRemoved(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		gl := gltest.New()
+		t.Cleanup(gl.Close)
+		server := httptest.NewServer(gl)
+		t.Cleanup(server.Close)
+		f := startFullConfig(t, backend, nil, slog.New(slog.DiscardHandler), nil, logapi.Options{}, func(cfg *Config) {
+			cfg.GitLab = GitLabConfig{Base: server.URL, Client: server.Client()}
+		})
+		g := gitBenchOn(t, benchOn(t, f))
+		g.repo.Commit("main", "First", map[string]string{"Dockerfile": webDockerfile})
+		gl.SetRepo("acme/web", g.repo.BareDir())
+		gl.SetProjects([]gltest.Project{{
+			PathWithNamespace: "acme/web", WebURL: "https://gitlab.example.com/acme/web", DefaultBranch: "main",
+		}})
+		g.done(t, g.propose(t, &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: "gitlab.connection", Name: "main-gitlab"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_GitlabConnection{GitlabConnection: &resourcev1.GitLabConnection{
+				InstanceUrl: "https://gitlab.example.com", Token: gltest.TokenAPI,
+			}}},
+		}))
+		edit := g.buildEdit("main", nil)
+		edit.GetSpec().GetService().GetBuild().GetGit().Url = "https://gitlab.example.com/acme/web"
+		g.done(t, g.propose(t, edit))
+		service := g.service(t, "", "web").GetId()
+		hooks := dockwellv1connect.NewGitHookServiceClient(g.b, g.b.origin, connect.WithProtoJSON())
+		providers := dockwellv1connect.NewGitProviderServiceClient(g.b, g.b.origin, connect.WithProtoJSON())
+
+		planResp, err := hooks.CreateGitHook(ctx, connect.NewRequest(&dockwellv1.CreateGitHookRequest{Id: service, PlanOnly: true}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, err := hooks.CreateGitHook(ctx, connect.NewRequest(&dockwellv1.CreateGitHookRequest{
+			Id: service, PlanId: planResp.Msg.GetPlan().GetId(),
+			Proof: stepUpFor(t, g.b, dockwellv1.StepUpAction_STEP_UP_ACTION_CREATE_GIT_HOOK, service),
+		}))
+		if err != nil || !created.Msg.GetHook().GetGitlab().GetRegistered() {
+			t.Fatalf("creating managed GitLab hook: %v, %v", created, err)
+		}
+		hookID := created.Msg.GetHook().GetId()
+
+		// Plan a rotation before the hook is held, then hold the registration as a restore does.
+		preHoldRotate, err := hooks.RotateGitHookSecret(ctx, connect.NewRequest(&dockwellv1.RotateGitHookSecretRequest{
+			Id: service, PlanOnly: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			return tx.HoldGitHookRegistrations(ctx)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// TestGitHook must refuse a held webhook with gitlab_hook_held.
+		_, err = hooks.TestGitHook(ctx, connect.NewRequest(&dockwellv1.TestGitHookRequest{Id: service}))
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != "gitlab_hook_held" {
+			t.Fatalf("TestGitHook on held webhook = %v (reason %q), want FailedPrecondition gitlab_hook_held", err, reasonOf(err))
+		}
+
+		// Planning a rotation on a held webhook must fail.
+		_, err = hooks.RotateGitHookSecret(ctx, connect.NewRequest(&dockwellv1.RotateGitHookSecretRequest{
+			Id: service, PlanOnly: true,
+		}))
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != "plan_stale" {
+			t.Fatalf("planning RotateGitHookSecret on held webhook = %v, want FailedPrecondition plan_stale", err)
+		}
+
+		// Applying a rotation planned before the hold must also fail.
+		_, err = hooks.RotateGitHookSecret(ctx, connect.NewRequest(&dockwellv1.RotateGitHookSecretRequest{
+			Id: service, PlanId: preHoldRotate.Msg.GetPlan().GetId(),
+			Proof: stepUpFor(t, g.b, dockwellv1.StepUpAction_STEP_UP_ACTION_ROTATE_GIT_HOOK, service),
+		}))
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != "plan_stale" {
+			t.Fatalf("applying pre-hold RotateGitHookSecret = %v, want FailedPrecondition plan_stale", err)
+		}
+
+		// MaintainGitLabHook retry and forget must both fail while held.
+		for _, act := range []string{"retry", "forget"} {
+			_, err = hooks.MaintainGitLabHook(ctx, connect.NewRequest(&dockwellv1.MaintainGitLabHookRequest{
+				HookId: hookID, Action: act, PlanOnly: true,
+			}))
+			if connect.CodeOf(err) != connect.CodeFailedPrecondition || reasonOf(err) != "plan_stale" {
+				t.Fatalf("MaintainGitLabHook(%s) on held webhook = %v, want FailedPrecondition plan_stale", act, err)
+			}
+		}
+
+		// Turning deploy on push off locally keeps the GitLab removal held without touching GitLab.
+		delPlan, err := hooks.DeleteGitHook(ctx, connect.NewRequest(&dockwellv1.DeleteGitHookRequest{Id: service, PlanOnly: true}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hooks.DeleteGitHook(ctx, connect.NewRequest(&dockwellv1.DeleteGitHookRequest{
+			Id: service, PlanId: delPlan.Msg.GetPlan().GetId(),
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if gl.ProjectHooks("acme/web") != 1 {
+			t.Fatalf("deleting a held webhook touched GitLab: hooks = %d, want 1", gl.ProjectHooks("acme/web"))
+		}
+
+		// While the app still exists, ListGitProviders reports removing=true and service_removed=false.
+		listed, err := providers.ListGitProviders(ctx, connect.NewRequest(&dockwellv1.ListGitProvidersRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found *dockwellv1.GitLabHookStatus
+		for _, conn := range listed.Msg.GetGitlabConnections() {
+			for _, h := range conn.GetPushHooks() {
+				if h.GetHookId() == hookID {
+					found = h
+				}
+			}
+		}
+		if found == nil || !found.GetRemoving() || !found.GetHeld() || found.GetServiceRemoved() {
+			t.Fatalf("removing hook on live app = %v, want removing=true held=true service_removed=false", found)
+		}
+
+		// Once the app itself is removed, ListGitProviders reports service_removed=true.
+		g.done(t, g.propose(t, &dockwellv1.Edit{
+			Resource: edit.GetResource(),
+			Delete:   true,
+		}))
+		listed, err = providers.ListGitProviders(ctx, connect.NewRequest(&dockwellv1.ListGitProvidersRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = nil
+		for _, conn := range listed.Msg.GetGitlabConnections() {
+			for _, h := range conn.GetPushHooks() {
+				if h.GetHookId() == hookID {
+					found = h
+				}
+			}
+		}
+		if found == nil || !found.GetRemoving() || !found.GetServiceRemoved() {
+			t.Fatalf("removing hook on deleted app = %v, want removing=true service_removed=true", found)
+		}
+	})
+}

@@ -279,11 +279,17 @@ func (h *Handler) TestGitHook(ctx context.Context, req *connect.Request[dockwell
 		reg, err = tx.GitHookRegistration(ctx, hook.ID)
 		return err
 	})
-	if errors.Is(err, store.ErrNotFound) || (err == nil && !GitLabHookStatus(reg, nil).GetRegistered()) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("there is no registered GitLab hook to test. Turn on deploy on push and wait for registration"), "gitlab_hook_not_registered")
 	}
 	if err != nil {
 		return nil, h.internal(ctx, "reading the GitLab push hook", err)
+	}
+	if reg.Held {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("this GitLab webhook is on hold. Resume it before sending a test"), "gitlab_hook_held")
+	}
+	if !GitLabHookStatus(reg, nil).GetRegistered() {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("there is no registered GitLab hook to test. Turn on deploy on push and wait for registration"), "gitlab_hook_not_registered")
 	}
 	token, err := h.cfg.GitLabConnections.GitLabPushToken(ctx, reg)
 	if err != nil || token == "" {

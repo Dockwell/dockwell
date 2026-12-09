@@ -13,11 +13,12 @@ import {
   type GitSource,
   Role,
 } from "@dockwell/api";
-import { Button, ButtonLink, Callout, Icon, Panel, SelectField, Sheet, Switch, Tag } from "@dockwell/ui";
+import { Button, ButtonLink, Callout, Glyph, Icon, Panel, SelectField, Sheet, Switch, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { shownRef } from "../../lib/built";
+import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { useMay } from "../auth/may";
 import { useSignedInUser } from "../auth/useAuthState";
@@ -395,6 +396,11 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
       setOpen({ secret: result.secret });
       refresh();
     });
+  const rotateManual = () =>
+    void edit.open({ action: "rotate", id: service.id }, (result) => {
+      setOpen({ secret: result.secret, rotated: true });
+      refresh();
+    });
   const removing = query.data?.removing;
 
   return (
@@ -408,7 +414,12 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
       />
       {!hook && query.data?.gitlabScopeMissing ? (
         <p className="app-source-line is-warning">
-          <span>{t`The GitLab token lacks api scope. Dockwell will prepare a manual webhook.`}</span>
+          <Icon name="alert" size={14} />
+          <span>
+            <Trans>
+              The GitLab token lacks <code>api</code> scope. Dockwell will prepare a manual webhook.
+            </Trans>
+          </span>
           <Link to="/settings/integrations" className="app-panel-link">{t`Open Integrations`}</Link>
         </p>
       ) : null}
@@ -419,7 +430,7 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
           onTest={refresh}
           onManualSetup={mayTurnOn.allowed ? showManual : undefined}
           actions={
-            hook.gitlab.registered ? (
+            hook.gitlab.registered && !hook.gitlab.held && !hook.gitlab.removing ? (
               <Button
                 size="sm"
                 variant="ghost"
@@ -433,7 +444,15 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
           }
         />
       ) : hook ? (
-        <HookLine hook={hook} source={source} host={host} onOpen={() => setOpen({})} />
+        <HookLine
+          hook={hook}
+          source={source}
+          host={host}
+          onOpen={() => setOpen({})}
+          onRotate={rotateManual}
+          rotating={edit.busy}
+          rotateOff={mayRotate.off}
+        />
       ) : null}
       {removing ? <GitLabPushStatus hook={removing} canTest={mayTest.allowed} onTest={refresh} /> : null}
       {hook?.githubApp || hook?.gitlab ? (
@@ -475,11 +494,17 @@ function HookLine({
   source,
   host,
   onOpen,
+  onRotate,
+  rotating,
+  rotateOff,
 }: {
   hook: GitHook;
   source: GitSource;
   host: GitHost | undefined;
   onOpen: () => void;
+  onRotate: () => void;
+  rotating: boolean;
+  rotateOff: { off?: string; disabled?: true };
 }) {
   const { t } = useLingui();
   const last = hook.deliveries.find((delivery) => delivery.outcome !== GitHookOutcome.REFUSED);
@@ -506,9 +531,15 @@ function HookLine({
         </button>
       </p>
       {refusal ? (
-        <p className="app-source-line">
+        <div className="app-source-line is-critical">
+          <Glyph shape="square" size={10} />
           <LastPush delivery={refusal} />
-        </p>
+          <div className="app-source-line-actions">
+            <Button size="sm" variant="secondary" icon="key" loading={rotating} onClick={onRotate} {...rotateOff}>
+              {t`Rotate secret`}
+            </Button>
+          </div>
+        </div>
       ) : null}
     </>
   );
@@ -585,14 +616,13 @@ function LastPush({ delivery }: { delivery: GitHookDelivery }) {
       what = t`Last push ${ago} deployed nothing.`;
       break;
     case GitHookOutcome.REFUSED:
-      what = t`Last delivery refused ${ago}. The secret didn't match. Dockwell ignored the push. Rotate the secret.`;
+      what = t`Last delivery refused ${ago}. The secret didn't match, so Dockwell ignored the push.`;
       break;
     default:
       what = t`Last push ignored ${ago}.`;
   }
-  const words = (
-    <span className={delivery.outcome === GitHookOutcome.FAILED ? "app-source-failed" : "app-muted"}>{what}</span>
-  );
+  const isCritical = delivery.outcome === GitHookOutcome.FAILED || delivery.outcome === GitHookOutcome.REFUSED;
+  const words = <span className={isCritical ? "app-source-failed" : "app-muted"}>{what}</span>;
   return (
     <>
       {delivery.changeId ? (
@@ -730,7 +760,7 @@ function HookSheet({
               <span className="app-hook-secret">
                 <span className="app-muted">{t`Shown once, when made`}</span>
                 <Button size="sm" variant="ghost" icon="key" loading={edit.busy} onClick={rotate} {...mayRotate.off}>
-                  <Trans>New secret</Trans>
+                  <Trans>Rotate secret</Trans>
                 </Button>
               </span>
             )}
@@ -765,12 +795,23 @@ function HookSheet({
           ) : null}
         </dl>
         {kind === "ssh" && !hook.url.startsWith("https://") ? (
-          <Callout tone="warning" title={t`SSH push webhooks need an HTTPS panel address.`}>
-            <Link to="/settings/general" className="app-panel-link">{t`Give the panel a domain`}</Link>
-          </Callout>
+          <Callout
+            tone="warning"
+            title={t`SSH push webhooks need an HTTPS panel address`}
+            actions={
+              <RouterButtonLink to="/settings/general" size="sm" variant="secondary">
+                {t`Give the panel a domain`}
+              </RouterButtonLink>
+            }
+          />
         ) : kind === "ssh" && open.secret ? (
           <div className="app-hook-secret">
-            <span>{t`Save as hooks/post-receive on the Git server. Make it executable and readable only by Git's account.`}</span>
+            <span>
+              <Trans>
+                Save as <code>hooks/post-receive</code> on the Git server. Make it executable and readable only by Git's
+                account.
+              </Trans>
+            </span>
             <CopyButton
               text={sshPushHook(hook.url, source.url, open.secret)}
               label={t`Copy post-receive hook`}

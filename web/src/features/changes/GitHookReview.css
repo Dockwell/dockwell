@@ -1,0 +1,179 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+.git-hook-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.git-hook-review-body > p {
+  margin: 0;
+}
+
+.git-hook-review-conn {
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.git-hook-review-conn code,
+.git-hook-resume-conn code {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.git-hook-resume-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.git-hook-resume-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.git-hook-resume-item + .git-hook-resume-item {
+  border-top: 1px solid var(--line);
+}
+
+.git-hook-resume-head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.git-hook-resume-sym {
+  font: 600 14px / 1 var(--font-mono);
+  text-align: center;
+}
+
+.git-hook-resume-sym.is-add {
+  color: var(--diff-add);
+}
+
+.git-hook-resume-sym.is-change {
+  color: var(--diff-change);
+}
+
+.git-hook-resume-sym.is-remove {
+  color: var(--diff-remove);
+}
+
+.git-hook-resume-sym.is-keep {
+  color: var(--ink-muted);
+}
+
+.git-hook-resume-project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.git-hook-resume-path {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.git-hook-resume-item.is-remove .git-hook-resume-path {
+  text-decoration: line-through;
+  text-decoration-color: var(--diff-remove);
+}
+
+.git-hook-resume-removed {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.git-hook-resume-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.git-hook-resume-tag.is-add {
+  background: var(--diff-add-soft);
+  color: var(--diff-add);
+}
+
+.git-hook-resume-tag.is-change {
+  background: var(--diff-change-soft);
+  color: var(--diff-change);
+}
+
+.git-hook-resume-tag.is-remove {
+  background: var(--diff-remove-soft);
+  color: var(--diff-remove);
+}
+
+.git-hook-resume-tag.is-keep {
+  background: var(--surface-sunken);
+  color: var(--ink-muted);
+}
+
+.git-hook-resume-body {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: calc(16px + var(--space-2));
+  min-width: 0;
+}
+
+.git-hook-resume-conn {
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.git-hook-resume-effect {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+@media (max-width: 639.98px) {
+  .git-hook-review-sheet .dw-sheet-note {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+
+  .git-hook-resume-head {
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .git-hook-resume-sym {
+    margin-top: 3px;
+  }
+
+  .git-hook-resume-tag {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

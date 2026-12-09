@@ -183,6 +183,13 @@ func (t *Tx) GitHookPendingSecret(ctx context.Context, hookID string) ([]byte, t
 	return secret, fromMillis(until), err
 }
 
+// HoldGitHookRegistrations marks every GitLab registration held so no provider
+// work runs until a person reviews and resumes it.
+func (t *Tx) HoldGitHookRegistrations(ctx context.Context) error {
+	_, err := t.exec(ctx, `UPDATE git_hook_registrations SET held = 1, overlap_until = 0`)
+	return err
+}
+
 // ResumeGitHookRegistration releases restored work or explicitly retries a failure.
 func (t *Tx) ResumeGitHookRegistration(ctx context.Context, hookID string, until time.Time) error {
 	// Releasing a synchronized hook changes only its local hold. In particular,

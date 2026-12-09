@@ -167,9 +167,13 @@ func (h *Handler) listGitLab(ctx context.Context, tx *store.Tx, out *dockwellv1.
 		}
 		status := githooks.GitLabHookStatus(*reg, last)
 		app, err := tx.GetResourceByID(ctx, reg.ServiceID)
-		if err == nil {
+		switch {
+		case err == nil:
 			status.ServiceName = app.Name
-		} else if !errors.Is(err, store.ErrNotFound) {
+			status.ServiceRemoved = app.Spec == nil
+		case errors.Is(err, store.ErrNotFound):
+			status.ServiceRemoved = true
+		default:
 			return err
 		}
 		if conn := connections[reg.ConnectionID]; conn != nil {

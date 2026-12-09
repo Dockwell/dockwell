@@ -1113,8 +1113,10 @@ type GitLabHookStatus struct {
 	RetryUntil *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=retry_until,json=retryUntil,proto3" json:"retry_until,omitempty"`
 	// Pushes can still use the last confirmed secret, including during rotation.
 	ConfirmedSecretActive bool `protobuf:"varint,16,opt,name=confirmed_secret_active,json=confirmedSecretActive,proto3" json:"confirmed_secret_active,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The app itself has been removed, so its name cannot link to an app page.
+	ServiceRemoved bool `protobuf:"varint,17,opt,name=service_removed,json=serviceRemoved,proto3" json:"service_removed,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GitLabHookStatus) Reset() {
@@ -1255,6 +1257,13 @@ func (x *GitLabHookStatus) GetRetryUntil() *timestamppb.Timestamp {
 func (x *GitLabHookStatus) GetConfirmedSecretActive() bool {
 	if x != nil {
 		return x.ConfirmedSecretActive
+	}
+	return false
+}
+
+func (x *GitLabHookStatus) GetServiceRemoved() bool {
+	if x != nil {
+		return x.ServiceRemoved
 	}
 	return false
 }
@@ -1836,7 +1845,7 @@ const file_dockwell_v1_githook_proto_rawDesc = "" +
 	"\tplan_only\x18\x04 \x01(\bB\x0f\xa2\xbb\x18\vreview-hookR\bplanOnly\x12\x17\n" +
 	"\aplan_id\x18\x05 \x01(\tR\x06planId\"E\n" +
 	"\x15DeleteGitHookResponse\x12,\n" +
-	"\x04plan\x18\x01 \x01(\v2\x18.dockwell.v1.GitHookPlanR\x04plan\"\xdf\x04\n" +
+	"\x04plan\x18\x01 \x01(\v2\x18.dockwell.v1.GitHookPlanR\x04plan\"\x88\x05\n" +
 	"\x10GitLabHookStatus\x12\x1d\n" +
 	"\n" +
 	"service_id\x18\x01 \x01(\tR\tserviceId\x12\x16\n" +
@@ -1859,7 +1868,8 @@ const file_dockwell_v1_githook_proto_rawDesc = "" +
 	"\ain_sync\x18\x0e \x01(\bR\x06inSync\x12;\n" +
 	"\vretry_until\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"retryUntil\x126\n" +
-	"\x17confirmed_secret_active\x18\x10 \x01(\bR\x15confirmedSecretActive\"`\n" +
+	"\x17confirmed_secret_active\x18\x10 \x01(\bR\x15confirmedSecretActive\x12'\n" +
+	"\x0fservice_removed\x18\x11 \x01(\bR\x0eserviceRemoved\"`\n" +
 	"\x12TestGitHookRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +

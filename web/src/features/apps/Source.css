@@ -43,12 +43,8 @@
   line-height: 20px;
 }
 
-.app-source-line.is-warning {
-  align-items: center;
-}
-
-.app-source-line.is-warning > svg {
-  color: var(--warning);
+.app-source-repo > .app-source-line {
+  flex: 1 0 100%;
 }
 
 .app-source-line code {
@@ -57,6 +53,44 @@
 
 .app-source-line .app-panel-link {
   margin-left: auto;
+}
+
+.app-source-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.app-source-line.is-warning,
+.app-source-line.is-critical {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: start;
+  gap: 2px var(--space-2);
+  width: 100%;
+}
+
+.app-source-line.is-warning > svg,
+.app-source-line.is-warning > .dw-glyph {
+  margin-top: 3px;
+  color: var(--warning);
+}
+
+.app-source-line.is-critical > svg,
+.app-source-line.is-critical > .dw-glyph {
+  margin-top: 5px;
+  color: var(--critical);
+}
+
+.app-source-line.is-warning > .app-panel-link,
+.app-source-line.is-critical > .app-panel-link,
+.app-source-line.is-warning > .app-source-line-actions,
+.app-source-line.is-critical > .app-source-line-actions {
+  grid-column: 2;
+  justify-self: start;
+  margin-left: 0;
 }
 
 .app-source-change {
