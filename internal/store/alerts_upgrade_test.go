@@ -130,3 +130,45 @@ func TestUpgradeFromTaskRunsKeepsTokensTasksAndAlerts(t *testing.T) {
 		}
 	})
 }
+
+func TestUpgradePreservesOldAlertDeliveryLines(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		location := storetest.New(t, b)
+		old, err := store.OpenAt(ctx, location, 73)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storetest.Exec(t, location, `INSERT INTO alert_deliveries (id, channel_id, channel_name, at, ok, said, about)
+			VALUES ('dlv_legacy', 'ach_ops', 'ops', 1, TRUE, '202 Accepted', 'Test message')`)
+		storetest.Exec(t, location, `INSERT INTO alert_sends (id, alert_id, rule_id, channel_id, status, queued_at, due_at, done_at, said)
+			VALUES ('snd_legacy', 'alt_legacy', 'alr_disk', 'ach_ops', 'firing', 1, 2, 2, 'it resolved before this went')`)
+		if err := old.Close(); err != nil {
+			t.Fatal(err)
+		}
+		db, err := store.Open(ctx, location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			recent, err := tx.RecentDeliveries(ctx, 1)
+			if err != nil {
+				return err
+			}
+			if len(recent) != 1 || recent[0].Said != "202 Accepted" || recent[0].Outcome != nil {
+				t.Errorf("recent rows after upgrade: %+v", recent)
+			}
+			byAlert, err := tx.SendsOf(ctx, []string{"alt_legacy"})
+			if err != nil {
+				return err
+			}
+			if sends := byAlert["alt_legacy"]; len(sends) != 1 || sends[0].Said != "it resolved before this went" || sends[0].Outcome != nil {
+				t.Errorf("outbox rows after upgrade: %+v", sends)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

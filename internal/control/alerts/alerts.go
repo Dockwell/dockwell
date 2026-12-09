@@ -25,6 +25,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/auth"
 	"github.com/dockwell/dockwell/internal/control/actors"
 	"github.com/dockwell/dockwell/internal/control/authapi"
@@ -323,7 +324,13 @@ func (h *Handler) ListAlertChannels(ctx context.Context, _ *connect.Request[dock
 }
 
 func deliveryOf(d store.AlertDelivery) *dockwellv1.AlertDelivery {
-	return &dockwellv1.AlertDelivery{Time: timestamppb.New(d.At), Ok: d.OK, Said: d.Said, About: d.About, Channel: d.ChannelName}
+	outcome := d.Outcome
+	if outcome == nil {
+		outcome = alertoutcome.Legacy(d.Said, d.OK)
+	}
+	return &dockwellv1.AlertDelivery{
+		Time: timestamppb.New(d.At), Ok: d.OK, Said: d.Said, About: d.About, Channel: d.ChannelName, Outcome: outcome,
+	}
 }
 
 // Bounds on a page of deliveries.
@@ -393,9 +400,16 @@ func (h *Handler) deliveriesOf(ctx context.Context, alertID string, size int) (*
 			if s.Status == "resolved" {
 				about = "Resolved: " + a.Title
 			}
-			res.Deliveries = append(res.Deliveries, &dockwellv1.AlertDelivery{
-				Time: timestamppb.New(at), Ok: s.OK, Said: s.Said, About: about, Channel: names[s.ChannelID], AlertId: alertID,
+			d := deliveryOf(store.AlertDelivery{
+				At: at, OK: s.OK, Said: s.Said, About: about, ChannelName: names[s.ChannelID], Outcome: s.Outcome,
 			})
+			if s.DoneAt == nil {
+				d.Outcome = h.eval.pendingDelivery(s, d.Outcome)
+			} else if d.Outcome.GetCode() == alertoutcome.GaveUp && s.Outcome == nil {
+				d.Outcome.Attempts = storedAttemptCount(s.Tries)
+			}
+			d.AlertId = alertID
+			res.Deliveries = append(res.Deliveries, d)
 		}
 		return nil
 	})
@@ -406,6 +420,28 @@ func (h *Handler) deliveriesOf(ctx context.Context, alertID string, size int) (*
 		return nil, h.internal(ctx, err)
 	}
 	return connect.NewResponse(res), nil
+}
+
+func (e *Evaluator) pendingDelivery(s *store.AlertSend, last *alertoutcome.Outcome) *alertoutcome.Outcome {
+	if last.GetCode() == alertoutcome.Pending {
+		last = nil
+	}
+	o := &alertoutcome.Outcome{
+		Code: alertoutcome.Pending, Attempts: max(last.GetAttempts(), storedAttemptCount(s.Tries)), LastAttempt: last,
+	}
+	now := e.now()
+	e.mu.Lock()
+	held, busy := e.held[s.ChannelID], e.busy[s.ChannelID]
+	e.mu.Unlock()
+	switch {
+	case held.After(now):
+		o.Reason = alertoutcome.WaitRateLimit
+	case s.DueAt.After(now):
+		o.RetryAt = timestamppb.New(s.DueAt)
+	case busy:
+		o.Reason = alertoutcome.WaitChannelBusy
+	}
+	return o
 }
 
 // TestAlertChannel sends a test message, and says what the far end answered. Each
@@ -419,14 +455,23 @@ func (h *Handler) TestAlertChannel(ctx context.Context, req *connect.Request[doc
 	m := req.Msg
 	stored, spec, sendSpec, asStored, err := resolveTestChannel(ctx, h.db, h.eval.Keeper, m.GetName(), m.GetChannel())
 	if err != nil {
+		var refused *connect.Error
 		switch {
 		case errors.Is(err, errChannelNotFound), errors.Is(err, errConnNotFound):
-			return nil, authapi.ReasonError(connect.CodeNotFound, err, "not_found")
+			refused = authapi.ReasonError(connect.CodeNotFound, err, "not_found")
 		case errors.Is(err, errConnInvalid):
-			return nil, authapi.Invalid(err)
+			refused = authapi.Invalid(err)
 		default:
 			return nil, h.internal(ctx, err)
 		}
+		var problem *connError
+		if errors.As(err, &problem) && problem.connection != "" {
+			outcome := connectionFailure(err, &resourcev1.AlertEmail{Connection: problem.connection}).Outcome
+			if detail, detailErr := connect.NewErrorDetail(outcome); detailErr == nil {
+				refused.AddDetail(detail)
+			}
+		}
+		return nil, refused
 	}
 	if sendSpec != spec {
 		defer clearEmailAuth(sendSpec)
@@ -442,13 +487,16 @@ func (h *Handler) TestAlertChannel(ctx context.Context, req *connect.Request[doc
 	if sendSpec != spec {
 		clearEmailAuth(sendSpec)
 	}
-	d := &dockwellv1.AlertDelivery{Time: timestamppb.New(now), Ok: r.OK, Said: r.Said, About: msg.About(), Channel: m.GetName()}
+	rec := store.AlertDelivery{
+		At: now, OK: r.OK, Said: r.Said, About: msg.About(), ChannelName: m.GetName(), Outcome: r.Outcome,
+	}
+	d := deliveryOf(rec)
 	// What a channel's deliveries say is how it is, so a form's test that isn't the
 	// channel as it's kept, such as one with a URL that's yet to be planned, says
 	// nothing of it there.
 	err = h.db.Update(ctx, func(tx *store.Tx) error {
 		if asStored {
-			rec := store.AlertDelivery{ID: id.New(id.Alert), ChannelID: stored.id, ChannelName: stored.name, At: now, OK: r.OK, Said: r.Said, About: msg.About()}
+			rec.ID, rec.ChannelID, rec.ChannelName = id.New(id.Alert), stored.id, stored.name
 			if err := tx.AddAlertDelivery(ctx, rec); err != nil {
 				return err
 			}

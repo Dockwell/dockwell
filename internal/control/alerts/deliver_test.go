@@ -23,6 +23,8 @@ import (
 	"unicode/utf8"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
+	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -76,7 +78,7 @@ func TestTheChatChannels(t *testing.T) {
 
 	slack, gotSlack := farEnd(t, http.StatusOK, "ok")
 	s := &Sender{Client: slack.Client()}
-	if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Slack{Slack: &resourcev1.AlertSlack{Url: slack.URL + "/services/T/B/X"}}}, m); !r.OK || r.Said != "200 OK" {
+	if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Slack{Slack: &resourcev1.AlertSlack{Url: slack.URL + "/services/T/B/X"}}}, m); !r.OK || r.Said != "200 OK" || r.Outcome.GetCode() != alertoutcome.Sent || r.Outcome.GetStatus() != 200 || r.Outcome.GetReceiverDetail() != "" {
 		t.Errorf("Slack says %+v", r)
 	}
 	// The title and lines as plain text, which nothing in them formats, then the link.
@@ -95,7 +97,7 @@ func TestTheChatChannels(t *testing.T) {
 		t.Errorf("something that isn't Slack refusing says %+v", r)
 	}
 	s.Client = asOwnHost(refused)
-	if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Slack{Slack: &resourcev1.AlertSlack{Url: "https://hooks.slack.com/services/T/B/s3cret"}}}, m); r.OK || r.Said != "403 Forbidden: invalid_token" {
+	if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Slack{Slack: &resourcev1.AlertSlack{Url: "https://hooks.slack.com/services/T/B/s3cret"}}}, m); r.OK || r.Said != "403 Forbidden: invalid_token" || r.Outcome.GetCode() != alertoutcome.ReceiverRefused || r.Outcome.GetStatus() != 403 || r.Outcome.GetReceiverDetail() != "invalid_token" {
 		t.Errorf("Slack refusing says %+v", r)
 	}
 
@@ -155,7 +157,7 @@ func TestTheChatChannels(t *testing.T) {
 		t.Errorf("Telegram refusing says %+v", r)
 	}
 	s.Client, s.Telegram = nil, "http://127.0.0.1:1"
-	if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Telegram{Telegram: tg}}, m); r.OK || strings.Contains(r.Said, "AAE") || r.Said != "connection refused" {
+	if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Telegram{Telegram: tg}}, m); r.OK || strings.Contains(r.Said, "AAE") || r.Said != "connection refused" || r.Outcome.GetCode() != alertoutcome.Unreachable {
 		t.Errorf("Telegram out of reach says %+v, and nothing of the token", r)
 	}
 }
@@ -172,7 +174,7 @@ func TestNoChannelReachesLinkLocal(t *testing.T) {
 		{To: &resourcev1.AlertChannel_Ntfy{Ntfy: &resourcev1.AlertNtfy{Server: "http://169.254.169.254", Topic: "x"}}},
 		{To: &resourcev1.AlertChannel_Email{Email: &resourcev1.AlertEmail{Host: "169.254.169.254", Port: 25, Security: resourcev1.AlertEmail_SECURITY_NONE, From: "a@example.com", To: []string{"b@example.com"}}}},
 	} {
-		if r := s.Once(t.Context(), c, m); r.OK || !strings.Contains(r.Said, "link-local") {
+		if r := s.Once(t.Context(), c, m); r.OK || !strings.Contains(r.Said, "link-local") || r.Outcome.GetCode() != alertoutcome.AddressBlocked {
 			t.Errorf("%v says %+v", c, r)
 		}
 	}
@@ -193,6 +195,7 @@ type smtpServer struct {
 	mechs  string
 	refuse map[string]string
 	noTLS  string
+	noAuth string
 }
 
 // set changes how the server answers, under its lock.
@@ -300,7 +303,12 @@ func (s *smtpServer) serve(conn net.Conn, secure bool) {
 			}
 			s.mu.Lock()
 			s.auth = append(s.auth, got)
+			no := s.noAuth
 			s.mu.Unlock()
+			if no != "" {
+				say(no)
+				continue
+			}
 			say("235 ok")
 		case "MAIL":
 			say("250 ok")
@@ -352,7 +360,7 @@ func TestAnEmail(t *testing.T) {
 		}
 		e := &resourcev1.AlertEmail{Host: host, Port: mustPort(t, port), Security: security, Username: "alerts", Password: "s3cret", From: "Dockwell <alerts@example.com>", To: []string{"ops@example.com", "oncall@example.com"}}
 		s := &Sender{TLS: roots}
-		if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}, m); !r.OK || r.Said != "accepted by 127.0.0.1" {
+		if r := s.Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}, m); !r.OK || r.Said != "accepted by 127.0.0.1" || r.Outcome.GetCode() != alertoutcome.Sent {
 			t.Fatalf("an email over %v says %+v", security, r)
 		}
 		srv.mu.Lock()
@@ -378,14 +386,14 @@ func TestAnEmail(t *testing.T) {
 	plain, roots := newSMTP(t, false, false)
 	host, port, _ := net.SplitHostPort(plain.addr)
 	e := &resourcev1.AlertEmail{Host: host, Port: mustPort(t, port), Username: "alerts", Password: "s3cret", From: "alerts@example.com", To: []string{"ops@example.com"}}
-	if r := (&Sender{TLS: roots}).Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}, m); r.OK || !strings.Contains(r.Said, "doesn't offer STARTTLS") {
+	if r := (&Sender{TLS: roots}).Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}, m); r.OK || !strings.Contains(r.Said, "doesn't offer STARTTLS") || r.Outcome.GetCode() != alertoutcome.StartTLSUnavailable {
 		t.Errorf("a server without STARTTLS says %+v", r)
 	}
 	// One whose certificate isn't trusted gets nothing either.
 	untrusted, _ := newSMTP(t, false, true)
 	host, port, _ = net.SplitHostPort(untrusted.addr)
 	e = &resourcev1.AlertEmail{Host: host, Port: mustPort(t, port), Username: "alerts", Password: "s3cret", From: "alerts@example.com", To: []string{"ops@example.com"}}
-	if r := (&Sender{}).Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}, m); r.OK || !strings.Contains(r.Said, "certificate isn't valid") {
+	if r := (&Sender{}).Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}, m); r.OK || !strings.Contains(r.Said, "certificate isn't valid") || r.Outcome.GetCode() != alertoutcome.TLSCertificateInvalid {
 		t.Errorf("a server with a certificate no one trusts says %+v", r)
 	}
 	for _, srv := range []*smtpServer{plain, untrusted} {
@@ -417,7 +425,7 @@ func TestAnEmailGoesToWhomeverTheServerTakes(t *testing.T) {
 	e := &resourcev1.AlertEmail{Host: host, Port: mustPort(t, port), Security: resourcev1.AlertEmail_SECURITY_TLS, From: "alerts@example.com", To: []string{"gone@example.com", "ops@example.com", "oncall@example.com"}}
 	c := &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}
 	r := (&Sender{TLS: roots}).Once(t.Context(), c, m)
-	if !r.OK || r.Said != "accepted by 127.0.0.1; it refused gone@example.com (550 5.1.1 gone@example.com: mailbox unavailable)" {
+	if !r.OK || r.Said != "accepted by 127.0.0.1; it refused gone@example.com (550 5.1.1 gone@example.com: mailbox unavailable)" || r.Outcome.GetCode() != alertoutcome.SomeRecipientsRefused || !strings.Contains(r.Outcome.GetReceiverDetail(), "mailbox unavailable") {
 		t.Errorf("one address refused says %+v", r)
 	}
 	srv.mu.Lock()
@@ -427,7 +435,7 @@ func TestAnEmailGoesToWhomeverTheServerTakes(t *testing.T) {
 	srv.mu.Unlock()
 
 	e.To = []string{"gone@example.com"}
-	if r := (&Sender{TLS: roots}).Once(t.Context(), c, m); r.OK || !strings.HasPrefix(r.Said, "the server refused every address: gone@example.com (550") {
+	if r := (&Sender{TLS: roots}).Once(t.Context(), c, m); r.OK || !strings.HasPrefix(r.Said, "the server refused every address: gone@example.com (550") || r.Outcome.GetCode() != alertoutcome.RecipientsRefused {
 		t.Errorf("every address refused says %+v", r)
 	}
 }
@@ -452,7 +460,7 @@ func TestAnEmailSignsInWithLogin(t *testing.T) {
 	srv.mu.Unlock()
 
 	srv.set(func(s *smtpServer) { s.mechs = "GSSAPI NTLM" })
-	if r := (&Sender{TLS: roots}).Once(t.Context(), c, m); r.OK || r.Said != "the server doesn't offer PLAIN or LOGIN sign-in, which Dockwell supports, so it sent nothing" {
+	if r := (&Sender{TLS: roots}).Once(t.Context(), c, m); r.OK || r.Said != "the server doesn't offer PLAIN or LOGIN sign-in, which Dockwell supports, so it sent nothing" || r.Outcome.GetCode() != alertoutcome.SignInMethodUnsupported {
 		t.Errorf("a server with neither says %+v", r)
 	}
 }
@@ -465,7 +473,7 @@ func TestAStartTLSRefusedSaysWhatTheServerSaid(t *testing.T) {
 	host, port, _ := net.SplitHostPort(srv.addr)
 	e := &resourcev1.AlertEmail{Host: host, Port: mustPort(t, port), Username: "alerts", Password: "s3cret", From: "alerts@example.com", To: []string{"ops@example.com"}}
 	r := (&Sender{TLS: roots}).Once(t.Context(), &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: e}}, firing(resourcev1.AlertRule_SEVERITY_WARNING))
-	if r.OK || r.Said != "454 4.7.0 TLS not available due to temporary reason" {
+	if r.OK || r.Said != "454 4.7.0 TLS not available due to temporary reason" || r.Outcome.GetCode() != alertoutcome.ReceiverRefused || r.Outcome.GetStatus() != 454 || r.Outcome.GetReceiverDetail() != "4.7.0 TLS not available due to temporary reason" {
 		t.Errorf("STARTTLS refused says %+v", r)
 	}
 }
@@ -495,7 +503,7 @@ func TestWhatAFarEndSaysHoldsNothingThatSignsIn(t *testing.T) {
 	t.Cleanup(echo.Close)
 	c := &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Discord{Discord: &resourcev1.AlertDiscord{Url: "https://discord.com/api/webhooks/1/SEKRIT-stored-token"}}}
 	r := (&Sender{Client: asOwnHost(echo)}).Once(t.Context(), c, firing(resourcev1.AlertRule_SEVERITY_WARNING))
-	if r.OK || strings.Contains(r.Said, "SEKRIT") || r.Said != "404 Not Found: Unknown Webhook …" {
+	if r.OK || strings.Contains(r.Said, "SEKRIT") || r.Said != "404 Not Found: Unknown Webhook …" || r.Outcome.GetReceiverDetail() != "Unknown Webhook …" {
 		t.Errorf("an echo of the URL says %q", r.Said)
 	}
 }
@@ -516,7 +524,7 @@ func TestAFarEndThatLimitsSaysHowLong(t *testing.T) {
 	bot, _ := farEnd(t, http.StatusTooManyRequests, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 35","parameters":{"retry_after":35}}`)
 	tg := &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Telegram{Telegram: &resourcev1.AlertTelegram{BotToken: "123456789:AAEsecretsecretsecretsecretsecret", ChatId: "-1001234567890"}}}
 	r := (&Sender{Client: bot.Client(), Telegram: bot.URL}).Once(t.Context(), tg, m)
-	if !r.Limited || r.RetryAfter != 35*time.Second || r.Said != "429 Too Many Requests: retry after 35" {
+	if !r.Limited || r.RetryAfter != 35*time.Second || r.Said != "429 Too Many Requests: retry after 35" || r.Outcome.GetCode() != alertoutcome.RateLimited || r.Outcome.GetStatus() != 429 {
 		t.Errorf("Telegram's retry_after reads %+v", r)
 	}
 }
@@ -604,5 +612,74 @@ func TestATestOfAnyTypeNeverReachesLoopback(t *testing.T) {
 	srv.mu.Unlock()
 	if r := (&Sender{TLS: roots}).Once(t.Context(), email, m); !r.OK {
 		t.Errorf("the outbox to this server's SMTP says %+v", r)
+	}
+}
+
+type failedTransport struct{ err error }
+
+func (f failedTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+func TestSenderCodesBeforeAReceiverAnswers(t *testing.T) {
+	m := firing(resourcev1.AlertRule_SEVERITY_WARNING)
+	for _, tt := range []struct {
+		name string
+		run  func() Result
+		want alertoutcome.Code
+	}{
+		{"unknown channel", func() Result {
+			return (&Sender{}).Once(t.Context(), &resourcev1.AlertChannel{}, m)
+		}, alertoutcome.UnsupportedChannel},
+		{"message encoding", func() Result {
+			return (&Sender{}).post(t.Context(), "https://example.com", make(chan int), nil, nil)
+		}, alertoutcome.MessageUnwritable},
+		{"invalid URL", func() Result {
+			return (&Sender{}).post(t.Context(), ":%", m, nil, nil)
+		}, alertoutcome.InvalidURL},
+		{"timeout", func() Result {
+			s := &Sender{Client: &http.Client{Transport: failedTransport{context.DeadlineExceeded}}}
+			return s.post(t.Context(), "https://example.com", nil, nil, nil)
+		}, alertoutcome.TimedOut},
+		{"oversized reply", func() Result {
+			s := &Sender{Client: &http.Client{Transport: failedTransport{netguard.ErrTooLarge}}}
+			return s.post(t.Context(), "https://example.com", nil, nil, nil)
+		}, alertoutcome.ReplyTooLarge},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.run()
+			if got.OK || got.Outcome.GetCode() != tt.want || got.Outcome.GetReceiverDetail() != "" {
+				t.Errorf("got %+v, want %v without receiver detail", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEmailCodesForInvalidSenderAndSignIn(t *testing.T) {
+	m := firing(resourcev1.AlertRule_SEVERITY_WARNING)
+	plain, _ := newSMTP(t, false, false)
+	host, port, _ := net.SplitHostPort(plain.addr)
+	email := &resourcev1.AlertEmail{
+		Host: host, Port: mustPort(t, port), Security: resourcev1.AlertEmail_SECURITY_NONE,
+		Username: "alerts", Password: "example-password", From: "not an address", To: []string{"ops@example.com"},
+	}
+	channel := &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: email}}
+	s := &Sender{}
+	if r := s.Once(t.Context(), channel, m); r.OK || r.Outcome.GetCode() != alertoutcome.SignInRequiresTLS {
+		t.Errorf("plain SMTP sign-in = %+v, want sign-in requires TLS", r)
+	}
+	email.Username = ""
+	if r := s.Once(t.Context(), channel, m); r.OK || r.Outcome.GetCode() != alertoutcome.InvalidSender {
+		t.Errorf("invalid sender = %+v", r)
+	}
+	secure, roots := newSMTP(t, true, false)
+	secure.set(func(s *smtpServer) { s.noAuth = "535 5.7.8 refused example-password" })
+	host, port, _ = net.SplitHostPort(secure.addr)
+	email.Host, email.Port, email.Security = host, mustPort(t, port), resourcev1.AlertEmail_SECURITY_TLS
+	email.Username, email.Connection = "alerts", "alerts-mail"
+	s.TLS = roots
+	r := s.Once(t.Context(), channel, m)
+	o := r.Outcome
+	if r.OK || o.GetCode() != alertoutcome.SignInRefused || o.GetStatus() != 535 || o.GetConnection() != "alerts-mail" ||
+		o.GetReceiverDetail() != "" || strings.Contains(r.Said, "example-password") {
+		t.Errorf("refused sign-in = %+v", r)
 	}
 }

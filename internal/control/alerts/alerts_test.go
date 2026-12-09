@@ -24,6 +24,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -526,5 +527,46 @@ func TestTheDocumentedCheckTakesWhatsSigned(t *testing.T) {
 	changed.Header.Set("Dockwell-Signature", Signature("s3cret", time.Now(), body))
 	if _, good := fromDockwell(changed, []byte("s3cret")); good {
 		t.Errorf("the documented check took a body other than the one signed")
+	}
+}
+
+func TestQueuedDeliveryCountsRateLimitedAttempts(t *testing.T) {
+	send := queuedSend(store.Alert{ID: "alt_disk"}, "ach_ops", "firing", t0)
+	if o := send.Outcome; o.GetCode() != alertoutcome.Pending || o.GetAttempts() != 0 {
+		t.Fatalf("a queued delivery has outcome %v", o)
+	}
+	limited := &alertoutcome.Outcome{Code: alertoutcome.RateLimited, Status: 429}
+	send.Outcome = deliveryAttempt(limited, &send, false)
+	if o := send.Outcome; o.GetCode() != alertoutcome.RateLimited || o.GetAttempts() != 1 {
+		t.Fatalf("a rate-limited attempt has outcome %v", o)
+	}
+	next := deliveryAttempt(limited, &send, true)
+	if next.GetCode() != alertoutcome.GaveUp || next.GetAttempts() != 2 || next.GetLastAttempt().GetStatus() != 429 {
+		t.Errorf("giving up after two rate-limited attempts has outcome %v", next)
+	}
+}
+
+func TestPendingDeliveryReportsTheChannelWait(t *testing.T) {
+	now := t0
+	e := evaluator(&now)
+	send := queuedSend(store.Alert{ID: "alt_disk"}, "ach_ops", "firing", now)
+	last := &alertoutcome.Outcome{Code: alertoutcome.ReceiverRefused, Status: 500, Attempts: 1}
+	send.DueAt = now.Add(time.Minute)
+	if got := e.pendingDelivery(&send, last); !got.GetRetryAt().AsTime().Equal(send.DueAt) {
+		t.Fatalf("scheduled retry = %v", got)
+	}
+	e.held[send.ChannelID] = now.Add(time.Hour)
+	now = now.Add(time.Minute)
+	if got := e.pendingDelivery(&send, last); got.GetRetryAt() != nil || got.GetReason() != alertoutcome.WaitRateLimit || got.GetLastAttempt() != last {
+		t.Errorf("retry held by another delivery's rate limit = %v", got)
+	}
+	now = now.Add(time.Hour)
+	e.busy[send.ChannelID] = true
+	if got := e.pendingDelivery(&send, last); got.GetRetryAt() != nil || got.GetReason() != alertoutcome.WaitChannelBusy {
+		t.Errorf("retry held by an ongoing send = %v", got)
+	}
+	delete(e.busy, send.ChannelID)
+	if got := e.pendingDelivery(&send, last); got.GetRetryAt() != nil || got.GetReason() != 0 {
+		t.Errorf("overdue retry = %v", got)
 	}
 }

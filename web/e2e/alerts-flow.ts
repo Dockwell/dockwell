@@ -42,8 +42,9 @@ interface Hooked {
 }
 
 /** A webhook on this machine, which keeps what it's sent. */
-async function hook(): Promise<{ host: string; url: string; got: Hooked[]; close: () => Promise<void> }> {
+async function hook() {
   const got: Hooked[] = [];
+  let status = 202;
   const read = (req: IncomingMessage) =>
     new Promise<string>((resolve) => {
       let body = "";
@@ -59,7 +60,7 @@ async function hook(): Promise<{ host: string; url: string; got: Hooked[]; close
         signature: String(req.headers["dockwell-signature"] ?? ""),
         body: JSON.parse(body || "{}"),
       });
-      res.writeHead(202).end();
+      res.writeHead(status).end();
     });
   });
   // A test of a channel never reaches the control server's own addresses, so the far
@@ -72,6 +73,9 @@ async function hook(): Promise<{ host: string; url: string; got: Hooked[]; close
     host,
     url: `http://${host}:${port}`,
     got,
+    replyWith(code: number) {
+      status = code;
+    },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -191,7 +195,7 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     step("alerts: a test sends what the form holds before anything is planned, and says what came back");
     await sheet.getByRole("button", { name: "Send a test" }).click();
     await sheet.getByText("The test arrived", { exact: true }).waitFor({ timeout: 20_000 });
-    await sheet.getByText(/answered 202 Accepted/).waitFor();
+    await sheet.getByText("The receiver accepted the message (202).").waitFor();
     const first = far.got.at(-1);
     if (first?.body.status !== "test" || !first.signature.startsWith("t=") || !first.path.includes("e2e-t0ken")) {
       fail(`the webhook got ${JSON.stringify(far.got)}, want a signed test`);
@@ -221,9 +225,38 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     await page.getByRole("region", { name: "Routing" }).getByText("ops-hook").first().waitFor();
     await shoot(page, "alerts-channels");
 
+    step("alerts: the last outcome wraps within its desktop cell and opens in full");
+    far.replyWith(403);
+    await row.getByRole("button", { name: "Send a test to ops-hook" }).click();
+    const last = row.locator(".alerts-channel-last");
+    await last.getByText(/The receiver refused the message \(403\)/).waitFor({ timeout: 20_000 });
+    far.replyWith(202);
+    for (const width of [1440, 1280]) {
+      await atWidth(page, { width, height: 900 });
+      const fits = await last.evaluate((words) => {
+        const actions = words.closest("tr")?.querySelector(".is-actions");
+        const cell = words.closest("td");
+        const style = getComputedStyle(words);
+        const box = words.getBoundingClientRect();
+        return (
+          actions &&
+          cell &&
+          style.whiteSpace === "normal" &&
+          style.webkitLineClamp === "3" &&
+          box.height <= 3 * Number.parseFloat(style.lineHeight) &&
+          words.scrollWidth <= words.clientWidth + 1 &&
+          box.right <= cell.getBoundingClientRect().right &&
+          box.right <= actions.getBoundingClientRect().left
+        );
+      });
+      if (!fits) fail(`The last outcome overflows its column at ${width} px`);
+    }
+    await atWidth(page, { width: 1440, height: 900 });
+
     step("alerts: changing it keeps its secret, until it moves to another host");
     await row.click();
     const change = page.getByRole("dialog", { name: "Change ops-hook" });
+    await change.getByText("The receiver refused the message (403). Check the receiver's settings.").waitFor();
     const url = change.getByRole("textbox", { name: "URL" });
     if ((await url.inputValue()) !== "" || (await url.getAttribute("placeholder")) !== "Kept, sealed") {
       fail("the form shows what the webhook keeps sealed");

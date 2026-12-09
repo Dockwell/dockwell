@@ -210,7 +210,7 @@ func (r *runner) print(msg proto.Message, lines bool) error {
 			return nil
 		}
 	}
-	Render(r.env.Out, msg, r.env.now())
+	render(r.env.Out, msg, r.env.now(), deliveryChinese(r.env.Getenv))
 	return nil
 }
 
@@ -268,6 +268,11 @@ func (r *runner) method(ctx context.Context, m *Method, req proto.Message) error
 		return m.Call.Invoke(ctx, r.client, req, func(msg proto.Message) error { res = msg; return nil })
 	})
 	if err != nil {
+		if _, test := req.(*dockwellv1.TestAlertChannelRequest); test {
+			if words := deliveryErrorText(err, deliveryChinese(r.env.Getenv)); words != "" {
+				return errors.New(words)
+			}
+		}
 		return r.explain(err)
 	}
 	if c := changeIn(res); c.GetState() == dockwellv1.ChangeState_CHANGE_STATE_PLANNED {

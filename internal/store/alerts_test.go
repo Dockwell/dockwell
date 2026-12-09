@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -20,6 +21,8 @@ func TestTheAlertsOutbox(t *testing.T) {
 		ctx := t.Context()
 		t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 		old, recent := t0.Add(-100*24*time.Hour), t0.Add(-time.Hour)
+		sent := &alertoutcome.Outcome{Code: alertoutcome.Sent, Status: 200}
+		limited := &alertoutcome.Outcome{Code: alertoutcome.RateLimited, Status: 429, Attempts: 2}
 		err := db.Update(ctx, func(tx *store.Tx) error {
 			for _, a := range []store.Alert{
 				{ID: "alt_old", RuleID: "alr_1", RuleName: "app-down", Thing: "svc:a", Title: "a", Detail: "", OpenedAt: old, ResolvedAt: &old},
@@ -43,10 +46,10 @@ func TestTheAlertsOutbox(t *testing.T) {
 			if err := tx.QueueSend(ctx, again); !errors.Is(err, store.ErrConflict) {
 				t.Errorf("a second firing message owed to one channel = %v, want ErrConflict", err)
 			}
-			if err := tx.FinishSend(ctx, "snd_1", old, true, "200 OK"); err != nil {
+			if err := tx.FinishSend(ctx, "snd_1", old, true, "200 OK", sent); err != nil {
 				return err
 			}
-			return tx.AddAlertDelivery(ctx, store.AlertDelivery{ID: "dlv_1", ChannelID: "ach_1", ChannelName: "ops", At: old, OK: true, Said: "200 OK", About: "a"})
+			return tx.AddAlertDelivery(ctx, store.AlertDelivery{ID: "dlv_1", ChannelID: "ach_1", ChannelName: "ops", At: old, OK: true, Said: "200 OK", About: "a", Outcome: sent})
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -59,14 +62,14 @@ func TestTheAlertsOutbox(t *testing.T) {
 			if len(due) != 1 || due[0].ID != "snd_3" {
 				t.Errorf("due at %v: %+v, want the recent firing message alone", t0, due)
 			}
-			if err := tx.RetrySend(ctx, "snd_3", t0.Add(10*time.Second), "503 Service Unavailable"); err != nil {
+			if err := tx.RetrySend(ctx, "snd_3", t0.Add(10*time.Second), "503 Service Unavailable", &alertoutcome.Outcome{Code: alertoutcome.ReceiverRefused, Status: 503}); err != nil {
 				return err
 			}
 			if due, _ := tx.DueSends(ctx, t0, 10); len(due) != 0 {
 				t.Errorf("a message tried again later is due now: %+v", due)
 			}
 			// A far end that asks to slow down puts it off, which isn't a try.
-			if err := tx.PostponeSend(ctx, "snd_3", t0.Add(2*time.Minute), "429 Too Many Requests"); err != nil {
+			if err := tx.PostponeSend(ctx, "snd_3", t0.Add(2*time.Minute), "429 Too Many Requests", limited); err != nil {
 				return err
 			}
 			of := func(at time.Time) *store.AlertSend {
@@ -81,8 +84,22 @@ func TestTheAlertsOutbox(t *testing.T) {
 			if s := of(t0.Add(time.Minute)); s != nil {
 				t.Errorf("a message put off for two minutes is due after one: %+v", s)
 			}
-			if s := of(t0.Add(2 * time.Minute)); s == nil || s.Tries != 1 || s.Said != "429 Too Many Requests" {
+			if s := of(t0.Add(2 * time.Minute)); s == nil || s.Tries != 1 || s.Said != "429 Too Many Requests" || s.Outcome.GetCode() != alertoutcome.RateLimited || s.Outcome.GetAttempts() != 2 {
 				t.Errorf("a message put off is %+v, want it due with the one try it had", s)
+			}
+			rec, err := tx.LastDeliveries(ctx)
+			if err != nil {
+				return err
+			}
+			if got := rec["ach_1"].Outcome; got.GetCode() != alertoutcome.Sent || got.GetStatus() != 200 {
+				t.Errorf("last channel delivery outcome = %v", got)
+			}
+			sends, err := tx.SendsOf(ctx, []string{"alt_old"})
+			if err != nil {
+				return err
+			}
+			if got := sends["alt_old"]; len(got) != 1 || got[0].Outcome.GetCode() != alertoutcome.Sent {
+				t.Errorf("finished send lost its outcome: %+v", got)
 			}
 			gone, err := tx.PruneAlerts(ctx, t0.Add(-90*24*time.Hour))
 			if err != nil {

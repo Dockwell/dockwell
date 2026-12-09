@@ -18,6 +18,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/control/alerts"
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/store"
@@ -50,13 +51,13 @@ func testTestingAChannel(t *testing.T, backend store.Backend) {
 		t.Fatal(err)
 	}
 	apply(t, c, made.Msg.GetChange())
-	lastSaid := func() string {
+	lastDelivery := func() *dockwellv1.AlertDelivery {
 		t.Helper()
 		res, err := person.ListAlertChannels(t.Context(), connect.NewRequest(&dockwellv1.ListAlertChannelsRequest{}))
 		if err != nil || len(res.Msg.GetChannels()) != 1 {
 			t.Fatalf("ListAlertChannels = %v, %v", res, err)
 		}
-		return res.Msg.GetChannels()[0].GetLast().GetSaid()
+		return res.Msg.GetChannels()[0].GetLast()
 	}
 
 	// A form that isn't the channel as kept, say with a URL that works, says nothing
@@ -65,18 +66,18 @@ func testTestingAChannel(t *testing.T, backend store.Backend) {
 		Name:    "ops",
 		Channel: &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Webhook{Webhook: &resourcev1.AlertWebhook{Url: good.srv.URL + "/hook", Secret: "an0ther"}}},
 	}))
-	if err != nil || !tested.Msg.GetDelivery().GetOk() {
+	if err != nil || !tested.Msg.GetDelivery().GetOk() || tested.Msg.GetDelivery().GetOutcome().GetCode() != alertoutcome.Sent {
 		t.Fatalf("testing a form = %v, %v", tested, err)
 	}
-	if said := lastSaid(); said != "" {
-		t.Errorf("a form's test is recorded on the channel as it's kept: %q", said)
+	if last := lastDelivery(); last != nil {
+		t.Errorf("a form's test is recorded on the channel as it's kept: %v", last)
 	}
 	// The channel as kept, or a form that Keep makes it, is.
 	if _, err := person.TestAlertChannel(t.Context(), connect.NewRequest(&dockwellv1.TestAlertChannelRequest{Name: "ops"})); err != nil {
 		t.Fatal(err)
 	}
-	if said := lastSaid(); said != "404 Not Found" {
-		t.Errorf("the channel's test is recorded as %q", said)
+	if last := lastDelivery(); last.GetSaid() != "404 Not Found" || last.GetOutcome().GetCode() != alertoutcome.ReceiverRefused || last.GetOutcome().GetStatus() != 404 {
+		t.Errorf("the channel's test is recorded as %v", last)
 	}
 	if _, err := person.TestAlertChannel(t.Context(), connect.NewRequest(&dockwellv1.TestAlertChannelRequest{
 		Name:    "ops",
@@ -184,6 +185,30 @@ func TestAChannelThatAsksToSlowDownIsWaitedFor(t *testing.T) {
 	waited += alerts.Every
 	if calls.Load() != 1 {
 		t.Fatalf("the channel heard %d requests at first", calls.Load())
+	}
+	opened, err := sites.ListAlerts(t.Context(), connect.NewRequest(&dockwellv1.ListAlertsRequest{FiringOnly: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(opened.Msg.GetAlerts(), func(a *dockwellv1.Alert) bool { return a.GetRuleName() == "disk-full" })
+	if i < 0 {
+		t.Fatal("the disk's alert hasn't opened")
+	}
+	id := opened.Msg.GetAlerts()[i].GetId()
+	own, err := sites.ListAlertDeliveries(t.Context(), connect.NewRequest(&dockwellv1.ListAlertDeliveriesRequest{AlertId: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range own.Msg.GetDeliveries() {
+		o := d.GetOutcome()
+		want := at.Now().Add(15*time.Minute - alerts.Every).Truncate(time.Millisecond)
+		if o.GetCode() != alertoutcome.Pending || o.GetAttempts() != 1 || o.GetLastAttempt().GetCode() != alertoutcome.RateLimited ||
+			o.GetLastAttempt().GetStatus() != 429 || !o.GetRetryAt().AsTime().Equal(want) {
+			t.Errorf("rate-limited delivery = %v, want pending with a 429 attempt and retry at %v", d, want)
+		}
+	}
+	if len(own.Msg.GetDeliveries()) == 0 {
+		t.Fatal("the disk's pending delivery was omitted")
 	}
 	// Nothing goes within the 15 minutes it asked for, and no failure is recorded.
 	for waited+alerts.Every < 15*time.Minute {

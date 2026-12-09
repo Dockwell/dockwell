@@ -3011,6 +3011,9 @@ msgstr "静默暂时拦住了它要发送的消息。"
 msgid "Acknowledged"
 msgstr "确认人"
 
+msgid "Alert channel"
+msgstr "告警渠道"
+
 msgid "Back to alerts"
 msgstr "返回告警"
 
@@ -3070,8 +3073,20 @@ msgstr "打开动态"
 msgid "Open for"
 msgstr "已持续"
 
+msgid "Pending"
+msgstr "待发送"
+
+msgid "Rate limited"
+msgstr "已限流"
+
+msgid "Retrying"
+msgstr "正在重试"
+
 msgid "Sending"
 msgstr "发送"
+
+msgid "Skipped"
+msgstr "已跳过"
 
 msgid "This alert"
 msgstr "这条告警"
@@ -3083,8 +3098,11 @@ msgid "What the rule saw"
 msgstr "规则看到了什么"
 
 #. placeholder {0}: sent.length
-msgid "{0, plural, one {# sent} other {# sent}}"
-msgstr "{0, plural, other {已发送 # 条}}"
+msgid "{0, plural, one {# message} other {# messages}}"
+msgstr "{0, plural, other {# 条消息}}"
+
+msgid "<0><1>{name}</1></0> failed its last message."
+msgstr "<0><1>{name}</1></0> 未能发出上一条消息。"
 
 msgid "Alerts aren't reaching anyone"
 msgstr "告警没有送达任何人"
@@ -3117,12 +3135,12 @@ msgid "reaching no channel"
 msgstr "没有渠道能送达"
 
 #. placeholder {0}: failing.length
-msgid "{0, plural, one {# channel failed its last message.} other {Each of # channels failed its last message.}}"
-msgstr "{0, plural, other {# 个渠道的最近一条消息都发送失败。}}"
-
-#. placeholder {0}: failing.length
 msgid "{0, plural, one {# channel failing} other {# channels failing}}"
 msgstr "{0, plural, other {# 个渠道发送失败}}"
+
+#. placeholder {0}: failing.length - 1
+msgid "{0, plural, one {# other channel failed its last message.} other {# other channels failed their last message.}}"
+msgstr "{0, plural, other {另有 # 个渠道未能发出上一条消息。}}"
 
 #. placeholder {0}: c.rules
 #. placeholder {0}: counts.total
@@ -3142,12 +3160,6 @@ msgstr "{0, plural, other {已启用 {2} / # 条规则}}"
 
 msgid "{firing} open"
 msgstr "{firing} 个未解决"
-
-msgid "{name} failed its last message."
-msgstr "{name} 的最近一条消息发送失败。"
-
-msgid "{name} failed: {said}"
-msgstr "{name} 发送失败：{said}"
 
 msgid "A channel needs a name: lowercase letters, digits and dashes."
 msgstr "渠道需要一个名称：使用小写字母、数字和连字符。"
@@ -3205,14 +3217,14 @@ msgstr "在频道的“整合”中的“Webhooks”里。加密保存。"
 msgid "From your Slack app's Incoming Webhooks. Kept sealed."
 msgstr "在 Slack 应用的 Incoming Webhooks 中。加密保存。"
 
-msgid "It said: {said}."
-msgstr "它说：{said}。"
-
 msgid "Its server changed, so give the password again."
 msgstr "它的服务器变了，请重新输入密码。"
 
 msgid "Kept, sealed"
 msgstr "已保留，已加密"
+
+msgid "Last sent"
+msgstr "最近发送"
 
 msgid "Loading mail servers"
 msgstr "正在加载邮件服务器"
@@ -3313,9 +3325,6 @@ msgstr "除非你填写自己的服务器，否则使用 ntfy.sh。"
 msgid "via <0><1>{savedConnection}</1></0>"
 msgstr "通过 <0><1>{savedConnection}</1></0>"
 
-msgid "{kindName} answered {said}."
-msgstr "{kindName} 回复：{said}。"
-
 msgid "A rule that names no channel sends to every one."
 msgstr "没有指定渠道的规则会发送到所有渠道。"
 
@@ -3340,15 +3349,6 @@ msgstr "发送到 {0} 失败"
 
 msgid "Filter alert channels"
 msgstr "筛选告警渠道"
-
-msgid "It answered {said}."
-msgstr "它回复了 {said}。"
-
-msgid "It said: {said}. Open the channel to check what it holds."
-msgstr "它回复：{said}。打开该渠道检查其中的内容。"
-
-msgid "Last sent"
-msgstr "最近发送"
 
 msgid "Loading the channels"
 msgstr "正在加载告警渠道"
@@ -3522,6 +3522,171 @@ msgstr "{0}，耗时 {ms} 毫秒"
 
 msgid "{often} from {from}"
 msgstr "{often}，从{from}检查"
+
+msgid "An app holds the password for this mail connection. Save a password made for alerts alone and revoke the app's old password at your mail provider."
+msgstr "有应用持有此邮件连接的密码。请保存告警专用密码，并在邮件服务提供商处撤销应用原先使用的密码。"
+
+msgid "An app uses this mail connection. Add a separate mail connection for alerts."
+msgstr "有应用正在使用此邮件连接。请为告警另建一个邮件连接。"
+
+msgid "Dockwell blocked the receiver's address. Check where the channel sends."
+msgstr "Dockwell 已阻止向该接收方地址发送消息。请检查渠道的发送目标。"
+
+msgid "Dockwell couldn't prepare the message, so it didn't send."
+msgstr "Dockwell 无法准备消息，因此未能发送。"
+
+msgid "Dockwell couldn't reach the receiver. Check its address and whether it's online."
+msgstr "Dockwell 无法连接接收方。请检查地址并确认接收方在线。"
+
+msgid "Dockwell couldn't read the alert channel. Open it and check that its settings are available."
+msgstr "Dockwell 无法读取告警渠道。请打开渠道并确认可以读取其设置。"
+
+msgid "Dockwell couldn't read the mail connection. Open it and check that its settings are available."
+msgstr "Dockwell 无法读取邮件连接。请打开连接并确认可以读取其设置。"
+
+msgid "Dockwell couldn't send through this type of channel. Choose a supported channel."
+msgstr "Dockwell 无法通过此类渠道发送消息。请选择受支持的渠道。"
+
+msgid "Dockwell couldn't use the channel's mail connection. Check its settings."
+msgstr "Dockwell 无法使用此渠道的邮件连接。请检查连接设置。"
+
+msgid "Dockwell is sending through this channel. It sends one message at a time."
+msgstr "Dockwell 正在通过此渠道发送消息。每次只发送一条。"
+
+msgid "Dockwell sends a password only over <0>TLS</0>, so it sent nothing. Turn on <1>TLS</1> or <2>STARTTLS</2>."
+msgstr "Dockwell 仅通过 <0>TLS</0> 发送密码，因此未发送消息。请启用 <1>TLS</1> 或 <2>STARTTLS</2>。"
+
+msgid "Dockwell stopped trying to send this message."
+msgstr "Dockwell 已停止尝试发送此消息。"
+
+msgid "Dockwell will send when the receiver's rate limit clears."
+msgstr "接收方解除限流后，Dockwell 将发送消息。"
+
+msgid "Dockwell will try again at {at}."
+msgstr "Dockwell 将于 {at} 重试。"
+
+msgid "Dockwell will try again."
+msgstr "Dockwell 将重试。"
+
+msgid "Open mail connection"
+msgstr "打开邮件连接"
+
+msgid "Open mail connection in a new tab"
+msgstr "在新标签页打开邮件连接"
+
+msgid "Recorded as"
+msgstr "原记录"
+
+msgid "Sharing is turned on for this mail connection. Add a dedicated mail connection for alerts or turn off sharing on this one."
+msgstr "此邮件连接已开启共享。请添加专用于告警的邮件连接，或关闭此连接的共享。"
+
+msgid "Test message"
+msgstr "测试消息"
+
+msgid "The address belongs to a cloud metadata service. Use the receiver's domain or address."
+msgstr "该地址属于云元数据服务。请使用接收方的域名或地址。"
+
+msgid "The alert resolved before this message could go out."
+msgstr "告警已在消息发出前解除。"
+
+msgid "The channel was removed before this message could go out."
+msgstr "渠道已在消息发出前移除。"
+
+msgid "The channel's URL is invalid. Check the URL it sends to."
+msgstr "渠道的网址无效。请检查发送目标的网址。"
+
+msgid "The channel's mail connection is missing. Pick a mail connection for this channel."
+msgstr "找不到此渠道的邮件连接。请为渠道选择邮件连接。"
+
+msgid "The connection can't send alert email with these settings. Check the mail server address. Enable <0>TLS</0> or <1>STARTTLS</1> if the connection signs in or sends outside this private network."
+msgstr "此连接的设置无法用于发送告警邮件。请检查邮件服务器地址。需要登录或使用专用网络之外的服务器时，请启用 <0>TLS</0> 或 <1>STARTTLS</1>。"
+
+msgid "The mail server accepted the message for some recipients. Check the refused addresses."
+msgstr "邮件服务器仅接受了发给部分收件人的消息。请检查被拒绝的地址。"
+
+msgid "The mail server didn't offer <0>STARTTLS</0>. Use <1>TLS</1> or a server that offers <2>STARTTLS</2>."
+msgstr "邮件服务器未提供 <0>STARTTLS</0>。请使用 <1>TLS</1> 或改用提供 <2>STARTTLS</2> 的服务器。"
+
+msgid "The mail server didn't offer a supported sign-in method. Use a server that offers <0>PLAIN</0> or <1>LOGIN</1>."
+msgstr "邮件服务器未提供受支持的登录方式。请改用提供 <0>PLAIN</0> 或 <1>LOGIN</1> 的服务器。"
+
+msgid "The mail server didn't offer sign-in. Clear the channel's user or use a server that takes one."
+msgstr "邮件服务器未提供登录功能。请清空渠道的用户名，或改用支持登录的服务器。"
+
+msgid "The mail server didn't offer sign-in. Pick a mail connection other than <0>{connection}</0> that supports it."
+msgstr "邮件服务器未提供登录功能。请选择 <0>{connection}</0> 之外支持登录的邮件连接。"
+
+msgid "The mail server refused every recipient. Check their addresses."
+msgstr "邮件服务器拒绝了所有收件人。请检查收件人地址。"
+
+msgid "The mail server refused sign-in for <0>{connection}</0>{status}. Check its user and password."
+msgstr "邮件服务器拒绝了连接 <0>{connection}</0> 的登录{status}。请检查该连接的用户名和密码。"
+
+msgid "The mail server refused sign-in{status}. Check the channel's user and password."
+msgstr "邮件服务器拒绝登录{status}。请检查渠道的用户名和密码。"
+
+msgid "The message didn't go out."
+msgstr "消息未发出。"
+
+msgid "The message is waiting to be sent."
+msgstr "消息正在等待发送。"
+
+msgid "The receiver accepted the message{status}."
+msgstr "接收方已接受消息{status}。"
+
+msgid "The receiver didn't answer in time. Check whether it's online."
+msgstr "接收方未及时响应。请确认接收方在线。"
+
+msgid "The receiver is on a private network this channel can't use. Use a reachable address."
+msgstr "接收方位于此渠道无法使用的专用网络。请使用可访问的地址。"
+
+msgid "The receiver is on the fleet's private network. Use its domain or an address on this server's own network."
+msgstr "接收方位于服务器组的专用网络。请使用其域名或此服务器所在网络的地址。"
+
+msgid "The receiver is on the internet. Use <0>TLS</0> to send to it."
+msgstr "接收方位于互联网上。请使用 <0>TLS</0> 发送。"
+
+msgid "The receiver rate limited this delivery{status}."
+msgstr "接收方对此消息限流{status}。"
+
+msgid "The receiver refused the message{status}. Check the receiver's settings."
+msgstr "接收方拒绝了消息{status}。请检查接收方的设置。"
+
+msgid "The receiver said"
+msgstr "接收方回复"
+
+msgid "The receiver's <0>TLS</0> certificate couldn't be verified. Check its certificate and server name."
+msgstr "无法验证接收方的 <0>TLS</0> 证书。请检查证书和服务器名称。"
+
+msgid "The receiver's address belongs to this server. Use an address on another server."
+msgstr "接收方地址属于此服务器。请使用其他服务器上的地址。"
+
+msgid "The receiver's address is a broadcast address. Use the domain or address of a single receiver."
+msgstr "接收方使用广播地址。请使用单个接收方的域名或地址。"
+
+msgid "The receiver's address is link-local. Use a domain or an address this server can route to."
+msgstr "接收方使用链路本地地址。请使用此服务器可访问的域名或地址。"
+
+msgid "The receiver's address is multicast. Use the domain or address of a single receiver."
+msgstr "接收方使用组播地址。请使用单个接收方的域名或地址。"
+
+msgid "The receiver's address is reserved. Use its domain or the server's public or private address."
+msgstr "接收方使用保留地址。请使用其域名或服务器的公网或专用地址。"
+
+msgid "The receiver's address is unspecified. Enter its domain or address."
+msgstr "未指定接收方地址。请输入接收方的域名或地址。"
+
+msgid "The receiver's reply was too large for Dockwell to read."
+msgstr "接收方的回复太大，Dockwell 无法读取。"
+
+msgid "The sender address is invalid. Enter a valid email address."
+msgstr "发件人地址无效。请输入有效的电子邮件地址。"
+
+msgid "This connection isn't a mail server. Pick an SMTP connection for this channel."
+msgstr "此连接不是邮件服务器。请为此渠道选择 SMTP 连接。"
+
+msgid "{attempts, plural, one {Dockwell stopped trying after # attempt.} other {Dockwell stopped trying after # attempts.}}"
+msgstr "{attempts, plural, other {Dockwell 尝试 # 次后停止发送。}}"
 
 msgid "Alert fired at {firedAt}"
 msgstr "告警于 {firedAt} 触发"
@@ -8582,9 +8747,6 @@ msgstr "设置"
 msgid "Shown once, when made"
 msgstr "仅在创建时显示一次"
 
-msgid "Skipped"
-msgstr "已跳过"
-
 msgid "Target URL"
 msgstr "目标 URL"
 
@@ -9367,9 +9529,6 @@ msgstr "正在检查你的会话"
 
 msgid "Refused"
 msgstr "已拒绝"
-
-msgid "Retrying"
-msgstr "正在重试"
 
 msgid "The control server is slow to answer"
 msgstr "控制服务器响应较慢"
@@ -17574,9 +17733,6 @@ msgstr "{app} 尚未读取其环境中的任何变量或机密。"
 
 msgid "Address style"
 msgstr "地址形式"
-
-msgid "Alert channel"
-msgstr "告警渠道"
 
 msgid "Alerts use it, so it can't be shared with apps"
 msgstr "告警正在使用它，无法与应用共享"

@@ -1256,7 +1256,7 @@ export async function checkKeyboardFocus(page: Page, steps = 30): Promise<string
  * flow allows for the screen, by the rules strayEnglish keeps.
  */
 export async function checkChineseText(
-  page: Page,
+  page: Pick<Page, "evaluate">,
   extraAllow: readonly string[] = [],
   deferred: readonly string[] = [],
   names: readonly string[] = [],

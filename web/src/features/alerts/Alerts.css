@@ -24,6 +24,26 @@
   min-width: 0;
 }
 
+/* Give the channels table its columns' minimum width before placing Routing beside it. */
+.alerts-channels .alerts-main {
+  flex-basis: 780px;
+}
+
+.alerts-channels-table .dw-table {
+  table-layout: fixed;
+}
+
+.alerts-channels-table .dw-cell-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* At narrower desktop widths the actions scroll with their row. */
+.alerts-channels-table.is-overflowing .dw-table :is(th, td).is-actions {
+  position: static;
+  box-shadow: none;
+}
+
 .alerts-heading {
   display: flex;
   flex-wrap: wrap;
@@ -332,6 +352,27 @@
   color: var(--ink-muted);
   font-size: 12px;
   line-height: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.alerts-channel-last {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.alerts-channels-table .dw-table td {
+  height: 81px;
+}
+
+.alerts-last-delivery {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
 }
 
@@ -1033,4 +1074,19 @@ a.alerts-resolved-title:hover {
     min-width: var(--touch-target);
     min-height: var(--touch-target);
   }
+}
+
+.alerts-delivery-words {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.alerts-delivery-fix {
+  display: flex;
+  margin-top: var(--space-1);
+}
+
+.alerts-receiver-reply {
+  display: block;
+  color: var(--ink-muted);
 }

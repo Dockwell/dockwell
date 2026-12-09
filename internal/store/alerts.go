@@ -8,6 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 )
 
 // FleetLossAlertRule identifies built-in notices from the loss scheduler.
@@ -256,12 +260,17 @@ type AlertDelivery struct {
 	At                         time.Time
 	OK                         bool
 	Said, About                string
+	Outcome                    *dockwellv1.AlertDeliveryOutcome
 }
 
 // AddAlertDelivery records a message to a channel.
 func (t *Tx) AddAlertDelivery(ctx context.Context, d AlertDelivery) error {
-	if _, err := t.exec(ctx, `INSERT INTO alert_deliveries (id, channel_id, channel_name, at, ok, said, about) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.ChannelID, d.ChannelName, millis(d.At), d.OK, d.Said, d.About); err != nil {
+	outcome, err := encodeAlertOutcome(d.Outcome)
+	if err != nil {
+		return err
+	}
+	if _, err := t.exec(ctx, `INSERT INTO alert_deliveries (id, channel_id, channel_name, at, ok, said, about, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.ChannelID, d.ChannelName, millis(d.At), d.OK, d.Said, d.About, outcome); err != nil {
 		return fmt.Errorf("can't record a message to %s: %w", d.ChannelName, err)
 	}
 	return nil
@@ -269,7 +278,7 @@ func (t *Tx) AddAlertDelivery(ctx context.Context, d AlertDelivery) error {
 
 // LastDeliveries returns each channel's newest message, by channel ID.
 func (t *Tx) LastDeliveries(ctx context.Context) (map[string]AlertDelivery, error) {
-	rows, err := t.query(ctx, `SELECT d.id, d.channel_id, d.channel_name, d.at, d.ok, d.said, d.about FROM alert_deliveries d
+	rows, err := t.query(ctx, `SELECT d.id, d.channel_id, d.channel_name, d.at, d.ok, d.said, d.about, d.outcome FROM alert_deliveries d
 		WHERE d.at = (SELECT MAX(at) FROM alert_deliveries WHERE channel_id = d.channel_id) ORDER BY d.channel_id, d.id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("can't read the channels' messages: %w", err)
@@ -277,12 +286,10 @@ func (t *Tx) LastDeliveries(ctx context.Context) (map[string]AlertDelivery, erro
 	defer rows.Close()
 	out := map[string]AlertDelivery{}
 	for rows.Next() {
-		var d AlertDelivery
-		var at int64
-		if err := rows.Scan(&d.ID, &d.ChannelID, &d.ChannelName, &at, &d.OK, &d.Said, &d.About); err != nil {
+		d, err := scanAlertDelivery(rows)
+		if err != nil {
 			return nil, fmt.Errorf("can't read the channels' messages: %w", err)
 		}
-		d.At = fromMillis(at)
 		if _, seen := out[d.ChannelID]; !seen {
 			out[d.ChannelID] = d
 		}
@@ -292,22 +299,55 @@ func (t *Tx) LastDeliveries(ctx context.Context) (map[string]AlertDelivery, erro
 
 // RecentDeliveries returns the newest messages to every channel, newest first.
 func (t *Tx) RecentDeliveries(ctx context.Context, limit int) ([]AlertDelivery, error) {
-	rows, err := t.query(ctx, `SELECT id, channel_id, channel_name, at, ok, said, about FROM alert_deliveries ORDER BY at DESC, id DESC LIMIT ?`, limit)
+	rows, err := t.query(ctx, `SELECT id, channel_id, channel_name, at, ok, said, about, outcome FROM alert_deliveries ORDER BY at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("can't read the channels' messages: %w", err)
 	}
 	defer rows.Close()
 	var out []AlertDelivery
 	for rows.Next() {
-		var d AlertDelivery
-		var at int64
-		if err := rows.Scan(&d.ID, &d.ChannelID, &d.ChannelName, &at, &d.OK, &d.Said, &d.About); err != nil {
+		d, err := scanAlertDelivery(rows)
+		if err != nil {
 			return nil, fmt.Errorf("can't read the channels' messages: %w", err)
 		}
-		d.At = fromMillis(at)
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+func scanAlertDelivery(rows *sql.Rows) (AlertDelivery, error) {
+	var d AlertDelivery
+	var at int64
+	var outcome []byte
+	if err := rows.Scan(&d.ID, &d.ChannelID, &d.ChannelName, &at, &d.OK, &d.Said, &d.About, &outcome); err != nil {
+		return d, err
+	}
+	d.At = fromMillis(at)
+	var err error
+	d.Outcome, err = decodeAlertOutcome(outcome)
+	return d, err
+}
+
+func encodeAlertOutcome(outcome *dockwellv1.AlertDeliveryOutcome) ([]byte, error) {
+	if outcome == nil {
+		return nil, nil
+	}
+	data, err := proto.Marshal(outcome)
+	if err != nil {
+		return nil, fmt.Errorf("can't encode the alert delivery outcome: %w", err)
+	}
+	return data, nil
+}
+
+func decodeAlertOutcome(data []byte) (*dockwellv1.AlertDeliveryOutcome, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	outcome := new(dockwellv1.AlertDeliveryOutcome)
+	if err := proto.Unmarshal(data, outcome); err != nil {
+		return nil, fmt.Errorf("can't read the alert delivery outcome: %w", err)
+	}
+	return outcome, nil
 }
 
 // AlertMute is what a mute holds, until a time: a rule, as "rule:<name>", or a
@@ -419,9 +459,10 @@ type AlertSend struct {
 	DoneAt   *time.Time
 	OK       bool
 	Said     string
+	Outcome  *dockwellv1.AlertDeliveryOutcome
 }
 
-const sendColumns = `id, alert_id, rule_id, channel_id, status, queued_at, due_at, tries, done_at, ok, said`
+const sendColumns = `id, alert_id, rule_id, channel_id, status, queued_at, due_at, tries, done_at, ok, said, outcome`
 
 func (t *Tx) sends(ctx context.Context, query string, args ...any) ([]AlertSend, error) {
 	rows, err := t.query(ctx, query, args...)
@@ -434,10 +475,15 @@ func (t *Tx) sends(ctx context.Context, query string, args ...any) ([]AlertSend,
 		var s AlertSend
 		var queued, due int64
 		var done sql.NullInt64
-		if err := rows.Scan(&s.ID, &s.AlertID, &s.RuleID, &s.ChannelID, &s.Status, &queued, &due, &s.Tries, &done, &s.OK, &s.Said); err != nil {
+		var outcome []byte
+		if err := rows.Scan(&s.ID, &s.AlertID, &s.RuleID, &s.ChannelID, &s.Status, &queued, &due, &s.Tries, &done, &s.OK, &s.Said, &outcome); err != nil {
 			return nil, fmt.Errorf("can't read the alerts' outbox: %w", err)
 		}
 		s.QueuedAt, s.DueAt, s.DoneAt = fromMillis(queued), fromMillis(due), timePtr(done)
+		s.Outcome, err = decodeAlertOutcome(outcome)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -446,8 +492,12 @@ func (t *Tx) sends(ctx context.Context, query string, args ...any) ([]AlertSend,
 // QueueSend puts a message in the outbox. ErrConflict says the alert owes the
 // channel one of its status already.
 func (t *Tx) QueueSend(ctx context.Context, s AlertSend) error {
-	err := t.insert(ctx, `INSERT INTO alert_sends (`+sendColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		s.ID, s.AlertID, s.RuleID, s.ChannelID, s.Status, millis(s.QueuedAt), millis(s.DueAt), s.Tries, nullMillis(s.DoneAt), s.OK, s.Said)
+	outcome, err := encodeAlertOutcome(s.Outcome)
+	if err != nil {
+		return err
+	}
+	err = t.insert(ctx, `INSERT INTO alert_sends (`+sendColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		s.ID, s.AlertID, s.RuleID, s.ChannelID, s.Status, millis(s.QueuedAt), millis(s.DueAt), s.Tries, nullMillis(s.DoneAt), s.OK, s.Said, outcome)
 	if t.unique(err) {
 		return fmt.Errorf("alert %s owes %s a %s message already: %w", s.AlertID, s.ChannelID, s.Status, ErrConflict)
 	}
@@ -480,16 +530,24 @@ func (t *Tx) SendsOf(ctx context.Context, alertIDs []string) (map[string][]Alert
 }
 
 // FinishSend records that a message was taken, or that Dockwell gave up on it.
-func (t *Tx) FinishSend(ctx context.Context, id string, at time.Time, ok bool, said string) error {
-	if _, err := t.exec(ctx, `UPDATE alert_sends SET done_at = ?, ok = ?, said = ?, tries = tries + 1 WHERE id = ? AND done_at IS NULL`, millis(at), ok, said, id); err != nil {
+func (t *Tx) FinishSend(ctx context.Context, id string, at time.Time, ok bool, said string, outcome *dockwellv1.AlertDeliveryOutcome) error {
+	data, err := encodeAlertOutcome(outcome)
+	if err != nil {
+		return err
+	}
+	if _, err := t.exec(ctx, `UPDATE alert_sends SET done_at = ?, ok = ?, said = ?, tries = tries + 1, outcome = ? WHERE id = ? AND done_at IS NULL`, millis(at), ok, said, data, id); err != nil {
 		return fmt.Errorf("can't record how a message went: %w", err)
 	}
 	return nil
 }
 
 // RetrySend records a try that failed, and when the next goes.
-func (t *Tx) RetrySend(ctx context.Context, id string, due time.Time, said string) error {
-	if _, err := t.exec(ctx, `UPDATE alert_sends SET due_at = ?, said = ?, tries = tries + 1 WHERE id = ? AND done_at IS NULL`, millis(due), said, id); err != nil {
+func (t *Tx) RetrySend(ctx context.Context, id string, due time.Time, said string, outcome *dockwellv1.AlertDeliveryOutcome) error {
+	data, err := encodeAlertOutcome(outcome)
+	if err != nil {
+		return err
+	}
+	if _, err := t.exec(ctx, `UPDATE alert_sends SET due_at = ?, said = ?, tries = tries + 1, outcome = ? WHERE id = ? AND done_at IS NULL`, millis(due), said, data, id); err != nil {
 		return fmt.Errorf("can't record how a message went: %w", err)
 	}
 	return nil
@@ -497,8 +555,12 @@ func (t *Tx) RetrySend(ctx context.Context, id string, due time.Time, said strin
 
 // PostponeSend puts a message off until due, as a far end that's limiting asks,
 // which doesn't count as a try.
-func (t *Tx) PostponeSend(ctx context.Context, id string, due time.Time, said string) error {
-	if _, err := t.exec(ctx, `UPDATE alert_sends SET due_at = ?, said = ? WHERE id = ? AND done_at IS NULL`, millis(due), said, id); err != nil {
+func (t *Tx) PostponeSend(ctx context.Context, id string, due time.Time, said string, outcome *dockwellv1.AlertDeliveryOutcome) error {
+	data, err := encodeAlertOutcome(outcome)
+	if err != nil {
+		return err
+	}
+	if _, err := t.exec(ctx, `UPDATE alert_sends SET due_at = ?, said = ?, outcome = ? WHERE id = ? AND done_at IS NULL`, millis(due), said, data, id); err != nil {
 		return fmt.Errorf("can't record how a message went: %w", err)
 	}
 	return nil

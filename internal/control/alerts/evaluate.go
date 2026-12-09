@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/control/health"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource/alert"
@@ -886,14 +888,14 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 				}
 			}
 			for channelID := range to {
-				sends = append(sends, store.AlertSend{ID: id.New(id.Alert), AlertID: a.ID, RuleID: a.RuleID, ChannelID: channelID, Status: "resolved", QueuedAt: now, DueAt: now})
+				sends = append(sends, queuedSend(a, channelID, "resolved", now))
 			}
 			if err := tx.MarkResolvedSent(ctx, a.ID); err != nil {
 				return err
 			}
 		}
 		for _, sid := range cancel {
-			if err := tx.FinishSend(ctx, sid, now, false, "it resolved before this went"); err != nil {
+			if err := tx.FinishSend(ctx, sid, now, false, "it resolved before this went", &alertoutcome.Outcome{Code: alertoutcome.ResolvedBeforeSend}); err != nil {
 				return err
 			}
 		}
@@ -916,9 +918,16 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 func sendsTo(a store.Alert, to []channel, status string, now time.Time) []store.AlertSend {
 	out := make([]store.AlertSend, len(to))
 	for i, c := range to {
-		out[i] = store.AlertSend{ID: id.New(id.Alert), AlertID: a.ID, RuleID: a.RuleID, ChannelID: c.id, Status: status, QueuedAt: now, DueAt: now}
+		out[i] = queuedSend(a, c.id, status, now)
 	}
 	return out
+}
+
+func queuedSend(a store.Alert, channelID, status string, now time.Time) store.AlertSend {
+	return store.AlertSend{
+		ID: id.New(id.Alert), AlertID: a.ID, RuleID: a.RuleID, ChannelID: channelID,
+		Status: status, QueuedAt: now, DueAt: now, Outcome: &alertoutcome.Outcome{Code: alertoutcome.Pending},
+	}
 }
 
 // outgoing is one message to one channel: a rule's sends of one status that are
@@ -1010,7 +1019,7 @@ func (e *Evaluator) deliver(ctx context.Context, now time.Time) error {
 		// to tell.
 		if err := e.DB.Update(ctx, func(tx *store.Tx) error {
 			for i := range dropped {
-				if err := tx.FinishSend(ctx, dropped[i].ID, now, false, "the channel was removed"); err != nil {
+				if err := tx.FinishSend(ctx, dropped[i].ID, now, false, "the channel was removed", &alertoutcome.Outcome{Code: alertoutcome.ChannelRemoved}); err != nil {
 					return err
 				}
 			}
@@ -1094,18 +1103,23 @@ func (e *Evaluator) send(ctx context.Context, g *outgoing) (limited bool) {
 			at := e.now()
 			_ = e.DB.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
 				for i := range g.sends {
-					if err := tx.FinishSend(ctx, g.sends[i].ID, at, false, "the channel was removed"); err != nil {
+					if err := tx.FinishSend(ctx, g.sends[i].ID, at, false, "the channel was removed", &alertoutcome.Outcome{Code: alertoutcome.ChannelRemoved}); err != nil {
 						return err
 					}
 				}
 				return nil
 			})
 			return false
-		case errors.Is(resolveErr, errConnNotFound) || errors.Is(resolveErr, errConnInvalid):
-			r = Result{Said: clip(resolveErr.Error())}
+		case errors.Is(resolveErr, errConnNotFound), errors.Is(resolveErr, errConnInvalid):
+			r = connectionFailure(resolveErr, g.c.spec.GetEmail())
 		default:
 			e.Logger.WarnContext(ctx, "can't read mail connection for alert channel", slog.String("channel", g.c.name), slog.String("connection", g.c.spec.GetEmail().GetConnection()), slog.String("error", resolveErr.Error()))
-			r = Result{Said: clip("Dockwell couldn't read mail connection " + g.c.spec.GetEmail().GetConnection())}
+			name := g.c.spec.GetEmail().GetConnection()
+			r = mailFailure(alertoutcome.ConnectionUnusable, g.c.spec.GetEmail(), clip("Dockwell couldn't read mail connection "+name))
+			r.Outcome.Reason = alertoutcome.ConnectionUnreadable
+			if name == "" {
+				r.Outcome.Reason = alertoutcome.ChannelUnreadable
+			}
 		}
 	} else {
 		if sendSpec != g.c.spec {
@@ -1135,7 +1149,7 @@ func (e *Evaluator) send(ctx context.Context, g *outgoing) (limited bool) {
 		e.mu.Unlock()
 		err := e.DB.Update(ctx, func(tx *store.Tx) error {
 			for i := range g.sends {
-				if err := tx.PostponeSend(ctx, g.sends[i].ID, until, r.Said); err != nil {
+				if err := tx.PostponeSend(ctx, g.sends[i].ID, until, r.Said, deliveryAttempt(r.Outcome, &g.sends[i], false)); err != nil {
 					return err
 				}
 			}
@@ -1156,9 +1170,9 @@ func (e *Evaluator) send(ctx context.Context, g *outgoing) (limited bool) {
 			s := &g.sends[i]
 			var err error
 			if r.OK || gaveUp {
-				err = tx.FinishSend(ctx, s.ID, at, r.OK, said)
+				err = tx.FinishSend(ctx, s.ID, at, r.OK, said, deliveryAttempt(r.Outcome, s, gaveUp))
 			} else {
-				err = tx.RetrySend(ctx, s.ID, at.Add(retryAfter(s.Tries+1)), r.Said)
+				err = tx.RetrySend(ctx, s.ID, at.Add(retryAfter(s.Tries+1)), r.Said, deliveryAttempt(r.Outcome, s, false))
 			}
 			if err != nil {
 				return err
@@ -1169,6 +1183,7 @@ func (e *Evaluator) send(ctx context.Context, g *outgoing) (limited bool) {
 		if r.OK || gaveUp || first.Tries == 0 {
 			return tx.AddAlertDelivery(ctx, store.AlertDelivery{
 				ID: id.New(id.Alert), ChannelID: g.c.id, ChannelName: g.c.name, At: at, OK: r.OK, Said: said, About: g.m.About(),
+				Outcome: deliveryAttempt(r.Outcome, &first, gaveUp),
 			})
 		}
 		return nil
@@ -1180,6 +1195,41 @@ func (e *Evaluator) send(ctx context.Context, g *outgoing) (limited bool) {
 		e.Logger.WarnContext(ctx, "an alert channel didn't take a message; Dockwell tries again", slog.String("channel", g.c.name), slog.String("said", r.Said), slog.Bool("gave_up", gaveUp))
 	}
 	return false
+}
+
+func connectionFailure(err error, email *resourcev1.AlertEmail) Result {
+	code := alertoutcome.ConnectionUnusable
+	if errors.Is(err, errConnNotFound) {
+		code = alertoutcome.ConnectionMissing
+	}
+	r := mailFailure(code, email, clip(err.Error()))
+	var problem *connError
+	if errors.As(err, &problem) {
+		r.Outcome.Reason = problem.reason
+	}
+	return r
+}
+
+func storedAttemptCount(tries int) uint32 {
+	if tries < 0 || int64(tries) > math.MaxUint32 {
+		return 0
+	}
+	return uint32(tries)
+}
+
+// deliveryAttempt counts every send, including those the receiver rate limited.
+func deliveryAttempt(outcome *alertoutcome.Outcome, s *store.AlertSend, gaveUp bool) *alertoutcome.Outcome {
+	attempts := max(s.Outcome.GetAttempts(), storedAttemptCount(s.Tries))
+	if attempts < math.MaxUint32 {
+		attempts++
+	}
+	if gaveUp {
+		return &alertoutcome.Outcome{Code: alertoutcome.GaveUp, Attempts: attempts, LastAttempt: outcome}
+	}
+	return &alertoutcome.Outcome{
+		Code: outcome.GetCode(), Status: outcome.GetStatus(), Connection: outcome.GetConnection(),
+		ReceiverDetail: outcome.GetReceiverDetail(), Attempts: attempts, Reason: outcome.GetReason(),
+	}
 }
 
 // prune forgets, once an hour, alerts that closed and messages to channels from

@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/alert"
@@ -162,7 +163,7 @@ func TestNoAuthErrorAndPartialRefusalScrubbing(t *testing.T) {
 		From:       "alerts@example.com",
 		To:         []string{"ops@example.com"},
 	}}}, m)
-	if connRes.OK || !strings.Contains(connRes.Said, "relay-conn") || strings.Contains(connRes.Said, "Clear the channel's user") {
+	if connRes.OK || connRes.Outcome.GetCode() != alertoutcome.SignInUnavailable || connRes.Outcome.GetConnection() != "relay-conn" || !strings.Contains(connRes.Said, "relay-conn") || strings.Contains(connRes.Said, "Clear the channel's user") {
 		t.Errorf("connection-backed no-AUTH error = %+v", connRes)
 	}
 	// Inline channel keeps its inline instruction.
@@ -211,7 +212,8 @@ func TestNoAuthErrorAndPartialRefusalScrubbing(t *testing.T) {
 		To:         []string{"ok@example.com", "bad@example.com"},
 	}}}, m)
 	if !res.OK || !strings.Contains(res.Said, "bad@example.com") ||
-		strings.Contains(res.Said, "Z9x8Y7w6") || strings.Contains(res.Said, b64User) || strings.Contains(res.Said, shortUser) {
+		strings.Contains(res.Said, "Z9x8Y7w6") || strings.Contains(res.Said, b64User) || strings.Contains(res.Said, shortUser) ||
+		res.Outcome.GetReceiverDetail() != "bad@example.com (550 5.1.1 refused token=… pass=…)" {
 		t.Errorf("partial refusal with 240-byte password & 4-char LOGIN b64 = %+v", res)
 	}
 
@@ -498,7 +500,21 @@ func testOutboxSendReadsLiveChannelAndConnectionInOneSnapshot(t *testing.T, back
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(sends) != 1 || sends[0].DoneAt == nil || sends[0].OK || sends[0].Said != "the channel was removed" {
+	if len(sends) != 1 || sends[0].DoneAt == nil || sends[0].OK || sends[0].Said != "the channel was removed" || sends[0].Outcome.GetCode() != alertoutcome.ChannelRemoved {
 		t.Errorf("deleted-channel send row = %+v, want finished with 'the channel was removed'", sends)
+	}
+}
+
+func TestDeliveryCodesForAnUnusableConnection(t *testing.T) {
+	mail := &resourcev1.AlertEmail{Connection: "alerts-mail"}
+	for reason, code := range map[error]alertoutcome.Code{
+		errConnNotFound: alertoutcome.ConnectionMissing,
+		errConnInvalid:  alertoutcome.ConnectionUnusable,
+	} {
+		got := connectionFailure(&connError{sentinel: reason, msg: "legacy words"}, mail)
+		if got.OK || got.Outcome.GetCode() != code || got.Outcome.GetConnection() != mail.GetConnection() ||
+			got.Outcome.GetReceiverDetail() != "" || got.Said != "legacy words" {
+			t.Errorf("connection error %v has result %+v", reason, got)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -30,6 +31,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/control/alerts"
 	"github.com/dockwell/dockwell/internal/control/connections"
@@ -543,15 +545,16 @@ func testAlertEmailThroughAMailConnection(t *testing.T, backend store.Backend) {
 		}),
 	))
 	for _, tc := range []struct {
-		conn string
-		code connect.Code
-		want string
+		conn   string
+		code   connect.Code
+		want   string
+		reason alertoutcome.Reason
 	}{
-		{"does-not-exist", connect.CodeNotFound, "isn't on this install"},
-		{"shared-mail", connect.CodeInvalidArgument, "marked shared"},
-		{"linked-mail", connect.CodeInvalidArgument, "used by an app link"},
-		{"held-mail", connect.CodeInvalidArgument, "an app holds the password of connection held-mail"},
-		{"plain-auth-mail", connect.CodeInvalidArgument, "plain-auth-mail"},
+		{"does-not-exist", connect.CodeNotFound, "isn't on this install", dockwellv1.AlertDeliveryOutcome_REASON_UNSPECIFIED},
+		{"shared-mail", connect.CodeInvalidArgument, "marked shared", alertoutcome.ConnectionShared},
+		{"linked-mail", connect.CodeInvalidArgument, "used by an app link", alertoutcome.ConnectionUsedByApp},
+		{"held-mail", connect.CodeInvalidArgument, "an app holds the password of connection held-mail", alertoutcome.AppHoldsPassword},
+		{"plain-auth-mail", connect.CodeInvalidArgument, "plain-auth-mail", alertoutcome.MailTransport},
 	} {
 		_, err := sites.TestAlertChannel(t.Context(), connect.NewRequest(&dockwellv1.TestAlertChannelRequest{
 			Channel: &resourcev1.AlertChannel{To: &resourcev1.AlertChannel_Email{Email: &resourcev1.AlertEmail{
@@ -560,6 +563,18 @@ func testAlertEmailThroughAMailConnection(t *testing.T, backend store.Backend) {
 		}))
 		if connect.CodeOf(err) != tc.code || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("TestAlertChannel(draft %s) = %v, want code=%v containing %q", tc.conn, err, tc.code, tc.want)
+		}
+		var refused *connect.Error
+		if !errors.As(err, &refused) || len(refused.Details()) != 1 {
+			t.Fatalf("TestAlertChannel(draft %s) has no delivery detail: %v", tc.conn, err)
+		}
+		value, err := refused.Details()[0].Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := value.(*dockwellv1.AlertDeliveryOutcome)
+		if !ok || got.GetReason() != tc.reason || got.GetConnection() != tc.conn || got.GetReceiverDetail() != "" {
+			t.Errorf("TestAlertChannel(draft %s) has outcome %v, want reason %s", tc.conn, got, tc.reason)
 		}
 	}
 

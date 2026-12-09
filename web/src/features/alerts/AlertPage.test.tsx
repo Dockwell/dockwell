@@ -10,6 +10,7 @@ import {
   AlertState,
   AlertRule_Condition as Condition,
   Connection,
+  AlertDeliveryOutcome_Code as DeliveryCode,
   EventKind,
   EventSchema,
   HealthState,
@@ -307,8 +308,20 @@ describe("an alert's page", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("ops-emailDelivered");
     expect(rows[1]).toHaveTextContent("ops-hookFailed");
-    expect(rows[1]).toHaveTextContent("no such host");
-    expect(sent).toHaveTextContent("2 sent");
+    expect(rows[1]).toHaveTextContent("Dockwell couldn't reach the receiver.");
+    expect(sent).toHaveTextContent("2 messages");
+  });
+
+  it("links a refused mail sign-in to its connection", async () => {
+    const rejected = create(AlertDeliverySchema, {
+      channel: "ops-email",
+      outcome: { code: DeliveryCode.SIGN_IN_REFUSED, connection: "alerts-mail", status: 535 },
+    });
+    renderAt("/alerts/alt_1", api([down()], { alerts: { listAlertDeliveries: () => ({ deliveries: [rejected] }) } }));
+    const sent = await screen.findByRole("region", { name: "Messages about it" });
+    const action = await within(sent).findByRole("link", { name: "Open mail connection" });
+    expect(action).toHaveAttribute("href", "/connections/alerts-mail");
+    expect(sent).toHaveTextContent("The mail server refused sign-in for alerts-mail (535).");
   });
 
   it("says how it ended once it resolved, and how long it lasted", async () => {

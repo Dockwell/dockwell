@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { describe, expect, it } from "vitest";
-
+import { describe, expect, it, vi } from "vitest";
+import { checkChineseText } from "./phone-zh.ts";
 import {
   type Box,
   clampLines,
@@ -207,4 +207,29 @@ describe("English on a zh-CN screen", () => {
     ).toEqual([]);
     expect(strayEnglish({ text: "Add server", where: "button" }, { allow })).toEqual(["Add", "server"]);
   });
+});
+
+it("allows an English receiver reply inside a delivery, and catches English wording beside it", async () => {
+  const delivery = document.createElement("div");
+  delivery.className = "alerts-delivery-words";
+  const sentence = document.createTextNode("接收方拒绝了消息。");
+  const reply = document.createElement("span");
+  reply.className = "alerts-receiver-reply";
+  reply.textContent = "接收方回复 ";
+  const quote = document.createElement("q");
+  quote.translate = false;
+  quote.textContent = "Permission denied by webhook";
+  reply.append(quote);
+  delivery.append(sentence, reply);
+  document.body.append(delivery);
+  const page = { evaluate: vi.fn((read, arg) => read(arg)) };
+  try {
+    expect(await checkChineseText(page)).toEqual([]);
+    sentence.textContent = "The receiver refused the message.";
+    expect(await checkChineseText(page)).toEqual([
+      'English [The, receiver, refused, the, message] in div.alerts-delivery-words: "The receiver refused the message."',
+    ]);
+  } finally {
+    delivery.remove();
+  }
 });
