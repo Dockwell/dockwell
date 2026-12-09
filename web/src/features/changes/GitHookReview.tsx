@@ -192,7 +192,7 @@ export function useGitHookReview() {
                       {item.serviceName || item.serviceId}
                     </RefLink>
                   ) : item.serviceName ? (
-                    <span>{item.serviceName}</span>
+                    <span>{t`${item.serviceName}, removed`}</span>
                   ) : null}
                 </div>
                 <span>{t`Connection ${item.connection}`}</span>

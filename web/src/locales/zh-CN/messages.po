@@ -13900,6 +13900,10 @@ msgstr "手动设置"
 msgid "The old secret stops working. Copy the new secret to the repository webhook."
 msgstr "旧密钥将失效。请将新密钥复制到仓库的 Webhook。"
 
+#. placeholder {0}: item.serviceName
+msgid "{0}, removed"
+msgstr "{0}（已删除）"
+
 msgid "Another change held it, so this one stopped waiting and nothing changed."
 msgstr "另一项变更占用了入口代理，本次变更已停止等待，未作任何更改。"
 

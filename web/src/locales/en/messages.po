@@ -13900,6 +13900,10 @@ msgstr "Set it up by hand"
 msgid "The old secret stops working. Copy the new secret to the repository webhook."
 msgstr "The old secret stops working. Copy the new secret to the repository webhook."
 
+#. placeholder {0}: item.serviceName
+msgid "{0}, removed"
+msgstr "{0}, removed"
+
 msgid "Another change held it, so this one stopped waiting and nothing changed."
 msgstr "Another change held it, so this one stopped waiting and nothing changed."
 
