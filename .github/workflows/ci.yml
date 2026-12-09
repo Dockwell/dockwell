@@ -56,6 +56,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       # The binary's snapshot of Dockwell/catalog is that repository at its commit,
       # so entries are written in one place (docs/adr/0077-dockwells-catalog-in-its-own-repository.md).
       - name: Catalog snapshot is Dockwell/catalog's
@@ -169,6 +172,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - name: Test
         if: steps.pick.outputs.run == 'true'
         # As the Go job runs the other packages: 8 tests at a time, and the SQLite driver's pointer checks off.
@@ -224,6 +230,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       # The runner image's docker compose changes under the tests, so they
       # run with a version of our own, as docker compose's release has it.
       - name: Docker Compose v2.38.2
@@ -705,6 +714,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - name: Caddy and Pebble, pinned by SHA-256
         if: steps.pick.outputs.run == 'true'
         run: |
@@ -748,6 +760,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - name: Docker Compose v2.38.2
         if: steps.pick.outputs.run == 'true'
         run: |
@@ -789,6 +804,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - name: A single-node Swarm
         if: steps.pick.outputs.run == 'true'
         run: |
@@ -877,6 +895,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - name: What each store converts to
         if: steps.pick.outputs.run == 'true'
         run: make store-rates
@@ -911,6 +932,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       # The script fetches Caddy too, which this doesn't use.
       - name: Caddy and Pebble, pinned by SHA-256
         if: steps.pick.outputs.run == 'true'
@@ -948,6 +972,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       # The agent build under a flood, a stuck reader and searches of a million
       # lines, on a fake Docker, held to limits of memory and CPU (ADR 0025).
       - name: An agent's memory and CPU under load
@@ -972,6 +999,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       # The agent build with 500 containers, listed again and again, on a fake
       # Docker, held to its memory budget (ADR 0031).
       - name: An agent's memory with hundreds of containers
@@ -996,6 +1026,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       # The agent build with four uploads and four downloads at once, every byte
       # checked, held to its memory budget (ADR 0045).
       - name: An agent's memory while files upload and download
@@ -1016,6 +1049,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - name: Mixed load beside apps in 1 GiB
         if: steps.pick.outputs.run == 'true'
         run: |
@@ -1059,6 +1095,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       # The panel's flows, in headless Chrome, on a fake Docker Engine.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
@@ -1091,6 +1130,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -1141,6 +1183,9 @@ jobs:
         if: steps.pick.outputs.run == 'true'
         with:
           go-version-file: go.mod
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -1201,6 +1246,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        run: scripts/go-mod-download.sh
       - name: License headers
         run: scripts/check-spdx.sh
       - name: Shell scripts
