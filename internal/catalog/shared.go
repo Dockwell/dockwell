@@ -34,6 +34,7 @@ type Candidate struct {
 	Engine                       catalogv1.Engine
 	Port, NativePort             uint32
 	MongoReplicaSet              bool
+	MongoTopologyUnknown         bool
 	ClickHousePasswordUnverified bool
 	Version                      string           // what it says of itself, or its tag's
 	Servers                      []string         // the servers it runs on, by ID

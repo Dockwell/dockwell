@@ -2036,7 +2036,10 @@ func Methods() []*apicli.Method {
 			Short:     "Return every database",
 			Long:      "Return every database, by name, with how each stands on each server it runs on,\nas far as each server can say within a few seconds, and the newest backup of its\ndata.",
 			Effect:    v1.Effect_EFFECT_READ,
-			Call:      apicli.Unary[v1.ListDatabasesRequest, v1.ListDatabasesResponse](dockwellv1connect.DatabaseServiceListDatabasesProcedure),
+			Fields: []apicli.Field{
+				{Path: "link_targets", Help: "Include MongoDB routers as targets for an app's database link (ADR 0134)."},
+			},
+			Call: apicli.Unary[v1.ListDatabasesRequest, v1.ListDatabasesResponse](dockwellv1connect.DatabaseServiceListDatabasesProcedure),
 		},
 		{
 			Name:      "dockwell.v1.DatabaseService.PlanDatabaseImport",

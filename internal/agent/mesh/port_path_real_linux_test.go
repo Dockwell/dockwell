@@ -760,8 +760,9 @@ iifname "dockwell-mesh" ip saddr %s tcp sport %d counter name stale
 				time.Sleep(200 * time.Millisecond)
 			}
 			refused(t, "reader3", db, "")
-			// A reader started now fails its step: the database doesn't answer.
-			if got := agentA.ask(t, "reach "+fakeID("rd3")+" 3s"); !strings.Contains(got, "shared-db didn't answer its link db within 3 s, so the change rolls back") {
+			// The reader's agent only sees a failed dial. The database's report
+			// above supplies the cause separately to the control plane.
+			if got := agentA.ask(t, "reach "+fakeID("rd3")+" 3s"); !strings.Contains(got, "shared-db didn't answer its link db on port 5432 within 3 s, so the change rolls back") {
 				t.Fatalf("the step's check with the address taken: %s", got)
 			}
 			eb.leave(other.id)

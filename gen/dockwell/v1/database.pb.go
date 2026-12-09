@@ -1277,7 +1277,9 @@ func (x *DatabaseAccount) GetNoPassword() bool {
 
 // ListDatabasesRequest asks for the databases.
 type ListDatabasesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Include MongoDB routers as targets for an app's database link (ADR 0134).
+	LinkTargets   bool `protobuf:"varint,681,opt,name=link_targets,json=linkTargets,proto3" json:"link_targets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1310,6 +1312,13 @@ func (x *ListDatabasesRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListDatabasesRequest.ProtoReflect.Descriptor instead.
 func (*ListDatabasesRequest) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ListDatabasesRequest) GetLinkTargets() bool {
+	if x != nil {
+		return x.LinkTargets
+	}
+	return false
 }
 
 // ListDatabasesResponse lists them.
@@ -4064,8 +4073,9 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\rauth_database\x18\n" +
 	" \x01(\tR\fauthDatabase\x12\x1f\n" +
 	"\vno_password\x18P \x01(\bR\n" +
-	"noPassword\"\x16\n" +
-	"\x14ListDatabasesRequest\"L\n" +
+	"noPassword\":\n" +
+	"\x14ListDatabasesRequest\x12\"\n" +
+	"\flink_targets\x18\xa9\x05 \x01(\bR\vlinkTargets\"L\n" +
 	"\x15ListDatabasesResponse\x123\n" +
 	"\tdatabases\x18\x01 \x03(\v2\x15.dockwell.v1.DatabaseR\tdatabases\"`\n" +
 	"\x12GetDatabaseRequest\x12\x0e\n" +

@@ -422,9 +422,23 @@ async function databaseSurfaces(
       number(681, 8123),
       number(681, 9000),
     );
+    const unverified = wire(
+      bytes(1, "database"),
+      bytes(2, "service:data/production/unverified-clickhouse"),
+      number(3, 7),
+      bytes(4, "26.3"),
+      bytes(7, "data"),
+      bytes(8, "production"),
+      bytes(9, "unverified-clickhouse"),
+      bytes(10, "svc_paths_unverified_clickhouse"),
+      bytes(11, "Dockwell hasn't verified that the ClickHouse administrator requires a password"),
+      bytes(13, dbServer),
+      number(46, 1),
+      number(47, 5),
+    );
     await respond(
       "CatalogService.GetCatalogEntry",
-      wire(bytes(1, entry), bytes(2, "path-analytics"), bytes(80, fresh), bytes(80, shared)),
+      wire(bytes(1, entry), bytes(2, "path-analytics"), bytes(80, fresh), bytes(80, shared), bytes(80, unverified)),
     );
 
     for (const locale of [null, "zh-CN"] as const) {
@@ -443,6 +457,11 @@ async function databaseSurfaces(
       )
         throw new Error("the database picker's server link must be outside its radio label");
       await shoot(page, `fleet-database-paths-s2-picker-${lang}`);
+      const password = picker
+        .locator(".catalog-need-card", { hasText: "unverified-clickhouse" })
+        .getByRole("button", { name: /Set a password|设置密码/ });
+      await password.scrollIntoViewIfNeeded();
+      await shoot(page, `fleet-database-paths-s2-password-${lang}`);
 
       step(`database paths: Connect shows both ClickHouse ports and refuses MongoDB discovery in ${lang}`);
       await page.goto(`${origin}/apps/${app.id}/environment`);

@@ -148,7 +148,7 @@ func (r Reader) ask(ctx context.Context, container string, e *Engine, cmd []stri
 	case code != 0 && mysql && mysqlAccessDenied().MatchString(said),
 		!mysql && (refusedSignIn(said) || e.KeyValue() && redisRefused(out.String())):
 		return nil, fmt.Errorf("%s refused Dockwell's sign-in with what its environment holds. Dockwell signs in as its image does, with %s", e.Name, e.SignsInWith())
-	case code != 0 && (mysql && mysqlConnectRefused().MatchString(said) || !mysql && (e.SQL() || e.ClickHouse()) && startingUp(said)):
+	case code != 0 && (mysql && (mysqlConnectRefused().MatchString(said) || mysqlHandshakeLost().MatchString(said)) || !mysql && (e.SQL() || e.ClickHouse()) && startingUp(said)):
 		return nil, fmt.Errorf("%s %w", e.Name, ErrStarting)
 	case code != 0 && e.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && mongoNotListening(said):
 		// mongosh says so when nothing takes its connection, as between the image's
@@ -257,7 +257,8 @@ func startingUp(said string) bool {
 // Only retry missing or refusing endpoints. A connection lost after sign-in
 // may have run part of a statement, and a permission failure needs its own error.
 var (
-	mysqlConnectRefused = lazyre.Regexp(`(?im)^ERROR 200[23] \([[:alnum:]]{5}\):[^\n]*\((?:2|111)\)[ \t]*$`)
+	mysqlConnectRefused = lazyre.Regexp(`(?im)^ERROR 200[23] \([[:alnum:]]{5}\):[^\n]*\((?:2|11|111)(?: "[^"\n]*")?\)[ \t]*$`)
+	mysqlHandshakeLost  = lazyre.Regexp(`(?im)^ERROR 2013 \(HY000\): Lost connection to MySQL server at '(?:reading initial communication packet'|handshake[:'])`)
 	mysqlAccessDenied   = lazyre.Regexp(`(?im)^ERROR (?:1045|1698) \(28000\):`)
 )
 

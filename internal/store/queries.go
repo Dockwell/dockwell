@@ -92,6 +92,40 @@ func (t *Tx) PutSetting(ctx context.Context, key string, value []byte) error {
 	return nil
 }
 
+// MongoTopology is the last successful topology reading of a service.
+type MongoTopology struct {
+	ReplicaSet bool
+	Revision   int
+	ReadAt     time.Time
+}
+
+// MongoTopology reads the last successful topology of a service, if any.
+func (t *Tx) MongoTopology(ctx context.Context, service string) (MongoTopology, error) {
+	var topology MongoTopology
+	v, err := t.GetSetting(ctx, "database.mongo_topology."+service)
+	if err != nil {
+		return topology, err
+	}
+	err = json.Unmarshal(v, &topology)
+	return topology, err
+}
+
+// KeepMongoTopology keeps an older in-flight reading from replacing a newer one.
+func (t *Tx) KeepMongoTopology(ctx context.Context, service string, topology MongoTopology) error {
+	previous, err := t.MongoTopology(ctx, service)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if !topology.ReadAt.After(previous.ReadAt) {
+		return nil
+	}
+	v, err := json.Marshal(topology)
+	if err != nil {
+		return err
+	}
+	return t.PutSetting(ctx, "database.mongo_topology."+service, v)
+}
+
 // PostgresReplicaJobs returns the durable, non-secret operations awaiting an agent.
 func (t *Tx) PostgresReplicaJobs(ctx context.Context) (map[string][]byte, error) {
 	rows, err := t.query(ctx, "SELECT key, value FROM settings WHERE key LIKE 'postgres.replica.job.%'")

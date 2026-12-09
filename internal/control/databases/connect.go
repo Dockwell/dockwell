@@ -82,7 +82,7 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	if !linkName.MatchString(link) {
 		return nil, invalidField("link", fmt.Errorf("%q isn't a link's name: use up to 31 lowercase letters, digits and dashes, starting with a letter, such as db", link))
 	}
-	list, err := h.list(ctx)
+	list, err := h.listWith(ctx, true)
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}

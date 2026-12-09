@@ -63,7 +63,8 @@ type dockerLinkDatabase struct {
 	adminTCP                 []string
 	signIn                   func(host, password string) []string
 	native                   func(host, password string) []string
-	otherRead                func(host, password string) []string
+	otherClient              func(host, user, password, query string) []string
+	otherSeed, otherRead     string
 	dnsError, denied         string
 	sameEnvironment          bool
 }
@@ -88,13 +89,15 @@ func mysqlLinkDatabase() dockerLinkDatabase {
 				"-h", host, "-ublog", "blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
 			}
 		},
-		otherRead: func(host, password string) []string {
+		otherClient: func(host, user, password, query string) []string {
 			return []string{
 				"env", "MYSQL_PWD=" + password, "mysql", "--get-server-public-key", "--ssl-mode=DISABLED",
-				"--connect-timeout=3", "-h", host, "-ublog", "-Nse", "SELECT User FROM mysql.user",
+				"--connect-timeout=3", "-h", host, "-u" + user, "-Nse", query,
 			}
 		},
-		dnsError: "error 2005", denied: "error 1142",
+		otherSeed: "CREATE TABLE elsewhere.proof (id INT); INSERT INTO elsewhere.proof VALUES (1)",
+		otherRead: "SELECT id FROM elsewhere.proof",
+		dnsError:  "error 2005", denied: "error 1142",
 	}
 }
 
@@ -107,13 +110,15 @@ func TestALinkReachesMariaDBOnAnotherServerOnRealDocker(t *testing.T) {
 				"blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
 			}
 		},
-		otherRead: func(host, password string) []string {
+		otherClient: func(host, user, password, query string) []string {
 			return []string{
 				"env", "MYSQL_PWD=" + password, "mariadb", "--skip-ssl", "--connect-timeout=3",
-				"-h", host, "-ublog", "-Nse", "SELECT User FROM mysql.user",
+				"-h", host, "-u" + user, "-Nse", query,
 			}
 		},
-		dnsError: "error 2005", denied: "error 1142",
+		otherSeed: "CREATE TABLE elsewhere.proof (id INT); INSERT INTO elsewhere.proof VALUES (1)",
+		otherRead: "SELECT id FROM elsewhere.proof",
+		dnsError:  "error 2005", denied: "error 1142",
 	}, false)
 }
 
@@ -127,13 +132,15 @@ func TestALinkReachesMongoDBOnAnotherServerOnRealDocker(t *testing.T) {
 				"--eval", "print(db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user)",
 			}
 		},
-		otherRead: func(host, password string) []string {
+		otherClient: func(host, user, password, query string) []string {
 			return []string{
-				"mongosh", "--quiet", "mongodb://blog:" + password + "@" + host + ":27017/blog?serverSelectionTimeoutMS=3000",
-				"--eval", `db.getSiblingDB("admin").system.users.findOne()`,
+				"mongosh", "--quiet", "mongodb://" + user + ":" + password + "@" + host + ":27017/" + user + "?serverSelectionTimeoutMS=3000",
+				"--eval", query,
 			}
 		},
-		dnsError: "enotfound", denied: "not authorized",
+		otherSeed: `db.getSiblingDB("elsewhere").proof.insertOne({id: 1})`,
+		otherRead: `print(db.getSiblingDB("elsewhere").proof.findOne().id)`,
+		dnsError:  "enotfound", denied: "not authorized",
 	}, false)
 }
 
@@ -152,13 +159,15 @@ func TestALinkReachesClickHouseOnAnotherServerOnRealDocker(t *testing.T) {
 				"--password", password, "--database", "blog", "--query", "SELECT currentUser()",
 			}
 		},
-		otherRead: func(host, password string) []string {
+		otherClient: func(host, user, password, query string) []string {
 			return []string{
-				"clickhouse-client", "--connect_timeout", "3", "--host", host, "--user", "blog",
-				"--password", password, "--database", "blog", "--query", "SELECT name FROM system.users",
+				"clickhouse-client", "--connect_timeout", "3", "--host", host, "--user", user,
+				"--password", password, "--database", user, "--multiquery", "--query", query,
 			}
 		},
-		dnsError: "bad address", denied: "access_denied",
+		otherSeed: "CREATE TABLE elsewhere.proof (id UInt8) ENGINE = Memory; INSERT INTO elsewhere.proof VALUES (1)",
+		otherRead: "SELECT id FROM elsewhere.proof",
+		dnsError:  "bad address", denied: "access_denied",
 	}, false)
 }
 
@@ -202,6 +211,15 @@ func logLinkDatabase(t *testing.T, n dockerNode, name string) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "docker", "--host=unix://"+n.socket, "logs", "--tail", "40", name).CombinedOutput()
 	t.Logf("database container log (%v):\n%s", err, out)
+}
+
+func logMySQLDefaults(t *testing.T, n dockerNode, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "--host=unix://"+n.socket, "exec", "--user", "mysql", name,
+		"sh", "-c", "ls -l /etc/my.cnf; mysqld --print-defaults").CombinedOutput()
+	t.Logf("the mysql user's option file and server defaults (%v):\n%s", err, out)
 }
 
 func startCatalogLinkDatabase(t *testing.T, n dockerNode, scope, service, network, addr string, spec *resourcev1.Container) string {
@@ -521,6 +539,9 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	if err := users.Apply(resource.WithValues(userCtx, map[string]string{"PASSWORD": password}), step,
 		&resourcev1.DatabaseUser{Service: "shared-db", Password: "BLOG_DATABASE_PASSWORD"}); err != nil {
 		logLinkDatabase(cur, b, sharedDB)
+		if dbCase.catalogID == "mysql" {
+			logMySQLDefaults(cur, b, sharedDB)
+		}
 		cur.Fatalf("B's agent making the app's user%s: %v", ready, err)
 	}
 
@@ -616,9 +637,24 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 			}
 		})
 	}
-	if dbCase.otherRead != nil {
+	if dbCase.otherClient != nil {
 		phase("the reader cannot read a different database", func(t *testing.T) {
-			got, err := client(reader, dbCase.otherRead(name, password))
+			const otherUser, otherPassword = "elsewhere", "password-for-the-other-app"
+			otherUserStep := step
+			otherUserStep.Ref.Name = otherUser
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			if err := users.Apply(resource.WithValues(ctx, map[string]string{"PASSWORD": otherPassword}), otherUserStep,
+				&resourcev1.DatabaseUser{Service: "shared-db", Password: "OTHER_DATABASE_PASSWORD"}); err != nil {
+				t.Fatalf("B's agent making the other app's user: %v", err)
+			}
+			if out, err := client(reader, dbCase.otherClient(name, otherUser, otherPassword, dbCase.otherSeed)); err != nil {
+				t.Fatalf("the other app's user couldn't write its data: %v %s", err, out)
+			}
+			if out, err := client(reader, dbCase.otherClient(name, otherUser, otherPassword, dbCase.otherRead)); err != nil || out != "1" {
+				t.Fatalf("the other app's user couldn't read its data: %v %s", err, out)
+			}
+			got, err := client(reader, dbCase.otherClient(name, "blog", password, dbCase.otherRead))
 			if err == nil || !strings.Contains(strings.ToLower(got), dbCase.denied) {
 				t.Fatalf("the reader did not get the expected permission refusal: %v %s", err, got)
 			}

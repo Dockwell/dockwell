@@ -66,7 +66,7 @@ func LinkPathKeys(key string, ports []uint32) []string {
 // we can reach at one address. A router answers at its own address. A mongod
 // config file can enable discovery even without a replica-set flag.
 func MongoStandaloneCommand(cmd []string) bool {
-	if len(cmd) > 0 && path.Base(cmd[0]) == "mongos" {
+	if MongoRouterCommand(cmd) {
 		return true
 	}
 	return !slices.ContainsFunc(cmd, func(arg string) bool {
@@ -78,6 +78,22 @@ func MongoStandaloneCommand(cmd []string) bool {
 			return strings.HasPrefix(flag, "-f") && !strings.HasPrefix(flag, "--")
 		}
 	})
+}
+
+// MongoRouterCommand reports a command that explicitly runs a MongoDB router.
+func MongoRouterCommand(cmd []string) bool { return len(cmd) > 0 && path.Base(cmd[0]) == "mongos" }
+
+// MongoDirectCommand reports a command whose topology flags can be read without
+// interpreting a script or a custom entrypoint.
+func MongoDirectCommand(app *resourcev1.Container) bool {
+	if app == nil || app.GetNoEntrypoint() {
+		return false
+	}
+	if ep := app.GetEntrypoint(); len(ep) != 0 && (len(ep) != 1 || !slices.Contains(entrypoints, path.Base(ep[0]))) {
+		return false
+	}
+	cmd := app.GetCommand()
+	return len(cmd) == 0 || strings.HasPrefix(cmd[0], "-") || path.Base(cmd[0]) == "mongod" || MongoRouterCommand(cmd)
 }
 
 // MongoStandaloneLink gives a fix for a topology a single private name cannot reach.

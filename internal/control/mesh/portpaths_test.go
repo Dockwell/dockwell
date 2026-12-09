@@ -202,4 +202,12 @@ func TestClickHouseReachRequiresBothPorts(t *testing.T) {
 	if got := m.LinkReach(); len(got) != 1 || !got[0].Checked || got[0].ProblemPort != 0 || got[0].RTTMicros != 1000 {
 		t.Fatalf("the recovered link: %v", got)
 	}
+	primary.Ok, primary.Problem = false, agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_TIMED_OUT
+	m.reports["vps"] = &agentv1.MeshReport{PortPaths: []*agentv1.MeshPortPathState{
+		{Key: link.Key, Problem: agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_ADDRESS_TAKEN},
+		{Key: native.Key, Problem: agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_ADDRESS_TAKEN},
+	}}
+	if got := m.LinkReach(); len(got) != 1 || !got[0].Checked || got[0].Problem != v1.LinkReachProblem_LINK_REACH_PROBLEM_ADDRESS_TAKEN {
+		t.Fatalf("the reader's timeout hid the database's address conflict from the alert: %v", got)
+	}
 }

@@ -376,8 +376,10 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		return nil, err
 	}
 	svc, _ := cmp.Or(dbItem.spec, dbItem.current).(*resourcev1.Service)
-	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(dbItem.id, svc.GetApp().GetCommand()) {
-		return nil, fault.New(ErrInvalid, "%s uses MongoDB discovery. %s, or keep %s on %s", db.Name, database.MongoStandaloneLink, app, dbOn)
+	if topology, err := mongoLinkTopology(ctx, tx, l.GetEngine(), dbItem.id, dbItem.base, svc.GetApp()); err != nil {
+		return nil, err
+	} else if topology != "" {
+		return nil, fault.New(ErrInvalid, "%s %s. %s, or keep %s on %s", db.Name, topology, database.MongoStandaloneLink, app, dbOn)
 	}
 	if svc.GetApp() != nil && svc.GetApp().GetPostgresPrimaryAddress() == "" {
 		address := ""

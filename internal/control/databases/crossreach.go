@@ -200,6 +200,10 @@ func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resour
 		if c.MongoReplicaSet || !database.MongoStandaloneCommand(db.GetApp().GetCommand()) {
 			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY, "mongodb_topology", database.MongoStandaloneLink
 		}
+		if c.MongoTopologyUnknown {
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY, "mongodb_topology_unverified",
+				fmt.Sprintf("Dockwell hasn't confirmed %s's MongoDB topology. %s", c.Service, database.MongoStandaloneLink)
+		}
 	}
 	if dbApp := db.GetApp(); len(dbApp.GetNetworks())+len(dbApp.GetExternalNetworks()) > 0 || dbApp.GetHostNetwork() {
 		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWN_NETWORKS, "own_networks",

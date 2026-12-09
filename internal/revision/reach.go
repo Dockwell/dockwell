@@ -2388,7 +2388,7 @@ func (e *Engine) checkLinkServer(ctx context.Context, tx *store.Tx, items []item
 		return err
 	}
 	svc, _ := spec.(*resourcev1.Service)
-	found, ok := database.FromSpec(svc)
+	found, ok := database.ForLink(svc)
 	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE || ok && found.Engine.ClickHouse() {
 		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE || !ok || !found.Engine.ClickHouse() || found.PasswordSecret == "" {
 			return fault.New(ErrInvalid, "link %s needs a ClickHouse service with a password kept in a secret to reach another environment", it.ref.Name)

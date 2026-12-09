@@ -241,8 +241,10 @@ func (e *Engine) pinForMove(ctx context.Context, tx *store.Tx, ask AppMove, edit
 	if err != nil {
 		return nil, err
 	}
-	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(r.ID, svc.GetApp().GetCommand()) {
-		return nil, fault.New(ErrInvalid, "%s uses MongoDB discovery. %s, or move %s with the app", db.Name, database.MongoStandaloneLink, db.Name)
+	if topology, err := mongoLinkTopology(ctx, tx, l.GetEngine(), r.ID, r.Revision, svc.GetApp()); err != nil {
+		return nil, err
+	} else if topology != "" {
+		return nil, fault.New(ErrInvalid, "%s %s. %s, or move %s with the app", db.Name, topology, database.MongoStandaloneLink, db.Name)
 	}
 	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
 		return nil, nil

@@ -214,8 +214,14 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			if svc.GetApp().GetHostNetwork() || len(svc.GetApp().GetNetworks())+len(svc.GetApp().GetExternalNetworks()) > 0 {
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
 			}
-			if away && link.GetEngine() == spec.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(it.id, svc.GetApp().GetCommand()) {
-				return fault.New(ErrInvalid, "%s uses MongoDB discovery. %s before moving it", ref.Name, database.MongoStandaloneLink)
+			if away {
+				topology, err := mongoLinkTopology(ctx, tx, link.GetEngine(), it.id, it.base, svc.GetApp())
+				if err != nil {
+					return err
+				}
+				if topology != "" {
+					return fault.New(ErrInvalid, "%s %s. %s before moving it", ref.Name, topology, database.MongoStandaloneLink)
+				}
 			}
 			linked, clickHouseLink = true, clickHouseLink || away && link.GetEngine() == spec.LinkEngine_LINK_ENGINE_CLICKHOUSE && link.GetDedicatedUser()
 		}

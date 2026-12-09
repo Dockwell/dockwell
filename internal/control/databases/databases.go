@@ -96,8 +96,7 @@ type Handler struct {
 	kept map[string]keptReading
 	// features is the feature compatibility version each service's database said
 	// last, by the service's ID, for a plan that moves it back (LastFeatures).
-	features         map[string]string
-	mongoReplicaSets map[string]bool
+	features map[string]string
 
 	// signIns are the sign-in checks answered lately, by what each asked, with the
 	// revision of the secret it read, so a sheet that asks again asks no agent.
@@ -136,7 +135,7 @@ type keptReading struct {
 // New returns a handler that reads the store through keeper, asks agents what each
 // database says, and backups for what's kept of each.
 func New(ch Changes, agents *agentapi.Agents, backups Backups, db *store.DB, keeper Secrets, logger *slog.Logger) *Handler {
-	return &Handler{changes: ch, agents: agents, backups: backups, db: db, keeper: keeper, logger: logger, now: time.Now, replicaJobWake: make(chan struct{}, 1), kept: map[string]keptReading{}, features: map[string]string{}, mongoReplicaSets: map[string]bool{}, signIns: map[string]signInAnswer{}, signInsBy: map[string][]time.Time{}}
+	return &Handler{changes: ch, agents: agents, backups: backups, db: db, keeper: keeper, logger: logger, now: time.Now, replicaJobWake: make(chan struct{}, 1), kept: map[string]keptReading{}, features: map[string]string{}, signIns: map[string]signInAnswer{}, signInsBy: map[string][]time.Time{}}
 }
 
 // ImportWith sets how PlanDatabaseImport plans a restore from a staged dump upload.
@@ -170,8 +169,8 @@ type placed struct {
 }
 
 // ListDatabases returns every database.
-func (h *Handler) ListDatabases(ctx context.Context, _ *connect.Request[dockwellv1.ListDatabasesRequest]) (*connect.Response[dockwellv1.ListDatabasesResponse], error) {
-	list, err := h.list(ctx)
+func (h *Handler) ListDatabases(ctx context.Context, req *connect.Request[dockwellv1.ListDatabasesRequest]) (*connect.Response[dockwellv1.ListDatabasesResponse], error) {
+	list, err := h.listWith(ctx, req.Msg.GetLinkTargets())
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
@@ -786,6 +785,14 @@ func notFound(named string) error {
 
 // list reads every service that runs a database, by name, with where each runs.
 func (h *Handler) list(ctx context.Context) ([]*placed, error) {
+	return h.listWith(ctx, false)
+}
+
+func (h *Handler) listWith(ctx context.Context, linkTargets bool) ([]*placed, error) {
+	recognise := database.FromSpec
+	if linkTargets {
+		recognise = database.ForLink
+	}
 	var out []*placed
 	err := h.db.View(ctx, func(tx *store.Tx) error {
 		services, err := tx.ListKind(ctx, string(service.Kind))
@@ -866,7 +873,7 @@ func (h *Handler) list(ctx context.Context) ([]*placed, error) {
 			if !ok {
 				continue
 			}
-			f, ok := database.FromSpec(svc)
+			f, ok := recognise(svc)
 			if !ok {
 				continue
 			}
@@ -1467,8 +1474,7 @@ func (h *Handler) ask(ctx context.Context, server store.Server, dbs []*placed) [
 	}
 	// A reader that left took the answer with it.
 	keep = keep && ctx.Err() == nil
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	topologies := map[string]store.MongoTopology{}
 	for i, p := range dbs {
 		r := &dockwellv1.DatabaseReading{Unread: why}
 		if why == "" {
@@ -1476,15 +1482,29 @@ func (h *Handler) ask(ctx context.Context, server store.Server, dbs []*placed) [
 		}
 		r.ServerId, r.ServerName, r.ReadTime = server.ID, server.Name, timestamppb.New(at)
 		out[i] = r
+		if keep && p.db.GetEngine() == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && r.GetUnread() == "" {
+			topologies[p.db.GetId()] = store.MongoTopology{ReplicaSet: r.GetReplicaSet() != "", Revision: p.revision, ReadAt: at}
+		}
+	}
+	if len(topologies) > 0 {
+		err := h.db.Update(ctx, func(tx *store.Tx) error {
+			for service, topology := range topologies {
+				if err := tx.KeepMongoTopology(ctx, service, topology); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil && h.logger != nil {
+			h.logger.WarnContext(ctx, "can't keep the MongoDB topology reading", "error", err)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, p := range dbs {
+		r := out[i]
 		if fcv := r.GetFeatureCompatibility(); fcv != "" {
 			h.features[p.db.GetId()] = fcv
-		}
-		if p.db.GetEngine() == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && r.GetUnread() == "" {
-			if r.GetReplicaSet() != "" {
-				h.mongoReplicaSets[p.db.GetId()] = true
-			} else {
-				delete(h.mongoReplicaSets, p.db.GetId())
-			}
 		}
 		if keep {
 			h.kept[server.ID+"/"+p.db.GetId()] = keptReading{reading: proto.CloneOf(r), at: at, made: p.made}
@@ -1504,13 +1524,6 @@ func (h *Handler) LastFeatures(serviceID string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.features[serviceID]
-}
-
-// LastMongoReplicaSet reports whether the last successful reading saw a replica set.
-func (h *Handler) LastMongoReplicaSet(serviceID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.mongoReplicaSets[serviceID]
 }
 
 // fail turns what went wrong into what the API says. An error made for the caller

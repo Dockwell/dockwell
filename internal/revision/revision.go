@@ -208,14 +208,13 @@ type Engine struct {
 	roles bool
 	// features says what a service's database last said of the features its data
 	// uses, by the service's ID, or nothing.
-	features        func(serviceID string) string
-	mongoReplicaSet func(serviceID string) bool
-	db              *store.DB
-	kinds           *resource.Registry
-	agents          Agents
-	sealer          Sealer
-	logger          *slog.Logger
-	now             func() time.Time
+	features func(serviceID string) string
+	db       *store.DB
+	kinds    *resource.Registry
+	agents   Agents
+	sealer   Sealer
+	logger   *slog.Logger
+	now      func() time.Time
 	// namesAsGiven keeps a build server as a change names it, as an engine before
 	// ADR 0128 did, for tests of what such an engine left behind.
 	namesAsGiven bool
@@ -7960,13 +7959,6 @@ func (e *Engine) restore(ctx context.Context, ref resource.Ref, source resource.
 // FeaturesFrom says where a plan finds what a database last said of the features its
 // data uses, by its service's ID, so a move back can say whether it will go.
 func (e *Engine) FeaturesFrom(fn func(serviceID string) string) { e.features = fn }
-
-// MongoTopologyFrom supplies the last topology reported for a MongoDB service.
-func (e *Engine) MongoTopologyFrom(fn func(serviceID string) bool) { e.mongoReplicaSet = fn }
-
-func (e *Engine) mongoLinkSupported(serviceID string, cmd []string) bool {
-	return database.MongoStandaloneCommand(cmd) && (e.mongoReplicaSet == nil || !e.mongoReplicaSet(serviceID))
-}
 
 // databaseMoves are a plan's notes on the databases it moves from one release to
 // another, the volumes to back up first, or why it's refused: MongoDB moves one

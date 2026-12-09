@@ -158,25 +158,30 @@ func reachWords(notes []revision.Note) []string {
 
 func TestMongoDBDiscoveryStaysBesideTheDatabase(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		cmd             []string
-		live, unguarded bool
-		want            dockwellv1.CatalogDatabaseBlock
+		name                     string
+		cmd                      []string
+		live, unguarded, unknown bool
+		want                     dockwellv1.CatalogDatabaseBlock
 	}{
 		{name: "standalone"},
 		{name: "replica flag", cmd: []string{"mongod", "--replSet=rs"}, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY},
 		{name: "config file", cmd: []string{"mongod", "-f", "/etc/mongod.conf"}, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY},
 		{name: "live replica", live: true, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY},
+		{name: "wrapper without a reading", cmd: []string{"bash", "-c", "mongod"}, unknown: true, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY},
 		{name: "no access control", unguarded: true, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCrossFixture()
 			c := sharedDB
 			c.Engine, c.MongoReplicaSet, c.Unguarded = catalogv1.Engine_ENGINE_MONGODB, tc.live, tc.unguarded
+			c.MongoTopologyUnknown = tc.unknown
 			db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "mongo:8.0", Command: tc.cmd}}}
 			got := f.handler().crossReach(t.Context(), f.mesh, c, db, "blog", []string{"s1"}, nil, "", false)
 			if got.block != tc.want {
 				t.Fatalf("got %v, want %v: %s", got.block, tc.want, got.why)
+			}
+			if tc.unknown && !strings.Contains(got.why, "hasn't confirmed") {
+				t.Fatalf("unverified topology: %s", got.why)
 			}
 		})
 	}

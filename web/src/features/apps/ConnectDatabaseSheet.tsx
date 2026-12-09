@@ -77,7 +77,7 @@ export function ConnectDatabaseSheet({
   const places = usePlaces();
   const name = nameOf(service);
   const environment = environmentOf(service);
-  const databases = useDatabases();
+  const databases = useDatabases(true);
   const hasFleet = (useFleetView().servers?.length ?? 0) > 1;
   const store = useAllVariables(environment);
   // Only a server in a project where the person may make its user: a developer or more.

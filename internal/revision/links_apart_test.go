@@ -363,6 +363,18 @@ func TestSliceTwoScaleWaitsForTheDatabasePorts(t *testing.T) {
 				if st := plan.step("srv_B", web.Ref); st == nil || !slices.Equal(st.PortPaths, want) {
 					t.Fatalf("reader waits for %+v, want %v", st, want)
 				}
+				if tc.engine == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+					apply(t, x.e, plan)
+					beside := linkedWeb(x.env, 1)
+					beside.Spec = webSpec(t, x.e, x.db, x.env)
+					beside.Spec.(*resourcev1.Service).Placement = nil
+					beside.SetsPlacement, beside.Servers = true, []string{"srv_A"}
+					apply(t, x.e, propose(t, x.e, "Run web beside db", beside))
+					parted := propose(t, x.e, "Scale the reader away again", web)
+					if noteOf(parted, "clickhouse_link_password") == "" {
+						t.Fatal("the existing dedicated link should disclose how ClickHouse sends the password again")
+					}
+				}
 			})
 		})
 	}
@@ -1291,6 +1303,8 @@ func TestSliceTwoURLHosts(t *testing.T) {
 		{"mysql:host=${DB_HOST};dbname=${DB_NAME}", "DB_HOST"},
 		{"mysql://${DB_HOST}/${DB_NAME}?server=${DB_NAME}", "DB_HOST"},
 		{"mysql:password='a host=${DB_PASSWORD}';host=${DB_HOST};dbname=${DB_NAME}", "DB_HOST"},
+		{"mysql:dbname=x host=${DB_NAME};host=${DB_HOST}", "DB_HOST"},
+		{"mysql:password='a;host=${DB_PASSWORD}';host=${DB_HOST}", "DB_HOST"},
 	} {
 		if got := hostNamesOf("", &resourcev1.ValueTemplate{Text: tc.url}); !slices.Equal(got, []string{tc.host}) {
 			t.Errorf("%q: got %v, want %s", tc.url, got, tc.host)
@@ -1329,6 +1343,9 @@ func TestAClickHouseAdministratorLinkAlreadyApartCanScaleAndRecover(t *testing.T
 				},
 			}))
 			want := []string{"srv_A", "srv_B", "srv_C"}
+			e.SetMeshAddress(func(string, string, string) string { return "" })
+			refuseProposal(t, e, "Run web on 3 before db reports its address", ErrInvalid, "whose address srv_A hasn't reported yet", linkedWeb(env, 3))
+			e.SetMeshAddress(func(string, string, string) string { return "10.112.0.10" })
 			if recovery {
 				enable := true
 				lp, err := e.PlanLossPolicy(t.Context(), serviceID(t, db, web.Ref), "", &enable, 0, restoreBy())
@@ -1351,6 +1368,9 @@ func TestAClickHouseAdministratorLinkAlreadyApartCanScaleAndRecover(t *testing.T
 				if step := p.step("srv_C", web.Ref); step == nil || len(step.PortPaths) != 0 {
 					t.Fatalf("the legacy link should use the ordinary environment network: %+v", step)
 				}
+				if noteOf(p, "clickhouse_link_password") == "" {
+					t.Fatal("placing another reader away must repeat the ClickHouse password note")
+				}
 				apply(t, e, p)
 			}
 			if got := placedOn(t, db, web.Ref); !slices.Equal(got, want) {
@@ -1372,8 +1392,11 @@ func TestMongoDBDiscoveryRefusesToPartAndCannotStrandAnExistingLink(t *testing.T
 				if knownFrom == "command" {
 					apply(t, e, propose(t, e, "Enable discovery beside the reader", topology))
 				} else {
-					service := serviceID(t, db, ref)
-					e.MongoTopologyFrom(func(id string) bool { return id == service })
+					wrapped := proto.CloneOf(mongo)
+					wrapped.GetApp().Command = []string{"bash", "-c", "mongod --replSet rs0"}
+					apply(t, e, propose(t, e, "Start MongoDB through a shell", Edit{Ref: ref, Spec: wrapped}))
+					refuseProposal(t, e, "Scale before reading MongoDB", ErrInvalid, "MongoDB with unverified topology", linkedWeb(env, 2))
+					keepMongoTopology(t, db, ref, true, time.Now())
 				}
 				refuseProposal(t, e, "Scale the MongoDB reader", ErrInvalid, "MongoDB with service discovery", linkedWeb(env, 2))
 				direct := linkedWeb(env, 2)
@@ -1381,14 +1404,29 @@ func TestMongoDBDiscoveryRefusesToPartAndCannotStrandAnExistingLink(t *testing.T
 				direct.Servers, direct.SetsPlacement = []string{"srv_A", "srv_B"}, true
 				refuseProposal(t, e, "Place the MongoDB reader", ErrInvalid, "uses MongoDB discovery", direct)
 
-				e.MongoTopologyFrom(nil)
 				standalone := proto.CloneOf(mongo)
 				standalone.GetApp().Command = nil
 				apply(t, e, propose(t, e, "Use a standalone MongoDB", Edit{Ref: ref, Spec: standalone}))
+				if knownFrom == "reading" {
+					keepMongoTopology(t, db, ref, false, time.Now())
+				}
 				apply(t, e, propose(t, e, "Scale the MongoDB reader", linkedWeb(env, 2)))
 				refuseProposal(t, e, "Enable discovery while web is away", ErrInvalid, "Run web beside db or disconnect it before enabling discovery", topology)
 			})
 		})
+	}
+}
+
+func keepMongoTopology(t *testing.T, db *store.DB, ref resource.Ref, replicaSet bool, readAt time.Time) {
+	t.Helper()
+	if err := db.Update(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(ref.Kind), ref.Scope, ref.Name)
+		if err != nil {
+			return err
+		}
+		return tx.KeepMongoTopology(t.Context(), r.ID, store.MongoTopology{ReplicaSet: replicaSet, Revision: r.Revision, ReadAt: readAt})
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1488,7 +1526,9 @@ func TestAMongoDatabaseMovedAwayNeedsOneReachableAddress(t *testing.T) {
 			{cmd: []string{"/usr/bin/mongos", "--config", "/etc/router.conf"}},
 		} {
 			svc.GetApp().Command = c.cmd
-			e.MongoTopologyFrom(func(string) bool { return c.observed })
+			if c.observed {
+				keepMongoTopology(t, db, ref, true, time.Now())
+			}
 			if err := db.View(t.Context(), func(tx *store.Tx) error {
 				edits, err := e.pinForMove(t.Context(), tx, AppMove{To: "env_archive"}, []Edit{{Ref: ref, Spec: svc}}, mongoLink, ref, "db")
 				if c.holds {

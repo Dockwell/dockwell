@@ -586,7 +586,10 @@ message DatabaseAccount {
 }
 
 // ListDatabasesRequest asks for the databases.
-message ListDatabasesRequest {}
+message ListDatabasesRequest {
+  // Include MongoDB routers as targets for an app's database link (ADR 0134).
+  bool link_targets = 681;
+}
 
 // ListDatabasesResponse lists them.
 message ListDatabasesResponse {

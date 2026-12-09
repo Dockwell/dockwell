@@ -118,17 +118,31 @@ func URLHostNames(text string) []string {
 	return out
 }
 
-// connectionParam matches a DSN key and value, consuming quoted values whole
-// so a password or database name cannot supply a second key.
-var connectionParam = regexp.MustCompile(`(?i)(?:^|[;\s])([a-z][a-z0-9_]*(?:[ \t]+[a-z][a-z0-9_]*)*)[ \t]*=[ \t]*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([^;\s]*))`)
+// The DSN matchers consume quoted values whole so their contents can't supply
+// another key. PDO MySQL also allows spaces within an unquoted value.
+const (
+	connectionKey = `([a-z][a-z0-9_]*(?:[ \t]+[a-z][a-z0-9_]*)*)[ \t]*=[ \t]*`
+	quotedValue   = `'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"`
+)
+
+var (
+	connectionParam = regexp.MustCompile(`(?i)(?:^|[;\s])` + connectionKey + `(?:` + quotedValue + `|([^;\s]*))`)
+	mysqlPDOParam   = regexp.MustCompile(`(?i)(?:^|;)[ \t]*` + connectionKey + `(?:` + quotedValue + `|([^;]*))`)
+)
 
 func connectionHosts(text string) []string {
-	text = pdoScheme.ReplaceAllString(strings.TrimSpace(text), "")
+	text = strings.TrimSpace(text)
+	prefix := pdoScheme.FindString(text)
+	text = text[len(prefix):]
+	param := connectionParam
+	if strings.EqualFold(prefix, "mysql:") {
+		param = mysqlPDOParam
+	}
 	var hosts []string
-	for _, parts := range connectionParam.FindAllStringSubmatch(text, -1) {
+	for _, parts := range param.FindAllStringSubmatch(text, -1) {
 		switch strings.ToLower(strings.Join(strings.Fields(parts[1]), " ")) {
 		case "host", "hostaddr", "server", "data source":
-			hosts = append(hosts, parts[2]+parts[3]+parts[4])
+			hosts = append(hosts, parts[2]+parts[3]+strings.TrimSpace(parts[4]))
 		}
 	}
 	return hosts

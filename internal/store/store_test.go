@@ -48,6 +48,39 @@ func TestDatabaseFilesAreOwnerOnly(t *testing.T) {
 	}
 }
 
+func TestMongoTopologySurvivesReopeningTheStore(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		db, location := storetest.Open(t, backend)
+		now := time.Now()
+		if err := db.Update(ctx, func(tx *Tx) error {
+			if err := tx.KeepMongoTopology(ctx, "svc_db", store.MongoTopology{ReplicaSet: true, Revision: 3, ReadAt: now}); err != nil {
+				return err
+			}
+			return tx.KeepMongoTopology(ctx, "svc_db", store.MongoTopology{Revision: 2, ReadAt: now.Add(-time.Second)})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		again, err := store.OpenExisting(ctx, location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = again.Close() })
+		if err := again.View(ctx, func(tx *Tx) error {
+			got, err := tx.MongoTopology(ctx, "svc_db")
+			if err != nil || !got.ReplicaSet || got.Revision != 3 || !got.ReadAt.Equal(now) {
+				t.Errorf("the reopened store read %+v (%v)", got, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestOpenMigratesOnceAndReopens(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		db, location := storetest.Open(t, b)

@@ -454,7 +454,7 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 			if far, err = e.farFrom(ctx, tx, &db, l, on, names, sameEnv, it.ref.Name); err != nil {
 				return nil, nil, err
 			}
-		} else if !legacy && e.meshAddress != nil && len(on) == 1 && e.meshAddress(on[0], dbEnv, db.Name) == "" {
+		} else if e.meshAddress != nil && len(on) == 1 && e.meshAddress(on[0], dbEnv, db.Name) == "" {
 			// Within one environment the mesh answers the database's private name
 			// only where its server reports it serving on the environment's bridge:
 			// one on networks of its own, or deployed before the private network,
@@ -573,8 +573,16 @@ func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, 
 		return nil, err
 	}
 	svc, _ := msg.(*resourcev1.Service)
-	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(db.ID, svc.GetApp().GetCommand()) {
-		return &scheduler.Beside{Database: db.Name, Engine: "MongoDB with service discovery", Server: cmp.Or(names[on[0]], on[0]), SameEnvironment: sameEnv, Action: database.MongoStandaloneLink}, nil
+	topology, err := mongoLinkTopology(ctx, tx, l.GetEngine(), db.ID, db.Revision, svc.GetApp())
+	if err != nil {
+		return nil, err
+	}
+	if topology != "" {
+		engine := "MongoDB with unverified topology"
+		if topology == mongoDiscovery {
+			engine = "MongoDB with service discovery"
+		}
+		return &scheduler.Beside{Database: db.Name, Engine: engine, Server: cmp.Or(names[on[0]], on[0]), SameEnvironment: sameEnv, Action: database.MongoStandaloneLink}, nil
 	}
 	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
 		return nil, nil
@@ -583,6 +591,36 @@ func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, 
 		return nil, nil
 	}
 	return &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0])}, nil
+}
+
+const mongoDiscovery = "uses MongoDB discovery"
+
+// mongoLinkTopology uses the observed topology even after the control plane
+// restarts. A wrapper whose flags aren't readable needs a successful reading
+// of the current revision before a plan can place readers elsewhere.
+func mongoLinkTopology(ctx context.Context, tx *store.Tx, engine resourcev1.LinkEngine, serviceID string, revision int, app *resourcev1.Container) (string, error) {
+	if engine != resourcev1.LinkEngine_LINK_ENGINE_MONGODB {
+		return "", nil
+	}
+	cmd := app.GetCommand()
+	direct := database.MongoDirectCommand(app)
+	if direct && database.MongoRouterCommand(cmd) {
+		return "", nil
+	}
+	if !database.MongoStandaloneCommand(cmd) {
+		return mongoDiscovery, nil
+	}
+	last, err := tx.MongoTopology(ctx, serviceID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	if last.ReplicaSet {
+		return mongoDiscovery, nil
+	}
+	if direct || err == nil && last.Revision == revision {
+		return "", nil
+	}
+	return "has no confirmed MongoDB topology", nil
 }
 
 // legacyClickHouse reports the administrator link that used the ordinary

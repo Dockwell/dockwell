@@ -3501,6 +3501,13 @@ paths:
                  server it runs on, as far as each server can say within a few seconds, and
                  the newest backup of its data.
             operationId: DatabaseService_ListDatabases
+            parameters:
+                - name: linkTargets
+                  in: query
+                  description: Include MongoDB routers as targets for an app's database
+                    link (ADR 0134).
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK

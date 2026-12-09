@@ -1267,7 +1267,6 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			*replicaJobs = dbs.RunReplicaJobs
 		}
 		cfg.Changes.FeaturesFrom(dbs.LastFeatures)
-		cfg.Changes.MongoTopologyFrom(dbs.LastMongoReplicaSet)
 		// The database servers an app may share, as ways to meet its needs (ADR 0084).
 		catalogHandler.ShareWith(dbs)
 		// An app's database, alone, backs up and restores from the app's page.
