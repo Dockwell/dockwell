@@ -48,6 +48,8 @@ func (m *Manager) loadFirewall(ctx context.Context, policy *agentv1.MeshDesired,
 	}
 	m.lastFirewall = script
 	m.buildDirty = false
+	// The readers' sets this load holds: the resolver answers them now.
+	m.publishPortNames()
 	// A failed read doesn't undo the load. Repair will check the rules again.
 	m.firewallHash, _ = m.firewallState(ctx)
 	return nil

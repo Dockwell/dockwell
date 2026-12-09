@@ -161,8 +161,8 @@ func (m *Manager) portRulesFor(policy *agentv1.MeshDesired, local []network) *po
 	if !samePortPaths(m.portPaths, paths) {
 		m.kickPorts()
 	}
+	// The resolver answers them once the load holds them (loadFirewall).
 	m.portPaths, m.portBind, m.portSets = paths, bind, sets
-	m.publishPortNames()
 	return &portRules{paths: paths, sets: sets, bind: bind}
 }
 
@@ -172,8 +172,9 @@ func samePortPaths(a, b []portPath) bool {
 	})
 }
 
-// publishPortNames has the resolver answer each path's name to its readers now.
-// Under mu.
+// publishPortNames has the resolver answer each path's name to its readers now,
+// once the kernel holds them in their sets: a reader is answered only once its
+// first packet gets through. Under mu.
 func (m *Manager) publishPortNames() {
 	if len(m.portPaths) == 0 {
 		m.dns.ports.Store(nil)
@@ -200,19 +201,20 @@ func (m *Manager) applyPortChange(ctx context.Context) error {
 		return nil
 	}
 	bind, sets := bindings(m.portPaths, m.ports.members)
-	defer m.publishPortNames()
 	if !sameBindingShape(m.portBind, bind) {
-		return m.updateFirewall(ctx)
+		return m.updateFirewall(ctx) // which publishes once it loads
 	}
 	script := portElements(m.portBind, bind, m.portSets, sets)
 	m.portBind, m.portSets = bind, sets
 	if script == "" {
+		m.publishPortNames() // what it knows of the bridge may still be new
 		return nil
 	}
 	if err := m.runNft(ctx, script, false); err != nil {
 		// A load writes every element as it is.
 		return errors.Join(err, m.updateFirewall(ctx))
 	}
+	m.publishPortNames()
 	m.firewallHash, _ = m.firewallState(ctx)
 	return nil
 }
@@ -356,6 +358,9 @@ func (m *Manager) portEvent(ctx context.Context, e docker.EndpointEvent) {
 	defer m.mu.Unlock()
 	if ok {
 		m.ports.add(member)
+		if portEventHold != nil {
+			portEventHold()
+		}
 	} else {
 		if m.ports.known[n.bridge] == nil {
 			m.ports.init()
@@ -577,6 +582,10 @@ var portPathReach = 30 * time.Second
 // dialPort is how a check reaches a database from a reader's own network; a test
 // stands in for it.
 var dialPort = dialFrom
+
+// portEventHold is nil but in a test, which holds an event between the port book
+// taking a reader and its set loading, the moment its first lookup may come.
+var portEventHold func()
 
 // CheckPortPaths checks each port path named, by key, from the container just
 // started, as the app would reach its database: it asks the resolver the link's

@@ -282,8 +282,46 @@ func TestPortNameAnsweredToReadersAlone(t *testing.T) {
 	if reads != 0 {
 		t.Fatal("a known address had the agent read the bridge")
 	}
-	if got := query("10.112.0.20"); got.RCode != dnsmessage.RCodeServerFailure || len(got.Answers) != 0 || reads != 1 {
+	// An address it still doesn't know after reading the bridge, and waiting, gets
+	// SERVFAIL, which resolvers try again.
+	waitWas := portAnswerWait
+	t.Cleanup(func() { portAnswerWait = waitWas })
+	portAnswerWait = 200 * time.Millisecond
+	if got := query("10.112.0.20"); got.RCode != dnsmessage.RCodeServerFailure || len(got.Answers) != 0 || reads == 0 {
 		t.Fatalf("an address not seen yet got %v, with %d reads", got, reads)
+	}
+}
+
+// A reader whose Docker event has come, but whose set isn't loaded yet, is never
+// answered as a container known not to read the link: its first lookup waits for
+// the agent to load its set, and gets the database's address (the CI failure on
+// 49f1762b2: "Name does not resolve", and a race on the port book's map).
+func TestANewReaderIsAnsweredOnceItsSetIsLoaded(t *testing.T) {
+	web, _, webLocal, _ := portPathFixture()
+	m := &Manager{changed: make(chan struct{}, 1)}
+	m.portPaths = resolvePortPaths(web, webLocal)
+	load := func() {
+		_, m.portSets = bindings(m.portPaths, m.ports.members)
+		m.publishPortNames()
+	}
+	m.mu.Lock()
+	m.ports.add(reader("c1", "10.112.0.10", "veth1", "02:00:00:00:00:10"))
+	load()
+	// The event for a second reader: the book holds it, its set isn't loaded.
+	m.ports.add(reader("c2", "10.112.0.12", "veth2", "02:00:00:00:00:12"))
+	m.mu.Unlock()
+	loaded := false
+	read := func(string) bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		load()
+		loaded = true
+		return true
+	}
+	m.dns.portRead.Store(&read)
+	address, rcode, ok := m.dns.answerPort("shared-db.production.data.dockwell.internal.", netip.MustParsePrefix("10.112.0.0/26"), netip.MustParseAddr("10.112.0.12"))
+	if !ok || rcode != dnsmessage.RCodeSuccess || address != netip.MustParseAddr("10.112.16.10") || !loaded {
+		t.Fatalf("the new reader got %v %v %v, after its set loaded: %v", address, rcode, ok, loaded)
 	}
 }
 

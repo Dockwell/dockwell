@@ -216,6 +216,9 @@ type portAgentCase struct {
 	// rules and resolver from Apply, kept by Maintain, with Docker's events and
 	// the checks it makes on its own.
 	Whole bool
+	// EventHold holds each reader's event that long between the port book taking
+	// it and its set loading, so a reader's first lookup comes in between.
+	EventHold time.Duration
 }
 
 // TestMeshPortPathAgentHelper is an agent's port paths in a server's namespace:
@@ -231,6 +234,9 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
+	if c.EventHold > 0 {
+		portEventHold = func() { time.Sleep(c.EventHold) }
+	}
 	say := func(format string, args ...any) { fmt.Printf(portAgentPrefix+format+"\n", args...) }
 	m := &Manager{Dir: c.Dir, Docker: docker.New(c.Socket), Tools: &hosttool.Runner{}, portKick: make(chan struct{}, 1)}
 	none := []netip.AddrPort{}

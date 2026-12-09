@@ -752,11 +752,20 @@ func sameExceptDNS(a, b *agentv1.MeshDesired) bool {
 	return proto.Equal(x, y)
 }
 
+// portAnswerWait is how long the resolver waits for a container just started on a
+// path's bridge to be bound before it answers SERVFAIL, and portAnswerPoll how
+// often it looks again meanwhile.
+var (
+	portAnswerWait = 2 * time.Second
+	portAnswerPoll = 50 * time.Millisecond
+)
+
 // answerPort answers a link's name across servers (ADR 0134): its database's
-// address to one of the link's readers; for an address on the path's bridge the
-// agent hasn't seen yet, as a reader just started, the answer after reading that
-// bridge again, or SERVFAIL, which resolvers try again, and never NXDOMAIN, which
-// an app takes as final. A container known not to read the link gets what any
+// address to one of the link's readers, once its set is loaded; for an address on
+// the path's bridge the agent hasn't seen yet, as a reader just started, the
+// answer once the agent has read that bridge and bound it, waiting up to 2 s, or
+// SERVFAIL, which resolvers try again, and never NXDOMAIN, which an app takes as
+// final. A container known not to read the link gets what any
 // other name it can't see gets: ok is false.
 func (d *meshDNS) answerPort(name string, subnet netip.Prefix, source netip.Addr) (netip.Addr, dnsmessage.RCode, bool) {
 	look := func() (netip.Addr, string, bool) {
@@ -781,10 +790,21 @@ func (d *meshDNS) answerPort(name string, subnet netip.Prefix, source netip.Addr
 	if !ok || address.IsValid() {
 		return address, dnsmessage.RCodeSuccess, ok
 	}
-	if read := d.portRead.Load(); read != nil && (*read)(pending) {
+	// A container just started asks before the agent has bound it, as its first
+	// act can be to connect: the answer waits until it has, for up to 2 s, so
+	// that first connection gets through, as an app whose driver gives up on its
+	// first try needs (ADR 0134). It reads the bridge itself, at most once a
+	// second, so the answer doesn't wait on Docker's event.
+	for until := time.Now().Add(portAnswerWait); ; {
+		if read := d.portRead.Load(); read != nil {
+			(*read)(pending)
+		}
 		if address, _, ok = look(); !ok || address.IsValid() {
 			return address, dnsmessage.RCodeSuccess, ok
 		}
+		if time.Now().After(until) {
+			return netip.Addr{}, dnsmessage.RCodeServerFailure, true
+		}
+		time.Sleep(portAnswerPoll)
 	}
-	return netip.Addr{}, dnsmessage.RCodeServerFailure, true
 }

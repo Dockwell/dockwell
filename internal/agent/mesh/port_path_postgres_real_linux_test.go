@@ -191,7 +191,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	if err != nil {
 		cur.Fatal(err)
 	}
-	agentA := startPortAgent(t, "a", []string{"nsenter", "-t", a.pid, "-n", "--"}, exe, portAgentCase{Desired: a.d, Socket: a.socket, Dir: a.dir, Whole: true})
+	agentA := startPortAgent(t, "a", []string{"nsenter", "-t", a.pid, "-n", "--"}, exe, portAgentCase{Desired: a.d, Socket: a.socket, Dir: a.dir, Whole: true, EventHold: 1500 * time.Millisecond})
 	agentB := startPortAgent(t, "b", []string{"nsenter", "-t", b.pid, "-n", "--"}, exe, portAgentCase{Desired: b.d, Socket: b.socket, Dir: b.dir, Whole: true})
 	said := agentA.ask(cur, "dns "+na)
 	resolvers, _, _ := strings.Cut(strings.TrimPrefix(said, "dns "), " ")
@@ -308,9 +308,10 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	})
 	phase("the first connection of a new reader gets through", func(t *testing.T) {
 		// With its path held, a new replica of the reader whose first act is to
-		// sign in, as an app that connects at start does: Docker joins its
-		// endpoint to the bridge before its process starts, and the agent adds it
-		// to the readers' set from that event (ADR 0134).
+		// sign in, as an app that connects at start does. The agent on A holds
+		// each reader's event 1.5 s between taking it and loading its set, so the
+		// lookup comes in between: it waits until the set is loaded, and is never
+		// told the name doesn't exist (the CI failure on 49f1762b2) (ADR 0134).
 		args := append([]string{
 			"run", "--rm", "--name", docker.InstanceName(docker.Project(appEnv), "blog", 2), "--network", na,
 		}, append(dns, labels(appEnv, "blog")...)...)

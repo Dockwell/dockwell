@@ -552,7 +552,10 @@ func portNames(paths []portPath, sets map[string][]netip.Addr, known map[string]
 		for _, a := range sets[p.set] {
 			readers[a] = true
 		}
-		out[name] = append(out[name], portName{bridge: p.local.bridge, subnet: p.local.subnet, address: p.db, readers: readers, known: known[p.local.bridge]})
+		// The resolver reads its own copy: the port book's maps change under the
+		// agent's lock as events come, and a reader they hold before its set is
+		// loaded would read as a container known not to read the link.
+		out[name] = append(out[name], portName{bridge: p.local.bridge, subnet: p.local.subnet, address: p.db, readers: readers, known: maps.Clone(known[p.local.bridge])})
 	}
 	return out
 }
