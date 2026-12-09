@@ -96,6 +96,55 @@ func TestDatabasesAreTheServicesThatRunOne(t *testing.T) {
 	storetest.Each(t, testDatabasesAreTheServicesThatRunOne)
 }
 
+func TestMongoListKeepsTopologyAndOnlyIncludesRoutersForLinks(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := startFull(t, backend, nil)
+		b := signedIn(t, f)
+		e := f.addDockerServer(t)
+		e.Registry["mongo:8.0"] = dockertest.Image{Exec: func(x dockertest.Exec) int {
+			_, _ = io.WriteString(x.Stdout, `{"version":"8.0.11","replica_set":"rs0","auth":true}`+"\n")
+			return 0
+		}}
+		compose := dockwellv1connect.NewComposeServiceClient(b, b.origin, connect.WithProtoJSON())
+		apply(t, changeClient(b, b.origin), importCompose(t, compose, `
+services:
+  docs:
+    image: mongo:8.0
+    command: ["bash", "-c", "mongod --replSet rs0"]
+  router:
+    image: mongo:8.0
+    command: ["mongos", "--config", "/etc/router.conf", "--port", "27018"]
+`, nil, false))
+		dc := databaseClient(b, b.origin)
+		listed, err := dc.ListDatabases(t.Context(), connect.NewRequest(&dockwellv1.ListDatabasesRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbs := listed.Msg.GetDatabases()
+		if len(dbs) != 1 || dbs[0].GetResource().GetName() != "docs" {
+			t.Fatalf("managed databases: %v", dbs)
+		}
+		if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+			got, err := tx.MongoTopology(t.Context(), dbs[0].GetId())
+			if err != nil || !got.ReplicaSet || got.Revision == 0 {
+				t.Errorf("stored reading: %+v (%v)", got, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		listed, err = dc.ListDatabases(t.Context(), connect.NewRequest(&dockwellv1.ListDatabasesRequest{LinkTargets: true}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbs = listed.Msg.GetDatabases()
+		if len(dbs) != 2 || dbs[1].GetResource().GetName() != "router" || dbs[1].GetPort() != 27018 || dbs[1].GetVolume() != "" {
+			t.Fatalf("database link targets: %v", dbs)
+		}
+	})
+}
+
 func testDatabasesAreTheServicesThatRunOne(t *testing.T, backend store.Backend) {
 	f := startFull(t, backend, nil)
 	b := signedIn(t, f)

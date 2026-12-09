@@ -1752,6 +1752,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`Some replicas stay beside the database they read, as no other server can reach it`,
           more: note.message,
         };
+      case "clickhouse_link_password":
+        return {
+          key,
+          amber: true,
+          title: t`ClickHouse sends the app password in clear text inside each server`,
+          detail: t`WireGuard encrypts it between servers.`,
+        };
       case "port_path": {
         const [database = "", port = "", on = "", app = "", from = ""] = note.names;
         return { key, title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}` };
@@ -1768,6 +1775,21 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       case "port_path_relay": {
         const [from = "", to = "", relay = ""] = note.names;
         return { key, title: t`${from} reaches ${to} through ${relay}, which carries it encrypted` };
+      }
+      case "environment_link_wait": {
+        const [app = "", on = "", link = ""] = note.names;
+        return {
+          key,
+          title: t`${app} starts on ${on} once DNS answers for its link ${link} on the environment's private network`,
+          detail: t`If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back.`,
+        };
+      }
+      case "link_apart_again": {
+        const [app = "", on = "", database = "", link = ""] = note.names;
+        return {
+          key,
+          title: t`${app} runs on ${on}, where ${database} doesn't, so Dockwell prepares the private network for its link ${link}`,
+        };
       }
       case "port_path_wait": {
         // The app's step starts it only once both ends hold its path (ADR 0134).

@@ -86,8 +86,10 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
         }
         case "beside": {
           // Only the database's own server reaches it from another environment.
-          const [database = "", engine = ""] = a;
-          return t`away from ${database}, a ${engine} in another environment, which only its own server reaches`;
+          const [database = "", engine = "", scope = ""] = a;
+          return scope === "same_environment"
+            ? t`away from ${database}, a ${engine} that needs a different connection across servers`
+            : t`away from ${database}, a ${engine} in another environment, which only its own server reaches`;
         }
         case "beside_unknown": {
           const [database = "", server = ""] = a;
@@ -95,8 +97,10 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
         }
         case "old_agent": {
           // An agent on one end predates port paths, so the link can't cross (the review's H4).
-          const [database = "", server = ""] = a;
-          return t`away from ${database}, and the agent on ${server} can't keep a port path`;
+          const [database = "", server = "", check = ""] = a;
+          return check === "reader_check"
+            ? t`away from ${database}, and the agent on ${server} can't check whether the app reaches it`
+            : t`away from ${database}, and the agent on ${server} can't keep a port path`;
         }
       }
       return r.reason;

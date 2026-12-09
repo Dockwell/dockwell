@@ -928,6 +928,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.SupportsMesh = cfg.Mesh != nil
 	// The agent keeps the port paths of links across servers (ADR 0134).
 	hello.PortPaths = cfg.Mesh != nil && cfg.Docker != nil
+	hello.SameEnvironmentPortChecks = hello.PortPaths
 	hello.FleetImages = cfg.Docker != nil && cfg.artifacts != nil && cfg.Builds != nil
 	if cfg.Hello != nil {
 		cfg.Hello(hello)

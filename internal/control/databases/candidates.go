@@ -4,6 +4,7 @@ package databases
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/catalog/snapshot"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
@@ -43,7 +45,7 @@ func pinnedApart(pin *resourcev1.CatalogPin, service string, engine catalogv1.En
 // already, and a service outside it that signs in as its administrator, where one
 // does, which keeps it from being shared.
 func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
-	list, err := h.list(ctx)
+	list, err := h.listWith(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +58,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 	across := func(c catalog.Candidate, db *resourcev1.Service) func(string, []string, string) catalog.Across {
 		return func(app string, servers []string, entryNetwork string) catalog.Across {
 			meshOnce.Do(func() { meshRead, _ = h.meshNow(ctx) })
-			check := h.crossReach(ctx, meshRead, c, db, app, servers, nil, entryNetwork)
+			check := h.crossReach(ctx, meshRead, c, db, app, servers, nil, entryNetwork, false)
 			return catalog.Across{Block: check.block, Why: check.why, Reach: check.reach, Address: check.address, PrivateName: privateName(c, "")}
 		}
 	}
@@ -107,13 +109,32 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 			c := catalog.Candidate{
 				ServiceID: db.GetId(), Service: p.ref.Name,
 				Project: names[env][0], Environment: names[env][1], ProjectID: projectIDs[env], EnvironmentID: env,
-				Engine: catalogv1.Engine(db.GetEngine()), Version: db.GetVersion(), SharedWith: shared[env+"/"+p.ref.Name], SharedWithIDs: sharedIDs[env+"/"+p.ref.Name],
+				Engine: catalogv1.Engine(db.GetEngine()), Version: db.GetVersion(),
+				Port: db.GetPort(), SharedWith: shared[env+"/"+p.ref.Name], SharedWithIDs: sharedIDs[env+"/"+p.ref.Name],
 				JoinsInPlace: len(p.servers) > 0, Unguarded: p.unguarded, Unprefixed: p.unprefixed,
 			}
 			// A database a catalog install brings in its app's file follows that app's
 			// upgrades; one installed as a database of its own is its own, and so is one
 			// a need's new one from the catalog added, which the install's pin keeps as
 			// it ran.
+			if c.Engine == catalogv1.Engine_ENGINE_CLICKHOUSE {
+				c.Port, c.NativePort = db.GetHttpPort(), db.GetPort()
+				c.ClickHousePasswordUnverified = !slices.ContainsFunc(db.GetReadings(), func(r *dockwellv1.DatabaseReading) bool {
+					return r.GetUnread() == "" && r.GetClickhousePasswordVerified()
+				})
+			}
+			if c.Engine == catalogv1.Engine_ENGINE_MONGODB {
+				app := p.spec.GetApp()
+				direct := database.MongoDirectCommand(app)
+				if !direct || !database.MongoRouterCommand(app.GetCommand()) {
+					topology, err := tx.MongoTopology(ctx, c.ServiceID)
+					if err != nil && !errors.Is(err, store.ErrNotFound) {
+						return err
+					}
+					c.MongoReplicaSet = topology.ReplicaSet
+					c.MongoTopologyUnknown = !direct && (err != nil || topology.Revision != p.revision)
+				}
+			}
 			pin := p.pin
 			ownCatalog := pin.GetCatalog() == "" || snapshot.IsSource(pin.GetRepository(), pin.GetPath())
 			entry := pin.GetEntry()
@@ -159,6 +180,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 						c.Unprefixed = c.Unprefixed || !slices.Contains(p.prefixed, u.GetName())
 					}
 				}
+				c.MongoReplicaSet = c.MongoReplicaSet || r.GetReplicaSet() != ""
 				if r.GetVersion() != "" {
 					c.Version = r.GetVersion()
 				}
@@ -209,7 +231,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 					return err
 				}
 			}
-			if carriesAcross(c.Engine) && len(c.Servers) == 1 && h.portMesh != nil {
+			if catalog.CarriesAcross(c.Engine) && len(c.Servers) == 1 && h.portMesh != nil {
 				c.Across = across(c, p.spec)
 			}
 			out = append(out, c)

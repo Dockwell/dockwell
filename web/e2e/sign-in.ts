@@ -287,6 +287,7 @@ async function shoot(page: Page, name: string) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       const storage = /^docker-slice[45]-/.test(name);
+      const databasePaths = name.startsWith("fleet-database-paths-s2-");
       const imageAction =
         name.startsWith("files-rest-") ||
         name.startsWith("docker-slice6a-") ||
@@ -298,12 +299,12 @@ async function shoot(page: Page, name: string) {
         name.startsWith("docker-prune-") ||
         name === "registry-logins-docker-pull";
       const phoneZh = name.startsWith("phone-zh-");
-      const artifact = storage || imageAction;
+      const artifact = storage || imageAction || databasePaths;
       for (const width of phoneZh
         ? [390, 360]
         : storage
           ? [1440, 1024, 390, 320]
-          : imageAction
+          : imageAction || databasePaths
             ? [1440, 390]
             : [1440, 800, 390, 360]) {
         await atWidth(page, { width, height: width === 1440 ? 900 : 844 });

@@ -3,6 +3,7 @@
 package control
 
 import (
+	"cmp"
 	"fmt"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -33,7 +34,7 @@ func unreachedLinks(m *meshcontrol.Manager, hub *fleet.Hub) func() []alerts.Unre
 			out = append(out, alerts.Unreached{
 				Link: r.Link.Key, App: app, AppID: appID, Server: r.AppServer, ServerName: names[r.AppServer],
 				Database: r.Link.DatabaseService, DatabaseServer: names[r.DBServer],
-				Problem: reachWords(r.Problem, r.Link.DatabaseService, names[r.AppServer], names[r.DBServer], r.Link.Port),
+				Problem: reachWords(r.Problem, r.Link.DatabaseService, names[r.AppServer], names[r.DBServer], cmp.Or(r.ProblemPort, r.Link.Port)),
 				Since:   r.Since, OK: r.Problem == dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED,
 			})
 		}

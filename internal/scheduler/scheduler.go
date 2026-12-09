@@ -85,15 +85,22 @@ type Ask struct {
 // engine where Engine is set; by an agent, OldAgent by name, that can't keep a
 // path to it; else as its server hasn't reported its address yet.
 type Beside struct {
-	Database, Engine, Server, OldAgent string
+	Database, Engine, Server, OldAgent, Action string
+	SameEnvironment, ReaderCheck               bool
 }
 
 // words are why a server away from b can't take a replica, as words after "is".
 func (b Beside) words() (string, string, []string) {
 	switch {
+	case b.Engine != "" && b.SameEnvironment:
+		return fmt.Sprintf("away from %s, a %s that needs a different connection across servers", b.Database, b.Engine),
+			CodeBeside, []string{b.Database, b.Engine, "same_environment"}
 	case b.Engine != "":
 		return fmt.Sprintf("away from %s, a %s in another environment, which only its own server reaches", b.Database, b.Engine),
 			CodeBeside, []string{b.Database, b.Engine}
+	case b.OldAgent != "" && b.ReaderCheck:
+		return fmt.Sprintf("away from %s, and the agent on %s can't check whether the app reaches it", b.Database, b.OldAgent),
+			CodeOldAgent, []string{b.Database, b.OldAgent, "reader_check"}
 	case b.OldAgent != "":
 		return fmt.Sprintf("away from %s, and the agent on %s can't keep a port path", b.Database, b.OldAgent),
 			CodeOldAgent, []string{b.Database, b.OldAgent}
@@ -403,7 +410,7 @@ func percent(share float64) int {
 func refuse(ask Ask, fleet []Server, may int) error {
 	var nots []string
 	noPath, capacity := false, false
-	var keep, agents []string
+	var keep, agents, actions []string
 	unknown := false
 	verdicts := Judge(ask, fleet)
 	for i := range verdicts {
@@ -418,7 +425,12 @@ func refuse(ask Ask, fleet []Server, may int) error {
 			b := ask.Beside[v.ID]
 			switch v.WhyCode {
 			case CodeBeside:
-				if !slices.Contains(keep, b.Server) {
+				if b.Action != "" {
+					action := strings.ToLower(b.Action[:1]) + b.Action[1:]
+					if !slices.Contains(actions, action) {
+						actions = append(actions, action)
+					}
+				} else if !slices.Contains(keep, b.Server) {
 					keep = append(keep, b.Server)
 				}
 			case CodeOldAgent:
@@ -451,7 +463,7 @@ func refuse(ask Ask, fleet []Server, may int) error {
 	// Each reason a server was left out has its own fix; more servers fix only
 	// the ones a server's capacity or state kept out.
 	var fixes []string
-	if capacity || !noPath && len(keep) == 0 && len(agents) == 0 && !unknown {
+	if capacity || !noPath && len(keep) == 0 && len(agents) == 0 && len(actions) == 0 && !unknown {
 		if may == 0 {
 			fixes = append(fixes, "add a "+where)
 		} else {
@@ -464,6 +476,7 @@ func refuse(ask Ask, fleet []Server, may int) error {
 	if len(keep) > 0 {
 		fixes = append(fixes, fmt.Sprintf("keep %s on %s", ask.Service, human.List(keep)))
 	}
+	fixes = append(fixes, actions...)
 	if len(agents) > 0 {
 		fixes = append(fixes, "update the agent on "+human.List(agents))
 	}
@@ -474,7 +487,7 @@ func refuse(ask Ask, fleet []Server, may int) error {
 		fixes = append(fixes, "open the private network to repair its paths")
 	}
 	fix := strings.Join(fixes, ", or ")
-	return &Refusal{Message: msg + ". " + strings.ToUpper(fix[:1]) + fix[1:], NoPath: noPath, Beside: len(keep) > 0 || len(agents) > 0 || unknown}
+	return &Refusal{Message: msg + ". " + strings.ToUpper(fix[:1]) + fix[1:], NoPath: noPath, Beside: len(keep) > 0 || len(agents) > 0 || len(actions) > 0 || unknown}
 }
 
 // Replicas says a count of them: "1 replica", "3 replicas".

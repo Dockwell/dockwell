@@ -24,8 +24,8 @@ import { installIn, useCatalog, useInstalls } from "../catalog/useCatalog";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
 
 /** Every database, with what each says of itself, read again while a screen shows them. */
-export function useDatabases() {
-  return useQuery(DatabaseService.method.listDatabases, {}, { refetchInterval: READ_EVERY_MS });
+export function useDatabases(linkTargets = false) {
+  return useQuery(DatabaseService.method.listDatabases, { linkTargets }, { refetchInterval: READ_EVERY_MS });
 }
 
 /** Users and logical databases that go with a deleted database, including when its server is silent. */

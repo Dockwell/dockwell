@@ -1726,6 +1726,7 @@ func NeedAs(e *catalogv1.Entry, met map[string]Way, running map[string]string) (
 			l := out.Links[n.GetName()]
 			l.MeetsEnvironment, l.Service = w.Existing.EnvironmentID, w.Existing.Service
 			l.PrivateName = w.PrivateName
+			l.DedicatedUser = w.Engine == catalogv1.Engine_ENGINE_CLICKHOUSE
 		}
 	}
 	// What only a service left out used goes with it, as a companion's inputs do. What
@@ -1997,6 +1998,37 @@ func needValues(n *catalogv1.Need, w Way) map[catalogv1.Part]string {
 		values[catalogv1.Part_PART_NATIVE_PORT] = strconv.FormatUint(uint64(native), 10)
 	}
 	return values
+}
+
+// HasManagedEndpoint reports a need that can use the link's private hostname.
+func HasManagedEndpoint(n *catalogv1.Need) bool {
+	has := false
+	for _, set := range n.GetSets() {
+		switch set.GetPart() {
+		case catalogv1.Part_PART_HOST, catalogv1.Part_PART_ADDRESS:
+			has = true
+		case catalogv1.Part_PART_URL:
+			if text := set.GetTemplate(); text != "" {
+				text = strings.NewReplacer("{host}", "${HOST}", "{address}", "${HOST}:${PORT}").Replace(text)
+				if !slices.Contains(link.URLHostNames(text), "HOST") {
+					return false
+				}
+			}
+			has = true
+		default:
+		}
+	}
+	return has
+}
+
+// MongoSRVLink is shown when a managed private hostname cannot meet SRV discovery.
+const MongoSRVLink = "use a mongodb:// URL with a host and port, or choose a database beside the app"
+
+// UsesMongoSRV reports a need that asks its driver to discover a server by SRV.
+func UsesMongoSRV(n *catalogv1.Need) bool {
+	return slices.ContainsFunc(n.GetSets(), func(s *catalogv1.NeedSet) bool {
+		return s.GetPart() == catalogv1.Part_PART_URL && strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.GetTemplate())), "mongodb+srv://")
+	})
 }
 
 // urls are each engine's own form of a URL, for a URL part with no template.

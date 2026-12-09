@@ -170,7 +170,8 @@ type Engine struct {
 	meshAddress func(server, env, service string) string
 	// keepsPortPaths says a server's agent keeps port paths (Hello.port_paths, ADR
 	// 0134); nil reads as every agent does.
-	keepsPortPaths func(server string) bool
+	keepsPortPaths            func(server string) bool
+	sameEnvironmentPortChecks func(server string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -1183,7 +1184,8 @@ type item struct {
 	// apart says why a link this change gives its database's private name takes
 	// it: a reader the change puts on a server its database doesn't run on (ADR
 	// 0134).
-	apart *linkApart
+	apart     *linkApart
+	partAgain []linkApart
 	// together says why a link network joins the change: a reader it puts beside
 	// its database (ADR 0134).
 	together *linkTogether
@@ -3470,16 +3472,16 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	if slices.ContainsFunc(items, func(it item) bool { return it.ref.Kind == serviceKind && len(it.servers) > 0 }) {
 		if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
 			portPaths, err = e.portPathKeys(ctx, tx, items)
+			if err != nil {
+				return err
+			}
+			waits, err := e.portPathNotes(ctx, tx, items, portPaths)
+			lossNotes = append(lossNotes, waits...)
 			return err
 		}); err != nil {
 			return nil, err
 		}
 	}
-	waits, err := e.portPathNotes(ctx, portPaths)
-	if err != nil {
-		return nil, err
-	}
-	lossNotes = append(lossNotes, waits...)
 	for i := range ufwNotes {
 		note := &ufwNotes[i]
 		if note.Reason != "ufw_restore" {
@@ -4731,25 +4733,31 @@ func (it item) resourcePlan(steps []resource.Action) ResourcePlan {
 
 // serverNames reads the names of servers, removed ones included.
 func (e *Engine) serverNames(ctx context.Context, servers []string) (map[string]string, error) {
-	names := make(map[string]string, len(servers))
 	if len(servers) == 0 {
-		return names, nil
+		return map[string]string{}, nil
 	}
-	err := e.db.View(ctx, func(tx *store.Tx) error {
-		for _, id := range servers {
-			s, err := tx.GetServer(ctx, id)
-			switch {
-			case errors.Is(err, store.ErrNotFound):
-				names[id] = id
-			case err != nil:
-				return err
-			default:
-				names[id] = s.Name
-			}
-		}
-		return nil
+	var names map[string]string
+	err := e.db.View(ctx, func(tx *store.Tx) (err error) {
+		names, err = serverNamesIn(ctx, tx, servers)
+		return err
 	})
 	return names, err
+}
+
+func serverNamesIn(ctx context.Context, tx *store.Tx, servers []string) (map[string]string, error) {
+	names := make(map[string]string, len(servers))
+	for _, id := range servers {
+		s, err := tx.GetServer(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			names[id] = id
+		case err != nil:
+			return names, err
+		default:
+			names[id] = s.Name
+		}
+	}
+	return names, nil
 }
 
 // insideGoesAfter moves the deletion of what lives inside another resource, as a
@@ -7886,6 +7894,15 @@ func (e *Engine) SetPortPathSupport(fn func(server string) bool) { e.keepsPortPa
 // keepsPaths says a server's agent keeps port paths.
 func (e *Engine) keepsPaths(server string) bool {
 	return e.keepsPortPaths == nil || e.keepsPortPaths(server)
+}
+
+// SetSameEnvironmentPortChecks supplies support for reader checks on an environment's own network.
+func (e *Engine) SetSameEnvironmentPortChecks(fn func(server string) bool) {
+	e.sameEnvironmentPortChecks = fn
+}
+
+func (e *Engine) checksPortsInEnvironment(server string) bool {
+	return e.sameEnvironmentPortChecks == nil || e.sameEnvironmentPortChecks(server)
 }
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.

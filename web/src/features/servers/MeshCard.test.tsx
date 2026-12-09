@@ -1022,14 +1022,21 @@ describe("database paths", () => {
           state: "running",
           address: "10.111.255.11",
           peers: [{ serverId: "srv_north", name: "North", running: true }],
-          portPaths: [path, { ...path, appServerId: "srv_third", appServer: "Third", rttMicros: 0, problem: 2 }],
+          portPaths: [
+            path,
+            { ...path, appServerId: "srv_third", appServer: "Third", rttMicros: 0, problem: 2 },
+            { ...path, appProject: "reports" },
+          ],
         },
       ]);
     renderAt("/servers", { servers: { watchServers: watch.stream, getServerMesh: mesh } });
     await card();
     const paths = (await screen.findByText("Database paths")).closest("details") as HTMLElement;
     const rows = within(paths).getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
+    expect(rows[2]).toHaveTextContent(
+      "blog in reports / production on North reaches shared-db in data / production on South, port 5432",
+    );
     expect(rows[0]).toHaveTextContent(
       "blog in shop / production on North reaches shared-db in data / production on South, port 5432 · 0.8 ms",
     );

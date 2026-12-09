@@ -34,16 +34,13 @@ func TestTheStepsCheckResolvesThenDials(t *testing.T) {
 	m.portPaths = resolvePortPaths(web, webLocal)
 	m.ports.add(reader("c1", "10.112.0.10", "veth1", "02:00:00:00:00:10"))
 	var dialed []netip.AddrPort
-	refuse := false
+	var dialErr error
 	dialPort = func(_ context.Context, r portMember, to netip.AddrPort) (time.Duration, error) {
 		if r.container != "c1" {
 			t.Errorf("dialed from %s", r.container)
 		}
 		dialed = append(dialed, to)
-		if refuse {
-			return 0, syscall.ECONNREFUSED
-		}
-		return time.Millisecond, nil
+		return time.Millisecond, dialErr
 	}
 	check := func(key, container, says string) {
 		t.Helper()
@@ -68,9 +65,11 @@ func TestTheStepsCheckResolvesThenDials(t *testing.T) {
 	}
 	_, m.portSets = bindings(m.portPaths, m.ports.members)
 	m.publishPortNames()
-	refuse = true
-	check("env_APP/db", "c1", "shared-db refused its link db within 0.2 s")
-	refuse = false
+	dialErr = syscall.ETIMEDOUT
+	check("env_APP/db", "c1", "shared-db didn't answer its link db on port 5432 within 0.2 s, so the change rolls back. Open private network")
+	dialErr = syscall.ECONNREFUSED
+	check("env_APP/db", "c1", "shared-db refused its link db on port 5432 within 0.2 s")
+	dialErr = nil
 	dialed = nil
 	check("env_APP/db", "c1", "")
 	if len(dialed) != 1 || dialed[0] != netip.MustParseAddrPort("10.112.16.10:5432") {

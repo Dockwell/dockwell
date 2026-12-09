@@ -496,6 +496,10 @@ func New(cfg Config) (*Server, error) {
 				s, ok := cfg.Agents.Session(server)
 				return !ok || s.PortPaths()
 			})
+			cfg.Changes.SetSameEnvironmentPortChecks(func(server string) bool {
+				session, ok := cfg.Agents.Session(server)
+				return !ok || session.SameEnvironmentPortChecks()
+			})
 			cfg.Changes.SetMeshAddress(func(server, env, service string) string {
 				if o := cfg.mesh.Observed(server, env, service); o.GetServing() {
 					return o.GetAddress()
@@ -504,6 +508,13 @@ func New(cfg Config) (*Server, error) {
 			})
 		}
 		if cfg.Secrets != nil {
+			cfg.mesh.SetSameEnvironmentPortChecks(func(server string) bool {
+				if cfg.Agents == nil {
+					return true
+				}
+				session, ok := cfg.Agents.Session(server)
+				return !ok || session.SameEnvironmentPortChecks()
+			})
 			// Port paths of links whose database runs on another server (ADR 0134).
 			db, decoder, agents := cfg.Store, cfg.Secrets, cfg.Agents
 			cfg.mesh.SetPortPaths(func(ctx context.Context) (links []linkpaths.Link, unreadable []string, err error) {
@@ -1238,7 +1249,17 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		if cfg.mesh != nil {
 			dbs.ReplicasWith(cfg.Changes, cfg.mesh.Status)
 			dbs.ReachWith(cfg.mesh.ReachByLink)
-			dbs.PortPathsWith(databases.PortPathMesh{RTT: cfg.mesh.RTT, Observed: cfg.mesh.Observed, Keeps: cfg.Agents.KeepsPortPaths})
+			dbs.PortPathsWith(databases.PortPathMesh{
+				RTT: cfg.mesh.RTT, Observed: cfg.mesh.Observed, Keeps: cfg.Agents.KeepsPortPaths,
+				Connected: func(server string) bool {
+					_, ok := cfg.Agents.Session(server)
+					return ok
+				},
+				ChecksInEnvironment: func(server string) bool {
+					session, ok := cfg.Agents.Session(server)
+					return ok && session.SameEnvironmentPortChecks()
+				},
+			})
 			(*alertsOut).Replicas = dbs.ReplicaReadings
 			if cfg.Fleet != nil {
 				(*alertsOut).Unreached = unreachedLinks(cfg.mesh, cfg.Fleet)

@@ -3501,6 +3501,13 @@ paths:
                  server it runs on, as far as each server can say within a few seconds, and
                  the newest backup of its data.
             operationId: DatabaseService_ListDatabases
+            parameters:
+                - name: linkTargets
+                  in: query
+                  description: Include MongoDB routers as targets for an app's database
+                    link (ADR 0134).
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -16711,6 +16718,9 @@ components:
                         - CATALOG_DATABASE_BLOCK_MOVING
                         - CATALOG_DATABASE_BLOCK_NOT_SERVING
                         - CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK
+                        - CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY
+                        - CATALOG_DATABASE_BLOCK_MONGODB_SRV
+                        - CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
                     type: string
                     description: A database refusal the panel can translate. why still
                         carries its English text.
@@ -16773,6 +16783,13 @@ components:
                         For a database on another server than the app's, how the app's servers reach
                          it over the private network, nearest first (ADR 0134, which holds 680 to 689).
                          Empty for one on the app's server, and with one server.
+                databasePorts:
+                    type: array
+                    items:
+                        type: integer
+                        format: uint32
+                    description: The container ports used by this database link, HTTP
+                        first for ClickHouse.
             description: CatalogNeedOption is one way to meet an entry's need.
         CatalogNeedReach:
             type: object
@@ -16828,6 +16845,9 @@ components:
                         - CATALOG_DATABASE_BLOCK_MOVING
                         - CATALOG_DATABASE_BLOCK_NOT_SERVING
                         - CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK
+                        - CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY
+                        - CATALOG_DATABASE_BLOCK_MONGODB_SRV
+                        - CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
                     type: string
                     description: |-
                         Why the app couldn't reach it from this server, where it couldn't: one of
@@ -30944,6 +30964,30 @@ components:
                     type: string
                     description: Since when it has been as it is.
                     format: date-time
+                engine:
+                    enum:
+                        - DATABASE_ENGINE_UNSPECIFIED
+                        - DATABASE_ENGINE_POSTGRESQL
+                        - DATABASE_ENGINE_MYSQL
+                        - DATABASE_ENGINE_MARIADB
+                        - DATABASE_ENGINE_REDIS
+                        - DATABASE_ENGINE_VALKEY
+                        - DATABASE_ENGINE_MONGODB
+                        - DATABASE_ENGINE_CLICKHOUSE
+                    type: string
+                    description: The database engine and the container ports the app
+                        uses.
+                    format: enum
+                ports:
+                    type: array
+                    items:
+                        type: integer
+                        format: uint32
+                problemPort:
+                    type: integer
+                    description: The port that failed, where the last check identified
+                        one.
+                    format: uint32
             description: LinkReach is how one of an app's servers reaches the database
                 a link names.
         LinkSet:
@@ -40235,6 +40279,18 @@ components:
                          actions: Start, Open logs and Redeploy act on the database.
                 databaseId:
                     type: string
+                engine:
+                    enum:
+                        - DATABASE_ENGINE_UNSPECIFIED
+                        - DATABASE_ENGINE_POSTGRESQL
+                        - DATABASE_ENGINE_MYSQL
+                        - DATABASE_ENGINE_MARIADB
+                        - DATABASE_ENGINE_REDIS
+                        - DATABASE_ENGINE_VALKEY
+                        - DATABASE_ENGINE_MONGODB
+                        - DATABASE_ENGINE_CLICKHOUSE
+                    type: string
+                    format: enum
             description: ServerMeshPortPath is one link's port path through the private
                 network.
         ServerMeshReason:

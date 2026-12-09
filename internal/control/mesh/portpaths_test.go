@@ -164,3 +164,50 @@ func TestALinkThatCantBeReadAfterARestartSaysSo(t *testing.T) {
 		}
 	})
 }
+
+func TestAnOlderAgentCanKeepPortPathsButNotSameEnvironmentChecks(t *testing.T) {
+	path := &agentv1.MeshPortPath{Key: "env_APP/db", AppServer: "web", DatabaseServer: "vps", AppScope: "env_APP", DatabaseScope: "env_APP"}
+	m := &Manager{}
+	m.SetSameEnvironmentPortChecks(func(server string) bool { return server != "web" })
+	paths := map[string][]*agentv1.MeshPortPath{"web": {path}}
+	if got := m.keptByBoth(paths); len(got["web"]) > 0 {
+		t.Fatalf("a check went to an older reader agent: %v", got)
+	}
+	m.SetSameEnvironmentPortChecks(func(string) bool { return true })
+	m.portSupport = func(string) bool { return false }
+	if got := m.databaseEndFirst(m.keptByBoth(paths)); len(got["web"]) != 1 {
+		t.Fatalf("no new rule on the database's server should hold a same-environment check back: %v", got)
+	}
+}
+
+func TestClickHouseReachRequiresBothPorts(t *testing.T) {
+	link := linkpaths.Link{
+		Key: "env_APP/db", AppEnvironment: "env_APP", DatabaseEnvironment: "env_DATA", Readers: []string{"blog"},
+		AppServers: []string{"web"}, DatabaseServers: []string{"vps"},
+		Port: 8123, NativePort: 9000, Engine: resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE,
+	}
+	primary := &agentv1.MeshPortPathState{Key: link.Key, Ok: true, Readers: 1, RttMicros: 800}
+	m := &Manager{lastPortLinks: []linkpaths.Link{link}, reports: map[string]*agentv1.MeshReport{
+		"web": {PortPaths: []*agentv1.MeshPortPathState{primary}},
+	}}
+	if got := m.LinkReach(); len(got) != 1 || got[0].Checked {
+		t.Fatalf("the link was checked before its second port was: %v", got)
+	}
+	native := &agentv1.MeshPortPathState{Key: link.Key + ":9000", Readers: 1, Problem: agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_REFUSED}
+	m.reports["web"].PortPaths = append(m.reports["web"].PortPaths, native)
+	if got := m.LinkReach(); len(got) != 1 || !got[0].Checked || got[0].ProblemPort != 9000 || got[0].Problem != v1.LinkReachProblem_LINK_REACH_PROBLEM_REFUSED {
+		t.Fatalf("the native port failure was lost: %v", got)
+	}
+	native.Ok, native.Problem, native.RttMicros = true, agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED, 1000
+	if got := m.LinkReach(); len(got) != 1 || !got[0].Checked || got[0].ProblemPort != 0 || got[0].RTTMicros != 1000 {
+		t.Fatalf("the recovered link: %v", got)
+	}
+	primary.Ok, primary.Problem = false, agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_TIMED_OUT
+	m.reports["vps"] = &agentv1.MeshReport{PortPaths: []*agentv1.MeshPortPathState{
+		{Key: link.Key, Problem: agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_ADDRESS_TAKEN},
+		{Key: native.Key, Problem: agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_ADDRESS_TAKEN},
+	}}
+	if got := m.LinkReach(); len(got) != 1 || !got[0].Checked || got[0].Problem != v1.LinkReachProblem_LINK_REACH_PROBLEM_ADDRESS_TAKEN {
+		t.Fatalf("the reader's timeout hid the database's address conflict from the alert: %v", got)
+	}
+}

@@ -512,6 +512,11 @@ message LinkReach {
   LinkReachProblem problem = 6;
   // Since when it has been as it is.
   google.protobuf.Timestamp since = 7;
+  // The database engine and the container ports the app uses.
+  DatabaseEngine engine = 681;
+  repeated uint32 ports = 682;
+  // The port that failed, where the last check identified one.
+  uint32 problem_port = 683;
 }
 
 // LinkReachProblem is why an app's server can't reach a database on another
@@ -581,7 +586,10 @@ message DatabaseAccount {
 }
 
 // ListDatabasesRequest asks for the databases.
-message ListDatabasesRequest {}
+message ListDatabasesRequest {
+  // Include MongoDB routers as targets for an app's database link (ADR 0134).
+  bool link_targets = 681;
+}
 
 // ListDatabasesResponse lists them.
 message ListDatabasesResponse {

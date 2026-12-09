@@ -16,9 +16,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -36,8 +38,10 @@ import (
 // linkApart is why a link takes its database's private name: the reader the
 // change puts where its database isn't, and where.
 type linkApart struct {
-	app, database, name string
-	servers             []string
+	app, database, link, name string
+	servers                   []string
+	password                  bool
+	databaseRef               resource.Ref
 }
 
 // withLinksApart adds, for each service the change places on a server that a
@@ -64,7 +68,7 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 		}
 		for _, linkName := range slices.Sorted(maps.Keys(links)) {
 			l := links[linkName]
-			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetPrivateName() != "" ||
+			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED ||
 				l.GetReplicaServer() != "" || !readsLink(svc, l) {
 				continue
 			}
@@ -77,39 +81,55 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 			if len(on) == 0 || len(apart) == 0 {
 				continue
 			}
-			edits, why, stands, err := e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
-			if err != nil {
-				return items, err
+			already := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
+			if legacyClickHouse(l, db.Scope == it.ref.Scope) && already && l.GetPrivateName() != "" {
+				it.partAgain = append(it.partAgain, linkApart{password: true, databaseRef: db})
+				continue
 			}
-			if why != "" {
-				// Within one environment, a value a person set stands where it still
-				// works, or where the app already runs away from its database with
-				// it: a recovery of a replica there breaks nothing that wasn't (the
-				// third check's C6).
-				already := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
-				if db.Scope == it.ref.Scope && (stands || already) {
-					continue
-				}
-				names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
+			if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
+				return items, fault.New(ErrInvalid, "connect %s to %s with a dedicated ClickHouse user before placing it on another server", it.ref.Name, db.Name)
+			}
+			var edits []Edit
+			name := l.GetPrivateName()
+			if name == "" {
+				var why string
+				var stands bool
+				edits, why, stands, err = e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
 				if err != nil {
 					return items, err
 				}
-				return items, fault.New(ErrInvalid, "%s on %s couldn't reach %s: its link %s %s, which only %s answers. Keep %s on %s, or connect it again from its page",
-					it.ref.Name, human.List(namesOf(names, apart)), db.Name, linkName, why, human.List(namesOf(names, on)), it.ref.Name, human.List(namesOf(names, on)))
+				if why != "" {
+					if db.Scope == it.ref.Scope && (stands || already) {
+						continue
+					}
+					names, err := serverNamesIn(ctx, tx, append(slices.Clone(on), apart...))
+					if err != nil {
+						return items, err
+					}
+					return items, fault.New(ErrInvalid, "%s on %s couldn't reach %s: its link %s %s, which only %s answers. Keep %s on %s, or connect it again from its page",
+						it.ref.Name, human.List(namesOf(names, apart)), db.Name, linkName, why, human.List(namesOf(names, on)), it.ref.Name, human.List(namesOf(names, on)))
+				}
+				name = privateNameOf(edits)
 			}
-			if db.Scope != it.ref.Scope {
-				// Across environments, through a port path: the database pinned
-				// where it serves, and the link network on its server answering to
-				// the private name too.
-				more, err := e.acrossApart(ctx, tx, items, it.ref.Name, it.ref.Scope, linkName, l, db, on, apart, privateNameOf(edits))
+			if db.Scope != it.ref.Scope || database.LinkChecksInEnvironment(l.GetEngine()) {
+				more, err := e.acrossApart(ctx, tx, items, it.ref.Name, it.ref.Scope, linkName, l, db, on, apart, name)
 				if err != nil {
 					return items, err
 				}
 				edits = append(edits, more...)
 			}
+			parting := linkApart{app: it.ref.Name, database: db.Name, link: linkName, name: name, servers: apart}
+			if l.GetPrivateName() != "" && (len(edits) > 0 || l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE) {
+				parting.password = l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE
+				parting.databaseRef = db
+				if len(edits) == 0 {
+					parting.link = ""
+				}
+				it.partAgain = append(it.partAgain, parting)
+			}
 			if items, err = e.withEdits(ctx, tx, items, named, edits, func(x *item) {
 				if x.ref.Kind == linkKind {
-					x.apart = &linkApart{app: it.ref.Name, database: db.Name, name: privateNameOf(edits), servers: apart}
+					x.apart = &parting
 				}
 			}); err != nil {
 				return items, err
@@ -166,6 +186,7 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 		return nil, "", false, err
 	}
 	var hosts []string
+	checkEndpoint := database.LinkChecksInEnvironment(l.GetEngine())
 	for _, set := range l.GetSets() {
 		switch set.GetPart() {
 		case resourcev1.LinkPart_LINK_PART_HOST, resourcev1.LinkPart_LINK_PART_ADDRESS:
@@ -180,13 +201,17 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 			if valued != nil {
 				template = valued.GetFrom().GetTemplate()
 			}
+			if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB &&
+				(isMongoSRV(set.GetTemplate()) || isMongoSRV(template.GetText())) {
+				return nil, "requires DNS SRV records. Use a mongodb:// URL with a host and port", false, nil
+			}
 			if template == nil {
 				// Within one environment, a URL a person wrote whole stands, unless
 				// its host is the name only the database's own server answers (the
 				// re-check's R5).
 				written, _ := url.(*resourcev1.Variable)
 				host := writtenHost(written.GetValue())
-				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), host != db.Name && host != linkName+"-link", nil
+				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), host != "" && host != db.Name && host != linkName+"-link" && !checkEndpoint, nil
 			}
 			// Only what fills the URL's host changes: its user or database name
 			// may be the service's name too (the re-check's R3). A host written
@@ -195,7 +220,7 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 			inHost := hostNamesOf(set.GetTemplate(), template)
 			if len(inHost) == 0 {
 				host := writtenHost(template.GetText())
-				return nil, fmt.Sprintf("writes its host into the template of %s, not from its parts", set.GetName()), host != db.Name && host != linkName+"-link", nil
+				return nil, fmt.Sprintf("writes its host into the template of %s, not from its parts", set.GetName()), host != "" && host != db.Name && host != linkName+"-link" && !checkEndpoint, nil
 			}
 			for _, name := range inHost {
 				if !slices.Contains(hosts, name) {
@@ -214,25 +239,32 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 		}
 		value, ok := spec.(*resourcev1.Variable)
 		if !ok || value.GetFrom() != nil {
-			continue // a secret, or a value made from others: not a host
+			if checkEndpoint {
+				return nil, fmt.Sprintf("uses an endpoint in %s that Dockwell can't rewrite. Connect it with a managed host", v), false, nil
+			}
+			continue
 		}
 		host, rest := splitHostPort(value.GetValue())
 		switch host {
 		case name:
+			took = took || checkEndpoint
 		case db.Name, linkName + "-link":
 			next := proto.CloneOf(value)
 			next.Value = name + rest
 			edits = append(edits, Edit{Ref: ref, Spec: next, Base: e.baseOf(ctx, tx, items, ref)})
 			took = true
 		default:
-			if l.GetSets() != nil && slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
+			if checkEndpoint || slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
 				return s.GetName() == v && (s.GetPart() == resourcev1.LinkPart_LINK_PART_HOST || s.GetPart() == resourcev1.LinkPart_LINK_PART_ADDRESS)
 			}) || isAddress(host) {
-				return nil, fmt.Sprintf("holds %s in %s", value.GetValue(), v), true, nil
+				return nil, fmt.Sprintf("holds %s in %s", value.GetValue(), v), !checkEndpoint, nil
 			}
 		}
 	}
 	if !took {
+		if checkEndpoint || db.Scope != env {
+			return nil, "sets no host that Dockwell can place. Connect it with a managed endpoint", false, nil
+		}
 		return nil, "", false, nil
 	}
 	next := proto.CloneOf(l)
@@ -241,11 +273,21 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 	return append(edits, Edit{Ref: linkRef, Spec: next, Base: e.baseOf(ctx, tx, items, linkRef)}), "", false, nil
 }
 
+func isMongoSRV(text string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "mongodb+srv://")
+}
+
 // writtenHost is the host a URL written whole names, or nothing for one Dockwell
 // can't read, as a secret is.
 func writtenHost(value string) string {
+	if host := link.ConnectionHost(value); host != "" {
+		return host
+	}
 	if u, err := neturl.Parse(value); err == nil && u.Host != "" {
 		return u.Hostname()
+	}
+	if strings.ContainsAny(value, "= /?;\t\r\n") || strings.Contains(value, "://") {
+		return ""
 	}
 	host, _ := splitHostPort(value)
 	return host
@@ -280,6 +322,14 @@ func (e *Engine) runsOn(ctx context.Context, tx *store.Tx, items []item, ref res
 	return tx.Placement(ctx, r.ID, r.Revision)
 }
 
+// ClickHouseLinkPasswordNote describes the transport of an app user's password.
+func ClickHouseLinkPasswordNote(ref resource.Ref) Note {
+	return Note{
+		Reason: "clickhouse_link_password", Ref: ref,
+		Message: "ClickHouse sends the app password in clear text inside each server. WireGuard encrypts it between servers",
+	}
+}
+
 // apartNote says why a link takes its database's private name.
 func (e *Engine) apartNote(ctx context.Context, it *item) (Note, error) {
 	a := it.apart
@@ -311,12 +361,12 @@ func privateNameOf(edits []Edit) string {
 // the private network can't carry is refused, as a person may place an app
 // themselves where the scheduler wouldn't.
 func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, app, env, linkName string, l *resourcev1.Link, db resource.Ref, on, apart []string, name string) ([]Edit, error) {
-	names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
+	names, err := serverNamesIn(ctx, tx, append(slices.Clone(on), apart...))
 	if err != nil {
 		return nil, err
 	}
 	where, dbOn := human.List(namesOf(names, apart)), human.List(namesOf(names, on))
-	if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
+	if !database.LinkCarriesAcross(l.GetEngine()) {
 		return nil, fault.New(ErrInvalid, "%s on %s couldn't reach %s, a %s in another environment, which only its own server reaches. Keep %s on %s",
 			app, where, db.Name, engineName(l.GetEngine()), app, dbOn)
 	}
@@ -326,6 +376,11 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		return nil, err
 	}
 	svc, _ := cmp.Or(dbItem.spec, dbItem.current).(*resourcev1.Service)
+	if topology, err := mongoLinkTopology(ctx, tx, l.GetEngine(), dbItem.id, dbItem.base, svc.GetApp()); err != nil {
+		return nil, err
+	} else if topology != "" {
+		return nil, fault.New(ErrInvalid, "%s %s. %s, or keep %s on %s", db.Name, topology, database.MongoStandaloneLink, app, dbOn)
+	}
 	if svc.GetApp() != nil && svc.GetApp().GetPostgresPrimaryAddress() == "" {
 		address := ""
 		if e.meshAddress != nil && len(on) == 1 {
@@ -338,14 +393,11 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		next.GetApp().PostgresPrimaryAddress = address
 		out = append(out, Edit{Ref: db, Base: dbItem.base, Spec: next})
 	}
-	net, err := tx.GetResource(ctx, "network", env, linkName+"-link")
-	switch {
-	case errors.Is(err, store.ErrNotFound):
+	if db.Scope == env {
 		return out, nil
-	case err != nil:
-		return nil, err
 	}
-	msg, err := e.decode(ctx, tx, store.InRevision(net.ID, net.Kind, net.Revision), net.Spec)
+	net := resource.Ref{Kind: "network", Scope: env, Name: linkName + "-link"}
+	msg, err := e.specAfter(ctx, tx, items, net)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +406,7 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		return out, nil
 	}
 	if next, changed := aliasAs(nw, db, name); changed {
-		out = append(out, Edit{Ref: resource.Ref{Kind: "network", Scope: env, Name: net.Name}, Base: net.Revision, Spec: next})
+		out = append(out, Edit{Ref: net, Base: e.baseOf(ctx, tx, items, net), Spec: next})
 	}
 	return out, nil
 }
@@ -384,8 +436,7 @@ func aliasAs(nw *resourcev1.Network, db resource.Ref, name string) (*resourcev1.
 
 // portPathKeys are, for each service the change makes or replaces, by server, the
 // keys of the port paths it waits for there before it starts (ADR 0134): one for
-// each link of its environment that it reads, to a PostgreSQL in another
-// environment that runs on one other server, pinned, once the change applies, as
+// each port of a linked database on one other server, pinned once the change applies, as
 // the control plane derives them (linkpaths).
 func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (map[resource.Ref]map[string][]string, error) {
 	var out map[resource.Ref]map[string][]string
@@ -408,7 +459,8 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			l := links[name]
 			dbEnv := cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope)
 			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" ||
-				dbEnv == it.ref.Scope || l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL || !readsLink(svc, l) {
+				!database.LinkCarriesAcross(l.GetEngine()) || !readsLink(svc, l) ||
+				dbEnv == it.ref.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" || legacyClickHouse(l, true)) {
 				continue
 			}
 			db := resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}
@@ -423,17 +475,29 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			if err != nil {
 				return nil, err
 			}
-			if dbSvc, ok := spec.(*resourcev1.Service); !ok || dbSvc.GetApp().GetPostgresPrimaryAddress() == "" {
+			dbSvc, ok := spec.(*resourcev1.Service)
+			if !ok || dbSvc.GetApp().GetPostgresPrimaryAddress() == "" {
 				continue
 			}
 			for _, server := range it.servers {
 				if server == on[0] {
 					continue
 				}
+				if dbEnv == it.ref.Scope && !e.checksPortsInEnvironment(server) {
+					names, err := serverNamesIn(ctx, tx, []string{server})
+					if err != nil {
+						return nil, err
+					}
+					return nil, fault.New(ErrInvalid, "the agent on %s can't check whether %s reaches %s. Update it or run %s beside %s", cmp.Or(names[server], server), it.ref.Name, db.Name, it.ref.Name, db.Name)
+				}
 				// A step waits only on a path both agents keep (ADR 0134).
-				for _, end := range []string{server, on[0]} {
+				ends := []string{}
+				if dbEnv != it.ref.Scope {
+					ends = []string{server, on[0]}
+				}
+				for _, end := range ends {
 					if !e.keepsPaths(end) {
-						names, err := e.serverNames(ctx, []string{end})
+						names, err := serverNamesIn(ctx, tx, []string{end})
 						if err != nil {
 							return nil, err
 						}
@@ -447,33 +511,53 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 				if out[it.ref] == nil {
 					out[it.ref] = map[string][]string{}
 				}
-				out[it.ref][server] = append(out[it.ref][server], it.ref.Scope+"/"+name)
+				ports := database.LinkPorts(l.GetEngine(), dbSvc.GetApp().GetCommand())
+				out[it.ref][server] = append(out[it.ref][server], database.LinkPathKeys(it.ref.Scope+"/"+name, ports)...)
 			}
 		}
 	}
 	return out, nil
 }
 
-// portPathNotes say, for each service that waits for its paths on a server, that
-// it starts there once each is held at both ends.
-func (e *Engine) portPathNotes(ctx context.Context, paths map[resource.Ref]map[string][]string) ([]Note, error) {
+// portPathNotes explains each startup wait using the link's network scope.
+func (e *Engine) portPathNotes(ctx context.Context, tx *store.Tx, items []item, paths map[resource.Ref]map[string][]string) ([]Note, error) {
 	var out []Note
 	for _, ref := range slices.SortedFunc(maps.Keys(paths), func(a, b resource.Ref) int { return cmp.Compare(a.String(), b.String()) }) {
 		servers := slices.Sorted(maps.Keys(paths[ref]))
-		names, err := e.serverNames(ctx, servers)
+		names, err := serverNamesIn(ctx, tx, servers)
+		if err != nil {
+			return nil, err
+		}
+		links, err := e.linksAfter(ctx, tx, items, ref.Scope)
 		if err != nil {
 			return nil, err
 		}
 		for _, server := range servers {
-			var links []string
+			var across, within []string
 			for _, key := range paths[ref][server] {
-				links = append(links, key[strings.LastIndexByte(key, '/')+1:])
+				name, _, _ := strings.Cut(key[strings.LastIndexByte(key, '/')+1:], ":")
+				list := &across
+				if cmp.Or(links[name].GetMeetsEnvironment(), ref.Scope) == ref.Scope {
+					list = &within
+				}
+				if !slices.Contains(*list, name) {
+					*list = append(*list, name)
+				}
 			}
 			on := cmp.Or(names[server], server)
-			out = append(out, Note{
-				Reason: "port_path_wait", Ref: ref, Names: []string{ref.Name, on, human.List(links)},
-				Message: fmt.Sprintf("%s starts on %s once the private network holds the path of its link %s at both ends. One that doesn't reach its database within 30 s of starting fails its step, and the change rolls back", ref.Name, on, human.List(links)),
-			})
+			const failure = ". One that doesn't reach its database within 30 s of starting fails its step, and the change rolls back"
+			if len(across) > 0 {
+				out = append(out, Note{
+					Reason: "port_path_wait", Ref: ref, Names: []string{ref.Name, on, human.List(across)},
+					Message: fmt.Sprintf("%s starts on %s once the private network holds the path of its link %s at both ends", ref.Name, on, human.List(across)) + failure,
+				})
+			}
+			if len(within) > 0 {
+				out = append(out, Note{
+					Reason: "environment_link_wait", Ref: ref, Names: []string{ref.Name, on, human.List(within)},
+					Message: fmt.Sprintf("%s starts on %s once DNS answers for its link %s on the environment's private network", ref.Name, on, human.List(within)) + failure,
+				})
+			}
 		}
 	}
 	return out, nil
@@ -565,7 +649,7 @@ func (e *Engine) linkHoldsPrivateName(ctx context.Context, tx *store.Tx, items [
 // hostNamesOf are the names of a URL's value template that fill its host, none of
 // them secret: where the link set's own template puts {host} or {address}, when
 // the two line up; else where a URL's host goes, in its authority or a host=
-// parameter (urlHostNames), which takes every name of text it can't place. None
+// parameter (urlHostNames). None
 // is a host written into the template, which no name holds (the third check's
 // C2, the fourth's D3).
 func hostNamesOf(setTemplate string, t *resourcev1.ValueTemplate) []string {
@@ -608,87 +692,4 @@ func alignedHostNames(setTemplate, text string) []string {
 	return out
 }
 
-// urlHostNames are the names a URL template writes where its host goes: after
-// the scheme and any user, before the port or the path. A user, password or
-// database name that happens to hold the service's name isn't one (the re-check's
-// R3).
-func urlHostNames(text string) []string {
-	start := 0
-	if i := strings.Index(text, "://"); i >= 0 {
-		start = i + 3
-	} else if hostParam.MatchString(text) {
-		// A connection string of keys and values, as libpq takes: its host key.
-		return hostParams(text, nil)
-	}
-	// The authority runs to the path, query or fragment; a name is whole.
-	type piece struct {
-		name string // a ${NAME}, or "" for one character of text
-		char byte
-	}
-	var authority []piece
-	for i := start; i < len(text); {
-		switch {
-		case strings.HasPrefix(text[i:], "$$"):
-			authority = append(authority, piece{char: '$'})
-			i += 2
-			continue
-		case strings.HasPrefix(text[i:], "${"):
-			end := strings.IndexByte(text[i:], '}')
-			if end < 0 {
-				i = len(text)
-				continue
-			}
-			authority = append(authority, piece{name: text[i+2 : i+end]})
-			i += end + 1
-			continue
-		case text[i] == '/' || text[i] == '?' || text[i] == '#':
-			i = len(text)
-			continue
-		}
-		authority = append(authority, piece{char: text[i]})
-		i++
-	}
-	// The host is after the last @, and before a port's colon outside brackets.
-	host := authority
-	for i := len(authority) - 1; i >= 0; i-- {
-		if authority[i].name == "" && authority[i].char == '@' {
-			host = authority[i+1:]
-			break
-		}
-	}
-	var out []string
-	bracket := false
-	for _, p := range host {
-		switch {
-		case p.name != "":
-			if !slices.Contains(out, p.name) {
-				out = append(out, p.name)
-			}
-		case p.char == '[':
-			bracket = true
-		case p.char == ']':
-			bracket = false
-		case p.char == ':' && !bracket:
-			return append(out, hostParams(text, out)...)
-		}
-	}
-	return append(out, hostParams(text, out)...)
-}
-
-// hostParam is libpq's host or hostaddr, as a URL's parameter or a connection
-// string's key, with its value up to the next & or space.
-var hostParam = regexp.MustCompile(`(?:^|[?&\s])(?:host|hostaddr)=([^&\s]*)`)
-
-// hostParams are the names a host= or hostaddr= parameter writes, as
-// postgresql:///app?host=${DB_HOST} does, but those in have.
-func hostParams(text string, have []string) []string {
-	var out []string
-	for _, m := range hostParam.FindAllStringSubmatch(text, -1) {
-		for _, n := range valuePlaceholder.FindAllStringSubmatch(m[1], -1) {
-			if !slices.Contains(have, n[1]) && !slices.Contains(out, n[1]) {
-				out = append(out, n[1])
-			}
-		}
-	}
-	return out
-}
+func urlHostNames(text string) []string { return link.URLHostNames(text) }

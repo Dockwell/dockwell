@@ -22,7 +22,11 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/link"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/resource/volume"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -129,6 +133,9 @@ type fleetMoveBench struct {
 }
 
 func (f fleetMoveFake) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
+	if step.Ref == f.bench.linked {
+		ctx = resource.WithValues(ctx, map[string]string{"DB_HOST": f.bench.service.Name})
+	}
 	fault := f.bench.faultName()
 	switch {
 	case fault == "linked restart" && f.id == "srv_A" && step.Ref == f.bench.linked:
@@ -512,6 +519,47 @@ func TestPreviewFleetLossUsesDrainPlacementAndLeavesPinnedServices(t *testing.T)
 		}
 		if got := placedOn(t, db, scaled(env, 1, "").Ref); len(got) != 1 || got[0] != "srv_A" {
 			t.Fatalf("preview changed placement: %v", got)
+		}
+	})
+}
+
+func TestFleetMoveOnlyRefusesMongoDiscoveryWhenReadersEndUpAway(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, x := fleetMoveFixture(t, b)
+		e.kinds = e.kinds.With(link.Type{}, variable.Type{})
+		e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+		e.SetMeshPeerPath(func(string, string) bool { return true })
+		env := x.service.Scope
+		for _, engine := range x.engines {
+			engine.AddLocalImage("mongo:8.0", dockertest.Image{})
+		}
+		mongo := webSpecOf(t, e, e.db, env, x.service.Name)
+		mongo.GetApp().Image = "mongo:8.0"
+		mongo.GetApp().Command = []string{"mongod", "--replSet", "rs0"}
+		apply(t, e, propose(t, e, "Run MongoDB", Edit{Ref: x.service, Spec: mongo}))
+		reader := named("reader", env, "nginx:1.27", "srv_A")
+		x.linked = reader.Ref
+		reader.Spec.(*spec.Service).Variables = map[string]string{"DB_HOST": "DB_HOST"}
+		l := &spec.Link{
+			Label: "Database", Engine: spec.LinkEngine_LINK_ENGINE_MONGODB, Service: x.service.Name,
+			Accepts: []*spec.LinkAccept{{Engine: spec.LinkEngine_LINK_ENGINE_MONGODB}},
+			Sets:    []*spec.LinkSet{{Name: "DB_HOST", Part: spec.LinkPart_LINK_PART_HOST}},
+		}
+		apply(t, e, propose(t, e, "Run the linked reader beside MongoDB", reader,
+			Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &spec.Variable{Value: x.service.Name}},
+			Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: l},
+		))
+		if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "uses MongoDB discovery") {
+			t.Fatalf("moving MongoDB away from its reader: %v", err)
+		}
+
+		// Record a reader already running at the destination, as it might after
+		// topology changed out of band. The move brings the link back together.
+		reader.SetsPlacement, reader.Servers = true, []string{"srv_B"}
+		apply(t, e, propose(t, e, "Temporarily keep the reader disconnected", Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}}, reader))
+		apply(t, e, propose(t, e, "Record the link at the destination", Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: l}))
+		if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); err != nil {
+			t.Fatalf("moving MongoDB beside its reader: %v", err)
 		}
 	})
 }

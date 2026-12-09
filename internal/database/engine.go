@@ -259,6 +259,15 @@ type Found struct {
 
 // FromSpec reads what a service runs as a database, or says it isn't one.
 func FromSpec(svc *resourcev1.Service) (Found, bool) {
+	return fromSpec(svc, false)
+}
+
+// ForLink includes MongoDB routers, which serve links without owning a database volume.
+func ForLink(svc *resourcev1.Service) (Found, bool) {
+	return fromSpec(svc, true)
+}
+
+func fromSpec(svc *resourcev1.Service, forLink bool) (Found, bool) {
 	app := svc.GetApp()
 	if app == nil {
 		return Found{}, false
@@ -267,7 +276,8 @@ func FromSpec(svc *resourcev1.Service) (Found, bool) {
 	if e == nil {
 		return Found{}, false
 	}
-	if !startsServer(e, app) {
+	router := forLink && e.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && MongoDirectCommand(app) && MongoRouterCommand(app.GetCommand())
+	if !router && !startsServer(e, app) {
 		return Found{}, false
 	}
 	f := Found{Engine: e, Port: e.Port}
@@ -289,7 +299,7 @@ func FromSpec(svc *resourcev1.Service) (Found, bool) {
 		// one, so a volume where those keep their data counts too.
 		m = dataMount(app.GetMounts(), old, e.Volume(1))
 	}
-	if m != nil {
+	if m != nil && !router {
 		f.Volume, f.External, f.Target = m.GetVolume(), m.GetExternal(), path.Clean(m.GetTarget())
 	}
 	f.Moved = moved

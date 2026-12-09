@@ -124,7 +124,7 @@ func resolvePortPaths(desired *agentv1.MeshDesired, local []network) []portPath 
 				continue
 			}
 			path.app, path.local, path.set = true, local[i], portSetName("pp_", p.GetKey())
-		case block.Contains(db) && !block.Contains(appSubnet.Addr()):
+		case p.GetAppScope() != p.GetDatabaseScope() && block.Contains(db) && !block.Contains(appSubnet.Addr()):
 			i := slices.IndexFunc(local, func(n network) bool { return n.scope == p.GetDatabaseScope() && n.subnet.Contains(db) })
 			if i < 0 || !peerHas(p.GetAppServer(), p.GetAppScope(), func(s netip.Prefix) bool { return s == appSubnet }) {
 				continue
@@ -137,6 +137,25 @@ func resolvePortPaths(desired *agentv1.MeshDesired, local []network) []portPath 
 		out = append(out, path)
 	}
 	return out
+}
+
+func (p portPath) sameEnvironment() bool {
+	return p.path.GetAppScope() != "" && p.path.GetAppScope() == p.path.GetDatabaseScope()
+}
+
+// environmentAddress is the link's answer when its reader and database share
+// the environment's ordinary DNS. The destination must be the pinned address.
+func (m *Manager) environmentAddress(p portPath) netip.Addr {
+	name := strings.ToLower(strings.TrimSuffix(p.path.GetPrivateName(), ".")) + "."
+	var answer netip.Addr
+	m.dns.eachAddress(name, p.local.subnet, func(ip netip.Addr) bool {
+		if ip != p.db {
+			return true
+		}
+		answer = ip
+		return false
+	})
+	return answer
 }
 
 // reads says whether a member is one of a path's readers.
@@ -166,6 +185,9 @@ func bindings(paths []portPath, members map[string]portMember) (portBinding, map
 	bridged := map[string]bool{}
 	for k := range paths {
 		p := &paths[k]
+		if p.sameEnvironment() {
+			continue
+		}
 		sets[p.set] = nil
 		for _, key := range slices.Sorted(maps.Keys(members)) {
 			m := members[key]
@@ -206,6 +228,9 @@ func addrList(addrs []netip.Addr) string {
 func writePortPathSets(b *strings.Builder, paths []portPath, sets map[string][]netip.Addr) {
 	for k := range paths {
 		p := &paths[k]
+		if p.sameEnvironment() {
+			continue
+		}
 		fmt.Fprintf(b, "set %s { type ipv4_addr;", p.set)
 		if s := sets[p.set]; len(s) > 0 {
 			fmt.Fprintf(b, " elements = { %s }", addrList(s))
@@ -220,6 +245,9 @@ func writePortPathRules(b *strings.Builder, paths []portPath) {
 	w := strconv.Quote(fleet.Interface)
 	for k := range paths {
 		p := &paths[k]
+		if p.sameEnvironment() {
+			continue
+		}
 		bridge := strconv.Quote(p.local.bridge)
 		if p.app {
 			fmt.Fprintf(b, "iifname %s oifname %s meta mark & %#x == %#x ip saddr @%s ip daddr %s tcp dport %d ct state { new, established } meta mark set meta mark | %#x accept\n",
@@ -545,7 +573,7 @@ func portNames(paths []portPath, sets map[string][]netip.Addr, known map[string]
 	for k := range paths {
 		p := &paths[k]
 		name := strings.ToLower(strings.TrimSuffix(p.path.GetPrivateName(), ".")) + "."
-		if !p.app || !fleet.OwnsDNSName(name) {
+		if !p.app || p.sameEnvironment() || !fleet.OwnsDNSName(name) {
 			continue
 		}
 		readers := map[netip.Addr]bool{}
@@ -605,7 +633,13 @@ func (m *Manager) portPathsMissing(keys []string) []string {
 	var out []string
 	for _, key := range keys {
 		if !slices.ContainsFunc(m.portPaths, func(p portPath) bool {
-			return p.app && p.path.GetKey() == key && m.lastFirewall != "" && strings.Contains(m.lastFirewall, p.set)
+			if !p.app || p.path.GetKey() != key || m.lastFirewall == "" {
+				return false
+			}
+			if p.sameEnvironment() {
+				return m.environmentAddress(p).IsValid()
+			}
+			return strings.Contains(m.lastFirewall, p.set)
 		}) {
 			out = append(out, key)
 		}

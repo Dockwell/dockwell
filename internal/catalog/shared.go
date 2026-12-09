@@ -16,6 +16,7 @@ import (
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	dbengine "github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource/link"
 )
 
@@ -27,18 +28,22 @@ import (
 // A Candidate is a database server Dockwell runs that might meet a need, as the
 // control plane knows it.
 type Candidate struct {
-	ServiceID, Service       string
-	Project, Environment     string // by name
-	ProjectID, EnvironmentID string
-	Engine                   catalogv1.Engine
-	Version                  string           // what it says of itself, or its tag's
-	Servers                  []string         // the servers it runs on, by ID
-	ServerNames              []string         // and by name
-	Databases, Users         []string         // what its reading lists, for names that are free
-	Sizes                    map[string]int64 // how much each of its databases takes, in bytes, as its reading says
-	SharedWith               []string         // the projects whose apps link to it already
-	SharedWithIDs            []string         // and by ID
-	AdministeredBy           string           // a service outside it that signs in as its administrator, if any
+	ServiceID, Service           string
+	Project, Environment         string // by name
+	ProjectID, EnvironmentID     string
+	Engine                       catalogv1.Engine
+	Port, NativePort             uint32
+	MongoReplicaSet              bool
+	MongoTopologyUnknown         bool
+	ClickHousePasswordUnverified bool
+	Version                      string           // what it says of itself, or its tag's
+	Servers                      []string         // the servers it runs on, by ID
+	ServerNames                  []string         // and by name
+	Databases, Users             []string         // what its reading lists, for names that are free
+	Sizes                        map[string]int64 // how much each of its databases takes, in bytes, as its reading says
+	SharedWith                   []string         // the projects whose apps link to it already
+	SharedWithIDs                []string         // and by ID
+	AdministeredBy               string           // a service outside it that signs in as its administrator, if any
 	// Unguarded says it asks no one for a password: a Redis or Valkey that requires
 	// none, or a MongoDB without access control. A user of an app's own there would
 	// keep no one out, so it isn't shared.
@@ -85,8 +90,10 @@ type Across struct {
 }
 
 // CarriesAcross says links to the engine cross servers in this slice of ADR 0134:
-// PostgreSQL. Another engine's databases on other servers stay OTHER_SERVER.
-func CarriesAcross(e catalogv1.Engine) bool { return e == catalogv1.Engine_ENGINE_POSTGRESQL }
+// engines outside it stay on their own server.
+func CarriesAcross(e catalogv1.Engine) bool {
+	return dbengine.LinkCarriesAcross(resourcev1.LinkEngine(e))
+}
 
 // KeepsApart reports a Redis or Valkey shared way on which each app keeps to its own
 // keys: the need sets a key prefix, and every user there has one.
@@ -117,7 +124,7 @@ func (c Candidate) Choice() string {
 func usersOwn(e catalogv1.Engine) bool {
 	switch e {
 	case catalogv1.Engine_ENGINE_POSTGRESQL, catalogv1.Engine_ENGINE_MYSQL, catalogv1.Engine_ENGINE_MARIADB, catalogv1.Engine_ENGINE_MONGODB,
-		catalogv1.Engine_ENGINE_REDIS, catalogv1.Engine_ENGINE_VALKEY:
+		catalogv1.Engine_ENGINE_REDIS, catalogv1.Engine_ENGINE_VALKEY, catalogv1.Engine_ENGINE_CLICKHOUSE:
 		return true
 	default:
 		return false
@@ -135,7 +142,7 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		if a == nil {
 			continue
 		}
-		w := Way{Need: n, Engine: c.Engine, Version: c.Version, Existing: c}
+		w := Way{Need: n, Engine: c.Engine, Version: c.Version, Existing: c, Port: c.Port, NativePort: c.NativePort}
 		switch {
 		case !usersOwn(c.Engine):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_USERS_UNSUPPORTED
@@ -149,6 +156,9 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		case c.Unguarded && keyValue(c.Engine):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PASSWORD
 			w.Why = "Asks no one for a password, so every app on it is its administrator"
+		case c.Engine == catalogv1.Engine_ENGINE_CLICKHOUSE && c.ClickHousePasswordUnverified:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL
+			w.Why = "Dockwell hasn't verified that this ClickHouse requires an administrator password. Set a password"
 		case c.Unguarded:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL
 			w.Why = "Runs without access control, so every app on it reaches every other's data"
@@ -186,6 +196,12 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		case on != "" && c.Servers[0] != on && (!CarriesAcross(c.Engine) || c.Across == nil):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER
 			w.Why = "Runs on another server"
+		case on != "" && c.Servers[0] != on && c.Engine == catalogv1.Engine_ENGINE_MONGODB && UsesMongoSRV(n):
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV
+			w.Why = MongoSRVLink
+		case on != "" && c.Servers[0] != on && !HasManagedEndpoint(n):
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
+			w.Why = "Set a host, address or URL with a managed host before connecting across servers"
 		case on != "" && c.Servers[0] != on:
 			// The app reaches it by its private name, over a port path to its readers
 			// alone (ADR 0134).

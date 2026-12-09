@@ -19,6 +19,7 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
@@ -62,7 +63,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	var edits []Edit
 	var notes []Note
 	var sourceName, targetName string
-	var linked bool
+	var linked, clickHouseLink bool
 	var oldAddress string
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		it, err := e.load(ctx, tx, ref)
@@ -206,13 +207,23 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			}
 			// Each reader of the link keeps its database where it goes, so every
 			// server one runs on needs a working path to the target (ADR 0134).
-			if err := e.readersReach(ctx, tx, row, &link, target, ref.Name); err != nil {
+			away, err := e.readersReach(ctx, tx, row, &link, target, ref.Name)
+			if err != nil {
 				return err
 			}
 			if svc.GetApp().GetHostNetwork() || len(svc.GetApp().GetNetworks())+len(svc.GetApp().GetExternalNetworks()) > 0 {
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
 			}
-			linked = true
+			if away {
+				topology, err := mongoLinkTopology(ctx, tx, link.GetEngine(), it.id, it.base, svc.GetApp())
+				if err != nil {
+					return err
+				}
+				if topology != "" {
+					return fault.New(ErrInvalid, "%s %s. %s before moving it", ref.Name, topology, database.MongoStandaloneLink)
+				}
+			}
+			linked, clickHouseLink = true, clickHouseLink || away && link.GetEngine() == spec.LinkEngine_LINK_ENGINE_CLICKHOUSE && link.GetDedicatedUser()
 		}
 		oldAddress = svc.GetApp().GetPostgresPrimaryAddress()
 		routes, err := e.routesTo(ctx, tx, it)
@@ -249,6 +260,9 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	})
 	if err != nil {
 		return nil, err
+	}
+	if clickHouseLink {
+		notes = append(notes, ClickHouseLinkPasswordNote(ref))
 	}
 	if linked || oldAddress != "" {
 		reply, err := e.fleetVolume(ctx, move.Target, &agentv1.FleetVolumeCall{

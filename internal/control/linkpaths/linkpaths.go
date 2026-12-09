@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package linkpaths derives the private network's port paths from links whose
-// database runs on another server than their app, in another environment (ADR
-// 0134): each is the database's one port, open to the link's readers on each
+// database runs on another server than their app (ADR 0134): each port opens
+// to the link's readers in another environment, and is checked from each
 // server the app runs on. A path is no revision of its own: the link and the
 // placements it follows are, as fleet ingress's paths follow routes.
 package linkpaths
@@ -20,7 +20,6 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
-	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -50,8 +49,9 @@ type Link struct {
 	DatabaseServers                      []string
 	// Address is the database's pinned address on its environment's bridge, and
 	// Port the one it listens on in its container.
-	Address string
-	Port    uint32
+	Address    string
+	Port       uint32
+	NativePort uint32
 	// PrivateName is the name the link's values hold, empty for one that holds
 	// the need's name.
 	PrivateName string
@@ -74,11 +74,22 @@ func (l Link) Across() bool {
 	return len(l.DatabaseServers) == 1 && slices.ContainsFunc(l.AppServers, func(s string) bool { return s != l.DatabaseServers[0] })
 }
 
-// Carried says the private network carries the link through a port path: it's a
-// PostgreSQL link, the engine slice 1 carries, across servers, and its database
-// keeps its address.
+// SameEnvironment says the link uses the environment's own network.
+func (l Link) SameEnvironment() bool { return l.AppEnvironment == l.DatabaseEnvironment }
+
+// Carried says the agents hold port paths or reader checks for this link.
 func (l Link) Carried() bool {
-	return !l.Unreadable && l.Engine == resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL && l.Across() && l.Address != "" && len(l.Readers) > 0
+	return !l.Unreadable && database.LinkCarriesAcross(l.Engine) && l.Across() && l.Address != "" && len(l.Readers) > 0 &&
+		(!l.SameEnvironment() || database.LinkChecksInEnvironment(l.Engine))
+}
+
+// Ports returns the database's distinct ports.
+func (l Link) Ports() []uint32 {
+	ports := []uint32{l.Port}
+	if l.NativePort != 0 && l.NativePort != l.Port {
+		ports = append(ports, l.NativePort)
+	}
+	return ports
 }
 
 // Links reads every link whose database is in another environment than its app.
@@ -99,13 +110,15 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 			continue
 		}
 		l, ok := msg.(*resourcev1.Link)
-		if !ok || l.GetMeetsEnvironment() == "" || l.GetMeetsEnvironment() == row.Scope || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED ||
-			l.GetReplicaServer() != "" || l.GetService() == "" {
+		dbEnv := cmp.Or(l.GetMeetsEnvironment(), row.Scope)
+		if !ok || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" || l.GetService() == "" ||
+			dbEnv == row.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" ||
+				l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 			continue
 		}
 		link := Link{
 			Key: row.Scope + "/" + row.Name, Name: row.Name, AppEnvironment: row.Scope,
-			DatabaseEnvironment: l.GetMeetsEnvironment(), DatabaseService: l.GetService(),
+			DatabaseEnvironment: dbEnv, DatabaseService: l.GetService(),
 			PrivateName: l.GetPrivateName(), Engine: l.GetEngine(),
 		}
 		for _, set := range l.GetSets() {
@@ -131,16 +144,26 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 	if err != nil {
 		return err
 	}
+	var cmd []string
 	if db.Spec != nil {
 		msg, err := decoder.Decode(ctx, tx, store.InRevision(db.ID, db.Kind, db.Revision), db.Spec)
 		if err != nil {
 			return err
 		}
 		if svc, ok := msg.(*resourcev1.Service); ok {
-			link.Address = svc.GetApp().GetPostgresPrimaryAddress()
+			cmd = svc.GetApp().GetCommand()
+			if link.Engine != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || database.MongoStandaloneCommand(cmd) {
+				link.Address = svc.GetApp().GetPostgresPrimaryAddress()
+			}
 		}
 	}
-	link.Port = PortOf(link.Engine)
+	ports := database.LinkPorts(link.Engine, cmd)
+	if len(ports) > 0 {
+		link.Port = ports[0]
+	}
+	if len(ports) > 1 {
+		link.NativePort = ports[1]
+	}
 	ids := []string{db.ID}
 	services, err := tx.ListResources(ctx, link.AppEnvironment, "service")
 	if err != nil {
@@ -193,17 +216,8 @@ func servers(deps []store.Deployment) []string {
 
 // PortOf is the port a link's database listens on in its container.
 func PortOf(engine resourcev1.LinkEngine) uint32 {
-	kinds := map[resourcev1.LinkEngine]dockwellv1.DatabaseEngine{
-		resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL: dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL,
-		resourcev1.LinkEngine_LINK_ENGINE_MYSQL:      dockwellv1.DatabaseEngine_DATABASE_ENGINE_MYSQL,
-		resourcev1.LinkEngine_LINK_ENGINE_MARIADB:    dockwellv1.DatabaseEngine_DATABASE_ENGINE_MARIADB,
-		resourcev1.LinkEngine_LINK_ENGINE_REDIS:      dockwellv1.DatabaseEngine_DATABASE_ENGINE_REDIS,
-		resourcev1.LinkEngine_LINK_ENGINE_VALKEY:     dockwellv1.DatabaseEngine_DATABASE_ENGINE_VALKEY,
-		resourcev1.LinkEngine_LINK_ENGINE_MONGODB:    dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB,
-		resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE: dockwellv1.DatabaseEngine_DATABASE_ENGINE_CLICKHOUSE,
-	}
-	if e := database.Of(kinds[engine]); e != nil {
-		return e.Port
+	if ports := database.LinkPorts(engine, nil); len(ports) != 0 {
+		return ports[0]
 	}
 	return 0
 }
@@ -240,13 +254,18 @@ func Paths(links []Link, networks map[string][]*agentv1.MeshNetwork) map[string]
 			if subnet == "" {
 				continue
 			}
-			p := &agentv1.MeshPortPath{
-				Key: l.Key, AppServer: server, AppSubnet: subnet, AppScope: l.AppEnvironment, Readers: slices.Clone(l.Readers),
-				DatabaseServer: dbServer, DatabaseAddress: l.Address, Port: l.Port, DatabaseScope: l.DatabaseEnvironment,
-				DatabaseService: l.DatabaseService, PrivateName: l.PrivateName,
+			ports := l.Ports()
+			for i, key := range database.LinkPathKeys(l.Key, ports) {
+				p := &agentv1.MeshPortPath{
+					Key: key, AppServer: server, AppSubnet: subnet, AppScope: l.AppEnvironment, Readers: slices.Clone(l.Readers),
+					DatabaseServer: dbServer, DatabaseAddress: l.Address, Port: ports[i], DatabaseScope: l.DatabaseEnvironment,
+					DatabaseService: l.DatabaseService, PrivateName: l.PrivateName,
+				}
+				out[server] = append(out[server], p)
+				if !l.SameEnvironment() {
+					out[dbServer] = append(out[dbServer], proto.CloneOf(p))
+				}
 			}
-			out[server] = append(out[server], p)
-			out[dbServer] = append(out[dbServer], proto.CloneOf(p))
 		}
 	}
 	return out

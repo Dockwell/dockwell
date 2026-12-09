@@ -4,6 +4,7 @@ import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
+  DatabaseEngine,
   type GetServerMeshResponse,
   LinkReachProblem,
   type ServerMesh,
@@ -39,6 +40,7 @@ import { useServices } from "../apps/useServices";
 import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { engineName } from "../databases/useDatabases";
 import { RefLink } from "../shell/RefLink";
 
 import { UpgradeAgentTextLink } from "./AgentUpdate";
@@ -812,7 +814,9 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
   const { changeRun, restart } = useWorkloadControls();
   const paths = new Map<string, ServerMeshPortPath>();
   for (const server of servers) {
-    for (const p of server.portPaths) paths.set(`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}`, p);
+    for (const p of server.portPaths) {
+      paths.set(`${p.appProject}/${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}/${p.port}`, p);
+    }
   }
   if (paths.size === 0) return null;
   const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
@@ -897,7 +901,7 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         <Trans>Database paths</Trans>
       </summary>
       <ul>
-        {[...paths.values()].map((p) => {
+        {[...paths].map(([key, p]) => {
           const { app, appProject, appEnvironment, database, databaseProject, databaseEnvironment, port } = p;
           const fix = action(p);
           const appServer = (
@@ -911,14 +915,15 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
             </RefLink>
           );
           return (
-            <li key={`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}`}>
+            <li key={key}>
               {/* A sentence, so its server links stay in its line on a phone. */}
               <p className="mesh-port-path">
                 <Trans>
                   {app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} /{" "}
                   {databaseEnvironment} on {databaseServer}, port {port}
                 </Trans>{" "}
-                · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
+                {p.engine !== DatabaseEngine.UNSPECIFIED ? <>· {engineName(p.engine)} </> : null}·{" "}
+                <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
                 {/* On a line of its own on a phone, so a long name can't push it past the card. */}
                 {fix ? <span className="mesh-port-action">{fix}</span> : null}
               </p>

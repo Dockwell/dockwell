@@ -807,3 +807,8 @@ a.databases-engine:hover .databases-engine-plus {
   align-items: center;
   gap: var(--space-1) var(--space-2);
 }
+
+.databases-linked-apps {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}

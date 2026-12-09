@@ -65,6 +65,24 @@ func TestMongoMovesOneReleaseAtATime(t *testing.T) {
 	}
 }
 
+func TestMongoRouterServesLinksWithoutOwningDatabaseData(t *testing.T) {
+	from, to := service("mongo:7.0"), service("mongo:8.0")
+	for _, svc := range []*resourcev1.Service{from, to} {
+		svc.GetApp().Command = []string{"/usr/bin/mongos", "--config", "/etc/router.conf", "--port", "27018"}
+		svc.GetApp().Env = map[string]string{"MONGO_INITDB_ROOT_USERNAME": "admin"}
+		svc.Secrets = map[string]string{"MONGO_INITDB_ROOT_PASSWORD": "ROUTER_PASSWORD"}
+		if _, ok := FromSpec(svc); ok {
+			t.Fatal("ordinary database management recognised a router")
+		}
+		if got, ok := ForLink(svc); !ok || got.Port != 27018 || got.Volume != "" || got.PasswordSecret != "ROUTER_PASSWORD" || got.Unguarded {
+			t.Fatalf("router link target: %+v (%v)", got, ok)
+		}
+	}
+	if got, err := MoveOf("router", from, to); err != nil || got != nil {
+		t.Fatalf("the router image update planned a database upgrade: %+v (%v)", got, err)
+	}
+}
+
 func TestReleaseIsWhatAFeatureCompatibilityVersionSays(t *testing.T) {
 	for image, want := range map[string]string{"mongo:7": "7", "mongo:7.0": "7.0", "mongo:8.3.13-noble": "8.3", "mongo:7.0.12": "7.0"} {
 		if got := Release(image); got != want {

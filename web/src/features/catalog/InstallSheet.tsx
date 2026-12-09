@@ -15,7 +15,8 @@ import {
   type Companion,
   Connection,
   type ConnectionInfo,
-  type Engine,
+  DatabaseService,
+  Engine,
   type HostAccess,
   HostAccessKind,
   type Input,
@@ -57,7 +58,6 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-
 import { methodCommand } from "../../lib/cli";
 import { reasonOf, sentence } from "../../lib/errors";
 import { useHandOn } from "../../lib/handOn";
@@ -71,7 +71,7 @@ import { usePlaces } from "../apps/useServices";
 import { useAppWords } from "../apps/words";
 import { useMay } from "../auth/may";
 import { useSignedInUser } from "../auth/useAuthState";
-import { type Opening, PlanView } from "../changes/ChangeSheet";
+import { type Opening, PlanView, useChangeSheet } from "../changes/ChangeSheet";
 import { asGoodAsRoot } from "../changes/plan";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { useConnectionSharingPlan } from "../connections/useConnectionSharingPlan";
@@ -82,6 +82,7 @@ import { lentRangeOf, type PortHolder, useServerPorts } from "../servers/ports";
 import type { ServerSummary } from "../servers/server";
 import { ServerStateFixButton, useServerState } from "../servers/serverState";
 import { useFleet, useFleetView } from "../servers/useFleet";
+import { RefLink } from "../shell/RefLink";
 import { CopyAsCommand } from "../system/CopyCommand";
 import { Facts, useEntryFacts } from "./access";
 import { unfitOn } from "./architectures";
@@ -1349,6 +1350,9 @@ function NeedPicker({
   disabled?: boolean;
 }) {
   const { t, i18n } = useLingui();
+  const transport = useTransport();
+  const changeSheet = useChangeSheet();
+  const may = useMay();
   const agentBehind = useAgentBehind();
   const serverState = useServerState();
   const mayUpgrade = useMayUpgradeAgents();
@@ -1359,7 +1363,7 @@ function NeedPicker({
   // its row for each server the app runs on says how, or why it can't (ADR 0134).
   const [onlyBeside, setOnlyBeside] = useState("");
   const dbServerOf = (o: CatalogNeedOption) => o.reach[0]?.toServerId || serverFor(o.servers[0] ?? "")?.id || "";
-  const apart = (o: CatalogNeedOption) => on.length > 0 && dbServerOf(o) !== "" && !on.includes(dbServerOf(o));
+  const apart = (o: CatalogNeedOption) => dbServerOf(o) !== "" && on.some((id) => id !== dbServerOf(o));
   const rowsFor = (o: CatalogNeedOption) => o.reach.filter((r) => on.includes(r.fromServerId));
   const acrossBlock = (o: CatalogNeedOption) => {
     if (o.why !== "" || !apart(o)) return undefined;
@@ -1392,14 +1396,27 @@ function NeedPicker({
   // How the app's servers reach a database on another: "On vps-2 · 0.8 ms".
   const reachLine = (o: CatalogNeedOption) => {
     const rows = rowsFor(o);
-    const to = rows[0]?.toServer ?? o.servers[0] ?? "";
+    const to = (
+      <RefLink kind="server" id={dbServerOf(o)} look="plain">
+        {rows[0]?.toServer ?? o.servers[0]}
+      </RefLink>
+    );
     const measured = rows.filter((r) => r.rttMicros > 0).map((r) => r.rttMicros);
-    if (measured.length === 0) return t`On ${to} · round trip not measured yet`;
+    if (measured.length === 0) return <Trans>On {to} · round trip not measured yet</Trans>;
     const low = ms(Math.min(...measured));
     const high = ms(Math.max(...measured));
-    if (rows.length === 1) return t`On ${to} · ${low} ms`;
+    if (rows.length === 1)
+      return (
+        <Trans>
+          On {to} · {low} ms
+        </Trans>
+      );
     const count = rows.length;
-    return t`On ${to} · ${low} to ${high} ms from ${count} servers`;
+    return (
+      <Trans>
+        On {to} · {low} to {high} ms from {count} servers
+      </Trans>
+    );
   };
   // Why the app's server can't reach a database on another, in its own words.
   const blockedAcross = (o: CatalogNeedOption, r: CatalogNeedReach) => {
@@ -1407,6 +1424,12 @@ function NeedPicker({
     const from = r.fromServer;
     const to = r.toServer || o.servers[0] || "";
     switch (r.block) {
+      case CatalogDatabaseBlock.LINK_ENDPOINT:
+        return t`Set a host, address or URL with a managed host before connecting across servers`;
+      case CatalogDatabaseBlock.MONGODB_TOPOLOGY:
+        return t`Choose a standalone MongoDB or a MongoDB router for a link across servers`;
+      case CatalogDatabaseBlock.MONGODB_SRV:
+        return t`Use a mongodb:// URL with a host and port, or choose a database beside the app`;
       case CatalogDatabaseBlock.OTHER_SERVER:
         return t`Runs on another server`;
       case CatalogDatabaseBlock.NO_PRIVATE_NETWORK:
@@ -1446,7 +1469,9 @@ function NeedPicker({
       case CatalogDatabaseBlock.NO_PASSWORD:
         return t`Asks no one for a password, so every app on it is its administrator`;
       case CatalogDatabaseBlock.NO_ACCESS_CONTROL:
-        return t`Runs without access control, so every app on it reaches every other's data`;
+        return engine === Engine.CLICKHOUSE
+          ? t`Dockwell hasn't verified that this ClickHouse requires an administrator password`
+          : t`Runs without access control, so every app on it reaches every other's data`;
       case CatalogDatabaseBlock.APP_SENDS_NO_USER:
         return t`${app} sends a password alone, so it would sign in as the server's administrator`;
       case CatalogDatabaseBlock.INCOMPATIBLE_VERSION: {
@@ -1468,6 +1493,12 @@ function NeedPicker({
       }
       case CatalogDatabaseBlock.MULTIPLE_SERVERS:
         return t`Runs on more than one server`;
+      case CatalogDatabaseBlock.LINK_ENDPOINT:
+        return t`Set a host, address or URL with a managed host before connecting across servers`;
+      case CatalogDatabaseBlock.MONGODB_TOPOLOGY:
+        return t`Choose a standalone MongoDB or a MongoDB router for a link across servers`;
+      case CatalogDatabaseBlock.MONGODB_SRV:
+        return t`Use a mongodb:// URL with a host and port, or choose a database beside the app`;
       case CatalogDatabaseBlock.OTHER_SERVER:
         return t`Runs on another server`;
       case CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED:
@@ -1566,22 +1597,30 @@ function NeedPicker({
               const server = (agentBlocked || disconnected) && serverName ? serverFor(serverName) : undefined;
               const seen = server ? serverState(server) : undefined;
               const offline = seen && seen.kind !== "live" ? seen : undefined;
+              const needsPassword =
+                option.engine === Engine.CLICKHOUSE && option.databaseBlock === CatalogDatabaseBlock.NO_ACCESS_CONTROL;
               const updateServer = agentBlocked && server?.connection === Connection.CONNECTED ? server.id : undefined;
-              const state = source
-                ? chooseOwn
-                  ? t`Upgrades from the catalog ${source} can change this database. Choose a database from Dockwell's own catalog.`
-                  : t`Upgrades from the catalog ${source} can change this database.`
-                : across
-                  ? blockedAcross(option, across)
-                  : far
-                    ? t`${service} is ${farMs} ms from ${far.fromServer}, so each query waits that long`
-                    : off
-                      ? (offline?.title ?? blocked(option))
-                      : option.endsApart.length > 0
-                        ? endsApart(option.endsApart.join(", "))
-                        : apart(option)
-                          ? `${reachLine(option)} · ${sharedState(keepsApart(option), option.sharedWith.join(", "))}`
-                          : sharedState(keepsApart(option), option.sharedWith.join(", "));
+              const state = source ? (
+                chooseOwn ? (
+                  t`Upgrades from the catalog ${source} can change this database. Choose a database from Dockwell's own catalog.`
+                ) : (
+                  t`Upgrades from the catalog ${source} can change this database.`
+                )
+              ) : across ? (
+                blockedAcross(option, across)
+              ) : far ? (
+                t`${service} is ${farMs} ms from ${far.fromServer}, so each query waits that long`
+              ) : off ? (
+                (offline?.title ?? blocked(option))
+              ) : option.endsApart.length > 0 ? (
+                endsApart(option.endsApart.join(", "))
+              ) : apart(option) ? (
+                <>
+                  {reachLine(option)} · {sharedState(keepsApart(option), option.sharedWith.join(", "))}
+                </>
+              ) : (
+                sharedState(keepsApart(option), option.sharedWith.join(", "))
+              );
               return (
                 <NeedOptionCard
                   key={option.choice}
@@ -1594,8 +1633,19 @@ function NeedPicker({
                       {service} in {project}
                     </Trans>
                   }
-                  detail={`${engine} ${option.version}`}
+                  detail={
+                    <>
+                      {engine} {option.version}
+                      {apart(option) && option.databasePorts.length > 0 ? (
+                        <>
+                          {" · "}
+                          <Trans>TCP {option.databasePorts.join(", ")}</Trans>
+                        </>
+                      ) : null}
+                    </>
+                  }
                   state={state}
+                  stateHasLink={apart(option) && !off && !far && !source && option.endsApart.length === 0}
                   onPick={onPick}
                 >
                   {far ? (
@@ -1641,6 +1691,23 @@ function NeedPicker({
                     >
                       <Trans>Open {service}</Trans>
                     </RouterButtonLink>
+                  ) : needsPassword && option.serviceId ? (
+                    <Button
+                      className="catalog-need-action"
+                      size="sm"
+                      variant="secondary"
+                      {...may(DatabaseService.method.changeDatabasePassword).off}
+                      disabled={disabled || !may(DatabaseService.method.changeDatabasePassword).allowed}
+                      onClick={() =>
+                        changeSheet.open({
+                          kind: "plan",
+                          make: () =>
+                            createClient(DatabaseService, transport).changeDatabasePassword({ id: option.serviceId }),
+                        })
+                      }
+                    >
+                      <Trans>Set a password</Trans>
+                    </Button>
                   ) : upgradeInstall ? (
                     <Button
                       className="catalog-need-action"

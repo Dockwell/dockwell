@@ -67,11 +67,29 @@ func needOptions(e *catalogv1.Entry, ways map[string][]catalog.Way) []*dockwellv
 				if w.UpgradeRelease > 0 {
 					o.UpgradeInstall, o.UpgradeRelease, o.UpgradeApp = c.ProjectID, w.UpgradeRelease, w.UpgradeApp
 				}
+				if c.Port != 0 {
+					o.DatabasePorts = append(o.DatabasePorts, c.Port)
+				}
+				if c.NativePort != 0 && c.NativePort != c.Port {
+					o.DatabasePorts = append(o.DatabasePorts, c.NativePort)
+				}
 				o.Reach = w.Reach
 				if len(o.Reach) == 0 && w.Why == "" && catalog.CarriesAcross(c.Engine) && c.Across != nil {
 					// How each other server the app could run on reaches it, which the
 					// sheet reads by Runs on, nearest first (ADR 0134).
 					o.Reach = c.Across(e.GetName(), nil, "").Reach
+					if !catalog.HasManagedEndpoint(n) {
+						for _, reach := range o.Reach {
+							reach.Block = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
+							reach.Why = "Set a host, address or URL with a managed host before connecting across servers"
+						}
+					}
+					if catalog.UsesMongoSRV(n) && c.Engine == catalogv1.Engine_ENGINE_MONGODB {
+						for _, reach := range o.Reach {
+							reach.Block = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV
+							reach.Why = catalog.MongoSRVLink
+						}
+					}
 					slices.SortStableFunc(o.Reach, func(a, b *dockwellv1.CatalogNeedReach) int {
 						return cmp.Compare(reachRank(a), reachRank(b))
 					})
@@ -148,7 +166,7 @@ func (h *Handler) meetNeeds(ctx context.Context, s sourced, e *catalogv1.Entry, 
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(met)) {
-		if w := met[name]; w.Shares() && slices.Contains(taken, w.Need.GetName()) {
+		if w := met[name]; w.Shares() && w.PrivateName == "" && slices.Contains(taken, w.Need.GetName()) {
 			w.Alias = w.Need.GetName() + "-link"
 			met[name] = w
 		}

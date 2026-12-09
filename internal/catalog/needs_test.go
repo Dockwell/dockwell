@@ -1290,7 +1290,7 @@ func TestAValkeyPinnedApartBeforeItsCatalogEntryIsFound(t *testing.T) {
 
 // A PostgreSQL on another server than the app's is a way where its across check
 // says the app's server reaches it, holding its private name, and greyed with the
-// check's why where it can't (ADR 0134). Another engine there stays OTHER_SERVER.
+// check's why where it can't (ADR 0134).
 func TestASharedServerOnAnotherServer(t *testing.T) {
 	e := fromAnotherStore(t)
 	e.Needs[0].Accepts = []*catalogv1.NeedAccept{{Engine: catalogv1.Engine_ENGINE_POSTGRESQL}, {Engine: catalogv1.Engine_ENGINE_MARIADB}}
@@ -1323,8 +1323,8 @@ func TestASharedServerOnAnotherServer(t *testing.T) {
 	if w := byChoice[blocked.Choice()]; w.DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH || w.Why != "web-1 has no working path to vps-2, so Blog can't reach down-db" {
 		t.Fatalf("one with no working path: %+v", w)
 	}
-	if w := byChoice[maria.Choice()]; w.DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER {
-		t.Fatalf("a MariaDB on another server: %+v", w)
+	if w := byChoice[maria.Choice()]; w.Why != "" || w.PrivateName == "" || len(w.Reach) != 1 {
+		t.Fatalf("a reachable MariaDB on another server: %+v", w)
 	}
 	met, err := catalog.Meet(e, map[string][]catalog.Way{"db": ways}, map[string]string{"db": pg.Choice()}, nil)
 	if err != nil {
@@ -1347,5 +1347,61 @@ func TestASharedServerOnAnotherServer(t *testing.T) {
 	}
 	if host != "shared-db.production.data.dockwell.internal" {
 		t.Fatalf("the app's host is %q", host)
+	}
+}
+
+func TestSliceTwoSharedDatabaseNeeds(t *testing.T) {
+	for _, tc := range []struct {
+		engine catalogv1.Engine
+		port   uint32
+		native uint32
+	}{
+		{catalogv1.Engine_ENGINE_MYSQL, 3306, 0},
+		{catalogv1.Engine_ENGINE_MARIADB, 3306, 0},
+		{catalogv1.Engine_ENGINE_MONGODB, 27017, 0},
+		{catalogv1.Engine_ENGINE_CLICKHOUSE, 8123, 9000},
+	} {
+		t.Run(tc.engine.String(), func(t *testing.T) {
+			entry := fromAnotherStore(t)
+			need := entry.GetNeeds()[0]
+			need.Accepts = []*catalogv1.NeedAccept{{Engine: tc.engine}}
+			candidate := catalog.Candidate{
+				Service: "shared", Project: "data", Environment: "production", EnvironmentID: "env_DATA",
+				Engine: tc.engine, Port: tc.port, NativePort: tc.native, Servers: []string{"srv_2"}, JoinsInPlace: true,
+				Across: func(string, []string, string) catalog.Across {
+					return catalog.Across{Address: "10.112.16.10", PrivateName: "shared.production.data.dockwell.internal"}
+				},
+			}
+			ways := catalog.WaysWith(entry, lookupBuiltIn(t), []catalog.Candidate{candidate}, "srv_1")
+			met, err := catalog.Meet(entry, ways, map[string]string{need.GetName(): candidate.Choice()}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := met[need.GetName()]
+			if w.Port != tc.port || w.NativePort != tc.native || w.Service() != "shared.production.data.dockwell.internal" {
+				t.Fatalf("the chosen way: %+v", w)
+			}
+			w.Database, w.User, w.Password = "blog", "blog", "BLOG_DATABASE_PASSWORD"
+			met[need.GetName()] = w
+			needed, err := catalog.Need(entry, met)
+			if err != nil {
+				t.Fatal(err)
+			}
+			link := needed.Links[need.GetName()]
+			if link.GetService() != candidate.Service || link.GetUser() != "blog" ||
+				link.GetDedicatedUser() != (tc.engine == catalogv1.Engine_ENGINE_CLICKHOUSE) {
+				t.Fatalf("the managed link: %v", link)
+			}
+			for _, dsn := range []string{"pgsql:host={host};dbname={database}", "mysql:host={host};dbname={database}", "Data Source={host};Initial Catalog={database}"} {
+				need.Sets = []*catalogv1.NeedSet{{Name: "PANEL_DB_URL", Part: catalogv1.Part_PART_URL, Template: dsn}}
+				if !catalog.HasManagedEndpoint(need) {
+					t.Fatalf("the host placeholder in %q was not recognized", dsn)
+				}
+			}
+			need.Sets = []*catalogv1.NeedSet{{Name: "PANEL_DB_URL", Part: catalogv1.Part_PART_URL, Template: "mysql://{user}:{password}@literal/{database}?label={host}"}}
+			if catalog.HasManagedEndpoint(need) {
+				t.Fatal("an unrelated host placeholder cannot stand in for the endpoint")
+			}
+		})
 	}
 }

@@ -46,7 +46,7 @@ func TestPathsFollowLinksAndPlacements(t *testing.T) {
 	}
 	// Another engine waits for its slice, and an unpinned database has no path.
 	for _, l := range []Link{
-		func() Link { l := link; l.Engine = resourcev1.LinkEngine_LINK_ENGINE_MYSQL; return l }(),
+		func() Link { l := link; l.Engine = resourcev1.LinkEngine_LINK_ENGINE_REDIS; return l }(),
 		func() Link { l := link; l.Address = ""; return l }(),
 		func() Link { l := link; l.DatabaseServers = []string{"s2", "s3"}; return l }(),
 	} {
@@ -112,5 +112,70 @@ func TestALinkThatCantBeReadIsSkipped(t *testing.T) {
 			}
 			return nil
 		})
+	})
+}
+
+func TestClickHouseUsesBothPortsAcrossServers(t *testing.T) {
+	link := Link{
+		Key: "env_APP/db", Engine: resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE,
+		AppEnvironment: "env_APP", Readers: []string{"app"}, AppServers: []string{"srv_APP"},
+		DatabaseEnvironment: "env_DB", DatabaseService: "db", DatabaseServers: []string{"srv_DB"},
+		Address: "10.112.16.4", Port: 8123, NativePort: 9000,
+	}
+	networks := map[string][]*agentv1.MeshNetwork{"srv_APP": {{Scope: "env_APP", Subnet: "10.112.0.0/24"}}}
+	for _, same := range []bool{false, true} {
+		if same {
+			link.DatabaseEnvironment = link.AppEnvironment
+		}
+		got := Paths([]Link{link}, networks)
+		app, db := got["srv_APP"], got["srv_DB"]
+		if len(app) != 2 || app[0].GetPort() != 8123 || app[1].GetPort() != 9000 ||
+			app[0].GetKey() != link.Key || app[1].GetKey() != link.Key+":9000" {
+			t.Fatalf("app policy (same environment %v): %v", same, app)
+		}
+		if same && len(db) != 0 || !same && len(db) != 2 {
+			t.Fatalf("database policy (same environment %v): %v", same, db)
+		}
+	}
+}
+
+func TestAMongoReplicaSetHasNoPortPath(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx, now := t.Context(), time.Now()
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_mongo", Summary: "MongoDB", Actor: "tests", State: store.ChangeApplied, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now}); err != nil {
+				return err
+			}
+			for name, cmd := range map[string][]string{"replica": {"mongod", "--replSet", "rs0"}, "router": {"mongos", "--config", "/etc/mongos.conf"}} {
+				svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+					Image: "mongo:8.0", Command: cmd, PostgresPrimaryAddress: "10.112.16.10",
+				}}}
+				raw, err := proto.Marshal(svc)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.AddRevision(ctx, store.NewRevision{ID: "svc_" + name, Scope: "env_DB", Kind: "service", Name: name, Spec: raw, Change: "chg_mongo", At: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			for name, want := range map[string]string{"replica": "", "router": "10.112.16.10"} {
+				link := Link{Engine: resourcev1.LinkEngine_LINK_ENGINE_MONGODB, DatabaseEnvironment: "env_DB", DatabaseService: name}
+				if err := fill(ctx, tx, rawDecoder{}, &link); err != nil {
+					return err
+				}
+				if link.Address != want {
+					t.Errorf("%s address = %q, want %q", name, link.Address, want)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

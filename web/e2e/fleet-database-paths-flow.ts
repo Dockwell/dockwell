@@ -9,7 +9,9 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-import type { Flow } from "./flows.ts";
+import type { Page } from "playwright-core";
+
+import type { Flow, FlowRun } from "./flows.ts";
 import { setLocale } from "./phone-zh.ts";
 import { atWidth, onTop, pastTheEdge } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
@@ -22,7 +24,8 @@ interface Listed {
 
 export const flow: Flow = {
   order: 30.6,
-  async run(page, { origin, step, shoot, bin, data, env }) {
+  async run(page, run) {
+    const { origin, step, shoot, bin, data, env } = run;
     const shell = {
       ...process.env,
       ...env,
@@ -68,7 +71,15 @@ export const flow: Flow = {
       // primary, checked at 0.8 ms, and from a third server with no working path to it.
       // A fourth reads a database with a long name that came back at another address,
       // whose row carries Redeploy, which mustn't pass the card's edge on a phone.
-      const portPath = (server: string, serverName: string, rtt: number, problem: number, database = "shared-db") =>
+      const portPath = (
+        server: string,
+        serverName: string,
+        rtt: number,
+        problem: number,
+        database = "shared-db",
+        port = 5432,
+        engine = 0,
+      ) =>
         Buffer.concat([
           bytes(1, "blog"),
           bytes(2, "shop"),
@@ -80,13 +91,14 @@ export const flow: Flow = {
           bytes(8, "production"),
           bytes(9, second.id),
           bytes(10, "vps-2"),
-          number(11, 5432),
+          number(11, port),
           number(12, 1),
           ...(rtt ? [number(13, rtt)] : []),
           ...(problem ? [number(14, problem)] : []),
-          bytes(15, "database"),
+          bytes(15, database === "shared-db" ? "database" : database),
           bytes(16, "svc_paths_blog"),
           bytes(17, `svc_paths_${database}`),
+          ...(engine ? [number(681, engine)] : []),
         ]);
       const near = portPath(primary.id, appServer, 800, 0);
       const far = portPath("srv_paths_vps3", "vps-3", 0, 2);
@@ -94,6 +106,13 @@ export const flow: Flow = {
       const taken = portPath("srv_paths_vps4", "vps-4", 0, 5, reporting);
       // And a fifth, refused on the database's port, whose action is a link (the third check's C8).
       const refused = portPath("srv_paths_vps5", "vps-5", 0, 3);
+      const sliceTwo = [
+        portPath(primary.id, appServer, 900, 0, "shared-mysql", 3306, 2),
+        portPath(primary.id, appServer, 900, 0, "shared-mariadb", 3306, 3),
+        portPath(primary.id, appServer, 900, 0, "shared-mongo", 27017, 6),
+        portPath(primary.id, appServer, 900, 0, "shared-clickhouse", 8123, 7),
+        portPath(primary.id, appServer, 900, 0, "shared-clickhouse", 9000, 7),
+      ];
       const app = Buffer.concat([
         bytes(1, primary.id),
         bytes(2, appServer),
@@ -106,6 +125,7 @@ export const flow: Flow = {
         bytes(680, taken),
         bytes(680, refused),
         bytes(680, near),
+        ...sliceTwo.map((row) => bytes(680, row)),
       ]);
       const db = Buffer.concat([
         bytes(1, second.id),
@@ -137,10 +157,11 @@ export const flow: Flow = {
           const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
           const rows = paths.getByRole("listitem");
           await rows.first().waitFor({ timeout: 20_000 });
-          if ((await rows.count()) !== 4) {
-            throw new Error(`Database paths lists ${await rows.count()} paths, not the 4 the servers report`);
+          const expectedPaths = 4 + sliceTwo.length;
+          if ((await rows.count()) !== expectedPaths) {
+            throw new Error(`Database paths lists ${await rows.count()} paths, expected ${expectedPaths}`);
           }
-          const reached = rows.filter({ hasText: `on ${appServer} reaches` });
+          const reached = rows.filter({ hasText: `on ${appServer} reaches shared-db` });
           const text = (await reached.textContent())?.replace(/\s+/g, " ").trim();
           if (
             text !==
@@ -177,6 +198,21 @@ export const flow: Flow = {
           if (edge.wider > 0) throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
         }
         await shoot(page, "fleet-database-paths-servers");
+        step("database paths: each shared engine shows its port, including both ClickHouse ports");
+        const newEngines = page.locator("details", { has: page.getByText("Database paths", { exact: true }) });
+        for (const [engine, port] of [
+          ["MySQL", 3306],
+          ["MariaDB", 3306],
+          ["MongoDB", 27017],
+          ["ClickHouse", 8123],
+          ["ClickHouse", 9000],
+        ] as const) {
+          await newEngines
+            .getByRole("listitem")
+            .filter({ hasText: engine })
+            .filter({ hasText: `port ${port}` })
+            .waitFor();
+        }
         // A row with its action fits at both widths, in both themes, in English and Chinese, and is shot in each
         // language, at every width and in both themes, as shoot does (the re-check's R4).
         for (const locale of [null, "zh-CN"] as const) {
@@ -220,6 +256,7 @@ export const flow: Flow = {
           });
           try {
             await shoot(page, `fleet-database-paths-action-${locale ?? "en"}`);
+            await shoot(page, `fleet-database-paths-s2-${locale ?? "en"}`);
           } finally {
             await page.evaluate(() => {
               (window as unknown as { dwTabbarWatch?: MutationObserver }).dwTabbarWatch?.disconnect();
@@ -269,7 +306,7 @@ export const flow: Flow = {
         const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
         await paths
           .getByRole("listitem")
-          .filter({ hasText: `on ${appServer} reaches` })
+          .filter({ hasText: `on ${appServer} reaches shared-db` })
           .getByRole("link", { name: "vps-2", exact: true })
           .click();
         await page.waitForURL(new RegExp(`/servers/${second.id}(\\?|$)`), { timeout: 20_000 });
@@ -277,6 +314,7 @@ export const flow: Flow = {
         await page.unroute(path);
       }
 
+      await databaseSurfaces(page, run, cli, primary.id, second.id, appServer);
       step("database paths: the second server leaves the fleet");
       await page.goto(`${origin}/servers/${second.id}`);
       await page.getByRole("button", { name: "Actions for vps-2" }).click();
@@ -295,3 +333,163 @@ export const flow: Flow = {
     }
   },
 };
+
+async function databaseSurfaces(
+  page: Page,
+  { origin, step, shoot }: FlowRun,
+  cli: (...args: string[]) => string,
+  appServerId: string,
+  dbServerId: string,
+  appServer: string,
+) {
+  const appName = "analytics-reader";
+  const clickHouse = "svc_paths_clickhouse";
+  const mongo = "svc_paths_mongo";
+  const dbServer = "vps-2";
+  const wire = (...fields: Buffer[]) => Buffer.concat(fields);
+  cli("services", "create", appName, "--project", "default", "--on", appServerId, "--app-image", "nginx:1.28", "--yes");
+  const routes: RegExp[] = [];
+  const respond = async (rpc: string, body: Buffer) => {
+    const path = new RegExp(`/dockwell\\.v1\\.${rpc.replace(".", "/")}(\\?|$)`);
+    await page.route(path, (route) => route.fulfill({ status: 200, contentType: "application/proto", body }));
+    routes.push(path);
+  };
+  try {
+    const { services } = JSON.parse(cli("services", "list", "--json")) as {
+      services: { id: string; resource: { name: string; scope: string } }[];
+    };
+    const app = services.find((s) => s.resource.name === appName);
+    if (!app) throw new Error("the analytics reader isn't listed");
+    const db = (id: string, name: string, engine: number, image: string, port: number, flags: Buffer) =>
+      wire(
+        bytes(1, id),
+        bytes(2, wire(bytes(1, "service"), bytes(2, app.resource.scope), bytes(3, name))),
+        number(3, engine),
+        bytes(4, image),
+        number(9, port),
+        bytes(10, name),
+        bytes(12, wire(bytes(1, dbServerId), bytes(2, dbServer), bytes(5, image.split(":").at(-1) ?? ""), flags)),
+        ...(engine === 7 ? [number(18, 8123)] : []),
+      );
+    const analytics = db(clickHouse, "warehouse", 7, "clickhouse:26.3", 9000, number(21, 1));
+    const documents = db(mongo, "documents", 6, "mongo:8.0", 27017, bytes(17, "rs0"));
+    await respond("DatabaseService.ListDatabases", wire(bytes(1, analytics), bytes(1, documents)));
+    await respond("DatabaseService.GetDatabase", bytes(1, analytics));
+    await respond(
+      "DatabaseService.ListLinkReach",
+      bytes(
+        1,
+        wire(
+          bytes(1, appName),
+          bytes(2, app.resource.scope),
+          bytes(3, "production"),
+          bytes(5, "default"),
+          bytes(6, "warehouse"),
+          bytes(
+            7,
+            wire(
+              bytes(1, appServerId),
+              bytes(2, appServer),
+              bytes(3, dbServerId),
+              bytes(4, dbServer),
+              number(6, 2),
+              number(681, 7),
+              number(682, 8123),
+              number(682, 9000),
+            ),
+          ),
+        ),
+      ),
+    );
+    const need = wire(bytes(1, "database"), bytes(2, "Database"), bytes(3, number(1, 7)));
+    const entry = wire(bytes(1, "path-analytics"), bytes(2, "Path analytics"), bytes(5, "1"), bytes(40, need));
+    const fresh = wire(bytes(1, "database"), bytes(2, "new:clickhouse"), number(3, 7), bytes(4, "26.3"));
+    const shared = wire(
+      bytes(1, "database"),
+      bytes(2, "service:data/production/warehouse"),
+      number(3, 7),
+      bytes(4, "26.3"),
+      bytes(7, "data"),
+      bytes(8, "production"),
+      bytes(9, "warehouse"),
+      bytes(10, clickHouse),
+      bytes(13, dbServer),
+      number(46, 1),
+      bytes(
+        680,
+        wire(bytes(1, appServerId), bytes(2, appServer), bytes(3, dbServerId), bytes(4, dbServer), number(5, 1200)),
+      ),
+      number(681, 8123),
+      number(681, 9000),
+    );
+    const unverified = wire(
+      bytes(1, "database"),
+      bytes(2, "service:data/production/unverified-clickhouse"),
+      number(3, 7),
+      bytes(4, "26.3"),
+      bytes(7, "data"),
+      bytes(8, "production"),
+      bytes(9, "unverified-clickhouse"),
+      bytes(10, "svc_paths_unverified_clickhouse"),
+      bytes(11, "Dockwell hasn't verified that the ClickHouse administrator requires a password"),
+      bytes(13, dbServer),
+      number(46, 1),
+      number(47, 5),
+    );
+    await respond(
+      "CatalogService.GetCatalogEntry",
+      wire(bytes(1, entry), bytes(2, "path-analytics"), bytes(80, fresh), bytes(80, shared), bytes(80, unverified)),
+    );
+
+    for (const locale of [null, "zh-CN"] as const) {
+      const lang = locale ?? "en";
+      await setLocale(page, locale);
+      step(`database paths: the install picker keeps the server link outside the label in ${lang}`);
+      await page.goto(`${origin}/catalog/path-analytics/install`);
+      await page.getByRole("button", { name: /Change database|更改 database/i }).click();
+      const picker = onTop(page.getByRole("dialog"));
+      const choice = picker.locator(".catalog-need-card", { hasText: "warehouse" });
+      await choice.getByText(/TCP 8123, 9000/).waitFor();
+      const server = choice.getByRole("link", { name: dbServer, exact: true });
+      if (
+        (await server.getAttribute("href")) !== `/servers/${dbServerId}` ||
+        (await choice.locator("label a").count()) > 0
+      )
+        throw new Error("the database picker's server link must be outside its radio label");
+      await shoot(page, `fleet-database-paths-s2-picker-${lang}`);
+      const password = picker
+        .locator(".catalog-need-card", { hasText: "unverified-clickhouse" })
+        .getByRole("button", { name: /Set a password|设置密码/ });
+      await password.scrollIntoViewIfNeeded();
+      await shoot(page, `fleet-database-paths-s2-password-${lang}`);
+
+      step(`database paths: Connect shows both ClickHouse ports and refuses MongoDB discovery in ${lang}`);
+      await page.goto(`${origin}/apps/${app.id}/environment`);
+      await page.getByRole("button", { name: /Connect a database|连接数据库|连接一个数据库/ }).click();
+      const connect = onTop(page.getByRole("dialog"));
+      const select = connect.getByRole("combobox", { name: /Database server|数据库服务器/ });
+      await select.selectOption(clickHouse);
+      await connect.getByText(/HTTP port 8123.*Native port 9000|HTTP 端口 8123.*原生协议端口 9000/).waitFor();
+      if (
+        (await connect.getByRole("link", { name: dbServer, exact: true }).getAttribute("href")) !==
+        `/servers/${dbServerId}`
+      )
+        throw new Error("Connect did not link to the database's server");
+      await shoot(page, `fleet-database-paths-s2-connect-${lang}`);
+      await select.selectOption(mongo);
+      await connect.getByText(/MongoDB uses a replica set|MongoDB 使用副本集/).waitFor();
+      await shoot(page, `fleet-database-paths-s2-mongo-${lang}`);
+
+      step(`database paths: the database overview names the path problem and its action in ${lang}`);
+      await page.goto(`${origin}/databases/${clickHouse}`);
+      const linked = page.getByRole("region", { name: /Apps on other servers|其他服务器上的应用/ });
+      await linked.getByText(/TCP 8123, 9000/).waitFor();
+      await linked.getByRole("link", { name: /Open private network|打开私有网络/ }).waitFor();
+      await shoot(page, `fleet-database-paths-s2-overview-${lang}`);
+    }
+  } finally {
+    await setLocale(page, null);
+    for (const path of routes) await page.unroute(path);
+    cli("services", "delete", appName, "--project", "default", "--yes");
+  }
+}

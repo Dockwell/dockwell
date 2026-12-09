@@ -126,6 +126,7 @@ func (r Reader) ask(ctx context.Context, container string, e *Engine, cmd []stri
 	if said == "" && code != 0 {
 		said = strings.TrimSpace(out.String())
 	}
+	mysql := e.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MYSQL || e.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MARIADB
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil:
 		switch whoseTime(ctx) {
@@ -144,7 +145,10 @@ func (r Reader) ask(ctx context.Context, container string, e *Engine, cmd []stri
 		return nil, fmt.Errorf("%s didn't answer within %s", e.Name, clientWait)
 	case code == 126 || code == 127 || notFound(said):
 		return nil, fmt.Errorf("its image has no %s, so Dockwell can't ask it", e.tool())
-	case code != 0 && (e.SQL() || e.ClickHouse()) && startingUp(said):
+	case code != 0 && mysql && mysqlAccessDenied().MatchString(said),
+		!mysql && (refusedSignIn(said) || e.KeyValue() && redisRefused(out.String())):
+		return nil, fmt.Errorf("%s refused Dockwell's sign-in with what its environment holds. Dockwell signs in as its image does, with %s", e.Name, e.SignsInWith())
+	case code != 0 && (mysql && (mysqlConnectRefused().MatchString(said) || mysqlHandshakeLost().MatchString(said)) || !mysql && (e.SQL() || e.ClickHouse()) && startingUp(said)):
 		return nil, fmt.Errorf("%s %w", e.Name, ErrStarting)
 	case code != 0 && e.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && mongoNotListening(said):
 		// mongosh says so when nothing takes its connection, as between the image's
@@ -154,8 +158,7 @@ func (r Reader) ask(ctx context.Context, container string, e *Engine, cmd []stri
 		// redis-cli says so on its error stream, and may still exit 0, as it does
 		// while a Redis loads its modules after it starts.
 		return nil, fmt.Errorf("%s %w", e.Name, ErrStarting)
-	case refusedSignIn(said) || e.KeyValue() && redisRefused(out.String()):
-		return nil, fmt.Errorf("%s refused Dockwell's sign-in with what its environment holds. Dockwell signs in as its image does, with %s", e.Name, e.SignsInWith())
+
 	case code != 0 && e.SQL() && sqlRefused().MatchString(said):
 		// It answered, and refused what it was asked, in its own words, which may
 		// follow a notice or two.
@@ -240,7 +243,7 @@ func startingUp(said string) bool {
 	// PostgreSQL's image starts it on an empty volume, stops it and starts it again,
 	// ending what was connected to the server it set up with.
 	for _, words := range []string{
-		"error 2002", "error 2013", "the database system is starting up", "the database system is shutting down", "not yet accepting connections",
+		"the database system is starting up", "the database system is shutting down", "not yet accepting connections",
 		"connection refused", "can't connect to local", "terminating connection due to administrator command", "server closed the connection unexpectedly",
 	} {
 		if strings.Contains(lower, words) {
@@ -250,6 +253,14 @@ func startingUp(said string) bool {
 	// psql's socket, before the server makes it.
 	return strings.Contains(lower, "failed: no such file or directory")
 }
+
+// Only retry missing or refusing endpoints. A connection lost after sign-in
+// may have run part of a statement, and a permission failure needs its own error.
+var (
+	mysqlConnectRefused = lazyre.Regexp(`(?im)^ERROR 200[23] \([[:alnum:]]{5}\):[^\n]*\((?:2|11|111)(?: "[^"\n]*")?\)[ \t]*$`)
+	mysqlHandshakeLost  = lazyre.Regexp(`(?im)^ERROR 2013 \(HY000\): Lost connection to MySQL server at '(?:reading initial communication packet'|handshake[:'])`)
+	mysqlAccessDenied   = lazyre.Regexp(`(?im)^ERROR (?:1045|1698) \(28000\):`)
+)
 
 // notFound says a shell or Docker couldn't find the tool.
 func notFound(said string) bool {
@@ -287,7 +298,7 @@ func (e *Engine) reading(port uint32) ([]string, string) {
 	case dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL:
 		return withPort("PGPORT", port, postgresClient), postgresRead
 	case dockwellv1.DatabaseEngine_DATABASE_ENGINE_MYSQL:
-		// MySQL and MariaDB answer on their socket, wherever their port is.
+		// Keep the local account available even on a socket-only server.
 		return mysqlClient, mysqlSession + mysqlRead
 	case dockwellv1.DatabaseEngine_DATABASE_ENGINE_MARIADB:
 		return mysqlClient, mariadbSession + mysqlRead
@@ -321,9 +332,36 @@ func withPort(variable string, port uint32, cmd []string) []string {
 // engines' own limits are shorter, so their own words come first.
 var (
 	postgresClient = []string{"sh", "-c", `export PGPASSWORD="${POSTGRES_PASSWORD:-}" PGCONNECT_TIMEOUT=5 PGOPTIONS='-c lc_messages=C -c statement_timeout=6000'; exec timeout 7 psql -X -q -A -t -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d postgres -f -`}
-	mysqlClient    = []string{"sh", "-c", `p="${MARIADB_ROOT_PASSWORD:-${MYSQL_ROOT_PASSWORD:-}}"; [ -z "$p" ] && [ -n "${MARIADB_ROOT_PASSWORD_FILE:-}" ] && p="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"; [ -z "$p" ] && [ -n "${MYSQL_ROOT_PASSWORD_FILE:-}" ] && p="$(cat "$MYSQL_ROOT_PASSWORD_FILE")"; [ -n "$p" ] && export MYSQL_PWD="$p"; c=mysql; command -v mariadb >/dev/null 2>&1 && c=mariadb; exec timeout 7 "$c" -uroot -N -B --connect-timeout=5`}
+	mysqlClient    = []string{"sh", "-c", myAdminShell + "; " + mysqlRootClient}
 	redisClient    = []string{"sh", "-c", `p="${VALKEY_PASSWORD:-${REDIS_PASSWORD:-}}"; [ -n "$p" ] && export REDISCLI_AUTH="$p"; c=redis-cli; command -v valkey-cli >/dev/null 2>&1 && c=valkey-cli; exec timeout 7 "$c" -p "${DW_PORT:-6379}"`}
 )
+
+// The stock MySQL client and a running server can disagree on the socket
+// path. Keep a usable client setting, then look for the server's configured
+// or packaged socket. Pass it explicitly so [client] cannot override it.
+const mysqlRootClient = `
+c=mysql
+set --
+if command -v mariadb >/dev/null 2>&1; then
+	c=mariadb
+else
+	socket="${MYSQL_UNIX_PORT:-}"
+	if command -v my_print_defaults >/dev/null 2>&1; then
+		if [ -z "$socket" ]; then
+			socket="$(my_print_defaults client mysql 2>/dev/null | sed -n 's/^--socket=//p' | tail -n 1)"
+		fi
+		if [ ! -S "$socket" ]; then
+			socket="$(my_print_defaults mysqld server 2>/dev/null | sed -n 's/^--socket=//p' | tail -n 1)"
+		fi
+	fi
+	if [ ! -S "$socket" ]; then
+		socket=/var/lib/mysql/mysql.sock
+	fi
+	if [ -S "$socket" ]; then
+		set -- --protocol=SOCKET "--socket=$socket"
+	fi
+fi
+exec timeout 7 "$c" "$@" -uroot -N -B --connect-timeout=5`
 
 // mongoSignIn reads the root user the image made, from MONGO_INITDB_ROOT_USERNAME
 // and MONGO_INITDB_ROOT_PASSWORD or their _FILE forms, into those variables, where

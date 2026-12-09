@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/link"
@@ -202,7 +203,7 @@ type across struct {
 func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, address string) across {
 	t.Helper()
 	e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.6, "srv_C": 0.4})
-	e.kinds = e.kinds.With(link.Type{}, &network.Driver{})
+	e.kinds = e.kinds.With(link.Type{}, &network.Driver{}, &database.UserDriver{})
 	e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
 	withNetworks(f)
 	e.SetMeshPeerPath(func(string, string) bool { return true })
@@ -225,14 +226,45 @@ func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, 
 			}
 		}
 	}
-	data := named("db", dataEnv, "postgres:17", "srv_A")
+	var image string
+	switch engine {
+	case resourcev1.LinkEngine_LINK_ENGINE_MYSQL:
+		image = "mysql:8.4"
+	case resourcev1.LinkEngine_LINK_ENGINE_MONGODB:
+		image = "mongo:8"
+	default:
+		image = "postgres:17"
+	}
+	data := named("db", dataEnv, image, "srv_A")
 	data.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
-	apply(t, e, propose(t, e, "Run db", data))
+	dedicated := engine == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE
+	var user string
+	edits := []Edit{data}
+	if dedicated {
+		agent := f["srv_A"].agent.(asServer)
+		local := agent.Agent.(resource.Local)
+		userDriver := fakeKindDriver{Type: &database.UserDriver{}, state: map[resource.Ref]proto.Message{}}
+		local.Drivers = local.Drivers.With(userDriver)
+		agent.Agent = local
+		agent.kinds = agent.kinds.With(userDriver)
+		f["srv_A"].agent = agent
+		app := data.Spec.(*resourcev1.Service)
+		app.GetApp().Image = "clickhouse:25.8"
+		app.Secrets = map[string]string{"CLICKHOUSE_PASSWORD": "CLICKHOUSE_ROOT_PASSWORD"}
+		user = "web"
+		edits = append(edits,
+			Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: dataEnv, Name: "CLICKHOUSE_ROOT_PASSWORD"}, Spec: &resourcev1.Secret{Value: "admin-password"}},
+			Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: dataEnv, Name: "WEB_DATABASE_PASSWORD"}, Spec: &resourcev1.Secret{Value: "password"}},
+			Edit{Ref: resource.Ref{Kind: database.UserKind, Scope: dataEnv, Name: user}, Spec: &resourcev1.DatabaseUser{Service: "db", Password: "WEB_DATABASE_PASSWORD"}, Servers: []string{"srv_A"}},
+		)
+	}
+	apply(t, e, propose(t, e, "Run db", edits...))
 	apply(t, e, propose(t, e, "Run web, linked to db in data", linkedWeb(env, 1),
 		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
 		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_ADDRESS"}, Spec: &resourcev1.Variable{Value: "db:5432"}},
 		Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
 			Label: "Database", Service: "db", MeetsEnvironment: dataEnv, Engine: engine,
+			DedicatedUser: dedicated, User: user, DatabaseName: user,
 			Accepts: []*resourcev1.LinkAccept{{Engine: engine}},
 			Sets: []*resourcev1.LinkSet{
 				{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST},
@@ -303,14 +335,59 @@ func TestALinkAcrossEnvironmentsThatPartsIsPinnedAndNamed(t *testing.T) {
 	})
 }
 
+func TestSliceTwoScaleWaitsForTheDatabasePorts(t *testing.T) {
+	for _, tc := range []struct {
+		engine resourcev1.LinkEngine
+		image  string
+		ports  []string
+	}{
+		{resourcev1.LinkEngine_LINK_ENGINE_MYSQL, "mysql:8.4", []string{"db"}},
+		{resourcev1.LinkEngine_LINK_ENGINE_MARIADB, "mariadb:11.4", []string{"db"}},
+		{resourcev1.LinkEngine_LINK_ENGINE_MONGODB, "mongo:8.0", []string{"db"}},
+		{resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE, "clickhouse:25.8", []string{"db", "db:9000"}},
+	} {
+		t.Run(tc.engine.String(), func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				x := acrossServers(t, b, tc.engine, "10.112.16.10")
+				if tc.engine != resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+					db := named("db", x.dataEnv, tc.image, "srv_A")
+					db.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
+					apply(t, x.e, propose(t, x.e, "Run the database engine", db))
+				}
+				web := linkedWeb(x.env, 2)
+				plan := propose(t, x.e, "Scale the reader", web)
+				want := make([]string, len(tc.ports))
+				for i, port := range tc.ports {
+					want[i] = x.env + "/" + port
+				}
+				if st := plan.step("srv_B", web.Ref); st == nil || !slices.Equal(st.PortPaths, want) {
+					t.Fatalf("reader waits for %+v, want %v", st, want)
+				}
+				if tc.engine == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+					apply(t, x.e, plan)
+					beside := linkedWeb(x.env, 1)
+					beside.Spec = webSpec(t, x.e, x.db, x.env)
+					beside.Spec.(*resourcev1.Service).Placement = nil
+					beside.SetsPlacement, beside.Servers = true, []string{"srv_A"}
+					apply(t, x.e, propose(t, x.e, "Run web beside db", beside))
+					parted := propose(t, x.e, "Scale the reader away again", web)
+					if noteOf(parted, "clickhouse_link_password") == "" {
+						t.Fatal("the existing dedicated link should disclose how ClickHouse sends the password again")
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestALinkAcrossEnvironmentsTheNetworkDoesntCarryKeepsItsReader(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, _, env, _, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_MYSQL, "10.112.16.10")
-		refuseProposal(t, e, "Run web on 2", ErrInvalid, "srv_B is away from db, a MySQL in another environment, which only its own server reaches", linkedWeb(env, 2))
+		e, _, env, _, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_REDIS, "10.112.16.10")
+		refuseProposal(t, e, "Run web on 2", ErrInvalid, "srv_B is away from db, a Redis in another environment, which only its own server reaches", linkedWeb(env, 2))
 		placed := linkedWeb(env, 1)
 		placed.Spec.(*resourcev1.Service).Placement = nil
 		placed.SetsPlacement, placed.Servers = true, []string{"srv_A", "srv_B"}
-		refuseProposal(t, e, "Run web on srv_A and srv_B", ErrInvalid, "web on srv_B couldn't reach db, a MySQL in another environment, which only its own server reaches. Keep web on srv_A", placed)
+		refuseProposal(t, e, "Run web on srv_A and srv_B", ErrInvalid, "web on srv_B couldn't reach db, a Redis in another environment, which only its own server reaches. Keep web on srv_A", placed)
 		// A drain of their server leaves web beside db, with a note of its own, not
 		// one that asks for more servers (the review's L5).
 		p, err := e.Drain(t.Context(), []string{"srv_A"}, "", By{Actor: "usr_test"})
@@ -352,7 +429,7 @@ func TestAnAgentThatCantKeepAPathTakesNoReader(t *testing.T) {
 			if err := proto.Unmarshal(row.Spec, l); err != nil {
 				t.Fatal(err)
 			}
-			if err := e.readersReach(t.Context(), tx, &row, l, "srv_B", "db"); !errors.Is(err, ErrInvalid) ||
+			if _, err := e.readersReach(t.Context(), tx, &row, l, "srv_B", "db"); !errors.Is(err, ErrInvalid) ||
 				!strings.Contains(err.Error(), "srv_B's agent can't keep this link's path, so web would lose db. Update the agent on srv_B") {
 				t.Errorf("moving db to srv_B: %v", err)
 			}
@@ -487,6 +564,8 @@ func TestAPartedURLChangesOnlyItsHost(t *testing.T) {
 		{"as_a_host_parameter_the_set_doesnt_place", "", "postgresql:///${DB_NAME}?user=${DB_USER}&host=${DB_HOST}"},
 		// Only the set's template places the host in a string a URL's shape doesn't
 		// read (the fourth check's D4).
+		{"postgres_pdo", "", "pgsql:host=${DB_HOST};dbname=${DB_NAME};user=${DB_USER}"},
+		{"connector_net", "", "Data Source=${DB_HOST};Initial Catalog=${DB_NAME};User ID=${DB_USER}"},
 		{"where_the_set_places_it", "Server={host};Database={database};User Id={user}", "Server=${DB_HOST};Database=${DB_NAME};User Id=${DB_USER}"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -521,11 +600,22 @@ func TestAURLWithItsHostInItsTemplateKeepsItsReader(t *testing.T) {
 // sets DB_URL from text, its user, database and host each named postgres.
 func postgresByURL(t *testing.T, b store.Backend, set, text string) (*Engine, *store.DB, string) {
 	t.Helper()
+	return databaseByURL(t, b, resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, "postgres:17", set, text)
+}
+
+func databaseByURL(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, image, set, text string) (*Engine, *store.DB, string) {
+	t.Helper()
 	e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
 	e.kinds = e.kinds.With(link.Type{})
 	e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
 	env := production(t, db)
-	data := named("postgres", env, "postgres:17", "srv_A")
+	e.SetMeshAddress(func(server, _, service string) string {
+		if server == "srv_A" && service == "postgres" {
+			return "10.112.16.10"
+		}
+		return ""
+	})
+	data := named("postgres", env, image, "srv_A")
 	data.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
 	value := func(name, v string) Edit {
 		return Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: name}, Spec: &resourcev1.Variable{Value: v}}
@@ -542,8 +632,8 @@ func postgresByURL(t *testing.T, b store.Backend, set, text string) (*Engine, *s
 			Source: &resourcev1.ValueFrom_Template{Template: &resourcev1.ValueTemplate{Text: text, Names: names}},
 		}}},
 		Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
-			Label: "Database", Service: "postgres", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
-			Accepts: []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+			Label: "Database", Service: "postgres", Engine: engine,
+			Accepts: []*resourcev1.LinkAccept{{Engine: engine}},
 			Sets:    []*resourcev1.LinkSet{{Name: "DB_URL", Part: resourcev1.LinkPart_LINK_PART_URL, Template: set}},
 		}},
 	))
@@ -589,7 +679,7 @@ func TestURLHostNames(t *testing.T) {
 	}{
 		{"postgres://{user}:{password}@{host}:5432/{database}", "postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}", []string{"DB_HOST"}},
 		{"jdbc:postgresql://{host}/{database}?user={user}&password={password}", "jdbc:postgresql://${DB_HOST}/${DB_NAME}?user=${DB_USER}&password=${DB_PASSWORD}", []string{"DB_HOST"}},
-		{"", "db=${DB_NAME} as ${DB_USER} at ${DB_HOST} with ${DB_PASSWORD}", []string{"DB_NAME", "DB_USER", "DB_HOST"}},
+		{"", "db=${DB_NAME} as ${DB_USER} at ${DB_HOST} with ${DB_PASSWORD}", nil},
 		// {address} is the host and the port, as a need writes it (the fourth check's D4).
 		{"postgres://{user}@{address}/{database}", "postgres://${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}", []string{"DB_HOST"}},
 		{"Server={host};Database={database};User Id={user}", "Server=${DB_HOST};Database=${DB_NAME};User Id=${DB_USER}", []string{"DB_HOST"}},
@@ -1063,106 +1153,395 @@ func TestAMoveToAnotherEnvironmentRenamesItsLink(t *testing.T) {
 // are, and their link, which follows it, takes the name it has there, with the
 // values the readers' environment holds (the review's H3).
 func TestMovingTheDatabaseAloneRenamesTheLinksThatFollowIt(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, db, env, dataEnv, projectName := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, "10.112.16.10")
-		apply(t, e, propose(t, e, "Run web on 2", linkedWeb(env, 2)))
-		if name, _, _ := valuesOf(t, db, env); name != mesh.LinkedDNSName("db", "data", projectName) {
-			t.Fatalf("before the move the link holds %q", name)
-		}
-		project, _, err := tree(t, db).Resolve("", env)
-		if err != nil {
-			t.Fatal(err)
-		}
-		apply(t, e, propose(t, e, "Add archive", environment(project.ID, "archive")))
-		var archive string
-		for _, p := range tree(t, db).Projects {
-			for _, en := range p.Environments {
-				if en.Name == "archive" {
-					archive = en.ID
-				}
-			}
-		}
-		// With web on srv_B, away from db, db can't move: its pinned address is
-		// data's, and it has none in archive until it runs there. The move is held
-		// back by web, whose placement is a step away (the re-check's R2, the third
-		// check's C9). So is a move of admin, beside db in data, which takes db
-		// along with it (C1).
-		apply(t, e, propose(t, e, "Run admin beside db, linked to it", named("admin", dataEnv, "admin:1", "srv_A"),
-			Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: dataEnv, Name: "ADMIN_DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
-			Edit{Ref: resource.Ref{Kind: link.Kind, Scope: dataEnv, Name: "admin-db"}, Spec: &resourcev1.Link{
-				Label: "Database", Service: "db", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
-				Accepts: []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
-				Sets:    []*resourcev1.LinkSet{{Name: "ADMIN_DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}},
-			}},
-		))
-		admin := webSpecOf(t, e, db, dataEnv, "admin")
-		admin.Variables = map[string]string{"ADMIN_DB_HOST": "ADMIN_DB_HOST"}
-		apply(t, e, propose(t, e, "admin reads its link", Edit{Ref: resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "admin"}, Spec: admin}))
-		held := func(to string) string {
-			return "web on srv_B reads db over the private network, and moving db to " + to + " gives it a new address, which web can't reach from srv_B. Run web beside db first, then move db"
-		}
-		for _, c := range []struct {
-			moving []string
-			to     string
-		}{
-			{[]string{"db"}, archive},
-			{[]string{"admin"}, archive},
-			// Into web's own environment too (the fourth check's D5).
-			{[]string{"db"}, env},
-		} {
-			edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: c.to, Services: c.moving})
-			if err != nil {
-				t.Fatalf("moving %v: %v", c.moving, err)
-			}
-			if c.moving[0] == "admin" && !slices.Contains(report.Moves, resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "db"}) {
-				t.Fatalf("moving admin doesn't take db along: %+v", report.Moves)
-			}
-			to := "archive"
-			if c.to == env {
-				to = "production"
-			}
-			if len(edits) != 0 || len(report.Blocks) != 1 || report.Blocks[0].Why != held(to) ||
-				report.Blocks[0].Ref != (resource.Ref{Kind: serviceKind, Scope: env, Name: "web"}) {
-				t.Errorf("moving %v to %s with web apart: %d edits, %+v", c.moving, to, len(edits), report.Blocks)
-			}
-		}
-		// With web beside db, admin moves, taking db along, and the link takes
-		// archive's private name.
-		beside := linkedWeb(env, 1)
-		beside.Spec = webSpec(t, e, db, env)
-		beside.Spec.(*resourcev1.Service).Placement = nil
-		beside.SetsPlacement, beside.Servers = true, []string{"srv_A"}
-		apply(t, e, propose(t, e, "Run web beside db", beside))
-		edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: archive, Services: []string{"admin"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(report.Blocks) > 0 {
-			t.Fatalf("blocked: %+v", report.Blocks)
-		}
-		apply(t, e, propose(t, e, "Move admin", edits...))
-		private := mesh.LinkedDNSName("db", "archive", projectName)
-		if name, host, address := valuesOf(t, db, env); name != private || host != private || address != private+":5432" {
-			t.Errorf("after the move the link holds %q with %q and %q", name, host, address)
-		}
-		// Its pin was data's, so it takes an address in archive.
-		_ = db.View(t.Context(), func(tx *store.Tx) error {
-			r, err := tx.GetResource(t.Context(), string(serviceKind), archive, "db")
-			if err != nil {
-				t.Fatal(err)
-			}
-			msg, err := e.decode(t.Context(), tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if pin := msg.(*resourcev1.Service).GetApp().GetPostgresPrimaryAddress(); pin != "" {
-				t.Errorf("db in archive keeps data's pin %s", pin)
-			}
-			return nil
+	for _, engine := range []resourcev1.LinkEngine{resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, resourcev1.LinkEngine_LINK_ENGINE_MYSQL} {
+		t.Run(engineName(engine), func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				testMovingAndRepartingDatabase(t, b, engine)
+			})
 		})
-		if nw, on := networkOf(t, db, env); nw == nil || !slices.Equal(on, []string{"srv_A"}) ||
-			nw.GetMembers()[0].GetEnvironment() != archive || nw.GetMembers()[0].GetAlias() != private {
-			t.Errorf("the link network after the move: %v on %v", nw, on)
+	}
+}
+
+func testMovingAndRepartingDatabase(t *testing.T, b store.Backend, engine resourcev1.LinkEngine) {
+	t.Helper()
+	e, db, env, dataEnv, projectName := acrossFleet(t, b, engine, "10.112.16.10")
+	apply(t, e, propose(t, e, "Run web on 2", linkedWeb(env, 2)))
+	if name, _, _ := valuesOf(t, db, env); name != mesh.LinkedDNSName("db", "data", projectName) {
+		t.Fatalf("before the move the link holds %q", name)
+	}
+	project, _, err := tree(t, db).Resolve("", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, e, propose(t, e, "Add archive", environment(project.ID, "archive")))
+	var archive string
+	for _, p := range tree(t, db).Projects {
+		for _, en := range p.Environments {
+			if en.Name == "archive" {
+				archive = en.ID
+			}
+		}
+	}
+	// With web on srv_B, away from db, db can't move: its pinned address is
+	// data's, and it has none in archive until it runs there. The move is held
+	// back by web, whose placement is a step away (the re-check's R2, the third
+	// check's C9). So is a move of admin, beside db in data, which takes db
+	// along with it (C1).
+	apply(t, e, propose(t, e, "Run admin beside db, linked to it", named("admin", dataEnv, "admin:1", "srv_A"),
+		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: dataEnv, Name: "ADMIN_DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
+		Edit{Ref: resource.Ref{Kind: link.Kind, Scope: dataEnv, Name: "admin-db"}, Spec: &resourcev1.Link{
+			Label: "Database", Service: "db", Engine: engine,
+			Accepts: []*resourcev1.LinkAccept{{Engine: engine}},
+			Sets:    []*resourcev1.LinkSet{{Name: "ADMIN_DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}},
+		}},
+	))
+	admin := webSpecOf(t, e, db, dataEnv, "admin")
+	admin.Variables = map[string]string{"ADMIN_DB_HOST": "ADMIN_DB_HOST"}
+	apply(t, e, propose(t, e, "admin reads its link", Edit{Ref: resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "admin"}, Spec: admin}))
+	held := func(to string) string {
+		return "web on srv_B reads db over the private network, and moving db to " + to + " gives it a new address, which web can't reach from srv_B. Run web beside db first, then move db"
+	}
+	for _, c := range []struct {
+		moving []string
+		to     string
+	}{
+		{[]string{"db"}, archive},
+		{[]string{"admin"}, archive},
+		// Into web's own environment too (the fourth check's D5).
+		{[]string{"db"}, env},
+	} {
+		edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: c.to, Services: c.moving})
+		if err != nil {
+			t.Fatalf("moving %v: %v", c.moving, err)
+		}
+		if c.moving[0] == "admin" && !slices.Contains(report.Moves, resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "db"}) {
+			t.Fatalf("moving admin doesn't take db along: %+v", report.Moves)
+		}
+		to := "archive"
+		if c.to == env {
+			to = "production"
+		}
+		if len(edits) != 0 || len(report.Blocks) != 1 || report.Blocks[0].Why != held(to) ||
+			report.Blocks[0].Ref != (resource.Ref{Kind: serviceKind, Scope: env, Name: "web"}) {
+			t.Errorf("moving %v to %s with web apart: %d edits, %+v", c.moving, to, len(edits), report.Blocks)
+		}
+	}
+	// With web beside db, admin moves, taking db along, and the link takes
+	// archive's private name.
+	beside := linkedWeb(env, 1)
+	beside.Spec = webSpec(t, e, db, env)
+	beside.Spec.(*resourcev1.Service).Placement = nil
+	beside.SetsPlacement, beside.Servers = true, []string{"srv_A"}
+	apply(t, e, propose(t, e, "Run web beside db", beside))
+	edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: archive, Services: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Blocks) > 0 {
+		t.Fatalf("blocked: %+v", report.Blocks)
+	}
+	apply(t, e, propose(t, e, "Move admin", edits...))
+	private := mesh.LinkedDNSName("db", "archive", projectName)
+	if name, host, address := valuesOf(t, db, env); name != private || host != private || address != private+":5432" {
+		t.Errorf("after the move the link holds %q with %q and %q", name, host, address)
+	}
+	// Its pin was data's, so it takes an address in archive.
+	_ = db.View(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(serviceKind), archive, "db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := e.decode(t.Context(), tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pin := msg.(*resourcev1.Service).GetApp().GetPostgresPrimaryAddress(); pin != "" {
+			t.Errorf("db in archive keeps data's pin %s", pin)
+		}
+		return nil
+	})
+	if nw, on := networkOf(t, db, env); nw == nil || !slices.Equal(on, []string{"srv_A"}) ||
+		nw.GetMembers()[0].GetEnvironment() != archive || nw.GetMembers()[0].GetAlias() != private {
+		t.Errorf("the link network after the move: %v on %v", nw, on)
+	}
+	// The database reports a new address after it starts in archive. The
+	// private name already points there, and the scale must pin that address.
+	const newAddress = "10.112.16.21"
+	e.SetMeshAddress(func(server, env, service string) string {
+		if server == "srv_A" && env == archive && service == "db" {
+			return newAddress
+		}
+		return ""
+	})
+	p := propose(t, e, "Run web on 2 again", linkedWeb(env, 2))
+	dbRef := resource.Ref{Kind: serviceKind, Scope: archive, Name: "db"}
+	if !plans(p, dbRef) || noteOf(p, "link_apart_again") == "" {
+		t.Fatalf("the scale doesn't pin db or say why: %+v", p.Notes)
+	}
+	st := p.step("srv_B", linkedWeb(env, 2).Ref)
+	if st == nil || !slices.Equal(st.PortPaths, []string{env + "/db"}) {
+		t.Fatalf("the new replica doesn't wait for its link: %+v", st)
+	}
+	apply(t, e, p)
+	if got := webSpecOf(t, e, db, archive, "db").GetApp().GetPostgresPrimaryAddress(); got != newAddress {
+		t.Fatalf("the scale pinned %q, want %s", got, newAddress)
+	}
+}
+
+func TestSliceTwoURLHosts(t *testing.T) {
+	for _, tc := range []struct{ url, host string }{
+		{"mysql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:3306/${DB_NAME}", "DB_HOST"},
+		{"${DB_USER}:${DB_PASSWORD}@tcp(${DB_HOST}:3306)/${DB_NAME}", "DB_HOST"},
+		{"mongodb://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:27017/${DB_NAME}", "DB_HOST"},
+		{"mongodb+srv://${DB_USER}:${DB_PASSWORD}@${DB_HOST}/${DB_NAME}", "DB_HOST"},
+		{"http://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:8123/${DB_NAME}", "DB_HOST"},
+		{"clickhouse://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:9000/${DB_NAME}", "DB_HOST"},
+		{"host='${DB_HOST}' port=3306 dbname=${DB_NAME} user=${DB_USER}", "DB_HOST"},
+		{"Server=${DB_HOST};Database=${DB_NAME};User Id=${DB_USER}", "DB_HOST"},
+		{"Data Source=${DB_HOST};Initial Catalog=${DB_NAME};User Id=${DB_USER}", "DB_HOST"},
+		{"pgsql:host=${DB_HOST};dbname=${DB_NAME}", "DB_HOST"},
+		{"mysql:host=${DB_HOST};dbname=${DB_NAME}", "DB_HOST"},
+		{"mysql://${DB_HOST}/${DB_NAME}?server=${DB_NAME}", "DB_HOST"},
+		{"mysql:password='a host=${DB_PASSWORD}';host=${DB_HOST};dbname=${DB_NAME}", "DB_HOST"},
+		{"mysql:dbname=x host=${DB_NAME};host=${DB_HOST}", "DB_HOST"},
+		{"mysql:password='a;host=${DB_PASSWORD}';host=${DB_HOST}", "DB_HOST"},
+	} {
+		if got := hostNamesOf("", &resourcev1.ValueTemplate{Text: tc.url}); !slices.Equal(got, []string{tc.host}) {
+			t.Errorf("%q: got %v, want %s", tc.url, got, tc.host)
+		}
+	}
+	if got := hostNamesOf("", &resourcev1.ValueTemplate{Text: "mongodb://${USER}@${H1}:27017,[${H2}]:27018/${DB}"}); !slices.Equal(got, []string{"H1", "H2"}) {
+		t.Fatalf("MongoDB seed list: %v", got)
+	}
+	if got := hostNamesOf("", &resourcev1.ValueTemplate{Text: "mysql://db:3306/${DB_NAME}"}); len(got) > 0 {
+		t.Fatalf("literal host rewrote %v", got)
+	}
+}
+
+func TestAClickHouseAdministratorLinkAlreadyApartCanScaleAndRecover(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		for _, recovery := range []bool{false, true} {
+			e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.6, "srv_C": 0.4})
+			e.kinds = e.kinds.With(link.Type{})
+			e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+			e.SetMeshPeerPath(func(string, string) bool { return true })
+			e.SetSameEnvironmentPortChecks(func(string) bool { return false })
+			env := production(t, db)
+			data := named("db", env, "clickhouse:26.3", "srv_A")
+			web := linkedWeb(env, 2)
+			apply(t, e, propose(t, e, "Run web and ClickHouse", data, web,
+				Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &resourcev1.Variable{Value: "db.production.dockwell.internal"}},
+				Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_ADDRESS"}, Spec: &resourcev1.Variable{Value: "db.production.dockwell.internal:8123"}},
+			))
+			apply(t, e, propose(t, e, "Record the existing administrator link", Edit{
+				Ref: resource.Ref{Kind: linkKind, Scope: env, Name: "db"},
+				Spec: &resourcev1.Link{
+					Label: "Database", Service: "db", Engine: resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE,
+					PrivateName: "db.production.dockwell.internal",
+					Accepts:     []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE}},
+					Sets:        []*resourcev1.LinkSet{{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}},
+				},
+			}))
+			want := []string{"srv_A", "srv_B", "srv_C"}
+			e.SetMeshAddress(func(string, string, string) string { return "" })
+			refuseProposal(t, e, "Run web on 3 before db reports its address", ErrInvalid, "whose address srv_A hasn't reported yet", linkedWeb(env, 3))
+			e.SetMeshAddress(func(string, string, string) string { return "10.112.0.10" })
+			if recovery {
+				enable := true
+				lp, err := e.PlanLossPolicy(t.Context(), serviceID(t, db, web.Ref), "", &enable, 0, restoreBy())
+				if err != nil {
+					t.Fatal(err)
+				}
+				apply(t, e, lp)
+				f["srv_B"].online.Store(false)
+				now := time.Now()
+				useLossClock(e, f, map[string]time.Time{"srv_B": now.Add(-10 * time.Minute)}, now)
+				for range 3 {
+					if err := e.checkFleetLoss(t.Context(), now.Add(-time.Hour)); err != nil {
+						t.Fatal(err)
+					}
+					e.Wait()
+				}
+				want = []string{"srv_A", "srv_C"}
+			} else {
+				p := propose(t, e, "Run web on 3", linkedWeb(env, 3))
+				if step := p.step("srv_C", web.Ref); step == nil || len(step.PortPaths) != 0 {
+					t.Fatalf("the legacy link should use the ordinary environment network: %+v", step)
+				}
+				if noteOf(p, "clickhouse_link_password") == "" {
+					t.Fatal("placing another reader away must repeat the ClickHouse password note")
+				}
+				apply(t, e, p)
+			}
+			if got := placedOn(t, db, web.Ref); !slices.Equal(got, want) {
+				t.Fatalf("web is on %v, want %v", got, want)
+			}
+		}
+	})
+}
+
+func TestMongoDBDiscoveryRefusesToPartAndCannotStrandAnExistingLink(t *testing.T) {
+	for _, knownFrom := range []string{"command", "reading"} {
+		t.Run(knownFrom, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				e, db, env, dataEnv, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_MONGODB, "10.112.16.10")
+				ref := resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "db"}
+				mongo := webSpecOf(t, e, db, dataEnv, "db")
+				mongo.GetApp().Command = []string{"mongod", "--replSet", "rs0"}
+				topology := Edit{Ref: ref, Spec: mongo}
+				if knownFrom == "command" {
+					apply(t, e, propose(t, e, "Enable discovery beside the reader", topology))
+				} else {
+					wrapped := proto.CloneOf(mongo)
+					wrapped.GetApp().Command = []string{"bash", "-c", "mongod --replSet rs0"}
+					apply(t, e, propose(t, e, "Start MongoDB through a shell", Edit{Ref: ref, Spec: wrapped}))
+					refuseProposal(t, e, "Scale before reading MongoDB", ErrInvalid, "MongoDB with unverified topology", linkedWeb(env, 2))
+					keepMongoTopology(t, db, ref, true, time.Now())
+				}
+				refuseProposal(t, e, "Scale the MongoDB reader", ErrInvalid, "MongoDB with service discovery", linkedWeb(env, 2))
+				direct := linkedWeb(env, 2)
+				direct.Spec.(*resourcev1.Service).Placement = nil
+				direct.Servers, direct.SetsPlacement = []string{"srv_A", "srv_B"}, true
+				refuseProposal(t, e, "Place the MongoDB reader", ErrInvalid, "uses MongoDB discovery", direct)
+
+				standalone := proto.CloneOf(mongo)
+				standalone.GetApp().Command = nil
+				apply(t, e, propose(t, e, "Use a standalone MongoDB", Edit{Ref: ref, Spec: standalone}))
+				if knownFrom == "reading" {
+					keepMongoTopology(t, db, ref, false, time.Now())
+				}
+				apply(t, e, propose(t, e, "Scale the MongoDB reader", linkedWeb(env, 2)))
+				refuseProposal(t, e, "Enable discovery while web is away", ErrInvalid, "Run web beside db or disconnect it before enabling discovery", topology)
+			})
+		})
+	}
+}
+
+func keepMongoTopology(t *testing.T, db *store.DB, ref resource.Ref, replicaSet bool, readAt time.Time) {
+	t.Helper()
+	if err := db.Update(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(ref.Kind), ref.Scope, ref.Name)
+		if err != nil {
+			return err
+		}
+		return tx.KeepMongoTopology(t.Context(), r.ID, store.MongoTopology{ReplicaSet: replicaSet, Revision: r.Revision, ReadAt: readAt})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheSliceTwoURLRewritesFollowOnlyTheirHosts(t *testing.T) {
+	for _, tc := range []struct {
+		engine         resourcev1.LinkEngine
+		template, text string
+	}{
+		{resourcev1.LinkEngine_LINK_ENGINE_MYSQL, "mysql:host={host};dbname={database}", "mysql:host=${DB_HOST};dbname=${DB_NAME}"},
+		{resourcev1.LinkEngine_LINK_ENGINE_MARIADB, "", "mysql:host=${DB_HOST};dbname=${DB_NAME}"},
+		{resourcev1.LinkEngine_LINK_ENGINE_MONGODB, "", "mongodb://${DB_USER}@${DB_HOST}/${DB_NAME}?authSource=${DB_NAME}"},
+		{resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE, "", "http://${DB_USER}@${DB_HOST}:8123/?database=${DB_NAME}"},
+	} {
+		t.Run(engineName(tc.engine), func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				e, db, env, dataEnv, project := acrossFleet(t, b, tc.engine, "10.112.16.10")
+				linkRef := resource.Ref{Kind: linkKind, Scope: env, Name: "db"}
+				l := &resourcev1.Link{}
+				if err := db.View(t.Context(), func(tx *store.Tx) error {
+					row, err := tx.GetResource(t.Context(), string(linkKind), env, "db")
+					if err != nil {
+						return err
+					}
+					return proto.Unmarshal(row.Spec, l)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				l.Sets = []*resourcev1.LinkSet{{Name: "DB_URL", Part: resourcev1.LinkPart_LINK_PART_URL, Template: tc.template}}
+				values := []Edit{urlWeb(env, 1), {Ref: linkRef, Spec: l}}
+				var names []*resourcev1.TemplateName
+				for _, name := range []string{"DB_HOST", "DB_NAME", "DB_USER"} {
+					values = append(values, Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: name}, Spec: &resourcev1.Variable{Value: "db"}})
+					if strings.Contains(tc.text, "${"+name+"}") {
+						names = append(names, &resourcev1.TemplateName{Name: name})
+					}
+				}
+				values = append(values, Edit{
+					Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_URL"},
+					Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{Source: &resourcev1.ValueFrom_Template{
+						Template: &resourcev1.ValueTemplate{Text: tc.text, Names: names},
+					}}},
+				})
+				apply(t, e, propose(t, e, "Read db through a URL", values...))
+				apply(t, e, propose(t, e, "Scale the URL reader", urlWeb(env, 2)))
+				for name, want := range map[string]string{"DB_HOST": mesh.LinkedDNSName("db", "data", project), "DB_NAME": "db", "DB_USER": "db"} {
+					if got := variableOf(t, db, env, name); got != want {
+						t.Errorf("%s is %q, want %q", name, got, want)
+					}
+				}
+				if pin := webSpecOf(t, e, db, dataEnv, "db").GetApp().GetPostgresPrimaryAddress(); pin == "" {
+					t.Error("the URL's database wasn't pinned")
+				}
+			})
+		})
+	}
+}
+
+func TestAnEnvironmentLinkOnlyNeedsItsReaderToCheckReach(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, db, env := databaseByURL(t, b, resourcev1.LinkEngine_LINK_ENGINE_MYSQL, "mysql:8.4", "", "mysql:host=${DB_HOST};dbname=${DB_NAME}")
+		e.SetPortPathSupport(func(string) bool { return false })
+		e.SetSameEnvironmentPortChecks(func(server string) bool { return server != "srv_B" })
+		e.SetMeshPeerPath(func(string, string) bool { return true })
+		direct := urlWeb(env, 2)
+		direct.Spec.(*resourcev1.Service).Placement = nil
+		direct.Servers, direct.SetsPlacement = []string{"srv_A", "srv_B"}, true
+		refuseProposal(t, e, "Place web on the outdated reader", ErrInvalid, "the agent on srv_B can't check whether web reaches postgres", direct)
+		e.SetSameEnvironmentPortChecks(func(server string) bool { return server == "srv_A" })
+		refuseProposal(t, e, "Scale web to an outdated reader", ErrInvalid, "the agent on srv_B can't check whether the app reaches it", urlWeb(env, 2))
+		e.SetSameEnvironmentPortChecks(func(server string) bool { return server != "srv_A" })
+		p := propose(t, e, "Scale web to a current reader", urlWeb(env, 2))
+		st := p.step("srv_B", direct.Ref)
+		if st == nil || !slices.Equal(st.PortPaths, []string{env + "/db"}) || noteOf(p, "port_path_wait") != "" ||
+			!strings.Contains(noteOf(p, "environment_link_wait"), "once DNS answers") {
+			t.Fatalf("the plan should wait for environment DNS, then check the link: %+v, %+v", st, p.Notes)
+		}
+		apply(t, e, p)
+		if pin := webSpecOf(t, e, db, env, "postgres").GetApp().GetPostgresPrimaryAddress(); pin != "10.112.16.10" {
+			t.Fatalf("the database was pinned at %q", pin)
+		}
+	})
+}
+
+func TestAMongoDatabaseMovedAwayNeedsOneReachableAddress(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, db, _, dataEnv, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_MONGODB, "10.112.16.10")
+		ref := resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "db"}
+		mongoLink := &resourcev1.Link{Engine: resourcev1.LinkEngine_LINK_ENGINE_MONGODB, Service: ref.Name}
+		svc := webSpecOf(t, e, db, dataEnv, "db")
+		for _, c := range []struct {
+			cmd      []string
+			observed bool
+			holds    bool
+		}{
+			{cmd: []string{"mongod", "--replSet=rs0"}, holds: true},
+			{cmd: []string{"bash", "-c", "mongod --replSet rs0"}, observed: true, holds: true},
+			{cmd: []string{"/usr/bin/mongos", "--config", "/etc/router.conf"}},
+		} {
+			svc.GetApp().Command = c.cmd
+			if c.observed {
+				keepMongoTopology(t, db, ref, true, time.Now())
+			}
+			if err := db.View(t.Context(), func(tx *store.Tx) error {
+				edits, err := e.pinForMove(t.Context(), tx, AppMove{To: "env_archive"}, []Edit{{Ref: ref, Spec: svc}}, mongoLink, ref, "db")
+				if c.holds {
+					if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "uses MongoDB discovery") {
+						t.Errorf("%v, live topology %t: %v", c.cmd, c.observed, err)
+					}
+				} else if err != nil || len(edits) != 0 {
+					t.Errorf("router move: %v %v", edits, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

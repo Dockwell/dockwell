@@ -643,6 +643,8 @@ message CatalogNeedOption {
   // it over the private network, nearest first (ADR 0134, which holds 680 to 689).
   // Empty for one on the app's server, and with one server.
   repeated CatalogNeedReach reach = 680;
+  // The container ports used by this database link, HTTP first for ClickHouse.
+  repeated uint32 database_ports = 681;
 }
 
 // CatalogNeedReach is how one of the app's servers reaches a database on another
@@ -719,6 +721,12 @@ enum CatalogDatabaseBlock {
   CATALOG_DATABASE_BLOCK_NOT_SERVING = 23;
   // A service of the app that reads the link runs on the server's own network.
   CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK = 24;
+  // A MongoDB topology that needs service discovery or more than one member.
+  CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY = 25;
+  // A MongoDB URI that requires DNS SRV records.
+  CATALOG_DATABASE_BLOCK_MONGODB_SRV = 26;
+  // The app cannot use the private hostname as a managed value.
+  CATALOG_DATABASE_BLOCK_LINK_ENDPOINT = 27;
 }
 
 // CatalogPart is one service an entry installs.

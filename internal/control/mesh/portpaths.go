@@ -17,6 +17,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/linkpaths"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -40,6 +41,13 @@ func (m *Manager) SetPortPaths(links PortLinks, supports PortSupport) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.portLinks, m.portSupport = links, supports
+}
+
+// SetSameEnvironmentPortChecks supplies the reader agent's probe capability.
+func (m *Manager) SetSameEnvironmentPortChecks(supports PortSupport) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sameEnvironmentPortChecks = supports
 }
 
 // readPortLinks reads the links across environments for this distribution, and
@@ -193,20 +201,25 @@ func (m *Manager) keptPortLinks(ctx context.Context) map[string]linkpaths.Link {
 // keep goes to neither end (the review's H4).
 func (m *Manager) keptByBoth(paths map[string][]*agentv1.MeshPortPath) map[string][]*agentv1.MeshPortPath {
 	m.mu.Lock()
-	supports := m.portSupport
+	supports, checks := m.portSupport, m.sameEnvironmentPortChecks
 	m.mu.Unlock()
-	if supports == nil {
-		return paths
-	}
 	out := map[string][]*agentv1.MeshPortPath{}
 	for server, list := range paths {
 		for _, p := range list {
-			if supports(p.GetAppServer()) && supports(p.GetDatabaseServer()) {
-				out[server] = append(out[server], p)
+			if !sameEnvironmentCheck(p) && supports != nil && (!supports(p.GetAppServer()) || !supports(p.GetDatabaseServer())) {
+				continue
 			}
+			if sameEnvironmentCheck(p) && checks != nil && !checks(p.GetAppServer()) {
+				continue
+			}
+			out[server] = append(out[server], p)
 		}
 	}
 	return out
+}
+
+func sameEnvironmentCheck(p *agentv1.MeshPortPath) bool {
+	return p.GetAppScope() != "" && p.GetAppScope() == p.GetDatabaseScope()
 }
 
 // databaseEndFirst holds each path back from its app's server until the
@@ -230,7 +243,7 @@ func (m *Manager) databaseEndFirst(paths map[string][]*agentv1.MeshPortPath) map
 	out := map[string][]*agentv1.MeshPortPath{}
 	for server, list := range paths {
 		for _, p := range list {
-			if p.GetAppServer() == server {
+			if p.GetAppServer() == server && !sameEnvironmentCheck(p) {
 				db, app := m.streams[p.GetDatabaseServer()], m.streams[server]
 				fresh := app == nil || app.last == nil
 				held := db != nil && holds(db.applied, p) || app != nil && (holds(app.last, p) || holds(app.applied, p)) || fresh && reported(server, p)
@@ -281,7 +294,7 @@ func (m *Manager) RTT(from, to string) (uint32, bool) {
 type Reach struct {
 	Link                   linkpaths.Link
 	AppServer, DBServer    string
-	RTTMicros              uint32
+	RTTMicros, ProblemPort uint32
 	Problem                v1.LinkReachProblem
 	Since                  time.Time
 	Readers                uint32
@@ -301,34 +314,58 @@ func (m *Manager) LinkReach() []Reach {
 			continue
 		}
 		db := l.DatabaseServers[0]
-		dbState := portState(m.reports[db], l.Key)
 		for _, server := range l.AppServers {
 			if server == db {
 				continue
 			}
-			r := Reach{Link: *l, AppServer: server, DBServer: db}
-			app := portState(m.reports[server], l.Key)
-			switch {
-			case l.Unreadable:
-				r.Problem, r.Checked = v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE, true
-			case m.portSupport != nil && (!m.portSupport(server) || !m.portSupport(db)):
-				r.Problem, r.AgentOutdated = v1.LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED, true
-			case dbState != nil && !dbState.GetOk() && dbState.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED:
-				r.Problem, r.Checked = v1.LinkReachProblem(dbState.GetProblem()), true
-				r.Since = time.Unix(dbState.GetSinceUnix(), 0)
-			case app != nil:
-				r.Checked, r.Readers = true, app.GetReaders()
-				r.Since = time.Unix(app.GetSinceUnix(), 0)
-				if app.GetOk() {
-					r.RTTMicros = app.GetRttMicros()
-				} else {
-					r.Problem = v1.LinkReachProblem(app.GetProblem())
-				}
-			}
+			r := m.linkPortReach(*l, server, 0)
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// linkPortReach combines the checks so a link is healthy only when all of its
+// ports work. A card row can ask about one port. The failing port is kept
+// for the linked app's row and alert. The caller holds m.mu.
+func (m *Manager) linkPortReach(l linkpaths.Link, server string, only uint32) Reach {
+	db := l.DatabaseServers[0]
+	r := Reach{Link: l, AppServer: server, DBServer: db}
+	if l.Unreadable {
+		r.Problem, r.Checked = v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE, true
+		return r
+	}
+	if !l.SameEnvironment() && m.portSupport != nil && (!m.portSupport(server) || !m.portSupport(db)) ||
+		l.SameEnvironment() && m.sameEnvironmentPortChecks != nil && !m.sameEnvironmentPortChecks(server) {
+		r.Problem, r.AgentOutdated = v1.LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED, true
+		return r
+	}
+	ports := l.Ports()
+	r.Checked = true
+	for i, key := range database.LinkPathKeys(l.Key, ports) {
+		if only != 0 && ports[i] != only {
+			continue
+		}
+		state := portState(m.reports[server], key)
+		if !l.SameEnvironment() {
+			if bound := portState(m.reports[db], key); !bound.GetOk() && bound.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED {
+				state = bound
+			}
+		}
+		r.Readers = max(r.Readers, state.GetReaders())
+		switch {
+		case state.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED:
+			r.Problem = v1.LinkReachProblem(state.GetProblem())
+			r.ProblemPort, r.Checked, r.RTTMicros = ports[i], true, 0
+			r.Since = time.Unix(state.GetSinceUnix(), 0)
+			return r
+		case state.GetOk():
+			r.RTTMicros = max(r.RTTMicros, state.GetRttMicros())
+		default:
+			r.Checked = false
+		}
+	}
+	return r
 }
 
 func portState(report *agentv1.MeshReport, key string) *agentv1.MeshPortPathState {
@@ -344,15 +381,12 @@ func portState(report *agentv1.MeshReport, key string) *agentv1.MeshPortPathStat
 // network card: which app, in which environment, on which server, reaches which
 // database on which port, with its readers' state.
 func (m *Manager) portPathStatus(s *snapshot, server string) []*v1.ServerMeshPortPath {
-	reach := map[string]Reach{}
-	all := m.LinkReach()
-	for i := range all {
-		reach[all[i].Link.Key+"\x00"+all[i].AppServer] = all[i]
-	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var out []*v1.ServerMeshPortPath
 	for k := range s.portLinks {
 		l := &s.portLinks[k]
-		if !l.Carried() && (!l.Unreadable || !l.Across()) {
+		if l.SameEnvironment() || !l.Carried() && (!l.Unreadable || !l.Across()) {
 			continue
 		}
 		db := l.DatabaseServers[0]
@@ -361,17 +395,18 @@ func (m *Manager) portPathStatus(s *snapshot, server string) []*v1.ServerMeshPor
 				continue
 			}
 			appName, dbName := s.names[l.AppEnvironment], s.names[l.DatabaseEnvironment]
-			row := &v1.ServerMeshPortPath{
-				App: firstOr(l.Readers), AppProject: appName.project, AppEnvironment: appName.environment,
-				AppServerId: app, AppServer: s.server(app).GetName(),
-				Database: l.DatabaseService, DatabaseProject: dbName.project, DatabaseEnvironment: dbName.environment,
-				DatabaseServerId: db, DatabaseServer: s.server(db).GetName(), Port: l.Port, Link: l.Name,
-				AppId: firstOr(l.ReaderIDs), DatabaseId: l.DatabaseID,
-			}
-			if r, ok := reach[l.Key+"\x00"+app]; ok {
+			for _, port := range l.Ports() {
+				row := &v1.ServerMeshPortPath{
+					App: firstOr(l.Readers), AppProject: appName.project, AppEnvironment: appName.environment,
+					AppServerId: app, AppServer: s.server(app).GetName(),
+					Database: l.DatabaseService, DatabaseProject: dbName.project, DatabaseEnvironment: dbName.environment,
+					DatabaseServerId: db, DatabaseServer: s.server(db).GetName(), Port: port, Link: l.Name,
+					AppId: firstOr(l.ReaderIDs), DatabaseId: l.DatabaseID, Engine: v1.DatabaseEngine(l.Engine),
+				}
+				r := m.linkPortReach(*l, app, port)
 				row.Readers, row.RttMicros, row.Problem = r.Readers, r.RTTMicros, r.Problem
+				out = append(out, row)
 			}
-			out = append(out, row)
 		}
 	}
 	return out
@@ -388,7 +423,8 @@ func firstOr(names []string) string {
 func linkReachRow(r *Reach, name func(string) string) *v1.LinkReach {
 	row := &v1.LinkReach{
 		ServerId: r.AppServer, Server: name(r.AppServer), DatabaseServerId: r.DBServer, DatabaseServer: name(r.DBServer),
-		RttMicros: r.RTTMicros, Problem: r.Problem,
+		RttMicros: r.RTTMicros, Problem: r.Problem, ProblemPort: r.ProblemPort,
+		Engine: v1.DatabaseEngine(r.Link.Engine), Ports: r.Link.Ports(),
 	}
 	if !r.Since.IsZero() {
 		row.Since = timestamppb.New(r.Since)

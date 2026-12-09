@@ -169,8 +169,8 @@ type placed struct {
 }
 
 // ListDatabases returns every database.
-func (h *Handler) ListDatabases(ctx context.Context, _ *connect.Request[dockwellv1.ListDatabasesRequest]) (*connect.Response[dockwellv1.ListDatabasesResponse], error) {
-	list, err := h.list(ctx)
+func (h *Handler) ListDatabases(ctx context.Context, req *connect.Request[dockwellv1.ListDatabasesRequest]) (*connect.Response[dockwellv1.ListDatabasesResponse], error) {
+	list, err := h.listWith(ctx, req.Msg.GetLinkTargets())
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
@@ -785,6 +785,14 @@ func notFound(named string) error {
 
 // list reads every service that runs a database, by name, with where each runs.
 func (h *Handler) list(ctx context.Context) ([]*placed, error) {
+	return h.listWith(ctx, false)
+}
+
+func (h *Handler) listWith(ctx context.Context, linkTargets bool) ([]*placed, error) {
+	recognise := database.FromSpec
+	if linkTargets {
+		recognise = database.ForLink
+	}
 	var out []*placed
 	err := h.db.View(ctx, func(tx *store.Tx) error {
 		services, err := tx.ListKind(ctx, string(service.Kind))
@@ -865,7 +873,7 @@ func (h *Handler) list(ctx context.Context) ([]*placed, error) {
 			if !ok {
 				continue
 			}
-			f, ok := database.FromSpec(svc)
+			f, ok := recognise(svc)
 			if !ok {
 				continue
 			}
@@ -1466,8 +1474,7 @@ func (h *Handler) ask(ctx context.Context, server store.Server, dbs []*placed) [
 	}
 	// A reader that left took the answer with it.
 	keep = keep && ctx.Err() == nil
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	topologies := map[string]store.MongoTopology{}
 	for i, p := range dbs {
 		r := &dockwellv1.DatabaseReading{Unread: why}
 		if why == "" {
@@ -1475,6 +1482,27 @@ func (h *Handler) ask(ctx context.Context, server store.Server, dbs []*placed) [
 		}
 		r.ServerId, r.ServerName, r.ReadTime = server.ID, server.Name, timestamppb.New(at)
 		out[i] = r
+		if keep && p.db.GetEngine() == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && r.GetUnread() == "" {
+			topologies[p.db.GetId()] = store.MongoTopology{ReplicaSet: r.GetReplicaSet() != "", Revision: p.revision, ReadAt: at}
+		}
+	}
+	if len(topologies) > 0 {
+		err := h.db.Update(ctx, func(tx *store.Tx) error {
+			for service, topology := range topologies {
+				if err := tx.KeepMongoTopology(ctx, service, topology); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil && h.logger != nil {
+			h.logger.WarnContext(ctx, "can't keep the MongoDB topology reading", "error", err)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, p := range dbs {
+		r := out[i]
 		if fcv := r.GetFeatureCompatibility(); fcv != "" {
 			h.features[p.db.GetId()] = fcv
 		}
