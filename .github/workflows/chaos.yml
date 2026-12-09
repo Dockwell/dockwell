@@ -40,6 +40,9 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.pick.outputs.run == 'true'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

@@ -101,6 +101,9 @@ jobs:
           # No cache: the job runs catalog images as root, which could write Go's cache
           # for every later proof to build from (#726's slice 2 review, M5).
           cache: false
+      # A Dockwell commit pinned from before #1139 has no such script.
+      - name: Go modules, tried again if the proxy breaks off
+        run: if [ -x dockwell/scripts/go-mod-download.sh ]; then dockwell/scripts/go-mod-download.sh; fi
       - name: Docker
         run: docker version
       - name: SFTP client
@@ -172,6 +175,9 @@ jobs:
           # No cache: the job runs catalog images as root, which could write Go's cache
           # for every later proof to build from (#726's slice 2 review, M5).
           cache: false
+      # A Dockwell commit pinned from before #1139 has no such script.
+      - name: Go modules, tried again if the proxy breaks off
+        run: if [ -x dockwell/scripts/go-mod-download.sh ]; then dockwell/scripts/go-mod-download.sh; fi
       - name: Prove the entries on arm64
         env:
           AT: ${{ steps.catalog.outputs.ref }}
