@@ -124,7 +124,7 @@ export async function databasesFlow(page: Page, { origin, step, shoot, catalogDi
     "databases: external access lets in only the addresses listed, says it's unencrypted, and has the tunnel a step away",
   );
   const external = page.getByRole("region", { name: "External access" });
-  await external.getByText(/^Off\. Only apps on .+ reach it$/).waitFor();
+  await external.getByText("Off. Private connections still work", { exact: true }).waitFor();
   await external.getByRole("switch", { name: "Let addresses in" }).click();
   const allow = external.getByRole("textbox", { name: "Allow from" });
   await allow.fill("");
