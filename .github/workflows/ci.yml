@@ -239,10 +239,10 @@ jobs:
         run: |
           docker version
           docker compose version
-      - name: WireGuard mesh on Docker
+      - name: Prepare WireGuard tests on Docker
+        id: mesh_fixture
         if: steps.pick.outputs.run == 'true'
         run: |
-          set -o pipefail
           sudo modprobe wireguard || true
           sudo modprobe sch_netem
           sudo modprobe nfnetlink_hook || true
@@ -256,6 +256,25 @@ jobs:
           docker pull busybox:1.37
           docker pull docker:28.2.2-dind
           go test -race -c -o "$RUNNER_TEMP/mesh.test" ./internal/agent/mesh
+      # Keep the cache proof available when an unrelated mesh test fails.
+      - name: Redis and Valkey links on Docker
+        if: steps.pick.outputs.run == 'true'
+        run: |
+          set -o pipefail
+          # ADR 0134 slice 3: the catalog's Redis and Valkey with scoped ACL users.
+          sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
+            -test.v -test.timeout=15m -test.run '^TestALinkReaches(Redis|Valkey)OnAnotherServerOnRealDocker$' | tee "$RUNNER_TEMP/mesh-caches.out"
+          for name in TestALinkReachesRedisOnAnotherServerOnRealDocker TestALinkReachesValkeyOnAnotherServerOnRealDocker; do
+            grep -q "^--- PASS: $name " "$RUNNER_TEMP/mesh-caches.out"
+            for phase in a_reader_signs_in_by_the_private_name a_non-reader_neither_finds_nor_reaches_it the_first_connection_of_a_new_reader_gets_through \
+              the_reader_keeps_to_its_key_prefix rotation_ends_the_session_and_refuses_the_old_password the_ACL_user_returns_after_a_restart the_check_reaches_each_port_from_the_reader; do
+              grep -q "^[[:space:]]*--- PASS: $name/$phase " "$RUNNER_TEMP/mesh-caches.out"
+            done
+          done
+      - name: WireGuard mesh on Docker
+        if: ${{ !cancelled() && steps.pick.outputs.run == 'true' && steps.mesh_fixture.outcome == 'success' }}
+        run: |
+          set -o pipefail
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
             -test.v -test.timeout=1m -test.run '^TestMeshBPFGuardOnRealKernel$' | tee "$RUNNER_TEMP/mesh-bpf.out"
           grep -q '^--- PASS: TestMeshBPFGuardOnRealKernel ' "$RUNNER_TEMP/mesh-bpf.out"
@@ -345,16 +364,6 @@ jobs:
           grep -q '^--- PASS: TestALinkReachesMySQLInOneEnvironmentOnRealDocker ' "$RUNNER_TEMP/mesh-databases.out"
           for phase in a_reader_signs_in_by_the_private_name the_ordinary_environment_network_also_reaches_the_database the_check_reaches_each_port_from_the_reader; do
             grep -q "^[[:space:]]*--- PASS: TestALinkReachesMySQLInOneEnvironmentOnRealDocker/$phase " "$RUNNER_TEMP/mesh-databases.out"
-          done
-          # ADR 0134 slice 3: the catalog's Redis and Valkey with scoped ACL users.
-          sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
-            -test.v -test.timeout=15m -test.run '^TestALinkReaches(Redis|Valkey)OnAnotherServerOnRealDocker$' | tee "$RUNNER_TEMP/mesh-caches.out"
-          for name in TestALinkReachesRedisOnAnotherServerOnRealDocker TestALinkReachesValkeyOnAnotherServerOnRealDocker; do
-            grep -q "^--- PASS: $name " "$RUNNER_TEMP/mesh-caches.out"
-            for phase in a_reader_signs_in_by_the_private_name a_non-reader_neither_finds_nor_reaches_it the_first_connection_of_a_new_reader_gets_through \
-              the_reader_keeps_to_its_key_prefix rotation_ends_the_session_and_refuses_the_old_password the_ACL_user_returns_after_a_restart the_check_reaches_each_port_from_the_reader; do
-              grep -q "^[[:space:]]*--- PASS: $name/$phase " "$RUNNER_TEMP/mesh-caches.out"
-            done
           done
           # ADR 0134's proof: the bridge's prerouting hook sees what a container
           # sends to its bridge's own address, a mark set there reaches the forward
