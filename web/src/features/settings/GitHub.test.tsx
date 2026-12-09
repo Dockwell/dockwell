@@ -635,7 +635,7 @@ describe("Back from GitHub", () => {
             connection: "old-gitlab",
             action: "remove",
             serviceId: "svc_removed",
-            serviceName: "Removed app",
+            serviceName: "billing",
             serviceRemoved: true,
           },
           {
@@ -672,8 +672,8 @@ describe("Back from GitHub", () => {
     expect(review.getByText("other/remove")).toBeVisible();
     expect(review.getByText("Connection old-gitlab")).toBeVisible();
     expect(review.getByText("Remove the webhook from GitLab.")).toBeVisible();
-    expect(review.getByText("Removed app")).toBeVisible();
-    expect(review.queryByRole("link", { name: "Removed app" })).toBeNull();
+    expect(review.getByText("billing, removed")).toBeVisible();
+    expect(review.queryByRole("link", { name: /billing/ })).toBeNull();
     expect(review.getByText(/replaces the secret on the one already there/)).toHaveTextContent(
       "A control plane still using the old secret will stop accepting pushes.",
     );
