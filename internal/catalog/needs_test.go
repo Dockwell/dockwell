@@ -1290,7 +1290,7 @@ func TestAValkeyPinnedApartBeforeItsCatalogEntryIsFound(t *testing.T) {
 
 // A PostgreSQL on another server than the app's is a way where its across check
 // says the app's server reaches it, holding its private name, and greyed with the
-// check's why where it can't (ADR 0134). Another engine there stays OTHER_SERVER.
+// check's why where it can't (ADR 0134).
 func TestASharedServerOnAnotherServer(t *testing.T) {
 	e := fromAnotherStore(t)
 	e.Needs[0].Accepts = []*catalogv1.NeedAccept{{Engine: catalogv1.Engine_ENGINE_POSTGRESQL}, {Engine: catalogv1.Engine_ENGINE_MARIADB}}
@@ -1323,8 +1323,8 @@ func TestASharedServerOnAnotherServer(t *testing.T) {
 	if w := byChoice[blocked.Choice()]; w.DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PRIVATE_PATH || w.Why != "web-1 has no working path to vps-2, so Blog can't reach down-db" {
 		t.Fatalf("one with no working path: %+v", w)
 	}
-	if w := byChoice[maria.Choice()]; w.DatabaseBlock != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER {
-		t.Fatalf("a MariaDB on another server: %+v", w)
+	if w := byChoice[maria.Choice()]; w.Why != "" || w.PrivateName == "" || len(w.Reach) != 1 {
+		t.Fatalf("a reachable MariaDB on another server: %+v", w)
 	}
 	met, err := catalog.Meet(e, map[string][]catalog.Way{"db": ways}, map[string]string{"db": pg.Choice()}, nil)
 	if err != nil {

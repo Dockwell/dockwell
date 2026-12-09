@@ -114,3 +114,27 @@ func TestALinkThatCantBeReadIsSkipped(t *testing.T) {
 		})
 	})
 }
+
+func TestClickHouseUsesBothPortsAcrossServers(t *testing.T) {
+	link := Link{
+		Key: "env_APP/db", Engine: resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE,
+		AppEnvironment: "env_APP", Readers: []string{"app"}, AppServers: []string{"srv_APP"},
+		DatabaseEnvironment: "env_DB", DatabaseService: "db", DatabaseServers: []string{"srv_DB"},
+		Address: "10.112.16.4", Port: 8123, NativePort: 9000,
+	}
+	networks := map[string][]*agentv1.MeshNetwork{"srv_APP": {{Scope: "env_APP", Subnet: "10.112.0.0/24"}}}
+	for _, same := range []bool{false, true} {
+		if same {
+			link.DatabaseEnvironment = link.AppEnvironment
+		}
+		got := Paths([]Link{link}, networks)
+		app, db := got["srv_APP"], got["srv_DB"]
+		if len(app) != 2 || app[0].GetPort() != 8123 || app[1].GetPort() != 9000 ||
+			app[0].GetKey() != link.Key || app[1].GetKey() != link.Key+":9000" {
+			t.Fatalf("app policy (same environment %v): %v", same, app)
+		}
+		if same && len(db) != 0 || !same && len(db) != 2 {
+			t.Fatalf("database policy (same environment %v): %v", same, db)
+		}
+	}
+}

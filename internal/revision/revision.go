@@ -170,7 +170,8 @@ type Engine struct {
 	meshAddress func(server, env, service string) string
 	// keepsPortPaths says a server's agent keeps port paths (Hello.port_paths, ADR
 	// 0134); nil reads as every agent does.
-	keepsPortPaths func(server string) bool
+	keepsPortPaths            func(server string) bool
+	sameEnvironmentPortChecks func(server string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -7886,6 +7887,15 @@ func (e *Engine) SetPortPathSupport(fn func(server string) bool) { e.keepsPortPa
 // keepsPaths says a server's agent keeps port paths.
 func (e *Engine) keepsPaths(server string) bool {
 	return e.keepsPortPaths == nil || e.keepsPortPaths(server)
+}
+
+// SetSameEnvironmentPortChecks supplies support for reader checks on an environment's own network.
+func (e *Engine) SetSameEnvironmentPortChecks(fn func(server string) bool) {
+	e.sameEnvironmentPortChecks = fn
+}
+
+func (e *Engine) checksPortsInEnvironment(server string) bool {
+	return e.sameEnvironmentPortChecks == nil || e.sameEnvironmentPortChecks(server)
 }
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.

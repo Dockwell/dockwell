@@ -22,6 +22,7 @@ import {
   useDatabases,
 } from "../databases/useDatabases";
 import { useFleetView } from "../servers/useFleet";
+import { RefLink } from "../shell/RefLink";
 import { useAllVariables } from "../variables/VariablesPage";
 import { environmentOf, nameOf } from "./app";
 import {
@@ -98,7 +99,11 @@ export function ConnectDatabaseSheet({
   const replicas = replicaRows.data?.replicas.filter((r) => r.state === "streaming") ?? [];
   const [readFrom, setReadFrom] = useState("");
   const cache = isReplicaCache(server?.engine);
-  const needsReplica = cache || (server !== undefined && !databaseRunsBeside(server, serversOf(service)));
+  const remote = server !== undefined && !databaseRunsBeside(server, serversOf(service));
+  const needsReplica = cache;
+  const mongo = server?.engine === DatabaseEngine.MONGODB;
+  const replicaSet = mongo && remote && server.readings.some((r) => r.replicaSet);
+  const remoteServer = remote && server && firstReading(server);
   const readReplica = replicas.find((r) => r.serverId === readFrom) ?? (needsReplica ? replicas[0] : undefined);
   const has = holds(server);
   const clickHouse = server?.engine === DatabaseEngine.CLICKHOUSE;
@@ -107,13 +112,14 @@ export function ConnectDatabaseSheet({
       server.readings.every((r) => r.clickhousePasswordVerified && !r.checksNoOne && !r.unread),
   );
   const [wantsAdministrator, setAdministrator] = useState(false);
-  const administrator = wantsAdministrator || (clickHouse && !hasAdminPassword);
+  const administrator = !remote && (wantsAdministrator || (clickHouse && !hasAdminPassword));
   const dedicated = clickHouse && !administrator;
   const accounts = dedicated ? (readOf(firstReading(server))?.users ?? []).filter((u) => u.resourceId) : [];
-  const availableDatabases = dedicated ? accounts.flatMap((u) => u.databases) : has.databases;
+  const availableDatabases = mongo ? [] : dedicated ? accounts.flatMap((u) => u.databases) : has.databases;
   const [pickedDatabase, setDatabase] = useState(preset?.database ?? NEW);
-  const database =
-    clickHouse && !availableDatabases.includes(pickedDatabase)
+  const database = mongo
+    ? NEW
+    : clickHouse && !availableDatabases.includes(pickedDatabase)
       ? !dedicated && availableDatabases.includes("default")
         ? "default"
         : dedicated
@@ -172,7 +178,14 @@ export function ConnectDatabaseSheet({
 
   const ask = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy || !server || !setsAny || (needsReplica && !readReplica) || (clickHouse && administrator && !database))
+    if (
+      busy ||
+      !server ||
+      !setsAny ||
+      replicaSet ||
+      (needsReplica && !readReplica) ||
+      (clickHouse && (administrator ? !database : !hasAdminPassword))
+    )
       return;
     setBusy(true);
     setErrors({});
@@ -215,6 +228,9 @@ export function ConnectDatabaseSheet({
       const reason = reasonOf(err);
       const at = reason.slice("invalid_".length);
       if (reason.startsWith("invalid_") && FIELDS.includes(at as Field)) setErrors({ [at as Field]: sentence(err) });
+      else if (reason === "mongodb_topology") setFailure(t`Choose a standalone MongoDB for a link across servers`);
+      else if (reason === "mongodb_srv")
+        setFailure(t`Use a mongodb:// URL with a host and port, or choose a database beside the app`);
       else setFailure(sentence(err));
     }
     setBusy(false);
@@ -243,7 +259,13 @@ export function ConnectDatabaseSheet({
             variant="primary"
             size={phone ? "lg" : "md"}
             loading={busy}
-            disabled={!server || !setsAny || refused || (clickHouse && administrator && !database)}
+            disabled={
+              !server ||
+              !setsAny ||
+              refused ||
+              Boolean(replicaSet) ||
+              (clickHouse && (administrator ? !database : !hasAdminPassword))
+            }
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void ask()}
           >
@@ -271,7 +293,7 @@ export function ConnectDatabaseSheet({
               </Link>
             }
           >
-            <Trans>It connects to a PostgreSQL, MySQL, MariaDB or ClickHouse that runs where it does.</Trans>
+            <Trans>It connects to PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse managed by Dockwell.</Trans>
           </Callout>
         ) : null}
         {server ? (
@@ -299,6 +321,29 @@ export function ConnectDatabaseSheet({
                 setErrors({});
               }}
             />
+            {remoteServer ? (
+              <p className="settings-meta">
+                <Trans>
+                  On{" "}
+                  <RefLink kind="server" id={remoteServer.serverId} look="plain">
+                    {remoteServer.serverName}
+                  </RefLink>
+                </Trans>
+                {" · "}
+                {clickHouse ? (
+                  <Trans>
+                    HTTP port {server.httpPort} · Native port {server.port}
+                  </Trans>
+                ) : (
+                  <Trans>Port {server.port}</Trans>
+                )}
+              </p>
+            ) : null}
+            {replicaSet ? (
+              <Callout tone="warning" title={t`MongoDB uses a replica set`}>
+                <Trans>Choose a standalone MongoDB for a link across servers</Trans>
+              </Callout>
+            ) : null}
             {replicas.length ? (
               <SelectField
                 label={t`Reads from`}
@@ -317,7 +362,7 @@ export function ConnectDatabaseSheet({
                 value={administrator ? "administrator" : "app"}
                 options={[
                   { value: "app", label: t`User for this app`, disabled: !hasAdminPassword },
-                  { value: "administrator", label: t`Database administrator` },
+                  { value: "administrator", label: t`Database administrator`, disabled: remote },
                 ]}
                 onChange={(event) => {
                   setAdministrator(event.target.value === "administrator");

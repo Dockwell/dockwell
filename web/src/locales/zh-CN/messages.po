@@ -6432,6 +6432,9 @@ msgstr "应用计划时检查"
 msgid "Checking it signs in"
 msgstr "正在检查能否登录"
 
+msgid "Choose a standalone MongoDB for a link across servers"
+msgstr "跨服务器连接请选择独立运行的 MongoDB"
+
 msgid "Choose again"
 msgstr "重新选择"
 
@@ -6457,14 +6460,19 @@ msgstr "数据库服务器"
 msgid "HTTP port"
 msgstr "HTTP 端口"
 
+#. placeholder {0}: server.httpPort
+#. placeholder {1}: server.port
+msgid "HTTP port {0} · Native port {1}"
+msgstr "HTTP 端口 {0} · 原生协议端口 {1}"
+
 msgid "Host"
 msgstr "主机"
 
 msgid "Host and port"
 msgstr "主机和端口"
 
-msgid "It connects to a PostgreSQL, MySQL, MariaDB or ClickHouse that runs where it does."
-msgstr "可连接到与应用运行在同一服务器上的 PostgreSQL、MySQL、MariaDB 或 ClickHouse。"
+msgid "It connects to PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse managed by Dockwell."
+msgstr "可连接由 Dockwell 管理的 PostgreSQL、MySQL、MariaDB、MongoDB 或 ClickHouse。"
 
 msgid "Its data stays where it is"
 msgstr "其数据保留在原处"
@@ -6477,6 +6485,9 @@ msgstr "其值来自链接，并随数据库变化"
 
 msgid "Key prefix"
 msgstr "键前缀"
+
+msgid "MongoDB uses a replica set"
+msgstr "MongoDB 使用副本集"
 
 msgid "Native port"
 msgstr "原生协议端口"
@@ -6494,11 +6505,20 @@ msgstr "没有正在复制的副本"
 msgid "Not set"
 msgstr "未设置"
 
+#. placeholder {0}: placement.names
+#. placeholder {0}: remoteServer.serverName
+msgid "On <0>{0}</0>"
+msgstr "位于 <0>{0}</0>"
+
 msgid "Open Databases"
 msgstr "打开数据库"
 
 msgid "Pick a secret"
 msgstr "选择一个密钥"
+
+#. placeholder {0}: server.port
+msgid "Port {0}"
+msgstr "端口 {0}"
 
 msgid "Primary"
 msgstr "主库"
@@ -6527,6 +6547,9 @@ msgstr "此应用的只读连接需要一个正在复制的副本。"
 
 msgid "This connection is read-only"
 msgstr "此连接为只读"
+
+msgid "Use a mongodb:// URL with a host and port, or choose a database beside the app"
+msgstr "请使用带主机名和端口的 mongodb:// URL，或选择与应用同一服务器上的数据库"
 
 msgid "Use a new database"
 msgstr "使用新数据库"
@@ -6807,10 +6830,6 @@ msgstr "无服务器"
 
 msgid "No server runs this any more: remove it, or place it on a server."
 msgstr "已没有服务器运行它：请移除它，或将它放到一台服务器上。"
-
-#. placeholder {0}: placement.names
-msgid "On <0>{0}</0>"
-msgstr "位于 <0>{0}</0>"
 
 msgid "Plain HTTP"
 msgstr "明文 HTTP"
@@ -12005,6 +12024,9 @@ msgstr "此数据库没有访问控制，应用可访问彼此的数据"
 msgid "Server updates"
 msgstr "服务器更新"
 
+msgid "Set a host, address or URL with a managed host before connecting across servers"
+msgstr "跨服务器连接前，请设置主机、地址或使用受管理主机名的 URL"
+
 msgid "Set my own"
 msgstr "自己设置"
 
@@ -12032,6 +12054,11 @@ msgstr "显示 {label}"
 
 msgid "Such as 512M or 2G."
 msgstr "例如 512M 或 2G。"
+
+#. placeholder {0}: option.databasePorts.join(", ")
+#. placeholder {0}: r.ports.join(", ")
+msgid "TCP {0}"
+msgstr "TCP {0}"
 
 msgid "Take away the space at its start or end."
 msgstr "请去掉开头或结尾的空格。"
@@ -12338,6 +12365,10 @@ msgstr "在 {db} 上 · 它在 5 秒内没有应答"
 
 msgid "On {db} · it doesn't take connections on its port"
 msgstr "在 {db} 上 · 它的端口不接受连接"
+
+#. placeholder {0}: r.problemPort
+msgid "On {db} · it doesn't take connections on port {0}"
+msgstr "在 {db} 上 · 端口 {0} 不接受连接"
 
 msgid "On {db} · it isn't running, so its name has no address"
 msgstr "在 {db} 上 · 它未在运行，因此其名称没有地址"
@@ -15647,6 +15678,9 @@ msgstr "ClickHouse 将重启并使用密码哈希"
 msgid "ClickHouse restarts with bounded logging"
 msgstr "ClickHouse 将重启并限制日志增长"
 
+msgid "ClickHouse sends the app password in clear text inside each server"
+msgstr "ClickHouse 在服务器内部以明文传输应用密码"
+
 msgid "ClickHouse upgrades in place"
 msgstr "ClickHouse 会就地升级"
 
@@ -16423,6 +16457,9 @@ msgstr "在启用 SELinux 的服务器上，Docker 会重新标记那里的所�
 
 msgid "While a lost server is cut off but still running, its copy can keep serving visitors who reach that server directly. It stops when the server reconnects."
 msgstr "如果失联的服务器仍在运行，其副本可能继续为直接连接该服务器的访客提供服务。服务器重新连接后，该副本会停止。"
+
+msgid "WireGuard encrypts it between servers."
+msgstr "WireGuard 会加密服务器之间传输的密码。"
 
 #. placeholder {0}: detected.what(d)
 msgid "With Railpack, as {0}."
@@ -18808,8 +18845,14 @@ msgstr "它的全部备份"
 msgid "Anyone who can reach it can sign in."
 msgstr "任何能访问它的人都可以登录。"
 
+msgid "Apps on other servers"
+msgstr "其他服务器上的应用"
+
 msgid "Can do anything"
 msgstr "拥有全部权限"
+
+msgid "Can't reach the database"
+msgstr "无法连接数据库"
 
 msgid "Change password"
 msgstr "修改密码"
@@ -18931,6 +18974,11 @@ msgstr "私有网络，只读"
 msgid "Reads served from memory"
 msgstr "从内存读取的比例"
 
+#. placeholder {0}: p.port
+#. placeholder {0}: r.problemPort
+msgid "Refused on port {0}"
+msgstr "{0} 端口拒绝连接"
+
 msgid "Replica set {set}: each backup is one moment, and can't be restored into a member yet"
 msgstr "副本集 {set}：每次备份都是同一时刻的快照，暂时无法恢复到成员中"
 
@@ -18981,6 +19029,17 @@ msgstr "/ {mostWords}"
 #. placeholder {0}: users.length
 msgid "{0, plural, one {# user} other {# users}}"
 msgstr "{0, plural, other {# 个用户}}"
+
+#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
+#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
+#. placeholder {0}: ms.format(p.rttMicros / 1000)
+msgid "{0} ms"
+msgstr "{0} 毫秒"
+
+#. placeholder {0}: app.app
+#. placeholder {1}: r.server
+msgid "{0} on <0>{1}</0>"
+msgstr "<0>{1}</0> 上的 {0}"
 
 msgid "{databases, plural, one {On disk, in # database} other {On disk, across # databases}}"
 msgstr "{databases, plural, other {磁盘占用，共 # 个数据库}}"
@@ -26610,10 +26669,6 @@ msgstr "正在读取私有网络"
 msgid "Redeploy {database}"
 msgstr "重新部署 {database}"
 
-#. placeholder {0}: p.port
-msgid "Refused on port {0}"
-msgstr "{0} 端口拒绝连接"
-
 msgid "Relay server"
 msgstr "中继服务器"
 
@@ -26672,12 +26727,6 @@ msgstr "{0} 以另一个地址重新运行"
 #. placeholder {0}: p.database
 msgid "{0} isn't running"
 msgstr "{0} 未在运行"
-
-#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
-#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
-#. placeholder {0}: ms.format(p.rttMicros / 1000)
-msgid "{0} ms"
-msgstr "{0} 毫秒"
 
 msgid "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
 msgstr "{appServer} 上 {appProject} / {appEnvironment} 中的 {app} 连接 {databaseServer} 上 {databaseProject} / {databaseEnvironment} 中的 {database}，端口 {port}"

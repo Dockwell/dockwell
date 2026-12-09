@@ -513,9 +513,14 @@ func (m *Manager) checkPorts(ctx context.Context) {
 		}
 		dials.Add(1)
 		slots <- struct{}{}
-		go func(reader portMember, to netip.AddrPort) {
+		go func(reader portMember, path portPath) {
 			defer func() { <-slots; dials.Done() }()
-			rtt, err := dialFrom(ctx, reader, to)
+			answer := m.portPathAddress(path, reader)
+			if !answer.IsValid() {
+				s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_NOT_ANSWERED
+				return
+			}
+			rtt, err := dialFrom(ctx, reader, netip.AddrPortFrom(answer, path.port))
 			switch {
 			case err == nil:
 				s.Ok, s.RttMicros = true, uint32(min(rtt.Microseconds(), int64(^uint32(0)))) //nolint:gosec // bounded above
@@ -524,7 +529,7 @@ func (m *Manager) checkPorts(ctx context.Context) {
 			default:
 				s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_TIMED_OUT
 			}
-		}(rs[0], netip.AddrPortFrom(p.db, p.port))
+		}(rs[0], *p)
 	}
 	dials.Wait()
 	m.mu.Lock()
@@ -696,10 +701,9 @@ func (m *Manager) reachFrom(ctx context.Context, keys []string, container string
 			why[key] = fmt.Sprintf("its link %s has no way to %s's server", link, path.path.GetDatabaseService())
 		default:
 			// The name as its resolver answers it (the re-check's R9).
-			name := strings.ToLower(strings.TrimSuffix(path.path.GetPrivateName(), ".")) + "."
-			answer, rcode, ok := m.dns.answerPort(name, path.local.subnet, reader.addr)
-			if !ok || rcode != dnsmessage.RCodeSuccess || !answer.IsValid() {
-				why[key] = fmt.Sprintf("its resolver didn't answer %s to it", strings.TrimSuffix(name, "."))
+			answer := m.portPathAddress(*path, *reader)
+			if !answer.IsValid() {
+				why[key] = fmt.Sprintf("its resolver didn't answer %s to it", path.path.GetPrivateName())
 				break
 			}
 			_, err := dialPort(ctx, *reader, netip.AddrPortFrom(answer, path.port))
@@ -707,12 +711,31 @@ func (m *Manager) reachFrom(ctx context.Context, keys []string, container string
 				continue
 			}
 			if errors.Is(err, syscall.ECONNREFUSED) {
-				why[key] = fmt.Sprintf("%s refused its link %s", path.path.GetDatabaseService(), link)
+				why[key] = fmt.Sprintf("%s refused its link %s on port %d", path.path.GetDatabaseService(), link, path.port)
 			} else {
-				why[key] = fmt.Sprintf("%s didn't answer its link %s", path.path.GetDatabaseService(), link)
+				why[key] = fmt.Sprintf("%s didn't answer its link %s on port %d", path.path.GetDatabaseService(), link, path.port)
 			}
 		}
 		left = append(left, key)
 	}
 	return left
+}
+
+// portPathAddress resolves the name with the same rules the reader's bridge uses.
+func (m *Manager) portPathAddress(path portPath, reader portMember) netip.Addr {
+	name := strings.ToLower(strings.TrimSuffix(path.path.GetPrivateName(), ".")) + "."
+	answer, code, found := m.dns.answerPort(name, path.local.subnet, reader.addr)
+	if found && code == dnsmessage.RCodeSuccess {
+		return answer
+	}
+	if path.sameEnvironment() && !found {
+		m.dns.eachAddress(name, path.local.subnet, func(ip netip.Addr) bool {
+			if ip != path.db {
+				return true
+			}
+			answer = ip
+			return false
+		})
+	}
+	return answer
 }

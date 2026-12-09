@@ -13,6 +13,7 @@ export function NeedOptionCard({
   mark,
   detail,
   state,
+  stateHasLink,
   onPick,
   children,
 }: {
@@ -24,6 +25,7 @@ export function NeedOptionCard({
   mark?: ReactNode;
   detail?: ReactNode;
   state: ReactNode;
+  stateHasLink?: boolean;
   onPick: (choice: string) => void;
   children?: ReactNode;
 }) {
@@ -51,9 +53,9 @@ export function NeedOptionCard({
           {name}
         </span>
         {detail ? <code className="catalog-engine-version">{detail}</code> : null}
-        {!off && description}
+        {!off && !stateHasLink && description}
       </label>
-      {off && description}
+      {(off || stateHasLink) && description}
       {children}
     </div>
   );

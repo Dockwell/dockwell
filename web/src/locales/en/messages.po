@@ -6432,6 +6432,9 @@ msgstr "Checked as the plan applies"
 msgid "Checking it signs in"
 msgstr "Checking it signs in"
 
+msgid "Choose a standalone MongoDB for a link across servers"
+msgstr "Choose a standalone MongoDB for a link across servers"
+
 msgid "Choose again"
 msgstr "Choose again"
 
@@ -6457,14 +6460,19 @@ msgstr "Database server"
 msgid "HTTP port"
 msgstr "HTTP port"
 
+#. placeholder {0}: server.httpPort
+#. placeholder {1}: server.port
+msgid "HTTP port {0} · Native port {1}"
+msgstr "HTTP port {0} · Native port {1}"
+
 msgid "Host"
 msgstr "Host"
 
 msgid "Host and port"
 msgstr "Host and port"
 
-msgid "It connects to a PostgreSQL, MySQL, MariaDB or ClickHouse that runs where it does."
-msgstr "It connects to a PostgreSQL, MySQL, MariaDB or ClickHouse that runs where it does."
+msgid "It connects to PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse managed by Dockwell."
+msgstr "It connects to PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse managed by Dockwell."
 
 msgid "Its data stays where it is"
 msgstr "Its data stays where it is"
@@ -6477,6 +6485,9 @@ msgstr "Its values come from the link, and follow the database"
 
 msgid "Key prefix"
 msgstr "Key prefix"
+
+msgid "MongoDB uses a replica set"
+msgstr "MongoDB uses a replica set"
 
 msgid "Native port"
 msgstr "Native port"
@@ -6494,11 +6505,20 @@ msgstr "No streaming replica"
 msgid "Not set"
 msgstr "Not set"
 
+#. placeholder {0}: placement.names
+#. placeholder {0}: remoteServer.serverName
+msgid "On <0>{0}</0>"
+msgstr "On <0>{0}</0>"
+
 msgid "Open Databases"
 msgstr "Open Databases"
 
 msgid "Pick a secret"
 msgstr "Pick a secret"
+
+#. placeholder {0}: server.port
+msgid "Port {0}"
+msgstr "Port {0}"
 
 msgid "Primary"
 msgstr "Primary"
@@ -6527,6 +6547,9 @@ msgstr "This app needs a streaming replica for its read-only connection."
 
 msgid "This connection is read-only"
 msgstr "This connection is read-only"
+
+msgid "Use a mongodb:// URL with a host and port, or choose a database beside the app"
+msgstr "Use a mongodb:// URL with a host and port, or choose a database beside the app"
 
 msgid "Use a new database"
 msgstr "Use a new database"
@@ -6807,10 +6830,6 @@ msgstr "No server"
 
 msgid "No server runs this any more: remove it, or place it on a server."
 msgstr "No server runs this any more: remove it, or place it on a server."
-
-#. placeholder {0}: placement.names
-msgid "On <0>{0}</0>"
-msgstr "On <0>{0}</0>"
 
 msgid "Plain HTTP"
 msgstr "Plain HTTP"
@@ -12005,6 +12024,9 @@ msgstr "Runs without access control, so every app on it reaches every other's da
 msgid "Server updates"
 msgstr "Server updates"
 
+msgid "Set a host, address or URL with a managed host before connecting across servers"
+msgstr "Set a host, address or URL with a managed host before connecting across servers"
+
 msgid "Set my own"
 msgstr "Set my own"
 
@@ -12032,6 +12054,11 @@ msgstr "Show {label}"
 
 msgid "Such as 512M or 2G."
 msgstr "Such as 512M or 2G."
+
+#. placeholder {0}: option.databasePorts.join(", ")
+#. placeholder {0}: r.ports.join(", ")
+msgid "TCP {0}"
+msgstr "TCP {0}"
 
 msgid "Take away the space at its start or end."
 msgstr "Take away the space at its start or end."
@@ -12338,6 +12365,10 @@ msgstr "On {db} · it didn't answer within 5 s"
 
 msgid "On {db} · it doesn't take connections on its port"
 msgstr "On {db} · it doesn't take connections on its port"
+
+#. placeholder {0}: r.problemPort
+msgid "On {db} · it doesn't take connections on port {0}"
+msgstr "On {db} · it doesn't take connections on port {0}"
 
 msgid "On {db} · it isn't running, so its name has no address"
 msgstr "On {db} · it isn't running, so its name has no address"
@@ -15647,6 +15678,9 @@ msgstr "ClickHouse restarts with a password hash"
 msgid "ClickHouse restarts with bounded logging"
 msgstr "ClickHouse restarts with bounded logging"
 
+msgid "ClickHouse sends the app password in clear text inside each server"
+msgstr "ClickHouse sends the app password in clear text inside each server"
+
 msgid "ClickHouse upgrades in place"
 msgstr "ClickHouse upgrades in place"
 
@@ -16423,6 +16457,9 @@ msgstr "Where SELinux is enforced, Docker relabels everything there, to share it
 
 msgid "While a lost server is cut off but still running, its copy can keep serving visitors who reach that server directly. It stops when the server reconnects."
 msgstr "While a lost server is cut off but still running, its copy can keep serving visitors who reach that server directly. It stops when the server reconnects."
+
+msgid "WireGuard encrypts it between servers."
+msgstr "WireGuard encrypts it between servers."
 
 #. placeholder {0}: detected.what(d)
 msgid "With Railpack, as {0}."
@@ -18808,8 +18845,14 @@ msgstr "All its backups"
 msgid "Anyone who can reach it can sign in."
 msgstr "Anyone who can reach it can sign in."
 
+msgid "Apps on other servers"
+msgstr "Apps on other servers"
+
 msgid "Can do anything"
 msgstr "Can do anything"
+
+msgid "Can't reach the database"
+msgstr "Can't reach the database"
 
 msgid "Change password"
 msgstr "Change password"
@@ -18931,6 +18974,11 @@ msgstr "Private network, read-only"
 msgid "Reads served from memory"
 msgstr "Reads served from memory"
 
+#. placeholder {0}: p.port
+#. placeholder {0}: r.problemPort
+msgid "Refused on port {0}"
+msgstr "Refused on port {0}"
+
 msgid "Replica set {set}: each backup is one moment, and can't be restored into a member yet"
 msgstr "Replica set {set}: each backup is one moment, and can't be restored into a member yet"
 
@@ -18981,6 +19029,17 @@ msgstr "of {mostWords}"
 #. placeholder {0}: users.length
 msgid "{0, plural, one {# user} other {# users}}"
 msgstr "{0, plural, one {# user} other {# users}}"
+
+#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
+#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
+#. placeholder {0}: ms.format(p.rttMicros / 1000)
+msgid "{0} ms"
+msgstr "{0} ms"
+
+#. placeholder {0}: app.app
+#. placeholder {1}: r.server
+msgid "{0} on <0>{1}</0>"
+msgstr "{0} on <0>{1}</0>"
 
 msgid "{databases, plural, one {On disk, in # database} other {On disk, across # databases}}"
 msgstr "{databases, plural, one {On disk, in # database} other {On disk, across # databases}}"
@@ -26610,10 +26669,6 @@ msgstr "Reading the private network"
 msgid "Redeploy {database}"
 msgstr "Redeploy {database}"
 
-#. placeholder {0}: p.port
-msgid "Refused on port {0}"
-msgstr "Refused on port {0}"
-
 msgid "Relay server"
 msgstr "Relay server"
 
@@ -26672,12 +26727,6 @@ msgstr "{0} came back at another address"
 #. placeholder {0}: p.database
 msgid "{0} isn't running"
 msgstr "{0} isn't running"
-
-#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
-#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
-#. placeholder {0}: ms.format(p.rttMicros / 1000)
-msgid "{0} ms"
-msgstr "{0} ms"
 
 msgid "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
 msgstr "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"

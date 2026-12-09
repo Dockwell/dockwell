@@ -12,6 +12,7 @@ import {
   type DatabaseReading,
   type DatabaseReplica,
   DatabaseService,
+  LinkReachProblem,
   UpdateSource,
   VariableService,
 } from "@dockwell/api";
@@ -60,6 +61,7 @@ import "../servers/ServerMetrics.css";
 import { MayEdit } from "../auth/MayEdit";
 import { useMay } from "../auth/may";
 import { useRestoreWhole } from "../backups/RestoreWhole";
+import { RefLink } from "../shell/RefLink";
 import { When } from "../shell/When";
 import {
   connectionURL,
@@ -108,6 +110,7 @@ export function DatabaseOverview() {
       <FromServer db={db} reading={reading} />
       <UpgradeNote db={db} />
       <DatabaseUpdate db={db} />
+      {hasFleet ? <DatabaseLinkedApps db={db} /> : null}
       {db.engine === DatabaseEngine.MONGODB && read ? <MongoLine read={read} /> : null}
       <Numbers db={db} reading={reading} read={read} />
       <div className="database-panels dw-card-row">
@@ -131,6 +134,55 @@ export function DatabaseOverview() {
       {speaksSQL(db.engine) && db.engine !== DatabaseEngine.CLICKHOUSE && read ? <WhoIsIn db={db} read={read} /> : null}
       <DatabaseDanger db={db} />
     </div>
+  );
+}
+
+function DatabaseLinkedApps({ db }: { db: Database }) {
+  const { i18n } = useLingui();
+  const links = useQuery(DatabaseService.method.listLinkReach, { serviceId: db.id }, { refetchInterval: 30_000 });
+  const across = links.data?.links.filter((app) => app.reach.length > 0) ?? [];
+  if (across.length === 0) return null;
+  const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
+  return (
+    <Panel title={<Trans>Apps on other servers</Trans>}>
+      <ul className="databases-linked-apps">
+        {across.flatMap((app) =>
+          app.reach.map((r) => (
+            <li key={`${app.environmentId}/${app.link}/${r.serverId}`}>
+              <Trans>
+                {app.app} on{" "}
+                <RefLink kind="server" id={r.serverId} look="plain">
+                  {r.server}
+                </RefLink>
+              </Trans>
+              {" · "}
+              {engineName(r.engine || db.engine)}
+              {r.ports.length ? (
+                <>
+                  {" · "}
+                  <Trans>TCP {r.ports.join(", ")}</Trans>
+                </>
+              ) : null}
+              {r.problem ? (
+                <span className="databases-warning">
+                  {" · "}
+                  {r.problem === LinkReachProblem.REFUSED && r.problemPort > 0 ? (
+                    <Trans>Refused on port {r.problemPort}</Trans>
+                  ) : (
+                    <Trans>Can't reach the database</Trans>
+                  )}
+                </span>
+              ) : r.rttMicros ? (
+                <>
+                  {" · "}
+                  <Trans>{ms.format(r.rttMicros / 1000)} ms</Trans>
+                </>
+              ) : null}
+            </li>
+          )),
+        )}
+      </ul>
+    </Panel>
   );
 }
 

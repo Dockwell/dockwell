@@ -305,12 +305,12 @@ func TestALinkAcrossEnvironmentsThatPartsIsPinnedAndNamed(t *testing.T) {
 
 func TestALinkAcrossEnvironmentsTheNetworkDoesntCarryKeepsItsReader(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, _, env, _, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_MYSQL, "10.112.16.10")
-		refuseProposal(t, e, "Run web on 2", ErrInvalid, "srv_B is away from db, a MySQL in another environment, which only its own server reaches", linkedWeb(env, 2))
+		e, _, env, _, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_REDIS, "10.112.16.10")
+		refuseProposal(t, e, "Run web on 2", ErrInvalid, "srv_B is away from db, a Redis in another environment, which only its own server reaches", linkedWeb(env, 2))
 		placed := linkedWeb(env, 1)
 		placed.Spec.(*resourcev1.Service).Placement = nil
 		placed.SetsPlacement, placed.Servers = true, []string{"srv_A", "srv_B"}
-		refuseProposal(t, e, "Run web on srv_A and srv_B", ErrInvalid, "web on srv_B couldn't reach db, a MySQL in another environment, which only its own server reaches. Keep web on srv_A", placed)
+		refuseProposal(t, e, "Run web on srv_A and srv_B", ErrInvalid, "web on srv_B couldn't reach db, a Redis in another environment, which only its own server reaches. Keep web on srv_A", placed)
 		// A drain of their server leaves web beside db, with a note of its own, not
 		// one that asks for more servers (the review's L5).
 		p, err := e.Drain(t.Context(), []string{"srv_A"}, "", By{Actor: "usr_test"})
@@ -589,7 +589,7 @@ func TestURLHostNames(t *testing.T) {
 	}{
 		{"postgres://{user}:{password}@{host}:5432/{database}", "postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}", []string{"DB_HOST"}},
 		{"jdbc:postgresql://{host}/{database}?user={user}&password={password}", "jdbc:postgresql://${DB_HOST}/${DB_NAME}?user=${DB_USER}&password=${DB_PASSWORD}", []string{"DB_HOST"}},
-		{"", "db=${DB_NAME} as ${DB_USER} at ${DB_HOST} with ${DB_PASSWORD}", []string{"DB_NAME", "DB_USER", "DB_HOST"}},
+		{"", "db=${DB_NAME} as ${DB_USER} at ${DB_HOST} with ${DB_PASSWORD}", nil},
 		// {address} is the host and the port, as a need writes it (the fourth check's D4).
 		{"postgres://{user}@{address}/{database}", "postgres://${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}", []string{"DB_HOST"}},
 		{"Server={host};Database={database};User Id={user}", "Server=${DB_HOST};Database=${DB_NAME};User Id=${DB_USER}", []string{"DB_HOST"}},
@@ -1165,4 +1165,24 @@ func TestMovingTheDatabaseAloneRenamesTheLinksThatFollowIt(t *testing.T) {
 			t.Errorf("the link network after the move: %v on %v", nw, on)
 		}
 	})
+}
+
+func TestSliceTwoURLHosts(t *testing.T) {
+	for _, tc := range []struct{ url, host string }{
+		{"mysql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:3306/${DB_NAME}", "DB_HOST"},
+		{"${DB_USER}:${DB_PASSWORD}@tcp(${DB_HOST}:3306)/${DB_NAME}", "DB_HOST"},
+		{"mongodb://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:27017/${DB_NAME}", "DB_HOST"},
+		{"mongodb+srv://${DB_USER}:${DB_PASSWORD}@${DB_HOST}/${DB_NAME}", "DB_HOST"},
+		{"http://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:8123/${DB_NAME}", "DB_HOST"},
+		{"clickhouse://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:9000/${DB_NAME}", "DB_HOST"},
+		{"host='${DB_HOST}' port=3306 dbname=${DB_NAME} user=${DB_USER}", "DB_HOST"},
+		{"Server=${DB_HOST};Database=${DB_NAME};User Id=${DB_USER}", "DB_HOST"},
+	} {
+		if got := hostNamesOf("", &resourcev1.ValueTemplate{Text: tc.url}); !slices.Equal(got, []string{tc.host}) {
+			t.Errorf("%q: got %v, want %s", tc.url, got, tc.host)
+		}
+	}
+	if got := hostNamesOf("", &resourcev1.ValueTemplate{Text: "mysql://db:3306/${DB_NAME}"}); len(got) > 0 {
+		t.Fatalf("literal host rewrote %v", got)
+	}
 }

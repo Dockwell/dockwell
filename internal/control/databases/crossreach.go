@@ -10,11 +10,15 @@ import (
 	"strconv"
 	"strings"
 
+	"connectrpc.com/connect"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog"
+	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/database"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -32,13 +36,14 @@ const FarMicros = 10_000
 // network: its status, each pair's round trip, what an agent last said of a
 // service's container, and whether a server's agent keeps port paths.
 type PortPathMesh struct {
-	RTT      func(from, to string) (uint32, bool)
-	Observed func(server, env, service string) *agentv1.MeshDNSObservation
-	Keeps    func(server string) bool
+	RTT                 func(from, to string) (uint32, bool)
+	Observed            func(server, env, service string) *agentv1.MeshDNSObservation
+	Keeps               func(server string) bool
+	ChecksInEnvironment func(server string) bool
 }
 
 // PortPathsWith has Connect a database, and the needs a catalog install shares a
-// server for, reach a PostgreSQL on another server through a port path.
+// server for, reach a database on another server through a port path.
 func (h *Handler) PortPathsWith(m PortPathMesh) { h.portMesh = &m }
 
 // crossCheck is how an app's servers would reach a database on another: refused,
@@ -54,8 +59,19 @@ type crossCheck struct {
 	address string
 }
 
-// carriesAcross says the engine's links cross servers in this slice: PostgreSQL.
-func carriesAcross(e catalogv1.Engine) bool { return e == catalogv1.Engine_ENGINE_POSTGRESQL }
+// sameEnvironmentPortCheck refuses a plan whose reader can't do its reach check.
+func (h *Handler) sameEnvironmentPortCheck(c catalog.Candidate, app *appEnv) error {
+	if h.portMesh.ChecksInEnvironment == nil {
+		return nil
+	}
+	for _, server := range app.servers {
+		if server != c.Servers[0] && !h.portMesh.ChecksInEnvironment(server) {
+			return authapi.ReasonError(connect.CodeFailedPrecondition,
+				fmt.Errorf("the agent on %s can't check this link. Update it or run the app beside %s", server, c.Service), "agent_update_required")
+		}
+	}
+	return nil
+}
 
 // reader is one of the app's services that would read the link, as checked.
 type reader struct {
@@ -161,6 +177,15 @@ func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMesh
 // at the address it keeps, and a move.
 func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resourcev1.Service, app string, readers []reader, entryNetwork string, name func(string) string) (dockwellv1.CatalogDatabaseBlock, string, string) {
 	dbServer := c.Servers[0]
+	if c.Engine == catalogv1.Engine_ENGINE_MONGODB {
+		if c.Unguarded {
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL, "no_access_control",
+				c.Service + " runs without access control. Enable it or choose another database"
+		}
+		if c.MongoReplicaSet || !database.MongoStandaloneCommand(db.GetApp().GetCommand()) {
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY, "mongodb_topology", database.MongoStandaloneLink
+		}
+	}
 	if dbApp := db.GetApp(); len(dbApp.GetNetworks())+len(dbApp.GetExternalNetworks()) > 0 || dbApp.GetHostNetwork() {
 		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OWN_NETWORKS, "own_networks",
 			c.Service + " runs on networks of its own, so its address can't be kept"
@@ -214,14 +239,24 @@ func privateName(c catalog.Candidate, appEnv string) string {
 
 // reachNotes are what a link's plan says of the paths it opens: one for each of
 // the app's servers, the distance from 10 ms, and a relay.
-func reachNotes(c catalog.Candidate, app string, check crossCheck) []revision.Note {
+func reachNotes(c catalog.Candidate, app string, check crossCheck, opensPath bool) []revision.Note {
 	var out []revision.Note
-	port := uint32(5432)
+	ports := database.LinkPorts(resourcev1.LinkEngine(c.Engine), nil)
+	if c.Port != 0 {
+		ports[0] = c.Port
+	}
+	if len(ports) > 1 && c.NativePort != 0 {
+		ports[1] = c.NativePort
+	}
 	for _, r := range check.reach {
-		out = append(out, revision.Note{
-			Reason: "port_path", Names: []string{c.Service, strconv.Itoa(int(port)), r.GetToServer(), app, r.GetFromServer()},
-			Message: fmt.Sprintf("Opens %s's port %d on %s to %s on %s", c.Service, port, r.GetToServer(), app, r.GetFromServer()),
-		})
+		if opensPath {
+			for _, port := range ports {
+				out = append(out, revision.Note{
+					Reason: "port_path", Names: []string{c.Service, strconv.Itoa(int(port)), r.GetToServer(), app, r.GetFromServer()},
+					Message: fmt.Sprintf("Opens %s's port %d on %s to %s on %s", c.Service, port, r.GetToServer(), app, r.GetFromServer()),
+				})
+			}
+		}
 		if r.GetFar() {
 			ms := strconv.Itoa(int((r.GetRttMicros() + 500) / 1000))
 			out = append(out, revision.Note{

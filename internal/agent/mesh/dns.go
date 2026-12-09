@@ -262,25 +262,16 @@ func (d *meshDNS) answer(raw []byte, subnet netip.Prefix, source netip.Addr, tcp
 			reply, _ := p.Pack()
 			return reply
 		}
-		down := d.reach.Load()
-		if book := d.records.Load(); book != nil {
-			for _, record := range (*book)[name] {
-				if !slices.Contains(record.GetSources(), subnet.String()) || down != nil && (*down)[record.GetServerId()] {
-					continue
-				}
-				ip, err := netip.ParseAddr(record.GetAddress())
-				if err != nil || !ip.Is4() {
-					continue
-				}
-				p.RCode = dnsmessage.RCodeSuccess
-				if q.Class == dnsmessage.ClassINET && (q.Type == dnsmessage.TypeA || q.Type == dnsmessage.TypeALL) {
-					p.Answers = append(p.Answers, dnsmessage.Resource{
-						Header: dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: uint32(fleet.DNSTTL / time.Second)},
-						Body:   &dnsmessage.AResource{A: ip.As4()},
-					})
-				}
+		d.eachAddress(name, subnet, func(ip netip.Addr) bool {
+			p.RCode = dnsmessage.RCodeSuccess
+			if q.Class == dnsmessage.ClassINET && (q.Type == dnsmessage.TypeA || q.Type == dnsmessage.TypeALL) {
+				p.Answers = append(p.Answers, dnsmessage.Resource{
+					Header: dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: uint32(fleet.DNSTTL / time.Second)},
+					Body:   &dnsmessage.AResource{A: ip.As4()},
+				})
 			}
-		}
+			return true
+		})
 	}
 	reply, _ := p.Pack()
 	if !tcp && len(reply) > 512 {
@@ -288,6 +279,23 @@ func (d *meshDNS) answer(raw []byte, subnet netip.Prefix, source netip.Addr, tcp
 		reply, _ = p.Pack()
 	}
 	return reply
+}
+
+// eachAddress visits the ordinary mesh answers visible from a bridge.
+func (d *meshDNS) eachAddress(name string, subnet netip.Prefix, visit func(netip.Addr) bool) {
+	book := d.records.Load()
+	if book == nil {
+		return
+	}
+	down := d.reach.Load()
+	for _, record := range (*book)[name] {
+		if !slices.Contains(record.GetSources(), subnet.String()) || down != nil && (*down)[record.GetServerId()] {
+			continue
+		}
+		if ip, err := netip.ParseAddr(record.GetAddress()); err == nil && ip.Is4() && !visit(ip) {
+			return
+		}
+	}
 }
 
 func (d *meshDNS) ownsReverse(name string) bool {

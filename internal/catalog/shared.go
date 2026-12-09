@@ -16,6 +16,7 @@ import (
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	dbengine "github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource/link"
 )
 
@@ -31,6 +32,8 @@ type Candidate struct {
 	Project, Environment     string // by name
 	ProjectID, EnvironmentID string
 	Engine                   catalogv1.Engine
+	Port, NativePort         uint32
+	MongoReplicaSet          bool
 	Version                  string           // what it says of itself, or its tag's
 	Servers                  []string         // the servers it runs on, by ID
 	ServerNames              []string         // and by name
@@ -85,8 +88,10 @@ type Across struct {
 }
 
 // CarriesAcross says links to the engine cross servers in this slice of ADR 0134:
-// PostgreSQL. Another engine's databases on other servers stay OTHER_SERVER.
-func CarriesAcross(e catalogv1.Engine) bool { return e == catalogv1.Engine_ENGINE_POSTGRESQL }
+// engines outside it stay on their own server.
+func CarriesAcross(e catalogv1.Engine) bool {
+	return dbengine.LinkCarriesAcross(resourcev1.LinkEngine(e))
+}
 
 // KeepsApart reports a Redis or Valkey shared way on which each app keeps to its own
 // keys: the need sets a key prefix, and every user there has one.
@@ -117,7 +122,7 @@ func (c Candidate) Choice() string {
 func usersOwn(e catalogv1.Engine) bool {
 	switch e {
 	case catalogv1.Engine_ENGINE_POSTGRESQL, catalogv1.Engine_ENGINE_MYSQL, catalogv1.Engine_ENGINE_MARIADB, catalogv1.Engine_ENGINE_MONGODB,
-		catalogv1.Engine_ENGINE_REDIS, catalogv1.Engine_ENGINE_VALKEY:
+		catalogv1.Engine_ENGINE_REDIS, catalogv1.Engine_ENGINE_VALKEY, catalogv1.Engine_ENGINE_CLICKHOUSE:
 		return true
 	default:
 		return false
@@ -135,7 +140,7 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		if a == nil {
 			continue
 		}
-		w := Way{Need: n, Engine: c.Engine, Version: c.Version, Existing: c}
+		w := Way{Need: n, Engine: c.Engine, Version: c.Version, Existing: c, Port: c.Port, NativePort: c.NativePort}
 		switch {
 		case !usersOwn(c.Engine):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_USERS_UNSUPPORTED
@@ -186,6 +191,12 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		case on != "" && c.Servers[0] != on && (!CarriesAcross(c.Engine) || c.Across == nil):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_OTHER_SERVER
 			w.Why = "Runs on another server"
+		case on != "" && c.Servers[0] != on && c.Engine == catalogv1.Engine_ENGINE_MONGODB && UsesMongoSRV(n):
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV
+			w.Why = MongoSRVLink
+		case on != "" && c.Servers[0] != on && !HasManagedEndpoint(n):
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
+			w.Why = "Set a host, address or URL with a managed host before connecting across servers"
 		case on != "" && c.Servers[0] != on:
 			// The app reaches it by its private name, over a port path to its readers
 			// alone (ADR 0134).

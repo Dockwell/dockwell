@@ -324,13 +324,17 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 				// The step's check from a reader just started (ADR 0134, step 5).
 				fields := strings.Fields(line)
 				within, err := time.ParseDuration(fields[len(fields)-1])
-				if len(fields) != 3 || err != nil {
+				if len(fields) < 3 || err != nil {
 					say("reach %q %v", line, err)
 					continue
 				}
 				container := fields[1]
 				portPathReach = within
-				say("reach %v", m.CheckPortPaths(ctx, []string{"env_APP/db"}, container))
+				keys := fields[2 : len(fields)-1]
+				if len(keys) == 0 {
+					keys = []string{"env_APP/db"}
+				}
+				say("reach %v", m.CheckPortPaths(ctx, keys, container))
 			case line == "check":
 				m.checkPorts(ctx)
 				m.mu.Lock()

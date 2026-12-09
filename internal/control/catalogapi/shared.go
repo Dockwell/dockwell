@@ -508,10 +508,16 @@ func shareNotes(needed *catalog.Needed) []revision.Note {
 	for i := range needed.Shared {
 		w := &needed.Shared[i]
 		c := w.Existing
-		if c == nil || c.Project == "" || !catalog.KeyValue(c.Engine) {
+		if c == nil || c.Project == "" {
 			continue
 		}
 		ref := resource.Ref{Kind: "service", Scope: c.EnvironmentID, Name: c.Service}
+		if w.PrivateName != "" && c.Engine == catalogv1.Engine_ENGINE_CLICKHOUSE {
+			out = append(out, revision.ClickHouseLinkPasswordNote(ref))
+		}
+		if !catalog.KeyValue(c.Engine) {
+			continue
+		}
 		if names, _ := w.EndsApart(); len(names) > 0 {
 			out = append(out, revision.Note{
 				Reason: "ends_apart", Ref: ref, Names: names, Named: true,

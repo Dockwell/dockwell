@@ -106,7 +106,13 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
           </Trans>
         );
       case LinkReachProblem.REFUSED:
-        return <Trans>On {db} · it doesn't take connections on its port</Trans>;
+        return r.problemPort ? (
+          <Trans>
+            On {db} · it doesn't take connections on port {r.problemPort}
+          </Trans>
+        ) : (
+          <Trans>On {db} · it doesn't take connections on its port</Trans>
+        );
       case LinkReachProblem.TIMED_OUT:
         return <Trans>On {db} · it didn't answer within 5 s</Trans>;
       case LinkReachProblem.ADDRESS_TAKEN:

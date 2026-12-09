@@ -19,6 +19,7 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
@@ -211,6 +212,9 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			}
 			if svc.GetApp().GetHostNetwork() || len(svc.GetApp().GetNetworks())+len(svc.GetApp().GetExternalNetworks()) > 0 {
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
+			}
+			if link.GetEngine() == spec.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
+				return fault.New(ErrInvalid, "%s uses MongoDB discovery. %s before moving it", ref.Name, database.MongoStandaloneLink)
 			}
 			linked = true
 		}

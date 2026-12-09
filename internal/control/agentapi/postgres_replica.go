@@ -18,6 +18,9 @@ func (s *Session) PostgresReplicas() bool { return s.postgresReplicas }
 // PortPaths says the agent keeps the port paths of links across servers (ADR 0134).
 func (s *Session) PortPaths() bool { return s.portPaths }
 
+// SameEnvironmentPortChecks reports support for reader checks on a shared environment network.
+func (s *Session) SameEnvironmentPortChecks() bool { return s.sameEnvironmentPortChecks }
+
 // KeepsPortPaths says a server's agent, connected now, keeps port paths.
 func (a *Agents) KeepsPortPaths(server string) bool {
 	s, ok := a.Session(server)

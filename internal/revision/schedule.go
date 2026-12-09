@@ -447,7 +447,7 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 			continue
 		}
 		var far *scheduler.Beside
-		if dbEnv != it.ref.Scope {
+		if dbEnv != it.ref.Scope || database.LinkChecksInEnvironment(l.GetEngine()) {
 			if far, err = e.farFrom(ctx, tx, &db, l, on, names); err != nil {
 				return nil, nil, err
 			}
@@ -464,7 +464,10 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 				continue
 			}
 			why := far
-			if why == nil && dbEnv != it.ref.Scope {
+			if why == nil && dbEnv == it.ref.Scope && database.LinkChecksInEnvironment(l.GetEngine()) && !e.checksPortsInEnvironment(s) {
+				why = &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0]), OldAgent: cmp.Or(names[s], s)}
+			}
+			if why == nil && (dbEnv != it.ref.Scope || database.LinkChecksInEnvironment(l.GetEngine())) {
 				// A port path needs both agents to keep it (ADR 0134).
 				for _, server := range []string{on[0], s} {
 					if !e.keepsPaths(server) {
@@ -552,7 +555,8 @@ func (e *Engine) proposedLinks(ctx context.Context, tx *store.Tx, env string) (m
 // PostgreSQL alone so far, at the address its spec pins, or that its server
 // reports it serving at, which the plan that parts them pins (ADR 0134).
 func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, l *resourcev1.Link, on []string, names map[string]string) (*scheduler.Beside, error) {
-	if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
+	if !database.LinkCarriesAcross(l.GetEngine()) ||
+		l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
 		return &scheduler.Beside{Database: db.Name, Engine: engineName(l.GetEngine()), Server: cmp.Or(names[on[0]], on[0])}, nil
 	}
 	if len(on) != 1 || db.Spec == nil {
@@ -562,7 +566,11 @@ func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, 
 	if err != nil {
 		return nil, err
 	}
-	if svc, ok := msg.(*resourcev1.Service); ok && svc.GetApp().GetPostgresPrimaryAddress() != "" {
+	svc, _ := msg.(*resourcev1.Service)
+	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
+		return &scheduler.Beside{Database: db.Name, Engine: "MongoDB with service discovery", Server: cmp.Or(names[on[0]], on[0])}, nil
+	}
+	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
 		return nil, nil
 	}
 	if e.meshAddress != nil && e.meshAddress(on[0], db.Scope, db.Name) != "" {

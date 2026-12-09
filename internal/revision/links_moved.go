@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -89,7 +90,7 @@ func (e *Engine) renameMovedLinks(ctx context.Context, tx *store.Tx, tree scope.
 		renamed := proto.CloneOf(l)
 		renamed.PrivateName = next
 		edits[i].Spec = renamed
-		if dbEnv != env {
+		if dbEnv != env || database.LinkChecksInEnvironment(l.GetEngine()) {
 			pin, err := e.pinForMove(ctx, tx, ask, edits, l, resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}, linkName)
 			if err != nil {
 				return nil, nil, err
@@ -114,11 +115,7 @@ func (e *Engine) renameMovedLinks(ctx context.Context, tx *store.Tx, tree scope.
 					}
 				}
 				if v, ok := url.(interface{ GetFrom() *resourcev1.ValueFrom }); ok {
-					for _, part := range v.GetFrom().GetTemplate().GetNames() {
-						if !part.GetSecret() {
-							hosts = append(hosts, part.GetName())
-						}
-					}
+					hosts = append(hosts, hostNamesOf(set.GetTemplate(), v.GetFrom().GetTemplate())...)
 				}
 			default:
 			}
@@ -216,7 +213,10 @@ func (e *Engine) rewriteMoved(ctx context.Context, tx *store.Tx, edits []Edit, r
 // or at the address its server reports it serving at. What the private network
 // doesn't carry, or can't pin yet, holds the move back with why.
 func (e *Engine) pinForMove(ctx context.Context, tx *store.Tx, ask AppMove, edits []Edit, l *resourcev1.Link, db resource.Ref, linkName string) ([]Edit, error) {
-	if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
+	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
+		return nil, fault.New(ErrInvalid, "connect the app to %s with a dedicated ClickHouse user before moving it away", db.Name)
+	}
+	if !database.LinkCarriesAcross(l.GetEngine()) {
 		return nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, a %s, from another environment on another server, which the private network doesn't carry. Move %s with it",
 			linkName, db.Name, engineName(l.GetEngine()), db.Name)
 	}
@@ -233,6 +233,9 @@ func (e *Engine) pinForMove(ctx context.Context, tx *store.Tx, ask AppMove, edit
 	svc, ok := spec.(*resourcev1.Service)
 	if !ok || svc.GetApp() == nil {
 		return nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, which isn't there. Move it with the app", linkName, db.Name)
+	}
+	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
+		return nil, fault.New(ErrInvalid, "%s uses MongoDB discovery. %s, or move %s with the app", db.Name, database.MongoStandaloneLink, db.Name)
 	}
 	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
 		return nil, nil

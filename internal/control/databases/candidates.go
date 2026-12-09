@@ -107,13 +107,20 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 			c := catalog.Candidate{
 				ServiceID: db.GetId(), Service: p.ref.Name,
 				Project: names[env][0], Environment: names[env][1], ProjectID: projectIDs[env], EnvironmentID: env,
-				Engine: catalogv1.Engine(db.GetEngine()), Version: db.GetVersion(), SharedWith: shared[env+"/"+p.ref.Name], SharedWithIDs: sharedIDs[env+"/"+p.ref.Name],
+				Engine: catalogv1.Engine(db.GetEngine()), Version: db.GetVersion(),
+				Port: db.GetPort(), SharedWith: shared[env+"/"+p.ref.Name], SharedWithIDs: sharedIDs[env+"/"+p.ref.Name],
 				JoinsInPlace: len(p.servers) > 0, Unguarded: p.unguarded, Unprefixed: p.unprefixed,
 			}
 			// A database a catalog install brings in its app's file follows that app's
 			// upgrades; one installed as a database of its own is its own, and so is one
 			// a need's new one from the catalog added, which the install's pin keeps as
 			// it ran.
+			if c.Engine == catalogv1.Engine_ENGINE_CLICKHOUSE {
+				c.Port, c.NativePort = db.GetHttpPort(), db.GetPort()
+				c.Unguarded = !slices.ContainsFunc(db.GetReadings(), func(r *dockwellv1.DatabaseReading) bool {
+					return r.GetUnread() == "" && r.GetClickhousePasswordVerified()
+				})
+			}
 			pin := p.pin
 			ownCatalog := pin.GetCatalog() == "" || snapshot.IsSource(pin.GetRepository(), pin.GetPath())
 			entry := pin.GetEntry()
@@ -159,6 +166,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 						c.Unprefixed = c.Unprefixed || !slices.Contains(p.prefixed, u.GetName())
 					}
 				}
+				c.MongoReplicaSet = r.GetReplicaSet() != ""
 				if r.GetVersion() != "" {
 					c.Version = r.GetVersion()
 				}
@@ -209,7 +217,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 					return err
 				}
 			}
-			if carriesAcross(c.Engine) && len(c.Servers) == 1 && h.portMesh != nil {
+			if catalog.CarriesAcross(c.Engine) && len(c.Servers) == 1 && h.portMesh != nil {
 				c.Across = across(c, p.spec)
 			}
 			out = append(out, c)

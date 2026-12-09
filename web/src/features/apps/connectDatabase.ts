@@ -12,11 +12,12 @@ import {
 import { firstReading, isReplicaCache, readOf, supportsReplicas } from "../databases/useDatabases";
 import { environmentOf } from "./app";
 
-/** What an app connects to here: PostgreSQL, MySQL, MariaDB and ClickHouse (ADR 0084, Connect a database). */
+/** What an app connects to here: PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse (ADR 0084, Connect a database). */
 export const CONNECTABLE: readonly DatabaseEngine[] = [
   DatabaseEngine.POSTGRESQL,
   DatabaseEngine.MYSQL,
   DatabaseEngine.MARIADB,
+  DatabaseEngine.MONGODB,
   DatabaseEngine.CLICKHOUSE,
 ];
 
@@ -41,7 +42,10 @@ export function candidates(databases: readonly Database[], service: ServiceInfo,
     if (db.engine === DatabaseEngine.CLICKHOUSE && !db.passwordSecret && db.resource?.scope !== environmentOf(service))
       return false;
     const sameEnvironment = db.resource?.scope === environmentOf(service);
-    return (hasFleet && sameEnvironment && supportsReplicas(db.engine)) || databaseRunsBeside(db, on);
+    return (
+      databaseRunsBeside(db, on) ||
+      (hasFleet && (db.readings.length === 1 || (sameEnvironment && supportsReplicas(db.engine))))
+    );
   });
   const here = environmentOf(service);
   return [...fits.filter((db) => db.resource?.scope === here), ...fits.filter((db) => db.resource?.scope !== here)];
@@ -94,7 +98,7 @@ export function appNames(service: ServiceInfo, variables: readonly EnvironmentVa
 }
 
 /** A name that's about a database, as DB_HOST, POSTGRES_PASSWORD or MYSQL_DATABASE. */
-const ABOUT_A_DATABASE = /(^|_)(DB|DATABASE|POSTGRES|POSTGRESQL|PG|MYSQL|MARIADB|CLICKHOUSE|SQL)(_|$)/;
+const ABOUT_A_DATABASE = /(^|_)(DB|DATABASE|POSTGRES|POSTGRESQL|PG|MYSQL|MARIADB|MONGO|MONGODB|CLICKHOUSE|SQL)(_|$)/;
 
 /**
  * The part a name of the app's suggests, as an entry would set it, or none for a

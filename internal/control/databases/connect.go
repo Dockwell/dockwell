@@ -42,6 +42,7 @@ var connectable = map[dockwellv1.DatabaseEngine]catalogv1.Engine{
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL: catalogv1.Engine_ENGINE_POSTGRESQL,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_MYSQL:      catalogv1.Engine_ENGINE_MYSQL,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_MARIADB:    catalogv1.Engine_ENGINE_MARIADB,
+	dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB:    catalogv1.Engine_ENGINE_MONGODB,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_REDIS:      catalogv1.Engine_ENGINE_REDIS,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_VALKEY:     catalogv1.Engine_ENGINE_VALKEY,
 	dockwellv1.DatabaseEngine_DATABASE_ENGINE_CLICKHOUSE: catalogv1.Engine_ENGINE_CLICKHOUSE,
@@ -128,7 +129,7 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	// (ADR 0134). Another engine waits for its slice.
 	var cross *crossCheck
 	if m.GetReplicaServer() == "" && slices.ContainsFunc(app.servers, func(s string) bool { return !slices.Contains(c.Servers, s) }) {
-		if !carriesAcross(eng) || len(c.Servers) != 1 {
+		if !catalog.CarriesAcross(eng) || len(c.Servers) != 1 {
 			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 				fmt.Errorf("%s runs on another server from %s. Choose a local database or an available read replica", m.GetApp(), c.Service), "other_server")
 		}
@@ -140,9 +141,18 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 		if check.block != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
 			return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s", check.why), check.reason)
 		}
+		if eng == catalogv1.Engine_ENGINE_CLICKHOUSE && !dedicated {
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+				errors.New("a ClickHouse link across servers needs a dedicated app user. Choose User for this app"), "dedicated_user_required")
+		}
+		if app.id == c.EnvironmentID && database.LinkChecksInEnvironment(resourcev1.LinkEngine(eng)) {
+			if err := h.sameEnvironmentPortCheck(c, app); err != nil {
+				return nil, err
+			}
+		}
 		cross = &check
 	}
-	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE {
+	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE || eng == catalogv1.Engine_ENGINE_MONGODB {
 		h.read(ctx, []*placed{server})
 	}
 	var replica *dockwellv1.DatabaseReplica
@@ -180,17 +190,20 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 		})
 	}
 	if cross != nil {
-		notes := reachNotes(c, m.GetApp(), *cross)
+		notes := reachNotes(c, m.GetApp(), *cross, app.id != c.EnvironmentID)
 		for i := range notes {
 			notes[i].Ref = server.ref
 		}
 		also.Notes = append(also.Notes, notes...)
+		if eng == catalogv1.Engine_ENGINE_CLICKHOUSE {
+			also.Notes = append(also.Notes, revision.ClickHouseLinkPasswordNote(server.ref))
+		}
 	}
 	if eng == catalogv1.Engine_ENGINE_CLICKHOUSE && !dedicated {
-		also.Notes = []revision.Note{{
+		also.Notes = append(also.Notes, revision.Note{
 			Reason: "clickhouse_admin_link", Ref: server.ref, Names: []string{m.GetApp(), plan.user},
 			Message: fmt.Sprintf("%s signs in to %s as administrator %s and can read or change every database there. Only one app link can use this administrator.", m.GetApp(), c.Service, plan.user),
-		}}
+		})
 	}
 	change, err := h.changes.Propose(ctx, summary, plan.edits, nil, also)
 	if err != nil {
@@ -397,6 +410,12 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 	}
 	// The name the app's password is kept in: the one set, or one named for the link,
 	// which a URL reads.
+	if cross != nil && eng == catalogv1.Engine_ENGINE_MONGODB && catalog.UsesMongoSRV(need) {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New(catalog.MongoSRVLink), "mongodb_srv")
+	}
+	if cross != nil && !catalog.HasManagedEndpoint(need) {
+		return nil, invalidField("sets", errors.New("the link needs a managed hostname. Set its host, address or a URL with a host placeholder"))
+	}
 	password = catalog.PasswordName(need)
 	_, isSecret := app.secrets[password]
 	if _, set := m.GetSets()[password]; !dedicated && !set && (isSecret || app.variables[password]) && (!clickHouse || needsPassword && (across || passwordSource != password)) {
@@ -466,6 +485,8 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 			case passwordSource == "" && (across || !reading.GetChecksNoOne() || !unpasswordedClickHouse(server.spec)):
 				return authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("this ClickHouse service needs its password in a Dockwell secret before it can be linked"), "no_secret")
 			}
+		case out.takenOn && eng == catalogv1.Engine_ENGINE_MONGODB:
+			return invalidField("database", errors.New("a MongoDB link creates its own user. Choose a new database"))
 		case out.takenOn:
 			kept, err := h.keptDatabases(ctx, tx, c, mine)
 			if err != nil {
@@ -569,9 +590,7 @@ func (h *Handler) connectPlan(ctx context.Context, m *dockwellv1.ConnectDatabase
 		if replica != nil {
 			w.Alias, w.Port = replica.GetHost(), replica.GetPort()
 		}
-		if clickHouse {
-			w.Port, w.NativePort = server.db.GetHttpPort(), server.db.GetPort()
-		}
+		w.Port, w.NativePort = c.Port, c.NativePort
 		taken := slices.Concat(slices.Collect(maps.Keys(app.secrets)), slices.Collect(maps.Keys(app.variables)))
 		got, err := catalog.Connect(m.GetApp(), need, w, taken)
 		if err != nil {

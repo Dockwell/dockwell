@@ -1539,6 +1539,7 @@ message ServerMeshPortPath {
   // actions: Start, Open logs and Redeploy act on the database.
   string app_id = 16;
   string database_id = 17;
+  DatabaseEngine engine = 681;
 }
 
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.

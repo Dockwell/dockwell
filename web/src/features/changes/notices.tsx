@@ -1752,6 +1752,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`Some replicas stay beside the database they read, as no other server can reach it`,
           more: note.message,
         };
+      case "clickhouse_link_password":
+        return {
+          key,
+          amber: true,
+          title: t`ClickHouse sends the app password in clear text inside each server`,
+          detail: t`WireGuard encrypts it between servers.`,
+        };
       case "port_path": {
         const [database = "", port = "", on = "", app = "", from = ""] = note.names;
         return { key, title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}` };

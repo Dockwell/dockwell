@@ -81,9 +81,10 @@ type Manager struct {
 	removalGeneration  uint64
 	// Port paths of links across servers (ADR 0134): where links come from, who
 	// keeps them, the links last read, and each pair of servers' round trip.
-	portLinks     PortLinks
-	portSupport   PortSupport
-	lastPortLinks []linkpaths.Link
+	portLinks                 PortLinks
+	portSupport               PortSupport
+	sameEnvironmentPortChecks PortSupport
+	lastPortLinks             []linkpaths.Link
 	// keptLinks are the links as last kept in the store, read once after a start,
 	// and keptSum what was last written there.
 	keptLinks map[string]linkpaths.Link

@@ -63,14 +63,14 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 		len(got.reach) != 1 || got.reach[0].GetFromServer() != "web-1" || got.reach[0].GetRttMicros() != 800 || got.reach[0].GetFar() {
 		t.Fatalf("a database a working path reaches: %+v", got)
 	}
-	notes := reachWords(reachNotes(sharedDB, "blog", got))
+	notes := reachWords(reachNotes(sharedDB, "blog", got, true))
 	if len(notes) != 1 || notes[0] != "Opens shared-db's port 5432 on vps-2 to blog on web-1" {
 		t.Fatalf("the plan's lines: %q", notes)
 	}
 	f.rtt = 41_000
 	f.mesh.Servers[0].Peers[0].RelayServer = "vps-3"
 	got = f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "")
-	notes = reachWords(reachNotes(sharedDB, "blog", got))
+	notes = reachWords(reachNotes(sharedDB, "blog", got, true))
 	if !got.reach[0].GetFar() || len(notes) != 3 || !strings.HasPrefix(notes[1], "shared-db is 41 ms from web-1, so each query waits that long, and a page that makes 30 queries one after another takes over a second more") ||
 		notes[2] != "web-1 reaches vps-2 through vps-3, which carries it encrypted" {
 		t.Fatalf("a far database through a relay is warned of, never refused: %+v %q", got, notes)
@@ -154,4 +154,45 @@ func reachWords(notes []revision.Note) []string {
 		out[i] = notes[i].Message
 	}
 	return out
+}
+
+func TestMongoDBDiscoveryStaysBesideTheDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		cmd             []string
+		live, unguarded bool
+		want            dockwellv1.CatalogDatabaseBlock
+	}{
+		{name: "standalone"},
+		{name: "replica flag", cmd: []string{"mongod", "--replSet=rs"}, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY},
+		{name: "config file", cmd: []string{"mongod", "-f", "/etc/mongod.conf"}, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY},
+		{name: "live replica", live: true, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY},
+		{name: "no access control", unguarded: true, want: dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCrossFixture()
+			c := sharedDB
+			c.Engine, c.MongoReplicaSet, c.Unguarded = catalogv1.Engine_ENGINE_MONGODB, tc.live, tc.unguarded
+			db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "mongo:8.0", Command: tc.cmd}}}
+			got := f.handler().crossReach(t.Context(), f.mesh, c, db, "blog", []string{"s1"}, nil, "")
+			if got.block != tc.want {
+				t.Fatalf("got %v, want %v: %s", got.block, tc.want, got.why)
+			}
+		})
+	}
+}
+
+func TestClickHousePlansNameBothPorts(t *testing.T) {
+	f := newCrossFixture()
+	c := sharedDB
+	c.Engine, c.Port, c.NativePort = catalogv1.Engine_ENGINE_CLICKHOUSE, 8124, 9001
+	db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "clickhouse:25.8"}}}
+	got := f.handler().crossReach(t.Context(), f.mesh, c, db, "blog", []string{"s1"}, nil, "")
+	if notes := reachWords(reachNotes(c, "blog", got, true)); len(notes) != 2 ||
+		!strings.Contains(notes[0], "port 8124") || !strings.Contains(notes[1], "port 9001") {
+		t.Fatalf("plan notes: %q", notes)
+	}
+	if notes := reachNotes(c, "blog", got, false); len(notes) != 0 {
+		t.Fatalf("own environment opens no path: %v", notes)
+	}
 }

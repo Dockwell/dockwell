@@ -185,6 +185,12 @@ const (
 	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NOT_SERVING CatalogDatabaseBlock = 23
 	// A service of the app that reads the link runs on the server's own network.
 	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK CatalogDatabaseBlock = 24
+	// A MongoDB topology that needs service discovery or more than one member.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY CatalogDatabaseBlock = 25
+	// A MongoDB URI that requires DNS SRV records.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV CatalogDatabaseBlock = 26
+	// The app cannot use the private hostname as a managed value.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT CatalogDatabaseBlock = 27
 )
 
 // Enum value maps for CatalogDatabaseBlock.
@@ -215,6 +221,9 @@ var (
 		22: "CATALOG_DATABASE_BLOCK_MOVING",
 		23: "CATALOG_DATABASE_BLOCK_NOT_SERVING",
 		24: "CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK",
+		25: "CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY",
+		26: "CATALOG_DATABASE_BLOCK_MONGODB_SRV",
+		27: "CATALOG_DATABASE_BLOCK_LINK_ENDPOINT",
 	}
 	CatalogDatabaseBlock_value = map[string]int32{
 		"CATALOG_DATABASE_BLOCK_UNSPECIFIED":                  0,
@@ -242,6 +251,9 @@ var (
 		"CATALOG_DATABASE_BLOCK_MOVING":                       22,
 		"CATALOG_DATABASE_BLOCK_NOT_SERVING":                  23,
 		"CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK":             24,
+		"CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY":             25,
+		"CATALOG_DATABASE_BLOCK_MONGODB_SRV":                  26,
+		"CATALOG_DATABASE_BLOCK_LINK_ENDPOINT":                27,
 	}
 )
 
@@ -970,7 +982,9 @@ type CatalogNeedOption struct {
 	// For a database on another server than the app's, how the app's servers reach
 	// it over the private network, nearest first (ADR 0134, which holds 680 to 689).
 	// Empty for one on the app's server, and with one server.
-	Reach         []*CatalogNeedReach `protobuf:"bytes,680,rep,name=reach,proto3" json:"reach,omitempty"`
+	Reach []*CatalogNeedReach `protobuf:"bytes,680,rep,name=reach,proto3" json:"reach,omitempty"`
+	// The container ports used by this database link, HTTP first for ClickHouse.
+	DatabasePorts []uint32 `protobuf:"varint,681,rep,packed,name=database_ports,json=databasePorts,proto3" json:"database_ports,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1211,6 +1225,13 @@ func (x *CatalogNeedOption) GetConnectionBlock() CatalogConnectionBlock {
 func (x *CatalogNeedOption) GetReach() []*CatalogNeedReach {
 	if x != nil {
 		return x.Reach
+	}
+	return nil
+}
+
+func (x *CatalogNeedOption) GetDatabasePorts() []uint32 {
+	if x != nil {
+		return x.DatabasePorts
 	}
 	return nil
 }
@@ -4936,7 +4957,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x05needs\x18P \x03(\v2\x1e.dockwell.v1.CatalogNeedOptionR\x05needs\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x93\t\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbb\t\n" +
 	"\x11CatalogNeedOption\x12\x12\n" +
 	"\x04need\x18\x01 \x01(\tR\x04need\x12\x16\n" +
 	"\x06choice\x18\x02 \x01(\tR\x06choice\x129\n" +
@@ -4976,7 +4997,8 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x11connection_shared\x18\\ \x01(\bR\x10connectionShared\x12+\n" +
 	"\x11connection_sender\x18] \x01(\tR\x10connectionSender\x12N\n" +
 	"\x10connection_block\x18^ \x01(\x0e2#.dockwell.v1.CatalogConnectionBlockR\x0fconnectionBlock\x124\n" +
-	"\x05reach\x18\xa8\x05 \x03(\v2\x1d.dockwell.v1.CatalogNeedReachR\x05reach\"\xb7\x02\n" +
+	"\x05reach\x18\xa8\x05 \x03(\v2\x1d.dockwell.v1.CatalogNeedReachR\x05reach\x12&\n" +
+	"\x0edatabase_ports\x18\xa9\x05 \x03(\rR\rdatabasePorts\"\xb7\x02\n" +
 	"\x10CatalogNeedReach\x12$\n" +
 	"\x0efrom_server_id\x18\x01 \x01(\tR\ffromServerId\x12\x1f\n" +
 	"\vfrom_server\x18\x02 \x01(\tR\n" +
@@ -5274,7 +5296,8 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"0CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED\x10\x04\x126\n" +
 	"2CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED\x10\x05\x12:\n" +
 	"6CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED\x10\x06\x127\n" +
-	"3CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED\x10\a*\x98\t\n" +
+	"3CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED\x10\a*\x97\n" +
+	"\n" +
 	"\x14CatalogDatabaseBlock\x12&\n" +
 	"\"CATALOG_DATABASE_BLOCK_UNSPECIFIED\x10\x00\x12,\n" +
 	"(CATALOG_DATABASE_BLOCK_USERS_UNSUPPORTED\x10\x01\x120\n" +
@@ -5301,7 +5324,10 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"'CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS\x10\x15\x12!\n" +
 	"\x1dCATALOG_DATABASE_BLOCK_MOVING\x10\x16\x12&\n" +
 	"\"CATALOG_DATABASE_BLOCK_NOT_SERVING\x10\x17\x12+\n" +
-	"'CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK\x10\x18*\xde\x01\n" +
+	"'CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK\x10\x18\x12+\n" +
+	"'CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY\x10\x19\x12&\n" +
+	"\"CATALOG_DATABASE_BLOCK_MONGODB_SRV\x10\x1a\x12(\n" +
+	"$CATALOG_DATABASE_BLOCK_LINK_ENDPOINT\x10\x1b*\xde\x01\n" +
 	"\x11CatalogOwnerState\x12#\n" +
 	"\x1fCATALOG_OWNER_STATE_UNSPECIFIED\x10\x00\x12%\n" +
 	"!CATALOG_OWNER_STATE_WAITING_EMAIL\x10\x01\x12\x1f\n" +

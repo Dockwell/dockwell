@@ -4,11 +4,13 @@ package mesh
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +40,84 @@ import (
 // restart of B's Docker, an address taken from the database, and the database
 // made again.
 func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
+	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
+		image: "postgres:17-alpine", data: "/var/lib/postgresql/data", ports: []uint32{5432},
+		env: []string{"POSTGRES_PASSWORD=the-administrators"},
+		signIn: func(host, password string) []string {
+			return []string{
+				"psql", "postgresql://blog:" + password + "@" + host + ":5432/blog?connect_timeout=3",
+				"-tAc", "select current_user",
+			}
+		},
+	}, true)
+}
+
+type dockerLinkDatabase struct {
+	image, data string
+	env         []string
+	ports       []uint32
+	signIn      func(host, password string) []string
+	native      func(host, password string) []string
+}
+
+func TestALinkReachesMySQLOnAnotherServerOnRealDocker(t *testing.T) {
+	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
+		image: "mysql:8.4", data: "/var/lib/mysql", ports: []uint32{3306}, env: []string{"MYSQL_ROOT_PASSWORD=the-administrators"},
+		signIn: func(host, password string) []string {
+			return []string{
+				"mysql", "--get-server-public-key", "--ssl-mode=DISABLED", "--connect-timeout=3",
+				"-h", host, "-ublog", "-p" + password, "blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
+			}
+		},
+	}, false)
+}
+
+func TestALinkReachesMariaDBOnAnotherServerOnRealDocker(t *testing.T) {
+	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
+		image: "mariadb:11.4", data: "/var/lib/mysql", ports: []uint32{3306}, env: []string{"MARIADB_ROOT_PASSWORD=the-administrators"},
+		signIn: func(host, password string) []string {
+			return []string{
+				"mariadb", "--skip-ssl", "--connect-timeout=3", "-h", host, "-ublog", "-p" + password,
+				"blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
+			}
+		},
+	}, false)
+}
+
+func TestALinkReachesMongoDBOnAnotherServerOnRealDocker(t *testing.T) {
+	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
+		image: "mongo:8.0", data: "/data/db", ports: []uint32{27017},
+		env: []string{"MONGO_INITDB_ROOT_USERNAME=root", "MONGO_INITDB_ROOT_PASSWORD=the-administrators"},
+		signIn: func(host, password string) []string {
+			return []string{
+				"mongosh", "--quiet", "mongodb://blog:" + password + "@" + host + ":27017/blog?serverSelectionTimeoutMS=3000",
+				"--eval", "db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user",
+			}
+		},
+	}, false)
+}
+
+func TestALinkReachesClickHouseOnAnotherServerOnRealDocker(t *testing.T) {
+	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
+		image: "clickhouse/clickhouse-server:25.8", data: "/var/lib/clickhouse", ports: []uint32{8123, 9000},
+		env: []string{"CLICKHOUSE_USER=default", "CLICKHOUSE_PASSWORD=the-administrators", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1"},
+		signIn: func(host, password string) []string {
+			return []string{
+				"curl", "-fsS", "--max-time", "4", "-u", "blog:" + password,
+				"http://" + host + ":8123/?database=blog&query=SELECT%20currentUser()",
+			}
+		},
+		native: func(host, password string) []string {
+			return []string{
+				"clickhouse-client", "--connect_timeout", "3", "--host", host, "--user", "blog",
+				"--password", password, "--database", "blog", "--query", "SELECT currentUser()",
+			}
+		},
+	}, false)
+}
+
+func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifecycle bool) {
+	t.Helper()
 	// The helpers below fail the step that runs them, never the test around it,
 	// which can't fail from a step's goroutine.
 	cur := t
@@ -51,10 +131,8 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
 		t.Skip("set DOCKWELL_TEST_REAL_MESH=1 to run in Docker with NET_ADMIN")
 	}
-	const (
-		image    = "postgres:17-alpine"
-		password = "a-password-for-blog"
-	)
+	const password = "a-password-for-blog"
+	image := dbCase.image
 	run := func(name string, args ...string) string {
 		cur.Helper()
 		out, err := exec.CommandContext(t.Context(), name, args...).CombinedOutput()
@@ -67,7 +145,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		cur.Helper()
 		return run("docker", args...)
 	}
-	wan := d("network", "create", "--subnet", "198.51.101.0/24", "dockwell-pg-test")
+	wan := d("network", "create", "--subnet", "198.51.101.0/24", "dockwell-database-link-test")
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", wan).Run() })
 	// Each server is a Docker in a container, in the host's process namespace, so
 	// the process IDs its Docker gives are the host's, as the agent reads them.
@@ -109,7 +187,7 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		cur.Helper()
 		return d(append([]string{"--host=unix://" + n.socket}, args...)...)
 	}
-	saved := filepath.Join(t.TempDir(), "postgres.tar")
+	saved := filepath.Join(t.TempDir(), "database.tar")
 	d("save", "-o", saved, image)
 	for _, n := range []dockerNode{a, b} {
 		on(n, "load", "-i", saved)
@@ -160,10 +238,19 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	name := fleet.LinkedDNSName("shared-db", "production", "data")
 	path := &agentv1.MeshPortPath{
 		Key: appEnv + "/database", AppServer: "a", AppSubnet: pa.GetSubnet(), AppScope: appEnv, Readers: []string{"blog"},
-		DatabaseServer: "b", DatabaseAddress: dbAddr, Port: 5432, DatabaseScope: dbEnv, DatabaseService: "shared-db", PrivateName: name,
+		DatabaseServer: "b", DatabaseAddress: dbAddr, Port: dbCase.ports[0], DatabaseScope: dbEnv, DatabaseService: "shared-db", PrivateName: name,
 	}
 	a.d.PortPaths = []*agentv1.MeshPortPath{path}
 	b.d.PortPaths = []*agentv1.MeshPortPath{proto.CloneOf(path)}
+	for i, key := range database.LinkPathKeys(path.GetKey(), dbCase.ports) {
+		if i == 0 {
+			continue
+		}
+		other := proto.CloneOf(path)
+		other.Key, other.Port = key, dbCase.ports[i]
+		a.d.PortPaths = append(a.d.PortPaths, other)
+		b.d.PortPaths = append(b.d.PortPaths, proto.CloneOf(other))
+	}
 
 	// Dockwell's standard firewall, as on any server, under the mesh's.
 	for _, n := range []dockerNode{a, b} {
@@ -214,13 +301,19 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		cur.Helper()
 		args := append([]string{
 			"run", "-d", "--restart=always", "--name", docker.ContainerName(docker.Project(dbEnv), service),
-			"--network", nb, "--ip", addr, "-e", "POSTGRES_PASSWORD=the-administrators", "-v", volume + ":/var/lib/postgresql/data",
+			"--network", nb, "--ip", addr, "-v", volume + ":" + dbCase.data,
 		},
 			labels(dbEnv, service)...)
+		for _, env := range dbCase.env {
+			args = append(args, "-e", env)
+		}
 		return on(b, append(args, image)...)
 	}
 	sharedDB := startDatabase("shared-db", dbAddr, "shared-db-data")
-	otherDB := startDatabase("other-db", otherAddr, "other-db-data")
+	var otherDB string
+	if lifecycle {
+		otherDB = startDatabase("other-db", otherAddr, "other-db-data")
+	}
 	users := &database.UserDriver{Client: docker.New(b.socket), Dir: t.TempDir(), Wait: 2 * time.Minute, Every: time.Second}
 	step := resource.Step{Ref: resource.Ref{Kind: database.UserKind, Scope: dbEnv, Name: "blog"}, Action: resource.ActionCreate}
 	if err := users.Apply(resource.WithValues(t.Context(), map[string]string{"PASSWORD": password}), step,
@@ -239,13 +332,15 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		return on(a, append(args, image, "infinity")...)
 	}
 	reader, worker := app("blog"), app("worker")
+	client := func(container string, args []string) (string, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "docker", append([]string{"--host=unix://" + a.socket, "exec", container}, args...)...)
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
 	signIn := func(container, host string) (string, error) {
-		url := "postgresql://blog:" + password + "@" + host + ":5432/blog?connect_timeout=3"
-		var out bytes.Buffer
-		cmd := exec.CommandContext(t.Context(), "docker", "--host=unix://"+a.socket, "exec", container, "psql", url, "-tAc", "select current_user")
-		cmd.Stdout, cmd.Stderr = &out, &out
-		err := cmd.Run()
-		return strings.TrimSpace(out.String()), err
+		return client(container, dbCase.signIn(host, password))
 	}
 	signsIn := func(container, host string, within time.Duration) {
 		cur.Helper()
@@ -300,12 +395,41 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 	})
 	phase("a non-reader neither finds nor reaches it", func(t *testing.T) {
 		got, err := signIn(worker, name)
-		if err == nil || !strings.Contains(got, "could not translate host name") {
+		if err == nil || lifecycle && !strings.Contains(got, "could not translate host name") {
 			t.Fatalf("the private name answered a non-reader: %v %s", err, got)
 		}
 		refused(worker, dbAddr)
-		refused(reader, otherAddr)
+		if lifecycle {
+			refused(reader, otherAddr)
+		}
 	})
+	if dbCase.native != nil {
+		phase("the native port reaches only the reader", func(t *testing.T) {
+			if out, err := client(reader, dbCase.native(name, password)); err != nil || out != "blog" {
+				t.Fatalf("reader can't sign in over the native port: %v %s", err, out)
+			}
+			if out, err := client(worker, dbCase.native(dbAddr, password)); err == nil {
+				t.Fatalf("non-reader signed in over the native port: %s", out)
+			}
+		})
+	}
+	if !lifecycle {
+		phase("the check reaches each port from the reader", func(t *testing.T) {
+			keys := database.LinkPathKeys(path.GetKey(), dbCase.ports)
+			if got := agentA.ask(t, "reach "+reader+" "+strings.Join(keys, " ")+" 30s"); got != "reach <nil>" {
+				t.Fatalf("reader check: %s", got)
+			}
+			states := agentA.states(t)
+			for _, key := range keys {
+				if !slices.ContainsFunc(states, func(s *agentv1.MeshPortPathState) bool {
+					return s.GetKey() == key && s.GetOk() && s.GetReaders() == 1
+				}) {
+					t.Fatalf("no successful reader-side check for %s", key)
+				}
+			}
+		})
+		return
+	}
 	phase("the first connection of a new reader gets through", func(t *testing.T) {
 		// With its path held, a new replica of the reader whose first act is to
 		// sign in, as an app that connects at start does. The agent on A holds

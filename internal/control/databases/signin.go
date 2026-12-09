@@ -52,7 +52,7 @@ func (h *Handler) CheckDatabaseSignIn(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
-	if _, ok := connectable[server.db.GetEngine()]; !ok || database.Of(server.db.GetEngine()).ClickHouse() {
+	if _, ok := connectable[server.db.GetEngine()]; !ok || !database.Of(server.db.GetEngine()).SQL() {
 		return nil, authapi.Invalid(fmt.Errorf("%s runs %s, and a live user sign-in check is available for PostgreSQL, MySQL and MariaDB", server.ref.Name, database.Of(server.db.GetEngine()).Name))
 	}
 	if len(server.servers) == 0 {
