@@ -36,6 +36,14 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 	if err != nil {
 		return nil, nil, err
 	}
+	return repointLinks(ctx, tx, links, ref, oldAddress, address, port, promoted, decode)
+}
+
+// repointLinks is RepointServiceLinks for the links named, of those to ref's
+// database.
+func repointLinks(ctx context.Context, tx *store.Tx, links []store.Resource, ref resource.Ref, oldAddress, address string, port uint32, promoted string,
+	decode func(context.Context, *store.Tx, store.SpecAt, []byte) (proto.Message, error),
+) ([]Edit, []Note, error) {
 	var edits []Edit
 	apps := map[string]bool{}
 	values := map[string]*spec.Variable{}
@@ -140,7 +148,7 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 				switch {
 				case host == ref.Name || host == alias:
 					value, tookName = named+rest, true
-				case oldAddress != "" && host == oldAddress, oldAddress == "" && isAddress(host):
+				case address != "" && (oldAddress != "" && host == oldAddress || oldAddress == "" && isAddress(host)):
 					value = address + rest
 					if rest == "" && port != 0 && kindIsAddress(&l, name) {
 						value = fmt.Sprintf("%s:%d", address, port)

@@ -1752,6 +1752,24 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         const [from = "", to = "", relay = ""] = note.names;
         return { key, title: t`${from} reaches ${to} through ${relay}, which carries it encrypted` };
       }
+      case "port_path_wait": {
+        // The app's step starts it only once both ends hold its path (ADR 0134).
+        const [app = "", on = "", links = ""] = note.names;
+        return {
+          key,
+          title: t`${app} starts on ${on} once the private network holds the path of its link ${links} at both ends`,
+        };
+      }
+      case "link_apart": {
+        // A reader goes where its database isn't, so the link takes the name
+        // every server answers (ADR 0134).
+        const [app = "", on = "", database = "", link = "", name = ""] = note.names;
+        return {
+          key,
+          title: t`${app} runs on ${on}, where ${database} doesn't, so its link ${link} takes ${database}'s private name`,
+          detail: t`${name}, which every server answers. ${app} restarts with it.`,
+        };
+      }
       case "link_cut": {
         const [server = "", apps = "", database = "", end = ""] = note.names;
         return end === "database"

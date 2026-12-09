@@ -16296,6 +16296,12 @@ msgstr "{app} connects as administrator {user}"
 msgid "{app} on {server} has no working path to {target}, so it loses {database}"
 msgstr "{app} on {server} has no working path to {target}, so it loses {database}"
 
+msgid "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
+msgstr "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
+
+msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
+msgstr "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
+
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app}'s data stays in {before}; {after} starts empty"
 
@@ -16553,6 +16559,9 @@ msgstr "{name}'s {where} holds the value of {variable}"
 
 msgid "{name}'s {where} holds the value of {variable} from your .env"
 msgstr "{name}'s {where} holds the value of {variable} from your .env"
+
+msgid "{name}, which every server answers. {app} restarts with it."
+msgstr "{name}, which every server answers. {app} restarts with it."
 
 #. placeholder {0}: line.lead
 #. placeholder {0}: line.text
@@ -28548,6 +28557,12 @@ msgstr "Dockwell can't tell whether {service} keeps data, as {what}'s config cou
 
 msgid "No other server may take a replica of {service}"
 msgstr "No other server may take a replica of {service}"
+
+msgid "away from {database}, a {engine} in another environment, which only its own server reaches"
+msgstr "away from {database}, a {engine} in another environment, which only its own server reaches"
+
+msgid "away from {database}, whose address {server} hasn't reported yet"
+msgstr "away from {database}, whose address {server} hasn't reported yet"
 
 msgid "cordoned"
 msgstr "cordoned"

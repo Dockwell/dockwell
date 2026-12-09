@@ -258,3 +258,33 @@ func TestPortNameAnsweredToReadersAlone(t *testing.T) {
 		t.Fatalf("an address not seen yet got %v, with %d reads", got, reads)
 	}
 }
+
+// A service that reads a database on another server waits until the rules this
+// server loaded hold its path's app end, which the control plane sends only once
+// the database's end holds it, and says which link didn't come in time (ADR 0134).
+func TestAServiceWaitsForItsPathsLoaded(t *testing.T) {
+	web, _, webLocal, _ := portPathFixture()
+	m := &Manager{changed: make(chan struct{}, 1)}
+	m.portPaths = resolvePortPaths(web, webLocal)
+	m.lastFirewall = firewallWith(web, webLocal, true, ingressSockets{}, nil, &portRules{paths: m.portPaths})
+	if err := m.WaitPortPaths(t.Context(), []string{"env_APP/db"}); err != nil {
+		t.Fatalf("a path its rules hold: %v", err)
+	}
+	select {
+	case <-m.changed:
+	default:
+		t.Error("waiting didn't tell the control plane of this server's bridges")
+	}
+
+	defer func(was time.Duration) { portPathWait = was }(portPathWait)
+	portPathWait = 300 * time.Millisecond
+	m.lastFirewall = ""
+	err := m.WaitPortPaths(t.Context(), []string{"env_APP/db"})
+	if err == nil || err.Error() != "the private network didn't hold the path of its link db at both ends within 0.3 s. Open private network to check the path" {
+		t.Fatalf("rules that don't hold it yet: %v", err)
+	}
+	m.lastFirewall = firewallWith(web, webLocal, true, ingressSockets{}, nil, &portRules{paths: m.portPaths})
+	if err := m.WaitPortPaths(t.Context(), []string{"env_APP/db", "env_APP/cache"}); err == nil || !strings.Contains(err.Error(), "its link cache at both ends") {
+		t.Fatalf("a path it hasn't been sent: %v", err)
+	}
+}

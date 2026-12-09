@@ -84,6 +84,15 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
           const server = a[0] ?? "";
           return t`no private path to ${server}`;
         }
+        case "beside": {
+          // Only the database's own server reaches it from another environment.
+          const [database = "", engine = ""] = a;
+          return t`away from ${database}, a ${engine} in another environment, which only its own server reaches`;
+        }
+        case "beside_unknown": {
+          const [database = "", server = ""] = a;
+          return t`away from ${database}, whose address ${server} hasn't reported yet`;
+        }
       }
       return r.reason;
     },

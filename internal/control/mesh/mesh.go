@@ -179,24 +179,28 @@ type snapshot struct {
 	removalGeneration uint64
 	confirmationStore []byte
 	scopes            map[string]map[string]bool
-	placed            map[string]map[string]bool
-	stored            map[string]string
-	networks          map[string][]*agentv1.MeshNetwork
-	ref               resource.Ref
-	revision          int
-	config            *spec.FleetMesh
-	servers           []*v1.Server
-	reports           map[string]*agentv1.MeshReport
-	acked             map[string]uint64
-	names             map[string]scopeName
-	implicit          map[string][]string
-	dnsNames          map[string]dnsScope
-	dnsServices       []store.MeshService
-	dnsReplicas       []dnsReplica
-	dnsStored         map[string][]*agentv1.MeshDNSObservation
-	dnsHeld           map[string]bool
-	transitCapable    map[string]bool
-	paths             pathInventory
+	// pathScopes are, by server, the environments a link across servers has a
+	// reader of placed on it, live or being deployed: the app end of a port path,
+	// whose bridge counts before the reader runs (ADR 0134).
+	pathScopes     map[string]map[string]bool
+	placed         map[string]map[string]bool
+	stored         map[string]string
+	networks       map[string][]*agentv1.MeshNetwork
+	ref            resource.Ref
+	revision       int
+	config         *spec.FleetMesh
+	servers        []*v1.Server
+	reports        map[string]*agentv1.MeshReport
+	acked          map[string]uint64
+	names          map[string]scopeName
+	implicit       map[string][]string
+	dnsNames       map[string]dnsScope
+	dnsServices    []store.MeshService
+	dnsReplicas    []dnsReplica
+	dnsStored      map[string][]*agentv1.MeshDNSObservation
+	dnsHeld        map[string]bool
+	transitCapable map[string]bool
+	paths          pathInventory
 	// portLinks are the links across environments, and portPaths each server's
 	// port paths, for this distribution.
 	portLinks []linkpaths.Link
@@ -487,7 +491,11 @@ func (m *Manager) Run(ctx context.Context) {
 				changes = m.engine.WatchAll(ctx)
 				dirty = true
 			} else {
+				// A change that starts applying has committed its links and where its
+				// services go, which the port paths its services wait for follow
+				// (ADR 0134).
 				dirty = event.State == store.ChangeApplied || event.State == store.ChangeFailed || event.State == store.ChangeDiscarded ||
+					event.State == store.ChangeApplying && event.Step == nil ||
 					event.Step != nil && event.Step.Ref.Kind == "service" && event.Step.State.Final()
 			}
 		}
@@ -602,10 +610,13 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		return err
 	}
 	s.removalGeneration = generation
+	// The links across servers first: an app end being deployed may advertise its
+	// bridge for its path (ADR 0134).
+	linksErr := m.readPortLinks(ctx, &s)
 	if err := m.collectNetworks(ctx, &s, true); err != nil {
 		return err
 	}
-	if err := m.collectPortPaths(ctx, &s); err != nil {
+	if err := m.collectPortPaths(ctx, &s, linksErr); err != nil {
 		m.log.WarnContext(ctx, "can't read the links across servers, so their paths stay as they were", "error", err)
 		s.portPaths = m.heldPortPaths()
 	}
@@ -1035,9 +1046,9 @@ func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool
 		var rows []*agentv1.MeshNetwork
 		switch {
 		case (report.GetRunning() || len(report.GetNetworks()) != 0) && bytes.Equal(report.GetPublicKey(), member.GetPublicKey()):
-			rows = meshNetworks(report.GetNetworks(), block, s.scopes[id])
+			rows = meshNetworks(report.GetNetworks(), block, s.advertisable(id))
 		case !report.GetRunning() || bytes.Equal(report.GetNextPublicKey(), member.GetPublicKey()):
-			rows = meshNetworks(previous.GetNetworks(), block, s.scopes[id])
+			rows = meshNetworks(previous.GetNetworks(), block, s.advertisable(id))
 		}
 		s.networks[id] = rows
 		if !s.dnsHeld[id] {
@@ -1474,10 +1485,11 @@ func (m *Manager) Status(ctx context.Context) (*v1.GetServerMeshResponse, error)
 	if err != nil {
 		return nil, err
 	}
+	linksErr := m.readPortLinks(ctx, &s)
 	if err := m.collectNetworks(ctx, &s, false); err != nil {
 		return nil, err
 	}
-	if err := m.collectPortPaths(ctx, &s); err != nil {
+	if err := m.collectPortPaths(ctx, &s, linksErr); err != nil {
 		return nil, err
 	}
 	if err := m.describe(ctx, &s, false); err != nil {

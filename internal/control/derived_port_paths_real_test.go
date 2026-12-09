@@ -9,16 +9,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
 // TestDerivedPortPathsOnRealKernel is ADR 0134's port path from end to end of the
 // control plane: the policies it derives for a link across servers, once Connect a
-// database is applied, go to two real agents in network namespaces, run by the
-// agent mesh test binary, which admit the link's reader and nothing else.
+// database is applied, or once a drain parts a link made on one server, go to two
+// real agents in network namespaces, run by the agent mesh test binary, which
+// admit the link's reader and nothing else.
 func TestDerivedPortPathsOnRealKernel(t *testing.T) {
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
 		t.Skip("private network namespaces need DOCKWELL_TEST_REAL_MESH=1 and NET_ADMIN")
@@ -27,8 +30,28 @@ func TestDerivedPortPathsOnRealKernel(t *testing.T) {
 	if exe == "" {
 		t.Fatal("set DOCKWELL_TEST_MESH_HELPER to the agent mesh test binary")
 	}
-	x := newAcrossServers(t, store.SQLite)
-	x.connectAcross(t)
+	t.Run("connected across servers", func(t *testing.T) {
+		x := newAcrossServers(t, store.SQLite)
+		x.connectAcross(t)
+		onKernel(t, exe, x)
+	})
+	// A drain that moves the blog off shared-db's server, which it was linked to
+	// by shared-db's own name (ADR 0134, "Ends that come apart").
+	t.Run("parted by a drain", func(t *testing.T) {
+		x := newAcrossServersWith(t, store.SQLite, true)
+		x.connectBeside(t)
+		drain := x.planDrain(t)
+		if done := applyWithin(t, changeClient(x.b, x.b.origin), drain, time.Minute); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("the drain ended %v: %v", done.GetState(), done.GetError())
+		}
+		onKernel(t, exe, x)
+	})
+}
+
+// onKernel hands the policies the control plane derived for web-1 and vps-2 to
+// two real agents, and asks that the blog's path admit it and nothing else.
+func onKernel(t *testing.T, exe string, x *acrossServers) {
+	t.Helper()
 	key := x.appEnv + "/db"
 	x.waitFor(t, "both servers' policies to carry the path", func() bool {
 		return pathOf(x.web.desired(), key) != nil && pathOf(x.vps.desired(), key) != nil

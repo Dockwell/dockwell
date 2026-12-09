@@ -306,6 +306,23 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 		refused(worker, dbAddr)
 		refused(reader, otherAddr)
 	})
+	phase("the first connection of a new reader gets through", func(t *testing.T) {
+		// With its path held, a new replica of the reader whose first act is to
+		// sign in, as an app that connects at start does: Docker joins its
+		// endpoint to the bridge before its process starts, and the agent adds it
+		// to the readers' set from that event (ADR 0134).
+		args := append([]string{
+			"run", "--rm", "--name", docker.InstanceName(docker.Project(appEnv), "blog", 2), "--network", na,
+		}, append(dns, labels(appEnv, "blog")...)...)
+		args = append(args, "--entrypoint", "psql", image,
+			"postgresql://blog:"+password+"@"+name+":5432/blog?connect_timeout=10", "-tAc", "select current_user")
+		var out bytes.Buffer
+		cmd := exec.CommandContext(t.Context(), "docker", append([]string{"--host=unix://" + a.socket}, args...)...)
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Run(); err != nil || strings.TrimSpace(out.String()) != "blog" {
+			t.Fatalf("the reader's first connection: %v: %s", err, out.String())
+		}
+	})
 	phase("the check reports a round trip", func(t *testing.T) {
 		s := state(agentA, func(s *agentv1.MeshPortPathState) bool { return s.GetOk() && s.GetRttMicros() > 0 }, 30*time.Second)
 		if s.GetReaders() != 1 {

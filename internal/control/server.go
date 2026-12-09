@@ -485,6 +485,14 @@ func New(cfg Config) (*Server, error) {
 			cfg.mesh.Discovery(cfg.Agents)
 			cfg.Changes.SetMeshDNSDrain(cfg.mesh.DrainDNS)
 			cfg.Changes.SetMeshPeerPath(cfg.mesh.HasPeerPath)
+			// Where a database serves on its bridge, to pin it as a link across
+			// environments first parts from it (ADR 0134).
+			cfg.Changes.SetMeshAddress(func(server, env, service string) string {
+				if o := cfg.mesh.Observed(server, env, service); o.GetServing() {
+					return o.GetAddress()
+				}
+				return ""
+			})
 		}
 		if cfg.Secrets != nil {
 			// Port paths of links whose database runs on another server (ADR 0134).

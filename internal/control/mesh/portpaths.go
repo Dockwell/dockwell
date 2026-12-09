@@ -4,6 +4,7 @@ package mesh
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -36,8 +37,9 @@ func (m *Manager) SetPortPaths(links PortLinks, supports PortSupport) {
 	m.portLinks, m.portSupport = links, supports
 }
 
-// collectPortPaths derives each server's port paths for this distribution.
-func (m *Manager) collectPortPaths(ctx context.Context, s *snapshot) error {
+// readPortLinks reads the links across environments for this distribution, and
+// where their readers are placed.
+func (m *Manager) readPortLinks(ctx context.Context, s *snapshot) error {
 	m.mu.Lock()
 	read := m.portLinks
 	m.mu.Unlock()
@@ -48,12 +50,88 @@ func (m *Manager) collectPortPaths(ctx context.Context, s *snapshot) error {
 	if err != nil {
 		return err
 	}
-	s.portLinks = links
-	s.portPaths = linkpaths.Paths(links, s.networks)
+	s.portLinks, s.pathScopes = links, map[string]map[string]bool{}
+	for i := range links {
+		l := &links[i]
+		if !l.Carried() {
+			continue
+		}
+		for _, server := range l.AppServers {
+			if s.pathScopes[server] == nil {
+				s.pathScopes[server] = map[string]bool{}
+			}
+			s.pathScopes[server][l.AppEnvironment] = true
+		}
+	}
+	return nil
+}
+
+// advertisable are the environments whose bridges a server may advertise: those
+// with a live deployment there (ADR 0117), and the app end of a port path being
+// deployed there, whose service makes its bridge and waits for its path before
+// it starts (ADR 0134).
+func (s snapshot) advertisable(server string) map[string]bool {
+	if len(s.pathScopes[server]) == 0 {
+		return s.scopes[server]
+	}
+	out := maps.Clone(s.scopes[server])
+	if out == nil {
+		out = map[string]bool{}
+	}
+	for env := range s.pathScopes[server] {
+		if s.placed[server][env] {
+			out[env] = true
+		}
+	}
+	return out
+}
+
+// collectPortPaths derives each server's port paths for this distribution, from
+// the links readPortLinks read, or says why they couldn't be read.
+func (m *Manager) collectPortPaths(_ context.Context, s *snapshot, readErr error) error {
+	if readErr != nil {
+		return readErr
+	}
+	m.mu.Lock()
+	read := m.portLinks
+	m.mu.Unlock()
+	if read == nil {
+		return nil
+	}
+	links := s.portLinks
+	s.portPaths = m.databaseEndFirst(linkpaths.Paths(links, s.networks))
 	m.mu.Lock()
 	m.lastPortLinks = links
 	m.mu.Unlock()
 	return nil
+}
+
+// databaseEndFirst holds each path back from its app's server until the
+// database's agent reports a policy that holds it, so a path the app's server
+// holds is held at both ends, and a service there that waits for it starts only
+// then (ADR 0134). A path the app's server was sent already stays, as the
+// database's server going away mustn't close it.
+func (m *Manager) databaseEndFirst(paths map[string][]*agentv1.MeshPortPath) map[string][]*agentv1.MeshPortPath {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	holds := func(d *agentv1.MeshDesired, p *agentv1.MeshPortPath) bool {
+		return slices.ContainsFunc(d.GetPortPaths(), func(q *agentv1.MeshPortPath) bool {
+			return q.GetKey() == p.GetKey() && q.GetAppServer() == p.GetAppServer()
+		})
+	}
+	out := map[string][]*agentv1.MeshPortPath{}
+	for server, list := range paths {
+		for _, p := range list {
+			if p.GetAppServer() == server {
+				db, app := m.streams[p.GetDatabaseServer()], m.streams[server]
+				if (db == nil || !holds(db.applied, p)) && (app == nil || !holds(app.last, p) && !holds(app.applied, p)) {
+					continue
+				}
+			}
+			out[server] = append(out[server], p)
+		}
+	}
+	return out
 }
 
 // rememberRTT keeps the round trip of each peer's last echo that came back, as a

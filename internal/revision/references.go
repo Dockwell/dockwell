@@ -224,6 +224,12 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					if slices.Contains(t.servers, s) || use.Anywhere {
 						continue
 					}
+					// A link network stays where its database runs, and a service
+					// elsewhere joins none: it reaches the database through a port
+					// path (ADR 0134).
+					if r.ref.Kind == serviceKind && linkNetwork(t.spec, scopeID) {
+						continue
+					}
 					name, err := serverName(s)
 					if err != nil {
 						return err

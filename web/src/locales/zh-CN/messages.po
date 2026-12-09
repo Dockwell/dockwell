@@ -16296,6 +16296,12 @@ msgstr "{app} 以管理员 {user} 的身份连接"
 msgid "{app} on {server} has no working path to {target}, so it loses {database}"
 msgstr "{server} 上的 {app} 到 {target} 没有可用的路径，因此会失去 {database}"
 
+msgid "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
+msgstr "{app} 运行在 {on} 上，而 {database} 不在那里，所以它的链接 {link} 改用 {database} 的私有名称"
+
+msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
+msgstr "等私有网络在两端都打通其链接 {links} 的路径后，{app} 才在 {on} 上启动"
+
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app} 的数据留在 {before} 中；{after} 从空库开始"
 
@@ -16553,6 +16559,9 @@ msgstr "{name} 的 {where} 中含有 {variable} 的值"
 
 msgid "{name}'s {where} holds the value of {variable} from your .env"
 msgstr "{name} 的 {where} 中含有你的 .env 里 {variable} 的值"
+
+msgid "{name}, which every server answers. {app} restarts with it."
+msgstr "{name}，每台服务器都能解析它。{app} 会随之重启。"
 
 #. placeholder {0}: line.lead
 #. placeholder {0}: line.text
@@ -28548,6 +28557,12 @@ msgstr "Dockwell 无法判断 {service} 是否保存数据，因为无法通过�
 
 msgid "No other server may take a replica of {service}"
 msgstr "没有其他服务器可以运行 {service} 的副本"
+
+msgid "away from {database}, a {engine} in another environment, which only its own server reaches"
+msgstr "远离 {database}：它是另一个环境中的 {engine}，只有它自己的服务器能访问"
+
+msgid "away from {database}, whose address {server} hasn't reported yet"
+msgstr "远离 {database}：{server} 尚未报告它的地址"
 
 msgid "cordoned"
 msgstr "已隔离"

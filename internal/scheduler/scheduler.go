@@ -74,6 +74,27 @@ type Ask struct {
 	// it couldn't reach it (ADR 0134). The database's own server may, as a reader
 	// there joins the link network.
 	NoPath map[string]string
+	// Beside are servers that can't take a replica as it would be away from a
+	// database it reads that only its own server reaches (ADR 0134): one in
+	// another environment of an engine the private network doesn't carry yet, or
+	// one whose address on its server isn't known yet.
+	Beside map[string]Beside
+}
+
+// Beside is a database a replica must stay beside: by its engine where Engine is
+// set, else as its server, Server by name, hasn't reported its address yet.
+type Beside struct {
+	Database, Engine, Server string
+}
+
+// words are why a server away from b can't take a replica, as words after "is".
+func (b Beside) words() (string, string, []string) {
+	if b.Engine != "" {
+		return fmt.Sprintf("away from %s, a %s in another environment, which only its own server reaches", b.Database, b.Engine),
+			CodeBeside, []string{b.Database, b.Engine}
+	}
+	return fmt.Sprintf("away from %s, whose address %s hasn't reported yet", b.Database, b.Server),
+		CodeBesideUnknown, []string{b.Database, b.Server}
 }
 
 // Choice is a server the scheduler decided on, with why.
@@ -105,6 +126,8 @@ const (
 	CodeRuns          = "runs"           // none
 	CodeMayTake       = "may_take"       // none
 	CodeNoPath        = "no_path"        // the database's server
+	CodeBeside        = "beside"         // the database, its engine
+	CodeBesideUnknown = "beside_unknown" // the database, its server
 )
 
 // Result is where a service's replicas go.
@@ -195,6 +218,8 @@ func whyNotCoded(ask Ask, s Server) (string, string, []string) {
 		return "offline", CodeOffline, nil
 	case ask.NoPath[s.ID] != "":
 		return "no private path to " + ask.NoPath[s.ID], CodeNoPath, []string{ask.NoPath[s.ID]}
+	case ask.Beside[s.ID].Database != "":
+		return ask.Beside[s.ID].words()
 	}
 	return "", "", nil
 }

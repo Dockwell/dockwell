@@ -3,6 +3,7 @@
 package mesh
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/human"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	networkkind "github.com/dockwell/dockwell/internal/resource/network"
 )
@@ -535,6 +537,59 @@ func portNames(paths []portPath, sets map[string][]netip.Addr, known map[string]
 			readers[a] = true
 		}
 		out[name] = append(out[name], portName{bridge: p.local.bridge, subnet: p.local.subnet, address: p.db, readers: readers, known: known[p.local.bridge]})
+	}
+	return out
+}
+
+// portPathWait is how long a service that reads a database on another server
+// waits for its paths before its step fails: past an agent's report, the control
+// plane's distribution, and both agents' loads, with room for a busy server.
+var portPathWait = 60 * time.Second
+
+// WaitPortPaths waits until this server's rules hold the app's end of each port
+// path named, by key, which the control plane sends only once the database's end
+// holds it (ADR 0134): what a service that reads those links waits for before it
+// starts. It tells the control plane of this server's bridges at once, as a bridge
+// the service's step just made is what such a path waits for.
+func (m *Manager) WaitPortPaths(ctx context.Context, keys []string) error {
+	if m == nil || m.Fake || len(keys) == 0 {
+		return nil
+	}
+	m.signalChange()
+	ctx, cancel := context.WithTimeout(ctx, portPathWait)
+	defer cancel()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		missing := m.portPathsMissing(keys)
+		if len(missing) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			links := make([]string, 0, len(missing))
+			for _, key := range missing {
+				links = append(links, key[strings.LastIndexByte(key, '/')+1:])
+			}
+			return fmt.Errorf("the private network didn't hold the path of its link %s at both ends within %s. Open private network to check the path",
+				strings.Join(links, ", "), human.Duration(portPathWait))
+		case <-tick.C:
+		}
+	}
+}
+
+// portPathsMissing are the keys whose app end this server's loaded rules don't
+// hold yet.
+func (m *Manager) portPathsMissing(keys []string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, key := range keys {
+		if !slices.ContainsFunc(m.portPaths, func(p portPath) bool {
+			return p.app && p.path.GetKey() == key && m.lastFirewall != "" && strings.Contains(m.lastFirewall, p.set)
+		}) {
+			out = append(out, key)
+		}
 	}
 	return out
 }

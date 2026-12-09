@@ -186,6 +186,10 @@ type TransitionJudge interface {
 
 // Decision is a driver's judgement of one step.
 type Decision struct {
+	// PortPaths are the port paths, by key, of links to a database on another
+	// server that the service reads: its runtime makes the environment's bridge and
+	// starts nothing until each is held at both ends (ADR 0134).
+	PortPaths              []string                 `json:",omitempty"`
 	UpdateSchedule         *v1.UpdateScheduleReview `json:",omitempty"`
 	UpdateScheduleEvidence string                   `json:",omitempty"`
 	Toolbox                *ToolboxPlan             `json:",omitempty"`

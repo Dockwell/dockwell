@@ -47,7 +47,7 @@ import {
   WatchChangeResponseSchema,
 } from "@dockwell/api";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -112,6 +112,49 @@ describe("the plan sheet", () => {
       within(sheet).getAllByText(/Forwarding for Podman, LXD or libvirt installed later stays blocked/),
     ).toHaveLength(1);
     expect(sheet).not.toHaveTextContent("Disable ufw after the replacement loads.");
+  });
+
+  it("says a link takes its database's private name and the app waits for its path (ADR 0134)", async () => {
+    const notes = [
+      create(PlanNoteSchema, {
+        reason: "link_apart",
+        names: ["blog", "web-1", "shared-db", "db", "shared-db.production.data.dockwell.internal"],
+        message: "blog runs on web-1, where shared-db doesn't, so its link db takes shared-db's private name",
+      }),
+      create(PlanNoteSchema, {
+        reason: "port_path_wait",
+        names: ["blog", "web-1", "db"],
+        message: "blog starts on web-1 once the private network holds the path of its link db at both ends",
+      }),
+    ];
+    const show = async () => {
+      const planned = webPlanned();
+      if (!planned.plan) throw new Error("webPlanned has no plan");
+      planned.plan.notes = notes;
+      renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+      return screen.findByRole("dialog", { name: /plan|计划/i });
+    };
+    let sheet = await show();
+    await within(sheet).findByText(
+      "blog runs on web-1, where shared-db doesn't, so its link db takes shared-db's private name",
+    );
+    expect(sheet).toHaveTextContent(
+      "shared-db.production.data.dockwell.internal, which every server answers. blog restarts with it.",
+    );
+    expect(sheet).toHaveTextContent(
+      "blog starts on web-1 once the private network holds the path of its link db at both ends",
+    );
+    cleanup();
+    await activateLocale("zh-CN");
+    try {
+      sheet = await show();
+      await within(sheet).findByText(
+        "blog 运行在 web-1 上，而 shared-db 不在那里，所以它的链接 db 改用 shared-db 的私有名称",
+      );
+      expect(sheet).toHaveTextContent("等私有网络在两端都打通其链接 db 的路径后，blog 才在 web-1 上启动");
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("names the later firewall rules affected by restoring ufw", async () => {

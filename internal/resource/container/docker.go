@@ -45,6 +45,9 @@ type Docker struct {
 	Client     *docker.Client
 	MeshBridge func(context.Context, string) (string, error)
 	MeshDNS    func(context.Context, *docker.CreateRequest) error
+	// MeshPortPaths waits until the private network holds each of the port paths
+	// named, by key, at both ends, or says why not (ADR 0134).
+	MeshPortPaths func(context.Context, []string) error
 	// RunStateDir holds run-control records by immutable Engine ID.
 	RunStateDir string
 	runStates   sync.Map

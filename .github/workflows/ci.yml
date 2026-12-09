@@ -301,6 +301,9 @@ jobs:
           grep -q '^--- PASS: TestMeshReviewedRelayGroupRestoresOnRealKernel ' "$RUNNER_TEMP/control-mesh.out"
           # ADR 0134: the control plane's derived port path, applied by two real agents.
           grep -q '^--- PASS: TestDerivedPortPathsOnRealKernel ' "$RUNNER_TEMP/control-mesh.out"
+          for name in connected_across_servers parted_by_a_drain; do
+            grep -q "^[[:space:]]*--- PASS: TestDerivedPortPathsOnRealKernel/$name " "$RUNNER_TEMP/control-mesh.out"
+          done
           # Two agents' first WireGuard handshake, 50 rounds with both ends at once and 50 with
           # the agent's hold (#1086). It prints the median and worst of each and every crossing.
           # Its own run, as the list above takes most of its 15 minutes.
@@ -314,7 +317,8 @@ jobs:
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
             -test.v -test.timeout=20m -test.run '^TestALinkReachesPostgresOnAnotherServerOnRealDocker$' | tee "$RUNNER_TEMP/mesh-postgres.out"
           grep -q '^--- PASS: TestALinkReachesPostgresOnAnotherServerOnRealDocker ' "$RUNNER_TEMP/mesh-postgres.out"
-          for name in a_reader_signs_in_by_the_private_name a_non-reader_neither_finds_nor_reaches_it the_check_reports_a_round_trip \
+          for name in a_reader_signs_in_by_the_private_name a_non-reader_neither_finds_nor_reaches_it \
+            the_first_connection_of_a_new_reader_gets_through the_check_reports_a_round_trip \
             two_databases_on_one_bridge_after_Docker_restarts an_address_taken_from_the_database_is_reported_and_nothing_is_stopped \
             the_database_made_again_keeps_its_address_and_the_app_reconnects; do
             grep -q "^[[:space:]]*--- PASS: TestALinkReachesPostgresOnAnotherServerOnRealDocker/$name " "$RUNNER_TEMP/mesh-postgres.out"

@@ -6,7 +6,7 @@ import type {
   ScaleServiceRequest,
   WatchServersResponse,
 } from "@dockwell/api";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -228,6 +228,42 @@ describe("each server's row (#1049)", () => {
       expect(await within(panel).findByText("已运行一个副本")).toBeVisible();
       expect(within(panel).getByText("可以运行一个副本")).toBeVisible();
       expect(within(panel).queryByText(/runs a replica already|may take one/)).toBeNull();
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
+  it("says a server is away from a database only its own server reaches, from its codes (ADR 0134)", async () => {
+    const away = (req: GetServicePlacementRequest) => {
+      const p = placement(req);
+      return {
+        ...p,
+        servers: p.servers.map((s) =>
+          s.serverId === SERVER
+            ? { ...s, reasonCode: "runs_already" }
+            : s.serverId === "srv_3"
+              ? { ...s, reasonCode: "beside_unknown", reasonArgs: ["shared-db", "hz-1"] }
+              : { ...s, reasonCode: "beside", reasonArgs: ["shared-db", "MySQL"] },
+        ),
+      };
+    };
+    renderAt("/apps/svc_web", api({ getServicePlacement: away }, hz1, hz2, hz3));
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(
+      await within(panel).findByText(
+        "away from shared-db, a MySQL in another environment, which only its own server reaches",
+      ),
+    ).toBeVisible();
+    expect(within(panel).getByText("away from shared-db, whose address hz-1 hasn't reported yet")).toBeVisible();
+    cleanup();
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/apps/svc_web", api({ getServicePlacement: away }, hz1, hz2, hz3));
+      const zh = await screen.findByRole("region", { name: "副本" });
+      expect(
+        await within(zh).findByText("远离 shared-db：它是另一个环境中的 MySQL，只有它自己的服务器能访问"),
+      ).toBeVisible();
+      expect(within(zh).getByText("远离 shared-db：hz-1 尚未报告它的地址")).toBeVisible();
     } finally {
       await activateLocale("en");
     }

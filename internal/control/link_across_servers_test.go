@@ -5,7 +5,9 @@ package control
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	hostkind "github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -86,9 +89,18 @@ type acrossServers struct {
 	dbEnv        string
 	pg           *pgState
 	vpsEngine    *dockertest.Engine
+	// waited are the paths web-1's steps waited for.
+	mu     sync.Mutex
+	waited []string
 }
 
 func newAcrossServers(t *testing.T, backend store.Backend) *acrossServers {
+	return newAcrossServersWith(t, backend, false)
+}
+
+// newAcrossServersWith is newAcrossServers with the blog and the wiki beside
+// shared-db, on vps-2, where beside says.
+func newAcrossServersWith(t *testing.T, backend store.Backend, beside bool) *acrossServers {
 	t.Helper()
 	ctx := t.Context()
 	x := &acrossServers{f: startFull(t, backend, nil)}
@@ -100,21 +112,53 @@ func newAcrossServers(t *testing.T, backend store.Backend) *acrossServers {
 	// Each environment's services run on its private network bridge, in the
 	// server's container block, as the agent's mesh makes it.
 	f.agentRuntime = func(e *dockertest.Engine, r *container.Docker) {
+		// As the agent's mesh waits: until this server is sent each path, which the
+		// control plane does once the database's end holds it (ADR 0134).
+		r.MeshPortPaths = func(ctx context.Context, keys []string) error {
+			x.mu.Lock()
+			x.waited = append(x.waited, keys...)
+			x.mu.Unlock()
+			for until := time.Now().Add(50 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				held := x.web != nil && x.web.desired() != nil
+				for _, key := range keys {
+					held = held && pathOf(x.web.desired(), key) != nil
+				}
+				if held {
+					return nil
+				}
+				if time.Now().After(until) {
+					return fmt.Errorf("no path %v", keys)
+				}
+			}
+		}
+		// The server's first bridge takes its first /26, as the test's agents
+		// report it, and each after the next.
+		var bridges int
 		r.MeshBridge = func(ctx context.Context, scope string) (string, error) {
 			name := fleet.DefaultBridgePrefix + scope
 			if _, err := r.Client.NetworkNamed(ctx, name); !docker.IsNotFound(err) {
 				return name, err
 			}
+			first := netip.MustParsePrefix(e.PickSubnet)
+			subnet := netip.PrefixFrom(first.Addr(), first.Bits())
+			for range bridges {
+				next := subnet.Addr().As4()
+				next[3] += 64
+				subnet = netip.PrefixFrom(netip.AddrFrom4(next), first.Bits())
+			}
+			bridges++
 			_, err := r.Client.CreateNetwork(ctx, &docker.NetworkCreate{
 				Name: name, Driver: "bridge",
-				Labels: map[string]string{docker.LabelMeshScope: scope, docker.LabelMeshSubnet: e.PickSubnet},
-				IPAM:   &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: e.PickSubnet}}},
+				Labels: map[string]string{docker.LabelMeshScope: scope, docker.LabelMeshSubnet: subnet.String()},
+				IPAM:   &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: subnet.String()}}},
 			})
 			return name, err
 		}
 	}
-	f.addServerNamed(t, "web-1", nil, func(e *dockertest.Engine, _ *agentlogs.Archive) { e.PickSubnet = acrossAppSubnet })
-	x.vpsEngine = f.addServerNamed(t, "vps-2", nil, func(e *dockertest.Engine, _ *agentlogs.Archive) {
+	// Each with its host, as a drain cordons its server.
+	hosts := func() []resource.Type { return []resource.Type{&hostkind.Driver{}} }
+	f.addServerNamed(t, "web-1", hosts, func(e *dockertest.Engine, _ *agentlogs.Archive) { e.PickSubnet = acrossAppSubnet })
+	x.vpsEngine = f.addServerNamed(t, "vps-2", hosts, func(e *dockertest.Engine, _ *agentlogs.Archive) {
 		e.PickSubnet = acrossDBSubnet
 		img := x.pg.image()
 		img.Address = acrossDBAddress
@@ -215,6 +259,10 @@ func newAcrossServers(t *testing.T, backend store.Backend) *acrossServers {
 	})
 
 	// PostgreSQL on vps-2, and the blog on web-1 with the names it reads.
+	appServer := x.webID
+	if beside {
+		appServer = x.vpsID
+	}
 	apply(t, ch, propose(t, ch, "Run the shared database",
 		inEnv(x.dbEnv, secretSpec("ADMIN_PASSWORD", "the-administrators")),
 		inEnv(x.dbEnv, postgres(serviceSpec("shared-db", map[string]string{"POSTGRES_PASSWORD": "ADMIN_PASSWORD"}, x.vpsID))),
@@ -229,14 +277,14 @@ func newAcrossServers(t *testing.T, backend store.Backend) *acrossServers {
 				Variables: map[string]string{"DB_HOST": "DB_HOST"},
 				Secrets:   map[string]string{"DB_PASSWORD": "DB_PASSWORD"},
 			}}},
-			Servers: []string{x.webID},
+			Servers: []string{appServer},
 		}),
 		inEnv(x.appEnv, &dockwellv1.Edit{
 			Resource: &dockwellv1.ResourceRef{Name: "wiki"},
 			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: &resourcev1.Service{
 				Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "ghcr.io/acme/shop:1.4"}},
 			}}},
-			Servers: []string{x.webID},
+			Servers: []string{appServer},
 		}),
 	))
 	return x
@@ -280,7 +328,8 @@ func (x *acrossServers) connectAcross(t *testing.T) *dockwellv1.Change {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	if done := apply(t, changeClient(x.b, x.b.origin), change); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+	// Its app's step waits for the path's round trip through both agents.
+	if done := applyWithin(t, changeClient(x.b, x.b.origin), change, time.Minute); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("connecting ended %v: %v", done.GetState(), done.GetError())
 	}
 	return change
@@ -305,6 +354,21 @@ func testALinkAcrossServersOpensItsPortPath(t *testing.T, backend store.Backend)
 	}
 	change := x.connectAcross(t)
 	name := fleet.LinkedDNSName("shared-db", "production", "data")
+
+	// blog's step on web-1 waited for its path, held at both ends, before blog
+	// started, and the plan says it would (ADR 0134).
+	key := x.appEnv + "/db"
+	x.mu.Lock()
+	waited := slices.Clone(x.waited)
+	x.mu.Unlock()
+	if !slices.Contains(waited, key) {
+		t.Errorf("blog started without waiting for its path: %v", waited)
+	}
+	if !slices.ContainsFunc(change.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+		return n.GetReason() == "port_path_wait" && n.GetMessage() == "blog starts on web-1 once the private network holds the path of its link db at both ends"
+	}) {
+		t.Errorf("the plan doesn't say blog waits for its path: %v", change.GetPlan().GetNotes())
+	}
 
 	// The plan says what it opens, and nothing in it restarts the database.
 	var notes []string
@@ -370,7 +434,6 @@ func testALinkAcrossServersOpensItsPortPath(t *testing.T, backend store.Backend)
 
 	// Each server's policy carries the path: from the blog's bridge on web-1 to
 	// shared-db's port on vps-2, for the blog alone.
-	key := x.appEnv + "/db"
 	x.waitFor(t, "both servers' policies to carry the path", func() bool {
 		return pathOf(x.web.desired(), key) != nil && pathOf(x.vps.desired(), key) != nil
 	})
@@ -409,4 +472,139 @@ func testALinkAcrossServersOpensItsPortPath(t *testing.T, backend store.Backend)
 		r.GetServer() != "web-1" || r.GetDatabaseServer() != "vps-2" || r.GetProblem() != dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED {
 		t.Errorf("the reach: %v", l)
 	}
+}
+
+// linkState is what the link, its values, the link network and the database's pin
+// hold now.
+func (x *acrossServers) linkState(t *testing.T) (privateName, host, alias, pin string) {
+	t.Helper()
+	ctx := t.Context()
+	if err := x.f.store.View(ctx, func(tx *store.Tx) error {
+		read := func(kind, scope, name string) proto.Message {
+			row, err := tx.GetResource(ctx, kind, scope, name)
+			if err != nil {
+				t.Fatalf("%s %s: %v", kind, name, err)
+			}
+			msg, err := x.f.keeper.Decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return msg
+		}
+		privateName = read("link", x.appEnv, "db").(*resourcev1.Link).GetPrivateName()
+		host = read("variable", x.appEnv, "DB_HOST").(*resourcev1.Variable).GetValue()
+		for _, m := range read("network", x.appEnv, "db-link").(*resourcev1.Network).GetMembers() {
+			alias = m.GetAlias()
+		}
+		pin = read("service", x.dbEnv, "shared-db").(*resourcev1.Service).GetApp().GetPostgresPrimaryAddress()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return privateName, host, alias, pin
+}
+
+// Ends that come apart (ADR 0134): the blog connected to shared-db while both ran on
+// vps-2, so its link holds shared-db's own name, which the link network there
+// answers to. A drain of vps-2 moves the blog to web-1, and the drain's own plan
+// pins shared-db where it serves, gives the link its private name, has the link
+// network answer to that name too, and starts the blog on web-1 only once its path
+// is held at both ends: the blog keeps reaching its database. Undoing the drain
+// brings the blog back beside shared-db, with the link as it was. On SQLite and
+// Postgres.
+func TestADrainThatPartsALinkKeepsTheAppsDatabase(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, testADrainThatPartsALinkKeepsTheAppsDatabase)
+}
+
+func testADrainThatPartsALinkKeepsTheAppsDatabase(t *testing.T, backend store.Backend) {
+	x := newAcrossServersWith(t, backend, true)
+	ctx := t.Context()
+	ch := changeClient(x.b, x.b.origin)
+	before := x.connectBeside(t)
+	drain := x.planDrain(t)
+	name := fleet.LinkedDNSName("shared-db", "production", "data")
+	var reasons []string
+	for _, n := range drain.GetPlan().GetNotes() {
+		reasons = append(reasons, n.GetReason()+": "+n.GetMessage())
+	}
+	for _, want := range []string{
+		"link_apart: blog runs on web-1, where shared-db doesn't, so its link db takes shared-db's private name, " + name + ", and blog restarts with it",
+		"port_path_wait: blog starts on web-1 once the private network holds the path of its link db at both ends",
+	} {
+		if !slices.Contains(reasons, want) {
+			t.Errorf("the drain doesn't say %q: %q", want, reasons)
+		}
+	}
+	if done := applyWithin(t, ch, drain, time.Minute); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("the drain ended %v: %v", done.GetState(), done.GetError())
+	}
+	if got, host, alias, pin := x.linkState(t); got != name || host != name || alias != name || pin != acrossDBAddress {
+		t.Errorf("after the drain the link holds %q, %q, %q, pinned at %q", got, host, alias, pin)
+	}
+	after, err := x.vpsEngine.Client().ContainerOf(ctx, docker.Project(x.dbEnv), "shared-db", 1)
+	if err != nil || after.ID != before.ID {
+		t.Errorf("pinning shared-db made it again: %v", err)
+	}
+	key := x.appEnv + "/db"
+	x.mu.Lock()
+	waited := slices.Contains(x.waited, key)
+	x.mu.Unlock()
+	if !waited {
+		t.Error("the blog started on web-1 without waiting for its path")
+	}
+	if p := pathOf(x.web.desired(), key); p == nil || p.GetDatabaseAddress() != acrossDBAddress || !slices.Equal(p.GetReaders(), []string{"blog"}) {
+		t.Errorf("web-1's path: %v", p)
+	}
+
+	// Back: the undo puts the blog beside shared-db and the link as it was; nothing
+	// is left open from web-1.
+	undone, err := ch.UndoChange(ctx, connect.NewRequest(&dockwellv1.UndoChangeRequest{Id: drain.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := applyWithin(t, ch, undone.Msg.GetChange(), time.Minute); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("the undo ended %v: %v", done.GetState(), done.GetError())
+	}
+	if got, host, alias, _ := x.linkState(t); got != "" || host != "shared-db" || alias != "shared-db" {
+		t.Errorf("after the undo the link holds %q, %q, %q", got, host, alias)
+	}
+	x.waitFor(t, "web-1's path to close", func() bool { return pathOf(x.web.desired(), key) == nil })
+}
+
+// connectBeside connects the blog to shared-db while both run on vps-2, which
+// links them by shared-db's own name through a link network there, and returns
+// shared-db's container as it is.
+func (x *acrossServers) connectBeside(t *testing.T) *docker.Container {
+	t.Helper()
+	ctx := t.Context()
+	// The test's images keep no data in volumes, so a drain may move the apps; the
+	// database stays for its engine.
+	x.f.engine.SetImageVolumes(func(context.Context, resource.Ref, []string, string) ([]string, bool) { return nil, true })
+	res, err := databaseClient(x.b, x.b.origin).ConnectDatabase(ctx, connect.NewRequest(&dockwellv1.ConnectDatabaseRequest{
+		Id: "shared-db", Project: "data", App: "blog", AppProject: "tools",
+		Sets: map[string]resourcev1.LinkPart{"DB_HOST": resourcev1.LinkPart_LINK_PART_HOST, "DB_PASSWORD": resourcev1.LinkPart_LINK_PART_PASSWORD},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, changeClient(x.b, x.b.origin), res.Msg.GetChange())
+	if name, host, alias, pin := x.linkState(t); name != "" || host != "shared-db" || alias != "shared-db" || pin != "" {
+		t.Fatalf("beside shared-db the link holds %q, %q, %q, pinned at %q", name, host, alias, pin)
+	}
+	c, err := x.vpsEngine.Client().ContainerOf(ctx, docker.Project(x.dbEnv), "shared-db", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// planDrain plans draining vps-2, which moves the blog to web-1.
+func (x *acrossServers) planDrain(t *testing.T) *dockwellv1.Change {
+	t.Helper()
+	planned, err := changeClient(x.b, x.b.origin).PlanDrainServer(t.Context(), connect.NewRequest(&dockwellv1.PlanDrainServerRequest{ServerIds: []string{x.vpsID}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return planned.Msg.GetChange()
 }

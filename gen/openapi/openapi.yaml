@@ -35717,6 +35717,14 @@ components:
                         settings it reviewed.
                 updateSchedule:
                     $ref: '#/components/schemas/UpdateScheduleReview'
+                portPaths:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The port paths, by key, of links to a database on another server that this
+                         step's service reads there: its agent makes the environment's bridge, and the
+                         service doesn't start until each path is held at both ends (ADR 0134).
             description: PlanStep is what applying does to one resource on one server.
         PlanStopPanelRequest:
             type: object

@@ -66,7 +66,7 @@ func (k *Keeper) Values(ctx context.Context, server string, ref resource.Ref, de
 		if err != nil {
 			return err
 		}
-		if !proto.Equal(k.kinds.OnServer(ref.Kind, latest), k.kinds.OnServer(ref.Kind, desired)) {
+		if !proto.Equal(joiningAsDesired(k.kinds.OnServer(ref.Kind, latest), desired), k.kinds.OnServer(ref.Kind, desired)) {
 			return fault.New(ErrNotPlaced, "the spec to apply isn't the latest revision of %s %s, so its values don't go to %s", ref.Kind, ref.Name, server)
 		}
 		svc, _ := latest.(*resourcev1.Service)
@@ -528,4 +528,22 @@ func (k *Keeper) FleetBuildValues(ctx context.Context, change, server string, re
 		return nil, err
 	}
 	return out, nil
+}
+
+// joiningAsDesired is a service's latest spec joining only those of its networks
+// desired joins, as a service on a server where a link network isn't placed
+// joins none of it (ADR 0134). Leaving a network out reaches nothing more, so the
+// spec is still the latest's. Anything else is as it was.
+func joiningAsDesired(latest, desired proto.Message) proto.Message {
+	l, ok := latest.(*resourcev1.Service)
+	d, isService := desired.(*resourcev1.Service)
+	if !ok || !isService || l.GetApp() == nil || d.GetApp() == nil || len(d.GetApp().GetNetworks()) >= len(l.GetApp().GetNetworks()) {
+		return latest
+	}
+	if slices.ContainsFunc(d.GetApp().GetNetworks(), func(n string) bool { return !slices.Contains(l.GetApp().GetNetworks(), n) }) {
+		return latest
+	}
+	out := proto.CloneOf(l)
+	out.GetApp().Networks = slices.DeleteFunc(out.GetApp().Networks, func(n string) bool { return !slices.Contains(d.GetApp().GetNetworks(), n) })
+	return out
 }

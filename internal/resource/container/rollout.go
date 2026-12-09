@@ -1287,6 +1287,17 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 	if spec.GetPostgresPrimaryAddress() != "" && req.Labels[labelPostgresPrimaryAddress] == "" {
 		return "", nil, errors.New("the service address needs its mesh bridge. Restore the fleet private network")
 	}
+	// It reads a database on another server: with its environment's bridge made,
+	// it starts once the private network holds each of its paths at both ends, so
+	// its first connection gets through (ADR 0134).
+	if len(dec.PortPaths) > 0 {
+		if d.MeshPortPaths == nil {
+			return "", nil, fmt.Errorf("%s reads a database on another server, and this server has no private network to reach it. Set up the private network, then try again", t.Service)
+		}
+		if err := d.MeshPortPaths(ctx, dec.PortPaths); err != nil {
+			return "", nil, fmt.Errorf("%s doesn't start: %w", t.Service, err)
+		}
+	}
 	guard := dockerAttachment(ctx)
 	if guard != nil && guard.GetAction() == v1.DockerNetworkAttachmentAction_DOCKER_NETWORK_ATTACHMENT_ACTION_CONNECT {
 		name, id := guard.GetNetworkName(), guard.GetNetworkId()
