@@ -97,3 +97,11 @@ function fromDockwell(header, body, secret) {
 ```
 
 Without a secret, nothing is signed: use one whenever the URL can be reached by anyone else. A token in the URL's path or query works too, as Dockwell keeps the whole URL sealed and lists show only its host.
+
+## Delivery status in the panel
+
+Every alert delivery outcome (across webhooks, email, Slack, Discord, ntfy and Telegram) is shown in your chosen language (English or Simplified Chinese) in both the panel and the CLI, stating what happened and offering a fix where there is one, such as linking a refused mail sign-in to its saved connection.
+
+- When a delivery is retrying, the panel shows when the next attempt runs and says when a channel is rate limited or busy.
+- If a receiver returns a custom reply (for example, a mail server response or a provider error message), Dockwell strips secrets, bounds its length, and shows it apart as a labelled plain-text quote.
+- Deliveries recorded before v0.13.0 read in the same words.

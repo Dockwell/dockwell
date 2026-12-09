@@ -284,7 +284,7 @@ sudo systemctl start dockwell
 
 With OpenRC, run the same as root, with `rc-service dockwell stop` and `rc-service dockwell start`.
 
-The control plane comes back as it was when you copied it: the same install, the same sign-in, and the same servers, which reconnect to it at the address they joined with. What you changed after the copy is gone from the control plane, even where a server still runs it. Restoring onto a different server isn't supported yet, as the servers that joined reach the control plane at the old one's address.
+The control plane comes back as it was when you copied it: the same install, the same sign-in, and the same servers, which reconnect to it at the address they joined with. What you changed after the copy is gone from the control plane, even where a server still runs it. Restoring onto a different server isn't supported yet, as the servers that joined reach the control plane at the old one's address. Pending GitLab webhook actions are held after a restore until you review them in one plan under **Settings → Integrations** ([how](push-to-deploy.md#after-a-restore-or-control-move)).
 
 ## Move the control server
 
@@ -330,7 +330,7 @@ sudo dockwell control move undo --abandon-new-server
 
 The command first tries the ordinary undo, and respects a confirmation from the new control server if one answers. If none does, it prints a loopback address for a recovery review. Open it, type the new control server's address, and confirm with the owner's passkey from the saved control plane. Only you can say the machine and its copies are gone, and the passkey is what records that you said it. The restored control plane then leads from the sealed copy, as the ordinary undo leaves it. Servers that joined the new control server, or whose certificates changed there, need a new join ticket.
 
-The old control server keeps its sealed copy for 30 days, and keeps the full build through upgrades until then; once the move is confirmed, only your recovery passphrase opens the copy, with `dockwell open-backup`. Off-site backups of the control plane go on after a move and after an undo.
+The old control server keeps its sealed copy for 30 days, and keeps the full build through upgrades until then; once the move is confirmed, only your recovery passphrase opens the copy, with `dockwell open-backup`. Off-site backups of the control plane go on after a move and after an undo. Pending GitLab webhook work is held on the new control server until you review one plan under **Settings → Integrations** ([how](push-to-deploy.md#after-a-restore-or-control-move)).
 
 If the new machine says the old control server's answer was lost, run `sudo dockwell role` on the old control server. When it prints `agent` and the new machine's address, run the receive again with `--old-server-moved`: the new machine then leads once the old control server's own agent reaches it.
 
