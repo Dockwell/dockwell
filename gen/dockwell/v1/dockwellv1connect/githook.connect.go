@@ -47,6 +47,12 @@ const (
 	// GitHookServiceSetGitHookRoleProcedure is the fully-qualified name of the GitHookService's
 	// SetGitHookRole RPC.
 	GitHookServiceSetGitHookRoleProcedure = "/dockwell.v1.GitHookService/SetGitHookRole"
+	// GitHookServiceMaintainGitLabHookProcedure is the fully-qualified name of the GitHookService's
+	// MaintainGitLabHook RPC.
+	GitHookServiceMaintainGitLabHookProcedure = "/dockwell.v1.GitHookService/MaintainGitLabHook"
+	// GitHookServiceTestGitHookProcedure is the fully-qualified name of the GitHookService's
+	// TestGitHook RPC.
+	GitHookServiceTestGitHookProcedure = "/dockwell.v1.GitHookService/TestGitHook"
 	// GitHookServiceDeleteGitHookProcedure is the fully-qualified name of the GitHookService's
 	// DeleteGitHook RPC.
 	GitHookServiceDeleteGitHookProcedure = "/dockwell.v1.GitHookService/DeleteGitHook"
@@ -74,6 +80,10 @@ type GitHookServiceClient interface {
 	// the service is, and a proof from AuthService.FinishStepUp for widening a
 	// hook, with the service's ID as its target; ROLE_DEVELOPER takes neither.
 	SetGitHookRole(context.Context, *connect.Request[v1.SetGitHookRoleRequest]) (*connect.Response[v1.SetGitHookRoleResponse], error)
+	// MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+	MaintainGitLabHook(context.Context, *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error)
+	// TestGitHook asks GitLab to send a sample push to the app's registered hook.
+	TestGitHook(context.Context, *connect.Request[v1.TestGitHookRequest]) (*connect.Response[v1.TestGitHookResponse], error)
 	// DeleteGitHook turns deploy on push off for a service: pushes stop
 	// deploying, and its hook's URL answers as if it never was.
 	DeleteGitHook(context.Context, *connect.Request[v1.DeleteGitHookRequest]) (*connect.Response[v1.DeleteGitHookResponse], error)
@@ -115,6 +125,18 @@ func NewGitHookServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(gitHookServiceMethods.ByName("SetGitHookRole")),
 			connect.WithClientOptions(opts...),
 		),
+		maintainGitLabHook: connect.NewClient[v1.MaintainGitLabHookRequest, v1.MaintainGitLabHookResponse](
+			httpClient,
+			baseURL+GitHookServiceMaintainGitLabHookProcedure,
+			connect.WithSchema(gitHookServiceMethods.ByName("MaintainGitLabHook")),
+			connect.WithClientOptions(opts...),
+		),
+		testGitHook: connect.NewClient[v1.TestGitHookRequest, v1.TestGitHookResponse](
+			httpClient,
+			baseURL+GitHookServiceTestGitHookProcedure,
+			connect.WithSchema(gitHookServiceMethods.ByName("TestGitHook")),
+			connect.WithClientOptions(opts...),
+		),
 		deleteGitHook: connect.NewClient[v1.DeleteGitHookRequest, v1.DeleteGitHookResponse](
 			httpClient,
 			baseURL+GitHookServiceDeleteGitHookProcedure,
@@ -130,6 +152,8 @@ type gitHookServiceClient struct {
 	getGitHook          *connect.Client[v1.GetGitHookRequest, v1.GetGitHookResponse]
 	rotateGitHookSecret *connect.Client[v1.RotateGitHookSecretRequest, v1.RotateGitHookSecretResponse]
 	setGitHookRole      *connect.Client[v1.SetGitHookRoleRequest, v1.SetGitHookRoleResponse]
+	maintainGitLabHook  *connect.Client[v1.MaintainGitLabHookRequest, v1.MaintainGitLabHookResponse]
+	testGitHook         *connect.Client[v1.TestGitHookRequest, v1.TestGitHookResponse]
 	deleteGitHook       *connect.Client[v1.DeleteGitHookRequest, v1.DeleteGitHookResponse]
 }
 
@@ -151,6 +175,16 @@ func (c *gitHookServiceClient) RotateGitHookSecret(ctx context.Context, req *con
 // SetGitHookRole calls dockwell.v1.GitHookService.SetGitHookRole.
 func (c *gitHookServiceClient) SetGitHookRole(ctx context.Context, req *connect.Request[v1.SetGitHookRoleRequest]) (*connect.Response[v1.SetGitHookRoleResponse], error) {
 	return c.setGitHookRole.CallUnary(ctx, req)
+}
+
+// MaintainGitLabHook calls dockwell.v1.GitHookService.MaintainGitLabHook.
+func (c *gitHookServiceClient) MaintainGitLabHook(ctx context.Context, req *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error) {
+	return c.maintainGitLabHook.CallUnary(ctx, req)
+}
+
+// TestGitHook calls dockwell.v1.GitHookService.TestGitHook.
+func (c *gitHookServiceClient) TestGitHook(ctx context.Context, req *connect.Request[v1.TestGitHookRequest]) (*connect.Response[v1.TestGitHookResponse], error) {
+	return c.testGitHook.CallUnary(ctx, req)
 }
 
 // DeleteGitHook calls dockwell.v1.GitHookService.DeleteGitHook.
@@ -180,6 +214,10 @@ type GitHookServiceHandler interface {
 	// the service is, and a proof from AuthService.FinishStepUp for widening a
 	// hook, with the service's ID as its target; ROLE_DEVELOPER takes neither.
 	SetGitHookRole(context.Context, *connect.Request[v1.SetGitHookRoleRequest]) (*connect.Response[v1.SetGitHookRoleResponse], error)
+	// MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+	MaintainGitLabHook(context.Context, *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error)
+	// TestGitHook asks GitLab to send a sample push to the app's registered hook.
+	TestGitHook(context.Context, *connect.Request[v1.TestGitHookRequest]) (*connect.Response[v1.TestGitHookResponse], error)
 	// DeleteGitHook turns deploy on push off for a service: pushes stop
 	// deploying, and its hook's URL answers as if it never was.
 	DeleteGitHook(context.Context, *connect.Request[v1.DeleteGitHookRequest]) (*connect.Response[v1.DeleteGitHookResponse], error)
@@ -217,6 +255,18 @@ func NewGitHookServiceHandler(svc GitHookServiceHandler, opts ...connect.Handler
 		connect.WithSchema(gitHookServiceMethods.ByName("SetGitHookRole")),
 		connect.WithHandlerOptions(opts...),
 	)
+	gitHookServiceMaintainGitLabHookHandler := connect.NewUnaryHandler(
+		GitHookServiceMaintainGitLabHookProcedure,
+		svc.MaintainGitLabHook,
+		connect.WithSchema(gitHookServiceMethods.ByName("MaintainGitLabHook")),
+		connect.WithHandlerOptions(opts...),
+	)
+	gitHookServiceTestGitHookHandler := connect.NewUnaryHandler(
+		GitHookServiceTestGitHookProcedure,
+		svc.TestGitHook,
+		connect.WithSchema(gitHookServiceMethods.ByName("TestGitHook")),
+		connect.WithHandlerOptions(opts...),
+	)
 	gitHookServiceDeleteGitHookHandler := connect.NewUnaryHandler(
 		GitHookServiceDeleteGitHookProcedure,
 		svc.DeleteGitHook,
@@ -233,6 +283,10 @@ func NewGitHookServiceHandler(svc GitHookServiceHandler, opts ...connect.Handler
 			gitHookServiceRotateGitHookSecretHandler.ServeHTTP(w, r)
 		case GitHookServiceSetGitHookRoleProcedure:
 			gitHookServiceSetGitHookRoleHandler.ServeHTTP(w, r)
+		case GitHookServiceMaintainGitLabHookProcedure:
+			gitHookServiceMaintainGitLabHookHandler.ServeHTTP(w, r)
+		case GitHookServiceTestGitHookProcedure:
+			gitHookServiceTestGitHookHandler.ServeHTTP(w, r)
 		case GitHookServiceDeleteGitHookProcedure:
 			gitHookServiceDeleteGitHookHandler.ServeHTTP(w, r)
 		default:
@@ -258,6 +312,14 @@ func (UnimplementedGitHookServiceHandler) RotateGitHookSecret(context.Context, *
 
 func (UnimplementedGitHookServiceHandler) SetGitHookRole(context.Context, *connect.Request[v1.SetGitHookRoleRequest]) (*connect.Response[v1.SetGitHookRoleResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.GitHookService.SetGitHookRole is not implemented"))
+}
+
+func (UnimplementedGitHookServiceHandler) MaintainGitLabHook(context.Context, *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.GitHookService.MaintainGitLabHook is not implemented"))
+}
+
+func (UnimplementedGitHookServiceHandler) TestGitHook(context.Context, *connect.Request[v1.TestGitHookRequest]) (*connect.Response[v1.TestGitHookResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.GitHookService.TestGitHook is not implemented"))
 }
 
 func (UnimplementedGitHookServiceHandler) DeleteGitHook(context.Context, *connect.Request[v1.DeleteGitHookRequest]) (*connect.Response[v1.DeleteGitHookResponse], error) {

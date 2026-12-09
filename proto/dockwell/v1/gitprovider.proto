@@ -5,6 +5,7 @@ syntax = "proto3";
 package dockwell.v1;
 
 import "dockwell/resource/v1alpha1/specs.proto";
+import "dockwell/v1/githook.proto";
 import "dockwell/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
@@ -265,6 +266,8 @@ message ListGitProvidersRequest {}
 message ListGitProvidersResponse {
   repeated GitHubAppInfo apps = 1;
   repeated GitLabConnectionInfo gitlab_connections = 2;
+  // Webhooks whose connection was removed. Visible only to install admins.
+  repeated GitLabHookStatus disconnected_push_hooks = 3;
 }
 
 // GitHubAppInfo is a connected GitHub App, as anyone may see it: its key and webhook
@@ -494,6 +497,7 @@ message GitLabConnectionInfo {
   // True when CI status delivery received 403 (missing api scope) while private
   // builds through this connection remain unaffected.
   bool status_scope_missing = 12;
+  repeated GitLabHookStatus push_hooks = 13;
 }
 
 // CheckGitLabConnectionRequest checks a typed or saved GitLab connection.

@@ -7,6 +7,7 @@ import {
   type CheckGitLabConnectionResponse,
   type GitLabConnectionInfo,
   GitLabConnectionState,
+  type GitLabHookStatus,
   GitProviderService,
 } from "@dockwell/api";
 import { BrandMark, Button, Callout, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
@@ -19,6 +20,8 @@ import { useMay } from "../auth/may";
 import { useAuthError } from "../auth/messages";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useAllResources } from "../projects/useProjects";
+import { RefLink } from "../shell/RefLink";
+import { GitLabPushStatus } from "./PushHooks";
 
 function statusBadgeFor(state: GitLabConnectionState) {
   switch (state) {
@@ -49,6 +52,10 @@ export function GitLabCard({
   const may = useMay();
   const mayPlan = may(ChangeService.method.proposeChange, { install: true });
   const mayCheck = may(GitProviderService.method.checkGitLabConnection);
+  const [showHooks, setShowHooks] = useState(false);
+  const apps = connection.pushHooks.filter((hook) => !hook.removing).length;
+  const held = connection.pushHooks.filter((hook) => hook.held).length;
+  const attention = connection.pushHooks.filter((hook) => hook.reason && !hook.held).length;
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<string>();
 
@@ -117,6 +124,22 @@ export function GitLabCard({
           ) : null}
         </p>
       </div>
+      {connection.pushHooks.length > 0 ? (
+        <button type="button" className="app-panel-link integrations-push-summary" onClick={() => setShowHooks(true)}>
+          {apps === 1 ? t`1 app deploys on push` : t`${apps} apps deploy on push`}
+          {held > 0 ? <> · {t`${held} on hold`}</> : null}
+          {attention > 0 ? <> · {t`${attention} need attention`}</> : null}
+        </button>
+      ) : null}
+      {showHooks ? (
+        <GitLabHooksSheet
+          title={t`Deploy on push`}
+          connection={connection.name}
+          hooks={connection.pushHooks}
+          onClose={() => setShowHooks(false)}
+          onChanged={onChanged}
+        />
+      ) : null}
       <div className="integrations-actions">
         <Button size="sm" variant="secondary" icon="settings" onClick={onManage} {...mayPlan.off}>
           <Trans>Manage</Trans>
@@ -128,6 +151,49 @@ export function GitLabCard({
         ) : null}
       </div>
     </article>
+  );
+}
+
+export function GitLabHooksSheet({
+  title,
+  connection,
+  hooks,
+  onClose,
+  onChanged,
+}: {
+  title: string;
+  connection?: string;
+  hooks: GitLabHookStatus[];
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const { t } = useLingui();
+  const may = useMay();
+  const canTest = may(ChangeService.method.proposeChange, { install: true }).allowed;
+  return (
+    <Sheet
+      open
+      title={title}
+      subtitle={connection}
+      onClose={onClose}
+      footer={<Button variant="secondary" onClick={onClose}>{t`Done`}</Button>}
+    >
+      <div className="integrations-push-hooks">
+        {hooks.map((hook) => (
+          <div key={hook.hookId} className="integrations-push-hook">
+            {hook.removing ? (
+              <span>{hook.serviceName || hook.projectPath}</span>
+            ) : (
+              <RefLink kind="app" id={hook.serviceId}>
+                {hook.serviceName || hook.projectPath}
+              </RefLink>
+            )}
+            <code className="integrations-push-hook-project">{hook.projectPath}</code>
+            <GitLabPushStatus hook={hook} canTest={canTest} onTest={onChanged} />
+          </div>
+        ))}
+      </div>
+    </Sheet>
   );
 }
 

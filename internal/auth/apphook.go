@@ -24,7 +24,7 @@ import (
 // App reaches, for a person, signed in, with a passkey that confirmed it for the
 // service, narrowed as CreateGitHook narrows a hook. Its pushes come through the
 // App.
-func (s *Service) CreateAppGitHook(ctx context.Context, client Client, p Principal, serviceID, proof string) (store.GitHook, error) {
+func (s *Service) CreateAppGitHook(ctx context.Context, client Client, p Principal, serviceID, proof string, base ...int) (store.GitHook, error) {
 	if p.Token != nil || p.Session.ID == "" {
 		return store.GitHook{}, ErrNeedsSession
 	}
@@ -36,7 +36,11 @@ func (s *Service) CreateAppGitHook(ctx context.Context, client Client, p Princip
 	h := store.GitHook{ID: id.New(id.GitHook), ResourceID: serviceID, UserID: p.User.ID, CreatedAt: now, SecretAt: now, Via: store.ViaGitHub}
 	// A secret nobody is shown, so the hook is like any other where hooks are read.
 	h.Secret = s.key.Seal(purposeHook(h.ID), []byte(newHookSecret()))
-	err = s.db.Update(ctx, func(tx *store.Tx) error {
+	var revision int
+	if len(base) != 0 {
+		revision = base[0]
+	}
+	err = s.writeGitHook(ctx, p, serviceID, "create", "github", revision, func(tx *store.Tx) error {
 		project, perr := serviceProject(ctx, tx, serviceID)
 		if perr != nil {
 			return perr

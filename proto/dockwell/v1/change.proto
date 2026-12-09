@@ -1583,6 +1583,8 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE = 24;
   CHANGE_SUMMARY_KIND_UNDO = 25;
   CHANGE_SUMMARY_KIND_ROLL_BACK = 26;
+  // The app name and whether the hook is created, rotated or deleted.
+  CHANGE_SUMMARY_KIND_GIT_HOOK = 27;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.

@@ -137,6 +137,26 @@ func ClearPendingCIStatusesInSnapshot(ctx context.Context, path string) error {
 	return nil
 }
 
+// HoldGitHookRegistrationsInSnapshot prevents a recovered backup from changing
+// GitLab or accepting a staged rotation until a person reviews provider work.
+func HoldGitHookRegistrationsInSnapshot(ctx context.Context, path string) error {
+	db, err := openControlSnapshot(path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var exists int
+	err = db.QueryRowContext(ctx, `SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'git_hook_registrations'`).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `UPDATE git_hook_registrations SET held = 1, overlap_until = 0`)
+	return err
+}
+
 func (db *DB) copyControlToSQLite(ctx context.Context, path string, keepOutages bool) error {
 	dst, err := openControlSnapshot(path, false)
 	if err != nil {

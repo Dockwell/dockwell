@@ -1131,6 +1131,39 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "git_hook_source_changed":
+        return {
+          key,
+          title: t`Deploy on push turns off for this source.`,
+          detail: note.names[0] === "gitlab" ? t`Dockwell removes the webhook from GitLab.` : undefined,
+        };
+      case "git_hook_lifecycle": {
+        const [action, mode] = note.names;
+        const managed = mode === "gitlab";
+        switch (action) {
+          case "create":
+            return {
+              key,
+              title: managed
+                ? t`Dockwell registers a GitLab webhook with SSL verification.`
+                : t`Pushes to the app's branch can plan a deploy.`,
+            };
+          case "rotate":
+            return {
+              key,
+              title: managed
+                ? t`Dockwell replaces the secret on the GitLab webhook.`
+                : t`The old secret stops working. Copy the new secret to the repository webhook.`,
+            };
+          default:
+            return {
+              key,
+              title: managed
+                ? t`Dockwell stops accepting pushes and removes the webhook from GitLab.`
+                : t`Dockwell stops accepting pushes at this hook URL.`,
+            };
+        }
+      }
       case "automatic_update_catch_up": {
         const [delay, reboot] = note.names;
         return {

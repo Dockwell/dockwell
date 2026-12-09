@@ -61,11 +61,43 @@ func newHookSecret() string {
 	return hex.EncodeToString(b)
 }
 
+// GitHookWriter records a control-plane hook edit with its plan and applies it
+// in the same transaction. The revision engine supplies it at startup.
+type GitHookWriter func(context.Context, string, string, string, string, int, func(*store.Tx) error) error
+
+// SetGitHookWriter wires the revision engine before serving requests.
+func (s *Service) SetGitHookWriter(w GitHookWriter) { s.hookWriter = w }
+
+func (s *Service) writeGitHook(ctx context.Context, p Principal, serviceID, action, mode string, base int, write func(*store.Tx) error) error {
+	if s.hookWriter == nil {
+		return errors.New("git hook revision writer is unavailable")
+	}
+	return s.hookWriter(ctx, p.Actor(), serviceID, action, mode, base, write)
+}
+
+// GitHookSetup carries the source revision reviewed for registration and
+// optional GitLab project lookup details.
+type GitHookSetup struct {
+	Base           int
+	URLPrefix      string
+	Registration   *store.GitHookRegistration
+	ReplaceManaged bool
+}
+
+// GitHookSecretOverlap bounds how long a staged GitLab credential is accepted.
+const GitHookSecretOverlap = 15 * time.Minute
+
+// GitHookRegistrationSecret opens a hook secret for control-plane registration.
+func (s *Service) GitHookRegistrationSecret(h store.GitHook) (string, error) {
+	secret, err := s.key.Open(purposeHook(h.ID), h.Secret)
+	return string(secret), err
+}
+
 // CreateGitHook makes a service's hook, for a person, signed in, with a passkey
 // that confirmed it for the service. It acts for them, narrowed as an API token
 // is to the service's project, as a developer at most, so a push deploys there
 // alone, and what's protected waits for a person (ADR 0071).
-func (s *Service) CreateGitHook(ctx context.Context, client Client, p Principal, serviceID, proof string) (NewGitHook, error) {
+func (s *Service) CreateGitHook(ctx context.Context, client Client, p Principal, serviceID, proof string, setup ...GitHookSetup) (NewGitHook, error) {
 	if p.Token != nil || p.Session.ID == "" {
 		return NewGitHook{}, ErrNeedsSession
 	}
@@ -76,7 +108,32 @@ func (s *Service) CreateGitHook(ctx context.Context, client Client, p Principal,
 	now, secret := s.now(), newHookSecret()
 	h := store.GitHook{ID: id.New(id.GitHook), ResourceID: serviceID, UserID: p.User.ID, CreatedAt: now, SecretAt: now}
 	h.Secret = s.key.Seal(purposeHook(h.ID), []byte(secret))
-	err = s.db.Update(ctx, func(tx *store.Tx) error {
+	var options GitHookSetup
+	if len(setup) != 0 {
+		options = setup[0]
+	}
+	mode := "manual"
+	if options.Registration != nil {
+		mode = "gitlab"
+		h.Via = store.ViaGitLab
+	}
+	action := "create"
+	if options.ReplaceManaged {
+		action = "manual"
+	}
+	err = s.writeGitHook(ctx, p, serviceID, action, mode, options.Base, func(tx *store.Tx) error {
+		if options.ReplaceManaged {
+			prior, err := tx.GitHookOf(ctx, serviceID)
+			if err != nil {
+				return err
+			}
+			if prior.Via != store.ViaGitLab {
+				return ErrHookExists
+			}
+			if err := tx.DeleteGitHook(ctx, prior.ID); err != nil {
+				return err
+			}
+		}
 		project, perr := serviceProject(ctx, tx, serviceID)
 		if perr != nil {
 			return perr
@@ -87,6 +144,13 @@ func (s *Service) CreateGitHook(ctx context.Context, client Client, p Principal,
 				return ErrHookExists
 			}
 			return err
+		}
+		if options.Registration != nil {
+			reg := *options.Registration
+			reg.HookID, reg.ServiceID, reg.URL = h.ID, serviceID, options.URLPrefix+h.ID
+			if err := tx.AddGitHookRegistration(ctx, reg); err != nil {
+				return err
+			}
 		}
 		// Each hook's row names its service, where it's placed and read, and
 		// which outlives the hook; the detail names the hook.
@@ -120,7 +184,7 @@ func (s *Service) SetGitHookRole(ctx context.Context, client Client, p Principal
 		}
 	}
 	var h store.GitHook
-	err := s.db.Update(ctx, func(tx *store.Tx) error {
+	err := s.writeGitHook(ctx, p, serviceID, "role", role, 0, func(tx *store.Tx) error {
 		var err error
 		if h, err = tx.GitHookOf(ctx, serviceID); errors.Is(err, store.ErrNotFound) {
 			return ErrNoHook
@@ -208,7 +272,7 @@ func (s *Service) RotateGitHookSecret(ctx context.Context, client Client, p Prin
 	}
 	secret := newHookSecret()
 	var h store.GitHook
-	err = s.db.Update(ctx, func(tx *store.Tx) error {
+	err = s.writeGitHook(ctx, p, serviceID, "rotate", "", 0, func(tx *store.Tx) error {
 		var err error
 		if h, err = tx.GitHookOf(ctx, serviceID); errors.Is(err, store.ErrNotFound) {
 			return ErrNoHook
@@ -217,7 +281,7 @@ func (s *Service) RotateGitHookSecret(ctx context.Context, client Client, p Prin
 		}
 		// Pushes through a GitHub App are proved by the App's secret: a secret of
 		// the hook's own would let its own URL take pushes too (re-check N3).
-		if h.Via != "" {
+		if h.Via == store.ViaGitHub {
 			return ErrHookThroughApp
 		}
 		// The hook acts for whoever holds its secret now, as nobody makes a
@@ -237,7 +301,15 @@ func (s *Service) RotateGitHookSecret(ctx context.Context, client Client, p Prin
 			return err
 		}
 		h.SecretAt, h.UserID, h.Projects = s.now(), p.User.ID, projectsOf(project)
-		h.Secret = s.key.Seal(purposeHook(h.ID), []byte(secret))
+		sealed := s.key.Seal(purposeHook(h.ID), []byte(secret))
+		if h.Via == store.ViaGitLab {
+			if err := tx.RenewGitHookRegistration(ctx, h.ID, sealed, s.now().Add(GitHookSecretOverlap)); err != nil {
+				return err
+			}
+			secret = ""
+		} else {
+			h.Secret = sealed
+		}
 		if err := tx.SetGitHookSecret(ctx, h.ID, h.UserID, h.Projects, h.Secret, h.SecretAt); err != nil {
 			return err
 		}
@@ -253,7 +325,7 @@ func (s *Service) RotateGitHookSecret(ctx context.Context, client Client, p Prin
 // DeleteGitHook turns deploy on push off for a service. Taking a way in away needs
 // no passkey, so a write token may.
 func (s *Service) DeleteGitHook(ctx context.Context, p Principal, serviceID string) error {
-	return s.db.Update(ctx, func(tx *store.Tx) error {
+	return s.writeGitHook(ctx, p, serviceID, "delete", "", 0, func(tx *store.Tx) error {
 		h, err := tx.GitHookOf(ctx, serviceID)
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrNoHook
@@ -321,6 +393,7 @@ func (s *Service) GitHookPrincipal(ctx context.Context, hookID string, body []by
 	now := s.now()
 	var h store.GitHook
 	var u store.User
+	var pending []byte
 	found := false
 	err := s.db.View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -338,8 +411,15 @@ func (s *Service) GitHookPrincipal(ctx context.Context, hookID string, body []by
 		}
 		// A hook through a GitHub App takes pushes through the App alone: at its own
 		// URL it's a hook there isn't, whatever the proof (re-check N3).
-		found = h.ID != "" && h.Via == "" && u.RemovedAt == nil
-		return nil
+		found = h.ID != "" && h.Via != store.ViaGitHub && u.RemovedAt == nil
+		if found && h.Via == store.ViaGitLab {
+			var until time.Time
+			pending, until, err = tx.GitHookPendingSecret(ctx, hookID)
+			if !now.Before(until) {
+				pending = nil
+			}
+		}
+		return err
 	})
 	if err != nil {
 		return Principal{}, err
@@ -357,7 +437,13 @@ func (s *Service) GitHookPrincipal(ctx context.Context, hookID string, body []by
 	case found:
 		key = secret
 	}
-	if !proof.matches(key, body) || !found {
+	staged, stagedPurpose, haveStaged := s.hookDecoySealed, purposeHook("decoy"), len(pending) > 0
+	if haveStaged {
+		staged, stagedPurpose = pending, purpose
+	}
+	stagedKey, stagedErr := s.key.Open(stagedPurpose, staged)
+	stagedOK := proof.matches(stagedKey, body) && haveStaged && stagedErr == nil
+	if (!proof.matches(key, body) && !stagedOK) || !found {
 		if found {
 			return Principal{}, &HookRefusal{s: s, hook: h, at: now}
 		}
@@ -387,12 +473,18 @@ func (r *HookRefusal) Error() string { return ErrHookRejected.Error() }
 func (r *HookRefusal) Unwrap() error { return ErrHookRejected }
 
 // Record writes the refusal to the audit log, at most once an hour for each hook.
-func (r *HookRefusal) Record(ctx context.Context) {
-	if _, report := r.s.refusals.count(r.hook.ID, r.at); !report {
+func (r *HookRefusal) Record(ctx context.Context, provider ...string) {
+	_, report := r.s.refusals.count(r.hook.ID, r.at)
+	if !report {
 		return
 	}
 	h := r.hook
 	if err := r.s.db.Update(ctx, func(tx *store.Tx) error {
+		if len(provider) != 0 {
+			if err := tx.RecordGitHookRefusal(ctx, h.ID, provider[0], r.at); err != nil {
+				return err
+			}
+		}
 		return r.s.auditOn(ctx, tx, "hook:"+h.ID, "git_hook.refused", h.UserID, h.ResourceID, "a delivery to hook "+h.ID+" whose signature or token doesn't match its secret")
 	}); err != nil {
 		r.s.logger.WarnContext(ctx, "can't record a refused delivery", slog.String("hook", h.ID), slog.String("error", err.Error()))

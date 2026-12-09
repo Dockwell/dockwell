@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { timestampDate } from "@bufbuild/protobuf/wkt";
-import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   BuildService,
@@ -13,20 +12,17 @@ import {
   GitLabConnectionState,
   type GitSource,
   Role,
-  StepUpAction,
 } from "@dockwell/api";
-import { Button, ButtonLink, Callout, Icon, Panel, Sheet, Switch, Tag } from "@dockwell/ui";
+import { Button, ButtonLink, Callout, Icon, Panel, SelectField, Sheet, Switch, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { shownRef } from "../../lib/built";
-import { sentence } from "../../lib/errors";
 import { useTimeWords } from "../../lib/time";
 import { useMay } from "../auth/may";
-import { useAuthError } from "../auth/messages";
-import { withStepUpIfAsked } from "../auth/stepUp";
 import { useSignedInUser } from "../auth/useAuthState";
 import { followChange } from "../changes/follow";
+import { useGitHookReview } from "../changes/GitHookReview";
 import { useAgoNow, useFleetView } from "../servers/useFleet";
 import {
   installationOf,
@@ -35,14 +31,23 @@ import {
   useGitLabProjects,
   useGitRepositories,
 } from "../settings/github";
+import { GitLabPushStatus, isGitLabHookPending, usePushHookLive } from "../settings/PushHooks";
 import { RefLink } from "../shell/RefLink";
 import { CopyButton } from "../system/CopyCommand";
 import { useApp, useRevisions } from "./AppContext";
 import { environmentOf, nameOf } from "./app";
 import { shortCommit, shownRepository } from "./Build";
 import { DeployKeySheet, useGitDeployKeys } from "./DeployKeyPanel";
-import { deployKeyNameOf, type GitHost, gitHost, gitlabConnectionNameOf, hookOutOfReach } from "./gitHost";
+import {
+  deployKeyNameOf,
+  type GitHost,
+  gitHost,
+  gitlabConnectionNameOf,
+  hookOutOfReach,
+  isSSHRepository,
+} from "./gitHost";
 import { sameRepository } from "./RepositoryField";
+import { sshPushHook } from "./sshPushHook";
 import { usePlaces } from "./useServices";
 
 import "./Source.css";
@@ -338,13 +343,20 @@ interface Open {
 function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | undefined }) {
   const { t } = useLingui();
   const { service } = useApp();
-  const transport = useTransport();
-  const explain = useAuthError();
   const may = useMay();
-  const query = useQuery(GitHookService.method.getGitHook, { id: service.id });
+  const edit = useGitHookReview();
+  const query = useQuery(
+    GitHookService.method.getGitHook,
+    { id: service.id },
+    {
+      refetchInterval: (query) =>
+        isGitLabHookPending(query.state.data?.hook?.gitlab) || isGitLabHookPending(query.state.data?.removing)
+          ? 5_000
+          : false,
+    },
+  );
+  usePushHookLive(query.refetch, service.id);
   const hook = query.data?.hook;
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
   const [open, setOpen] = useState<Open>();
   const [turnedOff, setTurnedOff] = useState(false);
   const name = nameOf(service);
@@ -359,51 +371,80 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
     guarded && hook?.role !== Role.ADMIN
       ? t`Each push to ${branch} plans a deploy of ${name}, which waits for a person here.`
       : t`Each push to ${branch} deploys ${name}.`;
+  const description = on
+    ? hook.gitlab && !hook.gitlab.registered && !hook.gitlab.rotating
+      ? undefined
+      : pushes
+    : t`Pushes to ${branch} don't deploy ${name}.`;
   const mayTurnOn = may(GitHookService.method.createGitHook, where);
   const mayTurnOff = may(GitHookService.method.deleteGitHook, where);
   const offer = on ? mayTurnOff : mayTurnOn;
-
-  const turn = async (next: boolean) => {
-    setBusy(true);
-    setProblem(undefined);
-    setTurnedOff(false);
-    const hooks = createClient(GitHookService, transport);
-    try {
-      if (next) {
-        // Your browser asks for your passkey, to confirm it's you, once nothing else stops it.
-        const res = await withStepUpIfAsked(transport, StepUpAction.CREATE_GIT_HOOK, service.id, (proof) =>
-          hooks.createGitHook({ id: service.id, proof }),
-        );
-        // Pushes through a GitHub App need nothing set on the repository: no sheet, no secret (ADR 0098).
-        if (!res.hook?.githubApp) setOpen({ secret: res.secret });
-      } else {
-        await hooks.deleteGitHook({ id: service.id });
-        // A hook through a GitHub App has nothing on the repository to remove.
-        setTurnedOff(!hook?.githubApp);
-      }
-    } catch (err) {
-      setProblem(explain(err) || sentence(err));
-    } finally {
-      setBusy(false);
-      void query.refetch();
-    }
+  const mayTest = may(GitHookService.method.testGitHook, where);
+  const mayRotate = may(GitHookService.method.rotateGitHookSecret, where);
+  const refresh = () => void query.refetch();
+  const review = (next: boolean) => {
+    void edit.open({ action: next ? "create" : "delete", id: service.id }, (result) => {
+      if (next && result.secret) setOpen({ secret: result.secret });
+      setTurnedOff(!next && !hook?.githubApp && !hook?.gitlab);
+      refresh();
+    });
   };
+
+  const showManual = () =>
+    void edit.open({ action: "manual", id: service.id }, (result) => {
+      setOpen({ secret: result.secret });
+      refresh();
+    });
+  const removing = query.data?.removing;
 
   return (
     <div className="app-source-push">
       <Switch
         checked={on}
-        disabled={busy || query.isPending || !offer.allowed}
-        onChange={(next) => void turn(next)}
+        disabled={edit.busy || query.isPending || !offer.allowed}
+        onChange={review}
         label={t`Deploy on push`}
-        description={offer.reason || (on ? pushes : t`Pushes to ${branch} don't deploy ${name}.`)}
+        description={offer.reason || description}
       />
-      {hook ? <HookLine hook={hook} source={source} host={host} onOpen={() => setOpen({})} /> : null}
-      {hook?.githubApp ? (
+      {!hook && query.data?.gitlabScopeMissing ? (
+        <p className="app-source-line is-warning">
+          <span>{t`The GitLab token lacks api scope. Dockwell will prepare a manual webhook.`}</span>
+          <Link to="/settings/integrations" className="app-panel-link">{t`Open Integrations`}</Link>
+        </p>
+      ) : null}
+      {hook?.gitlab ? (
+        <GitLabPushStatus
+          hook={hook.gitlab}
+          canTest={mayTest.allowed}
+          onTest={refresh}
+          actions={
+            <>
+              {hook.gitlab.registered ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="key"
+                  onClick={() => void edit.open({ action: "rotate", id: service.id }, refresh)}
+                  {...mayRotate.off}
+                >
+                  {t`Rotate secret`}
+                </Button>
+              ) : null}
+              {hook.gitlab.reason && !hook.gitlab.held && !hook.gitlab.rotating && mayTurnOn.allowed ? (
+                <Button size="sm" variant="ghost" onClick={showManual}>{t`Set it up by hand`}</Button>
+              ) : null}
+            </>
+          }
+        />
+      ) : hook ? (
+        <HookLine hook={hook} source={source} host={host} onOpen={() => setOpen({})} />
+      ) : null}
+      {removing ? <GitLabPushStatus hook={removing} canTest={mayTest.allowed} onTest={refresh} /> : null}
+      {hook?.githubApp || hook?.gitlab ? (
         // Pushes through a GitHub App have no sheet: whether they wait is chosen here.
         <WithoutWaiting hook={hook} guarded={guarded} onChanged={() => void query.refetch()} />
       ) : null}
-      {!hook && turnedOff && host ? (
+      {!hook && turnedOff && host && (host.name || !isSSHRepository(source.url)) ? (
         <p className="app-source-line">
           <span className="app-muted">{t`The hook now refuses pushes. Remove it from the repository too.`}</span>
           <a className="app-panel-link" href={host.hooksPage.replace(/\/new$/, "")} target="_blank" rel="noreferrer">
@@ -411,15 +452,13 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
           </a>
         </p>
       ) : null}
-      {problem ? (
-        <Callout tone="critical" title={on ? t`Deploy on push didn't change` : t`Deploy on push isn't on`}>
-          {problem}
-        </Callout>
-      ) : null}
-      {open && hook ? (
+      {edit.problem ? <Callout tone="critical" title={edit.problem} /> : null}
+      {edit.sheet}
+      {open && hook && !hook.gitlab ? (
         <HookSheet
           hook={hook}
           open={open}
+          source={source}
           host={host}
           guarded={guarded}
           onOpen={setOpen}
@@ -447,7 +486,8 @@ function HookLine({
   onOpen: () => void;
 }) {
   const { t } = useLingui();
-  const last = hook.deliveries[0];
+  const last = hook.deliveries.find((delivery) => delivery.outcome !== GitHookOutcome.REFUSED);
+  const refusal = hook.deliveries.find((delivery) => delivery.outcome === GitHookOutcome.REFUSED);
   if (hook.githubApp) return <AppHookLine hook={hook} />;
   if (hookOutOfReach(hook.url, source.url)) {
     const who = host?.name || t`The repository's host`;
@@ -462,12 +502,19 @@ function HookLine({
     );
   }
   return (
-    <p className="app-source-line">
-      {last ? <LastPush delivery={last} /> : <span className="app-muted">{t`No push has come yet.`}</span>}
-      <button type="button" className="app-panel-link" onClick={onOpen}>
-        {last ? t`Hook settings` : t`Set up`}
-      </button>
-    </p>
+    <>
+      <p className="app-source-line">
+        {last ? <LastPush delivery={last} /> : <span className="app-muted">{t`No pushes yet`}</span>}
+        <button type="button" className="app-panel-link" onClick={onOpen}>
+          {last ? t`Hook settings` : t`Set up`}
+        </button>
+      </p>
+      {refusal ? (
+        <p className="app-source-line">
+          <LastPush delivery={refusal} />
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -541,8 +588,11 @@ function LastPush({ delivery }: { delivery: GitHookDelivery }) {
     case GitHookOutcome.FAILED:
       what = t`Last push ${ago} deployed nothing.`;
       break;
+    case GitHookOutcome.REFUSED:
+      what = t`Last delivery refused ${ago}. The secret didn't match. Dockwell ignored the push. Rotate the secret.`;
+      break;
     default:
-      what = t`Last push ${ago} wasn't to the branch ${name} builds.`;
+      what = t`Last push ignored ${ago}.`;
   }
   const words = (
     <span className={delivery.outcome === GitHookOutcome.FAILED ? "app-source-failed" : "app-muted"}>{what}</span>
@@ -556,7 +606,9 @@ function LastPush({ delivery }: { delivery: GitHookDelivery }) {
       ) : (
         words
       )}
-      {delivery.outcome === GitHookOutcome.FAILED && delivery.detail ? (
+      {delivery.ref ? <code>{delivery.ref}</code> : null}
+      {(delivery.outcome === GitHookOutcome.FAILED || delivery.outcome === GitHookOutcome.IGNORED) &&
+      delivery.detail ? (
         <span className="app-source-why">{delivery.detail}</span>
       ) : null}
     </>
@@ -574,6 +626,7 @@ function LastPush({ delivery }: { delivery: GitHookDelivery }) {
 function HookSheet({
   hook,
   open,
+  source,
   host,
   guarded,
   onOpen,
@@ -582,6 +635,7 @@ function HookSheet({
 }: {
   hook: GitHook;
   open: Open;
+  source: GitSource;
   host: GitHost | undefined;
   guarded: boolean;
   onOpen: (open: Open) => void;
@@ -590,33 +644,32 @@ function HookSheet({
 }) {
   const { t } = useLingui();
   const { service } = useApp();
-  const transport = useTransport();
-  const explain = useAuthError();
+  const edit = useGitHookReview();
   const may = useMay();
   const where = { environment: environmentOf(service) };
   const mayRotate = may(GitHookService.method.rotateGitHookSecret, where);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
   const name = nameOf(service);
-  const hostName = host?.name ?? "";
-  const urlLabel =
-    host?.kind === "github" ? t`Payload URL` : host?.kind === "gitea" && !host.name ? t`Target URL` : t`URL`;
-  const secretLabel = host?.kind === "gitlab" ? t`Secret token` : t`Secret`;
+  const [selected, setSelected] = useState<"gitea" | "forgejo" | "gitlab" | "ssh">(
+    isSSHRepository(source.url) ? "ssh" : "gitea",
+  );
+  const kind = host?.name ? host.kind : selected;
+  const hostName =
+    host?.name ||
+    { gitea: "Gitea", forgejo: "Forgejo", gitlab: "GitLab", ssh: "", bitbucket: "Bitbucket", github: "GitHub" }[kind];
+  const hooksPage =
+    kind === "ssh"
+      ? ""
+      : kind === "gitlab"
+        ? host?.hooksPage.replace(/\/settings\/hooks$/, "/-/hooks")
+        : host?.hooksPage;
+  const urlLabel = kind === "github" ? t`Payload URL` : kind === "gitea" || kind === "forgejo" ? t`Target URL` : t`URL`;
+  const secretLabel = kind === "gitlab" ? t`Secret token` : t`Secret`;
 
-  const rotate = async () => {
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      const res = await withStepUpIfAsked(transport, StepUpAction.ROTATE_GIT_HOOK, service.id, (proof) =>
-        createClient(GitHookService, transport).rotateGitHookSecret({ id: service.id, proof }),
-      );
-      onOpen({ secret: res.secret, rotated: true });
-    } catch (err) {
-      setProblem(explain(err) || sentence(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const rotate = () =>
+    void edit.open({ action: "rotate", id: service.id }, (result) => {
+      onOpen({ secret: result.secret, rotated: true });
+      onChanged();
+    });
 
   return (
     <Sheet
@@ -626,11 +679,11 @@ function HookSheet({
       subtitle={hostName ? t`A webhook on ${hostName}` : t`A webhook on the repository's host`}
       footer={
         <>
-          <Button variant={host ? "secondary" : "primary"} onClick={onClose}>
+          <Button variant={hooksPage ? "secondary" : "primary"} onClick={onClose}>
             <Trans>Done</Trans>
           </Button>
-          {host ? (
-            <ButtonLink variant="primary" icon="external" href={host.hooksPage} target="_blank" rel="noreferrer">
+          {hooksPage ? (
+            <ButtonLink variant="primary" icon="external" href={hooksPage} target="_blank" rel="noreferrer">
               {hostName ? t`Open ${hostName}` : t`Open the repository's webhooks`}
             </ButtonLink>
           ) : null}
@@ -638,6 +691,19 @@ function HookSheet({
       }
     >
       <div className="app-hook-sheet">
+        {!host?.name ? (
+          <SelectField
+            label={t`Git host`}
+            value={selected}
+            onChange={(event) => setSelected(event.currentTarget.value as typeof selected)}
+            options={[
+              { value: "gitea", label: "Gitea", name: true },
+              { value: "forgejo", label: "Forgejo", name: true },
+              { value: "gitlab", label: "GitLab", name: true },
+              { value: "ssh", label: t`Plain SSH server` },
+            ]}
+          />
+        ) : null}
         {open.secret ? (
           <Callout tone="healthy" title={t`Copy the secret now. It won't be shown again.`}>
             {open.rotated ? t`The old secret stopped working. Give the hook this one.` : null}
@@ -667,25 +733,57 @@ function HookSheet({
             ) : (
               <span className="app-hook-secret">
                 <span className="app-muted">{t`Shown once, when made`}</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="key"
-                  loading={busy}
-                  onClick={() => void rotate()}
-                  {...mayRotate.off}
-                >
+                <Button size="sm" variant="ghost" icon="key" loading={edit.busy} onClick={rotate} {...mayRotate.off}>
                   <Trans>New secret</Trans>
                 </Button>
               </span>
             )}
           </dd>
+          {kind !== "ssh" ? (
+            <>
+              {kind !== "gitlab" && kind !== "bitbucket" ? (
+                <>
+                  <dt>{t`Content type`}</dt>
+                  <dd>
+                    <code>application/json</code>
+                  </dd>
+                </>
+              ) : null}
+              <dt>{kind === "bitbucket" ? t`Triggers` : t`Events`}</dt>
+              <dd>
+                {kind === "bitbucket"
+                  ? t`Repository push`
+                  : kind === "gitlab"
+                    ? t`Push events`
+                    : kind === "github"
+                      ? t`Just the push event`
+                      : t`Push`}
+              </dd>
+              {kind === "gitlab" ? (
+                <>
+                  <dt>{t`Enable SSL verification`}</dt>
+                  <dd>{t`On`}</dd>
+                </>
+              ) : null}
+            </>
+          ) : null}
         </dl>
-        {problem ? (
-          <Callout tone="critical" title={t`The secret didn't change`}>
-            {problem}
+        {kind === "ssh" && !hook.url.startsWith("https://") ? (
+          <Callout tone="warning" title={t`SSH push webhooks need an HTTPS panel address.`}>
+            <Link to="/settings/general" className="app-panel-link">{t`Give the panel a domain`}</Link>
           </Callout>
+        ) : kind === "ssh" && open.secret ? (
+          <div className="app-hook-secret">
+            <span>{t`Save as hooks/post-receive on the Git server. Make it executable and readable only by Git's account.`}</span>
+            <CopyButton
+              text={sshPushHook(hook.url, source.url, open.secret)}
+              label={t`Copy post-receive hook`}
+              copiedLabel={t`Hook copied`}
+            />
+          </div>
         ) : null}
+        {edit.problem ? <Callout tone="critical" title={edit.problem} /> : null}
+        {edit.sheet}
         <WithoutWaiting hook={hook} guarded={guarded} onChanged={onChanged} />
       </div>
     </Sheet>
@@ -701,52 +799,27 @@ function HookSheet({
 function WithoutWaiting({ hook, guarded, onChanged }: { hook: GitHook; guarded: boolean; onChanged: () => void }) {
   const { t } = useLingui();
   const { service } = useApp();
-  const transport = useTransport();
-  const explain = useAuthError();
+  const edit = useGitHookReview();
   const may = useMay();
   const where = { environment: environmentOf(service) };
   const me = useSignedInUser();
   const chooses =
     guarded && may(GitHookService.method.setGitHookRole, where).allowed && hook.createdBy?.id === me?.id && !!me;
   const place = usePlaces().label(where.environment) || t`this environment`;
-  const [choosing, setChoosing] = useState(false);
-  const [unchosen, setUnchosen] = useState<string>();
-
-  const choose = async (withoutWaiting: boolean) => {
-    setChoosing(true);
-    setUnchosen(undefined);
-    const hooks = createClient(GitHookService, transport);
-    try {
-      if (withoutWaiting) {
-        // Your browser asks for your passkey, to confirm it's you, once nothing else stops it.
-        await withStepUpIfAsked(transport, StepUpAction.WIDEN_GIT_HOOK, service.id, (proof) =>
-          hooks.setGitHookRole({ id: service.id, role: Role.ADMIN, proof }),
-        );
-      } else {
-        await hooks.setGitHookRole({ id: service.id, role: Role.DEVELOPER });
-      }
-    } catch (err) {
-      setUnchosen(explain(err) || sentence(err));
-    } finally {
-      setChoosing(false);
-      onChanged();
-    }
-  };
+  const choose = (withoutWaiting: boolean) =>
+    void edit.open({ action: "role", id: service.id, role: withoutWaiting ? Role.ADMIN : Role.DEVELOPER }, onChanged);
   if (!chooses) return null;
   return (
     <>
       <Switch
         checked={hook.role === Role.ADMIN}
-        disabled={choosing}
-        onChange={(next) => void choose(next)}
+        disabled={edit.busy}
+        onChange={choose}
         label={t`Deploy without waiting`}
         description={t`Each push into ${place} applies with no person's approval.`}
       />
-      {unchosen ? (
-        <Callout tone="critical" title={t`Deploy without waiting didn't change`}>
-          {unchosen}
-        </Callout>
-      ) : null}
+      {edit.problem ? <Callout tone="critical" title={edit.problem} /> : null}
+      {edit.sheet}
     </>
   );
 }

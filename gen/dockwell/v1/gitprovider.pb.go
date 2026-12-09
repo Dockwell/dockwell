@@ -576,8 +576,10 @@ type ListGitProvidersResponse struct {
 	state             protoimpl.MessageState  `protogen:"open.v1"`
 	Apps              []*GitHubAppInfo        `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
 	GitlabConnections []*GitLabConnectionInfo `protobuf:"bytes,2,rep,name=gitlab_connections,json=gitlabConnections,proto3" json:"gitlab_connections,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Webhooks whose connection was removed. Visible only to install admins.
+	DisconnectedPushHooks []*GitLabHookStatus `protobuf:"bytes,3,rep,name=disconnected_push_hooks,json=disconnectedPushHooks,proto3" json:"disconnected_push_hooks,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ListGitProvidersResponse) Reset() {
@@ -620,6 +622,13 @@ func (x *ListGitProvidersResponse) GetApps() []*GitHubAppInfo {
 func (x *ListGitProvidersResponse) GetGitlabConnections() []*GitLabConnectionInfo {
 	if x != nil {
 		return x.GitlabConnections
+	}
+	return nil
+}
+
+func (x *ListGitProvidersResponse) GetDisconnectedPushHooks() []*GitLabHookStatus {
+	if x != nil {
+		return x.DisconnectedPushHooks
 	}
 	return nil
 }
@@ -1732,7 +1741,8 @@ type GitLabConnectionInfo struct {
 	Capabilities *GitLabCapabilities    `protobuf:"bytes,11,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// True when CI status delivery received 403 (missing api scope) while private
 	// builds through this connection remain unaffected.
-	StatusScopeMissing bool `protobuf:"varint,12,opt,name=status_scope_missing,json=statusScopeMissing,proto3" json:"status_scope_missing,omitempty"`
+	StatusScopeMissing bool                `protobuf:"varint,12,opt,name=status_scope_missing,json=statusScopeMissing,proto3" json:"status_scope_missing,omitempty"`
+	PushHooks          []*GitLabHookStatus `protobuf:"bytes,13,rep,name=push_hooks,json=pushHooks,proto3" json:"push_hooks,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -1849,6 +1859,13 @@ func (x *GitLabConnectionInfo) GetStatusScopeMissing() bool {
 		return x.StatusScopeMissing
 	}
 	return false
+}
+
+func (x *GitLabConnectionInfo) GetPushHooks() []*GitLabHookStatus {
+	if x != nil {
+		return x.PushHooks
+	}
+	return nil
 }
 
 // CheckGitLabConnectionRequest checks a typed or saved GitLab connection.
@@ -2313,7 +2330,7 @@ var File_dockwell_v1_gitprovider_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\n" +
-	"\x1ddockwell/v1/gitprovider.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"Q\n" +
+	"\x1ddockwell/v1/gitprovider.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x19dockwell/v1/githook.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"Q\n" +
 	"\x15StartGitHubAppRequest\x12\"\n" +
 	"\forganization\x18\x01 \x01(\tR\forganization\x12\x14\n" +
 	"\x05proof\x18\x02 \x01(\tR\x05proof\"S\n" +
@@ -2334,10 +2351,11 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\x0finstallation_id\x18\x02 \x01(\x03R\x0einstallationId\"d\n" +
 	"\x1dAddGitHubInstallationResponse\x12C\n" +
 	"\finstallation\x18\x01 \x01(\v2\x1f.dockwell.v1.GitHubInstallationR\finstallation\"\x19\n" +
-	"\x17ListGitProvidersRequest\"\x9c\x01\n" +
+	"\x17ListGitProvidersRequest\"\xf3\x01\n" +
 	"\x18ListGitProvidersResponse\x12.\n" +
 	"\x04apps\x18\x01 \x03(\v2\x1a.dockwell.v1.GitHubAppInfoR\x04apps\x12P\n" +
-	"\x12gitlab_connections\x18\x02 \x03(\v2!.dockwell.v1.GitLabConnectionInfoR\x11gitlabConnections\"\x90\x04\n" +
+	"\x12gitlab_connections\x18\x02 \x03(\v2!.dockwell.v1.GitLabConnectionInfoR\x11gitlabConnections\x12U\n" +
+	"\x17disconnected_push_hooks\x18\x03 \x03(\v2\x1d.dockwell.v1.GitLabHookStatusR\x15disconnectedPushHooks\"\x90\x04\n" +
 	"\rGitHubAppInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x15\n" +
@@ -2422,7 +2440,7 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\x12GitLabCapabilities\x12#\n" +
 	"\rbuild_private\x18\x01 \x01(\bR\fbuildPrivate\x12#\n" +
 	"\rlist_projects\x18\x02 \x01(\bR\flistProjects\x12#\n" +
-	"\rpost_statuses\x18\x03 \x01(\bR\fpostStatuses\"\xd2\x03\n" +
+	"\rpost_statuses\x18\x03 \x01(\bR\fpostStatuses\"\x90\x04\n" +
 	"\x14GitLabConnectionInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -2437,7 +2455,9 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\fchecked_time\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\vcheckedTime\x12C\n" +
 	"\fcapabilities\x18\v \x01(\v2\x1f.dockwell.v1.GitLabCapabilitiesR\fcapabilities\x120\n" +
-	"\x14status_scope_missing\x18\f \x01(\bR\x12statusScopeMissing\"\x80\x01\n" +
+	"\x14status_scope_missing\x18\f \x01(\bR\x12statusScopeMissing\x12<\n" +
+	"\n" +
+	"push_hooks\x18\r \x03(\v2\x1d.dockwell.v1.GitLabHookStatusR\tpushHooks\"\x80\x01\n" +
 	"\x1cCheckGitLabConnectionRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\x03url\x18\x02 \x01(\tB\x0e\xa2\xbb\x18\n" +
@@ -2562,57 +2582,60 @@ var file_dockwell_v1_gitprovider_proto_goTypes = []any{
 	(*ListGitLabProjectsResponse)(nil),        // 30: dockwell.v1.ListGitLabProjectsResponse
 	(*GitLabProject)(nil),                     // 31: dockwell.v1.GitLabProject
 	(*GitLabProjectConnection)(nil),           // 32: dockwell.v1.GitLabProjectConnection
-	(*timestamppb.Timestamp)(nil),             // 33: google.protobuf.Timestamp
+	(*GitLabHookStatus)(nil),                  // 33: dockwell.v1.GitLabHookStatus
+	(*timestamppb.Timestamp)(nil),             // 34: google.protobuf.Timestamp
 }
 var file_dockwell_v1_gitprovider_proto_depIdxs = []int32{
 	11, // 0: dockwell.v1.FinishGitHubAppResponse.app:type_name -> dockwell.v1.GitHubAppInfo
 	13, // 1: dockwell.v1.AddGitHubInstallationResponse.installation:type_name -> dockwell.v1.GitHubInstallation
 	11, // 2: dockwell.v1.ListGitProvidersResponse.apps:type_name -> dockwell.v1.GitHubAppInfo
 	26, // 3: dockwell.v1.ListGitProvidersResponse.gitlab_connections:type_name -> dockwell.v1.GitLabConnectionInfo
-	13, // 4: dockwell.v1.GitHubAppInfo.installations:type_name -> dockwell.v1.GitHubInstallation
-	12, // 5: dockwell.v1.GitHubAppInfo.delivery:type_name -> dockwell.v1.GitHubDelivery
-	2,  // 6: dockwell.v1.GitHubDelivery.state:type_name -> dockwell.v1.GitHubDelivery.State
-	33, // 7: dockwell.v1.GitHubDelivery.checked_time:type_name -> google.protobuf.Timestamp
-	33, // 8: dockwell.v1.GitHubDelivery.backoff_until:type_name -> google.protobuf.Timestamp
-	16, // 9: dockwell.v1.ListGitRepositoriesResponse.repositories:type_name -> dockwell.v1.GitRepository
-	11, // 10: dockwell.v1.RefreshGitHubAppResponse.app:type_name -> dockwell.v1.GitHubAppInfo
-	0,  // 11: dockwell.v1.GitLabConnectionInfo.state:type_name -> dockwell.v1.GitLabConnectionState
-	33, // 12: dockwell.v1.GitLabConnectionInfo.checked_time:type_name -> google.protobuf.Timestamp
-	25, // 13: dockwell.v1.GitLabConnectionInfo.capabilities:type_name -> dockwell.v1.GitLabCapabilities
-	0,  // 14: dockwell.v1.CheckGitLabConnectionResponse.state:type_name -> dockwell.v1.GitLabConnectionState
-	25, // 15: dockwell.v1.CheckGitLabConnectionResponse.capabilities:type_name -> dockwell.v1.GitLabCapabilities
-	31, // 16: dockwell.v1.ListGitLabProjectsResponse.projects:type_name -> dockwell.v1.GitLabProject
-	32, // 17: dockwell.v1.ListGitLabProjectsResponse.connections:type_name -> dockwell.v1.GitLabProjectConnection
-	0,  // 18: dockwell.v1.GitLabProjectConnection.state:type_name -> dockwell.v1.GitLabConnectionState
-	1,  // 19: dockwell.v1.GitLabProjectConnection.listing_problem:type_name -> dockwell.v1.GitLabListingProblem
-	25, // 20: dockwell.v1.GitLabProjectConnection.capabilities:type_name -> dockwell.v1.GitLabCapabilities
-	3,  // 21: dockwell.v1.GitProviderService.StartGitHubApp:input_type -> dockwell.v1.StartGitHubAppRequest
-	5,  // 22: dockwell.v1.GitProviderService.FinishGitHubApp:input_type -> dockwell.v1.FinishGitHubAppRequest
-	7,  // 23: dockwell.v1.GitProviderService.AddGitHubInstallation:input_type -> dockwell.v1.AddGitHubInstallationRequest
-	9,  // 24: dockwell.v1.GitProviderService.ListGitProviders:input_type -> dockwell.v1.ListGitProvidersRequest
-	14, // 25: dockwell.v1.GitProviderService.ListGitRepositories:input_type -> dockwell.v1.ListGitRepositoriesRequest
-	17, // 26: dockwell.v1.GitProviderService.RotateGitHubWebhookSecret:input_type -> dockwell.v1.RotateGitHubWebhookSecretRequest
-	19, // 27: dockwell.v1.GitProviderService.ReplaceGitHubPrivateKey:input_type -> dockwell.v1.ReplaceGitHubPrivateKeyRequest
-	21, // 28: dockwell.v1.GitProviderService.RemoveGitHubApp:input_type -> dockwell.v1.RemoveGitHubAppRequest
-	23, // 29: dockwell.v1.GitProviderService.RefreshGitHubApp:input_type -> dockwell.v1.RefreshGitHubAppRequest
-	27, // 30: dockwell.v1.GitProviderService.CheckGitLabConnection:input_type -> dockwell.v1.CheckGitLabConnectionRequest
-	29, // 31: dockwell.v1.GitProviderService.ListGitLabProjects:input_type -> dockwell.v1.ListGitLabProjectsRequest
-	4,  // 32: dockwell.v1.GitProviderService.StartGitHubApp:output_type -> dockwell.v1.StartGitHubAppResponse
-	6,  // 33: dockwell.v1.GitProviderService.FinishGitHubApp:output_type -> dockwell.v1.FinishGitHubAppResponse
-	8,  // 34: dockwell.v1.GitProviderService.AddGitHubInstallation:output_type -> dockwell.v1.AddGitHubInstallationResponse
-	10, // 35: dockwell.v1.GitProviderService.ListGitProviders:output_type -> dockwell.v1.ListGitProvidersResponse
-	15, // 36: dockwell.v1.GitProviderService.ListGitRepositories:output_type -> dockwell.v1.ListGitRepositoriesResponse
-	18, // 37: dockwell.v1.GitProviderService.RotateGitHubWebhookSecret:output_type -> dockwell.v1.RotateGitHubWebhookSecretResponse
-	20, // 38: dockwell.v1.GitProviderService.ReplaceGitHubPrivateKey:output_type -> dockwell.v1.ReplaceGitHubPrivateKeyResponse
-	22, // 39: dockwell.v1.GitProviderService.RemoveGitHubApp:output_type -> dockwell.v1.RemoveGitHubAppResponse
-	24, // 40: dockwell.v1.GitProviderService.RefreshGitHubApp:output_type -> dockwell.v1.RefreshGitHubAppResponse
-	28, // 41: dockwell.v1.GitProviderService.CheckGitLabConnection:output_type -> dockwell.v1.CheckGitLabConnectionResponse
-	30, // 42: dockwell.v1.GitProviderService.ListGitLabProjects:output_type -> dockwell.v1.ListGitLabProjectsResponse
-	32, // [32:43] is the sub-list for method output_type
-	21, // [21:32] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	33, // 4: dockwell.v1.ListGitProvidersResponse.disconnected_push_hooks:type_name -> dockwell.v1.GitLabHookStatus
+	13, // 5: dockwell.v1.GitHubAppInfo.installations:type_name -> dockwell.v1.GitHubInstallation
+	12, // 6: dockwell.v1.GitHubAppInfo.delivery:type_name -> dockwell.v1.GitHubDelivery
+	2,  // 7: dockwell.v1.GitHubDelivery.state:type_name -> dockwell.v1.GitHubDelivery.State
+	34, // 8: dockwell.v1.GitHubDelivery.checked_time:type_name -> google.protobuf.Timestamp
+	34, // 9: dockwell.v1.GitHubDelivery.backoff_until:type_name -> google.protobuf.Timestamp
+	16, // 10: dockwell.v1.ListGitRepositoriesResponse.repositories:type_name -> dockwell.v1.GitRepository
+	11, // 11: dockwell.v1.RefreshGitHubAppResponse.app:type_name -> dockwell.v1.GitHubAppInfo
+	0,  // 12: dockwell.v1.GitLabConnectionInfo.state:type_name -> dockwell.v1.GitLabConnectionState
+	34, // 13: dockwell.v1.GitLabConnectionInfo.checked_time:type_name -> google.protobuf.Timestamp
+	25, // 14: dockwell.v1.GitLabConnectionInfo.capabilities:type_name -> dockwell.v1.GitLabCapabilities
+	33, // 15: dockwell.v1.GitLabConnectionInfo.push_hooks:type_name -> dockwell.v1.GitLabHookStatus
+	0,  // 16: dockwell.v1.CheckGitLabConnectionResponse.state:type_name -> dockwell.v1.GitLabConnectionState
+	25, // 17: dockwell.v1.CheckGitLabConnectionResponse.capabilities:type_name -> dockwell.v1.GitLabCapabilities
+	31, // 18: dockwell.v1.ListGitLabProjectsResponse.projects:type_name -> dockwell.v1.GitLabProject
+	32, // 19: dockwell.v1.ListGitLabProjectsResponse.connections:type_name -> dockwell.v1.GitLabProjectConnection
+	0,  // 20: dockwell.v1.GitLabProjectConnection.state:type_name -> dockwell.v1.GitLabConnectionState
+	1,  // 21: dockwell.v1.GitLabProjectConnection.listing_problem:type_name -> dockwell.v1.GitLabListingProblem
+	25, // 22: dockwell.v1.GitLabProjectConnection.capabilities:type_name -> dockwell.v1.GitLabCapabilities
+	3,  // 23: dockwell.v1.GitProviderService.StartGitHubApp:input_type -> dockwell.v1.StartGitHubAppRequest
+	5,  // 24: dockwell.v1.GitProviderService.FinishGitHubApp:input_type -> dockwell.v1.FinishGitHubAppRequest
+	7,  // 25: dockwell.v1.GitProviderService.AddGitHubInstallation:input_type -> dockwell.v1.AddGitHubInstallationRequest
+	9,  // 26: dockwell.v1.GitProviderService.ListGitProviders:input_type -> dockwell.v1.ListGitProvidersRequest
+	14, // 27: dockwell.v1.GitProviderService.ListGitRepositories:input_type -> dockwell.v1.ListGitRepositoriesRequest
+	17, // 28: dockwell.v1.GitProviderService.RotateGitHubWebhookSecret:input_type -> dockwell.v1.RotateGitHubWebhookSecretRequest
+	19, // 29: dockwell.v1.GitProviderService.ReplaceGitHubPrivateKey:input_type -> dockwell.v1.ReplaceGitHubPrivateKeyRequest
+	21, // 30: dockwell.v1.GitProviderService.RemoveGitHubApp:input_type -> dockwell.v1.RemoveGitHubAppRequest
+	23, // 31: dockwell.v1.GitProviderService.RefreshGitHubApp:input_type -> dockwell.v1.RefreshGitHubAppRequest
+	27, // 32: dockwell.v1.GitProviderService.CheckGitLabConnection:input_type -> dockwell.v1.CheckGitLabConnectionRequest
+	29, // 33: dockwell.v1.GitProviderService.ListGitLabProjects:input_type -> dockwell.v1.ListGitLabProjectsRequest
+	4,  // 34: dockwell.v1.GitProviderService.StartGitHubApp:output_type -> dockwell.v1.StartGitHubAppResponse
+	6,  // 35: dockwell.v1.GitProviderService.FinishGitHubApp:output_type -> dockwell.v1.FinishGitHubAppResponse
+	8,  // 36: dockwell.v1.GitProviderService.AddGitHubInstallation:output_type -> dockwell.v1.AddGitHubInstallationResponse
+	10, // 37: dockwell.v1.GitProviderService.ListGitProviders:output_type -> dockwell.v1.ListGitProvidersResponse
+	15, // 38: dockwell.v1.GitProviderService.ListGitRepositories:output_type -> dockwell.v1.ListGitRepositoriesResponse
+	18, // 39: dockwell.v1.GitProviderService.RotateGitHubWebhookSecret:output_type -> dockwell.v1.RotateGitHubWebhookSecretResponse
+	20, // 40: dockwell.v1.GitProviderService.ReplaceGitHubPrivateKey:output_type -> dockwell.v1.ReplaceGitHubPrivateKeyResponse
+	22, // 41: dockwell.v1.GitProviderService.RemoveGitHubApp:output_type -> dockwell.v1.RemoveGitHubAppResponse
+	24, // 42: dockwell.v1.GitProviderService.RefreshGitHubApp:output_type -> dockwell.v1.RefreshGitHubAppResponse
+	28, // 43: dockwell.v1.GitProviderService.CheckGitLabConnection:output_type -> dockwell.v1.CheckGitLabConnectionResponse
+	30, // 44: dockwell.v1.GitProviderService.ListGitLabProjects:output_type -> dockwell.v1.ListGitLabProjectsResponse
+	34, // [34:45] is the sub-list for method output_type
+	23, // [23:34] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_gitprovider_proto_init() }
@@ -2620,6 +2643,7 @@ func file_dockwell_v1_gitprovider_proto_init() {
 	if File_dockwell_v1_gitprovider_proto != nil {
 		return
 	}
+	file_dockwell_v1_githook_proto_init()
 	file_dockwell_v1_options_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{

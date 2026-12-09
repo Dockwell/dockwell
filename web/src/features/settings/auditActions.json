@@ -137,6 +137,7 @@
   "git_hook.refused",
   "git_hook.role",
   "git_hook.rotate",
+  "git_hook.test",
   "github_app.install",
   "github_app.remove",
   "github_app.replace_key",

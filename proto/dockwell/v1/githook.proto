@@ -21,6 +21,8 @@ import "google/protobuf/timestamp.proto";
 // environment plans and waits for a person (ADR 0071). Making one, a new secret
 // for one, and letting one deploy without waiting take a signed-in person and a
 // passkey; a write token may delete one.
+// Changes to a hook first return a review plan. Apply with the ID from that
+// plan, and confirm with a passkey where the change requires one.
 service GitHookService {
   // CreateGitHook turns deploy on push on for a service: it makes its hook, and
   // gives its URL and secret, the secret only here. It needs a proof from
@@ -87,6 +89,32 @@ service GitHookService {
     };
   }
 
+  // MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+  rpc MaintainGitLabHook(MaintainGitLabHookRequest) returns (MaintainGitLabHookResponse) {
+    option (dockwell.v1.command) = {noun: "git-hooks"};
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (google.api.http) = {
+      post: "/v1/git-hooks/{hook_id}:maintain"
+      body: "*"
+    };
+  }
+
+  // TestGitHook asks GitLab to send a sample push to the app's registered hook.
+  rpc TestGitHook(TestGitHookRequest) returns (TestGitHookResponse) {
+    option (dockwell.v1.command) = {noun: "git-hooks"};
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (google.api.http) = {
+      post: "/v1/services/{id}/git-hook:test"
+      body: "*"
+    };
+  }
+
   // DeleteGitHook turns deploy on push off for a service: pushes stop
   // deploying, and its hook's URL answers as if it never was.
   rpc DeleteGitHook(DeleteGitHookRequest) returns (DeleteGitHookResponse) {
@@ -126,6 +154,8 @@ message GitHook {
   // push into a protected environment waits for a person, or ROLE_ADMIN, so it
   // deploys there too. ROLE_UNSPECIFIED is its maker's role.
   Role role = 9;
+  // Set for hooks Dockwell registers on GitLab.
+  GitLabHookStatus gitlab = 10;
 }
 
 // GitHookDelivery is one push a provider sent, and what came of it.
@@ -166,6 +196,8 @@ enum GitHookOutcome {
   GIT_HOOK_OUTCOME_FAILED = 6;
   // A newer push took its place before it began.
   GIT_HOOK_OUTCOME_SUPERSEDED = 7;
+  // The delivery's credential did not match. Its payload was not read.
+  GIT_HOOK_OUTCOME_REFUSED = 8;
 }
 
 // CreateGitHookRequest names a service and proves a passkey.
@@ -180,6 +212,14 @@ message CreateGitHookRequest {
   string environment = 3;
   // The proof from AuthService.FinishStepUp, for creating a hook.
   string proof = 4;
+  // Provide a copy-ready hook even when a GitLab connection reaches the app.
+  bool manual = 5;
+  // Prepare a plan for review.
+  bool plan_only = 6 [(dockwell.v1.flag) = "review-hook"];
+  // The reviewed plan ID, required to apply.
+  string plan_id = 7;
+  // Retire an existing managed GitLab hook and create a manual hook in one change.
+  bool replace_managed = 8;
 }
 
 // CreateGitHookResponse is the hook, and its secret.
@@ -188,6 +228,7 @@ message CreateGitHookResponse {
   GitHook hook = 1;
   // The secret the provider signs pushes with, only here.
   string secret = 2;
+  GitHookPlan plan = 3;
 }
 
 // GetGitHookRequest names a service.
@@ -204,6 +245,10 @@ message GetGitHookRequest {
 message GetGitHookResponse {
   // The hook, unset when the service has none.
   GitHook hook = 1;
+  // GitLab connection able to attempt registration for this app, when offered.
+  string gitlab_connection = 2;
+  bool gitlab_scope_missing = 3;
+  GitLabHookStatus removing = 4;
 }
 
 // RotateGitHookSecretRequest names a service and proves a passkey.
@@ -216,6 +261,10 @@ message RotateGitHookSecretRequest {
   string environment = 3;
   // The proof from AuthService.FinishStepUp, for a hook's secret.
   string proof = 4;
+  // Prepare a plan for review.
+  bool plan_only = 5 [(dockwell.v1.flag) = "review-hook"];
+  // The reviewed plan ID, required to apply.
+  string plan_id = 6;
 }
 
 // RotateGitHookSecretResponse is the hook, and its new secret.
@@ -224,6 +273,7 @@ message RotateGitHookSecretResponse {
   GitHook hook = 1;
   // The new secret, only here.
   string secret = 2;
+  GitHookPlan plan = 3;
 }
 
 // SetGitHookRoleRequest names a service, the role its hook acts as at most, and
@@ -240,12 +290,17 @@ message SetGitHookRoleRequest {
   // The proof from AuthService.FinishStepUp, for widening a hook. Only
   // ROLE_ADMIN needs one.
   string proof = 5;
+  // Prepare a plan for review.
+  bool plan_only = 6 [(dockwell.v1.flag) = "review-hook"];
+  // The reviewed plan ID, required to apply.
+  string plan_id = 7;
 }
 
 // SetGitHookRoleResponse is the hook as it is now.
 message SetGitHookRoleResponse {
   // The hook.
   GitHook hook = 1;
+  GitHookPlan plan = 2;
 }
 
 // DeleteGitHookRequest names a service.
@@ -256,7 +311,66 @@ message DeleteGitHookRequest {
   string project = 2;
   // The environment of a service named by name, by name or ID.
   string environment = 3;
+  // Prepare a plan for review.
+  bool plan_only = 4 [(dockwell.v1.flag) = "review-hook"];
+  // The reviewed plan ID, required to apply.
+  string plan_id = 5;
 }
 
 // DeleteGitHookResponse says the hook is gone.
-message DeleteGitHookResponse {}
+message DeleteGitHookResponse {
+  GitHookPlan plan = 1;
+}
+
+// GitLabHookStatus describes a managed push hook without exposing credentials.
+message GitLabHookStatus {
+  string service_id = 1;
+  // A stable reason code when GitLab has not accepted the desired registration.
+  string reason = 2;
+  bool registered = 3;
+  bool removing = 4;
+  GitHookDelivery last_delivery = 5;
+  string project_path = 6;
+  string hook_id = 7;
+  bool held = 8;
+  bool failed = 9;
+  bool rotating = 10;
+  string service_name = 11;
+  string project_url = 12;
+  GitHookDelivery last_refusal = 13;
+}
+
+// TestGitHookRequest names the app with the registered GitLab hook.
+message TestGitHookRequest {
+  string id = 1;
+  string project = 2;
+  string environment = 3;
+}
+
+// TestGitHookResponse confirms GitLab accepted the request.
+message TestGitHookResponse {}
+
+// A reviewed control-plane change. The plan ID is required to apply it.
+message GitHookPlan {
+  string id = 1;
+  string summary = 2;
+  ChangeSummary summary_message = 3;
+  PlanNote effect = 4;
+  string connection = 5;
+}
+
+// MaintainGitLabHookRequest selects an action for a GitLab webhook.
+message MaintainGitLabHookRequest {
+  string hook_id = 1;
+  // One of resume, retry or forget.
+  string action = 2;
+  // Prepare a plan for review.
+  bool plan_only = 3 [(dockwell.v1.flag) = "review-hook"];
+  // The reviewed plan ID, required to apply.
+  string plan_id = 4;
+}
+
+// MaintainGitLabHookResponse carries the plan prepared for review.
+message MaintainGitLabHookResponse {
+  GitHookPlan plan = 1;
+}

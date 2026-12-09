@@ -6,6 +6,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import {
   ChangeSchema,
   ChangeState,
+  GitHookOutcome,
   type GitHubAppInfo,
   GitHubAppInfoSchema,
   GitHubDelivery_State,
@@ -476,6 +477,87 @@ describe("Back from GitHub", () => {
     expect(saved).toHaveTextContent("gitlab.example.com/acme");
     expect(saved).toHaveTextContent("Connected");
     expect(saved).toHaveTextContent("Builds private repositories and lists projects; add api for CI commit statuses.");
+  });
+
+  it("distinguishes a failed deploy after delivery from a refused proof", async () => {
+    const time = timestampFromDate(new Date());
+    const connection = create(GitLabConnectionInfoSchema, {
+      id: "glc_1",
+      name: "team-gitlab",
+      url: "https://gitlab.example.com",
+      pushHooks: [
+        {
+          hookId: "ghk_api",
+          serviceId: "svc_api",
+          serviceName: "API app",
+          projectPath: "acme/api",
+          registered: true,
+          lastDelivery: {
+            ref: "refs/heads/main",
+            outcome: GitHookOutcome.FAILED,
+            time,
+            detail: "The branch could not be read. Push again.",
+          },
+        },
+        {
+          hookId: "ghk_web",
+          serviceId: "svc_web",
+          projectPath: "acme/web",
+          registered: true,
+          lastRefusal: { outcome: GitHookOutcome.REFUSED, time },
+        },
+      ],
+    });
+    renderAt(
+      "/settings/integrations",
+      api([], { gitProviders: { listGitProviders: () => ({ apps: [], gitlabConnections: [connection] }) } }),
+    );
+    const card = await screen.findByRole("article", { name: "GitLab team-gitlab" });
+    expect(within(card).queryByText("refs/heads/main")).not.toBeInTheDocument();
+    await userEvent.click(within(card).getByRole("button", { name: "2 apps deploy on push" }));
+    const list = await screen.findByRole("dialog", { name: "Deploy on push" });
+    expect(within(list).getByRole("link", { name: "API app" })).toHaveAttribute("href", "/apps/svc_api");
+    expect(within(list).getByText(/^Last push deployed nothing/)).toBeVisible();
+    expect(within(list).getByText("refs/heads/main")).toBeVisible();
+    expect(within(list).getByText("The branch could not be read. Push again.")).toBeVisible();
+    expect(within(list).getByText(/^Last delivery refused/)).toBeVisible();
+  });
+
+  it("reviews a held removal even after its GitLab connection is gone", async () => {
+    const maintain = vi.fn(() => ({
+      plan: { id: "chg_resume", summary: "Resume the GitLab webhook for web" },
+    }));
+    renderAt(
+      "/settings/integrations",
+      api([], {
+        gitProviders: {
+          listGitProviders: () => ({
+            disconnectedPushHooks: [
+              { hookId: "ghk_web", serviceName: "web", projectPath: "acme/web", removing: true, held: true },
+            ],
+          }),
+        },
+        hooks: { maintainGitLabHook: maintain },
+      }),
+    );
+    const title = "Webhooks from removed GitLab connections";
+    await userEvent.click(await screen.findByRole("button", { name: title }));
+    const list = screen.getByRole("dialog", { name: title });
+    expect(within(list).getByText("GitLab webhook on hold after restore")).toBeVisible();
+    expect(maintain).not.toHaveBeenCalled();
+    await userEvent.click(within(list).getByRole("button", { name: "Resume webhook" }));
+    const review = await screen.findByRole("dialog", { name: "Resume the GitLab webhook for web" });
+    expect(maintain).toHaveBeenCalledTimes(1);
+    expect(maintain).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hookId: "ghk_web", planOnly: true }),
+      expect.anything(),
+    );
+    await userEvent.click(within(review).getByRole("button", { name: "Apply plan" }));
+    expect(maintain).toHaveBeenCalledTimes(2);
+    expect(maintain).toHaveBeenLastCalledWith(
+      expect.objectContaining({ planOnly: false, planId: "chg_resume" }),
+      expect.anything(),
+    );
   });
 
   it("shows one-sentence GitLab check callouts for partial scopes and unreachable hosts (L2)", async () => {

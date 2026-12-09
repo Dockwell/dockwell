@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// ViaGitLab marks a per-app hook configured by Dockwell on GitLab.
+const ViaGitLab = "gitlab"
+
 // GitHook is a service's hook, which deploys it on a push (ADR 0046). It acts for
 // the person who made it, and its secret is sealed.
 type GitHook struct {
@@ -44,6 +47,7 @@ const (
 	HookIgnored     = "ignored"
 	HookFailed      = "failed"
 	HookSuperseded  = "superseded"
+	HookRefused     = "refused"
 )
 
 // GitHookDelivery is one push a provider sent through a hook, and what came of it.
@@ -228,6 +232,9 @@ func (t *Tx) SetGitHookSecret(ctx context.Context, id, userID string, projects [
 
 // DeleteGitHook removes a hook and what its deliveries came to.
 func (t *Tx) DeleteGitHook(ctx context.Context, id string) error {
+	if err := t.removeGitHookRegistration(ctx, id); err != nil {
+		return err
+	}
 	if _, err := t.exec(ctx, `DELETE FROM git_hook_deliveries WHERE hook_id = ?`, id); err != nil {
 		return fmt.Errorf("can't forget hook %s's deliveries: %w", id, err)
 	}

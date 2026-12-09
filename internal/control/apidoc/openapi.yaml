@@ -5808,6 +5808,38 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/git-hooks/{hookId}:maintain:
+        post:
+            tags:
+                - GitHookService
+            description: MaintainGitLabHook reviews or applies a retry, resume or
+                forgotten removal.
+            operationId: GitHookService_MaintainGitLabHook
+            parameters:
+                - name: hookId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/MaintainGitLabHookRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/MaintainGitLabHookResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/git-providers:
         get:
             tags:
@@ -10582,6 +10614,38 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/SetGitHookRoleResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/services/{id}/git-hook:test:
+        post:
+            tags:
+                - GitHookService
+            description: TestGitHook asks GitLab to send a sample push to the app's
+                registered hook.
+            operationId: GitHookService_TestGitHook
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/TestGitHookRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/TestGitHookResponse'
                 default:
                     description: Default error response
                     content:
@@ -17577,6 +17641,7 @@ components:
                         - CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE
                         - CHANGE_SUMMARY_KIND_UNDO
                         - CHANGE_SUMMARY_KIND_ROLL_BACK
+                        - CHANGE_SUMMARY_KIND_GIT_HOOK
                     type: string
                     format: enum
                 parts:
@@ -20637,6 +20702,20 @@ components:
                     type: string
                     description: The proof from AuthService.FinishStepUp, for creating
                         a hook.
+                manual:
+                    type: boolean
+                    description: Provide a copy-ready hook even when a GitLab connection
+                        reaches the app.
+                planOnly:
+                    type: boolean
+                    description: Prepare a plan for review.
+                planId:
+                    type: string
+                    description: The reviewed plan ID, required to apply.
+                replaceManaged:
+                    type: boolean
+                    description: Retire an existing managed GitLab hook and create
+                        a manual hook in one change.
             description: CreateGitHookRequest names a service and proves a passkey.
         CreateGitHookResponse:
             type: object
@@ -20648,6 +20727,8 @@ components:
                 secret:
                     type: string
                     description: The secret the provider signs pushes with, only here.
+                plan:
+                    $ref: '#/components/schemas/GitHookPlan'
             description: CreateGitHookResponse is the hook, and its secret.
         CreateInviteRequest:
             type: object
@@ -21548,10 +21629,18 @@ components:
                     type: string
                     description: The environment of a service named by name, by name
                         or ID.
+                planOnly:
+                    type: boolean
+                    description: Prepare a plan for review.
+                planId:
+                    type: string
+                    description: The reviewed plan ID, required to apply.
             description: DeleteGitHookRequest names a service.
         DeleteGitHookResponse:
             type: object
-            properties: {}
+            properties:
+                plan:
+                    $ref: '#/components/schemas/GitHookPlan'
             description: DeleteGitHookResponse says the hook is gone.
         DeleteLogicalDatabaseRequest:
             type: object
@@ -27124,6 +27213,14 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/GitHook'
                     description: The hook, unset when the service has none.
+                gitlabConnection:
+                    type: string
+                    description: GitLab connection able to attempt registration for
+                        this app, when offered.
+                gitlabScopeMissing:
+                    type: boolean
+                removing:
+                    $ref: '#/components/schemas/GitLabHookStatus'
             description: GetGitHookResponse is the service's hook, or none.
         GetHostToolboxResponse:
             type: object
@@ -27710,6 +27807,10 @@ components:
                          push into a protected environment waits for a person, or ROLE_ADMIN, so it
                          deploys there too. ROLE_UNSPECIFIED is its maker's role.
                     format: enum
+                gitlab:
+                    allOf:
+                        - $ref: '#/components/schemas/GitLabHookStatus'
+                    description: Set for hooks Dockwell registers on GitLab.
             description: GitHook is a service's hook, which deploys it on a push.
         GitHookDelivery:
             type: object
@@ -27741,6 +27842,7 @@ components:
                         - GIT_HOOK_OUTCOME_IGNORED
                         - GIT_HOOK_OUTCOME_FAILED
                         - GIT_HOOK_OUTCOME_SUPERSEDED
+                        - GIT_HOOK_OUTCOME_REFUSED
                     type: string
                     description: What came of it.
                     format: enum
@@ -27753,6 +27855,21 @@ components:
                         runs 8be41d2".
             description: GitHookDelivery is one push a provider sent, and what came
                 of it.
+        GitHookPlan:
+            type: object
+            properties:
+                id:
+                    type: string
+                summary:
+                    type: string
+                summaryMessage:
+                    $ref: '#/components/schemas/ChangeSummary'
+                effect:
+                    $ref: '#/components/schemas/PlanNote'
+                connection:
+                    type: string
+            description: A reviewed control-plane change. The plan ID is required
+                to apply it.
         GitHubApp:
             type: object
             properties:
@@ -28045,8 +28162,45 @@ components:
                     description: |-
                         True when CI status delivery received 403 (missing api scope) while private
                          builds through this connection remain unaffected.
+                pushHooks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/GitLabHookStatus'
             description: GitLabConnectionInfo is a connected GitLab instance without
                 its token.
+        GitLabHookStatus:
+            type: object
+            properties:
+                serviceId:
+                    type: string
+                reason:
+                    type: string
+                    description: A stable reason code when GitLab has not accepted
+                        the desired registration.
+                registered:
+                    type: boolean
+                removing:
+                    type: boolean
+                lastDelivery:
+                    $ref: '#/components/schemas/GitHookDelivery'
+                projectPath:
+                    type: string
+                hookId:
+                    type: string
+                held:
+                    type: boolean
+                failed:
+                    type: boolean
+                rotating:
+                    type: boolean
+                serviceName:
+                    type: string
+                projectUrl:
+                    type: string
+                lastRefusal:
+                    $ref: '#/components/schemas/GitHookDelivery'
+            description: GitLabHookStatus describes a managed push hook without exposing
+                credentials.
         GitLabProject:
             type: object
             properties:
@@ -31032,6 +31186,12 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/GitLabConnectionInfo'
+                disconnectedPushHooks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/GitLabHookStatus'
+                    description: Webhooks whose connection was removed. Visible only
+                        to install admins.
             description: ListGitProvidersResponse is every connected GitHub App and
                 GitLab connection.
         ListGitRepositoriesResponse:
@@ -31759,6 +31919,29 @@ components:
                 LogicalDatabase is a database inside a PostgreSQL, MySQL or MariaDB server
                  a service runs, owned by an existing user of that server, kind "database.logical".
                  Deleting one drops the database and its data while keeping its owner user.
+        MaintainGitLabHookRequest:
+            type: object
+            properties:
+                hookId:
+                    type: string
+                action:
+                    type: string
+                    description: One of resume, retry or forget.
+                planOnly:
+                    type: boolean
+                    description: Prepare a plan for review.
+                planId:
+                    type: string
+                    description: The reviewed plan ID, required to apply.
+            description: MaintainGitLabHookRequest selects an action for a GitLab
+                webhook.
+        MaintainGitLabHookResponse:
+            type: object
+            properties:
+                plan:
+                    $ref: '#/components/schemas/GitHookPlan'
+            description: MaintainGitLabHookResponse carries the plan prepared for
+                review.
         MakeFileRequest:
             type: object
             properties:
@@ -37730,6 +37913,12 @@ components:
                     type: string
                     description: The proof from AuthService.FinishStepUp, for a hook's
                         secret.
+                planOnly:
+                    type: boolean
+                    description: Prepare a plan for review.
+                planId:
+                    type: string
+                    description: The reviewed plan ID, required to apply.
             description: RotateGitHookSecretRequest names a service and proves a passkey.
         RotateGitHookSecretResponse:
             type: object
@@ -37741,6 +37930,8 @@ components:
                 secret:
                     type: string
                     description: The new secret, only here.
+                plan:
+                    $ref: '#/components/schemas/GitHookPlan'
             description: RotateGitHookSecretResponse is the hook, and its new secret.
         RotateGitHubWebhookSecretRequest:
             type: object
@@ -41069,6 +41260,12 @@ components:
                     description: |-
                         The proof from AuthService.FinishStepUp, for widening a hook. Only
                          ROLE_ADMIN needs one.
+                planOnly:
+                    type: boolean
+                    description: Prepare a plan for review.
+                planId:
+                    type: string
+                    description: The reviewed plan ID, required to apply.
             description: |-
                 SetGitHookRoleRequest names a service, the role its hook acts as at most, and
                  for ROLE_ADMIN, proves a passkey.
@@ -41079,6 +41276,8 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/GitHook'
                     description: The hook.
+                plan:
+                    $ref: '#/components/schemas/GitHookPlan'
             description: SetGitHookRoleResponse is the hook as it is now.
         SetInstallNameRequest:
             type: object
@@ -43233,6 +43432,21 @@ components:
                         a rotated key.
             description: TestGitDeployKeyResponse reports the test outcome, observed
                 host key and branches.
+        TestGitHookRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+            description: TestGitHookRequest names the app with the registered GitLab
+                hook.
+        TestGitHookResponse:
+            type: object
+            properties: {}
+            description: TestGitHookResponse confirms GitLab accepted the request.
         Tmpfs:
             type: object
             properties:
@@ -45453,6 +45667,8 @@ tags:
          environment plans and waits for a person (ADR 0071). Making one, a new secret
          for one, and letting one deploy without waiting take a signed-in person and a
          passkey; a write token may delete one.
+         Changes to a hook first return a review plan. Apply with the ID from that
+         plan, and confirm with a passkey where the change requires one.
     - name: GitProviderService
       description: |-
         GitProviderService connects GitHub as an App Dockwell makes through GitHub's

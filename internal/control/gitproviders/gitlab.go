@@ -17,7 +17,9 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/control/githooks"
 	"github.com/dockwell/dockwell/internal/control/gitlab"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource/gitlabconnection"
 	"github.com/dockwell/dockwell/internal/scope"
@@ -115,14 +117,12 @@ func (h *Handler) allGitLab(ctx context.Context, tx *store.Tx) ([]keptGitLab, er
 	return out, nil
 }
 
-func (h *Handler) gitlabList(ctx context.Context, tx *store.Tx) ([]*dockwellv1.GitLabConnectionInfo, error) {
+func (h *Handler) listGitLab(ctx context.Context, tx *store.Tx, out *dockwellv1.ListGitProvidersResponse) error {
 	all, err := h.allGitLab(ctx, tx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := make([]*dockwellv1.GitLabConnectionInfo, 0, len(all))
+	connections := make(map[string]*dockwellv1.GitLabConnectionInfo, len(all))
 	for _, k := range all {
 		info := &dockwellv1.GitLabConnectionInfo{
 			Id:           k.r.ID,
@@ -134,7 +134,10 @@ func (h *Handler) gitlabList(ctx context.Context, tx *store.Tx) ([]*dockwellv1.G
 			State:        dockwellv1.GitLabConnectionState_GIT_LAB_CONNECTION_STATE_UNKNOWN,
 			Revision:     int64(k.r.Revision),
 		}
-		if c, ok := h.gitlabChecks[k.r.ID]; ok && c.revision == k.r.Revision {
+		h.mu.Lock()
+		c, checked := h.gitlabChecks[k.r.ID]
+		h.mu.Unlock()
+		if checked && c.revision == k.r.Revision {
 			info.State = c.state
 			info.Detail = c.detail
 			info.Capabilities = cloneGitLabCapabilities(c.capabilities)
@@ -143,9 +146,39 @@ func (h *Handler) gitlabList(ctx context.Context, tx *store.Tx) ([]*dockwellv1.G
 				info.CheckedTime = timestamppb.New(c.checkedAt)
 			}
 		}
-		out = append(out, info)
+		out.GitlabConnections = append(out.GitlabConnections, info)
+		connections[info.Id] = info
 	}
-	return out, nil
+	caller, _ := place.CallerFrom(ctx)
+	if !slices.ContainsFunc(caller.Grants, func(g store.Grant) bool {
+		return g.ProjectID == "" && store.RoleRank(g.Role) >= store.RoleRank(store.RoleAdmin)
+	}) {
+		return nil
+	}
+	regs, err := tx.GitHookRegistrations(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range regs {
+		reg := &regs[i]
+		last, err := tx.GitHookDeliveries(ctx, reg.HookID, 2)
+		if err != nil {
+			return err
+		}
+		status := githooks.GitLabHookStatus(*reg, last)
+		app, err := tx.GetResourceByID(ctx, reg.ServiceID)
+		if err == nil {
+			status.ServiceName = app.Name
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if conn := connections[reg.ConnectionID]; conn != nil {
+			conn.PushHooks = append(conn.PushHooks, status)
+		} else {
+			out.DisconnectedPushHooks = append(out.DisconnectedPushHooks, status)
+		}
+	}
+	return nil
 }
 
 // NoteGitLabStatus records the latest live status of a GitLab connection from

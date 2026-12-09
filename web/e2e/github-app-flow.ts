@@ -102,6 +102,10 @@ async function githubAppFlow(page: Page, { origin, step, shoot }: FlowRun, stand
   await source.getByText("through the GitHub App on acme").waitFor({ timeout: 20_000 });
   const onPush = source.getByRole("switch", { name: "Deploy on push" });
   await onPush.click();
+  await page
+    .getByRole("dialog", { name: "Turn on deploy on push for private-web" })
+    .getByRole("button", { name: "Apply plan" })
+    .click();
   await source.getByText("Pushes come through the GitHub App.").waitFor({ timeout: 20_000 });
   if ((await page.getByRole("dialog").count()) !== 0) fail("deploy on push through the App opened a sheet to set up");
   if ((await onPush.getAttribute("aria-checked")) !== "true") fail("deploy on push through the App isn't on");
@@ -136,6 +140,10 @@ async function githubAppFlow(page: Page, { origin, step, shoot }: FlowRun, stand
 
   step("GitHub App: its maker lets it deploy without waiting with a passkey, and the next push deploys");
   await source.getByRole("switch", { name: "Deploy without waiting" }).click();
+  await page
+    .getByRole("dialog", { name: "Change deploy approval for private-web" })
+    .getByRole("button", { name: "Apply plan" })
+    .click();
   await source.getByText("Each push to main deploys private-web.").waitFor({ timeout: 20_000 });
   await push();
   await lineSays(/started a deploy of [0-9a-f]{7}/, "the push through the App started a deploy");

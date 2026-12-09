@@ -684,6 +684,7 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
+	GitHook        *GitHookEdit          `json:",omitempty"`
 	CatalogOrigin  *CatalogOrigin        `json:",omitempty"`
 	FleetBuilds    []resource.FleetBuild `json:",omitempty"`
 	LossMove       *LossMove             `json:",omitempty"`
@@ -1620,6 +1621,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		return nil, err
 	}
 	if p.Notes, err = e.keptLogsNotes(ctx, plan, items, p.Notes); err != nil {
+		return nil, err
+	}
+	if p.Notes, err = e.gitHookNotes(ctx, items, p.Notes); err != nil {
 		return nil, err
 	}
 	if p.Notes, err = e.controlOnlyNotes(ctx, plan, items, p.Notes); err != nil {
@@ -5039,6 +5043,9 @@ func (e *Engine) commit(ctx context.Context, changeID string, by By) (*committed
 		}
 		// Its plan is read once, for every item and every question (#686).
 		asked = readPlan(c)
+		if asked.plan != nil && asked.plan.GitHook != nil {
+			return fault.New(ErrStale, "apply the webhook plan from its Source or Integrations panel")
+		}
 		if err := e.stillUndoable(ctx, tx, c, asked); err != nil {
 			return err
 		}
@@ -5353,10 +5360,10 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			if err := tx.PlaceRevision(ctx, rev.ID, rev.Revision, it.servers, now); err != nil {
 				return err
 			}
-			// A deleted service's deploy-on-push hook goes with it, on record, so
-			// no undo brings its secret back (ADR 0046).
-			if spec == nil {
-				if err := forgetHooks(ctx, tx.Tx, rev.ID, c.ID, by, now); err != nil {
+			// A hook leaves with the source it followed. Undo doesn't restore
+			// its credential (ADR 0046 and ADR 0113).
+			if spec == nil || gitHookSourceChanged(it.current, it.spec) {
+				if err := forgetHooks(ctx, tx, rev.ID, c.ID, by, now, spec == nil); err != nil {
 					return err
 				}
 			}

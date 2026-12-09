@@ -233,6 +233,10 @@ export async function buildFlow(page: Page, { origin, step, shoot, git }: BuildF
   if ((await onPush.getAttribute("aria-checked")) !== "false") fail("deploy on push is on before anyone turned it on");
   // This browser's authenticator gives the passkey it asks for.
   await onPush.click();
+  await page
+    .getByRole("dialog", { name: "Turn on deploy on push for order-api" })
+    .getByRole("button", { name: "Apply plan" })
+    .click();
   const hook = page.getByRole("dialog", { name: "Deploy order-api on push" });
   await hook.waitFor({ timeout: 20_000 });
   const field = (name: string) =>
@@ -249,7 +253,7 @@ export async function buildFlow(page: Page, { origin, step, shoot, git }: BuildF
   await hook.getByRole("button", { name: "Done" }).click();
   // The secret goes with the sheet, once it has faded out.
   await page.getByText(secret).waitFor({ state: "detached", timeout: 5_000 });
-  await source.getByText("No push has come yet.").waitFor();
+  await source.getByText("No pushes yet").waitFor();
   // A hook acts as a developer at most, and production is protected by its name, so
   // each push plans its deploy for a person to apply (ADR 0071).
   await source.getByText(/^Each push to .+ plans a deploy of order-api, which waits for a person here\.$/).waitFor();
@@ -262,7 +266,7 @@ export async function buildFlow(page: Page, { origin, step, shoot, git }: BuildF
   for (let i = 0; ; i++) {
     await page.reload();
     await source
-      .getByText(/^Last push|No push has come yet\.$/)
+      .getByText(/^Last push|No pushes yet$/)
       .first()
       .waitFor();
     if ((await source.getByText(/planned [0-9a-f]{7}, which waits for a person to apply it/).count()) > 0) break;
@@ -293,6 +297,10 @@ export async function buildFlow(page: Page, { origin, step, shoot, git }: BuildF
   await source.getByRole("button", { name: "Hook settings" }).click();
   const settings = page.getByRole("dialog", { name: "Deploy order-api on push" });
   await settings.getByRole("switch", { name: "Deploy without waiting", checked: false }).click();
+  await page
+    .getByRole("dialog", { name: "Change deploy approval for order-api" })
+    .getByRole("button", { name: "Apply plan" })
+    .click();
   // This browser's authenticator gives the passkey it asks for.
   await settings.getByRole("switch", { name: "Deploy without waiting", checked: true }).waitFor({ timeout: 20_000 });
   await shoot(page, "push-without-waiting");
@@ -304,7 +312,7 @@ export async function buildFlow(page: Page, { origin, step, shoot, git }: BuildF
   for (let i = 0; ; i++) {
     await page.reload();
     await source
-      .getByText(/^Last push|No push has come yet\.$/)
+      .getByText(/^Last push|No pushes yet$/)
       .first()
       .waitFor();
     if ((await source.getByText(/started a deploy of [0-9a-f]{7}/).count()) > 0) break;
@@ -324,6 +332,10 @@ export async function buildFlow(page: Page, { origin, step, shoot, git }: BuildF
   await shoot(page, "push-activity");
   await page.goto(overview);
   await onPush.click();
+  await page
+    .getByRole("dialog", { name: "Turn off deploy on push for order-api" })
+    .getByRole("button", { name: "Apply plan" })
+    .click();
   await source.getByText("The hook now refuses pushes. Remove it from the repository too.").waitFor();
   if ((await push(url, secret, git)) !== 401) fail("a hook turned off still takes pushes");
   await move(git, "stable");

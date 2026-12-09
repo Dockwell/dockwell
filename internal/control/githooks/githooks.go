@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -28,6 +27,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/actors"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
+	"github.com/dockwell/dockwell/internal/control/gitlab"
 	serviceapi "github.com/dockwell/dockwell/internal/control/services"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -63,8 +63,10 @@ type Config struct {
 	Sources revision.Sources
 	// Apps are the GitHub Apps Dockwell made, whose one webhook carries the pushes
 	// of every app they reach (ADR 0098). Nil has every hook its own.
-	Apps   Apps
-	Logger *slog.Logger
+	Apps              Apps
+	GitLab            *gitlab.Client
+	GitLabConnections GitLabConnections
+	Logger            *slog.Logger
 }
 
 // Handler implements GitHookService, and receives deliveries.
@@ -94,7 +96,9 @@ type Handler struct {
 	lanes map[string]*lane // by the service's ID
 	// planned is the plan each service's last push left for a person, which a
 	// newer one's plan takes the place of.
-	planned map[string]string
+	planned    map[string]string
+	gitLabGate chan struct{}
+	gitLabWake chan struct{}
 }
 
 var _ dockwellv1connect.GitHookServiceHandler = (*Handler)(nil)
@@ -102,7 +106,7 @@ var _ dockwellv1connect.GitHookServiceHandler = (*Handler)(nil)
 // New returns a Handler.
 func New(cfg Config) *Handler {
 	base, cancel := context.WithCancel(context.Background())
-	h := &Handler{cfg: cfg, now: time.Now, base: base, cancel: cancel, lanes: map[string]*lane{}, planned: map[string]string{}}
+	h := &Handler{cfg: cfg, now: time.Now, base: base, cancel: cancel, lanes: map[string]*lane{}, planned: map[string]string{}, gitLabGate: make(chan struct{}, 1), gitLabWake: make(chan struct{}, 1)}
 	h.SetLimits(ReadFor, InFlight, PerSource)
 	return h
 }
@@ -263,42 +267,48 @@ func (h *Handler) CreateGitHook(ctx context.Context, req *connect.Request[dockwe
 	if err != nil {
 		return nil, err
 	}
-	b, _, _, err := h.cfg.Services.BuildOf(ctx, r.ID, "", "")
-	if err != nil {
-		return nil, h.internal(ctx, "reading a service's build", err)
+	action := "create"
+	if m.GetReplaceManaged() {
+		action = "manual"
 	}
-	g := b.GetGit()
-	switch {
-	case g == nil:
-		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			fmt.Errorf("%s runs an image rather than build one from Git, so no push deploys it. Have it build from a repository first", r.Name), "no_build")
-	case isCommit(g.GetRef()):
-		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			fmt.Errorf("%s builds commit %s, which no push moves, so deploy on push would do nothing. Have it build a branch first", r.Name, short(g.GetRef())), "no_branch")
+	if m.GetPlanOnly() {
+		edit, err := h.planHookCreation(ctx, r, action, m.GetManual())
+		if err != nil {
+			return nil, err
+		}
+		plan, err := h.reviewHook(ctx, p.Actor(), r, edit)
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&dockwellv1.CreateGitHookResponse{Plan: plan}), nil
+	}
+	ctx, edit, err := h.applyingHook(ctx, p.Actor(), r.ID, action, m.GetPlanId())
+	if err != nil {
+		return nil, err
 	}
 	client, _ := authapi.ClientFrom(ctx)
-	// A repository a GitHub App reaches for the service's project deploys on push
-	// through the App, with nothing to paste (ADR 0098).
-	if h.cfg.Apps != nil {
-		app, err := h.cfg.Apps.Serves(ctx, g.GetUrl(), r.ID)
+	if edit.Mode == store.ViaGitHub {
+		made, err := h.cfg.Auth.CreateAppGitHook(ctx, client, p, r.ID, m.GetProof(), r.Revision)
 		if err != nil {
-			return nil, h.internal(ctx, "reading which GitHub App reaches a repository", err)
+			return nil, h.writeError(ctx, err)
 		}
-		if app != "" {
-			made, err := h.cfg.Auth.CreateAppGitHook(ctx, client, p, r.ID, m.GetProof())
-			if err != nil {
-				return nil, authapi.AuthError(ctx, h.cfg.Logger, err)
-			}
-			hook, err := h.proto(ctx, made, nil)
-			if err != nil {
-				return nil, err
-			}
-			return connect.NewResponse(&dockwellv1.CreateGitHookResponse{Hook: hook}), nil
+		hook, err := h.proto(ctx, made, nil)
+		if err != nil {
+			return nil, err
 		}
+		return connect.NewResponse(&dockwellv1.CreateGitHookResponse{Hook: hook}), nil
 	}
-	made, err := h.cfg.Auth.CreateGitHook(ctx, client, p, r.ID, m.GetProof())
+	setup := auth.GitHookSetup{Base: r.Revision, URLPrefix: edit.URLPrefix, Registration: edit.Registration, ReplaceManaged: action == "manual"}
+	made, err := h.cfg.Auth.CreateGitHook(ctx, client, p, r.ID, m.GetProof(), setup)
 	if err != nil {
-		return nil, authapi.AuthError(ctx, h.cfg.Logger, err)
+		return nil, h.writeError(ctx, err)
+	}
+	if made.Hook.Via == store.ViaGitLab {
+		made.Secret = ""
+		h.attemptGitLab(ctx, made.Hook.ID)
+	}
+	if action == "manual" {
+		h.wakeGitLab()
 	}
 	hook, err := h.proto(ctx, made.Hook, nil)
 	if err != nil {
@@ -316,25 +326,46 @@ func (h *Handler) GetGitHook(ctx context.Context, req *connect.Request[dockwellv
 	}
 	var hook store.GitHook
 	var deliveries []store.GitHookDelivery
+	out := &dockwellv1.GetGitHookResponse{}
 	err = h.cfg.DB.View(ctx, func(tx *store.Tx) error {
-		var err error
-		if hook, err = tx.GitHookOf(ctx, r.ID); err != nil {
+		reg, err := tx.GitHookRegistrationOf(ctx, r.ID)
+		if err == nil {
+			out.Removing = GitLabHookStatus(reg, nil)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		hook, err = tx.GitHookOf(ctx, r.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		deliveries, err = tx.GitHookDeliveries(ctx, hook.ID, shown)
 		return err
 	})
-	if errors.Is(err, store.ErrNotFound) {
-		return connect.NewResponse(&dockwellv1.GetGitHookResponse{}), nil
-	}
 	if err != nil {
 		return nil, h.internal(ctx, "reading a hook", err)
 	}
-	out, err := h.proto(ctx, hook, deliveries)
+	if hook.ID == "" {
+		if h.cfg.GitLabConnections != nil {
+			b, _, _, err := h.cfg.Services.BuildOf(ctx, r.ID, "", "")
+			if err == nil && b.GetGit() != nil && !isCommit(b.GetGit().GetRef()) {
+				name, target, err := h.gitLabSetup(ctx, b.GetGit().GetUrl(), r.ID)
+				if err != nil {
+					return nil, h.internal(ctx, "finding the GitLab connection for the push hook", err)
+				}
+				out.GitlabConnection = name
+				out.GitlabScopeMissing = target != nil && target.Reason == GitLabHookScopeMissing
+			}
+		}
+		return connect.NewResponse(out), nil
+	}
+	out.Hook, err = h.proto(ctx, hook, deliveries)
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&dockwellv1.GetGitHookResponse{Hook: out}), nil
+	return connect.NewResponse(out), nil
 }
 
 // RotateGitHookSecret gives a service's hook a new secret.
@@ -348,10 +379,25 @@ func (h *Handler) RotateGitHookSecret(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
+	if m.GetPlanOnly() {
+		plan, err := h.reviewHook(ctx, p.Actor(), r, revision.GitHookEdit{Action: "rotate"})
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&dockwellv1.RotateGitHookSecretResponse{Plan: plan}), nil
+	}
+	ctx, _, err = h.applyingHook(ctx, p.Actor(), r.ID, "rotate", m.GetPlanId())
+	if err != nil {
+		return nil, err
+	}
+
 	client, _ := authapi.ClientFrom(ctx)
 	made, err := h.cfg.Auth.RotateGitHookSecret(ctx, client, p, r.ID, m.GetProof())
 	if err != nil {
-		return nil, authapi.AuthError(ctx, h.cfg.Logger, err)
+		return nil, h.writeError(ctx, err)
+	}
+	if made.Hook.Via == store.ViaGitLab {
+		h.attemptGitLab(ctx, made.Hook.ID)
 	}
 	hook, err := h.proto(ctx, made.Hook, nil)
 	if err != nil {
@@ -371,9 +417,22 @@ func (h *Handler) DeleteGitHook(ctx context.Context, req *connect.Request[dockwe
 	if err != nil {
 		return nil, err
 	}
-	if err := h.cfg.Auth.DeleteGitHook(ctx, p, r.ID); err != nil {
-		return nil, authapi.AuthError(ctx, h.cfg.Logger, err)
+	if m.GetPlanOnly() {
+		plan, err := h.reviewHook(ctx, p.Actor(), r, revision.GitHookEdit{Action: "delete"})
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&dockwellv1.DeleteGitHookResponse{Plan: plan}), nil
 	}
+	ctx, _, err = h.applyingHook(ctx, p.Actor(), r.ID, "delete", m.GetPlanId())
+	if err != nil {
+		return nil, err
+	}
+
+	if err := h.cfg.Auth.DeleteGitHook(ctx, p, r.ID); err != nil {
+		return nil, h.writeError(ctx, err)
+	}
+	h.wakeGitLab()
 	return connect.NewResponse(&dockwellv1.DeleteGitHookResponse{}), nil
 }
 
@@ -389,8 +448,20 @@ func (h *Handler) SetGitHookRole(ctx context.Context, req *connect.Request[dockw
 	if err != nil {
 		return nil, err
 	}
+	if m.GetPlanOnly() {
+		plan, err := h.reviewHook(ctx, p.Actor(), r, revision.GitHookEdit{Action: "role", Mode: authapi.RoleName(m.GetRole()), Role: authapi.RoleName(m.GetRole())})
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&dockwellv1.SetGitHookRoleResponse{Plan: plan}), nil
+	}
+	ctx, edit, err := h.applyingHook(ctx, p.Actor(), r.ID, "role", m.GetPlanId())
+	if err != nil {
+		return nil, err
+	}
+
 	client, _ := authapi.ClientFrom(ctx)
-	set, err := h.cfg.Auth.SetGitHookRole(ctx, client, p, r.ID, authapi.RoleName(m.GetRole()), m.GetProof())
+	set, err := h.cfg.Auth.SetGitHookRole(ctx, client, p, r.ID, edit.Role, m.GetProof())
 	if err != nil {
 		return nil, authapi.AuthError(ctx, h.cfg.Logger, err)
 	}
@@ -418,6 +489,13 @@ func (h *Handler) proto(ctx context.Context, hook store.GitHook, deliveries []st
 	}
 	err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
 		out.CreatedBy = actors.New().In(ctx, tx).Actor("user:" + hook.UserID)
+		if hook.Via == store.ViaGitLab {
+			reg, err := tx.GitHookRegistration(ctx, hook.ID)
+			if err != nil {
+				return err
+			}
+			out.Url, out.Gitlab = reg.URL, GitLabHookStatus(reg, deliveries)
+		}
 		return nil
 	})
 	if err != nil {
@@ -451,6 +529,7 @@ var outcomes = map[string]dockwellv1.GitHookOutcome{
 	store.HookIgnored:     dockwellv1.GitHookOutcome_GIT_HOOK_OUTCOME_IGNORED,
 	store.HookFailed:      dockwellv1.GitHookOutcome_GIT_HOOK_OUTCOME_FAILED,
 	store.HookSuperseded:  dockwellv1.GitHookOutcome_GIT_HOOK_OUTCOME_SUPERSEDED,
+	store.HookRefused:     dockwellv1.GitHookOutcome_GIT_HOOK_OUTCOME_REFUSED,
 }
 
 // told is what the audit log keeps of a push, in its detail: the delivery as it
@@ -554,4 +633,11 @@ func (h *Handler) appOf(ctx context.Context, serviceID string) string {
 		return ""
 	}
 	return name
+}
+
+func (h *Handler) writeError(ctx context.Context, err error) error {
+	if errors.Is(err, revision.ErrStale) || errors.Is(err, store.ErrNotFound) {
+		return authapi.ReasonError(connect.CodeFailedPrecondition, err, "plan_stale")
+	}
+	return authapi.AuthError(ctx, h.cfg.Logger, err)
 }

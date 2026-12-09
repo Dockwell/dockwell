@@ -1092,6 +1092,11 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
               : t`Changed whether deploy on push waits for a person`,
             icon: "shield",
           };
+        case "git_hook.test":
+          return {
+            title: name ? t`Asked GitLab to send a test push for ${name}` : t`Asked GitLab to send a test push`,
+            icon: "commit",
+          };
         case "git_hook.refused":
           return {
             title: name

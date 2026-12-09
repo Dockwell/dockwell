@@ -555,12 +555,7 @@ func (h *Handler) ListGitProviders(ctx context.Context, _ *connect.Request[dockw
 			}
 			out.Apps = append(out.Apps, h.appProto(a, ins))
 		}
-		gl, err := h.gitlabList(ctx, tx)
-		if err != nil {
-			return err
-		}
-		out.GitlabConnections = gl
-		return nil
+		return h.listGitLab(ctx, tx, out)
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "listing the Git providers", err)

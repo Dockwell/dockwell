@@ -33,6 +33,7 @@ const (
 	UpgradeCatalogRelease  = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE
 	Undo                   = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_UNDO
 	RollBack               = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROLL_BACK
+	GitHook                = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_GIT_HOOK
 )
 
 // New adds message data beside an existing English summary.

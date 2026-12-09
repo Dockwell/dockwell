@@ -297,6 +297,8 @@ const (
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE ChangeSummaryKind = 24
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_UNDO                    ChangeSummaryKind = 25
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROLL_BACK               ChangeSummaryKind = 26
+	// The app name and whether the hook is created, rotated or deleted.
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_GIT_HOOK ChangeSummaryKind = 27
 )
 
 // Enum value maps for ChangeSummaryKind.
@@ -329,6 +331,7 @@ var (
 		24: "CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE",
 		25: "CHANGE_SUMMARY_KIND_UNDO",
 		26: "CHANGE_SUMMARY_KIND_ROLL_BACK",
+		27: "CHANGE_SUMMARY_KIND_GIT_HOOK",
 	}
 	ChangeSummaryKind_value = map[string]int32{
 		"CHANGE_SUMMARY_KIND_UNSPECIFIED":              0,
@@ -358,6 +361,7 @@ var (
 		"CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE":  24,
 		"CHANGE_SUMMARY_KIND_UNDO":                     25,
 		"CHANGE_SUMMARY_KIND_ROLL_BACK":                26,
+		"CHANGE_SUMMARY_KIND_GIT_HOOK":                 27,
 	}
 )
 
@@ -18713,7 +18717,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cSYSTEM_SERVICE_GUARD_NETWORK\x10\x04\x1a\v\xa2\xbb\x18\aNetwork\x12/\n" +
 	"\x1dSYSTEM_SERVICE_GUARD_FIREWALL\x10\x05\x1a\f\xa2\xbb\x18\bFirewall\x12+\n" +
 	"\x1bSYSTEM_SERVICE_GUARD_SYSTEM\x10\x06\x1a\n" +
-	"\xa2\xbb\x18\x06System*\xe4\b\n" +
+	"\xa2\xbb\x18\x06System*\x86\t\n" +
 	"\x11ChangeSummaryKind\x12#\n" +
 	"\x1fCHANGE_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_BUILD_APP\x10\x01\x12!\n" +
@@ -18742,7 +18746,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"+CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_VERSION\x10\x17\x12/\n" +
 	"+CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE\x10\x18\x12\x1c\n" +
 	"\x18CHANGE_SUMMARY_KIND_UNDO\x10\x19\x12!\n" +
-	"\x1dCHANGE_SUMMARY_KIND_ROLL_BACK\x10\x1a*\x8f\x01\n" +
+	"\x1dCHANGE_SUMMARY_KIND_ROLL_BACK\x10\x1a\x12 \n" +
+	"\x1cCHANGE_SUMMARY_KIND_GIT_HOOK\x10\x1b*\x8f\x01\n" +
 	"\x0eDeployProvider\x12\x1f\n" +
 	"\x1bDEPLOY_PROVIDER_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDEPLOY_PROVIDER_GITHUB_ACTIONS\x10\x01\x12\x1d\n" +

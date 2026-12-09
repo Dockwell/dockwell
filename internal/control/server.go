@@ -1071,11 +1071,13 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			// on the panel's address (ADR 0046, ADR 0098).
 			hooksConfig := githooks.Config{
 				Auth: cfg.Auth, DB: cfg.Store, Changes: ch, Engine: cfg.Changes, Services: serviceHandler,
-				Builds: canceller, Sources: sources, Logger: cfg.Logger,
+				Builds: canceller, Sources: sources, GitLab: glClient, Logger: cfg.Logger,
 			}
 			if apps != nil {
 				hooksConfig.Apps = apps
+				hooksConfig.GitLabConnections = apps
 			}
+			cfg.Auth.SetGitHookWriter(cfg.Changes.RecordGitHookChange)
 			*hooksOut = githooks.New(hooksConfig)
 			handle(dockwellv1connect.NewGitHookServiceHandler(*hooksOut, opts...))
 			mux.Handle("POST "+githooks.Path+"{id}", *hooksOut)
@@ -1551,6 +1553,7 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.hooks != nil {
 		api.Go(func() { s.hooks.KeepForgetting(apiCtx) })
+		api.Go(func() { s.hooks.KeepGitLabHooks(apiCtx) })
 	}
 	if s.apps != nil {
 		api.Go(func() { s.apps.KeepWatching(apiCtx) })

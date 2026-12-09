@@ -4,7 +4,7 @@ import { type ChangeSummary, ChangeSummaryKind as Kind } from "@dockwell/api";
 import type { I18n } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 
-import { resourceActionText } from "./summaries";
+import { gitHookSummaryText, resourceActionText } from "./summaries";
 
 /** Words an explicit summary in the reader's language. Unknown or incomplete messages use the stored text. */
 export function summaryMessageText(message: ChangeSummary, fallback: string, i18n: I18n): string {
@@ -78,6 +78,8 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       return app && project ? i18n._(msg`Add ${app} to ${project}`) : fallback;
     case Kind.SETUP_ALERT_RULES:
       return i18n._(msg`Set up the default alert rules`);
+    case Kind.GIT_HOOK:
+      return verb && name ? (gitHookSummaryText(verb, name, i18n) ?? fallback) : fallback;
     case Kind.RESOURCE_ACTION:
       return verb && kind && name ? (resourceActionText(verb, kind, name, i18n) ?? fallback) : fallback;
     case Kind.UPDATE_COMPOSE:

@@ -110,6 +110,7 @@ var idNames = map[string]string{
 	dockwellv1connect.ServiceUpdateServiceSkipServiceUpdateProcedure:           "service",
 	dockwellv1connect.ServiceUpdateServiceSnoozeServiceUpdatesProcedure:        "service",
 	dockwellv1connect.GitHookServiceCreateGitHookProcedure:                     "service",
+	dockwellv1connect.GitHookServiceTestGitHookProcedure:                       "service",
 	dockwellv1connect.GitHookServiceGetGitHookProcedure:                        "service",
 	dockwellv1connect.GitHookServiceRotateGitHookSecretProcedure:               "service",
 	dockwellv1connect.GitHookServiceSetGitHookRoleProcedure:                    "service",
