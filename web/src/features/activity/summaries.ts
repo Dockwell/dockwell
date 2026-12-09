@@ -694,6 +694,12 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Restart (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Restart ${name}`)],
   [/^Restore (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Restore ${name}`)],
   [/^Pin (\S+) to (.+?)$/, "kl", ([, name = "", servers = ""], i18n) => i18n._(msg`Pin ${name} to ${servers}`)],
+  [
+    /^Run (\S+) on (.+?) so it can reach (\S+) on the same server after the cache moves$/,
+    "klk",
+    ([, reader = "", target = "", cache = ""], i18n) =>
+      i18n._(msg`Run ${reader} on ${target} so it can reach ${cache} on the same server after the cache moves`),
+  ],
   [/^Run (\S+) as (\S+)$/, "wk", ([, image = "", name = ""], i18n) => i18n._(msg`Run ${image} as ${name}`)],
   [/^Reboot (.+?)$/, "l", ([, on = ""], i18n) => i18n._(msg`Reboot ${on}`)],
   [/^Resume (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Resume ${name}`)],

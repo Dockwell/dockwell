@@ -40,8 +40,7 @@ import (
 type linkApart struct {
 	app, database, link, name string
 	servers                   []string
-	passwordEngine            resourcev1.LinkEngine
-	databaseRef               resource.Ref
+	password                  Note
 }
 
 // withLinksApart adds, for each service the change places on a server that a
@@ -75,7 +74,7 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 			db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
 			if replica := l.GetReplicaServer(); replica != "" {
 				if database.CacheLink(l.GetEngine()) && slices.ContainsFunc(added, func(s string) bool { return s != replica }) {
-					it.partAgain = append(it.partAgain, linkApart{passwordEngine: l.GetEngine(), databaseRef: db})
+					it.partAgain = append(it.partAgain, linkApart{password: linkPasswordNote(db, l)})
 				}
 				continue
 			}
@@ -89,7 +88,7 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 			}
 			already := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
 			if legacyEnvironmentLink(l, db.Scope == it.ref.Scope) && already && l.GetPrivateName() != "" {
-				it.partAgain = append(it.partAgain, linkApart{passwordEngine: l.GetEngine(), databaseRef: db})
+				it.partAgain = append(it.partAgain, linkApart{password: linkPasswordNote(db, l)})
 				continue
 			}
 			if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
@@ -124,10 +123,8 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 				}
 				edits = append(edits, more...)
 			}
-			parting := linkApart{app: it.ref.Name, database: db.Name, link: linkName, name: name, servers: apart}
-			if l.GetPrivateName() != "" && (len(edits) > 0 || linkSendsClearPassword(l.GetEngine())) {
-				parting.passwordEngine = l.GetEngine()
-				parting.databaseRef = db
+			parting := linkApart{app: it.ref.Name, database: db.Name, link: linkName, name: name, servers: apart, password: linkPasswordNote(db, l)}
+			if l.GetPrivateName() != "" && (len(edits) > 0 || parting.password.Reason != "") {
 				if len(edits) == 0 {
 					parting.link = ""
 				}
@@ -350,21 +347,92 @@ func CacheLinkPasswordNote(ref resource.Ref) Note {
 	}
 }
 
-func linkSendsClearPassword(engine resourcev1.LinkEngine) bool {
-	return database.CacheLink(engine) || engine == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE
+func cacheDefaultUser(l *resourcev1.Link) bool { return l.GetUser() == "" || l.GetUser() == "default" }
+
+func cachePasswordNote(ref resource.Ref, l *resourcev1.Link) Note {
+	if cacheDefaultUser(l) {
+		return Note{
+			Reason: "cache_admin_link_password", Ref: ref, Names: []string{ref.Name},
+			Message: fmt.Sprintf("The administrator password for %s crosses each server's bridge in clear text. WireGuard encrypts it between servers", ref.Name),
+		}
+	}
+	return CacheLinkPasswordNote(ref)
 }
 
-func appendLinkPasswordNote(notes []Note, ref resource.Ref, engine resourcev1.LinkEngine) []Note {
-	note := ClickHouseLinkPasswordNote(ref)
-	if database.CacheLink(engine) {
-		note = CacheLinkPasswordNote(ref)
+func linkPasswordNote(ref resource.Ref, l *resourcev1.Link) Note {
+	switch {
+	case database.CacheLink(l.GetEngine()):
+		return cachePasswordNote(ref, l)
+	case l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE:
+		return ClickHouseLinkPasswordNote(ref)
+	default:
+		return Note{}
 	}
-	// The install can already have disclosed the same cache before the
-	// placement code prepared the new reader.
-	if slices.ContainsFunc(notes, func(n Note) bool { return n.Reason == note.Reason && n.Ref == ref }) {
+}
+
+func appendLinkPasswordNote(notes []Note, note Note) []Note {
+	// The install or a link edit can already have disclosed the same password.
+	if note.Reason == "" || slices.ContainsFunc(notes, func(n Note) bool { return n.Reason == note.Reason && n.Ref == note.Ref }) {
 		return notes
 	}
 	return append(notes, note)
+}
+
+// cacheLinkEditNote checks a changed login against the placements the change
+// leaves in place. The API can edit a link without placing any new readers.
+func (e *Engine) cacheLinkEditNote(ctx context.Context, tx *store.Tx, items []item, it *item, l *resourcev1.Link) (Note, error) {
+	before, ok := it.current.(*resourcev1.Link)
+	if !ok || l.GetService() == "" || l.GetConnection() != "" ||
+		before.GetUser() == l.GetUser() && before.GetService() == l.GetService() &&
+			before.GetMeetsEnvironment() == l.GetMeetsEnvironment() && before.GetEngine() == l.GetEngine() &&
+			before.GetReplicaServer() == l.GetReplicaServer() {
+		return Note{}, nil
+	}
+	db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
+	if !database.CacheLink(l.GetEngine()) {
+		// An edit may also change the declared engine. Use the database's
+		// image to recognise a cache even when the link declares another engine.
+		msg, err := e.specAfter(ctx, tx, items, db)
+		if err != nil {
+			return Note{}, err
+		}
+		svc, _ := msg.(*resourcev1.Service)
+		actual := database.Recognise(svc.GetApp().GetImage())
+		if actual == nil || !database.CacheLink(resourcev1.LinkEngine(actual.Kind)) {
+			return Note{}, nil
+		}
+	}
+	on, err := e.runsOn(ctx, tx, items, db)
+	if err != nil {
+		return Note{}, err
+	}
+	if replica := l.GetReplicaServer(); replica != "" {
+		on = []string{replica}
+	}
+	if len(on) == 0 {
+		return Note{}, nil
+	}
+	all, err := e.standing(ctx, tx, items, it.ref.Scope, true)
+	if err != nil {
+		return Note{}, err
+	}
+	for _, r := range all {
+		svc, ok := r.spec.(*resourcev1.Service)
+		if !ok || !readsLink(svc, l) || !slices.ContainsFunc(r.servers, func(s string) bool { return !slices.Contains(on, s) }) {
+			continue
+		}
+		if db.Scope != it.ref.Scope {
+			scoped, err := e.cacheLinkHasScopedUser(ctx, tx, items, l, db)
+			if err != nil {
+				return Note{}, err
+			}
+			if !scoped {
+				return Note{}, fault.New(ErrInvalid, "%s", cacheUserRefusal(db))
+			}
+		}
+		return cachePasswordNote(db, l), nil
+	}
+	return Note{}, nil
 }
 
 // apartNote says why a link takes its database's private name.
@@ -462,22 +530,28 @@ func (e *Engine) cacheLinkRefusal(ctx context.Context, tx *store.Tx, items []ite
 	if why := cacheSessionRefusal(e.revokesCacheSessions(server), db, serverName); why != "" {
 		return why, nil
 	}
-	ref := resource.Ref{Kind: database.UserKind, Scope: db.Scope, Name: l.GetUser()}
-	if ref.Name != "" && ref.Name != "default" {
-		proposed, _ := ctx.Value(proposedCacheUsersKey{}).(map[resource.Ref]*resourcev1.DatabaseUser)
-		u, found := proposed[ref]
-		if items != nil || !found {
-			spec, err := e.specAfter(ctx, tx, items, ref)
-			if err != nil {
-				return "", err
-			}
-			u, _ = spec.(*resourcev1.DatabaseUser)
-		}
-		if scopedCacheUser(u, db) {
-			return "", nil
-		}
+	scoped, err := e.cacheLinkHasScopedUser(ctx, tx, items, l, db)
+	if err != nil || scoped {
+		return "", err
 	}
 	return cacheUserRefusal(db), nil
+}
+
+func (e *Engine) cacheLinkHasScopedUser(ctx context.Context, tx *store.Tx, items []item, l *resourcev1.Link, db resource.Ref) (bool, error) {
+	if cacheDefaultUser(l) {
+		return false, nil
+	}
+	ref := resource.Ref{Kind: database.UserKind, Scope: db.Scope, Name: l.GetUser()}
+	proposed, _ := ctx.Value(proposedCacheUsersKey{}).(map[resource.Ref]*resourcev1.DatabaseUser)
+	u, found := proposed[ref]
+	if items != nil || !found {
+		spec, err := e.specAfter(ctx, tx, items, ref)
+		if err != nil {
+			return false, err
+		}
+		u, _ = spec.(*resourcev1.DatabaseUser)
+	}
+	return scopedCacheUser(u, db), nil
 }
 
 func cacheTopologyRefusal(ctx context.Context, tx *store.Tx, engine resourcev1.LinkEngine, db resource.Ref, dbID string, app *resourcev1.Container) string {

@@ -319,7 +319,7 @@ export function DatabaseReplicas({
         { key: "actions", header: t`Actions`, render: actions },
       ];
   return (
-    <div id="replicas">
+    <div>
       <Panel id="replicas" title={t`Replicas`}>
         <div className="database-external-body">
           <p className="database-line">

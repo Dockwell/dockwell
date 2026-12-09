@@ -235,6 +235,11 @@ func (e *Engine) checkReaches(ctx context.Context, tx *store.Tx, items []item, i
 			}
 			return e.checkLinkPrefix(ctx, tx, items, it, s)
 		}
+		note, err := e.cacheLinkEditNote(ctx, tx, items, it, s)
+		if err != nil {
+			return err
+		}
+		it.cacheLinkEdit = note
 		if err := e.checkLinkUser(ctx, tx, items, it, s); err != nil {
 			return err
 		}

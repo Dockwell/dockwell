@@ -336,9 +336,6 @@ func (h *Handler) repointReplicaLinks(ctx context.Context, tx *store.Tx, db *pla
 		}
 	}
 	away, err := revision.ReadersAway(ctx, tx, db.ref, p.GetDatabaseId(), p.GetServer(), h.peerPath(ctx), db.spec.GetApp(), revokesSessions)
-	if errors.Is(err, revision.ErrInvalid) {
-		return nil, nil, replicaProblem("replica_link_cutover", err.Error())
-	}
 	return edits, append(notes, away...), err
 }
 

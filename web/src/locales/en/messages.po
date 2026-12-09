@@ -2508,6 +2508,9 @@ msgstr "Run {name} on a schedule"
 msgid "Run {name} on {language} {version}, from {source}"
 msgstr "Run {name} on {language} {version}, from {source}"
 
+msgid "Run {reader} on {target} so it can reach {cache} on the same server after the cache moves"
+msgstr "Run {reader} on {target} so it can reach {cache} on the same server after the cache moves"
+
 msgctxt "a kind of resource, in a change's title"
 msgid "SSH settings"
 msgstr "SSH settings"
@@ -8423,6 +8426,9 @@ msgstr "{0} of <0>{domain}</0>"
 msgid "{taking} of {total} taking traffic"
 msgstr "{taking} of {total} taking traffic"
 
+msgid "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
+msgstr "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
+
 msgid "Can't place {asking} replicas"
 msgstr "Can't place {asking} replicas"
 
@@ -14331,6 +14337,12 @@ msgstr "What {name} ran keeps running, and nothing of {name} is deleted"
 msgid "{stays} keeps serving the domains of what was taken on"
 msgstr "{stays} keeps serving the domains of what was taken on"
 
+msgid "Checking placement for {reader}"
+msgstr "Checking placement for {reader}"
+
+msgid "Review moving {reader} to {target}"
+msgstr "Review moving {reader} to {target}"
+
 msgid "About {span} down, and up to {bound} until healthy"
 msgstr "About {span} down, and up to {bound} until healthy"
 
@@ -15490,11 +15502,17 @@ msgstr "<0>{path}</0> gives it control of Docker on the server, the same as root
 msgid "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 msgstr "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 
+msgid "<0>{reader}</0> will send the administrator password for {cache} across each server's bridge in clear text"
+msgstr "<0>{reader}</0> will send the administrator password for {cache} across each server's bridge in clear text"
+
 msgid "A lost server can still serve direct traffic"
 msgstr "A lost server can still serve direct traffic"
 
 msgid "A native backup runs before the ClickHouse upgrade"
 msgstr "A native backup runs before the ClickHouse upgrade"
+
+msgid "A remote app in another environment uses a login without its own key prefix on {cache}"
+msgstr "A remote app in another environment uses a login without its own key prefix on {cache}"
 
 msgid "A request answered 404, which says nothing of a login."
 msgstr "A request answered 404, which says nothing of a login."
@@ -15814,6 +15832,9 @@ msgstr "Firewall edits on {server} that widen access run first to keep the serve
 
 msgid "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 msgstr "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
+
+msgid "For connections across servers, use a supported standalone Redis or Valkey."
+msgstr "For connections across servers, use a supported standalone Redis or Valkey."
 
 msgid "For {what}."
 msgstr "For {what}."
@@ -16137,6 +16158,9 @@ msgstr "Read it for the rest before you pass one a secret."
 msgid "Reboot may wait until the next day"
 msgstr "Reboot may wait until the next day"
 
+msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
+msgstr "Reconnect the app with its own prefixed cache user or run it beside the cache."
+
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "Recovery waits for the control plane to reach the same bound"
 
@@ -16256,6 +16280,12 @@ msgstr "That takes away some of what Docker confines a container in."
 msgid "That's what the server kept on {taken}, {size}."
 msgstr "That's what the server kept on {taken}, {size}."
 
+msgid "The administrator password for {cache} crosses each server's bridge in clear text"
+msgstr "The administrator password for {cache} crosses each server's bridge in clear text"
+
+msgid "The agent on {target} can't end sessions when it rotates a cache password"
+msgstr "The agent on {target} can't end sessions when it rotates a cache password"
+
 msgid "The app's cache password crosses each server's bridge in clear text"
 msgstr "The app's cache password crosses each server's bridge in clear text"
 
@@ -16306,6 +16336,12 @@ msgstr "The old version may not read its data"
 
 msgid "The private network is off on them."
 msgstr "The private network is off on them."
+
+msgid "The promoted {cache} may be unreachable to apps on other servers"
+msgstr "The promoted {cache} may be unreachable to apps on other servers"
+
+msgid "The promotion can go ahead. Give the app its own cache user or move it beside the cache."
+msgstr "The promotion can go ahead. Give the app its own cache user or move it beside the cache."
 
 msgid "The registry can accept another write between the final check and publication."
 msgstr "The registry can accept another write between the final check and publication."
@@ -16438,6 +16474,9 @@ msgstr "Unpauses on every placed server"
 
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "Update links and restart {apps} after the service starts on its destination"
+
+msgid "Update the agent so it can disconnect sessions that used the old password."
+msgstr "Update the agent so it can disconnect sessions that used the old password."
 
 msgid "Updates can run soon after applying"
 msgstr "Updates can run soon after applying"

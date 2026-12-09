@@ -298,36 +298,47 @@ func remoteLinkReaders(ctx context.Context, tx *store.Tx, row *store.Resource, l
 	return away, nil
 }
 
-// checkCacheLinkCutover checks each remote link before a cache moves to another
-// server. The default user is the cache administrator, even in one environment.
-func checkCacheLinkCutover(ctx context.Context, tx *store.Tx, env string, l *spec.Link, ref resource.Ref, app *spec.Container,
-	databaseID, targetName, reader string, revokesSessions bool,
-) error {
+// CacheMoveReaderError identifies the app that must move before its cache.
+type CacheMoveReaderError struct {
+	Reader, ReaderID, Environment string
+	Target, TargetID, Cache       string
+}
+
+func (e *CacheMoveReaderError) Error() string {
+	return fmt.Sprintf("%s signs in to %s as its administrator. Moving the cache would send that password across servers in clear text. Move %s to %s first",
+		e.Reader, e.Cache, e.Reader, e.Target)
+}
+
+func (*CacheMoveReaderError) Unwrap() error { return ErrInvalid }
+
+// cacheCutoverProblems checks a remote cache link at its new primary. A
+// fleet move refuses these problems, and a promotion discloses them.
+func cacheCutoverProblems(ctx context.Context, tx *store.Tx, env string, l *spec.Link, ref resource.Ref, app *spec.Container,
+	databaseID, targetName string, revokesSessions bool,
+) ([]Note, error) {
+	var notes []Note
 	if why := cacheTopologyRefusal(ctx, tx, l.GetEngine(), ref, databaseID, app); why != "" {
-		return fault.New(ErrInvalid, "%s", why)
-	}
-	if l.GetUser() == "" || l.GetUser() == "default" {
-		return fault.New(ErrInvalid, "Give %s its own cache user on %s before moving the cache to another server", reader, ref.Name)
+		notes = append(notes, Note{Reason: "promotion_cache_topology", Ref: ref, Message: why, Names: []string{ref.Name}})
 	}
 	if why := cacheSessionRefusal(revokesSessions, ref, targetName); why != "" {
-		return fault.New(ErrInvalid, "%s", why)
+		notes = append(notes, Note{Reason: "promotion_cache_agent", Ref: ref, Message: why, Names: []string{targetName}})
 	}
-	if env != ref.Scope {
+	if env != ref.Scope && !cacheDefaultUser(l) {
 		account, err := tx.GetResource(ctx, string(database.UserKind), ref.Scope, l.GetUser())
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
+			return nil, err
 		}
 		var u spec.DatabaseUser
 		if account.Spec != nil {
 			if err := proto.Unmarshal(account.Spec, &u); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if !scopedCacheUser(&u, ref) {
-			return fault.New(ErrInvalid, "%s", cacheUserRefusal(ref))
+			notes = append(notes, Note{Reason: "promotion_cache_scope", Ref: ref, Message: cacheUserRefusal(ref), Names: []string{ref.Name}})
 		}
 	}
-	return nil
+	return notes, nil
 }
 
 // readersReach refuses a move if the remote readers can't use the target.
@@ -391,11 +402,33 @@ func ReadersAway(ctx context.Context, tx *store.Tx, ref resource.Ref, databaseID
 			return nil, err
 		}
 		if database.CacheLink(l.GetEngine()) && len(readers) > 0 {
-			first := slices.Sorted(maps.Keys(readers))[0]
-			if err := checkCacheLinkCutover(ctx, tx, row.Scope, &l, ref, cache, databaseID, name(target), first, revokesSessions); err != nil {
+			targetName := name(target)
+			problems, err := cacheCutoverProblems(ctx, tx, row.Scope, &l, ref, cache, databaseID, targetName, revokesSessions)
+			if err != nil {
 				return nil, err
 			}
-			out = appendLinkPasswordNote(out, ref, l.GetEngine())
+			for i := range problems {
+				note := &problems[i]
+				if !slices.ContainsFunc(out, func(n Note) bool { return n.Reason == note.Reason && n.Ref == note.Ref }) {
+					out = append(out, *note)
+				}
+			}
+			if cacheDefaultUser(&l) {
+				for _, reader := range slices.Sorted(maps.Keys(readers)) {
+					app, err := tx.GetResource(ctx, string(serviceKind), row.Scope, reader)
+					if err != nil {
+						return nil, err
+					}
+					out = append(out, Note{
+						Reason: "promotion_cache_admin_password", Ref: ref,
+						Names: []string{reader, app.ID, row.Scope, ref.Name, targetName, target},
+						Message: fmt.Sprintf("%s will send the administrator password for %s across each server's bridge in clear text. The promotion can go ahead. Give %s its own cache user or move it to %s",
+							reader, ref.Name, reader, targetName),
+					})
+				}
+			} else {
+				out = appendLinkPasswordNote(out, linkPasswordNote(ref, &l))
+			}
 		}
 		for _, reader := range slices.Sorted(maps.Keys(readers)) {
 			for _, server := range readers[reader] {

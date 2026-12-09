@@ -2371,6 +2371,17 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
 		return refusal
 	}
+	var cacheReader *revision.CacheMoveReaderError
+	if errors.As(err, &cacheReader) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "fleet_move_cache_default_user")
+		refusal.Meta().Set("Dockwell-Reader", cacheReader.Reader)
+		refusal.Meta().Set("Dockwell-Reader-Id", cacheReader.ReaderID)
+		refusal.Meta().Set("Dockwell-Environment", cacheReader.Environment)
+		refusal.Meta().Set("Dockwell-Target", cacheReader.Target)
+		refusal.Meta().Set("Dockwell-Target-Id", cacheReader.TargetID)
+		refusal.Meta().Set("Dockwell-Cache", cacheReader.Cache)
+		return refusal
+	}
 	h.logUnreadable(ctx, err)
 	for _, c := range codes {
 		if errors.Is(err, c.err) {

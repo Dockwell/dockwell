@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { timestampDate } from "@bufbuild/protobuf/wkt";
-import { createClient } from "@connectrpc/connect";
+import { ConnectError, createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { ChangeState, type PlacementServer, ServiceService } from "@dockwell/api";
 import {
@@ -29,6 +29,7 @@ import { formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { PlaceCacheReader } from "../changes/PlaceCacheReader";
 import { TrafficPathSheet } from "../domains/TrafficPath";
 import { LossPolicyControls, RebalanceButton } from "../servers/LossPolicyControls";
 import { usePlacementReason } from "../servers/placementWords";
@@ -199,9 +200,10 @@ function Replicas() {
           moveBackChangeId,
         }),
       planningLabel: t`Checking disk space and the private network for ${name}`,
-      fixRefusal: (error, leave) =>
-        reasonOf(error) === "fleet_move_cache_users"
-          ? {
+      fixRefusal: (error, leave) => {
+        switch (reasonOf(error)) {
+          case "fleet_move_cache_users":
+            return {
               message: t`This move copies the cache data. Its managed users stay on the source server.`,
               action: (
                 <RouterButtonLink
@@ -213,8 +215,32 @@ function Replicas() {
                   <Trans>Open database replicas</Trans>
                 </RouterButtonLink>
               ),
-            }
-          : undefined,
+            };
+          case "fleet_move_cache_default_user": {
+            const fields = ConnectError.from(error).metadata;
+            const reader = fields.get("Dockwell-Reader") ?? "";
+            const readerId = fields.get("Dockwell-Reader-Id") ?? "";
+            const environment = fields.get("Dockwell-Environment") ?? "";
+            const target = fields.get("Dockwell-Target") ?? "";
+            const targetId = fields.get("Dockwell-Target-Id") ?? "";
+            const cache = fields.get("Dockwell-Cache") ?? "";
+            return {
+              message: (
+                <Trans>
+                  <RefLink kind="app" id={readerId} look="plain">
+                    {reader}
+                  </RefLink>{" "}
+                  signs in to {cache} as its administrator. Moving the cache would send that password between servers in
+                  clear text. Move the app to {target} first.
+                </Trans>
+              ),
+              action: <PlaceCacheReader {...{ reader, readerId, environment, cache, target, targetId }} />,
+            };
+          }
+          default:
+            return undefined;
+        }
+      },
       onClose: (after) => {
         if (after?.state === ChangeState.APPLIED) {
           setTarget("");

@@ -7,6 +7,7 @@ import {
   DatabaseReadingSchema,
   DatabaseReplicaSchema,
   DatabaseSchema,
+  PlanNoteSchema,
   ResourceRefSchema,
   type WatchServersResponse,
 } from "@dockwell/api";
@@ -132,6 +133,42 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
+  });
+
+  it("warns about the administrator password while leaving the promotion available", async () => {
+    const user = userEvent.setup();
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "promotion_cache_admin_password",
+        names: ["reader", "svc_reader", "env_1", "shop-data", "web-2", "srv_2"],
+      }),
+    ];
+    const scaleService = vi.fn(() => ({ change: webPlanned() }));
+    renderReplicas(
+      { replicas: [replica({ state: "streaming", canPromote: true })] },
+      {
+        databases: { promoteDatabaseReplica: () => ({ change: planned }) },
+        changes: { watchChange: quietWatch },
+        services: { scaleService },
+      },
+    );
+    await user.click(await screen.findByRole("button", { name: "Promote replica" }));
+    const dialog = await screen.findByRole("dialog", { name: /plan/i });
+    const reader = await within(dialog).findByRole("link", { name: "reader" });
+    expect(reader).toHaveAttribute("href", "/apps/svc_reader");
+    const warning = reader.closest(".dw-tone-warning");
+    expect(warning).toHaveTextContent("administrator password for shop-data across each server's bridge in clear text");
+    expect(warning).toHaveTextContent("The promotion can go ahead.");
+    expect(within(dialog).getByRole("button", { name: /Apply plan/ })).toBeEnabled();
+    await user.click(within(dialog).getByRole("button", { name: "Review moving reader to web-2" }));
+    await waitFor(() =>
+      expect(scaleService).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "svc_reader", serverIds: ["srv_2"] }),
+        expect.anything(),
+      ),
+    );
   });
 
   it("with the primary's server down and the replica still streaming, keeps Promote and says why (N1)", async () => {

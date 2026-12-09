@@ -566,32 +566,45 @@ func TestFleetMoveOnlyRefusesMongoDiscoveryWhenReadersEndUpAway(t *testing.T) {
 }
 
 func TestFleetMoveRefusesCacheUsersOutsideTheVolume(t *testing.T) {
-	e, x := fleetMoveFixture(t, store.SQLite)
-	driver := &database.UserDriver{}
-	users := fakeKindDriver{Type: driver, state: map[resource.Ref]proto.Message{}}
-	e.kinds = e.kinds.With(variable.SecretType{}, driver)
-	e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
-	agents := e.agents.(*fleetMoveAgents).onDocker
-	source := agents["srv_A"].(fleetMoveFake)
-	local := source.Agent.(resource.Local)
-	local.Drivers = local.Drivers.With(users)
-	source.Agent = local
-	agents["srv_A"] = source
-	x.engines["srv_A"].AddLocalImage("redis:8", dockertest.Image{})
-	env := x.service.Scope
-	cache := webSpecOf(t, e, e.db, env, x.service.Name)
-	cache.GetApp().Image = "redis:8"
-	apply(t, e, propose(t, e, "Run a cache and its managed user", Edit{Ref: x.service, Spec: cache},
-		secretEdit(env, "CACHE_PASSWORD", "cache-user-password"),
-		Edit{
-			Ref: resource.Ref{Kind: database.UserKind, Scope: env, Name: "cache_user"}, Servers: []string{"srv_A"},
-			Spec: &spec.DatabaseUser{Service: x.service.Name, Password: "CACHE_PASSWORD", Shared: true, KeyPrefix: "cache_user:"},
-		},
-	))
-	if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); !errors.Is(err, ErrInvalid) ||
-		!strings.Contains(err.Error(), "ACLs are kept on srv_A, outside the volumes this move copies") {
-		t.Fatalf("moving a cache while it has a managed user: %v", err)
-	}
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, x := fleetMoveFixture(t, b)
+		driver := &database.UserDriver{}
+		users := fakeKindDriver{Type: driver, state: map[resource.Ref]proto.Message{}}
+		e.kinds = e.kinds.With(link.Type{}, variable.Type{}, variable.SecretType{}, driver)
+		e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+		agents := e.agents.(*fleetMoveAgents).onDocker
+		source := agents["srv_A"].(fleetMoveFake)
+		local := source.Agent.(resource.Local)
+		local.Drivers = local.Drivers.With(users)
+		source.Agent = local
+		agents["srv_A"] = source
+		x.engines["srv_A"].AddLocalImage("redis:8", dockertest.Image{})
+		env := x.service.Scope
+		cache := webSpecOf(t, e, e.db, env, x.service.Name)
+		cache.GetApp().Image = "redis:8"
+		apply(t, e, propose(t, e, "Run a cache and its managed user", Edit{Ref: x.service, Spec: cache},
+			secretEdit(env, "CACHE_PASSWORD", "cache-user-password"),
+			Edit{
+				Ref: resource.Ref{Kind: database.UserKind, Scope: env, Name: "cache_user"}, Servers: []string{"srv_A"},
+				Spec: &spec.DatabaseUser{Service: x.service.Name, Password: "CACHE_PASSWORD", Shared: true, KeyPrefix: "cache_user:"},
+			},
+		))
+		reader := named("reader", env, "nginx:1.27", "srv_A")
+		x.linked = reader.Ref
+		reader.Spec.(*spec.Service).Variables = map[string]string{"DB_HOST": "DB_HOST"}
+		apply(t, e, propose(t, e, "Run a reader that signs in as the administrator", reader,
+			Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &spec.Variable{Value: x.service.Name}},
+			Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &spec.Link{
+				Label: "Cache", Engine: spec.LinkEngine_LINK_ENGINE_REDIS, Service: x.service.Name,
+				Accepts: []*spec.LinkAccept{{Engine: spec.LinkEngine_LINK_ENGINE_REDIS}},
+				Sets:    []*spec.LinkSet{{Name: "DB_HOST", Part: spec.LinkPart_LINK_PART_HOST}},
+			}},
+		))
+		if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); !errors.Is(err, ErrFleetMoveCacheUsers) ||
+			!strings.Contains(err.Error(), "ACLs are kept on srv_A, outside the volumes this move copies") {
+			t.Fatalf("moving a cache while it has a managed user: %v", err)
+		}
+	})
 }
 
 func TestFleetMoveChecksCacheReadersAtTheirDestination(t *testing.T) {
@@ -599,9 +612,11 @@ func TestFleetMoveChecksCacheReadersAtTheirDestination(t *testing.T) {
 		for _, tc := range []struct {
 			name, user, want string
 			command          []string
+			oldAgent         bool
 		}{
-			{name: "default user", want: "Give reader its own cache user"},
+			{name: "default user", want: "Move reader to srv_B first"},
 			{name: "cluster mode", user: "reader", command: []string{"--cluster-enabled", "yes"}, want: "uses cluster discovery"},
+			{name: "destination cannot end sessions", user: "reader", oldAgent: true, want: "the agent on srv_B can't end sessions"},
 			{name: "standalone with a named user", user: "reader"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -609,6 +624,7 @@ func TestFleetMoveChecksCacheReadersAtTheirDestination(t *testing.T) {
 				e.kinds = e.kinds.With(link.Type{}, variable.Type{})
 				e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
 				e.SetMeshPeerPath(func(string, string) bool { return true })
+				e.SetCacheSessionRevocation(func(server string) bool { return !tc.oldAgent || server != "srv_B" })
 				env := x.service.Scope
 				for _, engine := range x.engines {
 					engine.AddLocalImage("redis:8", dockertest.Image{})
@@ -633,6 +649,13 @@ func TestFleetMoveChecksCacheReadersAtTheirDestination(t *testing.T) {
 				if tc.want != "" {
 					if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.want) {
 						t.Fatalf("moving the cache away: %v, want %q", err, tc.want)
+					}
+					if tc.user == "" {
+						var move *CacheMoveReaderError
+						if !errors.As(err, &move) || move.Reader != reader.Ref.Name || move.ReaderID != serviceID(t, e.db, reader.Ref) ||
+							move.Environment != env || move.TargetID != "srv_B" || move.Cache != x.service.Name {
+							t.Fatalf("the refusal has no reader and destination for its placement action: %+v", move)
+						}
 					}
 					return
 				}

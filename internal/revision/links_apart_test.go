@@ -456,6 +456,54 @@ func TestCacheLinksCheckTheReaderWhenTheyPartAgain(t *testing.T) {
 	}
 }
 
+func TestRemoteCacheLinkLoginEditsAcrossEnvironments(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		const engine = resourcev1.LinkEngine_LINK_ENGINE_REDIS
+		x := acrossServers(t, b, engine, "10.112.16.10")
+		for _, u := range []struct{ name, prefix string }{{"wide", ""}, {"other", "other:"}} {
+			apply(t, x.e, propose(t, x.e, "Make another cache login",
+				secretEdit(x.dataEnv, "OTHER_PASSWORD", "another-password"), Edit{
+					Ref: resource.Ref{Kind: database.UserKind, Scope: x.dataEnv, Name: u.name}, Servers: []string{"srv_A"},
+					Spec: &resourcev1.DatabaseUser{Service: "db", Password: "OTHER_PASSWORD", Shared: u.prefix != "", KeyPrefix: u.prefix},
+				},
+			))
+		}
+		apply(t, x.e, propose(t, x.e, "Run web on two servers", linkedWeb(x.env, 2)))
+		ref := resource.Ref{Kind: link.Kind, Scope: x.env, Name: "db"}
+		var current *resourcev1.Link
+		if err := x.db.View(t.Context(), func(tx *store.Tx) error {
+			got, err := x.e.specAfter(t.Context(), tx, nil, ref)
+			current, _ = got.(*resourcev1.Link)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name, user string
+			engine     resourcev1.LinkEngine
+		}{
+			{"wide user", "wide", engine},
+			{"implicit default", "", engine},
+			{"explicit default", "default", engine},
+			{"default with a different declared engine", "", resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				edit := proto.CloneOf(current)
+				edit.User, edit.Engine = tc.user, tc.engine
+				edit.Accepts[0].Engine = tc.engine
+				refuseProposal(t, x.e, "Change the cache login", ErrInvalid, "Reconnect the app with its own prefixed user", Edit{Ref: ref, Spec: edit})
+			})
+		}
+		login := proto.CloneOf(current)
+		login.User = "other"
+		p := propose(t, x.e, "Switch to a different scoped login", Edit{Ref: ref, Spec: login})
+		if !hasNote(p, "cache_link_password", "clear text") {
+			t.Fatalf("the link edit did not disclose the app password: %+v", p.Notes)
+		}
+		apply(t, x.e, p)
+	})
+}
+
 func TestCacheReaderPlacementWithinOneEnvironment(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, image := range []string{"redis:7", "valkey/valkey:8"} {
@@ -471,20 +519,42 @@ func TestCacheReaderPlacementWithinOneEnvironment(t *testing.T) {
 				cache.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
 				engine := resourcev1.LinkEngine(database.Recognise(image).Kind)
 				web := linkedWeb(env, 2)
+				ref := resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}
 				apply(t, e, propose(t, e, "Start web beside its own cache", cache, linkedWeb(env, 1),
 					Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
 					Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_ADDRESS"}, Spec: &resourcev1.Variable{Value: "db:6379"}},
-					Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
+					Edit{Ref: ref, Spec: &resourcev1.Link{
 						Label: "Cache", Service: "db", Engine: engine,
 						Accepts: []*resourcev1.LinkAccept{{Engine: engine}},
 						Sets:    []*resourcev1.LinkSet{{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}},
 					}},
 				))
 				p := propose(t, e, "Scale web to two", web)
-				if noteOf(p, "link_apart") == "" || noteOf(p, "cache_link_password") == "" {
+				if noteOf(p, "link_apart") == "" || !hasNote(p, "cache_admin_link_password", "administrator password for db") {
 					t.Fatalf("the scale did not rename and disclose the link: %+v", p.Notes)
 				}
 				apply(t, e, p)
+				var login *resourcev1.Link
+				if err := db.View(t.Context(), func(tx *store.Tx) error {
+					got, err := e.specAfter(t.Context(), tx, nil, ref)
+					login, _ = got.(*resourcev1.Link)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				namedLogin := proto.CloneOf(login)
+				namedLogin.User = "reader"
+				namedPlan := propose(t, e, "Switch to the reader's cache login", Edit{Ref: ref, Spec: namedLogin})
+				if !hasNote(namedPlan, "cache_link_password", "clear text") {
+					t.Fatalf("the link edit did not disclose the reader's password: %+v", namedPlan.Notes)
+				}
+				apply(t, e, namedPlan)
+				login.User = "default"
+				edit := propose(t, e, "Switch to the default cache login", Edit{Ref: ref, Spec: login})
+				if !hasNote(edit, "cache_admin_link_password", "administrator password for db crosses each server's bridge in clear text") {
+					t.Fatalf("the link edit did not disclose the cache administrator password: %+v", edit.Notes)
+				}
+				apply(t, e, edit)
 				removal := removeServer(t, e, RemoveServer{Server: "srv_B", Compromised: true})
 				if !hasNote(removal, "cache_admin_password_stays", "administrator password for db") {
 					t.Fatalf("the compromise did not disclose the unchanged password: %+v", removal.Notes)
@@ -494,7 +564,7 @@ func TestCacheReaderPlacementWithinOneEnvironment(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if p.step("srv_C", web.Ref) == nil || noteOf(p, "cache_link_password") == "" {
+				if p.step("srv_C", web.Ref) == nil || !hasNote(p, "cache_admin_link_password", "administrator password for db") {
 					t.Fatalf("the drain did not place the previously remote reader: %+v", p.Notes)
 				}
 				enabled := true

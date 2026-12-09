@@ -2503,6 +2503,9 @@ msgstr "按计划运行 {name}"
 msgid "Run {name} on {language} {version}, from {source}"
 msgstr "在 {language} {version} 上运行 {name}，来源 {source}"
 
+msgid "Run {reader} on {target} so it can reach {cache} on the same server after the cache moves"
+msgstr "让 {reader} 在 {target} 上运行，以便缓存迁移后在同一台服务器上访问 {cache}"
+
 msgctxt "a kind of resource, in a change's title"
 msgid "SSH settings"
 msgstr "SSH 设置"
@@ -8418,6 +8421,9 @@ msgstr "占 <0>{domain}</0> 的 {0}"
 msgid "{taking} of {total} taking traffic"
 msgstr "{total} 个中有 {taking} 个正在接收流量"
 
+msgid "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
+msgstr "<0>{reader}</0> 以管理员身份登录 {cache}。迁移缓存会使该密码以明文跨服务器传输。请先将应用迁移到 {target}。"
+
 msgid "Can't place {asking} replicas"
 msgstr "无法放置 {asking} 个副本"
 
@@ -14326,6 +14332,12 @@ msgstr "{name} 运行的应用继续运行，{name} 的任何内容都不会被�
 msgid "{stays} keeps serving the domains of what was taken on"
 msgstr "{stays} 继续为已接管应用的域名提供服务"
 
+msgid "Checking placement for {reader}"
+msgstr "正在检查 {reader} 的部署位置"
+
+msgid "Review moving {reader} to {target}"
+msgstr "查看将 {reader} 迁移到 {target} 的计划"
+
 msgid "About {span} down, and up to {bound} until healthy"
 msgstr "约 {span} 不可用，最多 {bound} 后恢复健康"
 
@@ -15485,11 +15497,17 @@ msgstr "<0>{path}</0> 让它能控制服务器上的 Docker，相当于 root。"
 msgid "<0>{path}</0> leads to <1>{leadsTo}</1> through a symlink, which gives it control of Docker on the server, the same as root."
 msgstr "<0>{path}</0> 通过符号链接指向 <1>{leadsTo}</1>，这让它能控制服务器上的 Docker，相当于 root。"
 
+msgid "<0>{reader}</0> will send the administrator password for {cache} across each server's bridge in clear text"
+msgstr "<0>{reader}</0> 将在两端服务器的网桥上以明文发送 {cache} 的管理员密码"
+
 msgid "A lost server can still serve direct traffic"
 msgstr "失联的服务器仍可能直接接收访问"
 
 msgid "A native backup runs before the ClickHouse upgrade"
 msgstr "升级 ClickHouse 前先创建原生备份"
+
+msgid "A remote app in another environment uses a login without its own key prefix on {cache}"
+msgstr "其他环境中有应用从另一台服务器连接 {cache}，使用的账号没有专用键前缀"
 
 msgid "A request answered 404, which says nothing of a login."
 msgstr "有一个请求返回了 404，无法据此判断是否需要登录。"
@@ -15809,6 +15827,9 @@ msgstr "为确保 {server} 始终可访问，放宽访问限制的防火墙变�
 
 msgid "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 msgstr "跟随 {branch}：Dockwell 会随它移动目录，每次都是可以撤销的变更。"
+
+msgid "For connections across servers, use a supported standalone Redis or Valkey."
+msgstr "跨服务器连接时，请使用受支持的单机版 Redis 或 Valkey。"
 
 msgid "For {what}."
 msgstr "用于 {what}。"
@@ -16132,6 +16153,9 @@ msgstr "在向其中传入密钥之前，请先阅读文件中的其余部分。
 msgid "Reboot may wait until the next day"
 msgstr "可能要等到次日才会重启"
 
+msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
+msgstr "请使用带专用键前缀的缓存账号重新连接应用，或将应用与缓存部署在同一台服务器上。"
+
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
 
@@ -16251,6 +16275,12 @@ msgstr "这会解除 Docker 对容器的部分限制。"
 msgid "That's what the server kept on {taken}, {size}."
 msgstr "这是服务器在 {taken} 保留的内容，大小为 {size}。"
 
+msgid "The administrator password for {cache} crosses each server's bridge in clear text"
+msgstr "{cache} 的管理员密码会以明文经过两端服务器的网桥"
+
+msgid "The agent on {target} can't end sessions when it rotates a cache password"
+msgstr "{target} 上的代理在轮换缓存密码时无法断开已有会话"
+
 msgid "The app's cache password crosses each server's bridge in clear text"
 msgstr "应用的缓存密码在两台服务器的网桥上以明文传输"
 
@@ -16301,6 +16331,12 @@ msgstr "旧版本可能无法读取它的数据"
 
 msgid "The private network is off on them."
 msgstr "它们的私有网络已关闭。"
+
+msgid "The promoted {cache} may be unreachable to apps on other servers"
+msgstr "提升副本后，其他服务器上的应用可能无法连接 {cache}"
+
+msgid "The promotion can go ahead. Give the app its own cache user or move it beside the cache."
+msgstr "仍可提升副本。请为应用配置专用缓存账号，或将应用迁移到缓存所在的服务器。"
 
 msgid "The registry can accept another write between the final check and publication."
 msgstr "从最后检查到发布期间，其他发布者仍可写入此标签。"
@@ -16433,6 +16469,9 @@ msgstr "在每台已部署的服务器上取消暂停"
 
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "服务在目标服务器启动后，更新链接并重启 {apps}"
+
+msgid "Update the agent so it can disconnect sessions that used the old password."
+msgstr "请更新代理，使其能断开使用旧密码建立的会话。"
 
 msgid "Updates can run soon after applying"
 msgstr "应用后，更新可能很快运行"

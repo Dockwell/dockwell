@@ -930,11 +930,9 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 				return nil, err
 			}
 			notes = append(notes, note)
-			if l, ok := it.spec.(*resourcev1.Link); ok && linkSendsClearPassword(l.GetEngine()) {
-				db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
-				notes = appendLinkPasswordNote(notes, db, l.GetEngine())
-			}
+			notes = appendLinkPasswordNote(notes, it.apart.password)
 		}
+		notes = appendLinkPasswordNote(notes, it.cacheLinkEdit)
 		for i := range it.partAgain {
 			a := &it.partAgain[i]
 			if a.link != "" {
@@ -948,9 +946,7 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 					Message: fmt.Sprintf("%s runs on %s, where %s doesn't, so Dockwell prepares the private network for its link %s", a.app, where, a.database, a.link),
 				})
 			}
-			if linkSendsClearPassword(a.passwordEngine) {
-				notes = appendLinkPasswordNote(notes, a.databaseRef, a.passwordEngine)
-			}
+			notes = appendLinkPasswordNote(notes, a.password)
 		}
 		if it.together != nil {
 			note, err := e.togetherNote(ctx, it)

@@ -67,7 +67,6 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	var notes []Note
 	var sourceName, targetName string
 	var linked bool
-	var cacheUsers bool
 	var oldAddress string
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		it, err := e.load(ctx, tx, ref)
@@ -183,8 +182,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 					return err
 				}
 				if account.GetService() == ref.Name {
-					cacheUsers = true
-					break
+					return fault.New(errors.Join(ErrInvalid, ErrFleetMoveCacheUsers), "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies", ref.Name, sourceName)
 				}
 			}
 		}
@@ -238,17 +236,26 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			}
 			if len(readers) > 0 {
 				if database.CacheLink(link.GetEngine()) {
-					first := slices.Sorted(maps.Keys(readers))[0]
-					if err := checkCacheLinkCutover(ctx, tx, row.Scope, &link, ref, svc.GetApp(), it.id, targetName, first, e.revokesCacheSessions(target)); err != nil {
+					if cacheDefaultUser(&link) {
+						first := slices.Sorted(maps.Keys(readers))[0]
+						app, err := tx.GetResource(ctx, string(serviceKind), row.Scope, first)
+						if err != nil {
+							return err
+						}
+						return &CacheMoveReaderError{Reader: first, ReaderID: app.ID, Environment: row.Scope, Target: targetName, TargetID: target, Cache: ref.Name}
+					}
+					problems, err := cacheCutoverProblems(ctx, tx, row.Scope, &link, ref, svc.GetApp(), it.id, targetName, e.revokesCacheSessions(target))
+					if err != nil {
 						return err
+					}
+					if len(problems) > 0 {
+						return fault.New(ErrInvalid, "%s", problems[0].Message)
 					}
 				}
 				if err := e.readersReach(ctx, tx, &link, readers, target, ref.Name, row.Scope != ref.Scope); err != nil {
 					return err
 				}
-				if linkSendsClearPassword(link.GetEngine()) {
-					notes = appendLinkPasswordNote(notes, ref, link.GetEngine())
-				}
+				notes = appendLinkPasswordNote(notes, linkPasswordNote(ref, &link))
 				topology, err := mongoLinkTopology(ctx, tx, link.GetEngine(), it.id, it.base, svc.GetApp())
 				if err != nil {
 					return err
@@ -258,9 +265,6 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 				}
 			}
 			linked = true
-		}
-		if cacheUsers {
-			return fault.New(errors.Join(ErrInvalid, ErrFleetMoveCacheUsers), "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies", ref.Name, sourceName)
 		}
 		oldAddress = svc.GetApp().GetPostgresPrimaryAddress()
 		routes, err := e.routesTo(ctx, tx, it)
