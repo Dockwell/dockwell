@@ -3388,9 +3388,11 @@ type FirewallRule struct {
 	Comment string `protobuf:"bytes,5,opt,name=comment,proto3" json:"comment,omitempty"`
 	// Destination address or CIDR for a rule on host input. Empty means every
 	// destination. A destination rule does not match Docker forwarding.
-	Destination   string `protobuf:"bytes,6,opt,name=destination,proto3" json:"destination,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Destination string `protobuf:"bytes,6,opt,name=destination,proto3" json:"destination,omitempty"`
+	// Reviewed TCP exceptions for the control plane and its proxy. Dockwell sets these from its configuration.
+	ExceptedProxyPorts []uint32 `protobuf:"varint,7,rep,packed,name=excepted_proxy_ports,json=exceptedProxyPorts,proto3" json:"excepted_proxy_ports,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *FirewallRule) Reset() {
@@ -3463,6 +3465,13 @@ func (x *FirewallRule) GetDestination() string {
 		return x.Destination
 	}
 	return ""
+}
+
+func (x *FirewallRule) GetExceptedProxyPorts() []uint32 {
+	if x != nil {
+		return x.ExceptedProxyPorts
+	}
+	return nil
 }
 
 // FirewallPolicy is what a server's firewall does with inbound traffic no rule
@@ -16001,14 +16010,15 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bprotocol\x18\x03 \x01(\x0e2$.dockwell.resource.v1alpha1.ProtocolR\bprotocol\x12\x17\n" +
 	"\ahost_ip\x18\x04 \x01(\tR\x06hostIp\x12\x12\n" +
 	"\x04held\x18P \x01(\bR\x04held\x12\x1a\n" +
-	"\bexternal\x18Q \x01(\bR\bexternal\"\xfe\x01\n" +
+	"\bexternal\x18Q \x01(\bR\bexternal\"\xb6\x02\n" +
 	"\fFirewallRule\x12B\n" +
 	"\x06action\x18\x01 \x01(\x0e2*.dockwell.resource.v1alpha1.FirewallActionR\x06action\x12@\n" +
 	"\bprotocol\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.ProtocolR\bprotocol\x12\x12\n" +
 	"\x04port\x18\x03 \x01(\rR\x04port\x12\x18\n" +
 	"\asources\x18\x04 \x03(\tR\asources\x12\x18\n" +
 	"\acomment\x18\x05 \x01(\tR\acomment\x12 \n" +
-	"\vdestination\x18\x06 \x01(\tR\vdestination\"\xbd\x01\n" +
+	"\vdestination\x18\x06 \x01(\tR\vdestination\x126\n" +
+	"\x14excepted_proxy_ports\x18\a \x03(\rB\x04\xe2A\x01\x03R\x12exceptedProxyPorts\"\xbd\x01\n" +
 	"\x0eFirewallPolicy\x120\n" +
 	"\x14deny_everything_else\x18\x01 \x01(\bR\x12denyEverythingElse\x12,\n" +
 	"\x12guard_docker_ports\x18\x02 \x01(\bR\x10guardDockerPorts\x12(\n" +

@@ -103,6 +103,12 @@ func (*Driver) Level() resource.Level { return resource.LevelServer }
 // New returns an empty FirewallRule.
 func (*Driver) New() proto.Message { return &resourcev1.FirewallRule{} }
 
+// CanExceptProxy reports whether a rule is a TCP or all-protocol address deny.
+func CanExceptProxy(r *resourcev1.FirewallRule) bool {
+	return r.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_DENY &&
+		r.GetPort() == 0 && r.GetProtocol() != resourcev1.Protocol_PROTOCOL_UDP
+}
+
 // Validate requires a port or a source and puts sources in a canonical order.
 func (*Driver) Validate(spec proto.Message) error {
 	r := spec.(*resourcev1.FirewallRule)
@@ -125,6 +131,13 @@ func (*Driver) Validate(spec proto.Message) error {
 	case resourcev1.Protocol_PROTOCOL_UNSPECIFIED, resourcev1.Protocol_PROTOCOL_TCP, resourcev1.Protocol_PROTOCOL_UDP:
 	default:
 		return errors.New("choose TCP, UDP or all protocols for the firewall rule")
+	}
+	if ports := r.GetExceptedProxyPorts(); len(ports) > 0 {
+		if !CanExceptProxy(r) || slices.ContainsFunc(ports, func(port uint32) bool { return port == 0 || port > 65535 }) {
+			return errors.New("proxy exceptions require a TCP or all-protocol address deny and valid TCP ports")
+		}
+		slices.Sort(ports)
+		r.ExceptedProxyPorts = slices.Compact(ports)
 	}
 	var destination netip.Prefix
 	if r.GetDestination() != "" {
@@ -172,6 +185,18 @@ func CoversRule(rule, prior *resourcev1.FirewallRule) bool {
 		return false
 	}
 	return covers(rule.GetSources(), prior.GetSources())
+}
+
+// ReasonStepWouldCutAccess tells the planner that ordering edits to widen
+// access first may make an unsafe intermediate state avoidable.
+const ReasonStepWouldCutAccess = "firewall_step_would_cut_access"
+
+// CoversMatch reports whether a rule covers every packet matched by prior.
+func CoversMatch(rule, prior *resourcev1.FirewallRule) bool {
+	protocol := allowProtocol(rule)
+	return (rule.GetPort() == 0 || rule.GetPort() == prior.GetPort()) &&
+		(protocol == resourcev1.Protocol_PROTOCOL_UNSPECIFIED || protocol == allowProtocol(prior)) &&
+		CoversRule(rule, prior)
 }
 
 // CoversAllow reports whether the saved allows cover the requested port,

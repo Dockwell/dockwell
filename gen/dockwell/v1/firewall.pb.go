@@ -724,9 +724,11 @@ type DockwellFirewallRule struct {
 	// Its name, as the firewall.rule resource has it.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The rule.
-	Rule          *v1alpha1.FirewallRule `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Rule *v1alpha1.FirewallRule `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
+	// TCP ports the agent excepts from this deny for its control-plane proxy.
+	ExceptedProxyPorts []uint32 `protobuf:"varint,3,rep,packed,name=excepted_proxy_ports,json=exceptedProxyPorts,proto3" json:"excepted_proxy_ports,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *DockwellFirewallRule) Reset() {
@@ -769,6 +771,13 @@ func (x *DockwellFirewallRule) GetName() string {
 func (x *DockwellFirewallRule) GetRule() *v1alpha1.FirewallRule {
 	if x != nil {
 		return x.Rule
+	}
+	return nil
+}
+
+func (x *DockwellFirewallRule) GetExceptedProxyPorts() []uint32 {
+	if x != nil {
+		return x.ExceptedProxyPorts
 	}
 	return nil
 }
@@ -3798,10 +3807,11 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\x83\x01\n" +
 	"\x19GetServerFirewallResponse\x127\n" +
 	"\bfirewall\x18\x01 \x01(\v2\x1b.dockwell.v1.ServerFirewallR\bfirewall\x12!\n" +
-	"\fyour_address\x18\x04 \x01(\tR\vyourAddressJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04\"h\n" +
+	"\fyour_address\x18\x04 \x01(\tR\vyourAddressJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04\"\x9a\x01\n" +
 	"\x14DockwellFirewallRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12<\n" +
-	"\x04rule\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.FirewallRuleR\x04rule\"\xfb\x02\n" +
+	"\x04rule\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.FirewallRuleR\x04rule\x120\n" +
+	"\x14excepted_proxy_ports\x18\x03 \x03(\rR\x12exceptedProxyPorts\"\xfb\x02\n" +
 	"\x0eServerFirewall\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12/\n" +
 	"\x05tools\x18\x02 \x03(\v2\x19.dockwell.v1.FirewallToolR\x05tools\x128\n" +

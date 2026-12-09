@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -344,7 +345,8 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	}
 	// The ports in front of the panel and the agent listener, which the agent's
 	// firewall counts as ways in (#850's re-check, N1).
-	front := newFrontPorts(f, agentURL)
+	front := configuredFrontPorts(f, agentURL)
+	controlPorts := ownPorts(ls, f)
 	logger.Info("other servers join through the agent listener",
 		slog.String("url", agentURL), slog.String("install", authority.InstallID()), slog.String("ca_pin", authority.CA().Pin()))
 	following := f.advertise == "" && listensEverywhere(ls.Agents.Addr())
@@ -448,6 +450,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	// so; one whose server hasn't come back fails at RebootLimit, as nothing else
 	// would end it (ADR 0064).
 	engine.SetControlServer(own.ServerID)
+	engine.SetFirewallProxyPorts(publicControlPorts(ls, front, proxied))
 	// A release upgrades agents to itself, by its own install script (ADR 0094).
 	if r, ok := agentRelease(stdio, build); ok {
 		engine.SetAgentRelease(r)
@@ -575,7 +578,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 			From: domainFrom, Problem: domainProblem, Certified: certified,
 			Resolve: resolverFor(stdio.Getenv), PortsHeld: portsHeld(stdio.Getenv), Restart: restart,
 			Saved:       func(d string) { saved.Store(d) },
-			BehindProxy: behindProxyDomain(f), ProxiedPort: front.add, ReachClient: reachClient(stdio.Getenv), ReachInside: reachInside(stdio.Getenv),
+			BehindProxy: behindProxyDomain(f), ReachClient: reachClient(stdio.Getenv), ReachInside: reachInside(stdio.Getenv),
 		},
 		AgentListen:    ls.Agents.Addr().String(),
 		PublicAddress:  addr.dnsAddress(),
@@ -672,7 +675,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		}
 	}
 	wg.Go(func() {
-		agentErr = runAgent(agentCtx, stdio, g, logger, dir, own, build, panel, ownPorts(ls, f), front.list)
+		agentErr = runAgent(agentCtx, stdio, g, logger, dir, own, build, panel, controlPorts, func() []uint16 { return front })
 		cancel()
 	})
 	// A test asks no CA beyond the machine: only one it was given.
@@ -715,32 +718,42 @@ func ownPorts(ls control.Listeners, f runFlags) []int {
 	return out
 }
 
-// frontPorts are the ports someone reaches the control plane by through what
-// stands in front of it, ways into the server for the firewall's plan, though
-// not the control plane's own, so no rule of them is refused (#850's review,
-// H1, and its re-check, N1):
-//   - behind a proxy, the port the panel's public address names, as each
-//     request the proxy sends says (ViaProxySeen), and https's 443 until one
-//     names another. Plain http isn't served behind one, so 80 isn't a way in;
-//   - the port of the address agents are given, agentURL, whatever stands in
-//     front of the agent listener there.
-//
-// A tunnel holds none of them, and the warning they bring is then only careful.
-type frontPorts struct {
-	mu    sync.Mutex
-	ports []uint16
+// publicControlPorts are the configured ways in from another host. The firewall
+// still pins all of ownPorts, including the loopback API.
+func publicControlPorts(ls control.Listeners, front []uint16, panelOnCaddy bool) []uint16 {
+	ports := slices.Clone(front)
+	for _, ln := range []net.Listener{ls.Agents, ls.HTTPS, ls.HTTP} {
+		if ln != nil {
+			if addr, ok := ln.Addr().(*net.TCPAddr); ok && !addr.IP.IsLoopback() {
+				ports = append(ports, uint16(addr.Port)) //nolint:gosec // bound TCP listener
+			}
+		}
+	}
+	if panelOnCaddy {
+		ports = append(ports, 80, 443)
+	}
+	slices.Sort(ports)
+	return slices.Compact(ports)
 }
 
-// newFrontPorts are the ports f and agentURL say from the start.
-func newFrontPorts(f runFlags, agentURL string) *frontPorts {
-	p := &frontPorts{}
+// configuredFrontPorts are the public HTTPS port of the panel behind a
+// proxy and the advertised agent port. Request headers do not configure them.
+func configuredFrontPorts(f runFlags, agentURL string) []uint16 {
+	var ports []uint16
 	if f.domain != "" && f.behindProxy {
-		p.add(443)
+		ports = append(ports, 443)
 	}
-	if u, err := url.Parse(agentURL); err == nil && u.Host != "" {
-		p.add(hostPortOf(u))
+	if u, err := url.Parse(agentURL); err == nil {
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		ip, _ := netip.ParseAddr(host)
+		ip = ip.Unmap()
+		if host != "" && host != "localhost" && !strings.HasSuffix(host, ".localhost") &&
+			!ip.IsLoopback() && !ip.IsUnspecified() {
+			ports = append(ports, hostPortOf(u))
+		}
 	}
-	return p
+	slices.Sort(ports)
+	return slices.Compact(ports)
 }
 
 // hostPortOf is the port an https URL names, or 443.
@@ -749,20 +762,6 @@ func hostPortOf(u *url.URL) uint16 {
 		return uint16(n)
 	}
 	return 443
-}
-
-func (p *frontPorts) add(port uint16) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !slices.Contains(p.ports, port) {
-		p.ports = append(p.ports, port)
-	}
-}
-
-func (p *frontPorts) list() []uint16 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Clone(p.ports)
 }
 
 // onPublicPorts reports a panel on ports 80 or 443, which only one process can

@@ -603,7 +603,8 @@ jobs:
           go test -c -o "$RUNNER_TEMP/nftables.test" ./internal/agent/nftables
           sudo unshare -n env DOCKWELL_TEST=1 DOCKWELL_TEST_NFT="$(command -v nft)" \
             "$RUNNER_TEMP/nftables.test" -test.run 'TestTheTableLoadsInRealNftables' -test.v | tee "$RUNNER_TEMP/nftables.out"
-          grep -q -- '--- PASS: TestTheTableLoadsInRealNftables' "$RUNNER_TEMP/nftables.out"
+          grep -q -- '--- PASS: TestTheTableLoadsInRealNftables ' "$RUNNER_TEMP/nftables.out"
+          grep -q -- '--- PASS: TestTheTableLoadsInRealNftables/proxy_exceptions ' "$RUNNER_TEMP/nftables.out"
           # The revert that fires without the agent: the agent is killed while a
           # change waits, and the kernel's table goes back all the same. In the
           # same kind of namespace, so only its own firewall is touched.

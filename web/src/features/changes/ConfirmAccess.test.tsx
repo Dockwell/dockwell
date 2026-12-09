@@ -478,6 +478,63 @@ function policyPlanned(): Change {
   });
 }
 
+it("explains the proxy exceptions and warns in amber when a deny widens", async () => {
+  const change = create(ChangeSchema, {
+    id: "chg_address",
+    summary: "Block an address",
+    state: ChangeState.PLANNED,
+    plan: {
+      fingerprint: "b1c2d3e4f5a60718293a4b5c6d7e8f90",
+      summary: { change: 1 },
+      resources: [
+        {
+          id: "res_deny",
+          resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-address" },
+          action: PlanAction.UPDATE,
+        },
+      ],
+      servers: [
+        {
+          serverId: "srv_1",
+          serverName: "control",
+          steps: [
+            {
+              resourceId: "res_deny",
+              resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-address" },
+              action: PlanAction.UPDATE,
+              stays: { exceptedProxyPorts: [443, 8443] },
+            },
+          ],
+        },
+      ],
+      notes: [
+        {
+          reason: "firewall_all_ports_except_proxy",
+          resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-address" },
+          names: ["443/tcp", "8443/tcp"],
+        },
+      ],
+    },
+  });
+  const watch = feed<WatchChangeResponse>();
+  renderWithApi(
+    <FleetProvider>
+      <ChangeSheetProvider>
+        <Opener opening={{ kind: "plan", make: () => Promise.resolve({ change }) }} />
+      </ChangeSheetProvider>
+    </FleetProvider>,
+    { changes: { watchChange: watch.stream } },
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+  expect(sheet).toHaveTextContent(
+    "The control plane and every website served on 443/tcp, 8443/tcp stay reachable from these addresses",
+  );
+  expect(sheet.querySelector(".plan-risk.dw-tone-warning")).toHaveTextContent(
+    "deny-address now covers every port except 443/tcp, 8443/tcp for its selected protocols and addresses",
+  );
+  expect(sheet).not.toHaveTextContent("use Ban an address in Fail2ban");
+});
+
 describe("a change to a server's firewall policy", () => {
   it("lists what it closes, says what it does once applied, and drops the warning to check first", async () => {
     const change = policyPlanned();

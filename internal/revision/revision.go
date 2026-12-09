@@ -43,6 +43,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
@@ -152,6 +153,8 @@ type Engine struct {
 	postgresFenceReady     func(context.Context, *resourcev1.PostgresReplica) bool
 	// controlServer is the server the control plane runs on, whose reboot stops it.
 	controlServer string
+	// firewallProxyPorts are the configured TCP ports new firewall plans except on the control server.
+	firewallProxyPorts []uint32
 	// release is what the control plane upgrades agents to, or nil for none.
 	release *AgentRelease
 	// onBackup hears of each backup a step takes.
@@ -1343,7 +1346,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if edits, broken, err = e.breaksShared(ctx, edits); err != nil {
 		return nil, err
 	}
-	p.Edits, p.Notes = edits, slices.Concat(p.Notes, kept, broken)
+	p.Edits, p.Notes = e.withFirewallProxyPorts(edits), slices.Concat(p.Notes, kept, broken)
 	if err := e.db.View(ctx, func(tx *store.Tx) error { return e.reachFirst(ctx, tx, p.Actor, p.Edits) }); err != nil {
 		return nil, err
 	}
@@ -1557,10 +1560,18 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		before, _ := it.current.(*resourcev1.FirewallRule)
 		after, _ := it.spec.(*resourcev1.FirewallRule)
 		if before.GetPort() != 0 && after != nil && after.GetPort() == 0 {
-			p.Notes = append(p.Notes, Note{
+			note := Note{
 				Reason: "firewall_all_ports", Ref: it.ref,
 				Message: it.ref.Name + " now covers every port for its selected protocols and addresses",
-			})
+			}
+			if excepted := after.GetExceptedProxyPorts(); len(excepted) > 0 {
+				note.Reason = "firewall_all_ports_except_proxy"
+				for _, port := range excepted {
+					note.Names = append(note.Names, fmt.Sprintf("%d/tcp", port))
+				}
+				note.Message = it.ref.Name + " now covers every port except " + strings.Join(note.Names, ", ") + " for its selected protocols and addresses"
+			}
+			p.Notes = append(p.Notes, note)
 		}
 	}
 	// What the change leaves behind it, such as a redirect left landing on nothing,
@@ -3590,9 +3601,21 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			return it.replicaDeferred != server && (it.removal == nil || it.replicaRemoval() == nil)
 		})
 		agentItems := slices.DeleteFunc(slices.Clone(its), func(it *item) bool { return it.ref.Kind == pgreplica.Kind })
+		firewallPositions := firewallOrder(its, server, false)
+		orderFirewall(agentItems, firewallPositions, func(it *item) resource.Ref { return it.ref })
 		if online && len(agentItems) > 0 {
 			var err error
-			if steps, err = e.planOn(ctx, agent, server, sp.Name, agentItems, with.reverts); err != nil {
+			steps, err = e.planOn(ctx, agent, server, sp.Name, agentItems, with.reverts)
+			if resource.ReasonOf(err) == firewall.ReasonStepWouldCutAccess {
+				widerFirst := firewallOrder(its, server, true)
+				if !maps.Equal(firewallPositions, widerFirst) {
+					orderFirewall(agentItems, widerFirst, func(it *item) resource.Ref { return it.ref })
+					if reordered, retryErr := e.planOn(ctx, agent, server, sp.Name, agentItems, with.reverts); retryErr == nil {
+						steps, err, firewallPositions = reordered, nil, widerFirst
+					}
+				}
+			}
+			if err != nil {
 				if !rollback && !with.moveCleanup {
 					return nil, err
 				}
@@ -3758,8 +3781,35 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				fmt.Fprintf(fp, "access %s|%s|%v\n", server, ref(it.ref), gained)
 			}
 		}
+		if len(firewallPositions) > 1 {
+			proposalPositions := make(map[resource.Ref]int, len(firewallPositions))
+			for i, it := range its {
+				if firewallStep(it.ref) {
+					proposalPositions[it.ref] = i + 1
+				}
+			}
+			orderFirewall(steps, proposalPositions, func(step resource.Step) resource.Ref { return step.Ref })
+		}
 		steps = e.deletesBeforeMoves(e.insideGoesAfter(order(steps), its), its)
 		orderUFWSteps(steps, its)
+		if len(firewallPositions) > 1 {
+			var beforeOrder []resource.Ref
+			for i := range steps {
+				step := &steps[i]
+				if step.Action != resource.ActionNone && firewallStep(step.Ref) {
+					beforeOrder = append(beforeOrder, step.Ref)
+				}
+			}
+			orderFirewall(steps, firewallPositions, func(step resource.Step) resource.Ref { return step.Ref })
+			if !slices.IsSortedFunc(beforeOrder, func(a, b resource.Ref) int {
+				return cmp.Compare(firewallPositions[a], firewallPositions[b])
+			}) {
+				plan.Notes = append(plan.Notes, Note{
+					Reason: "firewall_access_order", Names: []string{sp.Name},
+					Message: "Firewall edits on " + sp.Name + " that widen access run first to keep the server reachable.",
+				})
+			}
+		}
 		for i := range steps {
 			s := &steps[i]
 			// The fingerprint covers what an install installs, so a person never
@@ -3908,6 +3958,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			}
 			if s.Proof != "" {
 				fmt.Fprintf(fp, "proof %s|%s|%s\n", server, ref(s.Ref), s.Proof)
+			}
+			if s.Stays != nil && len(s.Stays.ExceptedProxyPorts) > 0 {
+				fmt.Fprintf(fp, "firewall proxy ports %s|%v\n", ref(s.Ref), s.Stays.ExceptedProxyPorts)
 			}
 			if move := s.SSHPortMove; move != nil {
 				fmt.Fprintf(fp, "ssh port move %s|%d|%d|%q|%t\n", server, move.GetFromPort(), move.GetToPort(), move.GetFirewallRules(), move.GetFail2Ban())
@@ -5548,6 +5601,22 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		slices.SortStableFunc(builds, func(a, b queued) int { return waveOf(a) - waveOf(b) })
 	}
 	queue := accessBetween(e, plan, builds, deletes, func(q queued) (string, resource.Kind) { return q.server, q.step.Ref.Kind })
+	// Builds and deletes were collected separately across servers. Restore the
+	// reviewed order of each server's firewall steps before the access timer.
+	for _, server := range plan.Servers {
+		positions := make(map[resource.Ref]int)
+		for i := range server.Steps {
+			if ref := server.Steps[i].Ref; firewallStep(ref) {
+				positions[ref] = i + 1
+			}
+		}
+		orderFirewall(queue, positions, func(q queued) resource.Ref {
+			if q.server == server.Server {
+				return q.step.Ref
+			}
+			return resource.Ref{}
+		})
+	}
 	if slices.ContainsFunc(items, func(it item) bool { return ufwOrder(&it) != 0 }) {
 		slices.SortStableFunc(queue, func(a, b queued) int {
 			return cmp.Compare(ufwOrder(byRef[a.step.Ref]), ufwOrder(byRef[b.step.Ref]))

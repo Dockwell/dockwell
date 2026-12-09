@@ -131,9 +131,8 @@ func (m *Manager) readUFW(ctx context.Context, old state, target string) (*nftab
 func (m *Manager) checkUFWAccess(next state, pins Pins) error {
 	ssh := sshPortsOr22(pins.SSHPorts)
 	control := slices.Clone(pins.Own)
-	if m.Proxied != nil {
-		control = append(control, m.Proxied()...)
-	}
+	proxied := m.proxiedPorts()
+	control = append(control, proxied...)
 	if err := m.checkUFWAllows(next, ssh, "SSH"); err != nil {
 		return err
 	}
@@ -143,7 +142,7 @@ func (m *Manager) checkUFWAccess(next state, pins Pins) error {
 			continue
 		}
 		for _, port := range control {
-			if matchesPort(rule, "tcp", port) {
+			if matchesPort(rule, "tcp", port) && !slices.Contains(rule.GetExceptedProxyPorts(), uint32(port)) {
 				return fmt.Errorf("%s would deny TCP port %d, which is used to reach the control plane. Leave that port out", name, port)
 			}
 		}

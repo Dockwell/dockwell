@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -76,11 +77,9 @@ type Manager struct {
 	// Pins says what keeps the server reachable beyond the table's own: SSH from
 	// where people come in now, and the control plane's ports on its server.
 	Pins func(ctx context.Context) (Pins, error)
-	// Proxied says the ports someone reaches the control plane by through what
-	// stands in front of it: the port the panel's public address names behind a
-	// proxy, as requests through it say, and the port of the address agents are
-	// given. Ways in for WaysIn, though not the control plane's own, so no rule of
-	// them is refused (#850's review, H1, and its re-check, N1). Nil says none.
+	// Proxied supplies the configured public TCP ports for the panel's proxy
+	// and the advertised agent URL. They are ways in for planning and the
+	// Docker guard. Address denies take exceptions from the reviewed rule.
 	Proxied func() []uint16
 	// Tunnels lists the server's WireGuard tunnels, for a plan that turns deny
 	// everything else on to say which the policy would drop, and as ways in over
@@ -179,7 +178,9 @@ type confirmedState struct {
 	table nftables.Table
 	// wait is the wait that was confirmed, so a start can tell a confirmed
 	// change from one that waited.
-	wait string
+	wait                 string
+	rewriteTable         bool
+	unreviewedExceptions map[string][]uint16
 }
 
 // pending is the change that waits for its confirmation.
@@ -309,6 +310,17 @@ func (m *Manager) startLocked(ctx context.Context) error {
 	if err := readJSON(filepath.Join(m.Dir, "waiting.json"), &w, json.Unmarshal); err != nil {
 		return err
 	}
+	if c.rewriteTable {
+		if err := m.saveConfirmed(c); err != nil {
+			return err
+		}
+		c.rewriteTable = false
+		if len(c.unreviewedExceptions) > 0 {
+			m.logger().InfoContext(ctx, "The firewall removed unreviewed TCP port exceptions. The affected rules now deny those ports.",
+				slog.Any("removed_exceptions_by_rule", c.unreviewedExceptions))
+			c.unreviewedExceptions = nil
+		}
+	}
 	m.confirmed = c
 	switch {
 	case w.Change == "":
@@ -331,13 +343,15 @@ type Applied struct {
 	// confirmed. Nil when none is.
 	Live *nftables.Table
 	// Rules and Policy are as last confirmed.
-	Rules  map[string]*resourcev1.FirewallRule
-	Policy *resourcev1.FirewallPolicy
+	Rules            map[string]*resourcev1.FirewallRule
+	Policy           *resourcev1.FirewallPolicy
+	ExceptedTCPPorts map[string][]uint16
 	// Waiting is the change that waits for its confirmation, with the rules and
 	// policy it leaves, which are loaded now.
-	Waiting       string
-	WaitingRules  map[string]*resourcev1.FirewallRule
-	WaitingPolicy *resourcev1.FirewallPolicy
+	Waiting                 string
+	WaitingRules            map[string]*resourcev1.FirewallRule
+	WaitingExceptedTCPPorts map[string][]uint16
+	WaitingPolicy           *resourcev1.FirewallPolicy
 }
 
 // Applied says what the server holds of Dockwell's firewall now.
@@ -357,14 +371,30 @@ func (m *Manager) appliedLocked() Applied {
 	}
 	c := m.confirmed.clone()
 	out.Rules, out.Policy = c.Rules, c.Policy
+	out.ExceptedTCPPorts = exceptedTCPPorts(m.confirmed.table)
 	switch {
 	case m.waiting != nil:
 		t := m.waiting.table
 		w := m.waiting.state.clone()
 		out.Live, out.Waiting, out.WaitingRules, out.WaitingPolicy = &t, m.waiting.change, w.Rules, w.Policy
+		out.WaitingExceptedTCPPorts = exceptedTCPPorts(t)
 	case m.unrestored == nil && !m.confirmed.empty():
 		t := m.confirmed.table
 		out.Live = &t
+	}
+	return out
+}
+
+func exceptedTCPPorts(table nftables.Table) map[string][]uint16 {
+	var out map[string][]uint16
+	for i := range table.Denies {
+		rule := &table.Denies[i]
+		if len(rule.ExceptTCPPorts) > 0 {
+			if out == nil {
+				out = make(map[string][]uint16)
+			}
+			out[strings.TrimPrefix(rule.Name, "rule ")] = slices.Clone(rule.ExceptTCPPorts)
+		}
 	}
 	return out
 }
@@ -440,13 +470,8 @@ func policyCloses(s state, e Exposed, proxied []uint16) bool {
 	return true
 }
 
-// KeepCurrent renders the confirmed table again whenever Docker's networks
-// change, and once as it starts, until ctx is done, so a Compose network made
-// since the last change to the firewall is left to its containers, and the
-// ports it publishes are filtered (ADR 0052). Only Docker's networks change:
-// the rules, the policy and the pins stay as confirmed, and the new table is
-// confirmed on disk as it loads. Nothing changes while a change waits; its
-// own confirmation or revert renders it.
+// KeepCurrent refreshes the confirmed table for current Docker networks.
+// It keeps the rules, policy and SSH pins as confirmed. Nothing changes while a change waits for confirmation.
 func (m *Manager) KeepCurrent(ctx context.Context) {
 	every := networksEvery
 	if m.every > 0 {
@@ -460,7 +485,7 @@ func (m *Manager) KeepCurrent(ctx context.Context) {
 			m.logger().WarnContext(ctx, "the firewall isn't as it was confirmed yet; the agent tries again", slog.String("error", err.Error()))
 		}
 		if err := m.refresh(ctx); err != nil && ctx.Err() == nil {
-			m.logger().WarnContext(ctx, "can't render the firewall again for Docker's networks; the agent tries again", slog.String("error", err.Error()))
+			m.logger().WarnContext(ctx, "can't refresh the firewall for Docker's networks. The agent will try again", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():
@@ -1427,24 +1452,29 @@ func (m *Manager) prepareLocked(ctx context.Context, s state, h hostNow, rollbac
 		// needed /proc, so their pin stays.
 		found = Pins{Own: h.pins.Own}
 	}
-	pins := withPinned(found, s.Pinned, nets.Subnets)
+	pins := nextPins(&s, found, nets.Subnets)
+	proxied := m.proxiedPorts()
+	tbl := render(s, pins, nets)
+	if tbl.GuardDockerPorts && len(proxied) > 0 {
+		tbl.DockerPins = []nftables.Rule{{Name: "pin control plane through proxy", Protocol: "tcp", Ports: proxied}}
+	}
+	return s, tbl, pins, nil
+}
+
+// nextPins carries the SSH pins a step keeps into the following step.
+func nextPins(s *state, found Pins, docker []netip.Prefix) Pins {
+	pins := withPinned(found, s.Pinned, docker)
 	s.Pinned = Pinned{SSHPorts: slices.Clone(pins.SSHPorts), SSHFrom: slices.Clone(pins.SSHFrom)}
 	if s.UFW != nil {
 		s.Pinned.SSHFrom = nil
-	} else if !narrowsSSH(s, pins.SSHPorts) {
+	} else if !narrowsSSH(*s, pins.SSHPorts) {
 		// Nothing here closes SSH to anyone, so no address needs keeping: the
 		// sessions open now are pinned in this table, and none is kept for the
 		// next. That's how a pinned address leaves: allow SSH's port, or turn
 		// deny everything else off, and keep that change.
 		s.Pinned = Pinned{}
 	}
-	tbl := render(s, pins, nets)
-	if tbl.GuardDockerPorts && m.Proxied != nil {
-		if ports := m.Proxied(); len(ports) > 0 {
-			tbl.DockerPins = []nftables.Rule{{Name: "pin control plane through proxy", Protocol: "tcp", Ports: ports}}
-		}
-	}
-	return s, tbl, pins, nil
+	return pins
 }
 
 // withPinned is the pins found now, less sessions from Docker's networks, with
@@ -1482,7 +1512,7 @@ func render(s state, pins Pins, nets DockerNetworks) nftables.Table {
 	for _, name := range slices.Sorted(maps.Keys(s.Rules)) {
 		r := s.Rules[name]
 		rule := nftablesRule(name, r)
-		if r.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_DENY {
+		if isDeny(r) {
 			t.Denies = append(t.Denies, rule)
 		} else {
 			t.Allows = append(t.Allows, rule)
@@ -1493,7 +1523,7 @@ func render(s state, pins Pins, nets DockerNetworks) nftables.Table {
 
 // nftablesRule is a rule as the table writes it.
 func nftablesRule(name string, r *resourcev1.FirewallRule) nftables.Rule {
-	out := nftables.Rule{Name: "rule " + name, Protocol: protocolOf(r)}
+	out := nftables.Rule{Name: "rule " + name, Protocol: protocolOf(r), ExceptTCPPorts: reviewedProxyPorts(r)}
 	out.Destination, _ = netip.ParsePrefix(r.GetDestination())
 	if port := portOf(r); port != 0 {
 		out.Ports = []uint16{port}
@@ -1528,28 +1558,34 @@ func isDeny(r *resourcev1.FirewallRule) bool {
 	return r.GetAction() == resourcev1.FirewallAction_FIREWALL_ACTION_DENY
 }
 
-// CheckRule judges all firewall edits on this server together.
+func reviewedProxyPorts(r *resourcev1.FirewallRule) []uint16 {
+	var ports []uint16
+	for _, port := range r.GetExceptedProxyPorts() {
+		ports = append(ports, uint16(port)) //nolint:gosec // firewall validation bounds it
+	}
+	return ports
+}
+
+func (m *Manager) proxiedPorts() []uint16 {
+	if m.Proxied == nil {
+		return nil
+	}
+	ports := slices.Clone(m.Proxied())
+	slices.Sort(ports)
+	return slices.Compact(ports)
+}
+
+// CheckRule checks access as each firewall step would leave it.
 func (m *Manager) CheckRule(ctx context.Context, ref resource.Ref, actual, desired *resourcev1.FirewallRule) error {
 	return m.checkPlan(ctx, ref, actual, desired)
 }
 
 // editFirewall applies the firewall portion of the plan to the confirmed state.
 func editFirewall(ctx context.Context, s *state, ref resource.Ref, actual, desired proto.Message) {
-	apply := func(ref resource.Ref, spec proto.Message) {
-		switch ref.Kind {
-		case firewall.Kind:
-			if r, _ := spec.(*resourcev1.FirewallRule); r != nil {
-				s.Rules[ref.Name] = r
-			} else {
-				delete(s.Rules, ref.Name)
-			}
-		case firewall.PolicyKind:
-			s.Policy, _ = spec.(*resourcev1.FirewallPolicy)
-		}
-	}
 	edits := resource.DesiredIn(ctx)
 	for i := range edits {
-		apply(edits[i].Ref, edits[i].Spec)
+		edit := &edits[i]
+		setFirewall(s, edit.Ref, edit.Spec)
 	}
 	// A standalone Driver.Plan has no resource reference. Match its old
 	// spec, if it has one, as opposed to guessing which named rule it edits.
@@ -1564,7 +1600,20 @@ func editFirewall(ctx context.Context, s *state, ref resource.Ref, actual, desir
 			}
 		}
 	}
-	apply(ref, desired)
+	setFirewall(s, ref, desired)
+}
+
+func setFirewall(s *state, ref resource.Ref, spec proto.Message) {
+	switch ref.Kind {
+	case firewall.Kind:
+		if r, _ := spec.(*resourcev1.FirewallRule); r != nil {
+			s.Rules[ref.Name] = r
+		} else {
+			delete(s.Rules, ref.Name)
+		}
+	case firewall.PolicyKind:
+		s.Policy, _ = spec.(*resourcev1.FirewallPolicy)
+	}
 }
 
 // WaysIn are the ways into the server, for the firewall's plan to warn only of
@@ -1617,8 +1666,10 @@ type planKey struct{}
 // planShare is one plan's read of the server, made by the first check that
 // needs it.
 type planShare struct {
-	mu   sync.Mutex
-	read *plannedRead
+	mu       sync.Mutex
+	read     *plannedRead
+	check    sync.Once
+	checkErr error
 }
 
 // Planning gives a plan's context one read of the server, which every check
@@ -1713,6 +1764,9 @@ func (m *Manager) stays(ctx context.Context, ref resource.Ref, actual, desired p
 		pins.SSHFrom, pins.Own = nil, nil
 	}
 	out := &resource.AccessStays{}
+	if rule, ok := desired.(*resourcev1.FirewallRule); ok {
+		out.ExceptedProxyPorts = slices.Clone(rule.GetExceptedProxyPorts())
+	}
 	if r, _ := desired.(*resourcev1.FirewallRule); isDeny(r) &&
 		slices.ContainsFunc(sshPortsOr22(pins.SSHPorts), func(port uint16) bool { return matchesPort(r, "tcp", port) }) {
 		for _, from := range h.pins.SSHFrom {
@@ -1762,7 +1816,7 @@ func (m *Manager) stays(ctx context.Context, ref resource.Ref, actual, desired p
 			}
 		}
 	}
-	if len(out.SSHPorts)+len(out.PanelPorts)+len(out.Tunnels)+len(out.SSHSessionsCovered) == 0 {
+	if len(out.SSHPorts)+len(out.PanelPorts)+len(out.Tunnels)+len(out.SSHSessionsCovered)+len(out.ExceptedProxyPorts) == 0 {
 		return nil
 	}
 	return out
@@ -1808,9 +1862,32 @@ func (m *Manager) CheckPolicy(ctx context.Context, desired *resourcev1.FirewallP
 	return m.checkPlan(ctx, resource.Ref{Kind: firewall.PolicyKind}, nil, desired)
 }
 
-// checkPlan judges the final planned state before any step loads. Each apply
-// also checks the state it is about to load, using fresh host information.
+// checkPlan simulates the firewall steps in the order the control plane sent
+// them. Standalone checks still judge one edit.
 func (m *Manager) checkPlan(ctx context.Context, ref resource.Ref, actual, desired proto.Message) error {
+	if edits := resource.DesiredIn(ctx); len(edits) > 0 {
+		if share, _ := ctx.Value(planKey{}).(*planShare); share != nil {
+			share.check.Do(func() { share.checkErr = m.checkFirewallSteps(ctx, edits) })
+			return share.checkErr
+		}
+		return m.checkFirewallSteps(ctx, edits)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*readWait)
+	defer cancel()
+	h := m.plannedHost(ctx).host
+	if h.pinsErr != nil {
+		return fmt.Errorf("can't tell what keeps the server reachable, so Dockwell won't narrow it: %w", h.pinsErr)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.view(ctx).clone()
+	editFirewall(ctx, &next, ref, actual, desired)
+	nets, _ := m.networksLocked(ctx, h)
+	pins := nextPins(&next, h.pins, nets.Subnets)
+	return m.check(next, pins)
+}
+
+func (m *Manager) checkFirewallSteps(ctx context.Context, edits []resource.Desired) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*readWait)
 	defer cancel()
 	h := m.plannedHost(ctx).host
@@ -1820,19 +1897,55 @@ func (m *Manager) checkPlan(ctx context.Context, ref resource.Ref, actual, desir
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := m.confirmed.clone()
-	editFirewall(ctx, &next, ref, actual, desired)
-	if m.confirmed.UFW == nil && next.Policy.GetUfwEvidence() != "" {
-		// CheckPolicy verifies the complete import and the live SSH paths.
-		// The ordinary deny-policy check cannot see ufw's IP-family defaults.
-		return nil
+	for i := range edits {
+		edit := &edits[i]
+		if edit.Ref.Kind == firewall.PolicyKind {
+			policy, _ := edit.Spec.(*resourcev1.FirewallPolicy)
+			if policy.GetUfwEvidence() != next.Policy.GetUfwEvidence() {
+				// The ownership switch has its own checks against the complete
+				// imported or restored policy in CheckPolicy.
+				return nil
+			}
+		}
 	}
-	// A Docker that doesn't answer only leaves its containers' sessions in.
-	nets, _ := m.networksLocked(ctx, h)
-	if next.Policy.GetUfwEvidence() == "" && m.confirmed.UFW != nil {
-		// Undo retains the imported table until ufw is verified active.
-		return nil
+	nets, err := m.networksLocked(ctx, h)
+	if err != nil {
+		return err
 	}
-	return m.check(next, withPinned(h.pins, next.Pinned, nets.Subnets))
+	for i := range edits {
+		edit := &edits[i]
+		var before proto.Message
+		switch edit.Ref.Kind {
+		case firewall.Kind:
+			if rule := next.Rules[edit.Ref.Name]; rule != nil {
+				before = rule
+			}
+		case firewall.PolicyKind:
+			if next.Policy != nil {
+				before = next.Policy
+			}
+		default:
+			continue
+		}
+		if resource.Equal(before, edit.Spec) {
+			continue
+		}
+		setFirewall(&next, edit.Ref, edit.Spec)
+		pins := nextPins(&next, h.pins, nets.Subnets)
+		if err := m.check(next, pins); err != nil {
+			step := "the firewall step for " + edit.Ref.Name
+			if edit.Ref.Kind == firewall.PolicyKind {
+				step = "the firewall policy change"
+				old, _ := before.(*resourcev1.FirewallPolicy)
+				if !old.GetDenyEverythingElse() && next.Policy.GetDenyEverythingElse() {
+					step = "turning on deny everything else"
+				}
+			}
+			plain := strings.ToUpper(step[:1]) + step[1:] + " could cut off access because " + strings.TrimSuffix(err.Error(), ".") + "."
+			return resource.PlainlyBecause(firewall.ReasonStepWouldCutAccess, plain, fmt.Errorf("%s could cut off access because %w", step, err))
+		}
+	}
+	return nil
 }
 
 // sshPortsOr22 are SSH's ports, or 22 where Dockwell found none.
@@ -1910,19 +2023,6 @@ func ruleCovers(r *resourcev1.FirewallRule, address netip.Addr) bool {
 func (m *Manager) check(s state, pins Pins) error {
 	if s.UFW != nil {
 		return m.checkUFWAccess(s, pins)
-	}
-	if m.Proxied != nil {
-		proxied := m.Proxied()
-		for _, name := range slices.Sorted(maps.Keys(s.Rules)) {
-			r := s.Rules[name]
-			if portOf(r) == 0 && isDeny(r) {
-				for _, port := range proxied {
-					if matchesPort(r, "tcp", port) {
-						return fmt.Errorf("%s would deny TCP port %d, which is used to reach the control plane through a proxy. Use rules for the ports you want to deny and leave that port out", name, port)
-					}
-				}
-			}
-		}
 	}
 	return check(s, pins, m.PanelOverSSH)
 }
@@ -2104,6 +2204,23 @@ func decodeConfirmed(b []byte, v any) error {
 	if in.Table != nil {
 		c.table = *in.Table
 		c.UFW = c.table.UFW
+		for i := range c.table.Denies {
+			deny := &c.table.Denies[i]
+			name := strings.TrimPrefix(deny.Name, "rule ")
+			reviewed := reviewedProxyPorts(c.Rules[name])
+			if !slices.Equal(deny.ExceptTCPPorts, reviewed) {
+				for _, port := range deny.ExceptTCPPorts {
+					if !slices.Contains(reviewed, port) {
+						if c.unreviewedExceptions == nil {
+							c.unreviewedExceptions = make(map[string][]uint16)
+						}
+						c.unreviewedExceptions[name] = append(c.unreviewedExceptions[name], port)
+					}
+				}
+				deny.ExceptTCPPorts = reviewed
+				c.rewriteTable = true
+			}
+		}
 	} else if !c.empty() {
 		return errors.New("it has rules, and not the table they loaded as")
 	}

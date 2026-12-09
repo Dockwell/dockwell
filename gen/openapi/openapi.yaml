@@ -13309,6 +13309,13 @@ components:
                     description: |-
                         Addresses with a live SSH session covered by the proposed deny. Its
                          session stays open, but reconnecting can depend on the pin.
+                exceptedProxyPorts:
+                    type: array
+                    items:
+                        type: integer
+                        format: uint32
+                    description: TCP ports the deny rule excepts for access through
+                        a control-plane proxy.
             description: |-
                 AccessStays is who still reaches a server's SSH once a change that narrows
                  it is kept (ADR 0052). An address here is all that keeps its person in: if
@@ -23848,6 +23855,13 @@ components:
                     allOf:
                         - $ref: '#/components/schemas/FirewallRule'
                     description: The rule.
+                exceptedProxyPorts:
+                    type: array
+                    items:
+                        type: integer
+                        format: uint32
+                    description: TCP ports the agent excepts from this deny for its
+                        control-plane proxy.
             description: DockwellFirewallRule is one of Dockwell's own rules for a
                 server.
         DockwellRelease:
@@ -26408,6 +26422,14 @@ components:
                     description: |-
                         Destination address or CIDR for a rule on host input. Empty means every
                          destination. A destination rule does not match Docker forwarding.
+                exceptedProxyPorts:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: integer
+                        format: uint32
+                    description: Reviewed TCP exceptions for the control plane and
+                        its proxy. Dockwell sets these from its configuration.
             description: FirewallRule allows or blocks inbound traffic on a server.
         FirewallSeenRule:
             type: object

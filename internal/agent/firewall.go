@@ -300,16 +300,20 @@ func dockerPublished(ctx context.Context, client *docker.Client) ([]*dockwellv1.
 // dockwellTable is Dockwell's own firewall as the read says it.
 func dockwellTable(a access.Applied) *dockwellv1.DockwellTable {
 	out := &dockwellv1.DockwellTable{Unusable: a.Unusable, Policy: a.Policy, WaitingChange: a.Waiting, WaitingPolicy: a.WaitingPolicy}
-	rules := func(m map[string]*resourcev1.FirewallRule) []*dockwellv1.DockwellFirewallRule {
+	rules := func(m map[string]*resourcev1.FirewallRule, excepted map[string][]uint16) []*dockwellv1.DockwellFirewallRule {
 		var list []*dockwellv1.DockwellFirewallRule
 		for _, name := range slices.Sorted(maps.Keys(m)) {
-			list = append(list, &dockwellv1.DockwellFirewallRule{Name: name, Rule: m[name]})
+			rule := &dockwellv1.DockwellFirewallRule{Name: name, Rule: m[name]}
+			for _, port := range excepted[name] {
+				rule.ExceptedProxyPorts = append(rule.ExceptedProxyPorts, uint32(port))
+			}
+			list = append(list, rule)
 		}
 		return list
 	}
-	out.Rules = rules(a.Rules)
+	out.Rules = rules(a.Rules, a.ExceptedTCPPorts)
 	if a.Waiting != "" {
-		out.WaitingRules = rules(a.WaitingRules)
+		out.WaitingRules = rules(a.WaitingRules, a.WaitingExceptedTCPPorts)
 	}
 	return out
 }

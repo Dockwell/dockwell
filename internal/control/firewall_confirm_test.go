@@ -5,6 +5,10 @@ package control
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
@@ -13,6 +17,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -22,6 +27,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/access"
 	"github.com/dockwell/dockwell/internal/agent/enroll"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
+	logapi "github.com/dockwell/dockwell/internal/control/logs"
 	"github.com/dockwell/dockwell/internal/pki"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/firewall"
@@ -60,7 +66,8 @@ func (t *table) pins() string {
 		return ""
 	}
 	var out []string
-	for _, r := range t.loaded.Pins {
+	for i := range t.loaded.Pins {
+		r := &t.loaded.Pins[i]
 		out = append(out, fmt.Sprintf("%s %v from %v", r.Name, r.Ports, r.Sources))
 	}
 	return strings.Join(out, "; ")
@@ -75,8 +82,8 @@ func (t *table) rules() []string {
 	}
 	var out []string
 	for _, list := range [][]nftables.Rule{t.loaded.Allows, t.loaded.Denies} {
-		for _, r := range list {
-			out = append(out, r.Name)
+		for i := range list {
+			out = append(out, list[i].Name)
 		}
 	}
 	return out
@@ -854,4 +861,145 @@ func TestProposeChangePlansTheImportedUFWRulesTogether(t *testing.T) {
 	}) {
 		t.Fatalf("Undo did not name the later rules ufw does not cover: %v", notes)
 	}
+}
+
+func keepFirewallChange(t *testing.T, c dockwellv1connect.ChangeServiceClient, change *dockwellv1.Change) {
+	t.Helper()
+	w := watchConfirm(t, c, change.GetId())
+	if _, err := applyChange(t, c, &dockwellv1.ApplyChangeRequest{
+		Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ConfirmChange(t.Context(), confirmation(change.GetId(), w.next())); err != nil {
+		t.Fatal(err)
+	}
+	if applied := w.end().last(); applied.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("change did not apply: %v", applied)
+	}
+}
+
+func TestPlanAndApplyDenyWithControlProxyExceptions(t *testing.T) {
+	f := startFullConfig(t, store.SQLite, nil, slog.New(slog.DiscardHandler), nil, logapi.Options{}, func(cfg *Config) {
+		cfg.PanelDomain.BehindProxy = tunnelDomain
+	})
+	b := signedIn(t, f)
+	s, _ := f.addFirewallServer(t, "control", time.Minute, func(s *testServer) {
+		m := s.access.(*access.Manager)
+		m.Proxied = func() []uint16 { return []uint16{8443, 443} }
+	})
+	f.engine.SetControlServer(s.id.ServerID)
+	f.engine.SetFirewallProxyPorts([]uint16{8443, 443})
+	c := changeClient(b, b.origin)
+	edit := ruleOn(s.id.ServerID, "deny-address", 8080)
+	rule := edit.Spec.GetFirewallRule()
+	rule.Protocol = resourcev1.Protocol_PROTOCOL_UNSPECIFIED
+	rule.Action = resourcev1.FirewallAction_FIREWALL_ACTION_DENY
+	rule.Sources = []string{"198.51.100.23/32"}
+	keepFirewallChange(t, c, propose(t, c, "Block an address on port 8080", edit))
+	rule.Port = 0
+	rule.ExceptedProxyPorts = []uint32{8123} // The planner must replace caller-supplied exceptions.
+	change := propose(t, c, "Block the address across ports", edit)
+	want := []uint32{443, 8443}
+	if got := change.GetPlan().GetServers()[0].GetSteps()[0].GetStays().GetExceptedProxyPorts(); !slices.Equal(got, want) {
+		t.Fatalf("the plan reports proxy exceptions %v, want %v", got, want)
+	}
+	if !slices.ContainsFunc(change.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "firewall_all_ports_except_proxy" &&
+			slices.Equal(note.GetNames(), []string{"443/tcp", "8443/tcp"})
+	}) {
+		t.Fatalf("the widened deny should warn about every port it now covers: %v", change.GetPlan().GetNotes())
+	}
+
+	// Applying the existing proposal keeps its frozen revision, even after
+	// another port becomes part of the control server's configuration.
+	f.engine.SetFirewallProxyPorts([]uint16{443, 9443})
+	keepFirewallChange(t, c, change)
+	fw := dockwellv1connect.NewFirewallServiceClient(b, b.origin)
+	read, err := fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: s.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := read.Msg.GetFirewall().GetDockwell().GetRules()
+	if len(rules) != 1 || !slices.Equal(rules[0].GetExceptedProxyPorts(), want) ||
+		!slices.Equal(rules[0].GetRule().GetExceptedProxyPorts(), want) {
+		t.Fatalf("the applied rule reports %v, want frozen proxy exceptions %v", rules, want)
+	}
+	// A request authority is independent of the control server's configured
+	// listeners. An unauthenticated request must leave both records alone.
+	prior, err := c.ListChanges(t.Context(), connect.NewRequest(&dockwellv1.ListChangesRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	request.Host = net.JoinHostPort(tunnelDomain, "8123")
+	request.RemoteAddr = "127.0.0.1:40000"
+	request.Header.Set("X-Forwarded-Proto", "https")
+	f.server.api.ServeHTTP(httptest.NewRecorder(), request)
+	after, err := c.ListChanges(t.Context(), connect.NewRequest(&dockwellv1.ListChangesRequest{}))
+	if err != nil || !proto.Equal(prior.Msg, after.Msg) {
+		t.Fatalf("an unauthenticated request changed the plan list: %v", err)
+	}
+	afterFirewall, err := fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: s.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterRules := afterFirewall.Msg.GetFirewall().GetDockwell().GetRules()
+	if len(afterRules) != 1 || !proto.Equal(rules[0], afterRules[0]) {
+		t.Fatalf("an unauthenticated request changed the installed firewall rule: %v", afterRules)
+	}
+	reviewed := propose(t, c, "Update the rule for the newly configured proxy", edit)
+	if got := reviewed.GetPlan().GetServers()[0].GetSteps()[0].GetStays().GetExceptedProxyPorts(); !slices.Equal(got, []uint32{443, 9443}) {
+		t.Fatalf("a new plan lists %v after the configuration changes", got)
+	}
+}
+
+func TestFirewallPlanChecksIntermediateSSHAccess(t *testing.T) {
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	s, tbl := f.addFirewallServer(t, "ssh-host", time.Minute, func(s *testServer) {
+		m := s.access.(*access.Manager)
+		m.Pins = func(context.Context) (access.Pins, error) {
+			return access.Pins{SSHPorts: []uint16{22, 2222}}, nil
+		}
+	})
+	c := changeClient(b, b.origin)
+	scope := s.id.ServerID
+	policy := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: "firewall.policy", Scope: scope, Name: "default"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_FirewallPolicy{
+			FirewallPolicy: &resourcev1.FirewallPolicy{DenyEverythingElse: true},
+		}},
+	}
+	first := ruleOn(scope, "ssh-first", 22)
+	second := ruleOn(scope, "ssh-second", 2222)
+	initial := propose(t, c, "Keep both SSH ports open", policy, first, second)
+	steps := initial.GetPlan().GetServers()[0].GetSteps()
+	if got := steps[0].GetResource().GetName(); got != "ssh-first" {
+		t.Fatalf("first step = %q, want ssh-first before enabling the deny policy", got)
+	}
+	if !slices.ContainsFunc(initial.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "firewall_access_order"
+	}) {
+		t.Fatal("the plan did not explain the order")
+	}
+	keepFirewallChange(t, c, initial)
+	_, err := c.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "Swap SSH allow rules",
+		Edits:   []*dockwellv1.Edit{ruleOn(scope, "ssh-first", 2222), ruleOn(scope, "ssh-second", 22)},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "firewall step for ssh-first") || !strings.Contains(err.Error(), "add a rule that allows SSH") {
+		t.Fatalf("planning an unsafe SSH step: %v", err)
+	}
+	if got := tbl.rules(); !slices.Equal(got, []string{"rule ssh-first", "rule ssh-second"}) {
+		t.Fatalf("planning changed the firewall: %v", got)
+	}
+	// The policy deletion has to run before the edit even though the apply
+	// queue normally collects deletions after updates.
+	relax := propose(t, c, "Remove the default deny and change the allow",
+		ruleOn(scope, "ssh-first", 8080), &dockwellv1.Edit{Resource: policy.Resource, Delete: true})
+	if got := relax.GetPlan().GetServers()[0].GetSteps()[0].GetResource().GetName(); got != "default" {
+		t.Fatalf("first step = %q, want the widening policy deletion", got)
+	}
+	keepFirewallChange(t, c, relax)
 }

@@ -11,7 +11,7 @@
 
 /* fail2ban takes a column of its own beside the rest once there's room, as the
    mock has it; on a narrower screen it comes after. */
-@media (min-width: 1200px) {
+@media (min-width: 1440px) {
   .firewall {
     flex-direction: row;
     align-items: flex-start;
@@ -357,6 +357,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Keep an IPv4 range on one line and let longer sources wrap inside the cell. */
+.firewall-from .firewall-stack > code {
+  min-inline-size: 18ch;
+}
+
 .firewall-policy {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--line);
@@ -457,8 +462,7 @@
   gap: var(--space-1);
 }
 
-/* Prefer scrolling the table to splitting a source label such as "Anywhere"
-   inside the From column (#1206 audit's re-check, N4). */
-.firewall .dw-table td.firewall-from {
-  overflow-wrap: break-word;
+/* Keep the short unused-port label together. */
+.firewall-unused {
+  white-space: nowrap;
 }

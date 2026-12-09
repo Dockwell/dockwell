@@ -2057,8 +2057,8 @@ func sendsTo(w *resourcev1.Website) string {
 	return "-"
 }
 
-// staysWords says who SSH stays open from once a step that narrows it is kept,
-// and what else deny everything else would drop, as the plan has them.
+// staysWords describes the plan's reachability effects for SSH, tunnels and
+// the control-plane proxy.
 func staysWords(a *dockwellv1.AccessStays, server string) []string {
 	if a == nil {
 		return nil
@@ -2082,6 +2082,13 @@ func staysWords(a *dockwellv1.AccessStays, server string) []string {
 	}
 	if peers := a.GetSshSessionsCovered(); len(peers) > 0 {
 		out = append(out, fmt.Sprintf("This deny covers addresses with open SSH sessions on %s: %s. Check you can reconnect before you keep it.", server, strings.Join(peers, ", ")))
+	}
+	if excepted := a.GetExceptedProxyPorts(); len(excepted) > 0 {
+		ports := make([]string, len(excepted))
+		for i, port := range excepted {
+			ports[i] = fmt.Sprintf("%d/tcp", port)
+		}
+		out = append(out, fmt.Sprintf("The control plane and every website served on %s stay reachable from these addresses.", strings.Join(ports, ", ")))
 	}
 	return out
 }

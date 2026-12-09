@@ -2804,6 +2804,8 @@ message AccessStays {
   // Addresses with a live SSH session covered by the proposed deny. Its
   // session stays open, but reconnecting can depend on the pin.
   repeated string ssh_sessions_covered = 6;
+  // TCP ports the deny rule excepts for access through a control-plane proxy.
+  repeated uint32 excepted_proxy_ports = 7;
 }
 
 // BackupFirst is a backup a change takes before anything else it does, as a catalog

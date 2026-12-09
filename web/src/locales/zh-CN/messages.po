@@ -15329,6 +15329,9 @@ msgstr "文件在读取时发生了变化，因此可能包含写到一半的内
 msgid "Fills {name} on {server} with the copy from {taken}"
 msgstr "用 {taken} 的副本填充 {server} 上的 {name}"
 
+msgid "Firewall edits on {server} that widen access run first to keep the server reachable."
+msgstr "为确保 {server} 始终可访问，放宽访问限制的防火墙变更会先执行。"
+
 msgid "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 msgstr "跟随 {branch}：Dockwell 会随它移动目录，每次都是可以撤销的变更。"
 
@@ -15754,6 +15757,9 @@ msgstr "应用目录不会显示这个提交中的任何应用。"
 
 msgid "The connection to {name} isn't encrypted"
 msgstr "到 {name} 的连接未加密"
+
+msgid "The control plane and every website served on {ports} stay reachable from these addresses"
+msgstr "这些地址仍可访问控制平面，以及通过 {ports} 提供服务的所有网站"
 
 msgid "The control plane proves {path} by DNS. A key on a server serves its names from there, so you confirm the first one with your passkey."
 msgstr "控制平面通过 DNS 证明 {path}。服务器上的密钥会从那里为其域名提供服务，因此第一次需要你用通行密钥确认。"
@@ -16203,6 +16209,9 @@ msgstr "{name} 不再服务于所有项目"
 
 msgid "{name} no longer serves {project}"
 msgstr "{name} 不再服务于 {project}"
+
+msgid "{name} now covers every port except {ports} for its selected protocols and addresses"
+msgstr "对选定的协议和地址，{name} 现覆盖除 {ports} 之外的所有端口"
 
 msgid "{name} now covers every port for its selected protocols and addresses"
 msgstr "{name} 现在涵盖所选协议和地址的所有端口"
@@ -25832,6 +25841,9 @@ msgstr "选择规则"
 
 msgid "Select the rule {id}"
 msgstr "选择规则 {id}"
+
+msgid "The control plane and every website on <0>{ports}</0> stay reachable"
+msgstr "仍可通过 <0>{ports}</0> 访问控制平面及这些端口上的所有网站"
 
 msgid "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 msgstr "拒绝规则 {rule} 涵盖你的当前地址。将你的地址排除在来源范围之外，然后重新导入。"
