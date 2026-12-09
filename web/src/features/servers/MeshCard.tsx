@@ -814,7 +814,9 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
   const { changeRun, restart } = useWorkloadControls();
   const paths = new Map<string, ServerMeshPortPath>();
   for (const server of servers) {
-    for (const p of server.portPaths) paths.set(`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}/${p.port}`, p);
+    for (const p of server.portPaths) {
+      paths.set(`${p.appProject}/${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}/${p.port}`, p);
+    }
   }
   if (paths.size === 0) return null;
   const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
@@ -899,7 +901,7 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         <Trans>Database paths</Trans>
       </summary>
       <ul>
-        {[...paths.values()].map((p) => {
+        {[...paths].map(([key, p]) => {
           const { app, appProject, appEnvironment, database, databaseProject, databaseEnvironment, port } = p;
           const fix = action(p);
           const appServer = (
@@ -913,7 +915,7 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
             </RefLink>
           );
           return (
-            <li key={`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}/${p.port}`}>
+            <li key={key}>
               {/* A sentence, so its server links stay in its line on a phone. */}
               <p className="mesh-port-path">
                 <Trans>
