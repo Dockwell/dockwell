@@ -231,7 +231,6 @@ export const flow: Flow = {
               const edge = await pastTheEdge(page);
               if (edge.wider > 0)
                 throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
-              await shoot(page, `cross-server-s2-${locale ?? "en"}-${colorScheme}-${width}`);
             }
           }
           await page.emulateMedia({ colorScheme: null });
@@ -254,6 +253,7 @@ export const flow: Flow = {
           });
           try {
             await shoot(page, `fleet-database-paths-action-${locale ?? "en"}`);
+            await shoot(page, `fleet-database-paths-s2-${locale ?? "en"}`);
           } finally {
             await page.evaluate(() => {
               (window as unknown as { dwTabbarWatch?: MutationObserver }).dwTabbarWatch?.disconnect();

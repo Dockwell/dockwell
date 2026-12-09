@@ -1349,3 +1349,53 @@ func TestASharedServerOnAnotherServer(t *testing.T) {
 		t.Fatalf("the app's host is %q", host)
 	}
 }
+
+func TestSliceTwoSharedDatabaseNeeds(t *testing.T) {
+	for _, tc := range []struct {
+		engine catalogv1.Engine
+		port   uint32
+		native uint32
+	}{
+		{catalogv1.Engine_ENGINE_MYSQL, 3306, 0},
+		{catalogv1.Engine_ENGINE_MARIADB, 3306, 0},
+		{catalogv1.Engine_ENGINE_MONGODB, 27017, 0},
+		{catalogv1.Engine_ENGINE_CLICKHOUSE, 8123, 9000},
+	} {
+		t.Run(tc.engine.String(), func(t *testing.T) {
+			entry := fromAnotherStore(t)
+			need := entry.GetNeeds()[0]
+			need.Accepts = []*catalogv1.NeedAccept{{Engine: tc.engine}}
+			candidate := catalog.Candidate{
+				Service: "shared", Project: "data", Environment: "production", EnvironmentID: "env_DATA",
+				Engine: tc.engine, Port: tc.port, NativePort: tc.native, Servers: []string{"srv_2"}, JoinsInPlace: true,
+				Across: func(string, []string, string) catalog.Across {
+					return catalog.Across{Address: "10.112.16.10", PrivateName: "shared.production.data.dockwell.internal"}
+				},
+			}
+			ways := catalog.WaysWith(entry, lookupBuiltIn(t), []catalog.Candidate{candidate}, "srv_1")
+			met, err := catalog.Meet(entry, ways, map[string]string{need.GetName(): candidate.Choice()}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := met[need.GetName()]
+			if w.Port != tc.port || w.NativePort != tc.native || w.Service() != "shared.production.data.dockwell.internal" {
+				t.Fatalf("the chosen way: %+v", w)
+			}
+			w.Database, w.User, w.Password = "blog", "blog", "BLOG_DATABASE_PASSWORD"
+			met[need.GetName()] = w
+			needed, err := catalog.Need(entry, met)
+			if err != nil {
+				t.Fatal(err)
+			}
+			link := needed.Links[need.GetName()]
+			if link.GetService() != candidate.Service || link.GetUser() != "blog" ||
+				link.GetDedicatedUser() != (tc.engine == catalogv1.Engine_ENGINE_CLICKHOUSE) {
+				t.Fatalf("the managed link: %v", link)
+			}
+			need.Sets = []*catalogv1.NeedSet{{Name: "PANEL_DB_URL", Part: catalogv1.Part_PART_URL, Template: "mysql://{user}:{password}@literal/{database}?label={host}"}}
+			if catalog.HasManagedEndpoint(need) {
+				t.Fatal("an unrelated host placeholder cannot stand in for the endpoint")
+			}
+		})
+	}
+}

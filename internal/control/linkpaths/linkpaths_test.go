@@ -46,7 +46,7 @@ func TestPathsFollowLinksAndPlacements(t *testing.T) {
 	}
 	// Another engine waits for its slice, and an unpinned database has no path.
 	for _, l := range []Link{
-		func() Link { l := link; l.Engine = resourcev1.LinkEngine_LINK_ENGINE_MYSQL; return l }(),
+		func() Link { l := link; l.Engine = resourcev1.LinkEngine_LINK_ENGINE_REDIS; return l }(),
 		func() Link { l := link; l.Address = ""; return l }(),
 		func() Link { l := link; l.DatabaseServers = []string{"s2", "s3"}; return l }(),
 	} {

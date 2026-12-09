@@ -63,7 +63,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	var edits []Edit
 	var notes []Note
 	var sourceName, targetName string
-	var linked bool
+	var linked, clickHouseLink bool
 	var oldAddress string
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		it, err := e.load(ctx, tx, ref)
@@ -216,7 +216,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			if link.GetEngine() == spec.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
 				return fault.New(ErrInvalid, "%s uses MongoDB discovery. %s before moving it", ref.Name, database.MongoStandaloneLink)
 			}
-			linked = true
+			linked, clickHouseLink = true, clickHouseLink || link.GetDedicatedUser()
 		}
 		oldAddress = svc.GetApp().GetPostgresPrimaryAddress()
 		routes, err := e.routesTo(ctx, tx, it)
@@ -253,6 +253,9 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	})
 	if err != nil {
 		return nil, err
+	}
+	if clickHouseLink {
+		notes = append(notes, ClickHouseLinkPasswordNote(ref))
 	}
 	if linked || oldAddress != "" {
 		reply, err := e.fleetVolume(ctx, move.Target, &agentv1.FleetVolumeCall{

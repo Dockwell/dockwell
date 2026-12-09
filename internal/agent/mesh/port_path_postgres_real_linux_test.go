@@ -91,7 +91,7 @@ func TestALinkReachesMongoDBOnAnotherServerOnRealDocker(t *testing.T) {
 		signIn: func(host, password string) []string {
 			return []string{
 				"mongosh", "--quiet", "mongodb://blog:" + password + "@" + host + ":27017/blog?serverSelectionTimeoutMS=3000",
-				"--eval", "db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user",
+				"--eval", "print(db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user)",
 			}
 		},
 	}, false)
@@ -103,7 +103,7 @@ func TestALinkReachesClickHouseOnAnotherServerOnRealDocker(t *testing.T) {
 		env: []string{"CLICKHOUSE_USER=default", "CLICKHOUSE_PASSWORD=the-administrators", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1"},
 		signIn: func(host, password string) []string {
 			return []string{
-				"curl", "-fsS", "--max-time", "4", "-u", "blog:" + password,
+				"wget", "-qO-", "--timeout=4", "--tries=1", "--header=X-ClickHouse-User: blog", "--header=X-ClickHouse-Key: " + password,
 				"http://" + host + ":8123/?database=blog&query=SELECT%20currentUser()",
 			}
 		},

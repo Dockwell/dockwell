@@ -189,7 +189,7 @@ ADR 0134. No migration: links and pins are revisions, and paths and reach follow
   - Public API: `CatalogNeedOption.reach` 680 (`CatalogNeedReach`); `InnerDatabase.linked` 680 (`DatabaseLinkedApp`); `ServerMeshPeer.rtt_micros` 680; `ServerMesh.port_paths` 680 (`ServerMeshPortPath`); `PlanRemoveServerRequest.rotate_set_once` 680; `CatalogDatabaseBlock` 17 to 24 (`NO_PRIVATE_NETWORK`, `NO_PRIVATE_PATH`, `NETWORK_PREDATES_MESH`, `OWN_NETWORKS`, `APP_OWN_NETWORKS`, `MOVING`, `NOT_SERVING`, `APP_HOST_NETWORK`); `DatabaseService.ListLinkReach`, with `LinkReachProblem`.
   - New messages and enums number from 1.
   - Packet bit 0x0800 for a bound port.
-- **Slice 2:** `Hello.same_environment_port_checks` 681, `CatalogNeedOption.database_ports` 681, `CatalogDatabaseBlock` 25 and 26 for MongoDB topology and SRV, `LinkReach.engine` 681, `LinkReach.ports` 682, `LinkReach.problem_port` 683, and `ServerMeshPortPath.engine` 681. No migration.
+- **Slice 2:** `Hello.same_environment_port_checks` 681, `CatalogNeedOption.database_ports` 681, `CatalogDatabaseBlock` 25 and 26 for MongoDB topology and SRV, and 27 for an unmanaged endpoint, `LinkReach.engine` 681, `LinkReach.ports` 682, `LinkReach.problem_port` 683, and `ServerMeshPortPath.engine` 681. No migration.
 - **Slices 3 and 4** hold the remaining numbers from 681 to 689 in each message.
 
 ## What we turned down

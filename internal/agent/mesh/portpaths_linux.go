@@ -729,13 +729,7 @@ func (m *Manager) portPathAddress(path portPath, reader portMember) netip.Addr {
 		return answer
 	}
 	if path.sameEnvironment() && !found {
-		m.dns.eachAddress(name, path.local.subnet, func(ip netip.Addr) bool {
-			if ip != path.db {
-				return true
-			}
-			answer = ip
-			return false
-		})
+		return m.environmentAddress(path)
 	}
 	return answer
 }

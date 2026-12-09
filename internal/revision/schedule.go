@@ -860,6 +860,10 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 				return nil, err
 			}
 			notes = append(notes, note)
+			if l, ok := it.spec.(*resourcev1.Link); ok && l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+				db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
+				notes = append(notes, ClickHouseLinkPasswordNote(db))
+			}
 		}
 		if it.together != nil {
 			note, err := e.togetherNote(ctx, it)

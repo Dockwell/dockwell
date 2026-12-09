@@ -69,7 +69,7 @@ func TestTheStepsCheckResolvesThenDials(t *testing.T) {
 	_, m.portSets = bindings(m.portPaths, m.ports.members)
 	m.publishPortNames()
 	refuse = true
-	check("env_APP/db", "c1", "shared-db refused its link db within 0.2 s")
+	check("env_APP/db", "c1", "shared-db refused its link db on port 5432 within 0.2 s")
 	refuse = false
 	dialed = nil
 	check("env_APP/db", "c1", "")

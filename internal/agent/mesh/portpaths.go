@@ -140,7 +140,22 @@ func resolvePortPaths(desired *agentv1.MeshDesired, local []network) []portPath 
 }
 
 func (p portPath) sameEnvironment() bool {
-	return p.path.GetAppScope() == p.path.GetDatabaseScope()
+	return p.path.GetAppScope() != "" && p.path.GetAppScope() == p.path.GetDatabaseScope()
+}
+
+// environmentAddress is the link's answer when its reader and database share
+// the environment's ordinary DNS. The destination must be the pinned address.
+func (m *Manager) environmentAddress(p portPath) netip.Addr {
+	name := strings.ToLower(strings.TrimSuffix(p.path.GetPrivateName(), ".")) + "."
+	var answer netip.Addr
+	m.dns.eachAddress(name, p.local.subnet, func(ip netip.Addr) bool {
+		if ip != p.db {
+			return true
+		}
+		answer = ip
+		return false
+	})
+	return answer
 }
 
 // reads says whether a member is one of a path's readers.
@@ -618,7 +633,13 @@ func (m *Manager) portPathsMissing(keys []string) []string {
 	var out []string
 	for _, key := range keys {
 		if !slices.ContainsFunc(m.portPaths, func(p portPath) bool {
-			return p.app && p.path.GetKey() == key && m.lastFirewall != "" && strings.Contains(m.lastFirewall, p.set)
+			if !p.app || p.path.GetKey() != key || m.lastFirewall == "" {
+				return false
+			}
+			if p.sameEnvironment() {
+				return m.environmentAddress(p).IsValid()
+			}
+			return strings.Contains(m.lastFirewall, p.set)
 		}) {
 			out = append(out, key)
 		}

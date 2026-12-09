@@ -354,3 +354,40 @@ func TestAServiceWaitsForItsPathsLoaded(t *testing.T) {
 		t.Fatalf("a path it hasn't been sent: %v", err)
 	}
 }
+
+func TestAnEnvironmentPortCheckWaitsForItsDNSWithoutOpeningRules(t *testing.T) {
+	web, db, webLocal, dbLocal := portPathFixture()
+	path := web.GetPortPaths()[0]
+	path.DatabaseScope = path.GetAppScope()
+	path.PrivateName = "shared-db.production.dockwell.internal"
+	path.Port = 27017
+	web.Peers[0].Networks[0].Scope = path.GetAppScope()
+	dbLocal[0].scope = path.GetAppScope()
+	if got := resolvePortPaths(db, dbLocal); len(got) != 0 {
+		t.Fatalf("the database end adds no path on its own environment: %v", got)
+	}
+	m := &Manager{lastFirewall: "ordinary environment policy"}
+	m.portPaths = resolvePortPaths(web, webLocal)
+	if len(m.portPaths) != 1 {
+		t.Fatalf("the reader's check: %v", m.portPaths)
+	}
+	m.ports.add(reader("reader", "10.112.0.10", "veth1", "02:00:00:00:00:10"))
+	bind, sets := bindings(m.portPaths, m.ports.members)
+	var rules strings.Builder
+	writePortPathSets(&rules, m.portPaths, sets)
+	writePortPathRules(&rules, m.portPaths)
+	if rules.Len() != 0 || len(bind.members) != 0 || len(portNames(m.portPaths, sets, nil)) != 0 {
+		t.Fatalf("the ordinary environment network got custom firewall or DNS rules: %s", rules.String())
+	}
+	keys := []string{path.GetKey()}
+	if got := m.portPathsMissing(keys); len(got) != 1 {
+		t.Fatal("the app could start before the database's name is published")
+	}
+	m.dns.install([]*agentv1.MeshDNSRecord{{
+		Name: path.GetPrivateName(), Address: path.GetDatabaseAddress(), ServerId: path.GetDatabaseServer(),
+		Sources: []string{path.GetAppSubnet()},
+	}})
+	if got := m.portPathsMissing(keys); len(got) != 0 {
+		t.Fatalf("the app must start once ordinary DNS is ready: %v", got)
+	}
+}

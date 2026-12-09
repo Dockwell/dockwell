@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/link"
@@ -202,7 +203,7 @@ type across struct {
 func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, address string) across {
 	t.Helper()
 	e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.6, "srv_C": 0.4})
-	e.kinds = e.kinds.With(link.Type{}, &network.Driver{})
+	e.kinds = e.kinds.With(link.Type{}, &network.Driver{}, &database.UserDriver{})
 	e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
 	withNetworks(f)
 	e.SetMeshPeerPath(func(string, string) bool { return true })
@@ -227,12 +228,34 @@ func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, 
 	}
 	data := named("db", dataEnv, "postgres:17", "srv_A")
 	data.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
-	apply(t, e, propose(t, e, "Run db", data))
+	dedicated := engine == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE
+	var user string
+	edits := []Edit{data}
+	if dedicated {
+		agent := f["srv_A"].agent.(asServer)
+		local := agent.Agent.(resource.Local)
+		userDriver := fakeKindDriver{Type: &database.UserDriver{}, state: map[resource.Ref]proto.Message{}}
+		local.Drivers = local.Drivers.With(userDriver)
+		agent.Agent = local
+		agent.kinds = agent.kinds.With(userDriver)
+		f["srv_A"].agent = agent
+		app := data.Spec.(*resourcev1.Service)
+		app.GetApp().Image = "clickhouse:25.8"
+		app.Secrets = map[string]string{"CLICKHOUSE_PASSWORD": "CLICKHOUSE_ROOT_PASSWORD"}
+		user = "web"
+		edits = append(edits,
+			Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: dataEnv, Name: "CLICKHOUSE_ROOT_PASSWORD"}, Spec: &resourcev1.Secret{Value: "admin-password"}},
+			Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: dataEnv, Name: "WEB_DATABASE_PASSWORD"}, Spec: &resourcev1.Secret{Value: "password"}},
+			Edit{Ref: resource.Ref{Kind: database.UserKind, Scope: dataEnv, Name: user}, Spec: &resourcev1.DatabaseUser{Service: "db", Password: "WEB_DATABASE_PASSWORD"}, Servers: []string{"srv_A"}},
+		)
+	}
+	apply(t, e, propose(t, e, "Run db", edits...))
 	apply(t, e, propose(t, e, "Run web, linked to db in data", linkedWeb(env, 1),
 		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
 		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_ADDRESS"}, Spec: &resourcev1.Variable{Value: "db:5432"}},
 		Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
 			Label: "Database", Service: "db", MeetsEnvironment: dataEnv, Engine: engine,
+			DedicatedUser: dedicated, User: user, DatabaseName: user,
 			Accepts: []*resourcev1.LinkAccept{{Engine: engine}},
 			Sets: []*resourcev1.LinkSet{
 				{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST},
@@ -301,6 +324,39 @@ func TestALinkAcrossEnvironmentsThatPartsIsPinnedAndNamed(t *testing.T) {
 			return nil
 		})
 	})
+}
+
+func TestSliceTwoScaleWaitsForTheDatabasePorts(t *testing.T) {
+	for _, tc := range []struct {
+		engine resourcev1.LinkEngine
+		image  string
+		ports  []string
+	}{
+		{resourcev1.LinkEngine_LINK_ENGINE_MYSQL, "mysql:8.4", []string{"db"}},
+		{resourcev1.LinkEngine_LINK_ENGINE_MARIADB, "mariadb:11.4", []string{"db"}},
+		{resourcev1.LinkEngine_LINK_ENGINE_MONGODB, "mongo:8.0", []string{"db"}},
+		{resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE, "clickhouse:25.8", []string{"db", "db:9000"}},
+	} {
+		t.Run(tc.engine.String(), func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				x := acrossServers(t, b, tc.engine, "10.112.16.10")
+				if tc.engine != resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+					db := named("db", x.dataEnv, tc.image, "srv_A")
+					db.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
+					apply(t, x.e, propose(t, x.e, "Run the database engine", db))
+				}
+				web := linkedWeb(x.env, 2)
+				plan := propose(t, x.e, "Scale the reader", web)
+				want := make([]string, len(tc.ports))
+				for i, port := range tc.ports {
+					want[i] = x.env + "/" + port
+				}
+				if st := plan.step("srv_B", web.Ref); st == nil || !slices.Equal(st.PortPaths, want) {
+					t.Fatalf("reader waits for %+v, want %v", st, want)
+				}
+			})
+		})
+	}
 }
 
 func TestALinkAcrossEnvironmentsTheNetworkDoesntCarryKeepsItsReader(t *testing.T) {

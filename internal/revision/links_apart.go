@@ -171,6 +171,7 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 		return nil, "", false, err
 	}
 	var hosts []string
+	checkEndpoint := database.LinkChecksInEnvironment(l.GetEngine())
 	for _, set := range l.GetSets() {
 		switch set.GetPart() {
 		case resourcev1.LinkPart_LINK_PART_HOST, resourcev1.LinkPart_LINK_PART_ADDRESS:
@@ -195,7 +196,7 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 				// re-check's R5).
 				written, _ := url.(*resourcev1.Variable)
 				host := writtenHost(written.GetValue())
-				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), host != "" && host != db.Name && host != linkName+"-link" && !database.LinkChecksInEnvironment(l.GetEngine()), nil
+				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), host != "" && host != db.Name && host != linkName+"-link" && !checkEndpoint, nil
 			}
 			// Only what fills the URL's host changes: its user or database name
 			// may be the service's name too (the re-check's R3). A host written
@@ -204,7 +205,7 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 			inHost := hostNamesOf(set.GetTemplate(), template)
 			if len(inHost) == 0 {
 				host := writtenHost(template.GetText())
-				return nil, fmt.Sprintf("writes its host into the template of %s, not from its parts", set.GetName()), host != "" && host != db.Name && host != linkName+"-link" && !database.LinkChecksInEnvironment(l.GetEngine()), nil
+				return nil, fmt.Sprintf("writes its host into the template of %s, not from its parts", set.GetName()), host != "" && host != db.Name && host != linkName+"-link" && !checkEndpoint, nil
 			}
 			for _, name := range inHost {
 				if !slices.Contains(hosts, name) {
@@ -223,25 +224,32 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 		}
 		value, ok := spec.(*resourcev1.Variable)
 		if !ok || value.GetFrom() != nil {
-			continue // a secret, or a value made from others: not a host
+			if checkEndpoint {
+				return nil, fmt.Sprintf("uses an endpoint in %s that Dockwell can't rewrite. Connect it with a managed host", v), false, nil
+			}
+			continue
 		}
 		host, rest := splitHostPort(value.GetValue())
 		switch host {
 		case name:
+			took = took || checkEndpoint
 		case db.Name, linkName + "-link":
 			next := proto.CloneOf(value)
 			next.Value = name + rest
 			edits = append(edits, Edit{Ref: ref, Spec: next, Base: e.baseOf(ctx, tx, items, ref)})
 			took = true
 		default:
-			if l.GetSets() != nil && slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
+			if checkEndpoint || slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
 				return s.GetName() == v && (s.GetPart() == resourcev1.LinkPart_LINK_PART_HOST || s.GetPart() == resourcev1.LinkPart_LINK_PART_ADDRESS)
 			}) || isAddress(host) {
-				return nil, fmt.Sprintf("holds %s in %s", value.GetValue(), v), !database.LinkChecksInEnvironment(l.GetEngine()), nil
+				return nil, fmt.Sprintf("holds %s in %s", value.GetValue(), v), !checkEndpoint, nil
 			}
 		}
 	}
 	if !took {
+		if checkEndpoint {
+			return nil, "sets no host that Dockwell can place. Connect it with a managed endpoint", false, nil
+		}
 		return nil, "", false, nil
 	}
 	next := proto.CloneOf(l)
