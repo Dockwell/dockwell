@@ -903,7 +903,18 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 			return err
 		}
 		g.Line = line
-		return d.record(ref, g)
+		if err := d.record(ref, g); err != nil {
+			return err
+		}
+		if u.GetEndsSessions() && !create {
+			// Keep the replacement rules before disconnecting clients, so neither
+			// a reconnect nor the restart keeper can bring back the old password.
+			return d.whileStarting(ctx, func() error {
+				_, err := d.redisAsk(ctx, c, e, "CLIENT KILL USER "+ref.Name+"\n")
+				return err
+			})
+		}
+		return nil
 	}
 	sql, err := e.make(ref.Name, db, password, create)
 	if err != nil {

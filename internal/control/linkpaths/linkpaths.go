@@ -152,7 +152,8 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 		}
 		if svc, ok := msg.(*resourcev1.Service); ok {
 			cmd = svc.GetApp().GetCommand()
-			if link.Engine != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || database.MongoStandaloneCommand(cmd) {
+			if (link.Engine != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || database.MongoStandaloneCommand(cmd)) &&
+				database.CacheLinkProblem(link.Engine, svc.GetApp()) == "" {
 				link.Address = svc.GetApp().GetPostgresPrimaryAddress()
 			}
 		}

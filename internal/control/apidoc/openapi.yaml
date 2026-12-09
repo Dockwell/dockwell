@@ -16721,6 +16721,8 @@ components:
                         - CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY
                         - CATALOG_DATABASE_BLOCK_MONGODB_SRV
                         - CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
+                        - CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY
+                        - CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX
                     type: string
                     description: A database refusal the panel can translate. why still
                         carries its English text.
@@ -16848,6 +16850,8 @@ components:
                         - CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY
                         - CATALOG_DATABASE_BLOCK_MONGODB_SRV
                         - CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
+                        - CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY
+                        - CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX
                     type: string
                     description: |-
                         Why the app couldn't reach it from this server, where it couldn't: one of

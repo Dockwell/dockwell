@@ -192,6 +192,20 @@ func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMesh
 // at the address it keeps, and a move.
 func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resourcev1.Service, app string, readers []reader, entryNetwork string, name func(string) string, sameEnvironment bool) (dockwellv1.CatalogDatabaseBlock, string, string) {
 	dbServer := c.Servers[0]
+	if catalog.KeyValue(c.Engine) {
+		if why := database.CacheLinkProblem(resourcev1.LinkEngine(c.Engine), db.GetApp()); why != "" {
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY, "cache_topology",
+				fmt.Sprintf("%s %s. %s", c.Service, why, database.CacheStandaloneLink)
+		}
+		if c.Engine == catalogv1.Engine_ENGINE_REDIS && !database.RedisLinkVersion(db.GetApp().GetImage()) {
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED, "redis_version",
+				c.Service + " needs a versioned Redis 6.2 or later image for a cross-server link. Update its image, or choose another cache"
+		}
+		if s, ok := h.agents.Session(dbServer); ok && !s.CacheSessionRevocation() {
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
+				"Update the agent on " + name(dbServer) + " so it can rotate cache passwords and end their sessions"
+		}
+	}
 	if c.Engine == catalogv1.Engine_ENGINE_MONGODB {
 		if c.Unguarded {
 			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL, "no_access_control",

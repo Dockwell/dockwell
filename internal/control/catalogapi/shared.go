@@ -518,6 +518,9 @@ func shareNotes(needed *catalog.Needed) []revision.Note {
 		if !catalog.KeyValue(c.Engine) {
 			continue
 		}
+		if w.PrivateName != "" {
+			out = append(out, revision.CacheLinkPasswordNote(ref))
+		}
 		if names, _ := w.EndsApart(); len(names) > 0 {
 			out = append(out, revision.Note{
 				Reason: "ends_apart", Ref: ref, Names: names, Named: true,

@@ -5,6 +5,7 @@ package revision
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -232,6 +233,10 @@ func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, 
 		image = "mysql:8.4"
 	case resourcev1.LinkEngine_LINK_ENGINE_MONGODB:
 		image = "mongo:8"
+	case resourcev1.LinkEngine_LINK_ENGINE_REDIS:
+		image = "redis:6.2"
+	case resourcev1.LinkEngine_LINK_ENGINE_VALKEY:
+		image = "valkey/valkey:9"
 	default:
 		image = "postgres:17"
 	}
@@ -240,7 +245,7 @@ func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, 
 	dedicated := engine == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE
 	var user string
 	edits := []Edit{data}
-	if dedicated {
+	if dedicated || database.CacheLink(engine) {
 		agent := f["srv_A"].agent.(asServer)
 		local := agent.Agent.(resource.Local)
 		userDriver := fakeKindDriver{Type: &database.UserDriver{}, state: map[resource.Ref]proto.Message{}}
@@ -249,19 +254,31 @@ func acrossServers(t *testing.T, b store.Backend, engine resourcev1.LinkEngine, 
 		agent.kinds = agent.kinds.With(userDriver)
 		f["srv_A"].agent = agent
 		app := data.Spec.(*resourcev1.Service)
-		app.GetApp().Image = "clickhouse:25.8"
-		app.Secrets = map[string]string{"CLICKHOUSE_PASSWORD": "CLICKHOUSE_ROOT_PASSWORD"}
+		if dedicated {
+			app.GetApp().Image = "clickhouse:25.8"
+			app.Secrets = map[string]string{"CLICKHOUSE_PASSWORD": "CLICKHOUSE_ROOT_PASSWORD"}
+			edits = append(edits, Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: dataEnv, Name: "CLICKHOUSE_ROOT_PASSWORD"}, Spec: &resourcev1.Secret{Value: "admin-password"}})
+		} else {
+			app.GetApp().Command = []string{"--requirepass", "admin-password", "--port", "6380"}
+		}
 		user = "web"
+		account := &resourcev1.DatabaseUser{Service: "db", Password: "WEB_DATABASE_PASSWORD"}
+		if database.CacheLink(engine) {
+			account.Shared, account.KeyPrefix = true, "web:"
+		}
 		edits = append(edits,
-			Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: dataEnv, Name: "CLICKHOUSE_ROOT_PASSWORD"}, Spec: &resourcev1.Secret{Value: "admin-password"}},
 			Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: dataEnv, Name: "WEB_DATABASE_PASSWORD"}, Spec: &resourcev1.Secret{Value: "password"}},
-			Edit{Ref: resource.Ref{Kind: database.UserKind, Scope: dataEnv, Name: user}, Spec: &resourcev1.DatabaseUser{Service: "db", Password: "WEB_DATABASE_PASSWORD"}, Servers: []string{"srv_A"}},
+			Edit{Ref: resource.Ref{Kind: database.UserKind, Scope: dataEnv, Name: user}, Spec: account, Servers: []string{"srv_A"}},
 		)
 	}
 	apply(t, e, propose(t, e, "Run db", edits...))
+	port := "5432"
+	if database.CacheLink(engine) {
+		port = "6380"
+	}
 	apply(t, e, propose(t, e, "Run web, linked to db in data", linkedWeb(env, 1),
 		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
-		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_ADDRESS"}, Spec: &resourcev1.Variable{Value: "db:5432"}},
+		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_ADDRESS"}, Spec: &resourcev1.Variable{Value: "db:" + port}},
 		Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
 			Label: "Database", Service: "db", MeetsEnvironment: dataEnv, Engine: engine,
 			DedicatedUser: dedicated, User: user, DatabaseName: user,
@@ -382,22 +399,61 @@ func TestSliceTwoScaleWaitsForTheDatabasePorts(t *testing.T) {
 
 func TestALinkAcrossEnvironmentsTheNetworkDoesntCarryKeepsItsReader(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
-		e, _, env, _, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_REDIS, "10.112.16.10")
+		e, db, env, data, _ := acrossFleet(t, b, resourcev1.LinkEngine_LINK_ENGINE_REDIS, "10.112.16.10")
+		service := webSpecOf(t, e, db, data, "db")
+		service.GetApp().Command = append(service.GetApp().GetCommand(), "--cluster-enabled", "yes")
+		ref := resource.Ref{Kind: serviceKind, Scope: data, Name: "db"}
+		apply(t, e, propose(t, e, "Enable cache cluster mode before placing its reader", Edit{Ref: ref, Spec: service}))
 		refuseProposal(t, e, "Run web on 2", ErrInvalid, "srv_B is away from db, a Redis in another environment, which only its own server reaches", linkedWeb(env, 2))
 		placed := linkedWeb(env, 1)
 		placed.Spec.(*resourcev1.Service).Placement = nil
 		placed.SetsPlacement, placed.Servers = true, []string{"srv_A", "srv_B"}
-		refuseProposal(t, e, "Run web on srv_A and srv_B", ErrInvalid, "web on srv_B couldn't reach db, a Redis in another environment, which only its own server reaches. Keep web on srv_A", placed)
+		refuseProposal(t, e, "Run web on srv_A and srv_B", ErrInvalid, "db uses cluster discovery. Choose a standalone Redis or Valkey", placed)
 		// A drain of their server leaves web beside db, with a note of its own, not
 		// one that asks for more servers (the review's L5).
 		p, err := e.Drain(t.Context(), []string{"srv_A"}, "", By{Actor: "usr_test"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := noteOf(p, "drain_beside"); !strings.Contains(got, "Left on srv_A") || !strings.Contains(got, "Keep web on srv_A") || noteOf(p, "drain_stuck") != "" {
+		if got := noteOf(p, "drain_beside"); !strings.Contains(got, "Left on srv_A") || !strings.Contains(got, "Choose a standalone Redis or Valkey") || noteOf(p, "drain_stuck") != "" {
 			t.Errorf("the drain says %+v", p.Notes)
 		}
 	})
+}
+
+func TestCacheLinksCheckTheReaderWhenTheyPartAgain(t *testing.T) {
+	for _, engine := range []resourcev1.LinkEngine{resourcev1.LinkEngine_LINK_ENGINE_REDIS, resourcev1.LinkEngine_LINK_ENGINE_VALKEY} {
+		t.Run(engineName(engine), func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				x := acrossServers(t, b, engine, "10.112.16.10")
+				web := linkedWeb(x.env, 2)
+				x.e.SetCacheSessionRevocation(func(s string) bool { return s != "srv_A" })
+				refuseProposal(t, x.e, "Scale before updating the database agent", ErrInvalid, "The agent on srv_A can't end sessions", web)
+				x.e.SetCacheSessionRevocation(func(s string) bool { return s == "srv_A" })
+				for _, part := range []string{"first parting", "second parting"} {
+					p := propose(t, x.e, part, web)
+					st := p.step("srv_B", web.Ref)
+					if st == nil || !slices.Equal(st.PortPaths, []string{x.env + "/db"}) || noteOf(p, "cache_link_password") == "" {
+						t.Fatalf("%s doesn't check the cache port and disclose authentication: %+v, %+v", part, st, p.Notes)
+					}
+					apply(t, x.e, p)
+					name, host, address := valuesOf(t, x.db, x.env)
+					if want := mesh.LinkedDNSName("db", "data", x.projectName); name != want || host != want || address != want+":6380" {
+						t.Fatalf("rewritten values: %q, %q, %q", name, host, address)
+					}
+					db := webSpecOf(t, x.e, x.db, x.dataEnv, "db")
+					db.GetApp().Command = []string{"--sentinel"}
+					ref := resource.Ref{Kind: serviceKind, Scope: x.dataEnv, Name: "db"}
+					refuseProposal(t, x.e, "Enable Sentinel with a remote reader", ErrInvalid, "Run web beside db or disconnect it", Edit{Ref: ref, Spec: db})
+					beside := linkedWeb(x.env, 1)
+					beside.Spec = webSpec(t, x.e, x.db, x.env)
+					beside.Spec.(*resourcev1.Service).Placement = nil
+					beside.SetsPlacement, beside.Servers = true, []string{"srv_A"}
+					apply(t, x.e, propose(t, x.e, "Bring both ends together", beside))
+				}
+			})
+		})
+	}
 }
 
 // A server whose agent can't keep a port path takes no reader of a link across
@@ -1431,7 +1487,7 @@ func keepMongoTopology(t *testing.T, db *store.DB, ref resource.Ref, replicaSet 
 }
 
 func TestTheSliceTwoURLRewritesFollowOnlyTheirHosts(t *testing.T) {
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		engine         resourcev1.LinkEngine
 		template, text string
 	}{
@@ -1439,8 +1495,13 @@ func TestTheSliceTwoURLRewritesFollowOnlyTheirHosts(t *testing.T) {
 		{resourcev1.LinkEngine_LINK_ENGINE_MARIADB, "", "mysql:host=${DB_HOST};dbname=${DB_NAME}"},
 		{resourcev1.LinkEngine_LINK_ENGINE_MONGODB, "", "mongodb://${DB_USER}@${DB_HOST}/${DB_NAME}?authSource=${DB_NAME}"},
 		{resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE, "", "http://${DB_USER}@${DB_HOST}:8123/?database=${DB_NAME}"},
+		{resourcev1.LinkEngine_LINK_ENGINE_REDIS, "", "redis://${DB_USER}@${DB_HOST}:6380/${DB_NAME}"},
+		{resourcev1.LinkEngine_LINK_ENGINE_REDIS, "", "rediss://${DB_USER}@${DB_HOST}:6380/${DB_NAME}"},
+		{resourcev1.LinkEngine_LINK_ENGINE_VALKEY, "", "valkey://${DB_USER}@${DB_HOST}:6380/${DB_NAME}"},
+		{resourcev1.LinkEngine_LINK_ENGINE_VALKEY, "", "${DB_HOST}:6380"},
+		{resourcev1.LinkEngine_LINK_ENGINE_VALKEY, "", "host=${DB_HOST};password='${DB_USER}';database=${DB_NAME}"},
 	} {
-		t.Run(engineName(tc.engine), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s_%d", engineName(tc.engine), i), func(t *testing.T) {
 			storetest.Each(t, func(t *testing.T, b store.Backend) {
 				e, db, env, dataEnv, project := acrossFleet(t, b, tc.engine, "10.112.16.10")
 				linkRef := resource.Ref{Kind: linkKind, Scope: env, Name: "db"}

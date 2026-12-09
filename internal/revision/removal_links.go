@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
@@ -214,10 +215,12 @@ func (e *Engine) removalLinks(ctx context.Context, tx *store.Tx, r RemoveServer,
 			continue
 		}
 		edits = append(edits, more...)
-		// Only PostgreSQL's sessions end with the new password; another engine
-		// keeps those open until they close (ADR 0134 slice 1).
+		// An older cache agent still rotates the password. The removal can
+		// revoke the server's access even when the database agent needs updating.
+		endsCache := database.CacheLink(l.GetEngine()) && len(c.dbServer) > 0 &&
+			!slices.ContainsFunc(c.dbServer, func(s string) bool { return !e.revokesCacheSessions(s) })
 		ends, words := "ends", "every session it has open ends"
-		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
+		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL && !endsCache {
 			ends, words = "stays", fmt.Sprintf("the sessions it has open keep running until they close, which restarting %s ends", db)
 		}
 		notes = append(notes, Note{

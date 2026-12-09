@@ -191,6 +191,10 @@ const (
 	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_MONGODB_SRV CatalogDatabaseBlock = 26
 	// The app cannot use the private hostname as a managed value.
 	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_LINK_ENDPOINT CatalogDatabaseBlock = 27
+	// A cache link needs a single server whose topology Dockwell can verify.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY CatalogDatabaseBlock = 28
+	// The app needs a key prefix to share a cache across servers.
+	CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX CatalogDatabaseBlock = 29
 )
 
 // Enum value maps for CatalogDatabaseBlock.
@@ -224,6 +228,8 @@ var (
 		25: "CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY",
 		26: "CATALOG_DATABASE_BLOCK_MONGODB_SRV",
 		27: "CATALOG_DATABASE_BLOCK_LINK_ENDPOINT",
+		28: "CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY",
+		29: "CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX",
 	}
 	CatalogDatabaseBlock_value = map[string]int32{
 		"CATALOG_DATABASE_BLOCK_UNSPECIFIED":                  0,
@@ -254,6 +260,8 @@ var (
 		"CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY":             25,
 		"CATALOG_DATABASE_BLOCK_MONGODB_SRV":                  26,
 		"CATALOG_DATABASE_BLOCK_LINK_ENDPOINT":                27,
+		"CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY":               28,
+		"CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX":             29,
 	}
 )
 
@@ -5296,7 +5304,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"0CATALOG_CONNECTION_BLOCK_STORAGE_URL_UNSUPPORTED\x10\x04\x126\n" +
 	"2CATALOG_CONNECTION_BLOCK_SMTP_STARTTLS_UNSUPPORTED\x10\x05\x12:\n" +
 	"6CATALOG_CONNECTION_BLOCK_SMTP_IMPLICIT_TLS_UNSUPPORTED\x10\x06\x127\n" +
-	"3CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED\x10\a*\x97\n" +
+	"3CATALOG_CONNECTION_BLOCK_SMTP_PLAINTEXT_UNSUPPORTED\x10\a*\xef\n" +
 	"\n" +
 	"\x14CatalogDatabaseBlock\x12&\n" +
 	"\"CATALOG_DATABASE_BLOCK_UNSPECIFIED\x10\x00\x12,\n" +
@@ -5327,7 +5335,9 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"'CATALOG_DATABASE_BLOCK_APP_HOST_NETWORK\x10\x18\x12+\n" +
 	"'CATALOG_DATABASE_BLOCK_MONGODB_TOPOLOGY\x10\x19\x12&\n" +
 	"\"CATALOG_DATABASE_BLOCK_MONGODB_SRV\x10\x1a\x12(\n" +
-	"$CATALOG_DATABASE_BLOCK_LINK_ENDPOINT\x10\x1b*\xde\x01\n" +
+	"$CATALOG_DATABASE_BLOCK_LINK_ENDPOINT\x10\x1b\x12)\n" +
+	"%CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY\x10\x1c\x12+\n" +
+	"'CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX\x10\x1d*\xde\x01\n" +
 	"\x11CatalogOwnerState\x12#\n" +
 	"\x1fCATALOG_OWNER_STATE_UNSPECIFIED\x10\x00\x12%\n" +
 	"!CATALOG_OWNER_STATE_WAITING_EMAIL\x10\x01\x12\x1f\n" +

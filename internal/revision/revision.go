@@ -172,6 +172,7 @@ type Engine struct {
 	// 0134); nil reads as every agent does.
 	keepsPortPaths            func(server string) bool
 	sameEnvironmentPortChecks func(server string) bool
+	cacheSessionRevocation    func(server string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -7931,6 +7932,15 @@ func (e *Engine) SetSameEnvironmentPortChecks(fn func(server string) bool) {
 
 func (e *Engine) checksPortsInEnvironment(server string) bool {
 	return e.sameEnvironmentPortChecks == nil || e.sameEnvironmentPortChecks(server)
+}
+
+// SetCacheSessionRevocation supplies support for ending cache sessions on the database's server.
+func (e *Engine) SetCacheSessionRevocation(fn func(server string) bool) {
+	e.cacheSessionRevocation = fn
+}
+
+func (e *Engine) revokesCacheSessions(server string) bool {
+	return e.cacheSessionRevocation == nil || e.cacheSessionRevocation(server)
 }
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.

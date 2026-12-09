@@ -177,6 +177,9 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			switch u.Kind {
 			case string(routeKind), string(linkKind):
 			case "database.user", "database.logical":
+				if engine := database.Recognise(svc.GetApp().GetImage()); u.Kind == string(database.UserKind) && engine != nil && engine.KeyValue() {
+					return fault.New(ErrInvalid, "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies. Disconnect its apps first, or keep the cache here and move its readers", ref.Name, sourceName)
+				}
 				if slices.Contains(move.Carried, resource.Ref{Kind: resource.Kind(u.Kind), Scope: u.Scope, Name: u.Name}) {
 					continue
 				}

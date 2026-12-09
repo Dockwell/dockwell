@@ -87,15 +87,15 @@ func (e *Engine) checkCacheReadLinks(ctx context.Context, tx *store.Tx, items []
 	return nil
 }
 
-// checkMongoLinkReaders prevents a topology change from dropping an active
+// checkDatabaseLinkReaders prevents a topology change from dropping an active
 // cross-server link. Readers moved beside it in the same change can keep it.
-func (e *Engine) checkMongoLinkReaders(ctx context.Context, tx *store.Tx, items []item, db *item) error {
+func (e *Engine) checkDatabaseLinkReaders(ctx context.Context, tx *store.Tx, items []item, db *item, engine resourcev1.LinkEngine, purpose string) error {
 	links, err := e.allLinks(ctx, tx, items)
 	if err != nil {
 		return err
 	}
 	for _, l := range links {
-		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || l.GetService() != db.ref.Name || l.meets() != db.ref.Scope {
+		if l.GetEngine() != engine || l.GetReplicaServer() != "" || l.GetService() != db.ref.Name || l.meets() != db.ref.Scope {
 			continue
 		}
 		all, err := e.standing(ctx, tx, items, l.ref.Scope, true)
@@ -105,8 +105,8 @@ func (e *Engine) checkMongoLinkReaders(ctx context.Context, tx *store.Tx, items 
 		for _, r := range all {
 			svc, ok := r.spec.(*resourcev1.Service)
 			if ok && readsLink(svc, l.Link) && slices.ContainsFunc(r.servers, func(s string) bool { return !slices.Contains(db.servers, s) }) {
-				return fault.New(ErrInvalid, "%s needs a single MongoDB address for its link to %s. Run %s beside %s or disconnect it before enabling discovery",
-					r.ref.Name, db.ref.Name, r.ref.Name, db.ref.Name)
+				return fault.New(ErrInvalid, "%s needs a single %s address for its link to %s. Run %s beside %s or disconnect it before %s",
+					r.ref.Name, engineName(engine), db.ref.Name, r.ref.Name, db.ref.Name, purpose)
 			}
 		}
 	}
@@ -131,8 +131,17 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 		next, _ := it.spec.(*resourcev1.Service)
 		if engine := database.Recognise(next.GetApp().GetImage()); engine != nil && engine.Name == "MongoDB" &&
 			database.MongoStandaloneCommand(had.GetApp().GetCommand()) && !database.MongoStandaloneCommand(next.GetApp().GetCommand()) {
-			if err := e.checkMongoLinkReaders(ctx, tx, items, it); err != nil {
+			if err := e.checkDatabaseLinkReaders(ctx, tx, items, it, resourcev1.LinkEngine_LINK_ENGINE_MONGODB, "enabling discovery"); err != nil {
 				return err
+			}
+		}
+		if engine := database.Recognise(had.GetApp().GetImage()); next.GetApp() != nil && engine != nil && engine.KeyValue() {
+			linkEngine := resourcev1.LinkEngine(engine.Kind)
+			if database.CacheLinkProblem(linkEngine, had.GetApp()) == "" && database.CacheLinkProblem(linkEngine, next.GetApp()) != "" ||
+				linkEngine == resourcev1.LinkEngine_LINK_ENGINE_REDIS && database.RedisLinkVersion(had.GetApp().GetImage()) && !database.RedisLinkVersion(next.GetApp().GetImage()) {
+				if err := e.checkDatabaseLinkReaders(ctx, tx, items, it, linkEngine, "changing the cache to an unsupported topology or version"); err != nil {
+					return err
+				}
 			}
 		}
 		if next == nil || !database.HasSQLReplicaSettings(had.GetApp().GetCommand()) ||

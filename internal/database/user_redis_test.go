@@ -134,6 +134,34 @@ func redisStand(t *testing.T) (*UserDriver, *fakeRedis, *docker.Client, string) 
 	return &UserDriver{Client: client, Dir: t.TempDir()}, r, client, id
 }
 
+func TestCachePasswordRevocationKeepsTheNewRulesBeforeKillingSessions(t *testing.T) {
+	d, r, _, _ := redisStand(t)
+	ref := resource.Ref{Kind: UserKind, Scope: "env_1", Name: "shop"}
+	user := &resourcev1.DatabaseUser{Service: "cache", Password: "SHOP_PASSWORD", Shared: true, KeyPrefix: "shop:"}
+	apply := func(action resource.Action, password string) {
+		t.Helper()
+		ctx := resource.WithValues(t.Context(), map[string]string{passwordUse: password})
+		if err := d.Apply(ctx, resource.Step{Ref: ref, Action: action}, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(resource.ActionCreate, "before")
+	apply(resource.ActionUpdate, "ordinary-rotation")
+	user.EndsSessions = true
+	apply(resource.ActionUpdate, "after-compromise")
+	r.mu.Lock()
+	said := strings.Join(r.said, "\n")
+	r.mu.Unlock()
+	set, kill := strings.LastIndex(said, "#"+redisHash("after-compromise")), strings.Index(said, "CLIENT KILL USER shop")
+	if set < 0 || kill <= set || strings.Count(said, "CLIENT KILL USER") != 1 {
+		t.Fatalf("rotation didn't update the rules before killing only the requested sessions: %s", said)
+	}
+	saved, ok, err := d.recorded(ref)
+	if err != nil || !ok || saved.Hash != redisHash("after-compromise") || saved.KeyPrefix != "shop:" {
+		t.Fatalf("restart record didn't keep the new password and prefix: %+v, %t, %v", saved, ok, err)
+	}
+}
+
 // On Redis 6 and later, an app's own user is an ACL user signed in with its own
 // password, given as its hash, that can't administer the server, and on a server
 // other apps share, can't reach past its keys either; it's saved where the server

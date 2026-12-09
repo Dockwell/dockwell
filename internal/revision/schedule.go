@@ -501,15 +501,25 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 }
 
 // proposedLinksKey keys the links a change's edits make, change or delete.
-type proposedLinksKey struct{}
+type (
+	proposedLinksKey      struct{}
+	proposedCacheUsersKey struct{}
+)
 
 // withProposedLinks has ctx carry the links edits make, change or delete, so the
 // scheduler, placing a service before the change's items are all read, sees them
 // (the review's decision 29).
 func withProposedLinks(ctx context.Context, edits []Edit) context.Context {
 	var out map[resource.Ref]*resourcev1.Link
+	var users map[resource.Ref]*resourcev1.DatabaseUser
 	for i := range edits {
 		ed := &edits[i]
+		if u, ok := ed.Spec.(*resourcev1.DatabaseUser); ok {
+			if users == nil {
+				users = map[resource.Ref]*resourcev1.DatabaseUser{}
+			}
+			users[ed.Ref] = u
+		}
 		if ed.Ref.Kind != linkKind {
 			continue
 		}
@@ -518,6 +528,9 @@ func withProposedLinks(ctx context.Context, edits []Edit) context.Context {
 		}
 		l, _ := ed.Spec.(*resourcev1.Link)
 		out[ed.Ref] = l
+	}
+	if len(users) > 0 {
+		ctx = context.WithValue(ctx, proposedCacheUsersKey{}, users)
 	}
 	if out == nil {
 		return ctx
@@ -573,6 +586,12 @@ func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, 
 		return nil, err
 	}
 	svc, _ := msg.(*resourcev1.Service)
+	ref := resource.Ref{Kind: serviceKind, Scope: db.Scope, Name: db.Name}
+	if why, err := e.cacheLinkRefusal(ctx, tx, nil, l, ref, svc.GetApp(), on[0], cmp.Or(names[on[0]], on[0])); err != nil {
+		return nil, err
+	} else if why != "" {
+		return &scheduler.Beside{Database: db.Name, Engine: engineName(l.GetEngine()), Server: cmp.Or(names[on[0]], on[0]), SameEnvironment: sameEnv, Action: why}, nil
+	}
 	topology, err := mongoLinkTopology(ctx, tx, l.GetEngine(), db.ID, db.Revision, svc.GetApp())
 	if err != nil {
 		return nil, err
@@ -910,9 +929,9 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 				return nil, err
 			}
 			notes = append(notes, note)
-			if l, ok := it.spec.(*resourcev1.Link); ok && l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+			if l, ok := it.spec.(*resourcev1.Link); ok && linkSendsClearPassword(l.GetEngine()) {
 				db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
-				notes = append(notes, ClickHouseLinkPasswordNote(db))
+				notes = append(notes, linkPasswordNote(db, l.GetEngine()))
 			}
 		}
 		for i := range it.partAgain {
@@ -928,8 +947,8 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 					Message: fmt.Sprintf("%s runs on %s, where %s doesn't, so Dockwell prepares the private network for its link %s", a.app, where, a.database, a.link),
 				})
 			}
-			if a.password {
-				notes = append(notes, ClickHouseLinkPasswordNote(a.databaseRef))
+			if linkSendsClearPassword(a.passwordEngine) {
+				notes = append(notes, linkPasswordNote(a.databaseRef, a.passwordEngine))
 			}
 		}
 		if it.together != nil {

@@ -67,6 +67,29 @@ type dockerLinkDatabase struct {
 	otherSeed, otherRead     string
 	dnsError, denied         string
 	sameEnvironment          bool
+	cacheCLI                 string
+}
+
+func TestALinkReachesRedisOnAnotherServerOnRealDocker(t *testing.T) {
+	testDatabaseLinkOnRealDocker(t, cacheLinkDatabase("redis", "REDIS_PASSWORD", "redis-cli"), false)
+}
+
+func TestALinkReachesValkeyOnAnotherServerOnRealDocker(t *testing.T) {
+	testDatabaseLinkOnRealDocker(t, cacheLinkDatabase("valkey", "VALKEY_PASSWORD", "valkey-cli"), false)
+}
+
+func cacheLinkDatabase(entry, input, cli string) dockerLinkDatabase {
+	return dockerLinkDatabase{
+		catalogID: entry, passwordInput: input, ports: []uint32{6379}, cacheCLI: cli,
+		adminTCP: []string{cli, "-e", "EXISTS", "dockwell-proof"},
+		signIn: func(host, password string) []string {
+			return cacheLinkCommand(cli, host, "blog", password, "PING")
+		},
+	}
+}
+
+func cacheLinkCommand(cli, host, user, password string, args ...string) []string {
+	return append([]string{"env", "REDISCLI_AUTH=" + password, "timeout", "12", cli, "-e", "-h", host, "--user", user}, args...)
 }
 
 func TestALinkReachesMySQLOnAnotherServerOnRealDocker(t *testing.T) {
@@ -294,7 +317,7 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" {
 		t.Skip("set DOCKWELL_TEST_REAL_MESH=1 to run in Docker with NET_ADMIN")
 	}
-	const password = "a-password-for-blog"
+	password := "a-password-for-blog"
 	image := dbCase.image
 	run := func(name string, args ...string) string {
 		cur.Helper()
@@ -527,7 +550,11 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 			// A TCP query separates that from a failure in the Unix-socket user driver.
 			var out, errs bytes.Buffer
 			code, err := clientB.Exec(userCtx, sharedDB, dbCase.adminTCP, docker.Streams{Stdout: &out, Stderr: &errs})
-			if err != nil || code != 0 || strings.TrimSpace(out.String()) != "1" {
+			want := "1"
+			if dbCase.cacheCLI != "" {
+				want = "0"
+			}
+			if err != nil || code != 0 || strings.TrimSpace(out.String()) != want {
 				logLinkDatabase(cur, b, sharedDB)
 				cur.Fatalf("administrator's TCP query after the catalog health check (exit %d): %v\n%s%s", code, err, errs.String(), out.String())
 			}
@@ -536,8 +563,12 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	}
 	users := &database.UserDriver{Client: clientB, Dir: t.TempDir(), Wait: wait, Every: time.Second}
 	step := resource.Step{Ref: resource.Ref{Kind: database.UserKind, Scope: dbEnv, Name: "blog"}, Action: resource.ActionCreate}
+	userSpec := &resourcev1.DatabaseUser{Service: "shared-db", Password: "BLOG_DATABASE_PASSWORD"}
+	if dbCase.cacheCLI != "" {
+		userSpec.Shared, userSpec.KeyPrefix = true, "blog:"
+	}
 	if err := users.Apply(resource.WithValues(userCtx, map[string]string{"PASSWORD": password}), step,
-		&resourcev1.DatabaseUser{Service: "shared-db", Password: "BLOG_DATABASE_PASSWORD"}); err != nil {
+		userSpec); err != nil {
 		logLinkDatabase(cur, b, sharedDB)
 		if dbCase.catalogID == "mysql" {
 			logMySQLDefaults(cur, b, sharedDB)
@@ -568,10 +599,14 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	}
 	signsIn := func(container, host string, within time.Duration) {
 		cur.Helper()
+		want := "blog"
+		if dbCase.cacheCLI != "" {
+			want = "PONG"
+		}
 		var said string
 		for until := time.Now().Add(within); ; {
 			got, err := signIn(container, host)
-			if err == nil && got == "blog" {
+			if err == nil && got == want {
 				return
 			}
 			said = got
@@ -628,12 +663,116 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 			if lifecycle {
 				dnsError = "could not translate host name"
 			}
-			if err == nil || !strings.Contains(strings.ToLower(got), dnsError) {
+			lower := strings.ToLower(got)
+			dnsRefused := strings.Contains(lower, dnsError)
+			if dbCase.cacheCLI != "" {
+				dnsRefused = strings.Contains(lower, "name or service not known") ||
+					strings.Contains(lower, "name does not resolve") || strings.Contains(lower, "temporary failure in name resolution")
+			}
+			if err == nil || !dnsRefused {
 				t.Fatalf("the non-reader did not get the expected DNS refusal: %v %s", err, got)
 			}
 			refused(worker, dbAddr)
 			if lifecycle {
 				refused(reader, otherAddr)
+			}
+		})
+	}
+	if cli := dbCase.cacheCLI; cli != "" {
+		phase("the first connection of a new reader gets through", func(t *testing.T) {
+			args := append([]string{
+				"run", "--rm", "--name", docker.InstanceName(docker.Project(appEnv), "blog", 2), "--network", na,
+				"--entrypoint", "env",
+			}, append(dns, labels(appEnv, "blog")...)...)
+			got := on(a, append(append(args, image), dbCase.signIn(name, password)[1:]...)...)
+			if got != "PONG" {
+				t.Fatalf("the reader's first connection: %s", got)
+			}
+		})
+		phase("the reader keeps to its key prefix", func(t *testing.T) {
+			const otherPassword = "password-for-the-other-app"
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			other := step
+			other.Ref.Name = "elsewhere"
+			if err := users.Apply(resource.WithValues(ctx, map[string]string{"PASSWORD": otherPassword}), other,
+				&resourcev1.DatabaseUser{Service: "shared-db", Password: "OTHER_CACHE_PASSWORD", Shared: true, KeyPrefix: "elsewhere:"}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := client(reader, cacheLinkCommand(cli, name, "elsewhere", otherPassword, "SET", "elsewhere:proof", "private")); err != nil || got != "OK" {
+				t.Fatalf("the other user couldn't write its own key: %v %s", err, got)
+			}
+			if got, err := client(reader, cacheLinkCommand(cli, name, "blog", password, "SET", "blog:proof", "mine")); err != nil || got != "OK" {
+				t.Fatalf("the reader couldn't write its own key: %v %s", err, got)
+			}
+			if got, err := client(reader, cacheLinkCommand(cli, name, "blog", password, "GET", "elsewhere:proof")); err == nil || !strings.Contains(got, "NOPERM") {
+				t.Fatalf("the reader didn't get a prefix refusal: %v %s", err, got)
+			}
+		})
+		phase("rotation ends the session and refuses the old password", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			waiting := cacheLinkCommand(cli, name, "blog", password, "BLPOP", "blog:wait", "60")
+			watch := exec.CommandContext(ctx, "docker", append([]string{"--host=unix://" + a.socket, "exec", reader}, waiting...)...)
+			var output bytes.Buffer
+			watch.Stdout, watch.Stderr = &output, &output
+			if err := watch.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan struct{})
+			var waitErr error
+			go func() {
+				waitErr = watch.Wait()
+				close(exited)
+			}()
+			t.Cleanup(func() { cancel(); <-exited })
+			for {
+				got := on(b, "exec", sharedDB, cli, "CLIENT", "LIST")
+				if slices.ContainsFunc(strings.Split(got, "\n"), func(line string) bool {
+					return strings.Contains(line, "user=blog") && strings.Contains(line, "cmd=blpop")
+				}) {
+					break
+				}
+				if ctx.Err() != nil {
+					t.Fatal("the reader never opened its blocking session")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			const newPassword = "new-password-for-blog"
+			update := step
+			update.Action = resource.ActionUpdate
+			changed := proto.CloneOf(userSpec)
+			changed.EndsSessions = true
+			if err := users.Apply(resource.WithValues(ctx, map[string]string{"PASSWORD": newPassword}), update, changed); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-exited:
+				if waitErr == nil || !strings.Contains(strings.ToLower(output.String()), "closed") {
+					t.Fatalf("the client didn't report its session closed: %v %s", waitErr, output.String())
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("the authenticated session stayed open")
+			}
+			if got, err := signIn(reader, name); err == nil || !strings.Contains(got, "WRONGPASS") {
+				t.Fatalf("the old password didn't get an authentication refusal: %v %s", err, got)
+			}
+			password = newPassword
+			signsIn(reader, name, 10*time.Second)
+		})
+		phase("the ACL user returns after a restart", func(t *testing.T) {
+			on(b, "restart", sharedDB)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				users.KeepRedisUsers(ctx)
+			}()
+			defer func() { cancel(); <-done }()
+			signsIn(reader, name, 45*time.Second)
+			if got, err := client(reader, cacheLinkCommand(cli, name, "blog", password, "GET", "blog:proof")); err != nil || got != "mine" {
+				t.Fatalf("the reader's data wasn't available after restart: %v %s", err, got)
 			}
 		})
 	}
