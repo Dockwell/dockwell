@@ -199,6 +199,10 @@ type Evaluator struct {
 	// CONDITION_CATALOG_SOURCE_STUCK. Nil watches none.
 	Catalogs func(context.Context) []Following
 	Replicas func(context.Context) ([]ReplicaReading, error)
+	// Unreached says which apps can't reach their databases on other servers, as
+	// their agents last checked, for CONDITION_DATABASE_UNREACHABLE (ADR 0134).
+	// Nil watches none.
+	Unreached func() []Unreached
 	// Revocations says which keys of servers that went aren't revoked yet, for
 	// CONDITION_CERTIFICATE_FAILED (ADR 0090). Nil watches none.
 	Revocations func(context.Context) ([]Revocation, error)

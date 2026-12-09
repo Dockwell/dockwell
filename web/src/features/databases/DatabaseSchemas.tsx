@@ -8,6 +8,8 @@ import {
   type DatabaseReading,
   DatabaseService,
   type InnerDatabase,
+  type LinkReach,
+  LinkReachProblem,
   TerminalService,
 } from "@dockwell/api";
 import { Button, Callout, Panel, PHONE_QUERY, Table, type TableColumn, Tag, useMediaQuery } from "@dockwell/ui";
@@ -22,6 +24,7 @@ import { useShownName } from "../apps/names";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
+import { RefLink } from "../shell/RefLink";
 import { useThisDatabase } from "./DatabaseLayout";
 import { backsUp } from "./DatabaseOverview";
 import { ImportDumpSheet } from "./ImportDumpSheet";
@@ -167,6 +170,36 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
     return <ActionMenu label={t`Actions for ${d.name}`} actions={actions} />;
   };
 
+  // How one of an app's servers reaches this database on another (ADR 0134), the
+  // server a link of its own (the review's L6).
+  const reachWords = (r: LinkReach): ReactNode => {
+    const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(r.rttMicros / 1000);
+    const server = (
+      <RefLink kind="server" id={r.serverId} look="plain">
+        {r.server}
+      </RefLink>
+    );
+    switch (r.problem) {
+      case LinkReachProblem.UNSPECIFIED:
+        return r.rttMicros ? (
+          <Trans>
+            on {server}, {ms} ms
+          </Trans>
+        ) : (
+          <Trans>on {server}</Trans>
+        );
+      case LinkReachProblem.NO_PATH:
+      case LinkReachProblem.TIMED_OUT:
+        return <Trans>on {server}, can't reach it</Trans>;
+      case LinkReachProblem.AGENT_OUTDATED:
+        return <Trans>on {server}, its agent is out of date</Trans>;
+      case LinkReachProblem.UNREADABLE:
+        return <Trans>on {server}, its link can't be read</Trans>;
+      default:
+        return <Trans>on {server}, no answer</Trans>;
+    }
+  };
+
   const columns: TableColumn<InnerDatabase & { id: string }>[] = [
     {
       key: "name",
@@ -205,7 +238,22 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
       header: t`Used by`,
       width: 200,
       render: (d) =>
-        d.linkedBy.length > 0 ? (
+        d.linked.some((app) => app.reach.length > 0) ? (
+          // An app on another server says where it runs and how it reaches this one (ADR 0134).
+          <span className="databases-tags">
+            {d.linked.map((app) => (
+              <Tag key={`${app.environmentId}/${app.link}`}>
+                {app.app}
+                {app.reach.map((r) => (
+                  <span key={r.serverId} className={r.problem ? "databases-warning" : "databases-muted"}>
+                    {" · "}
+                    {reachWords(r)}
+                  </span>
+                ))}
+              </Tag>
+            ))}
+          </span>
+        ) : d.linkedBy.length > 0 ? (
           <span className="databases-tags">
             {d.linkedBy.map((app) => (
               <Tag key={app}>{app}</Tag>

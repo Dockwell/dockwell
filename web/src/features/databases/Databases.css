@@ -5,6 +5,11 @@
   color: var(--ink-muted);
 }
 
+/* An app on another server that can't reach the database (ADR 0134). */
+.databases-warning {
+  color: var(--warning);
+}
+
 .databases-name {
   font-family: var(--font-mono);
   font-size: 13px;

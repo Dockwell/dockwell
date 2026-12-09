@@ -55,13 +55,40 @@ func serve(t *testing.T, answer func(net.Conn)) int {
 // closedPort is a loopback port nothing listens on.
 func closedPort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	return closedPortOn(t, "127.0.0.1")
+}
+
+// closedPortOn is a port on host nothing listens on, kept so until the test ends: a
+// socket bound to it, never listening, without SO_REUSEADDR, so no test running
+// beside this one can listen on it, on host or on every address, as one could on a
+// port a listener had just let go of (#573's CI run of TestAPortProbeNeverLeavesTheContainer).
+func closedPortOn(t *testing.T, host string) int {
+	t.Helper()
+	addr := netip.MustParseAddr(host)
+	family, sa := syscall.AF_INET, syscall.Sockaddr(&syscall.SockaddrInet4{Addr: addr.Unmap().As4()})
+	if addr.Unmap().Is6() {
+		family, sa = syscall.AF_INET6, &syscall.SockaddrInet6{Addr: addr.As16()}
+	}
+	fd, err := syscall.Socket(family, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	return port
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	if err := syscall.Bind(fd, sa); err != nil {
+		t.Fatal(err)
+	}
+	got, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch a := got.(type) {
+	case *syscall.SockaddrInet4:
+		return a.Port
+	case *syscall.SockaddrInet6:
+		return a.Port
+	}
+	t.Fatalf("a socket bound to %s has no port", host)
+	return 0
 }
 
 // procWith writes a /proc whose process pid listens as lines say, in /proc/net/tcp's form.
@@ -275,7 +302,7 @@ func TestAPortProbeNeverLeavesTheContainer(t *testing.T) {
 		// A closed port on its own address is refused at once, so it reads as nothing
 		// listening, not as no answer in 2 s.
 		start := time.Now()
-		if _, err := dialLocal(t.Context(), net.JoinHostPort(local[0], strconv.Itoa(closedPort(t)))); !errors.Is(err, syscall.ECONNREFUSED) {
+		if _, err := dialLocal(t.Context(), net.JoinHostPort(local[0], strconv.Itoa(closedPortOn(t, local[0])))); !errors.Is(err, syscall.ECONNREFUSED) {
 			t.Errorf("a closed port on its own address said %v", err)
 		} else if took := time.Since(start); took > time.Second {
 			t.Errorf("a closed port on its own address took %s", took)

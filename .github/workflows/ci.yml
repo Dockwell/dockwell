@@ -201,7 +201,8 @@ jobs:
     # them 4, and the job ran out at 25 minutes with every test passing.
     # By 2026-12-07 green runs took 32 to 39 minutes, and with the ufw takeover's
     # two real fixtures (#1089) main's run reached 40 with every test passing.
-    timeout-minutes: 55
+    # ADR 0134's PostgreSQL across two servers (#573) adds up to its own 20.
+    timeout-minutes: 70
     # The drivers' tests against the runner's Docker Engine, beside docker compose
     # (ADR 0021).
     env:
@@ -296,14 +297,61 @@ jobs:
           grep -q '^[[:space:]]*--- PASS: TestMeshIsolationAndNATOnRealDocker/TestFleetBuildArrivesByDigestOnRealDocker/TestFleetBuildRefusesUnauthorizedAndCorruptLayersOnRealDocker ' "$RUNNER_TEMP/mesh.out"
           grep -q '^    --- PASS: TestMeshIsolationAndNATOnRealDocker/FleetVolumeMoves ' "$RUNNER_TEMP/mesh.out"
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 DOCKWELL_TEST_MESH_HELPER="$RUNNER_TEMP/mesh.test" "$RUNNER_TEMP/control-mesh.test" \
-            -test.v -test.timeout=15m -test.run '^TestMeshReviewedRelayGroupRestoresOnRealKernel$' | tee "$RUNNER_TEMP/control-mesh.out"
+            -test.v -test.timeout=15m -test.run '^(TestMeshReviewedRelayGroupRestoresOnRealKernel|TestDerivedPortPathsOnRealKernel)$' | tee "$RUNNER_TEMP/control-mesh.out"
           grep -q '^--- PASS: TestMeshReviewedRelayGroupRestoresOnRealKernel ' "$RUNNER_TEMP/control-mesh.out"
+          # ADR 0134: the control plane's derived port path, applied by two real agents.
+          grep -q '^--- PASS: TestDerivedPortPathsOnRealKernel ' "$RUNNER_TEMP/control-mesh.out"
+          for name in connected_across_servers parted_by_a_drain; do
+            grep -q "^[[:space:]]*--- PASS: TestDerivedPortPathsOnRealKernel/$name " "$RUNNER_TEMP/control-mesh.out"
+          done
           # Two agents' first WireGuard handshake, 50 rounds with both ends at once and 50 with
           # the agent's hold (#1086). It prints the median and worst of each and every crossing.
           # Its own run, as the list above takes most of its 15 minutes.
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
             -test.v -test.timeout=10m -test.run '^TestMeshFirstHandshakeOnRealKernel$' | tee "$RUNNER_TEMP/mesh-handshake.out"
           grep -q '^--- PASS: TestMeshFirstHandshakeOnRealKernel ' "$RUNNER_TEMP/mesh-handshake.out"
+          # ADR 0134 end to end: an app on one server signs in to a PostgreSQL 17 on
+          # another through the port path both agents keep. The test saves the image
+          # once and loads it into both servers' Docker.
+          docker pull postgres:17-alpine
+          sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
+            -test.v -test.timeout=20m -test.run '^TestALinkReachesPostgresOnAnotherServerOnRealDocker$' | tee "$RUNNER_TEMP/mesh-postgres.out"
+          grep -q '^--- PASS: TestALinkReachesPostgresOnAnotherServerOnRealDocker ' "$RUNNER_TEMP/mesh-postgres.out"
+          for name in a_reader_signs_in_by_the_private_name a_non-reader_neither_finds_nor_reaches_it \
+            the_first_connection_of_a_new_reader_gets_through the_check_reports_a_round_trip \
+            two_databases_on_one_bridge_after_Docker_restarts an_address_taken_from_the_database_is_reported_and_nothing_is_stopped \
+            the_database_made_again_keeps_its_address_and_the_app_reconnects; do
+            grep -q "^[[:space:]]*--- PASS: TestALinkReachesPostgresOnAnotherServerOnRealDocker/$name " "$RUNNER_TEMP/mesh-postgres.out"
+          done
+          # ADR 0134's proof: the bridge's prerouting hook sees what a container
+          # sends to its bridge's own address, a mark set there reaches the forward
+          # chain, and the binding keeps every other container off a port path.
+          # With br_netfilter and without, last, as loading it changes the host.
+          had_br_netfilter=$(grep -c '^br_netfilter ' /proc/modules || true)
+          sudo modprobe br_netfilter
+          sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
+            -test.v -test.timeout=8m -test.run '^(TestMeshPortBindingOnRealKernel|TestMeshPortPathKeepsToReadersOnRealKernel)$' | tee "$RUNNER_TEMP/mesh-binding.out"
+          if [ "$had_br_netfilter" = 0 ]; then sudo modprobe -r br_netfilter || true; fi
+          grep -q '^--- PASS: TestMeshPortBindingOnRealKernel ' "$RUNNER_TEMP/mesh-binding.out"
+          for mode in bridge_netfilter_off bridge_netfilter_on; do
+            for name in bound unbound bound/a_reader_connects bound/a_forged_address_and_MAC_are_dropped bound/an_ARP_claim_takes_nothing \
+              bound/replies_stay_on_the_readers_port bound/an_injected_packet_is_dropped bound/the_database_keeps_its_address \
+              unbound/the_mark_is_what_admits_the_reader unbound/a_forged_address_and_MAC_connect; do
+              grep -q "^[[:space:]]*--- PASS: TestMeshPortBindingOnRealKernel/$mode/$name " "$RUNNER_TEMP/mesh-binding.out"
+            done
+          done
+          # The agent's own port path at both ends, as it ships its rules, with its
+          # resolver and Docker's events, in both modes too.
+          grep -q '^--- PASS: TestMeshPortPathKeepsToReadersOnRealKernel ' "$RUNNER_TEMP/mesh-binding.out"
+          for mode in bridge_netfilter_off bridge_netfilter_on; do
+            for name in a_reader_connects a_reader_resolves_the_name the_checks_report_the_path a_new_reader_reaches_the_database_before_its_step_ends \
+              a_non-reader_neither_resolves_nor_connects another_environment_port_address_and_the_reverse_are_refused \
+              a_forged_address_MAC_and_ARP_get_nothing replies_stay_on_the_readers_port the_server_itself_cannot_use_the_path \
+              a_reader_remade_with_no_new_policy_connects a_policy_reload_keeps_the_set a_flush_keeps_the_path_closed_and_a_load_puts_it_back \
+              an_agent_restart_puts_it_back the_database_end_holds_only_the_database; do
+              grep -q "^[[:space:]]*--- PASS: TestMeshPortPathKeepsToReadersOnRealKernel/$mode/$name " "$RUNNER_TEMP/mesh-binding.out"
+            done
+          done
       - name: Fleet address self-test under systemd and OpenRC
         if: steps.pick.outputs.run == 'true'
         run: |

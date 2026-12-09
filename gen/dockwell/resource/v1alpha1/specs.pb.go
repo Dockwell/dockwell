@@ -1631,28 +1631,33 @@ const (
 	AlertRule_CONDITION_DOMAIN_UNPUBLISHED AlertRule_Condition = 50
 	// A PostgreSQL standby stopped streaming or its replay exceeds threshold seconds.
 	AlertRule_CONDITION_DATABASE_REPLICA AlertRule_Condition = 60
+	// An app on one server can't reach its database on another: the link's check
+	// from the app's server has failed for duration, 2 minutes by default (ADR
+	// 0134, whose track holds 680 to 689).
+	AlertRule_CONDITION_DATABASE_UNREACHABLE AlertRule_Condition = 680
 )
 
 // Enum value maps for AlertRule_Condition.
 var (
 	AlertRule_Condition_name = map[int32]string{
-		0:  "CONDITION_UNSPECIFIED",
-		1:  "CONDITION_SERVICE_DOWN",
-		2:  "CONDITION_SERVER_UNREACHABLE",
-		3:  "CONDITION_DISK_FULL",
-		4:  "CONDITION_MEMORY_HIGH",
-		5:  "CONDITION_CERTIFICATE_EXPIRING",
-		6:  "CONDITION_CERTIFICATE_FAILED",
-		7:  "CONDITION_BACKUP_FAILED",
-		8:  "CONDITION_BACKUP_LATE",
-		9:  "CONDITION_CHANGE_FAILED",
-		10: "CONDITION_CHECK_DOWN",
-		20: "CONDITION_RESTORE_DRILL_FAILED",
-		21: "CONDITION_RESTORE_DRILL_LATE",
-		30: "CONDITION_CATALOG_SOURCE_STUCK",
-		40: "CONDITION_UPDATE_AVAILABLE",
-		50: "CONDITION_DOMAIN_UNPUBLISHED",
-		60: "CONDITION_DATABASE_REPLICA",
+		0:   "CONDITION_UNSPECIFIED",
+		1:   "CONDITION_SERVICE_DOWN",
+		2:   "CONDITION_SERVER_UNREACHABLE",
+		3:   "CONDITION_DISK_FULL",
+		4:   "CONDITION_MEMORY_HIGH",
+		5:   "CONDITION_CERTIFICATE_EXPIRING",
+		6:   "CONDITION_CERTIFICATE_FAILED",
+		7:   "CONDITION_BACKUP_FAILED",
+		8:   "CONDITION_BACKUP_LATE",
+		9:   "CONDITION_CHANGE_FAILED",
+		10:  "CONDITION_CHECK_DOWN",
+		20:  "CONDITION_RESTORE_DRILL_FAILED",
+		21:  "CONDITION_RESTORE_DRILL_LATE",
+		30:  "CONDITION_CATALOG_SOURCE_STUCK",
+		40:  "CONDITION_UPDATE_AVAILABLE",
+		50:  "CONDITION_DOMAIN_UNPUBLISHED",
+		60:  "CONDITION_DATABASE_REPLICA",
+		680: "CONDITION_DATABASE_UNREACHABLE",
 	}
 	AlertRule_Condition_value = map[string]int32{
 		"CONDITION_UNSPECIFIED":          0,
@@ -1672,6 +1677,7 @@ var (
 		"CONDITION_UPDATE_AVAILABLE":     40,
 		"CONDITION_DOMAIN_UNPUBLISHED":   50,
 		"CONDITION_DATABASE_REPLICA":     60,
+		"CONDITION_DATABASE_UNREACHABLE": 680,
 	}
 )
 
@@ -7676,8 +7682,13 @@ type DatabaseUser struct {
 	CacheReadOnly bool `protobuf:"varint,86,opt,name=cache_read_only,json=cacheReadOnly,proto3" json:"cache_read_only,omitempty"`
 	// The standby container that holds the ACL until promotion.
 	CacheReplicaSlot string `protobuf:"bytes,87,opt,name=cache_replica_slot,json=cacheReplicaSlot,proto3" json:"cache_replica_slot,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Each time the user is given a new password, every session it has open ends in
+	// the same step, as marking the server of an app that used it compromised asks:
+	// what the old password opened closes with it (ADR 0134, whose track holds 680 to
+	// 689 here).
+	EndsSessions  bool `protobuf:"varint,680,opt,name=ends_sessions,json=endsSessions,proto3" json:"ends_sessions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DatabaseUser) Reset() {
@@ -7792,6 +7803,13 @@ func (x *DatabaseUser) GetCacheReplicaSlot() string {
 		return x.CacheReplicaSlot
 	}
 	return ""
+}
+
+func (x *DatabaseUser) GetEndsSessions() bool {
+	if x != nil {
+		return x.EndsSessions
+	}
+	return false
 }
 
 // DatabaseCopy names a database to copy from: the service that runs its server, in
@@ -13652,7 +13670,13 @@ type Link struct {
 	Sender     string `protobuf:"bytes,94,opt,name=sender,proto3" json:"sender,omitempty"`
 	SenderName string `protobuf:"bytes,95,opt,name=sender_name,json=senderName,proto3" json:"sender_name,omitempty"`
 	// The app whose environment receives a Custom mapping, by service name.
-	CustomApp     string `protobuf:"bytes,96,opt,name=custom_app,json=customApp,proto3" json:"custom_app,omitempty"`
+	CustomApp string `protobuf:"bytes,96,opt,name=custom_app,json=customApp,proto3" json:"custom_app,omitempty"`
+	// The private name the link's values hold for the database's host, such as
+	// "shared-db.production.data.dockwell.internal", where the link's ends run on
+	// different servers or once did: a move or a promotion of the database keeps it,
+	// and nothing restarts. Empty holds the need's name, or a replica's address
+	// (ADR 0134, which holds 680 to 689 here).
+	PrivateName   string `protobuf:"bytes,680,opt,name=private_name,json=privateName,proto3" json:"private_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13816,6 +13840,13 @@ func (x *Link) GetSenderName() string {
 func (x *Link) GetCustomApp() string {
 	if x != nil {
 		return x.CustomApp
+	}
+	return ""
+}
+
+func (x *Link) GetPrivateName() string {
+	if x != nil {
+		return x.PrivateName
 	}
 	return ""
 }
@@ -16406,7 +16437,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbf\x04\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xeb\x04\n" +
 	"\fDatabaseUser\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12#\n" +
 	"\rdatabase_name\x18\x02 \x01(\tR\fdatabaseName\x12\x1a\n" +
@@ -16422,7 +16453,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"ends_apart\x18T \x01(\bR\tendsApart\x12\x19\n" +
 	"\btaken_on\x18U \x01(\bR\atakenOn\x12,\n" +
 	"\x0fcache_read_only\x18V \x01(\bB\x04\xd0\xf3\x18\x01R\rcacheReadOnly\x122\n" +
-	"\x12cache_replica_slot\x18W \x01(\tB\x04\xd0\xf3\x18\x01R\x10cacheReplicaSlot\x1a<\n" +
+	"\x12cache_replica_slot\x18W \x01(\tB\x04\xd0\xf3\x18\x01R\x10cacheReplicaSlot\x12*\n" +
+	"\rends_sessions\x18\xa8\x05 \x01(\bB\x04\xd0\xf3\x18\x01R\fendsSessions\x1a<\n" +
 	"\x0eRevisionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"f\n" +
@@ -16838,7 +16870,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vTaskRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12#\n" +
-	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\x9f\a\n" +
+	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xc4\a\n" +
 	"\tAlertRule\x12M\n" +
 	"\tcondition\x18\x01 \x01(\x0e2/.dockwell.resource.v1alpha1.AlertRule.ConditionR\tcondition\x12\x1c\n" +
 	"\tthreshold\x18\x02 \x01(\rR\tthreshold\x12\x1a\n" +
@@ -16846,7 +16878,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bseverity\x18\x04 \x01(\x0e2..dockwell.resource.v1alpha1.AlertRule.SeverityR\bseverity\x12\x1a\n" +
 	"\bchannels\x18\x05 \x03(\tR\bchannels\x12\x16\n" +
 	"\x06repeat\x18\x06 \x01(\tR\x06repeat\x12\x1a\n" +
-	"\bdisabled\x18\a \x01(\bR\bdisabled\"\x99\x04\n" +
+	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xbe\x04\n" +
 	"\tCondition\x12\x19\n" +
 	"\x15CONDITION_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16CONDITION_SERVICE_DOWN\x10\x01\x12 \n" +
@@ -16865,7 +16897,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x1eCONDITION_CATALOG_SOURCE_STUCK\x10\x1e\x12\x1e\n" +
 	"\x1aCONDITION_UPDATE_AVAILABLE\x10(\x12 \n" +
 	"\x1cCONDITION_DOMAIN_UNPUBLISHED\x102\x12\x1e\n" +
-	"\x1aCONDITION_DATABASE_REPLICA\x10<\"Q\n" +
+	"\x1aCONDITION_DATABASE_REPLICA\x10<\x12#\n" +
+	"\x1eCONDITION_DATABASE_UNREACHABLE\x10\xa8\x05\"Q\n" +
 	"\bSeverity\x12\x18\n" +
 	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10SEVERITY_WARNING\x10\x01\x12\x15\n" +
@@ -16931,7 +16964,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bcordoned\x18\xa4\x03 \x01(\bR\bcordoned\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xea\x05\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8e\x06\n" +
 	"\x04Link\x12&\n" +
 	"\x0ereplica_server\x18\xaf\x03 \x01(\tR\rreplicaServer\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x18\n" +
@@ -16956,7 +16989,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vsender_name\x18_ \x01(\tR\n" +
 	"senderName\x12\x1d\n" +
 	"\n" +
-	"custom_app\x18` \x01(\tR\tcustomApp\"h\n" +
+	"custom_app\x18` \x01(\tR\tcustomApp\x12\"\n" +
+	"\fprivate_name\x18\xa8\x05 \x01(\tR\vprivateName\"h\n" +
 	"\n" +
 	"LinkAccept\x12>\n" +
 	"\x06engine\x18\x01 \x01(\x0e2&.dockwell.resource.v1alpha1.LinkEngineR\x06engine\x12\x1a\n" +

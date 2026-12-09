@@ -24,6 +24,9 @@ interface Ask {
   moveTo: string;
   compromised: boolean;
   deleteCloudServer?: boolean;
+  // A compromised server's apps whose links keep the password they installed with
+  // get a new one too, which cuts them off until they're given it (ADR 0134).
+  rotateSetOnce?: boolean;
 }
 
 /** The words a removal's plan says above it, made where t is, as t can't go into a helper. */
@@ -31,6 +34,10 @@ interface SwitchWords {
   label: string;
   on: string;
   off: string;
+  // Rotate anyway, for a compromised server's set-once links.
+  rotate: string;
+  keep: string;
+  rotateAnyway: string;
 }
 
 /**
@@ -54,6 +61,7 @@ function removal(
         moveTo: ask.apps === AppsOnRemoval.MOVE ? ask.moveTo : "",
         compromised: ask.compromised,
         deleteCloudServer: ask.deleteCloudServer ?? false,
+        rotateSetOnce: ask.compromised && (ask.rotateSetOnce ?? false),
       }),
     choice: {
       label: words.label,
@@ -66,6 +74,19 @@ function removal(
         return removal(client, server, { ...ask, apps, compromised, deleteCloudServer }, words, onClose);
       },
     },
+    // Only where the plan names a link whose app keeps its password set once.
+    pick: ask.compromised
+      ? {
+          label: words.rotate,
+          value: ask.rotateSetOnce ? "rotate" : "keep",
+          options: [
+            { value: "keep", label: words.keep },
+            { value: "rotate", label: words.rotateAnyway },
+          ],
+          pick: (value) => removal(client, server, { ...ask, rotateSetOnce: value === "rotate" }, words, onClose),
+          moot: (plan) => !ask.rotateSetOnce && !(plan?.notes ?? []).some((n) => n.reason === "link_set_once"),
+        }
+      : undefined,
     onClose,
   };
 }
@@ -90,6 +111,9 @@ export function useRemoveServer(server: Server): { action: MenuAction | undefine
     label: t`It may be compromised`,
     on: t`Revoked now, with its keys, and no step on it`,
     off: t`Revoked once its steps have passed`,
+    rotate: t`Passwords an app keeps`,
+    keep: t`Keep them`,
+    rotateAnyway: t`Rotate anyway`,
   };
   // Once it's out of the fleet, its page has nothing to show.
   const closed = (change: Change | undefined) => {

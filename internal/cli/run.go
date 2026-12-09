@@ -592,6 +592,11 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		networks.Mesh = privateMesh
 		runtime.MeshBridge = privateMesh.DefaultBridge
 		runtime.MeshDNS = privateMesh.ConfigureDNS
+		// A service that reads a database on another server starts once its paths
+		// are held at both ends (ADR 0134).
+		runtime.MeshPortPaths = privateMesh.WaitPortPaths
+		// And once it passes its own check, it reaches each database (step 5).
+		runtime.MeshPortCheck = privateMesh.CheckPortPaths
 		monitor.Mesh = privateMesh.Block
 	}
 	daemon := &dockerdaemon.Driver{Client: client, Dir: filepath.Join(dir.Agent(), "docker-settings")}

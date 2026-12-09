@@ -81,6 +81,8 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		return s.catalogsStuck(ctx), nil
 	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
 		return s.databaseReplicas(ctx, r)
+	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
+		return s.unreached(), nil
 	case resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED:
 		return s.unpublished(ctx, r)
 	case resourcev1.AlertRule_CONDITION_UNSPECIFIED:
@@ -1118,4 +1120,44 @@ func slotWALHigh(row *ReplicaReading) bool {
 		return *row.RetainedWAL > 0
 	}
 	return *row.RetainedWAL >= limit*3/4 || row.SafeWAL != nil && *row.SafeWAL <= limit/4
+}
+
+// Unreached is an app on one server whose link to a database on another fails its
+// check, as the app's server's agent last said, with why, since when (ADR 0134).
+type Unreached struct {
+	// Link is the link's key, and App its app, by name and service ID.
+	Link, App, AppID string
+	// Server is the app's server, by ID and name, and Database the database, with
+	// its server's name.
+	Server, ServerName       string
+	Database, DatabaseServer string
+	// Problem says why, in words that follow the database's name, and Since when.
+	Problem string
+	Since   time.Time
+	// OK says the check passed, which resolves the alert.
+	OK bool
+}
+
+func (s *signals) unreached() []finding {
+	if s.e.Unreached == nil {
+		return nil
+	}
+	var out []finding
+	rows := s.e.Unreached()
+	for i := range rows {
+		u := &rows[i]
+		f := finding{
+			thing: "link:" + u.Link + ":" + u.Server, serverID: u.Server, subjectID: u.AppID, subjectName: u.App, verdict: fine,
+			path:  "/apps/" + u.AppID,
+			since: u.Since,
+		}
+		if !u.OK {
+			f.verdict = holds
+			f.title = fmt.Sprintf("%s on %s can't reach its database", u.App, u.ServerName)
+			f.detail = fmt.Sprintf("%s on %s: %s. Open the app's page to repair it.", u.Database, u.DatabaseServer, u.Problem)
+			f.facts.Server = u.ServerName
+		}
+		out = append(out, f)
+	}
+	return out
 }

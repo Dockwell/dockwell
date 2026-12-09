@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -47,6 +48,8 @@ func (m *Manager) loadFirewall(ctx context.Context, policy *agentv1.MeshDesired,
 	}
 	m.lastFirewall = script
 	m.buildDirty = false
+	// The readers' sets this load holds: the resolver answers them now.
+	m.publishPortNames()
 	// A failed read doesn't undo the load. Repair will check the rules again.
 	m.firewallHash, _ = m.firewallState(ctx)
 	return nil
@@ -82,7 +85,11 @@ func (m *Manager) firewallState(ctx context.Context) ([32]byte, error) {
 	if res.Code != 0 {
 		return [32]byte{}, hosttool.Fail("nft", res)
 	}
-	return sha256.Sum256(res.Out), nil
+	bind, err := m.portBindState(ctx)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(append(res.Out, bind...)), nil
 }
 
 func (m *Manager) stop(ctx context.Context, previousBlock string) error {
@@ -95,10 +102,12 @@ func (m *Manager) stop(ctx context.Context, previousBlock string) error {
 	err := linkErr
 	m.trialDrops = nil
 	m.lastFirewall, m.firewallHash = "", [32]byte{}
+	m.portPaths, m.portBind, m.portSets = nil, portBinding{}, nil
+	m.dns.ports.Store(nil)
 	m.loaded.Store(nil)
 	if transitErr := pauseTransit(); transitErr != nil {
 		err = errors.Join(err, transitErr)
-	} else if firewallErr := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n", false); firewallErr != nil {
+	} else if firewallErr := m.runNft(ctx, "table "+table+" {}\ndelete table "+table+"\n"+bindingTable(portBinding{}), false); firewallErr != nil {
 		err = errors.Join(err, firewallErr)
 	} else {
 		transitErr := m.releaseTransit(ctx)
@@ -141,10 +150,69 @@ func (m *Manager) Maintain(ctx context.Context) {
 	// while it stays unfinished (#1060's review, H1).
 	var resumed time.Time
 	m.resumeMoveIfDue(ctx, &resumed)
+	// Port paths follow Docker's events, read their bridges whole every 30 s and
+	// check each link every 60 s, as soon as their policy changes too (ADR 0134).
+	m.mu.Lock()
+	if m.portKick == nil {
+		m.portKick = make(chan struct{}, 1)
+	}
+	kick := m.portKick
+	m.mu.Unlock()
+	ask := m.askPorts
+	m.dns.portRead.Store(&ask)
+	go m.watchPorts(ctx)
+	// They run on a goroutine of their own, one at a time, so a slow read or a
+	// database that doesn't answer never holds repair, DNS upkeep or lease expiry
+	// (the review's M3). A kick while one runs runs again once it ends.
+	var portsRead, portsChecked time.Time
+	var portsBusy, portsAgain atomic.Bool
+	var portsRun func(read, check bool)
+	portsRun = func(read, check bool) {
+		defer func() {
+			portsBusy.Store(false)
+			if portsAgain.Swap(false) && ctx.Err() == nil {
+				if portsBusy.CompareAndSwap(false, true) {
+					go portsRun(true, true)
+				} else {
+					portsAgain.Store(true) // the run that took the slot takes it on
+				}
+			}
+		}()
+		if read {
+			m.readPorts(ctx, "")
+		}
+		if check {
+			m.checkPorts(ctx)
+		}
+	}
+	ports := func(now time.Time, kicked bool) {
+		read := kicked || now.Sub(portsRead) >= portReadEvery
+		check := kicked || now.Sub(portsChecked) >= portCheckEvery
+		if !read && !check {
+			return
+		}
+		if !portsBusy.CompareAndSwap(false, true) {
+			if kicked {
+				portsAgain.Store(true)
+			}
+			return
+		}
+		if read {
+			portsRead = now
+		}
+		if check {
+			portsChecked = now
+		}
+		go portsRun(read, check)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-kick:
+			if m.upkeep == nil {
+				ports(time.Now(), true)
+			}
 		case now := <-tick.C:
 			m.resumeMoveIfDue(ctx, &resumed)
 			if m.upkeep != nil {
@@ -152,6 +220,7 @@ func (m *Manager) Maintain(ctx context.Context) {
 				continue
 			}
 			m.repair(ctx)
+			ports(now, false)
 			if now.Sub(probed) >= probeInterval-repairInterval/2 {
 				probed = now
 				m.probeDNS(ctx)
@@ -277,12 +346,13 @@ func (m *Manager) expirePathLease(ctx context.Context, settled *agentv1.MeshDesi
 			sockets = *loaded
 		}
 		builds := m.activeBuildPaths()
-		script := firewall(settled, m.lastLocal, true, sockets, builds)
+		ports := m.portRulesFor(settled, m.lastLocal)
+		script := firewallWith(settled, m.lastLocal, true, sockets, builds, ports)
 		if err := m.loadFirewall(ctx, settled, script, m.dnsRules, sockets); err != nil {
 			if len(sockets.matches()) == 0 {
 				return err
 			}
-			if retry := m.loadFirewall(ctx, settled, firewall(settled, m.lastLocal, true, ingressSockets{}, builds), m.dnsRules, ingressSockets{}); retry != nil {
+			if retry := m.loadFirewall(ctx, settled, firewallWith(settled, m.lastLocal, true, ingressSockets{}, builds, ports), m.dnsRules, ingressSockets{}); retry != nil {
 				return errors.Join(err, retry)
 			}
 		}

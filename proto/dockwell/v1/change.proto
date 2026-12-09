@@ -1031,6 +1031,10 @@ message PlanRemoveServerRequest {
   string summary = 5;
   // Delete the Hetzner server and its local disks after evacuation.
   bool delete_cloud_server = 610;
+  // For a compromised server: give a new password to the users of links whose
+  // app keeps the password it installed with, too, which cuts that app off until
+  // it's given the new one (ADR 0134).
+  bool rotate_set_once = 680;
 }
 
 // PlanRemoveServerResponse carries the planned removal.
@@ -2550,6 +2554,10 @@ message PlanStep {
   // The agent's opaque evidence of the local timer and settings it reviewed.
   string update_schedule_evidence = 670;
   UpdateScheduleReview update_schedule = 671;
+  // The port paths, by key, of links to a database on another server that this
+  // step's service reads there: its agent makes the environment's bridge, and the
+  // service doesn't start until each path is held at both ends (ADR 0134).
+  repeated string port_paths = 680;
 }
 
 // UpdateScheduleReview records how to read the schedule's field changes.

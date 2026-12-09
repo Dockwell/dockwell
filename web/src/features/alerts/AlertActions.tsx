@@ -183,6 +183,19 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
     case Condition.DOMAIN_UNPUBLISHED:
       actions = [to("domains", "/domains", t`Open Domains`)];
       break;
+    case Condition.DATABASE_UNREACHABLE:
+      actions = [
+        <RouterButtonLink
+          key="app"
+          to="/apps/$serviceId"
+          params={{ serviceId: alert.subjectId }}
+          icon="arrow-up"
+          {...small}
+        >
+          <Trans>Open the app</Trans>
+        </RouterButtonLink>,
+      ];
+      break;
     case Condition.DATABASE_REPLICA:
       actions = [
         <RouterButtonLink

@@ -67,6 +67,15 @@ func needOptions(e *catalogv1.Entry, ways map[string][]catalog.Way) []*dockwellv
 				if w.UpgradeRelease > 0 {
 					o.UpgradeInstall, o.UpgradeRelease, o.UpgradeApp = c.ProjectID, w.UpgradeRelease, w.UpgradeApp
 				}
+				o.Reach = w.Reach
+				if len(o.Reach) == 0 && w.Why == "" && catalog.CarriesAcross(c.Engine) && c.Across != nil {
+					// How each other server the app could run on reaches it, which the
+					// sheet reads by Runs on, nearest first (ADR 0134).
+					o.Reach = c.Across(e.GetName(), nil, "").Reach
+					slices.SortStableFunc(o.Reach, func(a, b *dockwellv1.CatalogNeedReach) int {
+						return cmp.Compare(reachRank(a), reachRank(b))
+					})
+				}
 			}
 			out = append(out, o)
 		}
@@ -100,7 +109,7 @@ func (h *Handler) meetNeeds(ctx context.Context, s sourced, e *catalogv1.Entry, 
 	if err != nil {
 		return nil, nil, err
 	}
-	met, err := catalog.Meet(e, catalog.WithConnections(e, catalog.WaysWith(e, s.lookup(), candidates, ""), conns), asked, pinned)
+	met, err := catalog.Meet(e, catalog.WithConnections(e, catalog.WaysWith(e, s.lookup(), candidates, server), conns), asked, pinned)
 	if err != nil {
 		// A connection the install reads that the control plane can't open says so,
 		// rather than that the project can't use it.
@@ -260,4 +269,16 @@ func (h *Handler) keepEdited(ctx context.Context, environment string, pin *resou
 		}
 		return nil
 	})
+}
+
+// reachRank orders a database's servers on the sheet: those that reach it, nearest
+// first, a round trip not measured yet after, and those that can't last.
+func reachRank(r *dockwellv1.CatalogNeedReach) uint64 {
+	switch {
+	case r.GetBlock() != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED:
+		return 1 << 40
+	case r.GetRttMicros() == 0:
+		return 1 << 33
+	}
+	return uint64(r.GetRttMicros())
 }

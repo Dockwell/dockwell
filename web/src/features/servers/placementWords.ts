@@ -79,6 +79,25 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
           return t`runs a replica`;
         case "may_take":
           return t`may take one`;
+        case "no_path": {
+          // A database the service reads runs there, out of reach (ADR 0134).
+          const server = a[0] ?? "";
+          return t`no private path to ${server}`;
+        }
+        case "beside": {
+          // Only the database's own server reaches it from another environment.
+          const [database = "", engine = ""] = a;
+          return t`away from ${database}, a ${engine} in another environment, which only its own server reaches`;
+        }
+        case "beside_unknown": {
+          const [database = "", server = ""] = a;
+          return t`away from ${database}, whose address ${server} hasn't reported yet`;
+        }
+        case "old_agent": {
+          // An agent on one end predates port paths, so the link can't cross (the review's H4).
+          const [database = "", server = ""] = a;
+          return t`away from ${database}, and the agent on ${server} can't keep a port path`;
+        }
       }
       return r.reason;
     },

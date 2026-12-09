@@ -23,6 +23,7 @@ import {
   Engine,
   EntrySchema,
   EventKind,
+  LinkReachProblem,
   type ListBackupsRequest,
   PlanNoteSchema,
   type ProposeChangeRequest,
@@ -2303,6 +2304,45 @@ describe("how a database is backed up (#793)", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Copy connection string" }));
     expect(await screen.findByText("Connection string wasn't copied")).toBeInTheDocument();
     expect(writeText).not.toHaveBeenCalled();
+  });
+
+  // An app on another server says where it runs, as a link to that server, and how it reaches this
+  // database (ADR 0134, the review's L6).
+  it("names each app server that reaches a database across servers as a link", async () => {
+    const db = aDatabase({
+      readings: [
+        {
+          serverId: SERVER,
+          serverName: "hz-1",
+          container: "default-db-1",
+          version: "17.2",
+          user: "postgres",
+          databases: [
+            {
+              name: "blog",
+              owner: "blog",
+              linkedBy: ["blog"],
+              linked: [
+                {
+                  app: "blog",
+                  environmentId: "env_shop",
+                  link: "db",
+                  reach: [
+                    { serverId: "srv_web1", server: "web-1", rttMicros: 800 },
+                    { serverId: "srv_web2", server: "web-2", problem: LinkReachProblem.NO_PATH },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    renderAt("/databases/svc_db/databases", api([db]));
+    const table = await screen.findByRole("table", { name: "Databases in db" });
+    expect(table).toHaveTextContent("blog · on web-1, 0.8 ms · on web-2, can't reach it");
+    expect(within(table).getByRole("link", { name: "web-1" })).toHaveAttribute("href", "/servers/srv_web1");
+    expect(within(table).getByRole("link", { name: "web-2" })).toHaveAttribute("href", "/servers/srv_web2");
   });
 
   it("shows the Databases tab with size, owner, connections, New database and Delete", async () => {

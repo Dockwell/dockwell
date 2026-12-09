@@ -6,6 +6,7 @@ import {
   ChangeSchema,
   ChangeState,
   Connection,
+  LinkReachProblem,
   PlanAction,
   type WatchChangeResponse,
   type WatchServersResponse,
@@ -15,8 +16,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
+import { anApp } from "../../test/apps";
 import { openHowItWorks } from "../../test/changes";
-import { feed, onPhone, renderWithApi } from "../../test/render";
+import { feed, onPhone, renderAt, renderWithApi } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { MeshCard } from "./MeshCard";
@@ -976,4 +978,148 @@ it("says a server down or waiting for its agent so in its row, as the server lis
   expect(within(down).getByText("Down")).toBeVisible();
   expect(down.querySelector(".dw-tone-critical")).not.toBeNull();
   expect(down).not.toHaveTextContent("No network report yet");
+});
+
+// The private network card lists each port path a link across servers opens, once,
+// from its app's server, and each peer's round trip (ADR 0134).
+describe("database paths", () => {
+  it("lists each path with its app, database, port and last check, and each peer's round trip", async () => {
+    const path = {
+      app: "blog",
+      appProject: "shop",
+      appEnvironment: "production",
+      appServerId: "srv_north",
+      appServer: "North",
+      database: "shared-db",
+      databaseProject: "data",
+      databaseEnvironment: "production",
+      databaseServerId: "srv_south",
+      databaseServer: "South",
+      port: 5432,
+      readers: 1,
+      rttMicros: 800,
+      link: "db",
+    };
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_north", name: "North" })),
+      changed(aServer({ id: "srv_south", name: "South" })),
+      snapshotComplete,
+    );
+    const mesh = () =>
+      fleet(0, [
+        {
+          serverId: "srv_north",
+          name: "North",
+          state: "running",
+          address: "10.111.255.10",
+          peers: [{ serverId: "srv_south", name: "South", running: true, rttMicros: 1200 }],
+          portPaths: [path],
+        },
+        {
+          serverId: "srv_south",
+          name: "South",
+          state: "running",
+          address: "10.111.255.11",
+          peers: [{ serverId: "srv_north", name: "North", running: true }],
+          portPaths: [path, { ...path, appServerId: "srv_third", appServer: "Third", rttMicros: 0, problem: 2 }],
+        },
+      ]);
+    renderAt("/servers", { servers: { watchServers: watch.stream, getServerMesh: mesh } });
+    await card();
+    const paths = (await screen.findByText("Database paths")).closest("details") as HTMLElement;
+    const rows = within(paths).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent(
+      "blog in shop / production on North reaches shared-db in data / production on South, port 5432 · 0.8 ms",
+    );
+    expect(within(rows[0] as HTMLElement).getByRole("link", { name: "North" })).toHaveAttribute(
+      "href",
+      "/servers/srv_north",
+    );
+    expect(rows[1]).toHaveTextContent(
+      "blog in shop / production on Third reaches shared-db in data / production on South, port 5432 · No working path",
+    );
+    const row = await pairRow("North", "South");
+    await userEvent.setup().click(within(row).getByRole("button", { name: "North and South" }));
+    const facts = row.querySelector("dl") as HTMLElement;
+    expect(within(facts).getByText("Round trip").nextElementSibling).toHaveTextContent("1.2 ms");
+  });
+
+  // Each problem carries the action ADR 0134's table gives it, one step away (the review's L6).
+  it("puts each problem's action beside it", async () => {
+    const path = {
+      app: "blog",
+      appProject: "shop",
+      appEnvironment: "production",
+      appServerId: "srv_north",
+      appServer: "North",
+      database: "shared-db",
+      databaseProject: "data",
+      databaseEnvironment: "staging",
+      databaseServerId: "srv_south",
+      databaseServer: "South",
+      databaseId: "svc_shared-db",
+      appId: "svc_blog",
+      port: 5432,
+      link: "db",
+    };
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_north", name: "North" })),
+      changed(aServer({ id: "srv_south", name: "South" })),
+      snapshotComplete,
+    );
+    const at = (appServerId: string, appServer: string, problem: LinkReachProblem) => ({
+      ...path,
+      appServerId,
+      appServer,
+      problem,
+      link: `db-${appServer}`,
+    });
+    const mesh = () =>
+      fleet(0, [
+        {
+          serverId: "srv_north",
+          name: "North",
+          state: "running",
+          address: "10.111.255.10",
+          peers: [{ serverId: "srv_south", name: "South", running: true }],
+          portPaths: [
+            at("srv_a", "A", LinkReachProblem.NOT_ANSWERED),
+            at("srv_b", "B", LinkReachProblem.REFUSED),
+            at("srv_c", "C", LinkReachProblem.ADDRESS_TAKEN),
+            at("srv_d", "D", LinkReachProblem.AGENT_OUTDATED),
+            at("srv_e", "E", LinkReachProblem.UNREADABLE),
+          ],
+        },
+      ]);
+    renderAt("/servers", {
+      servers: { watchServers: watch.stream, getServerMesh: mesh },
+      services: { listServices: () => ({ services: [anApp("shared-db", "postgres:17")] }) },
+    });
+    await card();
+    const paths = (await screen.findByText("Database paths")).closest("details") as HTMLElement;
+    const row = (server: string) =>
+      within(paths)
+        .getAllByRole("listitem")
+        .find((r) => r.textContent?.includes(`on ${server} reaches`)) as HTMLElement;
+    expect(row("A")).toHaveTextContent("shared-db in data / staging on South");
+    expect(await within(row("A")).findByRole("button", { name: "Start shared-db" })).toBeEnabled();
+    expect(within(row("B")).getByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute(
+      "href",
+      "/apps/svc_shared-db/logs",
+    );
+    expect(within(row("C")).getByRole("button", { name: "Redeploy shared-db" })).toBeVisible();
+    expect(within(row("D")).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("/fleet-actions"),
+    );
+    expect(row("E")).toHaveTextContent("Dockwell can't read its link");
+    expect(within(row("E")).getByRole("link", { name: "Open blog" })).toHaveAttribute("href", "/apps/svc_blog");
+    // Each action sits in a span of its own, which takes a line of its own on a phone (the re-check's R4).
+    for (const server of ["A", "B", "C", "D", "E"]) {
+      expect(row(server).querySelector(".mesh-port-action")).not.toBeNull();
+    }
+  });
 });

@@ -145,8 +145,83 @@ func TestFleetMoveReviewsLinkedAppEndpointAndRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got[target.Name] != "10.112.16.62" || got[address.Name] != "10.112.16.62:5432" {
+		// A link that held the need's name takes the database's private name, which
+		// a later move keeps (ADR 0134).
+		name := x.service.Name + ".production.dockwell.internal"
+		if got[target.Name] != name || got[address.Name] != name+":5432" {
 			t.Fatalf("endpoint edits: %v", got)
+		}
+		err = e.db.View(t.Context(), func(tx *store.Tx) error {
+			r, err := tx.GetResource(t.Context(), string(link.Kind), env, "db")
+			if err != nil {
+				return err
+			}
+			m, err := e.decode(t.Context(), tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			if l, ok := m.(*spec.Link); !ok || l.GetPrivateName() != name {
+				t.Fatalf("the link holds %v", m)
+			}
+			// A second move keeps the name, and restarts nothing for it.
+			edits, notes, err := RepointServiceLinks(t.Context(), tx, x.service, "10.112.16.62", "10.112.32.7", 0, "", e.decode)
+			if err != nil || len(edits) != 0 || len(notes) != 0 {
+				t.Fatalf("a link with its private name was repointed: %v %v %v", edits, notes, err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A move or promotion repoints only the name that fills a URL's host, not a user or
+// database name that holds the service's name too, as an imported app's postgres
+// does (the re-check's R3, the third check's C4).
+func TestARepointChangesOnlyAURLsHost(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, db := setup(t, b, "srv_A", "srv_B")
+		e.kinds = e.kinds.With(link.Type{})
+		e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+		env := production(t, db)
+		value := func(name, v string) Edit {
+			return Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: name}, Spec: &spec.Variable{Value: v}}
+		}
+		web := app(env, "nginx:1.27", "srv_A")
+		web.Spec.(*spec.Service).Variables = map[string]string{"DATABASE_URL": "DB_URL"}
+		apply(t, e, propose(t, e, "Run postgres and web, linked by a URL", named("postgres", env, "postgres:17", "srv_A"), web,
+			value("DB_HOST", "postgres"), value("DB_USER", "postgres"), value("DB_NAME", "postgres"),
+			Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_URL"}, Spec: &spec.Variable{From: &spec.ValueFrom{
+				Source: &spec.ValueFrom_Template{Template: &spec.ValueTemplate{
+					Text:  "postgres://${DB_USER}@${DB_HOST}:5432/${DB_NAME}",
+					Names: []*spec.TemplateName{{Name: "DB_USER"}, {Name: "DB_HOST"}, {Name: "DB_NAME"}},
+				}},
+			}}},
+			Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &spec.Link{
+				Label: "Database", Service: "postgres", Engine: spec.LinkEngine_LINK_ENGINE_POSTGRESQL,
+				Accepts: []*spec.LinkAccept{{Engine: spec.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+				Sets:    []*spec.LinkSet{{Name: "DB_URL", Part: spec.LinkPart_LINK_PART_URL, Template: "postgres://{user}@{host}:5432/{database}"}},
+			}},
+		))
+		err := db.View(t.Context(), func(tx *store.Tx) error {
+			edits, _, err := RepointServiceLinks(t.Context(), tx, resource.Ref{Kind: service.Kind, Scope: env, Name: "postgres"}, "", "", 0, "", e.decode)
+			if err != nil {
+				return err
+			}
+			got := map[string]string{}
+			for _, ed := range edits {
+				if v, ok := ed.Spec.(*spec.Variable); ok && ed.Ref.Kind == variable.VariableKind {
+					got[ed.Ref.Name] = v.GetValue()
+				}
+			}
+			if got["DB_HOST"] != "postgres.production.dockwell.internal" || len(got) != 1 {
+				t.Errorf("the repoint writes %v", got)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 }

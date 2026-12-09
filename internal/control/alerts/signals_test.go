@@ -244,3 +244,24 @@ func TestReplicaFenceAlertResolvesWithTheReasonWhenServerLosesAccess(t *testing.
 		}
 	})
 }
+
+// An app on one server that can't reach its database on another holds, naming the
+// app, its server, the database's server and the problem, with Open the app; one
+// whose check passes again resolves it (ADR 0134).
+func TestAnAppThatCantReachItsDatabase(t *testing.T) {
+	rows := []Unreached{{
+		Link: "env_APP/db", App: "blog", AppID: "svc_blog", Server: "srv_web", ServerName: "web-1",
+		Database: "shared-db", DatabaseServer: "vps-2", Problem: "web-1 has no working path to vps-2",
+	}}
+	s := &signals{e: &Evaluator{Unreached: func() []Unreached { return rows }}}
+	found := s.unreached()
+	if len(found) != 1 || found[0].verdict != holds || found[0].title != "blog on web-1 can't reach its database" ||
+		found[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. Open the app's page to repair it." ||
+		found[0].subjectID != "svc_blog" || found[0].serverID != "srv_web" {
+		t.Fatalf("a failing link: %+v", found)
+	}
+	rows[0].OK = true
+	if f := s.unreached(); len(f) != 1 || f[0].verdict != fine || f[0].thing != found[0].thing {
+		t.Fatalf("a link that answers again: %+v", f)
+	}
+}

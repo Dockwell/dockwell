@@ -80,6 +80,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/identity"
 	"github.com/dockwell/dockwell/internal/control/images"
 	"github.com/dockwell/dockwell/internal/control/importapi"
+	"github.com/dockwell/dockwell/internal/control/linkpaths"
 	logapi "github.com/dockwell/dockwell/internal/control/logs"
 	"github.com/dockwell/dockwell/internal/control/members"
 	meshcontrol "github.com/dockwell/dockwell/internal/control/mesh"
@@ -484,6 +485,46 @@ func New(cfg Config) (*Server, error) {
 			cfg.mesh.Discovery(cfg.Agents)
 			cfg.Changes.SetMeshDNSDrain(cfg.mesh.DrainDNS)
 			cfg.Changes.SetMeshPeerPath(cfg.mesh.HasPeerPath)
+			// Where a database serves on its bridge, to pin it as a link across
+			// environments first parts from it (ADR 0134).
+			// Whether a server's agent keeps port paths, as its hello said; one away
+			// says nothing, and the private network's own checks cover it.
+			cfg.Changes.SetPortPathSupport(func(server string) bool {
+				if cfg.Agents == nil {
+					return true
+				}
+				s, ok := cfg.Agents.Session(server)
+				return !ok || s.PortPaths()
+			})
+			cfg.Changes.SetMeshAddress(func(server, env, service string) string {
+				if o := cfg.mesh.Observed(server, env, service); o.GetServing() {
+					return o.GetAddress()
+				}
+				return ""
+			})
+		}
+		if cfg.Secrets != nil {
+			// Port paths of links whose database runs on another server (ADR 0134).
+			db, decoder, agents := cfg.Store, cfg.Secrets, cfg.Agents
+			cfg.mesh.SetPortPaths(func(ctx context.Context) (links []linkpaths.Link, unreadable []string, err error) {
+				err = db.View(ctx, func(tx *store.Tx) error {
+					var skipped []linkpaths.Skipped
+					links, skipped, err = linkpaths.Links(ctx, tx, decoder)
+					for _, s := range skipped {
+						unreadable = append(unreadable, s.Key)
+						cfg.Logger.WarnContext(ctx, "can't read a link across servers, so its path closes until it reads again. Check the link on its app's page", "error", s.Err)
+					}
+					return err
+				})
+				return links, unreadable, err
+			}, func(server string) bool {
+				// An agent away says nothing of itself: its path stays as it was sent.
+				if agents == nil {
+					return true
+				}
+				s, ok := agents.Session(server)
+				return !ok || s.PortPaths()
+			})
 		}
 	}
 	// Fleet routes: each ingress server's replicas on the others, and their DNS
@@ -1196,7 +1237,12 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		})
 		if cfg.mesh != nil {
 			dbs.ReplicasWith(cfg.Changes, cfg.mesh.Status)
+			dbs.ReachWith(cfg.mesh.ReachByLink)
+			dbs.PortPathsWith(databases.PortPathMesh{RTT: cfg.mesh.RTT, Observed: cfg.mesh.Observed, Keeps: cfg.Agents.KeepsPortPaths})
 			(*alertsOut).Replicas = dbs.ReplicaReadings
+			if cfg.Fleet != nil {
+				(*alertsOut).Unreached = unreachedLinks(cfg.mesh, cfg.Fleet)
+			}
 			*replicaJobs = dbs.RunReplicaJobs
 		}
 		cfg.Changes.FeaturesFrom(dbs.LastFeatures)

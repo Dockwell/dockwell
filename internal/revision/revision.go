@@ -165,6 +165,12 @@ type Engine struct {
 	meshDNSDrain  func(context.Context, resource.Ref, string) (func(bool), error)
 	meshPeerPath  func(string, string) bool
 	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh, bool) error
+	// meshAddress is a service's address on its environment's bridge on a server,
+	// as that server's agent reports it serving there, or "" (ADR 0134).
+	meshAddress func(server, env, service string) string
+	// keepsPortPaths says a server's agent keeps port paths (Hello.port_paths, ADR
+	// 0134); nil reads as every agent does.
+	keepsPortPaths func(server string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -1174,6 +1180,17 @@ type item struct {
 	// them (ADR 0118), and movedTo the servers a route followed its replica to.
 	scheduled *scheduler.Result
 	movedTo   []string
+	// apart says why a link this change gives its database's private name takes
+	// it: a reader the change puts on a server its database doesn't run on (ADR
+	// 0134).
+	apart *linkApart
+	// together says why a link network joins the change: a reader it puts beside
+	// its database (ADR 0134).
+	together *linkTogether
+	// networksOn are, for a service that names a network not placed on each of its
+	// servers, the networks it joins on each: a link network stays on its
+	// database's server (ADR 0134). Nil joins every one everywhere.
+	networksOn map[string][]string
 	// deferred are servers a deletion takes the service off beyond its latest
 	// placement, as a drain that waits on them left it running there (ADR 0118).
 	deferred []string
@@ -1266,7 +1283,7 @@ func (it item) runsOn(server string) bool {
 // placed, and nothing elsewhere.
 func (it item) desiredOn(server string) proto.Message {
 	if slices.Contains(it.servers, server) {
-		return it.spec
+		return it.joinsOn(it.spec, server)
 	}
 	return nil
 }
@@ -1274,9 +1291,24 @@ func (it item) desiredOn(server string) proto.Message {
 // currentOn is what the latest revision has on a server.
 func (it item) currentOn(server string) proto.Message {
 	if slices.Contains(it.placed, server) {
-		return it.current
+		return it.joinsOn(it.current, server)
 	}
 	return nil
+}
+
+// joinsOn is a service's spec as it runs on a server, joining only the networks
+// of its environment that are placed there: a link network stays on its
+// database's server, and a reader elsewhere reaches it through a port path (ADR
+// 0134).
+func (it item) joinsOn(spec proto.Message, server string) proto.Message {
+	keep, ok := it.networksOn[server]
+	svc, isService := spec.(*resourcev1.Service)
+	if !ok || !isService || svc.GetApp() == nil {
+		return spec
+	}
+	shaped := proto.CloneOf(svc)
+	shaped.GetApp().Networks = slices.DeleteFunc(shaped.GetApp().Networks, func(n string) bool { return !slices.Contains(keep, n) })
+	return shaped
 }
 
 // Propose plans a proposal and records it as a planned change, ready to
@@ -2299,6 +2331,7 @@ func othersThan(edits []Edit, i int) []resource.Ref {
 // it, gives new resources their IDs, and checks the edits as a whole. With
 // rotate, an edit that sets a secret's value rotates it.
 func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
+	ctx = withProposedLinks(ctx, edits)
 	// Where the scheduler needs to know what a service keeps on its servers and
 	// nobody has read it, it's read here, outside the transaction, through those
 	// servers, and the items are read again (ADR 0118).
@@ -2457,6 +2490,8 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 			if it.servers, err = e.place(ctx, tx, it, want); err != nil {
 				return err
 			}
+			// What a removal lets go of, as withTiesGoing reads it.
+			it.forget = ed.Forget
 			items = append(items, it)
 		}
 		var err error
@@ -2481,6 +2516,12 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 		if items, err = e.withRoutesFollowing(ctx, tx, items, seen); err != nil {
 			return err
 		}
+		if items, err = e.withLinksApart(ctx, tx, items, seen); err != nil {
+			return err
+		}
+		if items, err = e.withLinksTogether(ctx, tx, items, seen); err != nil {
+			return err
+		}
 		if items, err = e.withRoutesSigningIn(ctx, tx, items, seen); err != nil {
 			return err
 		}
@@ -2500,6 +2541,9 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 			}
 		}
 		items = e.orderByReference(items)
+		if err := e.networksPlaced(ctx, tx, items); err != nil {
+			return err
+		}
 		return e.check(ctx, tx, items)
 	})
 	if err != nil {
@@ -3420,6 +3464,22 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		return nil, err
 	}
 	lossNotes = append(lossNotes, ufwNotes...)
+	// What each service's steps wait for before it starts: the port paths of links
+	// to a database on another server it reads there (ADR 0134).
+	var portPaths map[resource.Ref]map[string][]string
+	if slices.ContainsFunc(items, func(it item) bool { return it.ref.Kind == serviceKind && len(it.servers) > 0 }) {
+		if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
+			portPaths, err = e.portPathKeys(ctx, tx, items)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
+	waits, err := e.portPathNotes(ctx, portPaths)
+	if err != nil {
+		return nil, err
+	}
+	lossNotes = append(lossNotes, waits...)
 	for i := range ufwNotes {
 		note := &ufwNotes[i]
 		if note.Reason != "ufw_restore" {
@@ -3973,6 +4033,11 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				fmt.Fprintf(fp, "  automatic update schedule %s\n", s.UpdateScheduleEvidence)
 			}
 			s.HostAccess = gained
+			if s.Action == resource.ActionCreate || s.Action == resource.ActionReplace {
+				if s.PortPaths = portPaths[s.Ref][server]; len(s.PortPaths) > 0 {
+					fmt.Fprintf(fp, "  port paths %v\n", s.PortPaths)
+				}
+			}
 			sp.Steps = append(sp.Steps, *s)
 			sp.Downtime += s.Downtime
 			sp.UntilHealthy += max(s.Downtime, s.UntilHealthy)
@@ -7318,6 +7383,10 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.dockerStorageGuard = dockerStorageGuardIn(asked, ref)
 		items = append(items, it)
 	}
+	// Where each service joins its networks, as the plan had it (ADR 0134).
+	if err := e.networksPlaced(ctx, tx, items); err != nil {
+		return nil, err
+	}
 	if err := e.checkPlanned(ctx, tx, c, items); err != nil {
 		return nil, err
 	}
@@ -7804,6 +7873,20 @@ func (e *Engine) SetMeshDNSDrain(drain func(context.Context, resource.Ref, strin
 
 // SetMeshPeerPath supplies applied mesh paths, including those carried by a relay.
 func (e *Engine) SetMeshPeerPath(path func(string, string) bool) { e.meshPeerPath = path }
+
+// SetMeshAddress has the engine read where a database serves on its server's
+// bridge, to pin it as a link across environments first parts from it (ADR 0134).
+func (e *Engine) SetMeshAddress(fn func(server, env, service string) string) { e.meshAddress = fn }
+
+// SetPortPathSupport has the engine ask whether a server's agent keeps port paths,
+// so it places no reader of a link across servers where a path can't be kept
+// (ADR 0134).
+func (e *Engine) SetPortPathSupport(fn func(server string) bool) { e.keepsPortPaths = fn }
+
+// keepsPaths says a server's agent keeps port paths.
+func (e *Engine) keepsPaths(server string) bool {
+	return e.keepsPortPaths == nil || e.keepsPortPaths(server)
+}
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.
 func (e *Engine) OnBackup(fn func(context.Context, BackupStep)) { e.onBackup = fn }

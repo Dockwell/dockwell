@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/linkpaths"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// Port paths (ADR 0134): each link whose database runs on another server than
+// its app, in another environment, is the database's one port open to the link's
+// readers, derived here from links and placements on each distribution, as
+// fleet ingress's paths are from routes. Each agent keeps its paths with its
+// policy, so they hold while the control plane is away.
+
+// PortLinks reads the links across environments, and names by key each that
+// couldn't be read.
+type PortLinks func(ctx context.Context) (links []linkpaths.Link, unreadable []string, err error)
+
+// PortSupport says whether a server's agent keeps port paths (Hello.port_paths).
+type PortSupport func(server string) bool
+
+// SetPortPaths has every server's policy carry the port paths of links across
+// servers that links reads, where supports says both agents keep them. Wake
+// sends them.
+func (m *Manager) SetPortPaths(links PortLinks, supports PortSupport) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.portLinks, m.portSupport = links, supports
+}
+
+// readPortLinks reads the links across environments for this distribution, and
+// where their readers are placed.
+func (m *Manager) readPortLinks(ctx context.Context, s *snapshot) error {
+	m.mu.Lock()
+	read := m.portLinks
+	m.mu.Unlock()
+	if read == nil {
+		return nil
+	}
+	links, unreadable, err := read(ctx)
+	if err != nil {
+		return err
+	}
+	// A link that can't be read opens no path, but keeps its reach row, from when
+	// it last read, so its card row and its alert say why its path closed (the
+	// re-check's R6): from this control plane's last read, or, after a restart,
+	// from the store (the third check's C5).
+	var kept map[string]linkpaths.Link
+	if len(unreadable) > 0 {
+		kept = m.keptPortLinks(ctx)
+	}
+	m.mu.Lock()
+	for _, key := range unreadable {
+		last, ok := kept[key]
+		if i := slices.IndexFunc(m.lastPortLinks, func(l linkpaths.Link) bool { return l.Key == key }); i >= 0 {
+			last, ok = m.lastPortLinks[i], true
+		}
+		if ok {
+			last.Unreadable = true
+			links = append(links, last)
+		}
+	}
+	m.mu.Unlock()
+	s.portLinks, s.pathScopes = links, map[string]map[string]bool{}
+	for i := range links {
+		l := &links[i]
+		if !l.Carried() {
+			continue
+		}
+		for _, server := range l.AppServers {
+			if s.pathScopes[server] == nil {
+				s.pathScopes[server] = map[string]bool{}
+			}
+			s.pathScopes[server][l.AppEnvironment] = true
+		}
+	}
+	return nil
+}
+
+// advertisable are the environments whose bridges a server may advertise: those
+// with a live deployment there (ADR 0117), and the app end of a port path being
+// deployed there, whose service makes its bridge and waits for its path before
+// it starts (ADR 0134).
+func (s snapshot) advertisable(server string) map[string]bool {
+	if len(s.pathScopes[server]) == 0 {
+		return s.scopes[server]
+	}
+	out := maps.Clone(s.scopes[server])
+	if out == nil {
+		out = map[string]bool{}
+	}
+	for env := range s.pathScopes[server] {
+		if s.placed[server][env] {
+			out[env] = true
+		}
+	}
+	return out
+}
+
+// collectPortPaths derives each server's port paths for this distribution, from
+// the links readPortLinks read, or says why they couldn't be read.
+func (m *Manager) collectPortPaths(ctx context.Context, s *snapshot, readErr error) error {
+	if readErr != nil {
+		return readErr
+	}
+	m.mu.Lock()
+	read := m.portLinks
+	m.mu.Unlock()
+	if read == nil {
+		return nil
+	}
+	links := s.portLinks
+	s.portPaths = m.databaseEndFirst(m.keptByBoth(linkpaths.Paths(links, s.networks)))
+	m.mu.Lock()
+	m.lastPortLinks = links
+	m.mu.Unlock()
+	m.keepPortLinks(ctx, links)
+	return nil
+}
+
+// portLinksSetting keeps the links last read, without their values: names,
+// servers and port, which a link's reach row needs after a restart (C5).
+const portLinksSetting = "mesh.port_links"
+
+// keepPortLinks writes the links read to the store, when they changed.
+func (m *Manager) keepPortLinks(ctx context.Context, links []linkpaths.Link) {
+	if m.db == nil {
+		return
+	}
+	raw, err := json.Marshal(links)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(raw)
+	m.mu.Lock()
+	same := sum == m.keptSum
+	m.mu.Unlock()
+	if same {
+		return
+	}
+	if err := m.db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, portLinksSetting, raw) }); err != nil {
+		if m.log != nil {
+			m.log.WarnContext(ctx, "can't keep the links across servers for a restart; a link that can't be read then has no row until it reads again", "error", err)
+		}
+		return
+	}
+	m.mu.Lock()
+	m.keptSum = sum
+	m.mu.Unlock()
+}
+
+// keptPortLinks are the links the store kept, by key, read once after a start.
+func (m *Manager) keptPortLinks(ctx context.Context) map[string]linkpaths.Link {
+	m.mu.Lock()
+	read, kept := m.keptRead, m.keptLinks
+	m.mu.Unlock()
+	if read || m.db == nil {
+		return kept
+	}
+	var links []linkpaths.Link
+	_ = m.db.View(ctx, func(tx *store.Tx) error {
+		raw, err := tx.GetSetting(ctx, portLinksSetting)
+		if err == nil {
+			_ = json.Unmarshal(raw, &links)
+		}
+		return nil
+	})
+	kept = make(map[string]linkpaths.Link, len(links))
+	for i := range links {
+		kept[links[i].Key] = links[i]
+	}
+	m.mu.Lock()
+	m.keptRead, m.keptLinks = true, kept
+	m.mu.Unlock()
+	return kept
+}
+
+// keptByBoth are the paths whose two agents keep port paths: one an agent can't
+// keep goes to neither end (the review's H4).
+func (m *Manager) keptByBoth(paths map[string][]*agentv1.MeshPortPath) map[string][]*agentv1.MeshPortPath {
+	m.mu.Lock()
+	supports := m.portSupport
+	m.mu.Unlock()
+	if supports == nil {
+		return paths
+	}
+	out := map[string][]*agentv1.MeshPortPath{}
+	for server, list := range paths {
+		for _, p := range list {
+			if supports(p.GetAppServer()) && supports(p.GetDatabaseServer()) {
+				out[server] = append(out[server], p)
+			}
+		}
+	}
+	return out
+}
+
+// databaseEndFirst holds each path back from its app's server until the
+// database's agent reports a policy that holds it, so a path the app's server
+// holds is held at both ends, and a service there that waits for it starts only
+// then (ADR 0134). A path the app's server was sent already stays, as the
+// database's server going away mustn't close it.
+func (m *Manager) databaseEndFirst(paths map[string][]*agentv1.MeshPortPath) map[string][]*agentv1.MeshPortPath {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// The same path, whole: a new pin or app subnet is another path, which the
+	// database's end holds first (the review's L3).
+	holds := func(d *agentv1.MeshDesired, p *agentv1.MeshPortPath) bool {
+		return slices.ContainsFunc(d.GetPortPaths(), func(q *agentv1.MeshPortPath) bool { return proto.Equal(q, p) })
+	}
+	// What the app's agent reports holding counts too, as after the control
+	// plane restarts, before the database's agent is heard (the review's M1).
+	reported := func(server string, p *agentv1.MeshPortPath) bool {
+		return slices.ContainsFunc(m.reports[server].GetPortPaths(), func(st *agentv1.MeshPortPathState) bool { return st.GetKey() == p.GetKey() })
+	}
+	out := map[string][]*agentv1.MeshPortPath{}
+	for server, list := range paths {
+		for _, p := range list {
+			if p.GetAppServer() == server {
+				db, app := m.streams[p.GetDatabaseServer()], m.streams[server]
+				fresh := app == nil || app.last == nil
+				held := db != nil && holds(db.applied, p) || app != nil && (holds(app.last, p) || holds(app.applied, p)) || fresh && reported(server, p)
+				if !held {
+					continue
+				}
+			}
+			out[server] = append(out[server], p)
+		}
+	}
+	return out
+}
+
+// rememberRTT keeps the round trip of each peer's last echo that came back, as a
+// report that samples no echoes says nothing of them. Under mu.
+func (m *Manager) rememberRTT(server string, report *agentv1.MeshReport) {
+	if len(report.GetPeers()) == 0 {
+		return
+	}
+	if m.rtts == nil {
+		m.rtts = map[string]map[string]uint32{}
+	}
+	if m.rtts[server] == nil {
+		m.rtts[server] = map[string]uint32{}
+	}
+	for _, p := range report.GetPeers() {
+		if p.GetRttMicros() > 0 {
+			m.rtts[server][p.GetServerId()] = p.GetRttMicros()
+		} else if !p.GetProbePassed() {
+			delete(m.rtts[server], p.GetServerId())
+		}
+	}
+}
+
+// RTT is the round trip between two servers' agents, as the first last measured
+// it, in microseconds, and false before one is.
+func (m *Manager) RTT(from, to string) (uint32, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rtt, ok := m.rtts[from][to]
+	if !ok {
+		rtt, ok = m.rtts[to][from]
+	}
+	return rtt, ok
+}
+
+// Reach is how one of a link's app servers reaches its database now.
+type Reach struct {
+	Link                   linkpaths.Link
+	AppServer, DBServer    string
+	RTTMicros              uint32
+	Problem                v1.LinkReachProblem
+	Since                  time.Time
+	Readers                uint32
+	Checked, AgentOutdated bool
+}
+
+// LinkReach is how each app server of each link across servers reaches its
+// database, as both agents last reported: the app's end's check, and the
+// database's end's binding, which says first why the path admits nothing.
+func (m *Manager) LinkReach() []Reach {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Reach
+	for k := range m.lastPortLinks {
+		l := &m.lastPortLinks[k]
+		if !l.Across() {
+			continue
+		}
+		db := l.DatabaseServers[0]
+		dbState := portState(m.reports[db], l.Key)
+		for _, server := range l.AppServers {
+			if server == db {
+				continue
+			}
+			r := Reach{Link: *l, AppServer: server, DBServer: db}
+			app := portState(m.reports[server], l.Key)
+			switch {
+			case l.Unreadable:
+				r.Problem, r.Checked = v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE, true
+			case m.portSupport != nil && (!m.portSupport(server) || !m.portSupport(db)):
+				r.Problem, r.AgentOutdated = v1.LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED, true
+			case dbState != nil && !dbState.GetOk() && dbState.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED:
+				r.Problem, r.Checked = v1.LinkReachProblem(dbState.GetProblem()), true
+				r.Since = time.Unix(dbState.GetSinceUnix(), 0)
+			case app != nil:
+				r.Checked, r.Readers = true, app.GetReaders()
+				r.Since = time.Unix(app.GetSinceUnix(), 0)
+				if app.GetOk() {
+					r.RTTMicros = app.GetRttMicros()
+				} else {
+					r.Problem = v1.LinkReachProblem(app.GetProblem())
+				}
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func portState(report *agentv1.MeshReport, key string) *agentv1.MeshPortPathState {
+	for _, s := range report.GetPortPaths() {
+		if s.GetKey() == key {
+			return s
+		}
+	}
+	return nil
+}
+
+// portPathStatus lists the port paths a server is an end of, for the private
+// network card: which app, in which environment, on which server, reaches which
+// database on which port, with its readers' state.
+func (m *Manager) portPathStatus(s *snapshot, server string) []*v1.ServerMeshPortPath {
+	reach := map[string]Reach{}
+	all := m.LinkReach()
+	for i := range all {
+		reach[all[i].Link.Key+"\x00"+all[i].AppServer] = all[i]
+	}
+	var out []*v1.ServerMeshPortPath
+	for k := range s.portLinks {
+		l := &s.portLinks[k]
+		if !l.Carried() && (!l.Unreadable || !l.Across()) {
+			continue
+		}
+		db := l.DatabaseServers[0]
+		for _, app := range l.AppServers {
+			if app == db || server != app && server != db {
+				continue
+			}
+			appName, dbName := s.names[l.AppEnvironment], s.names[l.DatabaseEnvironment]
+			row := &v1.ServerMeshPortPath{
+				App: firstOr(l.Readers), AppProject: appName.project, AppEnvironment: appName.environment,
+				AppServerId: app, AppServer: s.server(app).GetName(),
+				Database: l.DatabaseService, DatabaseProject: dbName.project, DatabaseEnvironment: dbName.environment,
+				DatabaseServerId: db, DatabaseServer: s.server(db).GetName(), Port: l.Port, Link: l.Name,
+				AppId: firstOr(l.ReaderIDs), DatabaseId: l.DatabaseID,
+			}
+			if r, ok := reach[l.Key+"\x00"+app]; ok {
+				row.Readers, row.RttMicros, row.Problem = r.Readers, r.RTTMicros, r.Problem
+			}
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func firstOr(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
+// linkReachRow is a Reach as the API says it.
+func linkReachRow(r *Reach, name func(string) string) *v1.LinkReach {
+	row := &v1.LinkReach{
+		ServerId: r.AppServer, Server: name(r.AppServer), DatabaseServerId: r.DBServer, DatabaseServer: name(r.DBServer),
+		RttMicros: r.RTTMicros, Problem: r.Problem,
+	}
+	if !r.Since.IsZero() {
+		row.Since = timestamppb.New(r.Since)
+	}
+	return row
+}
+
+// ReachByLink is how each app server of each link across servers reaches its
+// database, by the link's key, each server by name too.
+func (m *Manager) ReachByLink() map[string][]*v1.LinkReach {
+	names := map[string]string{}
+	for _, srv := range m.fleet.List() {
+		names[srv.GetId()] = srv.GetName()
+	}
+	name := func(id string) string { return names[id] }
+	out := map[string][]*v1.LinkReach{}
+	all := m.LinkReach()
+	for i := range all {
+		out[all[i].Link.Key] = append(out[all[i].Link.Key], linkReachRow(&all[i], name))
+	}
+	for _, rows := range out {
+		slices.SortFunc(rows, func(a, b *v1.LinkReach) int { return strings.Compare(a.GetServer(), b.GetServer()) })
+	}
+	return out
+}
+
+// heldPortPaths are the paths each server holds now, for a distribution that
+// couldn't read the links: they stay as they were rather than close.
+func (m *Manager) heldPortPaths() map[string][]*agentv1.MeshPortPath {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string][]*agentv1.MeshPortPath{}
+	for id, stream := range m.streams {
+		if stream.last != nil {
+			out[id] = stream.last.GetPortPaths()
+		}
+	}
+	return out
+}
+
+// Observed is what a server's agent last said of a service's container on its
+// environment's bridge: its address there, whether it serves, and whether it was
+// deployed before the private network, or nil where it said nothing of it.
+func (m *Manager) Observed(server, env, service string) *agentv1.MeshDNSObservation {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.dnsLast[server]
+	if rows == nil {
+		rows = m.reports[server].GetDnsObservations()
+	}
+	for _, row := range rows {
+		if row.GetScope() == env && row.GetService() == service {
+			return row
+		}
+	}
+	return nil
+}

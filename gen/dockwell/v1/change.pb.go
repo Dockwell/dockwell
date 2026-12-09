@@ -5051,8 +5051,12 @@ type PlanRemoveServerRequest struct {
 	Summary string `protobuf:"bytes,5,opt,name=summary,proto3" json:"summary,omitempty"`
 	// Delete the Hetzner server and its local disks after evacuation.
 	DeleteCloudServer bool `protobuf:"varint,610,opt,name=delete_cloud_server,json=deleteCloudServer,proto3" json:"delete_cloud_server,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// For a compromised server: give a new password to the users of links whose
+	// app keeps the password it installed with, too, which cuts that app off until
+	// it's given the new one (ADR 0134).
+	RotateSetOnce bool `protobuf:"varint,680,opt,name=rotate_set_once,json=rotateSetOnce,proto3" json:"rotate_set_once,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PlanRemoveServerRequest) Reset() {
@@ -5123,6 +5127,13 @@ func (x *PlanRemoveServerRequest) GetSummary() string {
 func (x *PlanRemoveServerRequest) GetDeleteCloudServer() bool {
 	if x != nil {
 		return x.DeleteCloudServer
+	}
+	return false
+}
+
+func (x *PlanRemoveServerRequest) GetRotateSetOnce() bool {
+	if x != nil {
+		return x.RotateSetOnce
 	}
 	return false
 }
@@ -9739,8 +9750,12 @@ type PlanStep struct {
 	// The agent's opaque evidence of the local timer and settings it reviewed.
 	UpdateScheduleEvidence string                `protobuf:"bytes,670,opt,name=update_schedule_evidence,json=updateScheduleEvidence,proto3" json:"update_schedule_evidence,omitempty"`
 	UpdateSchedule         *UpdateScheduleReview `protobuf:"bytes,671,opt,name=update_schedule,json=updateSchedule,proto3" json:"update_schedule,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// The port paths, by key, of links to a database on another server that this
+	// step's service reads there: its agent makes the environment's bridge, and the
+	// service doesn't start until each path is held at both ends (ADR 0134).
+	PortPaths     []string `protobuf:"bytes,680,rep,name=port_paths,json=portPaths,proto3" json:"port_paths,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PlanStep) Reset() {
@@ -10175,6 +10190,13 @@ func (x *PlanStep) GetUpdateScheduleEvidence() string {
 func (x *PlanStep) GetUpdateSchedule() *UpdateScheduleReview {
 	if x != nil {
 		return x.UpdateSchedule
+	}
+	return nil
+}
+
+func (x *PlanStep) GetPortPaths() []string {
+	if x != nil {
+		return x.PortPaths
 	}
 	return nil
 }
@@ -17586,14 +17608,15 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x18PlanAgentUpgradeResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"A\n" +
 	"\x12PlanRebootResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xec\x01\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x95\x02\n" +
 	"\x17PlanRemoveServerRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12.\n" +
 	"\x04apps\x18\x02 \x01(\x0e2\x1a.dockwell.v1.AppsOnRemovalR\x04apps\x12\x17\n" +
 	"\amove_to\x18\x03 \x01(\tR\x06moveTo\x12 \n" +
 	"\vcompromised\x18\x04 \x01(\bR\vcompromised\x12\x18\n" +
 	"\asummary\x18\x05 \x01(\tR\asummary\x12/\n" +
-	"\x13delete_cloud_server\x18\xe2\x04 \x01(\bR\x11deleteCloudServer\"G\n" +
+	"\x13delete_cloud_server\x18\xe2\x04 \x01(\bR\x11deleteCloudServer\x12'\n" +
+	"\x0frotate_set_once\x18\xa8\x05 \x01(\bR\rrotateSetOnce\"G\n" +
 	"\x18PlanRemoveServerResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"|\n" +
 	"\x17PlanServerLabelsRequest\x12\x1d\n" +
@@ -17973,7 +17996,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\aremoved\x18\x04 \x01(\bR\aremoved\x125\n" +
 	"\bdowntime\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\bdowntime\x12+\n" +
 	"\x05steps\x18\x06 \x03(\v2\x15.dockwell.v1.PlanStepR\x05steps\x12>\n" +
-	"\runtil_healthy\x18\a \x01(\v2\x19.google.protobuf.DurationR\funtilHealthy\"\xb8\x16\n" +
+	"\runtil_healthy\x18\a \x01(\v2\x19.google.protobuf.DurationR\funtilHealthy\"\xd8\x16\n" +
 	"\bPlanStep\x127\n" +
 	"\atoolbox\x18\x93\x03 \x01(\v2\x1c.dockwell.v1.HostToolboxPlanR\atoolbox\x12C\n" +
 	"\rdocker_daemon\x18\x91\x03 \x01(\v2\x1d.dockwell.v1.DockerDaemonPlanR\fdockerDaemon\x12R\n" +
@@ -18040,7 +18063,9 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x12hand_edited_beside\x18n \x03(\tR\x10handEditedBeside\x126\n" +
 	"\bprovider\x18\xd4\x02 \x01(\v2\x19.dockwell.v1.ProviderStepR\bprovider\x129\n" +
 	"\x18update_schedule_evidence\x18\x9e\x05 \x01(\tR\x16updateScheduleEvidence\x12K\n" +
-	"\x0fupdate_schedule\x18\x9f\x05 \x01(\v2!.dockwell.v1.UpdateScheduleReviewR\x0eupdateSchedule\"\x93\x04\n" +
+	"\x0fupdate_schedule\x18\x9f\x05 \x01(\v2!.dockwell.v1.UpdateScheduleReviewR\x0eupdateSchedule\x12\x1e\n" +
+	"\n" +
+	"port_paths\x18\xa8\x05 \x03(\tR\tportPaths\"\x93\x04\n" +
 	"\x14UpdateScheduleReview\x12(\n" +
 	"\x10server_time_zone\x18\x01 \x01(\tR\x0eserverTimeZone\x129\n" +
 	"\x19server_utc_offset_seconds\x18\x02 \x01(\x05R\x16serverUtcOffsetSeconds\x12#\n" +

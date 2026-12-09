@@ -99,6 +99,80 @@ func (DatabaseEngine) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{0}
 }
 
+// LinkReachProblem is why an app's server can't reach a database on another
+// (ADR 0134), each with its words and action in the panel.
+type LinkReachProblem int32
+
+const (
+	LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED LinkReachProblem = 0
+	// The database isn't running, so its name has no address: Start it.
+	LinkReachProblem_LINK_REACH_PROBLEM_NOT_ANSWERED LinkReachProblem = 1
+	// The two servers have no working path: Open private network.
+	LinkReachProblem_LINK_REACH_PROBLEM_NO_PATH LinkReachProblem = 2
+	// The database doesn't take connections on its port: Open its logs.
+	LinkReachProblem_LINK_REACH_PROBLEM_REFUSED LinkReachProblem = 3
+	// The database didn't answer within 5 s: Open private network.
+	LinkReachProblem_LINK_REACH_PROBLEM_TIMED_OUT LinkReachProblem = 4
+	// The database came back at another address: Redeploy it.
+	LinkReachProblem_LINK_REACH_PROBLEM_ADDRESS_TAKEN LinkReachProblem = 5
+	// A server's agent can't keep the link's path: Update the agent.
+	LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED LinkReachProblem = 6
+	// Dockwell can't read the link, so its path stays closed until it can: Open
+	// the app.
+	LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE LinkReachProblem = 7
+)
+
+// Enum value maps for LinkReachProblem.
+var (
+	LinkReachProblem_name = map[int32]string{
+		0: "LINK_REACH_PROBLEM_UNSPECIFIED",
+		1: "LINK_REACH_PROBLEM_NOT_ANSWERED",
+		2: "LINK_REACH_PROBLEM_NO_PATH",
+		3: "LINK_REACH_PROBLEM_REFUSED",
+		4: "LINK_REACH_PROBLEM_TIMED_OUT",
+		5: "LINK_REACH_PROBLEM_ADDRESS_TAKEN",
+		6: "LINK_REACH_PROBLEM_AGENT_OUTDATED",
+		7: "LINK_REACH_PROBLEM_UNREADABLE",
+	}
+	LinkReachProblem_value = map[string]int32{
+		"LINK_REACH_PROBLEM_UNSPECIFIED":    0,
+		"LINK_REACH_PROBLEM_NOT_ANSWERED":   1,
+		"LINK_REACH_PROBLEM_NO_PATH":        2,
+		"LINK_REACH_PROBLEM_REFUSED":        3,
+		"LINK_REACH_PROBLEM_TIMED_OUT":      4,
+		"LINK_REACH_PROBLEM_ADDRESS_TAKEN":  5,
+		"LINK_REACH_PROBLEM_AGENT_OUTDATED": 6,
+		"LINK_REACH_PROBLEM_UNREADABLE":     7,
+	}
+)
+
+func (x LinkReachProblem) Enum() *LinkReachProblem {
+	p := new(LinkReachProblem)
+	*p = x
+	return p
+}
+
+func (x LinkReachProblem) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LinkReachProblem) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_database_proto_enumTypes[1].Descriptor()
+}
+
+func (LinkReachProblem) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_database_proto_enumTypes[1]
+}
+
+func (x LinkReachProblem) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LinkReachProblem.Descriptor instead.
+func (LinkReachProblem) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{1}
+}
+
 // Database is a service that runs a database.
 type Database struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -638,7 +712,11 @@ type InnerDatabase struct {
 	// The apps linking to this database, where visible to the caller.
 	LinkedBy []string `protobuf:"bytes,8,rep,name=linked_by,json=linkedBy,proto3" json:"linked_by,omitempty"`
 	// The database engine reported by ClickHouse, such as Atomic.
-	Engine        string `protobuf:"bytes,9,opt,name=engine,proto3" json:"engine,omitempty"`
+	Engine string `protobuf:"bytes,9,opt,name=engine,proto3" json:"engine,omitempty"`
+	// Each app linked to this database that the caller can see, with the servers it
+	// runs on and a problem where one can't reach it (ADR 0134, which holds 680 to
+	// 689). linked_by stays, for older clients and the CLI.
+	Linked        []*DatabaseLinkedApp `protobuf:"bytes,680,rep,name=linked,proto3" json:"linked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -736,6 +814,297 @@ func (x *InnerDatabase) GetEngine() string {
 	return ""
 }
 
+func (x *InnerDatabase) GetLinked() []*DatabaseLinkedApp {
+	if x != nil {
+		return x.Linked
+	}
+	return nil
+}
+
+// DatabaseLinkedApp is an app linked to a database, and how it reaches it.
+type DatabaseLinkedApp struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The app's service, by name, and its environment and project, by ID and name.
+	App           string `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	EnvironmentId string `protobuf:"bytes,2,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Environment   string `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	ProjectId     string `protobuf:"bytes,4,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Project       string `protobuf:"bytes,5,opt,name=project,proto3" json:"project,omitempty"`
+	// The link, by name, in the app's environment.
+	Link string `protobuf:"bytes,6,opt,name=link,proto3" json:"link,omitempty"`
+	// How each of the app's servers reaches the database.
+	Reach         []*LinkReach `protobuf:"bytes,7,rep,name=reach,proto3" json:"reach,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DatabaseLinkedApp) Reset() {
+	*x = DatabaseLinkedApp{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DatabaseLinkedApp) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DatabaseLinkedApp) ProtoMessage() {}
+
+func (x *DatabaseLinkedApp) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DatabaseLinkedApp.ProtoReflect.Descriptor instead.
+func (*DatabaseLinkedApp) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *DatabaseLinkedApp) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *DatabaseLinkedApp) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *DatabaseLinkedApp) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *DatabaseLinkedApp) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *DatabaseLinkedApp) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *DatabaseLinkedApp) GetLink() string {
+	if x != nil {
+		return x.Link
+	}
+	return ""
+}
+
+func (x *DatabaseLinkedApp) GetReach() []*LinkReach {
+	if x != nil {
+		return x.Reach
+	}
+	return nil
+}
+
+// LinkReach is how one of an app's servers reaches the database a link names.
+type LinkReach struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The app's server, by ID and name, and the database's.
+	ServerId         string `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	Server           string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
+	DatabaseServerId string `protobuf:"bytes,3,opt,name=database_server_id,json=databaseServerId,proto3" json:"database_server_id,omitempty"`
+	DatabaseServer   string `protobuf:"bytes,4,opt,name=database_server,json=databaseServer,proto3" json:"database_server,omitempty"`
+	// The last check's round trip, in microseconds, zero before one passed.
+	RttMicros uint32 `protobuf:"varint,5,opt,name=rtt_micros,json=rttMicros,proto3" json:"rtt_micros,omitempty"`
+	// Why the last check failed, where it did.
+	Problem LinkReachProblem `protobuf:"varint,6,opt,name=problem,proto3,enum=dockwell.v1.LinkReachProblem" json:"problem,omitempty"`
+	// Since when it has been as it is.
+	Since         *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=since,proto3" json:"since,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkReach) Reset() {
+	*x = LinkReach{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkReach) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkReach) ProtoMessage() {}
+
+func (x *LinkReach) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkReach.ProtoReflect.Descriptor instead.
+func (*LinkReach) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *LinkReach) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *LinkReach) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
+}
+
+func (x *LinkReach) GetDatabaseServerId() string {
+	if x != nil {
+		return x.DatabaseServerId
+	}
+	return ""
+}
+
+func (x *LinkReach) GetDatabaseServer() string {
+	if x != nil {
+		return x.DatabaseServer
+	}
+	return ""
+}
+
+func (x *LinkReach) GetRttMicros() uint32 {
+	if x != nil {
+		return x.RttMicros
+	}
+	return 0
+}
+
+func (x *LinkReach) GetProblem() LinkReachProblem {
+	if x != nil {
+		return x.Problem
+	}
+	return LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED
+}
+
+func (x *LinkReach) GetSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Since
+	}
+	return nil
+}
+
+// ListLinkReachRequest names a database, or an app, whose links' reach to list.
+type ListLinkReachRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The database's service, or the app's, by ID.
+	ServiceId     string `protobuf:"bytes,1,opt,name=service_id,json=serviceId,proto3" json:"service_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLinkReachRequest) Reset() {
+	*x = ListLinkReachRequest{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLinkReachRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLinkReachRequest) ProtoMessage() {}
+
+func (x *ListLinkReachRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLinkReachRequest.ProtoReflect.Descriptor instead.
+func (*ListLinkReachRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ListLinkReachRequest) GetServiceId() string {
+	if x != nil {
+		return x.ServiceId
+	}
+	return ""
+}
+
+// ListLinkReachResponse lists each link across servers the service is an end of.
+type ListLinkReachResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Links         []*DatabaseLinkedApp   `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLinkReachResponse) Reset() {
+	*x = ListLinkReachResponse{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLinkReachResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLinkReachResponse) ProtoMessage() {}
+
+func (x *ListLinkReachResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLinkReachResponse.ProtoReflect.Descriptor instead.
+func (*ListLinkReachResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ListLinkReachResponse) GetLinks() []*DatabaseLinkedApp {
+	if x != nil {
+		return x.Links
+	}
+	return nil
+}
+
 // DatabaseAccount is someone who can sign in to a database server: a user, as
 // MySQL and MariaDB call one, or a role, as PostgreSQL does.
 type DatabaseAccount struct {
@@ -775,7 +1144,7 @@ type DatabaseAccount struct {
 
 func (x *DatabaseAccount) Reset() {
 	*x = DatabaseAccount{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[4]
+	mi := &file_dockwell_v1_database_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -787,7 +1156,7 @@ func (x *DatabaseAccount) String() string {
 func (*DatabaseAccount) ProtoMessage() {}
 
 func (x *DatabaseAccount) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[4]
+	mi := &file_dockwell_v1_database_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -800,7 +1169,7 @@ func (x *DatabaseAccount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseAccount.ProtoReflect.Descriptor instead.
 func (*DatabaseAccount) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{4}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DatabaseAccount) GetName() string {
@@ -889,7 +1258,7 @@ type ListDatabasesRequest struct {
 
 func (x *ListDatabasesRequest) Reset() {
 	*x = ListDatabasesRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[5]
+	mi := &file_dockwell_v1_database_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -901,7 +1270,7 @@ func (x *ListDatabasesRequest) String() string {
 func (*ListDatabasesRequest) ProtoMessage() {}
 
 func (x *ListDatabasesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[5]
+	mi := &file_dockwell_v1_database_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -914,7 +1283,7 @@ func (x *ListDatabasesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabasesRequest.ProtoReflect.Descriptor instead.
 func (*ListDatabasesRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{5}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{9}
 }
 
 // ListDatabasesResponse lists them.
@@ -928,7 +1297,7 @@ type ListDatabasesResponse struct {
 
 func (x *ListDatabasesResponse) Reset() {
 	*x = ListDatabasesResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[6]
+	mi := &file_dockwell_v1_database_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -940,7 +1309,7 @@ func (x *ListDatabasesResponse) String() string {
 func (*ListDatabasesResponse) ProtoMessage() {}
 
 func (x *ListDatabasesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[6]
+	mi := &file_dockwell_v1_database_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -953,7 +1322,7 @@ func (x *ListDatabasesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabasesResponse.ProtoReflect.Descriptor instead.
 func (*ListDatabasesResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{6}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListDatabasesResponse) GetDatabases() []*Database {
@@ -980,7 +1349,7 @@ type GetDatabaseRequest struct {
 
 func (x *GetDatabaseRequest) Reset() {
 	*x = GetDatabaseRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[7]
+	mi := &file_dockwell_v1_database_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -992,7 +1361,7 @@ func (x *GetDatabaseRequest) String() string {
 func (*GetDatabaseRequest) ProtoMessage() {}
 
 func (x *GetDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[7]
+	mi := &file_dockwell_v1_database_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1005,7 +1374,7 @@ func (x *GetDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*GetDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetDatabaseRequest) GetId() string {
@@ -1056,7 +1425,7 @@ type CheckDatabaseSignInRequest struct {
 
 func (x *CheckDatabaseSignInRequest) Reset() {
 	*x = CheckDatabaseSignInRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[8]
+	mi := &file_dockwell_v1_database_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1068,7 +1437,7 @@ func (x *CheckDatabaseSignInRequest) String() string {
 func (*CheckDatabaseSignInRequest) ProtoMessage() {}
 
 func (x *CheckDatabaseSignInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[8]
+	mi := &file_dockwell_v1_database_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1081,7 +1450,7 @@ func (x *CheckDatabaseSignInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDatabaseSignInRequest.ProtoReflect.Descriptor instead.
 func (*CheckDatabaseSignInRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CheckDatabaseSignInRequest) GetId() string {
@@ -1159,7 +1528,7 @@ type CheckDatabaseSignInResponse struct {
 
 func (x *CheckDatabaseSignInResponse) Reset() {
 	*x = CheckDatabaseSignInResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[9]
+	mi := &file_dockwell_v1_database_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1171,7 +1540,7 @@ func (x *CheckDatabaseSignInResponse) String() string {
 func (*CheckDatabaseSignInResponse) ProtoMessage() {}
 
 func (x *CheckDatabaseSignInResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[9]
+	mi := &file_dockwell_v1_database_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1184,7 +1553,7 @@ func (x *CheckDatabaseSignInResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDatabaseSignInResponse.ProtoReflect.Descriptor instead.
 func (*CheckDatabaseSignInResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CheckDatabaseSignInResponse) GetSignsIn() bool {
@@ -1266,7 +1635,7 @@ type ConnectDatabaseRequest struct {
 
 func (x *ConnectDatabaseRequest) Reset() {
 	*x = ConnectDatabaseRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[10]
+	mi := &file_dockwell_v1_database_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1278,7 +1647,7 @@ func (x *ConnectDatabaseRequest) String() string {
 func (*ConnectDatabaseRequest) ProtoMessage() {}
 
 func (x *ConnectDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[10]
+	mi := &file_dockwell_v1_database_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1291,7 +1660,7 @@ func (x *ConnectDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*ConnectDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ConnectDatabaseRequest) GetId() string {
@@ -1403,7 +1772,7 @@ type ConnectDatabaseResponse struct {
 
 func (x *ConnectDatabaseResponse) Reset() {
 	*x = ConnectDatabaseResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[11]
+	mi := &file_dockwell_v1_database_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1415,7 +1784,7 @@ func (x *ConnectDatabaseResponse) String() string {
 func (*ConnectDatabaseResponse) ProtoMessage() {}
 
 func (x *ConnectDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[11]
+	mi := &file_dockwell_v1_database_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1428,7 +1797,7 @@ func (x *ConnectDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*ConnectDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ConnectDatabaseResponse) GetChange() *Change {
@@ -1465,7 +1834,7 @@ type CreateDatabaseUserRequest struct {
 
 func (x *CreateDatabaseUserRequest) Reset() {
 	*x = CreateDatabaseUserRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[12]
+	mi := &file_dockwell_v1_database_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1477,7 +1846,7 @@ func (x *CreateDatabaseUserRequest) String() string {
 func (*CreateDatabaseUserRequest) ProtoMessage() {}
 
 func (x *CreateDatabaseUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[12]
+	mi := &file_dockwell_v1_database_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1490,7 +1859,7 @@ func (x *CreateDatabaseUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDatabaseUserRequest.ProtoReflect.Descriptor instead.
 func (*CreateDatabaseUserRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CreateDatabaseUserRequest) GetId() string {
@@ -1546,7 +1915,7 @@ type CreateDatabaseUserResponse struct {
 
 func (x *CreateDatabaseUserResponse) Reset() {
 	*x = CreateDatabaseUserResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[13]
+	mi := &file_dockwell_v1_database_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1558,7 +1927,7 @@ func (x *CreateDatabaseUserResponse) String() string {
 func (*CreateDatabaseUserResponse) ProtoMessage() {}
 
 func (x *CreateDatabaseUserResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[13]
+	mi := &file_dockwell_v1_database_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1571,7 +1940,7 @@ func (x *CreateDatabaseUserResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDatabaseUserResponse.ProtoReflect.Descriptor instead.
 func (*CreateDatabaseUserResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CreateDatabaseUserResponse) GetChange() *Change {
@@ -1601,7 +1970,7 @@ type ChangeDatabasePasswordRequest struct {
 
 func (x *ChangeDatabasePasswordRequest) Reset() {
 	*x = ChangeDatabasePasswordRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[14]
+	mi := &file_dockwell_v1_database_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1613,7 +1982,7 @@ func (x *ChangeDatabasePasswordRequest) String() string {
 func (*ChangeDatabasePasswordRequest) ProtoMessage() {}
 
 func (x *ChangeDatabasePasswordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[14]
+	mi := &file_dockwell_v1_database_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1626,7 +1995,7 @@ func (x *ChangeDatabasePasswordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeDatabasePasswordRequest.ProtoReflect.Descriptor instead.
 func (*ChangeDatabasePasswordRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ChangeDatabasePasswordRequest) GetId() string {
@@ -1668,7 +2037,7 @@ type ChangeDatabasePasswordResponse struct {
 
 func (x *ChangeDatabasePasswordResponse) Reset() {
 	*x = ChangeDatabasePasswordResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[15]
+	mi := &file_dockwell_v1_database_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1680,7 +2049,7 @@ func (x *ChangeDatabasePasswordResponse) String() string {
 func (*ChangeDatabasePasswordResponse) ProtoMessage() {}
 
 func (x *ChangeDatabasePasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[15]
+	mi := &file_dockwell_v1_database_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1693,7 +2062,7 @@ func (x *ChangeDatabasePasswordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeDatabasePasswordResponse.ProtoReflect.Descriptor instead.
 func (*ChangeDatabasePasswordResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ChangeDatabasePasswordResponse) GetChange() *Change {
@@ -1715,7 +2084,7 @@ type BoundClickHouseLogsRequest struct {
 
 func (x *BoundClickHouseLogsRequest) Reset() {
 	*x = BoundClickHouseLogsRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[16]
+	mi := &file_dockwell_v1_database_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1727,7 +2096,7 @@ func (x *BoundClickHouseLogsRequest) String() string {
 func (*BoundClickHouseLogsRequest) ProtoMessage() {}
 
 func (x *BoundClickHouseLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[16]
+	mi := &file_dockwell_v1_database_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1740,7 +2109,7 @@ func (x *BoundClickHouseLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoundClickHouseLogsRequest.ProtoReflect.Descriptor instead.
 func (*BoundClickHouseLogsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *BoundClickHouseLogsRequest) GetId() string {
@@ -1774,7 +2143,7 @@ type BoundClickHouseLogsResponse struct {
 
 func (x *BoundClickHouseLogsResponse) Reset() {
 	*x = BoundClickHouseLogsResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[17]
+	mi := &file_dockwell_v1_database_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1786,7 +2155,7 @@ func (x *BoundClickHouseLogsResponse) String() string {
 func (*BoundClickHouseLogsResponse) ProtoMessage() {}
 
 func (x *BoundClickHouseLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[17]
+	mi := &file_dockwell_v1_database_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1799,7 +2168,7 @@ func (x *BoundClickHouseLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoundClickHouseLogsResponse.ProtoReflect.Descriptor instead.
 func (*BoundClickHouseLogsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *BoundClickHouseLogsResponse) GetChange() *Change {
@@ -1833,7 +2202,7 @@ type SetDatabaseExternalAccessRequest struct {
 
 func (x *SetDatabaseExternalAccessRequest) Reset() {
 	*x = SetDatabaseExternalAccessRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[18]
+	mi := &file_dockwell_v1_database_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1845,7 +2214,7 @@ func (x *SetDatabaseExternalAccessRequest) String() string {
 func (*SetDatabaseExternalAccessRequest) ProtoMessage() {}
 
 func (x *SetDatabaseExternalAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[18]
+	mi := &file_dockwell_v1_database_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1858,7 +2227,7 @@ func (x *SetDatabaseExternalAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDatabaseExternalAccessRequest.ProtoReflect.Descriptor instead.
 func (*SetDatabaseExternalAccessRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{18}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SetDatabaseExternalAccessRequest) GetId() string {
@@ -1908,7 +2277,7 @@ type SetDatabaseExternalAccessResponse struct {
 
 func (x *SetDatabaseExternalAccessResponse) Reset() {
 	*x = SetDatabaseExternalAccessResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[19]
+	mi := &file_dockwell_v1_database_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1920,7 +2289,7 @@ func (x *SetDatabaseExternalAccessResponse) String() string {
 func (*SetDatabaseExternalAccessResponse) ProtoMessage() {}
 
 func (x *SetDatabaseExternalAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[19]
+	mi := &file_dockwell_v1_database_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1933,7 +2302,7 @@ func (x *SetDatabaseExternalAccessResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use SetDatabaseExternalAccessResponse.ProtoReflect.Descriptor instead.
 func (*SetDatabaseExternalAccessResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{19}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SetDatabaseExternalAccessResponse) GetChange() *Change {
@@ -1954,7 +2323,7 @@ type GetDatabaseResponse struct {
 
 func (x *GetDatabaseResponse) Reset() {
 	*x = GetDatabaseResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[20]
+	mi := &file_dockwell_v1_database_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1966,7 +2335,7 @@ func (x *GetDatabaseResponse) String() string {
 func (*GetDatabaseResponse) ProtoMessage() {}
 
 func (x *GetDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[20]
+	mi := &file_dockwell_v1_database_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1979,7 +2348,7 @@ func (x *GetDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*GetDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{20}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetDatabaseResponse) GetDatabase() *Database {
@@ -2016,7 +2385,7 @@ type CreateLogicalDatabaseRequest struct {
 
 func (x *CreateLogicalDatabaseRequest) Reset() {
 	*x = CreateLogicalDatabaseRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[21]
+	mi := &file_dockwell_v1_database_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2028,7 +2397,7 @@ func (x *CreateLogicalDatabaseRequest) String() string {
 func (*CreateLogicalDatabaseRequest) ProtoMessage() {}
 
 func (x *CreateLogicalDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[21]
+	mi := &file_dockwell_v1_database_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2041,7 +2410,7 @@ func (x *CreateLogicalDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateLogicalDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*CreateLogicalDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{21}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CreateLogicalDatabaseRequest) GetId() string {
@@ -2104,7 +2473,7 @@ type CreateLogicalDatabaseResponse struct {
 
 func (x *CreateLogicalDatabaseResponse) Reset() {
 	*x = CreateLogicalDatabaseResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[22]
+	mi := &file_dockwell_v1_database_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2116,7 +2485,7 @@ func (x *CreateLogicalDatabaseResponse) String() string {
 func (*CreateLogicalDatabaseResponse) ProtoMessage() {}
 
 func (x *CreateLogicalDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[22]
+	mi := &file_dockwell_v1_database_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2129,7 +2498,7 @@ func (x *CreateLogicalDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateLogicalDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*CreateLogicalDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CreateLogicalDatabaseResponse) GetChange() *Change {
@@ -2157,7 +2526,7 @@ type DeleteLogicalDatabaseRequest struct {
 
 func (x *DeleteLogicalDatabaseRequest) Reset() {
 	*x = DeleteLogicalDatabaseRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[23]
+	mi := &file_dockwell_v1_database_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2169,7 +2538,7 @@ func (x *DeleteLogicalDatabaseRequest) String() string {
 func (*DeleteLogicalDatabaseRequest) ProtoMessage() {}
 
 func (x *DeleteLogicalDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[23]
+	mi := &file_dockwell_v1_database_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2182,7 +2551,7 @@ func (x *DeleteLogicalDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteLogicalDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*DeleteLogicalDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{23}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *DeleteLogicalDatabaseRequest) GetId() string {
@@ -2224,7 +2593,7 @@ type DeleteLogicalDatabaseResponse struct {
 
 func (x *DeleteLogicalDatabaseResponse) Reset() {
 	*x = DeleteLogicalDatabaseResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[24]
+	mi := &file_dockwell_v1_database_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2236,7 +2605,7 @@ func (x *DeleteLogicalDatabaseResponse) String() string {
 func (*DeleteLogicalDatabaseResponse) ProtoMessage() {}
 
 func (x *DeleteLogicalDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[24]
+	mi := &file_dockwell_v1_database_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2249,7 +2618,7 @@ func (x *DeleteLogicalDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteLogicalDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*DeleteLogicalDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{24}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *DeleteLogicalDatabaseResponse) GetChange() *Change {
@@ -2286,7 +2655,7 @@ type BeginDatabaseImportRequest struct {
 
 func (x *BeginDatabaseImportRequest) Reset() {
 	*x = BeginDatabaseImportRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[25]
+	mi := &file_dockwell_v1_database_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2298,7 +2667,7 @@ func (x *BeginDatabaseImportRequest) String() string {
 func (*BeginDatabaseImportRequest) ProtoMessage() {}
 
 func (x *BeginDatabaseImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[25]
+	mi := &file_dockwell_v1_database_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2311,7 +2680,7 @@ func (x *BeginDatabaseImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginDatabaseImportRequest.ProtoReflect.Descriptor instead.
 func (*BeginDatabaseImportRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{25}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *BeginDatabaseImportRequest) GetId() string {
@@ -2391,7 +2760,7 @@ type BeginDatabaseImportResponse struct {
 
 func (x *BeginDatabaseImportResponse) Reset() {
 	*x = BeginDatabaseImportResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[26]
+	mi := &file_dockwell_v1_database_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2403,7 +2772,7 @@ func (x *BeginDatabaseImportResponse) String() string {
 func (*BeginDatabaseImportResponse) ProtoMessage() {}
 
 func (x *BeginDatabaseImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[26]
+	mi := &file_dockwell_v1_database_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2416,7 +2785,7 @@ func (x *BeginDatabaseImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginDatabaseImportResponse.ProtoReflect.Descriptor instead.
 func (*BeginDatabaseImportResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{26}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *BeginDatabaseImportResponse) GetImportId() string {
@@ -2482,7 +2851,7 @@ type UploadDatabaseImportRequest struct {
 
 func (x *UploadDatabaseImportRequest) Reset() {
 	*x = UploadDatabaseImportRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[27]
+	mi := &file_dockwell_v1_database_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2494,7 +2863,7 @@ func (x *UploadDatabaseImportRequest) String() string {
 func (*UploadDatabaseImportRequest) ProtoMessage() {}
 
 func (x *UploadDatabaseImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[27]
+	mi := &file_dockwell_v1_database_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2507,7 +2876,7 @@ func (x *UploadDatabaseImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadDatabaseImportRequest.ProtoReflect.Descriptor instead.
 func (*UploadDatabaseImportRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{27}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *UploadDatabaseImportRequest) GetId() string {
@@ -2569,7 +2938,7 @@ type UploadDatabaseImportResponse struct {
 
 func (x *UploadDatabaseImportResponse) Reset() {
 	*x = UploadDatabaseImportResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[28]
+	mi := &file_dockwell_v1_database_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2581,7 +2950,7 @@ func (x *UploadDatabaseImportResponse) String() string {
 func (*UploadDatabaseImportResponse) ProtoMessage() {}
 
 func (x *UploadDatabaseImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[28]
+	mi := &file_dockwell_v1_database_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2594,7 +2963,7 @@ func (x *UploadDatabaseImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadDatabaseImportResponse.ProtoReflect.Descriptor instead.
 func (*UploadDatabaseImportResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UploadDatabaseImportResponse) GetImportId() string {
@@ -2644,7 +3013,7 @@ type PlanDatabaseImportRequest struct {
 
 func (x *PlanDatabaseImportRequest) Reset() {
 	*x = PlanDatabaseImportRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[29]
+	mi := &file_dockwell_v1_database_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2656,7 +3025,7 @@ func (x *PlanDatabaseImportRequest) String() string {
 func (*PlanDatabaseImportRequest) ProtoMessage() {}
 
 func (x *PlanDatabaseImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[29]
+	mi := &file_dockwell_v1_database_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2669,7 +3038,7 @@ func (x *PlanDatabaseImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanDatabaseImportRequest.ProtoReflect.Descriptor instead.
 func (*PlanDatabaseImportRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *PlanDatabaseImportRequest) GetId() string {
@@ -2718,7 +3087,7 @@ type PlanDatabaseImportResponse struct {
 
 func (x *PlanDatabaseImportResponse) Reset() {
 	*x = PlanDatabaseImportResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[30]
+	mi := &file_dockwell_v1_database_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2730,7 +3099,7 @@ func (x *PlanDatabaseImportResponse) String() string {
 func (*PlanDatabaseImportResponse) ProtoMessage() {}
 
 func (x *PlanDatabaseImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[30]
+	mi := &file_dockwell_v1_database_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2743,7 +3112,7 @@ func (x *PlanDatabaseImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanDatabaseImportResponse.ProtoReflect.Descriptor instead.
 func (*PlanDatabaseImportResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{30}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PlanDatabaseImportResponse) GetChange() *Change {
@@ -2770,7 +3139,7 @@ type CancelDatabaseImportRequest struct {
 
 func (x *CancelDatabaseImportRequest) Reset() {
 	*x = CancelDatabaseImportRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[31]
+	mi := &file_dockwell_v1_database_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2782,7 +3151,7 @@ func (x *CancelDatabaseImportRequest) String() string {
 func (*CancelDatabaseImportRequest) ProtoMessage() {}
 
 func (x *CancelDatabaseImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[31]
+	mi := &file_dockwell_v1_database_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2795,7 +3164,7 @@ func (x *CancelDatabaseImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelDatabaseImportRequest.ProtoReflect.Descriptor instead.
 func (*CancelDatabaseImportRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{31}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *CancelDatabaseImportRequest) GetId() string {
@@ -2835,7 +3204,7 @@ type CancelDatabaseImportResponse struct {
 
 func (x *CancelDatabaseImportResponse) Reset() {
 	*x = CancelDatabaseImportResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[32]
+	mi := &file_dockwell_v1_database_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2847,7 +3216,7 @@ func (x *CancelDatabaseImportResponse) String() string {
 func (*CancelDatabaseImportResponse) ProtoMessage() {}
 
 func (x *CancelDatabaseImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[32]
+	mi := &file_dockwell_v1_database_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2860,7 +3229,7 @@ func (x *CancelDatabaseImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelDatabaseImportResponse.ProtoReflect.Descriptor instead.
 func (*CancelDatabaseImportResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{32}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{36}
 }
 
 // DatabaseReplica is a PostgreSQL standby and the latest reading from its agent.
@@ -2896,7 +3265,7 @@ type DatabaseReplica struct {
 
 func (x *DatabaseReplica) Reset() {
 	*x = DatabaseReplica{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[33]
+	mi := &file_dockwell_v1_database_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2908,7 +3277,7 @@ func (x *DatabaseReplica) String() string {
 func (*DatabaseReplica) ProtoMessage() {}
 
 func (x *DatabaseReplica) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[33]
+	mi := &file_dockwell_v1_database_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2921,7 +3290,7 @@ func (x *DatabaseReplica) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseReplica.ProtoReflect.Descriptor instead.
 func (*DatabaseReplica) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{33}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DatabaseReplica) GetServerId() string {
@@ -3067,7 +3436,7 @@ type AddDatabaseReplicaRequest struct {
 
 func (x *AddDatabaseReplicaRequest) Reset() {
 	*x = AddDatabaseReplicaRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[34]
+	mi := &file_dockwell_v1_database_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3079,7 +3448,7 @@ func (x *AddDatabaseReplicaRequest) String() string {
 func (*AddDatabaseReplicaRequest) ProtoMessage() {}
 
 func (x *AddDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[34]
+	mi := &file_dockwell_v1_database_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3092,7 +3461,7 @@ func (x *AddDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddDatabaseReplicaRequest.ProtoReflect.Descriptor instead.
 func (*AddDatabaseReplicaRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{34}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *AddDatabaseReplicaRequest) GetId() string {
@@ -3147,7 +3516,7 @@ type AddDatabaseReplicaResponse struct {
 
 func (x *AddDatabaseReplicaResponse) Reset() {
 	*x = AddDatabaseReplicaResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[35]
+	mi := &file_dockwell_v1_database_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3159,7 +3528,7 @@ func (x *AddDatabaseReplicaResponse) String() string {
 func (*AddDatabaseReplicaResponse) ProtoMessage() {}
 
 func (x *AddDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[35]
+	mi := &file_dockwell_v1_database_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3172,7 +3541,7 @@ func (x *AddDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddDatabaseReplicaResponse.ProtoReflect.Descriptor instead.
 func (*AddDatabaseReplicaResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{35}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *AddDatabaseReplicaResponse) GetChange() *Change {
@@ -3194,7 +3563,7 @@ type ListDatabaseReplicasRequest struct {
 
 func (x *ListDatabaseReplicasRequest) Reset() {
 	*x = ListDatabaseReplicasRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[36]
+	mi := &file_dockwell_v1_database_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3206,7 +3575,7 @@ func (x *ListDatabaseReplicasRequest) String() string {
 func (*ListDatabaseReplicasRequest) ProtoMessage() {}
 
 func (x *ListDatabaseReplicasRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[36]
+	mi := &file_dockwell_v1_database_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3219,7 +3588,7 @@ func (x *ListDatabaseReplicasRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabaseReplicasRequest.ProtoReflect.Descriptor instead.
 func (*ListDatabaseReplicasRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{36}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListDatabaseReplicasRequest) GetId() string {
@@ -3258,7 +3627,7 @@ type ListDatabaseReplicasResponse struct {
 
 func (x *ListDatabaseReplicasResponse) Reset() {
 	*x = ListDatabaseReplicasResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[37]
+	mi := &file_dockwell_v1_database_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3270,7 +3639,7 @@ func (x *ListDatabaseReplicasResponse) String() string {
 func (*ListDatabaseReplicasResponse) ProtoMessage() {}
 
 func (x *ListDatabaseReplicasResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[37]
+	mi := &file_dockwell_v1_database_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3283,7 +3652,7 @@ func (x *ListDatabaseReplicasResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDatabaseReplicasResponse.ProtoReflect.Descriptor instead.
 func (*ListDatabaseReplicasResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{37}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ListDatabaseReplicasResponse) GetReplicas() []*DatabaseReplica {
@@ -3334,7 +3703,7 @@ type PromoteDatabaseReplicaRequest struct {
 
 func (x *PromoteDatabaseReplicaRequest) Reset() {
 	*x = PromoteDatabaseReplicaRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[38]
+	mi := &file_dockwell_v1_database_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3346,7 +3715,7 @@ func (x *PromoteDatabaseReplicaRequest) String() string {
 func (*PromoteDatabaseReplicaRequest) ProtoMessage() {}
 
 func (x *PromoteDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[38]
+	mi := &file_dockwell_v1_database_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3359,7 +3728,7 @@ func (x *PromoteDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteDatabaseReplicaRequest.ProtoReflect.Descriptor instead.
 func (*PromoteDatabaseReplicaRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{38}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *PromoteDatabaseReplicaRequest) GetId() string {
@@ -3400,7 +3769,7 @@ type PromoteDatabaseReplicaResponse struct {
 
 func (x *PromoteDatabaseReplicaResponse) Reset() {
 	*x = PromoteDatabaseReplicaResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[39]
+	mi := &file_dockwell_v1_database_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3412,7 +3781,7 @@ func (x *PromoteDatabaseReplicaResponse) String() string {
 func (*PromoteDatabaseReplicaResponse) ProtoMessage() {}
 
 func (x *PromoteDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[39]
+	mi := &file_dockwell_v1_database_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3425,7 +3794,7 @@ func (x *PromoteDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteDatabaseReplicaResponse.ProtoReflect.Descriptor instead.
 func (*PromoteDatabaseReplicaResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{39}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *PromoteDatabaseReplicaResponse) GetChange() *Change {
@@ -3450,7 +3819,7 @@ type RemoveDatabaseReplicaRequest struct {
 
 func (x *RemoveDatabaseReplicaRequest) Reset() {
 	*x = RemoveDatabaseReplicaRequest{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[40]
+	mi := &file_dockwell_v1_database_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3462,7 +3831,7 @@ func (x *RemoveDatabaseReplicaRequest) String() string {
 func (*RemoveDatabaseReplicaRequest) ProtoMessage() {}
 
 func (x *RemoveDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[40]
+	mi := &file_dockwell_v1_database_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3475,7 +3844,7 @@ func (x *RemoveDatabaseReplicaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveDatabaseReplicaRequest.ProtoReflect.Descriptor instead.
 func (*RemoveDatabaseReplicaRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{40}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *RemoveDatabaseReplicaRequest) GetId() string {
@@ -3523,7 +3892,7 @@ type RemoveDatabaseReplicaResponse struct {
 
 func (x *RemoveDatabaseReplicaResponse) Reset() {
 	*x = RemoveDatabaseReplicaResponse{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[41]
+	mi := &file_dockwell_v1_database_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3535,7 +3904,7 @@ func (x *RemoveDatabaseReplicaResponse) String() string {
 func (*RemoveDatabaseReplicaResponse) ProtoMessage() {}
 
 func (x *RemoveDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[41]
+	mi := &file_dockwell_v1_database_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3548,7 +3917,7 @@ func (x *RemoveDatabaseReplicaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveDatabaseReplicaResponse.ProtoReflect.Descriptor instead.
 func (*RemoveDatabaseReplicaResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{41}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *RemoveDatabaseReplicaResponse) GetChange() *Change {
@@ -3615,7 +3984,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x1cclickhouse_password_verified\x18\x15 \x01(\bR\x1aclickhousePasswordVerified\x12:\n" +
 	"\x19clickhouse_unbounded_logs\x18\x16 \x01(\bR\x17clickhouseUnboundedLogsB\f\n" +
 	"\n" +
-	"_cache_hit\"\x8d\x02\n" +
+	"_cache_hit\"\xc6\x02\n" +
 	"\rInnerDatabase\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05owner\x18\x02 \x01(\tR\x05owner\x12\x1d\n" +
@@ -3627,7 +3996,31 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"resourceId\x12#\n" +
 	"\rresource_kind\x18\a \x01(\tR\fresourceKind\x12\x1b\n" +
 	"\tlinked_by\x18\b \x03(\tR\blinkedBy\x12\x16\n" +
-	"\x06engine\x18\t \x01(\tR\x06engine\"\xc5\x02\n" +
+	"\x06engine\x18\t \x01(\tR\x06engine\x127\n" +
+	"\x06linked\x18\xa8\x05 \x03(\v2\x1e.dockwell.v1.DatabaseLinkedAppR\x06linked\"\xe9\x01\n" +
+	"\x11DatabaseLinkedApp\x12\x10\n" +
+	"\x03app\x18\x01 \x01(\tR\x03app\x12%\n" +
+	"\x0eenvironment_id\x18\x02 \x01(\tR\renvironmentId\x12 \n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x04 \x01(\tR\tprojectId\x12\x18\n" +
+	"\aproject\x18\x05 \x01(\tR\aproject\x12\x12\n" +
+	"\x04link\x18\x06 \x01(\tR\x04link\x12,\n" +
+	"\x05reach\x18\a \x03(\v2\x16.dockwell.v1.LinkReachR\x05reach\"\xa1\x02\n" +
+	"\tLinkReach\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x16\n" +
+	"\x06server\x18\x02 \x01(\tR\x06server\x12,\n" +
+	"\x12database_server_id\x18\x03 \x01(\tR\x10databaseServerId\x12'\n" +
+	"\x0fdatabase_server\x18\x04 \x01(\tR\x0edatabaseServer\x12\x1d\n" +
+	"\n" +
+	"rtt_micros\x18\x05 \x01(\rR\trttMicros\x127\n" +
+	"\aproblem\x18\x06 \x01(\x0e2\x1d.dockwell.v1.LinkReachProblemR\aproblem\x120\n" +
+	"\x05since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05since\"5\n" +
+	"\x14ListLinkReachRequest\x12\x1d\n" +
+	"\n" +
+	"service_id\x18\x01 \x01(\tR\tserviceId\"M\n" +
+	"\x15ListLinkReachResponse\x124\n" +
+	"\x05links\x18\x01 \x03(\v2\x1e.dockwell.v1.DatabaseLinkedAppR\x05links\"\xc5\x02\n" +
 	"\x0fDatabaseAccount\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x1c\n" +
@@ -3864,12 +4257,23 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\xa2\xbb\x18\x06Valkey\x12(\n" +
 	"\x17DATABASE_ENGINE_MONGODB\x10\x06\x1a\v\xa2\xbb\x18\aMongoDB\x12.\n" +
 	"\x1aDATABASE_ENGINE_CLICKHOUSE\x10\a\x1a\x0e\xa2\xbb\x18\n" +
-	"ClickHouse2\x8e\x1a\n" +
+	"ClickHouse*\xad\x02\n" +
+	"\x10LinkReachProblem\x12\"\n" +
+	"\x1eLINK_REACH_PROBLEM_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fLINK_REACH_PROBLEM_NOT_ANSWERED\x10\x01\x12\x1e\n" +
+	"\x1aLINK_REACH_PROBLEM_NO_PATH\x10\x02\x12\x1e\n" +
+	"\x1aLINK_REACH_PROBLEM_REFUSED\x10\x03\x12 \n" +
+	"\x1cLINK_REACH_PROBLEM_TIMED_OUT\x10\x04\x12$\n" +
+	" LINK_REACH_PROBLEM_ADDRESS_TAKEN\x10\x05\x12%\n" +
+	"!LINK_REACH_PROBLEM_AGENT_OUTDATED\x10\x06\x12!\n" +
+	"\x1dLINK_REACH_PROBLEM_UNREADABLE\x10\a2\xb9\x1b\n" +
 	"\x0fDatabaseService\x12\x80\x01\n" +
 	"\rListDatabases\x12!.dockwell.v1.ListDatabasesRequest\x1a\".dockwell.v1.ListDatabasesResponse\"(\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/databases\x90\x02\x01\x12\x7f\n" +
 	"\vGetDatabase\x12\x1f.dockwell.v1.GetDatabaseRequest\x1a .dockwell.v1.GetDatabaseResponse\"-\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/databases/{id}\x90\x02\x01\x12\xae\x01\n" +
 	"\x12AddDatabaseReplica\x12&.dockwell.v1.AddDatabaseReplicaRequest\x1a'.dockwell.v1.AddDatabaseReplicaResponse\"G\xa0\xbb\x18\x02\xaa\xbb\x18\r\x12\vreplica-add\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/databases/{id}/replicas\x12\xb5\x01\n" +
-	"\x14ListDatabaseReplicas\x12(.dockwell.v1.ListDatabaseReplicasRequest\x1a).dockwell.v1.ListDatabaseReplicasResponse\"H\xa0\xbb\x18\x01\xaa\xbb\x18\x0e\x12\freplica-list\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/databases/{id}/replicas\x90\x02\x01\x12\xcf\x01\n" +
+	"\x14ListDatabaseReplicas\x12(.dockwell.v1.ListDatabaseReplicasRequest\x1a).dockwell.v1.ListDatabaseReplicasResponse\"H\xa0\xbb\x18\x01\xaa\xbb\x18\x0e\x12\freplica-list\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/databases/{id}/replicas\x90\x02\x01\x12\xa8\x01\n" +
+	"\rListLinkReach\x12!.dockwell.v1.ListLinkReachRequest\x1a\".dockwell.v1.ListLinkReachResponse\"P\xa0\xbb\x18\x01\xaa\xbb\x18\f\x12\n" +
+	"link-reach\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02'\x12%/v1/databases/{service_id}/link-reach\x90\x02\x01\x12\xcf\x01\n" +
 	"\x16PromoteDatabaseReplica\x12*.dockwell.v1.PromoteDatabaseReplicaRequest\x1a+.dockwell.v1.PromoteDatabaseReplicaResponse\"\\\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0freplica-promote\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x021:\x01*\",/v1/databases/{id}/replicas/{server}:promote\x12\xca\x01\n" +
 	"\x15RemoveDatabaseReplica\x12).dockwell.v1.RemoveDatabaseReplicaRequest\x1a*.dockwell.v1.RemoveDatabaseReplicaResponse\"Z\xa0\xbb\x18\x02\xaa\xbb\x18\x10\x12\x0ereplica-remove\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x020:\x01*\"+/v1/databases/{id}/replicas/{server}:remove\x12\xa8\x01\n" +
 	"\x12CreateDatabaseUser\x12&.dockwell.v1.CreateDatabaseUserRequest\x1a'.dockwell.v1.CreateDatabaseUserResponse\"A\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
@@ -3900,131 +4304,143 @@ func file_dockwell_v1_database_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_database_proto_rawDescData
 }
 
-var file_dockwell_v1_database_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_dockwell_v1_database_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
 var file_dockwell_v1_database_proto_goTypes = []any{
 	(DatabaseEngine)(0),                       // 0: dockwell.v1.DatabaseEngine
-	(*Database)(nil),                          // 1: dockwell.v1.Database
-	(*DatabaseExternalAccess)(nil),            // 2: dockwell.v1.DatabaseExternalAccess
-	(*DatabaseReading)(nil),                   // 3: dockwell.v1.DatabaseReading
-	(*InnerDatabase)(nil),                     // 4: dockwell.v1.InnerDatabase
-	(*DatabaseAccount)(nil),                   // 5: dockwell.v1.DatabaseAccount
-	(*ListDatabasesRequest)(nil),              // 6: dockwell.v1.ListDatabasesRequest
-	(*ListDatabasesResponse)(nil),             // 7: dockwell.v1.ListDatabasesResponse
-	(*GetDatabaseRequest)(nil),                // 8: dockwell.v1.GetDatabaseRequest
-	(*CheckDatabaseSignInRequest)(nil),        // 9: dockwell.v1.CheckDatabaseSignInRequest
-	(*CheckDatabaseSignInResponse)(nil),       // 10: dockwell.v1.CheckDatabaseSignInResponse
-	(*ConnectDatabaseRequest)(nil),            // 11: dockwell.v1.ConnectDatabaseRequest
-	(*ConnectDatabaseResponse)(nil),           // 12: dockwell.v1.ConnectDatabaseResponse
-	(*CreateDatabaseUserRequest)(nil),         // 13: dockwell.v1.CreateDatabaseUserRequest
-	(*CreateDatabaseUserResponse)(nil),        // 14: dockwell.v1.CreateDatabaseUserResponse
-	(*ChangeDatabasePasswordRequest)(nil),     // 15: dockwell.v1.ChangeDatabasePasswordRequest
-	(*ChangeDatabasePasswordResponse)(nil),    // 16: dockwell.v1.ChangeDatabasePasswordResponse
-	(*BoundClickHouseLogsRequest)(nil),        // 17: dockwell.v1.BoundClickHouseLogsRequest
-	(*BoundClickHouseLogsResponse)(nil),       // 18: dockwell.v1.BoundClickHouseLogsResponse
-	(*SetDatabaseExternalAccessRequest)(nil),  // 19: dockwell.v1.SetDatabaseExternalAccessRequest
-	(*SetDatabaseExternalAccessResponse)(nil), // 20: dockwell.v1.SetDatabaseExternalAccessResponse
-	(*GetDatabaseResponse)(nil),               // 21: dockwell.v1.GetDatabaseResponse
-	(*CreateLogicalDatabaseRequest)(nil),      // 22: dockwell.v1.CreateLogicalDatabaseRequest
-	(*CreateLogicalDatabaseResponse)(nil),     // 23: dockwell.v1.CreateLogicalDatabaseResponse
-	(*DeleteLogicalDatabaseRequest)(nil),      // 24: dockwell.v1.DeleteLogicalDatabaseRequest
-	(*DeleteLogicalDatabaseResponse)(nil),     // 25: dockwell.v1.DeleteLogicalDatabaseResponse
-	(*BeginDatabaseImportRequest)(nil),        // 26: dockwell.v1.BeginDatabaseImportRequest
-	(*BeginDatabaseImportResponse)(nil),       // 27: dockwell.v1.BeginDatabaseImportResponse
-	(*UploadDatabaseImportRequest)(nil),       // 28: dockwell.v1.UploadDatabaseImportRequest
-	(*UploadDatabaseImportResponse)(nil),      // 29: dockwell.v1.UploadDatabaseImportResponse
-	(*PlanDatabaseImportRequest)(nil),         // 30: dockwell.v1.PlanDatabaseImportRequest
-	(*PlanDatabaseImportResponse)(nil),        // 31: dockwell.v1.PlanDatabaseImportResponse
-	(*CancelDatabaseImportRequest)(nil),       // 32: dockwell.v1.CancelDatabaseImportRequest
-	(*CancelDatabaseImportResponse)(nil),      // 33: dockwell.v1.CancelDatabaseImportResponse
-	(*DatabaseReplica)(nil),                   // 34: dockwell.v1.DatabaseReplica
-	(*AddDatabaseReplicaRequest)(nil),         // 35: dockwell.v1.AddDatabaseReplicaRequest
-	(*AddDatabaseReplicaResponse)(nil),        // 36: dockwell.v1.AddDatabaseReplicaResponse
-	(*ListDatabaseReplicasRequest)(nil),       // 37: dockwell.v1.ListDatabaseReplicasRequest
-	(*ListDatabaseReplicasResponse)(nil),      // 38: dockwell.v1.ListDatabaseReplicasResponse
-	(*PromoteDatabaseReplicaRequest)(nil),     // 39: dockwell.v1.PromoteDatabaseReplicaRequest
-	(*PromoteDatabaseReplicaResponse)(nil),    // 40: dockwell.v1.PromoteDatabaseReplicaResponse
-	(*RemoveDatabaseReplicaRequest)(nil),      // 41: dockwell.v1.RemoveDatabaseReplicaRequest
-	(*RemoveDatabaseReplicaResponse)(nil),     // 42: dockwell.v1.RemoveDatabaseReplicaResponse
-	nil,                                       // 43: dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	nil,                                       // 44: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	(*ResourceRef)(nil),                       // 45: dockwell.v1.ResourceRef
-	(*Backup)(nil),                            // 46: dockwell.v1.Backup
-	(*timestamppb.Timestamp)(nil),             // 47: google.protobuf.Timestamp
-	(*Change)(nil),                            // 48: dockwell.v1.Change
-	(*httpbody.HttpBody)(nil),                 // 49: google.api.HttpBody
-	(v1alpha1.LinkPart)(0),                    // 50: dockwell.resource.v1alpha1.LinkPart
+	(LinkReachProblem)(0),                     // 1: dockwell.v1.LinkReachProblem
+	(*Database)(nil),                          // 2: dockwell.v1.Database
+	(*DatabaseExternalAccess)(nil),            // 3: dockwell.v1.DatabaseExternalAccess
+	(*DatabaseReading)(nil),                   // 4: dockwell.v1.DatabaseReading
+	(*InnerDatabase)(nil),                     // 5: dockwell.v1.InnerDatabase
+	(*DatabaseLinkedApp)(nil),                 // 6: dockwell.v1.DatabaseLinkedApp
+	(*LinkReach)(nil),                         // 7: dockwell.v1.LinkReach
+	(*ListLinkReachRequest)(nil),              // 8: dockwell.v1.ListLinkReachRequest
+	(*ListLinkReachResponse)(nil),             // 9: dockwell.v1.ListLinkReachResponse
+	(*DatabaseAccount)(nil),                   // 10: dockwell.v1.DatabaseAccount
+	(*ListDatabasesRequest)(nil),              // 11: dockwell.v1.ListDatabasesRequest
+	(*ListDatabasesResponse)(nil),             // 12: dockwell.v1.ListDatabasesResponse
+	(*GetDatabaseRequest)(nil),                // 13: dockwell.v1.GetDatabaseRequest
+	(*CheckDatabaseSignInRequest)(nil),        // 14: dockwell.v1.CheckDatabaseSignInRequest
+	(*CheckDatabaseSignInResponse)(nil),       // 15: dockwell.v1.CheckDatabaseSignInResponse
+	(*ConnectDatabaseRequest)(nil),            // 16: dockwell.v1.ConnectDatabaseRequest
+	(*ConnectDatabaseResponse)(nil),           // 17: dockwell.v1.ConnectDatabaseResponse
+	(*CreateDatabaseUserRequest)(nil),         // 18: dockwell.v1.CreateDatabaseUserRequest
+	(*CreateDatabaseUserResponse)(nil),        // 19: dockwell.v1.CreateDatabaseUserResponse
+	(*ChangeDatabasePasswordRequest)(nil),     // 20: dockwell.v1.ChangeDatabasePasswordRequest
+	(*ChangeDatabasePasswordResponse)(nil),    // 21: dockwell.v1.ChangeDatabasePasswordResponse
+	(*BoundClickHouseLogsRequest)(nil),        // 22: dockwell.v1.BoundClickHouseLogsRequest
+	(*BoundClickHouseLogsResponse)(nil),       // 23: dockwell.v1.BoundClickHouseLogsResponse
+	(*SetDatabaseExternalAccessRequest)(nil),  // 24: dockwell.v1.SetDatabaseExternalAccessRequest
+	(*SetDatabaseExternalAccessResponse)(nil), // 25: dockwell.v1.SetDatabaseExternalAccessResponse
+	(*GetDatabaseResponse)(nil),               // 26: dockwell.v1.GetDatabaseResponse
+	(*CreateLogicalDatabaseRequest)(nil),      // 27: dockwell.v1.CreateLogicalDatabaseRequest
+	(*CreateLogicalDatabaseResponse)(nil),     // 28: dockwell.v1.CreateLogicalDatabaseResponse
+	(*DeleteLogicalDatabaseRequest)(nil),      // 29: dockwell.v1.DeleteLogicalDatabaseRequest
+	(*DeleteLogicalDatabaseResponse)(nil),     // 30: dockwell.v1.DeleteLogicalDatabaseResponse
+	(*BeginDatabaseImportRequest)(nil),        // 31: dockwell.v1.BeginDatabaseImportRequest
+	(*BeginDatabaseImportResponse)(nil),       // 32: dockwell.v1.BeginDatabaseImportResponse
+	(*UploadDatabaseImportRequest)(nil),       // 33: dockwell.v1.UploadDatabaseImportRequest
+	(*UploadDatabaseImportResponse)(nil),      // 34: dockwell.v1.UploadDatabaseImportResponse
+	(*PlanDatabaseImportRequest)(nil),         // 35: dockwell.v1.PlanDatabaseImportRequest
+	(*PlanDatabaseImportResponse)(nil),        // 36: dockwell.v1.PlanDatabaseImportResponse
+	(*CancelDatabaseImportRequest)(nil),       // 37: dockwell.v1.CancelDatabaseImportRequest
+	(*CancelDatabaseImportResponse)(nil),      // 38: dockwell.v1.CancelDatabaseImportResponse
+	(*DatabaseReplica)(nil),                   // 39: dockwell.v1.DatabaseReplica
+	(*AddDatabaseReplicaRequest)(nil),         // 40: dockwell.v1.AddDatabaseReplicaRequest
+	(*AddDatabaseReplicaResponse)(nil),        // 41: dockwell.v1.AddDatabaseReplicaResponse
+	(*ListDatabaseReplicasRequest)(nil),       // 42: dockwell.v1.ListDatabaseReplicasRequest
+	(*ListDatabaseReplicasResponse)(nil),      // 43: dockwell.v1.ListDatabaseReplicasResponse
+	(*PromoteDatabaseReplicaRequest)(nil),     // 44: dockwell.v1.PromoteDatabaseReplicaRequest
+	(*PromoteDatabaseReplicaResponse)(nil),    // 45: dockwell.v1.PromoteDatabaseReplicaResponse
+	(*RemoveDatabaseReplicaRequest)(nil),      // 46: dockwell.v1.RemoveDatabaseReplicaRequest
+	(*RemoveDatabaseReplicaResponse)(nil),     // 47: dockwell.v1.RemoveDatabaseReplicaResponse
+	nil,                                       // 48: dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	nil,                                       // 49: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	(*ResourceRef)(nil),                       // 50: dockwell.v1.ResourceRef
+	(*Backup)(nil),                            // 51: dockwell.v1.Backup
+	(*timestamppb.Timestamp)(nil),             // 52: google.protobuf.Timestamp
+	(*Change)(nil),                            // 53: dockwell.v1.Change
+	(*httpbody.HttpBody)(nil),                 // 54: google.api.HttpBody
+	(v1alpha1.LinkPart)(0),                    // 55: dockwell.resource.v1alpha1.LinkPart
 }
 var file_dockwell_v1_database_proto_depIdxs = []int32{
-	45, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
+	50, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
 	0,  // 1: dockwell.v1.Database.engine:type_name -> dockwell.v1.DatabaseEngine
-	3,  // 2: dockwell.v1.Database.readings:type_name -> dockwell.v1.DatabaseReading
-	46, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
-	46, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
-	2,  // 5: dockwell.v1.Database.external_access:type_name -> dockwell.v1.DatabaseExternalAccess
-	47, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
-	4,  // 7: dockwell.v1.DatabaseReading.databases:type_name -> dockwell.v1.InnerDatabase
-	5,  // 8: dockwell.v1.DatabaseReading.users:type_name -> dockwell.v1.DatabaseAccount
-	1,  // 9: dockwell.v1.ListDatabasesResponse.databases:type_name -> dockwell.v1.Database
-	43, // 10: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	44, // 11: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	48, // 12: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
-	48, // 13: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
-	48, // 14: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
-	48, // 15: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
-	48, // 16: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
-	1,  // 17: dockwell.v1.GetDatabaseResponse.database:type_name -> dockwell.v1.Database
-	48, // 18: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	48, // 19: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	49, // 20: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
-	48, // 21: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
-	48, // 22: dockwell.v1.AddDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	34, // 23: dockwell.v1.ListDatabaseReplicasResponse.replicas:type_name -> dockwell.v1.DatabaseReplica
-	34, // 24: dockwell.v1.ListDatabaseReplicasResponse.candidates:type_name -> dockwell.v1.DatabaseReplica
-	48, // 25: dockwell.v1.PromoteDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	48, // 26: dockwell.v1.RemoveDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	50, // 27: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	6,  // 28: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
-	8,  // 29: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
-	35, // 30: dockwell.v1.DatabaseService.AddDatabaseReplica:input_type -> dockwell.v1.AddDatabaseReplicaRequest
-	37, // 31: dockwell.v1.DatabaseService.ListDatabaseReplicas:input_type -> dockwell.v1.ListDatabaseReplicasRequest
-	39, // 32: dockwell.v1.DatabaseService.PromoteDatabaseReplica:input_type -> dockwell.v1.PromoteDatabaseReplicaRequest
-	41, // 33: dockwell.v1.DatabaseService.RemoveDatabaseReplica:input_type -> dockwell.v1.RemoveDatabaseReplicaRequest
-	13, // 34: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
-	15, // 35: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
-	17, // 36: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
-	19, // 37: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
-	9,  // 38: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
-	11, // 39: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
-	22, // 40: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
-	24, // 41: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
-	26, // 42: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
-	28, // 43: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
-	30, // 44: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
-	32, // 45: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
-	7,  // 46: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
-	21, // 47: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
-	36, // 48: dockwell.v1.DatabaseService.AddDatabaseReplica:output_type -> dockwell.v1.AddDatabaseReplicaResponse
-	38, // 49: dockwell.v1.DatabaseService.ListDatabaseReplicas:output_type -> dockwell.v1.ListDatabaseReplicasResponse
-	40, // 50: dockwell.v1.DatabaseService.PromoteDatabaseReplica:output_type -> dockwell.v1.PromoteDatabaseReplicaResponse
-	42, // 51: dockwell.v1.DatabaseService.RemoveDatabaseReplica:output_type -> dockwell.v1.RemoveDatabaseReplicaResponse
-	14, // 52: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
-	16, // 53: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
-	18, // 54: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
-	20, // 55: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
-	10, // 56: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
-	12, // 57: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
-	23, // 58: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
-	25, // 59: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
-	27, // 60: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
-	29, // 61: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
-	31, // 62: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
-	33, // 63: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
-	46, // [46:64] is the sub-list for method output_type
-	28, // [28:46] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	4,  // 2: dockwell.v1.Database.readings:type_name -> dockwell.v1.DatabaseReading
+	51, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
+	51, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
+	3,  // 5: dockwell.v1.Database.external_access:type_name -> dockwell.v1.DatabaseExternalAccess
+	52, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
+	5,  // 7: dockwell.v1.DatabaseReading.databases:type_name -> dockwell.v1.InnerDatabase
+	10, // 8: dockwell.v1.DatabaseReading.users:type_name -> dockwell.v1.DatabaseAccount
+	6,  // 9: dockwell.v1.InnerDatabase.linked:type_name -> dockwell.v1.DatabaseLinkedApp
+	7,  // 10: dockwell.v1.DatabaseLinkedApp.reach:type_name -> dockwell.v1.LinkReach
+	1,  // 11: dockwell.v1.LinkReach.problem:type_name -> dockwell.v1.LinkReachProblem
+	52, // 12: dockwell.v1.LinkReach.since:type_name -> google.protobuf.Timestamp
+	6,  // 13: dockwell.v1.ListLinkReachResponse.links:type_name -> dockwell.v1.DatabaseLinkedApp
+	2,  // 14: dockwell.v1.ListDatabasesResponse.databases:type_name -> dockwell.v1.Database
+	48, // 15: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	49, // 16: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	53, // 17: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
+	53, // 18: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
+	53, // 19: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
+	53, // 20: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
+	53, // 21: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
+	2,  // 22: dockwell.v1.GetDatabaseResponse.database:type_name -> dockwell.v1.Database
+	53, // 23: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	53, // 24: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	54, // 25: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
+	53, // 26: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
+	53, // 27: dockwell.v1.AddDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	39, // 28: dockwell.v1.ListDatabaseReplicasResponse.replicas:type_name -> dockwell.v1.DatabaseReplica
+	39, // 29: dockwell.v1.ListDatabaseReplicasResponse.candidates:type_name -> dockwell.v1.DatabaseReplica
+	53, // 30: dockwell.v1.PromoteDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	53, // 31: dockwell.v1.RemoveDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	55, // 32: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	11, // 33: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
+	13, // 34: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
+	40, // 35: dockwell.v1.DatabaseService.AddDatabaseReplica:input_type -> dockwell.v1.AddDatabaseReplicaRequest
+	42, // 36: dockwell.v1.DatabaseService.ListDatabaseReplicas:input_type -> dockwell.v1.ListDatabaseReplicasRequest
+	8,  // 37: dockwell.v1.DatabaseService.ListLinkReach:input_type -> dockwell.v1.ListLinkReachRequest
+	44, // 38: dockwell.v1.DatabaseService.PromoteDatabaseReplica:input_type -> dockwell.v1.PromoteDatabaseReplicaRequest
+	46, // 39: dockwell.v1.DatabaseService.RemoveDatabaseReplica:input_type -> dockwell.v1.RemoveDatabaseReplicaRequest
+	18, // 40: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
+	20, // 41: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
+	22, // 42: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
+	24, // 43: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
+	14, // 44: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
+	16, // 45: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
+	27, // 46: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
+	29, // 47: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
+	31, // 48: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
+	33, // 49: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
+	35, // 50: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
+	37, // 51: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
+	12, // 52: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
+	26, // 53: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
+	41, // 54: dockwell.v1.DatabaseService.AddDatabaseReplica:output_type -> dockwell.v1.AddDatabaseReplicaResponse
+	43, // 55: dockwell.v1.DatabaseService.ListDatabaseReplicas:output_type -> dockwell.v1.ListDatabaseReplicasResponse
+	9,  // 56: dockwell.v1.DatabaseService.ListLinkReach:output_type -> dockwell.v1.ListLinkReachResponse
+	45, // 57: dockwell.v1.DatabaseService.PromoteDatabaseReplica:output_type -> dockwell.v1.PromoteDatabaseReplicaResponse
+	47, // 58: dockwell.v1.DatabaseService.RemoveDatabaseReplica:output_type -> dockwell.v1.RemoveDatabaseReplicaResponse
+	19, // 59: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
+	21, // 60: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
+	23, // 61: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
+	25, // 62: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
+	15, // 63: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
+	17, // 64: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
+	28, // 65: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
+	30, // 66: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
+	32, // 67: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
+	34, // 68: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
+	36, // 69: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
+	38, // 70: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
+	52, // [52:71] is the sub-list for method output_type
+	33, // [33:52] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_database_proto_init() }
@@ -4036,15 +4452,15 @@ func file_dockwell_v1_database_proto_init() {
 	file_dockwell_v1_change_proto_init()
 	file_dockwell_v1_options_proto_init()
 	file_dockwell_v1_database_proto_msgTypes[2].OneofWrappers = []any{}
-	file_dockwell_v1_database_proto_msgTypes[33].OneofWrappers = []any{}
 	file_dockwell_v1_database_proto_msgTypes[37].OneofWrappers = []any{}
+	file_dockwell_v1_database_proto_msgTypes[41].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_database_proto_rawDesc), len(file_dockwell_v1_database_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   44,
+			NumEnums:      2,
+			NumMessages:   48,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

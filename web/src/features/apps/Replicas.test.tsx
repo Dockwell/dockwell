@@ -6,7 +6,7 @@ import type {
   ScaleServiceRequest,
   WatchServersResponse,
 } from "@dockwell/api";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -103,6 +103,66 @@ describe("an app's replicas", () => {
     await user.click(review);
     await waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0]).toMatchObject({ id: web.id, targetServerId: "srv_2" });
+  });
+
+  // A way here to move it, as a plan note's Move shared-db, opens Move once, and leaves the address as it was
+  // (the re-check's R7).
+  it("opens Move from a link that asks for it", async () => {
+    const { router } = renderAt(
+      "/apps/svc_web?add=move",
+      api(
+        {
+          getServicePlacement: (req) => ({
+            ...placement(req),
+            canMoveData: true,
+            pinnedBecause: "web keeps data on its server",
+          }),
+        },
+        hz1,
+        hz2,
+        hz3,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("combobox", { name: "Destination server" })).toBeVisible();
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
+  // With nowhere to move it, the link says so, not an empty Move (the third check's nit).
+  it("says why when a link asks to move it and nowhere can take it", async () => {
+    renderAt(
+      "/apps/svc_web?add=move",
+      api(
+        {
+          getServicePlacement: (req) => ({
+            ...placement(req),
+            canMoveData: true,
+            pinnedBecause: "web keeps data on its server",
+            servers: placement(req).servers.map((s) => ({ ...s, eligible: false })),
+          }),
+        },
+        hz1,
+        hz2,
+        hz3,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("status")).toHaveTextContent(
+      "No other server can take web now, so it can't move. Each server below says why.",
+    );
+    expect(within(panel).queryByRole("combobox", { name: "Destination server" })).toBeNull();
+  });
+
+  // Data Dockwell can't move is said as such, not blamed on the servers (the fourth check's N2).
+  it("says its data can't move when a link asks to move it", async () => {
+    renderAt(
+      "/apps/svc_web?add=move",
+      api({ getServicePlacement: (req) => ({ ...placement(req), canMoveData: false }) }, hz1, hz2, hz3),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("status")).toHaveTextContent(
+      "Dockwell can't move web's data, which isn't in volumes it manages, so it can't move.",
+    );
   });
 
   it("says why each server takes one, stops at what fits, and plans a scale", async () => {
@@ -228,6 +288,42 @@ describe("each server's row (#1049)", () => {
       expect(await within(panel).findByText("已运行一个副本")).toBeVisible();
       expect(within(panel).getByText("可以运行一个副本")).toBeVisible();
       expect(within(panel).queryByText(/runs a replica already|may take one/)).toBeNull();
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
+  it("says a server is away from a database only its own server reaches, from its codes (ADR 0134)", async () => {
+    const away = (req: GetServicePlacementRequest) => {
+      const p = placement(req);
+      return {
+        ...p,
+        servers: p.servers.map((s) =>
+          s.serverId === SERVER
+            ? { ...s, reasonCode: "runs_already" }
+            : s.serverId === "srv_3"
+              ? { ...s, reasonCode: "beside_unknown", reasonArgs: ["shared-db", "hz-1"] }
+              : { ...s, reasonCode: "beside", reasonArgs: ["shared-db", "MySQL"] },
+        ),
+      };
+    };
+    renderAt("/apps/svc_web", api({ getServicePlacement: away }, hz1, hz2, hz3));
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(
+      await within(panel).findByText(
+        "away from shared-db, a MySQL in another environment, which only its own server reaches",
+      ),
+    ).toBeVisible();
+    expect(within(panel).getByText("away from shared-db, whose address hz-1 hasn't reported yet")).toBeVisible();
+    cleanup();
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/apps/svc_web", api({ getServicePlacement: away }, hz1, hz2, hz3));
+      const zh = await screen.findByRole("region", { name: "副本" });
+      expect(
+        await within(zh).findByText("远离 shared-db：它是另一个环境中的 MySQL，只有它自己的服务器能访问"),
+      ).toBeVisible();
+      expect(within(zh).getByText("远离 shared-db：hz-1 尚未报告它的地址")).toBeVisible();
     } finally {
       await activateLocale("en");
     }

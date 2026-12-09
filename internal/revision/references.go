@@ -14,6 +14,7 @@ import (
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/store"
@@ -184,6 +185,9 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 				case !ok && touched && ti.spec == nil && changed:
 					return fault.New(ErrInvalid, "this change deletes %s %s, but %s %s %ss it. Keep %s, or change %s so it doesn't %s it",
 						use.Kind, use.Name, r.ref.Kind, r.ref.Name, use.Verb, use.Name, r.ref.Name, use.Verb)
+				case !ok && touched && ti.spec == nil && ti.forget && r.ref.Kind == linkKind:
+					// A removal lets go of a database a link names on the server leaving:
+					// it cuts the link, which its plan says (ADR 0134).
 				case !ok && touched && ti.spec == nil:
 					return fault.New(ErrInvalid, "%s %s can't go while %s %s %ss it. Change %s so it doesn't, or delete it, first, in this change or an earlier one",
 						use.Kind, use.Name, r.ref.Kind, r.ref.Name, use.Verb, r.ref.Name)
@@ -220,6 +224,26 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 				for _, s := range servers {
 					if slices.Contains(t.servers, s) || use.Anywhere {
 						continue
+					}
+					// A link network stays where its database runs, and a service
+					// elsewhere joins none: it reaches the database through a port
+					// path, by the private name its link holds (ADR 0134). A network
+					// the change doesn't touch is read as stored, as standing reads
+					// only the specs of kinds that name others (the re-check's R1).
+					spec := t.spec
+					if spec == nil && r.ref.Kind == serviceKind && use.Kind == network.Kind {
+						if spec, err = e.specAfter(ctx, tx, items, target); err != nil {
+							return err
+						}
+					}
+					if r.ref.Kind == serviceKind && linkNetwork(spec, scopeID) {
+						named, err := e.linkHoldsPrivateName(ctx, tx, items, scopeID, use.Name)
+						if err != nil {
+							return err
+						}
+						if named {
+							continue
+						}
 					}
 					name, err := serverName(s)
 					if err != nil {

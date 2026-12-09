@@ -1723,6 +1723,156 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`Recovery waits for the control plane to reach the same bound`,
           detail: t`If more than half of the source pool is unreachable, recovery waits because the control plane's network may be down.`,
         };
+      // A link across servers (ADR 0134): the path it opens, how far, and how.
+      case "promotion_no_path": {
+        const [app = "", server = "", target = "", database = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`${app} on ${server} has no working path to ${target}, so it loses ${database}`,
+        };
+      }
+      case "drain_no_path":
+        return {
+          key,
+          amber: true,
+          title: t`Some replicas stay, as no other server has a private path to their database`,
+          detail: (
+            <Link to="/servers">
+              <Trans>Open private network</Trans>
+            </Link>
+          ),
+          more: note.message,
+        };
+      case "drain_beside":
+        // A replica stays beside a database only its own server reaches (ADR 0134).
+        return {
+          key,
+          amber: true,
+          title: t`Some replicas stay beside the database they read, as no other server can reach it`,
+          more: note.message,
+        };
+      case "port_path": {
+        const [database = "", port = "", on = "", app = "", from = ""] = note.names;
+        return { key, title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}` };
+      }
+      case "port_path_far": {
+        const [database = "", ms = "", from = "", total = ""] = note.names;
+        const more = Number(total) >= 1000 ? t`over a second` : t`${total} ms`;
+        return {
+          key,
+          title: t`${database} is ${ms} ms from ${from}`,
+          detail: t`Each query waits that long, so a page that makes 30 queries one after another takes ${more} more.`,
+        };
+      }
+      case "port_path_relay": {
+        const [from = "", to = "", relay = ""] = note.names;
+        return { key, title: t`${from} reaches ${to} through ${relay}, which carries it encrypted` };
+      }
+      case "port_path_wait": {
+        // The app's step starts it only once both ends hold its path (ADR 0134).
+        const [app = "", on = "", links = ""] = note.names;
+        return {
+          key,
+          title: t`${app} starts on ${on} once the private network holds the path of its link ${links} at both ends`,
+          detail: t`If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back.`,
+        };
+      }
+      case "link_together": {
+        // A reader lands on its database's server, so it joins the link network there (the review's H2).
+        const [app = "", on = "", database = "", network = ""] = note.names;
+        return {
+          key,
+          title: t`${app} runs on ${on} beside ${database}, so it reaches it there on the link network ${network}`,
+          detail: t`By the same private name its link holds.`,
+        };
+      }
+      case "link_apart": {
+        // A reader goes where its database isn't, so the link takes the name
+        // every server answers (ADR 0134).
+        const [app = "", on = "", database = "", link = "", name = ""] = note.names;
+        return {
+          key,
+          title: t`${app} runs on ${on}, where ${database} doesn't, so its link ${link} takes ${database}'s private name`,
+          detail: t`${name}, which every server answers. ${app} restarts with it.`,
+        };
+      }
+      case "link_cut": {
+        const [server = "", apps = "", database = "", end = "", databaseId = "", appId = ""] = note.names;
+        // Its ways out, one step away: the database's page, where Move is, and the app's, where its need's
+        // Use another database is (the review's L6).
+        return end === "database"
+          ? {
+              key,
+              title: t`Removing ${server} cuts the link of ${apps} to ${database}, which runs there`,
+              ...(databaseId || appId
+                ? {
+                    detail: (
+                      <>
+                        {databaseId ? (
+                          // Move is on the service's own page, which opens with it (the re-check's R7).
+                          <Link to="/apps/$serviceId" params={{ serviceId: databaseId }} search={{ add: "move" }}>
+                            <Trans>Move {database}</Trans>
+                          </Link>
+                        ) : null}
+                        {databaseId && appId ? " · " : null}
+                        {appId ? (
+                          <Link to="/apps/$serviceId" params={{ serviceId: appId }}>
+                            <Trans>Use another database</Trans>
+                          </Link>
+                        ) : null}
+                      </>
+                    ),
+                  }
+                : {}),
+            }
+          : { key, title: t`Removing ${server} cuts the link of ${apps} on it to ${database}, whose path closes` };
+      }
+      case "link_set_once": {
+        const [apps = "", database = ""] = note.names;
+        return {
+          key,
+          title: t`${apps} keeps the password it installed with, so its old password still signs in to ${database}`,
+          detail: t`Rotate anyway gives it a new one, which cuts ${apps} off until it's given that.`,
+        };
+      }
+      case "link_new_password": {
+        const [server = "", user = "", database = "", apps = "", ends = "ends"] = note.names;
+        return {
+          key,
+          title:
+            ends === "ends"
+              ? t`${user} gets a new password on ${database}, and every session it has open ends`
+              : t`${user} gets a new password on ${database}, and the sessions it has open keep running until they close`,
+          detail:
+            ends === "ends"
+              ? t`${server} held its password. ${apps} on other servers restarts with the new one.`
+              : t`${server} held its password. ${apps} on other servers restarts with the new one. Restarting ${database} ends the open sessions.`,
+        };
+      }
+      case "link_taken_on": {
+        // The app brought this user with it: its password is the app's own (ADR 0134). Its secret is a step away
+        // (the re-check's R7).
+        const [server = "", user = "", database = "", apps = "", appId = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`${user}'s password on ${database} stays as ${apps} set it, though ${server} held it`,
+          // In this order: the database user takes the new password from the app, then the app reads it from
+          // its secret (the third check's C7).
+          detail: appId ? (
+            <Trans>
+              Change it in {apps} first, then{" "}
+              <Link to="/apps/$serviceId/environment" params={{ serviceId: appId }}>
+                in its secret
+              </Link>
+              .
+            </Trans>
+          ) : (
+            t`Change it in ${apps} first, then in its secret.`
+          ),
+        };
+      }
       case "fleet_move_links": {
         const apps = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
         return { key, title: t`Update links and restart ${apps} after the service starts on its destination` };

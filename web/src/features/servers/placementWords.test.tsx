@@ -36,6 +36,20 @@ describe("a scheduler's reason, in the reader's language (#1049, H1)", () => {
     expect(say("", [], "held by a domain")).toBe("held by a domain");
   });
 
+  it("says why a reader stays beside its database (ADR 0134, the review's H4 and L5)", () => {
+    const say = wordsFor();
+    expect(say("no_path", ["vps-2"])).toBe("no private path to vps-2");
+    expect(say("beside", ["shared-db", "MySQL"])).toBe(
+      "away from shared-db, a MySQL in another environment, which only its own server reaches",
+    );
+    expect(say("beside_unknown", ["shared-db", "vps-2"])).toBe(
+      "away from shared-db, whose address vps-2 hasn't reported yet",
+    );
+    expect(say("old_agent", ["shared-db", "web-3"])).toBe(
+      "away from shared-db, and the agent on web-3 can't keep a port path",
+    );
+  });
+
   it("in zh-CN, with none of the scheduler's English", async () => {
     await activateLocale("zh-CN");
     try {

@@ -15,6 +15,7 @@ import (
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -155,6 +156,25 @@ func (e *Engine) PlanAppMove(ctx context.Context, ask AppMove) ([]Edit, *MoveRep
 		}
 		copies, crossings := e.whatMoves(from, moving, report, ask.Leaving)
 		e.checkPlace(from, to, moving, copies, report)
+		// A replica follows its primary's address, which a move to another
+		// environment changes: it can't come along as it is (the check's C3).
+		for _, ref := range from.refs {
+			replica, ok := from.items[ref].current.(*resourcev1.PostgresReplica)
+			if ref.Kind != pgreplica.Kind || !ok || replica.GetPromoted() || !moving[resource.Ref{Kind: serviceKind, Scope: ask.From, Name: replica.GetService()}] {
+				continue
+			}
+			server := replica.GetServer()
+			if s, err := tx.GetServer(ctx, server); err == nil {
+				server = s.Name
+			}
+			// Its database, whose page removes the replica, a step away (the fourth
+			// check's D6).
+			report.Blocks = append(report.Blocks, MoveBlock{
+				Ref: resource.Ref{Kind: serviceKind, Scope: ask.From, Name: replica.GetService()},
+				Why: fmt.Sprintf("%s has a replica on %s, which follows its address, and moving %s gives it a new one. Remove the replica, move %s, then add it again",
+					replica.GetService(), server, replica.GetService(), replica.GetService()),
+			})
+		}
 		taken, err := e.linkSubnets(ctx, tx)
 		if err != nil {
 			return err
@@ -193,6 +213,16 @@ func (e *Engine) PlanAppMove(ctx context.Context, ask AppMove) ([]Edit, *MoveRep
 			report.Follows = append(report.Follows, follows[i].Ref)
 		}
 		edits = append(edits, follows...)
+		// A link that holds a private name takes the one its database has after the
+		// move, with the values made from it (ADR 0134, the review's H3).
+		var blocks []MoveBlock
+		if edits, blocks, err = e.renameMovedLinks(ctx, tx, tree, ask, edits); err != nil {
+			return err
+		}
+		if len(blocks) > 0 {
+			report.Blocks, edits = uniqueBlocks(blocks), nil
+			return nil
+		}
 		if pin != nil {
 			pinEdits, err := e.movePin(ctx, tx, tree, fromProject, toProject, pin)
 			if err != nil {
@@ -642,6 +672,12 @@ func (e *Engine) moveEdits(from, to *moveFrom, ask AppMove, moving, copies map[r
 			}
 		case *resourcev1.Service:
 			if app := s.GetApp(); app != nil {
+				// A pinned address is on the old environment's bridge, whose lease the
+				// new environment doesn't have: the service takes an address there,
+				// and a link that needs it pinned pins it again (the re-check's R2).
+				if moving[ref] {
+					app.PostgresPrimaryAddress = ""
+				}
 				for _, n := range joins[ref] {
 					if !slices.Contains(app.GetNetworks(), n) {
 						app.Networks = append(app.Networks, n)

@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package mesh
+
+import (
+	"context"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/linkpaths"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+// The database's server is sent a path first, and the app's server only once the
+// database's agent reports a policy that holds it, so a service on the app's
+// server that waits for its path starts with both ends open (ADR 0134). A path the
+// app's server holds already stays while the database's server is away.
+func TestAPathReachesTheAppsServerAfterTheDatabases(t *testing.T) {
+	path := &agentv1.MeshPortPath{Key: "env_APP/db", AppServer: "web", DatabaseServer: "vps"}
+	derived := func() map[string][]*agentv1.MeshPortPath {
+		return map[string][]*agentv1.MeshPortPath{"web": {path}, "vps": {path}}
+	}
+	m := &Manager{streams: map[string]*stream{"web": {}, "vps": {}}}
+	got := m.databaseEndFirst(derived())
+	if len(got["vps"]) != 1 || len(got["web"]) != 0 {
+		t.Fatalf("before the database's end holds it: %v", got)
+	}
+	m.streams["vps"].applied = &agentv1.MeshDesired{PortPaths: []*agentv1.MeshPortPath{path}}
+	got = m.databaseEndFirst(derived())
+	if len(got["vps"]) != 1 || len(got["web"]) != 1 {
+		t.Fatalf("once the database's end holds it: %v", got)
+	}
+	// The database's server goes away: the app's server keeps what it was sent.
+	m.streams["web"].last = &agentv1.MeshDesired{PortPaths: []*agentv1.MeshPortPath{path}}
+	delete(m.streams, "vps")
+	if got = m.databaseEndFirst(derived()); len(got["web"]) != 1 {
+		t.Fatalf("with the database's server away: %v", got)
+	}
+}
+
+// After the control plane restarts, an app's server keeps a path its agent
+// reports holding, before the database's agent is heard (the review's M1); a path
+// that changes, as a new pin does, waits for the database's end again (L3).
+func TestAPathTheAppHoldsSurvivesARestart(t *testing.T) {
+	path := &agentv1.MeshPortPath{Key: "env_APP/db", AppServer: "web", DatabaseServer: "vps", DatabaseAddress: "10.112.16.10"}
+	derived := func(p *agentv1.MeshPortPath) map[string][]*agentv1.MeshPortPath {
+		return map[string][]*agentv1.MeshPortPath{"web": {p}, "vps": {p}}
+	}
+	m := &Manager{
+		streams: map[string]*stream{"web": {}},
+		reports: map[string]*agentv1.MeshReport{"web": {PortPaths: []*agentv1.MeshPortPathState{{Key: "env_APP/db", Ok: true}}}},
+	}
+	if got := m.databaseEndFirst(derived(path)); len(got["web"]) != 1 {
+		t.Fatalf("after a restart the app's server lost its path: %v", got)
+	}
+	m.streams["web"].last = &agentv1.MeshDesired{PortPaths: []*agentv1.MeshPortPath{path}}
+	m.streams["vps"] = &stream{applied: &agentv1.MeshDesired{PortPaths: []*agentv1.MeshPortPath{path}}}
+	moved := proto.CloneOf(path)
+	moved.DatabaseAddress = "10.112.16.11"
+	if got := m.databaseEndFirst(derived(moved)); len(got["web"]) != 0 || len(got["vps"]) != 1 {
+		t.Fatalf("a path with a new pin went to the app's server before the database's: %v", got)
+	}
+}
+
+// A path goes to neither end where either agent can't keep port paths, so no step
+// waits on one, and an old agent never holds half of it (the review's H4).
+func TestAPathAnAgentCantKeepGoesToNeitherEnd(t *testing.T) {
+	path := &agentv1.MeshPortPath{Key: "env_APP/db", AppServer: "web", DatabaseServer: "vps"}
+	other := &agentv1.MeshPortPath{Key: "env_APP/cache", AppServer: "web2", DatabaseServer: "vps"}
+	derived := map[string][]*agentv1.MeshPortPath{"web": {path}, "web2": {other}, "vps": {path, other}}
+	m := &Manager{portSupport: func(server string) bool { return server != "web" }}
+	got := m.keptByBoth(derived)
+	if len(got["web"]) != 0 || len(got["vps"]) != 1 || got["vps"][0].GetKey() != "env_APP/cache" || len(got["web2"]) != 1 {
+		t.Fatalf("with web's agent behind, the paths went to %v", got)
+	}
+	m.portSupport = nil
+	if got := m.keptByBoth(derived); len(got["web"]) != 1 || len(got["vps"]) != 2 {
+		t.Fatalf("with every agent current: %v", got)
+	}
+}
+
+// A link the control plane can't read opens no path, but keeps its reach row, as
+// it last read, with a problem of its own, so the card and the alert say why its
+// app lost its database (the re-check's R6).
+func TestALinkThatCantBeReadSaysSo(t *testing.T) {
+	link := linkpaths.Link{
+		Key: "env_APP/db", Name: "db", AppEnvironment: "env_APP", Readers: []string{"blog"}, ReaderIDs: []string{"svc_blog"}, AppServers: []string{"web"},
+		DatabaseEnvironment: "env_DATA", DatabaseService: "shared-db", DatabaseServers: []string{"vps"},
+		Address: "10.112.16.10", Port: 5432, Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+	}
+	var unreadable []string
+	m := &Manager{}
+	m.SetPortPaths(func(context.Context) ([]linkpaths.Link, []string, error) {
+		if len(unreadable) > 0 {
+			return nil, unreadable, nil
+		}
+		return []linkpaths.Link{link}, nil, nil
+	}, nil)
+	read := func() *snapshot {
+		t.Helper()
+		s := &snapshot{networks: map[string][]*agentv1.MeshNetwork{"web": {{Scope: "env_APP", Subnet: "10.112.0.0/26"}}}}
+		if err := m.collectPortPaths(t.Context(), s, m.readPortLinks(t.Context(), s)); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	// Read, its path goes out, to the database's end first.
+	if s := read(); len(s.portPaths["vps"]) != 1 {
+		t.Fatalf("a link read: %v", s.portPaths)
+	}
+	unreadable = []string{"env_APP/db"}
+	s := read()
+	if len(s.portPaths["web"]) != 0 || len(s.portPaths["vps"]) != 0 {
+		t.Fatalf("a link that can't be read opened %v", s.portPaths)
+	}
+	reach := m.LinkReach()
+	if len(reach) != 1 || reach[0].Problem != v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE || reach[0].AppServer != "web" {
+		t.Fatalf("its reach: %+v", reach)
+	}
+	// Read again, it's as it was.
+	unreadable = nil
+	read()
+	if reach := m.LinkReach(); len(reach) != 1 || reach[0].Problem == v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE {
+		t.Fatalf("read again: %+v", reach)
+	}
+}
+
+// A link that can't be read after the control plane starts again still has its
+// row, from the read the store kept (the third check's C5).
+func TestALinkThatCantBeReadAfterARestartSaysSo(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		link := linkpaths.Link{
+			Key: "env_APP/db", Name: "db", AppEnvironment: "env_APP", Readers: []string{"blog"}, ReaderIDs: []string{"svc_blog"}, AppServers: []string{"web"},
+			DatabaseEnvironment: "env_DATA", DatabaseService: "shared-db", DatabaseServers: []string{"vps"},
+			Address: "10.112.16.10", Port: 5432, Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+		}
+		read := func(m *Manager, unreadable []string) {
+			t.Helper()
+			m.SetPortPaths(func(context.Context) ([]linkpaths.Link, []string, error) {
+				if len(unreadable) > 0 {
+					return nil, unreadable, nil
+				}
+				return []linkpaths.Link{link}, nil, nil
+			}, nil)
+			s := &snapshot{networks: map[string][]*agentv1.MeshNetwork{"web": {{Scope: "env_APP", Subnet: "10.112.0.0/26"}}}}
+			if err := m.collectPortPaths(t.Context(), s, m.readPortLinks(t.Context(), s)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read(&Manager{db: db}, nil)
+		// Started again, it reads nothing of the link before it fails to.
+		again := &Manager{db: db}
+		read(again, []string{"env_APP/db"})
+		reach := again.LinkReach()
+		if len(reach) != 1 || reach[0].Problem != v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE || reach[0].AppServer != "web" ||
+			reach[0].Link.DatabaseService != "shared-db" || reach[0].Link.Readers[0] != "blog" {
+			t.Fatalf("after a restart its reach is %+v", reach)
+		}
+	})
+}

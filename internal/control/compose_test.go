@@ -88,6 +88,9 @@ func (f *fullServer) addServerNamed(t *testing.T, name string, more func() []res
 	secretFiles := container.NewSecretFiles(t.TempDir(), client)
 	t.Cleanup(func() { _ = os.RemoveAll(secretFiles.Dir) })
 	runtime := &container.Docker{SecretFiles: secretFiles, Client: client, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1, Logs: archive, Paths: &container.Paths{Client: client, DataDir: t.TempDir(), SecretFiles: secretFiles.Dir}, Probe: f.probe, Devices: f.devices, Files: &container.Files{Client: client, Dir: t.TempDir()}}
+	if f.agentRuntime != nil {
+		f.agentRuntime(e, runtime)
+	}
 	containers := container.Driver{Runtime: runtime}
 	helper := filepath.Join(t.TempDir(), "dockwell")
 	if err := os.WriteFile(helper, []byte("#!agent\n"), 0o600); err != nil {
@@ -127,6 +130,7 @@ func (f *fullServer) addServerNamed(t *testing.T, name string, more func() []res
 		userDir: users.Dir,
 		tasks:   tasks,
 		mounts:  e.Mountinfo,
+		hello:   f.agentHello,
 	}
 	s.certs = f.certLoader
 	s.tunnels = f.tunnels

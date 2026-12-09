@@ -7,9 +7,12 @@ import {
   CatalogService,
   type ConnectionInfo,
   ConnectionReach,
+  DatabaseService,
   type Engine,
   type Entry,
   LinkKind,
+  type LinkReach,
+  LinkReachProblem,
   type Need,
   Part,
 } from "@dockwell/api";
@@ -26,6 +29,7 @@ import { tagOf } from "../changes/upgrade";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { keptPrefix } from "../connections/storage";
 import { useConnections } from "../connections/useConnections";
+import { RefLink } from "../shell/RefLink";
 import { useAllVariables } from "../variables/VariablesPage";
 import type { CardRow } from "./CardRows";
 import { Reason, useConnectionBlockWords } from "./ConnectionReason";
@@ -63,6 +67,61 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
   const may = useMay()(CatalogService.method.setCatalogNeed, { project: install.projectId });
   const app = install.name || entry?.name || "";
   const blockWords = useConnectionBlockWords(app);
+  // How the app's servers reach a database it shares on another server (ADR 0134):
+  // the link's state, read by one of the app's own services.
+  const appService = services.find((s) => environmentOf(s) === install.environmentId);
+  const linked =
+    useQuery(
+      DatabaseService.method.listLinkReach,
+      { serviceId: appService?.id ?? "" },
+      { enabled: appService !== undefined && (entry?.needs.length ?? 0) > 0 },
+    ).data?.links ?? [];
+  const reachWords = (r: LinkReach): ReactNode => {
+    const ms = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(r.rttMicros / 1000);
+    const db = (
+      <RefLink kind="server" id={r.databaseServerId} look="plain">
+        {r.databaseServer}
+      </RefLink>
+    );
+    const from = (
+      <RefLink kind="server" id={r.serverId} look="plain">
+        {r.server}
+      </RefLink>
+    );
+    switch (r.problem) {
+      case LinkReachProblem.UNSPECIFIED:
+        return r.rttMicros ? (
+          <Trans>
+            On {db} · {ms} ms
+          </Trans>
+        ) : (
+          <Trans>On {db}</Trans>
+        );
+      case LinkReachProblem.NOT_ANSWERED:
+        return <Trans>On {db} · it isn't running, so its name has no address</Trans>;
+      case LinkReachProblem.NO_PATH:
+        return (
+          <Trans>
+            On {db} · {from} has no working path to it
+          </Trans>
+        );
+      case LinkReachProblem.REFUSED:
+        return <Trans>On {db} · it doesn't take connections on its port</Trans>;
+      case LinkReachProblem.TIMED_OUT:
+        return <Trans>On {db} · it didn't answer within 5 s</Trans>;
+      case LinkReachProblem.ADDRESS_TAKEN:
+        return <Trans>On {db} · it came back at another address</Trans>;
+      case LinkReachProblem.AGENT_OUTDATED:
+        return (
+          <Trans>
+            On {db} · {from}'s agent can't keep this link's path
+          </Trans>
+        );
+      case LinkReachProblem.UNREADABLE:
+        return <Trans>On {db} · Dockwell can't read this link, so its path is closed</Trans>;
+    }
+    return <Trans>On {db}</Trans>;
+  };
   if (!entry) return [];
   const needs = entry.needs.filter((n) => install.pin?.needs[n.name]);
   const use = (need: string, choice: string, startEmpty = false) =>
@@ -411,12 +470,37 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
       ) : (
         <code>{meets}</code>
       );
+      const reach = linked.find((l) => l.link === need.name && l.environmentId === install.environmentId)?.reach ?? [];
+      // One line, the first that fails or else the first server, as an app on several
+      // servers gets a line of its own only where one differs (ADR 0134).
+      const shown = reach.find((r) => r.problem !== LinkReachProblem.UNSPECIFIED) ?? reach[0];
       value = (
         <>
           <Trans>
             Shares {named} in the project {where}
           </Trans>{" "}
           <span className="card-row-quiet">· {runs}</span>
+          {shown ? (
+            <>
+              {" "}
+              <span className={shown.problem ? "card-row-warning" : "card-row-quiet"}>· {reachWords(shown)}</span>
+              {shown.problem === LinkReachProblem.NO_PATH || shown.problem === LinkReachProblem.TIMED_OUT ? (
+                <>
+                  {" "}
+                  <Link to="/servers">
+                    <Trans>Open private network</Trans>
+                  </Link>
+                </>
+              ) : shown.problem && server ? (
+                <>
+                  {" "}
+                  <Link to="/apps/$serviceId" params={{ serviceId: server.id }}>
+                    <Trans>Open {meets}</Trans>
+                  </Link>
+                </>
+              ) : null}
+            </>
+          ) : null}
         </>
       );
     }

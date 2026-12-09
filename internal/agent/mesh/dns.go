@@ -49,6 +49,11 @@ type meshDNS struct {
 	upstreams atomic.Pointer[[]netip.AddrPort]
 	reach     atomic.Pointer[map[string]bool]
 	reverse   atomic.Pointer[[]netip.Prefix]
+	// ports are the names of links across servers, answered to their readers
+	// alone, and portRead reads a path's bridge again for an address not seen
+	// yet, at most once a second, saying whether it did (ADR 0134).
+	ports    atomic.Pointer[map[string][]portName]
+	portRead atomic.Pointer[func(bridge string) bool]
 }
 
 func (d *meshDNS) install(records []*agentv1.MeshDNSRecord) {
@@ -129,12 +134,13 @@ func (d *meshDNS) serveUDP(ctx context.Context, conn net.PacketConn, subnet neti
 		if !ok || !subnet.Contains(src.AddrPort().Addr().Unmap()) {
 			continue
 		}
+		source := src.AddrPort().Addr().Unmap()
 		select {
 		case worker := <-workers:
 			packet := slices.Clone(buf[:n])
 			go func() {
 				defer func() { workers <- worker }()
-				reply := d.answer(packet, subnet, false, func(query dnsmessage.Message) []byte {
+				reply := d.answer(packet, subnet, source, false, func(query dnsmessage.Message) []byte {
 					return d.forward(ctx, packet, query, worker)
 				})
 				if reply != nil {
@@ -164,12 +170,13 @@ func (d *meshDNS) serveTCP(ctx context.Context, l net.Listener, subnet netip.Pre
 			_ = conn.Close()
 			continue
 		}
+		source := src.AddrPort().Addr().Unmap()
 		select {
 		case workers <- struct{}{}:
 			go func() {
 				defer func() { <-workers }()
 				d.tcpQuery(conn, func(raw []byte) []byte {
-					return d.answer(raw, subnet, true, func(query dnsmessage.Message) []byte {
+					return d.answer(raw, subnet, source, true, func(query dnsmessage.Message) []byte {
 						return d.forward(ctx, raw, query, nil)
 					})
 				})
@@ -217,7 +224,7 @@ func dnsError(raw []byte, code dnsmessage.RCode) []byte {
 	return reply
 }
 
-func (d *meshDNS) answer(raw []byte, subnet netip.Prefix, tcp bool, forward func(dnsmessage.Message) []byte) []byte {
+func (d *meshDNS) answer(raw []byte, subnet netip.Prefix, source netip.Addr, tcp bool, forward func(dnsmessage.Message) []byte) []byte {
 	var query dnsmessage.Message
 	if query.Unpack(raw) != nil || query.OpCode != 0 || len(query.Questions) != 1 {
 		return dnsError(raw, dnsmessage.RCodeFormatError)
@@ -243,6 +250,17 @@ func (d *meshDNS) answer(raw []byte, subnet netip.Prefix, tcp bool, forward func
 		p.RCode = dnsmessage.RCodeNameError
 		if name == fleet.DNSZone+"." {
 			p.RCode = dnsmessage.RCodeSuccess
+		}
+		if address, rcode, ok := d.answerPort(name, subnet, source); ok {
+			p.RCode = rcode
+			if address.IsValid() && q.Class == dnsmessage.ClassINET && (q.Type == dnsmessage.TypeA || q.Type == dnsmessage.TypeALL) {
+				p.Answers = append(p.Answers, dnsmessage.Resource{
+					Header: dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: uint32(fleet.DNSTTL / time.Second)},
+					Body:   &dnsmessage.AResource{A: address.As4()},
+				})
+			}
+			reply, _ := p.Pack()
+			return reply
 		}
 		down := d.reach.Load()
 		if book := d.records.Load(); book != nil {
@@ -732,4 +750,61 @@ func sameExceptDNS(a, b *agentv1.MeshDesired) bool {
 	x, y := proto.CloneOf(a), proto.CloneOf(b)
 	x.DnsRecords, y.DnsRecords = nil, nil
 	return proto.Equal(x, y)
+}
+
+// portAnswerWait is how long the resolver waits for a container just started on a
+// path's bridge to be bound before it answers SERVFAIL, and portAnswerPoll how
+// often it looks again meanwhile.
+var (
+	portAnswerWait = 2 * time.Second
+	portAnswerPoll = 50 * time.Millisecond
+)
+
+// answerPort answers a link's name across servers (ADR 0134): its database's
+// address to one of the link's readers, once its set is loaded; for an address on
+// the path's bridge the agent hasn't seen yet, as a reader just started, the
+// answer once the agent has read that bridge and bound it, waiting up to 2 s, or
+// SERVFAIL, which resolvers try again, and never NXDOMAIN, which an app takes as
+// final. A container known not to read the link gets what any
+// other name it can't see gets: ok is false.
+func (d *meshDNS) answerPort(name string, subnet netip.Prefix, source netip.Addr) (netip.Addr, dnsmessage.RCode, bool) {
+	look := func() (netip.Addr, string, bool) {
+		names := d.ports.Load()
+		if names == nil {
+			return netip.Addr{}, "", false
+		}
+		for _, n := range (*names)[name] {
+			if n.subnet != subnet {
+				continue
+			}
+			switch {
+			case n.readers[source]:
+				return n.address, "", true
+			case !n.known[source]:
+				return netip.Addr{}, n.bridge, true
+			}
+		}
+		return netip.Addr{}, "", false
+	}
+	address, pending, ok := look()
+	if !ok || address.IsValid() {
+		return address, dnsmessage.RCodeSuccess, ok
+	}
+	// A container just started asks before the agent has bound it, as its first
+	// act can be to connect: the answer waits until it has, for up to 2 s, so
+	// that first connection gets through, as an app whose driver gives up on its
+	// first try needs (ADR 0134). It reads the bridge itself, at most once a
+	// second, so the answer doesn't wait on Docker's event.
+	for until := time.Now().Add(portAnswerWait); ; {
+		if read := d.portRead.Load(); read != nil {
+			(*read)(pending)
+		}
+		if address, _, ok = look(); !ok || address.IsValid() {
+			return address, dnsmessage.RCodeSuccess, ok
+		}
+		if time.Now().After(until) {
+			return netip.Addr{}, dnsmessage.RCodeServerFailure, true
+		}
+		time.Sleep(portAnswerPoll)
+	}
 }

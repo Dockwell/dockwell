@@ -7,6 +7,7 @@ import {
   CatalogConnectionBlock,
   CatalogDatabaseBlock,
   CatalogNeedOptionSchema,
+  CatalogNeedReachSchema,
   CatalogSourceInfoSchema,
   ChangeSchema,
   ChangeState,
@@ -1458,5 +1459,90 @@ describe("An app's domain as it's installed (#792)", () => {
     await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
     await waitFor(() => expect(asked).toBeDefined());
     expect(asked?.route).toMatchObject({ domain: "blog.example.org" });
+  });
+});
+
+describe("A database on another server", () => {
+  // The app runs on hz-1, and the databases on web-2: each says how hz-1 reaches it,
+  // or why it can't, and one that's far says so with its two ways out (ADR 0134).
+  it("reads each database by where the app runs", async () => {
+    const user = userEvent.setup();
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_app", name: "hz-1" })),
+      changed(aServer({ id: "srv_db", name: "web-2" })),
+      snapshotComplete,
+    );
+    const reach = (rttMicros: number, block = CatalogDatabaseBlock.UNSPECIFIED) =>
+      create(CatalogNeedReachSchema, {
+        fromServerId: "srv_app",
+        fromServer: "hz-1",
+        toServerId: "srv_db",
+        toServer: "web-2",
+        rttMicros,
+        far: rttMicros >= 10_000,
+        block,
+      });
+    const near = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      choice: "service:data/production/near",
+      service: "near",
+      serviceId: "svc_near",
+      engine: Engine.POSTGRESQL,
+      version: "17.2",
+      servers: ["web-2"],
+      reach: [reach(800)],
+    });
+    const far = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      engine: Engine.POSTGRESQL,
+      version: "17.2",
+      servers: ["web-2"],
+      reach: [reach(41_000)],
+    });
+    const down = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      choice: "service:data/production/down",
+      service: "down",
+      serviceId: "svc_down",
+      engine: Engine.POSTGRESQL,
+      version: "17.2",
+      servers: ["web-2"],
+      reach: [reach(0, CatalogDatabaseBlock.NO_PRIVATE_PATH)],
+    });
+    renderAt("/catalog/wordpress/install", { ...api([down, far, near]), servers: { watchServers: watch.stream } });
+    const sheet = await screen.findByRole("dialog", { name: /Install WordPress/ });
+    const runsOn = await within(sheet).findByRole("group", { name: "Runs on" });
+    const change = within(runsOn).queryByRole("button", { name: "Change where it runs" });
+    if (change) await user.click(change);
+    const hz = within(runsOn).getByRole("checkbox", { name: /hz-1/ });
+    if (!(hz as HTMLInputElement).checked) await user.click(hz);
+    const web = within(runsOn).queryByRole("checkbox", { name: /web-2/ });
+    if (web && (web as HTMLInputElement).checked) await user.click(web);
+    const picker = await screen.findByRole("group", { name: "Database" });
+    const usable = within(picker)
+      .getAllByRole("radio")
+      .map((r) => r.getAttribute("value"));
+    // Nearest first, then the far one, then the one it can't reach.
+    expect(usable.filter((v) => v?.startsWith("service:"))).toEqual([
+      "service:data/production/near",
+      "service:data/production/db",
+      "service:data/production/down",
+    ]);
+    expect(within(picker).getByRole("radio", { name: "near in data" })).toHaveAccessibleDescription(
+      "On web-2 · 0.8 ms · Shared with shop · each app has a user of its own",
+    );
+    expect(within(picker).getByRole("radio", { name: "db in data" })).toHaveAccessibleDescription(
+      "db is 41 ms from hz-1, so each query waits that long",
+    );
+    expect(within(picker).getByRole("button", { name: "Run on web-2" })).toBeEnabled();
+    const blocked = within(picker).getByRole("radio", { name: "down in data" });
+    expect(blocked).toBeDisabled();
+    expect(blocked).toHaveAccessibleDescription("hz-1 has no working path to web-2, so WordPress can't reach down");
+    expect(within(picker).getByRole("link", { name: "Open private network" })).toHaveAttribute("href", "/servers");
+    // A database on the app's own server, as the far one's second way out.
+    await user.click(within(picker).getByRole("button", { name: "Use a database on hz-1" }));
+    expect(within(picker).queryByRole("radio", { name: "db in data" })).not.toBeInTheDocument();
+    expect(within(picker).getByRole("button", { name: "Show databases on every server" })).toBeEnabled();
   });
 });

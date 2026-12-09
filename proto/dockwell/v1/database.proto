@@ -69,6 +69,20 @@ service DatabaseService {
     option (google.api.http) = {get: "/v1/databases/{id}/replicas"};
   }
 
+  // ListLinkReach lists how each link across servers that a database, or an app,
+  // is an end of reaches it: the servers at each end, the last check's round trip,
+  // and a problem where one can't reach it (ADR 0134). Apps the caller can't see
+  // are left out.
+  rpc ListLinkReach(ListLinkReachRequest) returns (ListLinkReachResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "link-reach"};
+    option (google.api.http) = {get: "/v1/databases/{service_id}/link-reach"};
+  }
+
   // PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
   rpc PromoteDatabaseReplica(PromoteDatabaseReplicaRequest) returns (PromoteDatabaseReplicaResponse) {
     option (dockwell.v1.effect) = EFFECT_PLAN;
@@ -465,6 +479,71 @@ message InnerDatabase {
   repeated string linked_by = 8;
   // The database engine reported by ClickHouse, such as Atomic.
   string engine = 9;
+  // Each app linked to this database that the caller can see, with the servers it
+  // runs on and a problem where one can't reach it (ADR 0134, which holds 680 to
+  // 689). linked_by stays, for older clients and the CLI.
+  repeated DatabaseLinkedApp linked = 680;
+}
+
+// DatabaseLinkedApp is an app linked to a database, and how it reaches it.
+message DatabaseLinkedApp {
+  // The app's service, by name, and its environment and project, by ID and name.
+  string app = 1;
+  string environment_id = 2;
+  string environment = 3;
+  string project_id = 4;
+  string project = 5;
+  // The link, by name, in the app's environment.
+  string link = 6;
+  // How each of the app's servers reaches the database.
+  repeated LinkReach reach = 7;
+}
+
+// LinkReach is how one of an app's servers reaches the database a link names.
+message LinkReach {
+  // The app's server, by ID and name, and the database's.
+  string server_id = 1;
+  string server = 2;
+  string database_server_id = 3;
+  string database_server = 4;
+  // The last check's round trip, in microseconds, zero before one passed.
+  uint32 rtt_micros = 5;
+  // Why the last check failed, where it did.
+  LinkReachProblem problem = 6;
+  // Since when it has been as it is.
+  google.protobuf.Timestamp since = 7;
+}
+
+// LinkReachProblem is why an app's server can't reach a database on another
+// (ADR 0134), each with its words and action in the panel.
+enum LinkReachProblem {
+  LINK_REACH_PROBLEM_UNSPECIFIED = 0;
+  // The database isn't running, so its name has no address: Start it.
+  LINK_REACH_PROBLEM_NOT_ANSWERED = 1;
+  // The two servers have no working path: Open private network.
+  LINK_REACH_PROBLEM_NO_PATH = 2;
+  // The database doesn't take connections on its port: Open its logs.
+  LINK_REACH_PROBLEM_REFUSED = 3;
+  // The database didn't answer within 5 s: Open private network.
+  LINK_REACH_PROBLEM_TIMED_OUT = 4;
+  // The database came back at another address: Redeploy it.
+  LINK_REACH_PROBLEM_ADDRESS_TAKEN = 5;
+  // A server's agent can't keep the link's path: Update the agent.
+  LINK_REACH_PROBLEM_AGENT_OUTDATED = 6;
+  // Dockwell can't read the link, so its path stays closed until it can: Open
+  // the app.
+  LINK_REACH_PROBLEM_UNREADABLE = 7;
+}
+
+// ListLinkReachRequest names a database, or an app, whose links' reach to list.
+message ListLinkReachRequest {
+  // The database's service, or the app's, by ID.
+  string service_id = 1;
+}
+
+// ListLinkReachResponse lists each link across servers the service is an end of.
+message ListLinkReachResponse {
+  repeated DatabaseLinkedApp links = 1;
 }
 
 // DatabaseAccount is someone who can sign in to a database server: a user, as

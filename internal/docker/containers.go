@@ -197,8 +197,11 @@ type EndpointSettings struct {
 	IPAMConfig *EndpointIPAM `json:"IPAMConfig,omitempty"`
 	// IPAddress is the address it has there while it runs, as the engine
 	// reports it. The engine takes no such thing in a request.
-	IPAddress         string `json:"IPAddress,omitempty"`
-	MACAddress        string `json:"MacAddress,omitempty"`
+	IPAddress  string `json:"IPAddress,omitempty"`
+	MACAddress string `json:"MacAddress,omitempty"`
+	// EndpointID is the container's place on the network while it runs, as the
+	// engine reports it. The engine takes no such thing in a request.
+	EndpointID        string `json:"EndpointID,omitempty"`
 	GlobalIPv6Address string `json:"GlobalIPv6Address,omitempty"`
 	// DriverOpts, Links and GwPriority are what a container asks of a network
 	// beyond its place there, which Dockwell's specs never set.
@@ -247,8 +250,11 @@ type Container struct {
 
 // ContainerNetworkSettings describes a container's live Engine attachments.
 type ContainerNetworkSettings struct {
-	Networks map[string]*EndpointSettings `json:"Networks"`
-	Ports    map[string][]PortBinding     `json:"Ports"`
+	// SandboxKey is the path of the container's network namespace, which Docker
+	// makes before the container's process starts.
+	SandboxKey string                       `json:"SandboxKey,omitempty"`
+	Networks   map[string]*EndpointSettings `json:"Networks"`
+	Ports      map[string][]PortBinding     `json:"Ports"`
 }
 
 // MountPoint is something mounted in a container now.

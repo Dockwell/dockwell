@@ -46,6 +46,11 @@ const MeshForwardMark = 0x0200
 // MeshDNSMark is set after the bridge DNS rules verify the source and destination.
 const MeshDNSMark = 0x0400
 
+// PortPathMark is set by the bridge's prerouting hook on each frame a port path's
+// reader, or its database, sends from its own port with its own MAC and address,
+// which the forward rules onto the path ask of every packet (ADR 0134).
+const PortPathMark = 0x0800
+
 // Rule is one rule of the table: a protocol's ports, from some sources or
 // from anywhere.
 type Rule struct {

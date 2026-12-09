@@ -27,6 +27,7 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/control/linkpaths"
 	"github.com/dockwell/dockwell/internal/fault"
 	addresses "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -78,6 +79,17 @@ type Manager struct {
 	inconclusiveTrials map[trialFailureKey]int
 	pathConfirmations  map[string]map[[32]byte]bool
 	removalGeneration  uint64
+	// Port paths of links across servers (ADR 0134): where links come from, who
+	// keeps them, the links last read, and each pair of servers' round trip.
+	portLinks     PortLinks
+	portSupport   PortSupport
+	lastPortLinks []linkpaths.Link
+	// keptLinks are the links as last kept in the store, read once after a start,
+	// and keptSum what was last written there.
+	keptLinks map[string]linkpaths.Link
+	keptRead  bool
+	keptSum   [32]byte
+	rtts      map[string]map[string]uint32
 }
 
 // Member is one server of the private network, as last distributed: its address,
@@ -172,24 +184,32 @@ type snapshot struct {
 	removalGeneration uint64
 	confirmationStore []byte
 	scopes            map[string]map[string]bool
-	placed            map[string]map[string]bool
-	stored            map[string]string
-	networks          map[string][]*agentv1.MeshNetwork
-	ref               resource.Ref
-	revision          int
-	config            *spec.FleetMesh
-	servers           []*v1.Server
-	reports           map[string]*agentv1.MeshReport
-	acked             map[string]uint64
-	names             map[string]scopeName
-	implicit          map[string][]string
-	dnsNames          map[string]dnsScope
-	dnsServices       []store.MeshService
-	dnsReplicas       []dnsReplica
-	dnsStored         map[string][]*agentv1.MeshDNSObservation
-	dnsHeld           map[string]bool
-	transitCapable    map[string]bool
-	paths             pathInventory
+	// pathScopes are, by server, the environments a link across servers has a
+	// reader of placed on it, live or being deployed: the app end of a port path,
+	// whose bridge counts before the reader runs (ADR 0134).
+	pathScopes     map[string]map[string]bool
+	placed         map[string]map[string]bool
+	stored         map[string]string
+	networks       map[string][]*agentv1.MeshNetwork
+	ref            resource.Ref
+	revision       int
+	config         *spec.FleetMesh
+	servers        []*v1.Server
+	reports        map[string]*agentv1.MeshReport
+	acked          map[string]uint64
+	names          map[string]scopeName
+	implicit       map[string][]string
+	dnsNames       map[string]dnsScope
+	dnsServices    []store.MeshService
+	dnsReplicas    []dnsReplica
+	dnsStored      map[string][]*agentv1.MeshDNSObservation
+	dnsHeld        map[string]bool
+	transitCapable map[string]bool
+	paths          pathInventory
+	// portLinks are the links across environments, and portPaths each server's
+	// port paths, for this distribution.
+	portLinks []linkpaths.Link
+	portPaths map[string][]*agentv1.MeshPortPath
 }
 
 // New makes the install's private network controller.
@@ -222,7 +242,8 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			len(report.GetPeers()) > addresses.MaxServers || len(report.GetUnavailable()) > 240 || len(report.GetDnsProblem()) > 240 || len(report.GetFirewallGuard()) > 32 ||
 			len(report.GetPathReceipts()) > addresses.ProbeBatchSize ||
 			len(report.GetPathResults()) > (addresses.MaxServers-1)*addresses.MaxProbeCandidates ||
-			report.GetPathResultsDelta() && len(report.GetPathResults()) > addresses.ProbeBatchSize || len(report.GetTailscaleAddresses()) > addresses.MaxTailscaleIPs {
+			report.GetPathResultsDelta() && len(report.GetPathResults()) > addresses.ProbeBatchSize || len(report.GetTailscaleAddresses()) > addresses.MaxTailscaleIPs ||
+			len(report.GetPortPaths()) > 4096 {
 			report = &agentv1.MeshReport{Unavailable: "the agent sent too much mesh inventory. Summarize its routes or update the agent"}
 		}
 		m.mu.Lock()
@@ -256,6 +277,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 			report.Applied = nil
 		}
 		dirty := first || echoChanged || !samePolicyInputs(m.reports[server], report)
+		m.rememberRTT(server, report)
 		m.reports[server] = report
 		trial := m.pathTrial
 		immediate := pathProgress && trial != nil && trial.agents[server] != nil && m.fallbackAcknowledged(trial, now)
@@ -474,7 +496,11 @@ func (m *Manager) Run(ctx context.Context) {
 				changes = m.engine.WatchAll(ctx)
 				dirty = true
 			} else {
+				// A change that starts applying has committed its links and where its
+				// services go, which the port paths its services wait for follow
+				// (ADR 0134).
 				dirty = event.State == store.ChangeApplied || event.State == store.ChangeFailed || event.State == store.ChangeDiscarded ||
+					event.State == store.ChangeApplying && event.Step == nil ||
 					event.Step != nil && event.Step.Ref.Kind == "service" && event.Step.State.Final()
 			}
 		}
@@ -589,8 +615,15 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		return err
 	}
 	s.removalGeneration = generation
+	// The links across servers first: an app end being deployed may advertise its
+	// bridge for its path (ADR 0134).
+	linksErr := m.readPortLinks(ctx, &s)
 	if err := m.collectNetworks(ctx, &s, true); err != nil {
 		return err
+	}
+	if err := m.collectPortPaths(ctx, &s, linksErr); err != nil {
+		m.log.WarnContext(ctx, "can't read the links across servers, so their paths stay as they were", "error", err)
+		s.portPaths = m.heldPortPaths()
 	}
 	m.mu.Lock()
 	m.pathConfirmations = s.paths.confirmed
@@ -861,6 +894,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 			d.ListenPort, d.Transit = 0, nil
 		} else {
 			d.Ingress = paths[id]
+			d.PortPaths = s.portPaths[id]
 			if !admitting[id] {
 				d.DnsRecords = s.dnsRecords(id, d.GetPeers())
 			}
@@ -1017,9 +1051,9 @@ func (m *Manager) collectNetworks(ctx context.Context, s *snapshot, persist bool
 		var rows []*agentv1.MeshNetwork
 		switch {
 		case (report.GetRunning() || len(report.GetNetworks()) != 0) && bytes.Equal(report.GetPublicKey(), member.GetPublicKey()):
-			rows = meshNetworks(report.GetNetworks(), block, s.scopes[id])
+			rows = meshNetworks(report.GetNetworks(), block, s.advertisable(id))
 		case !report.GetRunning() || bytes.Equal(report.GetNextPublicKey(), member.GetPublicKey()):
-			rows = meshNetworks(previous.GetNetworks(), block, s.scopes[id])
+			rows = meshNetworks(previous.GetNetworks(), block, s.advertisable(id))
 		}
 		s.networks[id] = rows
 		if !s.dnsHeld[id] {
@@ -1456,7 +1490,11 @@ func (m *Manager) Status(ctx context.Context) (*v1.GetServerMeshResponse, error)
 	if err != nil {
 		return nil, err
 	}
+	linksErr := m.readPortLinks(ctx, &s)
 	if err := m.collectNetworks(ctx, &s, false); err != nil {
+		return nil, err
+	}
+	if err := m.collectPortPaths(ctx, &s, linksErr); err != nil {
 		return nil, err
 	}
 	if err := m.describe(ctx, &s, false); err != nil {
@@ -1511,6 +1549,14 @@ func (m *Manager) Status(ctx context.Context) (*v1.GetServerMeshResponse, error)
 		out.Servers = append(out.Servers, s.serverStatus(srv, members, proposal, proposed.GetRelayServer(), notes, host, pool, out.GetChangeId()))
 	}
 	markProving(out.Servers, m.provingPairs())
+	for _, row := range out.Servers {
+		row.PortPaths = m.portPathStatus(&s, row.GetServerId())
+		for _, peer := range row.GetPeers() {
+			if rtt, ok := m.RTT(row.GetServerId(), peer.GetServerId()); ok {
+				peer.RttMicros = rtt
+			}
+		}
+	}
 	return out, nil
 }
 

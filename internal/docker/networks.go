@@ -31,6 +31,9 @@ type NetworkEndpoint struct {
 	Name        string
 	IPv4Address string
 	IPv6Address string
+	// EndpointID and MacAddress say which of the container's interfaces it is.
+	EndpointID string
+	MacAddress string
 }
 
 // IPAM is how a network gives out addresses.

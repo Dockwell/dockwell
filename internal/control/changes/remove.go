@@ -80,6 +80,7 @@ func (h *Handler) PlanRemoveServer(ctx context.Context, req *connect.Request[doc
 	}
 	plan, err := h.engine.RemoveServer(ctx, revision.RemoveServer{
 		Server: m.GetServerId(), Apps: apps, MoveTo: m.GetMoveTo(), Compromised: m.GetCompromised(), Summary: m.GetSummary(), Notes: notes, CloudDelete: cloudDelete,
+		RotateSetOnce: m.GetRotateSetOnce(),
 	}, who)
 	if err != nil {
 		return nil, h.rpcError(ctx, err)

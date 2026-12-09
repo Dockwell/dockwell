@@ -617,3 +617,53 @@ func TestPostgresReplicaAbortedDrainRestoresThePrimaryPlacement(t *testing.T) {
 		}
 	})
 }
+
+// A primary with a replica doesn't move to another environment: the replica
+// follows its address, which the move changes, so the move says what to do
+// first, before its plan (the third check's C3).
+func TestAPrimaryWithAReplicaDoesntMove(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		e, _, db := setup(t, backend, "srv_A", "srv_B")
+		kinds := e.kinds.With(pgreplica.Type{})
+		e.kinds, e.sealer = kinds, secretstest.Keeper(db, kinds)
+		env := production(t, db)
+		dbEdit := app(env, "postgres:17.11@sha256:"+strings.Repeat("a", 64), "srv_A")
+		dbEdit.Ref.Name = "db"
+		dbEdit.Spec.(*spec.Service).GetApp().PostgresPrimaryAddress = "10.112.0.2"
+		initial := propose(t, e, "Primary", dbEdit)
+		apply(t, e, initial)
+		e.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
+			return "Replica configured", nil
+		}, nil)
+		apply(t, e, propose(t, e, "Add standby", Edit{Ref: resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}, Spec: &spec.PostgresReplica{
+			Service: "db", DatabaseId: initial.Resources[0].ID, PrimaryServer: "srv_A", Server: "srv_B",
+			Image: dbEdit.Spec.(*spec.Service).GetApp().GetImage(), Major: 17, Port: 5432, FirstUser: "postgres",
+			PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2", PrimaryVolume: "primary-data",
+			Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+		}, Servers: []string{"srv_B"}}))
+		project, _, err := tree(t, db).Resolve("", env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, e, propose(t, e, "Add archive", environment(project.ID, "archive")))
+		var archive string
+		for _, p := range tree(t, db).Projects {
+			for _, en := range p.Environments {
+				if en.Name == "archive" {
+					archive = en.ID
+				}
+			}
+		}
+		edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: env, To: archive, Services: []string{"db"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(edits) != 0 || !slices.ContainsFunc(report.Blocks, func(b MoveBlock) bool {
+			// It names db, whose page removes the replica (the fourth check's D6).
+			return b.Why == "db has a replica on srv_B, which follows its address, and moving db gives it a new one. Remove the replica, move db, then add it again" &&
+				b.Ref == resource.Ref{Kind: serviceKind, Scope: env, Name: "db"}
+		}) {
+			t.Fatalf("moving db with its replica: %d edits, %+v", len(edits), report.Blocks)
+		}
+	})
+}

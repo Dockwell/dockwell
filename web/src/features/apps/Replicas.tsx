@@ -21,8 +21,8 @@ import {
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { keepPreviousData } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { formatDay } from "../../lib/format";
@@ -109,6 +109,20 @@ function Replicas() {
     { placeholderData: keepPreviousData },
   );
   const placement = read.data;
+  // A way here to move it opens Move, once it's read where the app runs (the re-check's R7). Going back or reading
+  // the page again doesn't open it again.
+  const { add }: { add?: string } = useSearch({ strict: false });
+  const navigate = useNavigate();
+  const [nowhere, setNowhere] = useState<"servers" | "layout">();
+  useEffect(() => {
+    if (add !== "move" || !placement) return;
+    // With nowhere to go, it says why, rather than open an empty Move (the third check's nit): no server that
+    // may take it, or data Dockwell can't move (the fourth check's N2).
+    const anywhere = placement.servers.some((s) => !s.replica && s.eligible);
+    if (placement.canMoveData && anywhere) setShowMove(true);
+    else setNowhere(placement.canMoveData ? "servers" : "layout");
+    void navigate({ to: "/apps/$serviceId", params: { serviceId: service.id }, search: {}, replace: true });
+  }, [add, placement, navigate, service.id]);
   if (!placement) {
     return (
       <Panel title={t`Replicas`} className="replicas">
@@ -295,6 +309,13 @@ function Replicas() {
           {off.why}
         </div>
       )}
+      {nowhere && !showMove ? (
+        <p className="replicas-muted" role="status">
+          {nowhere === "servers"
+            ? t`No other server can take ${service.resource?.name ?? ""} now, so it can't move. Each server below says why.`
+            : t`Dockwell can't move ${service.resource?.name ?? ""}'s data, which isn't in volumes it manages, so it can't move.`}
+        </p>
+      ) : null}
       {showMove && placement.canMoveData && mayMove.allowed ? (
         <div className="replicas-controls">
           <SelectField

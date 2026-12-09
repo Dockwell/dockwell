@@ -94,6 +94,8 @@ func many(r *resourcev1.AlertRule, alerts []store.Alert) string {
 		return fmt.Sprintf("%d places at Cloudflare lost what Dockwell published", n)
 	case resourcev1.AlertRule_CONDITION_DATABASE_REPLICA:
 		return fmt.Sprintf("%d PostgreSQL standbys stopped streaming or fell behind", n)
+	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
+		return fmt.Sprintf("%d apps can't reach their databases on other servers", n)
 	case resourcev1.AlertRule_CONDITION_UNSPECIFIED:
 	}
 	return fmt.Sprintf("%s holds for %d", cmp.Or(alert.Title(r), alerts[0].RuleName), n)

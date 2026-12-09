@@ -110,6 +110,7 @@ func exchangePeerEchoes(ctx context.Context, desired *agentv1.MeshDesired, rows 
 		return
 	}
 	smallPassed, fullPassed := passedIn(smallGroups), passedIn(fullGroups)
+	rtts := rttIn(smallGroups)
 	after, err := c.Device(fleet.Interface)
 	if err != nil {
 		return
@@ -118,6 +119,9 @@ func exchangePeerEchoes(ctx context.Context, desired *agentv1.MeshDesired, rows 
 	for ip, i := range index {
 		row, peer := rows[i], desired.GetPeers()[i]
 		row.ProbePassed = smallPassed[ip]
+		if d, ok := rtts[ip]; ok && row.ProbePassed {
+			row.RttMicros = uint32(max(1, min(d.Microseconds(), int64(^uint32(0)))))
+		}
 		endpoint := endpointOf(after, peer.GetPublicKey())
 		if endpoint == "" || endpoint != row.GetObservedEndpoint() || endpoint != endpointOf(before, peer.GetPublicKey()) {
 			continue
@@ -159,7 +163,13 @@ func (g *echoGroup) run(ctx context.Context, local netip.Addr) {
 		case <-timer.C:
 		}
 	}
-	probeEchoesContext(ctx, local, g.at.Add(echoTimeout), g.sizes, func(ip netip.Addr) { g.passed[ip] = true })
+	sent := time.Now()
+	probeEchoesContext(ctx, local, g.at.Add(echoTimeout), g.sizes, func(ip netip.Addr) {
+		g.passed[ip] = true
+		if g.rtt != nil {
+			g.rtt[ip] = time.Since(sent)
+		}
+	})
 }
 
 // probeEchoes requires an exact, nonce-bound reply at the requested IP size.

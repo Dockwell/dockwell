@@ -81,6 +81,8 @@ type echoGroup struct {
 	at     time.Time
 	sizes  map[netip.Addr]int
 	passed map[netip.Addr]bool
+	// rtt is how long each echo that passed took to come back (ADR 0134).
+	rtt map[netip.Addr]time.Duration
 }
 
 // splitEchoes puts the echoes to held addresses in a group sent at later,
@@ -93,7 +95,7 @@ func splitEchoes(sizes map[netip.Addr]int, held map[netip.Addr]bool, now, later 
 			k, at = 1, later
 		}
 		if groups[k] == nil {
-			groups[k] = &echoGroup{at: at, sizes: make(map[netip.Addr]int), passed: make(map[netip.Addr]bool)}
+			groups[k] = &echoGroup{at: at, sizes: make(map[netip.Addr]int), passed: make(map[netip.Addr]bool), rtt: make(map[netip.Addr]time.Duration)}
 		}
 		groups[k].sizes[ip] = size
 	}
@@ -107,6 +109,17 @@ func splitEchoes(sizes map[netip.Addr]int, held map[netip.Addr]bool, now, later 
 }
 
 // passedIn joins the addresses that answered in any of the groups.
+// rttIn is each passed echo's round trip, of the groups.
+func rttIn(groups []*echoGroup) map[netip.Addr]time.Duration {
+	out := make(map[netip.Addr]time.Duration)
+	for _, group := range groups {
+		for ip, d := range group.rtt {
+			out[ip] = d
+		}
+	}
+	return out
+}
+
 func passedIn(groups []*echoGroup) map[netip.Addr]bool {
 	passed := make(map[netip.Addr]bool)
 	for _, group := range groups {

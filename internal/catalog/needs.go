@@ -770,6 +770,13 @@ type Way struct {
 	// Alias is the name a server it shares answers to on its link network, where the
 	// need's own is taken beside the app, as by the database that met it before.
 	Alias string
+	// For a server on another server than the app's (ADR 0134): how each of the
+	// app's servers reaches it; the private name the link holds, which the app's
+	// values hold for its host; and the address its plan pins, where it isn't
+	// pinned yet.
+	Reach       []*dockwellv1.CatalogNeedReach
+	PrivateName string
+	Pin         string
 	// CopyFrom is a database the user made on the server it shares starts as a copy
 	// of, as Use another database copies the app's across.
 	CopyFrom *resourcev1.DatabaseCopy
@@ -1718,6 +1725,7 @@ func NeedAs(e *catalogv1.Entry, met map[string]Way, running map[string]string) (
 		if w.Existing != nil {
 			l := out.Links[n.GetName()]
 			l.MeetsEnvironment, l.Service = w.Existing.EnvironmentID, w.Existing.Service
+			l.PrivateName = w.PrivateName
 		}
 	}
 	// What only a service left out used goes with it, as a companion's inputs do. What

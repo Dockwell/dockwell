@@ -3794,6 +3794,9 @@ msgstr "服务器不再响应"
 msgid "Add the alert rule {ruleName}"
 msgstr "添加告警规则 {ruleName}"
 
+msgid "An app can't reach its database on another server"
+msgstr "应用无法连接到另一台服务器上的数据库"
+
 msgid "An app has an update"
 msgstr "应用有更新"
 
@@ -4049,6 +4052,9 @@ msgstr "备份失败"
 
 msgid "Backup late"
 msgstr "备份逾期"
+
+msgid "Can't reach its database"
+msgstr "无法连接到其数据库"
 
 msgid "Catalog source stalled"
 msgstr "目录来源更新停滞"
@@ -7304,6 +7310,9 @@ msgstr "应用计划之前不会移动任何内容"
 msgid "Nowhere else you hold"
 msgstr "没有你有权限的其他位置"
 
+msgid "Open {otherName}"
+msgstr "打开 {otherName}"
+
 msgid "Project name"
 msgstr "项目名称"
 
@@ -8248,6 +8257,10 @@ msgstr "无法读取它运行在哪里。它仍按原样运行。"
 msgid "Destination server"
 msgstr "目标服务器"
 
+#. placeholder {0}: service.resource?.name ?? ""
+msgid "Dockwell can't move {0}'s data, which isn't in volumes it manages, so it can't move."
+msgstr "{0} 的数据不在 Dockwell 管理的卷中，Dockwell 无法移动它，因此无法移动。"
+
 msgid "Fewer replicas"
 msgstr "减少副本"
 
@@ -8268,6 +8281,10 @@ msgstr "移动"
 
 msgid "Move back"
 msgstr "迁回"
+
+#. placeholder {0}: service.resource?.name ?? ""
+msgid "No other server can take {0} now, so it can't move. Each server below says why."
+msgstr "目前没有其他服务器能接收 {0}，因此无法移动。下方每台服务器都写明了原因。"
 
 msgid "No server it may run on takes one."
 msgstr "它可运行的服务器都无法再接收副本。"
@@ -11764,8 +11781,23 @@ msgstr "这里还无法创建它所需的 {unmetWord}"
 msgid "Nothing here can make one yet"
 msgstr "这里还无法创建"
 
+msgid "On {to} · round trip not measured yet"
+msgstr "在 {to} 上 · 尚未测得往返时间"
+
+msgid "On {to} · {low} ms"
+msgstr "在 {to} 上 · {low} 毫秒"
+
+msgid "On {to} · {low} to {high} ms from {count} servers"
+msgstr "在 {to} 上 · 从 {count} 台服务器为 {low} 到 {high} 毫秒"
+
+msgid "Open private network"
+msgstr "打开私有网络"
+
 msgid "Open {app}"
 msgstr "打开 {app}"
+
+msgid "Open {service}"
+msgstr "打开 {service}"
 
 msgid "Part of {blockingApp}'s install, whose upgrades would change it"
 msgstr "此数据库属于 {blockingApp} 的安装，升级该应用时会改动此数据库"
@@ -11791,6 +11823,10 @@ msgstr "Redis {version} 只使用一个密码，无法为应用创建专用用�
 #. placeholder {0}: inSentence(words.restart(restartOf(part)))
 msgid "Restarts {0}"
 msgstr "重启：{0}"
+
+#. placeholder {0}: far.toServer
+msgid "Run on {0}"
+msgstr "改在 {0} 上运行"
 
 msgid "Runs on another server"
 msgstr "运行在另一台服务器上"
@@ -11829,6 +11865,9 @@ msgstr "与 {apps} 共用 · 其上的应用可以读取和修改彼此的数据
 msgid "Shares {service} in {project}"
 msgstr "共享 {project} 中的 {service}"
 
+msgid "Show databases on every server"
+msgstr "显示所有服务器上的数据库"
+
 msgid "Show {label}"
 msgstr "显示 {label}"
 
@@ -11852,6 +11891,10 @@ msgstr "来自 {source} 应用目录的升级可能会改动此数据库。"
 
 msgid "Upgrades from the catalog {source} can change this database. Choose a database from Dockwell's own catalog."
 msgstr "来自 {source} 应用目录的升级可能会改动此数据库。请选择 Dockwell 自带的应用目录中的数据库。"
+
+#. placeholder {0}: far.fromServer
+msgid "Use a database on {0}"
+msgstr "使用 {0} 上的数据库"
 
 msgid "Use a generated {label}"
 msgstr "改用生成的 {label}"
@@ -11923,6 +11966,12 @@ msgstr "{0} · 未经 Dockwell 测试"
 msgid "{app} is under the {license} licence."
 msgstr "{app} 采用 {license} 许可证。"
 
+msgid "{app} runs on a network of its own, which the private network doesn't carry"
+msgstr "{app} 运行在自己的网络上，私有网络不承载该网络"
+
+msgid "{app} runs on the server's own network, so it can't use a private network path"
+msgstr "{app} 运行在服务器自身的网络上，因此无法使用私有网络路径"
+
 msgid "{app} sends a password alone, so it would sign in as the server's administrator"
 msgstr "{app} 只提供密码，会以服务器管理员身份登录"
 
@@ -11938,6 +11987,15 @@ msgstr "此数据库由 {blockingApp} 的第 {blockingRelease} 个发行版随�
 msgid "{cpus} vCPU"
 msgstr "{cpus} 个 vCPU"
 
+msgid "{from} and {to} aren't on a private network, so {app} can't reach {service}"
+msgstr "{from} 与 {to} 不在同一私有网络上，因此 {app} 无法连接到 {service}"
+
+msgid "{from} has no working path to {to}, so {app} can't reach {service}"
+msgstr "{from} 到 {to} 没有可用的路径，因此 {app} 无法连接到 {service}"
+
+msgid "{from}'s agent can't keep this link's path"
+msgstr "{from} 上的代理无法维持这条链接的路径"
+
 msgid "{name} in the catalog"
 msgstr "目录中的 {name}"
 
@@ -11949,6 +12007,22 @@ msgstr "{ownCount, plural, other {# 个自己设置的密钥}}"
 
 msgid "{service} in {project}"
 msgstr "{project} 中的 {service}"
+
+msgid "{service} is moving to another server"
+msgstr "{service} 正在迁移到另一台服务器"
+
+#. placeholder {0}: far.fromServer
+msgid "{service} is {farMs} ms from {0}, so each query waits that long"
+msgstr "{service} 距 {0} {farMs} 毫秒，每次查询都要等待这么久"
+
+msgid "{service} isn't running, so its name has no address"
+msgstr "{service} 未在运行，因此其名称没有地址"
+
+msgid "{service} runs on networks of its own, so its address can't be kept"
+msgstr "{service} 运行在自己的网络上，因此无法保留其地址"
+
+msgid "{service} was deployed before the private network, so other servers can't reach it"
+msgstr "{service} 部署于私有网络之前，因此其他服务器无法连接到它"
 
 msgid "Catalog source"
 msgstr "应用目录来源"
@@ -12090,6 +12164,36 @@ msgstr "Dockwell 运行的其他服务都不适用"
 
 msgid "On its own disk"
 msgstr "在它自己的磁盘上"
+
+msgid "On {db}"
+msgstr "在 {db} 上"
+
+msgid "On {db} · Dockwell can't read this link, so its path is closed"
+msgstr "在 {db} 上 · Dockwell 无法读取此链接，因此其路径已关闭"
+
+msgid "On {db} · it came back at another address"
+msgstr "在 {db} 上 · 它以另一个地址重新运行"
+
+msgid "On {db} · it didn't answer within 5 s"
+msgstr "在 {db} 上 · 它在 5 秒内没有应答"
+
+msgid "On {db} · it doesn't take connections on its port"
+msgstr "在 {db} 上 · 它的端口不接受连接"
+
+msgid "On {db} · it isn't running, so its name has no address"
+msgstr "在 {db} 上 · 它未在运行，因此其名称没有地址"
+
+msgid "On {db} · {from} has no working path to it"
+msgstr "在 {db} 上 · {from} 到它没有可用的路径"
+
+msgid "On {db} · {from}'s agent can't keep this link's path"
+msgstr "在 {db} 上 · {from} 上的代理无法维持这条链接的路径"
+
+msgid "On {db} · {ms} ms"
+msgstr "在 {db} 上 · {ms} 毫秒"
+
+msgid "Open {meets}"
+msgstr "打开 {meets}"
 
 msgid "Sends as what {app} says"
 msgstr "以 {app} 自己设置的地址发信"
@@ -15315,6 +15419,9 @@ msgstr "先在 {0} 上使用部署密钥 {deployKey} 构建 {repository} 的 {co
 msgid "Builds {repository} at {commit} on {0} first. If the build fails, what runs stays as it is."
 msgstr "先在 {0} 上构建 {repository} 的 {commit}。如果构建失败，正在运行的内容保持不变。"
 
+msgid "By the same private name its link holds."
+msgstr "沿用其链接持有的同一个私有名称。"
+
 msgid "By the {driver} driver, for {what}."
 msgstr "通过 {driver} 驱动，用于 {what}。"
 
@@ -15329,6 +15436,12 @@ msgstr "更改 {server} 上的 Docker 守护进程设置"
 
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "将防火墙规则 {rules} 的 TCP 端口从 {fromPort} 改为 {toPort}。"
+
+msgid "Change it in {apps} first, then <0>in its secret</0>."
+msgstr "先在 {apps} 中更改，然后<0>在其密钥中</0>更改。"
+
+msgid "Change it in {apps} first, then in its secret."
+msgstr "先在 {apps} 中更改，然后在其密钥中更改。"
 
 msgid "Changed outside Dockwell"
 msgstr "已在 Dockwell 外更改"
@@ -15444,6 +15557,9 @@ msgstr "不要把机密写在变量名中。"
 msgid "Each keeps running as it is."
 msgstr "它们会照常运行。"
 
+msgid "Each query waits that long, so a page that makes 30 queries one after another takes {more} more."
+msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的页面会多花 {more}。"
+
 msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 msgstr "每台服务器用自己的证书提供 {domain} 后，才会写入它的 DNS 记录；停止提供后，30 秒内移除。"
 
@@ -15500,6 +15616,9 @@ msgstr "如果备份失败，升级会就此停止，不做其他操作。撤销
 
 msgid "If a slot loses required WAL, remove its replica and add it again."
 msgstr "如果复制槽缺少所需的 WAL，请移除对应的副本后重新添加。"
+
+msgid "If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back."
+msgstr "如果它启动后 30 秒内连不上数据库，该步骤会失败，变更随之回滚。"
 
 msgid "If it's a secret, set it in environment for the app to read instead."
 msgstr "如果它是机密，请改为在 environment 中设置，让应用从那里读取。"
@@ -15715,6 +15834,9 @@ msgstr "迁回时，先复制最新数据，再在原服务器上启动服务。
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "同时迁移 fail2ban 的 sshd 防护规则。"
 
+msgid "Move {database}"
+msgstr "移动 {database}"
+
 msgid "Moves {names} on, which an install of each can upgrade to."
 msgstr "更新 {names}，已安装的实例可以升级到新版本。"
 
@@ -15759,6 +15881,9 @@ msgstr "从此目录安装的应用不会升级到它们。"
 msgid "Only stateless, automatically placed services move"
 msgstr "只有自动放置的无状态服务会迁移"
 
+msgid "Opens {database}'s port {port} on {on} to {app} on {from}"
+msgstr "向 {from} 上的 {app} 开放 {on} 上 {database} 的 {port} 端口"
+
 msgid "Pauses on every placed server"
 msgstr "在每台已部署的服务器上暂停"
 
@@ -15787,6 +15912,12 @@ msgstr "可能要等到次日才会重启"
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
 
+msgid "Removing {server} cuts the link of {apps} on it to {database}, whose path closes"
+msgstr "移除 {server} 会切断其上的 {apps} 到 {database} 的链接，其路径随之关闭"
+
+msgid "Removing {server} cuts the link of {apps} to {database}, which runs there"
+msgstr "移除 {server} 会切断 {apps} 到运行在其上的 {database} 的链接"
+
 msgid "Replace a replica of {name} from {source} on {destination}"
 msgstr "在 {destination} 上替换 {name} 原在 {source} 上的副本"
 
@@ -15807,6 +15938,9 @@ msgstr "恢复发行版的补跑和延迟设置"
 
 msgid "Revision {revision} ran different images of {image} on each server, so {name} runs what {image} is now"
 msgstr "修订版本 {revision} 在各服务器上运行的 {image} 镜像不同，因此 {name} 将运行 {image} 当前指向的镜像"
+
+msgid "Rotate anyway gives it a new one, which cuts {apps} off until it's given that."
+msgstr "“仍然轮换”会给它一个新密码，在 {apps} 拿到新密码之前会断开它的连接。"
 
 msgid "Route encrypted traffic through {server} on UDP {port}"
 msgstr "经 {server} 的 UDP {port} 端口转发加密流量"
@@ -15845,6 +15979,12 @@ msgstr "将 {server} 选为后续中继路径的服务器"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
+
+msgid "Some replicas stay beside the database they read, as no other server can reach it"
+msgstr "部分副本留在它们读取的数据库旁边，因为其他服务器都访问不到它"
+
+msgid "Some replicas stay, as no other server has a private path to their database"
+msgstr "部分副本保持不变，因为没有其他服务器有到其数据库的私有路径"
 
 msgid "Something may still manage {container}"
 msgstr "可能还有其他工具在管理 {container}"
@@ -16083,6 +16223,9 @@ msgstr "为 Tailscale 将已更新的私有网络接口和新建自动网桥的 
 msgid "Use Unpause to run it."
 msgstr "取消暂停即可继续运行。"
 
+msgid "Use another database"
+msgstr "使用另一个数据库"
+
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "卷数据将被永久删除且无法撤销。"
 
@@ -16163,6 +16306,9 @@ msgstr "https:// 地址将报错，已看到其 HSTS 的浏览器在 HSTS 过期
 msgid "no path"
 msgstr "无可用路径"
 
+msgid "over a second"
+msgstr "超过一秒"
+
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
 msgstr "分支 {0}"
@@ -16190,8 +16336,23 @@ msgstr "{0, plural, other {{list} 在加载期间停止，此后产生的内容�
 msgid "{0, plural, one {{list} stops while this happens} other {{list} stop while this happens}}"
 msgstr "{0, plural, other {{list} 会在此期间停止}}"
 
+msgid "{apps} keeps the password it installed with, so its old password still signs in to {database}"
+msgstr "{apps} 保留安装时的密码，因此其旧密码仍能登录 {database}"
+
 msgid "{app} connects as administrator {user}"
 msgstr "{app} 以管理员 {user} 的身份连接"
+
+msgid "{app} on {server} has no working path to {target}, so it loses {database}"
+msgstr "{server} 上的 {app} 到 {target} 没有可用的路径，因此会失去 {database}"
+
+msgid "{app} runs on {on} beside {database}, so it reaches it there on the link network {network}"
+msgstr "{app} 运行在 {on} 上，与 {database} 在一起，所以它在那里通过链接网络 {network} 访问它"
+
+msgid "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
+msgstr "{app} 运行在 {on} 上，而 {database} 不在那里，所以它的链接 {link} 改用 {database} 的私有名称"
+
+msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
+msgstr "等私有网络在两端都打通其链接 {links} 的路径后，{app} 才在 {on} 上启动"
 
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app} 的数据留在 {before} 中；{after} 从空库开始"
@@ -16220,6 +16381,9 @@ msgstr "{count, plural, other {应用目录将显示这个提交中的 # 个应�
 msgid "{counts} {lifting}"
 msgstr "{counts}{lifting}"
 
+msgid "{database} is {ms} ms from {from}"
+msgstr "{database} 距 {from} {ms} 毫秒"
+
 msgid "{database} runs only while the dump loads, then stops again."
 msgstr "{database} 只在加载转储时运行，加载后会再次停止。"
 
@@ -16246,6 +16410,9 @@ msgstr "{firstServer} 和 {secondServer} 将通过 {relayServer} 中继"
 
 msgid "{firstServer} and {secondServer} will use {kind}"
 msgstr "{firstServer} 和 {secondServer} 将使用{kind}"
+
+msgid "{from} reaches {to} through {relay}, which carries it encrypted"
+msgstr "{from} 经由 {relay} 连接 {to}，流量全程加密"
 
 msgid "{heldBy} can move what {path} leads to on {server}"
 msgstr "{heldBy} 可以改变 {server} 上 {path} 指向的位置"
@@ -16445,6 +16612,9 @@ msgstr "{name} 的 {where} 中含有 {variable} 的值"
 msgid "{name}'s {where} holds the value of {variable} from your .env"
 msgstr "{name} 的 {where} 中含有你的 .env 里 {variable} 的值"
 
+msgid "{name}, which every server answers. {app} restarts with it."
+msgstr "{name}，每台服务器都能解析它。{app} 会随之重启。"
+
 #. placeholder {0}: line.lead
 #. placeholder {0}: line.text
 msgid "{name}: {0}"
@@ -16498,6 +16668,12 @@ msgstr "{serverShown} 会将 {name} 的数据保留 7 天，之后再删除"
 msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgstr "{server} 无法使用集群地址，因此不会提供 {domain}"
 
+msgid "{server} held its password. {apps} on other servers restarts with the new one."
+msgstr "{server} 曾持有它的密码。其他服务器上的 {apps} 会使用新密码重启。"
+
+msgid "{server} held its password. {apps} on other servers restarts with the new one. Restarting {database} ends the open sessions."
+msgstr "{server} 曾持有它的密码。其他服务器上的 {apps} 会使用新密码重启。重启 {database} 会结束已打开的会话。"
+
 msgid "{server} is down · added when it's back"
 msgstr "{server} 已宕机 · 恢复后自动加入"
 
@@ -16530,6 +16706,18 @@ msgstr "{server} 上的 {target} 将恢复到之前的状态"
 
 msgid "{tool} still manages {container}"
 msgstr "{tool} 仍在管理 {container}"
+
+msgid "{total} ms"
+msgstr "{total} 毫秒"
+
+msgid "{user} gets a new password on {database}, and every session it has open ends"
+msgstr "{user} 在 {database} 上获得新密码，其所有已打开的会话都会结束"
+
+msgid "{user} gets a new password on {database}, and the sessions it has open keep running until they close"
+msgstr "{user} 在 {database} 上获得新密码，其已打开的会话会继续运行，直到自行关闭"
+
+msgid "{user}'s password on {database} stays as {apps} set it, though {server} held it"
+msgstr "{user} 在 {database} 上的密码保持 {apps} 设置的值，尽管 {server} 曾持有它"
 
 msgid "{writtenBy} wrote these files, and {runsOn} runs on them now"
 msgstr "这些文件由 {writtenBy} 写入，而现在运行的是 {runsOn}"
@@ -18834,6 +19022,24 @@ msgstr "还没有服务器报告"
 
 msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "正被 {linked} 使用，请先断开或停止使用"
+
+msgid "on {server}"
+msgstr "在 {server} 上"
+
+msgid "on {server}, can't reach it"
+msgstr "在 {server} 上，无法连接"
+
+msgid "on {server}, its agent is out of date"
+msgstr "在 {server} 上，其代理版本过旧"
+
+msgid "on {server}, its link can't be read"
+msgstr "在 {server} 上，无法读取其链接"
+
+msgid "on {server}, no answer"
+msgstr "在 {server} 上，没有应答"
+
+msgid "on {server}, {ms} ms"
+msgstr "在 {server} 上，{ms} 毫秒"
 
 #. placeholder {0}: Number(d.connections)
 msgid "{0, plural, one {# connection} other {# connections}}"
@@ -26138,6 +26344,9 @@ msgstr "服务器失联时"
 msgid "Addresses held after removal"
 msgstr "移除后保留的地址"
 
+msgid "An agent can't keep it"
+msgstr "有代理无法维持它"
+
 #. placeholder {0}: removal.server
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "正在等待 {waiting} 确认移除，之后才能重新使用 {0} 的地址。"
@@ -26170,6 +26379,12 @@ msgstr "无法读取私有网络。"
 msgid "Could not refresh the private network. These states may be out of date."
 msgstr "无法刷新私有网络，以下状态可能已过时。"
 
+msgid "Database paths"
+msgstr "数据库路径"
+
+msgid "Dockwell can't read its link"
+msgstr "Dockwell 无法读取其链接"
+
 msgid "Down: {away}."
 msgstr "宕机：{away}。"
 
@@ -26199,6 +26414,9 @@ msgctxt "private network state"
 msgid "Needs attention"
 msgstr "需要关注"
 
+msgid "No answer within 5 s"
+msgstr "5 秒内没有应答"
+
 msgctxt "private network state"
 msgid "No network report yet"
 msgstr "尚未收到网络报告"
@@ -26208,9 +26426,18 @@ msgctxt "private network state"
 msgid "No path to {0}"
 msgstr "无法连接到 {0}"
 
+msgid "No reader runs yet"
+msgstr "尚无读取方在运行"
+
+msgid "No working path"
+msgstr "没有可用的路径"
+
 msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "尚未加入私有网络"
+
+msgid "Open {database}'s logs"
+msgstr "打开 {database} 的日志"
 
 msgid "Options"
 msgstr "选项"
@@ -26223,6 +26450,13 @@ msgstr "私有网络选项"
 
 msgid "Reading the private network"
 msgstr "正在读取私有网络"
+
+msgid "Redeploy {database}"
+msgstr "重新部署 {database}"
+
+#. placeholder {0}: p.port
+msgid "Refused on port {0}"
+msgstr "{0} 端口拒绝连接"
 
 msgid "Relay server"
 msgstr "中继服务器"
@@ -26261,6 +26495,9 @@ msgstr "需要关注的服务器"
 msgid "Show each server"
 msgstr "显示每台服务器"
 
+msgid "Start {database}"
+msgstr "启动 {database}"
+
 msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "正在启动 WireGuard"
@@ -26271,6 +26508,23 @@ msgstr "使用检测到的端点"
 msgctxt "private network state"
 msgid "Waiting for {peer}"
 msgstr "正在等待 {peer}"
+
+#. placeholder {0}: p.database
+msgid "{0} came back at another address"
+msgstr "{0} 以另一个地址重新运行"
+
+#. placeholder {0}: p.database
+msgid "{0} isn't running"
+msgstr "{0} 未在运行"
+
+#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
+#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
+#. placeholder {0}: ms.format(p.rttMicros / 1000)
+msgid "{0} ms"
+msgstr "{0} 毫秒"
+
+msgid "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
+msgstr "{appServer} 上 {appProject} / {appEnvironment} 中的 {app} 连接 {databaseServer} 上 {databaseProject} / {databaseEnvironment} 中的 {database}，端口 {port}"
 
 msgctxt "private network pair state"
 msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
@@ -26433,6 +26687,9 @@ msgstr "正在验证更快的路径"
 
 msgid "Proving {measured} on a shadow tunnel. The pair moves to it on its own if the proof holds."
 msgstr "正在影子隧道上验证“{measured}”。验证通过后，该节点对会自动切换过去。"
+
+msgid "Round trip"
+msgstr "往返时间"
 
 msgid "Show all {total} pairs"
 msgstr "显示全部 {total} 个节点对"
@@ -26828,6 +27085,9 @@ msgstr "它的应用"
 msgid "Its local disks and backups stored only there will be lost"
 msgstr "本地磁盘和仅保存在此服务器上的备份将丢失"
 
+msgid "Keep them"
+msgstr "保留"
+
 msgid "Leave them running"
 msgstr "让它们继续运行"
 
@@ -26843,6 +27103,9 @@ msgstr "移到 {onlyName}"
 msgid "Nothing on the server changes"
 msgstr "服务器上的一切保持不变"
 
+msgid "Passwords an app keeps"
+msgstr "应用保留的密码"
+
 msgid "Plan removal"
 msgstr "规划移除"
 
@@ -26857,6 +27120,9 @@ msgstr "立即吊销，连同它的密钥，不在它上面执行任何步骤"
 
 msgid "Revoked once its steps have passed"
 msgstr "它的步骤完成后吊销"
+
+msgid "Rotate anyway"
+msgstr "仍然轮换"
 
 msgid "Stop them"
 msgstr "停止它们"
@@ -28368,6 +28634,15 @@ msgstr "Dockwell 无法判断 {service} 是否保存数据，因为无法通过�
 msgid "No other server may take a replica of {service}"
 msgstr "没有其他服务器可以运行 {service} 的副本"
 
+msgid "away from {database}, a {engine} in another environment, which only its own server reaches"
+msgstr "远离 {database}：它是另一个环境中的 {engine}，只有它自己的服务器能访问"
+
+msgid "away from {database}, and the agent on {server} can't keep a port path"
+msgstr "远离 {database}：{server} 上的代理无法保持端口路径"
+
+msgid "away from {database}, whose address {server} hasn't reported yet"
+msgstr "远离 {database}：{server} 尚未报告它的地址"
+
 msgid "cordoned"
 msgstr "已隔离"
 
@@ -28394,6 +28669,9 @@ msgstr "负载尚不可知"
 
 msgid "may take one"
 msgstr "可以运行一个副本"
+
+msgid "no private path to {server}"
+msgstr "没有到 {server} 的私有路径"
 
 msgid "no replica of {service} yet"
 msgstr "尚无 {service} 的副本"
@@ -28891,10 +29169,6 @@ msgstr "不到 0.1 毫秒"
 #. placeholder {0}: connected.length
 msgid "{0} connected"
 msgstr "{0} 个已连接"
-
-#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
-msgid "{0} ms"
-msgstr "{0} 毫秒"
 
 #. placeholder {0}: count - behind.length
 #. placeholder {1}: behind.length

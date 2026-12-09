@@ -539,6 +539,8 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		f, ctx, p := newReplicaFixture(t, backend), t.Context(), fixtureReplica()
 		db := &placed{ref: resource.Ref{Kind: "service", Scope: replicaEnv, Name: "db"}, spec: fixturePrimary()}
+		f.save(t, "project", "", "shop", "prj_fixture", &spec.Project{}, "")
+		f.save(t, "environment", "prj_fixture", "production", replicaEnv, &spec.Environment{}, "")
 		for _, v := range []struct{ name, value string }{
 			{"DB_HOST", "db"}, {"DB_ADDRESS", "db:5432"}, {"PRIVATE_ADDRESS", "db:5432"},
 		} {
@@ -560,8 +562,17 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			want := map[string]string{"DB_HOST": "10.112.0.62", "DB_ADDRESS": "10.112.0.62:5432", "PRIVATE_ADDRESS": "10.112.0.62:5432"}
+			// The link held the need's name, so it takes the database's private name,
+			// which a later move or promotion keeps (ADR 0134).
+			name := "db.production.dockwell.internal"
+			want := map[string]string{"DB_HOST": name, "DB_ADDRESS": name + ":5432", "PRIVATE_ADDRESS": name + ":5432"}
 			for _, edit := range edits {
+				if edit.Ref.Kind == "link" {
+					if edit.Spec.(*spec.Link).GetPrivateName() != name {
+						t.Errorf("the link holds %v", edit.Spec)
+					}
+					continue
+				}
 				if got := edit.Spec.(*spec.Variable).GetValue(); got != want[edit.Ref.Name] {
 					t.Errorf("%s becomes %q, want %q", edit.Ref.Name, got, want[edit.Ref.Name])
 				}
@@ -574,13 +585,28 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// A link from another environment takes the name with the project, and is
+		// no longer refused (ADR 0134).
 		l.MeetsEnvironment = replicaEnv
 		f.save(t, "link", "env_other", "client", "lnk_other", l, "")
+		for _, v := range []struct{ name, value string }{{"DB_HOST", "db"}, {"DB_ADDRESS", "db:5432"}} {
+			f.save(t, "variable", "env_other", v.name, "var_other_"+v.name, &spec.Variable{Value: v.value}, "")
+		}
+		f.save(t, "secret", "env_other", "DB_URL", "sec_other_url", url, "")
+		f.save(t, "variable", "env_other", "PRIVATE_ADDRESS", "var_other_private", &spec.Variable{Value: "db:5432"}, "")
 		if err := f.store.View(ctx, func(tx *store.Tx) error {
-			_, _, err := f.repointReplicaLinks(ctx, tx, db, p, "10.112.0.62")
-			return err
-		}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-			t.Fatalf("cross-environment link = %v, want refusal", err)
+			edits, _, err := f.repointReplicaLinks(ctx, tx, db, p, "10.112.0.62")
+			if err != nil {
+				return err
+			}
+			for _, edit := range edits {
+				if v, ok := edit.Spec.(*spec.Variable); ok && edit.Ref.Scope == "env_other" && edit.Ref.Name == "DB_HOST" && v.GetValue() != "db.production.shop.dockwell.internal" {
+					t.Errorf("the other environment's host becomes %q", v.GetValue())
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("cross-environment link = %v", err)
 		}
 	})
 }
@@ -948,13 +974,13 @@ func TestCacheReplicaLinkKeepsTheAppPrefixAndOwnPassword(t *testing.T) {
 		conflict := &v1.ConnectDatabaseRequest{App: "a", Sets: map[string]spec.LinkPart{
 			"CACHE_URL": spec.LinkPart_LINK_PART_URL, "CACHE_PREFIX": spec.LinkPart_LINK_PART_KEY_PREFIX,
 		}}
-		if _, err := f.connectPlan(ctx, conflict, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement); err == nil || !strings.Contains(err.Error(), "already set by link primary") {
+		if _, err := f.connectPlan(ctx, conflict, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement, nil); err == nil || !strings.Contains(err.Error(), "already set by link primary") {
 			t.Fatalf("a replica link can replace a primary link's prefix variable: %v", err)
 		}
 		for _, name := range []string{"a", "b", "c"} {
 			in := &v1.ConnectDatabaseRequest{App: name, Sets: map[string]spec.LinkPart{"CACHE_URL": spec.LinkPart_LINK_PART_URL}}
 			plan, err := f.connectPlan(ctx, in, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db,
-				replica, placement)
+				replica, placement, nil)
 			if name == "c" {
 				if err == nil || !strings.Contains(err.Error(), "scoped app users") {
 					t.Fatalf("an unscoped app can read another app's data: %v", err)
@@ -1001,7 +1027,7 @@ func TestUnscopedCacheReplicaLinkSetsNoPrefix(t *testing.T) {
 		c := catalog.Candidate{EnvironmentID: replicaEnv, Service: "db"}
 		replica := &v1.DatabaseReplica{ServerId: placement.GetServer(), Host: "10.112.0.62", Port: 6379}
 		req := &v1.ConnectDatabaseRequest{App: "app", Sets: map[string]spec.LinkPart{"CACHE_URL": spec.LinkPart_LINK_PART_URL}}
-		plan, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement)
+		plan, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1022,7 +1048,7 @@ func TestUnscopedCacheReplicaLinkSetsNoPrefix(t *testing.T) {
 			t.Fatal("the unscoped link should set only its URL and use a read-only account without a key prefix")
 		}
 		req.Sets["CACHE_PREFIX"] = spec.LinkPart_LINK_PART_KEY_PREFIX
-		if _, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement); err == nil || !strings.Contains(err.Error(), "no scoped app users") {
+		if _, err := f.connectPlan(t.Context(), req, "read", catalogv1.Engine_ENGINE_REDIS, c, app, db, replica, placement, nil); err == nil || !strings.Contains(err.Error(), "no scoped app users") {
 			t.Fatalf("the unscoped link accepted a prefix mapping: %v", err)
 		}
 	})

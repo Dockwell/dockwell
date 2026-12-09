@@ -6,9 +6,11 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 
 	catalogv1 "github.com/dockwell/dockwell/gen/dockwell/catalog/v1alpha1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/catalog/snapshot"
 	"github.com/dockwell/dockwell/internal/resource/variable"
@@ -47,6 +49,17 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 	}
 	h.read(ctx, list)
 	var out []catalog.Candidate
+	// A database on another server is checked against the private network as it
+	// stands, read once for all of them, when a choice first asks (ADR 0134).
+	var meshOnce sync.Once
+	var meshRead *dockwellv1.GetServerMeshResponse
+	across := func(c catalog.Candidate, db *resourcev1.Service) func(string, []string, string) catalog.Across {
+		return func(app string, servers []string, entryNetwork string) catalog.Across {
+			meshOnce.Do(func() { meshRead, _ = h.meshNow(ctx) })
+			check := h.crossReach(ctx, meshRead, c, db, app, servers, nil, entryNetwork)
+			return catalog.Across{Block: check.block, Why: check.why, Reach: check.reach, Address: check.address, PrivateName: privateName(c, "")}
+		}
+	}
 	err = h.db.View(ctx, func(tx *store.Tx) error {
 		tree, err := scope.Load(ctx, tx)
 		if err != nil {
@@ -195,6 +208,9 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 				if err != nil {
 					return err
 				}
+			}
+			if carriesAcross(c.Engine) && len(c.Servers) == 1 && h.portMesh != nil {
+				c.Across = across(c, p.spec)
 			}
 			out = append(out, c)
 		}

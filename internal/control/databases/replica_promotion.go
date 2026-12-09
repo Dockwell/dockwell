@@ -324,7 +324,28 @@ func (h *Handler) repointReplicaLinks(ctx context.Context, tx *store.Tx, db *pla
 	for i := range notes {
 		notes[i].Reason = "postgres_replica_apps"
 	}
-	return edits, notes, err
+	if err != nil {
+		return nil, nil, err
+	}
+	// A reader whose server has no working path to the promoted replica loses its
+	// database: a warning, as a person may need to promote in an emergency (ADR 0134).
+	away, err := revision.ReadersAway(ctx, tx, db.ref, p.GetServer(), h.peerPath(ctx))
+	return edits, append(notes, away...), err
+}
+
+// peerPath says whether one server has a working private path to another, as the
+// private network last read it. With no private network, none has.
+func (h *Handler) peerPath(ctx context.Context) func(from, to string) bool {
+	mesh, err := h.meshNow(ctx)
+	running := map[[2]string]bool{}
+	if err == nil {
+		for _, s := range mesh.GetServers() {
+			for _, peer := range s.GetPeers() {
+				running[[2]string{s.GetServerId(), peer.GetServerId()}] = peer.GetRunning()
+			}
+		}
+	}
+	return func(from, to string) bool { return running[[2]string{from, to}] }
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {

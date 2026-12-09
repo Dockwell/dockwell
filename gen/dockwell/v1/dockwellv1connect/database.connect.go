@@ -47,6 +47,9 @@ const (
 	// DatabaseServiceListDatabaseReplicasProcedure is the fully-qualified name of the DatabaseService's
 	// ListDatabaseReplicas RPC.
 	DatabaseServiceListDatabaseReplicasProcedure = "/dockwell.v1.DatabaseService/ListDatabaseReplicas"
+	// DatabaseServiceListLinkReachProcedure is the fully-qualified name of the DatabaseService's
+	// ListLinkReach RPC.
+	DatabaseServiceListLinkReachProcedure = "/dockwell.v1.DatabaseService/ListLinkReach"
 	// DatabaseServicePromoteDatabaseReplicaProcedure is the fully-qualified name of the
 	// DatabaseService's PromoteDatabaseReplica RPC.
 	DatabaseServicePromoteDatabaseReplicaProcedure = "/dockwell.v1.DatabaseService/PromoteDatabaseReplica"
@@ -104,6 +107,11 @@ type DatabaseServiceClient interface {
 	AddDatabaseReplica(context.Context, *connect.Request[v1.AddDatabaseReplicaRequest]) (*connect.Response[v1.AddDatabaseReplicaResponse], error)
 	// ListDatabaseReplicas reads PostgreSQL standby placements and their current status.
 	ListDatabaseReplicas(context.Context, *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error)
+	// ListLinkReach lists how each link across servers that a database, or an app,
+	// is an end of reaches it: the servers at each end, the last check's round trip,
+	// and a problem where one can't reach it (ADR 0134). Apps the caller can't see
+	// are left out.
+	ListLinkReach(context.Context, *connect.Request[v1.ListLinkReachRequest]) (*connect.Response[v1.ListLinkReachResponse], error)
 	// PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
 	PromoteDatabaseReplica(context.Context, *connect.Request[v1.PromoteDatabaseReplicaRequest]) (*connect.Response[v1.PromoteDatabaseReplicaResponse], error)
 	// RemoveDatabaseReplica plans a change to a PostgreSQL standby placement.
@@ -223,6 +231,13 @@ func NewDatabaseServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		listLinkReach: connect.NewClient[v1.ListLinkReachRequest, v1.ListLinkReachResponse](
+			httpClient,
+			baseURL+DatabaseServiceListLinkReachProcedure,
+			connect.WithSchema(databaseServiceMethods.ByName("ListLinkReach")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		promoteDatabaseReplica: connect.NewClient[v1.PromoteDatabaseReplicaRequest, v1.PromoteDatabaseReplicaResponse](
 			httpClient,
 			baseURL+DatabaseServicePromoteDatabaseReplicaProcedure,
@@ -317,6 +332,7 @@ type databaseServiceClient struct {
 	getDatabase               *connect.Client[v1.GetDatabaseRequest, v1.GetDatabaseResponse]
 	addDatabaseReplica        *connect.Client[v1.AddDatabaseReplicaRequest, v1.AddDatabaseReplicaResponse]
 	listDatabaseReplicas      *connect.Client[v1.ListDatabaseReplicasRequest, v1.ListDatabaseReplicasResponse]
+	listLinkReach             *connect.Client[v1.ListLinkReachRequest, v1.ListLinkReachResponse]
 	promoteDatabaseReplica    *connect.Client[v1.PromoteDatabaseReplicaRequest, v1.PromoteDatabaseReplicaResponse]
 	removeDatabaseReplica     *connect.Client[v1.RemoveDatabaseReplicaRequest, v1.RemoveDatabaseReplicaResponse]
 	createDatabaseUser        *connect.Client[v1.CreateDatabaseUserRequest, v1.CreateDatabaseUserResponse]
@@ -351,6 +367,11 @@ func (c *databaseServiceClient) AddDatabaseReplica(ctx context.Context, req *con
 // ListDatabaseReplicas calls dockwell.v1.DatabaseService.ListDatabaseReplicas.
 func (c *databaseServiceClient) ListDatabaseReplicas(ctx context.Context, req *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error) {
 	return c.listDatabaseReplicas.CallUnary(ctx, req)
+}
+
+// ListLinkReach calls dockwell.v1.DatabaseService.ListLinkReach.
+func (c *databaseServiceClient) ListLinkReach(ctx context.Context, req *connect.Request[v1.ListLinkReachRequest]) (*connect.Response[v1.ListLinkReachResponse], error) {
+	return c.listLinkReach.CallUnary(ctx, req)
 }
 
 // PromoteDatabaseReplica calls dockwell.v1.DatabaseService.PromoteDatabaseReplica.
@@ -436,6 +457,11 @@ type DatabaseServiceHandler interface {
 	AddDatabaseReplica(context.Context, *connect.Request[v1.AddDatabaseReplicaRequest]) (*connect.Response[v1.AddDatabaseReplicaResponse], error)
 	// ListDatabaseReplicas reads PostgreSQL standby placements and their current status.
 	ListDatabaseReplicas(context.Context, *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error)
+	// ListLinkReach lists how each link across servers that a database, or an app,
+	// is an end of reaches it: the servers at each end, the last check's round trip,
+	// and a problem where one can't reach it (ADR 0134). Apps the caller can't see
+	// are left out.
+	ListLinkReach(context.Context, *connect.Request[v1.ListLinkReachRequest]) (*connect.Response[v1.ListLinkReachResponse], error)
 	// PromoteDatabaseReplica plans a change to a PostgreSQL standby placement.
 	PromoteDatabaseReplica(context.Context, *connect.Request[v1.PromoteDatabaseReplicaRequest]) (*connect.Response[v1.PromoteDatabaseReplicaResponse], error)
 	// RemoveDatabaseReplica plans a change to a PostgreSQL standby placement.
@@ -551,6 +577,13 @@ func NewDatabaseServiceHandler(svc DatabaseServiceHandler, opts ...connect.Handl
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	databaseServiceListLinkReachHandler := connect.NewUnaryHandler(
+		DatabaseServiceListLinkReachProcedure,
+		svc.ListLinkReach,
+		connect.WithSchema(databaseServiceMethods.ByName("ListLinkReach")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	databaseServicePromoteDatabaseReplicaHandler := connect.NewUnaryHandler(
 		DatabaseServicePromoteDatabaseReplicaProcedure,
 		svc.PromoteDatabaseReplica,
@@ -646,6 +679,8 @@ func NewDatabaseServiceHandler(svc DatabaseServiceHandler, opts ...connect.Handl
 			databaseServiceAddDatabaseReplicaHandler.ServeHTTP(w, r)
 		case DatabaseServiceListDatabaseReplicasProcedure:
 			databaseServiceListDatabaseReplicasHandler.ServeHTTP(w, r)
+		case DatabaseServiceListLinkReachProcedure:
+			databaseServiceListLinkReachHandler.ServeHTTP(w, r)
 		case DatabaseServicePromoteDatabaseReplicaProcedure:
 			databaseServicePromoteDatabaseReplicaHandler.ServeHTTP(w, r)
 		case DatabaseServiceRemoveDatabaseReplicaProcedure:
@@ -697,6 +732,10 @@ func (UnimplementedDatabaseServiceHandler) AddDatabaseReplica(context.Context, *
 
 func (UnimplementedDatabaseServiceHandler) ListDatabaseReplicas(context.Context, *connect.Request[v1.ListDatabaseReplicasRequest]) (*connect.Response[v1.ListDatabaseReplicasResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.ListDatabaseReplicas is not implemented"))
+}
+
+func (UnimplementedDatabaseServiceHandler) ListLinkReach(context.Context, *connect.Request[v1.ListLinkReachRequest]) (*connect.Response[v1.ListLinkReachResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.ListLinkReach is not implemented"))
 }
 
 func (UnimplementedDatabaseServiceHandler) PromoteDatabaseReplica(context.Context, *connect.Request[v1.PromoteDatabaseReplicaRequest]) (*connect.Response[v1.PromoteDatabaseReplicaResponse], error) {

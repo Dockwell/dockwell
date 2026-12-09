@@ -69,6 +69,37 @@ type Ask struct {
 	// Held are servers whose replica stays, if any of the current must go, such as
 	// one a domain reaches it through until fleet ingress. Each says why.
 	Held map[string]string
+	// NoPath are servers with no working private path to a database the service
+	// reads, each with that database's server, by name: none takes a replica, as
+	// it couldn't reach it (ADR 0134). The database's own server may, as a reader
+	// there joins the link network.
+	NoPath map[string]string
+	// Beside are servers that can't take a replica as it would be away from a
+	// database it reads that only its own server reaches (ADR 0134): one in
+	// another environment of an engine the private network doesn't carry yet, or
+	// one whose address on its server isn't known yet.
+	Beside map[string]Beside
+}
+
+// Beside is a database a replica must stay beside, on Server, by name: by its
+// engine where Engine is set; by an agent, OldAgent by name, that can't keep a
+// path to it; else as its server hasn't reported its address yet.
+type Beside struct {
+	Database, Engine, Server, OldAgent string
+}
+
+// words are why a server away from b can't take a replica, as words after "is".
+func (b Beside) words() (string, string, []string) {
+	switch {
+	case b.Engine != "":
+		return fmt.Sprintf("away from %s, a %s in another environment, which only its own server reaches", b.Database, b.Engine),
+			CodeBeside, []string{b.Database, b.Engine}
+	case b.OldAgent != "":
+		return fmt.Sprintf("away from %s, and the agent on %s can't keep a port path", b.Database, b.OldAgent),
+			CodeOldAgent, []string{b.Database, b.OldAgent}
+	}
+	return fmt.Sprintf("away from %s, whose address %s hasn't reported yet", b.Database, b.Server),
+		CodeBesideUnknown, []string{b.Database, b.Server}
 }
 
 // Choice is a server the scheduler decided on, with why.
@@ -99,6 +130,10 @@ const (
 	CodeNew           = "new"            // the service, the selector or "", "known" or "", then its load
 	CodeRuns          = "runs"           // none
 	CodeMayTake       = "may_take"       // none
+	CodeNoPath        = "no_path"        // the database's server
+	CodeBeside        = "beside"         // the database, its engine
+	CodeBesideUnknown = "beside_unknown" // the database, its server
+	CodeOldAgent      = "old_agent"      // the database, the server whose agent can't keep a path
 )
 
 // Result is where a service's replicas go.
@@ -140,8 +175,17 @@ type Verdict struct {
 }
 
 // Refusal is a count the servers that may take one can't hold, or a replica
-// that can't go, said as fact, consequence and fix.
-type Refusal struct{ Message string }
+// that can't go, said as fact, consequence and fix. NoPath says a server was left
+// out for having no private path to a database the service reads, whose fix is
+// the private network's, not more servers (ADR 0134).
+type Refusal struct {
+	Message string
+	NoPath  bool
+	// Beside says a server was left out as it would be away from a database only
+	// its own server reaches, whose fix is neither more servers nor the private
+	// network (ADR 0134).
+	Beside bool
+}
 
 func (r *Refusal) Error() string { return r.Message }
 
@@ -182,6 +226,10 @@ func whyNotCoded(ask Ask, s Server) (string, string, []string) {
 			CodeArch, append([]string{s.Architecture, ask.Service}, ask.Architectures...)
 	case !s.Connected:
 		return "offline", CodeOffline, nil
+	case ask.NoPath[s.ID] != "":
+		return "no private path to " + ask.NoPath[s.ID], CodeNoPath, []string{ask.NoPath[s.ID]}
+	case ask.Beside[s.ID].Database != "":
+		return ask.Beside[s.ID].words()
 	}
 	return "", "", nil
 }
@@ -218,7 +266,7 @@ func archFits(want []string, has string) bool {
 // *Refusal.
 func Place(ask Ask, fleet []Server) (Result, error) {
 	if ask.Replicas < 1 || ask.Replicas > MaxReplicas {
-		return Result{}, &Refusal{fmt.Sprintf("%s asks for %s, and a service runs 1 to %d, one on each server. Ask for a count in that range", ask.Service, Replicas(ask.Replicas), MaxReplicas)}
+		return Result{}, &Refusal{Message: fmt.Sprintf("%s asks for %s, and a service runs 1 to %d, one on each server. Ask for a count in that range", ask.Service, Replicas(ask.Replicas), MaxReplicas)}
 	}
 	byID := make(map[string]Server, len(fleet))
 	for _, s := range fleet {
@@ -255,7 +303,7 @@ func Place(ask Ask, fleet []Server) (Result, error) {
 		}
 		for _, s := range kept[:extra] {
 			if why := ask.Held[s.ID]; why != "" {
-				return Result{}, &Refusal{fmt.Sprintf("%s's replica on %s stays, as %s, so %s can't run fewer than %d. Keep %d, or move that first", ask.Service, s.Name, why, ask.Service, held, held)}
+				return Result{}, &Refusal{Message: fmt.Sprintf("%s's replica on %s stays, as %s, so %s can't run fewer than %d. Keep %d, or move that first", ask.Service, s.Name, why, ask.Service, held, held)}
 			}
 			reason, code, args := "fewer replicas asked", CodeFewer, []string(nil)
 			switch {
@@ -354,9 +402,34 @@ func percent(share float64) int {
 // one, which may not and why, and the fix.
 func refuse(ask Ask, fleet []Server, may int) error {
 	var nots []string
+	noPath, capacity := false, false
+	var keep, agents []string
+	unknown := false
 	verdicts := Judge(ask, fleet)
 	for i := range verdicts {
-		if v := &verdicts[i]; !v.Eligible && !v.Runs {
+		v := &verdicts[i]
+		switch {
+		case v.Eligible || v.Runs:
+		case v.WhyCode == CodeNoPath:
+			noPath = true
+			nots = append(nots, v.Name+" has no private path to "+v.WhyArgs[0])
+		case v.WhyCode == CodeBeside, v.WhyCode == CodeBesideUnknown, v.WhyCode == CodeOldAgent:
+			nots = append(nots, v.Name+" is "+v.Why)
+			b := ask.Beside[v.ID]
+			switch v.WhyCode {
+			case CodeBeside:
+				if !slices.Contains(keep, b.Server) {
+					keep = append(keep, b.Server)
+				}
+			case CodeOldAgent:
+				if !slices.Contains(agents, b.OldAgent) {
+					agents = append(agents, b.OldAgent)
+				}
+			default:
+				unknown = true
+			}
+		default:
+			capacity = true
 			nots = append(nots, v.Name+" is "+v.Why)
 		}
 	}
@@ -375,17 +448,33 @@ func refuse(ask Ask, fleet []Server, may int) error {
 			cordoned = append(cordoned, srv.Name)
 		}
 	}
-	fix := fmt.Sprintf(". Ask for %d, or add a %s", may, where)
-	if len(cordoned) > 0 {
-		fix += ", or uncordon " + human.Either(cordoned)
-	}
-	if may == 0 {
-		fix = ". Add a " + where
+	// Each reason a server was left out has its own fix; more servers fix only
+	// the ones a server's capacity or state kept out.
+	var fixes []string
+	if capacity || !noPath && len(keep) == 0 && len(agents) == 0 && !unknown {
+		if may == 0 {
+			fixes = append(fixes, "add a "+where)
+		} else {
+			fixes = append(fixes, fmt.Sprintf("ask for %d", may), "add a "+where)
+		}
 		if len(cordoned) > 0 {
-			fix += ", or uncordon " + human.Either(cordoned)
+			fixes = append(fixes, "uncordon "+human.Either(cordoned))
 		}
 	}
-	return &Refusal{msg + fix}
+	if len(keep) > 0 {
+		fixes = append(fixes, fmt.Sprintf("keep %s on %s", ask.Service, human.List(keep)))
+	}
+	if len(agents) > 0 {
+		fixes = append(fixes, "update the agent on "+human.List(agents))
+	}
+	if unknown {
+		fixes = append(fixes, "try again in a minute")
+	}
+	if noPath || unknown {
+		fixes = append(fixes, "open the private network to repair its paths")
+	}
+	fix := strings.Join(fixes, ", or ")
+	return &Refusal{Message: msg + ". " + strings.ToUpper(fix[:1]) + fix[1:], NoPath: noPath, Beside: len(keep) > 0 || len(agents) > 0 || unknown}
 }
 
 // Replicas says a count of them: "1 replica", "3 replicas".

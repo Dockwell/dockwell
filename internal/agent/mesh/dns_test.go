@@ -37,7 +37,7 @@ func TestMeshDNSAnswersOnlyForTheSourceSubnet(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got dnsmessage.Message
-		if err := got.Unpack(dns.answer(raw, source, false, nil)); err != nil || !got.Response || got.ID != 17 {
+		if err := got.Unpack(dns.answer(raw, source, source.Addr().Next(), false, nil)); err != nil || !got.Response || got.ID != 17 {
 			t.Fatalf("invalid reply: %v %v", got, err)
 		}
 		return got
@@ -279,7 +279,7 @@ func TestDNSWithNoHostNameservers(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got dnsmessage.Message
-	answer := m.dns.answer(raw, netip.Prefix{}, false, func(q dnsmessage.Message) []byte { return m.dns.forward(t.Context(), raw, q, nil) })
+	answer := m.dns.answer(raw, netip.Prefix{}, netip.Addr{}, false, func(q dnsmessage.Message) []byte { return m.dns.forward(t.Context(), raw, q, nil) })
 	if err := got.Unpack(answer); err != nil || got.RCode != dnsmessage.RCodeServerFailure {
 		t.Fatalf("wanted SERVFAIL: %v %v", got, err)
 	}
