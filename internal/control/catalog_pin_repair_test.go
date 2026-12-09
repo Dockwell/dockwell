@@ -333,7 +333,7 @@ func testStartupOffersCatalogPinRepairs(t *testing.T, backend store.Backend) {
 		}
 	}
 	letIn()
-	waitConnected(t, f, f.lastDocker.id.ServerID, true)
+	waitReconnected(t, f, f.lastDocker.id.ServerID)
 	checkShared(false)
 	if got := installed(repair).GetUpgrade().GetRelease(); got != 3 {
 		t.Fatalf("next offered release = %d, want 3 from the repaired source", got)
@@ -570,7 +570,7 @@ func testStartupOffersStoreToStorePinRepairs(t *testing.T, backend store.Backend
 		t.Fatalf("repaired pin = %v, want %v", got, want)
 	}
 	letIn()
-	waitConnected(t, f, f.lastDocker.id.ServerID, true)
+	waitReconnected(t, f, f.lastDocker.id.ServerID)
 	if got := installOf(repair).GetUpgrade().GetRelease(); got != 3 {
 		t.Fatalf("next release = %d, want 3 from the restored store", got)
 	}

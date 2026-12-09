@@ -303,7 +303,20 @@ func answersEverything(_ context.Context, call *agentv1.ProbeCall) *agentv1.Prob
 
 func waitConnected(t *testing.T, f *fullServer, server string, connected bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	waitConnectedFor(t, f, server, connected, 5*time.Second)
+}
+
+// waitReconnected waits for an agent that was kept out of a restarted control
+// plane (restart's letIn) to come back. While it was out, its reconnects backed
+// off to the agent's longest wait, 30 s, so it may not try again for that long.
+func waitReconnected(t *testing.T, f *fullServer, server string) {
+	t.Helper()
+	waitConnectedFor(t, f, server, true, 45*time.Second)
+}
+
+func waitConnectedFor(t *testing.T, f *fullServer, server string, connected bool, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for {
 		if _, ok := f.agents.Agent(server); ok == connected {
 			return
