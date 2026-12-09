@@ -49,8 +49,9 @@ func TestListenServesOneBodylessRequestPerConnection(t *testing.T) {
 	})
 	allowed := netip.MustParseAddr("127.0.0.1")
 	s, addr, err := Listen(t.Context(), "127.0.0.1", 0, Options{
-		Admit:        func(a netip.Addr) bool { return a == allowed },
-		Connections:  2,
+		Admit: func(a netip.Addr) bool { return a == allowed },
+		// Allow all five admitted connections to overlap during teardown.
+		Connections:  5,
 		WriteTimeout: time.Minute,
 	}, handler)
 	if err != nil {
@@ -109,6 +110,64 @@ func TestListenServesOneBodylessRequestPerConnection(t *testing.T) {
 			_ = res.Body.Close()
 			t.Fatalf("%s from %s got HTTP %d", strings.Fields(refused.request)[0], refused.from, res.StatusCode)
 		}
+	}
+}
+
+func TestListenDrainsUnreadBytesAfterReply(t *testing.T) {
+	entered := make(chan struct{})
+	reply := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-reply:
+		}
+		data := strings.NewReader("1234")
+		ServeRange(w, r, io.NewSectionReader(data, 0, data.Size()))
+	})
+	s, addr, err := Listen(t.Context(), "127.0.0.1", 0, Options{}, handler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := net.DialTCP("tcp4", nil, net.TCPAddrFromAddrPort(addr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	if err := c.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	const request = "GET /blob HTTP/1.1\r\nHost: x\r\nRange: bytes=200-\r\n\r\n"
+	if _, err := io.WriteString(c, request); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Until(deadline)):
+		t.Fatal("server did not parse the first request")
+	}
+	// Send the next request after the first one was parsed, so its bytes are
+	// still in the socket when the handler replies.
+	if _, err := io.WriteString(c, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	close(reply)
+	res, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusRequestedRangeNotSatisfiable || res.Header.Get("Content-Range") != "bytes */4" || !res.Close {
+		t.Fatalf("unsatisfiable range: HTTP %d, %q, close %t", res.StatusCode, res.Header.Get("Content-Range"), res.Close)
+	}
+	if body, err := io.ReadAll(res.Body); err != nil || len(body) != 0 {
+		t.Fatalf("want an empty body followed by EOF, got %q, %v", body, err)
 	}
 }
 
