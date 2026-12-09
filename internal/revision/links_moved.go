@@ -213,18 +213,18 @@ func (e *Engine) rewriteMoved(ctx context.Context, tx *store.Tx, edits []Edit, r
 // or at the address its server reports it serving at. What the private network
 // doesn't carry, or can't pin yet, holds the move back with why.
 func (e *Engine) pinForMove(ctx context.Context, tx *store.Tx, ask AppMove, edits []Edit, l *resourcev1.Link, db resource.Ref, linkName string) ([]Edit, error) {
+	// The database itself moves: its readers run beside it, which reach it on its
+	// link network, and need no pin (the re-check's R2); one elsewhere held the
+	// move back above.
+	if db.Scope == ask.To {
+		return nil, nil
+	}
 	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
 		return nil, fault.New(ErrInvalid, "connect the app to %s with a dedicated ClickHouse user before moving it away", db.Name)
 	}
 	if !database.LinkCarriesAcross(l.GetEngine()) {
 		return nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, a %s, from another environment on another server, which the private network doesn't carry. Move %s with it",
 			linkName, db.Name, engineName(l.GetEngine()), db.Name)
-	}
-	// The database itself moves: its readers run beside it, which reach it on its
-	// link network, and need no pin (the re-check's R2); one elsewhere held the
-	// move back above.
-	if db.Scope == ask.To {
-		return nil, nil
 	}
 	spec, err := e.movedSpec(ctx, tx, edits, db)
 	if err != nil {
@@ -234,18 +234,18 @@ func (e *Engine) pinForMove(ctx context.Context, tx *store.Tx, ask AppMove, edit
 	if !ok || svc.GetApp() == nil {
 		return nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, which isn't there. Move it with the app", linkName, db.Name)
 	}
-	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
-		return nil, fault.New(ErrInvalid, "%s uses MongoDB discovery. %s, or move %s with the app", db.Name, database.MongoStandaloneLink, db.Name)
-	}
-	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
-		return nil, nil
-	}
 	r, err := tx.GetResource(ctx, string(db.Kind), db.Scope, db.Name)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(r.ID, svc.GetApp().GetCommand()) {
+		return nil, fault.New(ErrInvalid, "%s uses MongoDB discovery. %s, or move %s with the app", db.Name, database.MongoStandaloneLink, db.Name)
+	}
+	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
+		return nil, nil
 	}
 	on, err := tx.Placement(ctx, r.ID, r.Revision)
 	if err != nil {

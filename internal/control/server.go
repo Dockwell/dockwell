@@ -1251,6 +1251,10 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			dbs.ReachWith(cfg.mesh.ReachByLink)
 			dbs.PortPathsWith(databases.PortPathMesh{
 				RTT: cfg.mesh.RTT, Observed: cfg.mesh.Observed, Keeps: cfg.Agents.KeepsPortPaths,
+				Connected: func(server string) bool {
+					_, ok := cfg.Agents.Session(server)
+					return ok
+				},
 				ChecksInEnvironment: func(server string) bool {
 					session, ok := cfg.Agents.Session(server)
 					return ok && session.SameEnvironmentPortChecks()
@@ -1263,6 +1267,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			*replicaJobs = dbs.RunReplicaJobs
 		}
 		cfg.Changes.FeaturesFrom(dbs.LastFeatures)
+		cfg.Changes.MongoTopologyFrom(dbs.LastMongoReplicaSet)
 		// The database servers an app may share, as ways to meet its needs (ADR 0084).
 		catalogHandler.ShareWith(dbs)
 		// An app's database, alone, backs up and restores from the app's page.

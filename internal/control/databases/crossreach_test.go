@@ -58,7 +58,7 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 	blog := []reader{{name: "blog", spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "blog:1"}}}}}
 
 	f := newCrossFixture()
-	got := f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "")
+	got := f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "", false)
 	if got.block != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED || got.address != "10.112.16.10" ||
 		len(got.reach) != 1 || got.reach[0].GetFromServer() != "web-1" || got.reach[0].GetRttMicros() != 800 || got.reach[0].GetFar() {
 		t.Fatalf("a database a working path reaches: %+v", got)
@@ -69,7 +69,7 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 	}
 	f.rtt = 41_000
 	f.mesh.Servers[0].Peers[0].RelayServer = "vps-3"
-	got = f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "")
+	got = f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, blog, "", false)
 	notes = reachWords(reachNotes(sharedDB, "blog", got, true))
 	if !got.reach[0].GetFar() || len(notes) != 3 || !strings.HasPrefix(notes[1], "shared-db is 41 ms from web-1, so each query waits that long, and a page that makes 30 queries one after another takes over a second more") ||
 		notes[2] != "web-1 reaches vps-2 through vps-3, which carries it encrypted" {
@@ -131,7 +131,7 @@ func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 			readers := []reader{{name: "blog", spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "blog:1"}}}}}
 			network := ""
 			tc.change(f, db, &readers, &network)
-			got := f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, readers, network)
+			got := f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, readers, network, false)
 			if got.block != tc.block || got.why != tc.says {
 				t.Fatalf("got %v %q, want %v %q", got.block, got.why, tc.block, tc.says)
 			}
@@ -174,7 +174,7 @@ func TestMongoDBDiscoveryStaysBesideTheDatabase(t *testing.T) {
 			c := sharedDB
 			c.Engine, c.MongoReplicaSet, c.Unguarded = catalogv1.Engine_ENGINE_MONGODB, tc.live, tc.unguarded
 			db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "mongo:8.0", Command: tc.cmd}}}
-			got := f.handler().crossReach(t.Context(), f.mesh, c, db, "blog", []string{"s1"}, nil, "")
+			got := f.handler().crossReach(t.Context(), f.mesh, c, db, "blog", []string{"s1"}, nil, "", false)
 			if got.block != tc.want {
 				t.Fatalf("got %v, want %v: %s", got.block, tc.want, got.why)
 			}
@@ -187,12 +187,36 @@ func TestClickHousePlansNameBothPorts(t *testing.T) {
 	c := sharedDB
 	c.Engine, c.Port, c.NativePort = catalogv1.Engine_ENGINE_CLICKHOUSE, 8124, 9001
 	db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "clickhouse:25.8"}}}
-	got := f.handler().crossReach(t.Context(), f.mesh, c, db, "blog", []string{"s1"}, nil, "")
+	got := f.handler().crossReach(t.Context(), f.mesh, c, db, "blog", []string{"s1"}, nil, "", false)
 	if notes := reachWords(reachNotes(c, "blog", got, true)); len(notes) != 2 ||
 		!strings.Contains(notes[0], "port 8124") || !strings.Contains(notes[1], "port 9001") {
 		t.Fatalf("plan notes: %q", notes)
 	}
 	if notes := reachNotes(c, "blog", got, false); len(notes) != 0 {
 		t.Fatalf("own environment opens no path: %v", notes)
+	}
+}
+
+func TestAnEnvironmentLinkChecksTheReaderAgent(t *testing.T) {
+	f := newCrossFixture()
+	h := f.handler()
+	h.portMesh.Keeps = func(string) bool { return false }
+	h.portMesh.ChecksInEnvironment = func(string) bool { return false }
+	h.portMesh.Connected = func(string) bool { return false }
+	app := &appEnv{servers: []string{"s1"}}
+	if err := h.sameEnvironmentPortCheck(sharedDB, app, f.mesh); err == nil || !strings.Contains(err.Error(), "web-1 isn't connected") {
+		t.Fatalf("offline reader: %v", err)
+	}
+	h.portMesh.Connected = func(string) bool { return true }
+	if err := h.sameEnvironmentPortCheck(sharedDB, app, f.mesh); err == nil || !strings.Contains(err.Error(), "the agent on web-1 can't check") {
+		t.Fatalf("outdated reader: %v", err)
+	}
+	h.portMesh.ChecksInEnvironment = func(server string) bool { return server == "s1" }
+	if err := h.sameEnvironmentPortCheck(sharedDB, app, f.mesh); err != nil {
+		t.Fatal(err)
+	}
+	db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "mysql:8.4"}}}
+	if check := h.crossReach(t.Context(), f.mesh, sharedDB, db, "blog", app.servers, nil, "", true); check.why != "" {
+		t.Fatalf("only the reader's check is needed: %+v", check)
 	}
 }

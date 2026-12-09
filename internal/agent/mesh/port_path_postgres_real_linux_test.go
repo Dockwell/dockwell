@@ -63,10 +63,23 @@ type dockerLinkDatabase struct {
 	adminTCP                 []string
 	signIn                   func(host, password string) []string
 	native                   func(host, password string) []string
+	otherRead                func(host, password string) []string
+	dnsError, denied         string
+	sameEnvironment          bool
 }
 
 func TestALinkReachesMySQLOnAnotherServerOnRealDocker(t *testing.T) {
-	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
+	testDatabaseLinkOnRealDocker(t, mysqlLinkDatabase(), false)
+}
+
+func TestALinkReachesMySQLInOneEnvironmentOnRealDocker(t *testing.T) {
+	db := mysqlLinkDatabase()
+	db.sameEnvironment = true
+	testDatabaseLinkOnRealDocker(t, db, false)
+}
+
+func mysqlLinkDatabase() dockerLinkDatabase {
+	return dockerLinkDatabase{
 		catalogID: "mysql", passwordInput: "MYSQL_ROOT_PASSWORD", ports: []uint32{3306},
 		adminTCP: []string{"sh", "-ec", `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -uroot --connect-timeout=3 -Nse "SELECT 1"`},
 		signIn: func(host, password string) []string {
@@ -75,7 +88,14 @@ func TestALinkReachesMySQLOnAnotherServerOnRealDocker(t *testing.T) {
 				"-h", host, "-ublog", "blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
 			}
 		},
-	}, false)
+		otherRead: func(host, password string) []string {
+			return []string{
+				"env", "MYSQL_PWD=" + password, "mysql", "--get-server-public-key", "--ssl-mode=DISABLED",
+				"--connect-timeout=3", "-h", host, "-ublog", "-Nse", "SELECT User FROM mysql.user",
+			}
+		},
+		dnsError: "error 2005", denied: "error 1142",
+	}
 }
 
 func TestALinkReachesMariaDBOnAnotherServerOnRealDocker(t *testing.T) {
@@ -87,6 +107,13 @@ func TestALinkReachesMariaDBOnAnotherServerOnRealDocker(t *testing.T) {
 				"blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
 			}
 		},
+		otherRead: func(host, password string) []string {
+			return []string{
+				"env", "MYSQL_PWD=" + password, "mariadb", "--skip-ssl", "--connect-timeout=3",
+				"-h", host, "-ublog", "-Nse", "SELECT User FROM mysql.user",
+			}
+		},
+		dnsError: "error 2005", denied: "error 1142",
 	}, false)
 }
 
@@ -100,6 +127,13 @@ func TestALinkReachesMongoDBOnAnotherServerOnRealDocker(t *testing.T) {
 				"--eval", "print(db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user)",
 			}
 		},
+		otherRead: func(host, password string) []string {
+			return []string{
+				"mongosh", "--quiet", "mongodb://blog:" + password + "@" + host + ":27017/blog?serverSelectionTimeoutMS=3000",
+				"--eval", `db.getSiblingDB("admin").system.users.findOne()`,
+			}
+		},
+		dnsError: "enotfound", denied: "not authorized",
 	}, false)
 }
 
@@ -118,6 +152,13 @@ func TestALinkReachesClickHouseOnAnotherServerOnRealDocker(t *testing.T) {
 				"--password", password, "--database", "blog", "--query", "SELECT currentUser()",
 			}
 		},
+		otherRead: func(host, password string) []string {
+			return []string{
+				"clickhouse-client", "--connect_timeout", "3", "--host", host, "--user", "blog",
+				"--password", password, "--database", "blog", "--query", "SELECT name FROM system.users",
+			}
+		},
+		dnsError: "bad address", denied: "access_denied",
 	}, false)
 }
 
@@ -177,17 +218,36 @@ func startCatalogLinkDatabase(t *testing.T, n dockerNode, scope, service, networ
 	spec.Networks = nil
 	spec.PostgresPrimaryAddress = addr
 	runtime := &container.Docker{
-		Client: client, Files: &container.Files{Dir: filepath.Join(filepath.Dir(n.socket), "files")},
+		Client:     client,
 		MeshBridge: func(context.Context, string) (string, error) { return network, nil },
 		HealthWait: 75 * time.Second,
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
+	// The fixture runs outside the nested daemon's mount namespace. Use the
+	// agent's file writer and bind the same files at the daemon's /dw path.
+	files := &container.Files{Dir: filepath.Join(filepath.Dir(n.socket), "files")}
 	for _, mount := range spec.GetMounts() {
-		if mount.GetVolume() != "" {
+		switch {
+		case mount.GetVolume() != "":
 			if _, err := client.CreateVolume(ctx, &docker.VolumeCreate{Name: target.VolumeName(mount)}); err != nil {
 				t.Fatal(err)
 			}
+		case mount.GetFile() != nil:
+			file := mount.GetFile()
+			mode := file.GetMode()
+			if mode == 0 {
+				mode = 0o444
+			}
+			local, err := files.Write(file.GetContent(), mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := "/dw/files/" + filepath.Base(local)
+			if out, err := exec.CommandContext(ctx, "docker", "exec", n.id, "test", "-f", source).CombinedOutput(); err != nil {
+				t.Fatalf("database config %s is not visible to the nested Docker: %v %s", mount.GetTarget(), err, out)
+			}
+			mount.Source, mount.ReadOnly = &resourcev1.Mount_HostPath{HostPath: source}, true
 		}
 	}
 	if err := runtime.Run(ctx, target, spec, resource.Decision{Action: resource.ActionCreate}); err != nil {
@@ -304,6 +364,9 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	db, _ := storetest.Open(t, store.SQLite)
 	env := meshtest.Environments(t, db, 2)
 	appEnv, dbEnv := env[0], env[1]
+	if dbCase.sameEnvironment {
+		dbEnv = appEnv
+	}
 	hostRange, pool, _ := fleet.Ranges(fleet.DefaultOverlay, fleet.DefaultPool)
 	var keys [2]wgtypes.Key
 	for i, n := range []*dockerNode{&a, &b} {
@@ -344,12 +407,18 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 		Endpoint: "198.51.101.10:51820", OuterAddress: "198.51.101.10", KeepAlive: true, Networks: []*agentv1.MeshNetwork{pa},
 	}}
 	name := fleet.LinkedDNSName("shared-db", "production", "data")
+	if dbCase.sameEnvironment {
+		name = fleet.DNSName("shared-db", "production")
+		a.d.DnsRecords = fleet.RecordsForReplica("b", "shared-db", "production", "data", dbAddr, pb, []*agentv1.MeshNetwork{pa}, nil)
+	}
 	path := &agentv1.MeshPortPath{
 		Key: appEnv + "/database", AppServer: "a", AppSubnet: pa.GetSubnet(), AppScope: appEnv, Readers: []string{"blog"},
 		DatabaseServer: "b", DatabaseAddress: dbAddr, Port: dbCase.ports[0], DatabaseScope: dbEnv, DatabaseService: "shared-db", PrivateName: name,
 	}
 	a.d.PortPaths = []*agentv1.MeshPortPath{path}
-	b.d.PortPaths = []*agentv1.MeshPortPath{proto.CloneOf(path)}
+	if !dbCase.sameEnvironment {
+		b.d.PortPaths = []*agentv1.MeshPortPath{proto.CloneOf(path)}
+	}
 	for i, key := range database.LinkPathKeys(path.GetKey(), dbCase.ports) {
 		if i == 0 {
 			continue
@@ -527,16 +596,34 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	phase("a reader signs in by the private name", func(t *testing.T) {
 		signsIn(reader, name, 2*time.Minute)
 	})
-	phase("a non-reader neither finds nor reaches it", func(t *testing.T) {
-		got, err := signIn(worker, name)
-		if err == nil || lifecycle && !strings.Contains(got, "could not translate host name") {
-			t.Fatalf("the private name answered a non-reader: %v %s", err, got)
-		}
-		refused(worker, dbAddr)
-		if lifecycle {
-			refused(reader, otherAddr)
-		}
-	})
+	if dbCase.sameEnvironment {
+		phase("the ordinary environment network also reaches the database", func(t *testing.T) {
+			signsIn(worker, name, 10*time.Second)
+		})
+	} else {
+		phase("a non-reader neither finds nor reaches it", func(t *testing.T) {
+			got, err := signIn(worker, name)
+			dnsError := dbCase.dnsError
+			if lifecycle {
+				dnsError = "could not translate host name"
+			}
+			if err == nil || !strings.Contains(strings.ToLower(got), dnsError) {
+				t.Fatalf("the non-reader did not get the expected DNS refusal: %v %s", err, got)
+			}
+			refused(worker, dbAddr)
+			if lifecycle {
+				refused(reader, otherAddr)
+			}
+		})
+	}
+	if dbCase.otherRead != nil {
+		phase("the reader cannot read a different database", func(t *testing.T) {
+			got, err := client(reader, dbCase.otherRead(name, password))
+			if err == nil || !strings.Contains(strings.ToLower(got), dbCase.denied) {
+				t.Fatalf("the reader did not get the expected permission refusal: %v %s", err, got)
+			}
+		})
+	}
 	if dbCase.native != nil {
 		phase("the native port reaches only the reader", func(t *testing.T) {
 			if out, err := client(reader, dbCase.native(name, password)); err != nil || out != "blog" {
@@ -556,7 +643,7 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 			states := agentA.states(t)
 			for _, key := range keys {
 				if !slices.ContainsFunc(states, func(s *agentv1.MeshPortPathState) bool {
-					return s.GetKey() == key && s.GetOk() && s.GetReaders() == 1
+					return s.GetKey() == key && s.GetOk() && (dbCase.sameEnvironment || s.GetReaders() == 1)
 				}) {
 					t.Fatalf("no successful reader-side check for %s", key)
 				}

@@ -112,7 +112,8 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 		l, ok := msg.(*resourcev1.Link)
 		dbEnv := cmp.Or(l.GetMeetsEnvironment(), row.Scope)
 		if !ok || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" || l.GetService() == "" ||
-			dbEnv == row.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "") {
+			dbEnv == row.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" ||
+				l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 			continue
 		}
 		link := Link{

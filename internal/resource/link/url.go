@@ -8,17 +8,22 @@ import (
 	"strings"
 )
 
-var urlValuePlaceholder = regexp.MustCompile(`\$\{([A-Za-z0-9_]+)\}`)
+var (
+	urlValuePlaceholder = regexp.MustCompile(`\$\{([A-Za-z0-9_]+)\}`)
+	urlScheme           = regexp.MustCompile(`(?i)^(?:jdbc:)?[a-z][a-z0-9+.-]*://`)
+	pdoScheme           = regexp.MustCompile(`(?i)^(?:pgsql|mysql):`)
+)
 
 // URLHostNames are the names a URL template writes where its host goes: after
 // the scheme and any user, before the port or the path. A user, password or
 // database name that happens to hold the service's name isn't one (the re-check's
 // R3).
 func URLHostNames(text string) []string {
-	start := 0
+	text = strings.TrimSpace(text)
+	start := len(urlScheme.FindString(text))
+	scheme := strings.ToLower(text[:start])
 	switch {
-	case strings.Contains(text, "://"):
-		start = strings.Index(text, "://") + 3
+	case start != 0:
 	case strings.Contains(text, "@tcp("):
 		start = strings.LastIndex(text, "@tcp(") + len("@tcp(")
 		end := strings.IndexByte(text[start:], ')')
@@ -26,8 +31,16 @@ func URLHostNames(text string) []string {
 			return nil
 		}
 		return URLHostNames(text[start : start+end])
-	case hostParam.MatchString(text):
-		return hostParams(text, nil)
+	case pdoScheme.MatchString(text) || strings.Contains(text, "="):
+		var names []string
+		for _, host := range connectionHosts(text) {
+			for _, match := range urlValuePlaceholder.FindAllStringSubmatch(host, -1) {
+				if !slices.Contains(names, match[1]) {
+					names = append(names, match[1])
+				}
+			}
+		}
+		return names
 	case strings.ContainsAny(text, " \t\r\n="):
 		return nil
 	}
@@ -68,9 +81,13 @@ func URLHostNames(text string) []string {
 		}
 	}
 	var out []string
-	bracket := false
+	bracket, port := false, false
 	for _, p := range host {
 		switch {
+		case p.char == ',' && !bracket:
+			port = false
+		case port:
+			continue
 		case p.name != "":
 			if !slices.Contains(out, p.name) {
 				out = append(out, p.name)
@@ -80,26 +97,52 @@ func URLHostNames(text string) []string {
 		case p.char == ']':
 			bracket = false
 		case p.char == ':' && !bracket:
-			return append(out, hostParams(text, out)...)
+			port = true
 		}
 	}
-	return append(out, hostParams(text, out)...)
-}
-
-// hostParam is libpq's host or hostaddr, as a URL's parameter or a connection
-// string's key, with its value up to the next & or space.
-var hostParam = regexp.MustCompile(`(?i)(?:^|[?&;\s])(?:host|hostaddr|server)\s*=\s*(?:['"]([^'"]*)['"]|([^&;\s]*))`)
-
-// hostParams are the names a host= or hostaddr= parameter writes, as
-// postgresql:///app?host=${DB_HOST} does, but those in have.
-func hostParams(text string, have []string) []string {
-	var out []string
-	for _, m := range hostParam.FindAllStringSubmatch(text, -1) {
-		for _, n := range urlValuePlaceholder.FindAllStringSubmatch(m[1]+m[2], -1) {
-			if !slices.Contains(have, n[1]) && !slices.Contains(out, n[1]) {
-				out = append(out, n[1])
+	if scheme == "postgres://" || scheme == "postgresql://" {
+		// libpq also accepts its host in an explicit query parameter.
+		beforeFragment, _, _ := strings.Cut(text, "#")
+		_, query, _ := strings.Cut(beforeFragment, "?")
+		for _, param := range strings.Split(query, "&") {
+			key, value, _ := strings.Cut(param, "=")
+			if key == "host" || key == "hostaddr" {
+				for _, match := range urlValuePlaceholder.FindAllStringSubmatch(value, -1) {
+					if !slices.Contains(out, match[1]) {
+						out = append(out, match[1])
+					}
+				}
 			}
 		}
 	}
 	return out
+}
+
+// connectionParam matches a DSN key and value, consuming quoted values whole
+// so a password or database name cannot supply a second key.
+var connectionParam = regexp.MustCompile(`(?i)(?:^|[;\s])([a-z][a-z0-9_]*(?:[ \t]+[a-z][a-z0-9_]*)*)[ \t]*=[ \t]*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([^;\s]*))`)
+
+func connectionHosts(text string) []string {
+	text = pdoScheme.ReplaceAllString(strings.TrimSpace(text), "")
+	var hosts []string
+	for _, parts := range connectionParam.FindAllStringSubmatch(text, -1) {
+		switch strings.ToLower(strings.Join(strings.Fields(parts[1]), " ")) {
+		case "host", "hostaddr", "server", "data source":
+			hosts = append(hosts, parts[2]+parts[3]+parts[4])
+		}
+	}
+	return hosts
+}
+
+// ConnectionHost returns a single explicit host in a PDO, libpq, or
+// Connector/NET connection string.
+func ConnectionHost(text string) string {
+	if urlScheme.MatchString(strings.TrimSpace(text)) {
+		return ""
+	}
+	hosts := connectionHosts(text)
+	if len(hosts) != 1 || strings.ContainsAny(hosts[0], "${}/,") {
+		return ""
+	}
+	return hosts[0]
 }

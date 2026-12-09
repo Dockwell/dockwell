@@ -96,7 +96,8 @@ type Handler struct {
 	kept map[string]keptReading
 	// features is the feature compatibility version each service's database said
 	// last, by the service's ID, for a plan that moves it back (LastFeatures).
-	features map[string]string
+	features         map[string]string
+	mongoReplicaSets map[string]bool
 
 	// signIns are the sign-in checks answered lately, by what each asked, with the
 	// revision of the secret it read, so a sheet that asks again asks no agent.
@@ -135,7 +136,7 @@ type keptReading struct {
 // New returns a handler that reads the store through keeper, asks agents what each
 // database says, and backups for what's kept of each.
 func New(ch Changes, agents *agentapi.Agents, backups Backups, db *store.DB, keeper Secrets, logger *slog.Logger) *Handler {
-	return &Handler{changes: ch, agents: agents, backups: backups, db: db, keeper: keeper, logger: logger, now: time.Now, replicaJobWake: make(chan struct{}, 1), kept: map[string]keptReading{}, features: map[string]string{}, signIns: map[string]signInAnswer{}, signInsBy: map[string][]time.Time{}}
+	return &Handler{changes: ch, agents: agents, backups: backups, db: db, keeper: keeper, logger: logger, now: time.Now, replicaJobWake: make(chan struct{}, 1), kept: map[string]keptReading{}, features: map[string]string{}, mongoReplicaSets: map[string]bool{}, signIns: map[string]signInAnswer{}, signInsBy: map[string][]time.Time{}}
 }
 
 // ImportWith sets how PlanDatabaseImport plans a restore from a staged dump upload.
@@ -1478,6 +1479,13 @@ func (h *Handler) ask(ctx context.Context, server store.Server, dbs []*placed) [
 		if fcv := r.GetFeatureCompatibility(); fcv != "" {
 			h.features[p.db.GetId()] = fcv
 		}
+		if p.db.GetEngine() == dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB && r.GetUnread() == "" {
+			if r.GetReplicaSet() != "" {
+				h.mongoReplicaSets[p.db.GetId()] = true
+			} else {
+				delete(h.mongoReplicaSets, p.db.GetId())
+			}
+		}
 		if keep {
 			h.kept[server.ID+"/"+p.db.GetId()] = keptReading{reading: proto.CloneOf(r), at: at, made: p.made}
 		}
@@ -1496,6 +1504,13 @@ func (h *Handler) LastFeatures(serviceID string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.features[serviceID]
+}
+
+// LastMongoReplicaSet reports whether the last successful reading saw a replica set.
+func (h *Handler) LastMongoReplicaSet(serviceID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.mongoReplicaSets[serviceID]
 }
 
 // fail turns what went wrong into what the API says. An error made for the caller

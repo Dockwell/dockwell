@@ -207,16 +207,17 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			}
 			// Each reader of the link keeps its database where it goes, so every
 			// server one runs on needs a working path to the target (ADR 0134).
-			if err := e.readersReach(ctx, tx, row, &link, target, ref.Name); err != nil {
+			away, err := e.readersReach(ctx, tx, row, &link, target, ref.Name)
+			if err != nil {
 				return err
 			}
 			if svc.GetApp().GetHostNetwork() || len(svc.GetApp().GetNetworks())+len(svc.GetApp().GetExternalNetworks()) > 0 {
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
 			}
-			if link.GetEngine() == spec.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
+			if away && link.GetEngine() == spec.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(it.id, svc.GetApp().GetCommand()) {
 				return fault.New(ErrInvalid, "%s uses MongoDB discovery. %s before moving it", ref.Name, database.MongoStandaloneLink)
 			}
-			linked, clickHouseLink = true, clickHouseLink || link.GetDedicatedUser()
+			linked, clickHouseLink = true, clickHouseLink || away && link.GetEngine() == spec.LinkEngine_LINK_ENGINE_CLICKHOUSE && link.GetDedicatedUser()
 		}
 		oldAddress = svc.GetApp().GetPostgresPrimaryAddress()
 		routes, err := e.routesTo(ctx, tx, it)

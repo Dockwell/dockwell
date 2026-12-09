@@ -137,18 +137,18 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 		if err != nil {
 			return nil, h.fail(ctx, err)
 		}
-		check := h.crossReach(ctx, mesh, c, server.spec, m.GetApp(), app.servers, readersOf(app, m.GetApp(), m.GetSets()), "")
+		if app.id == c.EnvironmentID && database.LinkChecksInEnvironment(resourcev1.LinkEngine(eng)) {
+			if err := h.sameEnvironmentPortCheck(c, app, mesh); err != nil {
+				return nil, err
+			}
+		}
+		check := h.crossReach(ctx, mesh, c, server.spec, m.GetApp(), app.servers, readersOf(app, m.GetApp(), m.GetSets()), "", app.id == c.EnvironmentID)
 		if check.block != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
 			return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s", check.why), check.reason)
 		}
 		if eng == catalogv1.Engine_ENGINE_CLICKHOUSE && !dedicated {
 			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 				errors.New("a ClickHouse link across servers needs a dedicated app user. Choose User for this app"), "dedicated_user_required")
-		}
-		if app.id == c.EnvironmentID && database.LinkChecksInEnvironment(resourcev1.LinkEngine(eng)) {
-			if err := h.sameEnvironmentPortCheck(c, app); err != nil {
-				return nil, err
-			}
 		}
 		cross = &check
 	}

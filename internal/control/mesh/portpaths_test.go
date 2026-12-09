@@ -174,6 +174,7 @@ func TestAnOlderAgentCanKeepPortPathsButNotSameEnvironmentChecks(t *testing.T) {
 		t.Fatalf("a check went to an older reader agent: %v", got)
 	}
 	m.SetSameEnvironmentPortChecks(func(string) bool { return true })
+	m.portSupport = func(string) bool { return false }
 	if got := m.databaseEndFirst(m.keptByBoth(paths)); len(got["web"]) != 1 {
 		t.Fatalf("no new rule on the database's server should hold a same-environment check back: %v", got)
 	}

@@ -127,9 +127,11 @@ func TestACompromisedServerSaysWhatANewPasswordEnds(t *testing.T) {
 		}
 		pg := linkTo("pg", resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, "blog", "PG_HOST")
 		my := linkTo("maria", resourcev1.LinkEngine_LINK_ENGINE_MYSQL, "shop", "MY_HOST")
+		maria := app("maria", "mysql:8.4", "srv_B", "")
+		maria.Spec.(*resourcev1.Service).GetApp().PostgresPrimaryAddress = "10.112.16.10"
 		apply(t, e, propose(t, e, "Run blog and shop against databases on srv_B",
 			app("pg", "postgres:17", "srv_B", ""),
-			app("maria", "mysql:8.4", "srv_B", ""),
+			maria,
 			app("blog", "nginx:1.27", "srv_A", "PG_HOST"),
 			app("shop", "nginx:1.27", "srv_A", "MY_HOST"),
 			Edit{Ref: ref(variable.VariableKind, "PG_HOST"), Spec: &resourcev1.Variable{Value: pg.GetPrivateName()}},

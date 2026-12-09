@@ -1,11 +1,6 @@
 msgid ""
 msgstr ""
 "POT-Creation-Date: 2026-11-03 23:10+0000\n"
-"MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
-"Content-Transfer-Encoding: 8bit\n"
-"X-Generator: @lingui/cli\n"
-"Language: zh-CN\n"
 
 msgid "Catalog stuck"
 msgstr "应用目录停止同步"
@@ -6432,8 +6427,8 @@ msgstr "应用计划时检查"
 msgid "Checking it signs in"
 msgstr "正在检查能否登录"
 
-msgid "Choose a standalone MongoDB for a link across servers"
-msgstr "跨服务器连接请选择独立运行的 MongoDB"
+msgid "Choose a standalone MongoDB or a MongoDB router for a link across servers"
+msgstr "跨服务器连接请选择独立运行的 MongoDB 或 MongoDB 路由器"
 
 msgid "Choose again"
 msgstr "重新选择"
@@ -8476,6 +8471,7 @@ msgstr "它可运行的服务器都无法再接收副本。"
 msgid "Open servers"
 msgstr "打开服务器"
 
+#. placeholder {0}: reader.resource?.name ?? ""
 #. placeholder {0}: s.serverName
 msgid "Open {0}"
 msgstr "打开 {0}"
@@ -11875,6 +11871,9 @@ msgstr "复制 {label}"
 
 msgid "Dockwell can't make an app its own user on {name} yet"
 msgstr "Dockwell 暂时无法在 {name} 上为应用创建专用用户"
+
+msgid "Dockwell hasn't verified that this ClickHouse requires an administrator password"
+msgstr "Dockwell 尚未确认此 ClickHouse 是否要求管理员密码"
 
 msgid "Each app has a user of its own"
 msgstr "每个应用都有自己的用户"
@@ -16544,8 +16543,14 @@ msgstr "{server} 上的 {app} 到 {target} 没有可用的路径，因此会失�
 msgid "{app} runs on {on} beside {database}, so it reaches it there on the link network {network}"
 msgstr "{app} 运行在 {on} 上，与 {database} 在一起，所以它在那里通过链接网络 {network} 访问它"
 
+msgid "{app} runs on {on}, where {database} doesn't, so Dockwell prepares the private network for its link {link}"
+msgstr "{app} 在 {on} 上运行，{database} 不在这些服务器上。Dockwell 会为链接 {link} 准备私有网络"
+
 msgid "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
 msgstr "{app} 运行在 {on} 上，而 {database} 不在那里，所以它的链接 {link} 改用 {database} 的私有名称"
+
+msgid "{app} starts on {on} once DNS answers for its link {link} on the environment's private network"
+msgstr "环境的私有网络能为链接 {link} 提供 DNS 解析后，{app} 会在 {on} 上启动"
 
 msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
 msgstr "等私有网络在两端都打通其链接 {links} 的路径后，{app} 才在 {on} 上启动"
@@ -18842,6 +18847,9 @@ msgstr "卷副本可能包含未完成的写入"
 msgid "All its backups"
 msgstr "它的全部备份"
 
+msgid "An agent is out of date"
+msgstr "有代理需要升级"
+
 msgid "Anyone who can reach it can sign in."
 msgstr "任何能访问它的人都可以登录。"
 
@@ -18869,6 +18877,9 @@ msgstr "ClickHouse 无需密码"
 msgid "ClickHouse upgrades in place. Moving to a new major version requires a backup first."
 msgstr "ClickHouse 会就地升级。升级到新的主版本前需要先备份。"
 
+msgid "Connection refused"
+msgstr "连接被拒绝"
+
 msgid "Connection string"
 msgstr "连接字符串"
 
@@ -18880,6 +18891,9 @@ msgstr "其数据副本可能包含此密码。"
 
 msgid "Data at {features}'s features, which its next upgrade raises"
 msgstr "数据处于 {features} 的功能，下次升级会先提升"
+
+msgid "Dockwell can't read its link"
+msgstr "Dockwell 无法读取其链接"
 
 msgid "From anywhere that reaches this server"
 msgstr "能访问此服务器的任何地方均可连接"
@@ -18953,8 +18967,14 @@ msgstr "从缓存读取的标记"
 msgid "Newest"
 msgstr "最新"
 
+msgid "No answer within 5 s"
+msgstr "5 秒内没有应答"
+
 msgid "No users yet"
 msgstr "暂无用户"
+
+msgid "No working path"
+msgstr "没有可用的路径"
 
 msgid "Not scheduled"
 msgstr "未安排"
@@ -18968,14 +18988,20 @@ msgstr "正在进行一次备份"
 msgid "Open users"
 msgstr "查看用户"
 
+msgid "Open {name}'s logs"
+msgstr "打开 {name} 的日志"
+
 msgid "Private network, read-only"
 msgstr "私有网络，只读"
 
 msgid "Reads served from memory"
 msgstr "从内存读取的比例"
 
+msgid "Redeploy {name}"
+msgstr "重新部署 {name}"
+
 #. placeholder {0}: p.port
-#. placeholder {0}: r.problemPort
+#. placeholder {0}: reach.problemPort
 msgid "Refused on port {0}"
 msgstr "{0} 端口拒绝连接"
 
@@ -19003,6 +19029,9 @@ msgstr "规格"
 
 msgid "Stops it and removes its container. Its volume stays, with every database and user in it. You review a plan first."
 msgstr "会停止它并移除它的容器。它的卷会保留，其中的每个数据库和用户也都保留。你会先审查一个计划。"
+
+msgid "The database isn't running"
+msgstr "数据库未运行"
 
 msgid "The last one failed: {latestError}"
 msgstr "最近一次失败：{latestError}"
@@ -19058,6 +19087,9 @@ msgstr "{engine} {next} 已发布"
 
 msgid "{keys, plural, one {In memory, with # key} other {In memory, with # keys}}"
 msgstr "{keys, plural, other {内存占用，共 # 个键}}"
+
+msgid "{name} came back at another address"
+msgstr "{name} 恢复后使用了其他地址"
 
 msgid "{own, plural, one {# database of your own} other {# databases of your own}}"
 msgstr "{own, plural, other {# 个自有数据库}}"
@@ -26597,9 +26629,6 @@ msgstr "无法刷新私有网络，以下状态可能已过时。"
 msgid "Database paths"
 msgstr "数据库路径"
 
-msgid "Dockwell can't read its link"
-msgstr "Dockwell 无法读取其链接"
-
 msgid "Down: {away}."
 msgstr "宕机：{away}。"
 
@@ -26629,9 +26658,6 @@ msgctxt "private network state"
 msgid "Needs attention"
 msgstr "需要关注"
 
-msgid "No answer within 5 s"
-msgstr "5 秒内没有应答"
-
 msgctxt "private network state"
 msgid "No network report yet"
 msgstr "尚未收到网络报告"
@@ -26643,9 +26669,6 @@ msgstr "无法连接到 {0}"
 
 msgid "No reader runs yet"
 msgstr "尚无读取方在运行"
-
-msgid "No working path"
-msgstr "没有可用的路径"
 
 msgctxt "private network state"
 msgid "Not in the network yet"
@@ -28841,6 +28864,12 @@ msgstr "没有其他服务器可以运行 {service} 的副本"
 
 msgid "away from {database}, a {engine} in another environment, which only its own server reaches"
 msgstr "远离 {database}：它是另一个环境中的 {engine}，只有它自己的服务器能访问"
+
+msgid "away from {database}, a {engine} that needs a different connection across servers"
+msgstr "与 {database} 不在同一台服务器上，此 {engine} 需要更换连接方式才能跨服务器使用"
+
+msgid "away from {database}, and the agent on {server} can't check whether the app reaches it"
+msgstr "与 {database} 不在同一台服务器上，且 {server} 上的代理无法检查应用是否能连接此数据库"
 
 msgid "away from {database}, and the agent on {server} can't keep a port path"
 msgstr "远离 {database}：{server} 上的代理无法保持端口路径"

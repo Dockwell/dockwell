@@ -40,6 +40,7 @@ type PortPathMesh struct {
 	Observed            func(server, env, service string) *agentv1.MeshDNSObservation
 	Keeps               func(server string) bool
 	ChecksInEnvironment func(server string) bool
+	Connected           func(server string) bool
 }
 
 // PortPathsWith has Connect a database, and the needs a catalog install shares a
@@ -60,14 +61,28 @@ type crossCheck struct {
 }
 
 // sameEnvironmentPortCheck refuses a plan whose reader can't do its reach check.
-func (h *Handler) sameEnvironmentPortCheck(c catalog.Candidate, app *appEnv) error {
-	if h.portMesh.ChecksInEnvironment == nil {
+func (h *Handler) sameEnvironmentPortCheck(c catalog.Candidate, app *appEnv, mesh *dockwellv1.GetServerMeshResponse) error {
+	if h.portMesh == nil || h.portMesh.ChecksInEnvironment == nil {
 		return nil
 	}
 	for _, server := range app.servers {
-		if server != c.Servers[0] && !h.portMesh.ChecksInEnvironment(server) {
+		if server == c.Servers[0] {
+			continue
+		}
+		name := server
+		for _, row := range mesh.GetServers() {
+			if row.GetServerId() == server {
+				name = cmp.Or(row.GetName(), server)
+				break
+			}
+		}
+		if h.portMesh.Connected != nil && !h.portMesh.Connected(server) {
 			return authapi.ReasonError(connect.CodeFailedPrecondition,
-				fmt.Errorf("the agent on %s can't check this link. Update it or run the app beside %s", server, c.Service), "agent_update_required")
+				fmt.Errorf("%s isn't connected. Reconnect it or run the app beside %s", name, c.Service), "server_not_connected")
+		}
+		if !h.portMesh.ChecksInEnvironment(server) {
+			return authapi.ReasonError(connect.CodeFailedPrecondition,
+				fmt.Errorf("the agent on %s can't check whether the app reaches %s. Update it or run the app beside %s", name, c.Service, c.Service), "agent_update_required")
 		}
 	}
 	return nil
@@ -94,7 +109,7 @@ func (h *Handler) meshNow(ctx context.Context) (*dockwellv1.GetServerMeshRespons
 // entryNetwork names the entry's own network the app would run on, if any, and
 // nil appServers are every server on the private network. mesh is the private
 // network as the request read it.
-func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMeshResponse, c catalog.Candidate, db *resourcev1.Service, app string, appServers []string, readers []reader, entryNetwork string) crossCheck {
+func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMeshResponse, c catalog.Candidate, db *resourcev1.Service, app string, appServers []string, readers []reader, entryNetwork string, sameEnvironment bool) crossCheck {
 	dbServer := c.Servers[0]
 	dbName := c.ServerNames[0]
 	if h.portMesh == nil || mesh == nil {
@@ -132,7 +147,7 @@ func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMesh
 				fmt.Sprintf("%s and %s aren't on a private network, so %s can't reach %s", name(s), dbName, app, c.Service))
 			continue
 		}
-		if !h.portMesh.Keeps(s) {
+		if !sameEnvironment && !h.portMesh.Keeps(s) {
 			block(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
 				name(s)+"'s agent can't keep this link's path")
 			continue
@@ -157,7 +172,7 @@ func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMesh
 	slices.SortFunc(out.reach, func(a, b *dockwellv1.CatalogNeedReach) int {
 		return strings.Compare(a.GetFromServer(), b.GetFromServer())
 	})
-	common, reason, why := h.acrossAll(ctx, c, db, app, readers, entryNetwork, name)
+	common, reason, why := h.acrossAll(ctx, c, db, app, readers, entryNetwork, name, sameEnvironment)
 	if common != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
 		for _, row := range out.reach {
 			row.Block, row.Why = common, why
@@ -175,7 +190,7 @@ func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMesh
 // acrossAll is what refuses a database on another server whichever server the app
 // runs on: its own networks or the readers', its server's agent, whether it serves
 // at the address it keeps, and a move.
-func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resourcev1.Service, app string, readers []reader, entryNetwork string, name func(string) string) (dockwellv1.CatalogDatabaseBlock, string, string) {
+func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resourcev1.Service, app string, readers []reader, entryNetwork string, name func(string) string, sameEnvironment bool) (dockwellv1.CatalogDatabaseBlock, string, string) {
 	dbServer := c.Servers[0]
 	if c.Engine == catalogv1.Engine_ENGINE_MONGODB {
 		if c.Unguarded {
@@ -204,7 +219,7 @@ func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resour
 		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_APP_OWN_NETWORKS, "app_own_networks",
 			fmt.Sprintf("%s runs on its own network, %s, which the private network doesn't carry", app, entryNetwork)
 	}
-	if !h.portMesh.Keeps(dbServer) {
+	if !sameEnvironment && !h.portMesh.Keeps(dbServer) {
 		return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
 			name(dbServer) + "'s agent can't keep this link's path"
 	}

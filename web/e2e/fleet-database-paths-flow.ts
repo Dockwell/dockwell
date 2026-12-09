@@ -9,7 +9,9 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-import type { Flow } from "./flows.ts";
+import type { Page } from "playwright-core";
+
+import type { Flow, FlowRun } from "./flows.ts";
 import { setLocale } from "./phone-zh.ts";
 import { atWidth, onTop, pastTheEdge } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
@@ -22,7 +24,8 @@ interface Listed {
 
 export const flow: Flow = {
   order: 30.6,
-  async run(page, { origin, step, shoot, bin, data, env }) {
+  async run(page, run) {
+    const { origin, step, shoot, bin, data, env } = run;
     const shell = {
       ...process.env,
       ...env,
@@ -311,6 +314,7 @@ export const flow: Flow = {
         await page.unroute(path);
       }
 
+      await databaseSurfaces(page, run, cli, primary.id, second.id, appServer);
       step("database paths: the second server leaves the fleet");
       await page.goto(`${origin}/servers/${second.id}`);
       await page.getByRole("button", { name: "Actions for vps-2" }).click();
@@ -329,3 +333,144 @@ export const flow: Flow = {
     }
   },
 };
+
+async function databaseSurfaces(
+  page: Page,
+  { origin, step, shoot }: FlowRun,
+  cli: (...args: string[]) => string,
+  appServerId: string,
+  dbServerId: string,
+  appServer: string,
+) {
+  const appName = "analytics-reader";
+  const clickHouse = "svc_paths_clickhouse";
+  const mongo = "svc_paths_mongo";
+  const dbServer = "vps-2";
+  const wire = (...fields: Buffer[]) => Buffer.concat(fields);
+  cli("services", "create", appName, "--project", "default", "--on", appServerId, "--app-image", "nginx:1.28", "--yes");
+  const routes: RegExp[] = [];
+  const respond = async (rpc: string, body: Buffer) => {
+    const path = new RegExp(`/dockwell\\.v1\\.${rpc.replace(".", "/")}(\\?|$)`);
+    await page.route(path, (route) => route.fulfill({ status: 200, contentType: "application/proto", body }));
+    routes.push(path);
+  };
+  try {
+    const { services } = JSON.parse(cli("services", "list", "--json")) as {
+      services: { id: string; resource: { name: string; scope: string } }[];
+    };
+    const app = services.find((s) => s.resource.name === appName);
+    if (!app) throw new Error("the analytics reader isn't listed");
+    const db = (id: string, name: string, engine: number, image: string, port: number, flags: Buffer) =>
+      wire(
+        bytes(1, id),
+        bytes(2, wire(bytes(1, "service"), bytes(2, app.resource.scope), bytes(3, name))),
+        number(3, engine),
+        bytes(4, image),
+        number(9, port),
+        bytes(10, name),
+        bytes(12, wire(bytes(1, dbServerId), bytes(2, dbServer), bytes(5, image.split(":").at(-1) ?? ""), flags)),
+        ...(engine === 7 ? [number(18, 8123)] : []),
+      );
+    const analytics = db(clickHouse, "warehouse", 7, "clickhouse:26.3", 9000, number(21, 1));
+    const documents = db(mongo, "documents", 6, "mongo:8.0", 27017, bytes(17, "rs0"));
+    await respond("DatabaseService.ListDatabases", wire(bytes(1, analytics), bytes(1, documents)));
+    await respond("DatabaseService.GetDatabase", bytes(1, analytics));
+    await respond(
+      "DatabaseService.ListLinkReach",
+      bytes(
+        1,
+        wire(
+          bytes(1, appName),
+          bytes(2, app.resource.scope),
+          bytes(3, "production"),
+          bytes(5, "default"),
+          bytes(6, "warehouse"),
+          bytes(
+            7,
+            wire(
+              bytes(1, appServerId),
+              bytes(2, appServer),
+              bytes(3, dbServerId),
+              bytes(4, dbServer),
+              number(6, 2),
+              number(681, 7),
+              number(682, 8123),
+              number(682, 9000),
+            ),
+          ),
+        ),
+      ),
+    );
+    const need = wire(bytes(1, "database"), bytes(2, "Database"), bytes(3, number(1, 7)));
+    const entry = wire(bytes(1, "path-analytics"), bytes(2, "Path analytics"), bytes(5, "1"), bytes(40, need));
+    const fresh = wire(bytes(1, "database"), bytes(2, "new:clickhouse"), number(3, 7), bytes(4, "26.3"));
+    const shared = wire(
+      bytes(1, "database"),
+      bytes(2, "service:data/production/warehouse"),
+      number(3, 7),
+      bytes(4, "26.3"),
+      bytes(7, "data"),
+      bytes(8, "production"),
+      bytes(9, "warehouse"),
+      bytes(10, clickHouse),
+      bytes(13, dbServer),
+      number(46, 1),
+      bytes(
+        680,
+        wire(bytes(1, appServerId), bytes(2, appServer), bytes(3, dbServerId), bytes(4, dbServer), number(5, 1200)),
+      ),
+      number(681, 8123),
+      number(681, 9000),
+    );
+    await respond(
+      "CatalogService.GetCatalogEntry",
+      wire(bytes(1, entry), bytes(2, "path-analytics"), bytes(80, fresh), bytes(80, shared)),
+    );
+
+    for (const locale of [null, "zh-CN"] as const) {
+      const lang = locale ?? "en";
+      await setLocale(page, locale);
+      step(`database paths: the install picker keeps the server link outside the label in ${lang}`);
+      await page.goto(`${origin}/catalog/path-analytics/install`);
+      await page.getByRole("button", { name: /Change database|更改 database/i }).click();
+      const picker = onTop(page.getByRole("dialog"));
+      const choice = picker.locator(".catalog-need-card", { hasText: "warehouse" });
+      await choice.getByText(/TCP 8123, 9000/).waitFor();
+      const server = choice.getByRole("link", { name: dbServer, exact: true });
+      if (
+        (await server.getAttribute("href")) !== `/servers/${dbServerId}` ||
+        (await choice.locator("label a").count()) > 0
+      )
+        throw new Error("the database picker's server link must be outside its radio label");
+      await shoot(page, `fleet-database-paths-s2-picker-${lang}`);
+
+      step(`database paths: Connect shows both ClickHouse ports and refuses MongoDB discovery in ${lang}`);
+      await page.goto(`${origin}/apps/${app.id}/environment`);
+      await page.getByRole("button", { name: /Connect a database|连接数据库|连接一个数据库/ }).click();
+      const connect = onTop(page.getByRole("dialog"));
+      const select = connect.getByRole("combobox", { name: /Database server|数据库服务器/ });
+      await select.selectOption(clickHouse);
+      await connect.getByText(/HTTP port 8123.*Native port 9000|HTTP 端口 8123.*原生协议端口 9000/).waitFor();
+      if (
+        (await connect.getByRole("link", { name: dbServer, exact: true }).getAttribute("href")) !==
+        `/servers/${dbServerId}`
+      )
+        throw new Error("Connect did not link to the database's server");
+      await shoot(page, `fleet-database-paths-s2-connect-${lang}`);
+      await select.selectOption(mongo);
+      await connect.getByText(/MongoDB uses a replica set|MongoDB 使用副本集/).waitFor();
+      await shoot(page, `fleet-database-paths-s2-mongo-${lang}`);
+
+      step(`database paths: the database overview names the path problem and its action in ${lang}`);
+      await page.goto(`${origin}/databases/${clickHouse}`);
+      const linked = page.getByRole("region", { name: /Apps on other servers|其他服务器上的应用/ });
+      await linked.getByText(/TCP 8123, 9000/).waitFor();
+      await linked.getByRole("link", { name: /Open private network|打开私有网络/ }).waitFor();
+      await shoot(page, `fleet-database-paths-s2-overview-${lang}`);
+    }
+  } finally {
+    await setLocale(page, null);
+    for (const path of routes) await page.unroute(path);
+    cli("services", "delete", appName, "--project", "default", "--yes");
+  }
+}

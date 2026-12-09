@@ -12,7 +12,9 @@ import {
   type DatabaseReading,
   type DatabaseReplica,
   DatabaseService,
+  type LinkReach,
   LinkReachProblem,
+  type ServiceInfo,
   UpdateSource,
   VariableService,
 } from "@dockwell/api";
@@ -44,6 +46,7 @@ import { appOf } from "../apps/app";
 import { DangerZone } from "../apps/DangerZone";
 import { offered, UpdateCard } from "../apps/updates";
 import { usePlaces, useServices } from "../apps/useServices";
+import { useWorkloadControls } from "../apps/workload";
 import { BackUpSheet } from "../backups/BackUpSheet";
 import { useDestinations } from "../backups/DestinationsPanel";
 import { usePolicies } from "../backups/PoliciesPanel";
@@ -52,6 +55,7 @@ import { useMethodWord, useScheduleWords } from "../backups/words";
 import { CompanionsPanel } from "../catalog/Companions";
 import { useUpgradeUnavailable } from "../catalog/useCatalog";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { UpgradeAgentTextLink } from "../servers/AgentUpdate";
 import { useFleetView } from "../servers/useFleet";
 import { useReveals } from "../variables/useReveal";
 import { useThisDatabase } from "./DatabaseLayout";
@@ -140,6 +144,8 @@ export function DatabaseOverview() {
 function DatabaseLinkedApps({ db }: { db: Database }) {
   const { i18n } = useLingui();
   const links = useQuery(DatabaseService.method.listLinkReach, { serviceId: db.id }, { refetchInterval: 30_000 });
+  const services = useServices().data;
+  const service = services?.find((s) => s.id === db.id);
   const across = links.data?.links.filter((app) => app.reach.length > 0) ?? [];
   if (across.length === 0) return null;
   const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
@@ -166,11 +172,14 @@ function DatabaseLinkedApps({ db }: { db: Database }) {
               {r.problem ? (
                 <span className="databases-warning">
                   {" · "}
-                  {r.problem === LinkReachProblem.REFUSED && r.problemPort > 0 ? (
-                    <Trans>Refused on port {r.problemPort}</Trans>
-                  ) : (
-                    <Trans>Can't reach the database</Trans>
-                  )}
+                  <DatabaseLinkProblem
+                    db={db}
+                    reach={r}
+                    service={service}
+                    reader={services?.find(
+                      (s) => s.resource?.name === app.app && s.resource.scope === app.environmentId,
+                    )}
+                  />
                 </span>
               ) : r.rttMicros ? (
                 <>
@@ -184,6 +193,99 @@ function DatabaseLinkedApps({ db }: { db: Database }) {
       </ul>
     </Panel>
   );
+}
+
+function DatabaseLinkProblem({
+  db,
+  reach,
+  service,
+  reader,
+}: {
+  db: Database;
+  reach: LinkReach;
+  service?: ServiceInfo;
+  reader?: ServiceInfo;
+}) {
+  const { t } = useLingui();
+  const may = useMay();
+  const { changeRun, restart } = useWorkloadControls();
+  const where = { environment: db.resource?.scope ?? "" };
+  const name = db.resource?.name ?? "";
+  switch (reach.problem) {
+    case LinkReachProblem.NOT_ANSWERED:
+      return (
+        <>
+          <Trans>The database isn't running</Trans>
+          {service?.resource ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => service.resource && changeRun(service.resource, service.revision, true)}
+              {...may(ChangeService.method.proposeChange, where).off}
+            >
+              <Trans>Start {name}</Trans>
+            </Button>
+          ) : null}
+        </>
+      );
+    case LinkReachProblem.NO_PATH:
+    case LinkReachProblem.TIMED_OUT:
+      return (
+        <>
+          {reach.problem === LinkReachProblem.NO_PATH ? (
+            <Trans>No working path</Trans>
+          ) : (
+            <Trans>No answer within 5 s</Trans>
+          )}
+          <RouterButtonLink to="/servers" variant="ghost" size="sm">
+            <Trans>Open private network</Trans>
+          </RouterButtonLink>
+        </>
+      );
+    case LinkReachProblem.REFUSED:
+      return (
+        <>
+          {reach.problemPort ? <Trans>Refused on port {reach.problemPort}</Trans> : <Trans>Connection refused</Trans>}
+          <RouterButtonLink to="/apps/$serviceId/logs" params={{ serviceId: db.id }} variant="ghost" size="sm">
+            <Trans>Open {name}'s logs</Trans>
+          </RouterButtonLink>
+        </>
+      );
+    case LinkReachProblem.ADDRESS_TAKEN:
+      return (
+        <>
+          <Trans>{name} came back at another address</Trans>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => restart(db.id, undefined, t`Redeploy ${name}`)}
+            {...may(ChangeService.method.restartService, where).off}
+          >
+            <Trans>Redeploy {name}</Trans>
+          </Button>
+        </>
+      );
+    case LinkReachProblem.AGENT_OUTDATED:
+      return (
+        <>
+          <Trans>An agent is out of date</Trans>
+          <UpgradeAgentTextLink serverId={`${reach.serverId},${reach.databaseServerId}`} before=" · " />
+        </>
+      );
+    case LinkReachProblem.UNREADABLE:
+      return (
+        <>
+          <Trans>Dockwell can't read its link</Trans>
+          {reader ? (
+            <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: reader.id }} variant="ghost" size="sm">
+              <Trans>Open {reader.resource?.name ?? ""}</Trans>
+            </RouterButtonLink>
+          ) : null}
+        </>
+      );
+    default:
+      return <Trans>Can't reach the database</Trans>;
+  }
 }
 
 /** The first five people and services that can sign in, with the full list one step away. */

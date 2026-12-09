@@ -334,14 +334,18 @@ jobs:
           )
           database_pattern=$(IFS='|'; echo "${database_tests[*]}")
           sudo env DOCKWELL_TEST=1 DOCKWELL_TEST_REAL_MESH=1 "$RUNNER_TEMP/mesh.test" \
-            -test.v -test.timeout=20m -test.run "^($database_pattern)$" | tee "$RUNNER_TEMP/mesh-databases.out"
+            -test.v -test.timeout=20m -test.run "^($database_pattern|TestALinkReachesMySQLInOneEnvironmentOnRealDocker)$" | tee "$RUNNER_TEMP/mesh-databases.out"
           for name in "${database_tests[@]}"; do
             grep -q "^--- PASS: $name " "$RUNNER_TEMP/mesh-databases.out"
-            for phase in a_reader_signs_in_by_the_private_name a_non-reader_neither_finds_nor_reaches_it the_check_reaches_each_port_from_the_reader; do
+            for phase in a_reader_signs_in_by_the_private_name a_non-reader_neither_finds_nor_reaches_it the_reader_cannot_read_a_different_database the_check_reaches_each_port_from_the_reader; do
               grep -q "^[[:space:]]*--- PASS: $name/$phase " "$RUNNER_TEMP/mesh-databases.out"
             done
           done
           grep -q '^[[:space:]]*--- PASS: TestALinkReachesClickHouseOnAnotherServerOnRealDocker/the_native_port_reaches_only_the_reader ' "$RUNNER_TEMP/mesh-databases.out"
+          grep -q '^--- PASS: TestALinkReachesMySQLInOneEnvironmentOnRealDocker ' "$RUNNER_TEMP/mesh-databases.out"
+          for phase in a_reader_signs_in_by_the_private_name the_ordinary_environment_network_also_reaches_the_database the_check_reaches_each_port_from_the_reader; do
+            grep -q "^[[:space:]]*--- PASS: TestALinkReachesMySQLInOneEnvironmentOnRealDocker/$phase " "$RUNNER_TEMP/mesh-databases.out"
+          done
           # ADR 0134's proof: the bridge's prerouting hook sees what a container
           # sends to its bridge's own address, a mark set there reaches the forward
           # chain, and the binding keeps every other container off a port path.

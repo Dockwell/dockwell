@@ -446,12 +446,15 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 		if len(on) == 0 {
 			continue
 		}
+		sameEnv := dbEnv == it.ref.Scope
+		legacy := legacyClickHouse(l, sameEnv) && l.GetPrivateName() != "" &&
+			slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
 		var far *scheduler.Beside
-		if dbEnv != it.ref.Scope || database.LinkChecksInEnvironment(l.GetEngine()) {
-			if far, err = e.farFrom(ctx, tx, &db, l, on, names); err != nil {
+		if !legacy && (!sameEnv || database.LinkChecksInEnvironment(l.GetEngine())) {
+			if far, err = e.farFrom(ctx, tx, &db, l, on, names, sameEnv, it.ref.Name); err != nil {
 				return nil, nil, err
 			}
-		} else if e.meshAddress != nil && len(on) == 1 && e.meshAddress(on[0], dbEnv, db.Name) == "" {
+		} else if !legacy && e.meshAddress != nil && len(on) == 1 && e.meshAddress(on[0], dbEnv, db.Name) == "" {
 			// Within one environment the mesh answers the database's private name
 			// only where its server reports it serving on the environment's bridge:
 			// one on networks of its own, or deployed before the private network,
@@ -464,10 +467,10 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 				continue
 			}
 			why := far
-			if why == nil && dbEnv == it.ref.Scope && database.LinkChecksInEnvironment(l.GetEngine()) && !e.checksPortsInEnvironment(s) {
-				why = &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0]), OldAgent: cmp.Or(names[s], s)}
+			if why == nil && !legacy && sameEnv && database.LinkChecksInEnvironment(l.GetEngine()) && !e.checksPortsInEnvironment(s) {
+				why = &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0]), OldAgent: cmp.Or(names[s], s), ReaderCheck: true}
 			}
-			if why == nil && (dbEnv != it.ref.Scope || database.LinkChecksInEnvironment(l.GetEngine())) {
+			if why == nil && !sameEnv {
 				// A port path needs both agents to keep it (ADR 0134).
 				for _, server := range []string{on[0], s} {
 					if !e.keepsPaths(server) {
@@ -550,14 +553,17 @@ func (e *Engine) proposedLinks(ctx context.Context, tx *store.Tx, env string) (m
 	return out, nil
 }
 
-// farFrom says why a database in another environment can't be reached from
-// another server than its own, or nil where it can: the private network carries
-// PostgreSQL alone so far, at the address its spec pins, or that its server
-// reports it serving at, which the plan that parts them pins (ADR 0134).
-func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, l *resourcev1.Link, on []string, names map[string]string) (*scheduler.Beside, error) {
+// farFrom says why a database can't be reached from another server. The
+// private network needs a supported connection and the address already pinned
+// or reported by the database's server (ADR 0134).
+func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, l *resourcev1.Link, on []string, names map[string]string, sameEnv bool, app string) (*scheduler.Beside, error) {
 	if !database.LinkCarriesAcross(l.GetEngine()) ||
 		l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
-		return &scheduler.Beside{Database: db.Name, Engine: engineName(l.GetEngine()), Server: cmp.Or(names[on[0]], on[0])}, nil
+		b := &scheduler.Beside{Database: db.Name, Engine: engineName(l.GetEngine()), Server: cmp.Or(names[on[0]], on[0]), SameEnvironment: sameEnv}
+		if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
+			b.Action = fmt.Sprintf("Connect %s to %s with a dedicated ClickHouse user", app, db.Name)
+		}
+		return b, nil
 	}
 	if len(on) != 1 || db.Spec == nil {
 		return &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0])}, nil
@@ -567,8 +573,8 @@ func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, 
 		return nil, err
 	}
 	svc, _ := msg.(*resourcev1.Service)
-	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
-		return &scheduler.Beside{Database: db.Name, Engine: "MongoDB with service discovery", Server: cmp.Or(names[on[0]], on[0])}, nil
+	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(db.ID, svc.GetApp().GetCommand()) {
+		return &scheduler.Beside{Database: db.Name, Engine: "MongoDB with service discovery", Server: cmp.Or(names[on[0]], on[0]), SameEnvironment: sameEnv, Action: database.MongoStandaloneLink}, nil
 	}
 	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
 		return nil, nil
@@ -577,6 +583,12 @@ func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, 
 		return nil, nil
 	}
 	return &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0])}, nil
+}
+
+// legacyClickHouse reports the administrator link that used the ordinary
+// environment network before dedicated users were required for new placements.
+func legacyClickHouse(l *resourcev1.Link, sameEnv bool) bool {
+	return sameEnv && l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()
 }
 
 // engineName is a link's engine as a person names it.
@@ -863,6 +875,23 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 			if l, ok := it.spec.(*resourcev1.Link); ok && l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE {
 				db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
 				notes = append(notes, ClickHouseLinkPasswordNote(db))
+			}
+		}
+		for i := range it.partAgain {
+			a := &it.partAgain[i]
+			if a.link != "" {
+				names, err := e.serverNames(ctx, a.servers)
+				if err != nil {
+					return nil, err
+				}
+				where := human.List(namesOf(names, a.servers))
+				notes = append(notes, Note{
+					Reason: "link_apart_again", Ref: it.ref, Names: []string{a.app, where, a.database, a.link},
+					Message: fmt.Sprintf("%s runs on %s, where %s doesn't, so Dockwell prepares the private network for its link %s", a.app, where, a.database, a.link),
+				})
+			}
+			if a.password {
+				notes = append(notes, ClickHouseLinkPasswordNote(a.databaseRef))
 			}
 		}
 		if it.together != nil {

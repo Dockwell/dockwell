@@ -87,6 +87,32 @@ func (e *Engine) checkCacheReadLinks(ctx context.Context, tx *store.Tx, items []
 	return nil
 }
 
+// checkMongoLinkReaders prevents a topology change from dropping an active
+// cross-server link. Readers moved beside it in the same change can keep it.
+func (e *Engine) checkMongoLinkReaders(ctx context.Context, tx *store.Tx, items []item, db *item) error {
+	links, err := e.allLinks(ctx, tx, items)
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || l.GetService() != db.ref.Name || l.meets() != db.ref.Scope {
+			continue
+		}
+		all, err := e.standing(ctx, tx, items, l.ref.Scope, true)
+		if err != nil {
+			return err
+		}
+		for _, r := range all {
+			svc, ok := r.spec.(*resourcev1.Service)
+			if ok && readsLink(svc, l.Link) && slices.ContainsFunc(r.servers, func(s string) bool { return !slices.Contains(db.servers, s) }) {
+				return fault.New(ErrInvalid, "%s needs a single MongoDB address for its link to %s. Run %s beside %s or disconnect it before enabling discovery",
+					r.ref.Name, db.ref.Name, r.ref.Name, db.ref.Name)
+			}
+		}
+	}
+	return nil
+}
+
 // checkReferences refuses a change that would leave a resource naming one
 // that isn't there once it applies (resource.Referrer): a service that
 // mounts a volume, or joins a network, its environment won't have, or
@@ -103,6 +129,12 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 		it := &items[i]
 		had, _ := it.current.(*resourcev1.Service)
 		next, _ := it.spec.(*resourcev1.Service)
+		if engine := database.Recognise(next.GetApp().GetImage()); engine != nil && engine.Name == "MongoDB" &&
+			database.MongoStandaloneCommand(had.GetApp().GetCommand()) && !database.MongoStandaloneCommand(next.GetApp().GetCommand()) {
+			if err := e.checkMongoLinkReaders(ctx, tx, items, it); err != nil {
+				return err
+			}
+		}
 		if next == nil || !database.HasSQLReplicaSettings(had.GetApp().GetCommand()) ||
 			database.HasSQLReplicaSettings(next.GetApp().GetCommand()) {
 			continue

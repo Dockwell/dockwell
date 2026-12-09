@@ -138,3 +138,44 @@ func TestClickHouseUsesBothPortsAcrossServers(t *testing.T) {
 		}
 	}
 }
+
+func TestAMongoReplicaSetHasNoPortPath(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx, now := t.Context(), time.Now()
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_mongo", Summary: "MongoDB", Actor: "tests", State: store.ChangeApplied, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now}); err != nil {
+				return err
+			}
+			for name, cmd := range map[string][]string{"replica": {"mongod", "--replSet", "rs0"}, "router": {"mongos", "--config", "/etc/mongos.conf"}} {
+				svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+					Image: "mongo:8.0", Command: cmd, PostgresPrimaryAddress: "10.112.16.10",
+				}}}
+				raw, err := proto.Marshal(svc)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.AddRevision(ctx, store.NewRevision{ID: "svc_" + name, Scope: "env_DB", Kind: "service", Name: name, Spec: raw, Change: "chg_mongo", At: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			for name, want := range map[string]string{"replica": "", "router": "10.112.16.10"} {
+				link := Link{Engine: resourcev1.LinkEngine_LINK_ENGINE_MONGODB, DatabaseEnvironment: "env_DB", DatabaseService: name}
+				if err := fill(ctx, tx, rawDecoder{}, &link); err != nil {
+					return err
+				}
+				if link.Address != want {
+					t.Errorf("%s address = %q, want %q", name, link.Address, want)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

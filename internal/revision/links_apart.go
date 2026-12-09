@@ -38,8 +38,10 @@ import (
 // linkApart is why a link takes its database's private name: the reader the
 // change puts where its database isn't, and where.
 type linkApart struct {
-	app, database, name string
-	servers             []string
+	app, database, link, name string
+	servers                   []string
+	password                  bool
+	databaseRef               resource.Ref
 }
 
 // withLinksApart adds, for each service the change places on a server that a
@@ -66,7 +68,7 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 		}
 		for _, linkName := range slices.Sorted(maps.Keys(links)) {
 			l := links[linkName]
-			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetPrivateName() != "" ||
+			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED ||
 				l.GetReplicaServer() != "" || !readsLink(svc, l) {
 				continue
 			}
@@ -79,42 +81,55 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 			if len(on) == 0 || len(apart) == 0 {
 				continue
 			}
+			already := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
+			if legacyClickHouse(l, db.Scope == it.ref.Scope) && already && l.GetPrivateName() != "" {
+				it.partAgain = append(it.partAgain, linkApart{password: true, databaseRef: db})
+				continue
+			}
 			if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
 				return items, fault.New(ErrInvalid, "connect %s to %s with a dedicated ClickHouse user before placing it on another server", it.ref.Name, db.Name)
 			}
-			edits, why, stands, err := e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
-			if err != nil {
-				return items, err
-			}
-			if why != "" {
-				// Within one environment, a value a person set stands where it still
-				// works, or where the app already runs away from its database with
-				// it: a recovery of a replica there breaks nothing that wasn't (the
-				// third check's C6).
-				already := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
-				if db.Scope == it.ref.Scope && (stands || already) {
-					continue
-				}
-				names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
+			var edits []Edit
+			name := l.GetPrivateName()
+			if name == "" {
+				var why string
+				var stands bool
+				edits, why, stands, err = e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
 				if err != nil {
 					return items, err
 				}
-				return items, fault.New(ErrInvalid, "%s on %s couldn't reach %s: its link %s %s, which only %s answers. Keep %s on %s, or connect it again from its page",
-					it.ref.Name, human.List(namesOf(names, apart)), db.Name, linkName, why, human.List(namesOf(names, on)), it.ref.Name, human.List(namesOf(names, on)))
+				if why != "" {
+					if db.Scope == it.ref.Scope && (stands || already) {
+						continue
+					}
+					names, err := serverNamesIn(ctx, tx, append(slices.Clone(on), apart...))
+					if err != nil {
+						return items, err
+					}
+					return items, fault.New(ErrInvalid, "%s on %s couldn't reach %s: its link %s %s, which only %s answers. Keep %s on %s, or connect it again from its page",
+						it.ref.Name, human.List(namesOf(names, apart)), db.Name, linkName, why, human.List(namesOf(names, on)), it.ref.Name, human.List(namesOf(names, on)))
+				}
+				name = privateNameOf(edits)
 			}
 			if db.Scope != it.ref.Scope || database.LinkChecksInEnvironment(l.GetEngine()) {
-				// Across servers, through a port path: the database pinned
-				// where it serves, and the link network on its server answering to
-				// the private name too.
-				more, err := e.acrossApart(ctx, tx, items, it.ref.Name, it.ref.Scope, linkName, l, db, on, apart, privateNameOf(edits))
+				more, err := e.acrossApart(ctx, tx, items, it.ref.Name, it.ref.Scope, linkName, l, db, on, apart, name)
 				if err != nil {
 					return items, err
 				}
 				edits = append(edits, more...)
 			}
+			parting := linkApart{app: it.ref.Name, database: db.Name, link: linkName, name: name, servers: apart}
+			if l.GetPrivateName() != "" && (len(edits) > 0 || l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE) {
+				parting.password = l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE
+				parting.databaseRef = db
+				if len(edits) == 0 {
+					parting.link = ""
+				}
+				it.partAgain = append(it.partAgain, parting)
+			}
 			if items, err = e.withEdits(ctx, tx, items, named, edits, func(x *item) {
 				if x.ref.Kind == linkKind {
-					x.apart = &linkApart{app: it.ref.Name, database: db.Name, name: privateNameOf(edits), servers: apart}
+					x.apart = &parting
 				}
 			}); err != nil {
 				return items, err
@@ -247,7 +262,7 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 		}
 	}
 	if !took {
-		if checkEndpoint {
+		if checkEndpoint || db.Scope != env {
 			return nil, "sets no host that Dockwell can place. Connect it with a managed endpoint", false, nil
 		}
 		return nil, "", false, nil
@@ -265,8 +280,14 @@ func isMongoSRV(text string) bool {
 // writtenHost is the host a URL written whole names, or nothing for one Dockwell
 // can't read, as a secret is.
 func writtenHost(value string) string {
+	if host := link.ConnectionHost(value); host != "" {
+		return host
+	}
 	if u, err := neturl.Parse(value); err == nil && u.Host != "" {
 		return u.Hostname()
+	}
+	if strings.ContainsAny(value, "= /?;\t\r\n") || strings.Contains(value, "://") {
+		return ""
 	}
 	host, _ := splitHostPort(value)
 	return host
@@ -340,7 +361,7 @@ func privateNameOf(edits []Edit) string {
 // the private network can't carry is refused, as a person may place an app
 // themselves where the scheduler wouldn't.
 func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, app, env, linkName string, l *resourcev1.Link, db resource.Ref, on, apart []string, name string) ([]Edit, error) {
-	names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
+	names, err := serverNamesIn(ctx, tx, append(slices.Clone(on), apart...))
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +376,7 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		return nil, err
 	}
 	svc, _ := cmp.Or(dbItem.spec, dbItem.current).(*resourcev1.Service)
-	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !database.MongoStandaloneCommand(svc.GetApp().GetCommand()) {
+	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_MONGODB && !e.mongoLinkSupported(dbItem.id, svc.GetApp().GetCommand()) {
 		return nil, fault.New(ErrInvalid, "%s uses MongoDB discovery. %s, or keep %s on %s", db.Name, database.MongoStandaloneLink, app, dbOn)
 	}
 	if svc.GetApp() != nil && svc.GetApp().GetPostgresPrimaryAddress() == "" {
@@ -373,14 +394,8 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 	if db.Scope == env {
 		return out, nil
 	}
-	net, err := tx.GetResource(ctx, "network", env, linkName+"-link")
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return out, nil
-	case err != nil:
-		return nil, err
-	}
-	msg, err := e.decode(ctx, tx, store.InRevision(net.ID, net.Kind, net.Revision), net.Spec)
+	net := resource.Ref{Kind: "network", Scope: env, Name: linkName + "-link"}
+	msg, err := e.specAfter(ctx, tx, items, net)
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +404,7 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		return out, nil
 	}
 	if next, changed := aliasAs(nw, db, name); changed {
-		out = append(out, Edit{Ref: resource.Ref{Kind: "network", Scope: env, Name: net.Name}, Base: net.Revision, Spec: next})
+		out = append(out, Edit{Ref: net, Base: e.baseOf(ctx, tx, items, net), Spec: next})
 	}
 	return out, nil
 }
@@ -443,7 +458,7 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			dbEnv := cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope)
 			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" ||
 				!database.LinkCarriesAcross(l.GetEngine()) || !readsLink(svc, l) ||
-				dbEnv == it.ref.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "") {
+				dbEnv == it.ref.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" || legacyClickHouse(l, true)) {
 				continue
 			}
 			db := resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}
@@ -467,16 +482,20 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 					continue
 				}
 				if dbEnv == it.ref.Scope && !e.checksPortsInEnvironment(server) {
-					names, err := e.serverNames(ctx, []string{server})
+					names, err := serverNamesIn(ctx, tx, []string{server})
 					if err != nil {
 						return nil, err
 					}
-					return nil, fault.New(ErrInvalid, "the agent on %s can't check this link. Update it or run %s beside %s", cmp.Or(names[server], server), it.ref.Name, db.Name)
+					return nil, fault.New(ErrInvalid, "the agent on %s can't check whether %s reaches %s. Update it or run %s beside %s", cmp.Or(names[server], server), it.ref.Name, db.Name, it.ref.Name, db.Name)
 				}
 				// A step waits only on a path both agents keep (ADR 0134).
-				for _, end := range []string{server, on[0]} {
+				ends := []string{}
+				if dbEnv != it.ref.Scope {
+					ends = []string{server, on[0]}
+				}
+				for _, end := range ends {
 					if !e.keepsPaths(end) {
-						names, err := e.serverNames(ctx, []string{end})
+						names, err := serverNamesIn(ctx, tx, []string{end})
 						if err != nil {
 							return nil, err
 						}
@@ -498,29 +517,45 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 	return out, nil
 }
 
-// portPathNotes say, for each service that waits for its paths on a server, that
-// it starts there once each is held at both ends.
-func (e *Engine) portPathNotes(ctx context.Context, paths map[resource.Ref]map[string][]string) ([]Note, error) {
+// portPathNotes explains each startup wait using the link's network scope.
+func (e *Engine) portPathNotes(ctx context.Context, tx *store.Tx, items []item, paths map[resource.Ref]map[string][]string) ([]Note, error) {
 	var out []Note
 	for _, ref := range slices.SortedFunc(maps.Keys(paths), func(a, b resource.Ref) int { return cmp.Compare(a.String(), b.String()) }) {
 		servers := slices.Sorted(maps.Keys(paths[ref]))
-		names, err := e.serverNames(ctx, servers)
+		names, err := serverNamesIn(ctx, tx, servers)
+		if err != nil {
+			return nil, err
+		}
+		links, err := e.linksAfter(ctx, tx, items, ref.Scope)
 		if err != nil {
 			return nil, err
 		}
 		for _, server := range servers {
-			var links []string
+			var across, within []string
 			for _, key := range paths[ref][server] {
 				name, _, _ := strings.Cut(key[strings.LastIndexByte(key, '/')+1:], ":")
-				if !slices.Contains(links, name) {
-					links = append(links, name)
+				list := &across
+				if cmp.Or(links[name].GetMeetsEnvironment(), ref.Scope) == ref.Scope {
+					list = &within
+				}
+				if !slices.Contains(*list, name) {
+					*list = append(*list, name)
 				}
 			}
 			on := cmp.Or(names[server], server)
-			out = append(out, Note{
-				Reason: "port_path_wait", Ref: ref, Names: []string{ref.Name, on, human.List(links)},
-				Message: fmt.Sprintf("%s starts on %s once the private network holds the path of its link %s at both ends. One that doesn't reach its database within 30 s of starting fails its step, and the change rolls back", ref.Name, on, human.List(links)),
-			})
+			const failure = ". One that doesn't reach its database within 30 s of starting fails its step, and the change rolls back"
+			if len(across) > 0 {
+				out = append(out, Note{
+					Reason: "port_path_wait", Ref: ref, Names: []string{ref.Name, on, human.List(across)},
+					Message: fmt.Sprintf("%s starts on %s once the private network holds the path of its link %s at both ends", ref.Name, on, human.List(across)) + failure,
+				})
+			}
+			if len(within) > 0 {
+				out = append(out, Note{
+					Reason: "environment_link_wait", Ref: ref, Names: []string{ref.Name, on, human.List(within)},
+					Message: fmt.Sprintf("%s starts on %s once DNS answers for its link %s on the environment's private network", ref.Name, on, human.List(within)) + failure,
+				})
+			}
 		}
 	}
 	return out, nil

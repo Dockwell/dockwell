@@ -4,6 +4,7 @@ package database
 
 import (
 	"cmp"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,14 +62,17 @@ func LinkPathKeys(key string, ports []uint32) []string {
 	return keys
 }
 
-// MongoStandaloneCommand reports whether the official image starts a standalone
-// MongoDB we can reach at one address. A config file can enable discovery even
-// when the command line has no replica-set flag.
+// MongoStandaloneCommand reports whether the official image starts a MongoDB
+// we can reach at one address. A router answers at its own address. A mongod
+// config file can enable discovery even without a replica-set flag.
 func MongoStandaloneCommand(cmd []string) bool {
+	if len(cmd) > 0 && path.Base(cmd[0]) == "mongos" {
+		return true
+	}
 	return !slices.ContainsFunc(cmd, func(arg string) bool {
 		flag, _, _ := strings.Cut(arg, "=")
 		switch flag {
-		case "--replSet", "--configsvr", "--shardsvr", "--config", "-f", "mongos":
+		case "--replSet", "--configsvr", "--shardsvr", "--config", "-f":
 			return true
 		default:
 			return strings.HasPrefix(flag, "-f") && !strings.HasPrefix(flag, "--")
@@ -77,4 +81,4 @@ func MongoStandaloneCommand(cmd []string) bool {
 }
 
 // MongoStandaloneLink gives a fix for a topology a single private name cannot reach.
-const MongoStandaloneLink = "Choose a standalone MongoDB for a link across servers"
+const MongoStandaloneLink = "Choose a standalone MongoDB or a MongoDB router for a link across servers"

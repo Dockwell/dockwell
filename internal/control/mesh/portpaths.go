@@ -206,7 +206,7 @@ func (m *Manager) keptByBoth(paths map[string][]*agentv1.MeshPortPath) map[strin
 	out := map[string][]*agentv1.MeshPortPath{}
 	for server, list := range paths {
 		for _, p := range list {
-			if supports != nil && (!supports(p.GetAppServer()) || !supports(p.GetDatabaseServer())) {
+			if !sameEnvironmentCheck(p) && supports != nil && (!supports(p.GetAppServer()) || !supports(p.GetDatabaseServer())) {
 				continue
 			}
 			if sameEnvironmentCheck(p) && checks != nil && !checks(p.GetAppServer()) {
@@ -335,7 +335,7 @@ func (m *Manager) linkPortReach(l linkpaths.Link, server string, only uint32) Re
 		r.Problem, r.Checked = v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE, true
 		return r
 	}
-	if m.portSupport != nil && (!m.portSupport(server) || !m.portSupport(db)) ||
+	if !l.SameEnvironment() && m.portSupport != nil && (!m.portSupport(server) || !m.portSupport(db)) ||
 		l.SameEnvironment() && m.sameEnvironmentPortChecks != nil && !m.sameEnvironmentPortChecks(server) {
 		r.Problem, r.AgentOutdated = v1.LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED, true
 		return r
@@ -346,9 +346,11 @@ func (m *Manager) linkPortReach(l linkpaths.Link, server string, only uint32) Re
 		if only != 0 && ports[i] != only {
 			continue
 		}
-		state := portState(m.reports[db], key)
-		if state == nil || state.GetOk() || state.GetProblem() == agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED {
-			state = portState(m.reports[server], key)
+		state := portState(m.reports[server], key)
+		if !l.SameEnvironment() {
+			if bound := portState(m.reports[db], key); !bound.GetOk() && bound.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED {
+				state = bound
+			}
 		}
 		r.Readers = max(r.Readers, state.GetReaders())
 		switch {

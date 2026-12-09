@@ -1776,6 +1776,21 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         const [from = "", to = "", relay = ""] = note.names;
         return { key, title: t`${from} reaches ${to} through ${relay}, which carries it encrypted` };
       }
+      case "environment_link_wait": {
+        const [app = "", on = "", link = ""] = note.names;
+        return {
+          key,
+          title: t`${app} starts on ${on} once DNS answers for its link ${link} on the environment's private network`,
+          detail: t`If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back.`,
+        };
+      }
+      case "link_apart_again": {
+        const [app = "", on = "", database = "", link = ""] = note.names;
+        return {
+          key,
+          title: t`${app} runs on ${on}, where ${database} doesn't, so Dockwell prepares the private network for its link ${link}`,
+        };
+      }
       case "port_path_wait": {
         // The app's step starts it only once both ends hold its path (ADR 0134).
         const [app = "", on = "", links = ""] = note.names;

@@ -1392,6 +1392,12 @@ func TestSliceTwoSharedDatabaseNeeds(t *testing.T) {
 				link.GetDedicatedUser() != (tc.engine == catalogv1.Engine_ENGINE_CLICKHOUSE) {
 				t.Fatalf("the managed link: %v", link)
 			}
+			for _, dsn := range []string{"pgsql:host={host};dbname={database}", "mysql:host={host};dbname={database}", "Data Source={host};Initial Catalog={database}"} {
+				need.Sets = []*catalogv1.NeedSet{{Name: "PANEL_DB_URL", Part: catalogv1.Part_PART_URL, Template: dsn}}
+				if !catalog.HasManagedEndpoint(need) {
+					t.Fatalf("the host placeholder in %q was not recognized", dsn)
+				}
+			}
 			need.Sets = []*catalogv1.NeedSet{{Name: "PANEL_DB_URL", Part: catalogv1.Part_PART_URL, Template: "mysql://{user}:{password}@literal/{database}?label={host}"}}
 			if catalog.HasManagedEndpoint(need) {
 				t.Fatal("an unrelated host placeholder cannot stand in for the endpoint")

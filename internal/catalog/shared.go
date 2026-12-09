@@ -28,20 +28,21 @@ import (
 // A Candidate is a database server Dockwell runs that might meet a need, as the
 // control plane knows it.
 type Candidate struct {
-	ServiceID, Service       string
-	Project, Environment     string // by name
-	ProjectID, EnvironmentID string
-	Engine                   catalogv1.Engine
-	Port, NativePort         uint32
-	MongoReplicaSet          bool
-	Version                  string           // what it says of itself, or its tag's
-	Servers                  []string         // the servers it runs on, by ID
-	ServerNames              []string         // and by name
-	Databases, Users         []string         // what its reading lists, for names that are free
-	Sizes                    map[string]int64 // how much each of its databases takes, in bytes, as its reading says
-	SharedWith               []string         // the projects whose apps link to it already
-	SharedWithIDs            []string         // and by ID
-	AdministeredBy           string           // a service outside it that signs in as its administrator, if any
+	ServiceID, Service           string
+	Project, Environment         string // by name
+	ProjectID, EnvironmentID     string
+	Engine                       catalogv1.Engine
+	Port, NativePort             uint32
+	MongoReplicaSet              bool
+	ClickHousePasswordUnverified bool
+	Version                      string           // what it says of itself, or its tag's
+	Servers                      []string         // the servers it runs on, by ID
+	ServerNames                  []string         // and by name
+	Databases, Users             []string         // what its reading lists, for names that are free
+	Sizes                        map[string]int64 // how much each of its databases takes, in bytes, as its reading says
+	SharedWith                   []string         // the projects whose apps link to it already
+	SharedWithIDs                []string         // and by ID
+	AdministeredBy               string           // a service outside it that signs in as its administrator, if any
 	// Unguarded says it asks no one for a password: a Redis or Valkey that requires
 	// none, or a MongoDB without access control. A user of an app's own there would
 	// keep no one out, so it isn't shared.
@@ -154,6 +155,9 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 		case c.Unguarded && keyValue(c.Engine):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PASSWORD
 			w.Why = "Asks no one for a password, so every app on it is its administrator"
+		case c.Engine == catalogv1.Engine_ENGINE_CLICKHOUSE && c.ClickHousePasswordUnverified:
+			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL
+			w.Why = "Dockwell hasn't verified that this ClickHouse requires an administrator password. Set a password"
 		case c.Unguarded:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_ACCESS_CONTROL
 			w.Why = "Runs without access control, so every app on it reaches every other's data"

@@ -56,7 +56,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 	across := func(c catalog.Candidate, db *resourcev1.Service) func(string, []string, string) catalog.Across {
 		return func(app string, servers []string, entryNetwork string) catalog.Across {
 			meshOnce.Do(func() { meshRead, _ = h.meshNow(ctx) })
-			check := h.crossReach(ctx, meshRead, c, db, app, servers, nil, entryNetwork)
+			check := h.crossReach(ctx, meshRead, c, db, app, servers, nil, entryNetwork, false)
 			return catalog.Across{Block: check.block, Why: check.why, Reach: check.reach, Address: check.address, PrivateName: privateName(c, "")}
 		}
 	}
@@ -117,7 +117,7 @@ func (h *Handler) Candidates(ctx context.Context) ([]catalog.Candidate, error) {
 			// it ran.
 			if c.Engine == catalogv1.Engine_ENGINE_CLICKHOUSE {
 				c.Port, c.NativePort = db.GetHttpPort(), db.GetPort()
-				c.Unguarded = !slices.ContainsFunc(db.GetReadings(), func(r *dockwellv1.DatabaseReading) bool {
+				c.ClickHousePasswordUnverified = !slices.ContainsFunc(db.GetReadings(), func(r *dockwellv1.DatabaseReading) bool {
 					return r.GetUnread() == "" && r.GetClickhousePasswordVerified()
 				})
 			}

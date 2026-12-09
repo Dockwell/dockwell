@@ -90,7 +90,7 @@ var Engines = []*Engine{
 		// Its image declares /data/configdb too, which only a config server of a
 		// sharded cluster keeps its data in.
 		Kind: dockwellv1.DatabaseEngine_DATABASE_ENGINE_MONGODB, Name: "MongoDB", Images: []string{"mongo"},
-		Servers: []string{"mongod"}, Data: always("/data/db"), Volume: always("/data/db"), DataFlag: "--dbpath",
+		Servers: []string{"mongod", "mongos"}, Data: always("/data/db"), Volume: always("/data/db"), DataFlag: "--dbpath",
 		Port: 27017, Password: []string{"MONGO_INITDB_ROOT_PASSWORD"}, User: "MONGO_INITDB_ROOT_USERNAME",
 		// Its images have mongosh from 6.0, and the old mongo shell before.
 		Oldest: 6, OldestName: "6.0",

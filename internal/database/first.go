@@ -336,7 +336,7 @@ func (e *Engine) alterUsers(hosts map[string][]string, moves []passwordMove, soc
 // withPassword is the MySQL or MariaDB client signing in as root with the password on
 // the first line of its input, so it never reaches a command line Docker keeps.
 func withPassword() []string {
-	return []string{"sh", "-c", `IFS= read -r MYSQL_PWD; export MYSQL_PWD; c=mysql; command -v mariadb >/dev/null 2>&1 && c=mariadb; exec timeout 7 "$c" -uroot -N -B --connect-timeout=5`}
+	return []string{"sh", "-c", `IFS= read -r MYSQL_PWD; export MYSQL_PWD; ` + mysqlRootClient}
 }
 
 // running finds the container of project's service that runs, if one does.

@@ -228,7 +228,8 @@ export function ConnectDatabaseSheet({
       const reason = reasonOf(err);
       const at = reason.slice("invalid_".length);
       if (reason.startsWith("invalid_") && FIELDS.includes(at as Field)) setErrors({ [at as Field]: sentence(err) });
-      else if (reason === "mongodb_topology") setFailure(t`Choose a standalone MongoDB for a link across servers`);
+      else if (reason === "mongodb_topology")
+        setFailure(t`Choose a standalone MongoDB or a MongoDB router for a link across servers`);
       else if (reason === "mongodb_srv")
         setFailure(t`Use a mongodb:// URL with a host and port, or choose a database beside the app`);
       else setFailure(sentence(err));
@@ -341,7 +342,7 @@ export function ConnectDatabaseSheet({
             ) : null}
             {replicaSet ? (
               <Callout tone="warning" title={t`MongoDB uses a replica set`}>
-                <Trans>Choose a standalone MongoDB for a link across servers</Trans>
+                <Trans>Choose a standalone MongoDB or a MongoDB router for a link across servers</Trans>
               </Callout>
             ) : null}
             {replicas.length ? (

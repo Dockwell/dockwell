@@ -260,20 +260,17 @@ func (p *privateNames) of(ctx context.Context, tx *store.Tx, ref resource.Ref, f
 // server one of its readers runs on has no working path there: "web-1 has no
 // working path to vps-3, so blog would lose shared-db" (ADR 0134). A reader on
 // target itself joins the link network there.
-func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Resource, l *spec.Link, target, dbName string) error {
-	if e.meshPeerPath == nil {
-		return nil
-	}
+func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Resource, l *spec.Link, target, dbName string) (bool, error) {
 	var names []string
 	for _, set := range l.GetSets() {
 		names = append(names, set.GetName())
 	}
 	if len(names) == 0 {
-		return nil
+		return false, nil
 	}
 	uses, err := tx.UsersOf(ctx, row.Scope, "", names...)
 	if err != nil {
-		return err
+		return false, err
 	}
 	readers := map[string]string{}
 	for i := range uses {
@@ -282,11 +279,11 @@ func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Reso
 		}
 	}
 	if len(readers) == 0 {
-		return nil
+		return false, nil
 	}
 	deps, err := tx.LatestDeployments(ctx, slices.Collect(maps.Keys(readers)))
 	if err != nil {
-		return err
+		return false, err
 	}
 	name := func(id string) string {
 		if s, err := tx.GetServer(ctx, id); err == nil {
@@ -295,32 +292,34 @@ func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Reso
 		return id
 	}
 	across := l.GetMeetsEnvironment() != "" && l.GetMeetsEnvironment() != row.Scope
+	away := false
 	for _, id := range slices.Sorted(maps.Keys(readers)) {
 		for i := range deps[id] {
 			d := &deps[id][i]
 			if d.State == store.DeploymentSuperseded || d.Server == target {
 				continue
 			}
-			if !e.meshPeerPath(d.Server, target) {
-				return fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or pick another server",
+			away = true
+			if e.meshPeerPath != nil && !e.meshPeerPath(d.Server, target) {
+				return false, fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or pick another server",
 					name(d.Server), name(target), readers[id], dbName)
 			}
 			if l.GetEngine() == spec.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
-				return fault.New(ErrInvalid, "connect %s to %s with a dedicated ClickHouse user before moving the database", readers[id], dbName)
+				return false, fault.New(ErrInvalid, "connect %s to %s with a dedicated ClickHouse user before moving the database", readers[id], dbName)
 			}
 			if !across && database.LinkChecksInEnvironment(l.GetEngine()) && !e.checksPortsInEnvironment(d.Server) {
-				return fault.New(ErrInvalid, "the agent on %s can't check this link. Update it before moving %s", name(d.Server), dbName)
+				return false, fault.New(ErrInvalid, "the agent on %s can't check this link. Update it before moving %s", name(d.Server), dbName)
 			}
 			// Across environments, through a port path both agents keep.
 			for _, server := range []string{d.Server, target} {
-				if (across || database.LinkChecksInEnvironment(l.GetEngine())) && !e.keepsPaths(server) {
-					return fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or pick another server",
+				if across && !e.keepsPaths(server) {
+					return false, fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or pick another server",
 						name(server), readers[id], dbName, name(server))
 				}
 			}
 		}
 	}
-	return nil
+	return away, nil
 }
 
 // ReadersAway are notes for each server a reader of a link to ref runs on that has

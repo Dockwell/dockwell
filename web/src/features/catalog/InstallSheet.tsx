@@ -15,7 +15,8 @@ import {
   type Companion,
   Connection,
   type ConnectionInfo,
-  type Engine,
+  DatabaseService,
+  Engine,
   type HostAccess,
   HostAccessKind,
   type Input,
@@ -57,7 +58,6 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-
 import { methodCommand } from "../../lib/cli";
 import { reasonOf, sentence } from "../../lib/errors";
 import { useHandOn } from "../../lib/handOn";
@@ -71,7 +71,7 @@ import { usePlaces } from "../apps/useServices";
 import { useAppWords } from "../apps/words";
 import { useMay } from "../auth/may";
 import { useSignedInUser } from "../auth/useAuthState";
-import { type Opening, PlanView } from "../changes/ChangeSheet";
+import { type Opening, PlanView, useChangeSheet } from "../changes/ChangeSheet";
 import { asGoodAsRoot } from "../changes/plan";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { useConnectionSharingPlan } from "../connections/useConnectionSharingPlan";
@@ -1350,6 +1350,9 @@ function NeedPicker({
   disabled?: boolean;
 }) {
   const { t, i18n } = useLingui();
+  const transport = useTransport();
+  const changeSheet = useChangeSheet();
+  const may = useMay();
   const agentBehind = useAgentBehind();
   const serverState = useServerState();
   const mayUpgrade = useMayUpgradeAgents();
@@ -1424,7 +1427,7 @@ function NeedPicker({
       case CatalogDatabaseBlock.LINK_ENDPOINT:
         return t`Set a host, address or URL with a managed host before connecting across servers`;
       case CatalogDatabaseBlock.MONGODB_TOPOLOGY:
-        return t`Choose a standalone MongoDB for a link across servers`;
+        return t`Choose a standalone MongoDB or a MongoDB router for a link across servers`;
       case CatalogDatabaseBlock.MONGODB_SRV:
         return t`Use a mongodb:// URL with a host and port, or choose a database beside the app`;
       case CatalogDatabaseBlock.OTHER_SERVER:
@@ -1466,7 +1469,9 @@ function NeedPicker({
       case CatalogDatabaseBlock.NO_PASSWORD:
         return t`Asks no one for a password, so every app on it is its administrator`;
       case CatalogDatabaseBlock.NO_ACCESS_CONTROL:
-        return t`Runs without access control, so every app on it reaches every other's data`;
+        return engine === Engine.CLICKHOUSE
+          ? t`Dockwell hasn't verified that this ClickHouse requires an administrator password`
+          : t`Runs without access control, so every app on it reaches every other's data`;
       case CatalogDatabaseBlock.APP_SENDS_NO_USER:
         return t`${app} sends a password alone, so it would sign in as the server's administrator`;
       case CatalogDatabaseBlock.INCOMPATIBLE_VERSION: {
@@ -1491,7 +1496,7 @@ function NeedPicker({
       case CatalogDatabaseBlock.LINK_ENDPOINT:
         return t`Set a host, address or URL with a managed host before connecting across servers`;
       case CatalogDatabaseBlock.MONGODB_TOPOLOGY:
-        return t`Choose a standalone MongoDB for a link across servers`;
+        return t`Choose a standalone MongoDB or a MongoDB router for a link across servers`;
       case CatalogDatabaseBlock.MONGODB_SRV:
         return t`Use a mongodb:// URL with a host and port, or choose a database beside the app`;
       case CatalogDatabaseBlock.OTHER_SERVER:
@@ -1592,6 +1597,8 @@ function NeedPicker({
               const server = (agentBlocked || disconnected) && serverName ? serverFor(serverName) : undefined;
               const seen = server ? serverState(server) : undefined;
               const offline = seen && seen.kind !== "live" ? seen : undefined;
+              const needsPassword =
+                option.engine === Engine.CLICKHOUSE && option.databaseBlock === CatalogDatabaseBlock.NO_ACCESS_CONTROL;
               const updateServer = agentBlocked && server?.connection === Connection.CONNECTED ? server.id : undefined;
               const state = source ? (
                 chooseOwn ? (
@@ -1684,6 +1691,23 @@ function NeedPicker({
                     >
                       <Trans>Open {service}</Trans>
                     </RouterButtonLink>
+                  ) : needsPassword && option.serviceId ? (
+                    <Button
+                      className="catalog-need-action"
+                      size="sm"
+                      variant="secondary"
+                      {...may(DatabaseService.method.changeDatabasePassword).off}
+                      disabled={disabled || !may(DatabaseService.method.changeDatabasePassword).allowed}
+                      onClick={() =>
+                        changeSheet.open({
+                          kind: "plan",
+                          make: () =>
+                            createClient(DatabaseService, transport).changeDatabasePassword({ id: option.serviceId }),
+                        })
+                      }
+                    >
+                      <Trans>Set a password</Trans>
+                    </Button>
                   ) : upgradeInstall ? (
                     <Button
                       className="catalog-need-action"
