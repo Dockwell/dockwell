@@ -21,11 +21,14 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
+	"github.com/dockwell/dockwell/internal/catalog"
+	"github.com/dockwell/dockwell/internal/compose"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/mesh/meshtest"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -53,16 +56,19 @@ func TestALinkReachesPostgresOnAnotherServerOnRealDocker(t *testing.T) {
 }
 
 type dockerLinkDatabase struct {
-	image, data string
-	env         []string
-	ports       []uint32
-	signIn      func(host, password string) []string
-	native      func(host, password string) []string
+	image, data              string
+	catalogID, passwordInput string
+	env                      []string
+	ports                    []uint32
+	adminTCP                 []string
+	signIn                   func(host, password string) []string
+	native                   func(host, password string) []string
 }
 
 func TestALinkReachesMySQLOnAnotherServerOnRealDocker(t *testing.T) {
 	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
-		image: "mysql:8.4", data: "/var/lib/mysql", ports: []uint32{3306}, env: []string{"MYSQL_ROOT_PASSWORD=the-administrators"},
+		catalogID: "mysql", passwordInput: "MYSQL_ROOT_PASSWORD", ports: []uint32{3306},
+		adminTCP: []string{"sh", "-ec", `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -uroot --connect-timeout=3 -Nse "SELECT 1"`},
 		signIn: func(host, password string) []string {
 			return []string{
 				"env", "MYSQL_PWD=" + password, "mysql", "--get-server-public-key", "--ssl-mode=DISABLED", "--connect-timeout=3",
@@ -74,7 +80,7 @@ func TestALinkReachesMySQLOnAnotherServerOnRealDocker(t *testing.T) {
 
 func TestALinkReachesMariaDBOnAnotherServerOnRealDocker(t *testing.T) {
 	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
-		image: "mariadb:11.4", data: "/var/lib/mysql", ports: []uint32{3306}, env: []string{"MARIADB_ROOT_PASSWORD=the-administrators"},
+		catalogID: "mariadb", passwordInput: "MARIADB_ROOT_PASSWORD", ports: []uint32{3306},
 		signIn: func(host, password string) []string {
 			return []string{
 				"env", "MYSQL_PWD=" + password, "mariadb", "--skip-ssl", "--connect-timeout=3", "-h", host, "-ublog",
@@ -99,11 +105,10 @@ func TestALinkReachesMongoDBOnAnotherServerOnRealDocker(t *testing.T) {
 
 func TestALinkReachesClickHouseOnAnotherServerOnRealDocker(t *testing.T) {
 	testDatabaseLinkOnRealDocker(t, dockerLinkDatabase{
-		image: "clickhouse/clickhouse-server:25.8", data: "/var/lib/clickhouse", ports: []uint32{8123, 9000},
-		env: []string{"CLICKHOUSE_USER=default", "CLICKHOUSE_PASSWORD=the-administrators", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1"},
+		catalogID: "clickhouse", passwordInput: "CLICKHOUSE_PASSWORD", ports: []uint32{8123, 9000},
 		signIn: func(host, password string) []string {
 			return []string{
-				"wget", "-qO-", "--timeout=4", "--tries=1", "--header=X-ClickHouse-User: blog", "--header=X-ClickHouse-Key: " + password,
+				"wget", "-qO-", "-T", "4", "--header=X-ClickHouse-User: blog", "--header=X-ClickHouse-Key: " + password,
 				"http://" + host + ":8123/?database=blog&query=SELECT%20currentUser()",
 			}
 		},
@@ -114,6 +119,86 @@ func TestALinkReachesClickHouseOnAnotherServerOnRealDocker(t *testing.T) {
 			}
 		},
 	}, false)
+}
+
+func catalogLinkDatabase(t *testing.T, dbCase dockerLinkDatabase) *resourcev1.Container {
+	t.Helper()
+	entries, err := catalog.BuiltIn("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err = entries.WithNativeDatabase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := entries.Entry(dbCase.catalogID)
+	if !ok {
+		t.Fatalf("no catalog entry %q", dbCase.catalogID)
+	}
+	values := map[string]string{dbCase.passwordInput: "the-administrators"}
+	for _, input := range entry.GetInputs() {
+		if input.GetDefaultValue() != "" {
+			values[input.GetName()] = input.GetDefaultValue()
+		}
+	}
+	stack, err := compose.Parse(t.Context(), []byte(entry.GetCompose()), values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, svc := range stack.Services {
+		app := svc.Spec.GetApp()
+		if e := database.Recognise(app.GetImage()); e != nil && strings.EqualFold(e.Name, dbCase.catalogID) {
+			return app
+		}
+	}
+	t.Fatalf("catalog entry %q has no database service", dbCase.catalogID)
+	return nil
+}
+
+func logLinkDatabase(t *testing.T, n dockerNode, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "--host=unix://"+n.socket, "logs", "--tail", "40", name).CombinedOutput()
+	t.Logf("database container log (%v):\n%s", err, out)
+}
+
+func startCatalogLinkDatabase(t *testing.T, n dockerNode, scope, service, network, addr string, spec *resourcev1.Container) string {
+	t.Helper()
+	client := docker.New(n.socket)
+	project := docker.Project(scope)
+	target := container.Target{
+		Name: docker.ContainerName(project, service), Project: project, Service: service,
+		Scope: scope, Scoped: true,
+	}
+	spec = proto.CloneOf(spec)
+	// The installed service uses the environment's default network. Here the
+	// fleet's bridge already exists, and the container driver pins its address.
+	spec.Networks = nil
+	spec.PostgresPrimaryAddress = addr
+	runtime := &container.Docker{
+		Client: client, Files: &container.Files{Dir: filepath.Join(filepath.Dir(n.socket), "files")},
+		MeshBridge: func(context.Context, string) (string, error) { return network, nil },
+		HealthWait: 75 * time.Second,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	for _, mount := range spec.GetMounts() {
+		if mount.GetVolume() != "" {
+			if _, err := client.CreateVolume(ctx, &docker.VolumeCreate{Name: target.VolumeName(mount)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := runtime.Run(ctx, target, spec, resource.Decision{Action: resource.ActionCreate}); err != nil {
+		logLinkDatabase(t, n, target.Name)
+		t.Fatalf("starting the catalog's %s: %v", spec.GetImage(), err)
+	}
+	if err := runtime.Healthy(ctx, target); err != nil {
+		logLinkDatabase(t, n, target.Name)
+		t.Fatalf("waiting for %s to pass its catalog health check: %v", spec.GetImage(), err)
+	}
+	return target.Name
 }
 
 func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifecycle bool) {
@@ -144,6 +229,22 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	d := func(args ...string) string {
 		cur.Helper()
 		return run("docker", args...)
+	}
+	var catalogSpec *resourcev1.Container
+	var imageID string
+	if dbCase.catalogID != "" {
+		catalogSpec = catalogLinkDatabase(t, dbCase)
+		ref := catalogSpec.GetImage()
+		tag, digest, pinned := strings.Cut(ref, "@")
+		if !pinned {
+			t.Fatalf("catalog database image %q has no digest", ref)
+		}
+		ref = docker.Repository(ref) + "@" + digest
+		d("pull", ref)
+		// The archive loads on both Engines even when they don't retain registry
+		// digests. Use the pinned image's ID to restore its name on each one.
+		imageID = d("image", "inspect", "--format", "{{.Id}}", ref)
+		image, catalogSpec.Image = tag, tag
 	}
 	wan := d("network", "create", "--subnet", "198.51.101.0/24", "dockwell-database-link-test")
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", wan).Run() })
@@ -188,9 +289,16 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 		return d(append([]string{"--host=unix://" + n.socket}, args...)...)
 	}
 	saved := filepath.Join(t.TempDir(), "database.tar")
-	d("save", "-o", saved, image)
+	if imageID != "" {
+		d("save", "-o", saved, imageID)
+	} else {
+		d("save", "-o", saved, image)
+	}
 	for _, n := range []dockerNode{a, b} {
 		on(n, "load", "-i", saved)
+		if imageID != "" {
+			on(n, "tag", imageID, image)
+		}
 	}
 
 	db, _ := storetest.Open(t, store.SQLite)
@@ -299,6 +407,9 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	}
 	startDatabase := func(service, addr, volume string) string {
 		cur.Helper()
+		if catalogSpec != nil {
+			return startCatalogLinkDatabase(cur, b, dbEnv, service, nb, addr, catalogSpec)
+		}
 		args := append([]string{
 			"run", "-d", "--restart=always", "--name", docker.ContainerName(docker.Project(dbEnv), service),
 			"--network", nb, "--ip", addr, "-v", volume + ":" + dbCase.data,
@@ -314,11 +425,34 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	if lifecycle {
 		otherDB = startDatabase("other-db", otherAddr, "other-db-data")
 	}
-	users := &database.UserDriver{Client: docker.New(b.socket), Dir: t.TempDir(), Wait: 2 * time.Minute, Every: time.Second}
+	clientB := docker.New(b.socket)
+	userCtx := t.Context()
+	wait := 2 * time.Minute
+	var ready string
+	if catalogSpec != nil {
+		wait = 2 * time.Second
+		var cancel context.CancelFunc
+		userCtx, cancel = context.WithTimeout(userCtx, 15*time.Second)
+		defer cancel()
+		ready = " after the catalog health check passed"
+		if len(dbCase.adminTCP) != 0 {
+			// mysqladmin ping confirms the listener even when it refuses login.
+			// A TCP query separates that from a failure in the Unix-socket user driver.
+			var out, errs bytes.Buffer
+			code, err := clientB.Exec(userCtx, sharedDB, dbCase.adminTCP, docker.Streams{Stdout: &out, Stderr: &errs})
+			if err != nil || code != 0 || strings.TrimSpace(out.String()) != "1" {
+				logLinkDatabase(cur, b, sharedDB)
+				cur.Fatalf("administrator's TCP query after the catalog health check (exit %d): %v\n%s%s", code, err, errs.String(), out.String())
+			}
+			ready += " and the administrator signed in over TCP"
+		}
+	}
+	users := &database.UserDriver{Client: clientB, Dir: t.TempDir(), Wait: wait, Every: time.Second}
 	step := resource.Step{Ref: resource.Ref{Kind: database.UserKind, Scope: dbEnv, Name: "blog"}, Action: resource.ActionCreate}
-	if err := users.Apply(resource.WithValues(t.Context(), map[string]string{"PASSWORD": password}), step,
+	if err := users.Apply(resource.WithValues(userCtx, map[string]string{"PASSWORD": password}), step,
 		&resourcev1.DatabaseUser{Service: "shared-db", Password: "BLOG_DATABASE_PASSWORD"}); err != nil {
-		cur.Fatalf("B's agent making the app's user: %v", err)
+		logLinkDatabase(cur, b, sharedDB)
+		cur.Fatalf("B's agent making the app's user%s: %v", ready, err)
 	}
 
 	// The app's reader and a container beside it that doesn't read the link, each
@@ -329,7 +463,7 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 			"run", "-d", "--name", docker.ContainerName(docker.Project(appEnv), service),
 			"--network", na, "--entrypoint", "sleep",
 		}, append(dns, labels(appEnv, service)...)...)
-		return on(a, append(args, image, "infinity")...)
+		return on(a, append(args, image, "86400")...)
 	}
 	reader, worker := app("blog"), app("worker")
 	client := func(container string, args []string) (string, error) {

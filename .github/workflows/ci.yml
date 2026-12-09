@@ -324,10 +324,8 @@ jobs:
             grep -q "^[[:space:]]*--- PASS: TestALinkReachesPostgresOnAnotherServerOnRealDocker/$name " "$RUNNER_TEMP/mesh-postgres.out"
           done
           # ADR 0134 slice 2: use the engines' actual app credentials over both agents' policies.
-          docker pull mysql:8.4
-          docker pull mariadb:11.4
+          # The SQL and ClickHouse fixtures pull the images pinned by the catalog.
           docker pull mongo:8.0
-          docker pull clickhouse/clickhouse-server:25.8
           database_tests=(
             TestALinkReachesMySQLOnAnotherServerOnRealDocker
             TestALinkReachesMariaDBOnAnotherServerOnRealDocker
