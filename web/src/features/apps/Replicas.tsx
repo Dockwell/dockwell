@@ -24,7 +24,7 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 
-import { sentence } from "../../lib/errors";
+import { reasonOf, sentence } from "../../lib/errors";
 import { formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
@@ -199,6 +199,22 @@ function Replicas() {
           moveBackChangeId,
         }),
       planningLabel: t`Checking disk space and the private network for ${name}`,
+      fixRefusal: (error, leave) =>
+        reasonOf(error) === "fleet_move_cache_users"
+          ? {
+              message: t`This move copies the cache data. Its managed users stay on the source server.`,
+              action: (
+                <RouterButtonLink
+                  to="/databases/$serviceId"
+                  params={{ serviceId: service.id }}
+                  hash="replicas"
+                  onClick={leave}
+                >
+                  <Trans>Open database replicas</Trans>
+                </RouterButtonLink>
+              ),
+            }
+          : undefined,
       onClose: (after) => {
         if (after?.state === ChangeState.APPLIED) {
           setTarget("");

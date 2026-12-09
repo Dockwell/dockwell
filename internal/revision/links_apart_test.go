@@ -404,7 +404,7 @@ func TestALinkAcrossEnvironmentsTheNetworkDoesntCarryKeepsItsReader(t *testing.T
 		service.GetApp().Command = append(service.GetApp().GetCommand(), "--cluster-enabled", "yes")
 		ref := resource.Ref{Kind: serviceKind, Scope: data, Name: "db"}
 		apply(t, e, propose(t, e, "Enable cache cluster mode before placing its reader", Edit{Ref: ref, Spec: service}))
-		refuseProposal(t, e, "Run web on 2", ErrInvalid, "srv_B is away from db, a Redis in another environment, which only its own server reaches", linkedWeb(env, 2))
+		refuseProposal(t, e, "Run web on 2", ErrInvalid, "srv_B is away from db, whose cache link can't be placed here", linkedWeb(env, 2))
 		placed := linkedWeb(env, 1)
 		placed.Spec.(*resourcev1.Service).Placement = nil
 		placed.SetsPlacement, placed.Servers = true, []string{"srv_A", "srv_B"}
@@ -456,6 +456,84 @@ func TestCacheLinksCheckTheReaderWhenTheyPartAgain(t *testing.T) {
 	}
 }
 
+func TestCacheReaderPlacementWithinOneEnvironment(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		for _, image := range []string{"redis:7", "valkey/valkey:8"} {
+			t.Run(image, func(t *testing.T) {
+				e, f, db := setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.6, "srv_C": 0.4})
+				e.kinds = e.kinds.With(link.Type{})
+				e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+				e.SetMeshPeerPath(func(string, string) bool { return true })
+				e.SetMeshAddress(func(string, string, string) string { return "10.112.0.10" })
+				e.SetCacheSessionRevocation(func(string) bool { return false })
+				env := production(t, db)
+				cache := named("db", env, image, "srv_A")
+				cache.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
+				engine := resourcev1.LinkEngine(database.Recognise(image).Kind)
+				web := linkedWeb(env, 2)
+				apply(t, e, propose(t, e, "Start web beside its own cache", cache, linkedWeb(env, 1),
+					Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
+					Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_ADDRESS"}, Spec: &resourcev1.Variable{Value: "db:6379"}},
+					Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
+						Label: "Cache", Service: "db", Engine: engine,
+						Accepts: []*resourcev1.LinkAccept{{Engine: engine}},
+						Sets:    []*resourcev1.LinkSet{{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}},
+					}},
+				))
+				p := propose(t, e, "Scale web to two", web)
+				if noteOf(p, "link_apart") == "" || noteOf(p, "cache_link_password") == "" {
+					t.Fatalf("the scale did not rename and disclose the link: %+v", p.Notes)
+				}
+				apply(t, e, p)
+				removal := removeServer(t, e, RemoveServer{Server: "srv_B", Compromised: true})
+				if !hasNote(removal, "cache_admin_password_stays", "administrator password for db") {
+					t.Fatalf("the compromise did not disclose the unchanged password: %+v", removal.Notes)
+				}
+				e.SetSameEnvironmentPortChecks(func(string) bool { return false })
+				p, err := e.Drain(t.Context(), []string{"srv_B"}, "", By{Actor: "usr_test"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.step("srv_C", web.Ref) == nil || noteOf(p, "cache_link_password") == "" {
+					t.Fatalf("the drain did not place the previously remote reader: %+v", p.Notes)
+				}
+				enabled := true
+				policy, err := e.PlanLossPolicy(t.Context(), serviceID(t, db, web.Ref), "", &enabled, 0, restoreBy())
+				if err != nil {
+					t.Fatal(err)
+				}
+				apply(t, e, policy)
+				f["srv_B"].online.Store(false)
+				now := time.Now()
+				useLossClock(e, f, map[string]time.Time{"srv_B": now.Add(-10 * time.Minute)}, now)
+				for range 3 {
+					if err := e.checkFleetLoss(t.Context(), now.Add(-time.Hour)); err != nil {
+						t.Fatal(err)
+					}
+					e.Wait()
+				}
+				if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_C"}) {
+					t.Fatalf("the recovery placed web on %v", got)
+				}
+			})
+		}
+	})
+}
+
+func TestCacheReaderAcrossEnvironmentsNeedsAManagedPrefix(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		x := acrossServers(t, b, resourcev1.LinkEngine_LINK_ENGINE_REDIS, "10.112.16.10")
+		ref := resource.Ref{Kind: database.UserKind, Scope: x.dataEnv, Name: "web"}
+		for _, user := range []*resourcev1.DatabaseUser{
+			{Service: "db", Password: "WEB_DATABASE_PASSWORD", Shared: true, EndsApart: true},
+			{Service: "db", Password: "WEB_DATABASE_PASSWORD", TakenOn: true},
+		} {
+			ed := Edit{Ref: ref, Spec: user, Servers: []string{"srv_A"}}
+			refuseProposal(t, x.e, "Scale with an unscoped or taken-on cache user", ErrInvalid, "needs a dedicated cache user limited to a key prefix", ed, linkedWeb(x.env, 2))
+		}
+	})
+}
+
 // A server whose agent can't keep a port path takes no reader of a link across
 // environments, at either end (the review's H4): the scheduler leaves it out with
 // its own reason and fix, and a placement that names it is refused with Connect's
@@ -485,7 +563,11 @@ func TestAnAgentThatCantKeepAPathTakesNoReader(t *testing.T) {
 			if err := proto.Unmarshal(row.Spec, l); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.readersReach(t.Context(), tx, &row, l, "srv_B", "db"); !errors.Is(err, ErrInvalid) ||
+			readers, err := remoteLinkReaders(t.Context(), tx, &row, l, "srv_B", "")
+			if err != nil {
+				return err
+			}
+			if err := e.readersReach(t.Context(), tx, l, readers, "srv_B", "db", true); !errors.Is(err, ErrInvalid) ||
 				!strings.Contains(err.Error(), "srv_B's agent can't keep this link's path, so web would lose db. Update the agent on srv_B") {
 				t.Errorf("moving db to srv_B: %v", err)
 			}

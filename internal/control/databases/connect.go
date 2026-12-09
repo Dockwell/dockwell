@@ -188,6 +188,9 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 			Reason: "database_replica_link", Ref: server.ref,
 			Message: fmt.Sprintf("%s reads from the %s replica on %s. Writes fail while the app uses this connection", m.GetApp(), database.Of(server.db.GetEngine()).Name, replica.GetServerName()),
 		})
+		if catalog.KeyValue(eng) && slices.ContainsFunc(app.servers, func(s string) bool { return s != replica.GetServerId() }) {
+			also.Notes = append(also.Notes, revision.CacheLinkPasswordNote(server.ref))
+		}
 	}
 	if cross != nil {
 		notes := reachNotes(c, m.GetApp(), *cross, app.id != c.EnvironmentID)

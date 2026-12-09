@@ -87,6 +87,7 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
         case "beside": {
           // Only the database's own server reaches it from another environment.
           const [database = "", engine = "", scope = ""] = a;
+          if (scope === "cache") return t`away from ${database}, whose cache link can't be placed here`;
           return scope === "same_environment"
             ? t`away from ${database}, a ${engine} that needs a different connection across servers`
             : t`away from ${database}, a ${engine} in another environment, which only its own server reaches`;

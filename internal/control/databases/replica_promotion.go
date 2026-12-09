@@ -329,7 +329,16 @@ func (h *Handler) repointReplicaLinks(ctx context.Context, tx *store.Tx, db *pla
 	}
 	// A reader whose server has no working path to the promoted replica loses its
 	// database: a warning, as a person may need to promote in an emergency (ADR 0134).
-	away, err := revision.ReadersAway(ctx, tx, db.ref, p.GetServer(), h.peerPath(ctx))
+	var revokesSessions bool
+	if h.agents != nil {
+		if session, ok := h.agents.Session(p.GetServer()); ok {
+			revokesSessions = session.CacheSessionRevocation()
+		}
+	}
+	away, err := revision.ReadersAway(ctx, tx, db.ref, p.GetDatabaseId(), p.GetServer(), h.peerPath(ctx), db.spec.GetApp(), revokesSessions)
+	if errors.Is(err, revision.ErrInvalid) {
+		return nil, nil, replicaProblem("replica_link_cutover", err.Error())
+	}
 	return edits, append(notes, away...), err
 }
 

@@ -320,7 +320,7 @@ export function DatabaseReplicas({
       ];
   return (
     <div id="replicas">
-      <Panel title={t`Replicas`}>
+      <Panel id="replicas" title={t`Replicas`}>
         <div className="database-external-body">
           <p className="database-line">
             <Trans>Replicas follow the primary. Keep backups to recover earlier data.</Trans>

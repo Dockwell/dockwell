@@ -40,7 +40,7 @@ import { useServices } from "../apps/useServices";
 import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { engineName, isReplicaCache } from "../databases/useDatabases";
+import { engineName, isCacheEngine } from "../databases/useDatabases";
 import { RefLink } from "../shell/RefLink";
 
 import { UpgradeAgentTextLink } from "./AgentUpdate";
@@ -904,7 +904,7 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         {[...paths].map(([key, p]) => {
           const { app, appProject, appEnvironment, database, databaseProject, databaseEnvironment, port } = p;
           const fix = action(p);
-          const cacheRoundTrip = isReplicaCache(p.engine) && !p.problem && p.rttMicros > 0;
+          const cacheRoundTrip = isCacheEngine(p.engine) && !p.problem && p.rttMicros > 0;
           const delay = cacheRoundTrip ? t`${ms.format(p.rttMicros / 1000)} ms` : "";
           const appServer = (
             <RefLink kind="server" id={p.appServerId} look="plain">

@@ -611,6 +611,48 @@ func TestReplicaPromotionRepointsHostAddressAndURL(t *testing.T) {
 	})
 }
 
+func TestCachePromotionChecksReadersLeftOnAnotherServer(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := newReplicaFixture(t, backend)
+		p := fixtureReplica()
+		p.Engine, p.Port, p.Image = spec.ReplicaEngine_REPLICA_ENGINE_REDIS, 6379, "redis:8"
+		db := &placed{ref: resource.Ref{Kind: "service", Scope: replicaEnv, Name: "db"}, spec: &spec.Service{
+			Runs: &spec.Service_App{App: &spec.Container{Image: p.GetImage()}},
+		}}
+		f.save(t, "project", "", "shop", "prj_fixture", &spec.Project{}, "")
+		f.save(t, "environment", "prj_fixture", "production", replicaEnv, &spec.Environment{}, "")
+		f.save(t, "variable", replicaEnv, "DB_HOST", "var_host", &spec.Variable{Value: "db"}, "")
+		f.save(t, "service", replicaEnv, "reader", "svc_reader", &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx"}}}, p.GetPrimaryServer(),
+			store.Use{Kind: "variable", Name: "DB_HOST"})
+		for _, user := range []string{"", "reader"} {
+			f.save(t, "link", replicaEnv, "client", "lnk_client", &spec.Link{
+				Service: "db", Engine: spec.LinkEngine_LINK_ENGINE_REDIS, User: user,
+				Sets: []*spec.LinkSet{{Name: "DB_HOST", Part: spec.LinkPart_LINK_PART_HOST}},
+			}, "")
+			if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+				_, _, err := f.repointReplicaLinks(t.Context(), tx, db, p, "10.112.0.62")
+				want := "Give reader its own cache user"
+				if user != "" {
+					want = "can't end sessions"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("promoting the cache away from its reader: %v, want %q", err, want)
+				}
+				if user != "" {
+					notes, err := revision.ReadersAway(t.Context(), tx, db.ref, p.GetDatabaseId(), p.GetServer(),
+						func(string, string) bool { return true }, db.spec.GetApp(), true)
+					if err != nil || !slices.ContainsFunc(notes, func(n revision.Note) bool { return n.Reason == "cache_link_password" }) {
+						t.Fatalf("the promotion should disclose the cache password: %v, %+v", err, notes)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestAdditionalReplicaEnginesReviewTheirSeedAndFencing(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		for _, engine := range []struct {

@@ -1758,11 +1758,11 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           more: note.message,
         };
       case "drain_beside":
-        // A replica stays beside a database only its own server reaches (ADR 0134).
+        // The scheduler says why a replica needs to stay beside its database (ADR 0134).
         return {
           key,
           amber: true,
-          title: t`Some replicas stay beside the database they read, as no other server can reach it`,
+          title: t`Some replicas stay beside the database they read`,
           more: note.message,
         };
       case "cache_link_password":
@@ -1869,6 +1869,21 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                 : {}),
             }
           : { key, title: t`Removing ${server} cuts the link of ${apps} on it to ${database}, whose path closes` };
+      }
+      case "cache_admin_password_stays": {
+        const [server = "", database = "", databaseId = ""] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`${server} may have held the administrator password for ${database}`,
+          detail: databaseId ? (
+            <Link to="/databases/$serviceId" params={{ serviceId: databaseId }} hash="connect">
+              <Trans>Change password</Trans>
+            </Link>
+          ) : (
+            t`Change it from the database page.`
+          ),
+        };
       }
       case "link_set_once": {
         const [apps = "", database = ""] = note.names;

@@ -1433,11 +1433,11 @@ function NeedPicker({
       case CatalogDatabaseBlock.CACHE_TOPOLOGY:
         return t`A cross-server cache link needs a standalone instance with a known port`;
       case CatalogDatabaseBlock.CACHE_KEY_PREFIX:
-        return t`This app doesn't set a key prefix. Run it beside the cache or choose another database.`;
+        return t`This app doesn't set a key prefix. Run it beside the cache or choose another cache.`;
       case CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED:
         return t`The agent on ${to} can't end cache sessions after a password change`;
       case CatalogDatabaseBlock.REDIS_CHANNELS_UNSUPPORTED:
-        return t`Choose a versioned Redis 6.2 or later image to share it across servers`;
+        return t`Choose a cache with a confirmed Redis version of 6.2 or later`;
       case CatalogDatabaseBlock.OTHER_SERVER:
         return t`Runs on another server`;
       case CatalogDatabaseBlock.NO_PRIVATE_NETWORK:
@@ -1703,7 +1703,9 @@ function NeedPicker({
                     >
                       <Trans>Run on {across.toServer}</Trans>
                     </Button>
-                  ) : across?.block === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED && mayUpgrade ? (
+                  ) : across?.block === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED &&
+                    mayUpgrade &&
+                    agentBehind(across.toServerId) ? (
                     <UpgradeAgentLink
                       className="catalog-need-action"
                       serverIds={[across.toServerId]}

@@ -375,6 +375,9 @@ type Edit struct {
 	DockerLoggingTarget *DockerLoggingTarget
 	Ref                 resource.Ref
 	Spec                proto.Message
+
+	// endsDatabaseSessions is set by the compromise plan for its password edit.
+	endsDatabaseSessions bool
 	// Unholds says the edit may lift a catalog install's hold, as an applied
 	// OpenCatalogInstall does, which no other write of its pin may (ADR 0105).
 	Unholds bool
@@ -2419,6 +2422,9 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 					return err
 				}
 				it.spec = proto.Clone(ed.Spec)
+				if user, ok := it.spec.(*resourcev1.DatabaseUser); ok {
+					user.EndsSessions = ed.endsDatabaseSessions
+				}
 				registryPushOnly := false
 				if login, ok := it.spec.(*resourcev1.RegistryLogin); ok && login.AllowPush != nil &&
 					proto.Equal(login, &resourcev1.RegistryLogin{AllowPush: login.AllowPush}) {

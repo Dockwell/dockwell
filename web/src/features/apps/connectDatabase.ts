@@ -9,7 +9,7 @@ import {
   type ServiceInfo,
 } from "@dockwell/api";
 
-import { firstReading, isReplicaCache, readOf, supportsReplicas } from "../databases/useDatabases";
+import { firstReading, isCacheEngine, readOf, supportsReplicas } from "../databases/useDatabases";
 import { environmentOf } from "./app";
 
 /** What an app connects to here: PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse (ADR 0084, Connect a database). */
@@ -36,7 +36,7 @@ export function candidates(databases: readonly Database[], service: ServiceInfo,
   const on = serversOf(service);
   const fits = databases.filter((db) => {
     if (on.length === 0) return false;
-    if (isReplicaCache(db.engine))
+    if (isCacheEngine(db.engine))
       return hasFleet && db.resource?.scope === environmentOf(service) && !!db.passwordSecret;
     if (!CONNECTABLE.includes(db.engine)) return false;
     if (db.engine === DatabaseEngine.CLICKHOUSE && !db.passwordSecret && db.resource?.scope !== environmentOf(service))

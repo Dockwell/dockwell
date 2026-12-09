@@ -4,6 +4,7 @@ package database
 
 import (
 	"cmp"
+	"context"
 	"path"
 	"slices"
 	"strconv"
@@ -82,6 +83,36 @@ func CacheLinkProblem(engine resourcev1.LinkEngine, app *resourcev1.Container) (
 func RedisLinkVersion(image string) bool {
 	n := versionNumbers(Version(image))
 	return len(n) > 0 && (n[0] > 6 || n[0] == 6 && len(n) > 1 && n[1] >= 2)
+}
+
+// RedisLinkVersionNeedsReading identifies official Redis tags that can use a
+// live version check. An explicit older release can't pass this check.
+func RedisLinkVersionNeedsReading(image string) bool {
+	if Repository(image) != "redis" {
+		return false
+	}
+	switch Tag(image) {
+	case "6", "6-alpine", "latest", "alpine":
+		return true
+	}
+	return false
+}
+
+// RedisLinkVersionAt uses the successful INFO reading for this image when the
+// tag alone doesn't establish support. Keep the same evidence for picker,
+// plan and path derivation, including after a control-plane restart.
+func RedisLinkVersionAt(ctx context.Context, readings interface {
+	RedisImageVersion(ctx context.Context, service, image string) string
+}, service, image string,
+) bool {
+	if RedisLinkVersion(image) {
+		return true
+	}
+	if service == "" || !RedisLinkVersionNeedsReading(image) {
+		return false
+	}
+	n := versionNumbers(readings.RedisImageVersion(ctx, service, image))
+	return len(n) >= 2 && (n[0] > 6 || n[0] == 6 && n[1] >= 2)
 }
 
 // CacheStandaloneLink is the fix for a cache that can't be reached at one address.

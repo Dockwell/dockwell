@@ -256,77 +256,119 @@ func (p *privateNames) of(ctx context.Context, tx *store.Tx, ref resource.Ref, f
 	return mesh.LinkedDNSName(ref.Name, p.env, p.project), nil
 }
 
-// readersReach refuses a change that puts a link's database on target where a
-// server one of its readers runs on has no working path there: "web-1 has no
-// working path to vps-3, so blog would lose shared-db" (ADR 0134). A reader on
-// target itself joins the link network there.
-func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Resource, l *spec.Link, target, dbName string) (bool, error) {
+// remoteLinkReaders pairs each reader of a managed link with the servers that
+// will be away from the database after an endpoint move.
+func remoteLinkReaders(ctx context.Context, tx *store.Tx, row *store.Resource, l *spec.Link, target, databaseID string) (map[string][]string, error) {
 	var names []string
 	for _, set := range l.GetSets() {
 		names = append(names, set.GetName())
 	}
 	if len(names) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	uses, err := tx.UsersOf(ctx, row.Scope, "", names...)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	readers := map[string]string{}
 	for i := range uses {
-		if u := &uses[i]; u.Scope == row.Scope && u.Kind == "service" {
+		if u := &uses[i]; u.Scope == row.Scope && u.Kind == "service" && u.ID != databaseID {
 			readers[u.ID] = u.Name
 		}
 	}
 	if len(readers) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	deps, err := tx.LatestDeployments(ctx, slices.Collect(maps.Keys(readers)))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	away := map[string][]string{}
+	for id, reader := range readers {
+		for i := range deps[id] {
+			d := &deps[id][i]
+			if d.State != store.DeploymentSuperseded && d.Server != target {
+				away[reader] = append(away[reader], d.Server)
+			}
+		}
+		if servers, ok := away[reader]; ok {
+			slices.Sort(servers)
+		}
+	}
+	return away, nil
+}
+
+// checkCacheLinkCutover checks each remote link before a cache moves to another
+// server. The default user is the cache administrator, even in one environment.
+func checkCacheLinkCutover(ctx context.Context, tx *store.Tx, env string, l *spec.Link, ref resource.Ref, app *spec.Container,
+	databaseID, targetName, reader string, revokesSessions bool,
+) error {
+	if why := cacheTopologyRefusal(ctx, tx, l.GetEngine(), ref, databaseID, app); why != "" {
+		return fault.New(ErrInvalid, "%s", why)
+	}
+	if l.GetUser() == "" || l.GetUser() == "default" {
+		return fault.New(ErrInvalid, "Give %s its own cache user on %s before moving the cache to another server", reader, ref.Name)
+	}
+	if why := cacheSessionRefusal(revokesSessions, ref, targetName); why != "" {
+		return fault.New(ErrInvalid, "%s", why)
+	}
+	if env != ref.Scope {
+		account, err := tx.GetResource(ctx, string(database.UserKind), ref.Scope, l.GetUser())
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		var u spec.DatabaseUser
+		if account.Spec != nil {
+			if err := proto.Unmarshal(account.Spec, &u); err != nil {
+				return err
+			}
+		}
+		if !scopedCacheUser(&u, ref) {
+			return fault.New(ErrInvalid, "%s", cacheUserRefusal(ref))
+		}
+	}
+	return nil
+}
+
+// readersReach refuses a move if the remote readers can't use the target.
+func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, l *spec.Link, readers map[string][]string, target, dbName string, across bool) error {
 	name := func(id string) string {
 		if s, err := tx.GetServer(ctx, id); err == nil {
 			return s.Name
 		}
 		return id
 	}
-	across := l.GetMeetsEnvironment() != "" && l.GetMeetsEnvironment() != row.Scope
-	away := false
-	for _, id := range slices.Sorted(maps.Keys(readers)) {
-		for i := range deps[id] {
-			d := &deps[id][i]
-			if d.State == store.DeploymentSuperseded || d.Server == target {
-				continue
-			}
-			away = true
-			if e.meshPeerPath != nil && !e.meshPeerPath(d.Server, target) {
-				return false, fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or pick another server",
-					name(d.Server), name(target), readers[id], dbName)
+	for _, reader := range slices.Sorted(maps.Keys(readers)) {
+		for _, server := range readers[reader] {
+			if e.meshPeerPath != nil && !e.meshPeerPath(server, target) {
+				return fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or pick another server",
+					name(server), name(target), reader, dbName)
 			}
 			if l.GetEngine() == spec.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser() {
-				return false, fault.New(ErrInvalid, "connect %s to %s with a dedicated ClickHouse user before moving the database", readers[id], dbName)
+				return fault.New(ErrInvalid, "connect %s to %s with a dedicated ClickHouse user before moving the database", reader, dbName)
 			}
-			if !across && database.LinkChecksInEnvironment(l.GetEngine()) && !e.checksPortsInEnvironment(d.Server) {
-				return false, fault.New(ErrInvalid, "the agent on %s can't check this link. Update it before moving %s", name(d.Server), dbName)
+			if !across && database.LinkChecksInEnvironment(l.GetEngine()) && !e.checksPortsInEnvironment(server) {
+				return fault.New(ErrInvalid, "the agent on %s can't check this link. Update it before moving %s", name(server), dbName)
 			}
 			// Across environments, through a port path both agents keep.
-			for _, server := range []string{d.Server, target} {
-				if across && !e.keepsPaths(server) {
-					return false, fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or pick another server",
-						name(server), readers[id], dbName, name(server))
+			for _, end := range []string{server, target} {
+				if across && !e.keepsPaths(end) {
+					return fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or pick another server",
+						name(end), reader, dbName, name(end))
 				}
 			}
 		}
 	}
-	return away, nil
+	return nil
 }
 
 // ReadersAway are notes for each server a reader of a link to ref runs on that has
 // no working path to target, where a promotion puts the database: a warning, never
 // a refusal, as a person may need to promote in an emergency (ADR 0134). path says
 // whether one server reaches another.
-func ReadersAway(ctx context.Context, tx *store.Tx, ref resource.Ref, target string, path func(from, to string) bool) ([]Note, error) {
+func ReadersAway(ctx context.Context, tx *store.Tx, ref resource.Ref, databaseID, target string, path func(from, to string) bool,
+	cache *spec.Container, revokesSessions bool,
+) ([]Note, error) {
 	links, err := tx.ListKind(ctx, "link")
 	if err != nil {
 		return nil, err
@@ -344,36 +386,25 @@ func ReadersAway(ctx context.Context, tx *store.Tx, ref resource.Ref, target str
 		if row.Spec == nil || proto.Unmarshal(row.Spec, &l) != nil || l.GetService() != ref.Name || cmp.Or(l.GetMeetsEnvironment(), row.Scope) != ref.Scope {
 			continue
 		}
-		var names []string
-		for _, set := range l.GetSets() {
-			names = append(names, set.GetName())
-		}
-		if len(names) == 0 {
-			continue
-		}
-		uses, err := tx.UsersOf(ctx, row.Scope, "", names...)
+		readers, err := remoteLinkReaders(ctx, tx, row, &l, target, databaseID)
 		if err != nil {
 			return nil, err
 		}
-		readers := map[string]string{}
-		for j := range uses {
-			if u := &uses[j]; u.Scope == row.Scope && u.Kind == "service" {
-				readers[u.ID] = u.Name
+		if database.CacheLink(l.GetEngine()) && len(readers) > 0 {
+			first := slices.Sorted(maps.Keys(readers))[0]
+			if err := checkCacheLinkCutover(ctx, tx, row.Scope, &l, ref, cache, databaseID, name(target), first, revokesSessions); err != nil {
+				return nil, err
 			}
+			out = appendLinkPasswordNote(out, ref, l.GetEngine())
 		}
-		deps, err := tx.LatestDeployments(ctx, slices.Collect(maps.Keys(readers)))
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range slices.Sorted(maps.Keys(readers)) {
-			for j := range deps[id] {
-				d := &deps[id][j]
-				if d.State == store.DeploymentSuperseded || d.Server == target || path(d.Server, target) {
+		for _, reader := range slices.Sorted(maps.Keys(readers)) {
+			for _, server := range readers[reader] {
+				if path(server, target) {
 					continue
 				}
 				out = append(out, Note{
-					Reason: "promotion_no_path", Ref: ref, Names: []string{readers[id], name(d.Server), name(target), ref.Name},
-					Message: fmt.Sprintf("%s on %s has no working path to %s, so it loses %s", readers[id], name(d.Server), name(target), ref.Name),
+					Reason: "promotion_no_path", Ref: ref, Names: []string{reader, name(server), name(target), ref.Name},
+					Message: fmt.Sprintf("%s on %s has no working path to %s, so it loses %s", reader, name(server), name(target), ref.Name),
 				})
 			}
 		}

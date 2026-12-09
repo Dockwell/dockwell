@@ -277,7 +277,7 @@ async function withAuthenticator(context: BrowserContext, page: Page) {
   return { cdp, authenticatorId };
 }
 
-async function shoot(page: Page, name: string) {
+async function shoot(page: Page, name: string, focus?: Locator) {
   if (!shots || !name.startsWith(shotPrefix)) return;
   const viewport = page.viewportSize();
   const colorScheme = await page.evaluate(() =>
@@ -314,6 +314,7 @@ async function shoot(page: Page, name: string) {
         } else {
           await page.evaluate(() => window.scrollTo(0, 0));
         }
+        await focus?.evaluate((target) => target.scrollIntoView({ block: "end" }));
         await page.waitForTimeout(100);
         const privateValues = artifact
           ? [

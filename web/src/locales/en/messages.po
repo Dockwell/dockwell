@@ -8473,6 +8473,9 @@ msgstr "No other server can take {0} now, so it can't move. Each server below sa
 msgid "No server it may run on takes one."
 msgstr "No server it may run on takes one."
 
+msgid "Open database replicas"
+msgstr "Open database replicas"
+
 msgid "Open servers"
 msgstr "Open servers"
 
@@ -8505,6 +8508,9 @@ msgstr "Review move"
 
 msgid "Servers matching"
 msgstr "Servers matching"
+
+msgid "This move copies the cache data. Its managed users stay on the source server."
+msgstr "This move copies the cache data. Its managed users stay on the source server."
 
 msgid "Use {fits}"
 msgstr "Use {fits}"
@@ -11871,8 +11877,8 @@ msgstr "Change {what}"
 msgid "Check Dockwell's own catalog"
 msgstr "Check Dockwell's own catalog"
 
-msgid "Choose a versioned Redis 6.2 or later image to share it across servers"
-msgstr "Choose a versioned Redis 6.2 or later image to share it across servers"
+msgid "Choose a cache with a confirmed Redis version of 6.2 or later"
+msgstr "Choose a cache with a confirmed Redis version of 6.2 or later"
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "Choose its {unmetWord} to review the plan"
@@ -12080,8 +12086,8 @@ msgstr "Take away the space at its start or end."
 msgid "The agent on {to} can't end cache sessions after a password change"
 msgstr "The agent on {to} can't end cache sessions after a password change"
 
-msgid "This app doesn't set a key prefix. Run it beside the cache or choose another database."
-msgstr "This app doesn't set a key prefix. Run it beside the cache or choose another database."
+msgid "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
+msgstr "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
 
 msgid "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 msgstr "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
@@ -15650,11 +15656,17 @@ msgstr "Change Docker daemon settings on {server}"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 
+msgid "Change it from the database page."
+msgstr "Change it from the database page."
+
 msgid "Change it in {apps} first, then <0>in its secret</0>."
 msgstr "Change it in {apps} first, then <0>in its secret</0>."
 
 msgid "Change it in {apps} first, then in its secret."
 msgstr "Change it in {apps} first, then in its secret."
+
+msgid "Change password"
+msgstr "Change password"
 
 msgid "Changed outside Dockwell"
 msgstr "Changed outside Dockwell"
@@ -16196,8 +16208,8 @@ msgstr "Select {server} for future relay paths"
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
 
-msgid "Some replicas stay beside the database they read, as no other server can reach it"
-msgstr "Some replicas stay beside the database they read, as no other server can reach it"
+msgid "Some replicas stay beside the database they read"
+msgstr "Some replicas stay beside the database they read"
 
 msgid "Some replicas stay, as no other server has a private path to their database"
 msgstr "Some replicas stay, as no other server has a private path to their database"
@@ -16916,6 +16928,9 @@ msgstr "{server} is offline, so what it kept of {name} stays on its disk until i
 
 msgid "{server} is waiting for its agent · added when it connects"
 msgstr "{server} is waiting for its agent · added when it connects"
+
+msgid "{server} may have held the administrator password for {database}"
+msgstr "{server} may have held the administrator password for {database}"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
@@ -18895,9 +18910,6 @@ msgstr "Can do anything"
 msgid "Can't reach the database"
 msgstr "Can't reach the database"
 
-msgid "Change password"
-msgstr "Change password"
-
 msgid "ClickHouse logs can fill its disk"
 msgstr "ClickHouse logs can fill its disk"
 
@@ -19568,8 +19580,8 @@ msgstr "Off until you apply its plan"
 msgid "Off. An admin can turn it on"
 msgstr "Off. An admin can turn it on"
 
-msgid "Off. Only apps on {where} reach it"
-msgstr "Off. Only apps on {where} reach it"
+msgid "Off. Private connections still work"
+msgstr "Off. Private connections still work"
 
 msgid "On port {port}, from {list}"
 msgstr "On port {port}, from {list}"
@@ -28930,6 +28942,9 @@ msgstr "away from {database}, and the agent on {server} can't keep a port path"
 
 msgid "away from {database}, whose address {server} hasn't reported yet"
 msgstr "away from {database}, whose address {server} hasn't reported yet"
+
+msgid "away from {database}, whose cache link can't be placed here"
+msgstr "away from {database}, whose cache link can't be placed here"
 
 msgid "cordoned"
 msgstr "cordoned"

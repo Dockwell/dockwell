@@ -9,11 +9,12 @@ import (
 
 func TestCacheTemplatesIdentifyOnlyHostVariables(t *testing.T) {
 	for kind, template := range map[string]string{
-		"redis":      "redis://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE}",
-		"rediss":     "rediss://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE}",
-		"valkey":     "valkey://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE}",
-		"address":    "${HOST}:${PORT}",
-		"parameters": "user=${USER};password='x host=${PASSWORD}';host=${HOST};port=${PORT};db=${DATABASE}",
+		"redis":         "redis://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE}",
+		"rediss":        "rediss://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE}",
+		"valkey":        "valkey://${USER}:${PASSWORD}@${HOST}:${PORT}/${DATABASE}",
+		"address":       "${HOST}:${PORT}",
+		"stackexchange": "${HOST}:${PORT},password=${PASSWORD},ssl=False,user=${USER}",
+		"parameters":    "user=${USER};password='x host=${PASSWORD}';host=${HOST};port=${PORT};db=${DATABASE}",
 	} {
 		if got := URLHostNames(template); !slices.Equal(got, []string{"HOST"}) {
 			t.Errorf("%s host variables: %v", kind, got)

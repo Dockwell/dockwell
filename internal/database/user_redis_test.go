@@ -149,10 +149,12 @@ func TestCachePasswordRevocationKeepsTheNewRulesBeforeKillingSessions(t *testing
 	apply(resource.ActionUpdate, "ordinary-rotation")
 	user.EndsSessions = true
 	apply(resource.ActionUpdate, "after-compromise")
+	user.EndsApart = true
+	apply(resource.ActionUpdate, "after-compromise")
 	r.mu.Lock()
 	said := strings.Join(r.said, "\n")
 	r.mu.Unlock()
-	set, kill := strings.LastIndex(said, "#"+redisHash("after-compromise")), strings.Index(said, "CLIENT KILL USER shop")
+	set, kill := strings.Index(said, "#"+redisHash("after-compromise")), strings.Index(said, "CLIENT KILL USER shop")
 	if set < 0 || kill <= set || strings.Count(said, "CLIENT KILL USER") != 1 {
 		t.Fatalf("rotation didn't update the rules before killing only the requested sessions: %s", said)
 	}

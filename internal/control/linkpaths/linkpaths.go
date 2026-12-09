@@ -155,7 +155,7 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 			cmd = svc.GetApp().GetCommand()
 			if (link.Engine != resourcev1.LinkEngine_LINK_ENGINE_MONGODB || database.MongoStandaloneCommand(cmd)) &&
 				database.CacheLinkProblem(link.Engine, svc.GetApp()) == "" &&
-				(link.Engine != resourcev1.LinkEngine_LINK_ENGINE_REDIS || database.RedisLinkVersion(svc.GetApp().GetImage())) {
+				(link.Engine != resourcev1.LinkEngine_LINK_ENGINE_REDIS || database.RedisLinkVersionAt(ctx, tx, db.ID, svc.GetApp().GetImage())) {
 				link.Address = svc.GetApp().GetPostgresPrimaryAddress()
 			}
 		}

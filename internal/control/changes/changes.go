@@ -2310,6 +2310,7 @@ var codes = []struct {
 	{revision.ErrOutOfReach, connect.CodeNotFound, "not_found"},
 	{revision.ErrNeedsRole, connect.CodePermissionDenied, "needs_role"},
 	{scope.ErrNotFound, connect.CodeNotFound, "not_found"},
+	{revision.ErrFleetMoveCacheUsers, connect.CodeFailedPrecondition, "fleet_move_cache_users"},
 	{revision.ErrInvalid, connect.CodeInvalidArgument, "invalid"},
 	{revision.ErrAlreadyExists, connect.CodeInvalidArgument, "already_exists"},
 	{revision.ErrStale, connect.CodeFailedPrecondition, "plan_stale"},

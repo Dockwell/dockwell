@@ -69,10 +69,16 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 		for _, linkName := range slices.Sorted(maps.Keys(links)) {
 			l := links[linkName]
 			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED ||
-				l.GetReplicaServer() != "" || !readsLink(svc, l) {
+				!readsLink(svc, l) {
 				continue
 			}
 			db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
+			if replica := l.GetReplicaServer(); replica != "" {
+				if database.CacheLink(l.GetEngine()) && slices.ContainsFunc(added, func(s string) bool { return s != replica }) {
+					it.partAgain = append(it.partAgain, linkApart{passwordEngine: l.GetEngine(), databaseRef: db})
+				}
+				continue
+			}
 			on, err := e.runsOn(ctx, tx, items, db)
 			if err != nil {
 				return items, err
@@ -82,7 +88,7 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 				continue
 			}
 			already := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
-			if legacyClickHouse(l, db.Scope == it.ref.Scope) && already && l.GetPrivateName() != "" {
+			if legacyEnvironmentLink(l, db.Scope == it.ref.Scope) && already && l.GetPrivateName() != "" {
 				it.partAgain = append(it.partAgain, linkApart{passwordEngine: l.GetEngine(), databaseRef: db})
 				continue
 			}
@@ -407,7 +413,7 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		return nil, err
 	}
 	svc, _ := cmp.Or(dbItem.spec, dbItem.current).(*resourcev1.Service)
-	if why, err := e.cacheLinkRefusal(ctx, tx, items, l, db, svc.GetApp(), on[0], dbOn); err != nil {
+	if why, err := e.cacheLinkRefusal(ctx, tx, items, l, db, dbItem.id, svc.GetApp(), on[0], dbOn, db.Scope != env); err != nil {
 		return nil, err
 	} else if why != "" {
 		return nil, fault.New(ErrInvalid, "%s", why)
@@ -447,23 +453,17 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 	return out, nil
 }
 
-// cacheLinkRefusal covers every plan that first introduces a remote cache
-// endpoint, even if a previous placement already gave it a private name.
-func (e *Engine) cacheLinkRefusal(ctx context.Context, tx *store.Tx, items []item, l *resourcev1.Link, db resource.Ref, app *resourcev1.Container, server, serverName string) (string, error) {
-	if !database.CacheLink(l.GetEngine()) {
-		return "", nil
+// cacheLinkRefusal checks a new reader placement. A same-environment reader
+// uses the cache it already owns, on the ordinary environment network.
+func (e *Engine) cacheLinkRefusal(ctx context.Context, tx *store.Tx, items []item, l *resourcev1.Link, db resource.Ref, dbID string, app *resourcev1.Container, server, serverName string, shared bool) (string, error) {
+	if why := cacheTopologyRefusal(ctx, tx, l.GetEngine(), db, dbID, app); why != "" || !database.CacheLink(l.GetEngine()) || !shared {
+		return why, nil
 	}
-	if why := database.CacheLinkProblem(l.GetEngine(), app); why != "" {
-		return fmt.Sprintf("%s %s. %s", db.Name, why, database.CacheStandaloneLink), nil
+	if why := cacheSessionRefusal(e.revokesCacheSessions(server), db, serverName); why != "" {
+		return why, nil
 	}
-	if l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_REDIS && !database.RedisLinkVersion(app.GetImage()) {
-		return db.Name + " needs a versioned Redis 6.2 or later image for a cross-server link. Update its image, or choose another cache", nil
-	}
-	if !e.revokesCacheSessions(server) {
-		return fmt.Sprintf("the agent on %s can't end sessions when it rotates a cache password. Update it or run the app beside %s", serverName, db.Name), nil
-	}
-	if l.GetUser() != "" {
-		ref := resource.Ref{Kind: database.UserKind, Scope: db.Scope, Name: l.GetUser()}
+	ref := resource.Ref{Kind: database.UserKind, Scope: db.Scope, Name: l.GetUser()}
+	if ref.Name != "" && ref.Name != "default" {
 		proposed, _ := ctx.Value(proposedCacheUsersKey{}).(map[resource.Ref]*resourcev1.DatabaseUser)
 		u, found := proposed[ref]
 		if items != nil || !found {
@@ -473,11 +473,36 @@ func (e *Engine) cacheLinkRefusal(ctx context.Context, tx *store.Tx, items []ite
 			}
 			u, _ = spec.(*resourcev1.DatabaseUser)
 		}
-		if u.GetService() == db.Name && u.GetShared() && u.GetKeyPrefix() != "" && !u.GetTakenOn() {
+		if scopedCacheUser(u, db) {
 			return "", nil
 		}
 	}
-	return fmt.Sprintf("the link to %s needs a dedicated cache user limited to a key prefix. Share the cache from the app's install sheet, or run the app beside it", db.Name), nil
+	return cacheUserRefusal(db), nil
+}
+
+func cacheTopologyRefusal(ctx context.Context, tx *store.Tx, engine resourcev1.LinkEngine, db resource.Ref, dbID string, app *resourcev1.Container) string {
+	if why := database.CacheLinkProblem(engine, app); why != "" {
+		return fmt.Sprintf("%s %s. %s", db.Name, why, database.CacheStandaloneLink)
+	}
+	if engine == resourcev1.LinkEngine_LINK_ENGINE_REDIS && !database.RedisLinkVersionAt(ctx, tx, dbID, app.GetImage()) {
+		return db.Name + " needs a confirmed Redis version of 6.2 or later for a cross-server link. Update its image, or choose another cache"
+	}
+	return ""
+}
+
+func cacheSessionRefusal(supported bool, db resource.Ref, serverName string) string {
+	if supported {
+		return ""
+	}
+	return fmt.Sprintf("the agent on %s can't end sessions when it rotates a cache password. Update it before moving %s or placing an app away from it", serverName, db.Name)
+}
+
+func scopedCacheUser(u *resourcev1.DatabaseUser, db resource.Ref) bool {
+	return u.GetService() == db.Name && u.GetShared() && u.GetKeyPrefix() != "" && !u.GetTakenOn()
+}
+
+func cacheUserRefusal(db resource.Ref) string {
+	return fmt.Sprintf("the link to %s needs a dedicated cache user limited to a key prefix. Reconnect the app with its own prefixed user, or run it beside %s", db.Name, db.Name)
 }
 
 // itemOrLoad is ref's item in the change, or as it stands.
@@ -529,7 +554,7 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			dbEnv := cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope)
 			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" ||
 				!database.LinkCarriesAcross(l.GetEngine()) || !readsLink(svc, l) ||
-				dbEnv == it.ref.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" || legacyClickHouse(l, true)) {
+				dbEnv == it.ref.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" || l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 				continue
 			}
 			db := resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}
@@ -540,11 +565,11 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			if len(on) != 1 {
 				continue
 			}
-			spec, err := e.specAfter(ctx, tx, items, db)
+			dbItem, err := e.itemOrLoad(ctx, tx, items, db)
 			if err != nil {
 				return nil, err
 			}
-			dbSvc, ok := spec.(*resourcev1.Service)
+			dbSvc, ok := cmp.Or(dbItem.spec, dbItem.current).(*resourcev1.Service)
 			if !ok || dbSvc.GetApp().GetPostgresPrimaryAddress() == "" {
 				continue
 			}
@@ -552,12 +577,17 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 				if server == on[0] {
 					continue
 				}
+				legacy := dbEnv == it.ref.Scope && database.CacheLink(l.GetEngine()) && l.GetPrivateName() != "" &&
+					slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
+				if legacy && (!e.checksPortsInEnvironment(server) || cacheTopologyRefusal(ctx, tx, l.GetEngine(), db, dbItem.id, dbSvc.GetApp()) != "") {
+					continue
+				}
 				if database.CacheLink(l.GetEngine()) && !slices.Contains(it.placed, server) {
 					names, err := serverNamesIn(ctx, tx, on)
 					if err != nil {
 						return nil, err
 					}
-					if why, err := e.cacheLinkRefusal(ctx, tx, items, l, db, dbSvc.GetApp(), on[0], cmp.Or(names[on[0]], on[0])); err != nil {
+					if why, err := e.cacheLinkRefusal(ctx, tx, items, l, db, dbItem.id, dbSvc.GetApp(), on[0], cmp.Or(names[on[0]], on[0]), dbEnv != it.ref.Scope); err != nil {
 						return nil, err
 					} else if why != "" {
 						return nil, fault.New(ErrInvalid, "%s", why)

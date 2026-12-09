@@ -138,7 +138,7 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 		if engine := database.Recognise(had.GetApp().GetImage()); next.GetApp() != nil && engine != nil && engine.KeyValue() {
 			linkEngine := resourcev1.LinkEngine(engine.Kind)
 			if database.CacheLinkProblem(linkEngine, had.GetApp()) == "" && database.CacheLinkProblem(linkEngine, next.GetApp()) != "" ||
-				linkEngine == resourcev1.LinkEngine_LINK_ENGINE_REDIS && database.RedisLinkVersion(had.GetApp().GetImage()) && !database.RedisLinkVersion(next.GetApp().GetImage()) {
+				linkEngine == resourcev1.LinkEngine_LINK_ENGINE_REDIS && had.GetApp().GetImage() != next.GetApp().GetImage() && !database.RedisLinkVersionAt(ctx, tx, it.id, next.GetApp().GetImage()) {
 				if err := e.checkDatabaseLinkReaders(ctx, tx, items, it, linkEngine, "changing the cache to an unsupported topology or version"); err != nil {
 					return err
 				}

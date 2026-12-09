@@ -592,10 +592,11 @@ type given struct {
 	KeepsApart bool   `json:"keeps_apart,omitempty"`
 	Line       string `json:"line,omitempty"`
 	// EndsApart is what its plan said of it (DatabaseUser.ends_apart).
-	EndsApart bool   `json:"ends_apart,omitempty"`
-	Env       string `json:"env,omitempty"`
-	User      string `json:"user,omitempty"`
-	Redis     string `json:"redis,omitempty"`
+	EndsApart           bool   `json:"ends_apart,omitempty"`
+	Env                 string `json:"env,omitempty"`
+	User                string `json:"user,omitempty"`
+	Redis               string `json:"redis,omitempty"`
+	EndsSessionsPending bool   `json:"ends_sessions_pending,omitempty"`
 	// Copying says a step began copying a database into it and didn't finish: what
 	// the database holds is part of a copy, which reads as no user, so applying again
 	// empties it and copies it whole.
@@ -894,6 +895,13 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 		}
 		d.redisMu.Lock()
 		defer d.redisMu.Unlock()
+		if u.GetEndsSessions() && !create {
+			before, _, err := d.recorded(ref)
+			if err != nil {
+				return err
+			}
+			g.EndsSessionsPending = before.Hash != g.Hash || before.EndsSessionsPending
+		}
 		if err := d.whileStarting(ctx, func() error { return d.redisSet(ctx, c, e, ref.Name, g.Redis) }); err != nil {
 			return err
 		}
@@ -906,13 +914,17 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 		if err := d.record(ref, g); err != nil {
 			return err
 		}
-		if u.GetEndsSessions() && !create {
-			// Keep the replacement rules before disconnecting clients, so neither
-			// a reconnect nor the restart keeper can bring back the old password.
-			return d.whileStarting(ctx, func() error {
+		if g.EndsSessionsPending {
+			// Keep both the replacement rules and the need to end sessions. A
+			// retry must still disconnect clients if the first attempt failed.
+			if err := d.whileStarting(ctx, func() error {
 				_, err := d.redisAsk(ctx, c, e, "CLIENT KILL USER "+ref.Name+"\n")
 				return err
-			})
+			}); err != nil {
+				return err
+			}
+			g.EndsSessionsPending = false
+			return d.record(ref, g)
 		}
 		return nil
 	}
@@ -920,13 +932,18 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 	if err != nil {
 		return fmt.Errorf("can't give %s the password in %s: %w", ref.Name, u.GetPassword(), err)
 	}
-	if u.GetEndsSessions() && !create {
-		// What the old password opened closes with it (ADR 0134).
-		sql += e.endSessions(ref.Name)
-	}
 	g := &given{
 		Service: u.GetService(), Database: u.GetDatabaseName(), Uses: u.GetPassword(),
 		Revision: u.GetRevisions()[passwordUse], ClickHouse: e.ClickHouse(),
+	}
+	if u.GetEndsSessions() && !create {
+		before, found, err := d.recorded(ref)
+		if err != nil {
+			return err
+		}
+		if !found || before.Uses != g.Uses || before.Revision != g.Revision {
+			sql += e.endSessions(ref.Name)
+		}
 	}
 	from := u.GetCopyFrom()
 	if create {

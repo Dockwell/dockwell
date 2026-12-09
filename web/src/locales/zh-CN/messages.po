@@ -8468,6 +8468,9 @@ msgstr "目前没有其他服务器能接收 {0}，因此无法移动。下方�
 msgid "No server it may run on takes one."
 msgstr "它可运行的服务器都无法再接收副本。"
 
+msgid "Open database replicas"
+msgstr "打开数据库副本"
+
 msgid "Open servers"
 msgstr "打开服务器"
 
@@ -8500,6 +8503,9 @@ msgstr "查看迁移计划"
 
 msgid "Servers matching"
 msgstr "匹配的服务器"
+
+msgid "This move copies the cache data. Its managed users stay on the source server."
+msgstr "此次迁移会复制缓存数据。托管用户会留在源服务器上。"
 
 msgid "Use {fits}"
 msgstr "使用 {fits} 个"
@@ -11866,8 +11872,8 @@ msgstr "更改 {what}"
 msgid "Check Dockwell's own catalog"
 msgstr "检查 Dockwell 自带的应用目录"
 
-msgid "Choose a versioned Redis 6.2 or later image to share it across servers"
-msgstr "选择明确标注版本的 Redis 6.2 或更新镜像，即可跨服务器共享"
+msgid "Choose a cache with a confirmed Redis version of 6.2 or later"
+msgstr "请选择已确认运行 Redis 6.2 或更高版本的缓存"
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "选择它的 {unmetWord} 后即可审查计划"
@@ -12075,8 +12081,8 @@ msgstr "请去掉开头或结尾的空格。"
 msgid "The agent on {to} can't end cache sessions after a password change"
 msgstr "{to} 上的代理无法在更改密码后断开缓存连接"
 
-msgid "This app doesn't set a key prefix. Run it beside the cache or choose another database."
-msgstr "此应用未设置键前缀。请在缓存所在的服务器上运行，或选择其他数据库。"
+msgid "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
+msgstr "此应用未设置键前缀。请让应用和缓存运行在同一台服务器上，或选择其他缓存。"
 
 msgid "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 msgstr "此应用只能在 {archList} 上运行，而 {onlyName} 是 {onlyUnfit}。"
@@ -15645,11 +15651,17 @@ msgstr "更改 {server} 上的 Docker 守护进程设置"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "将防火墙规则 {rules} 的 TCP 端口从 {fromPort} 改为 {toPort}。"
 
+msgid "Change it from the database page."
+msgstr "请在数据库页面更改密码。"
+
 msgid "Change it in {apps} first, then <0>in its secret</0>."
 msgstr "先在 {apps} 中更改，然后<0>在其密钥中</0>更改。"
 
 msgid "Change it in {apps} first, then in its secret."
 msgstr "先在 {apps} 中更改，然后在其密钥中更改。"
+
+msgid "Change password"
+msgstr "修改密码"
 
 msgid "Changed outside Dockwell"
 msgstr "已在 Dockwell 外更改"
@@ -16191,8 +16203,8 @@ msgstr "将 {server} 选为后续中继路径的服务器"
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
 
-msgid "Some replicas stay beside the database they read, as no other server can reach it"
-msgstr "部分副本留在它们读取的数据库旁边，因为其他服务器都访问不到它"
+msgid "Some replicas stay beside the database they read"
+msgstr "部分副本仍与它们连接的数据库留在同一台服务器上"
 
 msgid "Some replicas stay, as no other server has a private path to their database"
 msgstr "部分副本保持不变，因为没有其他服务器有到其数据库的私有路径"
@@ -16911,6 +16923,9 @@ msgstr "{server} 已离线，它保留的 {name} 日志会留在磁盘上，直�
 
 msgid "{server} is waiting for its agent · added when it connects"
 msgstr "{server} 正在等待代理连接 · 连接后自动加入"
+
+msgid "{server} may have held the administrator password for {database}"
+msgstr "{server} 可能保存过 {database} 的管理员密码"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} 不会提供 {where}"
@@ -18890,9 +18905,6 @@ msgstr "拥有全部权限"
 msgid "Can't reach the database"
 msgstr "无法连接数据库"
 
-msgid "Change password"
-msgstr "修改密码"
-
 msgid "ClickHouse logs can fill its disk"
 msgstr "ClickHouse 日志可能占满磁盘"
 
@@ -19563,8 +19575,8 @@ msgstr "在应用其计划前保持关闭"
 msgid "Off. An admin can turn it on"
 msgstr "已关闭。管理员可以开启它"
 
-msgid "Off. Only apps on {where} reach it"
-msgstr "已关闭。只有 {where} 上的应用可以访问它"
+msgid "Off. Private connections still work"
+msgstr "已关闭。私有连接仍可使用"
 
 msgid "On port {port}, from {list}"
 msgstr "已在端口 {port} 开放，来源 {list}"
@@ -28925,6 +28937,9 @@ msgstr "远离 {database}：{server} 上的代理无法保持端口路径"
 
 msgid "away from {database}, whose address {server} hasn't reported yet"
 msgstr "远离 {database}：{server} 尚未报告它的地址"
+
+msgid "away from {database}, whose cache link can't be placed here"
+msgstr "与 {database} 不在同一台服务器，且此处无法使用该缓存连接"
 
 msgid "cordoned"
 msgstr "已隔离"

@@ -447,7 +447,7 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 			continue
 		}
 		sameEnv := dbEnv == it.ref.Scope
-		legacy := legacyClickHouse(l, sameEnv) && l.GetPrivateName() != "" &&
+		legacy := legacyEnvironmentLink(l, sameEnv) && l.GetPrivateName() != "" &&
 			slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
 		var far *scheduler.Beside
 		if !legacy && (!sameEnv || database.LinkChecksInEnvironment(l.GetEngine())) {
@@ -587,10 +587,10 @@ func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, 
 	}
 	svc, _ := msg.(*resourcev1.Service)
 	ref := resource.Ref{Kind: serviceKind, Scope: db.Scope, Name: db.Name}
-	if why, err := e.cacheLinkRefusal(ctx, tx, nil, l, ref, svc.GetApp(), on[0], cmp.Or(names[on[0]], on[0])); err != nil {
+	if why, err := e.cacheLinkRefusal(ctx, tx, nil, l, ref, db.ID, svc.GetApp(), on[0], cmp.Or(names[on[0]], on[0]), !sameEnv); err != nil {
 		return nil, err
 	} else if why != "" {
-		return &scheduler.Beside{Database: db.Name, Engine: engineName(l.GetEngine()), Server: cmp.Or(names[on[0]], on[0]), SameEnvironment: sameEnv, Action: why}, nil
+		return &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0]), Cache: true, Action: why}, nil
 	}
 	topology, err := mongoLinkTopology(ctx, tx, l.GetEngine(), db.ID, db.Revision, svc.GetApp())
 	if err != nil {
@@ -642,10 +642,11 @@ func mongoLinkTopology(ctx context.Context, tx *store.Tx, engine resourcev1.Link
 	return "has no confirmed MongoDB topology", nil
 }
 
-// legacyClickHouse reports the administrator link that used the ordinary
-// environment network before dedicated users were required for new placements.
-func legacyClickHouse(l *resourcev1.Link, sameEnv bool) bool {
-	return sameEnv && l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()
+// legacyEnvironmentLink identifies links that can keep using the environment
+// network after an earlier placement established their private name.
+func legacyEnvironmentLink(l *resourcev1.Link, sameEnv bool) bool {
+	return sameEnv && (database.CacheLink(l.GetEngine()) ||
+		l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser())
 }
 
 // engineName is a link's engine as a person names it.

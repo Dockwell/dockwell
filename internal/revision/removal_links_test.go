@@ -70,14 +70,14 @@ func TestARemovalSaysWhatItDoesToLinksAcrossServers(t *testing.T) {
 		}
 		// A promotion to a server a reader can't reach warns, never refuses.
 		if err := db.View(t.Context(), func(tx *store.Tx) error {
-			away, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "srv_C", func(a, b string) bool { return paths[[2]string{a, b}] })
+			away, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "", "srv_C", func(a, b string) bool { return paths[[2]string{a, b}] }, nil, false)
 			if err != nil {
 				return err
 			}
 			if len(away) != 1 || away[0].Message != "blog on srv_A has no working path to srv_C, so it loses shared-db" {
 				t.Errorf("a promotion to srv_C: %+v", away)
 			}
-			near, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "srv_B", func(a, b string) bool { return paths[[2]string{a, b}] })
+			near, err := ReadersAway(t.Context(), tx, sharedDB.Ref, "", "srv_B", func(a, b string) bool { return paths[[2]string{a, b}] }, nil, false)
 			if err != nil || len(near) != 0 {
 				t.Errorf("a promotion to srv_B: %+v %v", near, err)
 			}

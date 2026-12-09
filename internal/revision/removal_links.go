@@ -180,7 +180,19 @@ func (e *Engine) removalLinks(ctx context.Context, tx *store.Tx, r RemoveServer,
 				Message: fmt.Sprintf("Removing %s cuts the link of %s on it to %s, whose path closes", name, joinNames(readersHere), db),
 			})
 		}
-		if !r.Compromised || onRemoved || len(readersHere) == 0 || l.GetUser() == "" {
+		if !r.Compromised || onRemoved || len(readersHere) == 0 {
+			continue
+		}
+		if l.GetUser() == "" || database.CacheLink(l.GetEngine()) && l.GetUser() == "default" {
+			if database.CacheLink(l.GetEngine()) {
+				ref := resource.Ref{Kind: serviceKind, Scope: c.dbEnv, Name: db}
+				if !slices.ContainsFunc(notes, func(n Note) bool { return n.Reason == "cache_admin_password_stays" && n.Ref == ref }) {
+					notes = append(notes, Note{
+						Reason: "cache_admin_password_stays", Ref: ref, Names: []string{name, db, c.dbID},
+						Message: fmt.Sprintf("%s may have held the administrator password for %s. Change it from the database page", name, db),
+					})
+				}
+			}
 			continue
 		}
 		// The server held the user's password, sealed to it: it gets a new one,
@@ -264,10 +276,9 @@ func (e *Engine) newPassword(ctx context.Context, tx *store.Tx, env, user string
 		return nil, false, err
 	}
 	next := proto.CloneOf(spec)
-	next.EndsSessions = true
 	return []Edit{
 		{Ref: secret.ref, Spec: &resourcev1.Secret{Value: rand.Text()}, Base: secret.base},
-		{Ref: u.ref, Spec: next, Base: u.base, Servers: slices.Clone(u.placed)},
+		{Ref: u.ref, Spec: next, Base: u.base, Servers: slices.Clone(u.placed), endsDatabaseSessions: true},
 	}, false, nil
 }
 

@@ -53,6 +53,9 @@ func fleetMoveIn(p *planRead) *FleetMove {
 	return p.plan.FleetMove
 }
 
+// ErrFleetMoveCacheUsers identifies a move whose cache ACLs would be lost.
+var ErrFleetMoveCacheUsers = errors.New("cache uses agent-managed ACLs")
+
 // PlanFleetMove reviews a relocation of a service and its exclusively used volumes.
 // Passing a change ID requests the reverse move before its retained data expires.
 func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, back string, by By) (*Plan, error) {
@@ -63,7 +66,8 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	var edits []Edit
 	var notes []Note
 	var sourceName, targetName string
-	var linked, clickHouseLink bool
+	var linked bool
+	var cacheUsers bool
 	var oldAddress string
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		it, err := e.load(ctx, tx, ref)
@@ -179,7 +183,8 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 					return err
 				}
 				if account.GetService() == ref.Name {
-					return fault.New(ErrInvalid, "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies. Disconnect its apps first, or keep the cache here and move its readers", ref.Name, sourceName)
+					cacheUsers = true
+					break
 				}
 			}
 		}
@@ -224,14 +229,26 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			}
 			// Each reader of the link keeps its database where it goes, so every
 			// server one runs on needs a working path to the target (ADR 0134).
-			away, err := e.readersReach(ctx, tx, row, &link, target, ref.Name)
+			readers, err := remoteLinkReaders(ctx, tx, row, &link, target, it.id)
 			if err != nil {
 				return err
 			}
 			if svc.GetApp().GetHostNetwork() || len(svc.GetApp().GetNetworks())+len(svc.GetApp().GetExternalNetworks()) > 0 {
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
 			}
-			if away {
+			if len(readers) > 0 {
+				if database.CacheLink(link.GetEngine()) {
+					first := slices.Sorted(maps.Keys(readers))[0]
+					if err := checkCacheLinkCutover(ctx, tx, row.Scope, &link, ref, svc.GetApp(), it.id, targetName, first, e.revokesCacheSessions(target)); err != nil {
+						return err
+					}
+				}
+				if err := e.readersReach(ctx, tx, &link, readers, target, ref.Name, row.Scope != ref.Scope); err != nil {
+					return err
+				}
+				if linkSendsClearPassword(link.GetEngine()) {
+					notes = appendLinkPasswordNote(notes, ref, link.GetEngine())
+				}
 				topology, err := mongoLinkTopology(ctx, tx, link.GetEngine(), it.id, it.base, svc.GetApp())
 				if err != nil {
 					return err
@@ -240,7 +257,10 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 					return fault.New(ErrInvalid, "%s %s. %s before moving it", ref.Name, topology, database.MongoStandaloneLink)
 				}
 			}
-			linked, clickHouseLink = true, clickHouseLink || away && link.GetEngine() == spec.LinkEngine_LINK_ENGINE_CLICKHOUSE && link.GetDedicatedUser()
+			linked = true
+		}
+		if cacheUsers {
+			return fault.New(errors.Join(ErrInvalid, ErrFleetMoveCacheUsers), "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies", ref.Name, sourceName)
 		}
 		oldAddress = svc.GetApp().GetPostgresPrimaryAddress()
 		routes, err := e.routesTo(ctx, tx, it)
@@ -277,9 +297,6 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	})
 	if err != nil {
 		return nil, err
-	}
-	if clickHouseLink {
-		notes = append(notes, ClickHouseLinkPasswordNote(ref))
 	}
 	if linked || oldAddress != "" {
 		reply, err := e.fleetVolume(ctx, move.Target, &agentv1.FleetVolumeCall{

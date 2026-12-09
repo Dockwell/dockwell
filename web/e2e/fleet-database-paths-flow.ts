@@ -557,10 +557,100 @@ async function databaseSurfaces(
       ),
     );
     const newCache = bytes(80, wire(bytes(1, "cache"), bytes(2, "new:redis"), number(3, 4), bytes(4, "8.10")));
+    const blockedCache = (name: string, block: number) =>
+      bytes(
+        80,
+        wire(
+          bytes(1, "cache"),
+          bytes(2, `service:data/production/${name}`),
+          number(3, 4),
+          bytes(4, "8.10"),
+          bytes(7, "data"),
+          bytes(8, "production"),
+          bytes(9, name),
+          bytes(10, `svc_paths_${name}`),
+          bytes(13, dbServer),
+          number(46, 1),
+          number(47, block),
+          bytes(
+            680,
+            wire(
+              bytes(1, appServerId),
+              bytes(2, appServer),
+              bytes(3, dbServerId),
+              bytes(4, dbServer),
+              number(8, block),
+            ),
+          ),
+        ),
+      );
     await respond(
       "CatalogService.GetCatalogEntry",
-      wire(bytes(1, cacheEntry), bytes(2, "path-cache"), newCache, ...cacheOpts),
+      wire(
+        bytes(1, cacheEntry),
+        bytes(2, "path-cache"),
+        newCache,
+        ...cacheOpts,
+        blockedCache("cluster-cache", 28),
+        blockedCache("unscoped-cache", 29),
+        blockedCache("old-agent-cache", 30),
+      ),
     );
+    const reader = wire(
+      bytes(1, "svc_cache_reader"),
+      bytes(2, wire(bytes(1, "service"), bytes(2, app.resource.scope), bytes(3, "cache-reader"))),
+      number(3, 2),
+    );
+    await respond(
+      "CatalogService.InstallCatalogEntry",
+      bytes(
+        1,
+        wire(
+          bytes(1, "chg_cache_path"),
+          bytes(2, "Install Path cache"),
+          number(3, 1),
+          bytes(
+            7,
+            wire(
+              bytes(1, "path-cache"),
+              bytes(2, number(1, 1)),
+              bytes(3, reader),
+              bytes(4, wire(bytes(1, appServerId), bytes(2, appServer), bytes(6, reader))),
+              bytes(8, bytes(1, "cache_link_password")),
+            ),
+          ),
+        ),
+      ),
+    );
+    const watch = /\/dockwell\.v1\.ServerService\/WatchServers(\?|$)/;
+    const version = /\/dockwell\.v1\.SystemService\/GetVersion(\?|$)/;
+    let released = true;
+    const frame = (payload: Buffer, flag = 0) => {
+      const header = Buffer.alloc(5);
+      header[0] = flag;
+      header.writeUInt32BE(payload.length, 1);
+      return wire(header, payload);
+    };
+    const observed = (id: string, name: string, agentVersion: string) =>
+      frame(bytes(1, wire(bytes(1, id), bytes(2, name), number(4, 1), bytes(9, bytes(1, agentVersion)))));
+    await page.route(watch, (route) =>
+      route.fulfill({
+        contentType: "application/connect+proto",
+        body: wire(
+          observed(appServerId, appServer, "v0.46.0"),
+          observed(dbServerId, dbServer, "v0.45.0"),
+          frame(number(3, 1)),
+          frame(Buffer.from("{}"), 2),
+        ),
+      }),
+    );
+    await page.route(version, (route) =>
+      route.fulfill({
+        contentType: "application/proto",
+        body: bytes(1, bytes(1, released ? "v0.46.0" : "devel")),
+      }),
+    );
+    routes.push(watch, version);
     await respond("DatabaseService.ListDatabaseReplicas", wire(number(3, 1), number(4, 1)));
     let shown: (typeof caches)[number] = caches[0];
     const cacheDB = /\/dockwell\.v1\.DatabaseService\/GetDatabase(\?|$)/;
@@ -607,10 +697,20 @@ async function databaseSurfaces(
     for (const locale of [null, "zh-CN"] as const) {
       const lang = locale ?? "en";
       await setLocale(page, locale);
+      const cachePicker = async () => {
+        await page.goto(`${origin}/catalog/path-cache/install`);
+        const place = page.getByRole("group", { name: /Runs on|运行于/ });
+        const change = place.getByRole("button", { name: /Change where it runs|更改运行位置/ });
+        await change.or(place.getByRole("checkbox", { name: new RegExp(appServer) })).waitFor();
+        if (await change.isVisible()) await change.click();
+        await place.getByRole("checkbox", { name: new RegExp(appServer) }).check();
+        await place.getByRole("checkbox", { name: new RegExp(dbServer) }).uncheck();
+        await page.getByRole("button", { name: /Change cache|更改 cache/i }).click();
+        return onTop(page.getByRole("dialog"));
+      };
       step(`database paths: the cache picker shows Redis and Valkey's ports in ${lang}`);
-      await page.goto(`${origin}/catalog/path-cache/install`);
-      await page.getByRole("button", { name: /Change cache|更改 cache/i }).click();
-      const picker = onTop(page.getByRole("dialog"));
+      released = true;
+      const picker = await cachePicker();
       for (const c of caches) {
         const choice = picker.locator(".catalog-need-card", { hasText: c.name });
         await choice.getByText(new RegExp(`${c.label}.*TCP ${c.port}`)).waitFor();
@@ -618,6 +718,61 @@ async function databaseSurfaces(
           throw new Error("a cache's server link is inside its radio label");
       }
       await shoot(page, `fleet-database-paths-s3-picker-${lang}`);
+      const runBeside = picker.locator(".catalog-need-card", { hasText: "unscoped-cache" }).getByRole("button", {
+        name: /Run on vps-2|在 vps-2 上运行/,
+      });
+      const upgrade = picker.locator(".catalog-need-card", { hasText: "old-agent-cache" }).getByRole("link", {
+        name: /Upgrade agent|升级代理/,
+      });
+      await picker
+        .locator(".catalog-need-card", { hasText: "cluster-cache" })
+        .getByRole("button", {
+          name: /Run on vps-2|在 vps-2 上运行/,
+        })
+        .waitFor();
+      await runBeside.waitFor();
+      await upgrade.scrollIntoViewIfNeeded();
+      if (!(await upgrade.getAttribute("href"))?.includes(`servers=${dbServerId}&action=upgrade`)) {
+        throw new Error("the cache refusal did not link to the agent upgrade for vps-2");
+      }
+      await shoot(page, `fleet-database-paths-s3-blocked-${lang}`, upgrade);
+      await runBeside.click();
+      await runBeside.waitFor({ state: "hidden" });
+      if (locale === null) {
+        await cachePicker();
+        await upgrade.click();
+        await page.waitForURL(
+          (url) => url.pathname === "/fleet-actions" && url.searchParams.get("servers") === dbServerId,
+        );
+      }
+      released = false;
+      const fallback = await cachePicker();
+      const updates = fallback.locator(".catalog-need-card", { hasText: "old-agent-cache" }).getByRole("link", {
+        name: /Open server updates|打开服务器更新/,
+      });
+      await updates.scrollIntoViewIfNeeded();
+      if ((await updates.getAttribute("href")) !== `/servers/${dbServerId}/updates`) {
+        throw new Error("the cache refusal did not link to server updates when no upgrade was available");
+      }
+      await shoot(page, `fleet-database-paths-s3-updates-${lang}`, updates);
+      if (locale === null) {
+        await updates.click();
+        await page.waitForURL((url) => url.pathname === `/servers/${dbServerId}/updates`);
+        await cachePicker();
+      }
+      const redis = fallback.locator(".catalog-need-card", { hasText: "shared-redis" });
+      await redis.getByRole("radio").check();
+      const request = page.waitForRequest((r) => r.url().endsWith(".CatalogService/InstallCatalogEntry"));
+      await page.getByRole("button", { name: /Review plan|审查计划/ }).click();
+      const body = (await request).postDataBuffer();
+      if (!body?.includes(appServerId) || !body.includes("service:data/production/shared-redis")) {
+        throw new Error("the install did not choose Redis on another server");
+      }
+      step(`database paths: the install plan discloses clear-text cache authentication in ${lang}`);
+      await onTop(page.getByRole("dialog"))
+        .getByText(/cache password crosses each server's bridge in clear text|缓存密码在两台服务器的网桥上以明文传输/)
+        .waitFor();
+      await shoot(page, `fleet-database-paths-s3-plan-${lang}`);
       for (const c of caches) {
         shown = c;
         step(`database paths: the ${c.label} overview shows the reader and port in ${lang}`);

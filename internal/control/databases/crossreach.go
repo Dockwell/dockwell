@@ -197,8 +197,15 @@ func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resour
 				fmt.Sprintf("%s %s. %s", c.Service, why, database.CacheStandaloneLink)
 		}
 		if c.Engine == catalogv1.Engine_ENGINE_REDIS && !database.RedisLinkVersion(db.GetApp().GetImage()) {
-			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED, "redis_version",
-				c.Service + " needs a versioned Redis 6.2 or later image for a cross-server link. Update its image, or choose another cache"
+			var supported bool
+			err := h.db.View(ctx, func(tx *store.Tx) error {
+				supported = database.RedisLinkVersionAt(ctx, tx, c.ServiceID, db.GetApp().GetImage())
+				return nil
+			})
+			if err != nil || !supported {
+				return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED, "redis_version",
+					c.Service + " needs a confirmed Redis version of 6.2 or later for a cross-server link. Update its image, or choose another cache"
+			}
 		}
 		if s, ok := h.agents.Session(dbServer); ok && !s.CacheSessionRevocation() {
 			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_AGENT_UPDATE_REQUIRED, "agent_update_required",

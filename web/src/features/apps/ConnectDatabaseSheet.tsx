@@ -16,7 +16,7 @@ import {
   engineAndVersion,
   firstReading,
   firstUser,
-  isReplicaCache,
+  isCacheEngine,
   readOf,
   supportsReplicas,
   useDatabases,
@@ -98,7 +98,7 @@ export function ConnectDatabaseSheet({
   );
   const replicas = replicaRows.data?.replicas.filter((r) => r.state === "streaming") ?? [];
   const [readFrom, setReadFrom] = useState("");
-  const cache = isReplicaCache(server?.engine);
+  const cache = isCacheEngine(server?.engine);
   const remote = server !== undefined && !databaseRunsBeside(server, serversOf(service));
   const needsReplica = cache;
   const mongo = server?.engine === DatabaseEngine.MONGODB;

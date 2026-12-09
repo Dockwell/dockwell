@@ -4,8 +4,11 @@ package database
 
 import (
 	"testing"
+	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 func TestCacheLinkNeedsOneKnownListener(t *testing.T) {
@@ -63,4 +66,35 @@ func TestCachePortChecksUseTheContainerListener(t *testing.T) {
 			t.Errorf("%s configured port: %v", engine, got)
 		}
 	}
+}
+
+func TestRedisLinkVersionUsesAReadingOfTheSameImage(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		const service = "svc_cache"
+		now := time.Now()
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if RedisLinkVersionAt(ctx, tx, service, "redis:6") {
+				t.Fatal("an ambiguous image passed without a reading")
+			}
+			for _, r := range []store.RedisVersion{
+				{Image: "redis:6", Version: "6.2.20", ReadAt: now},
+				{Image: "redis:6", Version: "6.0.1", ReadAt: now.Add(-time.Second)},
+			} {
+				if err := tx.KeepRedisVersion(ctx, service, r); err != nil {
+					return err
+				}
+			}
+			if !RedisLinkVersionAt(ctx, tx, service, "redis:6") ||
+				RedisLinkVersionAt(ctx, tx, service, "redis:latest") ||
+				RedisLinkVersionAt(ctx, tx, service, "redis:6.0") ||
+				RedisLinkVersionAt(ctx, tx, "svc_other", "redis:6") {
+				t.Fatal("the reading did not stay tied to its service and image")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

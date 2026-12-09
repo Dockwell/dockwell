@@ -23,8 +23,8 @@ function listOf(typed: string): string[] {
 }
 
 /**
- * Who reaches a database from beyond its server (Database-Detail, #798): off, it's
- * its own apps alone; on, its port answers the addresses listed and nobody else, as
+ * Public access to a database port beyond its private links (Database-Detail, #798).
+ * When on, the port answers the addresses listed, as
  * one plan of three edits (ADR 0038, "External access, as built"). What crosses the
  * network is unencrypted, so an SSH tunnel is one step away beside it.
  */
@@ -34,8 +34,6 @@ export function ExternalAccess({ db }: { db: Database }) {
   const sheet = useChangeSheet();
   const may = useMay()(DatabaseService.method.setDatabaseExternalAccess, { environment: db.resource?.scope ?? "" });
   const open = db.externalAccess;
-  const reading = db.readings[0];
-  const serverName = reading?.serverName ?? "";
   // Your own address, as the control plane saw this request, is what's let in first.
   const own = useOwnAddress();
   const [editing, setEditing] = useState(false);
@@ -68,7 +66,6 @@ export function ExternalAccess({ db }: { db: Database }) {
     else if (open) sheet.open(plan({ off: true }));
     else setEditing(false);
   };
-  const where = serverName || t`its server`;
   const list = open?.allowFrom.join(", ") ?? "";
   const tunnelLink = (
     <button type="button" className="domain-step-act" aria-expanded={tunnel} onClick={() => setTunnel(!tunnel)}>
@@ -89,7 +86,7 @@ export function ExternalAccess({ db }: { db: Database }) {
                 ? t`On port ${port}, from ${list}`
                 : editing
                   ? t`Off until you apply its plan`
-                  : t`Off. Only apps on ${where} reach it`
+                  : t`Off. Private connections still work`
             }
           />
         ) : (

@@ -593,3 +593,56 @@ func TestFleetMoveRefusesCacheUsersOutsideTheVolume(t *testing.T) {
 		t.Fatalf("moving a cache while it has a managed user: %v", err)
 	}
 }
+
+func TestFleetMoveChecksCacheReadersAtTheirDestination(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		for _, tc := range []struct {
+			name, user, want string
+			command          []string
+		}{
+			{name: "default user", want: "Give reader its own cache user"},
+			{name: "cluster mode", user: "reader", command: []string{"--cluster-enabled", "yes"}, want: "uses cluster discovery"},
+			{name: "standalone with a named user", user: "reader"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				e, x := fleetMoveFixture(t, b)
+				e.kinds = e.kinds.With(link.Type{}, variable.Type{})
+				e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+				e.SetMeshPeerPath(func(string, string) bool { return true })
+				env := x.service.Scope
+				for _, engine := range x.engines {
+					engine.AddLocalImage("redis:8", dockertest.Image{})
+				}
+				cache := webSpecOf(t, e, e.db, env, x.service.Name)
+				cache.GetApp().Image = "redis:8"
+				cache.GetApp().Command = append([]string{"--requirepass", "fixture-password", "--aclfile", "/data/users.acl"}, tc.command...)
+				apply(t, e, propose(t, e, "Run a cache whose ACL file is on its volume", Edit{Ref: x.service, Spec: cache}))
+				reader := named("reader", env, "nginx:1.27", "srv_A")
+				x.linked = reader.Ref
+				reader.Spec.(*spec.Service).Variables = map[string]string{"DB_HOST": "DB_HOST"}
+				l := &spec.Link{
+					Label: "Cache", Engine: spec.LinkEngine_LINK_ENGINE_REDIS, Service: x.service.Name, User: tc.user,
+					Accepts: []*spec.LinkAccept{{Engine: spec.LinkEngine_LINK_ENGINE_REDIS}},
+					Sets:    []*spec.LinkSet{{Name: "DB_HOST", Part: spec.LinkPart_LINK_PART_HOST}},
+				}
+				apply(t, e, propose(t, e, "Run the reader beside its cache", reader,
+					Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_HOST"}, Spec: &spec.Variable{Value: x.service.Name}},
+					Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: l},
+				))
+				p, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy())
+				if tc.want != "" {
+					if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("moving the cache away: %v, want %q", err, tc.want)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if noteOf(p, "cache_link_password") == "" {
+					t.Fatalf("the move should disclose the cache password: %+v", p.Notes)
+				}
+			})
+		}
+	})
+}
