@@ -285,20 +285,30 @@ func (e *Engine) readersReach(ctx context.Context, tx *store.Tx, row *store.Reso
 	if err != nil {
 		return err
 	}
+	name := func(id string) string {
+		if s, err := tx.GetServer(ctx, id); err == nil {
+			return s.Name
+		}
+		return id
+	}
+	across := l.GetMeetsEnvironment() != "" && l.GetMeetsEnvironment() != row.Scope
 	for _, id := range slices.Sorted(maps.Keys(readers)) {
 		for i := range deps[id] {
 			d := &deps[id][i]
-			if d.State == store.DeploymentSuperseded || d.Server == target || e.meshPeerPath(d.Server, target) {
+			if d.State == store.DeploymentSuperseded || d.Server == target {
 				continue
 			}
-			from, to := d.Server, target
-			if s, err := tx.GetServer(ctx, d.Server); err == nil {
-				from = s.Name
+			if !e.meshPeerPath(d.Server, target) {
+				return fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or pick another server",
+					name(d.Server), name(target), readers[id], database)
 			}
-			if s, err := tx.GetServer(ctx, target); err == nil {
-				to = s.Name
+			// Across environments, through a port path both agents keep.
+			for _, server := range []string{d.Server, target} {
+				if across && !e.keepsPaths(server) {
+					return fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or pick another server",
+						name(server), readers[id], database, name(server))
+				}
 			}
-			return fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or pick another server", from, to, readers[id], database)
 		}
 	}
 	return nil

@@ -24,6 +24,7 @@ import { useShownName } from "../apps/names";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
+import { RefLink } from "../shell/RefLink";
 import { useThisDatabase } from "./DatabaseLayout";
 import { backsUp } from "./DatabaseOverview";
 import { ImportDumpSheet } from "./ImportDumpSheet";
@@ -169,20 +170,31 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
     return <ActionMenu label={t`Actions for ${d.name}`} actions={actions} />;
   };
 
-  // How one of an app's servers reaches this database on another (ADR 0134).
-  const reachWords = (r: LinkReach) => {
+  // How one of an app's servers reaches this database on another (ADR 0134), the
+  // server a link of its own (the review's L6).
+  const reachWords = (r: LinkReach): ReactNode => {
     const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(r.rttMicros / 1000);
-    const server = r.server;
+    const server = (
+      <RefLink kind="server" id={r.serverId} look="plain">
+        {r.server}
+      </RefLink>
+    );
     switch (r.problem) {
       case LinkReachProblem.UNSPECIFIED:
-        return r.rttMicros ? t`on ${server}, ${ms} ms` : t`on ${server}`;
+        return r.rttMicros ? (
+          <Trans>
+            on {server}, {ms} ms
+          </Trans>
+        ) : (
+          <Trans>on {server}</Trans>
+        );
       case LinkReachProblem.NO_PATH:
       case LinkReachProblem.TIMED_OUT:
-        return t`on ${server}, can't reach it`;
+        return <Trans>on {server}, can't reach it</Trans>;
       case LinkReachProblem.AGENT_OUTDATED:
-        return t`on ${server}, its agent is out of date`;
+        return <Trans>on {server}, its agent is out of date</Trans>;
       default:
-        return t`on ${server}, no answer`;
+        return <Trans>on {server}, no answer</Trans>;
     }
   };
 

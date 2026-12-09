@@ -3,10 +3,17 @@
 package linkpaths
 
 import (
+	"context"
+	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 func TestPathsFollowLinksAndPlacements(t *testing.T) {
@@ -50,4 +57,60 @@ func TestPathsFollowLinksAndPlacements(t *testing.T) {
 	if PortOf(resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL) != 5432 {
 		t.Fatal("PostgreSQL's port")
 	}
+}
+
+// rawDecoder reads a stored spec as its kind's message, as the control plane's
+// decoder does with nothing sealed.
+type rawDecoder struct{}
+
+func (rawDecoder) Decode(_ context.Context, _ *store.Tx, at store.SpecAt, stored []byte) (proto.Message, error) {
+	var msg proto.Message = &resourcev1.Service{}
+	if at.Kind == "link" {
+		msg = &resourcev1.Link{}
+	}
+	return msg, proto.Unmarshal(stored, msg)
+}
+
+// A link that can't be read is skipped, and named, and the others are read, so one
+// bad row never holds every server's paths back (the review's L2).
+func TestALinkThatCantBeReadIsSkipped(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		now := time.Now()
+		good, err := proto.Marshal(&resourcev1.Link{Service: "shared-db", MeetsEnvironment: "env_DATA", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_1", Summary: "links", Actor: "tests", State: store.ChangeApplied, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now}); err != nil {
+				return err
+			}
+			for _, r := range []store.NewRevision{
+				{Kind: "link", Scope: "env_APP", Name: "db", ID: "lnk_good", Spec: good},
+				{Kind: "link", Scope: "env_APP", Name: "broken", ID: "lnk_bad", Spec: []byte{0xff, 0xff, 0xff}},
+			} {
+				r.Change, r.At = "chg_1", now
+				if _, err := tx.AddRevision(ctx, r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.View(ctx, func(tx *store.Tx) error {
+			links, skipped, err := Links(ctx, tx, rawDecoder{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(links) != 1 || links[0].Key != "env_APP/db" {
+				t.Errorf("the links read: %+v", links)
+			}
+			if len(skipped) != 1 || !strings.Contains(skipped[0].Error(), "link broken in env_APP") {
+				t.Errorf("the links skipped: %v", skipped)
+			}
+			return nil
+		})
+	})
 }

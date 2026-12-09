@@ -193,6 +193,11 @@ func (e *Engine) PlanAppMove(ctx context.Context, ask AppMove) ([]Edit, *MoveRep
 			report.Follows = append(report.Follows, follows[i].Ref)
 		}
 		edits = append(edits, follows...)
+		// A link that holds a private name takes the one its database has after the
+		// move, with the values made from it (ADR 0134, the review's H3).
+		if edits, err = e.renameMovedLinks(ctx, tx, tree, ask, edits); err != nil {
+			return err
+		}
 		if pin != nil {
 			pinEdits, err := e.movePin(ctx, tx, tree, fromProject, toProject, pin)
 			if err != nil {

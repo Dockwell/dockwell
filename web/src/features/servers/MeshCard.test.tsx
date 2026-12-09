@@ -6,6 +6,7 @@ import {
   ChangeSchema,
   ChangeState,
   Connection,
+  LinkReachProblem,
   PlanAction,
   type WatchChangeResponse,
   type WatchServersResponse,
@@ -15,6 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
+import { anApp } from "../../test/apps";
 import { openHowItWorks } from "../../test/changes";
 import { feed, onPhone, renderAt, renderWithApi } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
@@ -1028,17 +1030,88 @@ describe("database paths", () => {
     const paths = (await screen.findByText("Database paths")).closest("details") as HTMLElement;
     const rows = within(paths).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("blog in shop on North reaches shared-db in data on South, port 5432 · 0.8 ms");
+    expect(rows[0]).toHaveTextContent(
+      "blog in shop / production on North reaches shared-db in data / production on South, port 5432 · 0.8 ms",
+    );
     expect(within(rows[0] as HTMLElement).getByRole("link", { name: "North" })).toHaveAttribute(
       "href",
       "/servers/srv_north",
     );
     expect(rows[1]).toHaveTextContent(
-      "blog in shop on Third reaches shared-db in data on South, port 5432 · No working path",
+      "blog in shop / production on Third reaches shared-db in data / production on South, port 5432 · No working path",
     );
     const row = await pairRow("North", "South");
     await userEvent.setup().click(within(row).getByRole("button", { name: "North and South" }));
     const facts = row.querySelector("dl") as HTMLElement;
     expect(within(facts).getByText("Round trip").nextElementSibling).toHaveTextContent("1.2 ms");
+  });
+
+  // Each problem carries the action ADR 0134's table gives it, one step away (the review's L6).
+  it("puts each problem's action beside it", async () => {
+    const path = {
+      app: "blog",
+      appProject: "shop",
+      appEnvironment: "production",
+      appServerId: "srv_north",
+      appServer: "North",
+      database: "shared-db",
+      databaseProject: "data",
+      databaseEnvironment: "staging",
+      databaseServerId: "srv_south",
+      databaseServer: "South",
+      databaseId: "svc_shared-db",
+      port: 5432,
+      link: "db",
+    };
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_north", name: "North" })),
+      changed(aServer({ id: "srv_south", name: "South" })),
+      snapshotComplete,
+    );
+    const at = (appServerId: string, appServer: string, problem: LinkReachProblem) => ({
+      ...path,
+      appServerId,
+      appServer,
+      problem,
+      link: `db-${appServer}`,
+    });
+    const mesh = () =>
+      fleet(0, [
+        {
+          serverId: "srv_north",
+          name: "North",
+          state: "running",
+          address: "10.111.255.10",
+          peers: [{ serverId: "srv_south", name: "South", running: true }],
+          portPaths: [
+            at("srv_a", "A", LinkReachProblem.NOT_ANSWERED),
+            at("srv_b", "B", LinkReachProblem.REFUSED),
+            at("srv_c", "C", LinkReachProblem.ADDRESS_TAKEN),
+            at("srv_d", "D", LinkReachProblem.AGENT_OUTDATED),
+          ],
+        },
+      ]);
+    renderAt("/servers", {
+      servers: { watchServers: watch.stream, getServerMesh: mesh },
+      services: { listServices: () => ({ services: [anApp("shared-db", "postgres:17")] }) },
+    });
+    await card();
+    const paths = (await screen.findByText("Database paths")).closest("details") as HTMLElement;
+    const row = (server: string) =>
+      within(paths)
+        .getAllByRole("listitem")
+        .find((r) => r.textContent?.includes(`on ${server} reaches`)) as HTMLElement;
+    expect(row("A")).toHaveTextContent("shared-db in data / staging on South");
+    expect(await within(row("A")).findByRole("button", { name: "Start shared-db" })).toBeEnabled();
+    expect(within(row("B")).getByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute(
+      "href",
+      "/apps/svc_shared-db/logs",
+    );
+    expect(within(row("C")).getByRole("button", { name: "Redeploy shared-db" })).toBeVisible();
+    expect(within(row("D")).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("/fleet-actions"),
+    );
   });
 });

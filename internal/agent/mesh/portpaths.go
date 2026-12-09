@@ -37,8 +37,12 @@ import (
 // database, to its port.
 const bindTable = "bridge dockwell_mesh_bind"
 
-// portPathCheckTimeout is how long a link's check waits for the database.
-const portPathCheckTimeout = 5 * time.Second
+// portPathCheckTimeout is how long a link's check waits for the database, and
+// portPathDials how many checks dial at once (the review's M3).
+const (
+	portPathCheckTimeout = 5 * time.Second
+	portPathDials        = 4
+)
 
 // portMember is a container's place on a bridge the agent binds: the port Docker
 // gave it, its MAC and its address there, and what Dockwell's labels say it is.
@@ -376,9 +380,11 @@ type portBook struct {
 	// tells the resolver a container it can't answer from one it hasn't seen yet.
 	known map[string]map[netip.Addr]bool
 	// gone is when an event took out a member, by the event's sequence, so a full
-	// read begun before it never puts it back.
-	gone map[string]uint64
-	seq  uint64
+	// read begun before it never puts it back; added is when an event put one in,
+	// so a full read begun before it never takes it out (the review's L1).
+	gone  map[string]uint64
+	added map[string]uint64
+	seq   uint64
 	// ports are the bridge ports Docker gave endpoints, by endpoint ID, and labels
 	// each container's, by ID, neither of which changes while it's there.
 	ports  map[string]string
@@ -394,7 +400,7 @@ type portBook struct {
 
 func (b *portBook) init() {
 	if b.members == nil {
-		b.members, b.known, b.gone = map[string]portMember{}, map[string]map[netip.Addr]bool{}, map[string]uint64{}
+		b.members, b.known, b.gone, b.added = map[string]portMember{}, map[string]map[netip.Addr]bool{}, map[string]uint64{}, map[string]uint64{}
 		b.ports, b.labels, b.taken = map[string]string{}, map[string][2]string{}, map[netip.Addr]bool{}
 		b.states = map[string]*agentv1.MeshPortPathState{}
 	}
@@ -406,7 +412,7 @@ func (b *portBook) take(bridges []string, found []portMember, endpoints map[stri
 	b.init()
 	for key := range b.members {
 		m := b.members[key]
-		if slices.Contains(bridges, m.bridge) {
+		if slices.Contains(bridges, m.bridge) && b.added[key] <= from {
 			delete(b.members, key)
 		}
 	}
@@ -414,6 +420,9 @@ func (b *portBook) take(bridges []string, found []portMember, endpoints map[stri
 		m := &found[k]
 		if at, ok := b.gone[m.key()]; ok && at > from {
 			continue
+		}
+		if b.added[m.key()] > from {
+			continue // an event put it in as the read ran, which is newer
 		}
 		b.members[m.key()] = *m
 	}
@@ -429,6 +438,11 @@ func (b *portBook) take(bridges []string, found []portMember, endpoints map[stri
 			delete(b.gone, key)
 		}
 	}
+	for key, at := range b.added {
+		if at <= from {
+			delete(b.added, key)
+		}
+	}
 	b.read = time.Now()
 }
 
@@ -437,6 +451,7 @@ func (b *portBook) add(m portMember) {
 	b.init()
 	b.seq++
 	delete(b.gone, m.key())
+	b.added[m.key()] = b.seq
 	b.members[m.key()] = m
 	if b.known[m.bridge] == nil {
 		b.known[m.bridge] = map[netip.Addr]bool{}
@@ -452,6 +467,7 @@ func (b *portBook) remove(container, network string) {
 		m := b.members[key]
 		if m.container == container && (network == "" || m.network == network) {
 			delete(b.members, key)
+			delete(b.added, key)
 			b.gone[key] = b.seq
 		}
 	}

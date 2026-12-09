@@ -226,9 +226,15 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					}
 					// A link network stays where its database runs, and a service
 					// elsewhere joins none: it reaches the database through a port
-					// path (ADR 0134).
+					// path, by the private name its link holds (ADR 0134).
 					if r.ref.Kind == serviceKind && linkNetwork(t.spec, scopeID) {
-						continue
+						named, err := e.linkHoldsPrivateName(ctx, tx, items, scopeID, use.Name)
+						if err != nil {
+							return err
+						}
+						if named {
+							continue
+						}
 					}
 					name, err := serverName(s)
 					if err != nil {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -410,7 +411,7 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 	if e.meshPeerPath == nil || it.ref.Kind != serviceKind {
 		return nil, nil, nil
 	}
-	links, err := tx.ListResources(ctx, it.ref.Scope, string(linkKind))
+	links, err := e.proposedLinks(ctx, tx, it.ref.Scope)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -422,13 +423,12 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 	for i := range fleet {
 		names[fleet[i].ID] = fleet[i].Name
 	}
-	for i := range links {
-		row := &links[i]
-		var l resourcev1.Link
-		if row.Spec == nil || proto.Unmarshal(row.Spec, &l) != nil || l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || !readsLink(svc, &l) {
+	for _, linkName := range slices.Sorted(maps.Keys(links)) {
+		l := links[linkName]
+		if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" || !readsLink(svc, l) {
 			continue
 		}
-		dbEnv := cmp.Or(l.GetMeetsEnvironment(), row.Scope)
+		dbEnv := cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope)
 		db, err := tx.GetResource(ctx, string(serviceKind), dbEnv, l.GetService())
 		if err != nil {
 			continue
@@ -447,21 +447,37 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 			continue
 		}
 		var far *scheduler.Beside
-		if dbEnv != row.Scope && l.GetReplicaServer() == "" {
-			if far, err = e.farFrom(ctx, tx, &db, &l, on, names); err != nil {
+		if dbEnv != it.ref.Scope {
+			if far, err = e.farFrom(ctx, tx, &db, l, on, names); err != nil {
 				return nil, nil, err
 			}
+		} else if e.meshAddress != nil && len(on) == 1 && e.meshAddress(on[0], dbEnv, db.Name) == "" {
+			// Within one environment the mesh answers the database's private name
+			// only where its server reports it serving on the environment's bridge:
+			// one on networks of its own, or deployed before the private network,
+			// has no answer elsewhere (the review's L7).
+			far = &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0])}
 		}
 		for k := range fleet {
 			s := fleet[k].ID
 			if slices.Contains(on, s) {
 				continue
 			}
-			if far != nil {
+			why := far
+			if why == nil && dbEnv != it.ref.Scope {
+				// A port path needs both agents to keep it (ADR 0134).
+				for _, server := range []string{on[0], s} {
+					if !e.keepsPaths(server) {
+						why = &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0]), OldAgent: cmp.Or(names[server], server)}
+						break
+					}
+				}
+			}
+			if why != nil {
 				if beside == nil {
 					beside = map[string]scheduler.Beside{}
 				}
-				beside[s] = *far
+				beside[s] = *why
 				continue
 			}
 			for _, d := range on {
@@ -478,13 +494,66 @@ func (e *Engine) noPathTo(ctx context.Context, tx *store.Tx, it item, fleet []sc
 	return noPath, beside, nil
 }
 
+// proposedLinksKey keys the links a change's edits make, change or delete.
+type proposedLinksKey struct{}
+
+// withProposedLinks has ctx carry the links edits make, change or delete, so the
+// scheduler, placing a service before the change's items are all read, sees them
+// (the review's decision 29).
+func withProposedLinks(ctx context.Context, edits []Edit) context.Context {
+	var out map[resource.Ref]*resourcev1.Link
+	for i := range edits {
+		ed := &edits[i]
+		if ed.Ref.Kind != linkKind {
+			continue
+		}
+		if out == nil {
+			out = map[resource.Ref]*resourcev1.Link{}
+		}
+		l, _ := ed.Spec.(*resourcev1.Link)
+		out[ed.Ref] = l
+	}
+	if out == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, proposedLinksKey{}, out)
+}
+
+// proposedLinks are an environment's links as the change proposes them: what's
+// stored, with what its edits make, change or delete.
+func (e *Engine) proposedLinks(ctx context.Context, tx *store.Tx, env string) (map[string]*resourcev1.Link, error) {
+	rows, err := tx.ListResources(ctx, env, string(linkKind))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*resourcev1.Link{}
+	for i := range rows {
+		l := &resourcev1.Link{}
+		if rows[i].Spec != nil && proto.Unmarshal(rows[i].Spec, l) == nil {
+			out[rows[i].Name] = l
+		}
+	}
+	proposed, _ := ctx.Value(proposedLinksKey{}).(map[resource.Ref]*resourcev1.Link)
+	for ref, l := range proposed {
+		if ref.Scope != env {
+			continue
+		}
+		if l == nil {
+			delete(out, ref.Name)
+		} else {
+			out[ref.Name] = l
+		}
+	}
+	return out, nil
+}
+
 // farFrom says why a database in another environment can't be reached from
 // another server than its own, or nil where it can: the private network carries
 // PostgreSQL alone so far, at the address its spec pins, or that its server
 // reports it serving at, which the plan that parts them pins (ADR 0134).
 func (e *Engine) farFrom(ctx context.Context, tx *store.Tx, db *store.Resource, l *resourcev1.Link, on []string, names map[string]string) (*scheduler.Beside, error) {
 	if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
-		return &scheduler.Beside{Database: db.Name, Engine: engineName(l.GetEngine())}, nil
+		return &scheduler.Beside{Database: db.Name, Engine: engineName(l.GetEngine()), Server: cmp.Or(names[on[0]], on[0])}, nil
 	}
 	if len(on) != 1 || db.Spec == nil {
 		return &scheduler.Beside{Database: db.Name, Server: cmp.Or(names[on[0]], on[0])}, nil
@@ -779,6 +848,13 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 		it := &items[i]
 		if it.apart != nil {
 			note, err := e.apartNote(ctx, it)
+			if err != nil {
+				return nil, err
+			}
+			notes = append(notes, note)
+		}
+		if it.together != nil {
+			note, err := e.togetherNote(ctx, it)
 			if err != nil {
 				return nil, err
 			}

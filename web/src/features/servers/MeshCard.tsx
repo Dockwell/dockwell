@@ -31,11 +31,17 @@ import {
 } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type CSSProperties, useId, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { type CSSProperties, type ReactNode, useId, useState } from "react";
 
+import { environmentOf } from "../apps/app";
+import { useServices } from "../apps/useServices";
+import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { RefLink } from "../shell/RefLink";
+
+import { UpgradeAgentTextLink } from "./AgentUpdate";
 
 import { MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
 import { type MeshPair, meshPairs, needsAttention, onFallback } from "./meshPairs";
@@ -796,11 +802,14 @@ export function MeshSettings({
 
 /**
  * The port paths the private network opens for links whose database runs on another server (ADR 0134): which app,
- * in which environment, on which server, reaches which database on which port, with its readers' state. Each path
- * shows once, from its app's server.
+ * in which project and environment, on which server, reaches which database on which port, with its readers' state,
+ * and a problem's action from the ADR's table beside it (the review's L6). Each path shows once, from its app's server.
  */
 function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
   const { t, i18n } = useLingui();
+  const may = useMay();
+  const services = useServices().data;
+  const { changeRun, restart } = useWorkloadControls();
   const paths = new Map<string, ServerMeshPortPath>();
   for (const server of servers) {
     for (const p of server.portPaths) paths.set(`${p.appEnvironment}/${p.app}/${p.link}/${p.appServerId}`, p);
@@ -829,6 +838,50 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
             : t`Not checked yet`;
     }
   };
+  // What fixes a path's problem, one step away. A path with no working way between its servers is this card's own
+  // pairs above, so it has none of its own.
+  const action = (p: ServerMeshPortPath): ReactNode => {
+    const { database } = p;
+    const db = services?.find((s) => s.id === p.databaseId);
+    const where = db ? { environment: environmentOf(db) } : undefined;
+    switch (p.problem) {
+      case LinkReachProblem.NOT_ANSWERED: {
+        const resource = db?.resource;
+        if (!db || !resource) return null;
+        return (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => changeRun(resource, db.revision, true)}
+            {...may(ChangeService.method.proposeChange, where).off}
+          >
+            <Trans>Start {database}</Trans>
+          </Button>
+        );
+      }
+      case LinkReachProblem.REFUSED:
+        return p.databaseId ? (
+          <Link to="/apps/$serviceId/logs" params={{ serviceId: p.databaseId }}>
+            <Trans>Open {database}'s logs</Trans>
+          </Link>
+        ) : null;
+      case LinkReachProblem.ADDRESS_TAKEN:
+        return p.databaseId ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => restart(p.databaseId, undefined, t`Redeploy ${database}`)}
+            {...may(ChangeService.method.restartService, where).off}
+          >
+            <Trans>Redeploy {database}</Trans>
+          </Button>
+        ) : null;
+      case LinkReachProblem.AGENT_OUTDATED:
+        return <UpgradeAgentTextLink serverId={`${p.appServerId},${p.databaseServerId}`} />;
+      default:
+        return null;
+    }
+  };
   return (
     <details className="mesh-more" open>
       <summary>
@@ -837,7 +890,8 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
       </summary>
       <ul>
         {[...paths.values()].map((p) => {
-          const { app, appProject, database, databaseProject, port } = p;
+          const { app, appProject, appEnvironment, database, databaseProject, databaseEnvironment, port } = p;
+          const fix = action(p);
           const appServer = (
             <RefLink kind="server" id={p.appServerId} look="plain">
               {p.appServer}
@@ -853,10 +907,11 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
               {/* A sentence, so its server links stay in its line on a phone. */}
               <p className="mesh-port-path">
                 <Trans>
-                  {app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port{" "}
-                  {port}
+                  {app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} /{" "}
+                  {databaseEnvironment} on {databaseServer}, port {port}
                 </Trans>{" "}
                 · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
+                {fix ? <> {fix}</> : null}
               </p>
             </li>
           );

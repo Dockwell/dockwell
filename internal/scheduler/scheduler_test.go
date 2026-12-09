@@ -329,3 +329,48 @@ func TestNoPrivatePathTakesNoReplica(t *testing.T) {
 		t.Errorf("Place chose %+v, %v", res, err)
 	}
 }
+
+// A reader kept beside its database says why, and each refusal gives its own fix,
+// never more servers, which don't help (ADR 0134, the review's H4 and L5): a
+// database only its own server reaches keeps the reader there, one whose address
+// isn't known yet asks for a minute, and an agent that can't keep a port path asks
+// for its update. The refusal says it's one of these, so a drain words its own.
+func TestAReaderBesideItsDatabaseSaysWhyAndItsOwnFix(t *testing.T) {
+	fleet := []scheduler.Server{srv("srv_A", 0.1, 0.1), srv("srv_B", 1, 1)}
+	for _, c := range []struct {
+		name   string
+		beside scheduler.Beside
+		why    string
+		code   string
+		fix    string
+	}{
+		{
+			"engine",
+			scheduler.Beside{Database: "db", Engine: "MySQL", Server: "srv_A"},
+			"away from db, a MySQL in another environment, which only its own server reaches", scheduler.CodeBeside, "Keep web on srv_A",
+		},
+		{
+			"unknown",
+			scheduler.Beside{Database: "db", Server: "srv_A"},
+			"away from db, whose address srv_A hasn't reported yet", scheduler.CodeBesideUnknown, "Try again in a minute, or open the private network to repair its paths",
+		},
+		{
+			"old_agent",
+			scheduler.Beside{Database: "db", Server: "srv_A", OldAgent: "srv_B"},
+			"away from db, and the agent on srv_B can't keep a port path", scheduler.CodeOldAgent, "Update the agent on srv_B",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ask := scheduler.Ask{Service: "web", Replicas: 2, Current: []string{"srv_A"}, Beside: map[string]scheduler.Beside{"srv_B": c.beside}}
+			got := scheduler.Judge(ask, fleet)
+			if got[1].Eligible || got[1].Why != c.why || got[1].WhyCode != c.code {
+				t.Errorf("srv_B: %+v", got[1])
+			}
+			_, err := scheduler.Place(ask, fleet)
+			var r *scheduler.Refusal
+			if !errors.As(err, &r) || !r.Beside || r.NoPath || !strings.HasSuffix(r.Message, ". "+c.fix) {
+				t.Errorf("the refusal: %v", err)
+			}
+		})
+	}
+}

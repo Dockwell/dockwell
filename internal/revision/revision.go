@@ -168,6 +168,9 @@ type Engine struct {
 	// meshAddress is a service's address on its environment's bridge on a server,
 	// as that server's agent reports it serving there, or "" (ADR 0134).
 	meshAddress func(server, env, service string) string
+	// keepsPortPaths says a server's agent keeps port paths (Hello.port_paths, ADR
+	// 0134); nil reads as every agent does.
+	keepsPortPaths func(server string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -1181,6 +1184,9 @@ type item struct {
 	// it: a reader the change puts on a server its database doesn't run on (ADR
 	// 0134).
 	apart *linkApart
+	// together says why a link network joins the change: a reader it puts beside
+	// its database (ADR 0134).
+	together *linkTogether
 	// networksOn are, for a service that names a network not placed on each of its
 	// servers, the networks it joins on each: a link network stays on its
 	// database's server (ADR 0134). Nil joins every one everywhere.
@@ -2325,6 +2331,7 @@ func othersThan(edits []Edit, i int) []resource.Ref {
 // it, gives new resources their IDs, and checks the edits as a whole. With
 // rotate, an edit that sets a secret's value rotates it.
 func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
+	ctx = withProposedLinks(ctx, edits)
 	// Where the scheduler needs to know what a service keeps on its servers and
 	// nobody has read it, it's read here, outside the transaction, through those
 	// servers, and the items are read again (ADR 0118).
@@ -2510,6 +2517,9 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 			return err
 		}
 		if items, err = e.withLinksApart(ctx, tx, items, seen); err != nil {
+			return err
+		}
+		if items, err = e.withLinksTogether(ctx, tx, items, seen); err != nil {
 			return err
 		}
 		if items, err = e.withRoutesSigningIn(ctx, tx, items, seen); err != nil {
@@ -7867,6 +7877,16 @@ func (e *Engine) SetMeshPeerPath(path func(string, string) bool) { e.meshPeerPat
 // SetMeshAddress has the engine read where a database serves on its server's
 // bridge, to pin it as a link across environments first parts from it (ADR 0134).
 func (e *Engine) SetMeshAddress(fn func(server, env, service string) string) { e.meshAddress = fn }
+
+// SetPortPathSupport has the engine ask whether a server's agent keeps port paths,
+// so it places no reader of a link across servers where a path can't be kept
+// (ADR 0134).
+func (e *Engine) SetPortPathSupport(fn func(server string) bool) { e.keepsPortPaths = fn }
+
+// keepsPaths says a server's agent keeps port paths.
+func (e *Engine) keepsPaths(server string) bool {
+	return e.keepsPortPaths == nil || e.keepsPortPaths(server)
+}
 
 // OnBackup says what hears of each backup a step takes, for the record of backups.
 func (e *Engine) OnBackup(fn func(context.Context, BackupStep)) { e.onBackup = fn }

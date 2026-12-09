@@ -199,6 +199,34 @@ func TestPortBookKeepsANewerRemoval(t *testing.T) {
 	}
 }
 
+// A reader an event adds while a full read runs stays: the read, begun before it,
+// didn't see it (the review's L1).
+func TestPortBookKeepsANewerAddition(t *testing.T) {
+	var book portBook
+	a := reader("c1", "10.112.0.10", "veth1", "02:00:00:00:00:10")
+	b := reader("c2", "10.112.0.11", "veth2", "02:00:00:00:00:11")
+	book.add(a)
+	from := book.seq
+	// A full read begins, an event adds a second reader, then the read, which
+	// saw only the first, finishes.
+	book.add(b)
+	book.take([]string{appBridge}, []portMember{a}, map[string][]netip.Addr{appBridge: {a.addr}}, from)
+	if _, ok := book.members[b.key()]; !ok {
+		t.Fatal("a full read took out a reader an event newer than it added")
+	}
+	if _, ok := book.members[a.key()]; !ok {
+		t.Fatal("a full read lost the reader it saw")
+	}
+	// A read begun after the event, which no longer sees it, takes it out.
+	book.take([]string{appBridge}, []portMember{a}, nil, book.seq)
+	if _, ok := book.members[b.key()]; ok {
+		t.Fatal("a read begun after the addition kept a reader it didn't see")
+	}
+	if len(book.added) != 0 {
+		t.Errorf("additions a read has seen past stay on the book: %v", book.added)
+	}
+}
+
 func TestPortStateKeepsSince(t *testing.T) {
 	var book portBook
 	now := time.Unix(1000, 0)

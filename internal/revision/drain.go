@@ -178,7 +178,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 		return nil, nil, err
 	}
 	var stays, stuck, pinned []string
-	noPath := false
+	noPath, beside := false, false
 	for _, id := range servers {
 		placed, err := tx.ListPlaced(ctx, id)
 		if err != nil {
@@ -218,6 +218,7 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 				}
 				stuck = append(stuck, fmt.Sprintf("%s, as no other server may take it: %s", ref.Name, r.Message))
 				noPath = noPath || r.NoPath
+				beside = beside || r.Beside
 				continue
 			}
 			edits = append(edits, Edit{Ref: ref, Spec: it.current, Base: it.base, Leaving: leaving})
@@ -229,9 +230,13 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 	}
 	if len(stuck) > 0 {
 		reason := "drain_stuck"
-		if noPath {
+		switch {
+		case noPath:
 			// Its fix is the private network's, not another server (ADR 0134).
 			reason = "drain_no_path"
+		case beside:
+			// It stays beside a database only its own server reaches (ADR 0134).
+			reason = "drain_beside"
 		}
 		notes = append(notes, Note{Reason: reason, Message: fmt.Sprintf("Left on %s: %s", where, strings.Join(stuck, "; "))})
 	}

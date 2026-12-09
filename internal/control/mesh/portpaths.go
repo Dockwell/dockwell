@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -99,11 +100,31 @@ func (m *Manager) collectPortPaths(_ context.Context, s *snapshot, readErr error
 		return nil
 	}
 	links := s.portLinks
-	s.portPaths = m.databaseEndFirst(linkpaths.Paths(links, s.networks))
+	s.portPaths = m.databaseEndFirst(m.keptByBoth(linkpaths.Paths(links, s.networks)))
 	m.mu.Lock()
 	m.lastPortLinks = links
 	m.mu.Unlock()
 	return nil
+}
+
+// keptByBoth are the paths whose two agents keep port paths: one an agent can't
+// keep goes to neither end (the review's H4).
+func (m *Manager) keptByBoth(paths map[string][]*agentv1.MeshPortPath) map[string][]*agentv1.MeshPortPath {
+	m.mu.Lock()
+	supports := m.portSupport
+	m.mu.Unlock()
+	if supports == nil {
+		return paths
+	}
+	out := map[string][]*agentv1.MeshPortPath{}
+	for server, list := range paths {
+		for _, p := range list {
+			if supports(p.GetAppServer()) && supports(p.GetDatabaseServer()) {
+				out[server] = append(out[server], p)
+			}
+		}
+	}
+	return out
 }
 
 // databaseEndFirst holds each path back from its app's server until the
@@ -114,17 +135,24 @@ func (m *Manager) collectPortPaths(_ context.Context, s *snapshot, readErr error
 func (m *Manager) databaseEndFirst(paths map[string][]*agentv1.MeshPortPath) map[string][]*agentv1.MeshPortPath {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// The same path, whole: a new pin or app subnet is another path, which the
+	// database's end holds first (the review's L3).
 	holds := func(d *agentv1.MeshDesired, p *agentv1.MeshPortPath) bool {
-		return slices.ContainsFunc(d.GetPortPaths(), func(q *agentv1.MeshPortPath) bool {
-			return q.GetKey() == p.GetKey() && q.GetAppServer() == p.GetAppServer()
-		})
+		return slices.ContainsFunc(d.GetPortPaths(), func(q *agentv1.MeshPortPath) bool { return proto.Equal(q, p) })
+	}
+	// What the app's agent reports holding counts too, as after the control
+	// plane restarts, before the database's agent is heard (the review's M1).
+	reported := func(server string, p *agentv1.MeshPortPath) bool {
+		return slices.ContainsFunc(m.reports[server].GetPortPaths(), func(st *agentv1.MeshPortPathState) bool { return st.GetKey() == p.GetKey() })
 	}
 	out := map[string][]*agentv1.MeshPortPath{}
 	for server, list := range paths {
 		for _, p := range list {
 			if p.GetAppServer() == server {
 				db, app := m.streams[p.GetDatabaseServer()], m.streams[server]
-				if (db == nil || !holds(db.applied, p)) && (app == nil || !holds(app.last, p) && !holds(app.applied, p)) {
+				fresh := app == nil || app.last == nil
+				held := db != nil && holds(db.applied, p) || app != nil && (holds(app.last, p) || holds(app.applied, p)) || fresh && reported(server, p)
+				if !held {
 					continue
 				}
 			}
@@ -254,6 +282,7 @@ func (m *Manager) portPathStatus(s *snapshot, server string) []*v1.ServerMeshPor
 				AppServerId: app, AppServer: s.server(app).GetName(),
 				Database: l.DatabaseService, DatabaseProject: dbName.project, DatabaseEnvironment: dbName.environment,
 				DatabaseServerId: db, DatabaseServer: s.server(db).GetName(), Port: l.Port, Link: l.Name,
+				AppId: firstOr(l.ReaderIDs), DatabaseId: l.DatabaseID,
 			}
 			if r, ok := reach[l.Key+"\x00"+app]; ok {
 				row.Readers, row.RttMicros, row.Problem = r.Readers, r.RTTMicros, r.Problem

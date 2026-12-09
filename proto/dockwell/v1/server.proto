@@ -1535,6 +1535,10 @@ message ServerMeshPortPath {
   LinkReachProblem problem = 14;
   // The link, by name, in the app's environment.
   string link = 15;
+  // The app's service and the database's, by ID, for the row's links and
+  // actions: Start, Open logs and Redeploy act on the database.
+  string app_id = 16;
+  string database_id = 17;
 }
 
 // ServerMeshPeer describes a peer handshake, transfer and observed problem.

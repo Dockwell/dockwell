@@ -296,6 +296,17 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 				req := &docker.CreateRequest{HostConfig: docker.HostConfig{NetworkMode: strings.TrimPrefix(line, "dns ")}}
 				err := m.ConfigureDNS(ctx, req)
 				say("dns %s %v", strings.Join(req.HostConfig.DNS, ","), err)
+			case strings.HasPrefix(line, "reach "):
+				// The step's check from a reader just started (ADR 0134, step 5).
+				fields := strings.Fields(line)
+				within, err := time.ParseDuration(fields[len(fields)-1])
+				if len(fields) != 3 || err != nil {
+					say("reach %q %v", line, err)
+					continue
+				}
+				container := fields[1]
+				portPathReach = within
+				say("reach %v", m.CheckPortPaths(ctx, []string{"env_APP/db"}, container))
 			case line == "check":
 				m.checkPorts(ctx)
 				m.mu.Lock()
@@ -475,13 +486,22 @@ func (f *bindingFixture) removeContainer(role, server string) {
 	f.run("ip", "netns", "delete", f.ns[role])
 }
 
+// The agent's own rules, as it ships and loads them, keep a port path to its
+// readers, with br_netfilter sending bridged frames through the IP hooks and
+// without (the review's M4).
 func TestMeshPortPathKeepsToReadersOnRealKernel(t *testing.T) {
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
 		t.Skip("creating network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and root")
 	}
+	for _, mode := range bridgeNetfilterModes(t) {
+		t.Run(mode.name, func(t *testing.T) { checkPortPathKeepsToReaders(t, mode.value) })
+	}
+}
+
+func checkPortPathKeepsToReaders(t *testing.T, bridgeNF string) {
 	appNet, otherNet, dataNet := fakeID("app"), fakeID("oth"), fakeID("dat")
 	names := bindingBridges{"br-" + appNet[:12], "br-" + otherNet[:12], "br-" + dataNet[:12]}
-	f := newBindingFixtureOf(t, "", "pp", names)
+	f := newBindingFixtureOf(t, bridgeNF, "pp", names)
 	f.nft("b", fmt.Sprintf(`table inet port_path_count {
 counter host {}
 counter stale {}
@@ -569,6 +589,14 @@ iifname "dockwell-mesh" ip saddr %s tcp sport %d counter name stale
 			states = agentB.states(t)
 			if len(states) != 1 || !states[0].GetBound() {
 				t.Fatalf("the database's end reports %v", states)
+			}
+		}},
+		{"a_new_reader_reaches_the_database_before_its_step_ends", func(t *testing.T) {
+			if got := agentA.ask(t, "reach "+readerCon.id+" 10s"); got != "reach <nil>" {
+				t.Fatalf("the step's check from the reader: %s", got)
+			}
+			if got := agentA.ask(t, "reach "+fakeID("int")+" 2s"); !strings.Contains(got, "the agent didn't find it on its link db's network within 2 s") {
+				t.Fatalf("the step's check from a container that doesn't read the link: %s", got)
 			}
 		}},
 		{"a_non-reader_neither_resolves_nor_connects", func(t *testing.T) {
@@ -698,6 +726,10 @@ iifname "dockwell-mesh" ip saddr %s tcp sport %d counter name stale
 				time.Sleep(200 * time.Millisecond)
 			}
 			refused(t, "reader3", db, "")
+			// A reader started now fails its step: the database doesn't answer.
+			if got := agentA.ask(t, "reach "+fakeID("rd3")+" 3s"); !strings.Contains(got, "shared-db didn't answer its link db within 3 s, so the change rolls back") {
+				t.Fatalf("the step's check with the address taken: %s", got)
+			}
 			eb.leave(other.id)
 			eb.join(dbCon)
 			connects(t, "reader3", 10*time.Second)

@@ -48,6 +48,9 @@ type Docker struct {
 	// MeshPortPaths waits until the private network holds each of the port paths
 	// named, by key, at both ends, or says why not (ADR 0134).
 	MeshPortPaths func(context.Context, []string) error
+	// MeshPortCheck checks each port path named, by key, from a container just
+	// started, as its app reaches its database, for up to 30 s (ADR 0134, step 5).
+	MeshPortCheck func(ctx context.Context, keys []string, container string) error
 	// RunStateDir holds run-control records by immutable Engine ID.
 	RunStateDir string
 	runStates   sync.Map
@@ -133,6 +136,9 @@ type Docker struct {
 	// soaked holds the containers a rollout has held to Soak, for Healthy, which
 	// then has no need to again.
 	soaked sync.Map
+	// portChecks holds the port paths each container made reads, by its ID, for
+	// the check once it passes its own (ADR 0134, step 5).
+	portChecks sync.Map
 	// joining is held from checking the names a container takes on networks others
 	// share until it is on them, so two changes applying at once can't both find a
 	// name free and both take it.
@@ -2355,6 +2361,24 @@ func (d *Docker) Healthy(ctx context.Context, t Target) error {
 	return nil
 }
 
+// reachesItsLinks checks that a container just made, which reads a database on
+// another server, reaches it over each of its links, once it passes its own check:
+// one that doesn't within 30 s fails its step, and the change rolls back (ADR 0134,
+// step 5). Rules loaded at both ends aren't reach: the database may be stopped, or
+// the pair of servers not passing traffic.
+func (d *Docker) reachesItsLinks(ctx context.Context, t Target, i *instance) error {
+	keys, ok := d.portChecks.LoadAndDelete(i.ID)
+	if !ok || d.MeshPortCheck == nil {
+		return nil
+	}
+	resource.Stage(ctx, resource.PhaseChecking, "Checking that "+t.Service+" reaches its database")
+	if err := d.MeshPortCheck(ctx, keys.([]string), i.ID); err != nil {
+		return resource.Plainly(fmt.Sprintf("%s doesn't reach its database: %s", t.Service, err.Error()),
+			fmt.Errorf("%s doesn't reach its database: %w", i.name(), err))
+	}
+	return nil
+}
+
 // healthWait is how long a container gets to pass its check, as it was made:
 // HealthWait, or what its check takes to give up, if that is longer.
 func (d *Docker) healthWait(c *docker.Container) time.Duration {
@@ -2382,6 +2406,7 @@ func (d *Docker) healthWait(c *docker.Container) time.Duration {
 // what a log is.
 func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak time.Duration) error {
 	wait := d.healthWait(i.Container) + soak
+	outer := ctx
 	ctx, cancel := context.WithTimeoutCause(ctx, wait, errWaited)
 	defer cancel()
 	name := i.name()
@@ -2525,7 +2550,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 			}
 		}
 		if !holdingSince.IsZero() && passes >= needPasses && time.Since(holdingSince) >= soak {
-			return nil
+			return d.reachesItsLinks(outer, t, i)
 		}
 		select {
 		case <-ctx.Done():

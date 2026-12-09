@@ -64,18 +64,18 @@ export const flow: Flow = {
           bytes(9, "public_ipv4"),
           number(680, 1200),
         ]);
-      // blog in shop reads shared-db in data: from the primary, checked at 0.8 ms, and
-      // from a third server with no working path to it.
+      // blog in shop / production reads shared-db in data / production: from the
+      // primary, checked at 0.8 ms, and from a third server with no working path to it.
       const portPath = (server: string, serverName: string, rtt: number, problem: number) =>
         Buffer.concat([
           bytes(1, "blog"),
           bytes(2, "shop"),
-          bytes(3, "env_paths_shop"),
+          bytes(3, "production"),
           bytes(4, server),
           bytes(5, serverName),
           bytes(6, "shared-db"),
           bytes(7, "data"),
-          bytes(8, "env_paths_data"),
+          bytes(8, "production"),
           bytes(9, second.id),
           bytes(10, "vps-2"),
           number(11, 5432),
@@ -131,7 +131,10 @@ export const flow: Flow = {
           }
           const reached = rows.filter({ hasText: `on ${appServer} reaches` });
           const text = (await reached.textContent())?.replace(/\s+/g, " ").trim();
-          if (text !== `blog in shop on ${appServer} reaches shared-db in data on vps-2, port 5432 · 0.8 ms`) {
+          if (
+            text !==
+            `blog in shop / production on ${appServer} reaches shared-db in data / production on vps-2, port 5432 · 0.8 ms`
+          ) {
             throw new Error(`a checked database path reads "${text}"`);
           }
           await rows.filter({ hasText: "on vps-3 reaches" }).getByText("No working path", { exact: true }).waitFor();
@@ -155,7 +158,9 @@ export const flow: Flow = {
             const card = page.locator("details", { has: page.getByText("数据库路径", { exact: true }) });
             await card
               .getByRole("listitem")
-              .filter({ hasText: `${appServer} 上 shop 中的 blog 连接 vps-2 上 data 中的 shared-db，端口 5432` })
+              .filter({
+                hasText: `${appServer} 上 shop / production 中的 blog 连接 vps-2 上 data / production 中的 shared-db，端口 5432`,
+              })
               .waitFor({ timeout: 20_000 });
             await card.getByText("没有可用的路径", { exact: true }).waitFor();
             const edge = await pastTheEdge(page);

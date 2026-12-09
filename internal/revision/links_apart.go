@@ -40,7 +40,10 @@ type linkApart struct {
 
 // withLinksApart adds, for each service the change places on a server that a
 // database it reads through a link doesn't run on, the link and its values with
-// the database's private name.
+// the database's private name. It reads the links and values as the change leaves
+// them, so a link the change makes, as an install does, is seen too. A link
+// across environments whose values hold something the private name can't stand
+// in for is refused: its reader there would reach nothing.
 func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item, named map[resource.Ref]bool) ([]item, error) {
 	n := len(items)
 	for i := range n {
@@ -53,25 +56,17 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 		if len(added) == 0 {
 			continue
 		}
-		rows, err := tx.ListResources(ctx, it.ref.Scope, string(linkKind))
+		links, err := e.linksAfter(ctx, tx, items, it.ref.Scope)
 		if err != nil {
 			return items, err
 		}
-		for k := range rows {
-			row := &rows[k]
-			ref := resource.Ref{Kind: linkKind, Scope: row.Scope, Name: row.Name}
-			if row.Spec == nil || named[ref] {
-				continue
-			}
-			l := &resourcev1.Link{}
-			if err := proto.Unmarshal(row.Spec, l); err != nil {
-				return items, err
-			}
+		for _, linkName := range slices.Sorted(maps.Keys(links)) {
+			l := links[linkName]
 			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetPrivateName() != "" ||
 				l.GetReplicaServer() != "" || !readsLink(svc, l) {
 				continue
 			}
-			db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), row.Scope), Name: l.GetService()}
+			db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
 			on, err := e.runsOn(ctx, tx, items, db)
 			if err != nil {
 				return items, err
@@ -80,56 +75,161 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 			if len(on) == 0 || len(apart) == 0 {
 				continue
 			}
-			ok, err := holdsNeedsName(ctx, tx, row, l, db)
+			edits, why, err := e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
 			if err != nil {
 				return items, err
 			}
-			if !ok {
-				continue
+			if why != "" {
+				if db.Scope == it.ref.Scope {
+					continue // within one environment, a value a person set stands
+				}
+				names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
+				if err != nil {
+					return items, err
+				}
+				return items, fault.New(ErrInvalid, "%s on %s couldn't reach %s: its link %s %s, which only %s answers. Keep %s on %s, or connect it again from its page",
+					it.ref.Name, human.List(namesOf(names, apart)), db.Name, linkName, why, human.List(namesOf(names, on)), it.ref.Name, human.List(namesOf(names, on)))
 			}
-			edits, _, err := repointLinks(ctx, tx, rows[k:k+1], db, "", "", 0, "", e.decode)
-			if err != nil {
-				return items, err
-			}
-			if db.Scope != row.Scope {
+			if db.Scope != it.ref.Scope {
 				// Across environments, through a port path: the database pinned
 				// where it serves, and the link network on its server answering to
 				// the private name too.
-				more, err := e.acrossApart(ctx, tx, items, it.ref.Name, row, l, db, on, apart, privateNameOf(edits))
+				more, err := e.acrossApart(ctx, tx, items, it.ref.Name, it.ref.Scope, linkName, l, db, on, apart, privateNameOf(edits))
 				if err != nil {
 					return items, err
 				}
 				edits = append(edits, more...)
 			}
-			for j := range edits {
-				ed := &edits[j]
-				if named[ed.Ref] {
-					continue
+			if items, err = e.withEdits(ctx, tx, items, named, edits, func(x *item) {
+				if x.ref.Kind == linkKind {
+					x.apart = &linkApart{app: it.ref.Name, database: db.Name, name: privateNameOf(edits), servers: apart}
 				}
-				x, err := e.load(ctx, tx, ed.Ref)
-				if err != nil {
-					return items, err
-				}
-				x.spec = ed.Spec
-				if x.encoded, err = resource.Encode(x.spec); err != nil {
-					return items, err
-				}
-				if x.servers, err = e.place(ctx, tx, x, nil); err != nil {
-					return items, err
-				}
-				if ed.Ref.Kind == linkKind {
-					name := ""
-					if next, ok := ed.Spec.(*resourcev1.Link); ok {
-						name = next.GetPrivateName()
-					}
-					x.apart = &linkApart{app: it.ref.Name, database: db.Name, name: name, servers: apart}
-				}
-				named[ed.Ref] = true
-				items = append(items, x)
+			}); err != nil {
+				return items, err
 			}
+			it = &items[i]
 		}
 	}
 	return items, nil
+}
+
+// withEdits puts edits the engine makes for a change into it: an item the change
+// has already takes the edit's spec, and any other joins it. each sees each item.
+func (e *Engine) withEdits(ctx context.Context, tx *store.Tx, items []item, named map[resource.Ref]bool, edits []Edit, each func(*item)) ([]item, error) {
+	for j := range edits {
+		ed := &edits[j]
+		if k := slices.IndexFunc(items, func(o item) bool { return o.ref == ed.Ref }); k >= 0 {
+			x := &items[k]
+			x.spec = ed.Spec
+			var err error
+			if x.encoded, err = resource.Encode(x.spec); err != nil {
+				return items, err
+			}
+			each(x)
+			continue
+		}
+		x, err := e.load(ctx, tx, ed.Ref)
+		if err != nil {
+			return items, err
+		}
+		x.spec = ed.Spec
+		if x.encoded, err = resource.Encode(x.spec); err != nil {
+			return items, err
+		}
+		if x.servers, err = e.place(ctx, tx, x, ed.Servers); err != nil {
+			return items, err
+		}
+		each(&x)
+		named[ed.Ref] = true
+		items = append(items, x)
+	}
+	return items, nil
+}
+
+// apartEdits are the edits that give link l, of env, its database's private name,
+// as the change leaves it: the link, and each variable it sets that holds the
+// database's service name, or the link network's alias, as a host, followed into
+// the variables a URL it sets is made from. why says what stands in the way
+// instead, as words after "its link db": a value that holds something else, or a
+// URL that isn't made from its parts.
+func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env, linkName string, l *resourcev1.Link, db resource.Ref) ([]Edit, string, error) {
+	var private privateNames
+	name, err := private.of(ctx, tx, db, env)
+	if err != nil {
+		return nil, "", err
+	}
+	var hosts []string
+	for _, set := range l.GetSets() {
+		switch set.GetPart() {
+		case resourcev1.LinkPart_LINK_PART_HOST, resourcev1.LinkPart_LINK_PART_ADDRESS:
+			hosts = append(hosts, set.GetName())
+		case resourcev1.LinkPart_LINK_PART_URL:
+			url, err := e.valueAfter(ctx, tx, items, env, set.GetName())
+			if err != nil {
+				return nil, "", err
+			}
+			valued, _ := url.(interface{ GetFrom() *resourcev1.ValueFrom })
+			var template *resourcev1.ValueTemplate
+			if valued != nil {
+				template = valued.GetFrom().GetTemplate()
+			}
+			if template == nil {
+				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), nil
+			}
+			for _, part := range template.GetNames() {
+				if !part.GetSecret() && !slices.Contains(hosts, part.GetName()) {
+					hosts = append(hosts, part.GetName())
+				}
+			}
+		default:
+		}
+	}
+	var edits []Edit
+	took := false
+	for _, v := range hosts {
+		ref := resource.Ref{Kind: variable.VariableKind, Scope: env, Name: v}
+		spec, err := e.specAfter(ctx, tx, items, ref)
+		if err != nil {
+			return nil, "", err
+		}
+		value, ok := spec.(*resourcev1.Variable)
+		if !ok || value.GetFrom() != nil {
+			continue // a secret, or a value made from others: not a host
+		}
+		host, rest := splitHostPort(value.GetValue())
+		switch host {
+		case name:
+		case db.Name, linkName + "-link":
+			next := proto.CloneOf(value)
+			next.Value = name + rest
+			edits = append(edits, Edit{Ref: ref, Spec: next, Base: e.baseOf(ctx, tx, items, ref)})
+			took = true
+		default:
+			if l.GetSets() != nil && slices.ContainsFunc(l.GetSets(), func(s *resourcev1.LinkSet) bool {
+				return s.GetName() == v && (s.GetPart() == resourcev1.LinkPart_LINK_PART_HOST || s.GetPart() == resourcev1.LinkPart_LINK_PART_ADDRESS)
+			}) || isAddress(host) {
+				return nil, fmt.Sprintf("holds %s in %s", value.GetValue(), v), nil
+			}
+		}
+	}
+	if !took {
+		return nil, "", nil
+	}
+	next := proto.CloneOf(l)
+	next.PrivateName = name
+	linkRef := resource.Ref{Kind: linkKind, Scope: env, Name: linkName}
+	return append(edits, Edit{Ref: linkRef, Spec: next, Base: e.baseOf(ctx, tx, items, linkRef)}), "", nil
+}
+
+// baseOf is the revision an edit of ref builds on: its item's, or the latest.
+func (e *Engine) baseOf(ctx context.Context, tx *store.Tx, items []item, ref resource.Ref) int {
+	if k := slices.IndexFunc(items, func(o item) bool { return o.ref == ref }); k >= 0 {
+		return items[k].base
+	}
+	if r, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name); err == nil {
+		return r.Revision
+	}
+	return 0
 }
 
 // runsOn is where a service runs once the change applies: where the change places
@@ -148,35 +248,6 @@ func (e *Engine) runsOn(ctx context.Context, tx *store.Tx, items []item, ref res
 		return nil, err
 	}
 	return tx.Placement(ctx, r.ID, r.Revision)
-}
-
-// holdsNeedsName says every endpoint a link sets holds its database's service name,
-// or the link network's alias for it, as a link made on one server does: what
-// takes the private name. A link whose values hold anything else is left as it is.
-func holdsNeedsName(ctx context.Context, tx *store.Tx, row *store.Resource, l *resourcev1.Link, db resource.Ref) (bool, error) {
-	held := false
-	for _, set := range l.GetSets() {
-		if p := set.GetPart(); p != resourcev1.LinkPart_LINK_PART_HOST && p != resourcev1.LinkPart_LINK_PART_ADDRESS {
-			continue
-		}
-		r, err := tx.GetResource(ctx, string(variable.VariableKind), row.Scope, set.GetName())
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			return false, nil
-		case err != nil:
-			return false, err
-		}
-		v := &resourcev1.Variable{}
-		if err := proto.Unmarshal(r.Spec, v); err != nil {
-			return false, err
-		}
-		host, _ := splitHostPort(v.GetValue())
-		if v.GetFrom() != nil || host != db.Name && host != row.Name+"-link" {
-			return false, nil
-		}
-		held = true
-	}
-	return held, nil
 }
 
 // apartNote says why a link takes its database's private name.
@@ -209,7 +280,7 @@ func privateNameOf(edits []Edit) string {
 // and the link network's alias for it, on its server, as the private name. What
 // the private network can't carry is refused, as a person may place an app
 // themselves where the scheduler wouldn't.
-func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, app string, row *store.Resource, l *resourcev1.Link, db resource.Ref, on, apart []string, name string) ([]Edit, error) {
+func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, app, env, linkName string, l *resourcev1.Link, db resource.Ref, on, apart []string, name string) ([]Edit, error) {
 	names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
 	if err != nil {
 		return nil, err
@@ -237,7 +308,7 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		next.GetApp().PostgresPrimaryAddress = address
 		out = append(out, Edit{Ref: db, Base: dbItem.base, Spec: next})
 	}
-	net, err := tx.GetResource(ctx, "network", row.Scope, row.Name+"-link")
+	net, err := tx.GetResource(ctx, "network", env, linkName+"-link")
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return out, nil
@@ -253,7 +324,7 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		return out, nil
 	}
 	if next, changed := aliasAs(nw, db, name); changed {
-		out = append(out, Edit{Ref: resource.Ref{Kind: "network", Scope: row.Scope, Name: net.Name}, Base: net.Revision, Spec: next})
+		out = append(out, Edit{Ref: resource.Ref{Kind: "network", Scope: env, Name: net.Name}, Base: net.Revision, Spec: next})
 	}
 	return out, nil
 }
@@ -329,6 +400,17 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 				if server == on[0] {
 					continue
 				}
+				// A step waits only on a path both agents keep (ADR 0134).
+				for _, end := range []string{server, on[0]} {
+					if !e.keepsPaths(end) {
+						names, err := e.serverNames(ctx, []string{end})
+						if err != nil {
+							return nil, err
+						}
+						return nil, fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or run %s beside %s",
+							cmp.Or(names[end], end), it.ref.Name, db.Name, cmp.Or(names[end], end), it.ref.Name, db.Name)
+					}
+				}
 				if out == nil {
 					out = map[resource.Ref]map[string][]string{}
 				}
@@ -360,7 +442,7 @@ func (e *Engine) portPathNotes(ctx context.Context, paths map[resource.Ref]map[s
 			on := cmp.Or(names[server], server)
 			out = append(out, Note{
 				Reason: "port_path_wait", Ref: ref, Names: []string{ref.Name, on, human.List(links)},
-				Message: fmt.Sprintf("%s starts on %s once the private network holds the path of its link %s at both ends", ref.Name, on, human.List(links)),
+				Message: fmt.Sprintf("%s starts on %s once the private network holds the path of its link %s at both ends. One that doesn't reach its database within 30 s of starting fails its step, and the change rolls back", ref.Name, on, human.List(links)),
 			})
 		}
 	}
@@ -433,4 +515,19 @@ func linkNetwork(spec proto.Message, scope string) bool {
 	return ok && slices.ContainsFunc(nw.GetMembers(), func(m *resourcev1.NetworkMember) bool {
 		return m.GetEnvironment() != "" && m.GetEnvironment() != scope
 	})
+}
+
+// linkHoldsPrivateName says the link a link network of env is for, by the
+// network's name, holds its database's private name once the change applies.
+func (e *Engine) linkHoldsPrivateName(ctx context.Context, tx *store.Tx, items []item, env, network string) (bool, error) {
+	name, ok := strings.CutSuffix(network, "-link")
+	if !ok {
+		return false, nil
+	}
+	spec, err := e.specAfter(ctx, tx, items, resource.Ref{Kind: linkKind, Scope: env, Name: name})
+	if err != nil {
+		return false, err
+	}
+	l, ok := spec.(*resourcev1.Link)
+	return ok && l.GetPrivateName() != "", nil
 }

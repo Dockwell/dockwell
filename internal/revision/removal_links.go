@@ -32,8 +32,10 @@ type crossLink struct {
 	row      *store.Resource
 	link     *resourcev1.Link
 	dbEnv    string
+	dbID     string
 	dbServer []string
 	readers  map[string][]string // by reader service, its servers
+	ids      map[string]string   // by reader service, its ID
 }
 
 // crossLinks are the links whose database or readers run on server.
@@ -49,7 +51,7 @@ func (e *Engine) crossLinks(ctx context.Context, tx *store.Tx, server string) ([
 		if row.Spec == nil || proto.Unmarshal(row.Spec, l) != nil || l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED {
 			continue
 		}
-		c := crossLink{row: row, link: l, dbEnv: cmp.Or(l.GetMeetsEnvironment(), row.Scope), readers: map[string][]string{}}
+		c := crossLink{row: row, link: l, dbEnv: cmp.Or(l.GetMeetsEnvironment(), row.Scope), readers: map[string][]string{}, ids: map[string]string{}}
 		db, err := tx.GetResource(ctx, string(serviceKind), c.dbEnv, l.GetService())
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -88,9 +90,9 @@ func (e *Engine) crossLinks(ctx context.Context, tx *store.Tx, server string) ([
 			}
 			return out
 		}
-		c.dbServer = on(db.ID)
+		c.dbID, c.dbServer = db.ID, on(db.ID)
 		for id, name := range readers {
-			c.readers[name] = on(id)
+			c.readers[name], c.ids[name] = on(id), id
 		}
 		if slices.Contains(c.dbServer, server) || slices.ContainsFunc(slices.Collect(maps.Values(c.readers)), func(s []string) bool { return slices.Contains(s, server) }) {
 			out = append(out, c)
@@ -152,11 +154,24 @@ func (e *Engine) removalLinks(ctx context.Context, tx *store.Tx, r RemoveServer,
 					return nil, nil, fault.New(ErrInvalid, "%s has no working path to %s, so %s would lose %s. Open private network to repair the path, or move the apps to another server",
 						serverName(r.MoveTo), serverName(dbServer), readersHere[0], db)
 				}
+				// Across environments, through a port path both agents keep.
+				if c.dbEnv != c.row.Scope {
+					for _, server := range []string{r.MoveTo, dbServer} {
+						if !e.keepsPaths(server) {
+							return nil, nil, fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or move the apps to another server",
+								serverName(server), readersHere[0], db, serverName(server))
+						}
+					}
+				}
 			}
 		case onRemoved && apps != AppsMove && c.apart():
+			// With the database's and the first reader's IDs, for the note's Move and
+			// Use another database (the review's L6).
+			elsewhere := c.readersElsewhere(r.Server)
 			notes = append(notes, Note{
-				Reason: "link_cut", Ref: resource.Ref{Kind: linkKind, Scope: c.row.Scope, Name: c.row.Name}, Names: []string{name, joinNames(c.readersElsewhere(r.Server)), db, "database"},
-				Message: fmt.Sprintf("Removing %s cuts the link of %s to %s, which runs there. Move %s first, or use another database for it", name, joinNames(c.readersElsewhere(r.Server)), db, db),
+				Reason: "link_cut", Ref: resource.Ref{Kind: linkKind, Scope: c.row.Scope, Name: c.row.Name},
+				Names:   []string{name, joinNames(elsewhere), db, "database", c.dbID, c.ids[firstOf(elsewhere)]},
+				Message: fmt.Sprintf("Removing %s cuts the link of %s to %s, which runs there. Move %s first, or use another database for it", name, joinNames(elsewhere), db, db),
 			})
 		case !onRemoved && len(readersHere) > 0 && apps != AppsMove && !r.Compromised:
 			notes = append(notes, Note{
@@ -176,18 +191,36 @@ func (e *Engine) removalLinks(ctx context.Context, tx *store.Tx, r RemoveServer,
 			})
 			continue
 		}
-		more, err := e.newPassword(ctx, tx, c.dbEnv, l.GetUser())
+		more, takenOn, err := e.newPassword(ctx, tx, c.dbEnv, l.GetUser())
 		if err != nil {
 			return nil, nil, err
+		}
+		apps := joinNames(slices.Sorted(maps.Keys(c.readers)))
+		if takenOn {
+			// The app brought this user and its password with it: Dockwell never
+			// sets it, so the person changes it, in the app and then in its
+			// secret (the review's M5).
+			notes = append(notes, Note{
+				Reason: "link_taken_on", Ref: resource.Ref{Kind: linkKind, Scope: c.row.Scope, Name: c.row.Name}, Names: []string{name, l.GetUser(), db, apps},
+				Message: fmt.Sprintf("%s held the password %s signs in to %s with, which %s brought with it, so Dockwell doesn't change it. Change it in %s, then in its secret",
+					name, l.GetUser(), db, apps, apps),
+			})
+			continue
 		}
 		if len(more) == 0 {
 			continue
 		}
 		edits = append(edits, more...)
+		// Only PostgreSQL's sessions end with the new password; another engine
+		// keeps those open until they close (ADR 0134 slice 1).
+		ends, words := "ends", "every session it has open ends"
+		if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
+			ends, words = "stays", fmt.Sprintf("the sessions it has open keep running until they close, which restarting %s ends", db)
+		}
 		notes = append(notes, Note{
-			Reason: "link_new_password", Ref: resource.Ref{Kind: linkKind, Scope: c.row.Scope, Name: c.row.Name}, Names: []string{name, l.GetUser(), db, joinNames(slices.Sorted(maps.Keys(c.readers)))},
-			Message: fmt.Sprintf("%s held the password %s signs in to %s with, so %s gets a new one, and every session it has open ends. %s on other servers restarts with it. A database server away from the control plane takes it no sooner than it takes %s's revocation",
-				name, l.GetUser(), db, l.GetUser(), joinNames(slices.Sorted(maps.Keys(c.readers))), name),
+			Reason: "link_new_password", Ref: resource.Ref{Kind: linkKind, Scope: c.row.Scope, Name: c.row.Name}, Names: []string{name, l.GetUser(), db, apps, ends},
+			Message: fmt.Sprintf("%s held the password %s signs in to %s with, so %s gets a new one, and %s. %s on other servers restarts with it. A database server away from the control plane takes it no sooner than it takes %s's revocation",
+				name, l.GetUser(), db, l.GetUser(), words, apps, name),
 		})
 	}
 	return edits, notes, nil
@@ -208,25 +241,28 @@ func (c crossLink) readersElsewhere(server string) []string {
 // newPassword is a database user's new password, and its sessions ended with the
 // old: the secret its password is in, set anew, and the user, which then ends what
 // it has open.
-func (e *Engine) newPassword(ctx context.Context, tx *store.Tx, env, user string) ([]Edit, error) {
+func (e *Engine) newPassword(ctx context.Context, tx *store.Tx, env, user string) ([]Edit, bool, error) {
 	u, err := e.load(ctx, tx, resource.Ref{Kind: "database.user", Scope: env, Name: user})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	spec, ok := u.current.(*resourcev1.DatabaseUser)
-	if !ok || spec.GetPassword() == "" || spec.GetTakenOn() {
-		return nil, nil
+	if !ok || spec.GetPassword() == "" {
+		return nil, false, nil
+	}
+	if spec.GetTakenOn() {
+		return nil, true, nil
 	}
 	secret, err := e.load(ctx, tx, resource.Ref{Kind: "secret", Scope: env, Name: spec.GetPassword()})
 	if err != nil || secret.current == nil {
-		return nil, err
+		return nil, false, err
 	}
 	next := proto.CloneOf(spec)
 	next.EndsSessions = true
 	return []Edit{
 		{Ref: secret.ref, Spec: &resourcev1.Secret{Value: rand.Text()}, Base: secret.base},
 		{Ref: u.ref, Spec: next, Base: u.base, Servers: slices.Clone(u.placed)},
-	}, nil
+	}, false, nil
 }
 
 // joinNames says names as a person reads them.
@@ -249,4 +285,12 @@ func joinNames(names []string) string {
 		out.WriteString(n)
 	}
 	return out.String()
+}
+
+// firstOf is the first of names, or nothing.
+func firstOf(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
 }

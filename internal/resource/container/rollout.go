@@ -1250,6 +1250,24 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		resource.Report(ctx, resource.Outcome{Untouched: true})
 		return "", nil, errors.New("the workload's original image could not be verified. Open the container and review log rotation again")
 	}
+	// It reads a database on another server: with its environment's bridge made,
+	// it starts once the private network holds each of its paths at both ends, so
+	// its first connection gets through (ADR 0134). It waits before the lock below,
+	// which the bridge doesn't need, so no other container waits behind it (the
+	// review's L4).
+	if len(dec.PortPaths) > 0 {
+		if d.MeshPortPaths == nil {
+			return "", nil, fmt.Errorf("%s reads a database on another server, and this server has no private network to reach it. Set up the private network, then try again", t.Service)
+		}
+		if d.MeshBridge != nil && t.Scoped && !spec.GetHostNetwork() {
+			if _, err := d.MeshBridge(ctx, t.Project); err != nil {
+				return "", nil, err
+			}
+		}
+		if err := d.MeshPortPaths(ctx, dec.PortPaths); err != nil {
+			return "", nil, fmt.Errorf("%s doesn't start: %w", t.Service, err)
+		}
+	}
 	// The names it takes are checked again with the lock held, until it is on its
 	// networks: a check a moment ago doesn't see another change making a container.
 	if networks, _ := joinedByName(t, spec); len(networks) > 0 {
@@ -1286,17 +1304,6 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 	}
 	if spec.GetPostgresPrimaryAddress() != "" && req.Labels[labelPostgresPrimaryAddress] == "" {
 		return "", nil, errors.New("the service address needs its mesh bridge. Restore the fleet private network")
-	}
-	// It reads a database on another server: with its environment's bridge made,
-	// it starts once the private network holds each of its paths at both ends, so
-	// its first connection gets through (ADR 0134).
-	if len(dec.PortPaths) > 0 {
-		if d.MeshPortPaths == nil {
-			return "", nil, fmt.Errorf("%s reads a database on another server, and this server has no private network to reach it. Set up the private network, then try again", t.Service)
-		}
-		if err := d.MeshPortPaths(ctx, dec.PortPaths); err != nil {
-			return "", nil, fmt.Errorf("%s doesn't start: %w", t.Service, err)
-		}
 	}
 	guard := dockerAttachment(ctx)
 	if guard != nil && guard.GetAction() == v1.DockerNetworkAttachmentAction_DOCKER_NETWORK_ATTACHMENT_ACTION_CONNECT {
@@ -1360,9 +1367,13 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		undo()
 		return "", nil, fmt.Errorf("docker can't create %s: %w", t.Name, hideIn(err, valuesInSpec(spec)))
 	}
+	if len(dec.PortPaths) > 0 {
+		d.portChecks.Store(id, slices.Clone(dec.PortPaths))
+	}
 	discard := func(err error) error {
 		err = resource.FailedAt(err, time.Now())
 		d.discard(ctx, id, name)
+		d.portChecks.Delete(id)
 		undo()
 		return err
 	}

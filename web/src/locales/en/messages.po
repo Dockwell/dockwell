@@ -15388,6 +15388,9 @@ msgstr "Builds {repository} at {commit} on {0} first, with deploy key {deployKey
 msgid "Builds {repository} at {commit} on {0} first. If the build fails, what runs stays as it is."
 msgstr "Builds {repository} at {commit} on {0} first. If the build fails, what runs stays as it is."
 
+msgid "By the same private name its link holds."
+msgstr "By the same private name its link holds."
+
 msgid "By the {driver} driver, for {what}."
 msgstr "By the {driver} driver, for {what}."
 
@@ -15496,6 +15499,9 @@ msgstr "Dockwell didn't make that network. Whatever else is on it, other project
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 
+msgid "Dockwell doesn't change a password an app brought. Change it in {apps}, then in its secret."
+msgstr "Dockwell doesn't change a password an app brought. Change it in {apps}, then in its secret."
+
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell doesn't keep {domain}'s DNS"
 
@@ -15576,6 +15582,9 @@ msgstr "If a backup fails, the upgrade stops there, with nothing else done. Undo
 
 msgid "If a slot loses required WAL, remove its replica and add it again."
 msgstr "If a slot loses required WAL, remove its replica and add it again."
+
+msgid "If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back."
+msgstr "If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back."
 
 msgid "If it's a secret, set it in environment for the app to read instead."
 msgstr "If it's a secret, set it in environment for the app to read instead."
@@ -15791,8 +15800,8 @@ msgstr "Move back copies the latest data before starting the service there."
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "Move the fail2ban sshd jail with the listener."
 
-msgid "Move {database} first, or use another database for {apps}."
-msgstr "Move {database} first, or use another database for {apps}."
+msgid "Move {database}"
+msgstr "Move {database}"
 
 msgid "Moves {names} on, which an install of each can upgrade to."
 msgstr "Moves {names} on, which an install of each can upgrade to."
@@ -15936,6 +15945,9 @@ msgstr "Select {server} for future relay paths"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
+
+msgid "Some replicas stay beside the database they read, as no other server can reach it"
+msgstr "Some replicas stay beside the database they read, as no other server can reach it"
 
 msgid "Some replicas stay, as no other server has a private path to their database"
 msgstr "Some replicas stay, as no other server has a private path to their database"
@@ -16177,6 +16189,9 @@ msgstr "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for T
 msgid "Use Unpause to run it."
 msgstr "Use Unpause to run it."
 
+msgid "Use another database"
+msgstr "Use another database"
+
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "Volume data is deleted permanently and cannot be undone."
 
@@ -16295,6 +16310,9 @@ msgstr "{app} connects as administrator {user}"
 
 msgid "{app} on {server} has no working path to {target}, so it loses {database}"
 msgstr "{app} on {server} has no working path to {target}, so it loses {database}"
+
+msgid "{app} runs on {on} beside {database}, so it reaches it there on the link network {network}"
+msgstr "{app} runs on {on} beside {database}, so it reaches it there on the link network {network}"
 
 msgid "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
 msgstr "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
@@ -16619,6 +16637,9 @@ msgstr "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgid "{server} held its password. {apps} on other servers restarts with the new one."
 msgstr "{server} held its password. {apps} on other servers restarts with the new one."
 
+msgid "{server} held its password. {apps} on other servers restarts with the new one. Restarting {database} ends the open sessions."
+msgstr "{server} held its password. {apps} on other servers restarts with the new one. Restarting {database} ends the open sessions."
+
 msgid "{server} is down · added when it's back"
 msgstr "{server} is down · added when it's back"
 
@@ -16657,6 +16678,12 @@ msgstr "{total} ms"
 
 msgid "{user} gets a new password on {database}, and every session it has open ends"
 msgstr "{user} gets a new password on {database}, and every session it has open ends"
+
+msgid "{user} gets a new password on {database}, and the sessions it has open keep running until they close"
+msgstr "{user} gets a new password on {database}, and the sessions it has open keep running until they close"
+
+msgid "{user}'s password on {database} stays as {apps} set it, though {server} held it"
+msgstr "{user}'s password on {database} stays as {apps} set it, though {server} held it"
 
 msgid "{writtenBy} wrote these files, and {runsOn} runs on them now"
 msgstr "{writtenBy} wrote these files, and {runsOn} runs on them now"
@@ -26369,6 +26396,9 @@ msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "Not in the network yet"
 
+msgid "Open {database}'s logs"
+msgstr "Open {database}'s logs"
+
 msgid "Options"
 msgstr "Options"
 
@@ -26380,6 +26410,9 @@ msgstr "Private network options"
 
 msgid "Reading the private network"
 msgstr "Reading the private network"
+
+msgid "Redeploy {database}"
+msgstr "Redeploy {database}"
 
 #. placeholder {0}: p.port
 msgid "Refused on port {0}"
@@ -26422,6 +26455,9 @@ msgstr "Servers that need attention"
 msgid "Show each server"
 msgstr "Show each server"
 
+msgid "Start {database}"
+msgstr "Start {database}"
+
 msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "Starting WireGuard"
@@ -26447,8 +26483,8 @@ msgstr "{0} isn't running"
 msgid "{0} ms"
 msgstr "{0} ms"
 
-msgid "{app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port {port}"
-msgstr "{app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port {port}"
+msgid "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
+msgstr "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
 
 msgctxt "private network pair state"
 msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
@@ -28560,6 +28596,9 @@ msgstr "No other server may take a replica of {service}"
 
 msgid "away from {database}, a {engine} in another environment, which only its own server reaches"
 msgstr "away from {database}, a {engine} in another environment, which only its own server reaches"
+
+msgid "away from {database}, and the agent on {server} can't keep a port path"
+msgstr "away from {database}, and the agent on {server} can't keep a port path"
 
 msgid "away from {database}, whose address {server} hasn't reported yet"
 msgstr "away from {database}, whose address {server} hasn't reported yet"

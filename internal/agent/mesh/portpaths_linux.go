@@ -22,6 +22,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/nftables"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/netif"
 	networkkind "github.com/dockwell/dockwell/internal/resource/network"
 )
@@ -431,6 +432,10 @@ func (m *Manager) checkPorts(ctx context.Context) {
 	m.mu.Unlock()
 	now := time.Now()
 	var states []*agentv1.MeshPortPathState
+	// The dials go a few at a time, each bounded, so many links to a database
+	// that doesn't answer take seconds, not a minute (the review's M3).
+	var dials sync.WaitGroup
+	slots := make(chan struct{}, portPathDials)
 	for k := range paths {
 		p := &paths[k]
 		s := &agentv1.MeshPortPathState{Key: p.path.GetKey()}
@@ -453,19 +458,29 @@ func (m *Manager) checkPorts(ctx context.Context) {
 			states = append(states, s)
 			continue
 		}
-		rtt, err := dialFrom(ctx, rs[0], netip.AddrPortFrom(p.db, p.port))
-		switch {
-		case err == nil:
-			s.Ok, s.RttMicros = true, uint32(min(rtt.Microseconds(), int64(^uint32(0)))) //nolint:gosec // bounded above
-		case down != nil && (*down)[p.path.GetDatabaseServer()]:
-			s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_NO_PATH
-		case errors.Is(err, syscall.ECONNREFUSED):
-			s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_REFUSED
-		default:
-			s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_TIMED_OUT
-		}
 		states = append(states, s)
+		// With the database's server known down, the path has no way there: no
+		// dial waits it out.
+		if down != nil && (*down)[p.path.GetDatabaseServer()] {
+			s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_NO_PATH
+			continue
+		}
+		dials.Add(1)
+		slots <- struct{}{}
+		go func(reader portMember, to netip.AddrPort) {
+			defer func() { <-slots; dials.Done() }()
+			rtt, err := dialFrom(ctx, reader, to)
+			switch {
+			case err == nil:
+				s.Ok, s.RttMicros = true, uint32(min(rtt.Microseconds(), int64(^uint32(0)))) //nolint:gosec // bounded above
+			case errors.Is(err, syscall.ECONNREFUSED):
+				s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_REFUSED
+			default:
+				s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_TIMED_OUT
+			}
+		}(rs[0], netip.AddrPortFrom(p.db, p.port))
 	}
+	dials.Wait()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	changed := false
@@ -552,4 +567,90 @@ func (m *Manager) portBindState(ctx context.Context) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	return res.Out, nil
+}
+
+// portPathReach is how long a reader just started gets to reach its database over
+// each of its links before its step fails, as ADR 0134's step 5 says.
+var portPathReach = 30 * time.Second
+
+// CheckPortPaths checks each port path named, by key, from the container just
+// started, as the app would reach its database: from its own network, at the
+// address the resolver answers it, on the database's port. A link it doesn't
+// reach within 30 s fails the step, so the change rolls back (ADR 0134, step 5).
+func (m *Manager) CheckPortPaths(ctx context.Context, keys []string, container string) error {
+	if m == nil || m.Fake || m.Docker == nil || len(keys) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, portPathReach)
+	defer cancel()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	why := map[string]string{}
+	for {
+		left := m.reachFrom(ctx, keys, container, why)
+		if len(left) == 0 {
+			return nil
+		}
+		keys = left
+		select {
+		case <-ctx.Done():
+			var said []string
+			for _, key := range left {
+				said = append(said, why[key])
+			}
+			return fmt.Errorf("%s within %s, so the change rolls back. Open private network to check the path",
+				strings.Join(said, "; "), human.Duration(portPathReach))
+		case <-tick.C:
+		}
+	}
+}
+
+// reachFrom dials each path named from the container, once, and says which it
+// didn't reach, with why, by key.
+func (m *Manager) reachFrom(ctx context.Context, keys []string, container string, why map[string]string) []string {
+	var left []string
+	for _, key := range keys {
+		m.mu.Lock()
+		var path *portPath
+		for k := range m.portPaths {
+			if p := &m.portPaths[k]; p.app && p.path.GetKey() == key {
+				c := *p
+				path = &c
+			}
+		}
+		var reader *portMember
+		if path != nil {
+			for _, mk := range slicesSortedKeys(m.ports.members) {
+				if r := m.ports.members[mk]; r.container == container && path.reads(r) {
+					reader = &r
+					break
+				}
+			}
+		}
+		down := m.dns.reach.Load()
+		m.mu.Unlock()
+		link := key[strings.LastIndexByte(key, '/')+1:]
+		switch {
+		case path == nil:
+			why[key] = "the private network didn't hold the path of its link " + link
+		case reader == nil:
+			// Its connect event may not have come yet: the bridge is read again.
+			m.readPorts(ctx, path.local.bridge)
+			why[key] = fmt.Sprintf("the agent didn't find it on its link %s's network", link)
+		case down != nil && (*down)[path.path.GetDatabaseServer()]:
+			why[key] = fmt.Sprintf("its link %s has no way to %s's server", link, path.path.GetDatabaseService())
+		default:
+			_, err := dialFrom(ctx, *reader, netip.AddrPortFrom(path.db, path.port))
+			if err == nil {
+				continue
+			}
+			if errors.Is(err, syscall.ECONNREFUSED) {
+				why[key] = fmt.Sprintf("%s refused its link %s", path.path.GetDatabaseService(), link)
+			} else {
+				why[key] = fmt.Sprintf("%s didn't answer its link %s", path.path.GetDatabaseService(), link)
+			}
+		}
+		left = append(left, key)
+	}
+	return left
 }

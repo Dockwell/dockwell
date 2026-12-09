@@ -1735,6 +1735,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           ),
           more: note.message,
         };
+      case "drain_beside":
+        // A replica stays beside a database only its own server reaches (ADR 0134).
+        return {
+          key,
+          amber: true,
+          title: t`Some replicas stay beside the database they read, as no other server can reach it`,
+          more: note.message,
+        };
       case "port_path": {
         const [database = "", port = "", on = "", app = "", from = ""] = note.names;
         return { key, title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}` };
@@ -1758,6 +1766,16 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         return {
           key,
           title: t`${app} starts on ${on} once the private network holds the path of its link ${links} at both ends`,
+          detail: t`If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back.`,
+        };
+      }
+      case "link_together": {
+        // A reader lands on its database's server, so it joins the link network there (the review's H2).
+        const [app = "", on = "", database = "", network = ""] = note.names;
+        return {
+          key,
+          title: t`${app} runs on ${on} beside ${database}, so it reaches it there on the link network ${network}`,
+          detail: t`By the same private name its link holds.`,
         };
       }
       case "link_apart": {
@@ -1771,12 +1789,32 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         };
       }
       case "link_cut": {
-        const [server = "", apps = "", database = "", end = ""] = note.names;
+        const [server = "", apps = "", database = "", end = "", databaseId = "", appId = ""] = note.names;
+        // Its ways out, one step away: the database's page, where Move is, and the app's, where its need's
+        // Use another database is (the review's L6).
         return end === "database"
           ? {
               key,
               title: t`Removing ${server} cuts the link of ${apps} to ${database}, which runs there`,
-              detail: t`Move ${database} first, or use another database for ${apps}.`,
+              ...(databaseId || appId
+                ? {
+                    detail: (
+                      <>
+                        {databaseId ? (
+                          <Link to="/apps/$serviceId" params={{ serviceId: databaseId }}>
+                            <Trans>Move {database}</Trans>
+                          </Link>
+                        ) : null}
+                        {databaseId && appId ? " · " : null}
+                        {appId ? (
+                          <Link to="/apps/$serviceId" params={{ serviceId: appId }}>
+                            <Trans>Use another database</Trans>
+                          </Link>
+                        ) : null}
+                      </>
+                    ),
+                  }
+                : {}),
             }
           : { key, title: t`Removing ${server} cuts the link of ${apps} on it to ${database}, whose path closes` };
       }
@@ -1789,11 +1827,27 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         };
       }
       case "link_new_password": {
+        const [server = "", user = "", database = "", apps = "", ends = "ends"] = note.names;
+        return {
+          key,
+          title:
+            ends === "ends"
+              ? t`${user} gets a new password on ${database}, and every session it has open ends`
+              : t`${user} gets a new password on ${database}, and the sessions it has open keep running until they close`,
+          detail:
+            ends === "ends"
+              ? t`${server} held its password. ${apps} on other servers restarts with the new one.`
+              : t`${server} held its password. ${apps} on other servers restarts with the new one. Restarting ${database} ends the open sessions.`,
+        };
+      }
+      case "link_taken_on": {
+        // The app brought this user with it: its password is the app's own (ADR 0134).
         const [server = "", user = "", database = "", apps = ""] = note.names;
         return {
           key,
-          title: t`${user} gets a new password on ${database}, and every session it has open ends`,
-          detail: t`${server} held its password. ${apps} on other servers restarts with the new one.`,
+          amber: true,
+          title: t`${user}'s password on ${database} stays as ${apps} set it, though ${server} held it`,
+          detail: t`Dockwell doesn't change a password an app brought. Change it in ${apps}, then in its secret.`,
         };
       }
       case "fleet_move_links": {

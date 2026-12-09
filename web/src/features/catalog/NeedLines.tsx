@@ -83,7 +83,11 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
         {r.databaseServer}
       </RefLink>
     );
-    const from = r.server;
+    const from = (
+      <RefLink kind="server" id={r.serverId} look="plain">
+        {r.server}
+      </RefLink>
+    );
     switch (r.problem) {
       case LinkReachProblem.UNSPECIFIED:
         return r.rttMicros ? (

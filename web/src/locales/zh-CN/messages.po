@@ -15388,6 +15388,9 @@ msgstr "先在 {0} 上使用部署密钥 {deployKey} 构建 {repository} 的 {co
 msgid "Builds {repository} at {commit} on {0} first. If the build fails, what runs stays as it is."
 msgstr "先在 {0} 上构建 {repository} 的 {commit}。如果构建失败，正在运行的内容保持不变。"
 
+msgid "By the same private name its link holds."
+msgstr "沿用其链接持有的同一个私有名称。"
+
 msgid "By the {driver} driver, for {what}."
 msgstr "通过 {driver} 驱动，用于 {what}。"
 
@@ -15496,6 +15499,9 @@ msgstr "该网络不是 Dockwell 创建的。网络上的其他内容（包括�
 msgid "Dockwell didn't make that volume, and won't delete it. Whatever else mounts it shares what it holds."
 msgstr "该卷不是 Dockwell 创建的，Dockwell 也不会删除它。其他挂载它的容器会共享其中的内容。"
 
+msgid "Dockwell doesn't change a password an app brought. Change it in {apps}, then in its secret."
+msgstr "Dockwell 不会更改应用自带的密码。请先在 {apps} 中更改，再更新其密钥。"
+
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell 不管理 {domain} 的 DNS"
 
@@ -15576,6 +15582,9 @@ msgstr "如果备份失败，升级会就此停止，不做其他操作。撤销
 
 msgid "If a slot loses required WAL, remove its replica and add it again."
 msgstr "如果复制槽缺少所需的 WAL，请移除对应的副本后重新添加。"
+
+msgid "If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back."
+msgstr "如果它启动后 30 秒内连不上数据库，该步骤会失败，变更随之回滚。"
 
 msgid "If it's a secret, set it in environment for the app to read instead."
 msgstr "如果它是机密，请改为在 environment 中设置，让应用从那里读取。"
@@ -15791,8 +15800,8 @@ msgstr "迁回时，先复制最新数据，再在原服务器上启动服务。
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "同时迁移 fail2ban 的 sshd 防护规则。"
 
-msgid "Move {database} first, or use another database for {apps}."
-msgstr "请先迁移 {database}，或为 {apps} 使用另一个数据库。"
+msgid "Move {database}"
+msgstr "移动 {database}"
 
 msgid "Moves {names} on, which an install of each can upgrade to."
 msgstr "更新 {names}，已安装的实例可以升级到新版本。"
@@ -15936,6 +15945,9 @@ msgstr "将 {server} 选为后续中继路径的服务器"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
+
+msgid "Some replicas stay beside the database they read, as no other server can reach it"
+msgstr "部分副本留在它们读取的数据库旁边，因为其他服务器都访问不到它"
 
 msgid "Some replicas stay, as no other server has a private path to their database"
 msgstr "部分副本保持不变，因为没有其他服务器有到其数据库的私有路径"
@@ -16177,6 +16189,9 @@ msgstr "为 Tailscale 将已更新的私有网络接口和新建自动网桥的 
 msgid "Use Unpause to run it."
 msgstr "取消暂停即可继续运行。"
 
+msgid "Use another database"
+msgstr "使用另一个数据库"
+
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "卷数据将被永久删除且无法撤销。"
 
@@ -16295,6 +16310,9 @@ msgstr "{app} 以管理员 {user} 的身份连接"
 
 msgid "{app} on {server} has no working path to {target}, so it loses {database}"
 msgstr "{server} 上的 {app} 到 {target} 没有可用的路径，因此会失去 {database}"
+
+msgid "{app} runs on {on} beside {database}, so it reaches it there on the link network {network}"
+msgstr "{app} 运行在 {on} 上，与 {database} 在一起，所以它在那里通过链接网络 {network} 访问它"
 
 msgid "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
 msgstr "{app} 运行在 {on} 上，而 {database} 不在那里，所以它的链接 {link} 改用 {database} 的私有名称"
@@ -16619,6 +16637,9 @@ msgstr "{server} 无法使用集群地址，因此不会提供 {domain}"
 msgid "{server} held its password. {apps} on other servers restarts with the new one."
 msgstr "{server} 曾持有它的密码。其他服务器上的 {apps} 会使用新密码重启。"
 
+msgid "{server} held its password. {apps} on other servers restarts with the new one. Restarting {database} ends the open sessions."
+msgstr "{server} 曾持有它的密码。其他服务器上的 {apps} 会使用新密码重启。重启 {database} 会结束已打开的会话。"
+
 msgid "{server} is down · added when it's back"
 msgstr "{server} 已宕机 · 恢复后自动加入"
 
@@ -16657,6 +16678,12 @@ msgstr "{total} 毫秒"
 
 msgid "{user} gets a new password on {database}, and every session it has open ends"
 msgstr "{user} 在 {database} 上获得新密码，其所有已打开的会话都会结束"
+
+msgid "{user} gets a new password on {database}, and the sessions it has open keep running until they close"
+msgstr "{user} 在 {database} 上获得新密码，其已打开的会话会继续运行，直到自行关闭"
+
+msgid "{user}'s password on {database} stays as {apps} set it, though {server} held it"
+msgstr "{user} 在 {database} 上的密码保持 {apps} 设置的值，尽管 {server} 曾持有它"
 
 msgid "{writtenBy} wrote these files, and {runsOn} runs on them now"
 msgstr "这些文件由 {writtenBy} 写入，而现在运行的是 {runsOn}"
@@ -26369,6 +26396,9 @@ msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "尚未加入私有网络"
 
+msgid "Open {database}'s logs"
+msgstr "打开 {database} 的日志"
+
 msgid "Options"
 msgstr "选项"
 
@@ -26380,6 +26410,9 @@ msgstr "私有网络选项"
 
 msgid "Reading the private network"
 msgstr "正在读取私有网络"
+
+msgid "Redeploy {database}"
+msgstr "重新部署 {database}"
 
 #. placeholder {0}: p.port
 msgid "Refused on port {0}"
@@ -26422,6 +26455,9 @@ msgstr "需要关注的服务器"
 msgid "Show each server"
 msgstr "显示每台服务器"
 
+msgid "Start {database}"
+msgstr "启动 {database}"
+
 msgctxt "private network state"
 msgid "Starting WireGuard"
 msgstr "正在启动 WireGuard"
@@ -26447,8 +26483,8 @@ msgstr "{0} 未在运行"
 msgid "{0} ms"
 msgstr "{0} 毫秒"
 
-msgid "{app} in {appProject} on {appServer} reaches {database} in {databaseProject} on {databaseServer}, port {port}"
-msgstr "{appServer} 上 {appProject} 中的 {app} 连接 {databaseServer} 上 {databaseProject} 中的 {database}，端口 {port}"
+msgid "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
+msgstr "{appServer} 上 {appProject} / {appEnvironment} 中的 {app} 连接 {databaseServer} 上 {databaseProject} / {databaseEnvironment} 中的 {database}，端口 {port}"
 
 msgctxt "private network pair state"
 msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
@@ -28560,6 +28596,9 @@ msgstr "没有其他服务器可以运行 {service} 的副本"
 
 msgid "away from {database}, a {engine} in another environment, which only its own server reaches"
 msgstr "远离 {database}：它是另一个环境中的 {engine}，只有它自己的服务器能访问"
+
+msgid "away from {database}, and the agent on {server} can't keep a port path"
+msgstr "远离 {database}：{server} 上的代理无法保持端口路径"
 
 msgid "away from {database}, whose address {server} hasn't reported yet"
 msgstr "远离 {database}：{server} 尚未报告它的地址"

@@ -40052,6 +40052,13 @@ components:
                 link:
                     type: string
                     description: The link, by name, in the app's environment.
+                appId:
+                    type: string
+                    description: |-
+                        The app's service and the database's, by ID, for the row's links and
+                         actions: Start, Open logs and Redeploy act on the database.
+                databaseId:
+                    type: string
             description: ServerMeshPortPath is one link's port path through the private
                 network.
         ServerMeshReason:

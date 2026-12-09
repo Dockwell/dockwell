@@ -124,7 +124,8 @@ describe("the plan sheet", () => {
       create(PlanNoteSchema, {
         reason: "port_path_wait",
         names: ["blog", "web-1", "db"],
-        message: "blog starts on web-1 once the private network holds the path of its link db at both ends",
+        message:
+          "blog starts on web-1 once the private network holds the path of its link db at both ends. One that doesn't reach its database within 30 s of starting fails its step, and the change rolls back",
       }),
     ];
     const show = async () => {
@@ -144,6 +145,9 @@ describe("the plan sheet", () => {
     expect(sheet).toHaveTextContent(
       "blog starts on web-1 once the private network holds the path of its link db at both ends",
     );
+    expect(sheet).toHaveTextContent(
+      "If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back.",
+    );
     cleanup();
     await activateLocale("zh-CN");
     try {
@@ -155,6 +159,57 @@ describe("the plan sheet", () => {
     } finally {
       await activateLocale("en");
     }
+  });
+
+  it("says what moving a link's ends together, apart or off a compromised server does (the review's H2, M5, L6)", async () => {
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "link_together",
+        names: ["blog", "vps-2", "shared-db", "db-link"],
+        message: "blog runs on vps-2 beside shared-db, so it reaches shared-db there on the link network db-link",
+      }),
+      create(PlanNoteSchema, {
+        reason: "link_taken_on",
+        names: ["web-1", "blog", "shared-db", "blog"],
+        message: "web-1 held the password blog signs in to shared-db with",
+      }),
+      create(PlanNoteSchema, {
+        reason: "link_new_password",
+        names: ["web-1", "shop", "maria", "shop", "stays"],
+        message: "web-1 held the password shop signs in to maria with",
+      }),
+      create(PlanNoteSchema, {
+        reason: "link_cut",
+        names: ["vps-2", "blog", "shared-db", "database", "svc_shared-db", "svc_blog"],
+        message: "Removing vps-2 cuts the link of blog to shared-db, which runs there",
+      }),
+    ];
+    // In a router, as the panel opens it: the link_cut note's ways out are links.
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <Opener opening={proposeWeb} />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, {
+      changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch },
+    });
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    await within(sheet).findByText(
+      "blog runs on vps-2 beside shared-db, so it reaches it there on the link network db-link",
+    );
+    expect(sheet).toHaveTextContent("blog's password on shared-db stays as blog set it, though web-1 held it");
+    expect(sheet).toHaveTextContent("Change it in blog, then in its secret.");
+    expect(sheet).toHaveTextContent(
+      "shop gets a new password on maria, and the sessions it has open keep running until they close",
+    );
+    expect(sheet).toHaveTextContent("Restarting maria ends the open sessions.");
+    expect(within(sheet).getByRole("link", { name: "Move shared-db" })).toHaveAttribute("href", "/apps/svc_shared-db");
+    expect(within(sheet).getByRole("link", { name: "Use another database" })).toHaveAttribute("href", "/apps/svc_blog");
   });
 
   it("names the later firewall rules affected by restoring ufw", async () => {

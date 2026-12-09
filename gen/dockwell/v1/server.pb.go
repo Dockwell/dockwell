@@ -6011,7 +6011,11 @@ type ServerMeshPortPath struct {
 	RttMicros uint32           `protobuf:"varint,13,opt,name=rtt_micros,json=rttMicros,proto3" json:"rtt_micros,omitempty"`
 	Problem   LinkReachProblem `protobuf:"varint,14,opt,name=problem,proto3,enum=dockwell.v1.LinkReachProblem" json:"problem,omitempty"`
 	// The link, by name, in the app's environment.
-	Link          string `protobuf:"bytes,15,opt,name=link,proto3" json:"link,omitempty"`
+	Link string `protobuf:"bytes,15,opt,name=link,proto3" json:"link,omitempty"`
+	// The app's service and the database's, by ID, for the row's links and
+	// actions: Start, Open logs and Redeploy act on the database.
+	AppId         string `protobuf:"bytes,16,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	DatabaseId    string `protobuf:"bytes,17,opt,name=database_id,json=databaseId,proto3" json:"database_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6147,6 +6151,20 @@ func (x *ServerMeshPortPath) GetProblem() LinkReachProblem {
 func (x *ServerMeshPortPath) GetLink() string {
 	if x != nil {
 		return x.Link
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *ServerMeshPortPath) GetDatabaseId() string {
+	if x != nil {
+		return x.DatabaseId
 	}
 	return ""
 }
@@ -7929,7 +7947,7 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\x06reason\x18\r \x01(\v2\x1d.dockwell.v1.ServerMeshReasonR\x06reason\x12%\n" +
 	"\x0efirewall_guard\x18\x0e \x01(\tR\rfirewallGuard\x12?\n" +
 	"\n" +
-	"port_paths\x18\xa8\x05 \x03(\v2\x1f.dockwell.v1.ServerMeshPortPathR\tportPaths\"\x9e\x04\n" +
+	"port_paths\x18\xa8\x05 \x03(\v2\x1f.dockwell.v1.ServerMeshPortPathR\tportPaths\"\xd6\x04\n" +
 	"\x12ServerMeshPortPath\x12\x10\n" +
 	"\x03app\x18\x01 \x01(\tR\x03app\x12\x1f\n" +
 	"\vapp_project\x18\x02 \x01(\tR\n" +
@@ -7949,7 +7967,10 @@ const file_dockwell_v1_server_proto_rawDesc = "" +
 	"\n" +
 	"rtt_micros\x18\r \x01(\rR\trttMicros\x127\n" +
 	"\aproblem\x18\x0e \x01(\x0e2\x1d.dockwell.v1.LinkReachProblemR\aproblem\x12\x12\n" +
-	"\x04link\x18\x0f \x01(\tR\x04link\"\x80\b\n" +
+	"\x04link\x18\x0f \x01(\tR\x04link\x12\x15\n" +
+	"\x06app_id\x18\x10 \x01(\tR\x05appId\x12\x1f\n" +
+	"\vdatabase_id\x18\x11 \x01(\tR\n" +
+	"databaseId\"\x80\b\n" +
 	"\x0eServerMeshPeer\x12\"\n" +
 	"\frelay_server\x18\xba\x04 \x01(\tR\vrelayServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +

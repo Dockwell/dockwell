@@ -340,13 +340,17 @@ jobs:
               grep -q "^[[:space:]]*--- PASS: TestMeshPortBindingOnRealKernel/$mode/$name " "$RUNNER_TEMP/mesh-binding.out"
             done
           done
-          # The agent's own port path at both ends, with its resolver and Docker's events.
+          # The agent's own port path at both ends, as it ships its rules, with its
+          # resolver and Docker's events, in both modes too.
           grep -q '^--- PASS: TestMeshPortPathKeepsToReadersOnRealKernel ' "$RUNNER_TEMP/mesh-binding.out"
-          for name in a_reader_connects a_reader_resolves_the_name the_checks_report_the_path a_non-reader_neither_resolves_nor_connects \
-            another_environment_port_address_and_the_reverse_are_refused a_forged_address_MAC_and_ARP_get_nothing replies_stay_on_the_readers_port \
-            the_server_itself_cannot_use_the_path a_reader_remade_with_no_new_policy_connects a_policy_reload_keeps_the_set \
-            a_flush_keeps_the_path_closed_and_a_load_puts_it_back an_agent_restart_puts_it_back the_database_end_holds_only_the_database; do
-            grep -q "^[[:space:]]*--- PASS: TestMeshPortPathKeepsToReadersOnRealKernel/$name " "$RUNNER_TEMP/mesh-binding.out"
+          for mode in bridge_netfilter_off bridge_netfilter_on; do
+            for name in a_reader_connects a_reader_resolves_the_name the_checks_report_the_path a_new_reader_reaches_the_database_before_its_step_ends \
+              a_non-reader_neither_resolves_nor_connects another_environment_port_address_and_the_reverse_are_refused \
+              a_forged_address_MAC_and_ARP_get_nothing replies_stay_on_the_readers_port the_server_itself_cannot_use_the_path \
+              a_reader_remade_with_no_new_policy_connects a_policy_reload_keeps_the_set a_flush_keeps_the_path_closed_and_a_load_puts_it_back \
+              an_agent_restart_puts_it_back the_database_end_holds_only_the_database; do
+              grep -q "^[[:space:]]*--- PASS: TestMeshPortPathKeepsToReadersOnRealKernel/$mode/$name " "$RUNNER_TEMP/mesh-binding.out"
+            done
           done
       - name: Fleet address self-test under systemd and OpenRC
         if: steps.pick.outputs.run == 'true'

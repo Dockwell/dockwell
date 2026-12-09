@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -42,9 +43,10 @@ type Link struct {
 	ReaderIDs []string
 	// AppServers are the servers the readers run on, by ID.
 	AppServers []string
-	// DatabaseEnvironment and DatabaseService are the database's, and
-	// DatabaseServers the servers it runs on.
+	// DatabaseEnvironment and DatabaseService are the database's, DatabaseID its
+	// service's ID, and DatabaseServers the servers it runs on.
 	DatabaseEnvironment, DatabaseService string
+	DatabaseID                           string
 	DatabaseServers                      []string
 	// Address is the database's pinned address on its environment's bridge, and
 	// Port the one it listens on in its container.
@@ -71,19 +73,21 @@ func (l Link) Carried() bool {
 }
 
 // Links reads every link whose database is in another environment than its app.
-func Links(ctx context.Context, tx *store.Tx, decoder Decoder) ([]Link, error) {
+// One that can't be read is skipped, and named in skipped with why, so it
+// doesn't hold every other link's path back (the review's L2).
+func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skipped []error, err error) {
 	rows, err := tx.ListKind(ctx, "link")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []Link
 	for _, row := range rows {
 		if row.Spec == nil {
 			continue
 		}
 		msg, err := decoder.Decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
 		if err != nil {
-			return nil, err
+			skipped = append(skipped, fmt.Errorf("link %s in %s: %w", row.Name, row.Scope, err))
+			continue
 		}
 		l, ok := msg.(*resourcev1.Link)
 		if !ok || l.GetMeetsEnvironment() == "" || l.GetMeetsEnvironment() == row.Scope || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED ||
@@ -99,12 +103,13 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) ([]Link, error) {
 			link.Sets = append(link.Sets, set.GetName())
 		}
 		if err := fill(ctx, tx, decoder, &link); err != nil {
-			return nil, err
+			skipped = append(skipped, fmt.Errorf("link %s in %s: %w", row.Name, row.Scope, err))
+			continue
 		}
 		out = append(out, link)
 	}
 	slices.SortFunc(out, func(a, b Link) int { return strings.Compare(a.Key, b.Key) })
-	return out, nil
+	return out, skipped, nil
 }
 
 // fill reads where a link's ends run: its database's pinned address and servers,
@@ -150,7 +155,7 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 	if err != nil {
 		return err
 	}
-	link.DatabaseServers = servers(deps[db.ID])
+	link.DatabaseID, link.DatabaseServers = db.ID, servers(deps[db.ID])
 	ids = ids[1:]
 	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(readers[a], readers[b]) })
 	for _, id := range ids {

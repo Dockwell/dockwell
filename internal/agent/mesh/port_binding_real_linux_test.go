@@ -616,22 +616,27 @@ func TestMeshPortBindingOnRealKernel(t *testing.T) {
 	if os.Getenv("DOCKWELL_TEST_REAL_MESH") != "1" || os.Geteuid() != 0 {
 		t.Skip("creating network namespaces needs DOCKWELL_TEST_REAL_MESH=1 and root")
 	}
-	kernel, _ := exec.CommandContext(t.Context(), "uname", "-r").Output()
-	t.Logf("kernel %s", strings.TrimSpace(string(kernel)))
-	modes := []struct{ name, value string }{{"without_bridge_netfilter", ""}}
-	if _, err := os.Stat("/proc/sys/net/bridge/bridge-nf-call-iptables"); err == nil {
-		// Docker loads br_netfilter on most hosts, which sends bridged frames
-		// through the IP hooks too. Both ways must hold.
-		modes = []struct{ name, value string }{{"bridge_netfilter_off", "0"}, {"bridge_netfilter_on", "1"}}
-	} else {
-		t.Log("br_netfilter isn't loaded, so only the kernel's own bridge is tried")
-	}
-	for _, mode := range modes {
+	for _, mode := range bridgeNetfilterModes(t) {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Run("bound", func(t *testing.T) { checkPortBinding(t, newBindingFixture(t, mode.value)) })
 			t.Run("unbound", func(t *testing.T) { checkPortBindingControls(t, newBindingFixture(t, mode.value)) })
 		})
 	}
+}
+
+// bridgeNetfilterModes are the ways bridged frames go on this host: with
+// br_netfilter loaded, through the IP hooks as well, sent there and not.
+func bridgeNetfilterModes(t *testing.T) []struct{ name, value string } {
+	t.Helper()
+	kernel, _ := exec.CommandContext(t.Context(), "uname", "-r").Output()
+	t.Logf("kernel %s", strings.TrimSpace(string(kernel)))
+	if _, err := os.Stat("/proc/sys/net/bridge/bridge-nf-call-iptables"); err != nil {
+		t.Log("br_netfilter isn't loaded, so only the kernel's own bridge is tried")
+		return []struct{ name, value string }{{"without_bridge_netfilter", ""}}
+	}
+	// Docker loads br_netfilter on most hosts, which sends bridged frames through
+	// the IP hooks too. Both ways must hold.
+	return []struct{ name, value string }{{"bridge_netfilter_off", "0"}, {"bridge_netfilter_on", "1"}}
 }
 
 var (

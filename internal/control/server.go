@@ -487,6 +487,15 @@ func New(cfg Config) (*Server, error) {
 			cfg.Changes.SetMeshPeerPath(cfg.mesh.HasPeerPath)
 			// Where a database serves on its bridge, to pin it as a link across
 			// environments first parts from it (ADR 0134).
+			// Whether a server's agent keeps port paths, as its hello said; one away
+			// says nothing, and the private network's own checks cover it.
+			cfg.Changes.SetPortPathSupport(func(server string) bool {
+				if cfg.Agents == nil {
+					return true
+				}
+				s, ok := cfg.Agents.Session(server)
+				return !ok || s.PortPaths()
+			})
 			cfg.Changes.SetMeshAddress(func(server, env, service string) string {
 				if o := cfg.mesh.Observed(server, env, service); o.GetServing() {
 					return o.GetAddress()
@@ -499,11 +508,22 @@ func New(cfg Config) (*Server, error) {
 			db, decoder, agents := cfg.Store, cfg.Secrets, cfg.Agents
 			cfg.mesh.SetPortPaths(func(ctx context.Context) (links []linkpaths.Link, err error) {
 				err = db.View(ctx, func(tx *store.Tx) error {
-					links, err = linkpaths.Links(ctx, tx, decoder)
+					var skipped []error
+					links, skipped, err = linkpaths.Links(ctx, tx, decoder)
+					for _, why := range skipped {
+						cfg.Logger.WarnContext(ctx, "can't read a link across servers, so its path closes until it reads again. Check the link on its app's page", "error", why)
+					}
 					return err
 				})
 				return links, err
-			}, func(server string) bool { return agents != nil && agents.KeepsPortPaths(server) })
+			}, func(server string) bool {
+				// An agent away says nothing of itself: its path stays as it was sent.
+				if agents == nil {
+					return true
+				}
+				s, ok := agents.Session(server)
+				return !ok || s.PortPaths()
+			})
 		}
 	}
 	// Fleet routes: each ingress server's replicas on the others, and their DNS

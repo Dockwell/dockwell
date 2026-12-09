@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -158,16 +159,49 @@ func (m *Manager) Maintain(ctx context.Context) {
 	ask := m.askPorts
 	m.dns.portRead.Store(&ask)
 	go m.watchPorts(ctx)
+	// They run on a goroutine of their own, one at a time, so a slow read or a
+	// database that doesn't answer never holds repair, DNS upkeep or lease expiry
+	// (the review's M3). A kick while one runs runs again once it ends.
 	var portsRead, portsChecked time.Time
-	ports := func(now time.Time, read bool) {
-		if read || now.Sub(portsRead) >= portReadEvery {
-			portsRead = now
+	var portsBusy, portsAgain atomic.Bool
+	var portsRun func(read, check bool)
+	portsRun = func(read, check bool) {
+		defer func() {
+			portsBusy.Store(false)
+			if portsAgain.Swap(false) && ctx.Err() == nil {
+				if portsBusy.CompareAndSwap(false, true) {
+					go portsRun(true, true)
+				} else {
+					portsAgain.Store(true) // the run that took the slot takes it on
+				}
+			}
+		}()
+		if read {
 			m.readPorts(ctx, "")
 		}
-		if read || now.Sub(portsChecked) >= portCheckEvery {
-			portsChecked = now
+		if check {
 			m.checkPorts(ctx)
 		}
+	}
+	ports := func(now time.Time, kicked bool) {
+		read := kicked || now.Sub(portsRead) >= portReadEvery
+		check := kicked || now.Sub(portsChecked) >= portCheckEvery
+		if !read && !check {
+			return
+		}
+		if !portsBusy.CompareAndSwap(false, true) {
+			if kicked {
+				portsAgain.Store(true)
+			}
+			return
+		}
+		if read {
+			portsRead = now
+		}
+		if check {
+			portsChecked = now
+		}
+		go portsRun(read, check)
 	}
 	for {
 		select {

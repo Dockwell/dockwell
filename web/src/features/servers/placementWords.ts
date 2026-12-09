@@ -93,6 +93,11 @@ export function usePlacementReason(): (r: PlacementReason & { serverId?: string 
           const [database = "", server = ""] = a;
           return t`away from ${database}, whose address ${server} hasn't reported yet`;
         }
+        case "old_agent": {
+          // An agent on one end predates port paths, so the link can't cross (the review's H4).
+          const [database = "", server = ""] = a;
+          return t`away from ${database}, and the agent on ${server} can't keep a port path`;
+        }
       }
       return r.reason;
     },
