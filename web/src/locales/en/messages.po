@@ -8254,6 +8254,10 @@ msgstr "Couldn't read where it runs. It still runs as it did."
 msgid "Destination server"
 msgstr "Destination server"
 
+#. placeholder {0}: service.resource?.name ?? ""
+msgid "Dockwell can't move {0}'s data, which isn't in volumes it manages, so it can't move."
+msgstr "Dockwell can't move {0}'s data, which isn't in volumes it manages, so it can't move."
+
 msgid "Fewer replicas"
 msgstr "Fewer replicas"
 

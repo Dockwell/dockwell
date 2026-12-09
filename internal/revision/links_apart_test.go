@@ -485,52 +485,83 @@ func TestAPartedURLChangesOnlyItsHost(t *testing.T) {
 		{"in_its_authority", "postgres://{user}@{host}:5432/{database}", "postgres://${DB_USER}@${DB_HOST}:5432/${DB_NAME}"},
 		{"as_a_host_parameter", "postgresql:///{database}?user={user}&host={host}", "postgresql:///${DB_NAME}?user=${DB_USER}&host=${DB_HOST}"},
 		{"as_a_host_parameter_the_set_doesnt_place", "", "postgresql:///${DB_NAME}?user=${DB_USER}&host=${DB_HOST}"},
+		// Only the set's template places the host in a string a URL's shape doesn't
+		// read (the fourth check's D4).
+		{"where_the_set_places_it", "Server={host};Database={database};User Id={user}", "Server=${DB_HOST};Database=${DB_NAME};User Id=${DB_USER}"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			storetest.Each(t, func(t *testing.T, b store.Backend) {
-				e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
-				e.kinds = e.kinds.With(link.Type{})
-				e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
-				env := production(t, db)
-				data := named("postgres", env, "postgres:17", "srv_A")
-				data.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
-				value := func(name, v string) Edit {
-					return Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: name}, Spec: &resourcev1.Variable{Value: v}}
-				}
-				apply(t, e, propose(t, e, "Run postgres and web, linked by a URL", data, urlWeb(env, 1),
-					value("DB_HOST", "postgres"), value("DB_USER", "postgres"), value("DB_NAME", "postgres"),
-					Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_URL"}, Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{
-						Source: &resourcev1.ValueFrom_Template{Template: &resourcev1.ValueTemplate{
-							Text:  c.text,
-							Names: []*resourcev1.TemplateName{{Name: "DB_USER"}, {Name: "DB_HOST"}, {Name: "DB_NAME"}},
-						}},
-					}}},
-					Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
-						Label: "Database", Service: "postgres", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
-						Accepts: []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
-						Sets:    []*resourcev1.LinkSet{{Name: "DB_URL", Part: resourcev1.LinkPart_LINK_PART_URL, Template: c.set}},
-					}},
-				))
+				e, db, env := postgresByURL(t, b, c.set, c.text)
 				apply(t, e, propose(t, e, "Run web on 2", urlWeb(env, 2)))
-				_ = db.View(t.Context(), func(tx *store.Tx) error {
-					for name, want := range map[string]string{"DB_HOST": "postgres.production.dockwell.internal", "DB_USER": "postgres", "DB_NAME": "postgres"} {
-						r, err := tx.GetResource(t.Context(), string(variable.VariableKind), env, name)
-						if err != nil {
-							t.Fatal(err)
-						}
-						v := &resourcev1.Variable{}
-						if err := proto.Unmarshal(r.Spec, v); err != nil {
-							t.Fatal(err)
-						}
-						if v.GetValue() != want {
-							t.Errorf("%s holds %q, want %q", name, v.GetValue(), want)
-						}
+				for name, want := range map[string]string{"DB_HOST": "postgres.production.dockwell.internal", "DB_USER": "postgres", "DB_NAME": "postgres"} {
+					if got := variableOf(t, db, env, name); got != want {
+						t.Errorf("%s holds %q, want %q", name, got, want)
 					}
-					return nil
-				})
+				}
 			})
 		})
 	}
+}
+
+// A URL whose template writes its host itself has no name to give the private
+// name: its reader stays beside its database, with why, and nothing in it is
+// rewritten (the fourth check's D3).
+func TestAURLWithItsHostInItsTemplateKeepsItsReader(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, db, env := postgresByURL(t, b, "", "postgres://postgres:5432/${DB_NAME}")
+		refuseProposal(t, e, "Run web on 2", ErrInvalid,
+			"web on srv_B couldn't reach postgres: its link db writes its host into the template of DB_URL, not from its parts, which only srv_A answers. Keep web on srv_A", urlWeb(env, 2))
+		if got := variableOf(t, db, env, "DB_NAME"); got != "postgres" {
+			t.Errorf("DB_NAME holds %q", got)
+		}
+	})
+}
+
+// postgresByURL is web on srv_A reading postgres, beside it, through a link that
+// sets DB_URL from text, its user, database and host each named postgres.
+func postgresByURL(t *testing.T, b store.Backend, set, text string) (*Engine, *store.DB, string) {
+	t.Helper()
+	e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.8, "srv_B": 0.5, "srv_C": 0.2})
+	e.kinds = e.kinds.With(link.Type{})
+	e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+	env := production(t, db)
+	data := named("postgres", env, "postgres:17", "srv_A")
+	data.Spec.(*resourcev1.Service).GetApp().Mounts = []*resourcev1.Mount{{Source: &resourcev1.Mount_HostPath{HostPath: "/srv/db"}, Target: "/data"}}
+	value := func(name, v string) Edit {
+		return Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: name}, Spec: &resourcev1.Variable{Value: v}}
+	}
+	var names []*resourcev1.TemplateName
+	for _, n := range []string{"DB_USER", "DB_HOST", "DB_NAME"} {
+		if strings.Contains(text, "${"+n+"}") {
+			names = append(names, &resourcev1.TemplateName{Name: n})
+		}
+	}
+	apply(t, e, propose(t, e, "Run postgres and web, linked by a URL", data, urlWeb(env, 1),
+		value("DB_HOST", "postgres"), value("DB_USER", "postgres"), value("DB_NAME", "postgres"),
+		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: "DB_URL"}, Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{
+			Source: &resourcev1.ValueFrom_Template{Template: &resourcev1.ValueTemplate{Text: text, Names: names}},
+		}}},
+		Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: "db"}, Spec: &resourcev1.Link{
+			Label: "Database", Service: "postgres", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+			Accepts: []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+			Sets:    []*resourcev1.LinkSet{{Name: "DB_URL", Part: resourcev1.LinkPart_LINK_PART_URL, Template: set}},
+		}},
+	))
+	return e, db, env
+}
+
+// variableOf is what a variable holds now.
+func variableOf(t *testing.T, db *store.DB, env, name string) string {
+	t.Helper()
+	v := &resourcev1.Variable{}
+	_ = db.View(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(variable.VariableKind), env, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return proto.Unmarshal(r.Spec, v)
+	})
+	return v.GetValue()
 }
 
 func TestURLHostNames(t *testing.T) {
@@ -550,7 +581,7 @@ func TestURLHostNames(t *testing.T) {
 		}
 	}
 	// The link set's template, where it lines up, says which name is the host;
-	// where nothing says, every name is, as before.
+	// text a URL's shape can't place gives every name.
 	names := []*resourcev1.TemplateName{{Name: "DB_USER"}, {Name: "DB_PASSWORD", Secret: true}, {Name: "DB_HOST"}, {Name: "DB_NAME"}}
 	for _, c := range []struct {
 		set, text string
@@ -559,6 +590,11 @@ func TestURLHostNames(t *testing.T) {
 		{"postgres://{user}:{password}@{host}:5432/{database}", "postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}", []string{"DB_HOST"}},
 		{"jdbc:postgresql://{host}/{database}?user={user}&password={password}", "jdbc:postgresql://${DB_HOST}/${DB_NAME}?user=${DB_USER}&password=${DB_PASSWORD}", []string{"DB_HOST"}},
 		{"", "db=${DB_NAME} as ${DB_USER} at ${DB_HOST} with ${DB_PASSWORD}", []string{"DB_NAME", "DB_USER", "DB_HOST"}},
+		// {address} is the host and the port, as a need writes it (the fourth check's D4).
+		{"postgres://{user}@{address}/{database}", "postgres://${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}", []string{"DB_HOST"}},
+		{"Server={host};Database={database};User Id={user}", "Server=${DB_HOST};Database=${DB_NAME};User Id=${DB_USER}", []string{"DB_HOST"}},
+		// A host written into the template: no name holds it (D3).
+		{"", "postgres://postgres:5432/${DB_NAME}", nil},
 	} {
 		if got := hostNamesOf(c.set, &resourcev1.ValueTemplate{Text: c.text, Names: names}); !slices.Equal(got, c.want) {
 			t.Errorf("%q, %q: %v, want %v", c.set, c.text, got, c.want)
@@ -1062,18 +1098,32 @@ func TestMovingTheDatabaseAloneRenamesTheLinksThatFollowIt(t *testing.T) {
 		admin := webSpecOf(t, e, db, dataEnv, "admin")
 		admin.Variables = map[string]string{"ADMIN_DB_HOST": "ADMIN_DB_HOST"}
 		apply(t, e, propose(t, e, "admin reads its link", Edit{Ref: resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "admin"}, Spec: admin}))
-		const held = "web on srv_B reads db over the private network, and moving db gives it a new address, which web can't reach until db runs there. Run web beside db first, then move db"
-		for _, moving := range [][]string{{"db"}, {"admin"}} {
-			edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: archive, Services: moving})
+		held := func(to string) string {
+			return "web on srv_B reads db over the private network, and moving db to " + to + " gives it a new address, which web can't reach from srv_B. Run web beside db first, then move db"
+		}
+		for _, c := range []struct {
+			moving []string
+			to     string
+		}{
+			{[]string{"db"}, archive},
+			{[]string{"admin"}, archive},
+			// Into web's own environment too (the fourth check's D5).
+			{[]string{"db"}, env},
+		} {
+			edits, report, err := e.PlanAppMove(t.Context(), AppMove{From: dataEnv, To: c.to, Services: c.moving})
 			if err != nil {
-				t.Fatalf("moving %v: %v", moving, err)
+				t.Fatalf("moving %v: %v", c.moving, err)
 			}
-			if moving[0] == "admin" && !slices.Contains(report.Moves, resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "db"}) {
+			if c.moving[0] == "admin" && !slices.Contains(report.Moves, resource.Ref{Kind: serviceKind, Scope: dataEnv, Name: "db"}) {
 				t.Fatalf("moving admin doesn't take db along: %+v", report.Moves)
 			}
-			if len(edits) != 0 || len(report.Blocks) != 1 || report.Blocks[0].Why != held ||
+			to := "archive"
+			if c.to == env {
+				to = "production"
+			}
+			if len(edits) != 0 || len(report.Blocks) != 1 || report.Blocks[0].Why != held(to) ||
 				report.Blocks[0].Ref != (resource.Ref{Kind: serviceKind, Scope: env, Name: "web"}) {
-				t.Errorf("moving %v with web apart: %d edits, %+v", moving, len(edits), report.Blocks)
+				t.Errorf("moving %v to %s with web apart: %d edits, %+v", c.moving, to, len(edits), report.Blocks)
 			}
 		}
 		// With web beside db, admin moves, taking db along, and the link takes

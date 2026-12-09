@@ -167,8 +167,10 @@ func (e *Engine) PlanAppMove(ctx context.Context, ask AppMove) ([]Edit, *MoveRep
 			if s, err := tx.GetServer(ctx, server); err == nil {
 				server = s.Name
 			}
+			// Its database, whose page removes the replica, a step away (the fourth
+			// check's D6).
 			report.Blocks = append(report.Blocks, MoveBlock{
-				Ref: ref,
+				Ref: resource.Ref{Kind: serviceKind, Scope: ask.From, Name: replica.GetService()},
 				Why: fmt.Sprintf("%s has a replica on %s, which follows its address, and moving %s gives it a new one. Remove the replica, move %s, then add it again",
 					replica.GetService(), server, replica.GetService(), replica.GetService()),
 			})

@@ -249,7 +249,7 @@ func (m *Manager) readPorts(ctx context.Context, only string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var bridges []string
-	var found []portMember
+	var found, unread []portMember
 	endpoints := map[string][]netip.Addr{}
 	for _, n := range nets {
 		info, err := m.Docker.InspectNetwork(ctx, n.id)
@@ -262,31 +262,61 @@ func (m *Manager) readPorts(ctx context.Context, only string) {
 			if err != nil || !n.subnet.Contains(addr) {
 				continue
 			}
-			endpoints[n.bridge] = append(endpoints[n.bridge], addr)
-			member, ok := m.portMember(ctx, paths, n, id, ep.EndpointID, ep.MacAddress, addr)
-			if ok {
+			member, outcome := m.portMember(ctx, paths, n, id, ep.EndpointID, ep.MacAddress, addr)
+			switch outcome {
+			case portFound:
 				found = append(found, member)
+				endpoints[n.bridge] = append(endpoints[n.bridge], addr)
+			case portOther:
+				endpoints[n.bridge] = append(endpoints[n.bridge], addr)
+			case portUnread:
+				// Not known either way: its lookup waits, and never reads as a
+				// container known not to read the link (the fourth check's D2).
+				unread = append(unread, portMember{container: id, bridge: n.bridge})
 			}
 		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A reader the book holds already stays, though this read couldn't inspect it.
+	for i := range unread {
+		u := &unread[i]
+		for key := range m.ports.members {
+			if held := m.ports.members[key]; held.container == u.container && held.bridge == u.bridge {
+				found = append(found, held)
+				endpoints[held.bridge] = append(endpoints[held.bridge], held.addr)
+			}
+		}
+	}
 	m.ports.take(bridges, found, endpoints, from)
 	if err := m.applyPortChange(ctx); err != nil && m.Log != nil {
 		m.Log.WarnContext(ctx, "can't bind the readers of a link to their ports yet; the agent tries again", "error", err)
 	}
 }
 
+// portOutcome is what a read made of a container on a path's bridge.
+type portOutcome int
+
+const (
+	// portUnread is a container it couldn't tell: its inspection or its port
+	// failed, as on a slow Docker.
+	portUnread portOutcome = iota
+	// portOther is one whose labels say it reads no path and is no database.
+	portOther
+	// portFound is a reader or a database, with its port.
+	portFound
+)
+
 // portMember is a container on a path's bridge where it's a reader or the
-// database there, with its port found, and false where it's neither, or its
-// port can't be found.
-func (m *Manager) portMember(ctx context.Context, paths []portPath, n network, container, endpoint, mac string, addr netip.Addr) (portMember, bool) {
+// database there, with its port found; or why not: it's neither, or the agent
+// couldn't tell.
+func (m *Manager) portMember(ctx context.Context, paths []portPath, n network, container, endpoint, mac string, addr netip.Addr) (portMember, portOutcome) {
 	labels, known := m.portCache.label(container)
 	end, ended := m.portCache.end(endpoint)
 	if !known || !ended {
 		c, err := m.Docker.InspectContainer(ctx, container)
 		if err != nil {
-			return portMember{}, false
+			return portMember{}, portUnread
 		}
 		labels = [2]string{networkkind.EnvironmentOf(c.Config.Labels[docker.LabelProject]), c.Config.Labels[docker.LabelService]}
 		end.sandbox, end.pid = c.NetworkSettings.SandboxKey, c.State.Pid
@@ -297,18 +327,18 @@ func (m *Manager) portMember(ctx context.Context, paths []portPath, n network, c
 	}
 	if !slices.ContainsFunc(paths, func(p portPath) bool { return p.reads(member) || p.holds(member) }) {
 		m.portCache.keep(container, labels, "", portEnd{})
-		return portMember{}, false
+		return portMember{}, portOther
 	}
 	if end.port == "" {
 		port, err := endpointPort(end.sandbox, end.pid, member.mac, n.bridge)
 		if err != nil {
-			return portMember{}, false
+			return portMember{}, portUnread
 		}
 		end.port = port
 	}
 	m.portCache.keep(container, labels, endpoint, end)
 	member.port = end.port
-	return member, true
+	return member, portFound
 }
 
 // portEvent takes in one of Docker's events between reads.
@@ -353,15 +383,19 @@ func (m *Manager) portEvent(ctx context.Context, e docker.EndpointEvent) {
 		return
 	}
 	m.portCache.keep(c.ID, [2]string{member.scope, member.service}, "", portEnd{})
-	member, ok = m.portMember(ctx, paths, n, c.ID, endpoint, member.mac, member.addr)
+	member, outcome := m.portMember(ctx, paths, n, c.ID, endpoint, member.mac, member.addr)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if ok {
+	switch outcome {
+	case portFound:
 		m.ports.add(member)
 		if portEventHold != nil {
 			portEventHold()
 		}
-	} else {
+	case portUnread:
+		// The next read, or the resolver's, tells (the fourth check's D2).
+		return
+	case portOther:
 		if m.ports.known[n.bridge] == nil {
 			m.ports.init()
 			m.ports.known[n.bridge] = map[netip.Addr]bool{}
@@ -421,19 +455,25 @@ func (m *Manager) askPorts(bridge string) bool {
 // why it failed. At the database's end, it says whether the database holds its
 // address.
 func (m *Manager) checkPorts(ctx context.Context) {
+	// What the book says of each path is read under the lock, as Docker's events
+	// and bridge reads change it under the lock too (the fourth check's D1).
 	m.mu.Lock()
 	paths := slices.Clone(m.portPaths)
 	members := m.ports.members
 	readers := map[string][]portMember{}
+	bound, taken := map[string]bool{}, map[string]bool{}
 	for k := range paths {
 		p := &paths[k]
 		for _, key := range slicesSortedKeys(members) {
 			if p.reads(members[key]) {
 				readers[p.path.GetKey()] = append(readers[p.path.GetKey()], members[key])
 			}
+			if p.holds(members[key]) {
+				bound[p.path.GetKey()] = true
+			}
 		}
+		taken[p.path.GetKey()] = m.ports.known[p.local.bridge][p.db]
 	}
-	known := m.ports.known
 	down := m.dns.reach.Load()
 	m.mu.Unlock()
 	now := time.Now()
@@ -446,11 +486,11 @@ func (m *Manager) checkPorts(ctx context.Context) {
 		p := &paths[k]
 		s := &agentv1.MeshPortPathState{Key: p.path.GetKey()}
 		if !p.app {
-			bound := slices.ContainsFunc(slicesSortedKeys(members), func(k string) bool { return p.holds(members[k]) })
-			s.Bound, s.Ok = bound, bound
+			held := bound[p.path.GetKey()]
+			s.Bound, s.Ok = held, held
 			switch {
-			case bound:
-			case known[p.local.bridge][p.db]:
+			case held:
+			case taken[p.path.GetKey()]:
 				s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_ADDRESS_TAKEN
 			default:
 				s.Problem = agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_NOT_ANSWERED

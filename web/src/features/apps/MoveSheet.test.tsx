@@ -110,6 +110,42 @@ describe("Moving an app", () => {
     expect(within(blocks).getByRole("link", { name: "Open blog" })).toHaveAttribute("href", "/apps/svc_blog");
   });
 
+  // A database with a replica holds its move back, and opens its own page, where the replica is removed (the
+  // fourth check's D6).
+  it("opens a database's own page from a block that names it", async () => {
+    const user = userEvent.setup();
+    const base = api([]);
+    const db = anApp("db", "postgres:17", {}, { id: "svc_db" });
+    renderAt("/apps/svc_web/settings", {
+      ...base,
+      services: {
+        ...base.services,
+        listServices: () => ({ services: [anApp("web", "nginx:1.5"), db] }),
+        moveService: () => ({
+          blocks: [
+            create(MoveBlockSchema, {
+              resource: { kind: "service", scope: "env_prod", name: "db" },
+              why: "db has a replica on vps-2, which follows its address, and moving db gives it a new one. Remove the replica, move db, then add it again",
+            }),
+          ],
+        }),
+      },
+      databases: {
+        listDatabases: () => ({
+          databases: [{ id: "svc_db", resource: { kind: "service", scope: "env_prod", name: "db" } }],
+        }),
+      },
+    });
+    const row = await screen.findByRole("region", { name: "Project" }, { timeout: 5000 });
+    await user.click(within(row).getByRole("button", { name: "Move web" }));
+    const sheet = await screen.findByRole("dialog", { name: "Move web" });
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    const blocks = await within(sheet).findByRole("list", { name: "What holds it back" });
+    await waitFor(() =>
+      expect(within(blocks).getByRole("link", { name: "Open db" })).toHaveAttribute("href", "/databases/svc_db"),
+    );
+  });
+
   it("goes to another environment, by its project and its own name", async () => {
     const user = userEvent.setup();
     const asked: MoveServiceRequest[] = [];

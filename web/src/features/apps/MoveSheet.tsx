@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient } from "@connectrpc/connect";
-import { useTransport } from "@connectrpc/connect-query";
-import { ChangeService, ChangeState, type MoveBlock, type ServiceInfo, ServiceService } from "@dockwell/api";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
+import {
+  ChangeService,
+  ChangeState,
+  DatabaseService,
+  type MoveBlock,
+  type ServiceInfo,
+  ServiceService,
+} from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -43,6 +50,8 @@ export function MoveSheet({ service, onClose }: { service: ServiceInfo; onClose:
   const client = useMemo(() => createClient(ServiceService, transport), [transport]);
   const places = usePlaces();
   const services = useServices().data;
+  // A database a block names opens its own page, where its replicas are (the fourth check's D6).
+  const databases = useQuery(DatabaseService.method.listDatabases, {}).data?.databases;
   const may = useMay();
   const name = nameOf(service);
   const here = environmentOf(service);
@@ -197,6 +206,10 @@ export function MoveSheet({ service, onClose }: { service: ServiceInfo; onClose:
                     <Button size="sm" variant="secondary" loading={busy} onClick={() => moveToo(service)}>
                       {t`Move ${service} too`}
                     </Button>
+                  ) : other && databases?.some((d) => d.id === other.id) ? (
+                    <Link to="/databases/$serviceId" params={{ serviceId: other.id }}>
+                      <Trans>Open {otherName}</Trans>
+                    </Link>
                   ) : other ? (
                     <Link to="/apps/$serviceId" params={{ serviceId: other.id }}>
                       <Trans>Open {otherName}</Trans>

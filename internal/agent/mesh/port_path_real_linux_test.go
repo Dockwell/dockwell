@@ -56,6 +56,8 @@ type fakeEngine struct {
 	nets   map[string]fakeNet
 	cons   map[string]fakeCon
 	subs   map[chan string]bool
+	// slow holds a container's inspection that long, as a busy Docker does.
+	slow map[string]time.Duration
 }
 
 type fakeNet struct{ id, name, scope, subnet string }
@@ -122,7 +124,15 @@ func (e *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		c, ok := e.cons[id]
 		n := e.nets[c.network]
+		slow := e.slow[id]
 		e.mu.Unlock()
+		if slow > 0 {
+			select {
+			case <-time.After(slow):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if !ok {
 			http.Error(w, `{"message":"no such container"}`, http.StatusNotFound)
 			return

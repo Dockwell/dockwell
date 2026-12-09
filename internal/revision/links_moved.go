@@ -66,17 +66,33 @@ func (e *Engine) renameMovedLinks(ctx context.Context, tx *store.Tx, tree scope.
 		if next == old {
 			continue
 		}
+		// The database itself moves, named or taken along with its app (the third
+		// check's C1), out of its environment or into the link's own (the fourth
+		// check's D5): it has a new address only once it runs there, which a reader
+		// on another server can't reach, so the move waits for that reader to run
+		// beside it. The block names the reader, whose placement is a step away (C9).
+		if dbEnv == ask.To {
+			reader, server, err := e.readersAway(ctx, tx, env, l, resource.Ref{Kind: serviceKind, Scope: ask.From, Name: l.GetService()})
+			if err != nil {
+				return nil, nil, err
+			}
+			if reader != "" {
+				db := l.GetService()
+				blocks = append(blocks, MoveBlock{
+					Ref: resource.Ref{Kind: serviceKind, Scope: env, Name: reader},
+					Why: fmt.Sprintf("%s on %s reads %s over the private network, and moving %s to %s gives it a new address, which %s can't reach from %s. Run %s beside %s first, then move %s",
+						reader, server, db, db, envName, reader, server, reader, db, db),
+				})
+				continue
+			}
+		}
 		renamed := proto.CloneOf(l)
 		renamed.PrivateName = next
 		edits[i].Spec = renamed
 		if dbEnv != env {
-			pin, block, err := e.pinForMove(ctx, tx, ask, edits, env, l, resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}, linkName)
+			pin, err := e.pinForMove(ctx, tx, ask, edits, l, resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}, linkName)
 			if err != nil {
 				return nil, nil, err
-			}
-			if block != nil {
-				blocks = append(blocks, *block)
-				continue
 			}
 			edits = append(edits, pin...)
 		}
@@ -199,64 +215,54 @@ func (e *Engine) rewriteMoved(ctx context.Context, tx *store.Tx, edits []Edit, r
 // environments, with a private name, needs its port path: as the move leaves it,
 // or at the address its server reports it serving at. What the private network
 // doesn't carry, or can't pin yet, holds the move back with why.
-func (e *Engine) pinForMove(ctx context.Context, tx *store.Tx, ask AppMove, edits []Edit, env string, l *resourcev1.Link, db resource.Ref, linkName string) ([]Edit, *MoveBlock, error) {
+func (e *Engine) pinForMove(ctx context.Context, tx *store.Tx, ask AppMove, edits []Edit, l *resourcev1.Link, db resource.Ref, linkName string) ([]Edit, error) {
 	if l.GetEngine() != resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL {
-		return nil, nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, a %s, from another environment on another server, which the private network doesn't carry. Move %s with it",
+		return nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, a %s, from another environment on another server, which the private network doesn't carry. Move %s with it",
 			linkName, db.Name, engineName(l.GetEngine()), db.Name)
 	}
-	// The database itself moves, named or taken along with the app it's part of
-	// (the check's C1): it takes an address in its new environment only once it
-	// runs there, so a reader on another server has none to reach yet. Readers
-	// beside it reach it on its link network, and need no pin (the re-check's R2).
-	// It's a block naming the reader, whose placement is a step away (C9).
+	// The database itself moves: its readers run beside it, which reach it on its
+	// link network, and need no pin (the re-check's R2); one elsewhere held the
+	// move back above.
 	if db.Scope == ask.To {
-		reader, server, err := e.readersAway(ctx, tx, env, l, resource.Ref{Kind: serviceKind, Scope: ask.From, Name: db.Name})
-		if err != nil || reader == "" {
-			return nil, nil, err
-		}
-		return nil, &MoveBlock{
-			Ref: resource.Ref{Kind: serviceKind, Scope: env, Name: reader},
-			Why: fmt.Sprintf("%s on %s reads %s over the private network, and moving %s gives it a new address, which %s can't reach until %s runs there. Run %s beside %s first, then move %s",
-				reader, server, db.Name, db.Name, reader, db.Name, reader, db.Name, db.Name),
-		}, nil
+		return nil, nil
 	}
 	spec, err := e.movedSpec(ctx, tx, edits, db)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	svc, ok := spec.(*resourcev1.Service)
 	if !ok || svc.GetApp() == nil {
-		return nil, nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, which isn't there. Move it with the app", linkName, db.Name)
+		return nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s, which isn't there. Move it with the app", linkName, db.Name)
 	}
 	if svc.GetApp().GetPostgresPrimaryAddress() != "" {
-		return nil, nil, nil
+		return nil, nil
 	}
 	r, err := tx.GetResource(ctx, string(db.Kind), db.Scope, db.Name)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	on, err := tx.Placement(ctx, r.ID, r.Revision)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	address := ""
 	if e.meshAddress != nil && len(on) == 1 {
 		address = e.meshAddress(on[0], db.Scope, db.Name)
 	}
 	if address == "" {
-		return nil, nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s from another environment, and %s's server hasn't reported where it serves, which its path needs. Try again in a minute, or move %s with it",
+		return nil, fault.New(ErrInvalid, "the move leaves link %s meeting %s from another environment, and %s's server hasn't reported where it serves, which its path needs. Try again in a minute, or move %s with it",
 			linkName, db.Name, db.Name, db.Name)
 	}
 	pinned := proto.CloneOf(svc)
 	pinned.GetApp().PostgresPrimaryAddress = address
 	if i := slices.IndexFunc(edits, func(ed Edit) bool { return ed.Ref == db }); i >= 0 {
 		edits[i].Spec = pinned
-		return nil, nil, nil
+		return nil, nil
 	}
-	return []Edit{{Ref: db, Spec: pinned, Base: r.Revision}}, nil, nil
+	return []Edit{{Ref: db, Spec: pinned, Base: r.Revision}}, nil
 }
 
 // readersAway names the first reader of link l in env that runs on a server db,

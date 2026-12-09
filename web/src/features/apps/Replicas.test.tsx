@@ -153,6 +153,18 @@ describe("an app's replicas", () => {
     expect(within(panel).queryByRole("combobox", { name: "Destination server" })).toBeNull();
   });
 
+  // Data Dockwell can't move is said as such, not blamed on the servers (the fourth check's N2).
+  it("says its data can't move when a link asks to move it", async () => {
+    renderAt(
+      "/apps/svc_web?add=move",
+      api({ getServicePlacement: (req) => ({ ...placement(req), canMoveData: false }) }, hz1, hz2, hz3),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("status")).toHaveTextContent(
+      "Dockwell can't move web's data, which isn't in volumes it manages, so it can't move.",
+    );
+  });
+
   it("says why each server takes one, stops at what fits, and plans a scale", async () => {
     const asked: ScaleServiceRequest[] = [];
     renderAt(

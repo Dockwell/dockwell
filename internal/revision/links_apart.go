@@ -189,8 +189,15 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 				return nil, fmt.Sprintf("sets %s as written, not from its parts", set.GetName()), host != db.Name && host != linkName+"-link", nil
 			}
 			// Only what fills the URL's host changes: its user or database name
-			// may be the service's name too (the re-check's R3).
-			for _, name := range hostNamesOf(set.GetTemplate(), template) {
+			// may be the service's name too (the re-check's R3). A host written
+			// into the template can't change: the reader stays beside its
+			// database, as for a URL written whole (the fourth check's D3).
+			inHost := hostNamesOf(set.GetTemplate(), template)
+			if len(inHost) == 0 {
+				host := writtenHost(template.GetText())
+				return nil, fmt.Sprintf("writes its host into the template of %s, not from its parts", set.GetName()), host != db.Name && host != linkName+"-link", nil
+			}
+			for _, name := range inHost {
 				if !slices.Contains(hosts, name) {
 					hosts = append(hosts, name)
 				}
@@ -558,9 +565,9 @@ func (e *Engine) linkHoldsPrivateName(ctx context.Context, tx *store.Tx, items [
 // hostNamesOf are the names of a URL's value template that fill its host, none of
 // them secret: where the link set's own template puts {host} or {address}, when
 // the two line up; else where a URL's host goes, in its authority or a host=
-// parameter (urlHostNames); else, for a shape neither reads, every name, as before
-// the re-check's R3, which a user or database name holding the service's name then
-// shares (the third check's C2).
+// parameter (urlHostNames), which takes every name of text it can't place. None
+// is a host written into the template, which no name holds (the third check's
+// C2, the fourth's D3).
 func hostNamesOf(setTemplate string, t *resourcev1.ValueTemplate) []string {
 	secret := func(name string) bool {
 		return slices.ContainsFunc(t.GetNames(), func(n *resourcev1.TemplateName) bool { return n.GetName() == name && n.GetSecret() })
@@ -568,11 +575,6 @@ func hostNamesOf(setTemplate string, t *resourcev1.ValueTemplate) []string {
 	names := alignedHostNames(setTemplate, t.GetText())
 	if names == nil {
 		names = urlHostNames(t.GetText())
-	}
-	if names == nil {
-		for _, n := range t.GetNames() {
-			names = append(names, n.GetName())
-		}
 	}
 	return slices.DeleteFunc(names, secret)
 }
@@ -583,12 +585,14 @@ var (
 )
 
 // alignedHostNames are the value template's names where the link set's template,
-// with the same text between them, has {host} or {address}; nil where the two
-// don't line up.
+// with the same text between them, has {host}, or {address}, which a need writes
+// as its host and its port; nil where the two don't line up (the fourth check's
+// D4).
 func alignedHostNames(setTemplate, text string) []string {
 	if setTemplate == "" {
 		return nil
 	}
+	setTemplate = strings.ReplaceAll(setTemplate, "{address}", "{host}:{port}")
 	text = strings.ReplaceAll(text, "$$", "\x00")
 	parts, names := setPlaceholder.Split(setTemplate, -1), setPlaceholder.FindAllStringSubmatch(setTemplate, -1)
 	vparts, vnames := valuePlaceholder.Split(text, -1), valuePlaceholder.FindAllStringSubmatch(text, -1)
@@ -597,7 +601,7 @@ func alignedHostNames(setTemplate, text string) []string {
 	}
 	out := []string{}
 	for i, n := range names {
-		if (n[1] == "host" || n[1] == "address") && !slices.Contains(out, vnames[i][1]) {
+		if n[1] == "host" && !slices.Contains(out, vnames[i][1]) {
 			out = append(out, vnames[i][1])
 		}
 	}

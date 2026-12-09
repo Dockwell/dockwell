@@ -4,11 +4,19 @@ package mesh
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/docker"
 )
 
 // The step's check from a reader just started (ADR 0134, step 5, the re-check's
@@ -67,5 +75,121 @@ func TestTheStepsCheckResolvesThenDials(t *testing.T) {
 	check("env_APP/db", "c1", "")
 	if len(dialed) != 1 || dialed[0] != netip.MustParseAddrPort("10.112.16.10:5432") {
 		t.Errorf("dialed %v, want the resolver's answer on the database's port", dialed)
+	}
+}
+
+// A link's check reads the port book under the agent's lock, as Docker's events
+// and bridge reads write it under the lock: run beside events, it races nothing
+// (the fourth check's D1; before, -race reported it, and the runtime stopped on a
+// concurrent map read and write).
+func TestTheChecksReadTheBookUnderTheLock(t *testing.T) {
+	_, db, _, dbLocal := portPathFixture()
+	m := &Manager{changed: make(chan struct{}, 1)}
+	m.portPaths = resolvePortPaths(db, dbLocal)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 300 {
+			m.mu.Lock()
+			m.ports.add(portMember{
+				container: fmt.Sprintf("c%d", i), network: "dddddddddddd0", bridge: dbBridge, port: fmt.Sprintf("veth%d", i),
+				mac: "02:00:00:00:01:01", addr: netip.AddrFrom4([4]byte{10, 112, 16, byte(20 + i%200)}), scope: dataScope, service: "other",
+			})
+			m.mu.Unlock()
+		}
+	}()
+	for range 300 {
+		m.checkPorts(t.Context())
+	}
+	<-done
+}
+
+// A read that can't inspect a new reader in time leaves its address unknown, so
+// its first lookup waits and then gets SERVFAIL, which resolvers try again, never
+// NXDOMAIN, which an app takes as final; a container the read could inspect,
+// and that reads no link, is known, and gets NXDOMAIN (the fourth check's D2).
+func TestAReadThatCantInspectAReaderLeavesItUnknown(t *testing.T) {
+	waitWas := portAnswerWait
+	t.Cleanup(func() { portAnswerWait = waitWas })
+	portAnswerWait = 100 * time.Millisecond
+	web, _, webLocal, _ := portPathFixture()
+	e := newFakeEngine(t, "d2")
+	e.nets[webLocal[0].id] = fakeNet{webLocal[0].id, "app_default", appScope, "10.112.0.0/26"}
+	reader := fakeCon{id: fakeID("rd"), project: "env_app", service: "blog", network: webLocal[0].id, ip: "10.112.0.10", mac: "02:00:00:00:00:10", endpoint: fakeID("ep-rd")}
+	other := fakeCon{id: fakeID("ot"), project: "env_app", service: "wiki", network: webLocal[0].id, ip: "10.112.0.11", mac: "02:00:00:00:00:11", endpoint: fakeID("ep-ot")}
+	e.cons[reader.id], e.cons[other.id] = reader, other
+	e.slow = map[string]time.Duration{reader.id: 3 * time.Second}
+	m := &Manager{changed: make(chan struct{}, 1), Docker: docker.New(e.socket)}
+	m.portPaths = resolvePortPaths(web, webLocal)
+	// The agent knows the other container's labels from an earlier event, so its
+	// outcome doesn't hang on the order Docker lists the two in: a read that
+	// waits out the reader's inspection has no time left for another.
+	m.portCache.keep(other.id, [2]string{appScope, "wiki"}, other.endpoint, portEnd{port: "veth-ot"})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	m.readPorts(ctx, "")
+	m.mu.Lock()
+	_, m.portSets = bindings(m.portPaths, m.ports.members)
+	m.publishPortNames()
+	m.mu.Unlock()
+	name := "shared-db.production.data.dockwell.internal."
+	subnet := netip.MustParsePrefix("10.112.0.0/26")
+	if _, rcode, ok := m.dns.answerPort(name, subnet, netip.MustParseAddr(reader.ip)); !ok || rcode != dnsmessage.RCodeServerFailure {
+		t.Errorf("the reader the read couldn't inspect got %v, ok %v, not SERVFAIL", rcode, ok)
+	}
+	if _, _, ok := m.dns.answerPort(name, subnet, netip.MustParseAddr(other.ip)); ok {
+		t.Error("a container known to read no link wasn't told the name doesn't exist")
+	}
+}
+
+// The resolver answers a path's readers only once a load holds their set:
+// building the rules publishes nothing, a load that fails publishes nothing, and
+// the load that commits does (the fourth check's N3).
+func TestNamesArePublishedOnlyOnceTheLoadHoldsThem(t *testing.T) {
+	root := t.TempDir()
+	nft := filepath.Join(root, "usr", "sbin", "nft")
+	if err := os.MkdirAll(filepath.Dir(nft), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const standIn = `#!/bin/sh
+case "$1" in
+  -f) cat > /dev/null; [ -e "$0.fail" ] && exit 1; exit 0 ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(nft, []byte(standIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	web, _, webLocal, _ := portPathFixture()
+	m := &Manager{changed: make(chan struct{}, 1), Tools: &hosttool.Runner{Root: root}}
+	m.ports.add(reader("c1", "10.112.0.10", "veth1", "02:00:00:00:00:10"))
+	name, subnet, source := "shared-db.production.data.dockwell.internal.", netip.MustParsePrefix("10.112.0.0/26"), netip.MustParseAddr("10.112.0.10")
+	answered := func() bool {
+		address, _, ok := m.dns.answerPort(name, subnet, source)
+		return ok && address.IsValid()
+	}
+	m.mu.Lock()
+	rules := m.portRulesFor(web, webLocal)
+	m.mu.Unlock()
+	if len(rules.paths) != 1 || answered() {
+		t.Fatal("building the rules had the resolver answer the reader before a load held its set")
+	}
+	if err := os.WriteFile(nft+".fail", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	err := m.loadFirewall(t.Context(), nil, "rules\n", "", ingressSockets{})
+	m.mu.Unlock()
+	if err == nil || answered() {
+		t.Fatalf("a load that failed (%v) had the resolver answer the reader", err)
+	}
+	if err := os.Remove(nft + ".fail"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	err = m.loadFirewall(t.Context(), nil, "rules\n", "", ingressSockets{})
+	m.mu.Unlock()
+	if err != nil || !answered() {
+		t.Fatalf("after the load committed (%v), the resolver doesn't answer the reader", err)
 	}
 }

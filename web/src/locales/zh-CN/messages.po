@@ -8254,6 +8254,10 @@ msgstr "无法读取它运行在哪里。它仍按原样运行。"
 msgid "Destination server"
 msgstr "目标服务器"
 
+#. placeholder {0}: service.resource?.name ?? ""
+msgid "Dockwell can't move {0}'s data, which isn't in volumes it manages, so it can't move."
+msgstr "{0} 的数据不在 Dockwell 管理的卷中，Dockwell 无法移动它，因此无法移动。"
+
 msgid "Fewer replicas"
 msgstr "减少副本"
 

@@ -659,7 +659,9 @@ func TestAPrimaryWithAReplicaDoesntMove(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(edits) != 0 || !slices.ContainsFunc(report.Blocks, func(b MoveBlock) bool {
-			return b.Why == "db has a replica on srv_B, which follows its address, and moving db gives it a new one. Remove the replica, move db, then add it again"
+			// It names db, whose page removes the replica (the fourth check's D6).
+			return b.Why == "db has a replica on srv_B, which follows its address, and moving db gives it a new one. Remove the replica, move db, then add it again" &&
+				b.Ref == resource.Ref{Kind: serviceKind, Scope: env, Name: "db"}
 		}) {
 			t.Fatalf("moving db with its replica: %d edits, %+v", len(edits), report.Blocks)
 		}
