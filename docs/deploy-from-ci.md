@@ -64,4 +64,4 @@ Dockwell reports each CI deploy's state (`queued`, `applying`, `healthy`, `faile
 - **GitLab:** Uses a GitLab connection in **Settings -> Integrations** (for `gitlab.com` or a self-managed HTTPS instance) with an access token carrying the `api` scope, posting commit statuses named `Dockwell / <environment> / <app>`.
 - **Retries:** Delivery runs through a durable outbox with exponential backoff and survives control-plane restarts. Deployments and Activity show the provider link once delivered, or a short status with a direct fix link and **Retry** button when skipped or failed.
 
-See [ADR 0111](adr/0111-ci-deploys-of-prebuilt-images.md) and [verify a Dockwell release](releasing.md#verify-a-release).
+See [ADR 0111](adr/0111-ci-deploys-of-prebuilt-images.md), [deploy on push from Git](push-to-deploy.md) and [verify a Dockwell release](releasing.md#verify-a-release).

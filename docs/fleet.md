@@ -190,6 +190,40 @@ A replica's fleet address goes on a Docker bridge network it's on. One on no bri
 
 Apps in the same environment reach each other at `<service>.<environment>.dockwell.internal`, such as `api.production.dockwell.internal`, wherever their replicas run. An app in another environment needs an approved link, and then uses the name with the project, `api.production.shop.dockwell.internal`. Names an environment can't see don't resolve. An app's **Variables** shows its name.
 
+## Use a database on another server
+
+An app on one server can use a PostgreSQL database that Dockwell runs on another server in the fleet ([ADR 0134](adr/0134-an-apps-database-on-another-server.md)). You pick it the same way as a database on the app's own server: through **Connect a database** on the app's page, or through **Use one you have** in the catalog install sheet, whether the database is in the app's own environment or another environment.
+
+The sharing rules match single-server sharing: **Use one you have** offers databases installed from Dockwell's own catalog, and **Connect a database** offers databases Dockwell runs from an official image in a project you may change.
+
+### How the private path works
+
+- **Private name and address.** The app connects to the database by its private name over the private network (`<service>.<environment>.dockwell.internal` in the same environment, or `<service>.<environment>.<project>.dockwell.internal` across environments), on the database's own port. Dockwell pins the database's address on its network without restarting it.
+- **Narrow access across environments.** Within one environment, traffic already crosses the private network. Across environments, Dockwell opens one TCP port path in one direction, from the app's containers that read the link to the database's pinned address and port. Other containers on the app's server cannot use the path or impersonate a reader, and the database end admits traffic only to the database's own container.
+- **Encryption.** Traffic between servers travels inside WireGuard, with no extra database TLS layer; it is unencrypted only inside the two servers.
+- **Reviewed plans and visibility.** Every plan that opens a path names it and says why. The **Private network** card on **Servers** lists every port path with the project and environment at both ends, along with each server pair's measured round-trip time.
+- **Start checks and alerts.** Before an app starts, its step waits up to 60 s for the path at both ends; once the app is healthy, the agent verifies the connection from inside the app for up to 30 s, rolling back if it fails. Afterwards the agent checks the link every 60 s. If the link fails for 2 minutes, a built-in alert opens naming the problem and offering an action (**Start**, **Open logs**, **Redeploy**, **Upgrade agent** or **Open private network**).
+- **Distance warnings.** The picker lists databases on the app's server first, then other servers nearest first, with the round-trip time shown beside each server. From 10 ms on, Dockwell warns that each query waits that long and offers to move the app to the database's server or pick a database on the app's server instead. Distance warns and never refuses.
+
+### Moves, drains, promotions and removals
+
+- **Moving the app or database.** Scaling, draining, changing placement, lost-replica recovery and moving an app or database keep links working. When a change puts an app and its database on different servers for the first time, that same plan rewrites the link to the database's private name. When they come back onto the same server, the app joins the local link network there. Moving a database whose link already uses its private name keeps that name, so linked apps do not restart.
+- **Guarded moves.** A scale, drain, placement, recovery or move that would leave an app without a working path to its database is refused at plan time with an action. Moving a linked database to another environment while a reader runs on another server is also refused until the reader runs beside it. Promoting a read replica warns rather than refuses when a reader has no path to the promoted server, so you can still promote in an emergency.
+- **Removing a server.** Removing a server that cuts cross-server links warns and names each link it cuts, requiring the plan's typed code and your passkey.
+- **Marking an app's server compromised.** The removal plan sets new passwords for every cross-server database user that server held and ends their open PostgreSQL sessions. For an app whose password was set once at install, the plan notes that its old password still signs in and offers **Rotate anyway**.
+
+### What is refused and why
+
+The picker and plan check every server the app runs on against the database's server before applying. A database is greyed out with the reason and a fix when:
+
+- **Servers are not on the private network, or have no working path.** Set up the private network, or open **Private network** to see why the pair cannot talk.
+- **The database predates the private network.** Redeploy the database once so it moves onto a private-network bridge.
+- **Custom or host networking.** The database or the app runs on custom networks the private network does not carry, or the app runs on the server's own network (`host`). Move the service onto its environment's network, or pick another database.
+- **The database is unavailable.** The database is moving, stopped or failing its health check. Wait for the move, start it, or open it to check its logs.
+- **Server disconnected or agent out of date.** A server whose agent is too old to keep port paths cannot take a cross-server reader and asks you to update its agent first.
+
+PostgreSQL is supported first. Cross-server links for MySQL, MariaDB, MongoDB, ClickHouse, Redis and Valkey come in later releases.
+
 ## Database replicas
 
 PostgreSQL, MySQL, MariaDB, Redis and Valkey databases can have a read replica on another server over the private network ([ADR 0119](adr/0119-postgresql-read-replicas.md), [ADR 0123](adr/0123-sql-and-key-value-read-replicas.md)):
@@ -215,6 +249,7 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 ## Not yet
 
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
+- Cross-server database links for MySQL, MariaDB, MongoDB, ClickHouse, Redis and Valkey (PostgreSQL works today).
 - DNS providers other than Cloudflare for fleet domains.
 - Automatic database failover.
 
