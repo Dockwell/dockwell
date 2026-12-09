@@ -18,7 +18,7 @@ On the control server, a TCP or all-protocol deny on every port keeps the contro
 - the panel's HTTPS port behind a proxy;
 - the advertised agent port.
 
-Ports bound only to loopback are not excepted. Both the reviewed plan and the rule's row in the **Firewall** table name those ports and state that the control plane and every website served on them stay reachable from those addresses. The excepted ports come only from the control server's configuration, are recorded with the reviewed rule, and take effect on a configuration change only through a new plan.
+Ports bound only to loopback are not excepted. Both the reviewed plan and the rule's row in the **Firewall** table name those ports and state that the control plane and every website served on them stay reachable from those addresses. The excepted ports come only from the control server's configuration, are recorded with the reviewed rule, and take effect on a configuration change only through a new plan. When the control server's configured public ports change later, the rule's row flags that its kept-open ports are out of date, names the current and recorded ports, and offers **Update the rule** to plan the update for anyone who can plan firewall changes on that server.
 
 ## Multi-step firewall changes
 

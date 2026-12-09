@@ -952,6 +952,187 @@ func TestPlanAndApplyDenyWithControlProxyExceptions(t *testing.T) {
 	if got := reviewed.GetPlan().GetServers()[0].GetSteps()[0].GetStays().GetExceptedProxyPorts(); !slices.Equal(got, []uint32{443, 9443}) {
 		t.Fatalf("a new plan lists %v after the configuration changes", got)
 	}
+	if !slices.ContainsFunc(reviewed.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "firewall_proxy_ports_closed" &&
+			slices.Equal(note.GetNames(), []string{"8443/tcp"}) &&
+			strings.Contains(note.GetMessage(), "no longer keeps 8443/tcp open") &&
+			strings.Contains(note.GetMessage(), "The blocked addresses can't reach 8443/tcp") &&
+			strings.Contains(note.GetMessage(), "Add an allow rule for any port you want to keep open")
+	}) {
+		t.Fatalf("the update plan did not warn that 8443/tcp stops being kept open: %v", reviewed.GetPlan().GetNotes())
+	}
+	if !slices.ContainsFunc(reviewed.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "firewall_proxy_ports_opened" &&
+			slices.Equal(note.GetNames(), []string{"9443/tcp"}) &&
+			strings.Contains(note.GetMessage(), "now keeps 9443/tcp open")
+	}) {
+		t.Fatalf("the update plan did not state that 9443/tcp starts being kept open: %v", reviewed.GetPlan().GetNotes())
+	}
+}
+
+func TestFirewallReportsOutOfDateProxyPorts(t *testing.T) {
+	f := startFullConfig(t, store.SQLite, nil, slog.New(slog.DiscardHandler), nil, logapi.Options{}, func(cfg *Config) {
+		cfg.PanelDomain.BehindProxy = tunnelDomain
+	})
+	b := signedIn(t, f)
+	controlSrv, _ := f.addFirewallServer(t, "control", time.Minute, func(s *testServer) {
+		m := s.access.(*access.Manager)
+		m.Proxied = func() []uint16 { return []uint16{443, 8443} }
+	})
+	memberSrv, _ := f.addFirewallServer(t, "worker", time.Minute)
+	f.engine.SetControlServer(controlSrv.id.ServerID)
+	f.engine.SetFirewallProxyPorts([]uint16{443, 8443})
+
+	c := changeClient(b, b.origin)
+	fw := dockwellv1connect.NewFirewallServiceClient(b, b.origin)
+	denyOn := func(serverID string) *dockwellv1.Edit {
+		edit := ruleOn(serverID, "deny-address", 0)
+		rule := edit.Spec.GetFirewallRule()
+		rule.Protocol = resourcev1.Protocol_PROTOCOL_UNSPECIFIED
+		rule.Action = resourcev1.FirewallAction_FIREWALL_ACTION_DENY
+		rule.Sources = []string{"198.51.100.23/32"}
+		return edit
+	}
+	controlEdit := denyOn(controlSrv.id.ServerID)
+	udpDeny := ruleOn(controlSrv.id.ServerID, "deny-udp", 0)
+	udpDeny.Spec.GetFirewallRule().Protocol = resourcev1.Protocol_PROTOCOL_UDP
+	udpDeny.Spec.GetFirewallRule().Action = resourcev1.FirewallAction_FIREWALL_ACTION_DENY
+	udpDeny.Spec.GetFirewallRule().Sources = []string{"192.0.2.9/32"}
+	allowPort := ruleOn(controlSrv.id.ServerID, "allow-https", 443)
+	denyPort := ruleOn(controlSrv.id.ServerID, "deny-8080", 8080)
+	denyPort.Spec.GetFirewallRule().Action = resourcev1.FirewallAction_FIREWALL_ACTION_DENY
+	denyPort.Spec.GetFirewallRule().Sources = []string{"192.0.2.10/32"}
+
+	keepFirewallChange(t, c, propose(t, c, "Add control firewall rules", controlEdit, udpDeny, allowPort, denyPort))
+	keepFirewallChange(t, c, propose(t, c, "Block an address on a member server", denyOn(memberSrv.id.ServerID)))
+
+	ruleByName := func(rules []*dockwellv1.DockwellFirewallRule) map[string]*dockwellv1.DockwellFirewallRule {
+		out := make(map[string]*dockwellv1.DockwellFirewallRule, len(rules))
+		for _, r := range rules {
+			out[r.GetName()] = r
+		}
+		return out
+	}
+
+	// Matching ports are not reported as out of date, and ineligible rules on the control server are never flagged.
+	read, err := fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: controlSrv.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := ruleByName(read.Msg.GetFirewall().GetDockwell().GetRules())
+	if r := byName["deny-address"]; r == nil || r.GetExceptedProxyPortsOutOfDate() || !slices.Equal(r.GetCurrentProxyPorts(), []uint32{443, 8443}) {
+		t.Fatalf("matching rule = %+v, want not out of date with current [443 8443]", r)
+	}
+	for _, name := range []string{"deny-udp", "allow-https", "deny-8080"} {
+		if r := byName[name]; r == nil || r.GetExceptedProxyPortsOutOfDate() || len(r.GetCurrentProxyPorts()) != 0 {
+			t.Fatalf("ineligible rule %s = %+v, want not out of date and empty current", name, r)
+		}
+	}
+
+	// Changing the control server's public ports marks only the eligible address deny out of date.
+	f.engine.SetFirewallProxyPorts([]uint16{443})
+	read, err = fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: controlSrv.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName = ruleByName(read.Msg.GetFirewall().GetDockwell().GetRules())
+	if r := byName["deny-address"]; r == nil || !r.GetExceptedProxyPortsOutOfDate() ||
+		!slices.Equal(r.GetExceptedProxyPorts(), []uint32{443, 8443}) ||
+		!slices.Equal(r.GetCurrentProxyPorts(), []uint32{443}) {
+		t.Fatalf("stale rule = %+v, want out of date with recorded [443 8443] and current [443]", r)
+	}
+	for _, name := range []string{"deny-udp", "allow-https", "deny-8080"} {
+		if r := byName[name]; r == nil || r.GetExceptedProxyPortsOutOfDate() || len(r.GetCurrentProxyPorts()) != 0 {
+			t.Fatalf("ineligible rule %s became stale: %+v", name, r)
+		}
+	}
+
+	// Clearing all public ports still marks the rule out of date with an empty current list.
+	f.engine.SetFirewallProxyPorts(nil)
+	read, err = fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: controlSrv.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := ruleByName(read.Msg.GetFirewall().GetDockwell().GetRules())["deny-address"]; r == nil || !r.GetExceptedProxyPortsOutOfDate() || len(r.GetCurrentProxyPorts()) != 0 {
+		t.Fatalf("rule with empty current ports = %+v, want out of date with empty current list", r)
+	}
+
+	// A member server's address deny without recorded ports is unaffected by the control server's ports.
+	f.engine.SetFirewallProxyPorts([]uint16{443})
+	memberRead, err := fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: memberSrv.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberRules := memberRead.Msg.GetFirewall().GetDockwell().GetRules()
+	if len(memberRules) != 1 || memberRules[0].GetExceptedProxyPortsOutOfDate() || len(memberRules[0].GetCurrentProxyPorts()) != 0 {
+		t.Fatalf("member rule = %+v, want not out of date", memberRules)
+	}
+
+	// Planning an update while the ports change again marks the waiting rule out of date before Keep.
+	update := propose(t, c, "Update kept-open ports", controlEdit)
+	if !slices.ContainsFunc(update.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "firewall_proxy_ports_closed" && slices.Equal(note.GetNames(), []string{"8443/tcp"})
+	}) {
+		t.Fatalf("expected closed proxy port note in %v", update.GetPlan().GetNotes())
+	}
+	if slices.ContainsFunc(update.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "firewall_proxy_ports_opened"
+	}) {
+		t.Fatalf("did not expect opened proxy port note in %v", update.GetPlan().GetNotes())
+	}
+	// Apply and wait for the firewall timer so the updated rule sits in waiting_rules, then change configured ports.
+	w := watchConfirm(t, c, update.GetId())
+	if _, err := applyChange(t, c, &dockwellv1.ApplyChangeRequest{
+		Id: update.GetId(), Fingerprint: update.GetPlan().GetFingerprint(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pending := w.next()
+	f.engine.SetFirewallProxyPorts([]uint16{443, 9443})
+	waitingRead, err := fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: controlSrv.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wr := ruleByName(waitingRead.Msg.GetFirewall().GetDockwell().GetWaitingRules())["deny-address"]; wr == nil ||
+		!wr.GetExceptedProxyPortsOutOfDate() || !slices.Equal(wr.GetCurrentProxyPorts(), []uint32{443, 9443}) {
+		t.Fatalf("waiting rule = %+v, want out of date with current [443 9443]", wr)
+	}
+	// Restore [443] before confirming so the kept rule matches.
+	f.engine.SetFirewallProxyPorts([]uint16{443})
+	if _, err := c.ConfirmChange(t.Context(), confirmation(update.GetId(), pending)); err != nil {
+		t.Fatal(err)
+	}
+	if applied := w.end().last(); applied.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("change did not apply: %v", applied)
+	}
+	read, err = fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: controlSrv.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := ruleByName(read.Msg.GetFirewall().GetDockwell().GetRules())["deny-address"]; r == nil || r.GetExceptedProxyPortsOutOfDate() || !slices.Equal(r.GetExceptedProxyPorts(), []uint32{443}) {
+		t.Fatalf("updated rule = %+v, want matching [443] and not out of date", r)
+	}
+
+	// A rule with recorded ports left on a former control server is flagged with an empty current list,
+	// and planning its update warns that the previously kept-open ports will close.
+	f.engine.SetControlServer(memberSrv.id.ServerID)
+	formerRead, err := fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: controlSrv.id.ServerID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := ruleByName(formerRead.Msg.GetFirewall().GetDockwell().GetRules())["deny-address"]; r == nil ||
+		!r.GetExceptedProxyPortsOutOfDate() || !slices.Equal(r.GetExceptedProxyPorts(), []uint32{443}) || len(r.GetCurrentProxyPorts()) != 0 {
+		t.Fatalf("former control rule = %+v, want out of date with recorded [443] and empty current", r)
+	}
+	formerPlan := propose(t, c, "Clear kept-open ports on former control server", controlEdit)
+	if !slices.ContainsFunc(formerPlan.GetPlan().GetNotes(), func(note *dockwellv1.PlanNote) bool {
+		return note.GetReason() == "firewall_proxy_ports_closed" &&
+			slices.Equal(note.GetNames(), []string{"443/tcp"}) &&
+			strings.Contains(note.GetMessage(), "no longer keeps 443/tcp open") &&
+			strings.Contains(note.GetMessage(), "Add an allow rule")
+	}) {
+		t.Fatalf("former control update plan missing closed note: %v", formerPlan.GetPlan().GetNotes())
+	}
 }
 
 func TestFirewallPlanChecksIntermediateSSHAccess(t *testing.T) {

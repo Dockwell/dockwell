@@ -1046,6 +1046,19 @@ export function useRisks(plan: Plan | undefined, applied = false): Notice[] {
       }
     }
   }
+  if (!applied) {
+    for (const [i, note] of plan.notes.entries()) {
+      if (note.reason !== "firewall_proxy_ports_closed") continue;
+      const name = note.resource?.name ?? "";
+      const ports = note.names.join(", ");
+      out.push({
+        key: `proxy-ports-closed-${i}`,
+        amber: true,
+        title: t`${name} no longer keeps ${ports} open`,
+        detail: t`The blocked addresses can't reach ${ports}. Add an allow rule for any port you want to keep open.`,
+      });
+    }
+  }
   // A removal says what it does to the server itself, which nothing puts back (ADR 0090).
   const removes = plan.removes;
   if (removes) {
@@ -2204,6 +2217,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "ufw_takeover",
     "ufw_restore",
     "ufw_restore_traffic",
+    "firewall_proxy_ports_closed",
+    "firewall_proxy_ports_opened",
   ]);
   const fromRollouts = rollouts
     .filter((line) => line.warn)

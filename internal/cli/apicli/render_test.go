@@ -575,6 +575,20 @@ func TestPlanViewWarnsOfAnUpgradesData(t *testing.T) {
 	}
 }
 
+func TestPlanViewWarnsWhenProxyPortsClose(t *testing.T) {
+	var b strings.Builder
+	PlanView(&b, &dockwellv1.Plan{Notes: []*dockwellv1.PlanNote{
+		{Reason: "firewall_proxy_ports_closed", Message: "deny-address no longer keeps 8443/tcp open. The blocked addresses can't reach 8443/tcp. Add an allow rule for any port you want to keep open."},
+		{Reason: "firewall_proxy_ports_opened", Message: "deny-address now keeps 9443/tcp open."},
+	}})
+	if !strings.Contains(b.String(), "Warning: deny-address no longer keeps 8443/tcp open.") {
+		t.Errorf("closed proxy port note should warn:\n%s", b.String())
+	}
+	if !strings.Contains(b.String(), "Note: deny-address now keeps 9443/tcp open.\n") {
+		t.Errorf("opened proxy port note should read as note:\n%s", b.String())
+	}
+}
+
 // A plan says where it lands above its steps, once there's a choice of it.
 func TestPlanViewSaysWhereItLands(t *testing.T) {
 	for _, c := range []struct {

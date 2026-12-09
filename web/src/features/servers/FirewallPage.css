@@ -338,6 +338,49 @@
   line-height: 16px;
 }
 
+.firewall-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+  margin-top: 2px;
+}
+
+.firewall-stale-state {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.firewall-stale-state .dw-glyph {
+  flex: none;
+  margin-top: 3px;
+  color: var(--warning);
+}
+
+.firewall-stale-state code {
+  color: inherit;
+}
+
+@media (max-width: 639.98px) {
+  .firewall-stale {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .firewall-stale-action {
+    --h: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: var(--space-3);
+  }
+}
+
 .firewall-other {
   display: flex;
   flex-direction: column;
@@ -359,7 +402,7 @@
 
 /* Keep an IPv4 range on one line and let longer sources wrap inside the cell. */
 .firewall-from .firewall-stack > code {
-  min-inline-size: 18ch;
+  min-inline-size: min(18ch, 100%);
 }
 
 .firewall-policy {
@@ -465,4 +508,21 @@
 /* Keep the short unused-port label together. */
 .firewall-unused {
   white-space: nowrap;
+}
+
+/* Balance Dockwell's rules table within its card width on desktop so Note keeps
+   room for short words without breaking mid-word, while long URLs still wrap
+   inside the cell without widening the table. */
+@media (min-width: 640px) {
+  .firewall-rules-panel .dw-table {
+    table-layout: fixed;
+  }
+
+  .firewall-rules-panel .dw-table .firewall-select-cell {
+    padding-right: var(--space-1);
+  }
+
+  .firewall-rules-panel .dw-table td.firewall-note-cell {
+    overflow-wrap: break-word;
+  }
 }

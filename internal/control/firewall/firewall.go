@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"connectrpc.com/connect"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/fleet"
 	"github.com/dockwell/dockwell/internal/resource"
+	firewallresource "github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -31,6 +33,7 @@ type Handler struct {
 	db          *store.DB
 	logger      *slog.Logger
 	appliedFrom func(string, auth.Principal) bool
+	proxyPorts  func() (string, []uint32)
 }
 
 var _ dockwellv1connect.FirewallServiceHandler = (*Handler)(nil)
@@ -45,6 +48,13 @@ func (h *Handler) SetSSHTrialAccess(appliedFrom func(string, auth.Principal) boo
 	h.appliedFrom = appliedFrom
 }
 
+// SetProxyPorts supplies the control server ID and its configured public TCP
+// ports so GetServerFirewall can flag address denies whose kept-open ports are
+// out of date.
+func (h *Handler) SetProxyPorts(fn func() (string, []uint32)) {
+	h.proxyPorts = fn
+}
+
 // GetServerFirewall asks a server's agent what filters its inbound traffic.
 func (h *Handler) GetServerFirewall(ctx context.Context, req *connect.Request[dockwellv1.GetServerFirewallRequest]) (*connect.Response[dockwellv1.GetServerFirewallResponse], error) {
 	srv, session, err := h.session(ctx, req.Msg.GetServerId(), "what filters its traffic")
@@ -55,7 +65,54 @@ func (h *Handler) GetServerFirewall(ctx context.Context, req *connect.Request[do
 	if err != nil {
 		return nil, readError(srv, "the firewall", "what filters its traffic", err)
 	}
+	h.annotateProxyPorts(srv.GetId(), read.GetDockwell())
 	return connect.NewResponse(&dockwellv1.GetServerFirewallResponse{Firewall: read, YourAddress: callersAddress(ctx)}), nil
+}
+
+func (h *Handler) annotateProxyPorts(serverID string, table *dockwellv1.DockwellTable) {
+	if table == nil {
+		return
+	}
+	clearFields := func(rules []*dockwellv1.DockwellFirewallRule) {
+		for _, r := range rules {
+			r.ExceptedProxyPortsOutOfDate = false
+			r.CurrentProxyPorts = nil
+		}
+	}
+	clearFields(table.GetRules())
+	clearFields(table.GetWaitingRules())
+	if h.proxyPorts == nil {
+		return
+	}
+	controlServer, currentPorts := h.proxyPorts()
+	if controlServer == "" {
+		return
+	}
+	want := slices.Clone(currentPorts)
+	slices.Sort(want)
+	want = slices.Compact(want)
+	annotate := func(rules []*dockwellv1.DockwellFirewallRule) {
+		for _, r := range rules {
+			recorded := r.GetExceptedProxyPorts()
+			if len(recorded) == 0 {
+				recorded = r.GetRule().GetExceptedProxyPorts()
+			}
+			recorded = slices.Clone(recorded)
+			slices.Sort(recorded)
+			recorded = slices.Compact(recorded)
+			eligible := serverID == controlServer && firewallresource.CanExceptProxy(r.GetRule())
+			var expected []uint32
+			if eligible {
+				expected = want
+				r.CurrentProxyPorts = slices.Clone(want)
+			}
+			if !slices.Equal(recorded, expected) {
+				r.ExceptedProxyPortsOutOfDate = true
+			}
+		}
+	}
+	annotate(table.GetRules())
+	annotate(table.GetWaitingRules())
 }
 
 // GetServerSsh asks a server's agent how SSH lets people in.

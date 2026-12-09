@@ -15183,6 +15183,9 @@ msgstr "keeps its files on"
 msgid "kept 7 days, then deleted"
 msgstr "kept 7 days, then deleted"
 
+msgid "kept-open ports"
+msgstr "kept-open ports"
+
 msgid "label"
 msgstr "label"
 
@@ -16225,6 +16228,9 @@ msgstr "That takes away some of what Docker confines a container in."
 msgid "That's what the server kept on {taken}, {size}."
 msgstr "That's what the server kept on {taken}, {size}."
 
+msgid "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
+msgstr "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
+
 msgid "The catalog shows no apps from this commit."
 msgstr "The catalog shows no apps from this commit."
 
@@ -16712,6 +16718,9 @@ msgstr "{name} mounts {path}, inside {heldIn}, which {heldBy} can write."
 
 msgid "{name} moves back to {to} only if its data allows"
 msgstr "{name} moves back to {to} only if its data allows"
+
+msgid "{name} no longer keeps {ports} open"
+msgstr "{name} no longer keeps {ports} open"
 
 msgid "{name} no longer serves every project"
 msgstr "{name} no longer serves every project"
@@ -26393,6 +26402,15 @@ msgstr "Enter an address or range, or choose a port."
 msgid "It stays only once you confirm you can still reach the server"
 msgstr "It stays only once you confirm you can still reach the server"
 
+msgid "Kept-open ports out of date: <0>{now}</0> now, was <1>{was}</1>"
+msgstr "Kept-open ports out of date: <0>{now}</0> now, was <1>{was}</1>"
+
+msgid "Kept-open ports out of date: <0>{now}</0> now, was none"
+msgstr "Kept-open ports out of date: <0>{now}</0> now, was none"
+
+msgid "Kept-open ports out of date: none now, was <0>{was}</0>"
+msgstr "Kept-open ports out of date: none now, was <0>{was}</0>"
+
 msgid "Leave empty to cover every port from the addresses below."
 msgstr "Leave empty to cover every port from the addresses below."
 
@@ -26458,6 +26476,15 @@ msgstr "This file isn't a Dockwell firewall export. Choose a JSON export under 2
 
 msgid "This range covers your current address. Choose a source that leaves yours out."
 msgstr "This range covers your current address. Choose a source that leaves yours out."
+
+msgid "Update kept-open ports for {ruleName} on {name}"
+msgstr "Update kept-open ports for {ruleName} on {name}"
+
+msgid "Update the rule"
+msgstr "Update the rule"
+
+msgid "Update the rule {id}"
+msgstr "Update the rule {id}"
 
 msgid "Use my address"
 msgstr "Use my address"

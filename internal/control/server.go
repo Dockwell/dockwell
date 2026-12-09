@@ -842,6 +842,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		ch.SetToolboxValues(cfg.Secrets)
 		if firewallHandler != nil {
 			firewallHandler.SetSSHTrialAccess(ch.AppliedFrom)
+			firewallHandler.SetProxyPorts(cfg.Changes.FirewallProxyPorts)
 		}
 		if cfg.certificates != nil {
 			ch.SetRemovalNotes(cfg.certificates.RemovalNotes)

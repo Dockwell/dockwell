@@ -24242,6 +24242,18 @@ components:
                         format: uint32
                     description: TCP ports the agent excepts from this deny for its
                         control-plane proxy.
+                exceptedProxyPortsOutOfDate:
+                    type: boolean
+                    description: |-
+                        True when this rule's recorded excepted_proxy_ports differ from the
+                         control server's current public TCP ports.
+                currentProxyPorts:
+                    type: array
+                    items:
+                        type: integer
+                        format: uint32
+                    description: The control server's current public TCP ports for
+                        an eligible address deny.
             description: DockwellFirewallRule is one of Dockwell's own rules for a
                 server.
         DockwellRelease:

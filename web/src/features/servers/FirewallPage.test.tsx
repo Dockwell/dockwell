@@ -1016,4 +1016,170 @@ describe("a server's Firewall tab", () => {
     expect(screen.getByRole("menuitem", { name: "Edit" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "Remove" })).toBeVisible();
   });
+
+  it.each([
+    {
+      locale: "en",
+      phone: false,
+      wording: "Kept-open ports out of date: 443/tcp now, was 443/tcp, 8443/tcp",
+      action: "Update the rule deny-address",
+    },
+    {
+      locale: "zh-CN",
+      phone: true,
+      wording: "保持开放的端口已过时：现为 443/tcp，原为 443/tcp, 8443/tcp",
+      action: "更新规则 deny-address",
+    },
+  ] as const)(
+    "shows when a rule's kept-open ports are out of date in $locale and plans the update",
+    async ({ locale, phone, wording, action }) => {
+      if (phone) onPhone();
+      await activateLocale(locale);
+      const user = userEvent.setup();
+      const proposed = vi.fn((_req: ProposeChangeRequest) => ({}));
+      await renderFirewall(
+        {
+          dockwell: {
+            rules: [
+              {
+                name: "deny-address",
+                rule: {
+                  action: FirewallAction.DENY,
+                  protocol: Protocol.UNSPECIFIED,
+                  sources: ["198.51.100.23/32"],
+                  comment: "Blocked scanner",
+                },
+                exceptedProxyPorts: [443, 8443],
+                exceptedProxyPortsOutOfDate: true,
+                currentProxyPorts: [443],
+              },
+              {
+                name: "deny-current",
+                rule: {
+                  action: FirewallAction.DENY,
+                  protocol: Protocol.TCP,
+                  sources: ["192.0.2.7/32"],
+                },
+                exceptedProxyPorts: [443],
+                exceptedProxyPortsOutOfDate: false,
+                currentProxyPorts: [443],
+              },
+            ],
+          },
+        },
+        hz1,
+        { changes: { proposeChange: proposed, watchChange: feed<WatchChangeResponse>().stream } },
+      );
+      const panel = await screen.findByRole("region", {
+        name: locale === "en" ? "Dockwell's rules" : "Dockwell 的规则",
+      });
+      const staleRow = within(panel).getByRole("row", { name: /198\.51\.100\.23/ });
+      expect(staleRow).toHaveTextContent(wording);
+      const currentRow = within(panel).getByRole("row", { name: /192\.0\.2\.7/ });
+      expect(currentRow).not.toHaveTextContent(locale === "en" ? "out of date" : "已过时");
+      expect(within(currentRow).queryByRole("button", { name: /Update the rule|更新规则/ })).not.toBeInTheDocument();
+      await user.click(
+        within(currentRow).getByRole("button", {
+          name: locale === "en" ? "Actions for deny-current" : "deny-current 的操作",
+        }),
+      );
+      expect(screen.queryByRole("menuitem", { name: /Update the rule|更新规则/ })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+
+      const updateButton = within(staleRow).getByRole("button", { name: action });
+      if (phone) {
+        const comment = within(staleRow).getByText("Blocked scanner");
+        expect(comment.compareDocumentPosition(updateButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+      await user.click(updateButton);
+      await waitFor(() => expect(proposed).toHaveBeenCalledTimes(1));
+      expect(proposed.mock.calls[0]?.[0].edits[0]).toMatchObject({
+        resource: { kind: "firewall.rule", scope: hz1.id, name: "deny-address" },
+        spec: {
+          kind: {
+            case: "firewallRule",
+            value: {
+              action: FirewallAction.DENY,
+              protocol: Protocol.UNSPECIFIED,
+              port: 0,
+              sources: ["198.51.100.23/32"],
+              comment: "Blocked scanner",
+            },
+          },
+        },
+      });
+    },
+  );
+
+  it("hides Update the rule for roles that cannot plan firewall changes on the server", async () => {
+    for (const phone of [false, true]) {
+      if (phone) onPhone();
+      const view = await renderFirewall(
+        {
+          dockwell: {
+            rules: [
+              {
+                name: "deny-address",
+                rule: { action: FirewallAction.DENY, sources: ["198.51.100.23/32"] },
+                exceptedProxyPorts: [443, 8443],
+                exceptedProxyPortsOutOfDate: true,
+                currentProxyPorts: [443],
+              },
+            ],
+          },
+        },
+        hz1,
+        { auth: { getAuthState: () => authState({ user: { ...mira, role: Role.DEVELOPER } }) } },
+      );
+      const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+      const row = within(panel).getByRole("row", { name: /198\.51\.100\.23/ });
+      expect(row).toHaveTextContent("Kept-open ports out of date: 443/tcp now, was 443/tcp, 8443/tcp");
+      expect(within(row).queryByRole("button", { name: /Update the rule/ })).not.toBeInTheDocument();
+      if (phone) {
+        await userEvent.click(within(row).getByRole("button", { name: "Actions for deny-address" }));
+        expect(screen.queryByRole("menuitem", { name: /Update the rule/ })).not.toBeInTheDocument();
+      }
+      view.unmount();
+    }
+  });
+
+  it("handles empty current or empty recorded kept-open ports", async () => {
+    await renderFirewall({
+      dockwell: {
+        rules: [
+          {
+            name: "deny-none-now",
+            rule: { action: FirewallAction.DENY, sources: ["198.51.100.23/32"] },
+            exceptedProxyPorts: [443, 8443],
+            exceptedProxyPortsOutOfDate: true,
+            currentProxyPorts: [],
+          },
+          {
+            name: "deny-none-before",
+            rule: { action: FirewallAction.DENY, sources: ["192.0.2.7/32"] },
+            exceptedProxyPorts: [],
+            exceptedProxyPortsOutOfDate: true,
+            currentProxyPorts: [443],
+          },
+          {
+            name: "deny-rule-fallback",
+            rule: { action: FirewallAction.DENY, sources: ["203.0.113.9/32"], exceptedProxyPorts: [443, 8443] },
+            exceptedProxyPorts: [],
+            exceptedProxyPortsOutOfDate: true,
+            currentProxyPorts: [443],
+          },
+        ],
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+    expect(within(panel).getByRole("row", { name: /198\.51\.100\.23/ })).toHaveTextContent(
+      "Kept-open ports out of date: none now, was 443/tcp, 8443/tcp",
+    );
+    expect(within(panel).getByRole("row", { name: /192\.0\.2\.7/ })).toHaveTextContent(
+      "Kept-open ports out of date: 443/tcp now, was none",
+    );
+    expect(within(panel).getByRole("row", { name: /203\.0\.113\.9/ })).toHaveTextContent(
+      "Kept-open ports out of date: 443/tcp now, was 443/tcp, 8443/tcp",
+    );
+  });
 });
