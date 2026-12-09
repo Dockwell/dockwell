@@ -362,6 +362,7 @@ type handshakeRun struct {
 	pair, round int
 	low         int // the end with the lower public key
 	start, end  time.Time
+	from        time.Time // where the round's census starts
 	// took is the time from the echo to both ends' first handshake, or the
 	// round's limit when done is false.
 	took   time.Duration
@@ -429,14 +430,19 @@ type handshakeCapture struct {
 	log  bytes.Buffer
 	wan  [2]string
 	once sync.Once
+	// stopped is when the test stopped tcpdump, for a round it missed.
+	stopped time.Time
 }
 
 func startHandshakeCapture(ctx context.Context, t *testing.T, ns string, wan [2]string) *handshakeCapture {
 	t.Helper()
 	c := &handshakeCapture{file: filepath.Join(t.TempDir(), "handshakes.pcap"), wan: wan}
 	// The first byte of a WireGuard message is its type: 1 initiation, 2
-	// response, 3 cookie reply, 4 data.
-	c.cmd = exec.CommandContext(ctx, "ip", "netns", "exec", ns, "tcpdump", "-i", "wan0", "-Z", "root", "-U", "-n", "-w", c.file,
+	// response, 3 cookie reply, 4 data. Without immediate mode, libpcap
+	// leaves packets in a kernel block for up to its 1 s timeout, and the
+	// interrupt that stops tcpdump drops that block: the last round's
+	// initiation went missing that way (#1126).
+	c.cmd = exec.CommandContext(ctx, "ip", "netns", "exec", ns, "tcpdump", "--immediate-mode", "-i", "wan0", "-Z", "root", "-U", "-n", "-w", c.file,
 		"udp port 51820 and (udp[8] = 1 or udp[8] = 2 or udp[8] = 3)")
 	c.cmd.Stdout, c.cmd.Stderr = &c.log, &c.log
 	if err := c.cmd.Start(); err != nil {
@@ -456,6 +462,7 @@ func startHandshakeCapture(ctx context.Context, t *testing.T, ns string, wan [2]
 
 func (c *handshakeCapture) stop() {
 	c.once.Do(func() {
+		c.stopped = time.Now()
 		_ = c.cmd.Process.Signal(os.Interrupt)
 		_ = c.cmd.Wait()
 	})
@@ -469,6 +476,21 @@ func (c *handshakeCapture) packets(ctx context.Context) ([]handshakePacket, erro
 		return nil, fmt.Errorf("read the packet capture: %w (%s)", err, c.log.String())
 	}
 	return parseHandshakeCapture(string(out), c.wan)
+}
+
+// summary is what tcpdump said about its capture when it stopped: packets
+// captured, received by the filter and dropped by the kernel.
+func (c *handshakeCapture) summary() string {
+	var lines []string
+	for line := range strings.SplitSeq(c.log.String(), "\n") {
+		if strings.Contains(line, "packets ") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	if len(lines) == 0 {
+		return "tcpdump printed no packet counts"
+	}
+	return strings.Join(lines, ", ")
 }
 
 type handshakePacket struct {
@@ -531,11 +553,26 @@ type handshakeCrossing struct {
 // one-way delay; an initiation unanswered for this long was lost instead.
 const crossedWithin = 500 * time.Millisecond
 
-func countHandshakes(packets []handshakePacket, start, end time.Time) handshakeCensus {
+// censusLead is how far before a round's start its census looks, for a
+// packet stamped just before the round's own clock read.
+const censusLead = 50 * time.Millisecond
+
+// censusFrom is where a round's census starts: censusLead before the round,
+// but never before the end of the pair's previous round.
+func censusFrom(start, previousEnd time.Time) time.Time {
+	if from := start.Add(-censusLead); from.After(previousEnd) {
+		return from
+	}
+	return previousEnd
+}
+
+// countHandshakes counts the packets from from to end. A crossing's time
+// is measured from start.
+func countHandshakes(packets []handshakePacket, from, start, end time.Time) handshakeCensus {
 	var c handshakeCensus
 	var pending [2]time.Time
 	for _, p := range packets {
-		if p.at.Before(start.Add(-50*time.Millisecond)) || p.at.After(end) {
+		if p.at.Before(from) || p.at.After(end) {
 			continue
 		}
 		switch p.kind {
@@ -696,14 +733,22 @@ func TestMeshFirstHandshakeOnRealKernel(t *testing.T) {
 	invalidTogether := invalid()
 	held := runHandshakeMode(ctx, t, pairs, true, handshakeHeldLimit)
 	invalidHeld := invalid()
+	// Give each tcpdump a moment to write what the kernel has handed it
+	// before the interrupt stops it.
+	time.Sleep(250 * time.Millisecond)
+	captured := make(map[int][]handshakePacket, len(pairs))
 	for _, pair := range pairs {
 		packets, err := pair.capture.packets(ctx)
 		if err != nil {
 			t.Fatalf("pair %d: %v", pair.id, err)
 		}
+		captured[pair.id] = packets
+		var previousEnd time.Time
 		for _, run := range slices.Concat(together, held) {
 			if run.pair == pair.id {
-				run.census = countHandshakes(packets, run.start, run.end)
+				run.from = censusFrom(run.start, previousEnd)
+				run.census = countHandshakes(packets, run.from, run.start, run.end)
+				previousEnd = run.end
 			}
 		}
 	}
@@ -713,11 +758,20 @@ func TestMeshFirstHandshakeOnRealKernel(t *testing.T) {
 		t.Logf("the kernel logged at least %d dropped handshake responses with both ends at once, and %d with the hold",
 			invalidTogether-invalidBefore, invalidHeld-invalidTogether)
 	}
+	var unseen int
 	for _, run := range held {
 		where := fmt.Sprintf("pair %d round %d with the hold", run.pair, run.round)
+		if run.census.initiations[run.low] == 0 {
+			// The round's handshake proves an initiation went out, so a round
+			// that came up with none captured is the capture's miss, and only
+			// says why. One that didn't come up fails below.
+			unseen++
+			t.Logf("%s: the packet capture saw no initiation from the lower key; %s", where,
+				missedInitiation(captured[run.pair], run, pairs[run.pair].capture))
+		}
 		switch {
-		case run.census.initiations[run.low] == 0:
-			t.Errorf("%s: the packet capture saw no initiation from the lower key", where)
+		case run.census.initiations[run.low] == 0 && !run.done:
+			t.Errorf("%s: no first handshake within %s, and the packet capture saw no initiation from the lower key", where, handshakeHeldLimit)
 		case run.census.initiations[1-run.low] != 0:
 			// The higher key's held echo finds the session the lower key
 			// started, so its kernel never initiates.
@@ -728,6 +782,41 @@ func TestMeshFirstHandshakeOnRealKernel(t *testing.T) {
 			t.Errorf("%s: the first handshake took %s or more, limit %s", where, run.took, handshakeHeldWorst)
 		}
 	}
+	// A round the capture missed can't show the higher key stayed quiet, so
+	// the capture must see nearly all of them.
+	if unseen*10 > len(held) {
+		t.Errorf("the packet capture missed the lower key's initiation in %d of %d rounds with the hold, too many to show the higher key never initiates", unseen, len(held))
+	}
+}
+
+// missedInitiation says, for a round whose census found no initiation from
+// the lower key, where the capture's nearest ones were and how the capture
+// ended, to tell a packet stamped outside the round from one never captured.
+func missedInitiation(packets []handshakePacket, run *handshakeRun, capture *handshakeCapture) string {
+	var before, after time.Time
+	for _, p := range packets {
+		if p.kind != 'i' || p.from != run.low {
+			continue
+		}
+		if p.at.Before(run.from) {
+			before = p.at
+		} else if p.at.After(run.end) && after.IsZero() {
+			after = p.at
+		}
+	}
+	near := func(at time.Time) string {
+		if at.IsZero() {
+			return "none"
+		}
+		return fmt.Sprintf("%+dms from the round's start", at.Sub(run.start).Milliseconds())
+	}
+	took := "no handshake"
+	if run.done {
+		took = "handshake after " + run.took.Round(time.Millisecond).String()
+	}
+	return fmt.Sprintf("%s; census from %dms before the start to %s after it; the lower key's nearest initiation before: %s, after: %s; the capture stopped %s after the round ended; %s",
+		took, run.start.Sub(run.from).Milliseconds(), run.end.Sub(run.start).Round(time.Millisecond),
+		near(before), near(after), capture.stopped.Sub(run.end).Round(time.Millisecond), capture.summary())
 }
 
 func TestHandshakeCensusCountsCrossedInitiations(t *testing.T) {
@@ -756,18 +845,26 @@ func TestHandshakeCensusCountsCrossedInitiations(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Unix(1765155600, 0)
-	crossed := countHandshakes(packets, start, start.Add(17*time.Second))
+	crossed := countHandshakes(packets, censusFrom(start, time.Time{}), start, start.Add(17*time.Second))
 	want := []handshakeCrossing{{after: 100 * time.Microsecond, apart: 40 * time.Microsecond}, {after: 5423100 * time.Microsecond, apart: 10 * time.Microsecond}}
 	if !slices.Equal(crossed.crossings, want) || crossed.initiations != [2]int{2, 3} || crossed.responses != [2]int{3, 2} {
 		t.Fatalf("crossed rounds: %+v", crossed)
 	}
 	// One end's initiation answered at once: the hold's round.
-	clean := countHandshakes(packets, start.Add(20*time.Second), start.Add(21*time.Second))
+	clean := countHandshakes(packets, censusFrom(start.Add(20*time.Second), start.Add(18*time.Second)), start.Add(20*time.Second), start.Add(21*time.Second))
 	if len(clean.crossings) != 0 || clean.initiations != [2]int{1, 0} || clean.responses != [2]int{0, 1} {
 		t.Fatalf("a clean round: %+v", clean)
 	}
+	// The census looks censusLead back, but not into the previous round.
+	early := start.Add(20030 * time.Millisecond)
+	if c := countHandshakes(packets, censusFrom(early, time.Time{}), early, start.Add(21*time.Second)); c.initiations != [2]int{1, 0} {
+		t.Fatalf("a packet stamped just before the round: %+v", c)
+	}
+	if c := countHandshakes(packets, censusFrom(early, start.Add(20001*time.Millisecond)), early, start.Add(21*time.Second)); c.initiations != [2]int{} || c.responses != [2]int{} {
+		t.Fatalf("a packet from the previous round: %+v", c)
+	}
 	// An initiation unanswered for 2 s was lost, not crossed.
-	lost := countHandshakes(packets, start.Add(30*time.Second), start.Add(33*time.Second))
+	lost := countHandshakes(packets, censusFrom(start.Add(30*time.Second), start.Add(29*time.Second)), start.Add(30*time.Second), start.Add(33*time.Second))
 	if len(lost.crossings) != 0 || lost.initiations != [2]int{1, 1} || lost.cookies != [2]int{1, 0} {
 		t.Fatalf("a lost initiation: %+v", lost)
 	}

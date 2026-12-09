@@ -545,6 +545,15 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 	// endpoint is written; the first mover writes its endpoint and has no
 	// agent left (this stand installs and exits), and the follower writes its
 	// own 2 s later. TCP on the production tunnel never stalls a second.
+	//
+	// The old path stays admitted through the move, so WireGuard can roam an
+	// end back to it: a packet the follower sent on the old path just after
+	// the first mover's commit roams the first mover back, and its next
+	// packet roams the follower back too (#1135). The controller pins the
+	// moved endpoint for that, with a lease that ends the overlap, and the
+	// agent writes the pinned endpoint back on every echo and repair tick.
+	// The commit here is that policy, and the test waits on each end's own
+	// report, as the controller does, before it reads the kernel.
 	t.Run("move with a 2 s stagger", func(t *testing.T) {
 		until := time.Now().Add(30 * time.Second)
 		for i := range ns {
@@ -554,18 +563,42 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 			}
 		}
 		before := progress()
+		var committed [2]*agentv1.MeshDesired
+		returned := [2]string{net.JoinHostPort(candidates[1], "51820"), net.JoinHostPort(candidates[0], "51820")}
 		for i := range ns {
-			committed := proto.CloneOf(active[i])
-			peer := committed.GetPeers()[0]
-			peer.AlternateOuterAddresses = []string{peer.GetOuterAddress()}
-			peer.Endpoint, peer.OuterAddress = net.JoinHostPort(candidates[1-i], "51820"), candidates[1-i]
-			cmd := pathNamespaceHelper(ctx, t, ns[i], exe, pathNamespaceCase{Desired: committed, Previous: active[i], Key: keys[i], EchoPort: handoffEchoPort})
+			committed[i] = returnedPolicy(active[i], candidates[1-i], until)
+			cmd := pathNamespaceHelper(ctx, t, ns[i], exe, pathNamespaceCase{Desired: committed[i], Previous: active[i], Key: keys[i], EchoPort: handoffEchoPort})
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("commit the return in %s: %v: %s", ns[i], err, out)
 			}
 			if i == 0 {
 				time.Sleep(2 * time.Second)
 			}
+		}
+		// Before any agent writes a pin back: both ends on the old path here
+		// is WireGuard's roam back, not a slow commit.
+		t.Logf("right after both commits: %s at %v, %s at %v", ns[0], trialEndpoints(ctx, t, ns[0], exe, fleet.Interface),
+			ns[1], trialEndpoints(ctx, t, ns[1], exe, fleet.Interface))
+		var reports []string
+		for deadline := time.Now().Add(15 * time.Second); ; {
+			health := readPathKernelHealth(ctx, t, exe, ns, committed[:])
+			settled := true
+			var report []string
+			for i := range ns {
+				row := health[i].Peers[0]
+				settled = settled && row.GetObservedEndpoint() == returned[i] && row.GetProbePassed() && row.GetProbeEndpoint() == returned[i]
+				report = append(report, fmt.Sprintf("%s observed %s, echo passed %v on %q", ns[i], row.GetObservedEndpoint(), row.GetProbePassed(), row.GetProbeEndpoint()))
+			}
+			reports = append(reports, strings.Join(report, "; "))
+			if settled {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the agents did not report the returned path within 15 s; reports:\n%s", strings.Join(reports, "\n"))
+			}
+		}
+		if len(reports) > 1 {
+			t.Logf("the agents reported the returned path after %d reads; before it:\n%s", len(reports), strings.Join(reports[:len(reports)-1], "\n"))
 		}
 		for deadline := time.Now().Add(5 * time.Second); progress().Received <= before.Received+3; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(deadline) {
@@ -579,9 +612,62 @@ func TestMeshShadowRecoveryOnRealKernel(t *testing.T) {
 		// only the moved pair's endpoints change.
 		for i := range ns {
 			got := trialEndpoints(ctx, t, ns[i], exe, fleet.Interface)
-			if !slices.Contains(got, net.JoinHostPort(candidates[1-i], "51820")) || slices.Contains(got, active[i].GetPeers()[0].GetEndpoint()) {
+			if !slices.Contains(got, returned[i]) || slices.Contains(got, active[i].GetPeers()[0].GetEndpoint()) {
 				t.Fatalf("%s did not settle on the returned path: %v (previous %s)", ns[i], got, active[i].GetPeers()[0].GetEndpoint())
 			}
 		}
 	})
+}
+
+// returnedPolicy is the policy the controller sends for a return to the
+// candidate path while the old path's ingress is kept: the moved peer's
+// endpoint is the candidate, the old outer address stays admitted, the
+// endpoint is pinned against roaming, and an ID-less lease until expires
+// settles on the candidate alone.
+func returnedPolicy(active *agentv1.MeshDesired, candidate string, expires time.Time) *agentv1.MeshDesired {
+	settled := proto.CloneOf(active)
+	peer := settled.GetPeers()[0]
+	peer.Endpoint, peer.OuterAddress = net.JoinHostPort(candidate, "51820"), candidate
+	committed := proto.CloneOf(settled)
+	moved := committed.GetPeers()[0]
+	moved.AlternateOuterAddresses = []string{active.GetPeers()[0].GetOuterAddress()}
+	moved.PinEndpoint = true
+	committed.PathLease = &agentv1.MeshPathLease{ExpiresUnix: expires.Unix(), Settled: settled}
+	return committed
+}
+
+// The stand's return is a policy the agent writes the pinned endpoint back
+// for while the overlap lasts, and leaves to roam once the lease settles it.
+func TestReturnedPolicyPinsTheMovedEndpoint(t *testing.T) {
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := key.PublicKey()
+	active := &agentv1.MeshDesired{Peers: []*agentv1.MeshPeer{{
+		ServerId: "b", PublicKey: public[:], Endpoint: "198.51.100.2:51820", OuterAddress: "198.51.100.2",
+	}}}
+	now := time.Now()
+	committed := returnedPolicy(active, "198.51.100.12", now.Add(30*time.Second))
+	moved := committed.GetPeers()[0]
+	if moved.GetEndpoint() != "198.51.100.12:51820" || !slices.Equal(moved.GetAlternateOuterAddresses(), []string{"198.51.100.2"}) || !moved.GetPinEndpoint() {
+		t.Fatalf("the returned peer: %v", moved)
+	}
+	if committed.GetPathLease().GetId() != "" || settledPolicy(committed, now) != committed {
+		t.Fatalf("the agent would not keep the overlap: %v", committed.GetPathLease())
+	}
+	// Traffic on the old path roamed the peer back.
+	roamed := &wgtypes.Device{Peers: []wgtypes.Peer{{PublicKey: public, Endpoint: &net.UDPAddr{IP: net.ParseIP("198.51.100.2"), Port: 51820}}}}
+	updates := roamedEndpointUpdates(roamed, committed.GetPeers())
+	if len(updates) != 1 || updates[0].Endpoint.String() != "198.51.100.12:51820" {
+		t.Fatalf("the agent would not write the pin back: %v", updates)
+	}
+	settled := settledPolicy(committed, now.Add(31*time.Second))
+	if settled != committed.GetPathLease().GetSettled() || len(roamedEndpointUpdates(roamed, settled.GetPeers())) != 0 ||
+		settled.GetPeers()[0].GetEndpoint() != "198.51.100.12:51820" || len(settled.GetPeers()[0].GetAlternateOuterAddresses()) != 0 {
+		t.Fatalf("the settled policy: %v", settled)
+	}
+	if active.GetPeers()[0].GetEndpoint() != "198.51.100.2:51820" {
+		t.Fatalf("returnedPolicy changed the active policy: %v", active)
+	}
 }
