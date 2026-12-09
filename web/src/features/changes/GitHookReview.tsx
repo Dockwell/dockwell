@@ -4,23 +4,44 @@ import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type GitHook, type GitHookPlan, GitHookService, Role, StepUpAction } from "@dockwell/api";
 import { Button, Callout, Sheet } from "@dockwell/ui";
+import type { I18n } from "@lingui/core";
+import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 import { sentence } from "../../lib/errors";
 import { summaryMessageText } from "../activity/summaryMessage";
 import { useAuthError } from "../auth/messages";
 import { withStepUpIfAsked } from "../auth/stepUp";
+import { RefLink } from "../shell/RefLink";
 
 type HookEdit =
   | { action: "create" | "manual"; id: string; manual?: boolean }
   | { action: "rotate" | "delete"; id: string }
   | { action: "role"; id: string; role: Role }
+  | { action: "resume_all" }
   | { action: "resume" | "retry" | "forget"; id: string };
 
 interface HookResult {
   plan?: GitHookPlan;
   hook?: GitHook;
   secret?: string;
+}
+
+export function gitHookResumeEffect(action: string, project: string, i18n: I18n): string {
+  switch (action) {
+    case "keep":
+      return i18n._(msg`Lift the hold in Dockwell and keep the existing webhook in GitLab.`);
+    case "remove":
+      return i18n._(msg`Remove the webhook from GitLab.`);
+    case "rotate":
+      return i18n._(
+        msg`Send this control plane's pending secret to GitLab. Another control plane using the old secret will stop accepting pushes.`,
+      );
+    default:
+      return i18n._(
+        msg`Dockwell registers the webhook on ${project} in GitLab, or replaces the secret on the one already there. A control plane still using the old secret will stop accepting pushes.`,
+      );
+  }
 }
 
 export function useGitHookReview() {
@@ -37,6 +58,7 @@ export function useGitHookReview() {
 
   const call = async (edit: HookEdit, planId?: string): Promise<HookResult> => {
     const hooks = createClient(GitHookService, transport);
+    if (edit.action === "resume_all") return hooks.resumeGitLabHooks({ planOnly: !planId, planId });
     const { action, id } = edit;
     const fields = { id, planOnly: !planId, planId };
     const confirm = <R extends HookResult>(step: StepUpAction, send: (proof: string) => Promise<R>) =>
@@ -103,7 +125,9 @@ export function useGitHookReview() {
   };
 
   const effect = review?.plan.effect;
+  const reviewedEdit = review?.edit;
   const [action, mode] = effect?.names ?? [];
+  const resumes = review?.plan.resumes ?? [];
   const managed = mode === "gitlab";
   let detail = effect?.message;
   switch (action) {
@@ -125,9 +149,6 @@ export function useGitHookReview() {
     case "manual":
       detail = t`Dockwell retires the GitLab webhook and gives you a new URL and one-time secret.`;
       break;
-    case "resume":
-      detail = t`Dockwell resumes GitLab webhook work from this backup.`;
-      break;
     case "retry":
       detail = t`Dockwell retries the GitLab webhook change.`;
       break;
@@ -141,7 +162,6 @@ export function useGitHookReview() {
           : t`Pushes wait for approval in protected environments.`;
       break;
   }
-
   const sheet = review ? (
     <Sheet
       open
@@ -159,16 +179,36 @@ export function useGitHookReview() {
       }
     >
       <div className="app-hook-sheet">
-        {review.plan.connection ? <p>{t`Connection ${review.plan.connection}`}</p> : null}
-        {detail ? <p>{detail}</p> : null}
-        {managed && review.edit.action === "create" ? (
+        {review.plan.connection && resumes.length === 0 ? <p>{t`Connection ${review.plan.connection}`}</p> : null}
+        {detail && resumes.length === 0 ? <p>{detail}</p> : null}
+        {resumes.length > 0 ? (
+          <ul className="git-hook-resume-list">
+            {resumes.map((item) => (
+              <li key={item.hookId}>
+                <div className="git-hook-resume-project">
+                  <strong>{item.project}</strong>
+                  {item.serviceId && !item.serviceRemoved ? (
+                    <RefLink kind="app" id={item.serviceId}>
+                      {item.serviceName || item.serviceId}
+                    </RefLink>
+                  ) : item.serviceName ? (
+                    <span>{item.serviceName}</span>
+                  ) : null}
+                </div>
+                <span>{t`Connection ${item.connection}`}</span>
+                <p>{gitHookResumeEffect(item.action, item.project, i18n)}</p>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {managed && reviewedEdit?.action === "create" ? (
           <Button
             variant="ghost"
             disabled={busy}
             onClick={() => {
               discard(review.plan.id);
               setReview(undefined);
-              void open({ action: "create", id: review.edit.id, manual: true }, review.done);
+              void open({ action: "create", id: reviewedEdit.id, manual: true }, review.done);
             }}
           >{t`Set it up by hand`}</Button>
         ) : null}

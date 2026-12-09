@@ -2463,6 +2463,9 @@ msgstr "Restore {name} as {into}"
 msgid "Restore {name} as {into}, from its backup of {when}"
 msgstr "Restore {name} as {into}, from its backup of {when}"
 
+msgid "Resume GitLab webhooks"
+msgstr "Resume GitLab webhooks"
+
 msgid "Resume the GitLab webhook for {name}"
 msgstr "Resume the GitLab webhook for {name}"
 
@@ -8556,9 +8559,6 @@ msgstr "Secret copied"
 msgid "Secret token"
 msgstr "Secret token"
 
-msgid "Set it up by hand"
-msgstr "Set it up by hand"
-
 msgid "Set up"
 msgstr "Set up"
 
@@ -13844,6 +13844,7 @@ msgid "Dockwell made this change because of what failed"
 msgstr "Dockwell made this change because of what failed"
 
 #. placeholder {0}: editing.name
+#. placeholder {0}: item.connection
 #. placeholder {0}: review.plan.connection
 msgid "Connection {0}"
 msgstr "Connection {0}"
@@ -13857,11 +13858,11 @@ msgstr "Dockwell forgets this removal. Remove the webhook in GitLab to stop deli
 msgid "Dockwell registers a GitLab webhook with SSL verification."
 msgstr "Dockwell registers a GitLab webhook with SSL verification."
 
+msgid "Dockwell registers the webhook on {project} in GitLab, or replaces the secret on the one already there. A control plane still using the old secret will stop accepting pushes."
+msgstr "Dockwell registers the webhook on {project} in GitLab, or replaces the secret on the one already there. A control plane still using the old secret will stop accepting pushes."
+
 msgid "Dockwell replaces the secret on the GitLab webhook."
 msgstr "Dockwell replaces the secret on the GitLab webhook."
-
-msgid "Dockwell resumes GitLab webhook work from this backup."
-msgstr "Dockwell resumes GitLab webhook work from this backup."
 
 msgid "Dockwell retires the GitLab webhook and gives you a new URL and one-time secret."
 msgstr "Dockwell retires the GitLab webhook and gives you a new URL and one-time secret."
@@ -13875,6 +13876,9 @@ msgstr "Dockwell stops accepting pushes and removes the webhook from GitLab."
 msgid "Dockwell stops accepting pushes at this hook URL."
 msgstr "Dockwell stops accepting pushes at this hook URL."
 
+msgid "Lift the hold in Dockwell and keep the existing webhook in GitLab."
+msgstr "Lift the hold in Dockwell and keep the existing webhook in GitLab."
+
 msgid "Pushes can deploy into protected environments without waiting for approval."
 msgstr "Pushes can deploy into protected environments without waiting for approval."
 
@@ -13883,6 +13887,15 @@ msgstr "Pushes to the app's branch can plan a deploy."
 
 msgid "Pushes wait for approval in protected environments."
 msgstr "Pushes wait for approval in protected environments."
+
+msgid "Remove the webhook from GitLab."
+msgstr "Remove the webhook from GitLab."
+
+msgid "Send this control plane's pending secret to GitLab. Another control plane using the old secret will stop accepting pushes."
+msgstr "Send this control plane's pending secret to GitLab. Another control plane using the old secret will stop accepting pushes."
+
+msgid "Set it up by hand"
+msgstr "Set it up by hand"
 
 msgid "The old secret stops working. Copy the new secret to the repository webhook."
 msgstr "The old secret stops working. Copy the new secret to the repository webhook."
@@ -28991,6 +29004,9 @@ msgstr "Deleted on GitHub"
 msgid "Dockwell can't list its Git providers"
 msgstr "Dockwell can't list its Git providers"
 
+msgid "Dockwell makes no changes to these webhooks in GitLab until you resume them."
+msgstr "Dockwell makes no changes to these webhooks in GitLab until you resume them."
+
 msgid "Dockwell uninstalled it from 1 account and forgot its key."
 msgstr "Dockwell uninstalled it from 1 account and forgot its key."
 
@@ -29012,6 +29028,9 @@ msgstr "GitHub isn't connected"
 
 msgid "GitHub keeps the App until you delete it there"
 msgstr "GitHub keeps the App until you delete it there"
+
+msgid "GitLab webhooks are on hold"
+msgstr "GitLab webhooks are on hold"
 
 msgid "Grant Checks (read and write) to report CI deploy status."
 msgstr "Grant Checks (read and write) to report CI deploy status."
@@ -29042,6 +29061,9 @@ msgstr "Owned by"
 
 msgid "Private repositories, deploy on push, and PR status"
 msgstr "Private repositories, deploy on push, and PR status"
+
+msgid "Review resume plan"
+msgstr "Review resume plan"
 
 msgid "The GitHub App isn't installed on an account yet."
 msgstr "The GitHub App isn't installed on an account yet."
@@ -29206,6 +29228,9 @@ msgstr "The organization's owner approves it first"
 msgid "1 app deploys on push"
 msgstr "1 app deploys on push"
 
+msgid "1 needs attention"
+msgstr "1 needs attention"
+
 msgid "Build private repositories and report CI commit statuses on gitlab.com or self-managed GitLab"
 msgstr "Build private repositories and report CI commit statuses on gitlab.com or self-managed GitLab"
 
@@ -29313,6 +29338,9 @@ msgstr "Update the GitLab connection {trimmedName}"
 
 msgid "Use https://gitlab.com or your self-managed instance base URL."
 msgstr "Use https://gitlab.com or your self-managed instance base URL."
+
+msgid "Webhook removals"
+msgstr "Webhook removals"
 
 msgid "{apps} apps deploy on push"
 msgstr "{apps} apps deploy on push"
@@ -30026,14 +30054,26 @@ msgstr "{leads}. This server's public address isn't known: set it, and Dockwell 
 msgid "Dockwell has stopped accepting pushes. The webhook may still be on GitLab."
 msgstr "Dockwell has stopped accepting pushes. The webhook may still be on GitLab."
 
-msgid "Dockwell ignored the push. Retry the webhook change if GitLab hasn't confirmed the new secret."
-msgstr "Dockwell ignored the push. Retry the webhook change if GitLab hasn't confirmed the new secret."
+msgid "Dockwell ignored the push."
+msgstr "Dockwell ignored the push."
+
+msgid "Dockwell stopped retrying."
+msgstr "Dockwell stopped retrying."
+
+msgid "Dockwell tries again automatically."
+msgstr "Dockwell tries again automatically."
+
+msgid "Dockwell tries again until about {retryUntil}."
+msgstr "Dockwell tries again until about {retryUntil}."
 
 msgid "Forget"
 msgstr "Forget"
 
 msgid "GitLab accepted the test request."
 msgstr "GitLab accepted the test request."
+
+msgid "GitLab didn't answer."
+msgstr "GitLab didn't answer."
 
 msgid "GitLab didn't answer. Check the connection in Integrations."
 msgstr "GitLab didn't answer. Check the connection in Integrations."
@@ -30053,8 +30093,8 @@ msgstr "GitLab refused the webhook settings. Check that GitLab can reach the pan
 msgid "GitLab sends a sample push. If it matches the app's branch, Dockwell deploys the newest commit or waits for approval."
 msgstr "GitLab sends a sample push. If it matches the app's branch, Dockwell deploys the newest commit or waits for approval."
 
-msgid "GitLab webhook on hold after restore"
-msgstr "GitLab webhook on hold after restore"
+msgid "GitLab webhook on hold until you resume it"
+msgstr "GitLab webhook on hold until you resume it"
 
 msgid "GitLab webhook registration failed"
 msgstr "GitLab webhook registration failed"
@@ -30076,6 +30116,9 @@ msgstr "Last delivery refused {refusedAgo}"
 
 msgid "Last push deployed nothing {ago}"
 msgstr "Last push deployed nothing {ago}"
+
+msgid "Pushes can still deploy with the confirmed secret."
+msgstr "Pushes can still deploy with the confirmed secret."
 
 msgid "Pushes can't deploy through GitLab until the webhook is registered."
 msgstr "Pushes can't deploy through GitLab until the webhook is registered."
@@ -30104,8 +30147,8 @@ msgstr "The GitLab token lacks api scope. Update the connection in Integrations.
 msgid "The connection no longer reaches this repository. Restore access in Integrations."
 msgstr "The connection no longer reaches this repository. Restore access in Integrations."
 
-msgid "The last confirmed secret stays active while Dockwell waits for GitLab."
-msgstr "The last confirmed secret stays active while Dockwell waits for GitLab."
+msgid "The last confirmed secret stays active."
+msgstr "The last confirmed secret stays active."
 
 msgid "The rotation window ended before GitLab confirmed the secret. Retry the webhook change."
 msgstr "The rotation window ended before GitLab confirmed the secret. Retry the webhook change."

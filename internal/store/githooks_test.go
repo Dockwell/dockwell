@@ -206,3 +206,53 @@ func TestGitLabHookRegistrationFollowsTheLatestGeneration(t *testing.T) {
 		}
 	})
 }
+
+func TestGitLabHookRetriesBackOff(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			hook := store.GitHookRegistration{HookID: "ghk_retry"}
+			if err := tx.AddGitHookRegistration(ctx, hook); err != nil {
+				return err
+			}
+			for _, delay := range []time.Duration{time.Minute, 10 * time.Minute} {
+				reg, err := tx.GitHookRegistration(ctx, hook.HookID)
+				if err != nil {
+					return err
+				}
+				if err := tx.FinishGitHookRegistration(ctx, reg, 0, "gitlab_hook_unreachable", now); err != nil {
+					return err
+				}
+				failed, err := tx.GitHookRegistration(ctx, hook.HookID)
+				if err != nil {
+					return err
+				}
+				wantUntil := now.Add(10 * time.Minute)
+				if delay == time.Minute {
+					wantUntil = wantUntil.Add(time.Minute)
+				}
+				if until := failed.RetryUntil(); !until.Equal(wantUntil) {
+					t.Errorf("retry estimate after attempt %d: got %s, want %s", failed.Attempts, until, wantUntil)
+				}
+				now = now.Add(delay)
+				for _, check := range []struct {
+					at   time.Time
+					want int
+				}{{now.Add(-time.Millisecond), 0}, {now, 1}} {
+					work, err := tx.PendingGitHookRegistrations(ctx, check.at)
+					if err != nil {
+						return err
+					}
+					if len(work) != check.want {
+						t.Errorf("pending work at %s, after %s: got %d, want %d", check.at, delay, len(work), check.want)
+					}
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

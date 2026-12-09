@@ -79,7 +79,7 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     case Kind.SETUP_ALERT_RULES:
       return i18n._(msg`Set up the default alert rules`);
     case Kind.GIT_HOOK:
-      return verb && name ? (gitHookSummaryText(verb, name, i18n) ?? fallback) : fallback;
+      return verb ? (gitHookSummaryText(verb, name ?? "", i18n) ?? fallback) : fallback;
     case Kind.RESOURCE_ACTION:
       return verb && kind && name ? (resourceActionText(verb, kind, name, i18n) ?? fallback) : fallback;
     case Kind.UPDATE_COMPOSE:

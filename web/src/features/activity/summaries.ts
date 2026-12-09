@@ -903,6 +903,7 @@ function olderRestoreTime(summary: string, i18n: I18n): string | undefined {
 
 /** Titles for a reviewed push-hook credential or provider change. */
 export function gitHookSummaryText(verb: string, name: string, i18n: I18n): string | undefined {
+  if (!name && verb !== "resume_all") return undefined;
   switch (verb) {
     case "create":
       return i18n._(msg`Turn on deploy on push for ${name}`);
@@ -914,6 +915,8 @@ export function gitHookSummaryText(verb: string, name: string, i18n: I18n): stri
       return i18n._(msg`Set up the push webhook for ${name} by hand`);
     case "resume":
       return i18n._(msg`Resume the GitLab webhook for ${name}`);
+    case "resume_all":
+      return i18n._(msg`Resume GitLab webhooks`);
     case "retry":
       return i18n._(msg`Retry the GitLab webhook for ${name}`);
     case "forget":

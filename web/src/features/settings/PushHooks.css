@@ -32,8 +32,6 @@
   display: grid;
   min-width: 0;
   gap: var(--space-3);
-  border-top: 1px solid var(--line);
-  padding-top: var(--space-3);
 }
 
 .integrations-push-hooks h4 {
@@ -61,4 +59,38 @@
   border-bottom: 1px solid var(--line);
   padding: var(--space-3) 0;
   width: 100%;
+}
+
+.git-hook-resume-list {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.git-hook-resume-list li {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.git-hook-resume-list li + li {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+
+.git-hook-resume-project {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.git-hook-resume-list li > span {
+  color: var(--ink-muted);
+}
+
+.git-hook-resume-list p {
+  margin: 0;
 }

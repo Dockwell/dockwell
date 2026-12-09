@@ -92,19 +92,22 @@ connection, project and generation in an outbox, so it can find the same hook
 by URL after a successful remote write and a control-plane restart. Rotation
 stages a sealed credential while the last confirmed secret stays active. Dockwell
 accepts the staged secret for up to 15 minutes and promotes it when GitLab
-confirms the update. Provider work tries at most three times before a person
-can review a retry. Removal disables the local receiver immediately. The outbox
-retries removal if GitLab
-is unreachable or refuses it. For cleanup only, Dockwell can use the sealed
+confirms the update. Provider work tries at most three times, with one minute
+before the first retry and ten minutes before the second. The worker stops a
+rotation when its overlap ends. A person can review another retry. Removal
+disables the local receiver immediately and retries on the same schedule. For
+cleanup only, Dockwell can use the sealed
 connection revision that registered the hook at its original GitLab address if
 the current connection has been deleted or moved to a different address.
 All outbound calls use the GitLab client's netguard transport.
 
 Recovery from a control backup holds all GitLab webhook work, including pending
-creates, rotations and removals. A person reviews a resume plan on the app or
-in Integrations before Dockwell calls GitLab. A control move also holds provider
-work at the destination, so GitLab changes resume only after a person reviews
-them there. Confirmed credentials still receive pushes.
+creates, rotations and removals. A control move holds provider work at the
+destination as well. The app can review the work for its webhook, and an
+install admin can review every held webhook in Integrations in one plan. The
+plan names the project, connection and action at GitLab for each webhook.
+Confirmed credentials still receive pushes. Lifting a hold for a synchronized
+webhook makes no request to GitLab and keeps its remote secret in place.
 
 Gitea and Forgejo use copy-ready setup in this slice. Adding their
 `write:repository` connection types would require separate credential setup,

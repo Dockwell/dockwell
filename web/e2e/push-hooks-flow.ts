@@ -2,6 +2,7 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import type { Page, Route } from "playwright-core";
@@ -164,6 +165,114 @@ async function shots(page: Page, run: FlowRun, overview: string) {
   }
 }
 
+async function resumeHeldHook(page: Page, run: FlowRun, overview: string) {
+  const integrations = `${run.origin}/settings/integrations`;
+  const primary = "acme/push-hooks";
+  const dir = process.env["DOCKWELL_PUSH_HOOK_RESUME_SHOTS"];
+  const db = new DatabaseSync(join(run.data, "control", "state.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.prepare("UPDATE git_hook_registrations SET held = 1 WHERE project_path = ?").run(primary);
+    if (dir) {
+      const extras = ["acme/new-app", "acme/rotate-app", "acme/old-app"];
+      const seed = db.prepare(`INSERT INTO git_hook_registrations
+        (hook_id, service_id, connection_id, connection_revision, instance_url, project_path, hook_url,
+         remote_id, generation, synced_generation, removing, held, pending_secret)
+        SELECT ?, ?, connection_id, connection_revision, instance_url, ?, hook_url || ?,
+          ?, 2, ?, ?, 1, ? FROM git_hook_registrations WHERE project_path = ?`);
+      const previous = await page.evaluate(() => ({
+        locale: localStorage.getItem("dockwell.locale"),
+        theme: localStorage.getItem("dockwell.theme"),
+      }));
+      const viewport = page.viewportSize();
+      try {
+        mkdirSync(dir, { recursive: true });
+        for (const [i, project] of extras.entries()) {
+          seed.run(
+            `ghk_resume_fixture_${i}`,
+            `svc_resume_fixture_${i}`,
+            project,
+            i,
+            i === 0 ? 0 : 10 + i,
+            i === 0 ? 0 : 1,
+            i === 2 ? 1 : 0,
+            i === 1 ? Buffer.from("fixture") : null,
+            primary,
+          );
+        }
+        for (const locale of ["en", "zh-CN"]) {
+          for (const width of [1440, 390]) {
+            for (const theme of ["light", "dark"]) {
+              await atWidth(page, { width, height: width === 390 ? 844 : 960 });
+              await page.evaluate(
+                ({ locale, theme }) => {
+                  localStorage.setItem("dockwell.locale", locale);
+                  localStorage.setItem("dockwell.theme", theme);
+                },
+                { locale, theme },
+              );
+              await page.goto(integrations);
+              await page.waitForFunction(
+                ({ locale, theme }) =>
+                  document.documentElement.lang === locale && document.documentElement.dataset["theme"] === theme,
+                { locale, theme },
+              );
+              await page.getByRole("button", { name: locale === "en" ? "Review resume plan" : "查看恢复计划" }).click();
+              const review = page.getByRole("dialog").filter({ has: page.locator(".git-hook-resume-list") });
+              await review.getByText(primary, { exact: true }).waitFor();
+              await review.getByRole("link", { name: app, exact: true }).waitFor();
+              for (const project of extras) await review.getByText(project, { exact: true }).waitFor();
+              if (locale === "en") await review.getByText(/replaces the secret on the one already there/).waitFor();
+              await page.evaluate(() => document.fonts.ready.then(() => undefined));
+              const edge = await pastTheEdge(page);
+              if (edge.wider > 0)
+                throw new Error(`Resume plan overflows ${width} px by ${edge.wider} px: ${edge.what}`);
+              await page.screenshot({
+                animations: "disabled",
+                path: join(dir, `resume-${locale}-${width}-${theme}.png`),
+              });
+              await page.keyboard.press("Escape");
+              await review.waitFor({ state: "hidden" });
+            }
+          }
+        }
+      } finally {
+        db.prepare("DELETE FROM git_hook_registrations WHERE hook_id IN (?, ?, ?)").run(
+          "ghk_resume_fixture_0",
+          "ghk_resume_fixture_1",
+          "ghk_resume_fixture_2",
+        );
+        await page.evaluate(({ locale, theme }) => {
+          if (locale === null) localStorage.removeItem("dockwell.locale");
+          else localStorage.setItem("dockwell.locale", locale);
+          if (theme === null) localStorage.removeItem("dockwell.theme");
+          else localStorage.setItem("dockwell.theme", theme);
+        }, previous);
+        if (viewport) await atWidth(page, viewport);
+      }
+    }
+    await page.goto(overview);
+    await page.getByText("Pushes can still deploy with the confirmed secret.").waitFor();
+    await page.goto(integrations);
+    await page.getByRole("button", { name: "Review resume plan" }).click();
+    const review = page.getByRole("dialog", { name: "Resume GitLab webhooks" });
+    await review.getByText(primary, { exact: true }).waitFor();
+    await review.getByRole("link", { name: app, exact: true }).waitFor();
+    await review.getByText("Lift the hold in Dockwell and keep the existing webhook in GitLab.").waitFor();
+    await review.getByRole("button", { name: "Apply plan" }).click();
+    await review.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Review resume plan" }).waitFor({ state: "hidden" });
+    const synced = db
+      .prepare("SELECT held, generation, synced_generation FROM git_hook_registrations WHERE project_path = ?")
+      .get(primary);
+    if (synced?.["held"] !== 0 || synced["generation"] !== synced["synced_generation"]) {
+      throw new Error("The resume plan did not leave the synchronized hook in place.");
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export const flow: Flow = {
   order: 17,
   async run(page, run) {
@@ -251,6 +360,9 @@ export const flow: Flow = {
     await list.getByText("GitLab accepted the test request.").waitFor();
     await list.getByRole("button", { name: "Done" }).click();
     await shots(page, run, overview);
+
+    step("Push hooks: review and resume a synchronized webhook from Integrations");
+    await resumeHeldHook(page, run, overview);
 
     step("Push hooks: turn it off and confirm GitLab removes the project webhook");
     await page.goto(overview);

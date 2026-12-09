@@ -19,6 +19,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { formatClock } from "../../lib/format";
 import { expectAccessible } from "../../test/a11y";
 import { authError } from "../../test/auth";
 import { type Api, feed, renderAt } from "../../test/render";
@@ -525,7 +526,11 @@ describe("Back from GitHub", () => {
 
   it("reviews a held removal even after its GitLab connection is gone", async () => {
     const maintain = vi.fn(() => ({
-      plan: { id: "chg_resume", summary: "Resume the GitLab webhook for web" },
+      plan: {
+        id: "chg_resume",
+        summary: "Resume the GitLab webhook for web",
+        resumes: [{ hookId: "ghk_web", project: "acme/web", connection: "old-gitlab", action: "remove" }],
+      },
     }));
     renderAt(
       "/settings/integrations",
@@ -543,10 +548,11 @@ describe("Back from GitHub", () => {
     const title = "Webhooks from removed GitLab connections";
     await userEvent.click(await screen.findByRole("button", { name: title }));
     const list = screen.getByRole("dialog", { name: title });
-    expect(within(list).getByText("GitLab webhook on hold after restore")).toBeVisible();
+    expect(within(list).getByText("GitLab webhook on hold until you resume it")).toBeVisible();
     expect(maintain).not.toHaveBeenCalled();
     await userEvent.click(within(list).getByRole("button", { name: "Resume webhook" }));
     const review = await screen.findByRole("dialog", { name: "Resume the GitLab webhook for web" });
+    expect(within(review).getByText("Remove the webhook from GitLab.")).toBeVisible();
     expect(maintain).toHaveBeenCalledTimes(1);
     expect(maintain).toHaveBeenLastCalledWith(
       expect.objectContaining({ hookId: "ghk_web", planOnly: true }),
@@ -558,6 +564,123 @@ describe("Back from GitHub", () => {
       expect.objectContaining({ planOnly: false, planId: "chg_resume" }),
       expect.anything(),
     );
+  });
+
+  it("shows when automatic GitLab retries end and offers a retry after they stop", async () => {
+    const until = new Date(Date.now() + 11 * 60_000);
+    const reason = "gitlab_hook_unreachable";
+    const connection = create(GitLabConnectionInfoSchema, {
+      name: "team-gitlab",
+      pushHooks: [
+        {
+          hookId: "ghk_pending",
+          serviceId: "svc_pending",
+          projectPath: "acme/pending",
+          reason,
+          retryUntil: timestampFromDate(until),
+        },
+        { hookId: "ghk_failed", serviceId: "svc_failed", projectPath: "acme/failed", reason, failed: true },
+        {
+          hookId: "ghk_removing",
+          projectPath: "acme/removing",
+          removing: true,
+          reason,
+          retryUntil: timestampFromDate(until),
+        },
+        {
+          hookId: "ghk_held",
+          serviceId: "svc_held",
+          projectPath: "acme/held",
+          held: true,
+          rotating: true,
+          confirmedSecretActive: true,
+        },
+      ],
+    });
+    renderAt(
+      "/settings/integrations",
+      api([], { gitProviders: { listGitProviders: () => ({ gitlabConnections: [connection] }) } }),
+    );
+    const card = await screen.findByRole("article", { name: "GitLab team-gitlab" });
+    await userEvent.click(within(card).getByRole("button", { name: /^3 apps deploy on push/ }));
+    const list = within(await screen.findByRole("dialog", { name: "Deploy on push" }));
+    expect(list.getByText("Registering the GitLab webhook")).toBeVisible();
+    expect(list.getByText("Removing the GitLab webhook")).toBeVisible();
+    expect(list.getAllByText(new RegExp(`Dockwell tries again until about ${formatClock(until, "en")}`))).toHaveLength(
+      2,
+    );
+    expect(list.getByText("GitLab webhook registration failed")).toBeVisible();
+    expect(list.getByText(/Dockwell stopped retrying/)).toBeVisible();
+    expect(list.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    expect(list.getByText("Pushes can still deploy with the confirmed secret.")).toBeVisible();
+  });
+
+  it("shows the provider actions in one resume plan before applying any of them", async () => {
+    const resume = vi.fn(() => ({
+      plan: {
+        id: "chg_all",
+        summary: "Resume GitLab webhooks",
+        resumes: [
+          {
+            hookId: "ghk_keep",
+            project: "acme/keep",
+            connection: "main-gitlab",
+            action: "keep",
+            serviceId: "svc_keep",
+            serviceName: "Kept app",
+          },
+          {
+            hookId: "ghk_remove",
+            project: "other/remove",
+            connection: "old-gitlab",
+            action: "remove",
+            serviceId: "svc_removed",
+            serviceName: "Removed app",
+            serviceRemoved: true,
+          },
+          {
+            hookId: "ghk_register",
+            project: "acme/register",
+            connection: "main-gitlab",
+            action: "register",
+            serviceId: "svc_new",
+            serviceName: "New app",
+          },
+        ],
+      },
+    }));
+    renderAt(
+      "/settings/integrations",
+      api([], {
+        gitProviders: {
+          listGitProviders: () => ({
+            gitlabConnections: [{ name: "main-gitlab", pushHooks: [{ hookId: "ghk_keep", held: true }] }],
+            disconnectedPushHooks: [{ hookId: "ghk_remove", removing: true, held: true }],
+          }),
+        },
+        hooks: { resumeGitLabHooks: resume },
+      }),
+    );
+    expect(
+      await screen.findByText("Dockwell makes no changes to these webhooks in GitLab until you resume them."),
+    ).toBeVisible();
+    await userEvent.click(await screen.findByRole("button", { name: "Review resume plan" }));
+    const review = within(await screen.findByRole("dialog", { name: "Resume GitLab webhooks" }));
+    expect(review.getByText("acme/keep")).toBeVisible();
+    expect(review.getByRole("link", { name: "Kept app" })).toHaveAttribute("href", "/apps/svc_keep");
+    expect(review.getByText("Lift the hold in Dockwell and keep the existing webhook in GitLab.")).toBeVisible();
+    expect(review.getByText("other/remove")).toBeVisible();
+    expect(review.getByText("Connection old-gitlab")).toBeVisible();
+    expect(review.getByText("Remove the webhook from GitLab.")).toBeVisible();
+    expect(review.getByText("Removed app")).toBeVisible();
+    expect(review.queryByRole("link", { name: "Removed app" })).toBeNull();
+    expect(review.getByText(/replaces the secret on the one already there/)).toHaveTextContent(
+      "A control plane still using the old secret will stop accepting pushes.",
+    );
+    expect(resume).toHaveBeenCalledWith(expect.objectContaining({ planOnly: true }), expect.anything());
+    expect(resume).toHaveBeenCalledTimes(1);
+    await userEvent.click(review.getByRole("button", { name: "Apply plan" }));
+    expect(resume).toHaveBeenLastCalledWith(expect.objectContaining({ planId: "chg_all" }), expect.anything());
   });
 
   it("shows one-sentence GitLab check callouts for partial scopes and unreachable hosts (L2)", async () => {

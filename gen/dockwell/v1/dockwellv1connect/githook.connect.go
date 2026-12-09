@@ -50,6 +50,9 @@ const (
 	// GitHookServiceMaintainGitLabHookProcedure is the fully-qualified name of the GitHookService's
 	// MaintainGitLabHook RPC.
 	GitHookServiceMaintainGitLabHookProcedure = "/dockwell.v1.GitHookService/MaintainGitLabHook"
+	// GitHookServiceResumeGitLabHooksProcedure is the fully-qualified name of the GitHookService's
+	// ResumeGitLabHooks RPC.
+	GitHookServiceResumeGitLabHooksProcedure = "/dockwell.v1.GitHookService/ResumeGitLabHooks"
 	// GitHookServiceTestGitHookProcedure is the fully-qualified name of the GitHookService's
 	// TestGitHook RPC.
 	GitHookServiceTestGitHookProcedure = "/dockwell.v1.GitHookService/TestGitHook"
@@ -80,8 +83,10 @@ type GitHookServiceClient interface {
 	// the service is, and a proof from AuthService.FinishStepUp for widening a
 	// hook, with the service's ID as its target; ROLE_DEVELOPER takes neither.
 	SetGitHookRole(context.Context, *connect.Request[v1.SetGitHookRoleRequest]) (*connect.Response[v1.SetGitHookRoleResponse], error)
-	// MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+	// Review or apply a retry, a resume, or a decision to forget a removal.
 	MaintainGitLabHook(context.Context, *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error)
+	// Review or lift all GitLab webhook holds. The review covers every held webhook.
+	ResumeGitLabHooks(context.Context, *connect.Request[v1.ResumeGitLabHooksRequest]) (*connect.Response[v1.ResumeGitLabHooksResponse], error)
 	// TestGitHook asks GitLab to send a sample push to the app's registered hook.
 	TestGitHook(context.Context, *connect.Request[v1.TestGitHookRequest]) (*connect.Response[v1.TestGitHookResponse], error)
 	// DeleteGitHook turns deploy on push off for a service: pushes stop
@@ -131,6 +136,12 @@ func NewGitHookServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(gitHookServiceMethods.ByName("MaintainGitLabHook")),
 			connect.WithClientOptions(opts...),
 		),
+		resumeGitLabHooks: connect.NewClient[v1.ResumeGitLabHooksRequest, v1.ResumeGitLabHooksResponse](
+			httpClient,
+			baseURL+GitHookServiceResumeGitLabHooksProcedure,
+			connect.WithSchema(gitHookServiceMethods.ByName("ResumeGitLabHooks")),
+			connect.WithClientOptions(opts...),
+		),
 		testGitHook: connect.NewClient[v1.TestGitHookRequest, v1.TestGitHookResponse](
 			httpClient,
 			baseURL+GitHookServiceTestGitHookProcedure,
@@ -153,6 +164,7 @@ type gitHookServiceClient struct {
 	rotateGitHookSecret *connect.Client[v1.RotateGitHookSecretRequest, v1.RotateGitHookSecretResponse]
 	setGitHookRole      *connect.Client[v1.SetGitHookRoleRequest, v1.SetGitHookRoleResponse]
 	maintainGitLabHook  *connect.Client[v1.MaintainGitLabHookRequest, v1.MaintainGitLabHookResponse]
+	resumeGitLabHooks   *connect.Client[v1.ResumeGitLabHooksRequest, v1.ResumeGitLabHooksResponse]
 	testGitHook         *connect.Client[v1.TestGitHookRequest, v1.TestGitHookResponse]
 	deleteGitHook       *connect.Client[v1.DeleteGitHookRequest, v1.DeleteGitHookResponse]
 }
@@ -180,6 +192,11 @@ func (c *gitHookServiceClient) SetGitHookRole(ctx context.Context, req *connect.
 // MaintainGitLabHook calls dockwell.v1.GitHookService.MaintainGitLabHook.
 func (c *gitHookServiceClient) MaintainGitLabHook(ctx context.Context, req *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error) {
 	return c.maintainGitLabHook.CallUnary(ctx, req)
+}
+
+// ResumeGitLabHooks calls dockwell.v1.GitHookService.ResumeGitLabHooks.
+func (c *gitHookServiceClient) ResumeGitLabHooks(ctx context.Context, req *connect.Request[v1.ResumeGitLabHooksRequest]) (*connect.Response[v1.ResumeGitLabHooksResponse], error) {
+	return c.resumeGitLabHooks.CallUnary(ctx, req)
 }
 
 // TestGitHook calls dockwell.v1.GitHookService.TestGitHook.
@@ -214,8 +231,10 @@ type GitHookServiceHandler interface {
 	// the service is, and a proof from AuthService.FinishStepUp for widening a
 	// hook, with the service's ID as its target; ROLE_DEVELOPER takes neither.
 	SetGitHookRole(context.Context, *connect.Request[v1.SetGitHookRoleRequest]) (*connect.Response[v1.SetGitHookRoleResponse], error)
-	// MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+	// Review or apply a retry, a resume, or a decision to forget a removal.
 	MaintainGitLabHook(context.Context, *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error)
+	// Review or lift all GitLab webhook holds. The review covers every held webhook.
+	ResumeGitLabHooks(context.Context, *connect.Request[v1.ResumeGitLabHooksRequest]) (*connect.Response[v1.ResumeGitLabHooksResponse], error)
 	// TestGitHook asks GitLab to send a sample push to the app's registered hook.
 	TestGitHook(context.Context, *connect.Request[v1.TestGitHookRequest]) (*connect.Response[v1.TestGitHookResponse], error)
 	// DeleteGitHook turns deploy on push off for a service: pushes stop
@@ -261,6 +280,12 @@ func NewGitHookServiceHandler(svc GitHookServiceHandler, opts ...connect.Handler
 		connect.WithSchema(gitHookServiceMethods.ByName("MaintainGitLabHook")),
 		connect.WithHandlerOptions(opts...),
 	)
+	gitHookServiceResumeGitLabHooksHandler := connect.NewUnaryHandler(
+		GitHookServiceResumeGitLabHooksProcedure,
+		svc.ResumeGitLabHooks,
+		connect.WithSchema(gitHookServiceMethods.ByName("ResumeGitLabHooks")),
+		connect.WithHandlerOptions(opts...),
+	)
 	gitHookServiceTestGitHookHandler := connect.NewUnaryHandler(
 		GitHookServiceTestGitHookProcedure,
 		svc.TestGitHook,
@@ -285,6 +310,8 @@ func NewGitHookServiceHandler(svc GitHookServiceHandler, opts ...connect.Handler
 			gitHookServiceSetGitHookRoleHandler.ServeHTTP(w, r)
 		case GitHookServiceMaintainGitLabHookProcedure:
 			gitHookServiceMaintainGitLabHookHandler.ServeHTTP(w, r)
+		case GitHookServiceResumeGitLabHooksProcedure:
+			gitHookServiceResumeGitLabHooksHandler.ServeHTTP(w, r)
 		case GitHookServiceTestGitHookProcedure:
 			gitHookServiceTestGitHookHandler.ServeHTTP(w, r)
 		case GitHookServiceDeleteGitHookProcedure:
@@ -316,6 +343,10 @@ func (UnimplementedGitHookServiceHandler) SetGitHookRole(context.Context, *conne
 
 func (UnimplementedGitHookServiceHandler) MaintainGitLabHook(context.Context, *connect.Request[v1.MaintainGitLabHookRequest]) (*connect.Response[v1.MaintainGitLabHookResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.GitHookService.MaintainGitLabHook is not implemented"))
+}
+
+func (UnimplementedGitHookServiceHandler) ResumeGitLabHooks(context.Context, *connect.Request[v1.ResumeGitLabHooksRequest]) (*connect.Response[v1.ResumeGitLabHooksResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.GitHookService.ResumeGitLabHooks is not implemented"))
 }
 
 func (UnimplementedGitHookServiceHandler) TestGitHook(context.Context, *connect.Request[v1.TestGitHookRequest]) (*connect.Response[v1.TestGitHookResponse], error) {

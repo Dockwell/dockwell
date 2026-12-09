@@ -9,6 +9,7 @@ import { useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { reasonOf, sentence } from "../../lib/errors";
+import { formatClock } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useEventsHub } from "../activity/EventsHub";
 import { useMay } from "../auth/may";
@@ -67,14 +68,16 @@ export function GitLabPushStatus({
   hook,
   canTest,
   onTest,
+  onManualSetup,
   actions,
 }: {
   hook: GitLabHookStatus;
   canTest: boolean;
   onTest: () => void;
+  onManualSetup?: () => void;
   actions?: ReactNode;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const transport = useTransport();
   const time = useTimeWords();
   const reasonWords = usePushHookWords();
@@ -106,9 +109,11 @@ export function GitLabPushStatus({
   const failed = delivery?.outcome === GitHookOutcome.FAILED;
   const ignored = delivery?.outcome === GitHookOutcome.IGNORED;
   const reason = reasonWords(hook.reason);
+  const retryUntil = hook.retryUntil ? formatClock(timestampDate(hook.retryUntil), i18n.locale) : "";
+  const manualSetup = hook.failed && !hook.held && !hook.removing && !hook.rotating && onManualSetup;
   let state = t`No pushes yet`;
-  if (hook.held) state = t`GitLab webhook on hold after restore`;
-  else if (hook.reason) {
+  if (hook.held) state = t`GitLab webhook on hold until you resume it`;
+  else if (hook.failed) {
     if (hook.removing) state = t`GitLab webhook removal failed`;
     else if (hook.rotating) state = t`GitLab hasn't confirmed the new secret`;
     else state = t`GitLab webhook registration failed`;
@@ -154,7 +159,9 @@ export function GitLabPushStatus({
         {hook.held && canMaintain ? (
           <Button size="sm" variant="secondary" onClick={() => manage("resume")}>{t`Resume webhook`}</Button>
         ) : null}
-        {!hook.held && hook.reason && !failedRemoval && canMaintain ? (
+        {manualSetup ? (
+          <Button size="sm" variant="secondary" onClick={manualSetup}>{t`Set it up by hand`}</Button>
+        ) : !hook.held && hook.failed && !failedRemoval && canMaintain ? (
           <Button size="sm" variant="secondary" onClick={() => manage("retry")}>{t`Try again`}</Button>
         ) : null}
         {!hook.held && failedRemoval && canMaintain ? (
@@ -185,14 +192,26 @@ export function GitLabPushStatus({
         ) : null}
         {actions}
       </div>
-      {reason && !hook.held ? (
+      {hook.held && (hook.inSync || hook.confirmedSecretActive) ? (
+        <p>{t`Pushes can still deploy with the confirmed secret.`}</p>
+      ) : null}
+      {hook.reason && !hook.held ? (
         <p className="push-hook-reason">
           {hook.removing
             ? t`Dockwell has stopped accepting pushes. The webhook may still be on GitLab.`
             : hook.rotating
-              ? t`The last confirmed secret stays active while Dockwell waits for GitLab.`
+              ? t`The last confirmed secret stays active.`
               : t`Pushes can't deploy through GitLab until the webhook is registered.`}{" "}
-          {reason}
+          {hook.failed ? (
+            <>
+              {reason} {t`Dockwell stopped retrying.`}
+            </>
+          ) : (
+            <>
+              {hook.reason === "gitlab_hook_unreachable" ? t`GitLab didn't answer.` : reason}{" "}
+              {retryUntil ? t`Dockwell tries again until about ${retryUntil}.` : t`Dockwell tries again automatically.`}
+            </>
+          )}
         </p>
       ) : null}
       {delivery?.detail && (failed || ignored) ? <p className="push-hook-reason">{delivery.detail}</p> : null}
@@ -200,7 +219,7 @@ export function GitLabPushStatus({
         <p className="push-hook-reason">
           {t`Last delivery refused ${refusedAgo}`}.{" "}
           {hook.rotating
-            ? t`Dockwell ignored the push. Retry the webhook change if GitLab hasn't confirmed the new secret.`
+            ? t`Dockwell ignored the push.`
             : t`The secret didn't match. Dockwell ignored the push. Check the webhook settings.`}
         </p>
       ) : null}

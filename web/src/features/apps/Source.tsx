@@ -372,7 +372,7 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
       ? t`Each push to ${branch} plans a deploy of ${name}, which waits for a person here.`
       : t`Each push to ${branch} deploys ${name}.`;
   const description = on
-    ? hook.gitlab && !hook.gitlab.registered && !hook.gitlab.rotating
+    ? hook.gitlab && !hook.gitlab.registered && !hook.gitlab.inSync && !hook.gitlab.rotating
       ? undefined
       : pushes
     : t`Pushes to ${branch} don't deploy ${name}.`;
@@ -417,23 +417,19 @@ function DeployOnPush({ source, host }: { source: GitSource; host: GitHost | und
           hook={hook.gitlab}
           canTest={mayTest.allowed}
           onTest={refresh}
+          onManualSetup={mayTurnOn.allowed ? showManual : undefined}
           actions={
-            <>
-              {hook.gitlab.registered ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="key"
-                  onClick={() => void edit.open({ action: "rotate", id: service.id }, refresh)}
-                  {...mayRotate.off}
-                >
-                  {t`Rotate secret`}
-                </Button>
-              ) : null}
-              {hook.gitlab.reason && !hook.gitlab.held && !hook.gitlab.rotating && mayTurnOn.allowed ? (
-                <Button size="sm" variant="ghost" onClick={showManual}>{t`Set it up by hand`}</Button>
-              ) : null}
-            </>
+            hook.gitlab.registered ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="key"
+                onClick={() => void edit.open({ action: "rotate", id: service.id }, refresh)}
+                {...mayRotate.off}
+              >
+                {t`Rotate secret`}
+              </Button>
+            ) : null
           }
         />
       ) : hook ? (

@@ -89,7 +89,7 @@ service GitHookService {
     };
   }
 
-  // MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+  // Review or apply a retry, a resume, or a decision to forget a removal.
   rpc MaintainGitLabHook(MaintainGitLabHookRequest) returns (MaintainGitLabHookResponse) {
     option (dockwell.v1.command) = {noun: "git-hooks"};
     option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
@@ -98,6 +98,19 @@ service GitHookService {
     option (dockwell.v1.effect) = EFFECT_APPLY;
     option (google.api.http) = {
       post: "/v1/git-hooks/{hook_id}:maintain"
+      body: "*"
+    };
+  }
+
+  // Review or lift all GitLab webhook holds. The review covers every held webhook.
+  rpc ResumeGitLabHooks(ResumeGitLabHooksRequest) returns (ResumeGitLabHooksResponse) {
+    option (dockwell.v1.command) = {noun: "git-hooks"};
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (google.api.http) = {
+      post: "/v1/git-hooks:resume"
       body: "*"
     };
   }
@@ -338,6 +351,12 @@ message GitLabHookStatus {
   string service_name = 11;
   string project_url = 12;
   GitHookDelivery last_refusal = 13;
+  // The confirmed webhook stays active while its provider work is held.
+  bool in_sync = 14;
+  // Estimated time when the last automatic retry is due, if retries remain.
+  google.protobuf.Timestamp retry_until = 15;
+  // Pushes can still use the last confirmed secret, including during rotation.
+  bool confirmed_secret_active = 16;
 }
 
 // TestGitHookRequest names the app with the registered GitLab hook.
@@ -357,6 +376,19 @@ message GitHookPlan {
   ChangeSummary summary_message = 3;
   PlanNote effect = 4;
   string connection = 5;
+  repeated GitLabHookResume resumes = 6;
+}
+
+// GitLabHookResume describes the provider work for a held webhook.
+message GitLabHookResume {
+  string project = 1;
+  string connection = 2;
+  // One of keep, register, rotate or remove.
+  string action = 3;
+  string hook_id = 4;
+  string service_id = 5;
+  string service_name = 6;
+  bool service_removed = 7;
 }
 
 // MaintainGitLabHookRequest selects an action for a GitLab webhook.
@@ -372,5 +404,16 @@ message MaintainGitLabHookRequest {
 
 // MaintainGitLabHookResponse carries the plan prepared for review.
 message MaintainGitLabHookResponse {
+  GitHookPlan plan = 1;
+}
+
+// ResumeGitLabHooksRequest reviews or applies an install-wide resume plan.
+message ResumeGitLabHooksRequest {
+  bool plan_only = 1 [(dockwell.v1.flag) = "review-hook"];
+  string plan_id = 2;
+}
+
+// ResumeGitLabHooksResponse carries the plan prepared for review.
+message ResumeGitLabHooksResponse {
   GitHookPlan plan = 1;
 }

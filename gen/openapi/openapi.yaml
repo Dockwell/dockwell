@@ -5812,8 +5812,8 @@ paths:
         post:
             tags:
                 - GitHookService
-            description: MaintainGitLabHook reviews or applies a retry, resume or
-                forgotten removal.
+            description: Review or apply a retry, a resume, or a decision to forget
+                a removal.
             operationId: GitHookService_MaintainGitLabHook
             parameters:
                 - name: hookId
@@ -5834,6 +5834,32 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/MaintainGitLabHookResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/git-hooks:resume:
+        post:
+            tags:
+                - GitHookService
+            description: Review or lift all GitLab webhook holds. The review covers
+                every held webhook.
+            operationId: GitHookService_ResumeGitLabHooks
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ResumeGitLabHooksRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ResumeGitLabHooksResponse'
                 default:
                     description: Default error response
                     content:
@@ -27868,6 +27894,10 @@ components:
                     $ref: '#/components/schemas/PlanNote'
                 connection:
                     type: string
+                resumes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/GitLabHookResume'
             description: A reviewed control-plane change. The plan ID is required
                 to apply it.
         GitHubApp:
@@ -28168,6 +28198,25 @@ components:
                         $ref: '#/components/schemas/GitLabHookStatus'
             description: GitLabConnectionInfo is a connected GitLab instance without
                 its token.
+        GitLabHookResume:
+            type: object
+            properties:
+                project:
+                    type: string
+                connection:
+                    type: string
+                action:
+                    type: string
+                    description: One of keep, register, rotate or remove.
+                hookId:
+                    type: string
+                serviceId:
+                    type: string
+                serviceName:
+                    type: string
+                serviceRemoved:
+                    type: boolean
+            description: GitLabHookResume describes the provider work for a held webhook.
         GitLabHookStatus:
             type: object
             properties:
@@ -28199,6 +28248,19 @@ components:
                     type: string
                 lastRefusal:
                     $ref: '#/components/schemas/GitHookDelivery'
+                inSync:
+                    type: boolean
+                    description: The confirmed webhook stays active while its provider
+                        work is held.
+                retryUntil:
+                    type: string
+                    description: Estimated time when the last automatic retry is due,
+                        if retries remain.
+                    format: date-time
+                confirmedSecretActive:
+                    type: boolean
+                    description: Pushes can still use the last confirmed secret, including
+                        during rotation.
             description: GitLabHookStatus describes a managed push hook without exposing
                 credentials.
         GitLabProject:
@@ -37423,6 +37485,21 @@ components:
                 RestorePlan is what a step that restores a volume does: it says what comes
                  back, and what stops while it does. What's in the volume is replaced, and the
                  server keeps a copy of it for 7 days.
+        ResumeGitLabHooksRequest:
+            type: object
+            properties:
+                planOnly:
+                    type: boolean
+                planId:
+                    type: string
+            description: ResumeGitLabHooksRequest reviews or applies an install-wide
+                resume plan.
+        ResumeGitLabHooksResponse:
+            type: object
+            properties:
+                plan:
+                    $ref: '#/components/schemas/GitHookPlan'
+            description: ResumeGitLabHooksResponse carries the plan prepared for review.
         RetryCatalogOwnerRequest:
             type: object
             properties:
