@@ -16723,6 +16723,7 @@ components:
                         - CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
                         - CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY
                         - CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX
+                        - CATALOG_DATABASE_BLOCK_CACHE_AGENT_UPDATE_REQUIRED
                     type: string
                     description: A database refusal the panel can translate. why still
                         carries its English text.
@@ -16852,6 +16853,7 @@ components:
                         - CATALOG_DATABASE_BLOCK_LINK_ENDPOINT
                         - CATALOG_DATABASE_BLOCK_CACHE_TOPOLOGY
                         - CATALOG_DATABASE_BLOCK_CACHE_KEY_PREFIX
+                        - CATALOG_DATABASE_BLOCK_CACHE_AGENT_UPDATE_REQUIRED
                     type: string
                     description: |-
                         Why the app couldn't reach it from this server, where it couldn't: one of

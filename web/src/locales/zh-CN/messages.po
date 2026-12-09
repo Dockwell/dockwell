@@ -11825,6 +11825,9 @@ msgstr "请输入应用的域名，或仅在服务器上安装。"
 msgid "<0>{path}</0>, read-only"
 msgstr "<0>{path}</0>，只读"
 
+msgid "A cross-server cache link needs a standalone instance with a known port"
+msgstr "跨服务器连接需要独立运行的缓存实例，并明确其端口"
+
 msgid "A project named {name} is here already"
 msgstr "已有名为 {name} 的项目"
 
@@ -11862,6 +11865,9 @@ msgstr "更改 {what}"
 
 msgid "Check Dockwell's own catalog"
 msgstr "检查 Dockwell 自带的应用目录"
+
+msgid "Choose a versioned Redis 6.2 or later image to share it across servers"
+msgstr "选择明确标注版本的 Redis 6.2 或更新镜像，即可跨服务器共享"
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "选择它的 {unmetWord} 后即可审查计划"
@@ -11970,6 +11976,9 @@ msgstr "在 {to} 上 · 从 {count} 台服务器为 {low} 到 {high} 毫秒"
 msgid "Open private network"
 msgstr "打开私有网络"
 
+msgid "Open server updates"
+msgstr "打开服务器更新"
+
 msgid "Open {app}"
 msgstr "打开 {app}"
 
@@ -11991,16 +12000,17 @@ msgstr "公开"
 msgid "Reading the sources"
 msgstr "正在读取来源"
 
-msgid "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
-msgstr "Redis {version} 无法限制频道访问，应用可读取彼此的消息。需使用 6.2 或更高版本"
+msgid "Redis {version} can't limit apps to their own channels. Upgrade to Redis 6.2 or later."
+msgstr "Redis {version} 无法将应用限制在各自的频道内。请升级到 Redis 6.2 或更新版本。"
 
-msgid "Redis {version} keeps one password, so an app can't have a user of its own on it"
-msgstr "Redis {version} 只使用一个密码，无法为应用创建专用用户"
+msgid "Redis {version} keeps one password. Upgrade to Redis 6.2 or later so each app can have its own user."
+msgstr "Redis {version} 只支持一个密码。请升级到 Redis 6.2 或更新版本，为每个应用分配独立用户。"
 
 #. placeholder {0}: inSentence(words.restart(restartOf(part)))
 msgid "Restarts {0}"
 msgstr "重启：{0}"
 
+#. placeholder {0}: across.toServer
 #. placeholder {0}: far.toServer
 msgid "Run on {0}"
 msgstr "改在 {0} 上运行"
@@ -12054,13 +12064,19 @@ msgstr "显示 {label}"
 msgid "Such as 512M or 2G."
 msgstr "例如 512M 或 2G。"
 
+#. placeholder {0}: (r.ports.length ? r.ports : [db.port]).join(", ")
 #. placeholder {0}: option.databasePorts.join(", ")
-#. placeholder {0}: r.ports.join(", ")
 msgid "TCP {0}"
 msgstr "TCP {0}"
 
 msgid "Take away the space at its start or end."
 msgstr "请去掉开头或结尾的空格。"
+
+msgid "The agent on {to} can't end cache sessions after a password change"
+msgstr "{to} 上的代理无法在更改密码后断开缓存连接"
+
+msgid "This app doesn't set a key prefix. Run it beside the cache or choose another database."
+msgstr "此应用未设置键前缀。请在缓存所在的服务器上运行，或选择其他数据库。"
 
 msgid "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 msgstr "此应用只能在 {archList} 上运行，而 {onlyName} 是 {onlyUnfit}。"
@@ -16222,6 +16238,9 @@ msgstr "这会解除 Docker 对容器的部分限制。"
 
 msgid "That's what the server kept on {taken}, {size}."
 msgstr "这是服务器在 {taken} 保留的内容，大小为 {size}。"
+
+msgid "The app's cache password crosses each server's bridge in clear text"
+msgstr "应用的缓存密码在两台服务器的网桥上以明文传输"
 
 msgid "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
 msgstr "被屏蔽的地址将无法访问 {ports}。如需继续保持某个端口开放，请添加一条允许规则。"
@@ -26733,6 +26752,9 @@ msgstr "查看可选方案"
 
 msgid "Rotate WireGuard key"
 msgstr "轮换 WireGuard 密钥"
+
+msgid "Round trip <0>{delay}</0>"
+msgstr "往返 <0>{delay}</0>"
 
 msgctxt "private network state"
 msgid "Running"

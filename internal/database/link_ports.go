@@ -52,6 +52,7 @@ func CacheLinkProblem(engine resourcev1.LinkEngine, app *resourcev1.Container) (
 	if len(cmd) != 0 && !strings.HasPrefix(cmd[0], "--") {
 		return "has no confirmed cache topology"
 	}
+	portSet := false
 	for i, arg := range cmd {
 		flag, value, combined := strings.Cut(arg, "=")
 		if !combined && i+1 < len(cmd) {
@@ -67,9 +68,10 @@ func CacheLinkProblem(engine resourcev1.LinkEngine, app *resourcev1.Container) (
 				return "uses cluster discovery"
 			}
 		case "--port":
-			if p, err := strconv.ParseUint(value, 10, 16); err != nil || p == 0 {
+			if p, err := strconv.ParseUint(value, 10, 16); err != nil || p == 0 || portSet {
 				return "has no confirmed TCP port"
 			}
+			portSet = true
 		}
 	}
 	return ""

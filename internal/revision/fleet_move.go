@@ -166,6 +166,23 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 		if len(move.Volumes) == 0 {
 			return fault.New(ErrInvalid, "%s has no managed volumes to copy. Use placement to move a stateless service", ref.Name)
 		}
+		if engine := database.Recognise(svc.GetApp().GetImage()); engine != nil && engine.KeyValue() {
+			// A database user's reference to its service isn't a value use.
+			// Cache ACL records live on the agent, outside the copied volumes.
+			accounts, err := tx.ListResources(ctx, ref.Scope, string(database.UserKind))
+			if err != nil {
+				return err
+			}
+			for _, row := range accounts {
+				var account spec.DatabaseUser
+				if err := proto.Unmarshal(row.Spec, &account); err != nil {
+					return err
+				}
+				if account.GetService() == ref.Name {
+					return fault.New(ErrInvalid, "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies. Disconnect its apps first, or keep the cache here and move its readers", ref.Name, sourceName)
+				}
+			}
+		}
 		// Account data travels with the volume. Managed link endpoints are
 		// revised below once the destination can supply its mesh address.
 		users, err := tx.UsersOf(ctx, ref.Scope, string(ref.Kind), ref.Name)
@@ -177,9 +194,6 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			switch u.Kind {
 			case string(routeKind), string(linkKind):
 			case "database.user", "database.logical":
-				if engine := database.Recognise(svc.GetApp().GetImage()); u.Kind == string(database.UserKind) && engine != nil && engine.KeyValue() {
-					return fault.New(ErrInvalid, "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies. Disconnect its apps first, or keep the cache here and move its readers", ref.Name, sourceName)
-				}
 				if slices.Contains(move.Carried, resource.Ref{Kind: resource.Kind(u.Kind), Scope: u.Scope, Name: u.Name}) {
 					continue
 				}

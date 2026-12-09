@@ -149,10 +149,10 @@ func existing(n *catalogv1.Need, app string, candidates []Candidate, on string, 
 			w.Why = fmt.Sprintf("Dockwell can't make an app its own user on %s yet", EngineName(c.Engine))
 		case c.Engine == catalogv1.Engine_ENGINE_REDIS && len(link.Numbers(c.Version)) > 0 && link.Numbers(c.Version)[0] < 6:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_SINGLE_PASSWORD
-			w.Why = fmt.Sprintf("Redis %s keeps one password, so an app can't have a user of its own on it", c.Version)
+			w.Why = fmt.Sprintf("Redis %s keeps one password, so an app can't have its own user. Upgrade to Redis 6.2 or later, or choose another cache", c.Version)
 		case c.Engine == catalogv1.Engine_ENGINE_REDIS && len(link.Numbers(c.Version)) > 1 && link.Numbers(c.Version)[0] == 6 && link.Numbers(c.Version)[1] < 2:
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_REDIS_CHANNELS_UNSUPPORTED
-			w.Why = fmt.Sprintf("Redis %s has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later", c.Version)
+			w.Why = fmt.Sprintf("Redis %s has no rules for channels, so its apps would read each other's messages. Upgrade to Redis 6.2 or later, or choose another cache", c.Version)
 		case c.Unguarded && keyValue(c.Engine):
 			w.DatabaseBlock = dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_NO_PASSWORD
 			w.Why = "Asks no one for a password, so every app on it is its administrator"

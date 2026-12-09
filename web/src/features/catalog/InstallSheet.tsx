@@ -1430,6 +1430,14 @@ function NeedPicker({
         return t`Choose a standalone MongoDB or a MongoDB router for a link across servers`;
       case CatalogDatabaseBlock.MONGODB_SRV:
         return t`Use a mongodb:// URL with a host and port, or choose a database beside the app`;
+      case CatalogDatabaseBlock.CACHE_TOPOLOGY:
+        return t`A cross-server cache link needs a standalone instance with a known port`;
+      case CatalogDatabaseBlock.CACHE_KEY_PREFIX:
+        return t`This app doesn't set a key prefix. Run it beside the cache or choose another database.`;
+      case CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED:
+        return t`The agent on ${to} can't end cache sessions after a password change`;
+      case CatalogDatabaseBlock.REDIS_CHANNELS_UNSUPPORTED:
+        return t`Choose a versioned Redis 6.2 or later image to share it across servers`;
       case CatalogDatabaseBlock.OTHER_SERVER:
         return t`Runs on another server`;
       case CatalogDatabaseBlock.NO_PRIVATE_NETWORK:
@@ -1463,9 +1471,9 @@ function NeedPicker({
       case CatalogDatabaseBlock.USERS_UNSUPPORTED:
         return t`Dockwell can't make an app its own user on ${name} yet`;
       case CatalogDatabaseBlock.REDIS_SINGLE_PASSWORD:
-        return t`Redis ${version} keeps one password, so an app can't have a user of its own on it`;
+        return t`Redis ${version} keeps one password. Upgrade to Redis 6.2 or later so each app can have its own user.`;
       case CatalogDatabaseBlock.REDIS_CHANNELS_UNSUPPORTED:
-        return t`Redis ${version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later`;
+        return t`Redis ${version} can't limit apps to their own channels. Upgrade to Redis 6.2 or later.`;
       case CatalogDatabaseBlock.NO_PASSWORD:
         return t`Asks no one for a password, so every app on it is its administrator`;
       case CatalogDatabaseBlock.NO_ACCESS_CONTROL:
@@ -1600,6 +1608,10 @@ function NeedPicker({
               const needsPassword =
                 option.engine === Engine.CLICKHOUSE && option.databaseBlock === CatalogDatabaseBlock.NO_ACCESS_CONTROL;
               const updateServer = agentBlocked && server?.connection === Connection.CONNECTED ? server.id : undefined;
+              const cache = option.engine === Engine.REDIS || option.engine === Engine.VALKEY;
+              const cacheBeside =
+                across?.block === CatalogDatabaseBlock.CACHE_KEY_PREFIX ||
+                across?.block === CatalogDatabaseBlock.CACHE_TOPOLOGY;
               const state = source ? (
                 chooseOwn ? (
                   t`Upgrades from the catalog ${source} can change this database. Choose a database from Dockwell's own catalog.`
@@ -1636,7 +1648,7 @@ function NeedPicker({
                   detail={
                     <>
                       {engine} {option.version}
-                      {apart(option) && option.databasePorts.length > 0 ? (
+                      {(cache || apart(option)) && option.databasePorts.length > 0 ? (
                         <>
                           {" · "}
                           <Trans>TCP {option.databasePorts.join(", ")}</Trans>
@@ -1680,6 +1692,32 @@ function NeedPicker({
                       ) : (
                         <Trans>Open private network</Trans>
                       )}
+                    </RouterButtonLink>
+                  ) : across && cacheBeside && onRunOn ? (
+                    <Button
+                      className="catalog-need-action"
+                      size="sm"
+                      variant="secondary"
+                      disabled={disabled}
+                      onClick={() => onRunOn(across.toServerId)}
+                    >
+                      <Trans>Run on {across.toServer}</Trans>
+                    </Button>
+                  ) : across?.block === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED && mayUpgrade ? (
+                    <UpgradeAgentLink
+                      className="catalog-need-action"
+                      serverIds={[across.toServerId]}
+                      disabled={disabled}
+                    />
+                  ) : across?.block === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED && mayReadUpdates ? (
+                    <RouterButtonLink
+                      className="catalog-need-action"
+                      to="/servers/$serverId/updates"
+                      params={{ serverId: across.toServerId }}
+                      size="sm"
+                      disabled={disabled}
+                    >
+                      <Trans>Open server updates</Trans>
                     </RouterButtonLink>
                   ) : across && option.serviceId ? (
                     <RouterButtonLink

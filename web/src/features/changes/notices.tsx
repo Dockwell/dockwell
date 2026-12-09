@@ -1765,6 +1765,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`Some replicas stay beside the database they read, as no other server can reach it`,
           more: note.message,
         };
+      case "cache_link_password":
+        return {
+          key,
+          amber: true,
+          title: t`The app's cache password crosses each server's bridge in clear text`,
+          detail: t`WireGuard encrypts it between servers.`,
+        };
       case "clickhouse_link_password":
         return {
           key,

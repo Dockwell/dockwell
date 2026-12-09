@@ -25,6 +25,7 @@ func TestCacheLinkNeedsOneKnownListener(t *testing.T) {
 		{"wrapper", []string{"sh", "-c", "exec redis-server --cluster-enabled yes"}, "has no confirmed cache topology"},
 		{"only a unix socket", []string{"--port", "0"}, "has no confirmed TCP port"},
 		{"indirect port", []string{"--port=${PORT}"}, "has no confirmed TCP port"},
+		{"two port flags", []string{"--port", "6379", "--port", "6380"}, "has no confirmed TCP port"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const redis = resourcev1.LinkEngine_LINK_ENGINE_REDIS

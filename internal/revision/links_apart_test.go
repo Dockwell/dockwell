@@ -1209,7 +1209,10 @@ func TestAMoveToAnotherEnvironmentRenamesItsLink(t *testing.T) {
 // are, and their link, which follows it, takes the name it has there, with the
 // values the readers' environment holds (the review's H3).
 func TestMovingTheDatabaseAloneRenamesTheLinksThatFollowIt(t *testing.T) {
-	for _, engine := range []resourcev1.LinkEngine{resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, resourcev1.LinkEngine_LINK_ENGINE_MYSQL} {
+	for _, engine := range []resourcev1.LinkEngine{
+		resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, resourcev1.LinkEngine_LINK_ENGINE_MYSQL,
+		resourcev1.LinkEngine_LINK_ENGINE_REDIS, resourcev1.LinkEngine_LINK_ENGINE_VALKEY,
+	} {
 		t.Run(engineName(engine), func(t *testing.T) {
 			storetest.Each(t, func(t *testing.T, b store.Backend) {
 				testMovingAndRepartingDatabase(t, b, engine)
@@ -1298,7 +1301,11 @@ func testMovingAndRepartingDatabase(t *testing.T, b store.Backend, engine resour
 	}
 	apply(t, e, propose(t, e, "Move admin", edits...))
 	private := mesh.LinkedDNSName("db", "archive", projectName)
-	if name, host, address := valuesOf(t, db, env); name != private || host != private || address != private+":5432" {
+	port := "5432"
+	if database.CacheLink(engine) {
+		port = "6380"
+	}
+	if name, host, address := valuesOf(t, db, env); name != private || host != private || address != private+":"+port {
 		t.Errorf("after the move the link holds %q with %q and %q", name, host, address)
 	}
 	// Its pin was data's, so it takes an address in archive.
@@ -1333,6 +1340,9 @@ func testMovingAndRepartingDatabase(t *testing.T, b store.Backend, engine resour
 	dbRef := resource.Ref{Kind: serviceKind, Scope: archive, Name: "db"}
 	if !plans(p, dbRef) || noteOf(p, "link_apart_again") == "" {
 		t.Fatalf("the scale doesn't pin db or say why: %+v", p.Notes)
+	}
+	if database.CacheLink(engine) && noteOf(p, "cache_link_password") == "" {
+		t.Fatal("re-parting the cache link didn't disclose how the password crosses the bridges")
 	}
 	st := p.step("srv_B", linkedWeb(env, 2).Ref)
 	if st == nil || !slices.Equal(st.PortPaths, []string{env + "/db"}) {

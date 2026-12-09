@@ -931,7 +931,7 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 			notes = append(notes, note)
 			if l, ok := it.spec.(*resourcev1.Link); ok && linkSendsClearPassword(l.GetEngine()) {
 				db := resource.Ref{Kind: serviceKind, Scope: cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope), Name: l.GetService()}
-				notes = append(notes, linkPasswordNote(db, l.GetEngine()))
+				notes = appendLinkPasswordNote(notes, db, l.GetEngine())
 			}
 		}
 		for i := range it.partAgain {
@@ -948,7 +948,7 @@ func (e *Engine) placementNotes(ctx context.Context, plan *Plan, items []item, n
 				})
 			}
 			if linkSendsClearPassword(a.passwordEngine) {
-				notes = append(notes, linkPasswordNote(a.databaseRef, a.passwordEngine))
+				notes = appendLinkPasswordNote(notes, a.databaseRef, a.passwordEngine)
 			}
 		}
 		if it.together != nil {

@@ -51,7 +51,7 @@ export const flow: Flow = {
     // A name of its own for the primary while this flow runs, as its own is the
     // machine's; the flows after this one have it back.
     const original = primary.name ?? primary.id;
-    const appServer = "web-1";
+    const appServer = "hz-1";
     cli("servers", "rename", primary.id, "--name", appServer, "--yes");
     try {
       const path = /\/dockwell\.v1\.ServerService\/GetServerMesh(\?|$)/;
@@ -113,15 +113,20 @@ export const flow: Flow = {
         portPath(primary.id, appServer, 900, 0, "shared-clickhouse", 8123, 7),
         portPath(primary.id, appServer, 900, 0, "shared-clickhouse", 9000, 7),
       ];
+      const cachePaths = [
+        portPath(primary.id, appServer, 800, 0, "shared-redis", 6379, 4),
+        portPath(primary.id, appServer, 1800, 0, "shared-valkey", 6380, 5),
+      ];
       const app = Buffer.concat([
         bytes(1, primary.id),
         bytes(2, appServer),
-        bytes(3, "10.111.255.1"),
-        bytes(4, "10.112.0.0/20"),
+        bytes(3, "192.0.2.100"),
+        bytes(4, "198.51.100.0/24"),
         bytes(5, "192.0.2.10:51820"),
         bytes(6, "running"),
         bytes(8, peer(second.id, "vps-2")),
         // First, so a phone's full-page shot has it above the fixed bars at the bottom.
+        ...cachePaths.map((row) => bytes(680, row)),
         bytes(680, taken),
         bytes(680, refused),
         bytes(680, near),
@@ -130,8 +135,8 @@ export const flow: Flow = {
       const db = Buffer.concat([
         bytes(1, second.id),
         bytes(2, "vps-2"),
-        bytes(3, "10.111.255.2"),
-        bytes(4, "10.112.16.0/20"),
+        bytes(3, "192.0.2.101"),
+        bytes(4, "203.0.113.0/24"),
         bytes(5, "192.0.2.20:51820"),
         bytes(6, "running"),
         bytes(8, peer(primary.id, appServer)),
@@ -157,7 +162,7 @@ export const flow: Flow = {
           const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
           const rows = paths.getByRole("listitem");
           await rows.first().waitFor({ timeout: 20_000 });
-          const expectedPaths = 4 + sliceTwo.length;
+          const expectedPaths = 4 + sliceTwo.length + cachePaths.length;
           if ((await rows.count()) !== expectedPaths) {
             throw new Error(`Database paths lists ${await rows.count()} paths, expected ${expectedPaths}`);
           }
@@ -231,6 +236,17 @@ export const flow: Flow = {
                 .filter({ hasText: "vps-4" })
                 .getByRole("button")
                 .waitFor({ timeout: 20_000 });
+              for (const [engine, port, delay] of [
+                ["Redis", 6379, "0.8"],
+                ["Valkey", 6380, "1.8"],
+              ] as const) {
+                const cache = card.getByRole("listitem").filter({ hasText: engine });
+                await cache.getByText(String(port), { exact: false }).waitFor();
+                const latency = (await cache.locator(".mesh-port-latency").textContent())?.trim();
+                if (!latency?.startsWith(locale ? "往返" : "Round trip") || !latency.includes(delay)) {
+                  throw new Error(`${engine}'s round trip reads "${latency}"`);
+                }
+              }
               const edge = await pastTheEdge(page);
               if (edge.wider > 0)
                 throw new Error(`Servers is ${edge.wider} px past the edge at ${width} px: ${edge.what}`);
@@ -257,6 +273,7 @@ export const flow: Flow = {
           try {
             await shoot(page, `fleet-database-paths-action-${locale ?? "en"}`);
             await shoot(page, `fleet-database-paths-s2-${locale ?? "en"}`);
+            await shoot(page, `fleet-database-paths-s3-mesh-${locale ?? "en"}`);
           } finally {
             await page.evaluate(() => {
               (window as unknown as { dwTabbarWatch?: MutationObserver }).dwTabbarWatch?.disconnect();
@@ -486,6 +503,130 @@ async function databaseSurfaces(
       await linked.getByText(/TCP 8123, 9000/).waitFor();
       await linked.getByRole("link", { name: /Open private network|打开私有网络/ }).waitFor();
       await shoot(page, `fleet-database-paths-s2-overview-${lang}`);
+    }
+
+    const caches = [
+      {
+        engine: 4,
+        label: "Redis",
+        id: "svc_paths_redis",
+        name: "shared-redis",
+        image: "redis:8.10",
+        port: 6379,
+        delay: 800,
+      },
+      {
+        engine: 5,
+        label: "Valkey",
+        id: "svc_paths_valkey",
+        name: "shared-valkey",
+        image: "valkey/valkey:9.2",
+        port: 6380,
+        delay: 1800,
+      },
+    ] as const;
+    const cacheNeed = wire(bytes(1, "cache"), bytes(2, "Cache"), ...caches.map((c) => bytes(3, number(1, c.engine))));
+    const cacheEntry = wire(bytes(1, "path-cache"), bytes(2, "Path cache"), bytes(5, "1"), bytes(40, cacheNeed));
+    const cacheOpts = caches.map((c) =>
+      bytes(
+        80,
+        wire(
+          bytes(1, "cache"),
+          bytes(2, `service:data/production/${c.name}`),
+          number(3, c.engine),
+          bytes(4, c.image.split(":").at(-1) ?? ""),
+          bytes(7, "data"),
+          bytes(8, "production"),
+          bytes(9, c.name),
+          bytes(10, c.id),
+          bytes(13, dbServer),
+          number(40, 1),
+          number(46, 1),
+          number(681, c.port),
+          bytes(
+            680,
+            wire(
+              bytes(1, appServerId),
+              bytes(2, appServer),
+              bytes(3, dbServerId),
+              bytes(4, dbServer),
+              number(5, c.delay),
+            ),
+          ),
+        ),
+      ),
+    );
+    const newCache = bytes(80, wire(bytes(1, "cache"), bytes(2, "new:redis"), number(3, 4), bytes(4, "8.10")));
+    await respond(
+      "CatalogService.GetCatalogEntry",
+      wire(bytes(1, cacheEntry), bytes(2, "path-cache"), newCache, ...cacheOpts),
+    );
+    await respond("DatabaseService.ListDatabaseReplicas", wire(number(3, 1), number(4, 1)));
+    let shown: (typeof caches)[number] = caches[0];
+    const cacheDB = /\/dockwell\.v1\.DatabaseService\/GetDatabase(\?|$)/;
+    const cacheReach = /\/dockwell\.v1\.DatabaseService\/ListLinkReach(\?|$)/;
+    for (const path of [cacheDB, cacheReach]) {
+      await page.unroute(path);
+      routes.push(path);
+    }
+    await page.route(cacheDB, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/proto",
+        body: bytes(1, db(shown.id, shown.name, shown.engine, shown.image, shown.port, Buffer.alloc(0))),
+      }),
+    );
+    await page.route(cacheReach, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/proto",
+        body: bytes(
+          1,
+          wire(
+            bytes(1, appName),
+            bytes(2, app.resource.scope),
+            bytes(3, "production"),
+            bytes(5, "default"),
+            bytes(6, "cache"),
+            bytes(
+              7,
+              wire(
+                bytes(1, appServerId),
+                bytes(2, appServer),
+                bytes(3, dbServerId),
+                bytes(4, dbServer),
+                number(5, shown.delay),
+                number(681, shown.engine),
+                number(682, shown.port),
+              ),
+            ),
+          ),
+        ),
+      }),
+    );
+    for (const locale of [null, "zh-CN"] as const) {
+      const lang = locale ?? "en";
+      await setLocale(page, locale);
+      step(`database paths: the cache picker shows Redis and Valkey's ports in ${lang}`);
+      await page.goto(`${origin}/catalog/path-cache/install`);
+      await page.getByRole("button", { name: /Change cache|更改 cache/i }).click();
+      const picker = onTop(page.getByRole("dialog"));
+      for (const c of caches) {
+        const choice = picker.locator(".catalog-need-card", { hasText: c.name });
+        await choice.getByText(new RegExp(`${c.label}.*TCP ${c.port}`)).waitFor();
+        if ((await choice.locator("label a").count()) > 0)
+          throw new Error("a cache's server link is inside its radio label");
+      }
+      await shoot(page, `fleet-database-paths-s3-picker-${lang}`);
+      for (const c of caches) {
+        shown = c;
+        step(`database paths: the ${c.label} overview shows the reader and port in ${lang}`);
+        await page.goto(`${origin}/databases/${c.id}`);
+        const linked = page.getByRole("region", { name: /Apps on other servers|其他服务器上的应用/ });
+        await linked.getByText(new RegExp(`${c.label}.*TCP ${c.port}`)).waitFor();
+        await linked.getByRole("link", { name: appServer, exact: true }).waitFor();
+        await shoot(page, `fleet-database-paths-s3-${c.label.toLowerCase()}-${lang}`);
+      }
     }
   } finally {
     await setLocale(page, null);

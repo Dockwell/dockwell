@@ -91,7 +91,7 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 			}
 			var edits []Edit
 			name := l.GetPrivateName()
-			if name == "" {
+			if name == "" || database.CacheLink(l.GetEngine()) {
 				var why string
 				var stands bool
 				edits, why, stands, err = e.apartEdits(ctx, tx, items, it.ref.Scope, linkName, l, db)
@@ -109,7 +109,7 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 					return items, fault.New(ErrInvalid, "%s on %s couldn't reach %s: its link %s %s, which only %s answers. Keep %s on %s, or connect it again from its page",
 						it.ref.Name, human.List(namesOf(names, apart)), db.Name, linkName, why, human.List(namesOf(names, on)), it.ref.Name, human.List(namesOf(names, on)))
 				}
-				name = privateNameOf(edits)
+				name = cmp.Or(privateNameOf(edits), name)
 			}
 			if db.Scope != it.ref.Scope || database.LinkChecksInEnvironment(l.GetEngine()) {
 				more, err := e.acrossApart(ctx, tx, items, it.ref.Name, it.ref.Scope, linkName, l, db, on, apart, name)
@@ -270,6 +270,9 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 		}
 		return nil, "", false, nil
 	}
+	if l.GetPrivateName() == name {
+		return edits, "", false, nil
+	}
 	next := proto.CloneOf(l)
 	next.PrivateName = name
 	linkRef := resource.Ref{Kind: linkKind, Scope: env, Name: linkName}
@@ -345,11 +348,17 @@ func linkSendsClearPassword(engine resourcev1.LinkEngine) bool {
 	return database.CacheLink(engine) || engine == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE
 }
 
-func linkPasswordNote(ref resource.Ref, engine resourcev1.LinkEngine) Note {
+func appendLinkPasswordNote(notes []Note, ref resource.Ref, engine resourcev1.LinkEngine) []Note {
+	note := ClickHouseLinkPasswordNote(ref)
 	if database.CacheLink(engine) {
-		return CacheLinkPasswordNote(ref)
+		note = CacheLinkPasswordNote(ref)
 	}
-	return ClickHouseLinkPasswordNote(ref)
+	// The install can already have disclosed the same cache before the
+	// placement code prepared the new reader.
+	if slices.ContainsFunc(notes, func(n Note) bool { return n.Reason == note.Reason && n.Ref == ref }) {
+		return notes
+	}
+	return append(notes, note)
 }
 
 // apartNote says why a link takes its database's private name.

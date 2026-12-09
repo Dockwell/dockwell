@@ -19,6 +19,7 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -562,4 +563,33 @@ func TestFleetMoveOnlyRefusesMongoDiscoveryWhenReadersEndUpAway(t *testing.T) {
 			t.Fatalf("moving MongoDB beside its reader: %v", err)
 		}
 	})
+}
+
+func TestFleetMoveRefusesCacheUsersOutsideTheVolume(t *testing.T) {
+	e, x := fleetMoveFixture(t, store.SQLite)
+	driver := &database.UserDriver{}
+	users := fakeKindDriver{Type: driver, state: map[resource.Ref]proto.Message{}}
+	e.kinds = e.kinds.With(variable.SecretType{}, driver)
+	e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+	agents := e.agents.(*fleetMoveAgents).onDocker
+	source := agents["srv_A"].(fleetMoveFake)
+	local := source.Agent.(resource.Local)
+	local.Drivers = local.Drivers.With(users)
+	source.Agent = local
+	agents["srv_A"] = source
+	x.engines["srv_A"].AddLocalImage("redis:8", dockertest.Image{})
+	env := x.service.Scope
+	cache := webSpecOf(t, e, e.db, env, x.service.Name)
+	cache.GetApp().Image = "redis:8"
+	apply(t, e, propose(t, e, "Run a cache and its managed user", Edit{Ref: x.service, Spec: cache},
+		secretEdit(env, "CACHE_PASSWORD", "cache-user-password"),
+		Edit{
+			Ref: resource.Ref{Kind: database.UserKind, Scope: env, Name: "cache_user"}, Servers: []string{"srv_A"},
+			Spec: &spec.DatabaseUser{Service: x.service.Name, Password: "CACHE_PASSWORD", Shared: true, KeyPrefix: "cache_user:"},
+		},
+	))
+	if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "ACLs are kept on srv_A, outside the volumes this move copies") {
+		t.Fatalf("moving a cache while it has a managed user: %v", err)
+	}
 }

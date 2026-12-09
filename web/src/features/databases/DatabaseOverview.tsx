@@ -72,6 +72,7 @@ import {
   engineName,
   firstReading,
   firstUser,
+  isReplicaCache,
   policiesOf,
   readOf,
   speaksSQL,
@@ -163,10 +164,10 @@ function DatabaseLinkedApps({ db }: { db: Database }) {
               </Trans>
               {" · "}
               {engineName(r.engine || db.engine)}
-              {r.ports.length ? (
+              {r.ports.length || (isReplicaCache(db.engine) && db.port) ? (
                 <>
                   {" · "}
-                  <Trans>TCP {r.ports.join(", ")}</Trans>
+                  <Trans>TCP {(r.ports.length ? r.ports : [db.port]).join(", ")}</Trans>
                 </>
               ) : null}
               {r.problem ? (

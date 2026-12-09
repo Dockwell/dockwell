@@ -40,7 +40,7 @@ import { useServices } from "../apps/useServices";
 import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { engineName } from "../databases/useDatabases";
+import { engineName, isReplicaCache } from "../databases/useDatabases";
 import { RefLink } from "../shell/RefLink";
 
 import { UpgradeAgentTextLink } from "./AgentUpdate";
@@ -904,6 +904,8 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         {[...paths].map(([key, p]) => {
           const { app, appProject, appEnvironment, database, databaseProject, databaseEnvironment, port } = p;
           const fix = action(p);
+          const cacheRoundTrip = isReplicaCache(p.engine) && !p.problem && p.rttMicros > 0;
+          const delay = cacheRoundTrip ? t`${ms.format(p.rttMicros / 1000)} ms` : "";
           const appServer = (
             <RefLink kind="server" id={p.appServerId} look="plain">
               {p.appServer}
@@ -918,12 +920,25 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
             <li key={key}>
               {/* A sentence, so its server links stay in its line on a phone. */}
               <p className="mesh-port-path">
+                {cacheRoundTrip ? (
+                  <>
+                    <strong className="mesh-port-latency">
+                      <Trans>
+                        Round trip <code>{delay}</code>
+                      </Trans>
+                    </strong>{" "}
+                  </>
+                ) : null}
                 <Trans>
                   {app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} /{" "}
                   {databaseEnvironment} on {databaseServer}, port {port}
                 </Trans>{" "}
-                {p.engine !== DatabaseEngine.UNSPECIFIED ? <>· {engineName(p.engine)} </> : null}·{" "}
-                <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
+                {p.engine !== DatabaseEngine.UNSPECIFIED ? <>· {engineName(p.engine)} </> : null}
+                {!cacheRoundTrip ? (
+                  <>
+                    · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
+                  </>
+                ) : null}
                 {/* On a line of its own on a phone, so a long name can't push it past the card. */}
                 {fix ? <span className="mesh-port-action">{fix}</span> : null}
               </p>

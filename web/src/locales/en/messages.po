@@ -11830,6 +11830,9 @@ msgstr "Type the app's domain, or install it on the server alone."
 msgid "<0>{path}</0>, read-only"
 msgstr "<0>{path}</0>, read-only"
 
+msgid "A cross-server cache link needs a standalone instance with a known port"
+msgstr "A cross-server cache link needs a standalone instance with a known port"
+
 msgid "A project named {name} is here already"
 msgstr "A project named {name} is here already"
 
@@ -11867,6 +11870,9 @@ msgstr "Change {what}"
 
 msgid "Check Dockwell's own catalog"
 msgstr "Check Dockwell's own catalog"
+
+msgid "Choose a versioned Redis 6.2 or later image to share it across servers"
+msgstr "Choose a versioned Redis 6.2 or later image to share it across servers"
 
 msgid "Choose its {unmetWord} to review the plan"
 msgstr "Choose its {unmetWord} to review the plan"
@@ -11975,6 +11981,9 @@ msgstr "On {to} · {low} to {high} ms from {count} servers"
 msgid "Open private network"
 msgstr "Open private network"
 
+msgid "Open server updates"
+msgstr "Open server updates"
+
 msgid "Open {app}"
 msgstr "Open {app}"
 
@@ -11996,16 +12005,17 @@ msgstr "Public"
 msgid "Reading the sources"
 msgstr "Reading the sources"
 
-msgid "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
-msgstr "Redis {version} has no rules for channels, so its apps would read each other's messages. It takes 6.2 or later"
+msgid "Redis {version} can't limit apps to their own channels. Upgrade to Redis 6.2 or later."
+msgstr "Redis {version} can't limit apps to their own channels. Upgrade to Redis 6.2 or later."
 
-msgid "Redis {version} keeps one password, so an app can't have a user of its own on it"
-msgstr "Redis {version} keeps one password, so an app can't have a user of its own on it"
+msgid "Redis {version} keeps one password. Upgrade to Redis 6.2 or later so each app can have its own user."
+msgstr "Redis {version} keeps one password. Upgrade to Redis 6.2 or later so each app can have its own user."
 
 #. placeholder {0}: inSentence(words.restart(restartOf(part)))
 msgid "Restarts {0}"
 msgstr "Restarts {0}"
 
+#. placeholder {0}: across.toServer
 #. placeholder {0}: far.toServer
 msgid "Run on {0}"
 msgstr "Run on {0}"
@@ -12059,13 +12069,19 @@ msgstr "Show {label}"
 msgid "Such as 512M or 2G."
 msgstr "Such as 512M or 2G."
 
+#. placeholder {0}: (r.ports.length ? r.ports : [db.port]).join(", ")
 #. placeholder {0}: option.databasePorts.join(", ")
-#. placeholder {0}: r.ports.join(", ")
 msgid "TCP {0}"
 msgstr "TCP {0}"
 
 msgid "Take away the space at its start or end."
 msgstr "Take away the space at its start or end."
+
+msgid "The agent on {to} can't end cache sessions after a password change"
+msgstr "The agent on {to} can't end cache sessions after a password change"
+
+msgid "This app doesn't set a key prefix. Run it beside the cache or choose another database."
+msgstr "This app doesn't set a key prefix. Run it beside the cache or choose another database."
 
 msgid "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
 msgstr "This app runs on {archList} alone, and {onlyName} is {onlyUnfit}."
@@ -16227,6 +16243,9 @@ msgstr "That takes away some of what Docker confines a container in."
 
 msgid "That's what the server kept on {taken}, {size}."
 msgstr "That's what the server kept on {taken}, {size}."
+
+msgid "The app's cache password crosses each server's bridge in clear text"
+msgstr "The app's cache password crosses each server's bridge in clear text"
 
 msgid "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
 msgstr "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
@@ -26738,6 +26757,9 @@ msgstr "Review options"
 
 msgid "Rotate WireGuard key"
 msgstr "Rotate WireGuard key"
+
+msgid "Round trip <0>{delay}</0>"
+msgstr "Round trip <0>{delay}</0>"
 
 msgctxt "private network state"
 msgid "Running"

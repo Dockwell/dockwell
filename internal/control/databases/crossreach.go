@@ -47,8 +47,7 @@ type PortPathMesh struct {
 // server for, reach a database on another server through a port path.
 func (h *Handler) PortPathsWith(m PortPathMesh) { h.portMesh = &m }
 
-// crossCheck is how an app's servers would reach a database on another: refused,
-// with one of codes 17 to 24 and why, or each server's reach.
+// crossCheck gives each server's reach and any reason a plan is refused.
 type crossCheck struct {
 	block dockwellv1.CatalogDatabaseBlock
 	why   string
@@ -202,7 +201,7 @@ func (h *Handler) acrossAll(ctx context.Context, c catalog.Candidate, db *resour
 				c.Service + " needs a versioned Redis 6.2 or later image for a cross-server link. Update its image, or choose another cache"
 		}
 		if s, ok := h.agents.Session(dbServer); ok && !s.CacheSessionRevocation() {
-			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
+			return dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_AGENT_UPDATE_REQUIRED, "agent_update_required",
 				"Update the agent on " + name(dbServer) + " so it can rotate cache passwords and end their sessions"
 		}
 	}
