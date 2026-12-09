@@ -5,6 +5,7 @@ import type { Page } from "playwright-core";
 import type { Flow } from "./flows.ts";
 import { ownServerPath } from "./own-server.ts";
 import { atWidth, onTop } from "./sheets.ts";
+import { bytes, number } from "./wire.ts";
 
 async function applyAndKeep(
   page: Page,
@@ -89,7 +90,109 @@ export const flow: Flow = {
     if (await page.evaluate(() => document.documentElement.scrollWidth > 390)) {
       throw new Error("Firewall actions overflow on a phone");
     }
+    step("out-of-date kept-open ports and Update the rule fit phone and desktop widths");
+    const fwRead = /\/dockwell\.v1\.FirewallService\/GetServerFirewall(\?|$)/;
+    const staleRule = Buffer.concat([
+      bytes(1, "deny-address"),
+      bytes(
+        2,
+        Buffer.concat([
+          number(1, 2),
+          bytes(4, "198.51.100.23/32"),
+          bytes(5, "Blocked scanner"),
+          number(7, 443),
+          number(7, 8443),
+        ]),
+      ),
+      number(3, 443),
+      number(3, 8443),
+      number(4, 1),
+      number(5, 443),
+    ]);
+    const allowRule = Buffer.concat([
+      bytes(1, "allow-443"),
+      bytes(
+        2,
+        Buffer.concat([
+          number(1, 1),
+          number(2, 1),
+          number(3, 443),
+          bytes(5, "https://status.example.com/incidents/2026-12-scanner-block-tracking-ticket-1121"),
+        ]),
+      ),
+    ]);
+    const staleResponse = bytes(1, bytes(7, Buffer.concat([bytes(2, allowRule), bytes(2, staleRule)])));
+    const staleHandler = (route: Parameters<Parameters<Page["route"]>[1]>[0]) =>
+      route.fulfill({ status: 200, contentType: "application/proto", body: staleResponse });
+    await page.route(fwRead, staleHandler);
+    try {
+      await page.reload();
+      const staleRow = rules.getByRole("row", { name: /198\.51\.100\.23/ });
+      await staleRow.getByText("Deny", { exact: true }).waitFor();
+      await staleRow.getByText("All ports", { exact: true }).waitFor();
+      await staleRow.getByText(/Kept-open ports out of date: 443\/tcp now, was 443\/tcp, 8443\/tcp/).waitFor();
+      const updateBtn = staleRow.getByRole("button", { name: "Update the rule deny-address" });
+      await updateBtn.waitFor();
+      const btnBox = await updateBtn.boundingBox();
+      if (!btnBox || btnBox.height < 44 || btnBox.width < 44) {
+        throw new Error(`Update the rule target too small on phone: ${JSON.stringify(btnBox)}`);
+      }
+      const menuBtn = staleRow.getByRole("button", { name: "Actions for deny-address" });
+      const menuBox = await menuBtn.boundingBox();
+      if (!menuBox || menuBox.height < 44 || menuBox.width < 44) {
+        throw new Error(`Row menu trigger too small on phone: ${JSON.stringify(menuBox)}`);
+      }
+      await menuBtn.click();
+      const menuItem = page.getByRole("menuitem", { name: "Update the rule" });
+      await menuItem.waitFor();
+      const itemBox = await menuItem.boundingBox();
+      if (!itemBox || itemBox.height < 44) {
+        throw new Error(`Update the rule menu item too small on phone: ${JSON.stringify(itemBox)}`);
+      }
+      await page.keyboard.press("Escape");
+      if (await page.evaluate(() => document.documentElement.scrollWidth > 390)) {
+        throw new Error("Out-of-date firewall rule overflows on a phone");
+      }
+      for (const width of [1024, 1280, 1440]) {
+        await atWidth(page, { width, height: 900 });
+        await staleRow.getByRole("button", { name: "Update the rule deny-address" }).waitFor();
+        const overflow = await rules.locator(".dw-table-wrap").evaluate((el) => ({
+          scroll: el.scrollWidth,
+          client: el.clientWidth,
+        }));
+        if (overflow.scroll > overflow.client) {
+          throw new Error(
+            `Dockwell's rules table overflows its card at ${width} px: ${overflow.scroll} > ${overflow.client}`,
+          );
+        }
+        const noteWrap = await staleRow.locator("td.firewall-note-cell").evaluate((cell) => {
+          const text = cell.firstChild;
+          if (!text || text.nodeType !== Node.TEXT_NODE) return { lines: 99, split: true };
+          const value = text.textContent ?? "";
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+          let split = false;
+          for (const word of ["Blocked", "scanner"]) {
+            const start = value.indexOf(word);
+            if (start < 0) continue;
+            range.setStart(text, start);
+            range.setEnd(text, start + word.length);
+            if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) split = true;
+          }
+          return { lines, split };
+        });
+        if (noteWrap.lines > 2 || noteWrap.split) {
+          throw new Error(`Short firewall note broke badly at ${width} px: ${JSON.stringify(noteWrap)}`);
+        }
+      }
+    } finally {
+      await page.unroute(fwRead, staleHandler);
+    }
     await atWidth(page, { width: 1440, height: 900 });
+    await page.reload();
+    await address.waitFor();
+    await imported.waitFor();
 
     step("two selected firewall rules are removed in one plan and one Keep");
     await rules.getByRole("checkbox", { name: "Select the rule allow-address" }).check();

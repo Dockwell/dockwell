@@ -590,6 +590,9 @@ describe("a plan's fields, in words", () => {
     expect(
       reads(rowsOf({ kind: "firewall.rule", changes: [added("action", "deny"), added("sources", "2001:db8::/32")] })),
     ).toEqual(["rule to block all ports from 2001:db8::/32"]);
+    expect(
+      reads(rowsOf({ kind: "firewall.rule", changes: [modified("excepted_proxy_ports", "443, 8443", "443")] })),
+    ).toEqual(["kept-open ports from 443/tcp, 8443/tcp to 443/tcp"]);
   });
 
   it("reads a kind no one has words for yet as words, from its fields' names", () => {

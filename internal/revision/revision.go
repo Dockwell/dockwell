@@ -1607,6 +1607,34 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 				note.Message = it.ref.Name + " now covers every port except " + strings.Join(note.Names, ", ") + " for its selected protocols and addresses"
 			}
 			p.Notes = append(p.Notes, note)
+		} else if before != nil && after != nil && firewall.CanExceptProxy(after) &&
+			(firewall.CanExceptProxy(before) || len(before.GetExceptedProxyPorts()) > 0) &&
+			!slices.Equal(before.GetExceptedProxyPorts(), after.GetExceptedProxyPorts()) {
+			var closed, opened []string
+			for _, port := range before.GetExceptedProxyPorts() {
+				if !slices.Contains(after.GetExceptedProxyPorts(), port) {
+					closed = append(closed, fmt.Sprintf("%d/tcp", port))
+				}
+			}
+			for _, port := range after.GetExceptedProxyPorts() {
+				if !slices.Contains(before.GetExceptedProxyPorts(), port) {
+					opened = append(opened, fmt.Sprintf("%d/tcp", port))
+				}
+			}
+			if len(closed) > 0 {
+				ports := strings.Join(closed, ", ")
+				p.Notes = append(p.Notes, Note{
+					Reason: "firewall_proxy_ports_closed", Ref: it.ref, Names: closed,
+					Message: fmt.Sprintf("%s no longer keeps %s open. The blocked addresses can't reach %s. Add an allow rule for any port you want to keep open.", it.ref.Name, ports, ports),
+				})
+			}
+			if len(opened) > 0 {
+				ports := strings.Join(opened, ", ")
+				p.Notes = append(p.Notes, Note{
+					Reason: "firewall_proxy_ports_opened", Ref: it.ref, Names: opened,
+					Message: fmt.Sprintf("%s now keeps %s open.", it.ref.Name, ports),
+				})
+			}
 		}
 	}
 	// What the change leaves behind it, such as a redirect left landing on nothing,

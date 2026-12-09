@@ -165,6 +165,7 @@ export function useFieldRows(): FieldRows {
       protocol: t`protocol`,
       sources: t`sources`,
       destination: t`Destination address`,
+      excepted_proxy_ports: t`kept-open ports`,
       comment: t`comment`,
       "build.git.url": t`repository`,
       "build.git.ref": t`branch`,
@@ -198,6 +199,13 @@ export function useFieldRows(): FieldRows {
       "build.git.commit": (value) => value.slice(0, 7),
       "build.git.ref": shownRef,
       image: shownImage,
+      excepted_proxy_ports: (value) =>
+        value
+          .split(",")
+          .map((port) => port.trim())
+          .filter(Boolean)
+          .map((port) => `${port}/tcp`)
+          .join(", "),
       // A DNS provider's projects by count, not their IDs: the plan's note names the one it gains (the review's B-M5).
       projects: (value) => {
         const count = value === "" ? 0 : value.split(",").length;

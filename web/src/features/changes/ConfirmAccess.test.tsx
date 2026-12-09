@@ -535,6 +535,72 @@ it("explains the proxy exceptions and warns in amber when a deny widens", async 
   expect(sheet).not.toHaveTextContent("use Ban an address in Fail2ban");
 });
 
+it("warns when updating an address deny stops excepting ports and notes ports that start", async () => {
+  const change = create(ChangeSchema, {
+    id: "chg_proxy_ports",
+    summary: "Update kept-open ports for deny-address on control",
+    state: ChangeState.PLANNED,
+    plan: {
+      fingerprint: "c1d2e3f4a5b60718293a4b5c6d7e8f90",
+      summary: { change: 1 },
+      resources: [
+        {
+          id: "res_deny",
+          resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-address" },
+          action: PlanAction.UPDATE,
+        },
+      ],
+      servers: [
+        {
+          serverId: "srv_1",
+          serverName: "control",
+          steps: [
+            {
+              resourceId: "res_deny",
+              resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-address" },
+              action: PlanAction.UPDATE,
+              warnings: [PlanWarning.MAY_LOCK_OUT],
+              stays: { exceptedProxyPorts: [443, 9443] },
+            },
+          ],
+        },
+      ],
+      notes: [
+        {
+          reason: "firewall_proxy_ports_closed",
+          resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-address" },
+          names: ["8443/tcp"],
+        },
+        {
+          reason: "firewall_proxy_ports_opened",
+          resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-address" },
+          names: ["9443/tcp"],
+        },
+      ],
+    },
+  });
+  const watch = feed<WatchChangeResponse>();
+  renderWithApi(
+    <FleetProvider>
+      <ChangeSheetProvider>
+        <Opener opening={{ kind: "plan", make: () => Promise.resolve({ change }) }} />
+      </ChangeSheetProvider>
+    </FleetProvider>,
+    { changes: { watchChange: watch.stream } },
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+  expect(sheet.querySelector(".plan-risk.dw-tone-warning")).toHaveTextContent(
+    "deny-address no longer keeps 8443/tcp open",
+  );
+  expect(sheet.querySelector(".plan-risk.dw-tone-warning")).toHaveTextContent(
+    "The blocked addresses can't reach 8443/tcp. Add an allow rule for any port you want to keep open.",
+  );
+  expect(sheet).not.toHaveTextContent("deny-address now keeps 9443/tcp open");
+  expect(sheet).toHaveTextContent(
+    "The control plane and every website served on 443/tcp, 9443/tcp stay reachable from these addresses",
+  );
+});
+
 describe("a change to a server's firewall policy", () => {
   it("lists what it closes, says what it does once applied, and drops the warning to check first", async () => {
     const change = policyPlanned();

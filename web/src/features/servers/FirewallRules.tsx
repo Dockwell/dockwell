@@ -19,6 +19,7 @@ import {
 import {
   Button,
   Callout,
+  Glyph,
   Panel,
   PHONE_QUERY,
   SelectField,
@@ -207,6 +208,31 @@ export function DockwellRules({
       summary: t`Remove the rule ${rule.name} from ${name}`,
       edits: [{ resource: ruleRef(server, rule.name), delete: true }],
     });
+  const updateProxyPorts = (rule: DockwellFirewallRule) => {
+    if (!rule.rule) return;
+    const ruleName = rule.name;
+    const edit: Edit = {
+      resource: ruleRef(server, ruleName),
+      spec: {
+        kind: {
+          case: "firewallRule",
+          value: {
+            action: rule.rule.action,
+            protocol: rule.rule.protocol,
+            port: rule.rule.port,
+            sources: [...rule.rule.sources],
+            destination: rule.rule.destination,
+            comment: rule.rule.comment,
+          },
+        },
+      },
+    };
+    sheet.open({
+      kind: "propose",
+      summary: t`Update kept-open ports for ${ruleName} on ${name}`,
+      edits: [edit],
+    });
+  };
   const removePicked = () => {
     const count = picked.length;
     sheet.open({
@@ -262,14 +288,64 @@ export function DockwellRules({
     if (r.rule?.port) return `${r.rule.port}/${protocol}`;
     return r.rule?.protocol ? t`All ${protocol} ports` : t`All ports`;
   };
+  const formatTcpPorts = (ports: readonly number[]) => ports.map((port) => `${port}/tcp`).join(", ");
+  const recordedProxyPorts = (r: DockwellFirewallRule) =>
+    r.exceptedProxyPorts.length ? r.exceptedProxyPorts : (r.rule?.exceptedProxyPorts ?? []);
   const proxyException = (r: DockwellFirewallRule) => {
-    if (!r.exceptedProxyPorts.length) return null;
-    const ports = r.exceptedProxyPorts.map((port) => `${port}/tcp`).join(", ");
+    const recorded = recordedProxyPorts(r);
+    if (!recorded.length) return null;
+    const ports = formatTcpPorts(recorded);
     return (
       <span className="firewall-line firewall-sub">
         <Trans>
           The control plane and every website on <code>{ports}</code> stay reachable
         </Trans>
+      </span>
+    );
+  };
+  const canUpdateProxyPorts = (row: RuleRow) =>
+    row.state === "kept" &&
+    !waiting &&
+    mayPlan.allowed &&
+    row.rule.exceptedProxyPortsOutOfDate &&
+    Boolean(row.rule.rule);
+  const staleProxyPorts = (row: RuleRow) => {
+    const r = row.rule;
+    if (!r.exceptedProxyPortsOutOfDate) return null;
+    const id = row.id;
+    const now = formatTcpPorts(r.currentProxyPorts);
+    const was = formatTcpPorts(recordedProxyPorts(r));
+    const message =
+      now && was ? (
+        <Trans>
+          Kept-open ports out of date: <code>{now}</code> now, was <code>{was}</code>
+        </Trans>
+      ) : now ? (
+        <Trans>
+          Kept-open ports out of date: <code>{now}</code> now, was none
+        </Trans>
+      ) : (
+        <Trans>
+          Kept-open ports out of date: none now, was <code>{was}</code>
+        </Trans>
+      );
+    return (
+      <span className="firewall-stale">
+        <span className="firewall-stale-state">
+          <Glyph shape="triangle" size={10} />
+          <span>{message}</span>
+        </span>
+        {canUpdateProxyPorts(row) ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="firewall-stale-action"
+            onClick={() => updateProxyPorts(r)}
+            aria-label={t`Update the rule ${id}`}
+          >
+            <Trans>Update the rule</Trans>
+          </Button>
+        ) : null}
       </span>
     );
   };
@@ -279,7 +355,11 @@ export function DockwellRules({
   const page = pagedRows(
     sortedRows(
       rows.filter(({ rule }) =>
-        `${rule.name} ${action(rule)} ${portOf(rule)} ${rule.exceptedProxyPorts.map((port) => `${port}/tcp`).join(" ")} ${rule.rule?.sources.join(" ") ?? ""} ${rule.rule?.comment ?? ""}`
+        `${rule.name} ${action(rule)} ${portOf(rule)} ${recordedProxyPorts(rule)
+          .map((port) => `${port}/tcp`)
+          .join(
+            " ",
+          )} ${rule.currentProxyPorts.map((port) => `${port}/tcp`).join(" ")} ${rule.rule?.sources.join(" ") ?? ""} ${rule.rule?.comment ?? ""}`
           .toLowerCase()
           .includes(place.query),
       ),
@@ -297,6 +377,9 @@ export function DockwellRules({
   const hasMenu = (row: RuleRow) => row.state === "kept" && !waiting && (phone || mayPlan.allowed);
   const menuLabel = (row: RuleRow) => t`Actions for ${row.id}`;
   const actionsFor = (row: RuleRow): MenuAction[] => [
+    ...(canUpdateProxyPorts(row)
+      ? [{ id: "update-proxy-ports", label: t`Update the rule`, onSelect: () => updateProxyPorts(row.rule) }]
+      : []),
     ...(!reservedRule(row.id)
       ? [{ id: "edit", label: t`Edit`, ...mayPlan.off, onSelect: () => setEditing(row.rule) }]
       : []),
@@ -344,54 +427,68 @@ export function DockwellRules({
           key: "rule",
           primary: true,
           header: t`Rule`,
-          render: ({ rule: r }) => (
-            <span className="firewall-stack firewall-sub-lines">
-              <span>
-                <strong>{action(r)}</strong> <code>{portOf(r)}</code>
+          render: (row) => {
+            const r = row.rule;
+            return (
+              <span className="firewall-stack firewall-sub-lines">
+                <span>
+                  <strong>{action(r)}</strong> <code>{portOf(r)}</code>
+                </span>
+                <span className="firewall-line firewall-sub">{from(r)}</span>
+                {proxyException(r)}
+                {r.rule?.comment ? <span className="firewall-line firewall-sub">{r.rule.comment}</span> : null}
+                {staleProxyPorts(row)}
               </span>
-              <span className="firewall-line firewall-sub">{from(r)}</span>
-              {proxyException(r)}
-              {r.rule?.comment ? <span className="firewall-line firewall-sub">{r.rule.comment}</span> : null}
-            </span>
-          ),
+            );
+          },
         },
         { key: "remove", header: <span className="dw-sr">{t`Remove`}</span>, align: "right", render: removeCell },
       ]
     : [
-        { key: "action", header: t`Action`, width: 96, render: ({ rule: r }) => <strong>{action(r)}</strong> },
-        { key: "port", primary: true, header: t`Port`, width: 112, mono: true, render: ({ rule: r }) => portOf(r) },
+        { key: "action", header: t`Action`, width: 74, render: ({ rule: r }) => <strong>{action(r)}</strong> },
+        { key: "port", primary: true, header: t`Port`, width: 92, mono: true, render: ({ rule: r }) => portOf(r) },
         {
           key: "from",
           header: t`From`,
           className: "firewall-from",
-          render: ({ rule: r }) => (
+          render: (row) => (
             <span className="firewall-stack">
-              {from(r)}
-              {proxyException(r)}
+              {from(row.rule)}
+              {proxyException(row.rule)}
+              {staleProxyPorts(row)}
             </span>
           ),
         },
         {
           key: "used",
           header: t`Used by`,
+          width: 112,
           muted: true,
           render: ({ rule: r }) => {
             const use = usedBy(r.rule);
             return use === t`Nothing listens` ? <span className="firewall-unused">{use}</span> : use;
           },
         },
-        { key: "note", header: t`Note`, muted: true, render: ({ rule: r }) => r.rule?.comment ?? "" },
+        {
+          key: "note",
+          header: t`Note`,
+          width: "13%",
+          muted: true,
+          className: "firewall-note-cell",
+          render: ({ rule: r }) => r.rule?.comment ?? "",
+        },
         {
           key: "remove",
           header: <span className="dw-sr">{t`Remove`}</span>,
-          width: 200,
+          width: 174,
           align: "right",
           render: removeCell,
         },
       ];
   const selection: TableColumn<RuleRow> = {
     key: "selected",
-    width: 40,
+    width: 36,
+    className: "firewall-select-cell",
     header: <span className="dw-sr">{t`Select rules`}</span>,
     render: ({ id, state }) =>
       state === "kept" ? (
@@ -441,7 +538,7 @@ export function DockwellRules({
         </div>
       }
       flush
-      className="firewall-tool"
+      className="firewall-tool firewall-rules-panel"
     >
       <input
         ref={fileInput}

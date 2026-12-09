@@ -222,6 +222,11 @@ message DockwellFirewallRule {
   dockwell.resource.v1alpha1.FirewallRule rule = 2;
   // TCP ports the agent excepts from this deny for its control-plane proxy.
   repeated uint32 excepted_proxy_ports = 3;
+  // True when this rule's recorded excepted_proxy_ports differ from the
+  // control server's current public TCP ports.
+  bool excepted_proxy_ports_out_of_date = 4;
+  // The control server's current public TCP ports for an eligible address deny.
+  repeated uint32 current_proxy_ports = 5;
 }
 
 // ServerFirewall is what filters a server's inbound traffic, as its agent read it.

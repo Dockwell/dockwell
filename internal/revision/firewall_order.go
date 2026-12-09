@@ -26,6 +26,14 @@ func (e *Engine) SetFirewallProxyPorts(public []uint16) {
 	e.firewallProxyPorts = slices.Compact(ports)
 }
 
+// FirewallProxyPorts returns the control server ID and its configured public
+// TCP ports that TCP or all-protocol address denies except.
+func (e *Engine) FirewallProxyPorts() (string, []uint32) {
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	return e.controlServer, slices.Clone(e.firewallProxyPorts)
+}
+
 func (e *Engine) withFirewallProxyPorts(edits []Edit) []Edit {
 	e.pmu.Lock()
 	server, ports := e.controlServer, e.firewallProxyPorts

@@ -15178,6 +15178,9 @@ msgstr "文件保存在"
 msgid "kept 7 days, then deleted"
 msgstr "保留 7 天，然后删除"
 
+msgid "kept-open ports"
+msgstr "保持开放的端口"
+
 msgid "label"
 msgstr "标签"
 
@@ -16220,6 +16223,9 @@ msgstr "这会解除 Docker 对容器的部分限制。"
 msgid "That's what the server kept on {taken}, {size}."
 msgstr "这是服务器在 {taken} 保留的内容，大小为 {size}。"
 
+msgid "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
+msgstr "被屏蔽的地址将无法访问 {ports}。如需继续保持某个端口开放，请添加一条允许规则。"
+
 msgid "The catalog shows no apps from this commit."
 msgstr "应用目录不会显示这个提交中的任何应用。"
 
@@ -16707,6 +16713,9 @@ msgstr "{name} 挂载了 {heldIn} 中的 {path}，而 {heldBy} 可以写入 {hel
 
 msgid "{name} moves back to {to} only if its data allows"
 msgstr "只有数据允许时，{name} 才会退回 {to}"
+
+msgid "{name} no longer keeps {ports} open"
+msgstr "{name} 不再保持 {ports} 开放"
 
 msgid "{name} no longer serves every project"
 msgstr "{name} 不再服务于所有项目"
@@ -26388,6 +26397,15 @@ msgstr "输入地址或地址范围，或选择一个端口。"
 msgid "It stays only once you confirm you can still reach the server"
 msgstr "只有在你确认仍能访问服务器后才会保留"
 
+msgid "Kept-open ports out of date: <0>{now}</0> now, was <1>{was}</1>"
+msgstr "保持开放的端口已过时：现为 <0>{now}</0>，原为 <1>{was}</1>"
+
+msgid "Kept-open ports out of date: <0>{now}</0> now, was none"
+msgstr "保持开放的端口已过时：现为 <0>{now}</0>，原为无"
+
+msgid "Kept-open ports out of date: none now, was <0>{was}</0>"
+msgstr "保持开放的端口已过时：现为无，原为 <0>{was}</0>"
+
 msgid "Leave empty to cover every port from the addresses below."
 msgstr "留空时，规则覆盖下方地址访问的所有端口。"
 
@@ -26453,6 +26471,15 @@ msgstr "此文件不是 Dockwell 防火墙导出文件。请选择不超过 256 
 
 msgid "This range covers your current address. Choose a source that leaves yours out."
 msgstr "此范围涵盖你的当前地址。请选择不含你的地址的来源。"
+
+msgid "Update kept-open ports for {ruleName} on {name}"
+msgstr "更新 {name} 上 {ruleName} 保持开放的端口"
+
+msgid "Update the rule"
+msgstr "更新规则"
+
+msgid "Update the rule {id}"
+msgstr "更新规则 {id}"
 
 msgid "Use my address"
 msgstr "使用我的地址"
