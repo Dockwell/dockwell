@@ -44,6 +44,7 @@ import { ReadFailed } from "../shell/ReadFailed";
 import { useWhenWords } from "../shell/When";
 import { AlertsPage } from "./AlertsPage";
 import { ChannelSheet } from "./ChannelSheet";
+import { DeliverySummary, DeliveryWords, useDeliverySubject } from "./DeliveryWords";
 import { channelConnection } from "./mail";
 import {
   CHANNEL_KIND,
@@ -215,7 +216,9 @@ export function ChannelsTab({ search, onSearch }: ListRouteProps<ChannelsSearch>
         c.last ? (
           <div className="dw-cell">
             <span>{when(c.last.time ? timestampDate(c.last.time) : undefined)}</span>
-            <span className="alerts-channel-sub">{c.last.ok ? c.last.about : c.last.said}</span>
+            <span className="alerts-channel-sub alerts-channel-last">
+              <DeliverySummary delivery={c.last} />
+            </span>
           </div>
         ) : (
           <span className="alerts-muted">{t`Nothing yet`}</span>
@@ -273,7 +276,7 @@ export function ChannelsTab({ search, onSearch }: ListRouteProps<ChannelsSearch>
     );
   } else {
     body = (
-      <div className="alerts-columns">
+      <div className="alerts-columns alerts-channels">
         <section className="alerts-main">
           <div className="alerts-heading">
             <h2 className="dw-text-heading">
@@ -308,6 +311,11 @@ export function ChannelsTab({ search, onSearch }: ListRouteProps<ChannelsSearch>
                           </Trans>
                         </Link>
                       ) : null}
+                      {c.last ? (
+                        <span className="alerts-channel-sub">
+                          <DeliverySummary delivery={c.last} />
+                        </span>
+                      ) : null}
                     </div>
                     {sendButton(c)}
                     <ActionMenu label={t`Actions for ${c.name}`} actions={actionsFor(c)} />
@@ -317,6 +325,7 @@ export function ChannelsTab({ search, onSearch }: ListRouteProps<ChannelsSearch>
             </ul>
           ) : (
             <Table
+              className="alerts-channels-table"
               columns={sortableColumns(columns, place, SORT_KEYS)}
               rows={page.rows}
               caption={t`Alert channels`}
@@ -374,7 +383,6 @@ function TestResult({
 }) {
   const { t } = useLingui();
   const { name } = result;
-  const said = result.delivery?.said ?? "";
   const close = (
     <Button
       size="sm"
@@ -385,22 +393,19 @@ function TestResult({
       className="alerts-result-close"
     />
   );
-  if (result.error) {
-    return (
-      <Callout tone="critical" title={t`Dockwell didn't send a test to ${name}`}>
-        {sentence(result.error)}
-        {close}
-      </Callout>
-    );
-  }
-  return result.delivery?.ok ? (
-    <Callout tone="healthy" title={t`The test reached ${name}`}>
-      {t`It answered ${said}.`}
-      {close}
-    </Callout>
-  ) : (
-    <Callout tone="critical" title={t`The test didn't reach ${name}`}>
-      {t`It said: ${said}. Open the channel to check what it holds.`}
+  if (!result.delivery && !result.error) return null;
+  return (
+    <Callout
+      tone={result.delivery?.ok ? "healthy" : "critical"}
+      title={
+        result.error
+          ? t`Dockwell didn't send a test to ${name}`
+          : result.delivery?.ok
+            ? t`The test reached ${name}`
+            : t`The test didn't reach ${name}`
+      }
+    >
+      {result.delivery ? <DeliveryWords delivery={result.delivery} actions /> : sentence(result.error)}
       {close}
     </Callout>
   );
@@ -442,6 +447,7 @@ function Deliveries({ deliveries }: { deliveries: readonly AlertDelivery[] }) {
   const { t, i18n } = useLingui();
   const phone = useMediaQuery(PHONE_QUERY);
   const when = useWhen();
+  const subject = useDeliverySubject();
   const rows = group(deliveries).slice(0, 20);
   const list = (names: string[]) =>
     new Intl.ListFormat(i18n.locale, { style: "short", type: "conjunction" }).format(names);
@@ -449,7 +455,7 @@ function Deliveries({ deliveries }: { deliveries: readonly AlertDelivery[] }) {
   const columns: TableColumn<Sent>[] = [
     { key: "at", header: t`Time`, width: 96, muted: true, render: (r) => when(r.at) },
     // What a delivery is about names its row, as Backups' What does (#1206 audit's re-check, N5).
-    { key: "about", primary: true, header: t`Alert` },
+    { key: "about", primary: true, header: t`Alert`, render: (r) => subject(r.about) },
     { key: "to", header: t`Sent to`, width: 240, muted: true, render: (r) => list(r.to) },
     {
       key: "ok",
@@ -486,7 +492,7 @@ function Deliveries({ deliveries }: { deliveries: readonly AlertDelivery[] }) {
         <ul className="alerts-phone-list">
           {rows.map((r) => (
             <li key={r.id} className="alerts-phone-delivery">
-              <span className="alerts-delivery-about">{r.about}</span>
+              <span className="alerts-delivery-about">{subject(r.about)}</span>
               <span className="alerts-muted">
                 {when(r.at)} · {list(r.to)}
               </span>

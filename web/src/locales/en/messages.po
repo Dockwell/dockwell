@@ -3011,6 +3011,9 @@ msgstr "A mute holds what it would send."
 msgid "Acknowledged"
 msgstr "Acknowledged"
 
+msgid "Alert channel"
+msgstr "Alert channel"
+
 msgid "Back to alerts"
 msgstr "Back to alerts"
 
@@ -3070,8 +3073,20 @@ msgstr "Open Activity"
 msgid "Open for"
 msgstr "Open for"
 
+msgid "Pending"
+msgstr "Pending"
+
+msgid "Rate limited"
+msgstr "Rate limited"
+
+msgid "Retrying"
+msgstr "Retrying"
+
 msgid "Sending"
 msgstr "Sending"
+
+msgid "Skipped"
+msgstr "Skipped"
 
 msgid "This alert"
 msgstr "This alert"
@@ -3083,8 +3098,11 @@ msgid "What the rule saw"
 msgstr "What the rule saw"
 
 #. placeholder {0}: sent.length
-msgid "{0, plural, one {# sent} other {# sent}}"
-msgstr "{0, plural, one {# sent} other {# sent}}"
+msgid "{0, plural, one {# message} other {# messages}}"
+msgstr "{0, plural, one {# message} other {# messages}}"
+
+msgid "<0><1>{name}</1></0> failed its last message."
+msgstr "<0><1>{name}</1></0> failed its last message."
 
 msgid "Alerts aren't reaching anyone"
 msgstr "Alerts aren't reaching anyone"
@@ -3117,12 +3135,12 @@ msgid "reaching no channel"
 msgstr "reaching no channel"
 
 #. placeholder {0}: failing.length
-msgid "{0, plural, one {# channel failed its last message.} other {Each of # channels failed its last message.}}"
-msgstr "{0, plural, one {# channel failed its last message.} other {Each of # channels failed its last message.}}"
-
-#. placeholder {0}: failing.length
 msgid "{0, plural, one {# channel failing} other {# channels failing}}"
 msgstr "{0, plural, one {# channel failing} other {# channels failing}}"
+
+#. placeholder {0}: failing.length - 1
+msgid "{0, plural, one {# other channel failed its last message.} other {# other channels failed their last message.}}"
+msgstr "{0, plural, one {# other channel failed its last message.} other {# other channels failed their last message.}}"
 
 #. placeholder {0}: c.rules
 #. placeholder {0}: counts.total
@@ -3142,12 +3160,6 @@ msgstr "{0, plural, one {{1} of # rule on} other {{2} of # rules on}}"
 
 msgid "{firing} open"
 msgstr "{firing} open"
-
-msgid "{name} failed its last message."
-msgstr "{name} failed its last message."
-
-msgid "{name} failed: {said}"
-msgstr "{name} failed: {said}"
 
 msgid "A channel needs a name: lowercase letters, digits and dashes."
 msgstr "A channel needs a name: lowercase letters, digits and dashes."
@@ -3205,14 +3217,14 @@ msgstr "From the channel's Integrations, then Webhooks. Kept sealed."
 msgid "From your Slack app's Incoming Webhooks. Kept sealed."
 msgstr "From your Slack app's Incoming Webhooks. Kept sealed."
 
-msgid "It said: {said}."
-msgstr "It said: {said}."
-
 msgid "Its server changed, so give the password again."
 msgstr "Its server changed, so give the password again."
 
 msgid "Kept, sealed"
 msgstr "Kept, sealed"
+
+msgid "Last sent"
+msgstr "Last sent"
 
 msgid "Loading mail servers"
 msgstr "Loading mail servers"
@@ -3313,9 +3325,6 @@ msgstr "ntfy.sh unless you give a server of your own."
 msgid "via <0><1>{savedConnection}</1></0>"
 msgstr "via <0><1>{savedConnection}</1></0>"
 
-msgid "{kindName} answered {said}."
-msgstr "{kindName} answered {said}."
-
 msgid "A rule that names no channel sends to every one."
 msgstr "A rule that names no channel sends to every one."
 
@@ -3340,15 +3349,6 @@ msgstr "Failed to {0}"
 
 msgid "Filter alert channels"
 msgstr "Filter alert channels"
-
-msgid "It answered {said}."
-msgstr "It answered {said}."
-
-msgid "It said: {said}. Open the channel to check what it holds."
-msgstr "It said: {said}. Open the channel to check what it holds."
-
-msgid "Last sent"
-msgstr "Last sent"
 
 msgid "Loading the channels"
 msgstr "Loading the channels"
@@ -3522,6 +3522,171 @@ msgstr "{0} in {ms} ms"
 
 msgid "{often} from {from}"
 msgstr "{often} from {from}"
+
+msgid "An app holds the password for this mail connection. Save a password made for alerts alone and revoke the app's old password at your mail provider."
+msgstr "An app holds the password for this mail connection. Save a password made for alerts alone and revoke the app's old password at your mail provider."
+
+msgid "An app uses this mail connection. Add a separate mail connection for alerts."
+msgstr "An app uses this mail connection. Add a separate mail connection for alerts."
+
+msgid "Dockwell blocked the receiver's address. Check where the channel sends."
+msgstr "Dockwell blocked the receiver's address. Check where the channel sends."
+
+msgid "Dockwell couldn't prepare the message, so it didn't send."
+msgstr "Dockwell couldn't prepare the message, so it didn't send."
+
+msgid "Dockwell couldn't reach the receiver. Check its address and whether it's online."
+msgstr "Dockwell couldn't reach the receiver. Check its address and whether it's online."
+
+msgid "Dockwell couldn't read the alert channel. Open it and check that its settings are available."
+msgstr "Dockwell couldn't read the alert channel. Open it and check that its settings are available."
+
+msgid "Dockwell couldn't read the mail connection. Open it and check that its settings are available."
+msgstr "Dockwell couldn't read the mail connection. Open it and check that its settings are available."
+
+msgid "Dockwell couldn't send through this type of channel. Choose a supported channel."
+msgstr "Dockwell couldn't send through this type of channel. Choose a supported channel."
+
+msgid "Dockwell couldn't use the channel's mail connection. Check its settings."
+msgstr "Dockwell couldn't use the channel's mail connection. Check its settings."
+
+msgid "Dockwell is sending through this channel. It sends one message at a time."
+msgstr "Dockwell is sending through this channel. It sends one message at a time."
+
+msgid "Dockwell sends a password only over <0>TLS</0>, so it sent nothing. Turn on <1>TLS</1> or <2>STARTTLS</2>."
+msgstr "Dockwell sends a password only over <0>TLS</0>, so it sent nothing. Turn on <1>TLS</1> or <2>STARTTLS</2>."
+
+msgid "Dockwell stopped trying to send this message."
+msgstr "Dockwell stopped trying to send this message."
+
+msgid "Dockwell will send when the receiver's rate limit clears."
+msgstr "Dockwell will send when the receiver's rate limit clears."
+
+msgid "Dockwell will try again at {at}."
+msgstr "Dockwell will try again at {at}."
+
+msgid "Dockwell will try again."
+msgstr "Dockwell will try again."
+
+msgid "Open mail connection"
+msgstr "Open mail connection"
+
+msgid "Open mail connection in a new tab"
+msgstr "Open mail connection in a new tab"
+
+msgid "Recorded as"
+msgstr "Recorded as"
+
+msgid "Sharing is turned on for this mail connection. Add a dedicated mail connection for alerts or turn off sharing on this one."
+msgstr "Sharing is turned on for this mail connection. Add a dedicated mail connection for alerts or turn off sharing on this one."
+
+msgid "Test message"
+msgstr "Test message"
+
+msgid "The address belongs to a cloud metadata service. Use the receiver's domain or address."
+msgstr "The address belongs to a cloud metadata service. Use the receiver's domain or address."
+
+msgid "The alert resolved before this message could go out."
+msgstr "The alert resolved before this message could go out."
+
+msgid "The channel was removed before this message could go out."
+msgstr "The channel was removed before this message could go out."
+
+msgid "The channel's URL is invalid. Check the URL it sends to."
+msgstr "The channel's URL is invalid. Check the URL it sends to."
+
+msgid "The channel's mail connection is missing. Pick a mail connection for this channel."
+msgstr "The channel's mail connection is missing. Pick a mail connection for this channel."
+
+msgid "The connection can't send alert email with these settings. Check the mail server address. Enable <0>TLS</0> or <1>STARTTLS</1> if the connection signs in or sends outside this private network."
+msgstr "The connection can't send alert email with these settings. Check the mail server address. Enable <0>TLS</0> or <1>STARTTLS</1> if the connection signs in or sends outside this private network."
+
+msgid "The mail server accepted the message for some recipients. Check the refused addresses."
+msgstr "The mail server accepted the message for some recipients. Check the refused addresses."
+
+msgid "The mail server didn't offer <0>STARTTLS</0>. Use <1>TLS</1> or a server that offers <2>STARTTLS</2>."
+msgstr "The mail server didn't offer <0>STARTTLS</0>. Use <1>TLS</1> or a server that offers <2>STARTTLS</2>."
+
+msgid "The mail server didn't offer a supported sign-in method. Use a server that offers <0>PLAIN</0> or <1>LOGIN</1>."
+msgstr "The mail server didn't offer a supported sign-in method. Use a server that offers <0>PLAIN</0> or <1>LOGIN</1>."
+
+msgid "The mail server didn't offer sign-in. Clear the channel's user or use a server that takes one."
+msgstr "The mail server didn't offer sign-in. Clear the channel's user or use a server that takes one."
+
+msgid "The mail server didn't offer sign-in. Pick a mail connection other than <0>{connection}</0> that supports it."
+msgstr "The mail server didn't offer sign-in. Pick a mail connection other than <0>{connection}</0> that supports it."
+
+msgid "The mail server refused every recipient. Check their addresses."
+msgstr "The mail server refused every recipient. Check their addresses."
+
+msgid "The mail server refused sign-in for <0>{connection}</0>{status}. Check its user and password."
+msgstr "The mail server refused sign-in for <0>{connection}</0>{status}. Check its user and password."
+
+msgid "The mail server refused sign-in{status}. Check the channel's user and password."
+msgstr "The mail server refused sign-in{status}. Check the channel's user and password."
+
+msgid "The message didn't go out."
+msgstr "The message didn't go out."
+
+msgid "The message is waiting to be sent."
+msgstr "The message is waiting to be sent."
+
+msgid "The receiver accepted the message{status}."
+msgstr "The receiver accepted the message{status}."
+
+msgid "The receiver didn't answer in time. Check whether it's online."
+msgstr "The receiver didn't answer in time. Check whether it's online."
+
+msgid "The receiver is on a private network this channel can't use. Use a reachable address."
+msgstr "The receiver is on a private network this channel can't use. Use a reachable address."
+
+msgid "The receiver is on the fleet's private network. Use its domain or an address on this server's own network."
+msgstr "The receiver is on the fleet's private network. Use its domain or an address on this server's own network."
+
+msgid "The receiver is on the internet. Use <0>TLS</0> to send to it."
+msgstr "The receiver is on the internet. Use <0>TLS</0> to send to it."
+
+msgid "The receiver rate limited this delivery{status}."
+msgstr "The receiver rate limited this delivery{status}."
+
+msgid "The receiver refused the message{status}. Check the receiver's settings."
+msgstr "The receiver refused the message{status}. Check the receiver's settings."
+
+msgid "The receiver said"
+msgstr "The receiver said"
+
+msgid "The receiver's <0>TLS</0> certificate couldn't be verified. Check its certificate and server name."
+msgstr "The receiver's <0>TLS</0> certificate couldn't be verified. Check its certificate and server name."
+
+msgid "The receiver's address belongs to this server. Use an address on another server."
+msgstr "The receiver's address belongs to this server. Use an address on another server."
+
+msgid "The receiver's address is a broadcast address. Use the domain or address of a single receiver."
+msgstr "The receiver's address is a broadcast address. Use the domain or address of a single receiver."
+
+msgid "The receiver's address is link-local. Use a domain or an address this server can route to."
+msgstr "The receiver's address is link-local. Use a domain or an address this server can route to."
+
+msgid "The receiver's address is multicast. Use the domain or address of a single receiver."
+msgstr "The receiver's address is multicast. Use the domain or address of a single receiver."
+
+msgid "The receiver's address is reserved. Use its domain or the server's public or private address."
+msgstr "The receiver's address is reserved. Use its domain or the server's public or private address."
+
+msgid "The receiver's address is unspecified. Enter its domain or address."
+msgstr "The receiver's address is unspecified. Enter its domain or address."
+
+msgid "The receiver's reply was too large for Dockwell to read."
+msgstr "The receiver's reply was too large for Dockwell to read."
+
+msgid "The sender address is invalid. Enter a valid email address."
+msgstr "The sender address is invalid. Enter a valid email address."
+
+msgid "This connection isn't a mail server. Pick an SMTP connection for this channel."
+msgstr "This connection isn't a mail server. Pick an SMTP connection for this channel."
+
+msgid "{attempts, plural, one {Dockwell stopped trying after # attempt.} other {Dockwell stopped trying after # attempts.}}"
+msgstr "{attempts, plural, one {Dockwell stopped trying after # attempt.} other {Dockwell stopped trying after # attempts.}}"
 
 msgid "Alert fired at {firedAt}"
 msgstr "Alert fired at {firedAt}"
@@ -8582,9 +8747,6 @@ msgstr "Set up"
 msgid "Shown once, when made"
 msgstr "Shown once, when made"
 
-msgid "Skipped"
-msgstr "Skipped"
-
 msgid "Target URL"
 msgstr "Target URL"
 
@@ -9367,9 +9529,6 @@ msgstr "Checking your session"
 
 msgid "Refused"
 msgstr "Refused"
-
-msgid "Retrying"
-msgstr "Retrying"
 
 msgid "The control server is slow to answer"
 msgstr "The control server is slow to answer"
@@ -17574,9 +17733,6 @@ msgstr "{app} reads no variable or secret of its environment yet."
 
 msgid "Address style"
 msgstr "Address style"
-
-msgid "Alert channel"
-msgstr "Alert channel"
 
 msgid "Alerts use it, so it can't be shared with apps"
 msgstr "Alerts use it, so it can't be shared with apps"

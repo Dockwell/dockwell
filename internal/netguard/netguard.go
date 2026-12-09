@@ -87,7 +87,8 @@ var (
 type Refused struct {
 	Addr netip.Addr
 	// Why is what the address is, such as "a link-local address".
-	Why string
+	Why    string
+	reason RefusalReason
 }
 
 func (r *Refused) Error() string {
@@ -132,6 +133,65 @@ const (
 	// reservedFix is what to do about whyReserved (N32).
 	reservedFix = "Use its domain, or the server's public or private address"
 )
+
+// RefusalReason identifies why a destination was blocked.
+type RefusalReason uint8
+
+// Refusal reasons shared by live errors and their historical wording.
+const (
+	RefusalUnknown RefusalReason = iota
+	RefusalMetadata
+	RefusalLinkLocal
+	RefusalMulticast
+	RefusalUnspecified
+	RefusalBroadcast
+	RefusalReserved
+	RefusalThisServer
+	RefusalPrivate
+	RefusalRequiresTLS
+	RefusalFleetNetwork
+)
+
+// Reason identifies the restriction that refused this address.
+func (r *Refused) Reason() RefusalReason {
+	if r.reason != RefusalUnknown {
+		return r.reason
+	}
+	return RefusalReasonOf(r.Why)
+}
+
+func refusedAddress(addr netip.Addr, why string) *Refused {
+	return &Refused{Addr: addr, Why: why, reason: RefusalReasonOf(why)}
+}
+
+var refusalReasons = map[string]RefusalReason{
+	whyMetadata: RefusalMetadata, whyMetaOnLink: RefusalMetadata,
+	whyLinkLocal: RefusalLinkLocal, whyMulticast: RefusalMulticast,
+	whyUnset: RefusalUnspecified, whyBroadcast: RefusalBroadcast,
+	whyReserved: RefusalReserved, whyLoopback: RefusalThisServer, whyServer: RefusalThisServer,
+	whyPrivate: RefusalPrivate, whyInternet: RefusalRequiresTLS, whyMesh: RefusalFleetNetwork,
+}
+
+// RefusalReasonOf identifies a restriction from Forbidden's wording, including
+// the wording kept in older delivery records and its unambiguous clipped forms.
+func RefusalReasonOf(why string) RefusalReason {
+	if head, clipped := strings.CutSuffix(why, "…"); clipped && len(head) >= 8 {
+		if reason := refusalReasons[head]; reason != RefusalUnknown {
+			return reason
+		}
+		var match RefusalReason
+		for words, reason := range refusalReasons {
+			if strings.HasPrefix(words, head) {
+				if match != RefusalUnknown && match != reason {
+					return RefusalUnknown
+				}
+				match = reason
+			}
+		}
+		return match
+	}
+	return refusalReasons[why]
+}
 
 // metadataNames are the names clouds give their metadata services.
 var metadataNames = []string{"metadata.google.internal", "metadata.goog", "metadata"}
@@ -204,7 +264,7 @@ func CheckResolved(ctx context.Context, host string, o Options, lookup LookupFun
 	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
 	if why := Forbidden(host, o); why != "" {
 		if addr, err := netip.ParseAddr(host); err == nil {
-			return &Refused{Addr: addr.Unmap().WithZone(""), Why: why}
+			return refusedAddress(addr.Unmap().WithZone(""), why)
 		}
 		return fmt.Errorf("%s is %s, so Dockwell sends nothing there: %w", host, why, ErrForbidden)
 	}
@@ -222,7 +282,7 @@ func CheckResolved(ctx context.Context, host string, o Options, lookup LookupFun
 	}
 	for _, addr := range addrs {
 		if why := refuses(addr, o, false); why != "" {
-			return &Refused{Addr: addr.Unmap().WithZone(""), Why: why}
+			return refusedAddress(addr.Unmap().WithZone(""), why)
 		}
 	}
 	return nil
@@ -367,7 +427,7 @@ func Dialer(o Options) DialFunc {
 				return fmt.Errorf("%s isn't an address to connect to: %w", host, ErrForbidden)
 			}
 			if why := refuses(addr, o, true); why != "" {
-				return &Refused{Addr: addr.Unmap().WithZone(""), Why: why}
+				return refusedAddress(addr.Unmap().WithZone(""), why)
 			}
 			return nil
 		},
@@ -390,7 +450,7 @@ func FleetImageDialer(local netip.Addr, builder netip.AddrPort, approved func() 
 			return nil, ErrForbidden
 		}
 		if why := refuses(builder.Addr(), Options{Private: true, Loopback: true, Local: true}, false); why != "" {
-			return nil, &Refused{Addr: builder.Addr(), Why: why}
+			return nil, refusedAddress(builder.Addr(), why)
 		}
 		return d.DialContext(ctx, "tcp4", address)
 	}

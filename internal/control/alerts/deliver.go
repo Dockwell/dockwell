@@ -32,6 +32,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -81,8 +82,9 @@ type Sender struct {
 
 // Result is how one message to a channel went, in the words a delivery keeps.
 type Result struct {
-	OK   bool
-	Said string
+	OK      bool
+	Said    string
+	Outcome *alertoutcome.Outcome
 	// Limited says the far end asked Dockwell to slow down (429), which isn't a
 	// failure: the outbox waits RetryAfter, when it said how long, and goes again.
 	Limited    bool
@@ -95,6 +97,7 @@ type Result struct {
 func (s *Sender) Once(ctx context.Context, c *resourcev1.AlertChannel, m Message) Result {
 	r := s.once(ctx, c, m)
 	r.Said = scrub(r.Said, c)
+	r.Outcome.ReceiverDetail = clip(scrub(r.Outcome.ReceiverDetail, c))
 	return r
 }
 
@@ -115,7 +118,7 @@ func (s *Sender) once(ctx context.Context, c *resourcev1.AlertChannel, m Message
 	case *resourcev1.AlertChannel_Email:
 		return s.email(ctx, to.Email, m)
 	default:
-		return Result{Said: "this channel sends nowhere Dockwell knows of"}
+		return failure(alertoutcome.UnsupportedChannel, "this channel sends nowhere Dockwell knows of")
 	}
 }
 
@@ -138,11 +141,11 @@ type explain func(body []byte) string
 func (s *Sender) post(ctx context.Context, rawURL string, v any, header http.Header, why explain) Result {
 	body, err := json.Marshal(v)
 	if err != nil {
-		return Result{Said: "Dockwell couldn't write the message"}
+		return failure(alertoutcome.MessageUnwritable, "Dockwell couldn't write the message")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
-		return Result{Said: "its URL isn't one to send to"}
+		return failure(alertoutcome.InvalidURL, "its URL isn't one to send to")
 	}
 	for k, vs := range header {
 		req.Header[k] = vs
@@ -151,20 +154,29 @@ func (s *Sender) post(ctx context.Context, rawURL string, v any, header http.Hea
 	req.Header.Set("User-Agent", "Dockwell/"+buildinfo.Read().Version)
 	resp, err := s.do(req)
 	if err != nil {
-		return Result{Said: sendWords(err)}
+		return networkFailure(err, clip(netguard.Words(err)))
 	}
 	defer resp.Body.Close()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	r := failure(alertoutcome.ReceiverRefused, clip(resp.Status))
+	r.Outcome.Status = replyStatus(resp.StatusCode)
+	// HTTP reason phrases may be supplied by the receiver. Clients already word
+	// a standard status themselves, so keep only a custom phrase as detail.
+	_, phrase, _ := strings.Cut(resp.Status, " ")
+	r.Outcome.ReceiverDetail = tidyReason(phrase, resp.StatusCode)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return Result{OK: true, Said: clip(resp.Status)}
+		r.OK = true
+		r.Outcome.Code = alertoutcome.Sent
+		return r
 	}
-	r := Result{Said: clip(resp.Status)}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		r.Limited, r.RetryAfter = true, retryAfterOf(resp.Header, answer)
+		r.Outcome.Code = alertoutcome.RateLimited
 	}
 	if why != nil {
 		if reason := tidyReason(why(answer), resp.StatusCode); reason != "" {
 			r.Said = clip(resp.Status + ": " + reason)
+			r.Outcome.ReceiverDetail = reason
 		}
 	}
 	return r
@@ -330,7 +342,7 @@ func (s *Sender) webhook(ctx context.Context, w *resourcev1.AlertWebhook, m Mess
 	p := m.payload()
 	body, err := json.Marshal(p)
 	if err != nil {
-		return Result{Said: "Dockwell couldn't write the message"}
+		return failure(alertoutcome.MessageUnwritable, "Dockwell couldn't write the message")
 	}
 	header := http.Header{}
 	if w.GetSecret() != "" {
@@ -466,7 +478,7 @@ func (s *Sender) email(ctx context.Context, e *resourcev1.AlertEmail, m Message)
 	security := alert.EmailSecurity(e)
 	conn, err := guardFor(ctx, security == resourcev1.AlertEmail_SECURITY_NONE).dial(ctx, "tcp", addr)
 	if err != nil {
-		return Result{Said: sendWords(err)}
+		return smtpFailure(err, e)
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -476,41 +488,41 @@ func (s *Sender) email(ctx context.Context, e *resourcev1.AlertEmail, m Message)
 	if security == resourcev1.AlertEmail_SECURITY_TLS {
 		tc := tls.Client(conn, config)
 		if err := tc.HandshakeContext(ctx); err != nil {
-			return Result{Said: sendWords(err)}
+			return smtpFailure(err, e)
 		}
 		conn = tc
 	}
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return Result{Said: smtpWordsFor(err, e)}
+		return smtpFailure(err, e)
 	}
 	defer c.Close()
 	if security == resourcev1.AlertEmail_SECURITY_STARTTLS {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return Result{Said: "the server doesn't offer STARTTLS, so Dockwell sent nothing. Use TLS, or a server that offers it"}
+			return mailFailure(alertoutcome.StartTLSUnavailable, e, "the server doesn't offer STARTTLS, so Dockwell sent nothing. Use TLS, or a server that offers it")
 		}
 		if err := c.StartTLS(config); err != nil {
-			return Result{Said: smtpWordsFor(err, e)}
+			return smtpFailure(err, e)
 		}
 	}
 	if e.GetUsername() != "" {
 		if _, tlsOn := c.TLSConnectionState(); !tlsOn {
-			return Result{Said: "Dockwell sends a password only over TLS, so it sent nothing"}
+			return mailFailure(alertoutcome.SignInRequiresTLS, e, "Dockwell sends a password only over TLS, so it sent nothing")
 		}
 		auth, refusal := authFor(c, e, host)
 		if auth == nil {
-			return Result{Said: refusal}
+			return refusal
 		}
 		if err := c.Auth(auth); err != nil {
-			return Result{Said: authFailureWords(err, e)}
+			return signInFailure(err, e)
 		}
 	}
 	from, err := mail.ParseAddress(e.GetFrom())
 	if err != nil {
-		return Result{Said: "who it comes from isn't an email address"}
+		return failure(alertoutcome.InvalidSender, "who it comes from isn't an email address")
 	}
 	if err := c.Mail(from.Address); err != nil {
-		return Result{Said: smtpWordsFor(err, e)}
+		return smtpFailure(err, e)
 	}
 	// Each recipient on its own: one the server refuses, such as someone who left,
 	// keeps the message from no one else.
@@ -519,49 +531,54 @@ func (s *Sender) email(ctx context.Context, e *resourcev1.AlertEmail, m Message)
 		if err := c.Rcpt(to); err != nil {
 			var tp *textproto.Error
 			if !errors.As(err, &tp) {
-				return Result{Said: smtpWordsFor(err, e)}
+				return smtpFailure(err, e)
 			}
 			refused = append(refused, to+" ("+smtpWordsFor(err, e)+")")
 		}
 	}
 	if len(refused) == len(e.GetTo()) {
-		return Result{Said: clip("the server refused every address: " + strings.Join(refused, "; "))}
+		r := mailFailure(alertoutcome.RecipientsRefused, e, clip("the server refused every address: "+strings.Join(refused, "; ")))
+		r.Outcome.ReceiverDetail = strings.Join(refused, "; ")
+		return r
 	}
 	w, err := c.Data()
 	if err != nil {
-		return Result{Said: smtpWordsFor(err, e)}
+		return smtpFailure(err, e)
 	}
 	if _, err := w.Write(emailMessage(from, e.GetTo(), m)); err != nil {
-		return Result{Said: smtpWordsFor(err, e)}
+		return smtpFailure(err, e)
 	}
 	if err := w.Close(); err != nil {
-		return Result{Said: smtpWordsFor(err, e)}
+		return smtpFailure(err, e)
 	}
 	_ = c.Quit()
-	said := "accepted by " + host
+	r := Result{OK: true, Said: clip("accepted by " + host), Outcome: &alertoutcome.Outcome{Code: alertoutcome.Sent}}
 	if len(refused) > 0 {
-		said += "; it refused " + strings.Join(refused, "; ")
+		r.Outcome.Code = alertoutcome.SomeRecipientsRefused
+		r.Outcome.Connection = e.GetConnection()
+		r.Outcome.ReceiverDetail = strings.Join(refused, "; ")
+		r.Said = clip("accepted by " + host + "; it refused " + r.Outcome.ReceiverDetail)
 	}
-	return Result{OK: true, Said: clip(said)}
+	return r
 }
 
 // authFor is how Dockwell signs in to an SMTP server that offers it: PLAIN, or
 // LOGIN, as Exchange offers alone; or why it can't.
-func authFor(c *smtp.Client, e *resourcev1.AlertEmail, host string) (smtp.Auth, string) {
+func authFor(c *smtp.Client, e *resourcev1.AlertEmail, host string) (smtp.Auth, Result) {
 	auth, offered, _ := smtpauth.Pick(c, e.GetUsername(), e.GetPassword(), host, false)
 	switch {
 	case !offered:
 		if conn := e.GetConnection(); conn != "" {
-			return nil, clip(fmt.Sprintf("the server doesn't offer to sign in, so Dockwell sent nothing. Pick a mail connection other than %s that supports sign-in, or configure the relay to take mail without signing in", conn))
+			return nil, mailFailure(alertoutcome.SignInUnavailable, e, clip(fmt.Sprintf("the server doesn't offer to sign in, so Dockwell sent nothing. Pick a mail connection other than %s that supports sign-in, or configure the relay to take mail without signing in", conn)))
 		}
-		return nil, "the server doesn't offer to sign in, so Dockwell sent nothing. Clear the channel's user, or use a server that takes one"
+		return nil, mailFailure(alertoutcome.SignInUnavailable, e, "the server doesn't offer to sign in, so Dockwell sent nothing. Clear the channel's user, or use a server that takes one")
 	case auth == nil:
 		if conn := e.GetConnection(); conn != "" {
-			return nil, clip(fmt.Sprintf("the mail server for connection %s doesn't offer PLAIN or LOGIN sign-in, which Dockwell supports, so it sent nothing", conn))
+			return nil, mailFailure(alertoutcome.SignInMethodUnsupported, e, clip(fmt.Sprintf("the mail server for connection %s doesn't offer PLAIN or LOGIN sign-in, which Dockwell supports, so it sent nothing", conn)))
 		}
-		return nil, "the server doesn't offer PLAIN or LOGIN sign-in, which Dockwell supports, so it sent nothing"
+		return nil, mailFailure(alertoutcome.SignInMethodUnsupported, e, "the server doesn't offer PLAIN or LOGIN sign-in, which Dockwell supports, so it sent nothing")
 	}
-	return auth, ""
+	return auth, Result{}
 }
 
 func (s *Sender) tlsFor(host string) *tls.Config {
@@ -669,10 +686,69 @@ func scrubSMTPText(raw, user, pass string) string {
 	return strings.NewReplacer(pairs...).Replace(raw)
 }
 
-// sendWords says why a message didn't arrive, in a few words, with nothing that
-// signs in: never a URL, which may hold a token (netguard.Words).
-func sendWords(err error) string {
-	return clip(netguard.Words(err))
+func failure(code alertoutcome.Code, said string) Result {
+	return Result{Said: said, Outcome: &alertoutcome.Outcome{Code: code}}
+}
+
+func mailFailure(code alertoutcome.Code, e *resourcev1.AlertEmail, said string) Result {
+	r := failure(code, said)
+	r.Outcome.Connection = e.GetConnection()
+	return r
+}
+
+func networkFailure(err error, said string) Result {
+	var cert *tls.CertificateVerificationError
+	var timeout net.Error
+	var refused *netguard.Refused
+	switch {
+	case errors.Is(err, netguard.ErrForbidden):
+		r := failure(alertoutcome.AddressBlocked, said)
+		if errors.As(err, &refused) {
+			r.Outcome.Reason = alertoutcome.BlockedAddress(refused.Reason())
+		}
+		return r
+	case errors.Is(err, netguard.ErrTooLarge):
+		return failure(alertoutcome.ReplyTooLarge, said)
+	case errors.As(err, &cert):
+		return failure(alertoutcome.TLSCertificateInvalid, said)
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		return failure(alertoutcome.TimedOut, said)
+	default:
+		return failure(alertoutcome.Unreachable, said)
+	}
+}
+
+func replyStatus(code int) uint32 {
+	if code < 100 || code > 999 {
+		return 0
+	}
+	return uint32(code)
+}
+
+func smtpFailure(err error, e *resourcev1.AlertEmail) Result {
+	said := smtpWordsFor(err, e)
+	var tp *textproto.Error
+	if !errors.As(err, &tp) {
+		r := networkFailure(err, said)
+		r.Outcome.Connection = e.GetConnection()
+		return r
+	}
+	r := mailFailure(alertoutcome.ReceiverRefused, e, said)
+	r.Outcome.Status = replyStatus(tp.Code)
+	r.Outcome.ReceiverDetail = scrubSMTPText(tp.Msg, e.GetUsername(), e.GetPassword())
+	return r
+}
+
+func signInFailure(err error, e *resourcev1.AlertEmail) Result {
+	var tp *textproto.Error
+	if !errors.As(err, &tp) {
+		r := networkFailure(err, authFailureWords(err, e))
+		r.Outcome.Connection = e.GetConnection()
+		return r
+	}
+	r := mailFailure(alertoutcome.SignInRefused, e, authFailureWords(err, e))
+	r.Outcome.Status = replyStatus(tp.Code)
+	return r
 }
 
 func clip(s string) string {

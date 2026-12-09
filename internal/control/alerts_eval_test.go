@@ -23,6 +23,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/control/alerts"
 	controlhealth "github.com/dockwell/dockwell/internal/control/health"
 	logapi "github.com/dockwell/dockwell/internal/control/logs"
@@ -558,7 +559,11 @@ func TestAChannelThatStaysDownIsTriedForADay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(deliveries) != 2 || !strings.HasPrefix(deliveries[0].Said, "Dockwell gave up after") || deliveries[1].Said != "502 Bad Gateway" {
-		t.Errorf("the channel's deliveries are %+v, want its first failure and when Dockwell gave up", deliveries)
+		t.Fatalf("the channel's deliveries are %+v, want its first failure and when Dockwell gave up", deliveries)
+	}
+	if o := deliveries[0].Outcome; o.GetCode() != alertoutcome.GaveUp || int(o.GetAttempts()) != tries ||
+		o.GetLastAttempt().GetCode() != alertoutcome.ReceiverRefused || o.GetLastAttempt().GetStatus() != 502 {
+		t.Errorf("gave-up outcome = %v, want %d attempts and last refusal 502", o, tries)
 	}
 	at.add(time.Hour)
 	tickOn(t, e)

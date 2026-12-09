@@ -53,6 +53,10 @@ func JSON(w io.Writer, msg proto.Message, indented bool) error {
 
 // Render writes msg for people.
 func Render(w io.Writer, msg proto.Message, now time.Time) {
+	render(w, msg, now, false)
+}
+
+func render(w io.Writer, msg proto.Message, now time.Time, deliveryZh bool) {
 	switch m := msg.(type) {
 	case *dockwellv1.ListServersResponse:
 		serversTable(w, m.GetServers(), now)
@@ -70,6 +74,14 @@ func Render(w io.Writer, msg proto.Message, now time.Time) {
 		incidentText(w, m, "")
 	case *dockwellv1.ListAlertsResponse:
 		alertsTable(w, m, now)
+	case *dockwellv1.ListAlertDeliveriesResponse:
+		deliveryTable(w, m.GetDeliveries(), now, deliveryZh)
+	case *dockwellv1.TestAlertChannelResponse:
+		if d := m.GetDelivery(); d != nil {
+			deliveryTable(w, []*dockwellv1.AlertDelivery{d}, now, deliveryZh)
+		}
+	case *dockwellv1.ListAlertChannelsResponse:
+		alertChannelTable(w, m.GetChannels(), now, deliveryZh)
 	case *dockwellv1.ListCatalogEntriesResponse:
 		catalogTable(w, m)
 	case *dockwellv1.CountEventsResponse:

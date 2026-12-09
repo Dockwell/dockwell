@@ -8,6 +8,8 @@ import {
   AlertService,
   AlertState,
   AlertRule_Condition as Condition,
+  AlertDeliveryOutcome_Code as DeliveryCode,
+  AlertDeliveryOutcome_Reason as DeliveryReason,
   EventKind,
   type GetAlertIncidentResponse,
   AlertRule_Severity as Severity,
@@ -44,6 +46,8 @@ import { AlertActions } from "./AlertActions";
 import { AlertAcknowledge, Sending } from "./AlertCards";
 import { useAlertKind } from "./alertKind";
 import { firedRuleName, useCheckReason } from "./alertWords";
+import { DeliveryWords } from "./DeliveryWords";
+import { deliveryOutcome } from "./deliveryOutcome";
 import { IncidentEvidence, incidentActivity } from "./IncidentEvidence";
 import { useRules } from "./useAlerts";
 import "./Alerts.css";
@@ -186,7 +190,16 @@ function Body({
   const rule = useRules().data?.rules.find((r) => r.id === alert.ruleId);
   const checkReason = useCheckReason();
   // Its own messages, as the control plane keeps them for it, each with how it went (#794).
-  const deliveries = useQuery(AlertService.method.listAlertDeliveries, { alertId: alert.id });
+  const deliveries = useQuery(
+    AlertService.method.listAlertDeliveries,
+    { alertId: alert.id },
+    {
+      refetchInterval: (query) =>
+        query.state.data?.deliveries.some((delivery) => deliveryOutcome(delivery).code === DeliveryCode.PENDING)
+          ? 5_000
+          : false,
+    },
+  );
 
   const opened = ms(alert.openTime) ?? 0;
   const resolved = ms(alert.resolveTime);
@@ -302,7 +315,7 @@ function Body({
           title={t`Messages about it`}
           actions={
             <span className="alerts-muted">
-              {sent.length > 0 ? plural(sent.length, { one: "# sent", other: "# sent" }) : null}
+              {sent.length > 0 ? plural(sent.length, { one: "# message", other: "# messages" }) : null}
             </span>
           }
         >
@@ -312,21 +325,40 @@ function Body({
             </p>
           ) : (
             <ul className="alert-sent">
-              {sent.map((d) => (
-                <li key={`${d.channel}-${String(d.time?.seconds)}-${d.about}`}>
-                  <span className="alert-sent-to">
-                    <StatusBadge
-                      status={d.ok ? "healthy" : "down"}
-                      label={d.channel}
-                      meta={d.ok ? t`Delivered` : t`Failed`}
-                    />
-                  </span>
-                  <span className="alerts-muted">
-                    {when(d.time)}
-                    {d.said ? <> · {d.said}</> : null}
-                  </span>
-                </li>
-              ))}
+              {sent.map((d) => {
+                const { code, lastAttempt, reason } = deliveryOutcome(d);
+                const limited =
+                  code === DeliveryCode.RATE_LIMITED ||
+                  (code === DeliveryCode.PENDING &&
+                    (reason === DeliveryReason.WAIT_RATE_LIMIT || lastAttempt?.code === DeliveryCode.RATE_LIMITED));
+                const pending = code === DeliveryCode.PENDING;
+                const skipped = code === DeliveryCode.RESOLVED_BEFORE_SEND || code === DeliveryCode.CHANNEL_REMOVED;
+                return (
+                  <li key={`${d.channel}-${String(d.time?.seconds)}-${d.about}`}>
+                    <span className="alert-sent-to">
+                      <StatusBadge
+                        status={d.ok ? "healthy" : pending || skipped || limited ? "unknown" : "down"}
+                        label={d.channel || t`Alert channel`}
+                        meta={
+                          d.ok
+                            ? t`Delivered`
+                            : limited
+                              ? t`Rate limited`
+                              : pending && lastAttempt
+                                ? t`Retrying`
+                                : pending
+                                  ? t`Pending`
+                                  : skipped
+                                    ? t`Skipped`
+                                    : t`Failed`
+                        }
+                      />
+                    </span>
+                    <span className="alerts-muted">{when(d.time)}</span>
+                    <DeliveryWords delivery={d} actions />
+                  </li>
+                );
+              })}
             </ul>
           )}
         </Panel>

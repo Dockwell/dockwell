@@ -18,6 +18,7 @@ import { useQueryClient, useQuery as useTanstackQuery } from "@tanstack/react-qu
 import { useMemo, useState } from "react";
 
 import { readListPages } from "../shell/list";
+import { deliveryFromError } from "./deliveryOutcome";
 
 /** The channels, by name. */
 export function useChannels(enabled = true) {
@@ -135,7 +136,7 @@ export function useSendTest() {
       const res = await client.testAlertChannel({ name });
       setLast({ name, delivery: res.delivery });
     } catch (error) {
-      setLast({ name, error });
+      setLast({ name, error, delivery: deliveryFromError(error, name) });
     } finally {
       setSending(undefined);
       void queryClient.invalidateQueries({

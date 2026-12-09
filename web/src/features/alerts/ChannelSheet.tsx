@@ -36,6 +36,8 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { useConnections } from "../connections/useConnections";
+import { DeliverySummary, DeliveryWords } from "./DeliveryWords";
+import { deliveryFromError } from "./deliveryOutcome";
 import { MailPicker } from "./MailPicker";
 import { channelConnection, firstAvailableMailConnection, mailConnectionSender } from "./mail";
 import { CHANNEL_KIND, CHANNEL_TYPES, type ChannelType, isChannelType, useChannels } from "./useAlerts";
@@ -452,7 +454,6 @@ export function ChannelSheet({ channel, onClose }: { channel?: AlertChannelInfo;
   const canSend = ready({ ...form, name }, kept) && nameError === undefined;
   const kind = CHANNEL_KIND[form.type];
   const kindName = i18n._(kind.label);
-  const said = tested?.delivery?.said ?? "";
 
   const test = async () => {
     setTesting(true);
@@ -466,7 +467,7 @@ export function ChannelSheet({ channel, onClose }: { channel?: AlertChannelInfo;
         });
       }
     } catch (error) {
-      setTested({ error });
+      setTested({ error, delivery: deliveryFromError(error, name) });
     } finally {
       setTesting(false);
     }
@@ -576,7 +577,8 @@ export function ChannelSheet({ channel, onClose }: { channel?: AlertChannelInfo;
                       to="/connections/$name"
                       params={{ name: savedConnection }}
                       className="alerts-channel-link"
-                      onClick={onClose}
+                      target="_blank"
+                      rel="noopener noreferrer"
                     >
                       <code>{savedConnection}</code>
                     </Link>
@@ -592,6 +594,15 @@ export function ChannelSheet({ channel, onClose }: { channel?: AlertChannelInfo;
               onChange={(event) => set("type")(event.target.value as ChannelType)}
             />
           )}
+
+          {channel?.last ? (
+            <div className="alerts-last-delivery">
+              <strong>
+                <Trans>Last sent</Trans>
+              </strong>
+              <DeliverySummary delivery={channel.last} />
+            </div>
+          ) : null}
 
           {form.type === "webhook" ? (
             <>
@@ -800,15 +811,18 @@ export function ChannelSheet({ channel, onClose }: { channel?: AlertChannelInfo;
           ) : null}
 
           {tested?.delivery ? (
-            tested.delivery.ok ? (
-              <Callout tone="healthy" title={t`The test arrived`}>
-                {t`${kindName} answered ${said}.`}
-              </Callout>
-            ) : (
-              <Callout tone="critical" title={t`The test didn't arrive`}>
-                {t`It said: ${said}.`}
-              </Callout>
-            )
+            <Callout
+              tone={tested.delivery.ok ? "healthy" : "critical"}
+              title={
+                tested.error
+                  ? t`Dockwell didn't send it`
+                  : tested.delivery.ok
+                    ? t`The test arrived`
+                    : t`The test didn't arrive`
+              }
+            >
+              <DeliveryWords delivery={tested.delivery} actions inChannelSheet />
+            </Callout>
           ) : tested?.error ? (
             <Callout tone="critical" title={t`Dockwell didn't send it`}>
               {sentence(tested.error)}

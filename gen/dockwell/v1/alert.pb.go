@@ -324,6 +324,232 @@ func (AlertCheckState) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{4}
 }
 
+// Code identifies the result of a delivery or its latest attempt.
+type AlertDeliveryOutcome_Code int32
+
+const (
+	AlertDeliveryOutcome_CODE_UNSPECIFIED                AlertDeliveryOutcome_Code = 0
+	AlertDeliveryOutcome_CODE_SENT                       AlertDeliveryOutcome_Code = 1
+	AlertDeliveryOutcome_CODE_PENDING                    AlertDeliveryOutcome_Code = 2
+	AlertDeliveryOutcome_CODE_RESOLVED_BEFORE_SEND       AlertDeliveryOutcome_Code = 3
+	AlertDeliveryOutcome_CODE_CHANNEL_REMOVED            AlertDeliveryOutcome_Code = 4
+	AlertDeliveryOutcome_CODE_UNREACHABLE                AlertDeliveryOutcome_Code = 5
+	AlertDeliveryOutcome_CODE_RECEIVER_REFUSED           AlertDeliveryOutcome_Code = 6
+	AlertDeliveryOutcome_CODE_SIGN_IN_REFUSED            AlertDeliveryOutcome_Code = 7
+	AlertDeliveryOutcome_CODE_TIMED_OUT                  AlertDeliveryOutcome_Code = 8
+	AlertDeliveryOutcome_CODE_GAVE_UP                    AlertDeliveryOutcome_Code = 9
+	AlertDeliveryOutcome_CODE_RATE_LIMITED               AlertDeliveryOutcome_Code = 10
+	AlertDeliveryOutcome_CODE_ADDRESS_BLOCKED            AlertDeliveryOutcome_Code = 11
+	AlertDeliveryOutcome_CODE_TLS_CERTIFICATE_INVALID    AlertDeliveryOutcome_Code = 12
+	AlertDeliveryOutcome_CODE_STARTTLS_UNAVAILABLE       AlertDeliveryOutcome_Code = 13
+	AlertDeliveryOutcome_CODE_SIGN_IN_REQUIRES_TLS       AlertDeliveryOutcome_Code = 14
+	AlertDeliveryOutcome_CODE_SIGN_IN_UNAVAILABLE        AlertDeliveryOutcome_Code = 15
+	AlertDeliveryOutcome_CODE_SIGN_IN_METHOD_UNSUPPORTED AlertDeliveryOutcome_Code = 16
+	AlertDeliveryOutcome_CODE_INVALID_SENDER             AlertDeliveryOutcome_Code = 17
+	AlertDeliveryOutcome_CODE_RECIPIENTS_REFUSED         AlertDeliveryOutcome_Code = 18
+	AlertDeliveryOutcome_CODE_SOME_RECIPIENTS_REFUSED    AlertDeliveryOutcome_Code = 19
+	AlertDeliveryOutcome_CODE_CONNECTION_MISSING         AlertDeliveryOutcome_Code = 20
+	AlertDeliveryOutcome_CODE_CONNECTION_UNUSABLE        AlertDeliveryOutcome_Code = 21
+	AlertDeliveryOutcome_CODE_INVALID_URL                AlertDeliveryOutcome_Code = 22
+	AlertDeliveryOutcome_CODE_UNSUPPORTED_CHANNEL        AlertDeliveryOutcome_Code = 23
+	AlertDeliveryOutcome_CODE_MESSAGE_UNWRITABLE         AlertDeliveryOutcome_Code = 24
+	AlertDeliveryOutcome_CODE_RECEIVER_REPLY             AlertDeliveryOutcome_Code = 25
+	AlertDeliveryOutcome_CODE_REPLY_TOO_LARGE            AlertDeliveryOutcome_Code = 26
+	AlertDeliveryOutcome_CODE_UNDELIVERED                AlertDeliveryOutcome_Code = 27
+)
+
+// Enum value maps for AlertDeliveryOutcome_Code.
+var (
+	AlertDeliveryOutcome_Code_name = map[int32]string{
+		0:  "CODE_UNSPECIFIED",
+		1:  "CODE_SENT",
+		2:  "CODE_PENDING",
+		3:  "CODE_RESOLVED_BEFORE_SEND",
+		4:  "CODE_CHANNEL_REMOVED",
+		5:  "CODE_UNREACHABLE",
+		6:  "CODE_RECEIVER_REFUSED",
+		7:  "CODE_SIGN_IN_REFUSED",
+		8:  "CODE_TIMED_OUT",
+		9:  "CODE_GAVE_UP",
+		10: "CODE_RATE_LIMITED",
+		11: "CODE_ADDRESS_BLOCKED",
+		12: "CODE_TLS_CERTIFICATE_INVALID",
+		13: "CODE_STARTTLS_UNAVAILABLE",
+		14: "CODE_SIGN_IN_REQUIRES_TLS",
+		15: "CODE_SIGN_IN_UNAVAILABLE",
+		16: "CODE_SIGN_IN_METHOD_UNSUPPORTED",
+		17: "CODE_INVALID_SENDER",
+		18: "CODE_RECIPIENTS_REFUSED",
+		19: "CODE_SOME_RECIPIENTS_REFUSED",
+		20: "CODE_CONNECTION_MISSING",
+		21: "CODE_CONNECTION_UNUSABLE",
+		22: "CODE_INVALID_URL",
+		23: "CODE_UNSUPPORTED_CHANNEL",
+		24: "CODE_MESSAGE_UNWRITABLE",
+		25: "CODE_RECEIVER_REPLY",
+		26: "CODE_REPLY_TOO_LARGE",
+		27: "CODE_UNDELIVERED",
+	}
+	AlertDeliveryOutcome_Code_value = map[string]int32{
+		"CODE_UNSPECIFIED":                0,
+		"CODE_SENT":                       1,
+		"CODE_PENDING":                    2,
+		"CODE_RESOLVED_BEFORE_SEND":       3,
+		"CODE_CHANNEL_REMOVED":            4,
+		"CODE_UNREACHABLE":                5,
+		"CODE_RECEIVER_REFUSED":           6,
+		"CODE_SIGN_IN_REFUSED":            7,
+		"CODE_TIMED_OUT":                  8,
+		"CODE_GAVE_UP":                    9,
+		"CODE_RATE_LIMITED":               10,
+		"CODE_ADDRESS_BLOCKED":            11,
+		"CODE_TLS_CERTIFICATE_INVALID":    12,
+		"CODE_STARTTLS_UNAVAILABLE":       13,
+		"CODE_SIGN_IN_REQUIRES_TLS":       14,
+		"CODE_SIGN_IN_UNAVAILABLE":        15,
+		"CODE_SIGN_IN_METHOD_UNSUPPORTED": 16,
+		"CODE_INVALID_SENDER":             17,
+		"CODE_RECIPIENTS_REFUSED":         18,
+		"CODE_SOME_RECIPIENTS_REFUSED":    19,
+		"CODE_CONNECTION_MISSING":         20,
+		"CODE_CONNECTION_UNUSABLE":        21,
+		"CODE_INVALID_URL":                22,
+		"CODE_UNSUPPORTED_CHANNEL":        23,
+		"CODE_MESSAGE_UNWRITABLE":         24,
+		"CODE_RECEIVER_REPLY":             25,
+		"CODE_REPLY_TOO_LARGE":            26,
+		"CODE_UNDELIVERED":                27,
+	}
+)
+
+func (x AlertDeliveryOutcome_Code) Enum() *AlertDeliveryOutcome_Code {
+	p := new(AlertDeliveryOutcome_Code)
+	*p = x
+	return p
+}
+
+func (x AlertDeliveryOutcome_Code) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AlertDeliveryOutcome_Code) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_alert_proto_enumTypes[5].Descriptor()
+}
+
+func (AlertDeliveryOutcome_Code) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_alert_proto_enumTypes[5]
+}
+
+func (x AlertDeliveryOutcome_Code) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AlertDeliveryOutcome_Code.Descriptor instead.
+func (AlertDeliveryOutcome_Code) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{22, 0}
+}
+
+// Reason identifies a connection problem, an address restriction or an outbox wait.
+type AlertDeliveryOutcome_Reason int32
+
+const (
+	AlertDeliveryOutcome_REASON_UNSPECIFIED            AlertDeliveryOutcome_Reason = 0
+	AlertDeliveryOutcome_REASON_CONNECTION_NOT_MAIL    AlertDeliveryOutcome_Reason = 1
+	AlertDeliveryOutcome_REASON_MAIL_TRANSPORT         AlertDeliveryOutcome_Reason = 2
+	AlertDeliveryOutcome_REASON_CONNECTION_SHARED      AlertDeliveryOutcome_Reason = 3
+	AlertDeliveryOutcome_REASON_CONNECTION_USED_BY_APP AlertDeliveryOutcome_Reason = 4
+	AlertDeliveryOutcome_REASON_APP_HOLDS_PASSWORD     AlertDeliveryOutcome_Reason = 5
+	AlertDeliveryOutcome_REASON_CONNECTION_UNREADABLE  AlertDeliveryOutcome_Reason = 6
+	AlertDeliveryOutcome_REASON_CHANNEL_UNREADABLE     AlertDeliveryOutcome_Reason = 7
+	AlertDeliveryOutcome_REASON_ADDRESS_METADATA       AlertDeliveryOutcome_Reason = 8
+	AlertDeliveryOutcome_REASON_ADDRESS_LINK_LOCAL     AlertDeliveryOutcome_Reason = 9
+	AlertDeliveryOutcome_REASON_ADDRESS_MULTICAST      AlertDeliveryOutcome_Reason = 10
+	AlertDeliveryOutcome_REASON_ADDRESS_UNSPECIFIED    AlertDeliveryOutcome_Reason = 11
+	AlertDeliveryOutcome_REASON_ADDRESS_BROADCAST      AlertDeliveryOutcome_Reason = 12
+	AlertDeliveryOutcome_REASON_ADDRESS_RESERVED       AlertDeliveryOutcome_Reason = 13
+	AlertDeliveryOutcome_REASON_ADDRESS_THIS_SERVER    AlertDeliveryOutcome_Reason = 14
+	AlertDeliveryOutcome_REASON_ADDRESS_PRIVATE        AlertDeliveryOutcome_Reason = 15
+	AlertDeliveryOutcome_REASON_ADDRESS_REQUIRES_TLS   AlertDeliveryOutcome_Reason = 16
+	AlertDeliveryOutcome_REASON_ADDRESS_FLEET_NETWORK  AlertDeliveryOutcome_Reason = 17
+	AlertDeliveryOutcome_REASON_WAIT_RATE_LIMIT        AlertDeliveryOutcome_Reason = 18
+	AlertDeliveryOutcome_REASON_WAIT_CHANNEL_BUSY      AlertDeliveryOutcome_Reason = 19
+)
+
+// Enum value maps for AlertDeliveryOutcome_Reason.
+var (
+	AlertDeliveryOutcome_Reason_name = map[int32]string{
+		0:  "REASON_UNSPECIFIED",
+		1:  "REASON_CONNECTION_NOT_MAIL",
+		2:  "REASON_MAIL_TRANSPORT",
+		3:  "REASON_CONNECTION_SHARED",
+		4:  "REASON_CONNECTION_USED_BY_APP",
+		5:  "REASON_APP_HOLDS_PASSWORD",
+		6:  "REASON_CONNECTION_UNREADABLE",
+		7:  "REASON_CHANNEL_UNREADABLE",
+		8:  "REASON_ADDRESS_METADATA",
+		9:  "REASON_ADDRESS_LINK_LOCAL",
+		10: "REASON_ADDRESS_MULTICAST",
+		11: "REASON_ADDRESS_UNSPECIFIED",
+		12: "REASON_ADDRESS_BROADCAST",
+		13: "REASON_ADDRESS_RESERVED",
+		14: "REASON_ADDRESS_THIS_SERVER",
+		15: "REASON_ADDRESS_PRIVATE",
+		16: "REASON_ADDRESS_REQUIRES_TLS",
+		17: "REASON_ADDRESS_FLEET_NETWORK",
+		18: "REASON_WAIT_RATE_LIMIT",
+		19: "REASON_WAIT_CHANNEL_BUSY",
+	}
+	AlertDeliveryOutcome_Reason_value = map[string]int32{
+		"REASON_UNSPECIFIED":            0,
+		"REASON_CONNECTION_NOT_MAIL":    1,
+		"REASON_MAIL_TRANSPORT":         2,
+		"REASON_CONNECTION_SHARED":      3,
+		"REASON_CONNECTION_USED_BY_APP": 4,
+		"REASON_APP_HOLDS_PASSWORD":     5,
+		"REASON_CONNECTION_UNREADABLE":  6,
+		"REASON_CHANNEL_UNREADABLE":     7,
+		"REASON_ADDRESS_METADATA":       8,
+		"REASON_ADDRESS_LINK_LOCAL":     9,
+		"REASON_ADDRESS_MULTICAST":      10,
+		"REASON_ADDRESS_UNSPECIFIED":    11,
+		"REASON_ADDRESS_BROADCAST":      12,
+		"REASON_ADDRESS_RESERVED":       13,
+		"REASON_ADDRESS_THIS_SERVER":    14,
+		"REASON_ADDRESS_PRIVATE":        15,
+		"REASON_ADDRESS_REQUIRES_TLS":   16,
+		"REASON_ADDRESS_FLEET_NETWORK":  17,
+		"REASON_WAIT_RATE_LIMIT":        18,
+		"REASON_WAIT_CHANNEL_BUSY":      19,
+	}
+)
+
+func (x AlertDeliveryOutcome_Reason) Enum() *AlertDeliveryOutcome_Reason {
+	p := new(AlertDeliveryOutcome_Reason)
+	*p = x
+	return p
+}
+
+func (x AlertDeliveryOutcome_Reason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AlertDeliveryOutcome_Reason) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_v1_alert_proto_enumTypes[6].Descriptor()
+}
+
+func (AlertDeliveryOutcome_Reason) Type() protoreflect.EnumType {
+	return &file_dockwell_v1_alert_proto_enumTypes[6]
+}
+
+func (x AlertDeliveryOutcome_Reason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AlertDeliveryOutcome_Reason.Descriptor instead.
+func (AlertDeliveryOutcome_Reason) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{22, 1}
+}
+
 // Alert is one rule holding for one thing, such as a server's disk, from when
 // it fired until it resolved.
 type Alert struct {
@@ -2065,7 +2291,9 @@ type AlertDelivery struct {
 	// The alert it was for, "alt_…", in a list asked for one alert. One message
 	// can carry several of a rule's alerts, so the newest messages to every
 	// channel leave it empty.
-	AlertId       string `protobuf:"bytes,6,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	AlertId string `protobuf:"bytes,6,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	// How the delivery went, for clients to word in the reader's language.
+	Outcome       *AlertDeliveryOutcome `protobuf:"bytes,7,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2142,6 +2370,130 @@ func (x *AlertDelivery) GetAlertId() string {
 	return ""
 }
 
+func (x *AlertDelivery) GetOutcome() *AlertDeliveryOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return nil
+}
+
+// AlertDeliveryOutcome describes a delivery with its data and any receiver reply.
+type AlertDeliveryOutcome struct {
+	state protoimpl.MessageState    `protogen:"open.v1"`
+	Code  AlertDeliveryOutcome_Code `protobuf:"varint,1,opt,name=code,proto3,enum=dockwell.v1.AlertDeliveryOutcome_Code" json:"code,omitempty"`
+	// The HTTP or SMTP status, where one was received.
+	Status uint32 `protobuf:"varint,2,opt,name=status,proto3" json:"status,omitempty"`
+	// The mail connection's name, when it helps resolve a failure.
+	Connection string `protobuf:"bytes,3,opt,name=connection,proto3" json:"connection,omitempty"`
+	// A safe excerpt of the receiver's own reply, displayed separately.
+	ReceiverDetail string `protobuf:"bytes,4,opt,name=receiver_detail,json=receiverDetail,proto3" json:"receiver_detail,omitempty"`
+	// Attempts recorded for this delivery. Zero when the count is unavailable.
+	Attempts uint32 `protobuf:"varint,5,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	// For a pending delivery or when Dockwell gave up, the outcome of its last attempt.
+	LastAttempt *AlertDeliveryOutcome       `protobuf:"bytes,6,opt,name=last_attempt,json=lastAttempt,proto3" json:"last_attempt,omitempty"`
+	Reason      AlertDeliveryOutcome_Reason `protobuf:"varint,7,opt,name=reason,proto3,enum=dockwell.v1.AlertDeliveryOutcome_Reason" json:"reason,omitempty"`
+	// The pending delivery's next scheduled attempt, when the time is still ahead
+	// and the outbox isn't waiting for the channel.
+	RetryAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"`
+	// An older line whose source can't reliably be determined.
+	RecordedDetail string `protobuf:"bytes,9,opt,name=recorded_detail,json=recordedDetail,proto3" json:"recorded_detail,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *AlertDeliveryOutcome) Reset() {
+	*x = AlertDeliveryOutcome{}
+	mi := &file_dockwell_v1_alert_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AlertDeliveryOutcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AlertDeliveryOutcome) ProtoMessage() {}
+
+func (x *AlertDeliveryOutcome) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_alert_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AlertDeliveryOutcome.ProtoReflect.Descriptor instead.
+func (*AlertDeliveryOutcome) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *AlertDeliveryOutcome) GetCode() AlertDeliveryOutcome_Code {
+	if x != nil {
+		return x.Code
+	}
+	return AlertDeliveryOutcome_CODE_UNSPECIFIED
+}
+
+func (x *AlertDeliveryOutcome) GetStatus() uint32 {
+	if x != nil {
+		return x.Status
+	}
+	return 0
+}
+
+func (x *AlertDeliveryOutcome) GetConnection() string {
+	if x != nil {
+		return x.Connection
+	}
+	return ""
+}
+
+func (x *AlertDeliveryOutcome) GetReceiverDetail() string {
+	if x != nil {
+		return x.ReceiverDetail
+	}
+	return ""
+}
+
+func (x *AlertDeliveryOutcome) GetAttempts() uint32 {
+	if x != nil {
+		return x.Attempts
+	}
+	return 0
+}
+
+func (x *AlertDeliveryOutcome) GetLastAttempt() *AlertDeliveryOutcome {
+	if x != nil {
+		return x.LastAttempt
+	}
+	return nil
+}
+
+func (x *AlertDeliveryOutcome) GetReason() AlertDeliveryOutcome_Reason {
+	if x != nil {
+		return x.Reason
+	}
+	return AlertDeliveryOutcome_REASON_UNSPECIFIED
+}
+
+func (x *AlertDeliveryOutcome) GetRetryAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RetryAt
+	}
+	return nil
+}
+
+func (x *AlertDeliveryOutcome) GetRecordedDetail() string {
+	if x != nil {
+		return x.RecordedDetail
+	}
+	return ""
+}
+
 // AlertChannelInfo is a channel, with nothing that signs in to it.
 type AlertChannelInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2167,7 +2519,7 @@ type AlertChannelInfo struct {
 
 func (x *AlertChannelInfo) Reset() {
 	*x = AlertChannelInfo{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[22]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2179,7 +2531,7 @@ func (x *AlertChannelInfo) String() string {
 func (*AlertChannelInfo) ProtoMessage() {}
 
 func (x *AlertChannelInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[22]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2192,7 +2544,7 @@ func (x *AlertChannelInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertChannelInfo.ProtoReflect.Descriptor instead.
 func (*AlertChannelInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AlertChannelInfo) GetId() string {
@@ -2260,7 +2612,7 @@ type ListAlertChannelsRequest struct {
 
 func (x *ListAlertChannelsRequest) Reset() {
 	*x = ListAlertChannelsRequest{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[23]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2272,7 +2624,7 @@ func (x *ListAlertChannelsRequest) String() string {
 func (*ListAlertChannelsRequest) ProtoMessage() {}
 
 func (x *ListAlertChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[23]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2285,7 +2637,7 @@ func (x *ListAlertChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertChannelsRequest.ProtoReflect.Descriptor instead.
 func (*ListAlertChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{23}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{24}
 }
 
 // ListAlertChannelsResponse lists the channels, by name.
@@ -2298,7 +2650,7 @@ type ListAlertChannelsResponse struct {
 
 func (x *ListAlertChannelsResponse) Reset() {
 	*x = ListAlertChannelsResponse{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[24]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2310,7 +2662,7 @@ func (x *ListAlertChannelsResponse) String() string {
 func (*ListAlertChannelsResponse) ProtoMessage() {}
 
 func (x *ListAlertChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[24]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2323,7 +2675,7 @@ func (x *ListAlertChannelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertChannelsResponse.ProtoReflect.Descriptor instead.
 func (*ListAlertChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{24}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListAlertChannelsResponse) GetChannels() []*AlertChannelInfo {
@@ -2347,7 +2699,7 @@ type ListAlertDeliveriesRequest struct {
 
 func (x *ListAlertDeliveriesRequest) Reset() {
 	*x = ListAlertDeliveriesRequest{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[25]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2359,7 +2711,7 @@ func (x *ListAlertDeliveriesRequest) String() string {
 func (*ListAlertDeliveriesRequest) ProtoMessage() {}
 
 func (x *ListAlertDeliveriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[25]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2372,7 +2724,7 @@ func (x *ListAlertDeliveriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertDeliveriesRequest.ProtoReflect.Descriptor instead.
 func (*ListAlertDeliveriesRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{25}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListAlertDeliveriesRequest) GetPageSize() int32 {
@@ -2399,7 +2751,7 @@ type ListAlertDeliveriesResponse struct {
 
 func (x *ListAlertDeliveriesResponse) Reset() {
 	*x = ListAlertDeliveriesResponse{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[26]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2411,7 +2763,7 @@ func (x *ListAlertDeliveriesResponse) String() string {
 func (*ListAlertDeliveriesResponse) ProtoMessage() {}
 
 func (x *ListAlertDeliveriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[26]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2424,7 +2776,7 @@ func (x *ListAlertDeliveriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertDeliveriesResponse.ProtoReflect.Descriptor instead.
 func (*ListAlertDeliveriesResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{26}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListAlertDeliveriesResponse) GetDeliveries() []*AlertDelivery {
@@ -2448,7 +2800,7 @@ type TestAlertChannelRequest struct {
 
 func (x *TestAlertChannelRequest) Reset() {
 	*x = TestAlertChannelRequest{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[27]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2460,7 +2812,7 @@ func (x *TestAlertChannelRequest) String() string {
 func (*TestAlertChannelRequest) ProtoMessage() {}
 
 func (x *TestAlertChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[27]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2473,7 +2825,7 @@ func (x *TestAlertChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestAlertChannelRequest.ProtoReflect.Descriptor instead.
 func (*TestAlertChannelRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{27}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TestAlertChannelRequest) GetName() string {
@@ -2501,7 +2853,7 @@ type RunAlertCheckRequest struct {
 
 func (x *RunAlertCheckRequest) Reset() {
 	*x = RunAlertCheckRequest{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[28]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2513,7 +2865,7 @@ func (x *RunAlertCheckRequest) String() string {
 func (*RunAlertCheckRequest) ProtoMessage() {}
 
 func (x *RunAlertCheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[28]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2526,7 +2878,7 @@ func (x *RunAlertCheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunAlertCheckRequest.ProtoReflect.Descriptor instead.
 func (*RunAlertCheckRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RunAlertCheckRequest) GetName() string {
@@ -2547,7 +2899,7 @@ type RunAlertCheckResponse struct {
 
 func (x *RunAlertCheckResponse) Reset() {
 	*x = RunAlertCheckResponse{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[29]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2559,7 +2911,7 @@ func (x *RunAlertCheckResponse) String() string {
 func (*RunAlertCheckResponse) ProtoMessage() {}
 
 func (x *RunAlertCheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[29]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2572,7 +2924,7 @@ func (x *RunAlertCheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunAlertCheckResponse.ProtoReflect.Descriptor instead.
 func (*RunAlertCheckResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RunAlertCheckResponse) GetCheck() *AlertCheckInfo {
@@ -2592,7 +2944,7 @@ type TestAlertChannelResponse struct {
 
 func (x *TestAlertChannelResponse) Reset() {
 	*x = TestAlertChannelResponse{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[30]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2604,7 +2956,7 @@ func (x *TestAlertChannelResponse) String() string {
 func (*TestAlertChannelResponse) ProtoMessage() {}
 
 func (x *TestAlertChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[30]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2617,7 +2969,7 @@ func (x *TestAlertChannelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestAlertChannelResponse.ProtoReflect.Descriptor instead.
 func (*TestAlertChannelResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{30}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *TestAlertChannelResponse) GetDelivery() *AlertDelivery {
@@ -2646,7 +2998,7 @@ type AlertMute struct {
 
 func (x *AlertMute) Reset() {
 	*x = AlertMute{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[31]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2658,7 +3010,7 @@ func (x *AlertMute) String() string {
 func (*AlertMute) ProtoMessage() {}
 
 func (x *AlertMute) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[31]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2671,7 +3023,7 @@ func (x *AlertMute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertMute.ProtoReflect.Descriptor instead.
 func (*AlertMute) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{31}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AlertMute) GetRule() string {
@@ -2725,7 +3077,7 @@ type ListAlertMutesRequest struct {
 
 func (x *ListAlertMutesRequest) Reset() {
 	*x = ListAlertMutesRequest{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[32]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2737,7 +3089,7 @@ func (x *ListAlertMutesRequest) String() string {
 func (*ListAlertMutesRequest) ProtoMessage() {}
 
 func (x *ListAlertMutesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[32]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2750,7 +3102,7 @@ func (x *ListAlertMutesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertMutesRequest.ProtoReflect.Descriptor instead.
 func (*ListAlertMutesRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{32}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{33}
 }
 
 // ListAlertMutesResponse lists them.
@@ -2763,7 +3115,7 @@ type ListAlertMutesResponse struct {
 
 func (x *ListAlertMutesResponse) Reset() {
 	*x = ListAlertMutesResponse{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[33]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2775,7 +3127,7 @@ func (x *ListAlertMutesResponse) String() string {
 func (*ListAlertMutesResponse) ProtoMessage() {}
 
 func (x *ListAlertMutesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[33]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2788,7 +3140,7 @@ func (x *ListAlertMutesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertMutesResponse.ProtoReflect.Descriptor instead.
 func (*ListAlertMutesResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{33}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListAlertMutesResponse) GetMutes() []*AlertMute {
@@ -2815,7 +3167,7 @@ type MuteAlertsRequest struct {
 
 func (x *MuteAlertsRequest) Reset() {
 	*x = MuteAlertsRequest{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[34]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2827,7 +3179,7 @@ func (x *MuteAlertsRequest) String() string {
 func (*MuteAlertsRequest) ProtoMessage() {}
 
 func (x *MuteAlertsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[34]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2840,7 +3192,7 @@ func (x *MuteAlertsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MuteAlertsRequest.ProtoReflect.Descriptor instead.
 func (*MuteAlertsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{34}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *MuteAlertsRequest) GetRule() string {
@@ -2881,7 +3233,7 @@ type MuteAlertsResponse struct {
 
 func (x *MuteAlertsResponse) Reset() {
 	*x = MuteAlertsResponse{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[35]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2893,7 +3245,7 @@ func (x *MuteAlertsResponse) String() string {
 func (*MuteAlertsResponse) ProtoMessage() {}
 
 func (x *MuteAlertsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[35]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2906,7 +3258,7 @@ func (x *MuteAlertsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MuteAlertsResponse.ProtoReflect.Descriptor instead.
 func (*MuteAlertsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{35}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *MuteAlertsResponse) GetMute() *AlertMute {
@@ -2929,7 +3281,7 @@ type UnmuteAlertsRequest struct {
 
 func (x *UnmuteAlertsRequest) Reset() {
 	*x = UnmuteAlertsRequest{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[36]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2941,7 +3293,7 @@ func (x *UnmuteAlertsRequest) String() string {
 func (*UnmuteAlertsRequest) ProtoMessage() {}
 
 func (x *UnmuteAlertsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[36]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2954,7 +3306,7 @@ func (x *UnmuteAlertsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnmuteAlertsRequest.ProtoReflect.Descriptor instead.
 func (*UnmuteAlertsRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{36}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *UnmuteAlertsRequest) GetRule() string {
@@ -2980,7 +3332,7 @@ type UnmuteAlertsResponse struct {
 
 func (x *UnmuteAlertsResponse) Reset() {
 	*x = UnmuteAlertsResponse{}
-	mi := &file_dockwell_v1_alert_proto_msgTypes[37]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2992,7 +3344,7 @@ func (x *UnmuteAlertsResponse) String() string {
 func (*UnmuteAlertsResponse) ProtoMessage() {}
 
 func (x *UnmuteAlertsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_alert_proto_msgTypes[37]
+	mi := &file_dockwell_v1_alert_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3005,7 +3357,7 @@ func (x *UnmuteAlertsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnmuteAlertsResponse.ProtoReflect.Descriptor instead.
 func (*UnmuteAlertsResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{37}
+	return file_dockwell_v1_alert_proto_rawDescGZIP(), []int{38}
 }
 
 var File_dockwell_v1_alert_proto protoreflect.FileDescriptor
@@ -3154,14 +3506,79 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x06checks\x18\x01 \x03(\v2\x1b.dockwell.v1.AlertCheckInfoR\x06checks\"\x17\n" +
 	"\x15ListAlertRulesRequest\"J\n" +
 	"\x16ListAlertRulesResponse\x120\n" +
-	"\x05rules\x18\x01 \x03(\v2\x1a.dockwell.v1.AlertRuleInfoR\x05rules\"\xae\x01\n" +
+	"\x05rules\x18\x01 \x03(\v2\x1a.dockwell.v1.AlertRuleInfoR\x05rules\"\xeb\x01\n" +
 	"\rAlertDelivery\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x12\n" +
 	"\x04said\x18\x03 \x01(\tR\x04said\x12\x14\n" +
 	"\x05about\x18\x04 \x01(\tR\x05about\x12\x18\n" +
 	"\achannel\x18\x05 \x01(\tR\achannel\x12\x19\n" +
-	"\balert_id\x18\x06 \x01(\tR\aalertId\"\x84\x02\n" +
+	"\balert_id\x18\x06 \x01(\tR\aalertId\x12;\n" +
+	"\aoutcome\x18\a \x01(\v2!.dockwell.v1.AlertDeliveryOutcomeR\aoutcome\"\x8f\x0e\n" +
+	"\x14AlertDeliveryOutcome\x12:\n" +
+	"\x04code\x18\x01 \x01(\x0e2&.dockwell.v1.AlertDeliveryOutcome.CodeR\x04code\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\rR\x06status\x12\x1e\n" +
+	"\n" +
+	"connection\x18\x03 \x01(\tR\n" +
+	"connection\x12'\n" +
+	"\x0freceiver_detail\x18\x04 \x01(\tR\x0ereceiverDetail\x12\x1a\n" +
+	"\battempts\x18\x05 \x01(\rR\battempts\x12D\n" +
+	"\flast_attempt\x18\x06 \x01(\v2!.dockwell.v1.AlertDeliveryOutcomeR\vlastAttempt\x12@\n" +
+	"\x06reason\x18\a \x01(\x0e2(.dockwell.v1.AlertDeliveryOutcome.ReasonR\x06reason\x125\n" +
+	"\bretry_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\aretryAt\x12'\n" +
+	"\x0frecorded_detail\x18\t \x01(\tR\x0erecordedDetail\"\xe8\x05\n" +
+	"\x04Code\x12\x14\n" +
+	"\x10CODE_UNSPECIFIED\x10\x00\x12\r\n" +
+	"\tCODE_SENT\x10\x01\x12\x10\n" +
+	"\fCODE_PENDING\x10\x02\x12\x1d\n" +
+	"\x19CODE_RESOLVED_BEFORE_SEND\x10\x03\x12\x18\n" +
+	"\x14CODE_CHANNEL_REMOVED\x10\x04\x12\x14\n" +
+	"\x10CODE_UNREACHABLE\x10\x05\x12\x19\n" +
+	"\x15CODE_RECEIVER_REFUSED\x10\x06\x12\x18\n" +
+	"\x14CODE_SIGN_IN_REFUSED\x10\a\x12\x12\n" +
+	"\x0eCODE_TIMED_OUT\x10\b\x12\x10\n" +
+	"\fCODE_GAVE_UP\x10\t\x12\x15\n" +
+	"\x11CODE_RATE_LIMITED\x10\n" +
+	"\x12\x18\n" +
+	"\x14CODE_ADDRESS_BLOCKED\x10\v\x12 \n" +
+	"\x1cCODE_TLS_CERTIFICATE_INVALID\x10\f\x12\x1d\n" +
+	"\x19CODE_STARTTLS_UNAVAILABLE\x10\r\x12\x1d\n" +
+	"\x19CODE_SIGN_IN_REQUIRES_TLS\x10\x0e\x12\x1c\n" +
+	"\x18CODE_SIGN_IN_UNAVAILABLE\x10\x0f\x12#\n" +
+	"\x1fCODE_SIGN_IN_METHOD_UNSUPPORTED\x10\x10\x12\x17\n" +
+	"\x13CODE_INVALID_SENDER\x10\x11\x12\x1b\n" +
+	"\x17CODE_RECIPIENTS_REFUSED\x10\x12\x12 \n" +
+	"\x1cCODE_SOME_RECIPIENTS_REFUSED\x10\x13\x12\x1b\n" +
+	"\x17CODE_CONNECTION_MISSING\x10\x14\x12\x1c\n" +
+	"\x18CODE_CONNECTION_UNUSABLE\x10\x15\x12\x14\n" +
+	"\x10CODE_INVALID_URL\x10\x16\x12\x1c\n" +
+	"\x18CODE_UNSUPPORTED_CHANNEL\x10\x17\x12\x1b\n" +
+	"\x17CODE_MESSAGE_UNWRITABLE\x10\x18\x12\x17\n" +
+	"\x13CODE_RECEIVER_REPLY\x10\x19\x12\x18\n" +
+	"\x14CODE_REPLY_TOO_LARGE\x10\x1a\x12\x14\n" +
+	"\x10CODE_UNDELIVERED\x10\x1b\"\xea\x04\n" +
+	"\x06Reason\x12\x16\n" +
+	"\x12REASON_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aREASON_CONNECTION_NOT_MAIL\x10\x01\x12\x19\n" +
+	"\x15REASON_MAIL_TRANSPORT\x10\x02\x12\x1c\n" +
+	"\x18REASON_CONNECTION_SHARED\x10\x03\x12!\n" +
+	"\x1dREASON_CONNECTION_USED_BY_APP\x10\x04\x12\x1d\n" +
+	"\x19REASON_APP_HOLDS_PASSWORD\x10\x05\x12 \n" +
+	"\x1cREASON_CONNECTION_UNREADABLE\x10\x06\x12\x1d\n" +
+	"\x19REASON_CHANNEL_UNREADABLE\x10\a\x12\x1b\n" +
+	"\x17REASON_ADDRESS_METADATA\x10\b\x12\x1d\n" +
+	"\x19REASON_ADDRESS_LINK_LOCAL\x10\t\x12\x1c\n" +
+	"\x18REASON_ADDRESS_MULTICAST\x10\n" +
+	"\x12\x1e\n" +
+	"\x1aREASON_ADDRESS_UNSPECIFIED\x10\v\x12\x1c\n" +
+	"\x18REASON_ADDRESS_BROADCAST\x10\f\x12\x1b\n" +
+	"\x17REASON_ADDRESS_RESERVED\x10\r\x12\x1e\n" +
+	"\x1aREASON_ADDRESS_THIS_SERVER\x10\x0e\x12\x1a\n" +
+	"\x16REASON_ADDRESS_PRIVATE\x10\x0f\x12\x1f\n" +
+	"\x1bREASON_ADDRESS_REQUIRES_TLS\x10\x10\x12 \n" +
+	"\x1cREASON_ADDRESS_FLEET_NETWORK\x10\x11\x12\x1a\n" +
+	"\x16REASON_WAIT_RATE_LIMIT\x10\x12\x12\x1c\n" +
+	"\x18REASON_WAIT_CHANNEL_BUSY\x10\x13\"\x84\x02\n" +
 	"\x10AlertChannelInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3291,153 +3708,161 @@ func file_dockwell_v1_alert_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_alert_proto_rawDescData
 }
 
-var file_dockwell_v1_alert_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_dockwell_v1_alert_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_dockwell_v1_alert_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_dockwell_v1_alert_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_dockwell_v1_alert_proto_goTypes = []any{
 	(AlertState)(0),                     // 0: dockwell.v1.AlertState
 	(IncidentSuspectReason)(0),          // 1: dockwell.v1.IncidentSuspectReason
 	(IncidentMetricKind)(0),             // 2: dockwell.v1.IncidentMetricKind
 	(IncidentLogState)(0),               // 3: dockwell.v1.IncidentLogState
 	(AlertCheckState)(0),                // 4: dockwell.v1.AlertCheckState
-	(*Alert)(nil),                       // 5: dockwell.v1.Alert
-	(*AcknowledgeAlertRequest)(nil),     // 6: dockwell.v1.AcknowledgeAlertRequest
-	(*AcknowledgeAlertResponse)(nil),    // 7: dockwell.v1.AcknowledgeAlertResponse
-	(*UnacknowledgeAlertRequest)(nil),   // 8: dockwell.v1.UnacknowledgeAlertRequest
-	(*UnacknowledgeAlertResponse)(nil),  // 9: dockwell.v1.UnacknowledgeAlertResponse
-	(*ListAlertsRequest)(nil),           // 10: dockwell.v1.ListAlertsRequest
-	(*ListAlertsResponse)(nil),          // 11: dockwell.v1.ListAlertsResponse
-	(*GetAlertIncidentRequest)(nil),     // 12: dockwell.v1.GetAlertIncidentRequest
-	(*GetAlertIncidentResponse)(nil),    // 13: dockwell.v1.GetAlertIncidentResponse
-	(*IncidentChange)(nil),              // 14: dockwell.v1.IncidentChange
-	(*IncidentSuspect)(nil),             // 15: dockwell.v1.IncidentSuspect
-	(*IncidentMetric)(nil),              // 16: dockwell.v1.IncidentMetric
-	(*IncidentMetricPoint)(nil),         // 17: dockwell.v1.IncidentMetricPoint
-	(*IncidentLog)(nil),                 // 18: dockwell.v1.IncidentLog
-	(*AlertRuleInfo)(nil),               // 19: dockwell.v1.AlertRuleInfo
-	(*AlertCheckInfo)(nil),              // 20: dockwell.v1.AlertCheckInfo
-	(*AlertCheckRun)(nil),               // 21: dockwell.v1.AlertCheckRun
-	(*ListAlertChecksRequest)(nil),      // 22: dockwell.v1.ListAlertChecksRequest
-	(*ListAlertChecksResponse)(nil),     // 23: dockwell.v1.ListAlertChecksResponse
-	(*ListAlertRulesRequest)(nil),       // 24: dockwell.v1.ListAlertRulesRequest
-	(*ListAlertRulesResponse)(nil),      // 25: dockwell.v1.ListAlertRulesResponse
-	(*AlertDelivery)(nil),               // 26: dockwell.v1.AlertDelivery
-	(*AlertChannelInfo)(nil),            // 27: dockwell.v1.AlertChannelInfo
-	(*ListAlertChannelsRequest)(nil),    // 28: dockwell.v1.ListAlertChannelsRequest
-	(*ListAlertChannelsResponse)(nil),   // 29: dockwell.v1.ListAlertChannelsResponse
-	(*ListAlertDeliveriesRequest)(nil),  // 30: dockwell.v1.ListAlertDeliveriesRequest
-	(*ListAlertDeliveriesResponse)(nil), // 31: dockwell.v1.ListAlertDeliveriesResponse
-	(*TestAlertChannelRequest)(nil),     // 32: dockwell.v1.TestAlertChannelRequest
-	(*RunAlertCheckRequest)(nil),        // 33: dockwell.v1.RunAlertCheckRequest
-	(*RunAlertCheckResponse)(nil),       // 34: dockwell.v1.RunAlertCheckResponse
-	(*TestAlertChannelResponse)(nil),    // 35: dockwell.v1.TestAlertChannelResponse
-	(*AlertMute)(nil),                   // 36: dockwell.v1.AlertMute
-	(*ListAlertMutesRequest)(nil),       // 37: dockwell.v1.ListAlertMutesRequest
-	(*ListAlertMutesResponse)(nil),      // 38: dockwell.v1.ListAlertMutesResponse
-	(*MuteAlertsRequest)(nil),           // 39: dockwell.v1.MuteAlertsRequest
-	(*MuteAlertsResponse)(nil),          // 40: dockwell.v1.MuteAlertsResponse
-	(*UnmuteAlertsRequest)(nil),         // 41: dockwell.v1.UnmuteAlertsRequest
-	(*UnmuteAlertsResponse)(nil),        // 42: dockwell.v1.UnmuteAlertsResponse
-	(v1alpha1.AlertRule_Condition)(0),   // 43: dockwell.resource.v1alpha1.AlertRule.Condition
-	(v1alpha1.AlertRule_Severity)(0),    // 44: dockwell.resource.v1alpha1.AlertRule.Severity
-	(*timestamppb.Timestamp)(nil),       // 45: google.protobuf.Timestamp
-	(*Actor)(nil),                       // 46: dockwell.v1.Actor
-	(*durationpb.Duration)(nil),         // 47: google.protobuf.Duration
-	(*ChangeSummary)(nil),               // 48: dockwell.v1.ChangeSummary
-	(*Event)(nil),                       // 49: dockwell.v1.Event
-	(*LogLine)(nil),                     // 50: dockwell.v1.LogLine
-	(*v1alpha1.AlertRule)(nil),          // 51: dockwell.resource.v1alpha1.AlertRule
-	(*v1alpha1.AlertCheck)(nil),         // 52: dockwell.resource.v1alpha1.AlertCheck
-	(*v1alpha1.AlertChannel)(nil),       // 53: dockwell.resource.v1alpha1.AlertChannel
+	(AlertDeliveryOutcome_Code)(0),      // 5: dockwell.v1.AlertDeliveryOutcome.Code
+	(AlertDeliveryOutcome_Reason)(0),    // 6: dockwell.v1.AlertDeliveryOutcome.Reason
+	(*Alert)(nil),                       // 7: dockwell.v1.Alert
+	(*AcknowledgeAlertRequest)(nil),     // 8: dockwell.v1.AcknowledgeAlertRequest
+	(*AcknowledgeAlertResponse)(nil),    // 9: dockwell.v1.AcknowledgeAlertResponse
+	(*UnacknowledgeAlertRequest)(nil),   // 10: dockwell.v1.UnacknowledgeAlertRequest
+	(*UnacknowledgeAlertResponse)(nil),  // 11: dockwell.v1.UnacknowledgeAlertResponse
+	(*ListAlertsRequest)(nil),           // 12: dockwell.v1.ListAlertsRequest
+	(*ListAlertsResponse)(nil),          // 13: dockwell.v1.ListAlertsResponse
+	(*GetAlertIncidentRequest)(nil),     // 14: dockwell.v1.GetAlertIncidentRequest
+	(*GetAlertIncidentResponse)(nil),    // 15: dockwell.v1.GetAlertIncidentResponse
+	(*IncidentChange)(nil),              // 16: dockwell.v1.IncidentChange
+	(*IncidentSuspect)(nil),             // 17: dockwell.v1.IncidentSuspect
+	(*IncidentMetric)(nil),              // 18: dockwell.v1.IncidentMetric
+	(*IncidentMetricPoint)(nil),         // 19: dockwell.v1.IncidentMetricPoint
+	(*IncidentLog)(nil),                 // 20: dockwell.v1.IncidentLog
+	(*AlertRuleInfo)(nil),               // 21: dockwell.v1.AlertRuleInfo
+	(*AlertCheckInfo)(nil),              // 22: dockwell.v1.AlertCheckInfo
+	(*AlertCheckRun)(nil),               // 23: dockwell.v1.AlertCheckRun
+	(*ListAlertChecksRequest)(nil),      // 24: dockwell.v1.ListAlertChecksRequest
+	(*ListAlertChecksResponse)(nil),     // 25: dockwell.v1.ListAlertChecksResponse
+	(*ListAlertRulesRequest)(nil),       // 26: dockwell.v1.ListAlertRulesRequest
+	(*ListAlertRulesResponse)(nil),      // 27: dockwell.v1.ListAlertRulesResponse
+	(*AlertDelivery)(nil),               // 28: dockwell.v1.AlertDelivery
+	(*AlertDeliveryOutcome)(nil),        // 29: dockwell.v1.AlertDeliveryOutcome
+	(*AlertChannelInfo)(nil),            // 30: dockwell.v1.AlertChannelInfo
+	(*ListAlertChannelsRequest)(nil),    // 31: dockwell.v1.ListAlertChannelsRequest
+	(*ListAlertChannelsResponse)(nil),   // 32: dockwell.v1.ListAlertChannelsResponse
+	(*ListAlertDeliveriesRequest)(nil),  // 33: dockwell.v1.ListAlertDeliveriesRequest
+	(*ListAlertDeliveriesResponse)(nil), // 34: dockwell.v1.ListAlertDeliveriesResponse
+	(*TestAlertChannelRequest)(nil),     // 35: dockwell.v1.TestAlertChannelRequest
+	(*RunAlertCheckRequest)(nil),        // 36: dockwell.v1.RunAlertCheckRequest
+	(*RunAlertCheckResponse)(nil),       // 37: dockwell.v1.RunAlertCheckResponse
+	(*TestAlertChannelResponse)(nil),    // 38: dockwell.v1.TestAlertChannelResponse
+	(*AlertMute)(nil),                   // 39: dockwell.v1.AlertMute
+	(*ListAlertMutesRequest)(nil),       // 40: dockwell.v1.ListAlertMutesRequest
+	(*ListAlertMutesResponse)(nil),      // 41: dockwell.v1.ListAlertMutesResponse
+	(*MuteAlertsRequest)(nil),           // 42: dockwell.v1.MuteAlertsRequest
+	(*MuteAlertsResponse)(nil),          // 43: dockwell.v1.MuteAlertsResponse
+	(*UnmuteAlertsRequest)(nil),         // 44: dockwell.v1.UnmuteAlertsRequest
+	(*UnmuteAlertsResponse)(nil),        // 45: dockwell.v1.UnmuteAlertsResponse
+	(v1alpha1.AlertRule_Condition)(0),   // 46: dockwell.resource.v1alpha1.AlertRule.Condition
+	(v1alpha1.AlertRule_Severity)(0),    // 47: dockwell.resource.v1alpha1.AlertRule.Severity
+	(*timestamppb.Timestamp)(nil),       // 48: google.protobuf.Timestamp
+	(*Actor)(nil),                       // 49: dockwell.v1.Actor
+	(*durationpb.Duration)(nil),         // 50: google.protobuf.Duration
+	(*ChangeSummary)(nil),               // 51: dockwell.v1.ChangeSummary
+	(*Event)(nil),                       // 52: dockwell.v1.Event
+	(*LogLine)(nil),                     // 53: dockwell.v1.LogLine
+	(*v1alpha1.AlertRule)(nil),          // 54: dockwell.resource.v1alpha1.AlertRule
+	(*v1alpha1.AlertCheck)(nil),         // 55: dockwell.resource.v1alpha1.AlertCheck
+	(*v1alpha1.AlertChannel)(nil),       // 56: dockwell.resource.v1alpha1.AlertChannel
 }
 var file_dockwell_v1_alert_proto_depIdxs = []int32{
-	43, // 0: dockwell.v1.Alert.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
-	44, // 1: dockwell.v1.Alert.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
+	46, // 0: dockwell.v1.Alert.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	47, // 1: dockwell.v1.Alert.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
 	0,  // 2: dockwell.v1.Alert.state:type_name -> dockwell.v1.AlertState
-	45, // 3: dockwell.v1.Alert.open_time:type_name -> google.protobuf.Timestamp
-	45, // 4: dockwell.v1.Alert.resolve_time:type_name -> google.protobuf.Timestamp
-	45, // 5: dockwell.v1.Alert.sent_time:type_name -> google.protobuf.Timestamp
-	45, // 6: dockwell.v1.Alert.acknowledge_time:type_name -> google.protobuf.Timestamp
-	46, // 7: dockwell.v1.Alert.acknowledged_by:type_name -> dockwell.v1.Actor
-	43, // 8: dockwell.v1.Alert.built_in_rule:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
-	47, // 9: dockwell.v1.Alert.check_timeout:type_name -> google.protobuf.Duration
-	48, // 10: dockwell.v1.Alert.subject_summary_message:type_name -> dockwell.v1.ChangeSummary
-	5,  // 11: dockwell.v1.AcknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
-	5,  // 12: dockwell.v1.UnacknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
-	5,  // 13: dockwell.v1.ListAlertsResponse.alerts:type_name -> dockwell.v1.Alert
-	5,  // 14: dockwell.v1.GetAlertIncidentResponse.alert:type_name -> dockwell.v1.Alert
-	45, // 15: dockwell.v1.GetAlertIncidentResponse.window_start:type_name -> google.protobuf.Timestamp
-	45, // 16: dockwell.v1.GetAlertIncidentResponse.window_end:type_name -> google.protobuf.Timestamp
-	14, // 17: dockwell.v1.GetAlertIncidentResponse.changes:type_name -> dockwell.v1.IncidentChange
-	15, // 18: dockwell.v1.GetAlertIncidentResponse.suspect:type_name -> dockwell.v1.IncidentSuspect
-	16, // 19: dockwell.v1.GetAlertIncidentResponse.metrics:type_name -> dockwell.v1.IncidentMetric
-	18, // 20: dockwell.v1.GetAlertIncidentResponse.logs:type_name -> dockwell.v1.IncidentLog
+	48, // 3: dockwell.v1.Alert.open_time:type_name -> google.protobuf.Timestamp
+	48, // 4: dockwell.v1.Alert.resolve_time:type_name -> google.protobuf.Timestamp
+	48, // 5: dockwell.v1.Alert.sent_time:type_name -> google.protobuf.Timestamp
+	48, // 6: dockwell.v1.Alert.acknowledge_time:type_name -> google.protobuf.Timestamp
+	49, // 7: dockwell.v1.Alert.acknowledged_by:type_name -> dockwell.v1.Actor
+	46, // 8: dockwell.v1.Alert.built_in_rule:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	50, // 9: dockwell.v1.Alert.check_timeout:type_name -> google.protobuf.Duration
+	51, // 10: dockwell.v1.Alert.subject_summary_message:type_name -> dockwell.v1.ChangeSummary
+	7,  // 11: dockwell.v1.AcknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
+	7,  // 12: dockwell.v1.UnacknowledgeAlertResponse.alert:type_name -> dockwell.v1.Alert
+	7,  // 13: dockwell.v1.ListAlertsResponse.alerts:type_name -> dockwell.v1.Alert
+	7,  // 14: dockwell.v1.GetAlertIncidentResponse.alert:type_name -> dockwell.v1.Alert
+	48, // 15: dockwell.v1.GetAlertIncidentResponse.window_start:type_name -> google.protobuf.Timestamp
+	48, // 16: dockwell.v1.GetAlertIncidentResponse.window_end:type_name -> google.protobuf.Timestamp
+	16, // 17: dockwell.v1.GetAlertIncidentResponse.changes:type_name -> dockwell.v1.IncidentChange
+	17, // 18: dockwell.v1.GetAlertIncidentResponse.suspect:type_name -> dockwell.v1.IncidentSuspect
+	18, // 19: dockwell.v1.GetAlertIncidentResponse.metrics:type_name -> dockwell.v1.IncidentMetric
+	20, // 20: dockwell.v1.GetAlertIncidentResponse.logs:type_name -> dockwell.v1.IncidentLog
 	3,  // 21: dockwell.v1.GetAlertIncidentResponse.log_state:type_name -> dockwell.v1.IncidentLogState
-	49, // 22: dockwell.v1.GetAlertIncidentResponse.events:type_name -> dockwell.v1.Event
-	14, // 23: dockwell.v1.GetAlertIncidentResponse.changes_while_open:type_name -> dockwell.v1.IncidentChange
-	45, // 24: dockwell.v1.IncidentChange.time:type_name -> google.protobuf.Timestamp
-	46, // 25: dockwell.v1.IncidentChange.actor:type_name -> dockwell.v1.Actor
-	48, // 26: dockwell.v1.IncidentChange.summary_message:type_name -> dockwell.v1.ChangeSummary
-	14, // 27: dockwell.v1.IncidentSuspect.change:type_name -> dockwell.v1.IncidentChange
+	52, // 22: dockwell.v1.GetAlertIncidentResponse.events:type_name -> dockwell.v1.Event
+	16, // 23: dockwell.v1.GetAlertIncidentResponse.changes_while_open:type_name -> dockwell.v1.IncidentChange
+	48, // 24: dockwell.v1.IncidentChange.time:type_name -> google.protobuf.Timestamp
+	49, // 25: dockwell.v1.IncidentChange.actor:type_name -> dockwell.v1.Actor
+	51, // 26: dockwell.v1.IncidentChange.summary_message:type_name -> dockwell.v1.ChangeSummary
+	16, // 27: dockwell.v1.IncidentSuspect.change:type_name -> dockwell.v1.IncidentChange
 	1,  // 28: dockwell.v1.IncidentSuspect.reason:type_name -> dockwell.v1.IncidentSuspectReason
 	2,  // 29: dockwell.v1.IncidentMetric.kind:type_name -> dockwell.v1.IncidentMetricKind
-	17, // 30: dockwell.v1.IncidentMetric.points:type_name -> dockwell.v1.IncidentMetricPoint
-	45, // 31: dockwell.v1.IncidentMetricPoint.time:type_name -> google.protobuf.Timestamp
-	50, // 32: dockwell.v1.IncidentLog.line:type_name -> dockwell.v1.LogLine
-	51, // 33: dockwell.v1.AlertRuleInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertRule
-	45, // 34: dockwell.v1.AlertRuleInfo.last_fired_time:type_name -> google.protobuf.Timestamp
-	45, // 35: dockwell.v1.AlertRuleInfo.muted_until:type_name -> google.protobuf.Timestamp
-	43, // 36: dockwell.v1.AlertRuleInfo.title_kind:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
-	52, // 37: dockwell.v1.AlertCheckInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertCheck
+	19, // 30: dockwell.v1.IncidentMetric.points:type_name -> dockwell.v1.IncidentMetricPoint
+	48, // 31: dockwell.v1.IncidentMetricPoint.time:type_name -> google.protobuf.Timestamp
+	53, // 32: dockwell.v1.IncidentLog.line:type_name -> dockwell.v1.LogLine
+	54, // 33: dockwell.v1.AlertRuleInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertRule
+	48, // 34: dockwell.v1.AlertRuleInfo.last_fired_time:type_name -> google.protobuf.Timestamp
+	48, // 35: dockwell.v1.AlertRuleInfo.muted_until:type_name -> google.protobuf.Timestamp
+	46, // 36: dockwell.v1.AlertRuleInfo.title_kind:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	55, // 37: dockwell.v1.AlertCheckInfo.spec:type_name -> dockwell.resource.v1alpha1.AlertCheck
 	4,  // 38: dockwell.v1.AlertCheckInfo.state:type_name -> dockwell.v1.AlertCheckState
-	45, // 39: dockwell.v1.AlertCheckInfo.since:type_name -> google.protobuf.Timestamp
-	21, // 40: dockwell.v1.AlertCheckInfo.runs:type_name -> dockwell.v1.AlertCheckRun
-	45, // 41: dockwell.v1.AlertCheckRun.time:type_name -> google.protobuf.Timestamp
-	47, // 42: dockwell.v1.AlertCheckRun.took:type_name -> google.protobuf.Duration
-	47, // 43: dockwell.v1.AlertCheckRun.timeout:type_name -> google.protobuf.Duration
-	20, // 44: dockwell.v1.ListAlertChecksResponse.checks:type_name -> dockwell.v1.AlertCheckInfo
-	19, // 45: dockwell.v1.ListAlertRulesResponse.rules:type_name -> dockwell.v1.AlertRuleInfo
-	45, // 46: dockwell.v1.AlertDelivery.time:type_name -> google.protobuf.Timestamp
-	26, // 47: dockwell.v1.AlertChannelInfo.last:type_name -> dockwell.v1.AlertDelivery
-	53, // 48: dockwell.v1.AlertChannelInfo.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
-	27, // 49: dockwell.v1.ListAlertChannelsResponse.channels:type_name -> dockwell.v1.AlertChannelInfo
-	26, // 50: dockwell.v1.ListAlertDeliveriesResponse.deliveries:type_name -> dockwell.v1.AlertDelivery
-	53, // 51: dockwell.v1.TestAlertChannelRequest.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
-	20, // 52: dockwell.v1.RunAlertCheckResponse.check:type_name -> dockwell.v1.AlertCheckInfo
-	26, // 53: dockwell.v1.TestAlertChannelResponse.delivery:type_name -> dockwell.v1.AlertDelivery
-	45, // 54: dockwell.v1.AlertMute.until:type_name -> google.protobuf.Timestamp
-	36, // 55: dockwell.v1.ListAlertMutesResponse.mutes:type_name -> dockwell.v1.AlertMute
-	36, // 56: dockwell.v1.MuteAlertsResponse.mute:type_name -> dockwell.v1.AlertMute
-	10, // 57: dockwell.v1.AlertService.ListAlerts:input_type -> dockwell.v1.ListAlertsRequest
-	12, // 58: dockwell.v1.AlertService.GetAlertIncident:input_type -> dockwell.v1.GetAlertIncidentRequest
-	24, // 59: dockwell.v1.AlertService.ListAlertRules:input_type -> dockwell.v1.ListAlertRulesRequest
-	22, // 60: dockwell.v1.AlertService.ListAlertChecks:input_type -> dockwell.v1.ListAlertChecksRequest
-	28, // 61: dockwell.v1.AlertService.ListAlertChannels:input_type -> dockwell.v1.ListAlertChannelsRequest
-	30, // 62: dockwell.v1.AlertService.ListAlertDeliveries:input_type -> dockwell.v1.ListAlertDeliveriesRequest
-	33, // 63: dockwell.v1.AlertService.RunAlertCheck:input_type -> dockwell.v1.RunAlertCheckRequest
-	32, // 64: dockwell.v1.AlertService.TestAlertChannel:input_type -> dockwell.v1.TestAlertChannelRequest
-	37, // 65: dockwell.v1.AlertService.ListAlertMutes:input_type -> dockwell.v1.ListAlertMutesRequest
-	39, // 66: dockwell.v1.AlertService.MuteAlerts:input_type -> dockwell.v1.MuteAlertsRequest
-	6,  // 67: dockwell.v1.AlertService.AcknowledgeAlert:input_type -> dockwell.v1.AcknowledgeAlertRequest
-	8,  // 68: dockwell.v1.AlertService.UnacknowledgeAlert:input_type -> dockwell.v1.UnacknowledgeAlertRequest
-	41, // 69: dockwell.v1.AlertService.UnmuteAlerts:input_type -> dockwell.v1.UnmuteAlertsRequest
-	11, // 70: dockwell.v1.AlertService.ListAlerts:output_type -> dockwell.v1.ListAlertsResponse
-	13, // 71: dockwell.v1.AlertService.GetAlertIncident:output_type -> dockwell.v1.GetAlertIncidentResponse
-	25, // 72: dockwell.v1.AlertService.ListAlertRules:output_type -> dockwell.v1.ListAlertRulesResponse
-	23, // 73: dockwell.v1.AlertService.ListAlertChecks:output_type -> dockwell.v1.ListAlertChecksResponse
-	29, // 74: dockwell.v1.AlertService.ListAlertChannels:output_type -> dockwell.v1.ListAlertChannelsResponse
-	31, // 75: dockwell.v1.AlertService.ListAlertDeliveries:output_type -> dockwell.v1.ListAlertDeliveriesResponse
-	34, // 76: dockwell.v1.AlertService.RunAlertCheck:output_type -> dockwell.v1.RunAlertCheckResponse
-	35, // 77: dockwell.v1.AlertService.TestAlertChannel:output_type -> dockwell.v1.TestAlertChannelResponse
-	38, // 78: dockwell.v1.AlertService.ListAlertMutes:output_type -> dockwell.v1.ListAlertMutesResponse
-	40, // 79: dockwell.v1.AlertService.MuteAlerts:output_type -> dockwell.v1.MuteAlertsResponse
-	7,  // 80: dockwell.v1.AlertService.AcknowledgeAlert:output_type -> dockwell.v1.AcknowledgeAlertResponse
-	9,  // 81: dockwell.v1.AlertService.UnacknowledgeAlert:output_type -> dockwell.v1.UnacknowledgeAlertResponse
-	42, // 82: dockwell.v1.AlertService.UnmuteAlerts:output_type -> dockwell.v1.UnmuteAlertsResponse
-	70, // [70:83] is the sub-list for method output_type
-	57, // [57:70] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	48, // 39: dockwell.v1.AlertCheckInfo.since:type_name -> google.protobuf.Timestamp
+	23, // 40: dockwell.v1.AlertCheckInfo.runs:type_name -> dockwell.v1.AlertCheckRun
+	48, // 41: dockwell.v1.AlertCheckRun.time:type_name -> google.protobuf.Timestamp
+	50, // 42: dockwell.v1.AlertCheckRun.took:type_name -> google.protobuf.Duration
+	50, // 43: dockwell.v1.AlertCheckRun.timeout:type_name -> google.protobuf.Duration
+	22, // 44: dockwell.v1.ListAlertChecksResponse.checks:type_name -> dockwell.v1.AlertCheckInfo
+	21, // 45: dockwell.v1.ListAlertRulesResponse.rules:type_name -> dockwell.v1.AlertRuleInfo
+	48, // 46: dockwell.v1.AlertDelivery.time:type_name -> google.protobuf.Timestamp
+	29, // 47: dockwell.v1.AlertDelivery.outcome:type_name -> dockwell.v1.AlertDeliveryOutcome
+	5,  // 48: dockwell.v1.AlertDeliveryOutcome.code:type_name -> dockwell.v1.AlertDeliveryOutcome.Code
+	29, // 49: dockwell.v1.AlertDeliveryOutcome.last_attempt:type_name -> dockwell.v1.AlertDeliveryOutcome
+	6,  // 50: dockwell.v1.AlertDeliveryOutcome.reason:type_name -> dockwell.v1.AlertDeliveryOutcome.Reason
+	48, // 51: dockwell.v1.AlertDeliveryOutcome.retry_at:type_name -> google.protobuf.Timestamp
+	28, // 52: dockwell.v1.AlertChannelInfo.last:type_name -> dockwell.v1.AlertDelivery
+	56, // 53: dockwell.v1.AlertChannelInfo.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
+	30, // 54: dockwell.v1.ListAlertChannelsResponse.channels:type_name -> dockwell.v1.AlertChannelInfo
+	28, // 55: dockwell.v1.ListAlertDeliveriesResponse.deliveries:type_name -> dockwell.v1.AlertDelivery
+	56, // 56: dockwell.v1.TestAlertChannelRequest.channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
+	22, // 57: dockwell.v1.RunAlertCheckResponse.check:type_name -> dockwell.v1.AlertCheckInfo
+	28, // 58: dockwell.v1.TestAlertChannelResponse.delivery:type_name -> dockwell.v1.AlertDelivery
+	48, // 59: dockwell.v1.AlertMute.until:type_name -> google.protobuf.Timestamp
+	39, // 60: dockwell.v1.ListAlertMutesResponse.mutes:type_name -> dockwell.v1.AlertMute
+	39, // 61: dockwell.v1.MuteAlertsResponse.mute:type_name -> dockwell.v1.AlertMute
+	12, // 62: dockwell.v1.AlertService.ListAlerts:input_type -> dockwell.v1.ListAlertsRequest
+	14, // 63: dockwell.v1.AlertService.GetAlertIncident:input_type -> dockwell.v1.GetAlertIncidentRequest
+	26, // 64: dockwell.v1.AlertService.ListAlertRules:input_type -> dockwell.v1.ListAlertRulesRequest
+	24, // 65: dockwell.v1.AlertService.ListAlertChecks:input_type -> dockwell.v1.ListAlertChecksRequest
+	31, // 66: dockwell.v1.AlertService.ListAlertChannels:input_type -> dockwell.v1.ListAlertChannelsRequest
+	33, // 67: dockwell.v1.AlertService.ListAlertDeliveries:input_type -> dockwell.v1.ListAlertDeliveriesRequest
+	36, // 68: dockwell.v1.AlertService.RunAlertCheck:input_type -> dockwell.v1.RunAlertCheckRequest
+	35, // 69: dockwell.v1.AlertService.TestAlertChannel:input_type -> dockwell.v1.TestAlertChannelRequest
+	40, // 70: dockwell.v1.AlertService.ListAlertMutes:input_type -> dockwell.v1.ListAlertMutesRequest
+	42, // 71: dockwell.v1.AlertService.MuteAlerts:input_type -> dockwell.v1.MuteAlertsRequest
+	8,  // 72: dockwell.v1.AlertService.AcknowledgeAlert:input_type -> dockwell.v1.AcknowledgeAlertRequest
+	10, // 73: dockwell.v1.AlertService.UnacknowledgeAlert:input_type -> dockwell.v1.UnacknowledgeAlertRequest
+	44, // 74: dockwell.v1.AlertService.UnmuteAlerts:input_type -> dockwell.v1.UnmuteAlertsRequest
+	13, // 75: dockwell.v1.AlertService.ListAlerts:output_type -> dockwell.v1.ListAlertsResponse
+	15, // 76: dockwell.v1.AlertService.GetAlertIncident:output_type -> dockwell.v1.GetAlertIncidentResponse
+	27, // 77: dockwell.v1.AlertService.ListAlertRules:output_type -> dockwell.v1.ListAlertRulesResponse
+	25, // 78: dockwell.v1.AlertService.ListAlertChecks:output_type -> dockwell.v1.ListAlertChecksResponse
+	32, // 79: dockwell.v1.AlertService.ListAlertChannels:output_type -> dockwell.v1.ListAlertChannelsResponse
+	34, // 80: dockwell.v1.AlertService.ListAlertDeliveries:output_type -> dockwell.v1.ListAlertDeliveriesResponse
+	37, // 81: dockwell.v1.AlertService.RunAlertCheck:output_type -> dockwell.v1.RunAlertCheckResponse
+	38, // 82: dockwell.v1.AlertService.TestAlertChannel:output_type -> dockwell.v1.TestAlertChannelResponse
+	41, // 83: dockwell.v1.AlertService.ListAlertMutes:output_type -> dockwell.v1.ListAlertMutesResponse
+	43, // 84: dockwell.v1.AlertService.MuteAlerts:output_type -> dockwell.v1.MuteAlertsResponse
+	9,  // 85: dockwell.v1.AlertService.AcknowledgeAlert:output_type -> dockwell.v1.AcknowledgeAlertResponse
+	11, // 86: dockwell.v1.AlertService.UnacknowledgeAlert:output_type -> dockwell.v1.UnacknowledgeAlertResponse
+	45, // 87: dockwell.v1.AlertService.UnmuteAlerts:output_type -> dockwell.v1.UnmuteAlertsResponse
+	75, // [75:88] is the sub-list for method output_type
+	62, // [62:75] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_alert_proto_init() }
@@ -3454,8 +3879,8 @@ func file_dockwell_v1_alert_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_alert_proto_rawDesc), len(file_dockwell_v1_alert_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   38,
+			NumEnums:      7,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

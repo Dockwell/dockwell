@@ -2,10 +2,12 @@
 
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   ActorKind,
   type AlertChannelInfo,
   AlertChannelInfoSchema,
+  AlertDeliveryOutcomeSchema,
   AlertRuleInfoSchema,
   AlertState,
   ChangeSchema,
@@ -13,6 +15,8 @@ import {
   AlertRule_Condition as Condition,
   ConnectionInfoSchema,
   ConnectionReach,
+  AlertDeliveryOutcome_Code as DeliveryCode,
+  AlertDeliveryOutcome_Reason as DeliveryReason,
   LinkKind,
   LinkPart,
   type ProposeChangeRequest,
@@ -158,6 +162,33 @@ describe("Alert channels", () => {
     await expectAccessible(container);
   });
 
+  it("shows the subject of a successful last delivery", async () => {
+    renderAt("/alerts/channels", api([ops]));
+    const table = await screen.findByRole("table", { name: "Alert channels" });
+    expect(within(table).getByText("web is down on hz-1")).toBeVisible();
+    expect(within(table).queryByText(/The receiver accepted the message/)).toBeNull();
+  });
+
+  it.each(["desktop", "phone"])("localizes Dockwell's recent delivery subjects on %s", async (layout) => {
+    if (layout === "phone") onPhone();
+    await activateLocale("zh-CN");
+    renderAt(
+      "/alerts/channels",
+      api([ops], {
+        alerts: {
+          listAlertDeliveries: () => ({
+            deliveries: [
+              { about: "Test message", channel: "ops-email", ok: true },
+              { about: "Resolved: hz-1", channel: "ops-email", ok: true },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("测试消息")).toBeVisible();
+    expect(screen.getByText("已恢复：hz-1")).toBeVisible();
+  });
+
   it("sends a test by name from the list, and says what the far end answered", async () => {
     const user = userEvent.setup();
     const asked: TestAlertChannelRequest[] = [];
@@ -173,8 +204,8 @@ describe("Alert channels", () => {
       }),
     );
     await user.click(await screen.findByRole("button", { name: "Send a test to phones" }));
-    expect(await screen.findByText("The test didn't reach phones")).toBeVisible();
-    expect(screen.getByText(/It said: 403 Forbidden: forbidden/)).toBeVisible();
+    const result = (await screen.findByText("The test didn't reach phones")).closest(".dw-callout");
+    expect(result?.querySelector('q[translate="no"]')).toHaveTextContent("Forbidden: forbidden");
     expect(asked).toHaveLength(1);
     expect(asked[0]?.name).toBe("phones");
     expect(asked[0]?.channel).toBeUndefined();
@@ -1267,6 +1298,63 @@ describe("Email alert channels through a mail connection (#833)", () => {
         },
       },
     },
+  });
+
+  it("keeps draft recipients when opening the failed test's mail connection", async () => {
+    const user = userEvent.setup();
+    renderAt(
+      "/alerts/channels?edit=ops-mail",
+      api([connBacked], {
+        connections: { listConnections: () => ({ connections: [aMailConn()] }) },
+        alerts: {
+          testAlertChannel: () => ({
+            delivery: {
+              outcome: { code: DeliveryCode.SIGN_IN_REFUSED, connection: "postmark-alerts", status: 535 },
+            },
+          }),
+        },
+      }),
+    );
+    const sheet = await screen.findByRole("dialog", { name: "Change ops-mail" });
+    const to = within(sheet).getByLabelText("To");
+    await user.clear(to);
+    await user.type(to, "draft@example.com");
+    await user.click(within(sheet).getByRole("button", { name: "Send a test" }));
+    const connection = await within(sheet).findByRole("link", { name: "Open mail connection in a new tab" });
+    expect(connection).toHaveAttribute("href", "/connections/postmark-alerts");
+    expect(connection).toHaveAttribute("target", "_blank");
+    await user.click(connection);
+    expect(to).toHaveValue("draft@example.com");
+    expect(sheet).toBeVisible();
+  });
+
+  it.each(["list", "sheet"])("says when a mail connection check stops a test from the %s", async (place) => {
+    const user = userEvent.setup();
+    renderAt(
+      place === "sheet" ? "/alerts/channels?edit=ops-mail" : "/alerts/channels",
+      api([connBacked], {
+        connections: { listConnections: () => ({ connections: [aMailConn()] }) },
+        alerts: {
+          testAlertChannel: () => {
+            throw new ConnectError("mail connection is shared", Code.InvalidArgument, undefined, [
+              {
+                desc: AlertDeliveryOutcomeSchema,
+                value: create(AlertDeliveryOutcomeSchema, {
+                  code: DeliveryCode.CONNECTION_UNUSABLE,
+                  reason: DeliveryReason.CONNECTION_SHARED,
+                  connection: "postmark-alerts",
+                }),
+              },
+            ]);
+          },
+        },
+      }),
+    );
+    const button = place === "sheet" ? "Send a test" : "Send a test to ops-mail";
+    await user.click(await screen.findByRole("button", { name: button }));
+    const title = place === "sheet" ? "Dockwell didn't send it" : "Dockwell didn't send a test to ops-mail";
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(screen.getByText(/Sharing is turned on for this mail connection/)).toBeVisible();
   });
 
   it("offers Use the mail connection first, hides inline SMTP fields, tests and plans with connection", async () => {

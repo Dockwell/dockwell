@@ -14,6 +14,7 @@ import (
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
 	"github.com/dockwell/dockwell/internal/control/alerts"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
@@ -77,7 +78,10 @@ func TestAnAlertNoChannelTookSaysSo(t *testing.T) {
 		}
 		return res.Msg.GetDeliveries()
 	}
-	if got := mine(); len(got) != 1 || got[0].GetOk() || got[0].GetChannel() != "ops" || got[0].GetAlertId() != a.GetId() || got[0].GetSaid() == "" {
+	if got := mine(); len(got) != 1 || got[0].GetOk() || got[0].GetChannel() != "ops" || got[0].GetAlertId() != a.GetId() || got[0].GetSaid() == "" ||
+		got[0].GetOutcome().GetCode() != alertoutcome.Pending || got[0].GetOutcome().GetRetryAt() == nil ||
+		got[0].GetOutcome().GetAttempts() == 0 || got[0].GetOutcome().GetLastAttempt().GetCode() != alertoutcome.ReceiverRefused ||
+		got[0].GetOutcome().GetLastAttempt().GetStatus() != 500 {
 		t.Fatalf("the alert's messages: %v", got)
 	}
 
@@ -93,7 +97,7 @@ func TestAnAlertNoChannelTookSaysSo(t *testing.T) {
 	if got := firing(); got == nil || got.GetUndelivered() {
 		t.Fatalf("once the channel took it, the alert reads %v", got)
 	}
-	if got := mine(); len(got) != 1 || !got[0].GetOk() {
+	if got := mine(); len(got) != 1 || !got[0].GetOk() || got[0].GetOutcome().GetCode() != alertoutcome.Sent {
 		t.Errorf("once taken, the alert's messages: %v", got)
 	}
 	if _, err := sites.ListAlertDeliveries(t.Context(), connect.NewRequest(&dockwellv1.ListAlertDeliveriesRequest{AlertId: "alt_none"})); connect.CodeOf(err) != connect.CodeNotFound {
@@ -122,5 +126,66 @@ func TestAnAlertNoChannelTookSaysSo(t *testing.T) {
 		if _, err := sites.ListAlertDeliveries(t.Context(), connect.NewRequest(req)); connect.CodeOf(err) != connect.CodePermissionDenied {
 			t.Errorf("a developer reads %s messages: %v", name, err)
 		}
+	}
+}
+
+func TestAnAlertThatResolvesBeforeItsQueuedMessageGoes(t *testing.T) {
+	t.Parallel()
+	h := newHook(t)
+	f, _, b := evalStand(t, h.srv.URL+"/hook")
+	client := dockwellv1connect.NewAlertServiceClient(b, b.origin, connect.WithProtoJSON())
+	at := &clock{now: time.Now()}
+	e := evaluatorOn(f, at)
+	ctx := t.Context()
+	const alertID = "alt_soon_resolved"
+	now := at.Now()
+	if err := f.store.Update(ctx, func(tx *store.Tx) error {
+		org, err := tx.Organization(ctx)
+		if err != nil {
+			return err
+		}
+		ch, err := tx.GetResource(ctx, "alert.channel", org.ID, "ops")
+		if err != nil {
+			return err
+		}
+		rule, err := tx.GetResource(ctx, "alert.rule", org.ID, "disk-full")
+		if err != nil {
+			return err
+		}
+		if err := tx.OpenAlert(ctx, store.Alert{
+			ID: alertID, RuleID: rule.ID, RuleName: rule.Name, Thing: "disk:hz-1:/",
+			Title: "Disk full", OpenedAt: now.Add(-time.Minute), SentAt: &now,
+		}); err != nil {
+			return err
+		}
+		return tx.QueueSend(ctx, store.AlertSend{
+			ID: "snd_soon_resolved", AlertID: alertID, RuleID: rule.ID, ChannelID: ch.ID,
+			Status: "firing", QueuedAt: now, DueAt: now.Add(time.Hour),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []*dockwellv1.AlertDelivery {
+		t.Helper()
+		res, err := client.ListAlertDeliveries(ctx, connect.NewRequest(&dockwellv1.ListAlertDeliveriesRequest{AlertId: alertID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.GetDeliveries()
+	}
+	if got := read(); len(got) != 1 || got[0].GetOutcome().GetCode() != alertoutcome.Pending || got[0].GetOutcome().GetLastAttempt() != nil || !got[0].GetOutcome().GetRetryAt().AsTime().Equal(now.Add(time.Hour).Truncate(time.Millisecond)) {
+		t.Fatalf("queued deliveries = %v", got)
+	}
+	at.add(time.Second)
+	if err := f.store.Update(ctx, func(tx *store.Tx) error {
+		return tx.ResolveAlert(ctx, alertID, at.Now(), "", false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tickOn(t, e)
+	got := read()
+	if len(got) != 2 || got[1].GetOutcome().GetCode() != alertoutcome.ResolvedBeforeSend ||
+		got[1].GetSaid() != "it resolved before this went" {
+		t.Errorf("deliveries after resolution = %v", got)
 	}
 }

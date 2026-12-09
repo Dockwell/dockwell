@@ -14139,7 +14139,104 @@ components:
                         The alert it was for, "alt_…", in a list asked for one alert. One message
                          can carry several of a rule's alerts, so the newest messages to every
                          channel leave it empty.
+                outcome:
+                    allOf:
+                        - $ref: '#/components/schemas/AlertDeliveryOutcome'
+                    description: How the delivery went, for clients to word in the
+                        reader's language.
             description: AlertDelivery is how one message to a channel went.
+        AlertDeliveryOutcome:
+            type: object
+            properties:
+                code:
+                    enum:
+                        - CODE_UNSPECIFIED
+                        - CODE_SENT
+                        - CODE_PENDING
+                        - CODE_RESOLVED_BEFORE_SEND
+                        - CODE_CHANNEL_REMOVED
+                        - CODE_UNREACHABLE
+                        - CODE_RECEIVER_REFUSED
+                        - CODE_SIGN_IN_REFUSED
+                        - CODE_TIMED_OUT
+                        - CODE_GAVE_UP
+                        - CODE_RATE_LIMITED
+                        - CODE_ADDRESS_BLOCKED
+                        - CODE_TLS_CERTIFICATE_INVALID
+                        - CODE_STARTTLS_UNAVAILABLE
+                        - CODE_SIGN_IN_REQUIRES_TLS
+                        - CODE_SIGN_IN_UNAVAILABLE
+                        - CODE_SIGN_IN_METHOD_UNSUPPORTED
+                        - CODE_INVALID_SENDER
+                        - CODE_RECIPIENTS_REFUSED
+                        - CODE_SOME_RECIPIENTS_REFUSED
+                        - CODE_CONNECTION_MISSING
+                        - CODE_CONNECTION_UNUSABLE
+                        - CODE_INVALID_URL
+                        - CODE_UNSUPPORTED_CHANNEL
+                        - CODE_MESSAGE_UNWRITABLE
+                        - CODE_RECEIVER_REPLY
+                        - CODE_REPLY_TOO_LARGE
+                        - CODE_UNDELIVERED
+                    type: string
+                    format: enum
+                status:
+                    type: integer
+                    description: The HTTP or SMTP status, where one was received.
+                    format: uint32
+                connection:
+                    type: string
+                    description: The mail connection's name, when it helps resolve
+                        a failure.
+                receiverDetail:
+                    type: string
+                    description: A safe excerpt of the receiver's own reply, displayed
+                        separately.
+                attempts:
+                    type: integer
+                    description: Attempts recorded for this delivery. Zero when the
+                        count is unavailable.
+                    format: uint32
+                lastAttempt:
+                    allOf:
+                        - $ref: '#/components/schemas/AlertDeliveryOutcome'
+                    description: For a pending delivery or when Dockwell gave up,
+                        the outcome of its last attempt.
+                reason:
+                    enum:
+                        - REASON_UNSPECIFIED
+                        - REASON_CONNECTION_NOT_MAIL
+                        - REASON_MAIL_TRANSPORT
+                        - REASON_CONNECTION_SHARED
+                        - REASON_CONNECTION_USED_BY_APP
+                        - REASON_APP_HOLDS_PASSWORD
+                        - REASON_CONNECTION_UNREADABLE
+                        - REASON_CHANNEL_UNREADABLE
+                        - REASON_ADDRESS_METADATA
+                        - REASON_ADDRESS_LINK_LOCAL
+                        - REASON_ADDRESS_MULTICAST
+                        - REASON_ADDRESS_UNSPECIFIED
+                        - REASON_ADDRESS_BROADCAST
+                        - REASON_ADDRESS_RESERVED
+                        - REASON_ADDRESS_THIS_SERVER
+                        - REASON_ADDRESS_PRIVATE
+                        - REASON_ADDRESS_REQUIRES_TLS
+                        - REASON_ADDRESS_FLEET_NETWORK
+                        - REASON_WAIT_RATE_LIMIT
+                        - REASON_WAIT_CHANNEL_BUSY
+                    type: string
+                    format: enum
+                retryAt:
+                    type: string
+                    description: |-
+                        The pending delivery's next scheduled attempt, when the time is still ahead
+                         and the outbox isn't waiting for the channel.
+                    format: date-time
+                recordedDetail:
+                    type: string
+                    description: An older line whose source can't reliably be determined.
+            description: AlertDeliveryOutcome describes a delivery with its data and
+                any receiver reply.
         AlertDiscord:
             type: object
             properties:

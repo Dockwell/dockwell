@@ -4,12 +4,14 @@ import type { AlertChannelInfo } from "@dockwell/api";
 import { Button, Callout, TabNav } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { sentence } from "../../lib/errors";
 import { RouterButtonLink, RouterTabLink } from "../../lib/links";
 import { Page } from "../shell/Page";
 import { useChecks } from "./checks";
+import { DeliveryWords } from "./DeliveryWords";
 import { ruleCounts, useAlerts, useChannels, useRules, useSendTest } from "./useAlerts";
 import "./Alerts.css";
 
@@ -95,7 +97,8 @@ function NotReaching({ failing }: { failing: readonly AlertChannelInfo[] }) {
   const first = failing[0];
   if (!first) return null;
   const name = first.name;
-  const said = test.last?.name === name && test.last.error ? sentence(test.last.error) : (first.last?.said ?? "");
+  const latest = test.last?.name === name ? test.last : undefined;
+  const delivery = latest?.delivery ?? first.last;
   return (
     <Callout
       tone="critical"
@@ -111,14 +114,25 @@ function NotReaching({ failing }: { failing: readonly AlertChannelInfo[] }) {
         </>
       }
     >
-      {failing.length > 1
-        ? plural(failing.length, {
-            one: "# channel failed its last message.",
-            other: "Each of # channels failed its last message.",
-          })
-        : said
-          ? t`${name} failed: ${said}`
-          : t`${name} failed its last message.`}
+      <Trans>
+        <Link to="/alerts/channels" search={{ edit: name }} className="alerts-channel-link">
+          <code>{name}</code>
+        </Link>{" "}
+        failed its last message.
+      </Trans>
+      {failing.length > 1 ? (
+        <>
+          {" "}
+          {plural(failing.length - 1, {
+            one: "# other channel failed its last message.",
+            other: "# other channels failed their last message.",
+          })}
+        </>
+      ) : latest?.error && !latest.delivery ? (
+        <> {sentence(latest.error)}</>
+      ) : delivery ? (
+        <DeliveryWords delivery={delivery} />
+      ) : null}
     </Callout>
   );
 }

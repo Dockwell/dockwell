@@ -115,7 +115,11 @@ describe("alerts that reach no one (#794)", () => {
       }),
     );
     expect(await screen.findByText("Alerts aren't reaching anyone")).toBeVisible();
-    expect(screen.getByText("ops-email failed: dial tcp: no such host")).toBeVisible();
+    expect(
+      screen.getByText("Dockwell couldn't reach the receiver. Check its address and whether it's online."),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "ops-email" })).toHaveAttribute("href", "/alerts/channels?edit=ops-email");
+    expect(container.querySelector("q")).toBeNull();
     // The page's lead says it too, not "sent to 1 channel".
     expect(container.querySelector(".page-lead")).toHaveTextContent("reaching no channel");
     await user.click(screen.getByRole("button", { name: "Send test" }));

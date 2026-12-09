@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/alertoutcome"
+	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/resource/connection"
 	"github.com/dockwell/dockwell/internal/resource/link"
@@ -28,8 +31,10 @@ var (
 )
 
 type connError struct {
-	sentinel error
-	msg      string
+	sentinel   error
+	msg        string
+	connection string
+	reason     alertoutcome.Reason
 }
 
 func (e *connError) Error() string        { return e.msg }
@@ -162,8 +167,9 @@ func resolveEmailInTx(ctx context.Context, tx *store.Tx, keeper *secrets.Keeper,
 	r, err := tx.GetResource(ctx, string(variable.ConnectionKind), orgID, connName)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && r.Spec == nil) {
 		return nil, &connError{
-			sentinel: errConnNotFound,
-			msg:      fmt.Sprintf("alert channel can't send through connection %s, which isn't on this install", connName),
+			sentinel:   errConnNotFound,
+			msg:        fmt.Sprintf("alert channel can't send through connection %s, which isn't on this install", connName),
+			connection: connName,
 		}
 	}
 	if err != nil {
@@ -176,16 +182,24 @@ func resolveEmailInTx(ctx context.Context, tx *store.Tx, keeper *secrets.Keeper,
 	c, ok := raw.(*resourcev1.ConnectionSpec)
 	if !ok || c.GetKind() != resourcev1.LinkKind_LINK_KIND_SMTP || c.GetSmtp() == nil {
 		return nil, &connError{
-			sentinel: errConnInvalid,
-			msg:      fmt.Sprintf("connection %s isn't a mail server", connName),
+			sentinel:   errConnInvalid,
+			msg:        fmt.Sprintf("connection %s isn't a mail server", connName),
+			connection: connName,
+			reason:     alertoutcome.ConnectionNotMail,
 		}
 	}
 	smtp := c.GetSmtp()
 	sec := resourcev1.AlertEmail_Security(connection.Security(smtp))
 	if err := alert.CheckEmailTransport(smtp.GetHost(), sec, smtp.GetUser() != ""); err != nil {
+		reason := alertoutcome.MailTransport
+		if why := netguard.Forbidden(strings.TrimSpace(smtp.GetHost()), alert.Guard); why != "" {
+			reason = alertoutcome.BlockedAddress(netguard.RefusalReasonOf(why))
+		}
 		return nil, &connError{
-			sentinel: errConnInvalid,
-			msg:      fmt.Sprintf("connection %s can't send alert email: %s", connName, err.Error()),
+			sentinel:   errConnInvalid,
+			msg:        fmt.Sprintf("connection %s can't send alert email: %s", connName, err.Error()),
+			connection: connName,
+			reason:     reason,
 		}
 	}
 	if checkIsolation {
@@ -212,8 +226,10 @@ func resolveEmailInTx(ctx context.Context, tx *store.Tx, keeper *secrets.Keeper,
 func checkDraftConnectionIsolation(ctx context.Context, tx *store.Tx, keeper *secrets.Keeper, orgID, connName string, c *resourcev1.ConnectionSpec) error {
 	if c.GetShared() {
 		return &connError{
-			sentinel: errConnInvalid,
-			msg:      fmt.Sprintf("connection %s is marked shared, because a connection alerts use serves no app. Add a dedicated mail connection for alerts, or unshare %s first", connName, connName),
+			sentinel:   errConnInvalid,
+			msg:        fmt.Sprintf("connection %s is marked shared, because a connection alerts use serves no app. Add a dedicated mail connection for alerts, or unshare %s first", connName, connName),
+			connection: connName,
+			reason:     alertoutcome.ConnectionShared,
 		}
 	}
 	links, err := tx.ListKind(ctx, string(link.Kind))
@@ -230,8 +246,10 @@ func checkDraftConnectionIsolation(ctx context.Context, tx *store.Tx, keeper *se
 		if l, ok := spec.(*resourcev1.Link); ok && l.GetConnection() != "" {
 			if l.GetConnection() == connName {
 				return &connError{
-					sentinel: errConnInvalid,
-					msg:      fmt.Sprintf("connection %s is used by an app link, so an alert channel can't send through it. Add a separate mail connection for alerts", connName),
+					sentinel:   errConnInvalid,
+					msg:        fmt.Sprintf("connection %s is used by an app link, so an alert channel can't send through it. Add a separate mail connection for alerts", connName),
+					connection: connName,
+					reason:     alertoutcome.ConnectionUsedByApp,
 				}
 			}
 			if l.GetKind() == resourcev1.LinkKind_LINK_KIND_SMTP && !slices.Contains(otherLinkedNames, l.GetConnection()) {
@@ -277,8 +295,10 @@ func checkDraftConnectionIsolation(ctx context.Context, tx *store.Tx, keeper *se
 	}
 	if connection.SMTPHeldByApp(m, linkedAppConns, plainSecrets) {
 		return &connError{
-			sentinel: errConnInvalid,
-			msg:      fmt.Sprintf("an app holds the password of connection %s. Paste a password made for alerts alone on %s, and revoke the one the app had at your mail provider", connName, connName),
+			sentinel:   errConnInvalid,
+			msg:        fmt.Sprintf("an app holds the password of connection %s. Paste a password made for alerts alone on %s, and revoke the one the app had at your mail provider", connName, connName),
+			connection: connName,
+			reason:     alertoutcome.AppHoldsPassword,
 		}
 	}
 	return nil
