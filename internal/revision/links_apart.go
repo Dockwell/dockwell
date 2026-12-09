@@ -288,15 +288,20 @@ func aliasAs(nw *resourcev1.Network, db resource.Ref, name string) (*resourcev1.
 // the control plane derives them (linkpaths).
 func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (map[resource.Ref]map[string][]string, error) {
 	var out map[resource.Ref]map[string][]string
+	byEnv := map[string]map[string]*resourcev1.Link{}
 	for i := range items {
 		it := &items[i]
 		svc, ok := it.spec.(*resourcev1.Service)
 		if it.ref.Kind != serviceKind || !ok || len(it.servers) == 0 {
 			continue
 		}
-		links, err := e.linksAfter(ctx, tx, items, it.ref.Scope)
-		if err != nil {
-			return nil, err
+		links, read := byEnv[it.ref.Scope]
+		if !read {
+			var err error
+			if links, err = e.linksAfter(ctx, tx, items, it.ref.Scope); err != nil {
+				return nil, err
+			}
+			byEnv[it.ref.Scope] = links
 		}
 		for _, name := range slices.Sorted(maps.Keys(links)) {
 			l := links[name]
