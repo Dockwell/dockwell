@@ -65,8 +65,8 @@ func TestALinkReachesMySQLOnAnotherServerOnRealDocker(t *testing.T) {
 		image: "mysql:8.4", data: "/var/lib/mysql", ports: []uint32{3306}, env: []string{"MYSQL_ROOT_PASSWORD=the-administrators"},
 		signIn: func(host, password string) []string {
 			return []string{
-				"mysql", "--get-server-public-key", "--ssl-mode=DISABLED", "--connect-timeout=3",
-				"-h", host, "-ublog", "-p" + password, "blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
+				"env", "MYSQL_PWD=" + password, "mysql", "--get-server-public-key", "--ssl-mode=DISABLED", "--connect-timeout=3",
+				"-h", host, "-ublog", "blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
 			}
 		},
 	}, false)
@@ -77,7 +77,7 @@ func TestALinkReachesMariaDBOnAnotherServerOnRealDocker(t *testing.T) {
 		image: "mariadb:11.4", data: "/var/lib/mysql", ports: []uint32{3306}, env: []string{"MARIADB_ROOT_PASSWORD=the-administrators"},
 		signIn: func(host, password string) []string {
 			return []string{
-				"mariadb", "--skip-ssl", "--connect-timeout=3", "-h", host, "-ublog", "-p" + password,
+				"env", "MYSQL_PWD=" + password, "mariadb", "--skip-ssl", "--connect-timeout=3", "-h", host, "-ublog",
 				"blog", "-Nse", "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
 			}
 		},
