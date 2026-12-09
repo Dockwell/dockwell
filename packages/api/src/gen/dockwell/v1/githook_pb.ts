@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/githook.proto.
  */
 export const file_dockwell_v1_githook: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb2Nrd2VsbC92MS9naXRob29rLnByb3RvEgtkb2Nrd2VsbC52MSLWAgoHR2l0SG9vaxIKCgJpZBgBIAEoCRISCgpzZXJ2aWNlX2lkGAIgASgJEgsKA3VybBgDIAEoCRImCgpjcmVhdGVkX2J5GAQgASgLMhIuZG9ja3dlbGwudjEuQWN0b3ISLwoLY3JlYXRlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC3NlY3JldF90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgpkZWxpdmVyaWVzGAcgAygLMhwuZG9ja3dlbGwudjEuR2l0SG9va0RlbGl2ZXJ5EhIKCmdpdGh1Yl9hcHAYCCABKAkSHwoEcm9sZRgJIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSLQoGZ2l0bGFiGAogASgLMh0uZG9ja3dlbGwudjEuR2l0TGFiSG9va1N0YXR1cyLQAQoPR2l0SG9va0RlbGl2ZXJ5EhMKC2RlbGl2ZXJ5X2lkGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHByb3ZpZGVyGAMgASgJEgsKA3JlZhgEIAEoCRIOCgZjb21taXQYBSABKAkSLAoHb3V0Y29tZRgGIAEoDjIbLmRvY2t3ZWxsLnYxLkdpdEhvb2tPdXRjb21lEhEKCWNoYW5nZV9pZBgHIAEoCRIOCgZkZXRhaWwYCCABKAkitQEKFENyZWF0ZUdpdEhvb2tSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDQoFcHJvb2YYBCABKAkSDgoGbWFudWFsGAUgASgIEiIKCXBsYW5fb25seRgGIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYByABKAkSFwoPcmVwbGFjZV9tYW5hZ2VkGAggASgIInMKFUNyZWF0ZUdpdEhvb2tSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vaxIOCgZzZWNyZXQYAiABKAkSJgoEcGxhbhgDIAEoCzIYLmRvY2t3ZWxsLnYxLkdpdEhvb2tQbGFuIkUKEUdldEdpdEhvb2tSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkiogEKEkdldEdpdEhvb2tSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vaxIZChFnaXRsYWJfY29ubmVjdGlvbhgCIAEoCRIcChRnaXRsYWJfc2NvcGVfbWlzc2luZxgDIAEoCBIvCghyZW1vdmluZxgEIAEoCzIdLmRvY2t3ZWxsLnYxLkdpdExhYkhvb2tTdGF0dXMikgEKGlJvdGF0ZUdpdEhvb2tTZWNyZXRSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDQoFcHJvb2YYBCABKAkSIgoJcGxhbl9vbmx5GAUgASgIQg+iuxgLcmV2aWV3LWhvb2sSDwoHcGxhbl9pZBgGIAEoCSJ5ChtSb3RhdGVHaXRIb29rU2VjcmV0UmVzcG9uc2USIgoEaG9vaxgBIAEoCzIULmRvY2t3ZWxsLnYxLkdpdEhvb2sSDgoGc2VjcmV0GAIgASgJEiYKBHBsYW4YAyABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiKuAQoVU2V0R2l0SG9va1JvbGVSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSHwoEcm9sZRgEIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSDQoFcHJvb2YYBSABKAkSIgoJcGxhbl9vbmx5GAYgASgIQg+iuxgLcmV2aWV3LWhvb2sSDwoHcGxhbl9pZBgHIAEoCSJkChZTZXRHaXRIb29rUm9sZVJlc3BvbnNlEiIKBGhvb2sYASABKAsyFC5kb2Nrd2VsbC52MS5HaXRIb29rEiYKBHBsYW4YAiABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiJ9ChREZWxldGVHaXRIb29rUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEiIKCXBsYW5fb25seRgEIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYBSABKAkiPwoVRGVsZXRlR2l0SG9va1Jlc3BvbnNlEiYKBHBsYW4YASABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiLHAgoQR2l0TGFiSG9va1N0YXR1cxISCgpzZXJ2aWNlX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRISCgpyZWdpc3RlcmVkGAMgASgIEhAKCHJlbW92aW5nGAQgASgIEjMKDWxhc3RfZGVsaXZlcnkYBSABKAsyHC5kb2Nrd2VsbC52MS5HaXRIb29rRGVsaXZlcnkSFAoMcHJvamVjdF9wYXRoGAYgASgJEg8KB2hvb2tfaWQYByABKAkSDAoEaGVsZBgIIAEoCBIOCgZmYWlsZWQYCSABKAgSEAoIcm90YXRpbmcYCiABKAgSFAoMc2VydmljZV9uYW1lGAsgASgJEhMKC3Byb2plY3RfdXJsGAwgASgJEjIKDGxhc3RfcmVmdXNhbBgNIAEoCzIcLmRvY2t3ZWxsLnYxLkdpdEhvb2tEZWxpdmVyeSJGChJUZXN0R2l0SG9va1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCSIVChNUZXN0R2l0SG9va1Jlc3BvbnNlIpoBCgtHaXRIb29rUGxhbhIKCgJpZBgBIAEoCRIPCgdzdW1tYXJ5GAIgASgJEjMKD3N1bW1hcnlfbWVzc2FnZRgDIAEoCzIaLmRvY2t3ZWxsLnYxLkNoYW5nZVN1bW1hcnkSJQoGZWZmZWN0GAQgASgLMhUuZG9ja3dlbGwudjEuUGxhbk5vdGUSEgoKY29ubmVjdGlvbhgFIAEoCSJxChlNYWludGFpbkdpdExhYkhvb2tSZXF1ZXN0Eg8KB2hvb2tfaWQYASABKAkSDgoGYWN0aW9uGAIgASgJEiIKCXBsYW5fb25seRgDIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYBCABKAkiRAoaTWFpbnRhaW5HaXRMYWJIb29rUmVzcG9uc2USJgoEcGxhbhgBIAEoCzIYLmRvY2t3ZWxsLnYxLkdpdEhvb2tQbGFuKq4CCg5HaXRIb29rT3V0Y29tZRIgChxHSVRfSE9PS19PVVRDT01FX1VOU1BFQ0lGSUVEEAASHgoaR0lUX0hPT0tfT1VUQ09NRV9ERVBMT1lJTkcQARIhCh1HSVRfSE9PS19PVVRDT01FX05FRURTX1BFUlNPThACEhsKF0dJVF9IT09LX09VVENPTUVfUVVFVUVEEAMSIAocR0lUX0hPT0tfT1VUQ09NRV9OT1RISU5HX05FVxAEEhwKGEdJVF9IT09LX09VVENPTUVfSUdOT1JFRBAFEhsKF0dJVF9IT09LX09VVENPTUVfRkFJTEVEEAYSHwobR0lUX0hPT0tfT1VUQ09NRV9TVVBFUlNFREVEEAcSHAoYR0lUX0hPT0tfT1VUQ09NRV9SRUZVU0VEEAgyrAkKDkdpdEhvb2tTZXJ2aWNlEqABCg1DcmVhdGVHaXRIb29rEiEuZG9ja3dlbGwudjEuQ3JlYXRlR2l0SG9va1JlcXVlc3QaIi5kb2Nrd2VsbC52MS5DcmVhdGVHaXRIb29rUmVzcG9uc2UiSKC7GAOquxgLCglnaXQtaG9va3OwuxgBwLsYA8i7GATQuxgEgtPkkwIfOgEqIhovdjEvc2VydmljZXMve2lkfS9naXQtaG9vaxKTAQoKR2V0R2l0SG9vaxIeLmRvY2t3ZWxsLnYxLkdldEdpdEhvb2tSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuR2V0R2l0SG9va1Jlc3BvbnNlIkSQAgGguxgBqrsYCwoJZ2l0LWhvb2tzwLsYAsi7GALQuxgEgtPkkwIcEhovdjEvc2VydmljZXMve2lkfS9naXQtaG9vaxK5AQoTUm90YXRlR2l0SG9va1NlY3JldBInLmRvY2t3ZWxsLnYxLlJvdGF0ZUdpdEhvb2tTZWNyZXRSZXF1ZXN0GiguZG9ja3dlbGwudjEuUm90YXRlR2l0SG9va1NlY3JldFJlc3BvbnNlIk+guxgDqrsYCwoJZ2l0LWhvb2tzsLsYAcC7GAPIuxgE0LsYBILT5JMCJjoBKiIhL3YxL3NlcnZpY2VzL3tpZH0vZ2l0LWhvb2s6cm90YXRlEqwBCg5TZXRHaXRIb29rUm9sZRIiLmRvY2t3ZWxsLnYxLlNldEdpdEhvb2tSb2xlUmVxdWVzdBojLmRvY2t3ZWxsLnYxLlNldEdpdEhvb2tSb2xlUmVzcG9uc2UiUaC7GAOquxgLCglnaXQtaG9va3OwuxgBwLsYA8i7GATQuxgEgtPkkwIoOgEqIiMvdjEvc2VydmljZXMve2lkfS9naXQtaG9vazpzZXQtcm9sZRKxAQoSTWFpbnRhaW5HaXRMYWJIb29rEiYuZG9ja3dlbGwudjEuTWFpbnRhaW5HaXRMYWJIb29rUmVxdWVzdBonLmRvY2t3ZWxsLnYxLk1haW50YWluR2l0TGFiSG9va1Jlc3BvbnNlIkqguxgDqrsYCwoJZ2l0LWhvb2tzwLsYA8i7GATQuxgEgtPkkwIlOgEqIiAvdjEvZ2l0LWhvb2tzL3tob29rX2lkfTptYWludGFpbhKbAQoLVGVzdEdpdEhvb2sSHy5kb2Nrd2VsbC52MS5UZXN0R2l0SG9va1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5UZXN0R2l0SG9va1Jlc3BvbnNlIkmguxgDqrsYCwoJZ2l0LWhvb2tzwLsYA8i7GATQuxgEgtPkkwIkOgEqIh8vdjEvc2VydmljZXMve2lkfS9naXQtaG9vazp0ZXN0EqMBCg1EZWxldGVHaXRIb29rEiEuZG9ja3dlbGwudjEuRGVsZXRlR2l0SG9va1JlcXVlc3QaIi5kb2Nrd2VsbC52MS5EZWxldGVHaXRIb29rUmVzcG9uc2UiS6C7GAOquxgLCglnaXQtaG9va3PAuxgDyLsYA9C7GASC0+STAiY6ASoiIS92MS9zZXJ2aWNlcy97aWR9L2dpdC1ob29rOmRlbGV0ZUKlAQoPY29tLmRvY2t3ZWxsLnYxQgxHaXRob29rUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_v1_auth, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chlkb2Nrd2VsbC92MS9naXRob29rLnByb3RvEgtkb2Nrd2VsbC52MSLWAgoHR2l0SG9vaxIKCgJpZBgBIAEoCRISCgpzZXJ2aWNlX2lkGAIgASgJEgsKA3VybBgDIAEoCRImCgpjcmVhdGVkX2J5GAQgASgLMhIuZG9ja3dlbGwudjEuQWN0b3ISLwoLY3JlYXRlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC3NlY3JldF90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgpkZWxpdmVyaWVzGAcgAygLMhwuZG9ja3dlbGwudjEuR2l0SG9va0RlbGl2ZXJ5EhIKCmdpdGh1Yl9hcHAYCCABKAkSHwoEcm9sZRgJIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSLQoGZ2l0bGFiGAogASgLMh0uZG9ja3dlbGwudjEuR2l0TGFiSG9va1N0YXR1cyLQAQoPR2l0SG9va0RlbGl2ZXJ5EhMKC2RlbGl2ZXJ5X2lkGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHByb3ZpZGVyGAMgASgJEgsKA3JlZhgEIAEoCRIOCgZjb21taXQYBSABKAkSLAoHb3V0Y29tZRgGIAEoDjIbLmRvY2t3ZWxsLnYxLkdpdEhvb2tPdXRjb21lEhEKCWNoYW5nZV9pZBgHIAEoCRIOCgZkZXRhaWwYCCABKAkitQEKFENyZWF0ZUdpdEhvb2tSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDQoFcHJvb2YYBCABKAkSDgoGbWFudWFsGAUgASgIEiIKCXBsYW5fb25seRgGIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYByABKAkSFwoPcmVwbGFjZV9tYW5hZ2VkGAggASgIInMKFUNyZWF0ZUdpdEhvb2tSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vaxIOCgZzZWNyZXQYAiABKAkSJgoEcGxhbhgDIAEoCzIYLmRvY2t3ZWxsLnYxLkdpdEhvb2tQbGFuIkUKEUdldEdpdEhvb2tSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkiogEKEkdldEdpdEhvb2tSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vaxIZChFnaXRsYWJfY29ubmVjdGlvbhgCIAEoCRIcChRnaXRsYWJfc2NvcGVfbWlzc2luZxgDIAEoCBIvCghyZW1vdmluZxgEIAEoCzIdLmRvY2t3ZWxsLnYxLkdpdExhYkhvb2tTdGF0dXMikgEKGlJvdGF0ZUdpdEhvb2tTZWNyZXRSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDQoFcHJvb2YYBCABKAkSIgoJcGxhbl9vbmx5GAUgASgIQg+iuxgLcmV2aWV3LWhvb2sSDwoHcGxhbl9pZBgGIAEoCSJ5ChtSb3RhdGVHaXRIb29rU2VjcmV0UmVzcG9uc2USIgoEaG9vaxgBIAEoCzIULmRvY2t3ZWxsLnYxLkdpdEhvb2sSDgoGc2VjcmV0GAIgASgJEiYKBHBsYW4YAyABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiKuAQoVU2V0R2l0SG9va1JvbGVSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSHwoEcm9sZRgEIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSDQoFcHJvb2YYBSABKAkSIgoJcGxhbl9vbmx5GAYgASgIQg+iuxgLcmV2aWV3LWhvb2sSDwoHcGxhbl9pZBgHIAEoCSJkChZTZXRHaXRIb29rUm9sZVJlc3BvbnNlEiIKBGhvb2sYASABKAsyFC5kb2Nrd2VsbC52MS5HaXRIb29rEiYKBHBsYW4YAiABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiJ9ChREZWxldGVHaXRIb29rUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEiIKCXBsYW5fb25seRgEIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYBSABKAkiPwoVRGVsZXRlR2l0SG9va1Jlc3BvbnNlEiYKBHBsYW4YASABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiKqAwoQR2l0TGFiSG9va1N0YXR1cxISCgpzZXJ2aWNlX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRISCgpyZWdpc3RlcmVkGAMgASgIEhAKCHJlbW92aW5nGAQgASgIEjMKDWxhc3RfZGVsaXZlcnkYBSABKAsyHC5kb2Nrd2VsbC52MS5HaXRIb29rRGVsaXZlcnkSFAoMcHJvamVjdF9wYXRoGAYgASgJEg8KB2hvb2tfaWQYByABKAkSDAoEaGVsZBgIIAEoCBIOCgZmYWlsZWQYCSABKAgSEAoIcm90YXRpbmcYCiABKAgSFAoMc2VydmljZV9uYW1lGAsgASgJEhMKC3Byb2plY3RfdXJsGAwgASgJEjIKDGxhc3RfcmVmdXNhbBgNIAEoCzIcLmRvY2t3ZWxsLnYxLkdpdEhvb2tEZWxpdmVyeRIPCgdpbl9zeW5jGA4gASgIEi8KC3JldHJ5X3VudGlsGA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIfChdjb25maXJtZWRfc2VjcmV0X2FjdGl2ZRgQIAEoCCJGChJUZXN0R2l0SG9va1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCSIVChNUZXN0R2l0SG9va1Jlc3BvbnNlIsoBCgtHaXRIb29rUGxhbhIKCgJpZBgBIAEoCRIPCgdzdW1tYXJ5GAIgASgJEjMKD3N1bW1hcnlfbWVzc2FnZRgDIAEoCzIaLmRvY2t3ZWxsLnYxLkNoYW5nZVN1bW1hcnkSJQoGZWZmZWN0GAQgASgLMhUuZG9ja3dlbGwudjEuUGxhbk5vdGUSEgoKY29ubmVjdGlvbhgFIAEoCRIuCgdyZXN1bWVzGAYgAygLMh0uZG9ja3dlbGwudjEuR2l0TGFiSG9va1Jlc3VtZSKbAQoQR2l0TGFiSG9va1Jlc3VtZRIPCgdwcm9qZWN0GAEgASgJEhIKCmNvbm5lY3Rpb24YAiABKAkSDgoGYWN0aW9uGAMgASgJEg8KB2hvb2tfaWQYBCABKAkSEgoKc2VydmljZV9pZBgFIAEoCRIUCgxzZXJ2aWNlX25hbWUYBiABKAkSFwoPc2VydmljZV9yZW1vdmVkGAcgASgIInEKGU1haW50YWluR2l0TGFiSG9va1JlcXVlc3QSDwoHaG9va19pZBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSIgoJcGxhbl9vbmx5GAMgASgIQg+iuxgLcmV2aWV3LWhvb2sSDwoHcGxhbl9pZBgEIAEoCSJEChpNYWludGFpbkdpdExhYkhvb2tSZXNwb25zZRImCgRwbGFuGAEgASgLMhguZG9ja3dlbGwudjEuR2l0SG9va1BsYW4iTwoYUmVzdW1lR2l0TGFiSG9va3NSZXF1ZXN0EiIKCXBsYW5fb25seRgBIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYAiABKAkiQwoZUmVzdW1lR2l0TGFiSG9va3NSZXNwb25zZRImCgRwbGFuGAEgASgLMhguZG9ja3dlbGwudjEuR2l0SG9va1BsYW4qrgIKDkdpdEhvb2tPdXRjb21lEiAKHEdJVF9IT09LX09VVENPTUVfVU5TUEVDSUZJRUQQABIeChpHSVRfSE9PS19PVVRDT01FX0RFUExPWUlORxABEiEKHUdJVF9IT09LX09VVENPTUVfTkVFRFNfUEVSU09OEAISGwoXR0lUX0hPT0tfT1VUQ09NRV9RVUVVRUQQAxIgChxHSVRfSE9PS19PVVRDT01FX05PVEhJTkdfTkVXEAQSHAoYR0lUX0hPT0tfT1VUQ09NRV9JR05PUkVEEAUSGwoXR0lUX0hPT0tfT1VUQ09NRV9GQUlMRUQQBhIfChtHSVRfSE9PS19PVVRDT01FX1NVUEVSU0VERUQQBxIcChhHSVRfSE9PS19PVVRDT01FX1JFRlVTRUQQCDLRCgoOR2l0SG9va1NlcnZpY2USoAEKDUNyZWF0ZUdpdEhvb2sSIS5kb2Nrd2VsbC52MS5DcmVhdGVHaXRIb29rUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkNyZWF0ZUdpdEhvb2tSZXNwb25zZSJIoLsYA6q7GAsKCWdpdC1ob29rc7C7GAHAuxgDyLsYBNC7GASC0+STAh86ASoiGi92MS9zZXJ2aWNlcy97aWR9L2dpdC1ob29rEpMBCgpHZXRHaXRIb29rEh4uZG9ja3dlbGwudjEuR2V0R2l0SG9va1JlcXVlc3QaHy5kb2Nrd2VsbC52MS5HZXRHaXRIb29rUmVzcG9uc2UiRJACAaC7GAGquxgLCglnaXQtaG9va3PAuxgCyLsYAtC7GASC0+STAhwSGi92MS9zZXJ2aWNlcy97aWR9L2dpdC1ob29rErkBChNSb3RhdGVHaXRIb29rU2VjcmV0EicuZG9ja3dlbGwudjEuUm90YXRlR2l0SG9va1NlY3JldFJlcXVlc3QaKC5kb2Nrd2VsbC52MS5Sb3RhdGVHaXRIb29rU2VjcmV0UmVzcG9uc2UiT6C7GAOquxgLCglnaXQtaG9va3OwuxgBwLsYA8i7GATQuxgEgtPkkwImOgEqIiEvdjEvc2VydmljZXMve2lkfS9naXQtaG9vazpyb3RhdGUSrAEKDlNldEdpdEhvb2tSb2xlEiIuZG9ja3dlbGwudjEuU2V0R2l0SG9va1JvbGVSZXF1ZXN0GiMuZG9ja3dlbGwudjEuU2V0R2l0SG9va1JvbGVSZXNwb25zZSJRoLsYA6q7GAsKCWdpdC1ob29rc7C7GAHAuxgDyLsYBNC7GASC0+STAig6ASoiIy92MS9zZXJ2aWNlcy97aWR9L2dpdC1ob29rOnNldC1yb2xlErEBChJNYWludGFpbkdpdExhYkhvb2sSJi5kb2Nrd2VsbC52MS5NYWludGFpbkdpdExhYkhvb2tSZXF1ZXN0GicuZG9ja3dlbGwudjEuTWFpbnRhaW5HaXRMYWJIb29rUmVzcG9uc2UiSqC7GAOquxgLCglnaXQtaG9va3PAuxgDyLsYBNC7GASC0+STAiU6ASoiIC92MS9naXQtaG9va3Mve2hvb2tfaWR9Om1haW50YWluEqIBChFSZXN1bWVHaXRMYWJIb29rcxIlLmRvY2t3ZWxsLnYxLlJlc3VtZUdpdExhYkhvb2tzUmVxdWVzdBomLmRvY2t3ZWxsLnYxLlJlc3VtZUdpdExhYkhvb2tzUmVzcG9uc2UiPqC7GAOquxgLCglnaXQtaG9va3PAuxgEyLsYBNC7GAaC0+STAhk6ASoiFC92MS9naXQtaG9va3M6cmVzdW1lEpsBCgtUZXN0R2l0SG9vaxIfLmRvY2t3ZWxsLnYxLlRlc3RHaXRIb29rUmVxdWVzdBogLmRvY2t3ZWxsLnYxLlRlc3RHaXRIb29rUmVzcG9uc2UiSaC7GAOquxgLCglnaXQtaG9va3PAuxgDyLsYBNC7GASC0+STAiQ6ASoiHy92MS9zZXJ2aWNlcy97aWR9L2dpdC1ob29rOnRlc3QSowEKDURlbGV0ZUdpdEhvb2sSIS5kb2Nrd2VsbC52MS5EZWxldGVHaXRIb29rUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkRlbGV0ZUdpdEhvb2tSZXNwb25zZSJLoLsYA6q7GAsKCWdpdC1ob29rc8C7GAPIuxgD0LsYBILT5JMCJjoBKiIhL3YxL3NlcnZpY2VzL3tpZH0vZ2l0LWhvb2s6ZGVsZXRlQqUBCg9jb20uZG9ja3dlbGwudjFCDEdpdGhvb2tQcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_v1_auth, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * GitHook is a service's hook, which deploys it on a push.
@@ -678,6 +678,27 @@ export type GitLabHookStatus = Message<"dockwell.v1.GitLabHookStatus"> & {
    * @generated from field: dockwell.v1.GitHookDelivery last_refusal = 13;
    */
   lastRefusal?: GitHookDelivery | undefined;
+
+  /**
+   * The confirmed webhook stays active while its provider work is held.
+   *
+   * @generated from field: bool in_sync = 14;
+   */
+  inSync: boolean;
+
+  /**
+   * Estimated time when the last automatic retry is due, if retries remain.
+   *
+   * @generated from field: google.protobuf.Timestamp retry_until = 15;
+   */
+  retryUntil?: Timestamp | undefined;
+
+  /**
+   * Pushes can still use the last confirmed secret, including during rotation.
+   *
+   * @generated from field: bool confirmed_secret_active = 16;
+   */
+  confirmedSecretActive: boolean;
 };
 
 /**
@@ -761,6 +782,11 @@ export type GitHookPlan = Message<"dockwell.v1.GitHookPlan"> & {
    * @generated from field: string connection = 5;
    */
   connection: string;
+
+  /**
+   * @generated from field: repeated dockwell.v1.GitLabHookResume resumes = 6;
+   */
+  resumes: GitLabHookResume[];
 };
 
 /**
@@ -769,6 +795,57 @@ export type GitHookPlan = Message<"dockwell.v1.GitHookPlan"> & {
  */
 export const GitHookPlanSchema: GenMessage<GitHookPlan> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_githook, 15);
+
+/**
+ * GitLabHookResume describes the provider work for a held webhook.
+ *
+ * @generated from message dockwell.v1.GitLabHookResume
+ */
+export type GitLabHookResume = Message<"dockwell.v1.GitLabHookResume"> & {
+  /**
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string connection = 2;
+   */
+  connection: string;
+
+  /**
+   * One of keep, register, rotate or remove.
+   *
+   * @generated from field: string action = 3;
+   */
+  action: string;
+
+  /**
+   * @generated from field: string hook_id = 4;
+   */
+  hookId: string;
+
+  /**
+   * @generated from field: string service_id = 5;
+   */
+  serviceId: string;
+
+  /**
+   * @generated from field: string service_name = 6;
+   */
+  serviceName: string;
+
+  /**
+   * @generated from field: bool service_removed = 7;
+   */
+  serviceRemoved: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.GitLabHookResume.
+ * Use `create(GitLabHookResumeSchema)` to create a new message.
+ */
+export const GitLabHookResumeSchema: GenMessage<GitLabHookResume> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 16);
 
 /**
  * MaintainGitLabHookRequest selects an action for a GitLab webhook.
@@ -808,7 +885,7 @@ export type MaintainGitLabHookRequest = Message<"dockwell.v1.MaintainGitLabHookR
  * Use `create(MaintainGitLabHookRequestSchema)` to create a new message.
  */
 export const MaintainGitLabHookRequestSchema: GenMessage<MaintainGitLabHookRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_githook, 16);
+  messageDesc(file_dockwell_v1_githook, 17);
 
 /**
  * MaintainGitLabHookResponse carries the plan prepared for review.
@@ -827,7 +904,50 @@ export type MaintainGitLabHookResponse = Message<"dockwell.v1.MaintainGitLabHook
  * Use `create(MaintainGitLabHookResponseSchema)` to create a new message.
  */
 export const MaintainGitLabHookResponseSchema: GenMessage<MaintainGitLabHookResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_githook, 17);
+  messageDesc(file_dockwell_v1_githook, 18);
+
+/**
+ * ResumeGitLabHooksRequest reviews or applies an install-wide resume plan.
+ *
+ * @generated from message dockwell.v1.ResumeGitLabHooksRequest
+ */
+export type ResumeGitLabHooksRequest = Message<"dockwell.v1.ResumeGitLabHooksRequest"> & {
+  /**
+   * @generated from field: bool plan_only = 1;
+   */
+  planOnly: boolean;
+
+  /**
+   * @generated from field: string plan_id = 2;
+   */
+  planId: string;
+};
+
+/**
+ * Describes the message dockwell.v1.ResumeGitLabHooksRequest.
+ * Use `create(ResumeGitLabHooksRequestSchema)` to create a new message.
+ */
+export const ResumeGitLabHooksRequestSchema: GenMessage<ResumeGitLabHooksRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 19);
+
+/**
+ * ResumeGitLabHooksResponse carries the plan prepared for review.
+ *
+ * @generated from message dockwell.v1.ResumeGitLabHooksResponse
+ */
+export type ResumeGitLabHooksResponse = Message<"dockwell.v1.ResumeGitLabHooksResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.GitHookPlan plan = 1;
+   */
+  plan?: GitHookPlan | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.ResumeGitLabHooksResponse.
+ * Use `create(ResumeGitLabHooksResponseSchema)` to create a new message.
+ */
+export const ResumeGitLabHooksResponseSchema: GenMessage<ResumeGitLabHooksResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 20);
 
 /**
  * GitHookOutcome is what came of a push.
@@ -975,7 +1095,7 @@ export const GitHookService: GenService<{
     output: typeof SetGitHookRoleResponseSchema;
   },
   /**
-   * MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+   * Review or apply a retry, a resume, or a decision to forget a removal.
    *
    * @generated from rpc dockwell.v1.GitHookService.MaintainGitLabHook
    */
@@ -983,6 +1103,16 @@ export const GitHookService: GenService<{
     methodKind: "unary";
     input: typeof MaintainGitLabHookRequestSchema;
     output: typeof MaintainGitLabHookResponseSchema;
+  },
+  /**
+   * Review or lift all GitLab webhook holds. The review covers every held webhook.
+   *
+   * @generated from rpc dockwell.v1.GitHookService.ResumeGitLabHooks
+   */
+  resumeGitLabHooks: {
+    methodKind: "unary";
+    input: typeof ResumeGitLabHooksRequestSchema;
+    output: typeof ResumeGitLabHooksResponseSchema;
   },
   /**
    * TestGitHook asks GitLab to send a sample push to the app's registered hook.

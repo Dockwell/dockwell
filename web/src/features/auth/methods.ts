@@ -302,6 +302,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "GitHookService.deleteGitHook": "may",
   "GitHookService.getGitHook": "read",
   "GitHookService.maintainGitLabHook": "may",
+  "GitHookService.resumeGitLabHooks": "may",
   "GitHookService.rotateGitHookSecret": "may",
   "GitHookService.setGitHookRole": "may",
   "GitHookService.testGitHook": "may",

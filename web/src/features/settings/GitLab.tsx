@@ -126,9 +126,9 @@ export function GitLabCard({
       </div>
       {connection.pushHooks.length > 0 ? (
         <button type="button" className="app-panel-link integrations-push-summary" onClick={() => setShowHooks(true)}>
-          {apps === 1 ? t`1 app deploys on push` : t`${apps} apps deploy on push`}
+          {apps === 0 ? t`Webhook removals` : apps === 1 ? t`1 app deploys on push` : t`${apps} apps deploy on push`}
           {held > 0 ? <> · {t`${held} on hold`}</> : null}
-          {attention > 0 ? <> · {t`${attention} need attention`}</> : null}
+          {attention > 0 ? <> · {attention === 1 ? t`1 needs attention` : t`${attention} need attention`}</> : null}
         </button>
       ) : null}
       {showHooks ? (

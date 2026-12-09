@@ -62,14 +62,27 @@ func (h *Handler) reviewHook(ctx context.Context, actor string, app store.Resour
 	if err != nil {
 		return nil, h.writeError(ctx, err)
 	}
-	note := &plan.Notes[0]
-	return &dockwellv1.GitHookPlan{
-		Id: plan.Change, Summary: plan.Summary, SummaryMessage: plan.SummaryMessage, Connection: edit.Connection,
-		Effect: &dockwellv1.PlanNote{
+	return gitHookPlanProto(plan), nil
+}
+
+func gitHookPlanProto(plan *revision.Plan) *dockwellv1.GitHookPlan {
+	out := &dockwellv1.GitHookPlan{
+		Id: plan.Change, Summary: plan.Summary, SummaryMessage: plan.SummaryMessage, Connection: plan.GitHook.Connection,
+	}
+	if len(plan.Notes) != 0 {
+		note := &plan.Notes[0]
+		out.Effect = &dockwellv1.PlanNote{
 			Reason: note.Reason, Message: note.Message, Resource: resourcepb.Ref(note.Ref),
 			Names: note.Names, Named: note.Named,
-		},
-	}, nil
+		}
+	}
+	for _, resume := range plan.GitHook.Resumes {
+		out.Resumes = append(out.Resumes, &dockwellv1.GitLabHookResume{
+			Project: resume.Project, Connection: resume.Connection, Action: resume.Action, HookId: resume.HookID,
+			ServiceId: resume.ServiceID, ServiceName: resume.ServiceName, ServiceRemoved: resume.ServiceRemoved,
+		})
+	}
+	return out
 }
 
 func (h *Handler) applyingHook(ctx context.Context, actor, app, action, planID string) (context.Context, revision.GitHookEdit, error) {
@@ -151,4 +164,24 @@ func (h *Handler) MaintainGitLabHook(ctx context.Context, req *connect.Request[d
 	}
 	h.wakeGitLab()
 	return connect.NewResponse(&dockwellv1.MaintainGitLabHookResponse{}), nil
+}
+
+// ResumeGitLabHooks reviews and lifts the install's GitLab webhook holds together.
+func (h *Handler) ResumeGitLabHooks(ctx context.Context, req *connect.Request[dockwellv1.ResumeGitLabHooksRequest]) (*connect.Response[dockwellv1.ResumeGitLabHooksResponse], error) {
+	p, ok := authapi.PrincipalFrom(ctx)
+	if !ok {
+		return nil, authapi.ReasonError(connect.CodeUnauthenticated, auth.ErrUnauthenticated, authapi.ReasonUnauthenticated)
+	}
+	if req.Msg.GetPlanOnly() {
+		plan, err := h.cfg.Engine.PlanGitHookResumes(ctx, p.Actor())
+		if err != nil {
+			return nil, h.writeError(ctx, err)
+		}
+		return connect.NewResponse(&dockwellv1.ResumeGitLabHooksResponse{Plan: gitHookPlanProto(plan)}), nil
+	}
+	if err := h.cfg.Engine.ApplyGitHookResumes(ctx, p.Actor(), req.Msg.GetPlanId(), h.now().Add(auth.GitHookSecretOverlap)); err != nil {
+		return nil, h.writeError(ctx, err)
+	}
+	h.wakeGitLab()
+	return connect.NewResponse(&dockwellv1.ResumeGitLabHooksResponse{}), nil
 }

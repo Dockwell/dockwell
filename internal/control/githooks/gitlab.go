@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/authapi"
@@ -41,9 +42,13 @@ const (
 func GitLabHookStatus(r store.GitHookRegistration, deliveries []store.GitHookDelivery) *dockwellv1.GitLabHookStatus {
 	out := &dockwellv1.GitLabHookStatus{
 		HookId: r.HookID, ServiceId: r.ServiceID, ProjectPath: r.ProjectPath, Removing: r.Removing, Reason: r.Reason,
-		Registered: !r.Held && !r.Removing && r.SyncedGeneration == r.Generation && r.RemoteID > 0,
-		Held:       r.Held, Failed: r.Attempts >= store.MaxGitHookAttempts, Rotating: r.OverlapUntil.UnixMilli() != 0,
-		ProjectUrl: gitlab.ProjectWebhooksURL(r.InstanceURL, r.ProjectPath),
+		Registered: !r.Held && r.InSync(), InSync: r.InSync(),
+		Held: r.Held, Failed: r.Attempts >= store.MaxGitHookAttempts, Rotating: r.HasPendingSecret,
+		ProjectUrl:            gitlab.ProjectWebhooksURL(r.InstanceURL, r.ProjectPath),
+		ConfirmedSecretActive: !r.Removing && r.SyncedGeneration > 0,
+	}
+	if until := r.RetryUntil(); !until.IsZero() {
+		out.RetryUntil = timestamppb.New(until)
 	}
 	for i := range deliveries {
 		delivery := &deliveries[i]
@@ -131,10 +136,11 @@ func (h *Handler) attemptGitLab(ctx context.Context, hookID string) {
 	}
 	var reg store.GitHookRegistration
 	var hook store.GitHook
+	now := h.now()
 	err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
 		reg, err = tx.GitHookRegistration(ctx, hookID)
-		if err != nil || reg.Held || reg.Removing || reg.Attempts >= store.MaxGitHookAttempts {
+		if err != nil || !reg.Ready(now) || reg.Removing {
 			return err
 		}
 		hook, err = tx.GetGitHook(ctx, hookID)
@@ -154,11 +160,11 @@ func (h *Handler) attemptGitLab(ctx context.Context, hookID string) {
 		h.cfg.Logger.WarnContext(ctx, "can't read the pending GitLab push hook")
 		return
 	}
-	if reg.Held || reg.Attempts >= store.MaxGitHookAttempts || !reg.Removing && reg.Generation == reg.SyncedGeneration {
+	if !reg.Ready(now) {
 		return
 	}
 	remoteID, reason := reg.RemoteID, ""
-	if reg.OverlapUntil.UnixMilli() != 0 && !h.now().Before(reg.OverlapUntil) {
+	if reg.OverlapUntil.UnixMilli() > 0 && !now.Before(reg.OverlapUntil) {
 		reg.Attempts = store.MaxGitHookAttempts - 1
 		reason = "gitlab_hook_overlap_ended"
 	} else {
@@ -225,7 +231,7 @@ func (h *Handler) KeepGitLabHooks(ctx context.Context) {
 		var pending []store.GitHookRegistration
 		err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
 			var err error
-			pending, err = tx.PendingGitHookRegistrations(ctx, h.now().Add(-time.Minute))
+			pending, err = tx.PendingGitHookRegistrations(ctx, h.now())
 			return err
 		})
 		if err != nil && ctx.Err() == nil {

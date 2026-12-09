@@ -74,6 +74,7 @@ type GitHookEdit struct {
 	SecretAt                                                                   time.Time
 	Generation                                                                 int64
 	Registration                                                               *store.GitHookRegistration
+	Resumes                                                                    []GitHookResume `json:",omitempty"`
 }
 
 type hookPlanContextKey struct{}
@@ -85,7 +86,7 @@ func WithGitHookPlan(ctx context.Context, planID string) context.Context {
 
 func readGitHookPlan(ctx context.Context, tx *store.Tx, changeID, actor, serviceID, action string) (store.Change, *Plan, error) {
 	if changeID == "" {
-		return store.Change{}, nil, fault.New(ErrStale, "review the webhook plan before applying")
+		return store.Change{}, nil, fault.New(ErrStale, "review the webhook plan before applying. From the CLI, run it with --review-hook, then pass --plan-id")
 	}
 	c, err := tx.GetChange(ctx, changeID)
 	if err != nil {
@@ -142,12 +143,22 @@ func (e *Engine) PlanGitHook(ctx context.Context, actor string, app store.Resour
 			r, err := tx.GitHookRegistration(ctx, edit.HookID)
 			if err == nil {
 				edit.Generation = r.Generation
+				if edit.Action == "resume" {
+					resume, err := describeGitHookResume(ctx, tx.Tx, &r)
+					if err != nil {
+						return err
+					}
+					edit.Resumes, edit.Connection = []GitHookResume{resume}, resume.Connection
+				}
 				if edit.Action == "rotate" && (r.Held || r.Generation != r.SyncedGeneration) {
 					return fault.New(ErrStale, "resolve the current GitLab webhook change before rotating")
 				}
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
+		}
+		if edit.Action == "resume" && len(edit.Resumes) == 0 {
+			return fault.New(ErrStale, "the GitLab webhook is gone. Review the current work")
 		}
 		words := changesummary.New(changesummary.GitHook, map[string]string{"verb": edit.Action, "name": app.Name})
 		summary := changesummary.English(words)
@@ -163,17 +174,27 @@ func (e *Engine) PlanGitHook(ctx context.Context, actor string, app store.Resour
 				NoUndo: "A webhook change cannot restore old credentials. Review deploy on push from the app's source.",
 			}},
 		}
-		c := store.Change{
-			ID: change, Summary: summary, Actor: actor, State: store.ChangePlanned, CreatedAt: now, ProposedVia: via,
-			Fingerprint: change, FingerprintScheme: fingerprintKeyed,
-			Items: []store.ChangeItem{{ResourceID: app.ID, Kind: app.Kind, Scope: app.Scope, Name: app.Name, BaseRevision: app.Revision}},
+		if len(edit.Resumes) != 0 {
+			plan.Notes = []Note{edit.Resumes[0].note()}
 		}
-		if c.Plan, err = json.Marshal(plan); err != nil {
-			return err
-		}
-		return tx.CreateChange(ctx, c)
+		return saveGitHookPlan(ctx, tx, plan, actor, via, now, []store.Resource{app})
 	})
 	return plan, err
+}
+
+func saveGitHookPlan(ctx context.Context, tx *store.RevisionTx, plan *Plan, actor, via string, now time.Time, apps []store.Resource) error {
+	c := store.Change{
+		ID: plan.Change, Summary: plan.Summary, Actor: actor, State: store.ChangePlanned, CreatedAt: now, ProposedVia: via,
+		Fingerprint: plan.Fingerprint, FingerprintScheme: fingerprintKeyed,
+	}
+	for _, app := range apps {
+		c.Items = append(c.Items, store.ChangeItem{ResourceID: app.ID, Kind: app.Kind, Scope: app.Scope, Name: app.Name, BaseRevision: app.Revision})
+	}
+	var err error
+	if c.Plan, err = json.Marshal(plan); err != nil {
+		return err
+	}
+	return tx.CreateChange(ctx, c)
 }
 
 // RecordGitHookChange applies only the reviewed intent and records the local
@@ -220,6 +241,11 @@ func (e *Engine) RecordGitHookChange(ctx context.Context, actor, serviceID, acti
 				return fault.New(ErrStale, "the GitLab connection changed. Review deploy on push again")
 			}
 		}
+		if action == "resume" {
+			if err := checkGitHookResumes(ctx, tx.Tx, edit.Resumes); err != nil {
+				return err
+			}
+		}
 		if err := tx.StartApplying(ctx, change, actor, via, []byte(`{"steps":[]}`), now); err != nil {
 			return err
 		}
@@ -237,12 +263,16 @@ func (e *Engine) RecordGitHookChange(ctx context.Context, actor, serviceID, acti
 		if err := tx.RecordGitHookRevision(ctx, change, hookID, serviceID, action); err != nil {
 			return err
 		}
-		if err := tx.SetChangeState(ctx, change, store.ChangeApplied, "", now); err != nil {
-			return err
-		}
-		return tx.RecordEvent(ctx, store.Event{
-			ID: id.New(id.Event), At: now, Actor: actor, Surface: via, Action: "change.applied", Subject: change, Detail: c.Summary,
-		})
+		return finishGitHookChange(ctx, tx, c, actor, via, now)
+	})
+}
+
+func finishGitHookChange(ctx context.Context, tx *store.RevisionTx, c store.Change, actor, via string, now time.Time) error {
+	if err := tx.SetChangeState(ctx, c.ID, store.ChangeApplied, "", now); err != nil {
+		return err
+	}
+	return tx.RecordEvent(ctx, store.Event{
+		ID: id.New(id.Event), At: now, Actor: actor, Surface: via, Action: "change.applied", Subject: c.ID, Detail: c.Summary,
 	})
 }
 
@@ -255,8 +285,6 @@ func gitHookSurface(ctx context.Context) string {
 
 func gitHookPlanEffect(action, mode string) string {
 	switch action {
-	case "resume":
-		return "Dockwell resumes GitLab webhook work from this backup."
 	case "retry":
 		return "Dockwell retries the GitLab webhook change."
 	case "forget":

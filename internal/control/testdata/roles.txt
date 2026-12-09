@@ -258,6 +258,7 @@ GitHookService.CreateGitHook                         apply        developer  adm
 GitHookService.DeleteGitHook                         apply        developer  developer  project
 GitHookService.GetGitHook                            read         viewer     viewer     project
 GitHookService.MaintainGitLabHook                    apply        developer  admin      project
+GitHookService.ResumeGitLabHooks                     apply        admin      admin      install
 GitHookService.RotateGitHookSecret                   apply        developer  admin      project  session
 GitHookService.SetGitHookRole                        apply        developer  admin      project  session
 GitHookService.TestGitHook                           apply        developer  admin      project

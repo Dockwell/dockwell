@@ -4,11 +4,13 @@ package githooks
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,7 +27,7 @@ import (
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
-func TestRestoreHoldsGitLabWorkUntilTheResumePlansApply(t *testing.T) {
+func TestRestoreHoldsGitLabWorkUntilTheResumePlanApplies(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		ctx := t.Context()
 		db, _ := storetest.Open(t, backend)
@@ -38,7 +40,7 @@ func TestRestoreHoldsGitLabWorkUntilTheResumePlansApply(t *testing.T) {
 		phrase := controlbackup.GeneratePhrase()
 		recovery := controlbackup.NewRecovery(phrase, now)
 		changeID := id.New(id.Change)
-		operations := []string{"create", "rotate", "remove"}
+		operations := []string{"create", "rotate", "remove", "keep"}
 		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
 			if err := tx.PutSetting(ctx, "install.id", []byte(id.New("ins"))); err != nil {
 				return err
@@ -71,9 +73,18 @@ func TestRestoreHoldsGitLabWorkUntilTheResumePlansApply(t *testing.T) {
 					return err
 				}
 				switch op {
-				case "rotate":
-					if err := tx.RenewGitHookRegistration(ctx, hookID, key.Seal("git-hook:"+hookID, []byte("second")), now.Add(time.Hour)); err != nil {
+				case "keep", "rotate":
+					reg, err := tx.GitHookRegistration(ctx, hookID)
+					if err != nil {
 						return err
+					}
+					if err := tx.FinishGitHookRegistration(ctx, reg, 17, "", now); err != nil {
+						return err
+					}
+					if op == "rotate" {
+						if err := tx.RenewGitHookRegistration(ctx, hookID, key.Seal("git-hook:"+hookID, []byte("second")), now.Add(time.Hour)); err != nil {
+							return err
+						}
 					}
 				case "remove":
 					if err := tx.DeleteGitHook(ctx, hookID); err != nil {
@@ -122,7 +133,7 @@ func TestRestoreHoldsGitLabWorkUntilTheResumePlansApply(t *testing.T) {
 		}))
 		defer server.Close()
 		api := &gitlab.Client{HTTP: server.Client(), TestBase: server.URL}
-		for _, op := range []string{"rotate", "remove"} {
+		for _, op := range []string{"rotate", "remove", "keep"} {
 			if _, err := api.SaveProjectHook(ctx, "https://gitlab.example.com", gltest.TokenAPI, "acme/"+op,
 				"https://panel.example.com/hooks/git/ghk_"+op, "first", 0); err != nil {
 				t.Fatal(err)
@@ -139,7 +150,24 @@ func TestRestoreHoldsGitLabWorkUntilTheResumePlansApply(t *testing.T) {
 			GitLabConnections: fakeGitLabConnections{gltest.TokenAPI}, Logger: slog.Default(),
 		})
 		defer h.Stop()
+		// Even a future overlap recorded on a held row cannot expose a staged secret.
+		if err := restored.Update(ctx, func(tx *store.Tx) error {
+			return tx.RenewGitHookRegistration(ctx, "ghk_rotate", key.Seal("git-hook:ghk_rotate", []byte("second")), now.Add(time.Hour))
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if err := restored.View(ctx, func(tx *store.Tx) error {
+			rotation, err := tx.GitHookRegistration(ctx, "ghk_rotate")
+			if err != nil {
+				return err
+			}
+			if hook := GitLabHookStatus(rotation, nil); !hook.Held || !hook.Rotating || hook.InSync || !hook.ConfirmedSecretActive {
+				t.Errorf("held rotation status: %v", hook)
+			}
+			staged, _, err := tx.GitHookPendingSecret(ctx, "ghk_rotate")
+			if err != nil || len(staged) != 0 {
+				t.Fatalf("held registration exposed a staged credential: %v", err)
+			}
 			work, err := tx.PendingGitHookRegistrations(ctx, now.Add(time.Hour))
 			if len(work) != 0 {
 				t.Errorf("recovery leaked pending work: %v", work)
@@ -148,39 +176,64 @@ func TestRestoreHoldsGitLabWorkUntilTheResumePlansApply(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		plans := make(map[string]*revision.Plan, len(operations))
 		for _, op := range operations {
-			hookID := "ghk_" + op
-			h.attemptGitLab(ctx, hookID)
-			var app store.Resource
-			if err := restored.View(ctx, func(tx *store.Tx) error {
-				var err error
-				app, err = tx.GetResourceByID(ctx, "svc_"+op)
-				return err
-			}); err != nil {
-				t.Fatal(err)
+			h.attemptGitLab(ctx, "ghk_"+op)
+		}
+		plan, err := engine.PlanGitHookResumes(ctx, "user:owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"acme/create": "register", "acme/rotate": "rotate", "acme/remove": "remove", "acme/keep": "keep"}
+		if len(plan.GitHook.Resumes) != len(want) {
+			t.Fatalf("reviewed work: %+v", plan.GitHook.Resumes)
+		}
+		for _, resume := range plan.GitHook.Resumes {
+			if want[resume.Project] != resume.Action {
+				t.Errorf("review for %s says %s, want %s", resume.Project, resume.Action, want[resume.Project])
 			}
-			plan, err := engine.PlanGitHook(ctx, "user:owner", app, revision.GitHookEdit{Action: "resume", HookID: hookID})
-			if err != nil {
-				t.Fatal(err)
+			name := strings.TrimPrefix(resume.Project, "acme/")
+			if resume.ServiceID != "svc_"+name || resume.ServiceName != name || resume.ServiceRemoved {
+				t.Errorf("review lost the app reference: %+v", resume)
 			}
-			plans[op] = plan
-			h.attemptGitLab(ctx, hookID)
+			h.attemptGitLab(ctx, resume.HookID)
 		}
 		if n := calls.Load(); n != 0 {
-			t.Fatalf("provider saw %d calls before applying the reviews", n)
+			t.Fatalf("provider saw %d calls before applying the review", n)
+		}
+		if err := restored.Update(ctx, func(tx *store.Tx) error {
+			return tx.RenewGitHookRegistration(ctx, "ghk_rotate", key.Seal("git-hook:ghk_rotate", []byte("third")), now.Add(time.Hour))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.ApplyGitHookResumes(ctx, "user:owner", plan.Change, now.Add(time.Hour)); !errors.Is(err, revision.ErrStale) {
+			t.Fatalf("applying a review with a changed webhook: %v", err)
+		}
+		plan, err = engine.PlanGitHookResumes(ctx, "user:owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.GitHook.Resumes) != len(want) {
+			t.Fatalf("stale review released part of the held work: %+v", plan.GitHook.Resumes)
+		}
+		if err := engine.ApplyGitHookResumes(ctx, "user:owner", plan.Change, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := restored.View(ctx, func(tx *store.Tx) error {
+			held, err := tx.HeldGitHookRegistrations(ctx)
+			if len(held) != 0 {
+				t.Errorf("hooks still held after one apply: %v", held)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
 		for _, op := range operations {
-			hookID := "ghk_" + op
-			apply := revision.WithGitHookPlan(ctx, plans[op].Change)
-			if err := engine.RecordGitHookChange(apply, "user:owner", "svc_"+op, "resume", "", 0, func(tx *store.Tx) error {
-				return tx.ResumeGitHookRegistration(ctx, hookID, now.Add(time.Hour))
-			}); err != nil {
-				t.Fatal(err)
-			}
 			before := calls.Load()
-			h.attemptGitLab(ctx, hookID)
-			if calls.Load() == before {
+			h.attemptGitLab(ctx, "ghk_"+op)
+			if op == "keep" && calls.Load() != before {
+				t.Fatal("GitLab got a call for a hook already in sync")
+			}
+			if op != "keep" && calls.Load() == before {
 				t.Fatalf("GitLab got no call for the resumed %s", op)
 			}
 		}

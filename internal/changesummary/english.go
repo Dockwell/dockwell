@@ -136,6 +136,9 @@ func resourceAction(verb string, kind resource.Kind, name string) string {
 }
 
 func gitHookAction(verb, name string) string {
+	if verb == "resume_all" {
+		return "Resume GitLab webhooks"
+	}
 	if name == "" {
 		return ""
 	}

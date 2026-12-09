@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +24,82 @@ type fakeGitLabConnections struct{ token string }
 
 func (fakeGitLabConnections) GitLabPushTarget(context.Context, string, string) (string, *store.GitHookRegistration, error) {
 	return "", nil, nil
+}
+
+func TestGitLabWorkerStopsExpiredRotationsAndExhaustedRetries(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		db, _ := storetest.Open(t, backend)
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(server.Close)
+		key, err := seal.FromBytes(make([]byte, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		login, err := auth.New(auth.Config{DB: db, Key: key, Logger: slog.Default()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := New(Config{
+			Auth: login, DB: db, Logger: slog.Default(), GitLab: &gitlab.Client{HTTP: server.Client(), TestBase: server.URL},
+			GitLabConnections: fakeGitLabConnections{gltest.TokenAPI},
+		})
+		t.Cleanup(h.Stop)
+		now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		h.now = func() time.Time { return now }
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, name := range []string{"expired", "offline"} {
+				hookID, appID := "ghk_"+name, "svc_"+name
+				if err := tx.CreateGitHook(ctx, store.GitHook{
+					ID: hookID, ResourceID: appID, UserID: "usr_1", CreatedAt: now, SecretAt: now, Via: store.ViaGitLab,
+					Secret: key.Seal("git-hook:"+hookID, []byte("first")),
+				}); err != nil {
+					return err
+				}
+				if err := tx.AddGitHookRegistration(ctx, store.GitHookRegistration{
+					HookID: hookID, ServiceID: appID, InstanceURL: "https://gitlab.example.com", ProjectPath: "acme/" + name,
+				}); err != nil {
+					return err
+				}
+			}
+			return tx.RenewGitHookRegistration(ctx, "ghk_expired", key.Seal("git-hook:ghk_expired", []byte("second")), now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		h.attemptGitLab(ctx, "ghk_expired")
+		if calls.Load() != 0 {
+			t.Fatal("the worker called GitLab with an expired rotation")
+		}
+		for range store.MaxGitHookAttempts {
+			h.attemptGitLab(ctx, "ghk_offline")
+			now = now.Add(12 * time.Minute)
+		}
+		h.attemptGitLab(ctx, "ghk_offline")
+		if calls.Load() != store.MaxGitHookAttempts {
+			t.Fatalf("the worker made %d GitLab attempts, want %d", calls.Load(), store.MaxGitHookAttempts)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			rotation, err := tx.GitHookRegistration(ctx, "ghk_expired")
+			if err != nil {
+				return err
+			}
+			if rotation.Attempts != store.MaxGitHookAttempts || rotation.Reason != "gitlab_hook_overlap_ended" {
+				t.Errorf("expired rotation did not reach a failed state: %+v", rotation)
+			}
+			pending, err := tx.PendingGitHookRegistrations(ctx, now)
+			if len(pending) != 0 {
+				t.Errorf("exhausted retries were queued: %+v", pending)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func (f fakeGitLabConnections) GitLabPushToken(context.Context, store.GitHookRegistration) (string, error) {

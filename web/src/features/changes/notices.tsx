@@ -37,6 +37,7 @@ import { useFleetView, useSharedFleetView } from "../servers/useFleet";
 import { installationOf, useGitHubApps } from "../settings/github";
 import { When } from "../shell/When";
 import { useScheduleWords } from "../updates/scheduleWords";
+import { gitHookResumeEffect } from "./GitHookReview";
 import {
   asGoodAsRoot,
   changing,
@@ -1137,6 +1138,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`Deploy on push turns off for this source.`,
           detail: note.names[0] === "gitlab" ? t`Dockwell removes the webhook from GitLab.` : undefined,
         };
+      case "git_hook_resume": {
+        const [action, project, connection] = note.names;
+        return {
+          key,
+          title: `${project} · ${connection}`,
+          detail: gitHookResumeEffect(action ?? "", project ?? "", i18n),
+        };
+      }
       case "git_hook_lifecycle": {
         const [action, mode] = note.names;
         const managed = mode === "gitlab";
