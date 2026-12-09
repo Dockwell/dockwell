@@ -176,9 +176,10 @@ type Service struct {
 	// hookDecoySealed is a secret sealed as a hook's is, which a delivery for a
 	// hook there isn't opens, as one for a hook opens its own.
 	hookDecoySealed []byte
-	roleRefusals    *refusals       // calls refused for want of a role, by person or token and method
-	stepUps         *stepUps        // proofs of a passkey confirming one action
-	providers       providerSource  // sign-in providers for the panel (ADR 0095)
+	roleRefusals    *refusals      // calls refused for want of a role, by person or token and method
+	stepUps         *stepUps       // proofs of a passkey confirming one action
+	providers       providerSource // sign-in providers for the panel (ADR 0095)
+	hookWriter      GitHookWriter
 	deployRepoCheck DeployRepoCheck // validates deploy token repository reach & project ownership (ADR 0111)
 	// recheck is how often an open stream checks its session again.
 	recheck time.Duration

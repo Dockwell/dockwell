@@ -51,6 +51,10 @@
   color: var(--warning);
 }
 
+.app-source-line code {
+  overflow-wrap: anywhere;
+}
+
 .app-source-line .app-panel-link {
   margin-left: auto;
 }

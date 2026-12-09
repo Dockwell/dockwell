@@ -5001,6 +5001,9 @@ describe("an app's deployments, for an app that builds from Git", () => {
     expect(push).toHaveAccessibleDescription("Pushes to main don't deploy web.");
 
     await user.click(push);
+    const review = await screen.findByRole("dialog", { name: "Turn on deploy on push" });
+    expect(made).toEqual([]);
+    await user.click(within(review).getByRole("button", { name: "Apply plan" }));
     const sheet = await screen.findByRole("dialog", { name: "Deploy web on push" });
     expect(made).toEqual(["svc_web"]);
     // Named as GitHub's form names each, with a link to that form, and nothing more to set.
@@ -5015,7 +5018,7 @@ describe("an app's deployments, for an app that builds from Git", () => {
     await user.click(within(sheet).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(push).toBeChecked());
     expect(push).toHaveAccessibleDescription("Each push to main deploys web.");
-    expect(within(source).getByText("No push has come yet.")).toBeVisible();
+    expect(within(source).getByText("No pushes yet")).toBeVisible();
     expect(screen.queryByText("5e3f8a")).not.toBeInTheDocument();
     await expectAccessible(container);
 
@@ -5027,6 +5030,11 @@ describe("an app's deployments, for an app that builds from Git", () => {
     await user.click(within(again).getByRole("button", { name: "Done" }));
 
     await user.click(push);
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Turn off deploy on push" })).getByRole("button", {
+        name: "Apply plan",
+      }),
+    );
     await waitFor(() => expect(removed).toEqual(["svc_web"]));
     await waitFor(() => expect(push).not.toBeChecked());
     expect(within(source).getByRole("link", { name: "Open webhooks" })).toHaveAttribute(
@@ -5126,6 +5134,11 @@ describe("an app's deployments, for an app that builds from Git", () => {
     expect(choice).not.toBeChecked();
     expect(choice).toHaveAccessibleDescription("Each push into production applies with no person's approval.");
     await user.click(choice);
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Change deploy approval" })).getByRole("button", {
+        name: "Apply plan",
+      }),
+    );
     await waitFor(() => expect(choice).toBeChecked());
     expect(steps).toEqual([expect.objectContaining({ action: StepUpAction.WIDEN_GIT_HOOK, target: "svc_web" })]);
     expect(set.at(-1)).toEqual(expect.objectContaining({ id: "svc_web", role: Role.ADMIN, proof: "proof_1" }));
@@ -5136,6 +5149,11 @@ describe("an app's deployments, for an app that builds from Git", () => {
     await user.click(within(source).getByRole("button", { name: "Set up" }));
     const again = await screen.findByRole("dialog", { name: "Deploy web on push" });
     await user.click(await within(again).findByRole("switch", { name: "Deploy without waiting" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Change deploy approval" })).getByRole("button", {
+        name: "Apply plan",
+      }),
+    );
     await waitFor(() =>
       expect(within(again).getByRole("switch", { name: "Deploy without waiting" })).not.toBeChecked(),
     );
@@ -5199,6 +5217,11 @@ describe("an app's deployments, for an app that builds from Git", () => {
     expect(within(source).queryByRole("button", { name: "Set up" })).not.toBeInTheDocument();
     const choice = await within(source).findByRole("switch", { name: "Deploy without waiting" });
     await user.click(choice);
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Change deploy approval" })).getByRole("button", {
+        name: "Apply plan",
+      }),
+    );
     await waitFor(() => expect(push).toHaveAccessibleDescription("Each push to main deploys web."));
     expect(set.at(-1)).toEqual(expect.objectContaining({ id: "svc_web", role: Role.ADMIN, proof: "proof_1" }));
   });
@@ -5281,6 +5304,11 @@ describe("an app's deployments, for an app that builds from Git", () => {
     const push = within(source).getByRole("switch", { name: "Deploy on push" });
     await waitFor(() => expect(push).toBeEnabled());
     await user.click(push);
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Turn on deploy on push" })).getByRole("button", {
+        name: "Apply plan",
+      }),
+    );
     // Pushes come through the App's one webhook: no sheet, no URL, no secret.
     await waitFor(() => expect(push).toBeChecked());
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -5484,6 +5512,8 @@ describe("an app's deployments, for an app that builds from Git", () => {
     await user.click(within(source).getByRole("button", { name: "Hook settings" }));
     const sheet = await screen.findByRole("dialog", { name: "Deploy web on push" });
     await user.click(within(sheet).getByRole("button", { name: "New secret" }));
+    const rotate = await screen.findByRole("dialog", { name: "Rotate the push secret" });
+    await user.click(within(rotate).getByRole("button", { name: "Apply plan" }));
     await waitFor(() => expect(rotated).toEqual(["svc_web"]));
     const fresh = await screen.findByRole("dialog", { name: "A new secret for web's hook" });
     expect(within(fresh).getByText("7a1c0d")).toBeVisible();

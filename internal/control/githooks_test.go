@@ -5,6 +5,7 @@ package control
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -34,7 +35,53 @@ import (
 )
 
 func (g *gitBench) hooks() dockwellv1connect.GitHookServiceClient {
-	return dockwellv1connect.NewGitHookServiceClient(g.b, g.b.origin, connect.WithProtoJSON())
+	return reviewedHooks{dockwellv1connect.NewGitHookServiceClient(g.b, g.b.origin, connect.WithProtoJSON())}
+}
+
+// reviewedHooks lets the receiver fixtures focus on delivery and permission
+// cases while using the same two requests as the panel.
+type reviewedHooks struct {
+	dockwellv1connect.GitHookServiceClient
+}
+
+func reviewHookRequest[T, R any](ctx context.Context, req *connect.Request[T], planOnly *bool, planID *string,
+	call func(context.Context, *connect.Request[T]) (*connect.Response[R], error), id func(*R) string,
+) (*connect.Response[R], error) {
+	if *planOnly || *planID != "" {
+		return call(ctx, req)
+	}
+	*planOnly = true
+	preview := connect.NewRequest(req.Msg)
+	for k, v := range req.Header() {
+		preview.Header()[k] = slices.Clone(v)
+	}
+	got, err := call(ctx, preview)
+	*planOnly = false
+	if err != nil {
+		return nil, err
+	}
+	*planID = id(got.Msg)
+	return call(ctx, req)
+}
+
+func (h reviewedHooks) CreateGitHook(ctx context.Context, req *connect.Request[dockwellv1.CreateGitHookRequest]) (*connect.Response[dockwellv1.CreateGitHookResponse], error) {
+	return reviewHookRequest(ctx, req, &req.Msg.PlanOnly, &req.Msg.PlanId, h.GitHookServiceClient.CreateGitHook,
+		func(m *dockwellv1.CreateGitHookResponse) string { return m.GetPlan().GetId() })
+}
+
+func (h reviewedHooks) RotateGitHookSecret(ctx context.Context, req *connect.Request[dockwellv1.RotateGitHookSecretRequest]) (*connect.Response[dockwellv1.RotateGitHookSecretResponse], error) {
+	return reviewHookRequest(ctx, req, &req.Msg.PlanOnly, &req.Msg.PlanId, h.GitHookServiceClient.RotateGitHookSecret,
+		func(m *dockwellv1.RotateGitHookSecretResponse) string { return m.GetPlan().GetId() })
+}
+
+func (h reviewedHooks) SetGitHookRole(ctx context.Context, req *connect.Request[dockwellv1.SetGitHookRoleRequest]) (*connect.Response[dockwellv1.SetGitHookRoleResponse], error) {
+	return reviewHookRequest(ctx, req, &req.Msg.PlanOnly, &req.Msg.PlanId, h.GitHookServiceClient.SetGitHookRole,
+		func(m *dockwellv1.SetGitHookRoleResponse) string { return m.GetPlan().GetId() })
+}
+
+func (h reviewedHooks) DeleteGitHook(ctx context.Context, req *connect.Request[dockwellv1.DeleteGitHookRequest]) (*connect.Response[dockwellv1.DeleteGitHookResponse], error) {
+	return reviewHookRequest(ctx, req, &req.Msg.PlanOnly, &req.Msg.PlanId, h.GitHookServiceClient.DeleteGitHook,
+		func(m *dockwellv1.DeleteGitHookResponse) string { return m.GetPlan().GetId() })
 }
 
 // hook turns deploy on push on for a service, with a passkey, and gives its URL
@@ -288,6 +335,19 @@ func TestAHookTakesOnlyWhatItsSecretSigned(t *testing.T) {
 		}
 		if d := g.outcome(t, web.GetId(), "r-6", dockwellv1.GitHookOutcome_GIT_HOOK_OUTCOME_NOTHING_NEW); d.GetProvider() != "gitea" {
 			t.Errorf("Gitea's delivery came to %v", d)
+		}
+
+		// The plain SSH post-receive hook uses its own signed delivery headers.
+		sshHeaders := map[string]string{
+			"X-Hub-Signature-256":      "",
+			"X-Dockwell-Git-Signature": "sha256=" + hex.EncodeToString(mac.Sum(nil)),
+			"X-Dockwell-Git-Event":     "push", "X-Dockwell-Git-Delivery": "r-ssh",
+		}
+		if code, text, _ := send(t, url, delivery{id: "r-ssh", event: "push", body: body, headers: sshHeaders}); code != http.StatusAccepted {
+			t.Errorf("SSH post-receive delivery: %d %q", code, text)
+		}
+		if d := g.outcome(t, web.GetId(), "r-ssh", dockwellv1.GitHookOutcome_GIT_HOOK_OUTCOME_NOTHING_NEW); d.GetProvider() != "ssh" {
+			t.Errorf("SSH post-receive delivery came to %v", d)
 		}
 
 		// A refused signature is in the audit log once, however many come, written
@@ -1434,5 +1494,58 @@ func TestRotatingAHookLeavesItsPlansTheirMakers(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChangingTheFollowedBranchRetiresItsHook(t *testing.T) {
+	t.Parallel()
+	g := newGitBench(t, store.SQLite)
+	head := g.repo.Commit("main", "First", map[string]string{"Dockerfile": webDockerfile})
+	g.repo.Commit("release", "Release", map[string]string{"Dockerfile": webDockerfile})
+	g.done(t, g.propose(t, g.buildEdit("main", nil)))
+	web := g.service(t, "", "web")
+	url, secret := g.hook(t, web.GetId())
+
+	change := g.propose(t, g.buildEdit("release", nil))
+	if !slices.ContainsFunc(change.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+		return n.GetReason() == "git_hook_source_changed"
+	}) {
+		t.Fatal("the source change plan did not show that it retires the hook")
+	}
+	g.done(t, change)
+	got, err := g.hooks().GetGitHook(t.Context(), connect.NewRequest(&dockwellv1.GetGitHookRequest{Id: web.GetId()}))
+	if err != nil || got.Msg.GetHook() != nil {
+		t.Fatalf("the old hook survived a branch change: %v", err)
+	}
+	if code, _, _ := send(t, url, delivery{id: "retired", event: "push", secret: secret, body: pushBody(g.repo.URL, "refs/heads/main", head)}); code != http.StatusUnauthorized {
+		t.Fatalf("the retired hook answered %d", code)
+	}
+}
+
+func TestManagedGitLabHookRefusesAnotherProvidersProof(t *testing.T) {
+	t.Parallel()
+	g := newGitBench(t, store.SQLite)
+	head := g.repo.Commit("main", "First", map[string]string{"Dockerfile": webDockerfile})
+	g.done(t, g.propose(t, g.buildEdit("main", nil)))
+	web := g.service(t, "", "web")
+	url, secret := g.hook(t, web.GetId())
+	err := g.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		hook, err := tx.GitHookOf(t.Context(), web.GetId())
+		if err != nil {
+			return err
+		}
+		if err := tx.DeleteGitHook(t.Context(), hook.ID); err != nil {
+			return err
+		}
+		hook.Via = store.ViaGitLab
+		return tx.CreateGitHook(t.Context(), hook)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := pushBody(g.repo.URL, "refs/heads/main", head)
+	code, _, _ := send(t, url, delivery{id: "other-provider", event: "push", secret: secret, body: body})
+	if code != http.StatusUnauthorized {
+		t.Fatalf("managed hook answered a valid GitHub-format proof with %d", code)
 	}
 }

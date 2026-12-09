@@ -149,3 +149,60 @@ func TestAHookGoesWithItsMakersAccess(t *testing.T) {
 		}
 	})
 }
+
+func TestGitLabHookRegistrationFollowsTheLatestGeneration(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		at := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		hook := store.GitHook{ID: "ghk_1", ResourceID: "svc_1", UserID: "usr_1", Secret: []byte("sealed"), CreatedAt: at, SecretAt: at, Via: store.ViaGitLab}
+		reg := store.GitHookRegistration{
+			HookID: hook.ID, ServiceID: hook.ResourceID, ConnectionID: "glc_1", ConnectionRevision: 4,
+			InstanceURL: "https://gitlab.example.com", ProjectPath: "acme/web", URL: "https://panel.example.com/hooks/git/ghk_1",
+		}
+		err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.CreateGitHook(ctx, hook); err != nil {
+				return err
+			}
+			if err := tx.AddGitHookRegistration(ctx, reg); err != nil {
+				return err
+			}
+			first, err := tx.GitHookRegistration(ctx, hook.ID)
+			if err != nil {
+				return err
+			}
+			if err := tx.RenewGitHookRegistration(ctx, hook.ID, nil, time.Unix(0, 0)); err != nil {
+				return err
+			}
+			if err := tx.FinishGitHookRegistration(ctx, first, 17, "", at); err != nil {
+				return err
+			}
+			next, err := tx.PendingGitHookRegistrations(ctx, at)
+			if err != nil || len(next) != 1 || next[0].Generation != 2 || next[0].SyncedGeneration != 0 {
+				t.Fatalf("stale registration overwrote rotation: %+v, %v", next, err)
+			}
+
+			if err := tx.RecordGitHookRefusal(ctx, hook.ID, "gitlab", at); err != nil {
+				return err
+			}
+			if err := tx.RecordGitHookRefusal(ctx, hook.ID, "gitlab", at.Add(time.Second)); err != nil {
+				return err
+			}
+			live, err := tx.GitHookDeliveries(ctx, hook.ID, 20)
+			if err != nil || len(live) != 1 || live[0].Outcome != store.HookRefused || live[0].Ref != "" || !live[0].At.Equal(at.Add(time.Second)) {
+				t.Fatalf("refusals retained more than the latest header-only result: %+v, %v", live, err)
+			}
+			if err := tx.DeleteGitHook(ctx, hook.ID); err != nil {
+				return err
+			}
+			removing, err := tx.GitHookRegistration(ctx, hook.ID)
+			if err != nil || !removing.Removing || removing.Generation != 3 {
+				t.Fatalf("removal intent was lost: %+v, %v", removing, err)
+			}
+			return tx.FinishGitHookRegistration(ctx, removing, 0, "", at)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}

@@ -50,6 +50,7 @@ type provider struct {
 }
 
 var providers = []provider{
+	{name: "ssh", event: "X-Dockwell-Git-Event", delivery: "X-Dockwell-Git-Delivery", signature: "X-Dockwell-Git-Signature", prefix: "sha256=", pushes: []string{"push"}, read: readGitHub},
 	{name: "forgejo", event: "X-Forgejo-Event", delivery: "X-Forgejo-Delivery", signature: "X-Forgejo-Signature", pushes: []string{"push"}, read: readGitHub},
 	{name: "gitea", event: "X-Gitea-Event", delivery: "X-Gitea-Delivery", signature: "X-Gitea-Signature", pushes: []string{"push"}, read: readGitHub},
 	{name: "github", event: "X-GitHub-Event", delivery: "X-GitHub-Delivery", signature: "X-Hub-Signature-256", prefix: "sha256=", pushes: []string{"push"}, pings: []string{"ping"}, form: true, read: readGitHub},
@@ -79,6 +80,7 @@ func readGitHub(body []byte) (pushed, error) {
 		Deleted    bool   `json:"deleted"`
 		Repository struct {
 			CloneURL      string `json:"clone_url"`
+			SSHURL        string `json:"ssh_url"`
 			HTMLURL       string `json:"html_url"`
 			DefaultBranch string `json:"default_branch"`
 		} `json:"repository"`
@@ -87,6 +89,9 @@ func readGitHub(body []byte) (pushed, error) {
 		return pushed{}, err
 	}
 	out := pushed{repos: []string{in.Repository.CloneURL, in.Repository.HTMLURL}, defaultBranch: in.Repository.DefaultBranch}
+	if in.Repository.SSHURL != "" {
+		out.repos = append(out.repos, in.Repository.SSHURL)
+	}
 	out.add(in.Ref, in.Deleted || strings.Trim(in.After, "0") == "")
 	return out, nil
 }
@@ -98,6 +103,7 @@ func readGitLab(body []byte) (pushed, error) {
 		After   string `json:"after"`
 		Project struct {
 			GitHTTPURL    string `json:"git_http_url"`
+			GitSSHURL     string `json:"git_ssh_url"`
 			WebURL        string `json:"web_url"`
 			DefaultBranch string `json:"default_branch"`
 		} `json:"project"`
@@ -106,6 +112,9 @@ func readGitLab(body []byte) (pushed, error) {
 		return pushed{}, err
 	}
 	out := pushed{repos: []string{in.Project.GitHTTPURL, in.Project.WebURL}, defaultBranch: in.Project.DefaultBranch}
+	if in.Project.GitSSHURL != "" {
+		out.repos = append(out.repos, in.Project.GitSSHURL)
+	}
 	out.add(in.Ref, strings.Trim(in.After, "0") == "")
 	return out, nil
 }
@@ -283,12 +292,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var refused *auth.HookRefusal
 		if errors.As(err, &refused) {
 			_ = http.NewResponseController(w).Flush()
-			refused.Record(context.WithoutCancel(r.Context()))
+			refused.Record(context.WithoutCancel(r.Context()), from.name)
 		}
 		return
 	case err != nil:
 		h.cfg.Logger.ErrorContext(r.Context(), "can't check a delivery to a hook", slog.String("error", err.Error()))
 		answer(w, http.StatusServiceUnavailable, "Dockwell can't check deliveries right now. Send it again in a moment.")
+		return
+	}
+	// The scope of a managed token stays with its GitLab delivery format.
+	if p.Hook.Via == store.ViaGitLab && from.name != "gitlab" {
+		answer(w, http.StatusUnauthorized, "The delivery does not use GitLab's push format.")
 		return
 	}
 	// A form is read once its signature matched, which is of the form.

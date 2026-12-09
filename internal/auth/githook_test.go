@@ -240,3 +240,57 @@ func TestAHookThroughTheAppTakesNoPushAtItsOwnURL(t *testing.T) {
 		t.Errorf("a push signed with an App hook's own secret, at its own URL: %v, want it refused", err)
 	}
 }
+
+func TestGitLabSecretRotationOverlapsUntilConfirmation(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := newFixture(t, backend, "")
+		ctx, now := t.Context(), f.clock.now()
+		h := store.GitHook{
+			ID: "ghk_rotate", ResourceID: "svc_web", UserID: "usr_maker", Via: store.ViaGitLab,
+			CreatedAt: now, SecretAt: now, Secret: f.key.Seal(purposeHook("ghk_rotate"), []byte("confirmed")),
+		}
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.CreateUser(ctx, store.User{ID: h.UserID, Email: "maker@example.com", Name: "Maker", WebAuthnHandle: []byte("m"), CreatedAt: now}); err != nil {
+				return err
+			}
+			if err := tx.CreateGitHook(ctx, h); err != nil {
+				return err
+			}
+			if err := tx.AddGitHookRegistration(ctx, store.GitHookRegistration{
+				HookID: h.ID, ServiceID: h.ResourceID, ConnectionID: "glc_main", InstanceURL: "https://gitlab.example.com",
+				ProjectPath: "acme/web", URL: "https://panel.example.com/hooks/git/" + h.ID,
+			}); err != nil {
+				return err
+			}
+			return tx.RenewGitHookRegistration(ctx, h.ID, f.key.Seal(purposeHook(h.ID), []byte("staged")), now.Add(GitHookSecretOverlap))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		check := func(token string, want bool) {
+			t.Helper()
+			_, err := f.svc.GitHookPrincipal(ctx, h.ID, []byte("{}"), HookProof{Token: token})
+			if (err == nil) != want {
+				t.Errorf("credential accepted = %t, want %t", err == nil, want)
+			}
+		}
+		check("confirmed", true)
+		check("staged", true)
+		f.clock.advance(GitHookSecretOverlap + time.Second)
+		check("confirmed", true)
+		check("staged", false)
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.ResumeGitHookRegistration(ctx, h.ID, f.clock.now().Add(GitHookSecretOverlap)); err != nil {
+				return err
+			}
+			reg, err := tx.GitHookRegistration(ctx, h.ID)
+			if err != nil {
+				return err
+			}
+			return tx.FinishGitHookRegistration(ctx, reg, 17, "", f.clock.now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		check("confirmed", false)
+		check("staged", true)
+	})
+}

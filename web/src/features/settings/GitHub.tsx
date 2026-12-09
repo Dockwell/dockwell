@@ -21,7 +21,7 @@ import { ListPager, useListSection } from "../shell/ListTools";
 import { ReadFailed } from "../shell/ReadFailed";
 import { CardsLoading } from "./CardsLoading";
 import { GitHubManageSheet, type Removed } from "./GitHubManage";
-import { GitLabCard, GitLabConnectCard, GitLabSheet } from "./GitLab";
+import { GitLabCard, GitLabConnectCard, GitLabHooksSheet, GitLabSheet } from "./GitLab";
 import { installUrl, useDeliveryWords, useGitHubApps } from "./github";
 import "./GitHub.css";
 
@@ -34,16 +34,19 @@ import "./GitHub.css";
 export function GitHubSection({ query }: { query: string }) {
   const { t } = useLingui();
   const may = useMay();
-  const apps = useGitHubApps();
+  const apps = useGitHubApps(true, true);
   const mayConnect = may(GitProviderService.method.startGitHubApp);
   const mayPlan = may(ChangeService.method.proposeChange, { install: true });
   const [connecting, setConnecting] = useState(false);
   const [managing, setManaging] = useState<string>();
   const [gitlabSheet, setGitlabSheet] = useState<{ editing?: GitLabConnectionInfo }>();
+  const [showDisconnectedHooks, setShowDisconnectedHooks] = useState(false);
   // What removing an App left to do on GitHub, which keeps it until it's deleted there.
   const [removed, setRemoved] = useState<Removed>();
   const list = apps.data?.apps ?? [];
   const gitlabList = apps.data?.gitlabConnections ?? [];
+  const disconnected = apps.data?.disconnectedPushHooks ?? [];
+  const disconnectedTitle = t`Webhooks from removed GitLab connections`;
   const pagination = useListSection(
     list,
     query,
@@ -133,6 +136,19 @@ export function GitHubSection({ query }: { query: string }) {
         </div>
       )}
       <ListPager {...pagination} />
+      {disconnected.length > 0 ? (
+        <Button size="sm" variant="ghost" onClick={() => setShowDisconnectedHooks(true)}>
+          {disconnectedTitle}
+        </Button>
+      ) : null}
+      {showDisconnectedHooks ? (
+        <GitLabHooksSheet
+          title={disconnectedTitle}
+          hooks={disconnected}
+          onClose={() => setShowDisconnectedHooks(false)}
+          onChanged={() => void apps.refetch()}
+        />
+      ) : null}
       {removed ? (
         <Callout
           tone="warning"

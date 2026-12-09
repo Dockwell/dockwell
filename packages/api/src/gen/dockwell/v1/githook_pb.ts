@@ -8,7 +8,7 @@ import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobu
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Role } from "./auth_pb";
 import { file_dockwell_v1_auth } from "./auth_pb";
-import type { Actor } from "./change_pb";
+import type { Actor, ChangeSummary, PlanNote } from "./change_pb";
 import { file_dockwell_v1_change } from "./change_pb";
 import { file_dockwell_v1_options } from "./options_pb";
 import { file_google_api_annotations } from "../../google/api/annotations_pb";
@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/githook.proto.
  */
 export const file_dockwell_v1_githook: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb2Nrd2VsbC92MS9naXRob29rLnByb3RvEgtkb2Nrd2VsbC52MSKnAgoHR2l0SG9vaxIKCgJpZBgBIAEoCRISCgpzZXJ2aWNlX2lkGAIgASgJEgsKA3VybBgDIAEoCRImCgpjcmVhdGVkX2J5GAQgASgLMhIuZG9ja3dlbGwudjEuQWN0b3ISLwoLY3JlYXRlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC3NlY3JldF90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgpkZWxpdmVyaWVzGAcgAygLMhwuZG9ja3dlbGwudjEuR2l0SG9va0RlbGl2ZXJ5EhIKCmdpdGh1Yl9hcHAYCCABKAkSHwoEcm9sZRgJIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUi0AEKD0dpdEhvb2tEZWxpdmVyeRITCgtkZWxpdmVyeV9pZBgBIAEoCRIoCgR0aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghwcm92aWRlchgDIAEoCRILCgNyZWYYBCABKAkSDgoGY29tbWl0GAUgASgJEiwKB291dGNvbWUYBiABKA4yGy5kb2Nrd2VsbC52MS5HaXRIb29rT3V0Y29tZRIRCgljaGFuZ2VfaWQYByABKAkSDgoGZGV0YWlsGAggASgJIlcKFENyZWF0ZUdpdEhvb2tSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDQoFcHJvb2YYBCABKAkiSwoVQ3JlYXRlR2l0SG9va1Jlc3BvbnNlEiIKBGhvb2sYASABKAsyFC5kb2Nrd2VsbC52MS5HaXRIb29rEg4KBnNlY3JldBgCIAEoCSJFChFHZXRHaXRIb29rUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJIjgKEkdldEdpdEhvb2tSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vayJdChpSb3RhdGVHaXRIb29rU2VjcmV0UmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEg0KBXByb29mGAQgASgJIlEKG1JvdGF0ZUdpdEhvb2tTZWNyZXRSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vaxIOCgZzZWNyZXQYAiABKAkieQoVU2V0R2l0SG9va1JvbGVSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSHwoEcm9sZRgEIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSDQoFcHJvb2YYBSABKAkiPAoWU2V0R2l0SG9va1JvbGVSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vayJIChREZWxldGVHaXRIb29rUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJIhcKFURlbGV0ZUdpdEhvb2tSZXNwb25zZSqQAgoOR2l0SG9va091dGNvbWUSIAocR0lUX0hPT0tfT1VUQ09NRV9VTlNQRUNJRklFRBAAEh4KGkdJVF9IT09LX09VVENPTUVfREVQTE9ZSU5HEAESIQodR0lUX0hPT0tfT1VUQ09NRV9ORUVEU19QRVJTT04QAhIbChdHSVRfSE9PS19PVVRDT01FX1FVRVVFRBADEiAKHEdJVF9IT09LX09VVENPTUVfTk9USElOR19ORVcQBBIcChhHSVRfSE9PS19PVVRDT01FX0lHTk9SRUQQBRIbChdHSVRfSE9PS19PVVRDT01FX0ZBSUxFRBAGEh8KG0dJVF9IT09LX09VVENPTUVfU1VQRVJTRURFRBAHMtoGCg5HaXRIb29rU2VydmljZRKgAQoNQ3JlYXRlR2l0SG9vaxIhLmRvY2t3ZWxsLnYxLkNyZWF0ZUdpdEhvb2tSZXF1ZXN0GiIuZG9ja3dlbGwudjEuQ3JlYXRlR2l0SG9va1Jlc3BvbnNlIkiguxgDqrsYCwoJZ2l0LWhvb2tzsLsYAcC7GAPIuxgE0LsYBILT5JMCHzoBKiIaL3YxL3NlcnZpY2VzL3tpZH0vZ2l0LWhvb2sSkwEKCkdldEdpdEhvb2sSHi5kb2Nrd2VsbC52MS5HZXRHaXRIb29rUmVxdWVzdBofLmRvY2t3ZWxsLnYxLkdldEdpdEhvb2tSZXNwb25zZSJEkAIBoLsYAaq7GAsKCWdpdC1ob29rc8C7GALIuxgC0LsYBILT5JMCHBIaL3YxL3NlcnZpY2VzL3tpZH0vZ2l0LWhvb2sSuQEKE1JvdGF0ZUdpdEhvb2tTZWNyZXQSJy5kb2Nrd2VsbC52MS5Sb3RhdGVHaXRIb29rU2VjcmV0UmVxdWVzdBooLmRvY2t3ZWxsLnYxLlJvdGF0ZUdpdEhvb2tTZWNyZXRSZXNwb25zZSJPoLsYA6q7GAsKCWdpdC1ob29rc7C7GAHAuxgDyLsYBNC7GASC0+STAiY6ASoiIS92MS9zZXJ2aWNlcy97aWR9L2dpdC1ob29rOnJvdGF0ZRKsAQoOU2V0R2l0SG9va1JvbGUSIi5kb2Nrd2VsbC52MS5TZXRHaXRIb29rUm9sZVJlcXVlc3QaIy5kb2Nrd2VsbC52MS5TZXRHaXRIb29rUm9sZVJlc3BvbnNlIlGguxgDqrsYCwoJZ2l0LWhvb2tzsLsYAcC7GAPIuxgE0LsYBILT5JMCKDoBKiIjL3YxL3NlcnZpY2VzL3tpZH0vZ2l0LWhvb2s6c2V0LXJvbGUSowEKDURlbGV0ZUdpdEhvb2sSIS5kb2Nrd2VsbC52MS5EZWxldGVHaXRIb29rUmVxdWVzdBoiLmRvY2t3ZWxsLnYxLkRlbGV0ZUdpdEhvb2tSZXNwb25zZSJLoLsYA6q7GAsKCWdpdC1ob29rc8C7GAPIuxgD0LsYBILT5JMCJjoBKiIhL3YxL3NlcnZpY2VzL3tpZH0vZ2l0LWhvb2s6ZGVsZXRlQqUBCg9jb20uZG9ja3dlbGwudjFCDEdpdGhvb2tQcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_v1_auth, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chlkb2Nrd2VsbC92MS9naXRob29rLnByb3RvEgtkb2Nrd2VsbC52MSLWAgoHR2l0SG9vaxIKCgJpZBgBIAEoCRISCgpzZXJ2aWNlX2lkGAIgASgJEgsKA3VybBgDIAEoCRImCgpjcmVhdGVkX2J5GAQgASgLMhIuZG9ja3dlbGwudjEuQWN0b3ISLwoLY3JlYXRlX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC3NlY3JldF90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgpkZWxpdmVyaWVzGAcgAygLMhwuZG9ja3dlbGwudjEuR2l0SG9va0RlbGl2ZXJ5EhIKCmdpdGh1Yl9hcHAYCCABKAkSHwoEcm9sZRgJIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSLQoGZ2l0bGFiGAogASgLMh0uZG9ja3dlbGwudjEuR2l0TGFiSG9va1N0YXR1cyLQAQoPR2l0SG9va0RlbGl2ZXJ5EhMKC2RlbGl2ZXJ5X2lkGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHByb3ZpZGVyGAMgASgJEgsKA3JlZhgEIAEoCRIOCgZjb21taXQYBSABKAkSLAoHb3V0Y29tZRgGIAEoDjIbLmRvY2t3ZWxsLnYxLkdpdEhvb2tPdXRjb21lEhEKCWNoYW5nZV9pZBgHIAEoCRIOCgZkZXRhaWwYCCABKAkitQEKFENyZWF0ZUdpdEhvb2tSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDQoFcHJvb2YYBCABKAkSDgoGbWFudWFsGAUgASgIEiIKCXBsYW5fb25seRgGIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYByABKAkSFwoPcmVwbGFjZV9tYW5hZ2VkGAggASgIInMKFUNyZWF0ZUdpdEhvb2tSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vaxIOCgZzZWNyZXQYAiABKAkSJgoEcGxhbhgDIAEoCzIYLmRvY2t3ZWxsLnYxLkdpdEhvb2tQbGFuIkUKEUdldEdpdEhvb2tSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkiogEKEkdldEdpdEhvb2tSZXNwb25zZRIiCgRob29rGAEgASgLMhQuZG9ja3dlbGwudjEuR2l0SG9vaxIZChFnaXRsYWJfY29ubmVjdGlvbhgCIAEoCRIcChRnaXRsYWJfc2NvcGVfbWlzc2luZxgDIAEoCBIvCghyZW1vdmluZxgEIAEoCzIdLmRvY2t3ZWxsLnYxLkdpdExhYkhvb2tTdGF0dXMikgEKGlJvdGF0ZUdpdEhvb2tTZWNyZXRSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSDQoFcHJvb2YYBCABKAkSIgoJcGxhbl9vbmx5GAUgASgIQg+iuxgLcmV2aWV3LWhvb2sSDwoHcGxhbl9pZBgGIAEoCSJ5ChtSb3RhdGVHaXRIb29rU2VjcmV0UmVzcG9uc2USIgoEaG9vaxgBIAEoCzIULmRvY2t3ZWxsLnYxLkdpdEhvb2sSDgoGc2VjcmV0GAIgASgJEiYKBHBsYW4YAyABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiKuAQoVU2V0R2l0SG9va1JvbGVSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSHwoEcm9sZRgEIAEoDjIRLmRvY2t3ZWxsLnYxLlJvbGUSDQoFcHJvb2YYBSABKAkSIgoJcGxhbl9vbmx5GAYgASgIQg+iuxgLcmV2aWV3LWhvb2sSDwoHcGxhbl9pZBgHIAEoCSJkChZTZXRHaXRIb29rUm9sZVJlc3BvbnNlEiIKBGhvb2sYASABKAsyFC5kb2Nrd2VsbC52MS5HaXRIb29rEiYKBHBsYW4YAiABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiJ9ChREZWxldGVHaXRIb29rUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEiIKCXBsYW5fb25seRgEIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYBSABKAkiPwoVRGVsZXRlR2l0SG9va1Jlc3BvbnNlEiYKBHBsYW4YASABKAsyGC5kb2Nrd2VsbC52MS5HaXRIb29rUGxhbiLHAgoQR2l0TGFiSG9va1N0YXR1cxISCgpzZXJ2aWNlX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRISCgpyZWdpc3RlcmVkGAMgASgIEhAKCHJlbW92aW5nGAQgASgIEjMKDWxhc3RfZGVsaXZlcnkYBSABKAsyHC5kb2Nrd2VsbC52MS5HaXRIb29rRGVsaXZlcnkSFAoMcHJvamVjdF9wYXRoGAYgASgJEg8KB2hvb2tfaWQYByABKAkSDAoEaGVsZBgIIAEoCBIOCgZmYWlsZWQYCSABKAgSEAoIcm90YXRpbmcYCiABKAgSFAoMc2VydmljZV9uYW1lGAsgASgJEhMKC3Byb2plY3RfdXJsGAwgASgJEjIKDGxhc3RfcmVmdXNhbBgNIAEoCzIcLmRvY2t3ZWxsLnYxLkdpdEhvb2tEZWxpdmVyeSJGChJUZXN0R2l0SG9va1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRITCgtlbnZpcm9ubWVudBgDIAEoCSIVChNUZXN0R2l0SG9va1Jlc3BvbnNlIpoBCgtHaXRIb29rUGxhbhIKCgJpZBgBIAEoCRIPCgdzdW1tYXJ5GAIgASgJEjMKD3N1bW1hcnlfbWVzc2FnZRgDIAEoCzIaLmRvY2t3ZWxsLnYxLkNoYW5nZVN1bW1hcnkSJQoGZWZmZWN0GAQgASgLMhUuZG9ja3dlbGwudjEuUGxhbk5vdGUSEgoKY29ubmVjdGlvbhgFIAEoCSJxChlNYWludGFpbkdpdExhYkhvb2tSZXF1ZXN0Eg8KB2hvb2tfaWQYASABKAkSDgoGYWN0aW9uGAIgASgJEiIKCXBsYW5fb25seRgDIAEoCEIPorsYC3Jldmlldy1ob29rEg8KB3BsYW5faWQYBCABKAkiRAoaTWFpbnRhaW5HaXRMYWJIb29rUmVzcG9uc2USJgoEcGxhbhgBIAEoCzIYLmRvY2t3ZWxsLnYxLkdpdEhvb2tQbGFuKq4CCg5HaXRIb29rT3V0Y29tZRIgChxHSVRfSE9PS19PVVRDT01FX1VOU1BFQ0lGSUVEEAASHgoaR0lUX0hPT0tfT1VUQ09NRV9ERVBMT1lJTkcQARIhCh1HSVRfSE9PS19PVVRDT01FX05FRURTX1BFUlNPThACEhsKF0dJVF9IT09LX09VVENPTUVfUVVFVUVEEAMSIAocR0lUX0hPT0tfT1VUQ09NRV9OT1RISU5HX05FVxAEEhwKGEdJVF9IT09LX09VVENPTUVfSUdOT1JFRBAFEhsKF0dJVF9IT09LX09VVENPTUVfRkFJTEVEEAYSHwobR0lUX0hPT0tfT1VUQ09NRV9TVVBFUlNFREVEEAcSHAoYR0lUX0hPT0tfT1VUQ09NRV9SRUZVU0VEEAgyrAkKDkdpdEhvb2tTZXJ2aWNlEqABCg1DcmVhdGVHaXRIb29rEiEuZG9ja3dlbGwudjEuQ3JlYXRlR2l0SG9va1JlcXVlc3QaIi5kb2Nrd2VsbC52MS5DcmVhdGVHaXRIb29rUmVzcG9uc2UiSKC7GAOquxgLCglnaXQtaG9va3OwuxgBwLsYA8i7GATQuxgEgtPkkwIfOgEqIhovdjEvc2VydmljZXMve2lkfS9naXQtaG9vaxKTAQoKR2V0R2l0SG9vaxIeLmRvY2t3ZWxsLnYxLkdldEdpdEhvb2tSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuR2V0R2l0SG9va1Jlc3BvbnNlIkSQAgGguxgBqrsYCwoJZ2l0LWhvb2tzwLsYAsi7GALQuxgEgtPkkwIcEhovdjEvc2VydmljZXMve2lkfS9naXQtaG9vaxK5AQoTUm90YXRlR2l0SG9va1NlY3JldBInLmRvY2t3ZWxsLnYxLlJvdGF0ZUdpdEhvb2tTZWNyZXRSZXF1ZXN0GiguZG9ja3dlbGwudjEuUm90YXRlR2l0SG9va1NlY3JldFJlc3BvbnNlIk+guxgDqrsYCwoJZ2l0LWhvb2tzsLsYAcC7GAPIuxgE0LsYBILT5JMCJjoBKiIhL3YxL3NlcnZpY2VzL3tpZH0vZ2l0LWhvb2s6cm90YXRlEqwBCg5TZXRHaXRIb29rUm9sZRIiLmRvY2t3ZWxsLnYxLlNldEdpdEhvb2tSb2xlUmVxdWVzdBojLmRvY2t3ZWxsLnYxLlNldEdpdEhvb2tSb2xlUmVzcG9uc2UiUaC7GAOquxgLCglnaXQtaG9va3OwuxgBwLsYA8i7GATQuxgEgtPkkwIoOgEqIiMvdjEvc2VydmljZXMve2lkfS9naXQtaG9vazpzZXQtcm9sZRKxAQoSTWFpbnRhaW5HaXRMYWJIb29rEiYuZG9ja3dlbGwudjEuTWFpbnRhaW5HaXRMYWJIb29rUmVxdWVzdBonLmRvY2t3ZWxsLnYxLk1haW50YWluR2l0TGFiSG9va1Jlc3BvbnNlIkqguxgDqrsYCwoJZ2l0LWhvb2tzwLsYA8i7GATQuxgEgtPkkwIlOgEqIiAvdjEvZ2l0LWhvb2tzL3tob29rX2lkfTptYWludGFpbhKbAQoLVGVzdEdpdEhvb2sSHy5kb2Nrd2VsbC52MS5UZXN0R2l0SG9va1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5UZXN0R2l0SG9va1Jlc3BvbnNlIkmguxgDqrsYCwoJZ2l0LWhvb2tzwLsYA8i7GATQuxgEgtPkkwIkOgEqIh8vdjEvc2VydmljZXMve2lkfS9naXQtaG9vazp0ZXN0EqMBCg1EZWxldGVHaXRIb29rEiEuZG9ja3dlbGwudjEuRGVsZXRlR2l0SG9va1JlcXVlc3QaIi5kb2Nrd2VsbC52MS5EZWxldGVHaXRIb29rUmVzcG9uc2UiS6C7GAOquxgLCglnaXQtaG9va3PAuxgDyLsYA9C7GASC0+STAiY6ASoiIS92MS9zZXJ2aWNlcy97aWR9L2dpdC1ob29rOmRlbGV0ZUKlAQoPY29tLmRvY2t3ZWxsLnYxQgxHaXRob29rUHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_v1_auth, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * GitHook is a service's hook, which deploys it on a push.
@@ -94,6 +94,13 @@ export type GitHook = Message<"dockwell.v1.GitHook"> & {
    * @generated from field: dockwell.v1.Role role = 9;
    */
   role: Role;
+
+  /**
+   * Set for hooks Dockwell registers on GitLab.
+   *
+   * @generated from field: dockwell.v1.GitLabHookStatus gitlab = 10;
+   */
+  gitlab?: GitLabHookStatus | undefined;
 };
 
 /**
@@ -208,6 +215,34 @@ export type CreateGitHookRequest = Message<"dockwell.v1.CreateGitHookRequest"> &
    * @generated from field: string proof = 4;
    */
   proof: string;
+
+  /**
+   * Provide a copy-ready hook even when a GitLab connection reaches the app.
+   *
+   * @generated from field: bool manual = 5;
+   */
+  manual: boolean;
+
+  /**
+   * Prepare a plan for review.
+   *
+   * @generated from field: bool plan_only = 6;
+   */
+  planOnly: boolean;
+
+  /**
+   * The reviewed plan ID, required to apply.
+   *
+   * @generated from field: string plan_id = 7;
+   */
+  planId: string;
+
+  /**
+   * Retire an existing managed GitLab hook and create a manual hook in one change.
+   *
+   * @generated from field: bool replace_managed = 8;
+   */
+  replaceManaged: boolean;
 };
 
 /**
@@ -236,6 +271,11 @@ export type CreateGitHookResponse = Message<"dockwell.v1.CreateGitHookResponse">
    * @generated from field: string secret = 2;
    */
   secret: string;
+
+  /**
+   * @generated from field: dockwell.v1.GitHookPlan plan = 3;
+   */
+  plan?: GitHookPlan | undefined;
 };
 
 /**
@@ -292,6 +332,23 @@ export type GetGitHookResponse = Message<"dockwell.v1.GetGitHookResponse"> & {
    * @generated from field: dockwell.v1.GitHook hook = 1;
    */
   hook?: GitHook | undefined;
+
+  /**
+   * GitLab connection able to attempt registration for this app, when offered.
+   *
+   * @generated from field: string gitlab_connection = 2;
+   */
+  gitlabConnection: string;
+
+  /**
+   * @generated from field: bool gitlab_scope_missing = 3;
+   */
+  gitlabScopeMissing: boolean;
+
+  /**
+   * @generated from field: dockwell.v1.GitLabHookStatus removing = 4;
+   */
+  removing?: GitLabHookStatus | undefined;
 };
 
 /**
@@ -334,6 +391,20 @@ export type RotateGitHookSecretRequest = Message<"dockwell.v1.RotateGitHookSecre
    * @generated from field: string proof = 4;
    */
   proof: string;
+
+  /**
+   * Prepare a plan for review.
+   *
+   * @generated from field: bool plan_only = 5;
+   */
+  planOnly: boolean;
+
+  /**
+   * The reviewed plan ID, required to apply.
+   *
+   * @generated from field: string plan_id = 6;
+   */
+  planId: string;
 };
 
 /**
@@ -362,6 +433,11 @@ export type RotateGitHookSecretResponse = Message<"dockwell.v1.RotateGitHookSecr
    * @generated from field: string secret = 2;
    */
   secret: string;
+
+  /**
+   * @generated from field: dockwell.v1.GitHookPlan plan = 3;
+   */
+  plan?: GitHookPlan | undefined;
 };
 
 /**
@@ -413,6 +489,20 @@ export type SetGitHookRoleRequest = Message<"dockwell.v1.SetGitHookRoleRequest">
    * @generated from field: string proof = 5;
    */
   proof: string;
+
+  /**
+   * Prepare a plan for review.
+   *
+   * @generated from field: bool plan_only = 6;
+   */
+  planOnly: boolean;
+
+  /**
+   * The reviewed plan ID, required to apply.
+   *
+   * @generated from field: string plan_id = 7;
+   */
+  planId: string;
 };
 
 /**
@@ -434,6 +524,11 @@ export type SetGitHookRoleResponse = Message<"dockwell.v1.SetGitHookRoleResponse
    * @generated from field: dockwell.v1.GitHook hook = 1;
    */
   hook?: GitHook | undefined;
+
+  /**
+   * @generated from field: dockwell.v1.GitHookPlan plan = 2;
+   */
+  plan?: GitHookPlan | undefined;
 };
 
 /**
@@ -469,6 +564,20 @@ export type DeleteGitHookRequest = Message<"dockwell.v1.DeleteGitHookRequest"> &
    * @generated from field: string environment = 3;
    */
   environment: string;
+
+  /**
+   * Prepare a plan for review.
+   *
+   * @generated from field: bool plan_only = 4;
+   */
+  planOnly: boolean;
+
+  /**
+   * The reviewed plan ID, required to apply.
+   *
+   * @generated from field: string plan_id = 5;
+   */
+  planId: string;
 };
 
 /**
@@ -484,6 +593,10 @@ export const DeleteGitHookRequestSchema: GenMessage<DeleteGitHookRequest> = /*@_
  * @generated from message dockwell.v1.DeleteGitHookResponse
  */
 export type DeleteGitHookResponse = Message<"dockwell.v1.DeleteGitHookResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.GitHookPlan plan = 1;
+   */
+  plan?: GitHookPlan | undefined;
 };
 
 /**
@@ -492,6 +605,229 @@ export type DeleteGitHookResponse = Message<"dockwell.v1.DeleteGitHookResponse">
  */
 export const DeleteGitHookResponseSchema: GenMessage<DeleteGitHookResponse> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_githook, 11);
+
+/**
+ * GitLabHookStatus describes a managed push hook without exposing credentials.
+ *
+ * @generated from message dockwell.v1.GitLabHookStatus
+ */
+export type GitLabHookStatus = Message<"dockwell.v1.GitLabHookStatus"> & {
+  /**
+   * @generated from field: string service_id = 1;
+   */
+  serviceId: string;
+
+  /**
+   * A stable reason code when GitLab has not accepted the desired registration.
+   *
+   * @generated from field: string reason = 2;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: bool registered = 3;
+   */
+  registered: boolean;
+
+  /**
+   * @generated from field: bool removing = 4;
+   */
+  removing: boolean;
+
+  /**
+   * @generated from field: dockwell.v1.GitHookDelivery last_delivery = 5;
+   */
+  lastDelivery?: GitHookDelivery | undefined;
+
+  /**
+   * @generated from field: string project_path = 6;
+   */
+  projectPath: string;
+
+  /**
+   * @generated from field: string hook_id = 7;
+   */
+  hookId: string;
+
+  /**
+   * @generated from field: bool held = 8;
+   */
+  held: boolean;
+
+  /**
+   * @generated from field: bool failed = 9;
+   */
+  failed: boolean;
+
+  /**
+   * @generated from field: bool rotating = 10;
+   */
+  rotating: boolean;
+
+  /**
+   * @generated from field: string service_name = 11;
+   */
+  serviceName: string;
+
+  /**
+   * @generated from field: string project_url = 12;
+   */
+  projectUrl: string;
+
+  /**
+   * @generated from field: dockwell.v1.GitHookDelivery last_refusal = 13;
+   */
+  lastRefusal?: GitHookDelivery | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.GitLabHookStatus.
+ * Use `create(GitLabHookStatusSchema)` to create a new message.
+ */
+export const GitLabHookStatusSchema: GenMessage<GitLabHookStatus> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 12);
+
+/**
+ * TestGitHookRequest names the app with the registered GitLab hook.
+ *
+ * @generated from message dockwell.v1.TestGitHookRequest
+ */
+export type TestGitHookRequest = Message<"dockwell.v1.TestGitHookRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string project = 2;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string environment = 3;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.TestGitHookRequest.
+ * Use `create(TestGitHookRequestSchema)` to create a new message.
+ */
+export const TestGitHookRequestSchema: GenMessage<TestGitHookRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 13);
+
+/**
+ * TestGitHookResponse confirms GitLab accepted the request.
+ *
+ * @generated from message dockwell.v1.TestGitHookResponse
+ */
+export type TestGitHookResponse = Message<"dockwell.v1.TestGitHookResponse"> & {
+};
+
+/**
+ * Describes the message dockwell.v1.TestGitHookResponse.
+ * Use `create(TestGitHookResponseSchema)` to create a new message.
+ */
+export const TestGitHookResponseSchema: GenMessage<TestGitHookResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 14);
+
+/**
+ * A reviewed control-plane change. The plan ID is required to apply it.
+ *
+ * @generated from message dockwell.v1.GitHookPlan
+ */
+export type GitHookPlan = Message<"dockwell.v1.GitHookPlan"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string summary = 2;
+   */
+  summary: string;
+
+  /**
+   * @generated from field: dockwell.v1.ChangeSummary summary_message = 3;
+   */
+  summaryMessage?: ChangeSummary | undefined;
+
+  /**
+   * @generated from field: dockwell.v1.PlanNote effect = 4;
+   */
+  effect?: PlanNote | undefined;
+
+  /**
+   * @generated from field: string connection = 5;
+   */
+  connection: string;
+};
+
+/**
+ * Describes the message dockwell.v1.GitHookPlan.
+ * Use `create(GitHookPlanSchema)` to create a new message.
+ */
+export const GitHookPlanSchema: GenMessage<GitHookPlan> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 15);
+
+/**
+ * MaintainGitLabHookRequest selects an action for a GitLab webhook.
+ *
+ * @generated from message dockwell.v1.MaintainGitLabHookRequest
+ */
+export type MaintainGitLabHookRequest = Message<"dockwell.v1.MaintainGitLabHookRequest"> & {
+  /**
+   * @generated from field: string hook_id = 1;
+   */
+  hookId: string;
+
+  /**
+   * One of resume, retry or forget.
+   *
+   * @generated from field: string action = 2;
+   */
+  action: string;
+
+  /**
+   * Prepare a plan for review.
+   *
+   * @generated from field: bool plan_only = 3;
+   */
+  planOnly: boolean;
+
+  /**
+   * The reviewed plan ID, required to apply.
+   *
+   * @generated from field: string plan_id = 4;
+   */
+  planId: string;
+};
+
+/**
+ * Describes the message dockwell.v1.MaintainGitLabHookRequest.
+ * Use `create(MaintainGitLabHookRequestSchema)` to create a new message.
+ */
+export const MaintainGitLabHookRequestSchema: GenMessage<MaintainGitLabHookRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 16);
+
+/**
+ * MaintainGitLabHookResponse carries the plan prepared for review.
+ *
+ * @generated from message dockwell.v1.MaintainGitLabHookResponse
+ */
+export type MaintainGitLabHookResponse = Message<"dockwell.v1.MaintainGitLabHookResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.GitHookPlan plan = 1;
+   */
+  plan?: GitHookPlan | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.MaintainGitLabHookResponse.
+ * Use `create(MaintainGitLabHookResponseSchema)` to create a new message.
+ */
+export const MaintainGitLabHookResponseSchema: GenMessage<MaintainGitLabHookResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_githook, 17);
 
 /**
  * GitHookOutcome is what came of a push.
@@ -553,6 +889,13 @@ export enum GitHookOutcome {
    * @generated from enum value: GIT_HOOK_OUTCOME_SUPERSEDED = 7;
    */
   SUPERSEDED = 7,
+
+  /**
+   * The delivery's credential did not match. Its payload was not read.
+   *
+   * @generated from enum value: GIT_HOOK_OUTCOME_REFUSED = 8;
+   */
+  REFUSED = 8,
 }
 
 /**
@@ -573,6 +916,8 @@ export const GitHookOutcomeSchema: GenEnum<GitHookOutcome> = /*@__PURE__*/
  * environment plans and waits for a person (ADR 0071). Making one, a new secret
  * for one, and letting one deploy without waiting take a signed-in person and a
  * passkey; a write token may delete one.
+ * Changes to a hook first return a review plan. Apply with the ID from that
+ * plan, and confirm with a passkey where the change requires one.
  *
  * @generated from service dockwell.v1.GitHookService
  */
@@ -628,6 +973,26 @@ export const GitHookService: GenService<{
     methodKind: "unary";
     input: typeof SetGitHookRoleRequestSchema;
     output: typeof SetGitHookRoleResponseSchema;
+  },
+  /**
+   * MaintainGitLabHook reviews or applies a retry, resume or forgotten removal.
+   *
+   * @generated from rpc dockwell.v1.GitHookService.MaintainGitLabHook
+   */
+  maintainGitLabHook: {
+    methodKind: "unary";
+    input: typeof MaintainGitLabHookRequestSchema;
+    output: typeof MaintainGitLabHookResponseSchema;
+  },
+  /**
+   * TestGitHook asks GitLab to send a sample push to the app's registered hook.
+   *
+   * @generated from rpc dockwell.v1.GitHookService.TestGitHook
+   */
+  testGitHook: {
+    methodKind: "unary";
+    input: typeof TestGitHookRequestSchema;
+    output: typeof TestGitHookResponseSchema;
   },
   /**
    * DeleteGitHook turns deploy on push off for a service: pushes stop

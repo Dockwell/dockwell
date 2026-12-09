@@ -4,7 +4,9 @@ package place_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/database"
@@ -74,4 +76,46 @@ func TestEveryKindOfResourceCanBePlaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestGitLabHookCleanupMovesToInstallAfterTheAppIsRemoved(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		db, _ := storetest.Open(t, backend)
+		project, app, hook := id.New(id.Project), id.New(id.Service), id.New(id.GitHook)
+		change, now := id.New(id.Change), time.Now()
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: change, State: store.ChangeApplied, CreatedAt: now, Plan: []byte(`{}`)}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: app, Scope: project, Name: "web", Kind: "service", Spec: []byte{1}, Change: change, At: now,
+			}); err != nil {
+				return err
+			}
+			return tx.AddGitHookRegistration(ctx, store.GitHookRegistration{HookID: hook, ServiceID: app})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		check := func(want place.Place) {
+			t.Helper()
+			if err := db.View(ctx, func(tx *store.Tx) error {
+				got, err := place.Of(ctx, tx, hook)
+				if !slices.Equal(got, []place.Place{want}) {
+					t.Errorf("webhook place = %v, want %v", got, want)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check(place.Place{Project: project})
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			_, err := tx.AddRevision(ctx, store.NewRevision{ID: app, Scope: project, Name: "web", Kind: "service", Change: change, At: now})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		check(place.Install)
+	})
 }

@@ -317,6 +317,9 @@ func extract(ctx context.Context, dir string, open func(io.Writer) (Header, erro
 	if err := store.ClearPendingCIStatusesInSnapshot(ctx, dbPath); err != nil {
 		return h, fmt.Errorf("prepare the control plane store: %w", err)
 	}
+	if err := store.HoldGitHookRegistrationsInSnapshot(ctx, dbPath); err != nil {
+		return h, fmt.Errorf("hold recovered GitLab webhooks: %w", err)
+	}
 	if err := os.WriteFile(filepath.Join(stage, "key"), out.key, 0o600); err != nil {
 		return h, err
 	}

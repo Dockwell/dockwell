@@ -59,6 +59,8 @@ type Server struct {
 	repos         map[string]string // lowercase projectPath -> bare repo dir
 	publicRepos   map[string]bool   // lowercase projectPath -> serves without auth
 	statuses      []RecordedStatus
+	hooks         map[string]map[int64]projectHook
+	denyHooks     map[string]bool
 	nextID        int64
 	failNext      int
 	projectsCalls int
@@ -89,8 +91,10 @@ func New() *Server {
 		projects: []Project{
 			{PathWithNamespace: "acme/web", WebURL: "https://gitlab.example.com/acme/web", DefaultBranch: "main"},
 		},
-		repos:  map[string]string{},
-		nextID: 1000,
+		repos:     map[string]string{},
+		hooks:     map[string]map[int64]projectHook{},
+		denyHooks: map[string]bool{},
+		nextID:    1000,
 	}
 }
 
@@ -245,6 +249,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"active":  tok.Active,
 			"revoked": tok.Revoked,
 		})
+	case strings.HasPrefix(p, "/api/v4/projects/") && (strings.Contains(p, "/hooks/") || strings.HasSuffix(p, "/hooks")):
+		s.handleHooks(w, r)
 	case strings.HasPrefix(p, "/api/v4/projects/") && (strings.Contains(p, "/statuses/") || strings.HasSuffix(p, "/statuses")):
 		s.handleStatus(w, r)
 	case strings.HasSuffix(p, "/info/refs") || strings.HasSuffix(p, "/git-upload-pack"):

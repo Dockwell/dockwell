@@ -51,5 +51,8 @@
   {"message": {"kind": 20, "parts": {"verb": "delete", "kind": "fleet.mesh", "name": "example"}}, "english": "Remove the private network example"},
   {"message": {"kind": 20, "parts": {"verb": "create", "kind": "compose.template", "name": "example"}}, "english": "Add the Compose template example"},
   {"message": {"kind": 20, "parts": {"verb": "update", "kind": "compose.template", "name": "example"}}, "english": "Change the Compose template example"},
-  {"message": {"kind": 20, "parts": {"verb": "delete", "kind": "compose.template", "name": "example"}}, "english": "Remove the Compose template example"}
+  {"message": {"kind": 20, "parts": {"verb": "delete", "kind": "compose.template", "name": "example"}}, "english": "Remove the Compose template example"},
+  {"message": {"kind": 27, "parts": {"verb": "create", "name": "web"}}, "english": "Turn on deploy on push for web"},
+  {"message": {"kind": 27, "parts": {"verb": "rotate", "name": "web"}}, "english": "Rotate the push secret for web"},
+  {"message": {"kind": 27, "parts": {"verb": "delete", "name": "web"}}, "english": "Turn off deploy on push for web"}
 ]

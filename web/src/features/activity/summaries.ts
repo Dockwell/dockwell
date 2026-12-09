@@ -900,3 +900,27 @@ function olderRestoreTime(summary: string, i18n: I18n): string | undefined {
   const when = inReadersZone(m[2] ?? "", i18n.locale);
   return when === m[2] ? undefined : `${m[1]}${when}`;
 }
+
+/** Titles for a reviewed push-hook credential or provider change. */
+export function gitHookSummaryText(verb: string, name: string, i18n: I18n): string | undefined {
+  switch (verb) {
+    case "create":
+      return i18n._(msg`Turn on deploy on push for ${name}`);
+    case "rotate":
+      return i18n._(msg`Rotate the push secret for ${name}`);
+    case "delete":
+      return i18n._(msg`Turn off deploy on push for ${name}`);
+    case "manual":
+      return i18n._(msg`Set up the push webhook for ${name} by hand`);
+    case "resume":
+      return i18n._(msg`Resume the GitLab webhook for ${name}`);
+    case "retry":
+      return i18n._(msg`Retry the GitLab webhook for ${name}`);
+    case "forget":
+      return i18n._(msg`Forget the GitLab webhook for ${name}`);
+    case "role":
+      return i18n._(msg`Change deploy approval for ${name}`);
+    default:
+      return undefined;
+  }
+}

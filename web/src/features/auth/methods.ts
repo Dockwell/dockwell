@@ -301,8 +301,10 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "GitHookService.createGitHook": "may",
   "GitHookService.deleteGitHook": "may",
   "GitHookService.getGitHook": "read",
+  "GitHookService.maintainGitLabHook": "may",
   "GitHookService.rotateGitHookSecret": "may",
   "GitHookService.setGitHookRole": "may",
+  "GitHookService.testGitHook": "may",
 
   // GitHub sends the browser back to these once the connect sheet, which asks, posted to it.
   "GitProviderService.addGitHubInstallation": { within: "GitProviderService.startGitHubApp" },

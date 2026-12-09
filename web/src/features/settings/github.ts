@@ -10,13 +10,27 @@ import {
   GitProviderService,
 } from "@dockwell/api";
 import { useLingui } from "@lingui/react/macro";
-
 import { useMay } from "../auth/may";
+import { isGitLabHookPending, usePushHookLive } from "./PushHooks";
 
 /** The GitHub Apps Dockwell made, with their installations and whether GitHub reaches the panel (ADR 0098). */
-export function useGitHubApps(enabled = true) {
+export function useGitHubApps(enabled = true, refresh = false) {
   const allowed = useMay()(GitProviderService.method.listGitProviders).allowed;
-  return useQuery(GitProviderService.method.listGitProviders, {}, { enabled: enabled && allowed });
+  const result = useQuery(
+    GitProviderService.method.listGitProviders,
+    {},
+    {
+      enabled: enabled && allowed,
+      refetchInterval: (query) =>
+        refresh &&
+        (query.state.data?.gitlabConnections.some((connection) => connection.pushHooks.some(isGitLabHookPending)) ||
+          query.state.data?.disconnectedPushHooks.some(isGitLabHookPending))
+          ? 5_000
+          : false,
+    },
+  );
+  usePushHookLive(result.refetch, undefined, refresh && allowed);
+  return result;
 }
 
 /** The repositories a project's apps may build from through a GitHub App, as GitHub last listed them. */

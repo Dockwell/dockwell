@@ -47,6 +47,8 @@ const (
 	GitHookOutcome_GIT_HOOK_OUTCOME_FAILED GitHookOutcome = 6
 	// A newer push took its place before it began.
 	GitHookOutcome_GIT_HOOK_OUTCOME_SUPERSEDED GitHookOutcome = 7
+	// The delivery's credential did not match. Its payload was not read.
+	GitHookOutcome_GIT_HOOK_OUTCOME_REFUSED GitHookOutcome = 8
 )
 
 // Enum value maps for GitHookOutcome.
@@ -60,6 +62,7 @@ var (
 		5: "GIT_HOOK_OUTCOME_IGNORED",
 		6: "GIT_HOOK_OUTCOME_FAILED",
 		7: "GIT_HOOK_OUTCOME_SUPERSEDED",
+		8: "GIT_HOOK_OUTCOME_REFUSED",
 	}
 	GitHookOutcome_value = map[string]int32{
 		"GIT_HOOK_OUTCOME_UNSPECIFIED":  0,
@@ -70,6 +73,7 @@ var (
 		"GIT_HOOK_OUTCOME_IGNORED":      5,
 		"GIT_HOOK_OUTCOME_FAILED":       6,
 		"GIT_HOOK_OUTCOME_SUPERSEDED":   7,
+		"GIT_HOOK_OUTCOME_REFUSED":      8,
 	}
 )
 
@@ -124,7 +128,9 @@ type GitHook struct {
 	// The role it acts as at most in its service's project: ROLE_DEVELOPER, so a
 	// push into a protected environment waits for a person, or ROLE_ADMIN, so it
 	// deploys there too. ROLE_UNSPECIFIED is its maker's role.
-	Role          Role `protobuf:"varint,9,opt,name=role,proto3,enum=dockwell.v1.Role" json:"role,omitempty"`
+	Role Role `protobuf:"varint,9,opt,name=role,proto3,enum=dockwell.v1.Role" json:"role,omitempty"`
+	// Set for hooks Dockwell registers on GitLab.
+	Gitlab        *GitLabHookStatus `protobuf:"bytes,10,opt,name=gitlab,proto3" json:"gitlab,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -220,6 +226,13 @@ func (x *GitHook) GetRole() Role {
 		return x.Role
 	}
 	return Role_ROLE_UNSPECIFIED
+}
+
+func (x *GitHook) GetGitlab() *GitLabHookStatus {
+	if x != nil {
+		return x.Gitlab
+	}
+	return nil
 }
 
 // GitHookDelivery is one push a provider sent, and what came of it.
@@ -343,9 +356,17 @@ type CreateGitHookRequest struct {
 	// has more than one.
 	Environment string `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
 	// The proof from AuthService.FinishStepUp, for creating a hook.
-	Proof         string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Proof string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
+	// Provide a copy-ready hook even when a GitLab connection reaches the app.
+	Manual bool `protobuf:"varint,5,opt,name=manual,proto3" json:"manual,omitempty"`
+	// Prepare a plan for review.
+	PlanOnly bool `protobuf:"varint,6,opt,name=plan_only,json=planOnly,proto3" json:"plan_only,omitempty"`
+	// The reviewed plan ID, required to apply.
+	PlanId string `protobuf:"bytes,7,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
+	// Retire an existing managed GitLab hook and create a manual hook in one change.
+	ReplaceManaged bool `protobuf:"varint,8,opt,name=replace_managed,json=replaceManaged,proto3" json:"replace_managed,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CreateGitHookRequest) Reset() {
@@ -406,13 +427,42 @@ func (x *CreateGitHookRequest) GetProof() string {
 	return ""
 }
 
+func (x *CreateGitHookRequest) GetManual() bool {
+	if x != nil {
+		return x.Manual
+	}
+	return false
+}
+
+func (x *CreateGitHookRequest) GetPlanOnly() bool {
+	if x != nil {
+		return x.PlanOnly
+	}
+	return false
+}
+
+func (x *CreateGitHookRequest) GetPlanId() string {
+	if x != nil {
+		return x.PlanId
+	}
+	return ""
+}
+
+func (x *CreateGitHookRequest) GetReplaceManaged() bool {
+	if x != nil {
+		return x.ReplaceManaged
+	}
+	return false
+}
+
 // CreateGitHookResponse is the hook, and its secret.
 type CreateGitHookResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The hook.
 	Hook *GitHook `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
 	// The secret the provider signs pushes with, only here.
-	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	Secret        string       `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	Plan          *GitHookPlan `protobuf:"bytes,3,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -459,6 +509,13 @@ func (x *CreateGitHookResponse) GetSecret() string {
 		return x.Secret
 	}
 	return ""
+}
+
+func (x *CreateGitHookResponse) GetPlan() *GitHookPlan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
 }
 
 // GetGitHookRequest names a service.
@@ -529,9 +586,13 @@ func (x *GetGitHookRequest) GetEnvironment() string {
 type GetGitHookResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The hook, unset when the service has none.
-	Hook          *GitHook `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Hook *GitHook `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
+	// GitLab connection able to attempt registration for this app, when offered.
+	GitlabConnection   string            `protobuf:"bytes,2,opt,name=gitlab_connection,json=gitlabConnection,proto3" json:"gitlab_connection,omitempty"`
+	GitlabScopeMissing bool              `protobuf:"varint,3,opt,name=gitlab_scope_missing,json=gitlabScopeMissing,proto3" json:"gitlab_scope_missing,omitempty"`
+	Removing           *GitLabHookStatus `protobuf:"bytes,4,opt,name=removing,proto3" json:"removing,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *GetGitHookResponse) Reset() {
@@ -571,6 +632,27 @@ func (x *GetGitHookResponse) GetHook() *GitHook {
 	return nil
 }
 
+func (x *GetGitHookResponse) GetGitlabConnection() string {
+	if x != nil {
+		return x.GitlabConnection
+	}
+	return ""
+}
+
+func (x *GetGitHookResponse) GetGitlabScopeMissing() bool {
+	if x != nil {
+		return x.GitlabScopeMissing
+	}
+	return false
+}
+
+func (x *GetGitHookResponse) GetRemoving() *GitLabHookStatus {
+	if x != nil {
+		return x.Removing
+	}
+	return nil
+}
+
 // RotateGitHookSecretRequest names a service and proves a passkey.
 type RotateGitHookSecretRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -581,7 +663,11 @@ type RotateGitHookSecretRequest struct {
 	// The environment of a service named by name, by name or ID.
 	Environment string `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
 	// The proof from AuthService.FinishStepUp, for a hook's secret.
-	Proof         string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
+	Proof string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
+	// Prepare a plan for review.
+	PlanOnly bool `protobuf:"varint,5,opt,name=plan_only,json=planOnly,proto3" json:"plan_only,omitempty"`
+	// The reviewed plan ID, required to apply.
+	PlanId        string `protobuf:"bytes,6,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -644,13 +730,28 @@ func (x *RotateGitHookSecretRequest) GetProof() string {
 	return ""
 }
 
+func (x *RotateGitHookSecretRequest) GetPlanOnly() bool {
+	if x != nil {
+		return x.PlanOnly
+	}
+	return false
+}
+
+func (x *RotateGitHookSecretRequest) GetPlanId() string {
+	if x != nil {
+		return x.PlanId
+	}
+	return ""
+}
+
 // RotateGitHookSecretResponse is the hook, and its new secret.
 type RotateGitHookSecretResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The hook.
 	Hook *GitHook `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
 	// The new secret, only here.
-	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	Secret        string       `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	Plan          *GitHookPlan `protobuf:"bytes,3,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -699,6 +800,13 @@ func (x *RotateGitHookSecretResponse) GetSecret() string {
 	return ""
 }
 
+func (x *RotateGitHookSecretResponse) GetPlan() *GitHookPlan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
 // SetGitHookRoleRequest names a service, the role its hook acts as at most, and
 // for ROLE_ADMIN, proves a passkey.
 type SetGitHookRoleRequest struct {
@@ -713,7 +821,11 @@ type SetGitHookRoleRequest struct {
 	Role Role `protobuf:"varint,4,opt,name=role,proto3,enum=dockwell.v1.Role" json:"role,omitempty"`
 	// The proof from AuthService.FinishStepUp, for widening a hook. Only
 	// ROLE_ADMIN needs one.
-	Proof         string `protobuf:"bytes,5,opt,name=proof,proto3" json:"proof,omitempty"`
+	Proof string `protobuf:"bytes,5,opt,name=proof,proto3" json:"proof,omitempty"`
+	// Prepare a plan for review.
+	PlanOnly bool `protobuf:"varint,6,opt,name=plan_only,json=planOnly,proto3" json:"plan_only,omitempty"`
+	// The reviewed plan ID, required to apply.
+	PlanId        string `protobuf:"bytes,7,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -783,11 +895,26 @@ func (x *SetGitHookRoleRequest) GetProof() string {
 	return ""
 }
 
+func (x *SetGitHookRoleRequest) GetPlanOnly() bool {
+	if x != nil {
+		return x.PlanOnly
+	}
+	return false
+}
+
+func (x *SetGitHookRoleRequest) GetPlanId() string {
+	if x != nil {
+		return x.PlanId
+	}
+	return ""
+}
+
 // SetGitHookRoleResponse is the hook as it is now.
 type SetGitHookRoleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The hook.
-	Hook          *GitHook `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
+	Hook          *GitHook     `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
+	Plan          *GitHookPlan `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -829,6 +956,13 @@ func (x *SetGitHookRoleResponse) GetHook() *GitHook {
 	return nil
 }
 
+func (x *SetGitHookRoleResponse) GetPlan() *GitHookPlan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
 // DeleteGitHookRequest names a service.
 type DeleteGitHookRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -837,7 +971,11 @@ type DeleteGitHookRequest struct {
 	// The project of a service named by name, by name or ID.
 	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
 	// The environment of a service named by name, by name or ID.
-	Environment   string `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	Environment string `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	// Prepare a plan for review.
+	PlanOnly bool `protobuf:"varint,4,opt,name=plan_only,json=planOnly,proto3" json:"plan_only,omitempty"`
+	// The reviewed plan ID, required to apply.
+	PlanId        string `protobuf:"bytes,5,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -893,9 +1031,24 @@ func (x *DeleteGitHookRequest) GetEnvironment() string {
 	return ""
 }
 
+func (x *DeleteGitHookRequest) GetPlanOnly() bool {
+	if x != nil {
+		return x.PlanOnly
+	}
+	return false
+}
+
+func (x *DeleteGitHookRequest) GetPlanId() string {
+	if x != nil {
+		return x.PlanId
+	}
+	return ""
+}
+
 // DeleteGitHookResponse says the hook is gone.
 type DeleteGitHookResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Plan          *GitHookPlan           `protobuf:"bytes,1,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -930,11 +1083,452 @@ func (*DeleteGitHookResponse) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_githook_proto_rawDescGZIP(), []int{11}
 }
 
+func (x *DeleteGitHookResponse) GetPlan() *GitHookPlan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
+// GitLabHookStatus describes a managed push hook without exposing credentials.
+type GitLabHookStatus struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ServiceId string                 `protobuf:"bytes,1,opt,name=service_id,json=serviceId,proto3" json:"service_id,omitempty"`
+	// A stable reason code when GitLab has not accepted the desired registration.
+	Reason        string           `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	Registered    bool             `protobuf:"varint,3,opt,name=registered,proto3" json:"registered,omitempty"`
+	Removing      bool             `protobuf:"varint,4,opt,name=removing,proto3" json:"removing,omitempty"`
+	LastDelivery  *GitHookDelivery `protobuf:"bytes,5,opt,name=last_delivery,json=lastDelivery,proto3" json:"last_delivery,omitempty"`
+	ProjectPath   string           `protobuf:"bytes,6,opt,name=project_path,json=projectPath,proto3" json:"project_path,omitempty"`
+	HookId        string           `protobuf:"bytes,7,opt,name=hook_id,json=hookId,proto3" json:"hook_id,omitempty"`
+	Held          bool             `protobuf:"varint,8,opt,name=held,proto3" json:"held,omitempty"`
+	Failed        bool             `protobuf:"varint,9,opt,name=failed,proto3" json:"failed,omitempty"`
+	Rotating      bool             `protobuf:"varint,10,opt,name=rotating,proto3" json:"rotating,omitempty"`
+	ServiceName   string           `protobuf:"bytes,11,opt,name=service_name,json=serviceName,proto3" json:"service_name,omitempty"`
+	ProjectUrl    string           `protobuf:"bytes,12,opt,name=project_url,json=projectUrl,proto3" json:"project_url,omitempty"`
+	LastRefusal   *GitHookDelivery `protobuf:"bytes,13,opt,name=last_refusal,json=lastRefusal,proto3" json:"last_refusal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitLabHookStatus) Reset() {
+	*x = GitLabHookStatus{}
+	mi := &file_dockwell_v1_githook_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitLabHookStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitLabHookStatus) ProtoMessage() {}
+
+func (x *GitLabHookStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_githook_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitLabHookStatus.ProtoReflect.Descriptor instead.
+func (*GitLabHookStatus) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_githook_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *GitLabHookStatus) GetServiceId() string {
+	if x != nil {
+		return x.ServiceId
+	}
+	return ""
+}
+
+func (x *GitLabHookStatus) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *GitLabHookStatus) GetRegistered() bool {
+	if x != nil {
+		return x.Registered
+	}
+	return false
+}
+
+func (x *GitLabHookStatus) GetRemoving() bool {
+	if x != nil {
+		return x.Removing
+	}
+	return false
+}
+
+func (x *GitLabHookStatus) GetLastDelivery() *GitHookDelivery {
+	if x != nil {
+		return x.LastDelivery
+	}
+	return nil
+}
+
+func (x *GitLabHookStatus) GetProjectPath() string {
+	if x != nil {
+		return x.ProjectPath
+	}
+	return ""
+}
+
+func (x *GitLabHookStatus) GetHookId() string {
+	if x != nil {
+		return x.HookId
+	}
+	return ""
+}
+
+func (x *GitLabHookStatus) GetHeld() bool {
+	if x != nil {
+		return x.Held
+	}
+	return false
+}
+
+func (x *GitLabHookStatus) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
+func (x *GitLabHookStatus) GetRotating() bool {
+	if x != nil {
+		return x.Rotating
+	}
+	return false
+}
+
+func (x *GitLabHookStatus) GetServiceName() string {
+	if x != nil {
+		return x.ServiceName
+	}
+	return ""
+}
+
+func (x *GitLabHookStatus) GetProjectUrl() string {
+	if x != nil {
+		return x.ProjectUrl
+	}
+	return ""
+}
+
+func (x *GitLabHookStatus) GetLastRefusal() *GitHookDelivery {
+	if x != nil {
+		return x.LastRefusal
+	}
+	return nil
+}
+
+// TestGitHookRequest names the app with the registered GitLab hook.
+type TestGitHookRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Project       string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	Environment   string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestGitHookRequest) Reset() {
+	*x = TestGitHookRequest{}
+	mi := &file_dockwell_v1_githook_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestGitHookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestGitHookRequest) ProtoMessage() {}
+
+func (x *TestGitHookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_githook_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestGitHookRequest.ProtoReflect.Descriptor instead.
+func (*TestGitHookRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_githook_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *TestGitHookRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *TestGitHookRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *TestGitHookRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// TestGitHookResponse confirms GitLab accepted the request.
+type TestGitHookResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestGitHookResponse) Reset() {
+	*x = TestGitHookResponse{}
+	mi := &file_dockwell_v1_githook_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestGitHookResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestGitHookResponse) ProtoMessage() {}
+
+func (x *TestGitHookResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_githook_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestGitHookResponse.ProtoReflect.Descriptor instead.
+func (*TestGitHookResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_githook_proto_rawDescGZIP(), []int{14}
+}
+
+// A reviewed control-plane change. The plan ID is required to apply it.
+type GitHookPlan struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Summary        string                 `protobuf:"bytes,2,opt,name=summary,proto3" json:"summary,omitempty"`
+	SummaryMessage *ChangeSummary         `protobuf:"bytes,3,opt,name=summary_message,json=summaryMessage,proto3" json:"summary_message,omitempty"`
+	Effect         *PlanNote              `protobuf:"bytes,4,opt,name=effect,proto3" json:"effect,omitempty"`
+	Connection     string                 `protobuf:"bytes,5,opt,name=connection,proto3" json:"connection,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GitHookPlan) Reset() {
+	*x = GitHookPlan{}
+	mi := &file_dockwell_v1_githook_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitHookPlan) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitHookPlan) ProtoMessage() {}
+
+func (x *GitHookPlan) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_githook_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitHookPlan.ProtoReflect.Descriptor instead.
+func (*GitHookPlan) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_githook_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GitHookPlan) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GitHookPlan) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+func (x *GitHookPlan) GetSummaryMessage() *ChangeSummary {
+	if x != nil {
+		return x.SummaryMessage
+	}
+	return nil
+}
+
+func (x *GitHookPlan) GetEffect() *PlanNote {
+	if x != nil {
+		return x.Effect
+	}
+	return nil
+}
+
+func (x *GitHookPlan) GetConnection() string {
+	if x != nil {
+		return x.Connection
+	}
+	return ""
+}
+
+// MaintainGitLabHookRequest selects an action for a GitLab webhook.
+type MaintainGitLabHookRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	HookId string                 `protobuf:"bytes,1,opt,name=hook_id,json=hookId,proto3" json:"hook_id,omitempty"`
+	// One of resume, retry or forget.
+	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	// Prepare a plan for review.
+	PlanOnly bool `protobuf:"varint,3,opt,name=plan_only,json=planOnly,proto3" json:"plan_only,omitempty"`
+	// The reviewed plan ID, required to apply.
+	PlanId        string `protobuf:"bytes,4,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MaintainGitLabHookRequest) Reset() {
+	*x = MaintainGitLabHookRequest{}
+	mi := &file_dockwell_v1_githook_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintainGitLabHookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintainGitLabHookRequest) ProtoMessage() {}
+
+func (x *MaintainGitLabHookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_githook_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaintainGitLabHookRequest.ProtoReflect.Descriptor instead.
+func (*MaintainGitLabHookRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_githook_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *MaintainGitLabHookRequest) GetHookId() string {
+	if x != nil {
+		return x.HookId
+	}
+	return ""
+}
+
+func (x *MaintainGitLabHookRequest) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *MaintainGitLabHookRequest) GetPlanOnly() bool {
+	if x != nil {
+		return x.PlanOnly
+	}
+	return false
+}
+
+func (x *MaintainGitLabHookRequest) GetPlanId() string {
+	if x != nil {
+		return x.PlanId
+	}
+	return ""
+}
+
+// MaintainGitLabHookResponse carries the plan prepared for review.
+type MaintainGitLabHookResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Plan          *GitHookPlan           `protobuf:"bytes,1,opt,name=plan,proto3" json:"plan,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MaintainGitLabHookResponse) Reset() {
+	*x = MaintainGitLabHookResponse{}
+	mi := &file_dockwell_v1_githook_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MaintainGitLabHookResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MaintainGitLabHookResponse) ProtoMessage() {}
+
+func (x *MaintainGitLabHookResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_githook_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MaintainGitLabHookResponse.ProtoReflect.Descriptor instead.
+func (*MaintainGitLabHookResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_githook_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *MaintainGitLabHookResponse) GetPlan() *GitHookPlan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
 var File_dockwell_v1_githook_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_githook_proto_rawDesc = "" +
 	"\n" +
-	"\x19dockwell/v1/githook.proto\x12\vdockwell.v1\x1a\x16dockwell/v1/auth.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfb\x02\n" +
+	"\x19dockwell/v1/githook.proto\x12\vdockwell.v1\x1a\x16dockwell/v1/auth.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb2\x03\n" +
 	"\aGitHook\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -951,7 +1545,9 @@ const file_dockwell_v1_githook_proto_rawDesc = "" +
 	"deliveries\x12\x1d\n" +
 	"\n" +
 	"github_app\x18\b \x01(\tR\tgithubApp\x12%\n" +
-	"\x04role\x18\t \x01(\x0e2\x11.dockwell.v1.RoleR\x04role\"\x94\x02\n" +
+	"\x04role\x18\t \x01(\x0e2\x11.dockwell.v1.RoleR\x04role\x125\n" +
+	"\x06gitlab\x18\n" +
+	" \x01(\v2\x1d.dockwell.v1.GitLabHookStatusR\x06gitlab\"\x94\x02\n" +
 	"\x0fGitHookDelivery\x12\x1f\n" +
 	"\vdelivery_id\x18\x01 \x01(\tR\n" +
 	"deliveryId\x12.\n" +
@@ -961,42 +1557,98 @@ const file_dockwell_v1_githook_proto_rawDesc = "" +
 	"\x06commit\x18\x05 \x01(\tR\x06commit\x125\n" +
 	"\aoutcome\x18\x06 \x01(\x0e2\x1b.dockwell.v1.GitHookOutcomeR\aoutcome\x12\x1b\n" +
 	"\tchange_id\x18\a \x01(\tR\bchangeId\x12\x16\n" +
-	"\x06detail\x18\b \x01(\tR\x06detail\"x\n" +
+	"\x06detail\x18\b \x01(\tR\x06detail\"\x80\x02\n" +
 	"\x14CreateGitHookRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x14\n" +
-	"\x05proof\x18\x04 \x01(\tR\x05proof\"Y\n" +
+	"\x05proof\x18\x04 \x01(\tR\x05proof\x12\x16\n" +
+	"\x06manual\x18\x05 \x01(\bR\x06manual\x12,\n" +
+	"\tplan_only\x18\x06 \x01(\bB\x0f\xa2\xbb\x18\vreview-hookR\bplanOnly\x12\x17\n" +
+	"\aplan_id\x18\a \x01(\tR\x06planId\x12'\n" +
+	"\x0freplace_managed\x18\b \x01(\bR\x0ereplaceManaged\"\x87\x01\n" +
 	"\x15CreateGitHookResponse\x12(\n" +
 	"\x04hook\x18\x01 \x01(\v2\x14.dockwell.v1.GitHookR\x04hook\x12\x16\n" +
-	"\x06secret\x18\x02 \x01(\tR\x06secret\"_\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\x12,\n" +
+	"\x04plan\x18\x03 \x01(\v2\x18.dockwell.v1.GitHookPlanR\x04plan\"_\n" +
 	"\x11GetGitHookRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
-	"\venvironment\x18\x03 \x01(\tR\venvironment\">\n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\"\xd8\x01\n" +
 	"\x12GetGitHookResponse\x12(\n" +
-	"\x04hook\x18\x01 \x01(\v2\x14.dockwell.v1.GitHookR\x04hook\"~\n" +
+	"\x04hook\x18\x01 \x01(\v2\x14.dockwell.v1.GitHookR\x04hook\x12+\n" +
+	"\x11gitlab_connection\x18\x02 \x01(\tR\x10gitlabConnection\x120\n" +
+	"\x14gitlab_scope_missing\x18\x03 \x01(\bR\x12gitlabScopeMissing\x129\n" +
+	"\bremoving\x18\x04 \x01(\v2\x1d.dockwell.v1.GitLabHookStatusR\bremoving\"\xc5\x01\n" +
 	"\x1aRotateGitHookSecretRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x14\n" +
-	"\x05proof\x18\x04 \x01(\tR\x05proof\"_\n" +
+	"\x05proof\x18\x04 \x01(\tR\x05proof\x12,\n" +
+	"\tplan_only\x18\x05 \x01(\bB\x0f\xa2\xbb\x18\vreview-hookR\bplanOnly\x12\x17\n" +
+	"\aplan_id\x18\x06 \x01(\tR\x06planId\"\x8d\x01\n" +
 	"\x1bRotateGitHookSecretResponse\x12(\n" +
 	"\x04hook\x18\x01 \x01(\v2\x14.dockwell.v1.GitHookR\x04hook\x12\x16\n" +
-	"\x06secret\x18\x02 \x01(\tR\x06secret\"\xa0\x01\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\x12,\n" +
+	"\x04plan\x18\x03 \x01(\v2\x18.dockwell.v1.GitHookPlanR\x04plan\"\xe7\x01\n" +
 	"\x15SetGitHookRoleRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\x12%\n" +
 	"\x04role\x18\x04 \x01(\x0e2\x11.dockwell.v1.RoleR\x04role\x12\x14\n" +
-	"\x05proof\x18\x05 \x01(\tR\x05proof\"B\n" +
+	"\x05proof\x18\x05 \x01(\tR\x05proof\x12,\n" +
+	"\tplan_only\x18\x06 \x01(\bB\x0f\xa2\xbb\x18\vreview-hookR\bplanOnly\x12\x17\n" +
+	"\aplan_id\x18\a \x01(\tR\x06planId\"p\n" +
 	"\x16SetGitHookRoleResponse\x12(\n" +
-	"\x04hook\x18\x01 \x01(\v2\x14.dockwell.v1.GitHookR\x04hook\"b\n" +
+	"\x04hook\x18\x01 \x01(\v2\x14.dockwell.v1.GitHookR\x04hook\x12,\n" +
+	"\x04plan\x18\x02 \x01(\v2\x18.dockwell.v1.GitHookPlanR\x04plan\"\xa9\x01\n" +
 	"\x14DeleteGitHookRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
-	"\venvironment\x18\x03 \x01(\tR\venvironment\"\x17\n" +
-	"\x15DeleteGitHookResponse*\x90\x02\n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\x12,\n" +
+	"\tplan_only\x18\x04 \x01(\bB\x0f\xa2\xbb\x18\vreview-hookR\bplanOnly\x12\x17\n" +
+	"\aplan_id\x18\x05 \x01(\tR\x06planId\"E\n" +
+	"\x15DeleteGitHookResponse\x12,\n" +
+	"\x04plan\x18\x01 \x01(\v2\x18.dockwell.v1.GitHookPlanR\x04plan\"\xd1\x03\n" +
+	"\x10GitLabHookStatus\x12\x1d\n" +
+	"\n" +
+	"service_id\x18\x01 \x01(\tR\tserviceId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x1e\n" +
+	"\n" +
+	"registered\x18\x03 \x01(\bR\n" +
+	"registered\x12\x1a\n" +
+	"\bremoving\x18\x04 \x01(\bR\bremoving\x12A\n" +
+	"\rlast_delivery\x18\x05 \x01(\v2\x1c.dockwell.v1.GitHookDeliveryR\flastDelivery\x12!\n" +
+	"\fproject_path\x18\x06 \x01(\tR\vprojectPath\x12\x17\n" +
+	"\ahook_id\x18\a \x01(\tR\x06hookId\x12\x12\n" +
+	"\x04held\x18\b \x01(\bR\x04held\x12\x16\n" +
+	"\x06failed\x18\t \x01(\bR\x06failed\x12\x1a\n" +
+	"\brotating\x18\n" +
+	" \x01(\bR\brotating\x12!\n" +
+	"\fservice_name\x18\v \x01(\tR\vserviceName\x12\x1f\n" +
+	"\vproject_url\x18\f \x01(\tR\n" +
+	"projectUrl\x12?\n" +
+	"\flast_refusal\x18\r \x01(\v2\x1c.dockwell.v1.GitHookDeliveryR\vlastRefusal\"`\n" +
+	"\x12TestGitHookRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\"\x15\n" +
+	"\x13TestGitHookResponse\"\xcb\x01\n" +
+	"\vGitHookPlan\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\asummary\x18\x02 \x01(\tR\asummary\x12C\n" +
+	"\x0fsummary_message\x18\x03 \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x0esummaryMessage\x12-\n" +
+	"\x06effect\x18\x04 \x01(\v2\x15.dockwell.v1.PlanNoteR\x06effect\x12\x1e\n" +
+	"\n" +
+	"connection\x18\x05 \x01(\tR\n" +
+	"connection\"\x93\x01\n" +
+	"\x19MaintainGitLabHookRequest\x12\x17\n" +
+	"\ahook_id\x18\x01 \x01(\tR\x06hookId\x12\x16\n" +
+	"\x06action\x18\x02 \x01(\tR\x06action\x12,\n" +
+	"\tplan_only\x18\x03 \x01(\bB\x0f\xa2\xbb\x18\vreview-hookR\bplanOnly\x12\x17\n" +
+	"\aplan_id\x18\x04 \x01(\tR\x06planId\"J\n" +
+	"\x1aMaintainGitLabHookResponse\x12,\n" +
+	"\x04plan\x18\x01 \x01(\v2\x18.dockwell.v1.GitHookPlanR\x04plan*\xae\x02\n" +
 	"\x0eGitHookOutcome\x12 \n" +
 	"\x1cGIT_HOOK_OUTCOME_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aGIT_HOOK_OUTCOME_DEPLOYING\x10\x01\x12!\n" +
@@ -1005,7 +1657,8 @@ const file_dockwell_v1_githook_proto_rawDesc = "" +
 	"\x1cGIT_HOOK_OUTCOME_NOTHING_NEW\x10\x04\x12\x1c\n" +
 	"\x18GIT_HOOK_OUTCOME_IGNORED\x10\x05\x12\x1b\n" +
 	"\x17GIT_HOOK_OUTCOME_FAILED\x10\x06\x12\x1f\n" +
-	"\x1bGIT_HOOK_OUTCOME_SUPERSEDED\x10\a2\xda\x06\n" +
+	"\x1bGIT_HOOK_OUTCOME_SUPERSEDED\x10\a\x12\x1c\n" +
+	"\x18GIT_HOOK_OUTCOME_REFUSED\x10\b2\xac\t\n" +
 	"\x0eGitHookService\x12\xa0\x01\n" +
 	"\rCreateGitHook\x12!.dockwell.v1.CreateGitHookRequest\x1a\".dockwell.v1.CreateGitHookResponse\"H\xa0\xbb\x18\x03\xaa\xbb\x18\v\n" +
 	"\tgit-hooks\xb0\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/services/{id}/git-hook\x12\x93\x01\n" +
@@ -1015,7 +1668,11 @@ const file_dockwell_v1_githook_proto_rawDesc = "" +
 	"\x13RotateGitHookSecret\x12'.dockwell.v1.RotateGitHookSecretRequest\x1a(.dockwell.v1.RotateGitHookSecretResponse\"O\xa0\xbb\x18\x03\xaa\xbb\x18\v\n" +
 	"\tgit-hooks\xb0\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/services/{id}/git-hook:rotate\x12\xac\x01\n" +
 	"\x0eSetGitHookRole\x12\".dockwell.v1.SetGitHookRoleRequest\x1a#.dockwell.v1.SetGitHookRoleResponse\"Q\xa0\xbb\x18\x03\xaa\xbb\x18\v\n" +
-	"\tgit-hooks\xb0\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/services/{id}/git-hook:set-role\x12\xa3\x01\n" +
+	"\tgit-hooks\xb0\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/services/{id}/git-hook:set-role\x12\xb1\x01\n" +
+	"\x12MaintainGitLabHook\x12&.dockwell.v1.MaintainGitLabHookRequest\x1a'.dockwell.v1.MaintainGitLabHookResponse\"J\xa0\xbb\x18\x03\xaa\xbb\x18\v\n" +
+	"\tgit-hooks\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02%:\x01*\" /v1/git-hooks/{hook_id}:maintain\x12\x9b\x01\n" +
+	"\vTestGitHook\x12\x1f.dockwell.v1.TestGitHookRequest\x1a .dockwell.v1.TestGitHookResponse\"I\xa0\xbb\x18\x03\xaa\xbb\x18\v\n" +
+	"\tgit-hooks\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02$:\x01*\"\x1f/v1/services/{id}/git-hook:test\x12\xa3\x01\n" +
 	"\rDeleteGitHook\x12!.dockwell.v1.DeleteGitHookRequest\x1a\".dockwell.v1.DeleteGitHookResponse\"K\xa0\xbb\x18\x03\xaa\xbb\x18\v\n" +
 	"\tgit-hooks\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/services/{id}/git-hook:deleteB\xa5\x01\n" +
 	"\x0fcom.dockwell.v1B\fGithookProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"
@@ -1033,7 +1690,7 @@ func file_dockwell_v1_githook_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_githook_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dockwell_v1_githook_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_dockwell_v1_githook_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_dockwell_v1_githook_proto_goTypes = []any{
 	(GitHookOutcome)(0),                 // 0: dockwell.v1.GitHookOutcome
 	(*GitHook)(nil),                     // 1: dockwell.v1.GitHook
@@ -1048,38 +1705,61 @@ var file_dockwell_v1_githook_proto_goTypes = []any{
 	(*SetGitHookRoleResponse)(nil),      // 10: dockwell.v1.SetGitHookRoleResponse
 	(*DeleteGitHookRequest)(nil),        // 11: dockwell.v1.DeleteGitHookRequest
 	(*DeleteGitHookResponse)(nil),       // 12: dockwell.v1.DeleteGitHookResponse
-	(*Actor)(nil),                       // 13: dockwell.v1.Actor
-	(*timestamppb.Timestamp)(nil),       // 14: google.protobuf.Timestamp
-	(Role)(0),                           // 15: dockwell.v1.Role
+	(*GitLabHookStatus)(nil),            // 13: dockwell.v1.GitLabHookStatus
+	(*TestGitHookRequest)(nil),          // 14: dockwell.v1.TestGitHookRequest
+	(*TestGitHookResponse)(nil),         // 15: dockwell.v1.TestGitHookResponse
+	(*GitHookPlan)(nil),                 // 16: dockwell.v1.GitHookPlan
+	(*MaintainGitLabHookRequest)(nil),   // 17: dockwell.v1.MaintainGitLabHookRequest
+	(*MaintainGitLabHookResponse)(nil),  // 18: dockwell.v1.MaintainGitLabHookResponse
+	(*Actor)(nil),                       // 19: dockwell.v1.Actor
+	(*timestamppb.Timestamp)(nil),       // 20: google.protobuf.Timestamp
+	(Role)(0),                           // 21: dockwell.v1.Role
+	(*ChangeSummary)(nil),               // 22: dockwell.v1.ChangeSummary
+	(*PlanNote)(nil),                    // 23: dockwell.v1.PlanNote
 }
 var file_dockwell_v1_githook_proto_depIdxs = []int32{
-	13, // 0: dockwell.v1.GitHook.created_by:type_name -> dockwell.v1.Actor
-	14, // 1: dockwell.v1.GitHook.create_time:type_name -> google.protobuf.Timestamp
-	14, // 2: dockwell.v1.GitHook.secret_time:type_name -> google.protobuf.Timestamp
+	19, // 0: dockwell.v1.GitHook.created_by:type_name -> dockwell.v1.Actor
+	20, // 1: dockwell.v1.GitHook.create_time:type_name -> google.protobuf.Timestamp
+	20, // 2: dockwell.v1.GitHook.secret_time:type_name -> google.protobuf.Timestamp
 	2,  // 3: dockwell.v1.GitHook.deliveries:type_name -> dockwell.v1.GitHookDelivery
-	15, // 4: dockwell.v1.GitHook.role:type_name -> dockwell.v1.Role
-	14, // 5: dockwell.v1.GitHookDelivery.time:type_name -> google.protobuf.Timestamp
-	0,  // 6: dockwell.v1.GitHookDelivery.outcome:type_name -> dockwell.v1.GitHookOutcome
-	1,  // 7: dockwell.v1.CreateGitHookResponse.hook:type_name -> dockwell.v1.GitHook
-	1,  // 8: dockwell.v1.GetGitHookResponse.hook:type_name -> dockwell.v1.GitHook
-	1,  // 9: dockwell.v1.RotateGitHookSecretResponse.hook:type_name -> dockwell.v1.GitHook
-	15, // 10: dockwell.v1.SetGitHookRoleRequest.role:type_name -> dockwell.v1.Role
-	1,  // 11: dockwell.v1.SetGitHookRoleResponse.hook:type_name -> dockwell.v1.GitHook
-	3,  // 12: dockwell.v1.GitHookService.CreateGitHook:input_type -> dockwell.v1.CreateGitHookRequest
-	5,  // 13: dockwell.v1.GitHookService.GetGitHook:input_type -> dockwell.v1.GetGitHookRequest
-	7,  // 14: dockwell.v1.GitHookService.RotateGitHookSecret:input_type -> dockwell.v1.RotateGitHookSecretRequest
-	9,  // 15: dockwell.v1.GitHookService.SetGitHookRole:input_type -> dockwell.v1.SetGitHookRoleRequest
-	11, // 16: dockwell.v1.GitHookService.DeleteGitHook:input_type -> dockwell.v1.DeleteGitHookRequest
-	4,  // 17: dockwell.v1.GitHookService.CreateGitHook:output_type -> dockwell.v1.CreateGitHookResponse
-	6,  // 18: dockwell.v1.GitHookService.GetGitHook:output_type -> dockwell.v1.GetGitHookResponse
-	8,  // 19: dockwell.v1.GitHookService.RotateGitHookSecret:output_type -> dockwell.v1.RotateGitHookSecretResponse
-	10, // 20: dockwell.v1.GitHookService.SetGitHookRole:output_type -> dockwell.v1.SetGitHookRoleResponse
-	12, // 21: dockwell.v1.GitHookService.DeleteGitHook:output_type -> dockwell.v1.DeleteGitHookResponse
-	17, // [17:22] is the sub-list for method output_type
-	12, // [12:17] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	21, // 4: dockwell.v1.GitHook.role:type_name -> dockwell.v1.Role
+	13, // 5: dockwell.v1.GitHook.gitlab:type_name -> dockwell.v1.GitLabHookStatus
+	20, // 6: dockwell.v1.GitHookDelivery.time:type_name -> google.protobuf.Timestamp
+	0,  // 7: dockwell.v1.GitHookDelivery.outcome:type_name -> dockwell.v1.GitHookOutcome
+	1,  // 8: dockwell.v1.CreateGitHookResponse.hook:type_name -> dockwell.v1.GitHook
+	16, // 9: dockwell.v1.CreateGitHookResponse.plan:type_name -> dockwell.v1.GitHookPlan
+	1,  // 10: dockwell.v1.GetGitHookResponse.hook:type_name -> dockwell.v1.GitHook
+	13, // 11: dockwell.v1.GetGitHookResponse.removing:type_name -> dockwell.v1.GitLabHookStatus
+	1,  // 12: dockwell.v1.RotateGitHookSecretResponse.hook:type_name -> dockwell.v1.GitHook
+	16, // 13: dockwell.v1.RotateGitHookSecretResponse.plan:type_name -> dockwell.v1.GitHookPlan
+	21, // 14: dockwell.v1.SetGitHookRoleRequest.role:type_name -> dockwell.v1.Role
+	1,  // 15: dockwell.v1.SetGitHookRoleResponse.hook:type_name -> dockwell.v1.GitHook
+	16, // 16: dockwell.v1.SetGitHookRoleResponse.plan:type_name -> dockwell.v1.GitHookPlan
+	16, // 17: dockwell.v1.DeleteGitHookResponse.plan:type_name -> dockwell.v1.GitHookPlan
+	2,  // 18: dockwell.v1.GitLabHookStatus.last_delivery:type_name -> dockwell.v1.GitHookDelivery
+	2,  // 19: dockwell.v1.GitLabHookStatus.last_refusal:type_name -> dockwell.v1.GitHookDelivery
+	22, // 20: dockwell.v1.GitHookPlan.summary_message:type_name -> dockwell.v1.ChangeSummary
+	23, // 21: dockwell.v1.GitHookPlan.effect:type_name -> dockwell.v1.PlanNote
+	16, // 22: dockwell.v1.MaintainGitLabHookResponse.plan:type_name -> dockwell.v1.GitHookPlan
+	3,  // 23: dockwell.v1.GitHookService.CreateGitHook:input_type -> dockwell.v1.CreateGitHookRequest
+	5,  // 24: dockwell.v1.GitHookService.GetGitHook:input_type -> dockwell.v1.GetGitHookRequest
+	7,  // 25: dockwell.v1.GitHookService.RotateGitHookSecret:input_type -> dockwell.v1.RotateGitHookSecretRequest
+	9,  // 26: dockwell.v1.GitHookService.SetGitHookRole:input_type -> dockwell.v1.SetGitHookRoleRequest
+	17, // 27: dockwell.v1.GitHookService.MaintainGitLabHook:input_type -> dockwell.v1.MaintainGitLabHookRequest
+	14, // 28: dockwell.v1.GitHookService.TestGitHook:input_type -> dockwell.v1.TestGitHookRequest
+	11, // 29: dockwell.v1.GitHookService.DeleteGitHook:input_type -> dockwell.v1.DeleteGitHookRequest
+	4,  // 30: dockwell.v1.GitHookService.CreateGitHook:output_type -> dockwell.v1.CreateGitHookResponse
+	6,  // 31: dockwell.v1.GitHookService.GetGitHook:output_type -> dockwell.v1.GetGitHookResponse
+	8,  // 32: dockwell.v1.GitHookService.RotateGitHookSecret:output_type -> dockwell.v1.RotateGitHookSecretResponse
+	10, // 33: dockwell.v1.GitHookService.SetGitHookRole:output_type -> dockwell.v1.SetGitHookRoleResponse
+	18, // 34: dockwell.v1.GitHookService.MaintainGitLabHook:output_type -> dockwell.v1.MaintainGitLabHookResponse
+	15, // 35: dockwell.v1.GitHookService.TestGitHook:output_type -> dockwell.v1.TestGitHookResponse
+	12, // 36: dockwell.v1.GitHookService.DeleteGitHook:output_type -> dockwell.v1.DeleteGitHookResponse
+	30, // [30:37] is the sub-list for method output_type
+	23, // [23:30] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_githook_proto_init() }
@@ -1096,7 +1776,7 @@ func file_dockwell_v1_githook_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_githook_proto_rawDesc), len(file_dockwell_v1_githook_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   12,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

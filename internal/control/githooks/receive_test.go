@@ -97,6 +97,14 @@ func TestEachProvidersPushReadsTheSame(t *testing.T) {
 			"",
 		},
 		{
+			"Plain SSH", readGitHub,
+			`{"ref":"refs/heads/main","after":"9fceb02d0ae598e95dc970b74767f19372d61af8","repository":{"ssh_url":"git@git.example.com:/srv/git/web.git","default_branch":"main"}}`,
+			[]string{"refs/heads/main"},
+			nil,
+			[]string{"", "", "git@git.example.com:/srv/git/web.git"},
+			"main",
+		},
+		{
 			"GitLab's", readGitLab,
 			`{"object_kind":"push","ref":"refs/heads/main","after":"9fceb02d0ae598e95dc970b74767f19372d61af8","project":{"git_http_url":"https://gitlab.example.com/acme/web.git","web_url":"https://gitlab.example.com/acme/web","default_branch":"main"}}`,
 			[]string{"refs/heads/main"},

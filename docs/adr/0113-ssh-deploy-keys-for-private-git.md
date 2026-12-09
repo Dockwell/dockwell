@@ -66,4 +66,58 @@ What already exists to build on:
 - Private repositories on GitHub, GitLab, Gitea, Forgejo, Bitbucket and self-hosted SSH Git servers build and deploy as both apps and standalone Docker images with read-only deploy keys.
 - Connected GitLab instances offer a searchable, project-scoped repository picker, HTTPS branch listings, and private builds whose access tokens never leave the control plane.
 - Deploy keys and GitLab connection tokens never leave the control plane and add zero packages or idle memory to the standalone agent build.
-- Provider-managed webhooks for non-GitHub hosts remain for later slices.
+
+### Slice 3: deploy on push beyond GitHub
+
+The app's Source panel offers a plan to turn on deploy on push. When a scoped
+GitLab connection reaches the repository and the panel has an HTTPS address,
+Dockwell registers a project webhook with the connection's token. GitLab needs
+the token's `api` scope and Maintainer access to the project. The registration
+enables Push events and SSL verification. GitLab can deliver the sample push
+from its test action through the same receiver. A sample that matches the
+app's source can plan a deploy under the hook maker's usual permissions.
+
+A hook has a generated ID and secret of its own. Dockwell seals the secret
+as it does for an existing manual hook. An applicable passkey check still
+precedes credential creation or rotation. The revision engine saves a
+control-plane plan for review. Applying it checks the app and the selected
+connection revision before committing the credential edit and the GitLab intent
+together. The app's build specification and agent placement are separate from
+this revision. Source changes that stop following a repository or ref and
+app removals retire the credential in their own revision. Undoing an app
+removal does not restore the credential.
+
+GitLab writes run after the local revision commits. Dockwell keeps the push URL,
+connection, project and generation in an outbox, so it can find the same hook
+by URL after a successful remote write and a control-plane restart. Rotation
+stages a sealed credential while the last confirmed secret stays active. Dockwell
+accepts the staged secret for up to 15 minutes and promotes it when GitLab
+confirms the update. Provider work tries at most three times before a person
+can review a retry. Removal disables the local receiver immediately. The outbox
+retries removal if GitLab
+is unreachable or refuses it. For cleanup only, Dockwell can use the sealed
+connection revision that registered the hook at its original GitLab address if
+the current connection has been deleted or moved to a different address.
+All outbound calls use the GitLab client's netguard transport.
+
+Recovery from a control backup holds all GitLab webhook work, including pending
+creates, rotations and removals. A person reviews a resume plan on the app or
+in Integrations before Dockwell calls GitLab. A control move also holds provider
+work at the destination, so GitLab changes resume only after a person reviews
+them there. Confirmed credentials still receive pushes.
+
+Gitea and Forgejo use copy-ready setup in this slice. Adding their
+`write:repository` connection types would require separate credential setup,
+project reach rules and provider lifecycle support without improving SSH
+deploy keys. Bitbucket Cloud and GitLab repositories whose connections lack hook
+permission can also use the copy-ready path. A plain SSH Git server can run a
+copy-ready `hooks/post-receive` script with Python 3. The script signs each
+branch notification using the app's credential. It requires an HTTPS panel
+address and an executable hook file readable only by the Git account.
+
+The receiver checks the proof before reading a payload, deduplicates
+authenticated delivery IDs, and reads the repository's branch for the deploy.
+The app and the GitLab connection show the latest delivery. A refused proof
+can report its receipt time and reason without reading or retaining its ref.
+The per-hook record of a bad proof cannot use up an authenticated delivery's
+ID.

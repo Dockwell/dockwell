@@ -46,6 +46,9 @@ func English(message *v1.ChangeSummary) string {
 	if kind == ResourceAction {
 		return resourceAction(parts["verb"], resource.Kind(parts["kind"]), parts["name"])
 	}
+	if kind == GitHook {
+		return gitHookAction(parts["verb"], parts["name"])
+	}
 	if kind == Undo || kind == RollBack {
 		if inner := English(message.GetInner()); inner != "" {
 			if kind == Undo {
@@ -130,4 +133,30 @@ func resourceAction(verb string, kind resource.Kind, name string) string {
 		}
 	}
 	return ""
+}
+
+func gitHookAction(verb, name string) string {
+	if name == "" {
+		return ""
+	}
+	switch verb {
+	case "create":
+		return "Turn on deploy on push for " + name
+	case "rotate":
+		return "Rotate the push secret for " + name
+	case "delete":
+		return "Turn off deploy on push for " + name
+	case "manual":
+		return "Set up the push webhook for " + name + " by hand"
+	case "resume":
+		return "Resume the GitLab webhook for " + name
+	case "retry":
+		return "Retry the GitLab webhook for " + name
+	case "forget":
+		return "Forget the GitLab webhook for " + name
+	case "role":
+		return "Change deploy approval for " + name
+	default:
+		return ""
+	}
 }

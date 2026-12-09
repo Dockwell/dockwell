@@ -257,8 +257,10 @@ GitDeployKeyService.TestGitDeployKey                 apply        developer  dev
 GitHookService.CreateGitHook                         apply        developer  admin      project  session
 GitHookService.DeleteGitHook                         apply        developer  developer  project
 GitHookService.GetGitHook                            read         viewer     viewer     project
+GitHookService.MaintainGitLabHook                    apply        developer  admin      project
 GitHookService.RotateGitHookSecret                   apply        developer  admin      project  session
 GitHookService.SetGitHookRole                        apply        developer  admin      project  session
+GitHookService.TestGitHook                           apply        developer  admin      project
 GitProviderService.AddGitHubInstallation             apply        admin      admin      install  session
 GitProviderService.CheckGitLabConnection             read         admin      admin      install  session
 GitProviderService.FinishGitHubApp                   apply        admin      admin      install  session

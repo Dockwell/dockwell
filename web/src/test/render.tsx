@@ -210,7 +210,26 @@ function apiWrapper(api: Api, cache: CacheOptions = {}) {
       service(BuildService, api.builds ?? {});
       service(GitDeployKeyService, { listGitDeployKeys: () => ({}), ...api.gitKeys });
       // An app that builds from Git has deploy on push off unless a test says.
-      service(GitHookService, { getGitHook: () => ({}), ...api.hooks });
+      service(GitHookService, {
+        ...api.hooks,
+        getGitHook: api.hooks?.getGitHook ?? (() => ({})),
+        createGitHook: (request, ctx) =>
+          request.planOnly
+            ? { plan: { id: "chg_hook", summary: "Turn on deploy on push", effect: { names: ["create", "manual"] } } }
+            : (api.hooks?.createGitHook?.(request, ctx) ?? {}),
+        rotateGitHookSecret: (request, ctx) =>
+          request.planOnly
+            ? { plan: { id: "chg_hook", summary: "Rotate the push secret", effect: { names: ["rotate", "manual"] } } }
+            : (api.hooks?.rotateGitHookSecret?.(request, ctx) ?? {}),
+        deleteGitHook: (request, ctx) =>
+          request.planOnly
+            ? { plan: { id: "chg_hook", summary: "Turn off deploy on push", effect: { names: ["delete", "manual"] } } }
+            : (api.hooks?.deleteGitHook?.(request, ctx) ?? {}),
+        setGitHookRole: (request, ctx) =>
+          request.planOnly
+            ? { plan: { id: "chg_hook", summary: "Change deploy approval" } }
+            : (api.hooks?.setGitHookRole?.(request, ctx) ?? {}),
+      });
       // No GitHub App is connected unless a test says, and so no project has its repositories.
       service(GitProviderService, {
         listGitProviders: () => ({}),

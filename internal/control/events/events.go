@@ -152,6 +152,7 @@ var (
 		// didn't match is someone sending it a push they may not, which the app's
 		// people should see (ADR 0046). It's there at most once an hour a hook.
 		"git_hook.refused",
+		"git_hook.test",
 		"sign_in_link.create", "claim_link.create", "join_token.create", "join_token.revoke",
 		"secret.reveal", "secrets.rotate_key",
 		// A secret's value copied into a plan, as a restore into a new database copies
