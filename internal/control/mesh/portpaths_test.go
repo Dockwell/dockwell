@@ -12,6 +12,8 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/linkpaths"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 // The database's server is sent a path first, and the app's server only once the
@@ -126,4 +128,39 @@ func TestALinkThatCantBeReadSaysSo(t *testing.T) {
 	if reach := m.LinkReach(); len(reach) != 1 || reach[0].Problem == v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE {
 		t.Fatalf("read again: %+v", reach)
 	}
+}
+
+// A link that can't be read after the control plane starts again still has its
+// row, from the read the store kept (the third check's C5).
+func TestALinkThatCantBeReadAfterARestartSaysSo(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		link := linkpaths.Link{
+			Key: "env_APP/db", Name: "db", AppEnvironment: "env_APP", Readers: []string{"blog"}, ReaderIDs: []string{"svc_blog"}, AppServers: []string{"web"},
+			DatabaseEnvironment: "env_DATA", DatabaseService: "shared-db", DatabaseServers: []string{"vps"},
+			Address: "10.112.16.10", Port: 5432, Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+		}
+		read := func(m *Manager, unreadable []string) {
+			t.Helper()
+			m.SetPortPaths(func(context.Context) ([]linkpaths.Link, []string, error) {
+				if len(unreadable) > 0 {
+					return nil, unreadable, nil
+				}
+				return []linkpaths.Link{link}, nil, nil
+			}, nil)
+			s := &snapshot{networks: map[string][]*agentv1.MeshNetwork{"web": {{Scope: "env_APP", Subnet: "10.112.0.0/26"}}}}
+			if err := m.collectPortPaths(t.Context(), s, m.readPortLinks(t.Context(), s)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read(&Manager{db: db}, nil)
+		// Started again, it reads nothing of the link before it fails to.
+		again := &Manager{db: db}
+		read(again, []string{"env_APP/db"})
+		reach := again.LinkReach()
+		if len(reach) != 1 || reach[0].Problem != v1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE || reach[0].AppServer != "web" ||
+			reach[0].Link.DatabaseService != "shared-db" || reach[0].Link.Readers[0] != "blog" {
+			t.Fatalf("after a restart its reach is %+v", reach)
+		}
+	})
 }

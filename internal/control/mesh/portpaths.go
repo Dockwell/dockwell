@@ -4,6 +4,8 @@ package mesh
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/linkpaths"
+	"github.com/dockwell/dockwell/internal/store"
 )
 
 // Port paths (ADR 0134): each link whose database runs on another server than
@@ -54,13 +57,21 @@ func (m *Manager) readPortLinks(ctx context.Context, s *snapshot) error {
 	}
 	// A link that can't be read opens no path, but keeps its reach row, from when
 	// it last read, so its card row and its alert say why its path closed (the
-	// re-check's R6).
+	// re-check's R6): from this control plane's last read, or, after a restart,
+	// from the store (the third check's C5).
+	var kept map[string]linkpaths.Link
+	if len(unreadable) > 0 {
+		kept = m.keptPortLinks(ctx)
+	}
 	m.mu.Lock()
 	for _, key := range unreadable {
+		last, ok := kept[key]
 		if i := slices.IndexFunc(m.lastPortLinks, func(l linkpaths.Link) bool { return l.Key == key }); i >= 0 {
-			kept := m.lastPortLinks[i]
-			kept.Unreadable = true
-			links = append(links, kept)
+			last, ok = m.lastPortLinks[i], true
+		}
+		if ok {
+			last.Unreadable = true
+			links = append(links, last)
 		}
 	}
 	m.mu.Unlock()
@@ -102,7 +113,7 @@ func (s snapshot) advertisable(server string) map[string]bool {
 
 // collectPortPaths derives each server's port paths for this distribution, from
 // the links readPortLinks read, or says why they couldn't be read.
-func (m *Manager) collectPortPaths(_ context.Context, s *snapshot, readErr error) error {
+func (m *Manager) collectPortPaths(ctx context.Context, s *snapshot, readErr error) error {
 	if readErr != nil {
 		return readErr
 	}
@@ -117,7 +128,65 @@ func (m *Manager) collectPortPaths(_ context.Context, s *snapshot, readErr error
 	m.mu.Lock()
 	m.lastPortLinks = links
 	m.mu.Unlock()
+	m.keepPortLinks(ctx, links)
 	return nil
+}
+
+// portLinksSetting keeps the links last read, without their values: names,
+// servers and port, which a link's reach row needs after a restart (C5).
+const portLinksSetting = "mesh.port_links"
+
+// keepPortLinks writes the links read to the store, when they changed.
+func (m *Manager) keepPortLinks(ctx context.Context, links []linkpaths.Link) {
+	if m.db == nil {
+		return
+	}
+	raw, err := json.Marshal(links)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(raw)
+	m.mu.Lock()
+	same := sum == m.keptSum
+	m.mu.Unlock()
+	if same {
+		return
+	}
+	if err := m.db.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, portLinksSetting, raw) }); err != nil {
+		if m.log != nil {
+			m.log.WarnContext(ctx, "can't keep the links across servers for a restart; a link that can't be read then has no row until it reads again", "error", err)
+		}
+		return
+	}
+	m.mu.Lock()
+	m.keptSum = sum
+	m.mu.Unlock()
+}
+
+// keptPortLinks are the links the store kept, by key, read once after a start.
+func (m *Manager) keptPortLinks(ctx context.Context) map[string]linkpaths.Link {
+	m.mu.Lock()
+	read, kept := m.keptRead, m.keptLinks
+	m.mu.Unlock()
+	if read || m.db == nil {
+		return kept
+	}
+	var links []linkpaths.Link
+	_ = m.db.View(ctx, func(tx *store.Tx) error {
+		raw, err := tx.GetSetting(ctx, portLinksSetting)
+		if err == nil {
+			_ = json.Unmarshal(raw, &links)
+		}
+		return nil
+	})
+	kept = make(map[string]linkpaths.Link, len(links))
+	for i := range links {
+		kept[links[i].Key] = links[i]
+	}
+	m.mu.Lock()
+	m.keptRead, m.keptLinks = true, kept
+	m.mu.Unlock()
+	return kept
 }
 
 // keptByBoth are the paths whose two agents keep port paths: one an agent can't

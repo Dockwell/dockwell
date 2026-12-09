@@ -113,9 +113,13 @@ function Replicas() {
   // the page again doesn't open it again.
   const { add }: { add?: string } = useSearch({ strict: false });
   const navigate = useNavigate();
+  const [nowhere, setNowhere] = useState(false);
   useEffect(() => {
     if (add !== "move" || !placement) return;
-    if (placement.canMoveData) setShowMove(true);
+    // With nowhere to go, it says so, rather than open an empty Move (the third check's nit).
+    const anywhere = placement.servers.some((s) => !s.replica && s.eligible);
+    if (placement.canMoveData && anywhere) setShowMove(true);
+    else setNowhere(true);
     void navigate({ to: "/apps/$serviceId", params: { serviceId: service.id }, search: {}, replace: true });
   }, [add, placement, navigate, service.id]);
   if (!placement) {
@@ -304,6 +308,11 @@ function Replicas() {
           {off.why}
         </div>
       )}
+      {nowhere && !showMove ? (
+        <p className="replicas-muted" role="status">
+          {t`No other server can take ${service.resource?.name ?? ""} now, so it can't move. Each server below says why.`}
+        </p>
+      ) : null}
       {showMove && placement.canMoveData && mayMove.allowed ? (
         <div className="replicas-controls">
           <SelectField

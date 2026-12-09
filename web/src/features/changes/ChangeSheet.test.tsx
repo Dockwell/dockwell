@@ -203,8 +203,8 @@ describe("the plan sheet", () => {
       "blog runs on vps-2 beside shared-db, so it reaches it there on the link network db-link",
     );
     expect(sheet).toHaveTextContent("blog's password on shared-db stays as blog set it, though web-1 held it");
-    expect(sheet).toHaveTextContent("It's the app's own, so Dockwell doesn't change it.");
-    expect(within(sheet).getByRole("link", { name: "Change its secret" })).toHaveAttribute(
+    expect(sheet).toHaveTextContent("Change it in blog first, then in its secret.");
+    expect(within(sheet).getByRole("link", { name: "in its secret" })).toHaveAttribute(
       "href",
       "/apps/svc_blog/environment",
     );

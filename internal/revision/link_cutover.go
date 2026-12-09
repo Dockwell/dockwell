@@ -123,15 +123,11 @@ func repointLinks(ctx context.Context, tx *store.Tx, links []store.Resource, ref
 			}
 			urlParts[name] = nil
 			// Only what fills the URL's host is an endpoint (the re-check's R3).
-			inHost := urlHostNames(value.GetFrom().GetTemplate().GetText())
-			for _, part := range value.GetFrom().GetTemplate().GetNames() {
-				if !part.GetSecret() && slices.Contains(inHost, part.GetName()) {
-					key := part.GetName()
-					if _, present := names[key]; !present {
-						names[key] = ""
-					}
-					urlParts[name] = append(urlParts[name], key)
+			for _, key := range hostNamesOf(set.GetTemplate(), value.GetFrom().GetTemplate()) {
+				if _, present := names[key]; !present {
+					names[key] = ""
 				}
+				urlParts[name] = append(urlParts[name], key)
 			}
 		}
 		repointed := make(map[string]bool)

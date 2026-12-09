@@ -74,6 +74,42 @@ describe("Moving an app", () => {
     expect(asked[1]).toMatchObject({ newProject: "web", also: ["worker"] });
   });
 
+  // A reader in another environment on another server holds a database's move back, and opens where its
+  // placement is, a step away (the third check's C9).
+  it("opens a service of another environment that holds the move back", async () => {
+    const user = userEvent.setup();
+    const asked: MoveServiceRequest[] = [];
+    const base = api(asked);
+    const reader = anApp(
+      "blog",
+      "nginx:1.27",
+      {},
+      { id: "svc_blog", resource: { kind: "service", scope: "env_shop", name: "blog" } },
+    );
+    renderAt("/apps/svc_web/settings", {
+      ...base,
+      services: {
+        ...base.services,
+        listServices: () => ({ services: [anApp("web", "nginx:1.5"), reader] }),
+        moveService: () => ({
+          blocks: [
+            create(MoveBlockSchema, {
+              resource: { kind: "service", scope: "env_shop", name: "blog" },
+              why: "blog on vps-2 reads web over the private network, and moving web gives it a new address, which blog can't reach until web runs there. Run blog beside web first, then move web",
+            }),
+          ],
+        }),
+      },
+    });
+    const row = await screen.findByRole("region", { name: "Project" }, { timeout: 5000 });
+    await user.click(within(row).getByRole("button", { name: "Move web" }));
+    const sheet = await screen.findByRole("dialog", { name: "Move web" });
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    const blocks = await within(sheet).findByRole("list", { name: "What holds it back" });
+    expect(blocks).toHaveTextContent("Run blog beside web first, then move web");
+    expect(within(blocks).getByRole("link", { name: "Open blog" })).toHaveAttribute("href", "/apps/svc_blog");
+  });
+
   it("goes to another environment, by its project and its own name", async () => {
     const user = userEvent.setup();
     const asked: MoveServiceRequest[] = [];

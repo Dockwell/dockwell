@@ -128,6 +128,31 @@ describe("an app's replicas", () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}));
   });
 
+  // With nowhere to move it, the link says so, not an empty Move (the third check's nit).
+  it("says why when a link asks to move it and nowhere can take it", async () => {
+    renderAt(
+      "/apps/svc_web?add=move",
+      api(
+        {
+          getServicePlacement: (req) => ({
+            ...placement(req),
+            canMoveData: true,
+            pinnedBecause: "web keeps data on its server",
+            servers: placement(req).servers.map((s) => ({ ...s, eligible: false })),
+          }),
+        },
+        hz1,
+        hz2,
+        hz3,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    expect(await within(panel).findByRole("status")).toHaveTextContent(
+      "No other server can take web now, so it can't move. Each server below says why.",
+    );
+    expect(within(panel).queryByRole("combobox", { name: "Destination server" })).toBeNull();
+  });
+
   it("says why each server takes one, stops at what fits, and plans a scale", async () => {
     const asked: ScaleServiceRequest[] = [];
     renderAt(

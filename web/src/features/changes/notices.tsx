@@ -1849,15 +1849,18 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           key,
           amber: true,
           title: t`${user}'s password on ${database} stays as ${apps} set it, though ${server} held it`,
-          detail: (
-            <>
-              {t`It's the app's own, so Dockwell doesn't change it.`}{" "}
-              {appId ? (
-                <Link to="/apps/$serviceId/environment" params={{ serviceId: appId }}>
-                  <Trans>Change its secret</Trans>
-                </Link>
-              ) : null}
-            </>
+          // In this order: the database user takes the new password from the app, then the app reads it from
+          // its secret (the third check's C7).
+          detail: appId ? (
+            <Trans>
+              Change it in {apps} first, then{" "}
+              <Link to="/apps/$serviceId/environment" params={{ serviceId: appId }}>
+                in its secret
+              </Link>
+              .
+            </Trans>
+          ) : (
+            t`Change it in ${apps} first, then in its secret.`
           ),
         };
       }

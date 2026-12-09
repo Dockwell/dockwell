@@ -201,6 +201,12 @@ details[open] > summary > .mesh-chevron,
     display: flex;
     margin: var(--space-2) 0 0;
   }
+  /* A link alone on its line is a target of its own (the third check's C8). */
+  .mesh-port-action > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 
 /* Something a pair is doing that a person may act on, beside the counts, as text with no state glyph of its own. */

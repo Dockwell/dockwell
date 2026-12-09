@@ -92,6 +92,8 @@ export const flow: Flow = {
       const far = portPath("srv_paths_vps3", "vps-3", 0, 2);
       const reporting = "reporting-database-for-the-analytics-team";
       const taken = portPath("srv_paths_vps4", "vps-4", 0, 5, reporting);
+      // And a fifth, refused on the database's port, whose action is a link (the third check's C8).
+      const refused = portPath("srv_paths_vps5", "vps-5", 0, 3);
       const app = Buffer.concat([
         bytes(1, primary.id),
         bytes(2, appServer),
@@ -102,6 +104,7 @@ export const flow: Flow = {
         bytes(8, peer(second.id, "vps-2")),
         // First, so a phone's full-page shot has it above the fixed bars at the bottom.
         bytes(680, taken),
+        bytes(680, refused),
         bytes(680, near),
       ]);
       const db = Buffer.concat([
@@ -134,8 +137,8 @@ export const flow: Flow = {
           const paths = mesh.locator("details", { has: page.getByText("Database paths", { exact: true }) });
           const rows = paths.getByRole("listitem");
           await rows.first().waitFor({ timeout: 20_000 });
-          if ((await rows.count()) !== 3) {
-            throw new Error(`Database paths lists ${await rows.count()} paths, not the 3 the servers report`);
+          if ((await rows.count()) !== 4) {
+            throw new Error(`Database paths lists ${await rows.count()} paths, not the 4 the servers report`);
           }
           const reached = rows.filter({ hasText: `on ${appServer} reaches` });
           const text = (await reached.textContent())?.replace(/\s+/g, " ").trim();
@@ -154,6 +157,14 @@ export const flow: Flow = {
           const [button, card] = await Promise.all([redeploy.boundingBox(), paths.boundingBox()]);
           if (!button || !card || button.x + button.width > card.x + card.width + 0.5) {
             throw new Error(`Redeploy ${reporting} passes the card's edge at ${width} px`);
+          }
+          // A link alone on its line on a phone is a 44 px target.
+          const logs = rows
+            .filter({ hasText: "on vps-5 reaches" })
+            .getByRole("link", { name: "Open shared-db's logs" });
+          const target = await logs.boundingBox();
+          if (!target || (width === 390 && target.height < 43.5)) {
+            throw new Error(`Open shared-db's logs is ${target?.height ?? 0} px tall at ${width} px`);
           }
           for (const [name, id] of [
             [appServer, primary.id],
@@ -193,7 +204,30 @@ export const flow: Flow = {
           // The server the search opened sits over the list's foot on a phone: closed, the card's rows show.
           const close = page.getByRole("button", { name: /^(Close|关闭) vps-2$/ });
           if (await close.isVisible()) await close.click();
-          await shoot(page, `fleet-database-paths-action-${locale ?? "en"}`);
+          // A phone's full-page shot draws the fixed tab bar over the card's foot: it's off while it shoots, each
+          // time a width puts it back. The panel's policy drops a style sheet a test adds; a style a script sets
+          // stands, as shoot's own hiding does.
+          await page.evaluate(() => {
+            const hide = () => {
+              for (const nav of document.querySelectorAll("nav.tabbar")) {
+                if (nav instanceof HTMLElement) nav.style.visibility = "hidden";
+              }
+            };
+            hide();
+            const watch = new MutationObserver(hide);
+            watch.observe(document.body, { childList: true, subtree: true });
+            (window as unknown as { dwTabbarWatch?: MutationObserver }).dwTabbarWatch = watch;
+          });
+          try {
+            await shoot(page, `fleet-database-paths-action-${locale ?? "en"}`);
+          } finally {
+            await page.evaluate(() => {
+              (window as unknown as { dwTabbarWatch?: MutationObserver }).dwTabbarWatch?.disconnect();
+              for (const nav of document.querySelectorAll("nav.tabbar")) {
+                if (nav instanceof HTMLElement) nav.style.visibility = "";
+              }
+            });
+          }
         }
         await setLocale(page, null);
 

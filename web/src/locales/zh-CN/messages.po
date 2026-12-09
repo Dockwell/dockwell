@@ -7307,6 +7307,9 @@ msgstr "应用计划之前不会移动任何内容"
 msgid "Nowhere else you hold"
 msgstr "没有你有权限的其他位置"
 
+msgid "Open {otherName}"
+msgstr "打开 {otherName}"
+
 msgid "Project name"
 msgstr "项目名称"
 
@@ -8271,6 +8274,10 @@ msgstr "移动"
 
 msgid "Move back"
 msgstr "迁回"
+
+#. placeholder {0}: service.resource?.name ?? ""
+msgid "No other server can take {0} now, so it can't move. Each server below says why."
+msgstr "目前没有其他服务器能接收 {0}，因此无法移动。下方每台服务器都写明了原因。"
 
 msgid "No server it may run on takes one."
 msgstr "它可运行的服务器都无法再接收副本。"
@@ -15409,8 +15416,11 @@ msgstr "更改 {server} 上的 Docker 守护进程设置"
 msgid "Change TCP port {fromPort} to {toPort} in firewall rules {rules}."
 msgstr "将防火墙规则 {rules} 的 TCP 端口从 {fromPort} 改为 {toPort}。"
 
-msgid "Change its secret"
-msgstr "更改其密钥"
+msgid "Change it in {apps} first, then <0>in its secret</0>."
+msgstr "先在 {apps} 中更改，然后<0>在其密钥中</0>更改。"
+
+msgid "Change it in {apps} first, then in its secret."
+msgstr "先在 {apps} 中更改，然后在其密钥中更改。"
 
 msgid "Changed outside Dockwell"
 msgstr "已在 Dockwell 外更改"
@@ -15724,9 +15734,6 @@ msgstr "它信任该代理报告的请求来源。该范围内的其他客户端
 
 msgid "It uses the device <0>{path}</0>, which is the same as root."
 msgstr "它使用设备 <0>{path}</0>，这等同于 root。"
-
-msgid "It's the app's own, so Dockwell doesn't change it."
-msgstr "这是应用自己的密码，因此 Dockwell 不会更改它。"
 
 msgid "Its agent is refused from then on."
 msgstr "此后它的代理会被拒绝。"

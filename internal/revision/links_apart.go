@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	neturl "net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -81,8 +82,13 @@ func (e *Engine) withLinksApart(ctx context.Context, tx *store.Tx, items []item,
 				return items, err
 			}
 			if why != "" {
-				if db.Scope == it.ref.Scope && stands {
-					continue // within one environment, a value a person set stands
+				// Within one environment, a value a person set stands where it still
+				// works, or where the app already runs away from its database with
+				// it: a recovery of a replica there breaks nothing that wasn't (the
+				// third check's C6).
+				already := slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(on, s) })
+				if db.Scope == it.ref.Scope && (stands || already) {
+					continue
 				}
 				names, err := e.serverNames(ctx, append(slices.Clone(on), apart...))
 				if err != nil {
@@ -184,10 +190,9 @@ func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env
 			}
 			// Only what fills the URL's host changes: its user or database name
 			// may be the service's name too (the re-check's R3).
-			inHost := urlHostNames(template.GetText())
-			for _, part := range template.GetNames() {
-				if !part.GetSecret() && slices.Contains(inHost, part.GetName()) && !slices.Contains(hosts, part.GetName()) {
-					hosts = append(hosts, part.GetName())
+			for _, name := range hostNamesOf(set.GetTemplate(), template) {
+				if !slices.Contains(hosts, name) {
+					hosts = append(hosts, name)
 				}
 			}
 		default:
@@ -550,6 +555,55 @@ func (e *Engine) linkHoldsPrivateName(ctx context.Context, tx *store.Tx, items [
 	return ok && l.GetPrivateName() != "", nil
 }
 
+// hostNamesOf are the names of a URL's value template that fill its host, none of
+// them secret: where the link set's own template puts {host} or {address}, when
+// the two line up; else where a URL's host goes, in its authority or a host=
+// parameter (urlHostNames); else, for a shape neither reads, every name, as before
+// the re-check's R3, which a user or database name holding the service's name then
+// shares (the third check's C2).
+func hostNamesOf(setTemplate string, t *resourcev1.ValueTemplate) []string {
+	secret := func(name string) bool {
+		return slices.ContainsFunc(t.GetNames(), func(n *resourcev1.TemplateName) bool { return n.GetName() == name && n.GetSecret() })
+	}
+	names := alignedHostNames(setTemplate, t.GetText())
+	if names == nil {
+		names = urlHostNames(t.GetText())
+	}
+	if names == nil {
+		for _, n := range t.GetNames() {
+			names = append(names, n.GetName())
+		}
+	}
+	return slices.DeleteFunc(names, secret)
+}
+
+var (
+	setPlaceholder   = regexp.MustCompile(`\{([a-z_]+)\}`)
+	valuePlaceholder = regexp.MustCompile(`\$\{([A-Za-z0-9_]+)\}`)
+)
+
+// alignedHostNames are the value template's names where the link set's template,
+// with the same text between them, has {host} or {address}; nil where the two
+// don't line up.
+func alignedHostNames(setTemplate, text string) []string {
+	if setTemplate == "" {
+		return nil
+	}
+	text = strings.ReplaceAll(text, "$$", "\x00")
+	parts, names := setPlaceholder.Split(setTemplate, -1), setPlaceholder.FindAllStringSubmatch(setTemplate, -1)
+	vparts, vnames := valuePlaceholder.Split(text, -1), valuePlaceholder.FindAllStringSubmatch(text, -1)
+	if len(names) != len(vnames) || !slices.Equal(parts, vparts) {
+		return nil
+	}
+	out := []string{}
+	for i, n := range names {
+		if (n[1] == "host" || n[1] == "address") && !slices.Contains(out, vnames[i][1]) {
+			out = append(out, vnames[i][1])
+		}
+	}
+	return out
+}
+
 // urlHostNames are the names a URL template writes where its host goes: after
 // the scheme and any user, before the port or the path. A user, password or
 // database name that happens to hold the service's name isn't one (the re-check's
@@ -558,6 +612,9 @@ func urlHostNames(text string) []string {
 	start := 0
 	if i := strings.Index(text, "://"); i >= 0 {
 		start = i + 3
+	} else if hostParam.MatchString(text) {
+		// A connection string of keys and values, as libpq takes: its host key.
+		return hostParams(text, nil)
 	}
 	// The authority runs to the path, query or fragment; a name is whole.
 	type piece struct {
@@ -608,7 +665,25 @@ func urlHostNames(text string) []string {
 		case p.char == ']':
 			bracket = false
 		case p.char == ':' && !bracket:
-			return out
+			return append(out, hostParams(text, out)...)
+		}
+	}
+	return append(out, hostParams(text, out)...)
+}
+
+// hostParam is libpq's host or hostaddr, as a URL's parameter or a connection
+// string's key, with its value up to the next & or space.
+var hostParam = regexp.MustCompile(`(?:^|[?&\s])(?:host|hostaddr)=([^&\s]*)`)
+
+// hostParams are the names a host= or hostaddr= parameter writes, as
+// postgresql:///app?host=${DB_HOST} does, but those in have.
+func hostParams(text string, have []string) []string {
+	var out []string
+	for _, m := range hostParam.FindAllStringSubmatch(text, -1) {
+		for _, n := range valuePlaceholder.FindAllStringSubmatch(m[1], -1) {
+			if !slices.Contains(have, n[1]) && !slices.Contains(out, n[1]) {
+				out = append(out, n[1])
+			}
 		}
 	}
 	return out

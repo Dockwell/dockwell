@@ -84,7 +84,12 @@ type Manager struct {
 	portLinks     PortLinks
 	portSupport   PortSupport
 	lastPortLinks []linkpaths.Link
-	rtts          map[string]map[string]uint32
+	// keptLinks are the links as last kept in the store, read once after a start,
+	// and keptSum what was last written there.
+	keptLinks map[string]linkpaths.Link
+	keptRead  bool
+	keptSum   [32]byte
+	rtts      map[string]map[string]uint32
 }
 
 // Member is one server of the private network, as last distributed: its address,

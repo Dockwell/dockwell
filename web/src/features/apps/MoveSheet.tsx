@@ -16,6 +16,7 @@ import {
   useMediaQuery,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useRef, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
@@ -23,7 +24,7 @@ import { onApple } from "../../lib/platform";
 import { useMay } from "../auth/may";
 import { type Opening, PlanView } from "../changes/ChangeSheet";
 import { environmentOf, nameOf } from "./app";
-import { usePlaces } from "./useServices";
+import { usePlaces, useServices } from "./useServices";
 
 /** The choice that makes a project for the app, named for it. */
 const NEW = "new";
@@ -41,6 +42,7 @@ export function MoveSheet({ service, onClose }: { service: ServiceInfo; onClose:
   const phone = useMediaQuery(PHONE_QUERY);
   const client = useMemo(() => createClient(ServiceService, transport), [transport]);
   const places = usePlaces();
+  const services = useServices().data;
   const may = useMay();
   const name = nameOf(service);
   const here = environmentOf(service);
@@ -181,6 +183,13 @@ export function MoveSheet({ service, onClose }: { service: ServiceInfo; onClose:
           <ul className="move-blocks" aria-label={t`What holds it back`}>
             {blocks.map((b) => {
               const service = b.moveToo;
+              // A service of another environment that holds the move back, as a reader on another server does,
+              // opens where its placement is (the third check's C9).
+              const other =
+                !service && b.resource?.kind === "service"
+                  ? services?.find((s) => environmentOf(s) === b.resource?.scope && nameOf(s) === b.resource?.name)
+                  : undefined;
+              const otherName = b.resource?.name ?? "";
               return (
                 <li key={`${b.resource?.kind}/${b.resource?.name}/${b.why}`} className="move-block">
                   <span className="move-block-why">{b.why}</span>
@@ -188,6 +197,10 @@ export function MoveSheet({ service, onClose }: { service: ServiceInfo; onClose:
                     <Button size="sm" variant="secondary" loading={busy} onClick={() => moveToo(service)}>
                       {t`Move ${service} too`}
                     </Button>
+                  ) : other ? (
+                    <Link to="/apps/$serviceId" params={{ serviceId: other.id }}>
+                      <Trans>Open {otherName}</Trans>
+                    </Link>
                   ) : null}
                 </li>
               );
