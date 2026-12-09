@@ -84,7 +84,7 @@ function rowsOf(table: DockwellTable | undefined): RuleRow[] {
     if (!next) rows.push({ id: rule.name, rule, state: "removing" });
     else if (next.rule && rule.rule && !equals(FirewallRuleSchema, next.rule, rule.rule)) {
       rows.push({ id: rule.name, rule: next, state: "changing" });
-    } else rows.push({ id: rule.name, rule, state: "kept" });
+    } else rows.push({ id: rule.name, rule: next, state: "kept" });
   }
   for (const rule of waiting.values()) {
     if (!kept.has(rule.name)) rows.push({ id: rule.name, rule, state: "adding" });
@@ -262,13 +262,24 @@ export function DockwellRules({
     if (r.rule?.port) return `${r.rule.port}/${protocol}`;
     return r.rule?.protocol ? t`All ${protocol} ports` : t`All ports`;
   };
+  const proxyException = (r: DockwellFirewallRule) => {
+    if (!r.exceptedProxyPorts.length) return null;
+    const ports = r.exceptedProxyPorts.map((port) => `${port}/tcp`).join(", ");
+    return (
+      <span className="firewall-line firewall-sub">
+        <Trans>
+          The control plane and every website on <code>{ports}</code> stay reachable
+        </Trans>
+      </span>
+    );
+  };
   const from = (r: DockwellFirewallRule) =>
     r.rule?.sources.length ? <code>{r.rule.sources.join(", ")}</code> : t`Anywhere`;
   const keys = ["action", "port", "from", "note", "rule"];
   const page = pagedRows(
     sortedRows(
       rows.filter(({ rule }) =>
-        `${rule.name} ${action(rule)} ${portOf(rule)} ${rule.rule?.sources.join(" ") ?? ""} ${rule.rule?.comment ?? ""}`
+        `${rule.name} ${action(rule)} ${portOf(rule)} ${rule.exceptedProxyPorts.map((port) => `${port}/tcp`).join(" ")} ${rule.rule?.sources.join(" ") ?? ""} ${rule.rule?.comment ?? ""}`
           .toLowerCase()
           .includes(place.query),
       ),
@@ -283,14 +294,25 @@ export function DockwellRules({
     ),
     place.page,
   );
-  const hasMenu = (row: RuleRow) => row.state === "kept" && !waiting && mayPlan.allowed;
+  const hasMenu = (row: RuleRow) => row.state === "kept" && !waiting && (phone || mayPlan.allowed);
   const menuLabel = (row: RuleRow) => t`Actions for ${row.id}`;
   const actionsFor = (row: RuleRow): MenuAction[] => [
-    ...(!reservedRule(row.id) ? [{ id: "edit", label: t`Edit`, onSelect: () => setEditing(row.rule) }] : []),
-    { id: "remove", label: t`Remove`, icon: "trash", danger: true, onSelect: () => remove(row.rule) },
+    ...(!reservedRule(row.id)
+      ? [{ id: "edit", label: t`Edit`, ...mayPlan.off, onSelect: () => setEditing(row.rule) }]
+      : []),
+    { id: "remove", label: t`Remove`, icon: "trash", danger: true, ...mayPlan.off, onSelect: () => remove(row.rule) },
   ];
-  const removeCell = (row: RuleRow) =>
-    row.state === "kept" && !waiting ? (
+  const removeCell = (row: RuleRow) => {
+    if (row.state !== "kept") {
+      return (
+        <Tag tone="cobalt" words>
+          {stateWords[row.state]}
+        </Tag>
+      );
+    }
+    if (waiting) return null;
+    if (phone) return hasMenu(row) ? <ActionMenu label={menuLabel(row)} actions={actionsFor(row)} /> : null;
+    return (
       <span className="list-row-actions">
         {!reservedRule(row.id) ? (
           <Button
@@ -314,11 +336,8 @@ export function DockwellRules({
         </Button>
         {hasMenu(row) ? <ActionMenu label={menuLabel(row)} actions={actionsFor(row)} /> : null}
       </span>
-    ) : row.state !== "kept" ? (
-      <Tag tone="cobalt" words>
-        {stateWords[row.state]}
-      </Tag>
-    ) : null;
+    );
+  };
   const dataColumns: TableColumn<RuleRow>[] = phone
     ? [
         {
@@ -331,6 +350,7 @@ export function DockwellRules({
                 <strong>{action(r)}</strong> <code>{portOf(r)}</code>
               </span>
               <span className="firewall-line firewall-sub">{from(r)}</span>
+              {proxyException(r)}
               {r.rule?.comment ? <span className="firewall-line firewall-sub">{r.rule.comment}</span> : null}
             </span>
           ),
@@ -340,8 +360,26 @@ export function DockwellRules({
     : [
         { key: "action", header: t`Action`, width: 96, render: ({ rule: r }) => <strong>{action(r)}</strong> },
         { key: "port", primary: true, header: t`Port`, width: 112, mono: true, render: ({ rule: r }) => portOf(r) },
-        { key: "from", header: t`From`, className: "firewall-from", render: ({ rule: r }) => from(r) },
-        { key: "used", header: t`Used by`, muted: true, render: ({ rule: r }) => usedBy(r.rule) },
+        {
+          key: "from",
+          header: t`From`,
+          className: "firewall-from",
+          render: ({ rule: r }) => (
+            <span className="firewall-stack">
+              {from(r)}
+              {proxyException(r)}
+            </span>
+          ),
+        },
+        {
+          key: "used",
+          header: t`Used by`,
+          muted: true,
+          render: ({ rule: r }) => {
+            const use = usedBy(r.rule);
+            return use === t`Nothing listens` ? <span className="firewall-unused">{use}</span> : use;
+          },
+        },
         { key: "note", header: t`Note`, muted: true, render: ({ rule: r }) => r.rule?.comment ?? "" },
         {
           key: "remove",

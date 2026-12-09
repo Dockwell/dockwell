@@ -226,3 +226,36 @@ func TestFleetMarksDoNotOverlapHostAllocations(t *testing.T) {
 		t.Errorf("fleet needs three distinct bits, got %#x", fleet)
 	}
 }
+
+func TestScriptExceptsReviewedTCPPortsInBothChains(t *testing.T) {
+	sources := prefixes(t, "192.0.2.7/32", "2001:db8::7/128")
+	table := Table{DockerInterfaces: []string{"docker0"}, Denies: []Rule{
+		{Name: "address", ExceptTCPPorts: []uint16{8443, 443}, Sources: sources},
+		{Name: "tcp address", Protocol: "tcp", ExceptTCPPorts: []uint16{443}, Sources: sources},
+	}}
+	script, err := table.Script()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasSuffix(line, `comment "address"`) || strings.HasSuffix(line, `comment "tcp address"`) {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	const want = `ip saddr 192.0.2.7/32 meta l4proto != tcp drop comment "address"
+ip6 saddr 2001:db8::7/128 meta l4proto != tcp drop comment "address"
+ip saddr 192.0.2.7/32 tcp dport != { 443, 8443 } drop comment "address"
+ip6 saddr 2001:db8::7/128 tcp dport != { 443, 8443 } drop comment "address"
+ip saddr 192.0.2.7/32 tcp dport != 443 drop comment "tcp address"
+ip6 saddr 2001:db8::7/128 tcp dport != 443 drop comment "tcp address"
+ip saddr 192.0.2.7/32 meta l4proto != tcp drop comment "address"
+ip6 saddr 2001:db8::7/128 meta l4proto != tcp drop comment "address"
+ip saddr 192.0.2.7/32 meta l4proto tcp ct original proto-dst != { 443, 8443 } drop comment "address"
+ip6 saddr 2001:db8::7/128 meta l4proto tcp ct original proto-dst != { 443, 8443 } drop comment "address"
+ip saddr 192.0.2.7/32 meta l4proto tcp ct original proto-dst != 443 drop comment "tcp address"
+ip6 saddr 2001:db8::7/128 meta l4proto tcp ct original proto-dst != 443 drop comment "tcp address"`
+	if got := strings.Join(lines, "\n"); got != want {
+		t.Errorf("proxy exceptions rendered as:\n%s\nwant:\n%s", got, want)
+	}
+}

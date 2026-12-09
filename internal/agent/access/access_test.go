@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -80,8 +81,9 @@ func (t *table) rules() string {
 		return "(no table)"
 	}
 	var names []string
-	for _, r := range append(append([]nftables.Rule{}, t.loaded.Allows...), t.loaded.Denies...) {
-		names = append(names, r.Name)
+	rules := slices.Concat(t.loaded.Allows, t.loaded.Denies)
+	for i := range rules {
+		names = append(names, rules[i].Name)
 	}
 	if t.loaded.DenyRest {
 		names = append(names, "deny the rest")
@@ -97,7 +99,8 @@ func (t *table) pins() string {
 		return "(no table)"
 	}
 	var out []string
-	for _, r := range t.loaded.Pins {
+	for i := range t.loaded.Pins {
+		r := &t.loaded.Pins[i]
 		out = append(out, fmt.Sprintf("%s %v from %v", r.Name, r.Ports, r.Sources))
 	}
 	return strings.Join(out, "; ")
@@ -1624,31 +1627,86 @@ func TestDockerGuardUsesTheKeepTimerAndPersists(t *testing.T) {
 	}
 }
 
-func TestAddressDenyDoesNotOpenProxiedControlPorts(t *testing.T) {
+func TestAddressDenyExceptsProxiedControlPorts(t *testing.T) {
 	session := &sessions{}
 	session.set(office)
-	m := start(t, t.TempDir(), &table{}, session, time.Minute, func(m *Manager) {
-		m.Proxied = func() []uint16 { return []uint16{443} }
-	})
+	ports := []uint16{443, 8443}
+	dir := t.TempDir()
+	bridge := "docker0"
+	configure := func(m *Manager) {
+		m.Proxied = func() []uint16 { return ports }
+		m.Docker = func(context.Context) (DockerNetworks, error) {
+			return DockerNetworks{Interfaces: []string{bridge}}, nil
+		}
+	}
+	m := start(t, dir, &table{}, session, time.Minute, configure)
 	deny := &resourcev1.FirewallRule{
 		Action: resourcev1.FirewallAction_FIREWALL_ACTION_DENY, Sources: []string{"198.51.100.23/32"},
+		ExceptedProxyPorts: []uint32{443, 8443},
 	}
 	ref := resource.Ref{Kind: firewall.Kind, Name: "deny-address"}
-	if err := m.CheckRule(t.Context(), ref, nil, deny); err == nil || !strings.Contains(err.Error(), "through a proxy") {
-		t.Fatalf("planning a deny across the proxied port: %v", err)
+	dec, err := (&firewall.Driver{Backend: m}).Judge(t.Context(), ref, nil, deny, nil)
+	if err != nil || dec.Stays == nil || !slices.Equal(dec.Stays.ExceptedProxyPorts, []uint32{443, 8443}) {
+		t.Fatalf("planning a deny across the proxied ports: %+v, %v", dec.Stays, err)
 	}
-	if err := m.Put(step("chg_deny", false), ref.Name, deny); err == nil || !strings.Contains(err.Error(), "TCP port 443") {
-		t.Fatalf("applying a deny across the proxied port: %v", err)
+	if err := keep(t, m, "chg_deny", func(ctx context.Context) error { return m.Put(ctx, ref.Name, deny) }); err != nil {
+		t.Fatalf("applying a deny across the proxied ports: %v", err)
+	}
+	live := m.Applied().Live
+	rule := live.Denies[0]
+	if rule.MatchesPort("tcp", 443) || rule.MatchesPort("tcp", 8443) || !rule.MatchesPort("udp", 443) || !rule.MatchesPort("tcp", 8080) {
+		t.Fatalf("address deny matches the wrong ports: %+v", rule)
+	}
+	ports = []uint16{443, 9443}
+	bridge = "docker1"
+	if err := m.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, manager := range []*Manager{m, start(t, dir, &table{}, session, time.Minute, configure)} {
+		if got := manager.Applied().ExceptedTCPPorts[ref.Name]; !slices.Equal(got, []uint16{443, 8443}) {
+			t.Fatalf("changing the current settings must keep the reviewed exceptions, got %v", got)
+		}
 	}
 	if err := keep(t, m, "chg_policy", func(ctx context.Context) error { return m.PutPolicy(ctx, policy) }); err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(m.Applied().Live.Pins, func(pin nftables.Rule) bool { return slices.Contains(pin.Ports, 443) }) {
-		t.Fatal("deny everything else suddenly opened the proxied port")
+		t.Fatal("deny everything else gave the proxy port an unconditional allow")
 	}
-	deny.Protocol = resourcev1.Protocol_PROTOCOL_UDP
-	if err := m.CheckRule(t.Context(), ref, nil, deny); err != nil {
-		t.Fatalf("UDP deny leaves TCP proxy access alone: %v", err)
+	deny.Protocol, deny.ExceptedProxyPorts = resourcev1.Protocol_PROTOCOL_UDP, nil
+	if dec, err := (&firewall.Driver{Backend: m}).Judge(t.Context(), ref, nil, deny, nil); err != nil || (dec.Stays != nil && len(dec.Stays.ExceptedProxyPorts) != 0) {
+		t.Fatalf("UDP deny should need no TCP exception: %+v, %v", dec.Stays, err)
+	}
+}
+
+func TestRestoreDropsLegacyExceptionsWithoutAReviewedRule(t *testing.T) {
+	dir := t.TempDir()
+	m := start(t, dir, &table{}, &sessions{}, time.Minute)
+	legacy := confirmedState{
+		state: state{Rules: map[string]*resourcev1.FirewallRule{"deny-address": {
+			Action: resourcev1.FirewallAction_FIREWALL_ACTION_DENY, Sources: []string{"198.51.100.23/32"},
+		}}},
+		table: nftables.Table{Denies: []nftables.Rule{{
+			Name: "rule deny-address", Sources: []netip.Prefix{netip.MustParsePrefix("198.51.100.23/32")}, ExceptTCPPorts: []uint16{8123},
+		}}},
+	}
+	if err := m.saveConfirmed(legacy); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	logToBuffer := func(m *Manager) { m.Logger = slog.New(slog.NewTextHandler(&logs, nil)) }
+	restarted := start(t, dir, &table{}, &sessions{}, time.Minute, logToBuffer)
+	if got := restarted.Applied().ExceptedTCPPorts["deny-address"]; len(got) != 0 {
+		t.Fatalf("restarted firewall has unreviewed exceptions: %v", got)
+	}
+	onDisk, err := os.ReadFile(filepath.Join(dir, "confirmed.nft"))
+	if err != nil || strings.Contains(string(onDisk), "8123") {
+		t.Fatalf("recovery script retained an unreviewed exception: %v", err)
+	}
+	start(t, dir, &table{}, &sessions{}, time.Minute, logToBuffer)
+	if got := logs.String(); strings.Count(got, "The firewall removed unreviewed TCP port exceptions.") != 1 ||
+		!strings.Contains(got, "level=INFO") || !strings.Contains(got, "deny-address:[8123]") {
+		t.Fatalf("want one info log naming the removed exception: %s", got)
 	}
 }
 
@@ -1740,5 +1798,57 @@ func TestDockerGuardNamesPublishedUDPWhenIncluded(t *testing.T) {
 	dec, err := (&firewall.PolicyDriver{Backend: m}).Plan(guard, includeUDP, nil)
 	if err != nil || !slices.Equal(dec.Closes, []string{"51820/udp (vpn)"}) || !slices.Contains(dec.Warnings, resource.WarningMayLockOut) {
 		t.Fatalf("including UDP: %+v, %v", dec, err)
+	}
+}
+
+func TestFirewallPlanRejectsUnsafeStepBeforeSafeEnd(t *testing.T) {
+	m := start(t, t.TempDir(), &table{}, &sessions{}, time.Minute, func(m *Manager) {
+		m.Pins = func(context.Context) (Pins, error) { return Pins{SSHPorts: []uint16{22, 2222}}, nil }
+	})
+	allow := func(port uint32) *resourcev1.FirewallRule {
+		return &resourcev1.FirewallRule{Port: port, Protocol: resourcev1.Protocol_PROTOCOL_TCP, Action: resourcev1.FirewallAction_FIREWALL_ACTION_ALLOW}
+	}
+	first := resource.Ref{Kind: firewall.Kind, Name: "ssh-first"}
+	second := resource.Ref{Kind: firewall.Kind, Name: "ssh-second"}
+	for _, d := range []struct {
+		ref  resource.Ref
+		port uint32
+	}{{first, 22}, {second, 2222}} {
+		if err := m.Put(step("setup", false), d.ref.Name, allow(d.port)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.PutPolicy(step("setup", false), policy); err != nil {
+		t.Fatal(err)
+	}
+	confirm(m, "setup")
+	agent := resource.Local{Drivers: resource.NewRegistry(&firewall.Driver{Backend: m}, &firewall.PolicyDriver{Backend: m})}
+	_, err := agent.Plan(m.Planning(t.Context()), []resource.Desired{
+		{Ref: first, Spec: allow(2222)}, {Ref: second, Spec: allow(22)},
+	})
+	if !errors.Is(err, errNoSession) || !strings.Contains(err.Error(), "firewall step for ssh-first") {
+		t.Fatalf("unsafe middle was not named: %v", err)
+	}
+
+	// A newly discovered SSH listener needs an allow. The unchanged rule
+	// causes no write and must not make the plan refuse before the allow.
+	m.Pins = func(context.Context) (Pins, error) { return Pins{SSHPorts: []uint16{22, 2222, 2223}}, nil }
+	_, err = agent.Plan(m.Planning(t.Context()), []resource.Desired{
+		{Ref: first, Spec: allow(22)},
+		{Ref: resource.Ref{Kind: firewall.Kind, Name: "ssh-third"}, Spec: allow(2223)},
+	})
+	if err != nil {
+		t.Fatalf("widening batch with an unchanged rule: %v", err)
+	}
+}
+
+func TestFirewallPlanNamesDefaultDenyPolicy(t *testing.T) {
+	m := start(t, t.TempDir(), &table{}, &sessions{}, time.Minute)
+	agent := resource.Local{Drivers: resource.NewRegistry(&firewall.PolicyDriver{Backend: m})}
+	_, err := agent.Plan(m.Planning(t.Context()), []resource.Desired{
+		{Ref: resource.Ref{Kind: firewall.PolicyKind, Name: firewall.PolicyName}, Spec: policy},
+	})
+	if !errors.Is(err, errNoSession) || !strings.Contains(err.Error(), "turning on deny everything else could cut off access") {
+		t.Fatalf("policy refusal should identify the setting: %v", err)
 	}
 }

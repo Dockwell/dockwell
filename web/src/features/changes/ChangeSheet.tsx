@@ -1590,7 +1590,7 @@ function PlanBody({
   );
   const warnings = useWarnings(plan, phase !== "review", serving);
   const dataLeft = useDataLeft(plan, change?.steps ?? []);
-  const asides = useAsides(plan).map((aside) => {
+  const asides = useAsides(plan, phase !== "review").map((aside) => {
     // A note's way out, where the page that opened the plan has one, as a button.
     const action = aside.reason ? opening.noteAction?.[aside.reason] : undefined;
     if (!action) return aside;

@@ -1334,8 +1334,20 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: <ByHandActions addresses={addresses} connected={zone === "zone"} />,
         };
       }
+      case "firewall_access_order": {
+        const [server] = note.names;
+        return { key, title: t`Firewall edits on ${server} that widen access run first to keep the server reachable.` };
+      }
       case "firewall_all_ports":
         return { key, title: t`${name} now covers every port for its selected protocols and addresses`, amber: true };
+      case "firewall_all_ports_except_proxy": {
+        const ports = note.names.join(", ");
+        return {
+          key,
+          title: t`${name} now covers every port except ${ports} for its selected protocols and addresses`,
+          amber: true,
+        };
+      }
       case "route_moves_dns": {
         // A route followed its replica, and Dockwell doesn't keep the domain's record (ADR 0118).
         const [domain = "", ...to] = note.names;
@@ -2005,7 +2017,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
  * What is worth knowing beyond the diff, quietly, from the plan's steps: data
  * it brings back, and a health check it can't know yet.
  */
-export function useAsides(plan: Plan | undefined): Notice[] {
+export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
   const { t, i18n } = useLingui();
   const words = useChangeWords();
   const detected = useDetectionWords();
@@ -2312,6 +2324,13 @@ export function useAsides(plan: Plan | undefined): Notice[] {
     for (const step of server.steps) {
       const name = step.resource?.name ?? step.resourceId;
       const key = `${server.serverId}/${step.resourceId}`;
+      if (step.stays?.exceptedProxyPorts.length && !applied) {
+        const ports = step.stays.exceptedProxyPorts.map((port) => `${port}/tcp`).join(", ");
+        out.push({
+          key: `proxy-exceptions-${key}`,
+          title: t`The control plane and every website served on ${ports} stay reachable from these addresses`,
+        });
+      }
       for (const note of words.ingress(step.ingress, server.serverName))
         out.push({ key: `ingress-${key}-${note.title}`, ...note, server: server.serverName });
       for (const line of reachLines(words, step, server.serverName, tunnelled.has(step.resourceId))) {

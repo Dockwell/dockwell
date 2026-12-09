@@ -428,3 +428,27 @@ func TestUFWRestoreRechecksSSHAtPlanKeepAndUninstall(t *testing.T) {
 		})
 	}
 }
+
+func TestFirewallPlanChecksUFWCutoverAsACompletePolicy(t *testing.T) {
+	tbl := &table{}
+	allow := ufwTestAllow(22, "198.51.100.0/24", "")
+	evidence := strings.Repeat("a", 64)
+	backend := &ufwFixture{
+		table: tbl, base: &nftables.UFW{Evidence: evidence},
+		rule: &dockwellv1.DockwellFirewallRule{Name: "ufw-001", Rule: allow},
+	}
+	m := start(t, t.TempDir(), tbl, &sessions{}, time.Minute, func(m *Manager) {
+		m.UFW, m.DeadMan = backend, &notes{tbl: tbl}
+	})
+	agent := resource.Local{Drivers: resource.NewRegistry(&firewall.Driver{Backend: m}, &firewall.PolicyDriver{Backend: m})}
+	steps, err := agent.Plan(m.Planning(t.Context()), []resource.Desired{
+		{Ref: resource.Ref{Kind: firewall.Kind, Name: "ufw-001"}, Spec: allow},
+		{
+			Ref:  resource.Ref{Kind: firewall.PolicyKind, Name: firewall.PolicyName},
+			Spec: &resourcev1.FirewallPolicy{DenyEverythingElse: true, UfwEvidence: evidence},
+		},
+	})
+	if err != nil || len(steps) != 2 {
+		t.Fatalf("the ufw policy and its scoped SSH allowance should plan together: %v, %v", steps, err)
+	}
+}

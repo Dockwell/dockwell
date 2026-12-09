@@ -227,6 +227,35 @@ func TestTheTableLoadsInRealNftables(t *testing.T) {
 	if gone, err := fw.Read(t.Context()); err != nil || gone.Present {
 		t.Errorf("after delete: %+v, %v", gone, err)
 	}
+	t.Run("proxy_exceptions", func(t *testing.T) {
+		table.Allows = nil
+		table.Denies = []Rule{
+			{Name: "rule address", ExceptTCPPorts: []uint16{443, 8443}, Sources: prefixes(t, "192.0.2.7/32", "2001:db8::7/128")},
+			{Name: "rule tcp address", Protocol: "tcp", ExceptTCPPorts: []uint16{443}, Sources: prefixes(t, "198.51.100.7/32")},
+		}
+		if _, err := fw.Load(t.Context(), table); err != nil {
+			t.Fatal(err)
+		}
+		res, err := fw.Run.Run(t.Context(), Tool, readWait, nil, "list", "table", Family, Name)
+		if err != nil || res.Code != 0 {
+			t.Fatalf("listing: %v, %s", err, res.Errs)
+		}
+		listing := strings.Join(strings.Fields(string(res.Out)), " ")
+		for _, want := range []struct {
+			match string
+			count int
+		}{
+			{`tcp dport != { 443, 8443 } drop comment "rule address"`, 2},
+			{`ct original proto-dst != { 443, 8443 } drop comment "rule address"`, 2},
+			{`meta l4proto != tcp drop comment "rule address"`, 4},
+			{`tcp dport != 443 drop comment "rule tcp address"`, 1},
+			{`ct original proto-dst != 443 drop comment "rule tcp address"`, 1},
+		} {
+			if got := strings.Count(listing, want.match); got != want.count {
+				t.Errorf("kernel lists %d copies of %q, want %d:\n%s", got, want.match, want.count, res.Out)
+			}
+		}
+	})
 }
 
 // loadAs is a stand-in nft whose check passes, whose load does what load says,

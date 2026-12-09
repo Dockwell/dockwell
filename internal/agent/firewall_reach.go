@@ -219,8 +219,8 @@ func reachFor(l *dockwellv1.HostListener, tools []*dockwellv1.FirewallTool, dock
 func dockwellReach(l *dockwellv1.HostListener, t *nftables.Table, family int) reached {
 	const by = "Dockwell"
 	var allowed []string
-	matches := func(r nftables.Rule) (anywhere bool, sources []string, covers bool) {
-		if r.Protocol != "" && r.Protocol != l.GetProtocol() || len(r.Ports) > 0 && !slices.Contains(r.Ports, uint16(l.GetPort())) { //nolint:gosec // a port
+	matches := func(r *nftables.Rule) (anywhere bool, sources []string, covers bool) {
+		if !r.MatchesPort(l.GetProtocol(), uint16(l.GetPort())) { //nolint:gosec // a port
 			return false, nil, false
 		}
 		if r.Destination.IsValid() {
@@ -252,8 +252,8 @@ func dockwellReach(l *dockwellv1.HostListener, t *nftables.Table, family int) re
 			return reached{reach: dockwellv1.ListenerReach_LISTENER_REACH_SOME, by: by, reason: dockwellv1.ListenerReachReason_LISTENER_REACH_REASON_BUILT_IN}
 		}
 	}
-	for _, r := range accepts {
-		anywhere, sources, covers := matches(r)
+	for i := range accepts {
+		anywhere, sources, covers := matches(&accepts[i])
 		switch {
 		case !covers:
 		case anywhere:
@@ -264,8 +264,8 @@ func dockwellReach(l *dockwellv1.HostListener, t *nftables.Table, family int) re
 			}
 		}
 	}
-	for _, r := range t.Denies {
-		if anywhere, _, covers := matches(r); covers && anywhere {
+	for i := range t.Denies {
+		if anywhere, _, covers := matches(&t.Denies[i]); covers && anywhere {
 			if len(allowed) > 0 {
 				return reached{reach: dockwellv1.ListenerReach_LISTENER_REACH_SOME, by: by, sources: allowed}
 			}

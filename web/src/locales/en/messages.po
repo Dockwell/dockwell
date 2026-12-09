@@ -15329,6 +15329,9 @@ msgstr "Files changed as they were read, so it can hold half a write, and the ap
 msgid "Fills {name} on {server} with the copy from {taken}"
 msgstr "Fills {name} on {server} with the copy from {taken}"
 
+msgid "Firewall edits on {server} that widen access run first to keep the server reachable."
+msgstr "Firewall edits on {server} that widen access run first to keep the server reachable."
+
 msgid "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 msgstr "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 
@@ -15754,6 +15757,9 @@ msgstr "The catalog shows no apps from this commit."
 
 msgid "The connection to {name} isn't encrypted"
 msgstr "The connection to {name} isn't encrypted"
+
+msgid "The control plane and every website served on {ports} stay reachable from these addresses"
+msgstr "The control plane and every website served on {ports} stay reachable from these addresses"
 
 msgid "The control plane proves {path} by DNS. A key on a server serves its names from there, so you confirm the first one with your passkey."
 msgstr "The control plane proves {path} by DNS. A key on a server serves its names from there, so you confirm the first one with your passkey."
@@ -16203,6 +16209,9 @@ msgstr "{name} no longer serves every project"
 
 msgid "{name} no longer serves {project}"
 msgstr "{name} no longer serves {project}"
+
+msgid "{name} now covers every port except {ports} for its selected protocols and addresses"
+msgstr "{name} now covers every port except {ports} for its selected protocols and addresses"
 
 msgid "{name} now covers every port for its selected protocols and addresses"
 msgstr "{name} now covers every port for its selected protocols and addresses"
@@ -25832,6 +25841,9 @@ msgstr "Select rules"
 
 msgid "Select the rule {id}"
 msgstr "Select the rule {id}"
+
+msgid "The control plane and every website on <0>{ports}</0> stay reachable"
+msgstr "The control plane and every website on <0>{ports}</0> stay reachable"
 
 msgid "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 msgstr "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."

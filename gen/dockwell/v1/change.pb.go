@@ -11048,6 +11048,8 @@ type AccessStays struct {
 	// Addresses with a live SSH session covered by the proposed deny. Its
 	// session stays open, but reconnecting can depend on the pin.
 	SshSessionsCovered []string `protobuf:"bytes,6,rep,name=ssh_sessions_covered,json=sshSessionsCovered,proto3" json:"ssh_sessions_covered,omitempty"`
+	// TCP ports the deny rule excepts for access through a control-plane proxy.
+	ExceptedProxyPorts []uint32 `protobuf:"varint,7,rep,packed,name=excepted_proxy_ports,json=exceptedProxyPorts,proto3" json:"excepted_proxy_ports,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -11120,6 +11122,13 @@ func (x *AccessStays) GetPanelPorts() []uint32 {
 func (x *AccessStays) GetSshSessionsCovered() []string {
 	if x != nil {
 		return x.SshSessionsCovered
+	}
+	return nil
+}
+
+func (x *AccessStays) GetExceptedProxyPorts() []uint32 {
+	if x != nil {
+		return x.ExceptedProxyPorts
 	}
 	return nil
 }
@@ -18105,7 +18114,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\n" +
 	"never_bans\x18\x01 \x03(\tR\tneverBans\x121\n" +
 	"\x15signed_in_not_ignored\x18\x02 \x03(\tR\x12signedInNotIgnored\x12-\n" +
-	"\x12ignores_everything\x18\x03 \x01(\bR\x11ignoresEverything\"\xc9\x01\n" +
+	"\x12ignores_everything\x18\x03 \x01(\bR\x11ignoresEverything\"\xfb\x01\n" +
 	"\vAccessStays\x12\x1b\n" +
 	"\tssh_ports\x18\x01 \x03(\rR\bsshPorts\x12\x16\n" +
 	"\x06pinned\x18\x02 \x03(\tR\x06pinned\x12\x18\n" +
@@ -18113,7 +18122,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\atunnels\x18\x04 \x03(\tR\atunnels\x12\x1f\n" +
 	"\vpanel_ports\x18\x05 \x03(\rR\n" +
 	"panelPorts\x120\n" +
-	"\x14ssh_sessions_covered\x18\x06 \x03(\tR\x12sshSessionsCovered\"\xaa\x02\n" +
+	"\x14ssh_sessions_covered\x18\x06 \x03(\tR\x12sshSessionsCovered\x120\n" +
+	"\x14excepted_proxy_ports\x18\a \x03(\rR\x12exceptedProxyPorts\"\xaa\x02\n" +
 	"\vBackupFirst\x12\x1b\n" +
 	"\tbackup_id\x18\x01 \x01(\tR\bbackupId\x121\n" +
 	"\x06method\x18\x02 \x01(\x0e2\x19.dockwell.v1.BackupMethodR\x06method\x12\x1a\n" +

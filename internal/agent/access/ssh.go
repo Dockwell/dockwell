@@ -234,8 +234,7 @@ func sshPortPin(name string, port uint16, peers []netip.Prefix) nftables.Rule {
 
 func sshPeerReachable(table nftables.Table, trial *SSHChange) bool {
 	matches := func(rule nftables.Rule) bool {
-		return (rule.Protocol == "" || rule.Protocol == "tcp") &&
-			(len(rule.Ports) == 0 || slices.Contains(rule.Ports, trial.Port)) &&
+		return rule.MatchesPort("tcp", trial.Port) &&
 			(len(rule.Sources) == 0 || slices.ContainsFunc(rule.Sources, func(p netip.Prefix) bool {
 				return firewall.SourceContains(p.String(), trial.ProofPeer)
 			}))

@@ -56,10 +56,19 @@ type Rule struct {
 	Protocol string
 	// Ports are the ports on the server it covers, empty for an address rule.
 	Ports []uint16
+	// ExceptTCPPorts exempts these ports from a TCP or all-protocol address rule.
+	ExceptTCPPorts []uint16 `json:",omitempty"`
 	// Sources are where it covers traffic from. Empty is anywhere.
 	Sources []netip.Prefix
 	// Destination limits a rule to an address or range on the host.
 	Destination netip.Prefix `json:",omitzero"`
+}
+
+// MatchesPort reports whether the rule covers the protocol and port.
+func (r Rule) MatchesPort(protocol string, port uint16) bool {
+	return (r.Protocol == "" || r.Protocol == protocol) &&
+		(len(r.Ports) == 0 || slices.Contains(r.Ports, port)) &&
+		(protocol != "tcp" || !slices.Contains(r.ExceptTCPPorts, port))
 }
 
 // Table is what inet dockwell holds, beyond what keeps the server reachable,
@@ -165,7 +174,8 @@ func isRuleName(name string) bool { return len(name) <= maxRuleName && ruleName(
 // or source and an invalid protocol or name.
 func (t Table) Validate() error {
 	for _, list := range [][]Rule{t.Pins, t.DockerPins, t.Allows, t.Denies} {
-		for _, r := range list {
+		for i := range list {
+			r := &list[i]
 			if !isRuleName(r.Name) {
 				return fmt.Errorf("a rule's name %q has what the table can't keep in a comment: use letters, digits, spaces and - _ . : / @", r.Name)
 			}
@@ -174,6 +184,9 @@ func (t Table) Validate() error {
 			}
 			if (len(r.Ports) == 0 && len(r.Sources) == 0 && !r.Destination.IsValid()) || slices.Contains(r.Ports, 0) {
 				return fmt.Errorf("rule %s covers no port, or port 0: give it ports from 1 to 65535", r.Name)
+			}
+			if len(r.ExceptTCPPorts) > 0 && (r.Protocol == "udp" || len(r.Ports) != 0 || slices.Contains(r.ExceptTCPPorts, 0)) {
+				return fmt.Errorf("rule %s needs a TCP or all-protocol address match to except TCP ports", r.Name)
 			}
 			for _, p := range r.Sources {
 				if !p.IsValid() {
@@ -252,8 +265,8 @@ func (t Table) Script() (string, error) {
 	b.WriteString("\t}\n")
 	b.WriteString("\tchain published {\n")
 	b.WriteString("\t\tct state established,related accept\n")
-	for _, pin := range t.DockerPins {
-		writeRule(&b, pin, publishedMatch, "accept")
+	for i := range t.DockerPins {
+		writeRule(&b, t.DockerPins[i], publishedMatch, "accept")
 	}
 	t.rules(&b, publishedMatch, t.DenyRest, true)
 	if t.GuardDockerPorts && !t.DenyRest {
@@ -277,17 +290,19 @@ func DeleteScript() string {
 // rules writes the pins, allows, denies and policy, in that order, each line
 // matching ports as match says.
 func (t Table) rules(b *strings.Builder, match func(Rule) string, denyRest, forwarded bool) {
-	for _, r := range t.Pins {
-		writeRule(b, r, match, "accept")
+	for i := range t.Pins {
+		writeRule(b, t.Pins[i], match, "accept")
 	}
-	for _, r := range t.Allows {
+	for i := range t.Allows {
+		r := &t.Allows[i]
 		if !forwarded || !r.Destination.IsValid() {
-			writeRule(b, r, match, "accept")
+			writeRule(b, *r, match, "accept")
 		}
 	}
-	for _, r := range t.Denies {
+	for i := range t.Denies {
+		r := &t.Denies[i]
 		if !forwarded || !r.Destination.IsValid() {
-			writeRule(b, r, match, "drop")
+			writeRule(b, *r, match, "drop")
 		}
 	}
 	if denyRest {
@@ -298,9 +313,19 @@ func (t Table) rules(b *strings.Builder, match func(Rule) string, denyRest, forw
 // writeRule writes a rule as one line, or one line for each family its
 // sources hold, as ip and ip6 match their own family alone.
 func writeRule(b *strings.Builder, r Rule, match func(Rule) string, verdict string) {
+	var matches []string
+	if len(r.ExceptTCPPorts) > 0 && r.Protocol == "" {
+		nonTCP := r
+		nonTCP.Protocol, nonTCP.ExceptTCPPorts = "", nil
+		matches = append(matches, match(nonTCP)+"meta l4proto != tcp ")
+		r.Protocol = "tcp"
+	}
+	matches = append(matches, match(r))
 	comment := fmt.Sprintf(" comment %q", r.Name)
 	if len(r.Sources) == 0 {
-		fmt.Fprintf(b, "\t\t%s%s%s\n", match(r), verdict, comment)
+		for _, expr := range matches {
+			fmt.Fprintf(b, "\t\t%s%s%s\n", expr, verdict, comment)
+		}
 		return
 	}
 	var all []netip.Prefix
@@ -330,11 +355,13 @@ func writeRule(b *strings.Builder, r Rule, match func(Rule) string, verdict stri
 			v6 = append(v6, p.String())
 		}
 	}
-	if len(v4) > 0 {
-		fmt.Fprintf(b, "\t\tip saddr %s %s%s%s\n", set(v4), match(r), verdict, comment)
-	}
-	if len(v6) > 0 {
-		fmt.Fprintf(b, "\t\tip6 saddr %s %s%s%s\n", set(v6), match(r), verdict, comment)
+	for _, expr := range matches {
+		if len(v4) > 0 {
+			fmt.Fprintf(b, "\t\tip saddr %s %s%s%s\n", set(v4), expr, verdict, comment)
+		}
+		if len(v6) > 0 {
+			fmt.Fprintf(b, "\t\tip6 saddr %s %s%s%s\n", set(v6), expr, verdict, comment)
+		}
 	}
 }
 
@@ -348,6 +375,9 @@ func inputMatch(r Rule) string {
 		}
 		destination = fmt.Sprintf("%s daddr %s ", family, r.Destination)
 	}
+	if len(r.ExceptTCPPorts) > 0 {
+		return fmt.Sprintf("%stcp dport != %s ", destination, set(ports(r.ExceptTCPPorts)))
+	}
 	if len(r.Ports) == 0 {
 		return destination + protocolMatch(r)
 	}
@@ -357,6 +387,9 @@ func inputMatch(r Rule) string {
 // publishedMatch matches a rule's ports as the port traffic arrived on, before
 // Docker translated it to its container's.
 func publishedMatch(r Rule) string {
+	if len(r.ExceptTCPPorts) > 0 {
+		return fmt.Sprintf("meta l4proto tcp ct original proto-dst != %s ", set(ports(r.ExceptTCPPorts)))
+	}
 	if len(r.Ports) == 0 {
 		return protocolMatch(r)
 	}

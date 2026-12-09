@@ -142,7 +142,8 @@ func GuardsAccess(t Type) bool {
 // AccessStays is who still reaches a server's SSH once a change that narrows it
 // is kept: the addresses pinned, what rules allow SSH's ports from, any
 // WireGuard tunnel whose port no rule allows, and the panel's own ports where
-// the change turns deny everything else on on the control server.
+// the change turns deny everything else on on the control server. It also
+// lists the TCP ports a deny rule excepts for control-plane proxy access.
 type AccessStays struct {
 	SSHPorts           []uint32 `json:",omitempty"`
 	Pinned             []string `json:",omitempty"`
@@ -150,6 +151,7 @@ type AccessStays struct {
 	Tunnels            []string `json:",omitempty"`
 	PanelPorts         []uint32 `json:",omitempty"`
 	SSHSessionsCovered []string `json:",omitempty"`
+	ExceptedProxyPorts []uint32 `json:",omitempty"`
 }
 
 // DecidesWhoGetsIn is a kind that decides who gets onto a server without

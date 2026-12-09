@@ -138,7 +138,9 @@ func TestSSHTrialNeedsProofAndKeepsOnlyTheNewPort(t *testing.T) {
 	if ssh.file != "new listener" || ssh.disarmed != 1 || m.SSHConfig(t.Context()).GetPort() != 2222 {
 		t.Fatal("fresh SSH settings weren't kept")
 	}
-	for _, pin := range tbl.current().Pins {
+	pins := tbl.current().Pins
+	for i := range pins {
+		pin := &pins[i]
 		if slices.Contains(pin.Ports, uint16(22)) || pin.Name == "ssh trial listener" {
 			t.Fatalf("old port still pinned in %v", pin.Ports)
 		}

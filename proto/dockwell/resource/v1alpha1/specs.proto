@@ -468,6 +468,8 @@ message FirewallRule {
   // Destination address or CIDR for a rule on host input. Empty means every
   // destination. A destination rule does not match Docker forwarding.
   string destination = 6;
+  // Reviewed TCP exceptions for the control plane and its proxy. Dockwell sets these from its configuration.
+  repeated uint32 excepted_proxy_ports = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // FirewallPolicy is what a server's firewall does with inbound traffic no rule

@@ -15,6 +15,7 @@ import {
   ListenerReachReason,
   type ProposeChangeRequest,
   Protocol,
+  Role,
   UfwRefusalReason,
   type WatchChangeResponse,
   type WatchServersResponse,
@@ -25,7 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
-import { authError } from "../../test/auth";
+import { authError, authState, mira } from "../../test/auth";
 import { webPlanned } from "../../test/changes";
 import { type Api, feed, onPhone, quietWatch, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
@@ -945,6 +946,53 @@ describe("a server's Firewall tab", () => {
     });
   });
 
+  it.each([
+    {
+      locale: "en",
+      phone: false,
+      wording: "The control plane and every website on 443/tcp, 8443/tcp stay reachable",
+    },
+    { locale: "zh-CN", phone: true, wording: "仍可通过 443/tcp, 8443/tcp 访问控制平面及这些端口上的所有网站" },
+  ] as const)("shows the agent's proxy exceptions in $locale", async ({ locale, phone, wording }) => {
+    if (phone) onPhone();
+    await activateLocale(locale);
+    await renderFirewall({
+      dockwell: {
+        rules: [
+          {
+            name: "deny-address",
+            rule: { action: FirewallAction.DENY, sources: ["198.51.100.23/32"] },
+            exceptedProxyPorts: [443, 8443],
+          },
+          {
+            name: "deny-udp",
+            rule: { action: FirewallAction.DENY, protocol: Protocol.UDP, sources: ["192.0.2.7/32"] },
+          },
+        ],
+      },
+    });
+    const panel = await screen.findByRole("region", { name: locale === "en" ? "Dockwell's rules" : "Dockwell 的规则" });
+    const row = within(panel).getByRole("row", { name: /198\.51\.100\.23/ });
+    expect(within(row).getByRole("cell", { name: /198\.51\.100\.23/ })).toHaveTextContent(wording);
+    expect(within(panel).queryByRole("link", { name: "Fail2ban" })).not.toBeInTheDocument();
+    expect(within(panel).getByRole("row", { name: /192\.0\.2\.7/ })).not.toHaveTextContent("443/tcp");
+  });
+
+  it("explains on a phone why a member cannot edit or remove a rule", async () => {
+    onPhone();
+    await renderFirewall(
+      { dockwell: { rules: [{ name: "allow-https", rule: { port: 443, action: FirewallAction.ALLOW } }] } },
+      hz1,
+      { auth: { getAuthState: () => authState({ user: { ...mira, role: Role.DEVELOPER } }) } },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for allow-https" }));
+    for (const name of [/^Edit/, /^Remove/]) {
+      const item = screen.getByRole("menuitem", { name });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).toHaveTextContent("Only an admin or the owner can do this.");
+    }
+  });
+
   it("keeps Dockwell's rules on a phone's screen, a rule to a row", async () => {
     onPhone();
     await renderFirewall({
@@ -963,6 +1011,9 @@ describe("a server's Firewall tab", () => {
       },
     });
     const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
-    expect(rowsOf(panel)).toEqual(["Allow 443/tcp203.0.113.0/24, 198.51.100.0/24, 2001:db8::/32EditRemove"]);
+    expect(rowsOf(panel)).toEqual(["Allow 443/tcp203.0.113.0/24, 198.51.100.0/24, 2001:db8::/32"]);
+    await userEvent.click(within(panel).getByRole("button", { name: "Actions for allow-443" }));
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Remove" })).toBeVisible();
   });
 });

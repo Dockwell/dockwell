@@ -570,26 +570,53 @@ func TestOwnPortsAreEveryListener(t *testing.T) {
 	}
 }
 
+func TestPublicControlPortsExcludeLoopback(t *testing.T) {
+	listen := func(address string) net.Listener {
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return l
+	}
+	api, agents, http := listen("127.0.0.1:0"), listen("0.0.0.0:0"), listen("127.0.0.1:0")
+	agentPort := uint16(agents.Addr().(*net.TCPAddr).Port)
+	front := configuredFrontPorts(runFlags{domain: "panel.example.com", behindProxy: true}, "https://agents.example.com:8443")
+	ls := control.Listeners{API: api, Agents: agents, HTTP: http}
+	want := []uint16{443, 8443, agentPort}
+	slices.Sort(want)
+	want = slices.Compact(want)
+	if got := publicControlPorts(ls, front, false); !slices.Equal(got, want) {
+		t.Fatalf("public exceptions are %v, want %v", got, want)
+	}
+	withCaddy := append([]uint16{80}, want...)
+	if got := publicControlPorts(ls, front, true); !slices.Equal(got, withCaddy) {
+		t.Fatalf("public exceptions with Dockwell's proxy are %v, want %v", got, withCaddy)
+	}
+	for _, url := range []string{
+		"https://localhost:8443", "https://agents.localhost.:8443", "https://127.0.0.1:8443",
+		"https://[::1]:8443", "https://[::1%25lo]:8443", "https://0.0.0.0:8443",
+	} {
+		if got := configuredFrontPorts(runFlags{}, url); len(got) != 0 {
+			t.Errorf("the local agent URL %s contributed ports %v", url, got)
+		}
+	}
+}
+
 // The ports in front of the control plane are ways in for the firewall's plan:
-// behind a proxy, https's 443 and each port the proxy's requests name; and the
+// behind a proxy, HTTPS's 443; and the
 // port of the address agents are given, whatever it is. Plain http's 80 isn't
 // one, as nothing serves it behind a proxy (#850's review, H1, and its
 // re-check, N1).
 func TestThePortsInFrontOfTheControlPlaneAreWaysIn(t *testing.T) {
 	behind := runFlags{domain: "panel.example.com", behindProxy: true}
-	p := newFrontPorts(behind, "https://203.0.113.7:7443")
-	if got := p.list(); !slices.Equal(got, []uint16{443, 7443}) {
+	if got := configuredFrontPorts(behind, "https://203.0.113.7:7443"); !slices.Equal(got, []uint16{443, 7443}) {
 		t.Errorf("behind a proxy, agents given 7443: %v, want 443 and 7443", got)
 	}
-	p.add(8443)
-	p.add(8443)
-	if got := p.list(); !slices.Equal(got, []uint16{443, 7443, 8443}) {
-		t.Errorf("once a request names 8443: %v", got)
-	}
-	if got := newFrontPorts(runFlags{domain: "panel.example.com"}, "https://agents.example.com").list(); !slices.Equal(got, []uint16{443}) {
+	if got := configuredFrontPorts(runFlags{domain: "panel.example.com"}, "https://agents.example.com"); !slices.Equal(got, []uint16{443}) {
 		t.Errorf("no proxy, agents given https on its default port: %v, want 443", got)
 	}
-	if got := newFrontPorts(runFlags{}, "https://203.0.113.7:7443").list(); !slices.Equal(got, []uint16{7443}) {
+	if got := configuredFrontPorts(runFlags{}, "https://203.0.113.7:7443"); !slices.Equal(got, []uint16{7443}) {
 		t.Errorf("no domain: %v, want the agents' 7443 alone", got)
 	}
 }
