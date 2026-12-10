@@ -21,6 +21,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -55,7 +56,9 @@ type Link struct {
 	// PrivateName is the name the link's values hold, empty for one that holds
 	// the need's name.
 	PrivateName string
-	Engine      resourcev1.LinkEngine
+	// Staged opens the reader path while the cache is still missing from DNS.
+	Staged bool
+	Engine resourcev1.LinkEngine
 	// Sets are the names the link sets in the app's environment.
 	Sets []string
 	// Unreadable says Dockwell couldn't read the link this time: it's the link as
@@ -80,7 +83,7 @@ func (l Link) SameEnvironment() bool { return l.AppEnvironment == l.DatabaseEnvi
 // Carried says the agents hold port paths or reader checks for this link.
 func (l Link) Carried() bool {
 	return !l.Unreadable && database.LinkCarriesAcross(l.Engine) && l.Across() && l.Address != "" && len(l.Readers) > 0 &&
-		(!database.CacheLink(l.Engine) || l.PrivateName != "") &&
+		(!database.CacheLink(l.Engine) || l.PrivateName != "" || l.Staged) &&
 		(!l.SameEnvironment() || database.LinkChecksInEnvironment(l.Engine))
 }
 
@@ -113,7 +116,8 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 		l, ok := msg.(*resourcev1.Link)
 		dbEnv := cmp.Or(l.GetMeetsEnvironment(), row.Scope)
 		if !ok || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" || l.GetService() == "" ||
-			dbEnv == row.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" ||
+			dbEnv == row.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) ||
+				l.GetPrivateName() == "" && !database.CacheLink(l.GetEngine()) ||
 				l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 			continue
 		}
@@ -125,11 +129,13 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 		for _, set := range l.GetSets() {
 			link.Sets = append(link.Sets, set.GetName())
 		}
-		if err := fill(ctx, tx, decoder, &link); err != nil {
+		if err := fill(ctx, tx, decoder, &link, &row); err != nil {
 			skipped = append(skipped, Skipped{Key: link.Key, Err: fmt.Errorf("link %s in %s: %w", row.Name, row.Scope, err)})
 			continue
 		}
-		out = append(out, link)
+		if !link.SameEnvironment() || link.PrivateName != "" || link.Staged {
+			out = append(out, link)
+		}
 	}
 	slices.SortFunc(out, func(a, b Link) int { return strings.Compare(a.Key, b.Key) })
 	return out, skipped, nil
@@ -137,7 +143,7 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 
 // fill reads where a link's ends run: its database's pinned address and servers,
 // and its readers and theirs.
-func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error {
+func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link, row *store.Resource) error {
 	db, err := tx.GetResource(ctx, "service", link.DatabaseEnvironment, link.DatabaseService)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -191,6 +197,17 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 		return err
 	}
 	link.DatabaseID, link.DatabaseServers = db.ID, servers(deps[db.ID])
+	if database.CacheLink(link.Engine) && len(link.DatabaseServers) == 1 && db.ChangeID != "" {
+		for i := range deps[db.ID] {
+			d := &deps[db.ID][i]
+			if d.Server == link.DatabaseServers[0] && d.State != store.DeploymentLive {
+				if err := cacheMoveEndpoint(ctx, tx, decoder, link, db, row, d); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
 	ids = ids[1:]
 	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(readers[a], readers[b]) })
 	for _, id := range ids {
@@ -203,6 +220,72 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link) error 
 		}
 	}
 	slices.Sort(link.AppServers)
+	return nil
+}
+
+// cacheMoveEndpoint keeps the source's private name and path during the live
+// copy. Once the source stops, both ends may install the destination's path for
+// the login check, while the name stays withdrawn until the target is live.
+func cacheMoveEndpoint(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link, db store.Resource, row *store.Resource, d *store.Deployment) error {
+	change, err := tx.GetChange(ctx, db.ChangeID)
+	if err != nil {
+		return err
+	}
+	plan, err := revision.DecodePlan(change.Plan)
+	if err != nil {
+		return err
+	}
+	m := plan.FleetMove
+	if m == nil || len(m.CacheUsers) == 0 {
+		return nil
+	}
+	target := m.Target
+	rollback := revision.IsRollback(change)
+	if rollback {
+		target = m.Source
+	}
+	if target != d.Server {
+		return nil
+	}
+	link.Staged = true
+	if change.State == store.ChangeFailed || d.State == store.DeploymentFailed {
+		link.Address = ""
+		return nil
+	}
+	if rollback || db.Revision < 2 {
+		return nil
+	}
+	others, err := tx.Deployments(ctx, db.ID, db.Revision-1)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(others, func(d store.Deployment) bool { return d.Server == m.Source && d.State == store.DeploymentLive }) {
+		return nil
+	}
+	previous, err := tx.GetRevision(ctx, db.ID, db.Revision-1)
+	if err != nil {
+		return err
+	}
+	decoded, err := decoder.Decode(ctx, tx, store.InRevision(db.ID, db.Kind, previous.Revision), previous.Spec)
+	if err != nil {
+		return err
+	}
+	svc, _ := decoded.(*resourcev1.Service)
+	link.Address = svc.GetApp().GetPostgresPrimaryAddress()
+	link.DatabaseServers = []string{m.Source}
+	link.Staged = false
+	if row != nil && row.ChangeID == db.ChangeID && row.Revision > 1 {
+		prior, err := tx.GetRevision(ctx, row.ID, row.Revision-1)
+		if err != nil {
+			return err
+		}
+		previous, err := decoder.Decode(ctx, tx, store.InRevision(row.ID, row.Kind, prior.Revision), prior.Spec)
+		if err != nil {
+			return err
+		}
+		old, _ := previous.(*resourcev1.Link)
+		link.PrivateName = old.GetPrivateName()
+	}
 	return nil
 }
 
@@ -257,12 +340,16 @@ func Paths(links []Link, networks map[string][]*agentv1.MeshNetwork) map[string]
 			if subnet == "" {
 				continue
 			}
+			name := l.PrivateName
+			if l.Staged {
+				name = ""
+			}
 			ports := l.Ports()
 			for i, key := range database.LinkPathKeys(l.Key, ports) {
 				p := &agentv1.MeshPortPath{
 					Key: key, AppServer: server, AppSubnet: subnet, AppScope: l.AppEnvironment, Readers: slices.Clone(l.Readers),
 					DatabaseServer: dbServer, DatabaseAddress: l.Address, Port: ports[i], DatabaseScope: l.DatabaseEnvironment,
-					DatabaseService: l.DatabaseService, PrivateName: l.PrivateName,
+					DatabaseService: l.DatabaseService, PrivateName: name,
 				}
 				out[server] = append(out[server], p)
 				if !l.SameEnvironment() {

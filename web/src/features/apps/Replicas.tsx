@@ -189,22 +189,22 @@ function Replicas() {
   };
 
   const moveTargets = placement.servers.filter((s) => !s.replica && s.eligible);
-  const reviewMove = (moveBackChangeId = "") => {
+  const reviewMove = (moveBackChangeId = "", destination = target) => {
     const name = service.resource?.name ?? "";
     sheet.open({
       kind: "plan",
       make: () =>
         client.relocateService({
           id: service.id,
-          targetServerId: moveBackChangeId ? "" : target,
+          targetServerId: moveBackChangeId ? "" : destination,
           moveBackChangeId,
         }),
       planningLabel: t`Checking disk space and the private network for ${name}`,
       fixRefusal: (error, leave) => {
         switch (reasonOf(error)) {
-          case "fleet_move_cache_users":
+          case "fleet_move_replica":
             return {
-              message: t`This move copies the cache data. Its managed users stay on the source server.`,
+              message: t`This database has a read replica. Review promotion before moving its data.`,
               action: (
                 <RouterButtonLink
                   to="/databases/$serviceId"
@@ -216,6 +216,45 @@ function Replicas() {
                 </RouterButtonLink>
               ),
             };
+          case "fleet_move_cache_agent": {
+            const fields = ConnectError.from(error).metadata;
+            const server = fields.get("Dockwell-Server") ?? "";
+            const serverName = fields.get("Dockwell-Server-Name") || server;
+            if (fields.get("Dockwell-Server-Offline") === "true") {
+              return {
+                message: t`${serverName} is disconnected, so Dockwell can't check the cache from its reader. Reconnect its agent and review the move again.`,
+                action: (
+                  <RouterButtonLink to="/servers/$serverId" params={{ serverId: server }} onClick={leave}>
+                    <Trans>Open server</Trans>
+                  </RouterButtonLink>
+                ),
+              };
+            }
+            return {
+              message:
+                fields.get("Dockwell-Cache-Target-Agent") === "true"
+                  ? t`The agent on ${serverName} can't end sessions for cache users. Update the agent and review the move again.`
+                  : t`The agent on ${serverName} can't check the cache before the move. Update the agent and review the move again.`,
+              action: (
+                <RouterButtonLink to="/servers/$serverId/updates" params={{ serverId: server }} onClick={leave}>
+                  <Trans>Open server updates</Trans>
+                </RouterButtonLink>
+              ),
+            };
+          }
+          case "fleet_move_cache_return": {
+            const fields = ConnectError.from(error).metadata;
+            const server = fields.get("Dockwell-Target-Id") ?? "";
+            const serverName = fields.get("Dockwell-Target") ?? server;
+            return {
+              message: t`The original cache endpoint on ${serverName} can't serve the current readers.`,
+              action: (
+                <Button variant="secondary" size="sm" onClick={() => reviewMove("", server)}>
+                  <Trans>Review a new move</Trans>
+                </Button>
+              ),
+            };
+          }
           case "fleet_move_cache_default_user": {
             const fields = ConnectError.from(error).metadata;
             const reader = fields.get("Dockwell-Reader") ?? "";

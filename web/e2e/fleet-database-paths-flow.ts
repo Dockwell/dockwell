@@ -702,6 +702,59 @@ async function databaseSurfaces(
         ),
       }),
     );
+    await respond(
+      "ServiceService.GetServicePlacement",
+      wire(
+        bytes(1, app.id),
+        bytes(2, appName),
+        bytes(4, wire(bytes(1, appServerId), bytes(2, appServer), number(3, 1), number(4, 1), number(6, 1))),
+        bytes(4, wire(bytes(1, dbServerId), bytes(2, dbServer), number(6, 1))),
+        number(600, 1),
+      ),
+    );
+    await respond(
+      "ServiceService.RelocateService",
+      bytes(
+        1,
+        wire(
+          bytes(1, "chg_move_cache"),
+          bytes(2, "Move cache to vps-2"),
+          number(3, 1),
+          bytes(
+            7,
+            wire(
+              bytes(1, "cache-move"),
+              bytes(2, number(2, 1)),
+              bytes(
+                3,
+                wire(
+                  bytes(1, app.id),
+                  bytes(2, wire(bytes(1, "service"), bytes(2, app.resource.scope), bytes(3, appName))),
+                  number(3, 3),
+                  number(4, 1),
+                  bytes(6, dbServerId),
+                  bytes(7, appServerId),
+                ),
+              ),
+              bytes(8, wire(bytes(1, "fleet_move_cache_accounts"), bytes(4, "blog"), bytes(4, "worker"))),
+              bytes(8, bytes(1, "cache_link_password")),
+            ),
+          ),
+        ),
+      ),
+    );
+    step("database paths: the volume move names both users and keeps their passwords");
+    await setLocale(page, null);
+    await page.goto(`${origin}/apps/${app.id}`);
+    const replicas = page.getByRole("region", { name: "Replicas" });
+    await replicas.getByRole("button", { name: "Move", exact: true }).click();
+    await replicas.getByRole("combobox", { name: "Destination server" }).selectOption(dbServerId);
+    await replicas.getByRole("button", { name: "Review move" }).click();
+    const move = onTop(page.getByRole("dialog"));
+    await move.getByText("Move cache users blog and worker and keep their passwords").waitFor();
+    await move.getByText(/cache password crosses each server's bridge in clear text/).waitFor();
+    await shoot(page, "fleet-database-paths-cache-move");
+    await page.keyboard.press("Escape");
     for (const locale of [null, "zh-CN"] as const) {
       const lang = locale ?? "en";
       await setLocale(page, locale);

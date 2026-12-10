@@ -8538,6 +8538,12 @@ msgstr "No server it may run on takes one."
 msgid "Open database replicas"
 msgstr "Open database replicas"
 
+msgid "Open server"
+msgstr "Open server"
+
+msgid "Open server updates"
+msgstr "Open server updates"
+
 msgid "Open servers"
 msgstr "Open servers"
 
@@ -8565,14 +8571,26 @@ msgstr "Reading where it runs"
 msgid "Replicas"
 msgstr "Replicas"
 
+msgid "Review a new move"
+msgstr "Review a new move"
+
 msgid "Review move"
 msgstr "Review move"
 
 msgid "Servers matching"
 msgstr "Servers matching"
 
-msgid "This move copies the cache data. Its managed users stay on the source server."
-msgstr "This move copies the cache data. Its managed users stay on the source server."
+msgid "The agent on {serverName} can't check the cache before the move. Update the agent and review the move again."
+msgstr "The agent on {serverName} can't check the cache before the move. Update the agent and review the move again."
+
+msgid "The agent on {serverName} can't end sessions for cache users. Update the agent and review the move again."
+msgstr "The agent on {serverName} can't end sessions for cache users. Update the agent and review the move again."
+
+msgid "The original cache endpoint on {serverName} can't serve the current readers."
+msgstr "The original cache endpoint on {serverName} can't serve the current readers."
+
+msgid "This database has a read replica. Review promotion before moving its data."
+msgstr "This database has a read replica. Review promotion before moving its data."
 
 msgid "Use {fits}"
 msgstr "Use {fits}"
@@ -8588,6 +8606,9 @@ msgstr "{others, plural, one {# more server runs none} other {# more servers run
 
 msgid "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
 msgstr "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
+
+msgid "{serverName} is disconnected, so Dockwell can't check the cache from its reader. Reconnect its agent and review the move again."
+msgstr "{serverName} is disconnected, so Dockwell can't check the cache from its reader. Reconnect its agent and review the move again."
 
 #. placeholder {0}: conn.name
 msgid "Add read_api to pick projects from {0}. You can still paste a URL."
@@ -15822,6 +15843,9 @@ msgstr "Developers can publish names in {zones} and prove the names they publish
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker cleanup permanently removes the selected Docker artifacts"
 
+msgid "Dockwell checks that apps can sign in before switching them to the destination."
+msgstr "Dockwell checks that apps can sign in before switching them to the destination."
+
 msgid "Dockwell couldn't list the repository's branches and tags"
 msgstr "Dockwell couldn't list the repository's branches and tags"
 
@@ -16138,6 +16162,9 @@ msgstr "Move SSH from port {fromPort} to {toPort}"
 msgid "Move back copies the latest data before starting the service there."
 msgstr "Move back copies the latest data before starting the service there."
 
+msgid "Move cache users {users} and keep their passwords"
+msgstr "Move cache users {users} and keep their passwords"
+
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "Move the fail2ban sshd jail with the listener."
 
@@ -16428,6 +16455,9 @@ msgstr "The timer keeps its delay of up to {delay}"
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 
+msgid "Their writes there are lost if the move rolls back."
+msgstr "Their writes there are lost if the move rolls back."
+
 msgid "They are {list}."
 msgstr "They are {list}."
 
@@ -16526,6 +16556,9 @@ msgstr "Undoing this puts back {from}. The release before it can't run the data.
 
 msgid "Undoing this, or removing the jail, doesn't lift a ban already made: sign in from another address or your provider's console, and run fail2ban-client unban with the address."
 msgstr "Undoing this, or removing the jail, doesn't lift a ban already made: sign in from another address or your provider's console, and run fail2ban-client unban with the address."
+
+msgid "Unmanaged clients can reach the destination during the move"
+msgstr "Unmanaged clients can reach the destination during the move"
 
 msgid "Unpauses on every placed server"
 msgstr "Unpauses on every placed server"
@@ -28075,9 +28108,6 @@ msgstr "No groups"
 
 msgid "No {key}"
 msgstr "No {key}"
-
-msgid "Open server"
-msgstr "Open server"
 
 msgid "Pick every server shown"
 msgstr "Pick every server shown"

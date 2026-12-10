@@ -44,6 +44,9 @@ const UserKind resource.Kind = "database.user"
 // passwordUse is what a user's spec calls the secret it uses.
 const passwordUse = "PASSWORD"
 
+// CacheUserPasswordBinding is the key used to deliver a managed cache login.
+const CacheUserPasswordBinding = passwordUse
+
 // UserDriver makes, changes and drops a database and its user, in the database
 // server's own container, with its own tools. On the control plane, where it only
 // reads and checks specs, it needs no client.
@@ -866,10 +869,14 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 		}); err != nil {
 			return err
 		}
+		moved := resource.FleetCacheStageOf(ctx).Users
+		// A fleet move restores the exact rules of its reviewed users, including
+		// users already present in a copied ACL file. Each is reset before cutover.
+		peerOfMove := func(name string) bool { return slices.Contains(moved, name) }
 		if u.GetKeepsApart() && u.GetCacheReplicaSlot() == "" {
 			if strangers, err := d.notOurs(users, ref, u.GetService()); err != nil {
 				return err
-			} else if len(strangers) > 0 {
+			} else if strangers = slices.DeleteFunc(strangers, peerOfMove); len(strangers) > 0 {
 				return fmt.Errorf("the plan said apps on %s keep to their own keys, and %s %s there now, which Dockwell didn't make with a prefix of %s own, so nothing changed. Plan it again, which says its apps can read and change each other's data",
 					u.GetService(), human.List(strangers), isOrAre(strangers), itsOrTheir(strangers))
 			}
@@ -879,7 +886,7 @@ func (d *UserDriver) Apply(ctx context.Context, step resource.Step, desired prot
 		if create && u.GetShared() && u.GetKeyPrefix() == "" && !u.GetEndsApart() {
 			if apart, err := d.keptApart(ref, u.GetService()); err != nil {
 				return err
-			} else if len(apart) > 0 {
+			} else if apart = slices.DeleteFunc(apart, peerOfMove); len(apart) > 0 {
 				return fmt.Errorf("apps on %s keep to their own keys since this was planned, as %s %s, and %s keeps no prefix, so nothing changed. Plan it again, which says whose data it would reach",
 					u.GetService(), human.List(apart), doOrDoes(apart), ref.Name)
 			}

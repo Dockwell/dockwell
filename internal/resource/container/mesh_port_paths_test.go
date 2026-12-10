@@ -164,3 +164,35 @@ func TestAReaderReachesItsDatabaseBeforeItsStepEnds(t *testing.T) {
 		t.Fatalf("a reader that doesn't reach its database: %v", err)
 	}
 }
+
+func TestAStagedCacheHoldsItsLinkNetworkAlias(t *testing.T) {
+	e := dockertest.New(t)
+	images(e)
+	const staged, other = "env_01KAT4ZR6E3V0Y5XBKZB5D9Q6N_cache-link", "env_01KAT4ZR6E3V0Y5XBKZB5D9Q6P_other-link"
+	for _, name := range []string{staged, other} {
+		e.AddNetwork(docker.Network{ID: name, Name: name, Driver: "bridge"})
+	}
+	d := &container.Docker{
+		Client: e.Client(), Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1,
+		Joins: func(container.Target) []container.Join {
+			return []container.Join{{Network: staged, Alias: "cache"}, {Network: other, Alias: "other"}}
+		},
+	}
+	ref := resource.Ref{Kind: service.Kind, Scope: env, Name: "db"}
+	local := resource.Local{Drivers: resource.NewRegistry(&service.Driver{Containers: container.Driver{Runtime: d}})}
+	desired := &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx:1.27"}}}
+	ctx := resource.WithFleetCacheStage(t.Context(), resource.FleetCacheStage{LinkNetworks: []string{staged}})
+	if err := local.Apply(ctx, resource.Step{Ref: ref, Action: resource.ActionCreate}, desired); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.Client().InspectContainer(ctx, service.ContainerName(ref))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.NetworkEndpoint(staged, ""); got == nil || len(got.Aliases) != 0 {
+		t.Fatalf("staged link should be attached with no alias: %+v", got)
+	}
+	if got := c.NetworkEndpoint(other, ""); got == nil || !slices.Equal(got.Aliases, []string{"other"}) {
+		t.Fatalf("unrelated link should keep its alias: %+v", got)
+	}
+}

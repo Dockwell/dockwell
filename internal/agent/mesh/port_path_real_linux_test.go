@@ -25,6 +25,7 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
+	"github.com/dockwell/dockwell/internal/backup"
 	"github.com/dockwell/dockwell/internal/docker"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
 )
@@ -228,8 +229,9 @@ func (e *fakeEngine) leave(id string) {
 
 // portAgentCase is what an agent in a server's namespace runs with.
 type portAgentCase struct {
-	Desired     *agentv1.MeshDesired
-	Socket, Dir string
+	Desired      *agentv1.MeshDesired
+	Socket, Dir  string
+	VolumeCgroup string
 	// Whole runs the agent's mesh whole, as it runs on a server: its WireGuard,
 	// rules and resolver from Apply, kept by Maintain, with Docker's events and
 	// the checks it makes on its own.
@@ -257,6 +259,17 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 	}
 	say := func(format string, args ...any) { fmt.Printf(portAgentPrefix+format+"\n", args...) }
 	m := &Manager{Dir: c.Dir, Docker: docker.New(c.Socket), Tools: &hosttool.Runner{}, portKick: make(chan struct{}, 1)}
+	var volumes *FleetVolumes
+	if c.VolumeCgroup != "" {
+		m.AgentCgroup = "/" + filepath.Base(c.VolumeCgroup)
+		if err := os.WriteFile(filepath.Join(c.VolumeCgroup, "cgroup.procs"), []byte("0"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		volumes = &FleetVolumes{
+			Mesh: m, Dir: filepath.Join(c.Dir, "fleet-volumes"),
+			Backup: &backup.Runner{Client: m.Docker, Binary: os.Getenv("DOCKWELL_TEST_VOLUME_HELPER")},
+		}
+	}
 	none := []netip.AddrPort{}
 	m.dns.upstreams.Store(&none)
 	kick := m.portKick
@@ -335,6 +348,44 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 					keys = []string{"env_APP/db"}
 				}
 				say("reach %v", m.CheckPortPaths(ctx, keys, container))
+			case strings.HasPrefix(line, "policy "):
+				var policy agentv1.MeshDesired
+				if err := protojson.Unmarshal([]byte(strings.TrimPrefix(line, "policy ")), &policy); err != nil {
+					say("policy %v", err)
+					continue
+				}
+				say("policy %v", m.Apply(ctx, &policy))
+			case strings.HasPrefix(line, "volume "):
+				var ask agentv1.FleetVolumeCall
+				if err := protojson.Unmarshal([]byte(strings.TrimPrefix(line, "volume ")), &ask); err != nil {
+					say("volume %v", err)
+					continue
+				}
+				if volumes == nil {
+					say("volume fleet volume transfer was not configured")
+					continue
+				}
+				callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+				result, err := volumes.Call(callCtx, &ask)
+				cancel()
+				if err != nil {
+					say("volume %v", err)
+					continue
+				}
+				raw, err := protojson.Marshal(result)
+				if err != nil {
+					t.Fatal(err)
+				}
+				say("volume %s", raw)
+			case strings.HasPrefix(line, "cache "):
+				var check portCacheCheck
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "cache ")), &check); err != nil {
+					say("cache check request could not be read")
+					continue
+				}
+				callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+				say("cache %v", m.CheckFleetCache(callCtx, &check.Request, check.Password))
+				cancel()
 			case line == "check":
 				m.checkPorts(ctx)
 				m.mu.Lock()
@@ -345,6 +396,11 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 			}
 		}
 	}
+}
+
+type portCacheCheck struct {
+	Request  agentv1.CheckFleetCacheCall
+	Password string
 }
 
 // portAgent is a running agent helper, and how the test talks to it.

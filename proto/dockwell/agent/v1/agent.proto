@@ -476,6 +476,8 @@ message Hello {
   bool same_environment_port_checks = 681;
   // Rotating a Redis or Valkey app user's password can also end its sessions.
   bool cache_session_revocation = 682;
+  // Can verify a staged cache from a reader before a fleet volume move publishes it.
+  bool fleet_cache_check = 683;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -1223,6 +1225,7 @@ message Call {
     PostgresReplicaCall postgres_replica = 550;
     FleetImageCall fleet_image = 580;
     FleetVolumeCall fleet_volume = 600;
+    CheckFleetCacheCall check_fleet_cache = 683;
     HostToolboxReadCall host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsRequest list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionRequest disconnect_ssh_session = 443;
@@ -2952,6 +2955,11 @@ message ApplyCall {
   // Where the server paths this step mounts led when it was planned, by path,
   // for those that lead elsewhere. What makes a container checks again.
   map<string, string> planned_leads = 7;
+  // A cache move joins these named networks without publishing their aliases
+  // until the existing logins have been checked.
+  repeated string fleet_cache_link_networks = 683;
+  // ACL users from the reviewed move, all recreated before cutover.
+  repeated string fleet_cache_users = 684;
 }
 
 // Deploy says which revision and change a step carries out.
@@ -3361,6 +3369,7 @@ message CallResult {
     PostgresReplicaResult postgres_replica = 550;
     FleetImageResult fleet_image = 580;
     FleetVolumeResult fleet_volume = 600;
+    CheckFleetCacheResult check_fleet_cache = 683;
     dockwell.v1.HostToolboxStatus host_toolbox_read = 511;
     dockwell.v1.ListServerSshSessionsResponse list_ssh_sessions = 442;
     dockwell.v1.DisconnectServerSshSessionResponse disconnect_ssh_session = 443;
@@ -4601,3 +4610,22 @@ message CommitControlUndoResponse {
   bytes return_proof = 3;
   bytes return_proof_mac = 4;
 }
+
+// CheckFleetCacheCall verifies a managed cache login from a reader's network.
+message CheckFleetCacheCall {
+  string environment = 1;
+  string reader = 2;
+  string cache_environment = 3;
+  string cache = 4;
+  // For a remote cache, its staged address before DNS publishes it.
+  string address = 5;
+  uint32 port = 6;
+  string user = 7;
+  // The existing user's password sealed to this agent and its resource.
+  bytes sealed = 8;
+  // The dedicated bridge when the app and cache share a server across environments.
+  string link_network = 9;
+}
+
+// CheckFleetCacheResult confirms the reader signed in on the destination.
+message CheckFleetCacheResult {}

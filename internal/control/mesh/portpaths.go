@@ -89,6 +89,13 @@ func (m *Manager) readPortLinks(ctx context.Context, s *snapshot) error {
 		if !l.Carried() {
 			continue
 		}
+		if l.Staged {
+			db := l.DatabaseServers[0]
+			if s.pathScopes[db] == nil {
+				s.pathScopes[db] = map[string]bool{}
+			}
+			s.pathScopes[db][l.DatabaseEnvironment] = true
+		}
 		for _, server := range l.AppServers {
 			if s.pathScopes[server] == nil {
 				s.pathScopes[server] = map[string]bool{}

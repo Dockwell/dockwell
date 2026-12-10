@@ -2310,7 +2310,6 @@ var codes = []struct {
 	{revision.ErrOutOfReach, connect.CodeNotFound, "not_found"},
 	{revision.ErrNeedsRole, connect.CodePermissionDenied, "needs_role"},
 	{scope.ErrNotFound, connect.CodeNotFound, "not_found"},
-	{revision.ErrFleetMoveCacheUsers, connect.CodeFailedPrecondition, "fleet_move_cache_users"},
 	{revision.ErrInvalid, connect.CodeInvalidArgument, "invalid"},
 	{revision.ErrAlreadyExists, connect.CodeInvalidArgument, "already_exists"},
 	{revision.ErrStale, connect.CodeFailedPrecondition, "plan_stale"},
@@ -2369,6 +2368,34 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		// Where the server is, so a client can offer to delete it anyway (ADR 0084).
 		refusal := authapi.ReasonError(connect.CodeInvalidArgument, err, "in_use")
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
+		return refusal
+	}
+	var fleetReplica *revision.FleetMoveReplicaError
+	if errors.As(err, &fleetReplica) {
+		return authapi.ReasonError(connect.CodeFailedPrecondition, err, "fleet_move_replica")
+	}
+	var cacheAgent *revision.FleetCacheAgentError
+	if errors.As(err, &cacheAgent) {
+		code := connect.CodeFailedPrecondition
+		if cacheAgent.Offline {
+			code = connect.CodeUnavailable
+		}
+		refusal := authapi.ReasonError(code, err, "fleet_move_cache_agent")
+		refusal.Meta().Set("Dockwell-Server", cacheAgent.Server)
+		refusal.Meta().Set("Dockwell-Server-Name", cacheAgent.Name)
+		if cacheAgent.Offline {
+			refusal.Meta().Set("Dockwell-Server-Offline", "true")
+		}
+		if cacheAgent.Why != "" {
+			refusal.Meta().Set("Dockwell-Cache-Target-Agent", "true")
+		}
+		return refusal
+	}
+	var cacheReturn *revision.FleetCacheReturnError
+	if errors.As(err, &cacheReturn) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "fleet_move_cache_return")
+		refusal.Meta().Set("Dockwell-Target", cacheReturn.Name)
+		refusal.Meta().Set("Dockwell-Target-Id", cacheReturn.Target)
 		return refusal
 	}
 	var cacheReader *revision.CacheMoveReaderError

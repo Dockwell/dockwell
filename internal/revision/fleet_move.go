@@ -40,7 +40,9 @@ type FleetMove struct {
 	Service        resource.Ref
 	Source, Target string
 	Volumes        []resource.Ref
-	Carried        []resource.Ref `json:",omitempty"`
+	Carried        []resource.Ref     `json:",omitempty"`
+	CacheUsers     []resource.Ref     `json:",omitempty"`
+	CacheReaders   []fleetCacheReader `json:",omitempty"`
 	Bytes          int64
 	Endpoint       string    `json:",omitempty"`
 	ReturnUntil    time.Time `json:",omitzero"`
@@ -53,9 +55,6 @@ func fleetMoveIn(p *planRead) *FleetMove {
 	return p.plan.FleetMove
 }
 
-// ErrFleetMoveCacheUsers identifies a move whose cache ACLs would be lost.
-var ErrFleetMoveCacheUsers = errors.New("cache uses agent-managed ACLs")
-
 // PlanFleetMove reviews a relocation of a service and its exclusively used volumes.
 // Passing a change ID requests the reverse move before its retained data expires.
 func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, back string, by By) (*Plan, error) {
@@ -63,11 +62,13 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 		return nil, fault.New(ErrNeedsRole, "only an install admin can move a service's data between servers")
 	}
 	var move FleetMove
+	var remoteReaders bool
 	var edits []Edit
 	var notes []Note
 	var sourceName, targetName string
 	var linked bool
-	var oldAddress string
+	var oldAddress, previousEndpoint string
+	var restoreCache bool
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		it, err := e.load(ctx, tx, ref)
 		if err != nil {
@@ -97,6 +98,13 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 				return fault.New(ErrInvalid, "the return server differs from the previous move. Choose one move to review")
 			}
 			target = previous.Source
+			restoreCache = len(previous.CacheUsers) != 0
+			if restoreCache {
+				previousEndpoint, err = e.cacheReturnEndpoint(ctx, tx, ref, old.Items)
+				if err != nil {
+					return err
+				}
+			}
 			returnUntil = old.AppliedAt.Add(fleetRetention)
 		}
 		if target == "" || source == target {
@@ -169,21 +177,39 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 		if len(move.Volumes) == 0 {
 			return fault.New(ErrInvalid, "%s has no managed volumes to copy. Use placement to move a stateless service", ref.Name)
 		}
+		replicas, err := tx.ListResources(ctx, ref.Scope, "database.replica")
+		if err != nil {
+			return err
+		}
+		for _, row := range replicas {
+			var replica spec.PostgresReplica
+			if err := proto.Unmarshal(row.Spec, &replica); err != nil {
+				return err
+			}
+			if replica.GetService() == ref.Name && !replica.GetPromoted() {
+				return &FleetMoveReplicaError{Service: ref.Name}
+			}
+		}
+
 		if engine := database.Recognise(svc.GetApp().GetImage()); engine != nil && engine.KeyValue() {
-			// A database user's reference to its service isn't a value use.
-			// Cache ACL records live on the agent, outside the copied volumes.
-			accounts, err := tx.ListResources(ctx, ref.Scope, string(database.UserKind))
+			var accounts []Edit
+			move.CacheUsers, accounts, err = e.fleetCacheUsers(ctx, tx, ref, source, target)
 			if err != nil {
 				return err
 			}
-			for _, row := range accounts {
-				var account spec.DatabaseUser
-				if err := proto.Unmarshal(row.Spec, &account); err != nil {
-					return err
+			edits = append(edits, accounts...)
+			if len(move.CacheUsers) != 0 {
+				names := make([]string, 0, len(move.CacheUsers))
+				for _, user := range move.CacheUsers {
+					names = append(names, user.Name)
 				}
-				if account.GetService() == ref.Name {
-					return fault.New(errors.Join(ErrInvalid, ErrFleetMoveCacheUsers), "%s has managed cache users whose ACLs are kept on %s, outside the volumes this move copies", ref.Name, sourceName)
-				}
+				notes = append(notes, Note{
+					Reason: "fleet_move_cache_early_writes", Ref: ref,
+					Message: "Unmanaged clients can reach the destination during the move. Their writes there are lost if the move rolls back",
+				}, Note{
+					Reason: "fleet_move_cache_accounts", Ref: ref, Names: names,
+					Message: fmt.Sprintf("Move cache users %s and keep their passwords", human.List(names)),
+				})
 			}
 		}
 		// Account data travels with the volume. Managed link endpoints are
@@ -197,17 +223,18 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			switch u.Kind {
 			case string(routeKind), string(linkKind):
 			case "database.user", "database.logical":
-				if slices.Contains(move.Carried, resource.Ref{Kind: resource.Kind(u.Kind), Scope: u.Scope, Name: u.Name}) {
+				accountRef := resource.Ref{Kind: resource.Kind(u.Kind), Scope: u.Scope, Name: u.Name}
+				if slices.Contains(move.Carried, accountRef) || slices.Contains(move.CacheUsers, accountRef) {
 					continue
 				}
-				account, err := e.load(ctx, tx, resource.Ref{Kind: resource.Kind(u.Kind), Scope: u.Scope, Name: u.Name})
+				account, err := e.load(ctx, tx, accountRef)
 				if err != nil {
 					return err
 				}
 				move.Carried = append(move.Carried, account.ref)
 				edits = append(edits, Edit{Ref: account.ref, Spec: account.current, Base: account.base, Servers: []string{target}})
 			case "database.replica":
-				return fault.New(ErrInvalid, "%s has a read replica. Review promotion from the database's Replicas page", ref.Name)
+				return &FleetMoveReplicaError{Service: ref.Name}
 			default:
 				return fault.New(ErrInvalid, "%s depends on %s. Review the connection to the service before moving it", u.Name, ref.Name)
 			}
@@ -235,6 +262,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
 			}
 			if len(readers) > 0 {
+				remoteReaders = true
 				if database.CacheLink(link.GetEngine()) {
 					if cacheDefaultUser(&link) {
 						first := slices.Sorted(maps.Keys(readers))[0]
@@ -249,7 +277,11 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 						return err
 					}
 					if len(problems) > 0 {
-						return fault.New(ErrInvalid, "%s", problems[0].Message)
+						problem := problems[0]
+						if problem.Reason == "promotion_cache_agent" {
+							return &FleetCacheAgentError{Server: target, Name: targetName, Why: problem.Message}
+						}
+						return fault.New(ErrInvalid, "%s", problem.Message)
 					}
 				}
 				if err := e.readersReach(ctx, tx, &link, readers, target, ref.Name, row.Scope != ref.Scope); err != nil {
@@ -262,6 +294,11 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 				}
 				if topology != "" {
 					return fault.New(ErrInvalid, "%s %s. %s before moving it", ref.Name, topology, database.MongoStandaloneLink)
+				}
+			}
+			if account := (resource.Ref{Kind: database.UserKind, Scope: ref.Scope, Name: link.GetUser()}); slices.Contains(move.CacheUsers, account) {
+				if err := move.addCacheReaders(ctx, tx, row, &link, it.id, svc.GetApp()); err != nil {
+					return err
 				}
 			}
 			linked = true
@@ -302,16 +339,32 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	if err != nil {
 		return nil, err
 	}
-	if linked || oldAddress != "" {
-		reply, err := e.fleetVolume(ctx, move.Target, &agentv1.FleetVolumeCall{
-			Operation:   agentv1.FleetVolumeCall_OPERATION_ENDPOINT,
-			Environment: ref.Scope, PeerServer: move.Source, Service: ref.Name,
-		})
+	if restoreCache && previousEndpoint == "" && remoteReaders {
+		return nil, &FleetCacheReturnError{Target: move.Target, Name: targetName}
+	}
+	var returning []Edit
+	if restoreCache {
+		returning, err = e.reverse(ctx, back)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if linked || oldAddress != "" {
+		reply, err := e.fleetVolume(ctx, move.Target, &agentv1.FleetVolumeCall{
+			Operation:   agentv1.FleetVolumeCall_OPERATION_ENDPOINT,
+			Environment: ref.Scope, PeerServer: move.Source, Service: ref.Name, ExpectedEndpoint: previousEndpoint,
+		})
+		if err != nil {
+			if previousEndpoint != "" {
+				return nil, &FleetCacheReturnError{Target: move.Target, Name: targetName, cause: err}
+			}
+			return nil, err
+		}
+		if previousEndpoint != "" && reply.GetEndpoint() != previousEndpoint {
+			return nil, &FleetCacheReturnError{Target: move.Target, Name: targetName}
+		}
 		if reply.GetEndpoint() == "" {
-			return nil, fault.New(ErrInvalid, "the destination could not reserve a private endpoint for %s", ref.Name)
+			return nil, fault.New(ErrInvalid, "%s could not reserve a private endpoint for %s. Check its private network or choose a different destination", targetName, ref.Name)
 		}
 		move.Endpoint = reply.GetEndpoint()
 		for i := range edits {
@@ -324,7 +377,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 				}
 			}
 		}
-		if linked {
+		if linked && !restoreCache {
 			err = e.db.View(ctx, func(tx *store.Tx) error {
 				next, notice, err := RepointServiceLinks(ctx, tx, ref, oldAddress, reply.GetEndpoint(), 0, "", e.decode)
 				edits, notes = append(edits, next...), append(notes, notice...)
@@ -334,7 +387,12 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 				return nil, err
 			}
 		}
+
 	}
+	if restoreCache {
+		edits = returnFleetCache(returning, edits)
+	}
+
 	mounts := make([]string, 0, len(move.Volumes))
 	for _, v := range move.Volumes {
 		mounts = append(mounts, v.Name)
@@ -625,28 +683,42 @@ func fleetMoveOrder(m *FleetMove, rollback bool, server string, step *resource.S
 	switch {
 	case rollback && server == m.Target && step.Ref == m.Service && step.Action == resource.ActionDelete:
 		return 0
-	case rollback:
+	case rollback && server == m.Target && slices.Contains(m.CacheUsers, step.Ref):
 		return 1
+	case rollback && len(m.CacheUsers) != 0 && server == m.Source && step.Ref == m.Service:
+		return 2
+	case rollback:
+		return 3
 	case server == m.Target && (step.Ref.Kind == volumeKind || step.Ref.Kind == "network") && step.Action == resource.ActionCreate:
 		return 0
 	case server == m.Source && step.Ref == m.Service && step.Action == resource.ActionDelete:
 		return 1
 	case server == m.Target && step.Ref == m.Service:
 		return 2
-	case server == m.Source && step.Ref.Kind == volumeKind:
-		return 4
-	default:
+	case server == m.Target && slices.Contains(m.CacheUsers, step.Ref):
 		return 3
+	case server == m.Source && slices.Contains(m.CacheUsers, step.Ref):
+		return 5
+	case server == m.Source && step.Ref.Kind == volumeKind:
+		return 6
+	default:
+		return 4
 	}
 }
 
-func (e *Engine) validateFleetMoveSteps(p *Plan) error {
+func (e *Engine) validateFleetMoveSteps(ctx context.Context, p *Plan) error {
 	m := p.FleetMove
 	if m == nil {
 		return nil
 	}
 	if !m.ReturnUntil.IsZero() && !e.now().Before(m.ReturnUntil) {
 		return fault.New(ErrCantUndo, "the retained volumes expired. Review a new move to copy the current data")
+	}
+	for i := range m.CacheReaders {
+		reader := &m.CacheReaders[i]
+		if _, err := e.cacheReaderAgent(ctx, reader.Server); err != nil {
+			return err
+		}
 	}
 	before, after := p.step(m.Source, m.Service), p.step(m.Target, m.Service)
 	if before == nil || before.Action != resource.ActionDelete || after == nil || after.Action != resource.ActionCreate {
@@ -670,7 +742,13 @@ func moveForRollback(p *planRead) *planRead {
 }
 
 func fleetCutover(m *FleetMove, p *Progress) bool {
-	return m != nil && p != nil && slices.ContainsFunc(p.Steps, func(step StepProgress) bool {
+	if m == nil || p == nil {
+		return false
+	}
+	if len(m.CacheUsers) != 0 {
+		return p.FleetCacheCutover
+	}
+	return slices.ContainsFunc(p.Steps, func(step StepProgress) bool {
 		return step.Ref == m.Service && step.Server == m.Target && step.Action == resource.ActionCreate && step.State == StepDone
 	})
 }

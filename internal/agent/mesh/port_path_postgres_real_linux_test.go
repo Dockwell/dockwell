@@ -67,6 +67,7 @@ type dockerLinkDatabase struct {
 	otherSeed, otherRead     string
 	dnsError, denied         string
 	sameEnvironment          bool
+	fleetCacheMove           bool
 	cacheCLI                 string
 }
 
@@ -76,6 +77,22 @@ func TestALinkReachesRedisOnAnotherServerOnRealDocker(t *testing.T) {
 
 func TestALinkReachesValkeyOnAnotherServerOnRealDocker(t *testing.T) {
 	testDatabaseLinkOnRealDocker(t, cacheLinkDatabase("valkey", "VALKEY_PASSWORD", "valkey-cli"), false)
+}
+
+func TestFleetCacheMoveOnRealDocker(t *testing.T) {
+	if os.Getenv("DOCKWELL_TEST_REAL_MESH") == "1" && os.Getenv("DOCKWELL_TEST_VOLUME_HELPER") == "" {
+		t.Fatal("set DOCKWELL_TEST_VOLUME_HELPER to the static Dockwell agent binary")
+	}
+	for _, entry := range []struct{ name, password, cli string }{
+		{"redis", "REDIS_PASSWORD", "redis-cli"},
+		{"valkey", "VALKEY_PASSWORD", "valkey-cli"},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			db := cacheLinkDatabase(entry.name, entry.password, entry.cli)
+			db.sameEnvironment, db.fleetCacheMove = true, true
+			testDatabaseLinkOnRealDocker(t, db, false)
+		})
+	}
 }
 
 func cacheLinkDatabase(entry, input, cli string) dockerLinkDatabase {
@@ -271,7 +288,9 @@ func startCatalogLinkDatabase(t *testing.T, n dockerNode, scope, service, networ
 	for _, mount := range spec.GetMounts() {
 		switch {
 		case mount.GetVolume() != "":
-			if _, err := client.CreateVolume(ctx, &docker.VolumeCreate{Name: target.VolumeName(mount)}); err != nil {
+			if _, err := client.CreateVolume(ctx, &docker.VolumeCreate{
+				Name: target.VolumeName(mount), Labels: map[string]string{docker.LabelProject: project, docker.LabelVolume: mount.GetVolume()},
+			}); err != nil {
 				t.Fatal(err)
 			}
 		case mount.GetFile() != nil:
@@ -456,6 +475,9 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 		Key: appEnv + "/database", AppServer: "a", AppSubnet: pa.GetSubnet(), AppScope: appEnv, Readers: []string{"blog"},
 		DatabaseServer: "b", DatabaseAddress: dbAddr, Port: dbCase.ports[0], DatabaseScope: dbEnv, DatabaseService: "shared-db", PrivateName: name,
 	}
+	if dbCase.fleetCacheMove {
+		path.Readers = append(path.Readers, "worker")
+	}
 	a.d.PortPaths = []*agentv1.MeshPortPath{path}
 	if !dbCase.sameEnvironment {
 		b.d.PortPaths = []*agentv1.MeshPortPath{proto.CloneOf(path)}
@@ -496,8 +518,24 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 	if err != nil {
 		cur.Fatal(err)
 	}
-	agentA := startPortAgent(t, "a", []string{"nsenter", "-t", a.pid, "-n", "--"}, exe, portAgentCase{Desired: a.d, Socket: a.socket, Dir: a.dir, Whole: true, EventHold: 1500 * time.Millisecond})
-	agentB := startPortAgent(t, "b", []string{"nsenter", "-t", b.pid, "-n", "--"}, exe, portAgentCase{Desired: b.d, Socket: b.socket, Dir: b.dir, Whole: true})
+	var volumeCgroup string
+	if dbCase.fleetCacheMove {
+		volumeCgroup, err = os.MkdirTemp(nftCgroupRoot, "dockwell-cache-move-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Remove(volumeCgroup); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	agentA := startPortAgent(t, "a", []string{"nsenter", "-t", a.pid, "-n", "--"}, exe, portAgentCase{
+		Desired: a.d, Socket: a.socket, Dir: a.dir, Whole: true, VolumeCgroup: volumeCgroup, EventHold: 1500 * time.Millisecond,
+	})
+	agentB := startPortAgent(t, "b", []string{"nsenter", "-t", b.pid, "-n", "--"}, exe, portAgentCase{
+		Desired: b.d, Socket: b.socket, Dir: b.dir, Whole: true, VolumeCgroup: volumeCgroup,
+	})
 	said := agentA.ask(cur, "dns "+na)
 	resolvers, _, _ := strings.Cut(strings.TrimPrefix(said, "dns "), " ")
 	if !strings.HasPrefix(said, "dns ") || resolvers == "" {
@@ -616,6 +654,19 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 			time.Sleep(time.Second)
 		}
 	}
+	if dbCase.fleetCacheMove {
+		fixture := fleetCacheDockerFixture{
+			source: b, target: a, sourceNetwork: nb, targetNetwork: na,
+			sourceAddress: dbAddr, targetAddress: nthAddr(netip.MustParsePrefix(pa.GetSubnet()), 10),
+			scope: dbEnv, catalog: catalogSpec, cli: dbCase.cacheCLI, path: path,
+			readerAgent: agentA, cacheAgent: agentB, readerNetwork: pa,
+			database: sharedDB, sourceUsers: users, password: password,
+			reader: reader, worker: worker, client: client, privateName: name,
+		}
+		fixture.moveAndUndo(t)
+		return
+	}
+
 	refused := func(container, host string) {
 		cur.Helper()
 		if got, err := signIn(container, host); err == nil {

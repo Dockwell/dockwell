@@ -484,6 +484,7 @@ func New(cfg Config) (*Server, error) {
 		if cfg.Agents != nil {
 			cfg.mesh.Discovery(cfg.Agents)
 			cfg.Changes.SetMeshDNSDrain(cfg.mesh.DrainDNS)
+			cfg.Changes.SetMeshWake(cfg.mesh.Wake)
 			cfg.Changes.SetMeshPeerPath(cfg.mesh.HasPeerPath)
 			// Where a database serves on its bridge, to pin it as a link across
 			// environments first parts from it (ADR 0134).

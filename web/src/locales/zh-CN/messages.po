@@ -8533,6 +8533,12 @@ msgstr "它可运行的服务器都无法再接收副本。"
 msgid "Open database replicas"
 msgstr "打开数据库副本"
 
+msgid "Open server"
+msgstr "打开服务器"
+
+msgid "Open server updates"
+msgstr "打开服务器更新"
+
 msgid "Open servers"
 msgstr "打开服务器"
 
@@ -8560,14 +8566,26 @@ msgstr "正在读取它运行在哪里"
 msgid "Replicas"
 msgstr "副本"
 
+msgid "Review a new move"
+msgstr "查看新的迁移计划"
+
 msgid "Review move"
 msgstr "查看迁移计划"
 
 msgid "Servers matching"
 msgstr "匹配的服务器"
 
-msgid "This move copies the cache data. Its managed users stay on the source server."
-msgstr "此次迁移会复制缓存数据。托管用户会留在源服务器上。"
+msgid "The agent on {serverName} can't check the cache before the move. Update the agent and review the move again."
+msgstr "{serverName} 上的代理无法在迁移前检查缓存。请更新代理，然后重新查看迁移计划。"
+
+msgid "The agent on {serverName} can't end sessions for cache users. Update the agent and review the move again."
+msgstr "{serverName} 上的代理无法结束缓存用户的会话。请更新代理，然后重新查看迁移计划。"
+
+msgid "The original cache endpoint on {serverName} can't serve the current readers."
+msgstr "{serverName} 上原来的缓存端点无法为当前的读取应用提供服务。"
+
+msgid "This database has a read replica. Review promotion before moving its data."
+msgstr "此数据库有只读副本。迁移数据前，请先查看副本提升计划。"
 
 msgid "Use {fits}"
 msgstr "使用 {fits} 个"
@@ -8583,6 +8601,9 @@ msgstr "{others, plural, other {另有 # 台服务器未运行副本}}"
 
 msgid "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
 msgstr "{pinnedTo, plural, other {固定在 # 台服务器上}}"
+
+msgid "{serverName} is disconnected, so Dockwell can't check the cache from its reader. Reconnect its agent and review the move again."
+msgstr "{serverName} 已断开连接，Dockwell 无法从该服务器上的读取应用检查缓存。请重新连接代理，然后重新查看迁移计划。"
 
 #. placeholder {0}: conn.name
 msgid "Add read_api to pick projects from {0}. You can still paste a URL."
@@ -15817,6 +15838,9 @@ msgstr "开发者可以在 {zones} 发布域名，并通过 DNS 验证自己在�
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker 清理将永久删除所选 Docker 对象"
 
+msgid "Dockwell checks that apps can sign in before switching them to the destination."
+msgstr "Dockwell 会先确认应用可以登录，再将它们切换到目标服务器。"
+
 msgid "Dockwell couldn't list the repository's branches and tags"
 msgstr "Dockwell 无法列出该仓库的分支和标签"
 
@@ -16133,6 +16157,9 @@ msgstr "将 SSH 从端口 {fromPort} 移至 {toPort}"
 msgid "Move back copies the latest data before starting the service there."
 msgstr "迁回时，先复制最新数据，再在原服务器上启动服务。"
 
+msgid "Move cache users {users} and keep their passwords"
+msgstr "迁移缓存用户 {users} 并保留其密码"
+
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "同时迁移 fail2ban 的 sshd 防护规则。"
 
@@ -16423,6 +16450,9 @@ msgstr "保留定时器最长 {delay} 的延迟"
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "修订版本 {revision} 运行的 {image}（{digest}）已不在服务器上，其镜像仓库也不提供，因此 {name} 将运行 {image} 当前指向的镜像"
 
+msgid "Their writes there are lost if the move rolls back."
+msgstr "如果迁移回滚，这些客户端写入目标缓存的数据将丢失。"
+
 msgid "They are {list}."
 msgstr "它们是 {list}。"
 
@@ -16521,6 +16551,9 @@ msgstr "撤销会放回 {from}。更早的版本无法运行这些数据。"
 
 msgid "Undoing this, or removing the jail, doesn't lift a ban already made: sign in from another address or your provider's console, and run fail2ban-client unban with the address."
 msgstr "撤销此变更或移除这个 jail，都不会解除已经生效的封禁：请从其他地址或服务商的控制台登录，然后运行 fail2ban-client unban 加上该地址。"
+
+msgid "Unmanaged clients can reach the destination during the move"
+msgstr "迁移期间，非托管客户端可以访问目标缓存"
 
 msgid "Unpauses on every placed server"
 msgstr "在每台已部署的服务器上取消暂停"
@@ -28070,9 +28103,6 @@ msgstr "不分组"
 
 msgid "No {key}"
 msgstr "无 {key}"
-
-msgid "Open server"
-msgstr "打开服务器"
 
 msgid "Pick every server shown"
 msgstr "选择显示的所有服务器"
