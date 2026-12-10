@@ -102,6 +102,7 @@ Without a secret, nothing is signed: use one whenever the URL can be reached by 
 
 Every alert delivery outcome (across webhooks, email, Slack, Discord, ntfy and Telegram) is shown in your chosen language (English or Simplified Chinese) in both the panel and the CLI, stating what happened and offering a fix where there is one, such as linking a refused mail sign-in to its saved connection.
 
-- When a delivery is retrying, the panel shows when the next attempt runs and says when a channel is rate limited or busy.
-- If a receiver returns a custom reply (for example, a mail server response or a provider error message), Dockwell strips secrets, bounds its length, and shows it apart as a labelled plain-text quote.
-- Deliveries recorded before v0.13.0 read in the same words.
+- **Outcomes shown as themselves.** Deliveries report their actual state: **Delivered**, **Partially delivered**, **Pending**, **Retrying**, **Rate limited**, **Skipped** (for example, when an alert resolved before sending or the channel was removed) and **Failed**. Failure counts and the failing channel status leave out skipped, pending, retrying, rate-limited and partly delivered outcomes.
+- **Alert page.** Each delivery shows its outcome, its time, when the next attempt runs while retrying, any fix with its action, and any receiver reply (such as a mail server response or provider error message) stripped of secrets, bounded in length and set apart as a labelled plain-text quote.
+- **Channels list and sheet.** Each row's **Last sent** shows the main outcome without clipping, **Recent deliveries** names the channels beside each outcome, and opening a channel shows the full diagnostic, time and mail connection action.
+- **Older history.** Deliveries recorded before v0.13.0 read in the same outcome states and wording.

@@ -15,7 +15,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-> **Status: early.** Dockwell runs apps across several servers: a private network that tests and chooses how servers reach each other, replicas, one domain served from every server, an app's PostgreSQL on another server, and PostgreSQL read replicas. It isn't ready for production yet: expect rough edges, and keep backups of anything that matters. The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
+> **Status: early.** Dockwell runs apps across several servers: a private network that tests and chooses how servers reach each other, replicas, one domain served from every server, an app's database on another server, and database read replicas. It isn't ready for production yet: expect rough edges, and keep backups of anything that matters. The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
 
 ![The app catalog in Dockwell's panel](docs/screenshots/catalog/catalog-light.webp)
 
@@ -79,8 +79,8 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - Each server's own settings in one place: its name, public address, labels and clock, with the tools for the rest a step away.
 - Security updates on a schedule you set, in the server's time, with reboots only in a window you choose.
 - A terminal you can share live, files, SSH settings, swap, DNS, time and system services.
-- A firewall with Fail2ban that can take over an existing ufw setup, block addresses on every port (including on the control server while keeping its public ports open), and check multi-step edits in apply order ([how](docs/firewall.md)).
-- History over 30 days, uptime checks, and alerts whose delivery outcomes read in your language, quote the receiver's reply, and offer a fix where there is one.
+- A firewall with Fail2ban that can take over an existing ufw setup, block addresses on every port (including on the control server while keeping its public ports open, and flagging rules when those ports change), and check multi-step edits in apply order ([how](docs/firewall.md)).
+- History over 30 days, uptime checks, and alerts whose deliveries show by outcome in your language, quote the receiver's reply, and offer a fix where there is one.
 
 **Several servers as one**
 
@@ -90,7 +90,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare. Each replica is reached by its own fleet address, replica changes take effect without reloading Caddy, and no Dockwell process sits in the request path.
 - Create servers on Hetzner Cloud and put a load balancer or floating IP in front of a fleet domain.
 - Apps call each other by private name, and PostgreSQL, MySQL, MariaDB, Redis and Valkey get read replicas on other servers with a passkey-confirmed promotion.
-- Connect an app on one server to a PostgreSQL on another over a private port path open only to that app's containers, with moves, drains and recovery keeping the link working ([how](docs/fleet.md#use-a-database-on-another-server)).
+- Connect an app on one server to PostgreSQL, MySQL, MariaDB, standalone MongoDB, ClickHouse, Redis or Valkey on another over a private port path open only to that app's containers, with moves, drains and recovery keeping the link working ([how](docs/fleet.md#use-a-database-on-another-server)).
 - Move an app with its data, opt in to replacing lost stateless replicas, and review replica rebalances.
 
 **Your team**
@@ -123,7 +123,7 @@ Underneath, it's plain Docker, Compose, Caddy and systemd. Uninstalling Dockwell
 | Read | For |
 | --- | --- |
 | [Install guide](docs/install.md) | Installing, upgrading, options, mirrors and uninstalling |
-| [Running on several servers](docs/fleet.md) | The private network, replicas, serving a domain from every server, cross-server PostgreSQL and database replicas |
+| [Running on several servers](docs/fleet.md) | The private network, replicas, serving a domain from every server, cross-server databases and database replicas |
 | [Push to deploy](docs/push-to-deploy.md) | Deploying on push from GitHub, GitLab, Gitea, Forgejo, Bitbucket Cloud and SSH servers |
 | [Deploy from CI](docs/deploy-from-ci.md) | Deploying an image from GitHub Actions or GitLab CI |
 | [Firewall](docs/firewall.md) | Firewall rules, ufw takeover, address blocks on the control server and step-order checks |
