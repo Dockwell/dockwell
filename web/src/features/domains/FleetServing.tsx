@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createClient } from "@connectrpc/connect";
+import { createClient, type Transport } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
   type DnsProviderInfo,
   DomainService,
+  ResourceService,
   type RoutePublish,
   RouteWay,
   type TrafficAwaited,
@@ -14,15 +15,16 @@ import {
   type TrafficPath,
   TrafficProblem,
 } from "@dockwell/api";
-import { Button, Icon, Panel, Sheet, type Status, StatusBadge } from "@dockwell/ui";
+import { Button, Callout, Icon, Panel, Sheet, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type MouseEvent, useId, useMemo, useState } from "react";
+import { type MouseEvent, useId, useMemo, useRef, useState } from "react";
 
+import { sentence } from "../../lib/errors";
 import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { providerCardName, useDnsProviders } from "../dns/dns";
+import { providerCardName } from "../dns/dns";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { NEED } from "../servers/server";
 import { ServerStateFixButton } from "../servers/serverState";
@@ -176,18 +178,48 @@ export function tiedFleetProviders(
 }
 
 /**
+ * Resolves the route's project-scoped DNS provider candidates before deciding
+ * whether to show the fleet provider picker or open the plan directly (C10, D9).
+ * Waits for environment project resolution if places hasn't loaded yet, and
+ * rejects on lookup failure so callers offer retry instead of falling back to
+ * unscoped providers.
+ */
+export async function resolveFleetProviderCandidates(
+  transport: Transport,
+  domain: string,
+  envScope: string,
+  knownProjectId: string,
+): Promise<DnsProviderInfo[]> {
+  let projectId = knownProjectId;
+  if (!projectId && envScope) {
+    const res = await createClient(ResourceService, transport).listResources({ kind: "environment" });
+    const env = res.resources.find((r) => r.id === envScope);
+    projectId = env?.resource?.scope ?? "";
+  }
+  const listed = await createClient(DomainService, transport).listDnsProviders(projectId ? { projectId } : {});
+  return tiedFleetProviders(listed.providers, domain, projectId || undefined);
+}
+
+/**
  * Picks which DNS provider should manage a fleet domain's records when two or
- * more connected providers hold the same zone (M2).
+ * more connected providers hold the same zone (M2), or offers retry if the
+ * project-scoped provider lookup failed (D9).
  */
 export function FleetProviderPickerSheet({
   domain,
   providers,
+  error,
+  retrying,
   onPick,
+  onRetry,
   onClose,
 }: {
   domain: string;
   providers: readonly DnsProviderInfo[];
+  error?: unknown;
+  retrying?: boolean | undefined;
   onPick: (providerName: string) => void;
+  onRetry?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const { t } = useLingui();
@@ -203,22 +235,34 @@ export function FleetProviderPickerSheet({
       }
     >
       <div className="dns-sheet">
-        <p className="dns-sheet-said">
-          {t`More than one DNS provider holds ${domain}. Pick which provider should manage its fleet DNS records.`}
-        </p>
-        <fieldset className="domain-step-provider-picks" aria-label={t`DNS provider`}>
-          {providers.map((p) => (
-            <Button
-              key={p.name}
-              variant="secondary"
-              className="domain-step-provider-pick"
-              onClick={() => onPick(p.name)}
-            >
-              <span>{t`Use ${providerCardName(p.provider)}`}</span>{" "}
-              <span className="domain-step-provider-name">({p.name})</span>
-            </Button>
-          ))}
-        </fieldset>
+        {error !== undefined ? (
+          <Callout
+            tone="critical"
+            actions={
+              onRetry ? (
+                <Button variant="secondary" size="sm" onClick={onRetry} disabled={retrying}>
+                  <Trans>Try again</Trans>
+                </Button>
+              ) : undefined
+            }
+          >
+            {t`Couldn't check which DNS providers serve ${domain}: ${sentence(error)}`}
+          </Callout>
+        ) : (
+          <>
+            <p className="dns-sheet-said">
+              {t`More than one DNS provider holds ${domain}. Pick which provider should manage its fleet DNS records.`}
+            </p>
+            <fieldset className="fleet-provider-picks" aria-label={t`DNS provider`}>
+              {providers.map((p) => (
+                <Button key={p.name} variant="secondary" className="fleet-provider-pick" onClick={() => onPick(p.name)}>
+                  <span>{t`Use ${providerCardName(p.provider)}`}</span>{" "}
+                  <span className="fleet-provider-name">({p.name})</span>
+                </Button>
+              ))}
+            </fieldset>
+          </>
+        )}
       </div>
     </Sheet>
   );
@@ -233,7 +277,6 @@ export function FleetServingRow({
   path,
   environmentId,
   routePublish,
-  providers = [],
   onTraffic,
 }: {
   path: TrafficPath;
@@ -254,28 +297,15 @@ export function FleetServingRow({
   const mayFleet = useMay()(DomainService.method.planFleetDomain, envScope ? { environment: envScope } : undefined);
   const sheet = useChangeSheet();
   const transport = useTransport();
-  const [pickingProvider, setPickingProvider] = useState(false);
+  const [providerPick, setProviderPick] = useState<{ providers: DnsProviderInfo[]; error?: unknown }>();
+  const [checkingProviders, setCheckingProviders] = useState(false);
+  const checkSeq = useRef(0);
 
   const ingress = path.ingress;
   const awaiting = path.awaiting;
   const noIngress = ingress.length === 0 && awaiting.length === 0;
   const fixedIntent =
     Boolean(path.entry?.provider) || Boolean(routePublish?.provider) || routePublish?.way === RouteWay.FRONT;
-  const queriedProviders = useDnsProviders(
-    !fixedIntent && (providers.length === 0 || Boolean(projectId)) && noIngress && mayFleet.allowed,
-    projectId || undefined,
-  );
-  const allProviders =
-    projectId && queriedProviders.data?.providers
-      ? queriedProviders.data.providers
-      : providers.length > 0
-        ? providers
-        : (queriedProviders.data?.providers ?? []);
-
-  const tied = useMemo(
-    () => (fixedIntent ? [] : tiedFleetProviders(allProviders, path.domain, projectId || undefined)),
-    [fixedIntent, path.domain, allProviders, projectId],
-  );
   const openFleetPlan = (dnsProvider?: string) => {
     sheet.open({
       kind: "plan",
@@ -291,13 +321,34 @@ export function FleetServingRow({
     event.stopPropagation();
     sheet.open({ kind: "plan", make: () => createClient(ChangeService, transport).planServerMesh({}) });
   };
-  const planFleet = (event: MouseEvent) => {
-    event.stopPropagation();
-    if (tied.length > 1) {
-      setPickingProvider(true);
+  const checkAndPlanFleet = () => {
+    if (fixedIntent) {
+      openFleetPlan();
       return;
     }
-    openFleetPlan();
+    const seq = ++checkSeq.current;
+    setCheckingProviders(true);
+    void resolveFleetProviderCandidates(transport, path.domain, envScope, projectId)
+      .then((tied) => {
+        if (checkSeq.current !== seq) return;
+        setCheckingProviders(false);
+        if (tied.length > 1) {
+          setProviderPick({ providers: tied });
+          return;
+        }
+        setProviderPick(undefined);
+        openFleetPlan();
+      })
+      .catch((err: unknown) => {
+        if (checkSeq.current !== seq) return;
+        setCheckingProviders(false);
+        setProviderPick({ providers: [], error: err });
+      });
+  };
+  const planFleet = (event: MouseEvent) => {
+    event.stopPropagation();
+    if (checkingProviders) return;
+    checkAndPlanFleet();
   };
 
   const ingressLooks = ingress.map((i) => ({ ingress: i, look: lookOf(i) }));
@@ -345,20 +396,27 @@ export function FleetServingRow({
   return (
     <div className="domains-fleet">
       <div className="domains-fleet-line">
-        {pickingProvider ? (
+        {providerPick ? (
           <FleetProviderPickerSheet
             domain={path.domain}
-            providers={tied}
+            providers={providerPick.providers}
+            error={providerPick.error}
+            retrying={checkingProviders}
             onPick={(providerName) => {
-              setPickingProvider(false);
+              setProviderPick(undefined);
               openFleetPlan(providerName);
             }}
-            onClose={() => setPickingProvider(false)}
+            onRetry={checkAndPlanFleet}
+            onClose={() => {
+              checkSeq.current++;
+              setCheckingProviders(false);
+              setProviderPick(undefined);
+            }}
           />
         ) : null}
         <StatusBadge status={summaryStatus} label={summaryLabel} labelIsState />
         {noIngress && mayFleet.allowed ? (
-          <Button variant="secondary" size="sm" onClick={planFleet}>
+          <Button variant="secondary" size="sm" onClick={planFleet} disabled={checkingProviders}>
             <Trans>Serve from every server</Trans>
           </Button>
         ) : null}

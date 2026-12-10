@@ -4,7 +4,6 @@ package publish
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -42,6 +41,13 @@ func sameCanonicalValue(rrType, a, b string) bool {
 	default:
 		return a == b
 	}
+}
+
+// ProviderKind returns the provider kind ("cloudflare" or "hetzner") for a
+// saved DNS connection name so the fleet record keeper restricts Hetzner-only
+// RRSet safety rules to Hetzner rows (D4).
+func (p *Publisher) ProviderKind(ctx context.Context, provider string) string {
+	return p.providerKindOf(ctx, provider)
 }
 
 // sameRecordScope reports whether a saved receipt w belongs to the same
@@ -142,141 +148,6 @@ func (p *Publisher) withdraw(ctx context.Context, id string, allowLast bool) err
 		return err
 	}
 	p.note(ctx, ActionWithdrawn, row.RouteID, told{Provider: row.Provider, ProviderKind: t.providerKind, Target: row.Zone, Name: row.Name, Action: int(resource.ProviderDeleteRecord)})
-	return nil
-}
-
-// ConfirmPublished verifies against the provider that a fleet route's published
-// receipt is actually live in its pinned zone before retiring a source provider
-// during a make-before-break provider cutover (C1).
-func (p *Publisher) ConfirmPublished(ctx context.Context, id string) (bool, error) {
-	var row store.CloudflareRecord
-	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		var err error
-		row, err = tx.CloudflareRecordByID(ctx, id)
-		return err
-	}); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return false, nil
-		}
-		return false, err
-	}
-	if row.State != store.CloudflarePublished {
-		return false, nil
-	}
-	t, err := p.target(ctx, row.Provider, row.Name)
-	if err != nil {
-		return false, err
-	}
-	if row.ZoneID != "" && t.zone.ID != row.ZoneID {
-		return false, nil
-	}
-	got, err := t.dns.RecordByID(ctx, t.zone, row.ID)
-	if err != nil {
-		if notFound(err) || errors.Is(err, dnsproviders.ErrOwnershipChanged) {
-			return false, nil
-		}
-		return false, err
-	}
-	return got.Type == row.Type && sameCanonicalValue(row.Type, got.Content, row.Content), nil
-}
-
-// RetireSource removes a source-provider fleet record after the destination
-// provider is confirmed live during a make-before-break provider cutover,
-// restoring any pre-existing backup in its original provider and zone. If
-// removal fails transiently, the row stays in the store so the next keeper tick
-// resumes retirement automatically (C1).
-func (p *Publisher) RetireSource(ctx context.Context, id string) error {
-	var row store.CloudflareRecord
-	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		var err error
-		row, err = tx.CloudflareRecordByID(ctx, id)
-		return err
-	}); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	t, err := p.target(ctx, row.Provider, row.Name)
-	if err != nil {
-		return err
-	}
-	if row.ZoneID != "" && t.zone.ID != row.ZoneID {
-		return fmt.Errorf("%s is in another zone at %s than when the source fleet record was created", row.Name, t.displayName)
-	}
-	hetzner := t.providerKind == dnsprovider.Hetzner
-	letGo := false
-	if row.State != store.CloudflareWithdrawn {
-		there, readErr := t.dns.RecordByID(ctx, t.zone, row.ID)
-		switch {
-		case errors.Is(readErr, dnsproviders.ErrOwnershipChanged):
-			letGo = true
-		case notFound(readErr):
-		case readErr != nil:
-			return fmt.Errorf("can't read %s's source record at %s before retiring it: %w", row.Name, t.displayName, readErr)
-		case there.Type != row.Type || !sameCanonicalValue(row.Type, there.Content, row.Content) || there.Proxied != row.Proxied || (hetzner && there.Comment != row.Comment):
-			letGo = true
-		default:
-			if err := t.dns.Delete(ctx, t.zone, row.ID); err != nil {
-				if errors.Is(err, dnsproviders.ErrOwnershipChanged) {
-					letGo = true
-				} else if !notFound(err) {
-					return fmt.Errorf("can't retire %s's source record at %s: %w", row.Name, t.displayName, err)
-				}
-			}
-		}
-	}
-	if letGo {
-		if err := p.DB.Update(ctx, func(tx *store.Tx) error {
-			if err := p.keepBackup(ctx, tx, row.ID); err != nil {
-				return err
-			}
-			return tx.DeleteCloudflareRecord(ctx, row.ID)
-		}); err != nil {
-			return err
-		}
-		p.note(ctx, ActionLetGo, row.RouteID, told{Provider: row.Provider, ProviderKind: t.providerKind, Target: row.Zone, Name: row.Name, Action: int(resource.ProviderDeleteRecord)})
-		return nil
-	}
-	// Restore any pre-existing hand-made backup in its own original provider and zone (C1).
-	restored := false
-	keepBackupRow := false
-	if row.Replaced != "" {
-		var old dnsproviders.Record
-		if json.Unmarshal([]byte(row.Replaced), &old) == nil {
-			there, readErr := t.dns.RecordsAt(ctx, t.zone, old.Name)
-			if readErr != nil {
-				return fmt.Errorf("can't check %s at %s before restoring its backup: %w", old.Name, t.displayName, readErr)
-			}
-			if slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }) {
-				keepBackupRow = true
-			} else if _, err := t.dns.CreateRecord(ctx, t.zone, old); err != nil {
-				if conflict(err) {
-					keepBackupRow = true
-				} else {
-					return fmt.Errorf("can't put back %s's backup at %s: %w", old.Name, t.displayName, err)
-				}
-			} else {
-				restored = true
-			}
-		}
-	}
-	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
-		if keepBackupRow {
-			if err := p.keepBackup(ctx, tx, row.ID); err != nil {
-				return err
-			}
-		}
-		return tx.DeleteCloudflareRecord(ctx, row.ID)
-	}); err != nil {
-		return err
-	}
-	p.note(ctx, ActionWrite, row.RouteID, told{Provider: row.Provider, ProviderKind: t.providerKind, Target: row.Zone, Name: row.Name, Action: int(resource.ProviderDeleteRecord)})
-	if restored {
-		p.note(ctx, ActionWrite, row.RouteID, told{Provider: row.Provider, ProviderKind: t.providerKind, Target: row.Zone, Name: row.Name, Action: int(resource.ProviderRestoreRecord)})
-	} else if keepBackupRow {
-		p.note(ctx, ActionKept, row.RouteID, told{Provider: row.Provider, ProviderKind: t.providerKind, Target: row.Zone, Name: row.Name, Action: int(resource.ProviderRestoreRecord)})
-	}
 	return nil
 }
 

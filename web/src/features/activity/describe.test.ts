@@ -98,7 +98,7 @@ describe("a change's title in the reader's language (#1049, H1)", () => {
   it("names Hetzner in write, drift, backup, and let-go Activity events in en and zh-CN (C4, M5)", async () => {
     const { result, rerender } = renderHookWithApi(useDescribe, {});
     const summaries = new Map<string, string>();
-    const ev = (action: string, providerKind: string, provAction = ProviderAction.CREATE_RECORD) =>
+    const ev = (action: string, providerKind: string, provAction = ProviderAction.CREATE_RECORD, drift = false) =>
       create(EventSchema, {
         kind: EventKind.SETTINGS,
         action,
@@ -108,6 +108,7 @@ describe("a change's title in the reader's language (#1049, H1)", () => {
           target: "example.com",
           name: "app.example.com",
           action: provAction,
+          drift,
         },
       });
 
@@ -123,6 +124,9 @@ describe("a change's title in the reader's language (#1049, H1)", () => {
     expect(result.current(ev("cloudflare.let_go", "hetzner", ProviderAction.DELETE_RECORD), summaries).title).toBe(
       "Let go of app.example.com in example.com at Hetzner; its record stays as edited",
     );
+    expect(
+      result.current(ev("cloudflare.let_go", "hetzner", ProviderAction.CREATE_RECORD, true), summaries).title,
+    ).toBe("app.example.com in example.com at Hetzner was edited outside Dockwell; its record stays as edited");
     // Legacy events with empty providerKind still render Cloudflare.
     expect(result.current(ev("cloudflare.write", ""), summaries).title).toBe(
       "Published app.example.com at Cloudflare, in example.com",
@@ -134,6 +138,9 @@ describe("a change's title in the reader's language (#1049, H1)", () => {
       expect(result.current(ev("cloudflare.let_go", "hetzner", ProviderAction.DELETE_RECORD), summaries).title).toBe(
         "已放弃管理 Hetzner 上 example.com 中的 app.example.com；其记录已按修改后的内容保留",
       );
+      expect(
+        result.current(ev("cloudflare.let_go", "hetzner", ProviderAction.CREATE_RECORD, true), summaries).title,
+      ).toBe("Hetzner 上 example.com 中的 app.example.com 已在 Dockwell 外部被修改；其记录已按修改后的内容保留");
       expect(result.current(ev("cloudflare.gone", "hetzner"), summaries).title).toBe(
         "app.example.com 已从 Hetzner 的 example.com 中消失",
       );

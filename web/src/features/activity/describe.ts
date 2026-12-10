@@ -1281,13 +1281,18 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           };
         }
         case "cloudflare.let_go": {
-          // A record edited at the DNS provider (such as a changed ownership comment): Dockwell lets go and leaves it untouched (C4).
+          // A record edited at the DNS provider (such as a changed ownership comment):
+          // drift reports it as changed (not gone), and teardown/withdrawal lets go and leaves it untouched (C4, D8).
           const cf = event.cloudflare;
           const providerName = providerDisplayName(cf?.providerKind);
           return {
-            title: cf?.name
-              ? t`Let go of ${cf.name} in ${cf.target} at ${providerName}; its record stays as edited`
-              : t`Let go of a DNS record at ${providerName}; the record stays as edited`,
+            title: cf?.drift
+              ? cf.name
+                ? t`${cf.name} in ${cf.target} at ${providerName} was edited outside Dockwell; its record stays as edited`
+                : t`A DNS record at ${providerName} was edited outside Dockwell; it stays as edited`
+              : cf?.name
+                ? t`Let go of ${cf.name} in ${cf.target} at ${providerName}; its record stays as edited`
+                : t`Let go of a DNS record at ${providerName}; the record stays as edited`,
             icon: "globe",
             tone: "warning",
           };

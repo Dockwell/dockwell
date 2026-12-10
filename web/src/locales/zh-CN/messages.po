@@ -779,6 +779,9 @@ msgstr "本地访问令牌，读写，{id}，由 {account} 创建"
 msgid "Someone"
 msgstr "某人"
 
+msgid "A DNS record at {providerName} was edited outside Dockwell; it stays as edited"
+msgstr "{providerName} 上的一条 DNS 记录已在 Dockwell 外部被修改；其记录已按修改后的内容保留"
+
 msgid "A backup of {volume} couldn't be fetched from {destination}"
 msgstr "无法从 {destination} 取回 {volume} 的备份"
 
@@ -1828,6 +1831,11 @@ msgstr "它的服务器"
 #. placeholder {0}: moved.length
 msgid "{0, plural, one {Move # pair of servers to tested private network paths} other {Move # pairs of servers to tested private network paths}}"
 msgstr "{0, plural, other {将 # 对服务器切换到经过测试的私有网络路径}}"
+
+#. placeholder {0}: cf.name
+#. placeholder {1}: cf.target
+msgid "{0} in {1} at {providerName} was edited outside Dockwell; its record stays as edited"
+msgstr "{providerName} 上 {1} 中的 {0} 已在 Dockwell 外部被修改；其记录已按修改后的内容保留"
 
 #. placeholder {0}: cf.name
 #. placeholder {1}: cf.target
@@ -13550,6 +13558,9 @@ msgstr "恢复原状"
 msgid "Re-enabling Docker cleanup"
 msgstr "正在重新启用 Docker 清理"
 
+msgid "Read why"
+msgstr "了解原因"
+
 msgid "Rebooting {server}"
 msgstr "正在重启 {server}"
 
@@ -22637,6 +22648,10 @@ msgstr "选择 DNS 提供商"
 
 msgid "Cloudflare, proxied"
 msgstr "Cloudflare，已代理"
+
+#. placeholder {0}: sentence(error)
+msgid "Couldn't check which DNS providers serve {domain}: {0}"
+msgstr "无法检查哪些 DNS 提供商托管 {domain}：{0}"
 
 msgid "Direct DNS"
 msgstr "直接 DNS"

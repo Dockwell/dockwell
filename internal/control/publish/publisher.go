@@ -19,6 +19,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -360,6 +361,31 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			return nil, err
 		}
 		destTarget = dt
+		// Moving a live fleet route between DNS providers requires following
+		// public DNS delegation and is deferred to issue #1156. Changing
+		// between two Cloudflare connections for the same zone ID is allowed
+		// (sameRecordScope == true, D3), and routes with no live records (new
+		// or held-only) can still choose or switch their provider.
+		if (r.After.GetFleet() != nil || r.Before.GetFleet() != nil) && destTarget != nil {
+			for i := range written {
+				w := &written[i]
+				if !isLiveProviderRecord(*w) || !strings.EqualFold(w.Name, r.After.GetDomain()) || p.sameRecordScope(ctx, *w, destTarget) {
+					continue
+				}
+				wKind := p.providerKindOf(ctx, w.Provider)
+				fromName := dnsprovider.DisplayName(wKind)
+				toName := destTarget.displayName
+				if fromName == toName && w.Provider != destTarget.provider {
+					fromName = fmt.Sprintf("%s (%s)", fromName, w.Provider)
+					toName = fmt.Sprintf("%s (%s)", toName, destTarget.provider)
+				}
+				return nil, fault.New(
+					revision.ErrLiveProviderMove,
+					"%s's records are live at %s. Moving them to %s could leave the name with no answer, so Dockwell doesn't move a live domain between providers yet",
+					r.After.GetDomain(), fromName, toName,
+				)
+			}
+		}
 		steps = append(steps, pre...)
 		for id := range kept {
 			keep[id] = true
@@ -400,14 +426,6 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	for i := range written {
 		w := &written[i]
 		if keep[w.ID] {
-			continue
-		}
-		// C1: Make-before-break live fleet provider cutover. When a fleet route
-		// cuts over to a different provider or zone, keep live source records
-		// intact until the fleet record keeper publishes and confirms the
-		// destination live, then retires the source with resumable cleanup.
-		if r.After.GetFleet() != nil && destTarget != nil && w.State == store.CloudflarePublished &&
-			(w.Fleet || w.Type == "A" || w.Type == "AAAA") && !p.sameRecordScope(ctx, *w, destTarget) {
 			continue
 		}
 		wKind := p.providerKindOf(ctx, w.Provider)
@@ -481,6 +499,13 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		return nil, err
 	}
 	return append(steps, removal...), nil
+}
+
+func isLiveProviderRecord(w store.CloudflareRecord) bool {
+	if w.Type == store.CloudflarePendingType || strings.HasPrefix(w.ID, "held:") {
+		return false
+	}
+	return w.State != store.CloudflareWithdrawn && w.State != store.CloudflareGone
 }
 
 func outsideProject(provider, name string) error {
@@ -728,10 +753,11 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			x := there[i]
 			keep[x.ID] = true
 			w := ours(x.ID)
-			if (x.TTL != d.TTL && !d.Proxied) || w == nil || !w.Fleet || w.ServerID != server {
-				// Ours, at the TTL of a route on one server or without fleet
-				// receipt metadata yet: update TTL in place (on RRSet providers)
-				// or update receipt metadata in place without delete+create (H3, C5).
+			if (x.TTL != d.TTL && !d.Proxied) || w == nil || !w.Fleet || w.ServerID != server || w.Provider != t.provider {
+				// Ours, at the TTL of a route on one server, under an equivalent
+				// Cloudflare connection name (D3), or without fleet receipt
+				// metadata yet: update TTL in place (on RRSet providers) or
+				// update receipt metadata in place without delete+create (H3, C5).
 				base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)
 				base.Record.ID = x.ID
 				steps = append(steps, step(r, resource.ActionUpdate, base))
@@ -739,7 +765,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			continue
 		}
 		if i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return w.State == store.CloudflareWithdrawn && p.sameRecordScope(ctx, w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
+			return w.State == store.CloudflareWithdrawn && w.Provider == t.provider && p.sameRecordScope(ctx, w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
 		}); i >= 0 {
 			keep[written[i].ID] = true
 			continue

@@ -6,9 +6,11 @@
 // also holds example.com, publishes a real domain through Hetzner DNS (verifying
 // the Hetzner write at the stand-in), and cleans up afterward (M7).
 
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+
 import type { Flow } from "./flows.ts";
-import { ownServerPath } from "./own-server.ts";
-import { atWidth, onTop } from "./sheets.ts";
+import { atWidth, LONG_HOSTNAME, onTop } from "./sheets.ts";
 
 function fail(message: string): never {
   throw new Error(message);
@@ -21,7 +23,7 @@ const CF_TOKEN = "e2e-cloudflare-token";
 export const flow: Flow = {
   // Runs after Cloudflare DNS providers and publish-domain-flow.
   order: 99.8,
-  run: async (page, { origin, step, shoot }) => {
+  run: async (page, { bin, data, origin, step, shoot }) => {
     const hzBase = process.env["DOCKWELL_TEST_HETZNER"];
     if (!hzBase) {
       step("Hetzner DNS: there's no stand-in for Hetzner here, so skipping");
@@ -103,18 +105,28 @@ export const flow: Flow = {
     // Verify section-level Connect DNS entry remains available for a second connection (L1).
     await section.getByRole("button", { name: "Connect DNS" }).waitFor();
 
-    // Give the e2e server a public address so Hetzner DNS can plan a direct A record.
-    const serverPath = await ownServerPath(page, origin);
-    await page.goto(`${origin}${serverPath}`);
-    const network = page.getByRole("region", { name: "Network" });
-    await network
-      .getByRole("button", { name: /^(Set|Change)$/ })
-      .first()
-      .click();
-    const addrDialog = page.getByRole("dialog");
-    await addrDialog.getByLabel("Public address").fill("203.0.113.10");
-    await addrDialog.getByRole("button", { name: "Set address" }).click();
-    await addrDialog.waitFor({ state: "hidden" });
+    // Set and clear the e2e server's public address via the CLI (like
+    // domains-reach-flow.ts) instead of opening the Server Overview page, which
+    // would trigger GetServerDiskUse and leave a warm 60 s disk-usage cache
+    // stale for row-verbs-flow.ts's newly pulled images.
+    const cli = (...args: string[]) =>
+      execFileSync(bin, [...args, "--data-dir", data], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          USER: "mira",
+          DOCKWELL_URL: "",
+          DOCKWELL_TOKEN: "",
+          XDG_CONFIG_HOME: join(data, "cli-hetzner-dns"),
+        },
+      });
+    cli("login", "--local");
+    const serversResp = (await (await page.request.get(`${origin}/v1/servers`)).json()) as {
+      servers?: { id: string; name: string }[];
+    };
+    const server = serversResp.servers?.find((s) => s.name === LONG_HOSTNAME) ?? serversResp.servers?.[0];
+    if (!server) fail("Hetzner DNS flow needs the control server");
+    cli("servers", "set-public-address", server.id, "--address", "203.0.113.10", "--yes");
 
     try {
       step("Hetzner DNS: two providers holding example.com ask which one to use, then plan a real record at Hetzner");
@@ -176,17 +188,7 @@ export const flow: Flow = {
         });
       }
     } finally {
-      await page.goto(`${origin}${serverPath}`);
-      const net = page.getByRole("region", { name: "Network" });
-      const changeBtn = net.getByRole("button", { name: "Change" }).first();
-      if ((await changeBtn.count()) > 0) {
-        await changeBtn.click();
-        const clearBtn = page.getByRole("dialog").getByRole("button", { name: "Clear" });
-        if ((await clearBtn.count()) > 0) {
-          await clearBtn.click();
-          await page.getByRole("dialog").waitFor({ state: "hidden" });
-        }
-      }
+      cli("servers", "set-public-address", server.id, "--address", "", "--yes");
     }
 
     step("Hetzner DNS: remove Hetzner DNS cleanly");

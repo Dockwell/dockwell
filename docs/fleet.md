@@ -131,6 +131,12 @@ Once a second server is on the private network, a domain's row offers **Serve fr
 - **Traffic path** shows the records, the servers with their health and share of requests, and the replicas, including any replica still on the old way of reaching it and what stops it moving over.
 - If the control server goes away, every server keeps serving with what it had.
 
+### Moving a live domain between DNS providers
+
+Dockwell does not move a live fleet domain between different DNS providers (such as Cloudflare to Hetzner DNS, or between separate Hetzner DNS zones) yet, and refuses the change at plan time. Confirming a destination record through a provider's API does not prove public DNS resolvers follow that provider yet; removing the old provider's records before the zone's public delegation moves can leave the domain with no answer.
+
+Routes with no live records yet (new or held) can still choose or switch their DNS provider, and changing between two Cloudflare connections for the same Cloudflare zone ID keeps the existing records in place. Live provider cutovers that follow public DNS delegation are tracked in [issue #1156](https://github.com/Dockwell/dockwell/issues/1156).
+
 What changes on a server that takes part:
 
 - The agent gives each fleet service a stable address from a reserved range, adds it inside the replica's network as a `/32`, and installs a host route and a neighbor entry for it, in a routing table of its own. Its nftables rules mark only traffic to those addresses from the reviewed WireGuard tunnels and from Caddy, and admit nothing else to them.
@@ -264,6 +270,7 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
 - DNS providers other than Cloudflare and Hetzner for fleet domains.
+- Moving a live fleet domain between DNS providers (tracked in [issue #1156](https://github.com/Dockwell/dockwell/issues/1156)).
 - Automatic database failover.
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.

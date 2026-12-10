@@ -590,8 +590,8 @@ func New(cfg Config) (*Server, error) {
 					return err
 				}
 				res := dnsproviders.Check(ctx, api, zones)
-				dnsProvs.DrainProbeCleanups(ctx, provision.Hetzner, api, res.Found)
-				dnsProvs.QueueProbeCleanups(provision.Hetzner, res.PendingCleanups)
+				dnsProvs.DrainProbeCleanups(ctx, "", provision.Hetzner, api, res.Found)
+				dnsProvs.QueueProbeCleanups("", provision.Hetzner, res.PendingCleanups)
 				if res.State != dnsproviders.Writes {
 					return fmt.Errorf("the replacement Hetzner token couldn't write to the DNS zones reusing this connection (%s): %s", strings.Join(zones, ", "), res.Detail)
 				}

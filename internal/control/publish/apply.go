@@ -432,13 +432,18 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	if mine && old.Type == want.Type && sameCanonicalValue(want.Type, old.Content, want.Content) && old.Proxied == want.Proxied && (!hetzner || old.Comment == want.Comment) {
 		ttlNeedsChange := !want.Proxied && want.TTL > 0 && old.TTL != want.TTL
 		if !ttlNeedsChange {
-			return "", p.DB.Update(ctx, func(tx *store.Tx) error {
+			if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 				return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
 					ID: old.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: old.Name, Type: old.Type, Content: old.Content,
 					Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced,
 					TakenOnAt: existingRow.TakenOnAt, CreatedAt: p.now(), Fleet: fleet, ServerID: s.Record.Server,
 				})
-			})
+			}); err != nil {
+				return "", err
+			}
+			// Metadata-only receipt update makes zero provider DNS writes, so
+			// emit no provider-write Activity event (D4).
+			return "", letGo{}
 		}
 		if ttlUp, ok := t.dns.(dnsproviders.TTLUpdater); ok {
 			got, err := ttlUp.ChangeTTL(ctx, t.zone, old, want.TTL)

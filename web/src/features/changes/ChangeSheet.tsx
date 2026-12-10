@@ -1655,6 +1655,19 @@ function PlanBody({
         {buildSetting === "build-registry" ? <Trans>Set build registry</Trans> : <Trans>Choose build server</Trans>}
       </RouterButtonLink>
     ) : undefined;
+  const dnsMoveFix =
+    reason === "dns_provider_move_unsupported" ? (
+      <ButtonLink
+        href="https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers"
+        target="_blank"
+        rel="noreferrer"
+        icon="external"
+        variant="secondary"
+        size="sm"
+      >
+        <Trans>Read why</Trans>
+      </ButtonLink>
+    ) : undefined;
   const refusalFix = failure ? opening.fixRefusal?.(failure, onLeave) : undefined;
   if (phase === "planning") {
     const planningLabel = opening.kind === "plan" ? opening.planningLabel : undefined;
@@ -1689,7 +1702,7 @@ function PlanBody({
   if (phase === "unplanned") {
     return (
       <div className="plan-body">
-        <Callout tone="critical" actions={refusalFix?.action ?? buildFix}>
+        <Callout tone="critical" actions={refusalFix?.action ?? buildFix ?? dnsMoveFix}>
           {/* What the form that opened this says of it, as a stale plan, which only the form can put right. */}
           {refusalFix?.message ?? opening.fix?.(reason) ?? <MachineWords>{sentence(failure)}</MachineWords>}
         </Callout>

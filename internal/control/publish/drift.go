@@ -378,6 +378,10 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 			}
 		}
 	}
+	// C9: Drain any queued temporary probe cleanups by pinned connection name
+	// and zone independently of managed record inventory so newly connected or
+	// custom-named providers with zero receipts still clean up stranded probes.
+	p.drainPendingProbeCleanups(ctx, provider, isThrottled)
 	// What it read is every provider a row names, and the one asked for, which may
 	// keep nothing yet. Only providers with no errors and no skipped reads advance
 	// their readAt timestamp (C6).
@@ -529,6 +533,51 @@ func (p *Publisher) markRules(ctx context.Context, tunnel string, held []store.C
 	})
 }
 
+func (p *Publisher) drainPendingProbeCleanups(ctx context.Context, provider string, isThrottled func(string) bool) {
+	if p.Providers == nil {
+		return
+	}
+	pending := p.Providers.PendingProbeCleanups()
+	if len(pending) == 0 {
+		return
+	}
+	saved, err := p.Providers.All(ctx)
+	if err != nil {
+		return
+	}
+	for i := range saved {
+		s := saved[i]
+		if provider != "" && s.Name != provider {
+			continue
+		}
+		if isThrottled(s.Name) {
+			continue
+		}
+		kind := s.Spec.GetProvider()
+		if !slices.ContainsFunc(pending, func(it dnsproviders.PendingProbeCleanup) bool {
+			if it.Provider != "" {
+				return it.Provider == s.Name
+			}
+			return it.ProviderKind == "" || it.ProviderKind == kind
+		}) {
+			continue
+		}
+		tok, err := p.Providers.TokenFor(ctx, s)
+		if err != nil {
+			continue
+		}
+		api, err := p.Providers.APIFor(kind, tok)
+		if err != nil {
+			continue
+		}
+		zones, err := api.Zones(ctx)
+		if err != nil {
+			continue
+		}
+		p.Providers.DrainProbeCleanups(ctx, s.Name, kind, api, zones)
+	}
+}
+
 func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord) error {
 	first := &held[0]
 	t, err := p.target(ctx, first.Provider, first.Name)
@@ -537,11 +586,6 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 	}
 	if err != nil {
 		return err
-	}
-	// Drain any queued temporary probe cleanups for this saved provider in the
-	// background when drift runs (C9).
-	if len(p.Providers.PendingProbeCleanups()) > 0 {
-		p.Providers.DrainProbeCleanups(ctx, first.Provider, t.dns, []dnsproviders.Zone{t.zone})
 	}
 	var there []dnsproviders.Record
 	var liveAll []dnsproviders.Record
@@ -583,14 +627,19 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 // (changed, not gone) from a missing record (C4).
 func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, liveAll []dnsproviders.Record, unreadable bool, providerKind string) error {
 	now := p.now()
-	type goneRecord struct {
+	type driftEvent struct {
+		letGo bool
 		route string
 		t     told
 	}
-	var gone []goneRecord
+	var events []driftEvent
 	defer func() {
-		for i := range gone {
-			p.note(ctx, ActionGone, gone[i].route, gone[i].t)
+		for i := range events {
+			if events[i].letGo {
+				p.note(ctx, ActionLetGo, events[i].route, events[i].t)
+			} else {
+				p.note(ctx, ActionGone, events[i].route, events[i].t)
+			}
 		}
 	}()
 	hetzner := providerKind == dnsprovider.Hetzner
@@ -607,7 +656,7 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 		return false
 	}
 	return p.DB.Update(ctx, func(tx *store.Tx) error {
-		gone = nil
+		events = nil
 		for i := range held {
 			r := &held[i]
 			state := store.CloudflarePublished
@@ -627,7 +676,11 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 				continue
 			}
 			if state != store.CloudflarePublished && r.State == store.CloudflarePublished {
-				gone = append(gone, goneRecord{route: r.RouteID, t: told{Provider: r.Provider, ProviderKind: providerKind, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderCreateRecord), Drift: true}})
+				events = append(events, driftEvent{
+					letGo: hetzner && state == store.CloudflareChanged,
+					route: r.RouteID,
+					t:     told{Provider: r.Provider, ProviderKind: providerKind, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderCreateRecord), Drift: true},
+				})
 			}
 			if err := tx.MarkCloudflareRecord(ctx, r.ID, state, now); err != nil {
 				return err

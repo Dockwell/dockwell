@@ -123,7 +123,7 @@ var (
 	},
 		// Who had a root shell on a server, and when (ADR 0037).
 		terminals.Actions, terminals.ShareActions, fileWrites, jailActions)
-	healthActions = []string{health.Action, publish.ActionGone, publish.ActionReplaced, publish.ActionKept}
+	healthActions = []string{health.Action, publish.ActionGone, publish.ActionReplaced, publish.ActionKept, publish.ActionLetGo}
 	// What a change wrote at Cloudflare is on its record, beside its steps (ADR 0104),
 	// and a CI status delivery failure is on the timeline alongside it (ADR 0111).
 	// Every ingress reaching an app's replicas by their fleet addresses alone is a change

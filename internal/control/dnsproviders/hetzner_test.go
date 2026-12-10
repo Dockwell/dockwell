@@ -3,6 +3,7 @@
 package dnsproviders_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -485,12 +487,17 @@ func TestHetznerProbeCleanupRetryAndWording(t *testing.T) {
 	// Once rate limit clears, DrainProbeCleanups deletes ONLY our probe value.
 	fake.TooMany = nil
 	provs := &dnsproviders.Providers{}
-	provs.QueueProbeCleanups("hetzner", res.PendingCleanups)
+	provs.QueueProbeCleanups("team-hz", "hetzner", res.PendingCleanups)
 	zones, err := client.Zones(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	provs.DrainProbeCleanups(t.Context(), "hetzner", client, zones)
+	// C9: A different connection of the same kind must NOT drain team-hz's queued probe.
+	provs.DrainProbeCleanups(t.Context(), "other-hz", "hetzner", client, zones)
+	if left := provs.PendingProbeCleanups(); len(left) != 1 {
+		t.Fatalf("other connection drained team-hz's probe! left = %+v", left)
+	}
+	provs.DrainProbeCleanups(t.Context(), "team-hz", "hetzner", client, zones)
 	if left := provs.PendingProbeCleanups(); len(left) != 0 {
 		t.Fatalf("pending cleanups still queued after drain: %+v", left)
 	}
@@ -728,16 +735,16 @@ func TestProbeCleanupQueueMergesConcurrentlyAndRetainsAmbiguousAdd(t *testing.T)
 	// Part 2: Enqueueing item B while DrainProbeCleanups is mid-flight on item A
 	// must never drop item B when the drain completes.
 	provs := &dnsproviders.Providers{}
-	provs.QueueProbeCleanups("hetzner", []dnsproviders.PendingProbeCleanup{
+	provs.QueueProbeCleanups("team-hz", "hetzner", []dnsproviders.PendingProbeCleanup{
 		{Zone: z, Name: "_dockwell-check-probe-a.example.com", Value: "val-a"},
 	})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		provs.DrainProbeCleanups(t.Context(), "hetzner", client, []dnsproviders.Zone{z})
+		provs.DrainProbeCleanups(t.Context(), "team-hz", "hetzner", client, []dnsproviders.Zone{z})
 	}()
 	<-started
-	provs.QueueProbeCleanups("hetzner", []dnsproviders.PendingProbeCleanup{
+	provs.QueueProbeCleanups("team-hz", "hetzner", []dnsproviders.PendingProbeCleanup{
 		{Zone: z, Name: "_dockwell-check-probe-b.example.com", Value: "val-b"},
 	})
 	close(release)
@@ -746,5 +753,71 @@ func TestProbeCleanupQueueMergesConcurrentlyAndRetainsAmbiguousAdd(t *testing.T)
 	left := provs.PendingProbeCleanups()
 	if len(left) != 1 || left[0].Value != "val-b" {
 		t.Fatalf("concurrent enqueue lost during drain: left = %+v, want [val-b]", left)
+	}
+}
+
+// D10: Waiting for the per-RRSet lock respects context cancellation so a slow
+// RRSet mutation cannot block a keeper withdrawal past its timeout.
+func TestHetznerRRSetLockRespectsContextCancellation(t *testing.T) {
+	t.Parallel()
+	fake := hztest.New("tok-d10", "example.com")
+	var blockAdd atomic.Bool
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if blockAdd.Load() && r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/rrsets/app/A/actions/add_records") {
+			close(started)
+			<-release
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	client := &dnsproviders.Hetzner{Token: "tok-d10", Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+	zones, err := client.Zones(t.Context())
+	if err != nil || len(zones) != 1 {
+		t.Fatalf("Zones = %+v, %v", zones, err)
+	}
+	z := zones[0]
+	existing, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "app.example.com", Content: "203.0.113.10", TTL: 60, Comment: "dockwell ins_1 rte_d10",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a slow CreateRecord on the same (zone, app, A) RRSet.
+	blockAdd.Store(true)
+	addDone := make(chan error, 1)
+	go func() {
+		_, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+			Type: "A", Name: "app.example.com", Content: "198.51.100.20", TTL: 60, Comment: "dockwell ins_1 rte_d10",
+		})
+		addDone <- err
+	}()
+	<-started
+
+	// Delete with a short deadline MUST abort promptly with DeadlineExceeded
+	// instead of blocking until the slow add finishes.
+	shortCtx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	err = client.Delete(shortCtx, z, existing.ID)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		close(release)
+		if addErr := <-addDone; addErr != nil {
+			t.Logf("slow CreateRecord: %v", addErr)
+		}
+		t.Fatalf("Delete while RRSet lock held = %v, want context.DeadlineExceeded", err)
+	}
+
+	// Unblock the slow add and verify the RRSet lock is released cleanly so
+	// subsequent operations succeed.
+	blockAdd.Store(false)
+	close(release)
+	if err := <-addDone; err != nil {
+		t.Fatalf("slow CreateRecord after release = %v", err)
+	}
+	if err := client.Delete(t.Context(), z, existing.ID); err != nil {
+		t.Fatalf("Delete after RRSet lock released = %v", err)
 	}
 }

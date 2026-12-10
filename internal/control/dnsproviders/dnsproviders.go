@@ -146,36 +146,42 @@ const (
 // finish during Check (or whose add outcome was ambiguous) and is retained in a
 // bounded in-memory queue for automatic retry (ADR 0136, C9).
 type PendingProbeCleanup struct {
-	Provider  string
-	Zone      Zone
-	ID        string
-	Name      string
-	Value     string
-	RetryAt   time.Time
-	CreatedAt time.Time
-	Attempts  int
+	// Provider is the pinned dns.provider connection name, or empty for an
+	// unsaved pre-connect token check (C9).
+	Provider     string
+	ProviderKind string
+	Zone         Zone
+	ID           string
+	Name         string
+	Value        string
+	RetryAt      time.Time
+	CreatedAt    time.Time
+	Attempts     int
 }
 
 type probeCleanupKey struct {
-	provider string
-	zoneID   string
-	name     string
-	value    string
+	provider     string
+	providerKind string
+	zoneID       string
+	name         string
+	value        string
 }
 
 func probeKeyOf(it PendingProbeCleanup) probeCleanupKey {
 	return probeCleanupKey{
-		provider: it.Provider,
-		zoneID:   it.Zone.ID,
-		name:     strings.ToLower(it.Name),
-		value:    it.Value,
+		provider:     it.Provider,
+		providerKind: it.ProviderKind,
+		zoneID:       it.Zone.ID,
+		name:         strings.ToLower(it.Name),
+		value:        it.Value,
 	}
 }
 
 // QueueProbeCleanups retains any temporary probe records whose immediate cleanup
 // failed or whose add outcome was ambiguous so Dockwell retries removing those
-// exact values automatically (C9).
-func (p *Providers) QueueProbeCleanups(provider string, items []PendingProbeCleanup) {
+// exact values automatically (C9). connName is the saved dns.provider name (or
+// empty for an unsaved pre-connect token check); kind is the provider kind.
+func (p *Providers) QueueProbeCleanups(connName, kind string, items []PendingProbeCleanup) {
 	if p == nil || len(items) == 0 {
 		return
 	}
@@ -184,7 +190,8 @@ func (p *Providers) QueueProbeCleanups(provider string, items []PendingProbeClea
 	defer p.cleanupMu.Unlock()
 	for i := range items {
 		it := items[i]
-		it.Provider = provider
+		it.Provider = connName
+		it.ProviderKind = kind
 		if it.CreatedAt.IsZero() {
 			it.CreatedAt = now
 		}
@@ -213,10 +220,11 @@ func (p *Providers) PendingProbeCleanups() []PendingProbeCleanup {
 }
 
 // DrainProbeCleanups retries cleaning up any queued temporary probe records for
-// provider whose zone matches one of found, deleting only records matching the
-// exact generated probe value. Queue results are merged atomically so items
-// enqueued concurrently while a drain is in flight are never lost (C9).
-func (p *Providers) DrainProbeCleanups(ctx context.Context, provider string, api API, found []Zone) {
+// connName (and provider kind for unsaved pre-connect checks) whose pinned zone
+// matches one of found, deleting only records matching the exact generated probe
+// value. Queue results are merged atomically so items enqueued concurrently
+// while a drain is in flight are never lost (C9).
+func (p *Providers) DrainProbeCleanups(ctx context.Context, connName, kind string, api API, found []Zone) {
 	if p == nil || api == nil {
 		return
 	}
@@ -240,11 +248,18 @@ func (p *Providers) DrainProbeCleanups(ctx context.Context, provider string, api
 	results := map[probeCleanupKey]drainResult{}
 	for i := range items {
 		it := items[i]
-		if it.Provider != "" && provider != "" && it.Provider != provider {
+		if it.Provider != "" {
+			if connName == "" || it.Provider != connName {
+				continue
+			}
+		} else if it.ProviderKind != "" && kind != "" && it.ProviderKind != kind {
 			continue
 		}
-		zone, ok := byID[it.Zone.ID]
-		if !ok {
+		var zone Zone
+		var ok bool
+		if it.Zone.ID != "" {
+			zone, ok = byID[it.Zone.ID]
+		} else {
 			zone, ok = byName[it.Zone.Name]
 		}
 		if !ok {

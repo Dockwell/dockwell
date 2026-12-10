@@ -464,3 +464,68 @@ func TestNoFleetRouteAsksNothingOfIPv6(t *testing.T) {
 		t.Errorf("with no IPv6 to look at, IPv6 was asked %d times, unchecked %v", asked, s.records.IPv6Unchecked())
 	}
 }
+
+type blockingWithdrawRecorder struct {
+	Recorder
+	blockID string
+	blocked chan struct{}
+}
+
+func (b *blockingWithdrawRecorder) Withdraw(ctx context.Context, id string) error {
+	if id == b.blockID {
+		select {
+		case b.blocked <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return b.Recorder.Withdraw(ctx, id)
+}
+
+// D10: A stalled DNS provider call on one route times out under AttemptTimeout
+// so the keeper moves on to reconcile other routes and retries the stalled
+// route on a later tick.
+func TestKeeperBoundsStalledAttemptAndMovesOnToNextRoute(t *testing.T) {
+	s := newRecordStand(t, store.SQLite)
+	s.routes = append(s.routes, Route{
+		ID: "rte_2", Environment: "env_a", Name: "other", Domain: "other.example.com", Ingress: []string{"srv_1", "srv_2"},
+	})
+	s.put(t, "rte_1", "app.example.com", "A", map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"}, store.CloudflarePublished)
+	s.put(t, "rte_2", "other.example.com", "A", map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"}, store.CloudflarePublished)
+
+	var rte1ID string
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsOf(t.Context(), "rte_1")
+		for _, r := range rows {
+			if r.ServerID == "srv_1" {
+				rte1ID = r.ID
+			}
+		}
+		return err
+	})
+	if rte1ID == "" {
+		t.Fatal("missing rte_1 srv_1 receipt")
+	}
+
+	blocker := &blockingWithdrawRecorder{Recorder: s.records.Recorder, blockID: rte1ID, blocked: make(chan struct{}, 1)}
+	s.records.Recorder = blocker
+	s.records.AttemptTimeout = 50 * time.Millisecond
+
+	s.set("srv_1", false)
+	s.look(t, badLooks)
+
+	// rte_1 stalled and timed out, yet rte_2 was STILL reconciled in the same tick!
+	got2 := s.states(t, "rte_2")
+	if got2["192.0.2.1"] != store.CloudflareWithdrawn {
+		t.Fatalf("second route was blocked behind stalled first route: rte_2 states = %v, want srv_1 withdrawn", got2)
+	}
+	// Once the stall clears and retry backoff elapses, rte_1 retries and succeeds.
+	blocker.blockID = ""
+	s.now = s.now.Add(2 * time.Minute)
+	s.look(t, 1)
+	got1 := s.states(t, "rte_1")
+	if got1["192.0.2.1"] != store.CloudflareWithdrawn {
+		t.Fatalf("first route did not recover on retry: rte_1 states = %v, want srv_1 withdrawn", got1)
+	}
+}

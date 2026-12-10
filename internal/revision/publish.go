@@ -149,7 +149,7 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 		return provided, nil
 	}
 	steps, err := e.publisher.Plan(ctx, changeID, routes, providers)
-	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrInvalid) {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrLiveProviderMove) {
 		// What stops publishing stops the plan, in its own words.
 		return nil, fault.New(ErrInvalid, "%w", err)
 	}

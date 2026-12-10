@@ -54,7 +54,7 @@ var (
 )
 
 type rrsetLock struct {
-	mu   sync.Mutex
+	sem  chan struct{}
 	refs int
 }
 
@@ -64,27 +64,42 @@ var hetznerRRLocks = struct {
 }{locks: map[string]*rrsetLock{}}
 
 // lockRRSet serializes Dockwell operations targeting the same Hetzner RRSet
-// across client instances in this process (C2).
-func (h *Hetzner) lockRRSet(zoneID, rrName, rrType string) func() {
+// across client instances in this process (C2) while respecting ctx
+// cancellation so a slow mutation cannot stall the fleet keeper past its
+// withdrawal budget (D10).
+func (h *Hetzner) lockRRSet(ctx context.Context, zoneID, rrName, rrType string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	key := h.baseURL() + "\x00" + zoneID + "\x00" + strings.ToLower(rrName) + "\x00" + strings.ToUpper(rrType)
 	hetznerRRLocks.mu.Lock()
 	l := hetznerRRLocks.locks[key]
 	if l == nil {
-		l = &rrsetLock{}
+		l = &rrsetLock{sem: make(chan struct{}, 1)}
 		hetznerRRLocks.locks[key] = l
 	}
 	l.refs++
 	hetznerRRLocks.mu.Unlock()
 
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
+	select {
+	case l.sem <- struct{}{}:
+		return func() {
+			<-l.sem
+			hetznerRRLocks.mu.Lock()
+			l.refs--
+			if l.refs == 0 {
+				delete(hetznerRRLocks.locks, key)
+			}
+			hetznerRRLocks.mu.Unlock()
+		}, nil
+	case <-ctx.Done():
 		hetznerRRLocks.mu.Lock()
 		l.refs--
 		if l.refs == 0 {
 			delete(hetznerRRLocks.locks, key)
 		}
 		hetznerRRLocks.mu.Unlock()
+		return nil, ctx.Err()
 	}
 }
 
@@ -396,7 +411,10 @@ func (h *Hetzner) AppendTXT(ctx context.Context, zone Zone, name, value string) 
 	clean := normalizeHetznerContent("TXT", value)
 	wireVal := formatHetznerValue("TXT", clean)
 
-	unlock := h.lockRRSet(zone.ID, rrName, "TXT")
+	unlock, err := h.lockRRSet(ctx, zone.ID, rrName, "TXT")
+	if err != nil {
+		return "", err
+	}
 	defer unlock()
 
 	existing, getErr := h.getRRSet(ctx, zone, rrName, "TXT")
@@ -545,7 +563,10 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 	wireVal := formatHetznerValue(rrType, clean)
 	wantTTL := effectiveHetznerTTL(r.TTL)
 
-	unlock := h.lockRRSet(zone.ID, rrName, rrType)
+	unlock, err := h.lockRRSet(ctx, zone.ID, rrName, rrType)
+	if err != nil {
+		return Record{}, err
+	}
 	defer unlock()
 
 	existing, getErr := h.getRRSet(ctx, zone, rrName, rrType)
@@ -656,7 +677,10 @@ func (h *Hetzner) ChangeTTL(ctx context.Context, zone Zone, r Record, ttl int) (
 	rrType := strings.ToUpper(strings.TrimSpace(r.Type))
 	rrName := hetznerRRName(zone.Name, r.Name)
 	wantTTL := effectiveHetznerTTL(ttl)
-	unlock := h.lockRRSet(zone.ID, rrName, rrType)
+	unlock, err := h.lockRRSet(ctx, zone.ID, rrName, rrType)
+	if err != nil {
+		return Record{}, err
+	}
 	defer unlock()
 	if err := h.changeRRSetTTL(ctx, zone, rrName, rrType, wantTTL); err != nil {
 		return Record{}, err
@@ -719,7 +743,10 @@ func (h *Hetzner) deleteRecord(ctx context.Context, zone Zone, id string, keepOn
 	if !ok || (zone.ID != "" && key.zoneID != zone.ID) {
 		return ErrNotARecordID
 	}
-	unlock := h.lockRRSet(zone.ID, key.rrName, key.rrType)
+	unlock, err := h.lockRRSet(ctx, zone.ID, key.rrName, key.rrType)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 
 	rrset, err := h.getRRSet(ctx, zone, key.rrName, key.rrType)

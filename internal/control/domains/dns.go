@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -174,11 +175,15 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 		return nil, authapi.Invalid(err)
 	}
 	r := dnsproviders.Check(ctx, api, clean)
-	// H9: Drain any previously queued probe cleanups for this provider/zones now
-	// that we have a live API handle, and queue any new probe cleanup failures
-	// for automatic retry.
-	h.DNS.DrainProbeCleanups(ctx, provider, api, r.Found)
-	h.DNS.QueueProbeCleanups(provider, r.PendingCleanups)
+	// H9 + C9: Drain any previously queued probe cleanups for this pinned
+	// connection and zones now that we have a live API handle, and queue any
+	// new probe cleanup failures for automatic retry.
+	connName := saved.Name
+	if connName == "" {
+		connName = strings.TrimSpace(req.Msg.GetName())
+	}
+	h.DNS.DrainProbeCleanups(ctx, connName, provider, api, r.Found)
+	h.DNS.QueueProbeCleanups(connName, provider, r.PendingCleanups)
 	// A saved provider's token, used again, is on Activity: who, which, and where it
 	// wrote. One as typed isn't saved anywhere yet, as a form's test of storage isn't.
 	if usingSaved {

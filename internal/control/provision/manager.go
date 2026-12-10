@@ -164,14 +164,105 @@ func (m *Manager) propose(ctx context.Context, by revision.By, summary string, e
 // CheckProjectCommit revalidates linked Hetzner DNS dependencies right before
 // committing a reviewed cloud.project rotation or disconnect so a stale plan
 // can never commit an inadequate token or strand a linked DNS provider (C11).
-func (m *Manager) CheckProjectCommit(ctx context.Context, _ resource.Ref, s *spec.CloudProject) error {
+// It snapshots all dns.provider IDs and revisions before network I/O and
+// returns a verifier that runs inside the revision store write transaction,
+// failing with revision.ErrStale if any DNS provider changed concurrently (D7).
+func (m *Manager) CheckProjectCommit(ctx context.Context, _ resource.Ref, s *spec.CloudProject) (func(*store.Tx) error, error) {
 	if s == nil {
-		return m.checkDNSNotUsingCloudToken(ctx)
+		snap, err := m.snapshotDNSProviders(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.checkDNSNotUsingCloudToken(ctx); err != nil {
+			return nil, err
+		}
+		return m.verifyDNSSnapshot(ctx, snap), nil
 	}
 	if s.GetProvider() != Hetzner {
+		return nil, nil
+	}
+	snap, zones, err := m.snapshotLinkedDNSZones(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(zones) > 0 && m.CheckDNS != nil {
+		if err := m.CheckDNS(ctx, s.GetApiToken(), zones); err != nil {
+			return nil, fault.New(revision.ErrInvalid, "%w", err)
+		}
+	}
+	return m.verifyDNSSnapshot(ctx, snap), nil
+}
+
+type dnsDepSnapshot map[string]int
+
+func (m *Manager) snapshotDNSProviders(ctx context.Context) (dnsDepSnapshot, error) {
+	snap := dnsDepSnapshot{}
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			snap[rows[i].ID] = rows[i].Revision
+		}
+		return nil
+	})
+	return snap, err
+}
+
+func (m *Manager) snapshotLinkedDNSZones(ctx context.Context) (dnsDepSnapshot, []string, error) {
+	snap := dnsDepSnapshot{}
+	var zones []string
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			r := &rows[i]
+			snap[r.ID] = r.Revision
+			if len(r.Spec) == 0 {
+				continue
+			}
+			raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			p, ok := raw.(*spec.DnsProvider)
+			if ok && p.GetProvider() == Hetzner && p.GetUseCloudProject() {
+				for _, z := range p.GetZones() {
+					if !slices.Contains(zones, z) {
+						zones = append(zones, z)
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(zones)
+	return snap, zones, nil
+}
+
+func (m *Manager) verifyDNSSnapshot(ctx context.Context, snap dnsDepSnapshot) func(*store.Tx) error {
+	return func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		if len(rows) != len(snap) {
+			return fault.New(revision.ErrStale, "DNS providers changed while checking this Hetzner Cloud change. Plan it again")
+		}
+		for i := range rows {
+			rev, ok := snap[rows[i].ID]
+			if !ok || rev != rows[i].Revision {
+				return fault.New(revision.ErrStale, "DNS providers changed while checking this Hetzner Cloud change. Plan it again")
+			}
+		}
 		return nil
 	}
-	return m.checkDNSZonesWithCloudToken(ctx, s.GetApiToken())
 }
 
 func (m *Manager) checkDNSNotUsingCloudToken(ctx context.Context) error {

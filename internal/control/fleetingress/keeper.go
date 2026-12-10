@@ -1473,8 +1473,7 @@ func ReadRoutes(ctx context.Context, db *store.DB, dec Decoder) ([]Route, error)
 			}
 			route := Route{
 				ID: r.ID, Environment: r.Scope, Name: r.Name, Domain: rt.GetDomain(), Path: rt.GetPath(),
-				Provider: rt.GetPublish().GetProvider(),
-				Service:  rt.GetService(), Port: rt.GetPort(), Sticky: rt.GetFleet().GetSticky(), Slot: rt.GetFleet().GetAddressSlot(), Ingress: placed,
+				Service: rt.GetService(), Port: rt.GetPort(), Sticky: rt.GetFleet().GetSticky(), Slot: rt.GetFleet().GetAddressSlot(), Ingress: placed,
 				Protected: rt.GetFleet().GetAddressSlot() != 0,
 			}
 			if svc, err := tx.GetResource(ctx, "service", r.Scope, rt.GetService()); err == nil && svc.Spec != nil {

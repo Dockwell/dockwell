@@ -99,7 +99,7 @@ import {
   FleetProviderPickerSheet,
   FleetServingError,
   FleetServingRow,
-  tiedFleetProviders,
+  resolveFleetProviderCandidates,
   useFleetPaths,
 } from "./FleetServing";
 import { domainPlacement } from "./fleetLive";
@@ -232,7 +232,14 @@ export function DomainsPage({
   // A fleet domain's traffic path, by its name (ADR 0120).
   const [traffic, setTraffic] = useState<string>();
   // When two connected providers hold the same zone on "Serve from every server" (M2).
-  const [fleetProviderPick, setFleetProviderPick] = useState<{ domain: string; providers: DnsProviderInfo[] }>();
+  const [fleetProviderPick, setFleetProviderPick] = useState<{
+    domain: string;
+    scope: string;
+    providers: DnsProviderInfo[];
+    error?: unknown;
+  }>();
+  const [fleetProviderChecking, setFleetProviderChecking] = useState(false);
+  const fleetPickSeq = useRef(0);
   const transport = useTransport();
   const domainClient = useMemo(() => createClient(DomainService, transport), [transport]);
   // A name made in Cloudflare that an admin takes on, or moves, from its row.
@@ -432,23 +439,25 @@ export function DomainsPage({
                   Boolean(routePublish?.provider) ||
                   routePublish?.way === RouteWay.FRONT;
                 if (on && !fixedIntent) {
-                  const projectId = places.place(scope)?.scope ?? "";
-                  const openWithCandidates = (list: readonly DnsProviderInfo[]) => {
-                    const tied = tiedFleetProviders(list, row.domain.name, projectId || undefined);
-                    if (tied.length > 1) {
-                      setFleetProviderPick({ domain: row.domain.name, providers: tied });
-                      return;
-                    }
-                    openPlan();
-                  };
-                  if (projectId) {
-                    void domainClient
-                      .listDnsProviders({ projectId })
-                      .then((res) => openWithCandidates(res.providers))
-                      .catch(() => openWithCandidates(providers));
-                    return;
-                  }
-                  openWithCandidates(providers);
+                  const seq = ++fleetPickSeq.current;
+                  setFleetProviderChecking(true);
+                  const knownProjectId = places.place(scope)?.scope ?? "";
+                  void resolveFleetProviderCandidates(transport, row.domain.name, scope, knownProjectId)
+                    .then((tied) => {
+                      if (fleetPickSeq.current !== seq) return;
+                      setFleetProviderChecking(false);
+                      if (tied.length > 1) {
+                        setFleetProviderPick({ domain: row.domain.name, scope, providers: tied });
+                        return;
+                      }
+                      setFleetProviderPick(undefined);
+                      openPlan();
+                    })
+                    .catch((err: unknown) => {
+                      if (fleetPickSeq.current !== seq) return;
+                      setFleetProviderChecking(false);
+                      setFleetProviderPick({ domain: row.domain.name, scope, providers: [], error: err });
+                    });
                   return;
                 }
                 openPlan();
@@ -787,6 +796,8 @@ export function DomainsPage({
               <FleetProviderPickerSheet
                 domain={fleetProviderPick.domain}
                 providers={fleetProviderPick.providers}
+                error={fleetProviderPick.error}
+                retrying={fleetProviderChecking}
                 onPick={(dnsProvider) => {
                   const domain = fleetProviderPick.domain;
                   setFleetProviderPick(undefined);
@@ -796,7 +807,37 @@ export function DomainsPage({
                     planningLabel: t`Planning ${domain} on every server`,
                   });
                 }}
-                onClose={() => setFleetProviderPick(undefined)}
+                onRetry={() => {
+                  const { domain, scope: retryScope } = fleetProviderPick;
+                  const seq = ++fleetPickSeq.current;
+                  setFleetProviderChecking(true);
+                  const knownProjectId = places.place(retryScope)?.scope ?? "";
+                  void resolveFleetProviderCandidates(transport, domain, retryScope, knownProjectId)
+                    .then((tied) => {
+                      if (fleetPickSeq.current !== seq) return;
+                      setFleetProviderChecking(false);
+                      if (tied.length > 1) {
+                        setFleetProviderPick({ domain, scope: retryScope, providers: tied });
+                        return;
+                      }
+                      setFleetProviderPick(undefined);
+                      sheet.open({
+                        kind: "plan",
+                        make: () => domainClient.planFleetDomain({ domain, fleet: true }),
+                        planningLabel: t`Planning ${domain} on every server`,
+                      });
+                    })
+                    .catch((err: unknown) => {
+                      if (fleetPickSeq.current !== seq) return;
+                      setFleetProviderChecking(false);
+                      setFleetProviderPick({ domain, scope: retryScope, providers: [], error: err });
+                    });
+                }}
+                onClose={() => {
+                  fleetPickSeq.current++;
+                  setFleetProviderChecking(false);
+                  setFleetProviderPick(undefined);
+                }}
               />
             ) : null}
           </Page>

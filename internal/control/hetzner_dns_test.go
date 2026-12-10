@@ -4,10 +4,13 @@ package control
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
@@ -354,31 +358,199 @@ func TestPlanFleetDomainAutoPickTieAndProviderCutover(t *testing.T) {
 		t.Fatalf("apply cloudflare route = %v (%s)", got.GetState(), got.GetError())
 	}
 
-	// H5 + C1: Now call PlanFleetDomain on the ALREADY-PUBLISHED route with dns_provider="hetzner".
-	// It MUST cut over to Hetzner make-before-break: plan creating the Hetzner fleet record
-	// while keeping the live Cloudflare record until Hetzner is confirmed live.
-	hzCutover, err := dom.PlanFleetDomain(adminCtx, connect.NewRequest(&dockwellv1.PlanFleetDomainRequest{
+	// Issue #1156: Calling PlanFleetDomain on an ALREADY-PUBLISHED route with a
+	// different DNS provider ("hetzner") is refused at plan time with stable
+	// reason "dns_provider_move_unsupported" and leaves the live Cloudflare
+	// record untouched.
+	_, err = dom.PlanFleetDomain(adminCtx, connect.NewRequest(&dockwellv1.PlanFleetDomainRequest{
 		Domain: "fleet.example.com", Fleet: true, DnsProvider: "hetzner",
 	}))
-	if err != nil {
-		t.Fatalf("PlanFleetDomain cutover to hetzner: %v", err)
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) || cerr.Code() != connect.CodeFailedPrecondition || cerr.Meta().Get(authapi.ReasonKey) != "dns_provider_move_unsupported" {
+		t.Fatalf("PlanFleetDomain live provider move = %v, want FailedPrecondition with reason dns_provider_move_unsupported", err)
 	}
-	var createsHZ, deletesCF bool
-	for _, st := range providerSteps(hzCutover.Msg.GetChange()) {
-		if st.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_CREATE_RECORD && st.GetProvider() == "hetzner" && st.GetProviderKind() == "hetzner" {
-			createsHZ = true
-		}
-		if st.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_DELETE_RECORD && st.GetProvider() == "cloudflare" {
-			deletesCF = true
-		}
+	if !strings.Contains(cerr.Message(), "Cloudflare") || !strings.Contains(cerr.Message(), "Hetzner") {
+		t.Fatalf("PlanFleetDomain live provider move message = %q", cerr.Message())
 	}
-	if !createsHZ || deletesCF {
-		t.Fatalf("PlanFleetDomain cutover steps = %+v, want create on hetzner and NO eager delete on cloudflare (C1 make-before-break)", providerSteps(hzCutover.Msg.GetChange()))
-	}
-	// Make-before-break: the live Cloudflare record remains published until the
-	// fleet keeper publishes and confirms Hetzner live (exercised end-to-end in
-	// internal/control/publish TestLiveFleetProviderCutoverIsMakeBeforeBreakWithResumableCleanupAndBackupRestore).
 	if cfRecs := s.cf.Records("example.com"); len(cfRecs) == 0 {
-		t.Fatalf("Cloudflare live record was eagerly deleted during make-before-break cutover!")
+		t.Fatalf("Cloudflare live record was touched during refused move!")
+	}
+}
+
+// D7: If a linked DNS provider changes while Cloud token rotation preflight
+// probes are in flight, commit verifies the pre-I/O DNS snapshot inside the
+// write transaction and fails with plan_stale (revision.ErrStale).
+func TestCloudRotationFailsStaleWhenLinkedDNSChangesDuringPreflight(t *testing.T) {
+	t.Parallel()
+	const token2 = "hz-dns-token2-s3cret-0123456789abcdefgh"
+	hz := hztest.New(hetznerDNSToken, "example.com", "extra.example.org")
+	var pauseProbe atomic.Bool
+	probeStarted := make(chan struct{})
+	probeRelease := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pauseProbe.Load() && r.Method == http.MethodPost && strings.Contains(r.URL.Path, "add_records") {
+			pauseProbe.Store(false)
+			close(probeStarted)
+			<-probeRelease
+		}
+		// Accept token2 as valid Read & Write on example.com too.
+		if r.Header.Get("Authorization") == "Bearer "+token2 {
+			r = r.Clone(r.Context())
+			r.Header.Set("Authorization", "Bearer "+hetznerDNSToken)
+		}
+		hz.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	f := startFreshFullConfig(t, store.SQLite, func(cfg *Config) {
+		cfg.HetznerDNSAPI = func(token string) dnsproviders.API {
+			return &dnsproviders.Hetzner{Token: token, Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+		}
+		cfg.HetznerAPI = func(token string) provision.Provider {
+			return fakeCloudProvider{validToken: token}
+		}
+	})
+	b := signedIn(t, f)
+	c := changeClient(b, b.origin)
+
+	applyReviewed := func(ch *dockwellv1.Change) error {
+		fp := ch.GetPlan().GetFingerprint()
+		if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+			Id: ch.GetId(), Fingerprint: fp,
+			Proof: stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, ch.GetId()+":"+fp),
+		})); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			got, err := c.GetChange(t.Context(), connect.NewRequest(&dockwellv1.GetChangeRequest{Id: ch.GetId()}))
+			if err != nil {
+				return err
+			}
+			switch got.Msg.GetChange().GetState() {
+			case dockwellv1.ChangeState_CHANGE_STATE_APPLIED:
+				return nil
+			case dockwellv1.ChangeState_CHANGE_STATE_APPLYING:
+				if time.Now().After(deadline) {
+					t.Fatalf("ApplyChange %s still applying", ch.GetSummary())
+				}
+				time.Sleep(10 * time.Millisecond)
+			default:
+				return errors.New(got.Msg.GetChange().GetError())
+			}
+		}
+	}
+
+	// Connect Hetzner Cloud and one linked Hetzner DNS provider on example.com.
+	cloudPlan, err := c.PlanHetznerProject(t.Context(), connect.NewRequest(&dockwellv1.PlanHetznerProjectRequest{ApiToken: hetznerDNSToken}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyReviewed(cloudPlan.Msg.GetChange()); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c, propose(t, c, "Use Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
+		Provider: "hetzner", Zones: []string{"example.com"}, UseCloudProject: true, EveryProject: true,
+	})))
+
+	// Plan a Cloud token rotation.
+	rotPlan, err := c.PlanHetznerProject(t.Context(), connect.NewRequest(&dockwellv1.PlanHetznerProjectRequest{ApiToken: token2}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pause the commit-time DNS probe, concurrently add a second linked Hetzner
+	// DNS provider, then release the probe. Commit must fail as plan_stale!
+	pauseProbe.Store(true)
+	applyDone := make(chan error, 1)
+	go func() {
+		applyDone <- applyReviewed(rotPlan.Msg.GetChange())
+	}()
+	<-probeStarted
+
+	apply(t, c, propose(t, c, "Add second linked Hetzner DNS", dnsEdit("hetzner-extra", &resourcev1.DnsProvider{
+		Provider: "hetzner", Zones: []string{"extra.example.org"}, UseCloudProject: true, EveryProject: true,
+	})))
+	close(probeRelease)
+
+	err = <-applyDone
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != "plan_stale" {
+		t.Fatalf("concurrent Cloud rotation commit = %v, want plan_stale (D7)", err)
+	}
+}
+
+// D8: An edited Hetzner record comment appears in the public Activity feed
+// (EventService.ListEvents) as cloudflare.let_go with provider_kind="hetzner"
+// and drift=true, both in unfiltered and EVENT_KIND_HEALTH views.
+func TestHetznerEditedCommentAppearsInPublicActivityList(t *testing.T) {
+	t.Parallel()
+	hz := hztest.New(hetznerDNSToken, "example.com")
+	hzSrv := httptest.NewServer(hz)
+	t.Cleanup(hzSrv.Close)
+
+	s := newPublishStandOn(t, store.SQLite)
+	s.f.server.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
+		return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+	}
+	pub := s.f.server.publisher
+	read := pub.Server
+	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
+		f, err := read(ctx, server)
+		f.Public = []netip.Addr{netip.MustParseAddr("203.0.113.10")}
+		return f, err
+	}
+
+	apply(t, s.person, propose(t, s.person, "Connect Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
+		Provider: "hetzner", ApiToken: hetznerDNSToken, Zones: []string{"example.com"}, EveryProject: true,
+	})))
+
+	pubCh := propose(t, s.person, "Publish activity.example.com on Hetzner", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "act"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain:  "activity.example.com",
+			Service: "web",
+			Port:    8080,
+			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		}}},
+		Servers: []string{s.server},
+	})
+	w := watch(t, s.person, pubCh.GetId())
+	if err := s.applyWithPasskey(t, pubCh); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitWatch(t, w).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("apply hetzner route = %v (%s)", got.GetState(), got.GetError())
+	}
+
+	// Operator edits the record comment directly at Hetzner, then drift runs.
+	hz.ReplaceRecordComment("example.com", "activity", "A", "203.0.113.10", "hand-edited-comment")
+	if err := pub.Sync(t.Context(), "hetzner"); err != nil {
+		t.Fatalf("Sync after comment edit: %v", err)
+	}
+
+	evClient := dockwellv1connect.NewEventServiceClient(s.b, s.b.origin, connect.WithProtoJSON())
+	for _, kinds := range [][]dockwellv1.EventKind{nil, {dockwellv1.EventKind_EVENT_KIND_HEALTH}} {
+		res, err := evClient.ListEvents(t.Context(), connect.NewRequest(&dockwellv1.ListEventsRequest{
+			PageSize: 50,
+			Kinds:    kinds,
+		}))
+		if err != nil {
+			t.Fatalf("ListEvents(%v): %v", kinds, err)
+		}
+		foundLetGo := false
+		for _, ev := range res.Msg.GetEvents() {
+			if ev.GetAction() == publish.ActionGone && ev.GetCloudflare().GetName() == "activity.example.com" {
+				t.Fatalf("ListEvents(%v) returned cloudflare.gone for edited Hetzner comment: %+v", kinds, ev)
+			}
+			if ev.GetAction() == publish.ActionLetGo && ev.GetCloudflare().GetName() == "activity.example.com" {
+				if ev.GetCloudflare().GetProviderKind() != "hetzner" || !ev.GetCloudflare().GetDrift() {
+					t.Fatalf("ListEvents(%v) cloudflare.let_go payload = %+v, want provider_kind=hetzner, drift=true", kinds, ev.GetCloudflare())
+				}
+				foundLetGo = true
+			}
+		}
+		if !foundLetGo {
+			t.Fatalf("ListEvents(%v) omitted cloudflare.let_go for activity.example.com (D8)", kinds)
+		}
 	}
 }

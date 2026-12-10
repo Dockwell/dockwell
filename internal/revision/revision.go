@@ -95,6 +95,9 @@ var (
 	// plane stopped. The change stays applying, and Resume finishes it
 	// when the control plane starts again.
 	ErrInterrupted = errors.New("the control plane stopped partway through the change")
+	// ErrLiveProviderMove means a fleet route has live DNS records at one
+	// provider and cannot be moved to another provider yet (issue #1156).
+	ErrLiveProviderMove = errors.New("moving a live domain between DNS providers is not supported yet")
 )
 
 // Surfaces a change can come from, as the store and the audit log record
@@ -151,7 +154,7 @@ type Engine struct {
 	postgresReplica        func(context.Context, string, *resourcev1.PostgresReplica, *resourcev1.PostgresReplica) (string, error)
 	checkPostgresPromotion func(context.Context, string, *resourcev1.PostgresReplica) error
 	postgresFenceReady     func(context.Context, *resourcev1.PostgresReplica) bool
-	checkCloudProject      func(context.Context, resource.Ref, *resourcev1.CloudProject) error
+	checkCloudProject      func(context.Context, resource.Ref, *resourcev1.CloudProject) (func(*store.Tx) error, error)
 	// controlServer is the server the control plane runs on, whose reboot stops it.
 	controlServer string
 	// firewallProxyPorts are the configured TCP ports new firewall plans except on the control server.
@@ -5356,7 +5359,8 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	if err := e.preflightPostgresPromotion(ctx, plan, items); err != nil {
 		return nil, err
 	}
-	if err := e.preflightCloudProject(ctx, items); err != nil {
+	verifyCloud, err := e.preflightCloudProject(ctx, items)
+	if err != nil {
 		return nil, err
 	}
 	if err := e.holdServers(c.ID, plan, rollback, false); err != nil {
@@ -5417,6 +5421,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			}
 			if err := checkCloudDetach(ctx, tx.Tx, plan); err != nil {
 				return err
+			}
+			for _, verify := range verifyCloud {
+				if err := verify(tx.Tx); err != nil {
+					return err
+				}
 			}
 		}
 		// Nothing may have moved since the change was read, or for a

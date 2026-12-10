@@ -915,4 +915,158 @@ describe("Domains fleet serving view (E4)", () => {
     expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
     expect(planned.mock.calls[2]?.[0]).toMatchObject({ domain: "noingress.example.com", fleet: true });
   });
+
+  // D9: Serve from every server waits for the project-scoped provider lookup
+  // instead of firing an unchosen plan, and offers Try again when the lookup fails.
+  it("waits for project-scoped provider lookup and offers retry on failure (D9)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_d9",
+        summary: "Serve d9.example.com from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const d9Domain = create(DomainSchema, {
+      name: "d9.example.com",
+      environmentId: ENV,
+      fleet: true,
+      routes: [{ id: "rte_d9", name: "d9", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const d9Path = create(TrafficPathSchema, {
+      domain: "d9.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [],
+      awaiting: [],
+    });
+    const cf = create(DnsProviderInfoSchema, {
+      id: "dnp_cf",
+      name: "cloudflare",
+      provider: "cloudflare",
+      zones: ["example.com"],
+      projects: ["prj_mine"],
+    });
+    const hz = create(DnsProviderInfoSchema, {
+      id: "dnp_hz",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_mine"],
+    });
+
+    let call = 0;
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    renderDomains(
+      [hz1, hz2],
+      [d9Domain],
+      { "d9.example.com": d9Path },
+      {
+        resources: {
+          listResources: ({ kind }) => ({
+            resources:
+              kind === "environment"
+                ? [
+                    create(ResourceSchema, {
+                      id: ENV,
+                      resource: { kind: "environment", scope: "prj_mine", name: "production" },
+                    }),
+                  ]
+                : kind === "project"
+                  ? [
+                      create(ResourceSchema, {
+                        id: "prj_mine",
+                        resource: { kind: "project", scope: "org_1", name: "mine" },
+                      }),
+                    ]
+                  : [],
+          }),
+        },
+        domains: {
+          listDnsProviders: async (req) => {
+            if (!req.projectId) return { providers: [cf, hz] };
+            call++;
+            if (call === 1) {
+              throw new ConnectError("temporary network glitch", Code.Unavailable);
+            }
+            await secondGate;
+            return { providers: [cf, hz] };
+          },
+          planFleetDomain: planned,
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /d9\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: "Serve from every server" }));
+
+    // 1. Lookup failed: picker sheet shows error and Try again; planFleetDomain was NOT called.
+    const dialog = await screen.findByRole("dialog", { name: "Choose DNS provider" });
+    expect(within(dialog).getByText(/Couldn't check which DNS providers serve d9\.example\.com/)).toBeVisible();
+    expect(planned).not.toHaveBeenCalled();
+
+    // 2. Click Try again: lookup stays pending until secondGate resolves; planFleetDomain STILL not called.
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(planned).not.toHaveBeenCalled();
+    releaseSecond();
+
+    // 3. Once scoped providers arrive, the tie picker renders and picking Hetzner plans with dnsProvider.
+    const hzBtn = await within(dialog).findByRole("button", { name: /Use Hetzner DNS \(hetzner\)/ });
+    await user.click(hzBtn);
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+    expect(planned.mock.calls[0]?.[0]).toMatchObject({
+      domain: "d9.example.com",
+      fleet: true,
+      dnsProvider: "hetzner",
+    });
+  });
+
+  // Issue #1156: Live provider move refusal surfaces with its docs link in ChangeSheet.
+  it("shows the #1156 docs link when a live DNS provider move is refused", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const liveDomain = create(DomainSchema, {
+      name: "live.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_live", name: "live", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [liveDomain],
+      {},
+      {
+        domains: {
+          listDnsProviders: () => ({ providers: [] }),
+          planFleetDomain: () => {
+            throw new ConnectError(
+              "live.example.com's records are live at Cloudflare. Moving them to Hetzner could leave the name with no answer, so Dockwell doesn't move a live domain between providers yet",
+              Code.FailedPrecondition,
+              { "dockwell-error": "dns_provider_move_unsupported" },
+            );
+          },
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /live\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for live\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+
+    const link = await screen.findByRole("link", { name: "Read why" });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers",
+    );
+    expect(screen.getByText(/Moving them to Hetzner could leave the name with no answer/)).toBeVisible();
+  });
 });

@@ -784,6 +784,9 @@ msgstr "Local access token, read-write, {id}, made by {account}"
 msgid "Someone"
 msgstr "Someone"
 
+msgid "A DNS record at {providerName} was edited outside Dockwell; it stays as edited"
+msgstr "A DNS record at {providerName} was edited outside Dockwell; it stays as edited"
+
 msgid "A backup of {volume} couldn't be fetched from {destination}"
 msgstr "A backup of {volume} couldn't be fetched from {destination}"
 
@@ -1833,6 +1836,11 @@ msgstr "its server"
 #. placeholder {0}: moved.length
 msgid "{0, plural, one {Move # pair of servers to tested private network paths} other {Move # pairs of servers to tested private network paths}}"
 msgstr "{0, plural, one {Move # pair of servers to tested private network paths} other {Move # pairs of servers to tested private network paths}}"
+
+#. placeholder {0}: cf.name
+#. placeholder {1}: cf.target
+msgid "{0} in {1} at {providerName} was edited outside Dockwell; its record stays as edited"
+msgstr "{0} in {1} at {providerName} was edited outside Dockwell; its record stays as edited"
 
 #. placeholder {0}: cf.name
 #. placeholder {1}: cf.target
@@ -13555,6 +13563,9 @@ msgstr "Puts back"
 msgid "Re-enabling Docker cleanup"
 msgstr "Re-enabling Docker cleanup"
 
+msgid "Read why"
+msgstr "Read why"
+
 msgid "Rebooting {server}"
 msgstr "Rebooting {server}"
 
@@ -22642,6 +22653,10 @@ msgstr "Choose DNS provider"
 
 msgid "Cloudflare, proxied"
 msgstr "Cloudflare, proxied"
+
+#. placeholder {0}: sentence(error)
+msgid "Couldn't check which DNS providers serve {domain}: {0}"
+msgstr "Couldn't check which DNS providers serve {domain}: {0}"
 
 msgid "Direct DNS"
 msgstr "Direct DNS"

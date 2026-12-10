@@ -124,15 +124,18 @@ func cloudWords(state StepState, step *resource.ProviderStep) string {
 }
 
 // CheckCloudProject configures apply-time revalidation before committing any
-// cloud.project create, token rotation, or disconnect (C11).
-func (e *Engine) CheckCloudProject(check func(context.Context, resource.Ref, *spec.CloudProject) error) {
+// cloud.project create, token rotation, or disconnect (C11, D7). The returned
+// verify closure, if non-nil, runs inside the store write transaction to reject
+// concurrent DNS dependency changes as ErrStale.
+func (e *Engine) CheckCloudProject(check func(context.Context, resource.Ref, *spec.CloudProject) (func(*store.Tx) error, error)) {
 	e.checkCloudProject = check
 }
 
-func (e *Engine) preflightCloudProject(ctx context.Context, items []item) error {
+func (e *Engine) preflightCloudProject(ctx context.Context, items []item) ([]func(*store.Tx) error, error) {
 	if e.checkCloudProject == nil {
-		return nil
+		return nil, nil
 	}
+	var checks []func(*store.Tx) error
 	for i := range items {
 		it := &items[i]
 		if it.ref.Kind != cloud.ProjectKind {
@@ -142,11 +145,15 @@ func (e *Engine) preflightCloudProject(ctx context.Context, items []item) error 
 		if it.spec != nil {
 			proj, _ = it.spec.(*spec.CloudProject)
 		}
-		if err := e.checkCloudProject(ctx, it.ref, proj); err != nil {
-			return err
+		verify, err := e.checkCloudProject(ctx, it.ref, proj)
+		if err != nil {
+			return nil, err
+		}
+		if verify != nil {
+			checks = append(checks, verify)
 		}
 	}
-	return nil
+	return checks, nil
 }
 
 // CloudChange reports a plan that changes a cloud project, server, or entry.
