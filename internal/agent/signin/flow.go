@@ -87,6 +87,9 @@ const (
 	// ClientHeader is who the visitor is, as Caddy writes it for the agent alone:
 	// the peer, or what a proxy the route names says.
 	ClientHeader = "X-Dockwell-Client"
+	// SessionCheckHeader tells the agent to check an existing session only.
+	// Caddy sets it on the retryable request and strips it on the interactive one.
+	SessionCheckHeader = "X-Dockwell-Session-Check"
 	// exchangesAtOnce, exchangesAMinute and exchangesAVisitor bound the codes a route
 	// exchanges, and maxVisitors and maxStates what it keeps to tell them apart.
 	exchangesAtOnce   = 4
@@ -127,13 +130,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	uri := r.Header.Get("X-Forwarded-Uri")
 	path, query, _ := strings.Cut(uri, "?")
 	base := strings.TrimSuffix(route.Path, "/")
-	switch path {
-	case base + Prefix + "callback":
-		s.callback(w, r, route, query)
-		return
-	case base + Prefix + "out":
-		s.signOut(r.Context(), w, route)
-		return
+	checkOnly := r.Header.Get(SessionCheckHeader) == "1"
+	if !checkOnly {
+		switch path {
+		case base + Prefix + "callback":
+			s.callback(w, r, route, query)
+			return
+		case base + Prefix + "out":
+			s.signOut(r.Context(), w, route)
+			return
+		}
 	}
 	sessionName, _ := Names(route.ID)
 	if c, err := r.Cookie(sessionName); err == nil {
@@ -148,7 +154,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	method := r.Header.Get("X-Forwarded-Method")
-	if (method != http.MethodGet && method != http.MethodHead) || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if checkOnly || (method != http.MethodGet && method != http.MethodHead) || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		// A script fails plainly, rather than following a redirect to a page.
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusUnauthorized)

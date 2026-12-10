@@ -253,6 +253,11 @@ func TestSigningInGoesThroughTheAgentOnRealCaddy(t *testing.T) {
 	if got.status != http.StatusFound || toProvider == nil || !strings.HasPrefix(toProvider.String(), p.srv.URL+"/authorize?") {
 		t.Fatalf("a navigation gets %d to %v, want a redirect to the provider", got.status, toProvider)
 	}
+	sessionName, _ := signin.Names(route.ID)
+	another := c.browser(t, domain)
+	if got := visit(t, another, http.MethodGet, home, map[string]string{"Cookie": sessionName + "=invalid"}); got.status != http.StatusFound {
+		t.Errorf("a navigation with an invalid session gets %d, want a redirect to the provider", got.status)
+	}
 	// Who the visitor is comes from Caddy, whatever they write (#598's review, L3).
 	if signInClientHeader != signin.ClientHeader {
 		t.Fatalf("Caddy writes %s, and the agent reads %s", signInClientHeader, signin.ClientHeader)

@@ -161,7 +161,7 @@ type SignIns interface {
 	// filled in, at its domain and path.
 	Put(id, domain, path string, s *resourcev1.RouteSignIn) error
 	// Drop forgets a route's, if it has one.
-	Drop(id string)
+	Drop(id string) error
 	// Get returns what it keeps of a route, as Put was given it, or nil.
 	Get(id string) *resourcev1.RouteSignIn
 	// PutSetup keeps a held route's setup link, at its domain and path (ADR 0105).

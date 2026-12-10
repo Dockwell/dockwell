@@ -20,8 +20,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent"
 	"github.com/dockwell/dockwell/internal/agent/access"
@@ -129,7 +131,7 @@ func runAgent(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger
 	kept, journal := keptDesired(logger, dir, id)
 	certs, _ := kept.(ingress.CertKeeper)
 	acmeAccounts, _ := kept.(ingress.ACMEAccountKeeper)
-	cfg := agentDrivers(ctx, stdio, logger, dir, panel, ownPorts, proxied, id.ControlURL, certs, acmeAccounts)
+	cfg := agentDrivers(ctx, stdio, logger, dir, panel, ownPorts, proxied, id.ControlURL, certs, acmeAccounts, kept)
 	cfg.Logger, cfg.Dir, cfg.Identity, cfg.Build, cfg.Files = logger, dir.Agent(), id, build, serverFiles(stdio, logger, dir)
 	cfg.OnePanel = serverOnePanel(stdio)
 	if cfg.Docker != nil {
@@ -393,7 +395,7 @@ const ingressEvery = time.Minute
 //
 // certs keeps the certificates by DNS the ingress serves on the server's disk, sealed
 // (ADR 0088); nil keeps them in memory alone.
-func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadir.Dir, panel *ingress.Panel, ownPorts []int, proxied func() []uint16, controlURL string, certs ingress.CertKeeper, acmeAccounts ingress.ACMEAccountKeeper) agent.Config {
+func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadir.Dir, panel *ingress.Panel, ownPorts []int, proxied func() []uint16, controlURL string, certs ingress.CertKeeper, acmeAccounts ingress.ACMEAccountKeeper, keptState agent.Desired) agent.Config {
 	collector := collect.New()
 	socket, err := docker.SocketFrom(stdio.Getenv)
 	client := docker.Unusable(err)
@@ -409,6 +411,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	paths := &container.Paths{Client: client, DataDir: dir.Root, Files: filepath.Join(dir.Agent(), "files"), SecretFiles: secretFiles.Dir}
 	proxy := &caddy.Container{Client: client, Dir: dir.Ingress(), Mirror: stdio.Getenv(envIngressImage), StableCgroup: !isSet(stdio.Getenv(envTest))}
 	signIns := &signin.Keep{Dir: filepath.Join(dir.Agent(), "signin-keys")}
+	restoreSignIn(ctx, logger, signIns, keptState)
 	go serveSignIn(ctx, logger, dir, signIns)
 	// Keep Caddy's existing serving files until mesh restoration has checked the
 	// saved policy and the fleet loop has had a chance to probe its paths.
@@ -735,19 +738,49 @@ func testPlainRegistry(getenv func(string) string) string {
 // signInReadWait bounds reading what the proxy asks of who signed in.
 const signInReadWait = 10 * time.Second
 
-// serveSignIn answers what the proxy asks of who signed in to a route that signs
-// people in, on a socket beside the panel's, which only root and the proxy's user
-// reach (ADR 0087). Until it listens, such a route answers 502: closed, never open.
+// Restore the agent's verified sign-in policies before it listens. An unavailable
+// policy leaves that route closed and doesn't stop unrelated routes from serving.
+func restoreSignIn(ctx context.Context, logger *slog.Logger, keep *signin.Keep, saved agent.Desired) {
+	if saved == nil {
+		return
+	}
+	for _, ref := range saved.Refs() {
+		if ctx.Err() != nil {
+			return
+		}
+		if ref.Kind != "route" {
+			continue
+		}
+		record, ok, err := saved.Read(ref)
+		if err == nil && !ok {
+			continue
+		}
+		spec := &resourcev1.Route{}
+		if err == nil {
+			err = proto.Unmarshal(record.Spec, spec)
+		}
+		if policy := spec.GetAccess().GetSignIn(); err == nil && policy != nil {
+			err = keep.Restore(ingress.RouteID(ref), spec.GetDomain(), spec.GetPath(), policy)
+		}
+		if err != nil {
+			logger.WarnContext(ctx, "can't restore a route's sign-in policy, so its visitor sign-in stays closed. Apply the route again",
+				slog.String("route", ref.String()), slog.String("error", err.Error()))
+		}
+	}
+}
+
+// serveSignIn answers sign-in and rate-limit checks on a socket that only root
+// and the proxy's user reach. Caddy can wait briefly for the socket (ADR 0135).
 func serveSignIn(ctx context.Context, logger *slog.Logger, dir datadir.Dir, keep *signin.Keep) {
 	path := caddy.SignInSocket(dir.Ingress())
 	ln := listenWhenItCan(path, ingressListenRetry, listenWords{
 		cant: func(path string, err error, every time.Duration) {
-			logger.Warn("can't listen for what the ingress asks of who signed in, so a route that signs people in answers 502 until the agent can. "+
+			logger.Warn("can't listen for the ingress's sign-in and rate-limit checks, so those routes answer 502 if Caddy's wait runs out. "+
 				"This is tried again. If it goes on, something keeps taking the socket: look at what's running in the ingress's container",
 				slog.String("socket", path), slog.String("error", err.Error()), slog.Duration("every", every))
 		},
 		again: func(path string) {
-			logger.Info("listening for what the ingress asks of who signed in, so routes that sign people in answer again", slog.String("socket", path))
+			logger.Info("listening for the ingress's sign-in and rate-limit checks", slog.String("socket", path))
 		},
 	}, func() (net.Listener, error) {
 		if err := caddy.EnsureDirs(dir.Ingress()); err != nil {
@@ -776,7 +809,7 @@ func serveSignIn(ctx context.Context, logger *slog.Logger, dir datadir.Dir, keep
 		_ = ln.Close()
 	}()
 	if err := signin.Serve(ln, answer, signInReadWait, logger); !errors.Is(err, net.ErrClosed) {
-		logger.Warn("stopped answering what the ingress asks of who signed in, so routes that sign people in answer 502. Restart the agent", slog.String("error", err.Error()))
+		logger.Warn("stopped answering the ingress's sign-in and rate-limit checks. Restart the agent", slog.String("error", err.Error()))
 	}
 }
 

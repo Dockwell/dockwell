@@ -58,12 +58,12 @@ func rateLimitURI(id string, rl *ingress.RateLimit) string {
 // rateLimitAsk asks the agent on signin.sock whether the believed visitor address is
 // within the route's rate limit. 2xx continues to the route; 429 + Retry-After goes
 // straight back to the visitor.
-func rateLimitAsk(r ingress.Route) handler {
+func rateLimitAsk(r ingress.Route, retry bool) handler {
 	client := peerAddress
 	if believes(r) {
 		client = "{http.vars." + clientVar + "}"
 	}
-	return handler{
+	ask := handler{
 		Handler:   "reverse_proxy",
 		Upstreams: []upstream{{Dial: r.RateLimit.Dial}},
 		Rewrite:   &rewrite{Method: http.MethodGet, URI: rateLimitURI(r.ID, r.RateLimit)},
@@ -74,6 +74,11 @@ func rateLimitAsk(r ingress.Route) handler {
 			{Handle: []map[string]any{{"handler": "vars"}}},
 		}}},
 	}
+	if retry {
+		ask.LoadBalancing = waitForAgent()
+		ask.Transport = agentCheckTransport()
+	}
+	return ask
 }
 
 // readRateLimit parses rateLimitAsk's handler back into an ingress.RateLimit.

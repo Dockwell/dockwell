@@ -2037,6 +2037,37 @@ fi
 start_dockwell
 wait_for_dockwell
 
+step "Ingress: a signed-in request waits through a restart of Dockwell"
+dw signin-providers create restart-provider --issuer https://auth.example.com --client-id restart --yes >/dev/null ||
+  fail "can't save the visitor sign-in provider"
+dw routes create restart-private --domain "$domain" --path /index.html --service web --port 80 \
+  --access-sign-in-provider restart-provider --access-sign-in-emails mira@example.com --yes >/dev/null ||
+  fail "can't publish a signed-in route"
+(cd "$(dirname "$0")/.." && go build -o "$rollout_dir/ingress-cookie" ./scripts/ingress-cookie) ||
+  fail "can't build the ingress cookie fixture"
+visitor=$(priv env DOCKWELL_TEST=1 "$rollout_dir/ingress-cookie" "$data" "$project" restart-private) ||
+  fail "can't make the test visitor's session"
+private_status() {
+  curl -sS --max-time 12 --cacert "$pebble_dir/root.pem" --resolve "$domain:443:127.0.0.1" \
+    -o "$rollout_dir/private.body" -w '%{http_code}' "$@" "https://$domain/index.html"
+}
+[[ "$(private_status --cookie "$visitor")" == 200 ]] || fail "the signed-in route didn't serve before restarting"
+stop_dockwell
+private_status --cookie "$visitor" >"$rollout_dir/private.status" &
+load_pid=$!
+sleep 0.5
+start_dockwell
+wait "$load_pid" || fail "the signed-in request failed while Dockwell restarted"
+load_pid=""
+[[ "$(<"$rollout_dir/private.status")" == 200 ]] ||
+  fail "the signed-in request got $(<"$rollout_dir/private.status") during restart, want 200"
+grep -qi nginx "$rollout_dir/private.body" || fail "the signed-in request didn't reach the app"
+[[ "$(private_status)" == 401 ]] || fail "the signed-in route let a visitor through without a session"
+wait_for_dockwell
+removal=$(dw routes delete restart-private --plan-only --json) || fail "can't plan removing the signed-in test route"
+person_apply_held "$(jq -r '.change.id' <<<"$removal")"
+dw signin-providers delete restart-provider --yes >/dev/null || fail "can't remove the sign-in provider"
+
 autosave=$data/ingress/config/caddy/autosave.json
 serves() {
   for _ in $(seq 300); do

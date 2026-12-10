@@ -74,10 +74,11 @@ func (k *keptSignIns) Put(id, domain, path string, s *resourcev1.RouteSignIn) er
 	return nil
 }
 
-func (k *keptSignIns) Drop(id string) {
+func (k *keptSignIns) Drop(id string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	delete(k.kept, id)
+	return nil
 }
 
 func (k *keptSignIns) Get(id string) *resourcev1.RouteSignIn {

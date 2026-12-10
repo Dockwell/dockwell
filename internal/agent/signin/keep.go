@@ -72,14 +72,69 @@ type kept struct {
 
 // Put keeps a route's sign-in, at its domain and path.
 func (k *Keep) Put(id, domain, path string, s *resourcev1.RouteSignIn) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	raw, err := k.key(id)
 	if err != nil {
 		return err
 	}
+	r, mark, err := routePolicy(id, domain, path, s, raw)
+	if err != nil {
+		return err
+	}
+	filename := k.policyPath(id)
+	if had, err := os.ReadFile(filename); err != nil || !hmac.Equal(had, mark) { //nolint:gosec // the agent's own directory and a hashed route ID
+		if err := replaceSecretFile(k.Dir, filename, mark); err != nil {
+			return fmt.Errorf("can't keep the route's sign-in policy fingerprint: %w", err)
+		}
+	}
+	k.keep(r, s)
+	return nil
+}
+
+// Restore takes a sign-in policy from sealed desired state only if this agent
+// installed it. A change that failed after updating sign-in can leave an older
+// record in desired state. It must never restore the older policy.
+func (k *Keep) Restore(id, domain, path string, s *resourcev1.RouteSignIn) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.Dir == "" {
+		return errors.New("this agent has nowhere to keep a route's sign-in policy fingerprint")
+	}
+	mark, err := os.ReadFile(k.policyPath(id))
+	if err != nil {
+		return fmt.Errorf("can't read the route's sign-in policy fingerprint: %w", err)
+	}
+	raw, err := os.ReadFile(k.keyPath(id))
+	if err != nil {
+		return fmt.Errorf("can't read the route's sign-in key: %w", err)
+	}
+	if len(raw) != KeySize {
+		return errors.New("the route's sign-in key has the wrong size")
+	}
+	r, want, err := routePolicy(id, domain, path, s, raw)
+	if err != nil {
+		return err
+	}
+	if !hmac.Equal(mark, want) {
+		return errors.New("the saved sign-in policy differs from the agent's last policy")
+	}
+	k.keep(r, s)
+	return nil
+}
+
+func (k *Keep) keep(r Route, s *resourcev1.RouteSignIn) {
+	if k.routes == nil {
+		k.routes = map[string]kept{}
+	}
+	k.routes[r.ID] = kept{spec: proto.CloneOf(s), route: r}
+}
+
+func routePolicy(id, domain, path string, s *resourcev1.RouteSignIn, raw []byte) (Route, []byte, error) {
 	f := s.GetFilled()
 	key, err := bound(raw, f.GetIssuer(), f.GetClientId())
 	if err != nil {
-		return err
+		return Route{}, nil, err
 	}
 	hours := int(s.GetSessionHours())
 	if hours == 0 {
@@ -95,21 +150,32 @@ func (k *Keep) Put(id, domain, path string, s *resourcev1.RouteSignIn) error {
 	if r.GroupsClaim == "" {
 		r.GroupsClaim = "groups"
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.routes == nil {
-		k.routes = map[string]kept{}
+	spec, err := proto.MarshalOptions{Deterministic: true}.Marshal(s)
+	if err != nil {
+		return Route{}, nil, err
 	}
-	k.routes[id] = kept{spec: proto.CloneOf(s), route: r}
-	return nil
+	mac := hmac.New(sha256.New, raw)
+	fmt.Fprintf(mac, "dockwell sign-in policy v1\n%s\n%s\n%s\n", id, domain, path)
+	mac.Write(spec)
+	return r, mac.Sum(nil), nil
 }
 
 // Drop forgets a route's sign-in. Its key stays, so the route signing people in
 // here again keeps who had signed in, until its generation says otherwise.
-func (k *Keep) Drop(id string) {
+func (k *Keep) Drop(id string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.Dir != "" {
+		if err := os.Remove(k.policyPath(id)); err == nil {
+			if err := syncDirectory(k.Dir); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 	delete(k.routes, id)
+	return nil
 }
 
 // Get returns a route's sign-in as Put was given it, or nil.
@@ -141,18 +207,24 @@ func (k *Keep) PutKey(id string, key []byte) error {
 	if k.Dir == "" {
 		return errors.New("this agent has nowhere to keep a route's cookie key")
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if had, err := k.key(id); err == nil && hmac.Equal(had, key) {
 		return nil
 	}
 	if err := os.MkdirAll(k.Dir, 0o700); err != nil {
 		return fmt.Errorf("can't make the folder for routes' cookie keys: %w", err)
 	}
-	tmp, err := os.CreateTemp(k.Dir, ".key-*")
+	return replaceSecretFile(k.Dir, k.keyPath(id), key)
+}
+
+func replaceSecretFile(dir, path string, data []byte) error {
+	tmp, err := os.CreateTemp(dir, ".signin-*")
 	if err != nil {
-		return fmt.Errorf("can't keep a route's cookie key: %w", err)
+		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(key)
+	_, err = tmp.Write(data)
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -160,9 +232,25 @@ func (k *Keep) PutKey(id string, key []byte) error {
 		err = cerr
 	}
 	if err != nil {
-		return fmt.Errorf("can't keep a route's cookie key: %w", err)
+		return err
 	}
-	return os.Rename(tmp.Name(), k.keyPath(id))
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	return syncDirectory(dir)
+}
+
+func syncDirectory(dir string) error {
+	f, err := os.Open(dir) //nolint:gosec // the agent's own directory
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func (k *Keep) policyPath(id string) string {
+	return k.keyPath(id) + ".policy"
 }
 
 // keyPath is where a route's cookie key is kept.
@@ -176,8 +264,7 @@ func (k *Keep) key(id string) ([]byte, error) {
 	if k.Dir == "" {
 		return nil, errors.New("this agent has nowhere to keep a route's cookie key")
 	}
-	sum := sha256.Sum256([]byte(id))
-	path := filepath.Join(k.Dir, hex.EncodeToString(sum[:12])+".key")
+	path := k.keyPath(id)
 	b, err := os.ReadFile(path) //nolint:gosec // Dir and a hash of the route's ID, nothing anyone sends
 	switch {
 	case err == nil && len(b) == KeySize:

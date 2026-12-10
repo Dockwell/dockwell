@@ -499,9 +499,8 @@ func (m *Manager) Observe(ctx context.Context, ref resource.Ref) (*resourcev1.Ro
 		}
 	}
 	if r.SignIn != "" {
-		// Who may sign in is the agent's, not the proxy's: what it keeps, or, as after
-		// the agent started again, an empty one, which reads as a difference and
-		// applies the route's again.
+		// The proxy delegates sign-in policy to the agent. An unavailable policy
+		// reads as drift so applying the route again can restore it.
 		if out.Access == nil {
 			out.Access = &resourcev1.RouteAccess{}
 		}
@@ -1258,7 +1257,9 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 		return fmt.Errorf("%s refused the route %s: %w", m.Proxy.Name(), ref.Name, err)
 	}
 	if signIn == nil && m.SignIns != nil {
-		m.SignIns.Drop(r.ID)
+		if err := m.SignIns.Drop(r.ID); err != nil {
+			return fmt.Errorf("can't forget the route %s's sign-in policy: %w", ref.Name, err)
+		}
 	}
 	if r.Setup == "" && m.SignIns != nil {
 		m.SignIns.DropSetup(r.ID)
@@ -1424,7 +1425,9 @@ func (m *Manager) remove(ctx context.Context, ref resource.Ref) error {
 		return fmt.Errorf("%s can't remove the route %s: %w", m.Proxy.Name(), ref.Name, err)
 	}
 	if m.SignIns != nil {
-		m.SignIns.Drop(id)
+		if err := m.SignIns.Drop(id); err != nil {
+			return fmt.Errorf("can't forget the route %s's sign-in policy: %w", ref.Name, err)
+		}
 	}
 	m.dropRateLimit(id)
 	if err := m.table.load(m.Dir); err != nil {

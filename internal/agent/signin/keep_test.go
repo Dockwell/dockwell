@@ -57,3 +57,46 @@ func TestAVisitorSignedInOnOneServerIsSignedInOnAnother(t *testing.T) {
 		t.Error("a key that isn't 32 bytes was taken")
 	}
 }
+
+func TestRestoreRequiresTheLastInstalledSignInPolicy(t *testing.T) {
+	const id, domain = "dockwell.env_a.www", "app.example.com"
+	dir := t.TempDir()
+	before := &resourcev1.RouteSignIn{Emails: []string{"mira@example.com", "ci@example.com"}}
+	after := &resourcev1.RouteSignIn{Emails: []string{"mira@example.com"}, Generation: 1}
+	keep := &Keep{Dir: dir}
+	if err := keep.Put(id, domain, "", before); err != nil {
+		t.Fatal(err)
+	}
+	if err := keep.Put(id, domain, "", after); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		domain string
+		policy *resourcev1.RouteSignIn
+	}{
+		{"outdated record", domain, before},
+		{"another host", "other.example.com", after},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			restarted := &Keep{Dir: dir}
+			if err := restarted.Restore(id, tc.domain, "", tc.policy); err == nil {
+				t.Fatal("restored a policy that was never installed or was replaced")
+			}
+			if _, ok := restarted.Route(id); ok {
+				t.Fatal("the policy became available despite the mismatch")
+			}
+		})
+	}
+	restarted := &Keep{Dir: dir}
+	if err := restarted.Restore(id, domain, "", after); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Drop(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Keep{Dir: dir}).Restore(id, domain, "", after); err == nil {
+		t.Fatal("restored a deleted policy")
+	}
+}
