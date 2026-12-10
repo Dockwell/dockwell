@@ -95,10 +95,26 @@ var (
 	// plane stopped. The change stays applying, and Resume finishes it
 	// when the control plane starts again.
 	ErrInterrupted = errors.New("the control plane stopped partway through the change")
-	// ErrLiveProviderMove means a fleet route has live DNS records at one
-	// provider and cannot be moved to another provider yet (issue #1156).
-	ErrLiveProviderMove = errors.New("moving a live domain between DNS providers is not supported yet")
+	// ErrLiveProviderMove means a domain already has DNS receipts in one
+	// provider/zone scope and cannot be moved to a different scope yet
+	// (issue #1156).
+	ErrLiveProviderMove = errors.New("moving a domain between DNS providers is not supported yet")
 )
+
+// LiveProviderMoveError carries the structured domain and provider names when a
+// plan is refused because the domain already holds receipts in another scope,
+// so the panel can localize the refusal from its stable code (E5, #1156).
+type LiveProviderMoveError struct {
+	Domain       string
+	FromProvider string
+	FromKind     string
+	ToProvider   string
+	ToKind       string
+	Message      string
+}
+
+func (e *LiveProviderMoveError) Error() string { return e.Message }
+func (e *LiveProviderMoveError) Unwrap() error { return ErrLiveProviderMove }
 
 // Surfaces a change can come from, as the store and the audit log record
 // them.

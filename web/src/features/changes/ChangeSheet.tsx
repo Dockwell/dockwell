@@ -93,6 +93,7 @@ import { readServicesAgain, useServices } from "../apps/useServices";
 import { useAuthError } from "../auth/messages";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { useSignedInUser } from "../auth/useAuthState";
+import { providerDisplayName } from "../dns/dns";
 import { FailedDeployLogs } from "../logs/DeployLogLinks";
 import { CopyButton } from "../servers/CopyButton";
 import { PrivateTag } from "../servers/ServerAddress";
@@ -1655,6 +1656,25 @@ function PlanBody({
         {buildSetting === "build-registry" ? <Trans>Set build registry</Trans> : <Trans>Choose build server</Trans>}
       </RouterButtonLink>
     ) : undefined;
+  const dnsMoveMessage = (() => {
+    if (reason !== "dns_provider_move_unsupported" || !failure) return undefined;
+    const meta = ConnectError.from(failure).metadata;
+    const domain = meta.get("Dockwell-Domain") ?? "";
+    const fromProvider = meta.get("Dockwell-From-Provider") ?? "";
+    const fromKind = meta.get("Dockwell-From-Provider-Kind") ?? "";
+    const toProvider = meta.get("Dockwell-To-Provider") ?? "";
+    const toKind = meta.get("Dockwell-To-Provider-Kind") ?? "";
+    if (domain && (fromKind || fromProvider) && (toKind || toProvider)) {
+      let fromName = fromKind ? providerDisplayName(fromKind) : fromProvider;
+      let toName = toKind ? providerDisplayName(toKind) : toProvider;
+      if (fromName === toName && fromProvider && toProvider && fromProvider !== toProvider) {
+        fromName = `${fromName} (${fromProvider})`;
+        toName = `${toName} (${toProvider})`;
+      }
+      return t`${domain} already has DNS records at ${fromName}. Moving them to ${toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.`;
+    }
+    return t`This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.`;
+  })();
   const dnsMoveFix =
     reason === "dns_provider_move_unsupported" ? (
       <ButtonLink
@@ -1704,7 +1724,9 @@ function PlanBody({
       <div className="plan-body">
         <Callout tone="critical" actions={refusalFix?.action ?? buildFix ?? dnsMoveFix}>
           {/* What the form that opened this says of it, as a stale plan, which only the form can put right. */}
-          {refusalFix?.message ?? opening.fix?.(reason) ?? <MachineWords>{sentence(failure)}</MachineWords>}
+          {refusalFix?.message ?? opening.fix?.(reason) ?? dnsMoveMessage ?? (
+            <MachineWords>{sentence(failure)}</MachineWords>
+          )}
         </Callout>
       </div>
     );

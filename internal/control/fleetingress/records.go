@@ -53,8 +53,6 @@ type providerKindReader interface {
 	ProviderKind(ctx context.Context, provider string) string
 }
 
-const defaultAttemptTimeout = 10 * time.Second
-
 // Records keeps each fleet route's DNS records to the servers that serve its
 // domain: one that fails three looks in a row for the domain has its records of it
 // taken out, and one that passes two in a row, past its hold-down, has them put back
@@ -73,10 +71,6 @@ type Records struct {
 	Healthy func(ctx context.Context, server, domain string, paths []string, family Family) (healthy, known bool)
 	// Addresses are each server's public addresses, which its records hold.
 	Addresses func() map[string][]netip.Addr
-	// AttemptTimeout bounds each route's DNS reconciliation attempt so a stalled
-	// provider lock releases the DNS mutex, moves on to other routes, and retries
-	// on the next tick (D10). Zero uses defaultAttemptTimeout.
-	AttemptTimeout time.Duration
 	// Excluded are returning servers that the hub hasn't admitted to ingress.
 	Excluded func() map[string]bool
 	// IPv6 says whether the control server can reach IPv6. Where it can't, no
@@ -360,15 +354,11 @@ func (r *Records) Look(ctx context.Context) error {
 			return err
 		})
 		if err == nil {
-			attemptTimeout := r.AttemptTimeout
-			if attemptTimeout <= 0 {
-				attemptTimeout = defaultAttemptTimeout
-			}
+			// Provider calls keep their own client timeouts (15 s on Cloudflare as
+			// on main); only waiting on the Hetzner RRSet lock has the 10 s bound (E1).
 			err = r.ChangeDNS(func() error {
-				attemptCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
-				defer cancel()
 				if r.External != nil {
-					ipv4, ipv6, err := r.External(attemptCtx, rt.Domain)
+					ipv4, ipv6, err := r.External(ctx, rt.Domain)
 					if err != nil {
 						return err
 					}
@@ -376,7 +366,7 @@ func (r *Records) Look(ctx context.Context) error {
 						return ipv4 && row.Type == "A" || ipv6 && row.Type == "AAAA"
 					})
 				}
-				return r.keep(attemptCtx, rt, rows, addresses)
+				return r.keep(ctx, rt, rows, addresses)
 			})
 		}
 		r.mu.Lock()
@@ -523,15 +513,23 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name))
 		}
 		// Back first, so a name moving from one server to another keeps one.
+		// Also reconcile an ambiguous in-progress Hetzner withdrawal (E4) when
+		// its server is healthy again so it is never stranded as gone.
 		for _, h := range list {
 			healthy, known := standing(h)
-			if !known || !healthy || h.row.State != store.CloudflareWithdrawn || h.moved != "" || r.holding(h.server, rt.Domain, family, now) {
+			withdrawing := h.row.State == store.CloudflareWithdrawing
+			if !known || !healthy || (h.row.State != store.CloudflareWithdrawn && !withdrawing) || h.moved != "" {
+				continue
+			}
+			if !withdrawing && r.holding(h.server, rt.Domain, family, now) {
 				continue
 			}
 			if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
 				return err
 			}
-			r.back(h.server, rt.Domain, family, now)
+			if !withdrawing {
+				r.back(h.server, rt.Domain, family, now)
+			}
 			h.row.State = store.CloudflarePublished
 			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name))
 		}

@@ -13654,6 +13654,9 @@ msgstr "通行密钥提示已关闭，所以没有应用任何内容，计划仍
 msgid "The plan didn't work"
 msgstr "计划没有成功"
 
+msgid "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgstr "该域名在另一个 DNS 提供商处已有 DNS 记录。迁移它们可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。"
+
 msgid "This private network plan is out of date"
 msgstr "此私有网络计划已过期"
 
@@ -13825,6 +13828,9 @@ msgstr "{cleanupChanged} 项自审查后已变更"
 
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, other {已移除 # 个对象}}"
+
+msgid "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgstr "{domain} 在 {fromName} 已有 DNS 记录。将其迁移到 {toName} 可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。"
 
 msgid "{ing} failed"
 msgstr "{ing}失败"
@@ -22652,6 +22658,9 @@ msgstr "Cloudflare，已代理"
 #. placeholder {0}: sentence(error)
 msgid "Couldn't check which DNS providers serve {domain}: {0}"
 msgstr "无法检查哪些 DNS 提供商托管 {domain}：{0}"
+
+msgid "Couldn't determine which project owns {domain}. Try again."
+msgstr "无法确定 {domain} 所属的项目。请重试。"
 
 msgid "Direct DNS"
 msgstr "直接 DNS"

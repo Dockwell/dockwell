@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
@@ -720,7 +721,9 @@ func TestFleetProviderChangeMovesHeldReceiptToNewProvider(t *testing.T) {
 		}
 	}
 
-	// Switch the route's provider to Hetzner while the Cloudflare receipt is still held!
+	// Unified scope rule: switching directly while the Cloudflare held receipt
+	// exists is refused; removing the route deletes the Cloudflare receipt so
+	// adding it again on Hetzner writes only to Hetzner on PutBack (H5).
 	onHZ := revision.PublishRoute{
 		ID: "rte_h5", Ref: ref, Environment: "env_1", Project: "prj_1",
 		Servers: []string{"srv_1"},
@@ -731,13 +734,36 @@ func TestFleetProviderChangeMovesHeldReceiptToNewProvider(t *testing.T) {
 			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
 		},
 	}
-	stepsByRef, err = s.pub.Plan(t.Context(), "chg_hz", []revision.PublishRoute{onHZ}, nil)
+	if _, err := s.pub.Plan(t.Context(), "chg_hz_refused", []revision.PublishRoute{onHZ}, nil); !errors.Is(err, revision.ErrLiveProviderMove) {
+		t.Fatalf("direct switch with held Cloudflare receipt = %v, want ErrLiveProviderMove", err)
+	}
+	delCF := revision.PublishRoute{
+		ID: "rte_h5", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"},
+		Before:  onCF.After,
+		After:   nil,
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_cf_del", []revision.PublishRoute{delCF}, nil)
 	if err != nil {
-		t.Fatalf("Plan provider switch: %v", err)
+		t.Fatalf("Plan remove Cloudflare route: %v", err)
 	}
 	for _, st := range stepsByRef[ref] {
-		if _, err := s.pub.Apply(t.Context(), "chg_hz", onHZ, *st.Provider); err != nil {
-			t.Fatalf("Apply provider switch: %v", err)
+		if _, err := s.pub.Apply(t.Context(), "chg_cf_del", delCF, *st.Provider); err != nil {
+			t.Fatalf("Apply remove Cloudflare route: %v", err)
+		}
+	}
+	freshHZ := revision.PublishRoute{
+		ID: "rte_h5", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"},
+		After:   onHZ.After,
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_hz", []revision.PublishRoute{freshHZ}, nil)
+	if err != nil {
+		t.Fatalf("Plan Hetzner route after removal: %v", err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_hz", freshHZ, *st.Provider); err != nil {
+			t.Fatalf("Apply Hetzner route after removal: %v", err)
 		}
 	}
 	var rows []store.CloudflareRecord
@@ -855,20 +881,24 @@ func TestCustomNamedHetznerProviderCarriesExplicitProviderKind(t *testing.T) {
 
 // Issue #1156 (D1/D2/D6): Moving a fleet route whose records are live (or
 // potentially live, such as unreadable) at one provider to another provider is
-// refused at plan time with revision.ErrLiveProviderMove and no manual DNS
-// instructions. A route with only held (never-published) records can still
-// switch providers, and the old provider never receives a write (H5).
-func TestLiveFleetProviderMoveRefusedAtPlanTimeAndHeldRouteStillSwitches(t *testing.T) {
+// Unified scope rule (E2, E3, E5, #1156): moving a domain to a different
+// (providerKind, zoneID) scope is refused at plan time while ANY receipt for
+// that domain exists at another scope in ANY state (published, unreadable,
+// changed, gone, or held), before destination write/read-only checks run.
+// Removing the domain deletes its receipts so a fresh route can publish on the
+// new provider with zero writes to the old provider (H5).
+func TestScopeRuleRefusesEveryReceiptStateAndChecksBeforeDestinationWrite(t *testing.T) {
 	t.Parallel()
 	s := newHetznerStand(t, map[string]publish.Facts{
 		"srv_1": {Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
 	})
 	s.saveProvider(t, "dnp_cf", "cloudflare", "cloudflare", testCFToken, []string{"example.com"})
+	// Make the Hetzner destination zone secondary (read-only) to prove the
+	// cross-scope refusal runs BEFORE destination write/read-only checks (E5).
+	s.hz.DeleteZone("example.com")
+	s.hz.AddZone("example.com", "secondary", 3600)
 	s.saveProvider(t, "dnp_hz", "hetzner", "hetzner", testHZToken, []string{"example.com"})
 
-	// Part 1: Publish a live record on Cloudflare, then try to move the fleet
-	// route to Hetzner. Both published and unreadable states must be refused at
-	// plan time with revision.ErrLiveProviderMove.
 	cfZone := "example.com"
 	handID := s.cf.Put(cfZone, cftest.Record{
 		Type: "A", Name: "c1.example.com", Content: "198.51.100.55", TTL: 300, Proxied: false,
@@ -906,15 +936,6 @@ func TestLiveFleetProviderMoveRefusedAtPlanTimeAndHeldRouteStillSwitches(t *test
 			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
 		},
 	}
-	_, err = s.pub.Plan(t.Context(), "chg_c1_hz", []revision.PublishRoute{onHZ}, nil)
-	if !errors.Is(err, revision.ErrLiveProviderMove) {
-		t.Fatalf("Plan moving live fleet route from Cloudflare to Hetzner = %v, want revision.ErrLiveProviderMove", err)
-	}
-	if !strings.Contains(err.Error(), "Cloudflare") || !strings.Contains(err.Error(), "Hetzner") || strings.Contains(strings.ToLower(err.Error()), "delete it") {
-		t.Fatalf("ErrLiveProviderMove wording = %q", err.Error())
-	}
-	// Even when a temporary drift read failure marks the live record unreadable,
-	// moving it to another provider must still be refused (D1).
 	var cfRows []store.CloudflareRecord
 	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
 		cfRows, err = tx.CloudflareRecordsOf(t.Context(), "rte_c1")
@@ -923,20 +944,56 @@ func TestLiveFleetProviderMoveRefusedAtPlanTimeAndHeldRouteStillSwitches(t *test
 	if len(cfRows) != 1 {
 		t.Fatalf("expected 1 Cloudflare receipt, got %+v", cfRows)
 	}
-	if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
-		return tx.MarkCloudflareRecord(t.Context(), cfRows[0].ID, store.CloudflareUnreadable, time.Now())
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pub.Plan(t.Context(), "chg_c1_hz_unreadable", []revision.PublishRoute{onHZ}, nil); !errors.Is(err, revision.ErrLiveProviderMove) {
-		t.Fatalf("Plan moving unreadable live fleet route = %v, want revision.ErrLiveProviderMove", err)
+	// Every receipt state must be refused with structured LiveProviderMoveError
+	// BEFORE the secondary/read-only Hetzner destination check runs (E3, E5).
+	for _, st := range []string{
+		store.CloudflarePublished,
+		store.CloudflareUnreadable,
+		store.CloudflareChanged,
+		store.CloudflareGone,
+		store.CloudflareWithdrawn,
+	} {
+		if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.MarkCloudflareRecord(t.Context(), cfRows[0].ID, st, time.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.pub.Plan(t.Context(), "chg_c1_hz_"+st, []revision.PublishRoute{onHZ}, nil)
+		var moveErr *revision.LiveProviderMoveError
+		if !errors.As(err, &moveErr) || !errors.Is(err, revision.ErrLiveProviderMove) {
+			t.Fatalf("state=%s: Plan = %v, want *revision.LiveProviderMoveError (not read-only destination error)", st, err)
+		}
+		if moveErr.Domain != "c1.example.com" || moveErr.FromKind != "cloudflare" || moveErr.ToKind != "hetzner" {
+			t.Fatalf("state=%s: structured metadata = %+v", st, moveErr)
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "secondary") {
+			t.Fatalf("state=%s: destination read-only error leaked ahead of scope refusal: %q", st, err.Error())
+		}
 	}
 	if len(s.cf.Records(cfZone)) != 1 {
-		t.Fatalf("Cloudflare live record was disturbed by refused plan: %+v", s.cf.Records(cfZone))
+		t.Fatalf("Cloudflare live record was disturbed by refused plans: %+v", s.cf.Records(cfZone))
 	}
 
-	// Part 2: A route with ONLY held (never-published) records can still switch
-	// providers freely, and Cloudflare receives zero writes.
+	// E2: Deleting rte_c1 and creating rte_c2 for the same hostname on Hetzner
+	// in the same change is also refused by the unified scope rule.
+	delOld := revision.PublishRoute{
+		ID: "rte_c1", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"}, Before: onCF.After, After: nil,
+	}
+	newOnHZ := revision.PublishRoute{
+		ID: "rte_c2", Ref: resource.Ref{Kind: "route", Scope: "env_1", Name: "c2"}, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"},
+		After: &resourcev1.Route{
+			Domain:  "c1.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	if _, err := s.pub.Plan(t.Context(), "chg_replace_route", []revision.PublishRoute{delOld, newOnHZ}, nil); !errors.Is(err, revision.ErrLiveProviderMove) {
+		t.Fatalf("delete+create across scopes in one change = %v, want ErrLiveProviderMove", err)
+	}
+
+	// Held-only route is also refused while its Cloudflare receipt exists.
 	refHeld := resource.Ref{Kind: "route", Scope: "env_1", Name: "heldmove"}
 	heldCF := revision.PublishRoute{
 		ID: "rte_heldmove", Ref: refHeld, Environment: "env_1", Project: "prj_1",
@@ -966,28 +1023,59 @@ func TestLiveFleetProviderMoveRefusedAtPlanTimeAndHeldRouteStillSwitches(t *test
 			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
 		},
 	}
-	cfCallsBefore := len(s.cf.Calls())
-	stepsByRef, err = s.pub.Plan(t.Context(), "chg_held_hz", []revision.PublishRoute{heldHZ}, nil)
+	if _, err := s.pub.Plan(t.Context(), "chg_held_hz", []revision.PublishRoute{heldHZ}, nil); !errors.Is(err, revision.ErrLiveProviderMove) {
+		t.Fatalf("Plan moving held receipt from Cloudflare to Hetzner = %v, want ErrLiveProviderMove", err)
+	}
+
+	// Removing the held route deletes its Cloudflare receipt; adding it again
+	// on a primary Hetzner zone succeeds with zero writes to Cloudflare (H5).
+	delHeld := revision.PublishRoute{
+		ID: "rte_heldmove", Ref: refHeld, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"}, Before: heldCF.After, After: nil,
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_held_del", []revision.PublishRoute{delHeld}, nil)
 	if err != nil {
-		t.Fatalf("Plan switching held-only route to Hetzner = %v, want nil", err)
+		t.Fatal(err)
 	}
 	for _, st := range stepsByRef[refHeld] {
-		if _, err := s.pub.Apply(t.Context(), "chg_held_hz", heldHZ, *st.Provider); err != nil {
+		if _, err := s.pub.Apply(t.Context(), "chg_held_del", delHeld, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.hz.DeleteZone("example.com")
+	s.hz.AddZone("example.com", "primary", 3600)
+	s.now = s.now.Add(2 * time.Minute)
+	cfCallsBefore := len(s.cf.Calls())
+	freshHZ := revision.PublishRoute{
+		ID: "rte_heldmove2", Ref: refHeld, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"},
+		After: &resourcev1.Route{
+			Domain:  "heldmove.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_held_fresh_hz", []revision.PublishRoute{freshHZ}, nil)
+	if err != nil {
+		t.Fatalf("Plan on Hetzner after removing Cloudflare route = %v", err)
+	}
+	for _, st := range stepsByRef[refHeld] {
+		if _, err := s.pub.Apply(t.Context(), "chg_held_fresh_hz", freshHZ, *st.Provider); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, call := range s.cf.Calls()[cfCallsBefore:] {
-		if strings.HasPrefix(call, "POST ") || strings.HasPrefix(call, "PUT ") {
-			t.Fatalf("Cloudflare received write during held-only switch to Hetzner: %s", call)
+		if strings.HasPrefix(call, "POST ") || strings.HasPrefix(call, "PUT ") || strings.HasPrefix(call, "DELETE ") {
+			t.Fatalf("Cloudflare received write during fresh Hetzner publish: %s", call)
 		}
 	}
 	var heldRows []store.CloudflareRecord
 	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
-		heldRows, err = tx.CloudflareRecordsOf(t.Context(), "rte_heldmove")
+		heldRows, err = tx.CloudflareRecordsOf(t.Context(), "rte_heldmove2")
 		return err
 	})
 	if len(heldRows) != 1 || heldRows[0].Provider != "hetzner" {
-		t.Fatalf("held rows after switch to Hetzner = %+v, want 1 hetzner held row", heldRows)
+		t.Fatalf("held rows after remove + fresh Hetzner publish = %+v, want 1 hetzner held row", heldRows)
 	}
 }
 
@@ -1456,15 +1544,18 @@ func TestCloudflareKeepsMainIdentityCommentAndWithdrawalRules(t *testing.T) {
 }
 
 // D3: Changing between two Cloudflare connections for the same zone ID is NOT a
-// provider move; the receipt transfers cleanly with zero DNS writes, and a
-// subsequent server IP change readdresses the live record through the keeper.
+// provider move; the receipt transfers in place to cf-two with zero DNS writes,
+// and revoking cf-one's token before a server IP change proves the keeper uses
+// cf-two to readdress the live record.
 func TestCloudflareConnectionChangeSameZoneIDKeepsWorkingAndReaddresses(t *testing.T) {
 	t.Parallel()
 	s := newHetznerStand(t, map[string]publish.Facts{
 		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
 	})
+	const cfToken2 = "cf-publish-token-second-0123456789abcdefghi"
+	s.cf.SetToken(cfToken2, &cftest.Token{Reads: []string{"example.com"}, Writes: []string{"example.com"}})
 	s.saveProvider(t, "dnp_cf1", "cf-one", "cloudflare", testCFToken, []string{"example.com"})
-	s.saveProvider(t, "dnp_cf2", "cf-two", "cloudflare", testCFToken, []string{"example.com"})
+	s.saveProvider(t, "dnp_cf2", "cf-two", "cloudflare", cfToken2, []string{"example.com"})
 
 	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "d3"}
 	onCF1 := revision.PublishRoute{
@@ -1520,8 +1611,17 @@ func TestCloudflareConnectionChangeSameZoneIDKeepsWorkingAndReaddresses(t *testi
 			t.Fatalf("cf-one -> cf-two mutated Cloudflare DNS: %s", call)
 		}
 	}
+	// Assert the receipt itself was reassigned to cf-two, then revoke cf-one's token.
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_d3")
+		return err
+	})
+	if len(rows) != 1 || rows[0].Provider != "cf-two" {
+		t.Fatalf("receipt after cf-one -> cf-two = %+v, want provider=cf-two", rows)
+	}
+	s.cf.SetToken(testCFToken, nil)
 
-	// Now change srv_1's IP address and run the keeper: DNS must update to the new IP!
+	// Now change srv_1's IP address and run the keeper: DNS must update via cf-two!
 	srvIP := netip.MustParseAddr("198.51.100.77")
 	keeper := &fleetingress.Records{
 		DB:       s.db,
@@ -1679,5 +1779,426 @@ func TestDriftDrainsQueuedProbeForCustomNamedProviderWithZeroReceipts(t *testing
 		if rr.Name == "_dockwell-check-c9" {
 			t.Fatalf("stranded probe TXT still present at Hetzner after Drift: %+v", rr)
 		}
+	}
+}
+
+// E7: Switching between two equivalent Cloudflare connections in the same scope
+// (same zone ID) reassigns BOTH never-published held receipts AND already-withdrawn
+// receipts in place so PutBack succeeds through the new connection after the old
+// connection's token is revoked.
+func TestCloudflareEquivalentConnectionSwitchReassignsHeldAndWithdrawnReceipts(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+		"srv_2": {Name: "cf-2", Public: []netip.Addr{netip.MustParseAddr("203.0.113.11")}},
+	})
+	const cfToken2 = "cf-publish-token-e7-0123456789abcdefghijklm"
+	s.cf.SetToken(cfToken2, &cftest.Token{Reads: []string{"example.com"}, Writes: []string{"example.com"}})
+	s.saveProvider(t, "dnp_cf1", "cf-one", "cloudflare", testCFToken, []string{"example.com"})
+	s.saveProvider(t, "dnp_cf2", "cf-two", "cloudflare", cfToken2, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "e7"}
+	onCF1 := revision.PublishRoute{
+		ID: "rte_e7", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1", "srv_2"},
+		After: &resourcev1.Route{
+			Domain:  "e7.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "cf-one", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_e7_1", []revision.PublishRoute{onCF1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_e7_1", onCF1, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// srv_1 stays a never-published held receipt ("held:...").
+	// srv_2 is published via PutBack, then withdrawn via Withdraw (an already-withdrawn receipt).
+	var rows []store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_e7")
+		return err
+	})
+	var heldID, withdrawnID string
+	for _, r := range rows {
+		if r.ServerID == "srv_1" {
+			heldID = r.ID
+		}
+		if r.ServerID == "srv_2" {
+			withdrawnID = r.ID
+		}
+	}
+	if !strings.HasPrefix(heldID, "held:") || withdrawnID == "" {
+		t.Fatalf("initial receipts = %+v", rows)
+	}
+	if err := s.pub.PutBack(t.Context(), withdrawnID); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_e7")
+		return err
+	})
+	for _, r := range rows {
+		if r.ServerID == "srv_2" {
+			withdrawnID = r.ID
+		}
+	}
+	if err := s.pub.Withdraw(t.Context(), withdrawnID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch the route from cf-one to cf-two (same Cloudflare zone ID).
+	onCF2 := revision.PublishRoute{
+		ID: "rte_e7", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1", "srv_2"},
+		Before:  onCF1.After,
+		After: &resourcev1.Route{
+			Domain:  "e7.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "cf-two", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_e7_2", []revision.PublishRoute{onCF2}, nil)
+	if err != nil {
+		t.Fatalf("Plan switching held+withdrawn route to cf-two = %v", err)
+	}
+	eventsBefore := 0
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		evs, err := tx.ListEvents(t.Context(), 100)
+		eventsBefore = len(evs)
+		return err
+	})
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_e7_2", onCF2, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Both receipts must still exist, both reassigned to cf-two, with zero new write events.
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_e7")
+		return err
+	})
+	if len(rows) != 2 {
+		t.Fatalf("receipts dropped during equivalent Cloudflare switch: got %d (%+v), want 2", len(rows), rows)
+	}
+	for _, r := range rows {
+		if r.Provider != "cf-two" || r.State != store.CloudflareWithdrawn {
+			t.Fatalf("receipt %s after switch = provider %q state %q, want cf-two/withdrawn", r.ID, r.Provider, r.State)
+		}
+	}
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		evs, err := tx.ListEvents(t.Context(), 100)
+		if len(evs) != eventsBefore {
+			t.Fatalf("reassignment emitted %d Activity events, want 0", len(evs)-eventsBefore)
+		}
+		return err
+	})
+	// Revoke cf-one's token and verify PutBack publishes BOTH receipts via cf-two!
+	s.cf.SetToken(testCFToken, nil)
+	for _, r := range rows {
+		if err := s.pub.PutBack(t.Context(), r.ID); err != nil {
+			t.Fatalf("PutBack(%s) via cf-two after revoking cf-one = %v", r.ID, err)
+		}
+	}
+	if recs := s.cf.Records("example.com"); len(recs) != 2 {
+		t.Fatalf("Cloudflare records after PutBack of held+withdrawn via cf-two = %+v, want 2", recs)
+	}
+}
+
+// C5: Removing a Cloudflare route whose live record was externally edited stays
+// quiet as on main (no cloudflare.let_go Activity event) and leaves the edited
+// record untouched at Cloudflare.
+func TestCloudflareRouteRemovalExternallyEditedRecordStaysQuietNoLetGo(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+	})
+	s.saveProvider(t, "dnp_cf", "cloudflare", "cloudflare", testCFToken, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "c5quiet"}
+	rt := revision.PublishRoute{
+		ID: "rte_c5quiet", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		After: &resourcev1.Route{
+			Domain:  "c5quiet.example.com",
+			Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_c5q_1", []revision.PublishRoute{rt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pub.Apply(t.Context(), "chg_c5q_1", rt, *stepsByRef[ref][0].Provider); err != nil {
+		t.Fatal(err)
+	}
+	recs := s.cf.Records("example.com")
+	if len(recs) != 1 {
+		t.Fatalf("Cloudflare records = %+v, want 1", recs)
+	}
+	// Operator edits the record's IP externally at Cloudflare.
+	s.cf.EditInPlace("example.com", recs[0].ID, func(r *cftest.Record) {
+		r.Content = "198.51.100.99"
+	})
+	delRt := revision.PublishRoute{
+		ID: "rte_c5quiet", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		Before: rt.After, After: nil,
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_c5q_del", []revision.PublishRoute{delRt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pub.Apply(t.Context(), "chg_c5q_del", delRt, *stepsByRef[ref][0].Provider); err != nil {
+		t.Fatalf("Apply delete after external edit = %v", err)
+	}
+	// Record must remain at Cloudflare with the operator's IP, and ZERO let_go events may be recorded.
+	recs = s.cf.Records("example.com")
+	if len(recs) != 1 || recs[0].Content != "198.51.100.99" {
+		t.Fatalf("Cloudflare edited record was not preserved: %+v", recs)
+	}
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		evs, err := tx.ListEvents(t.Context(), 50)
+		for _, ev := range evs {
+			if ev.Action == publish.ActionLetGo {
+				t.Fatalf("Cloudflare removal emitted unexpected cloudflare.let_go event: %+v", ev)
+			}
+		}
+		return err
+	})
+}
+
+// C5: Global drift groups Cloudflare rows by zone ID alone (reading the zone
+// once under its first receipt's connection, matching main), so a second
+// Cloudflare connection whose token is unreadable does not mark its rows
+// unreadable while the equivalent zone is readable through the first connection.
+func TestGlobalDriftGroupsCloudflareRowsByZoneID(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+	})
+	const badToken = "cf-revoked-token-0123456789abcdefghijklmnop"
+	s.saveProvider(t, "dnp_cf1", "cf-one", "cloudflare", testCFToken, []string{"example.com"})
+	s.saveProvider(t, "dnp_cf2", "cf-two", "cloudflare", badToken, []string{"example.com"})
+
+	zones, err := s.provs.APIFor("cloudflare", testCFToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := zones.Zones(t.Context())
+	if err != nil || len(found) != 1 {
+		t.Fatalf("Zones = %+v, %v", found, err)
+	}
+	zoneID := found[0].ID
+	comment1 := "dockwell inst_test rte_g1"
+	comment2 := "dockwell inst_test rte_g2"
+	id1 := s.cf.Put("example.com", cftest.Record{Type: "A", Name: "a.example.com", Content: "203.0.113.10", TTL: 60, Comment: comment1})
+	id2 := s.cf.Put("example.com", cftest.Record{Type: "A", Name: "b.example.com", Content: "203.0.113.11", TTL: 60, Comment: comment2})
+	if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+		if err := tx.PutCloudflareRecord(t.Context(), store.CloudflareRecord{
+			ID: id1, Provider: "cf-one", ZoneID: zoneID, Zone: "example.com", Name: "a.example.com", Type: "A",
+			Content: "203.0.113.10", TTL: 60, Comment: comment1, RouteID: "rte_g1", ChangeID: "chg_1", State: store.CloudflarePublished, CreatedAt: s.now,
+		}); err != nil {
+			return err
+		}
+		return tx.PutCloudflareRecord(t.Context(), store.CloudflareRecord{
+			ID: id2, Provider: "cf-two", ZoneID: zoneID, Zone: "example.com", Name: "b.example.com", Type: "A",
+			Content: "203.0.113.11", TTL: 60, Comment: comment2, RouteID: "rte_g2", ChangeID: "chg_2", State: store.CloudflarePublished, CreatedAt: s.now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	callsBefore := len(s.cf.Calls())
+	if err := s.pub.Drift(t.Context()); err != nil {
+		t.Fatalf("global Drift = %v", err)
+	}
+	dnsReads := 0
+	for _, c := range s.cf.Calls()[callsBefore:] {
+		if strings.Contains(c, "/dns_records") {
+			dnsReads++
+		}
+	}
+	if dnsReads != 1 {
+		t.Fatalf("global Drift read Cloudflare zone %d times, want 1 (grouped by zone ID)", dnsReads)
+	}
+	var row2 store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		row2, err = tx.CloudflareRecordByID(t.Context(), id2)
+		return err
+	})
+	if row2.State != store.CloudflarePublished {
+		t.Fatalf("cf-two row state after global Drift = %q, want published (grouped with cf-one)", row2.State)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// E4: Hetzner fleet withdrawal records CloudflareWithdrawing before calling
+// Hetzner, so an ambiguous timeout after Hetzner deletes the record reconciles
+// to withdrawn on drift (never gone) and restores cleanly on recovery via
+// either drift+PutBack or direct PutBack; if Hetzner did not delete it, drift
+// reconciles it back to published with zero drift events.
+func TestHetznerWithdrawalTimeoutReconcilesOnDriftAndRecovery(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+		"srv_2": {Name: "hz-2", Public: []netip.Addr{netip.MustParseAddr("198.51.100.20")}},
+	})
+	// Wrap Hetzner client so we can fail remove_records AFTER Hetzner executes it,
+	// or BEFORE Hetzner receives it.
+	var mu sync.Mutex
+	failAfterRemove := false
+	failBeforeRemove := false
+	baseFactory := s.provs.Hetzner
+	s.provs.Hetzner = func(token string) dnsproviders.API {
+		hz := baseFactory(token).(*dnsproviders.Hetzner)
+		orig := hz.Client.(*http.Client)
+		wrapped := *orig
+		origRT := orig.Transport
+		if origRT == nil {
+			origRT = http.DefaultTransport
+		}
+		wrapped.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			after := failAfterRemove
+			before := failBeforeRemove
+			mu.Unlock()
+			if strings.Contains(req.URL.Path, "/actions/remove_records") {
+				if before {
+					return nil, context.DeadlineExceeded
+				}
+				resp, err := origRT.RoundTrip(req)
+				if err == nil && after {
+					_ = resp.Body.Close()
+					return nil, context.DeadlineExceeded
+				}
+				return resp, err
+			}
+			return origRT.RoundTrip(req)
+		})
+		hz.Client = &wrapped
+		return hz
+	}
+	s.saveProvider(t, "dnp_hz", "hetzner", "hetzner", testHZToken, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "e4"}
+	rt := revision.PublishRoute{
+		ID: "rte_e4", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1", "srv_2"},
+		After: &resourcev1.Route{
+			Domain:  "e4.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_e4", []revision.PublishRoute{rt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_e4", rt, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Publish both held rows.
+	var rows []store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_e4")
+		return err
+	})
+	for _, r := range rows {
+		if err := s.pub.PutBack(t.Context(), r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	findSrv2 := func() store.CloudflareRecord {
+		t.Helper()
+		var list []store.CloudflareRecord
+		if err := s.db.View(t.Context(), func(tx *store.Tx) error {
+			var err error
+			list, err = tx.CloudflareRecordsOf(t.Context(), "rte_e4")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range list {
+			if r.ServerID == "srv_2" {
+				return r
+			}
+		}
+		t.Fatalf("missing srv_2 receipt in %+v", list)
+		return store.CloudflareRecord{}
+	}
+
+	// Path A: Hetzner executes remove_records, then response times out ->
+	// receipt is CloudflareWithdrawing -> drift reconciles to CloudflareWithdrawn
+	// (NOT CloudflareGone!) -> PutBack restores it.
+	mu.Lock()
+	failAfterRemove = true
+	mu.Unlock()
+	srv2 := findSrv2()
+	if err := s.pub.Withdraw(t.Context(), srv2.ID); err == nil {
+		t.Fatal("expected Withdraw timeout error when remove_records response drops")
+	}
+	mu.Lock()
+	failAfterRemove = false
+	mu.Unlock()
+	if got := findSrv2().State; got != store.CloudflareWithdrawing {
+		t.Fatalf("state after ambiguous Hetzner withdrawal timeout = %q, want withdrawing", got)
+	}
+	if err := s.pub.Sync(t.Context(), "hetzner"); err != nil {
+		t.Fatalf("Sync after ambiguous withdrawal = %v", err)
+	}
+	if got := findSrv2().State; got != store.CloudflareWithdrawn {
+		t.Fatalf("state after drift reconciled completed withdrawal = %q, want withdrawn (not gone)", got)
+	}
+	if err := s.pub.PutBack(t.Context(), findSrv2().ID); err != nil {
+		t.Fatalf("PutBack after drift reconciliation = %v", err)
+	}
+	if got := findSrv2().State; got != store.CloudflarePublished {
+		t.Fatalf("state after PutBack = %q, want published", got)
+	}
+
+	// Path B: Ambiguous timeout again, then server recovers BEFORE drift runs ->
+	// direct PutBack on CloudflareWithdrawing recreates the missing record.
+	mu.Lock()
+	failAfterRemove = true
+	mu.Unlock()
+	if err := s.pub.Withdraw(t.Context(), findSrv2().ID); err == nil {
+		t.Fatal("expected Withdraw timeout error in Path B")
+	}
+	mu.Lock()
+	failAfterRemove = false
+	mu.Unlock()
+	if got := findSrv2().State; got != store.CloudflareWithdrawing {
+		t.Fatalf("Path B state = %q, want withdrawing", got)
+	}
+	if err := s.pub.PutBack(t.Context(), findSrv2().ID); err != nil {
+		t.Fatalf("direct PutBack on withdrawing row = %v", err)
+	}
+	if got := findSrv2().State; got != store.CloudflarePublished {
+		t.Fatalf("Path B state after PutBack = %q, want published", got)
+	}
+
+	// Path C: Request fails BEFORE Hetzner deletes the record ->
+	// receipt stays withdrawing -> drift sees it still live and reconciles back to published.
+	mu.Lock()
+	failBeforeRemove = true
+	mu.Unlock()
+	if err := s.pub.Withdraw(t.Context(), findSrv2().ID); err == nil {
+		t.Fatal("expected Withdraw timeout error in Path C")
+	}
+	mu.Lock()
+	failBeforeRemove = false
+	mu.Unlock()
+	if err := s.pub.Sync(t.Context(), "hetzner"); err != nil {
+		t.Fatalf("Sync in Path C = %v", err)
+	}
+	if got := findSrv2().State; got != store.CloudflarePublished {
+		t.Fatalf("Path C state after drift saw live record intact = %q, want published", got)
 	}
 }

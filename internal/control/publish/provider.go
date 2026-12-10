@@ -17,6 +17,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -48,6 +49,9 @@ func modeWords(mode string) string {
 // set to Full (strict), each it takes off put back to the mode it had, and each kept
 // record it names put back where its name is free.
 func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvider) ([]resource.Step, error) {
+	if pp.Before != nil && pp.After != nil && pp.Before.GetProvider() != pp.After.GetProvider() {
+		return nil, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", dnsprovider.DisplayName(pp.Before.GetProvider()), dnsprovider.DisplayName(pp.After.GetProvider()))
+	}
 	before, after := pp.Before.GetStrictZones(), pp.After.GetStrictZones()
 	name := pp.Ref.Name
 	var steps []resource.Step

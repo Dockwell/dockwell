@@ -19,7 +19,6 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/place"
-	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -316,7 +315,31 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 	// What the change's own providers serve after it, by name.
 	serving := map[string]*resourcev1.DnsProvider{}
 	for _, pp := range providers {
+		if pp.Before != nil && pp.After != nil && pp.Before.GetProvider() != pp.After.GetProvider() {
+			return nil, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", dnsprovider.DisplayName(pp.Before.GetProvider()), dnsprovider.DisplayName(pp.After.GetProvider()))
+		}
 		serving[pp.Ref.Name] = pp.After
+	}
+	// Unified scope rule (E2, E3, E5, #1156): check every route's destination
+	// scope against all existing receipts for that domain (in any state) before
+	// any destination write planning or handover runs.
+	if len(routes) > 0 {
+		var allReceipts []store.CloudflareRecord
+		if err := p.DB.View(ctx, func(tx *store.Tx) error {
+			var err error
+			allReceipts, err = tx.CloudflareRecordsAll(ctx)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		receiptsByName := map[string][]store.CloudflareRecord{}
+		for i := range allReceipts {
+			k := strings.ToLower(allReceipts[i].Name)
+			receiptsByName[k] = append(receiptsByName[k], allReceipts[i])
+		}
+		if err := p.checkScopeRule(ctx, routes, receiptsByName, serving); err != nil {
+			return nil, err
+		}
 	}
 	for i := range routes {
 		steps, err := p.planRoute(ctx, routes[i], rules, inChange, serving)
@@ -354,37 +377,10 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	}
 	var steps []resource.Step
 	keep := map[string]bool{} // written records this plan keeps, by ID
-	var destTarget *target
 	if pub := r.After.GetPublish(); pub != nil && pub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
-		pre, kept, dt, err := p.planWrites(ctx, r, pub, written, rules, inChange, serving)
+		pre, kept, _, err := p.planWrites(ctx, r, pub, written, rules, inChange, serving)
 		if err != nil {
 			return nil, err
-		}
-		destTarget = dt
-		// Moving a live fleet route between DNS providers requires following
-		// public DNS delegation and is deferred to issue #1156. Changing
-		// between two Cloudflare connections for the same zone ID is allowed
-		// (sameRecordScope == true, D3), and routes with no live records (new
-		// or held-only) can still choose or switch their provider.
-		if (r.After.GetFleet() != nil || r.Before.GetFleet() != nil) && destTarget != nil {
-			for i := range written {
-				w := &written[i]
-				if !isLiveProviderRecord(*w) || !strings.EqualFold(w.Name, r.After.GetDomain()) || p.sameRecordScope(ctx, *w, destTarget) {
-					continue
-				}
-				wKind := p.providerKindOf(ctx, w.Provider)
-				fromName := dnsprovider.DisplayName(wKind)
-				toName := destTarget.displayName
-				if fromName == toName && w.Provider != destTarget.provider {
-					fromName = fmt.Sprintf("%s (%s)", fromName, w.Provider)
-					toName = fmt.Sprintf("%s (%s)", toName, destTarget.provider)
-				}
-				return nil, fault.New(
-					revision.ErrLiveProviderMove,
-					"%s's records are live at %s. Moving them to %s could leave the name with no answer, so Dockwell doesn't move a live domain between providers yet",
-					r.After.GetDomain(), fromName, toName,
-				)
-			}
 		}
 		steps = append(steps, pre...)
 		for id := range kept {
@@ -435,10 +431,16 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			words += ", made in " + dnsprovider.DisplayName(wKind) + ", and Dockwell's since"
 		}
 		// A domain moved to another route of the change goes on with it, as it is (the
-		// review's M1).
+		// review's M1). Keep its provider aligned with the receiving route in the same
+		// scope (E7).
 		if to := publishedElsewhere(inChange, r.ID, w.Name, ""); to != "" {
+			destProv, destKind := w.Provider, wKind
+			if next := inChange[to]; next != nil && next.GetPublish().GetProvider() != "" {
+				destProv = next.GetPublish().GetProvider()
+				destKind = p.providerKindOf(ctx, destProv)
+			}
 			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
-				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderTakeOnRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
+				Provider: destProv, ProviderKind: destKind, Action: resource.ProviderTakeOnRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 				HandOverTo: to, Routing: "It goes on with the route that publishes " + w.Name + " now, as it is",
 			}))
 			continue
@@ -501,11 +503,123 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	return append(steps, removal...), nil
 }
 
-func isLiveProviderRecord(w store.CloudflareRecord) bool {
-	if w.Type == store.CloudflarePendingType || strings.HasPrefix(w.ID, "held:") {
-		return false
+// checkScopeRule enforces the unified DNS scope rule across every route in a
+// change before destination write planning runs (E2, E3, E5, #1156):
+// a plan may not give a domain a different (providerKind, zoneID) scope while
+// any receipt for that domain exists in another scope (in any state: published,
+// unreadable, changed, gone, withdrawn, withdrawing, or held), nor split one
+// domain across two scopes in the same change.
+func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.PublishRoute, receiptsByName map[string][]store.CloudflareRecord, serving map[string]*resourcev1.DnsProvider) error {
+	type plannedScope struct {
+		provider string
+		kind     string
+		zoneID   string
+		saved    dnsproviders.Saved
 	}
-	return w.State != store.CloudflareWithdrawn && w.State != store.CloudflareGone
+	planned := map[string]plannedScope{}
+	for i := range routes {
+		r := routes[i]
+		pub := r.After.GetPublish()
+		if pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
+			continue
+		}
+		name := strings.ToLower(r.After.GetDomain())
+		existing := receiptsByName[name]
+		prev, hasPrev := planned[name]
+		if len(existing) == 0 && !hasPrev {
+			// Remember this route's provider without making any network call
+			// (so routes outside project reach never contact the provider);
+			// zone IDs are resolved lazily only if another route in the same
+			// change also publishes this domain.
+			provider := pub.GetProvider()
+			if saved, err := p.Providers.Named(ctx, provider); err == nil {
+				spec := saved.Spec
+				if edited, ok := serving[provider]; ok {
+					spec = edited
+				}
+				saved.Spec = spec
+				planned[name] = plannedScope{provider: provider, kind: spec.GetProvider(), saved: saved}
+			}
+			continue
+		}
+		project := r.Project
+		if project == "" {
+			var err error
+			if project, err = p.ProjectOf(ctx, r.Environment); err != nil {
+				return err
+			}
+		}
+		provider := pub.GetProvider()
+		saved, err := p.Providers.Named(ctx, provider)
+		if err != nil {
+			return Unreadable{fmt.Errorf("%s names the DNS provider %s, which isn't connected", name, provider)}
+		}
+		spec := saved.Spec
+		if edited, ok := serving[provider]; ok {
+			spec = edited
+		}
+		if !dnsprovider.Serves(spec, project) {
+			return outsideProject(provider, name)
+		}
+		destKind := spec.GetProvider()
+		// Refuse cross-kind moves before destination zone or write-mode checks (E5).
+		for j := range existing {
+			w := existing[j]
+			wKind := p.recordKindOf(ctx, w)
+			if wKind != destKind {
+				return providerMoveRefusal(r.After.GetDomain(), w.Provider, wKind, provider, destKind)
+			}
+		}
+		if hasPrev && prev.kind != destKind {
+			return providerMoveRefusal(r.After.GetDomain(), prev.provider, prev.kind, provider, destKind)
+		}
+		if len(existing) == 0 && hasPrev && prev.provider == provider {
+			continue
+		}
+		saved.Spec = spec
+		t, err := p.targetFrom(ctx, saved, name)
+		if err != nil {
+			return err
+		}
+		for j := range existing {
+			w := existing[j]
+			if !p.sameRecordScope(ctx, w, t) {
+				return providerMoveRefusal(r.After.GetDomain(), w.Provider, p.recordKindOf(ctx, w), t.provider, t.providerKind)
+			}
+		}
+		if hasPrev && prev.provider != t.provider {
+			if prev.zoneID == "" {
+				if pt, perr := p.targetFrom(ctx, prev.saved, name); perr == nil {
+					prev.zoneID = pt.zone.ID
+				}
+			}
+			if prev.zoneID != "" && t.zone.ID != "" && prev.zoneID != t.zone.ID {
+				return providerMoveRefusal(r.After.GetDomain(), prev.provider, prev.kind, t.provider, t.providerKind)
+			}
+		}
+		planned[name] = plannedScope{provider: t.provider, kind: t.providerKind, zoneID: t.zone.ID, saved: saved}
+	}
+	return nil
+}
+
+func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind string) error {
+	fromName := dnsprovider.DisplayName(fromKind)
+	toName := dnsprovider.DisplayName(toKind)
+	if fromName == toName && fromProvider != toProvider {
+		fromName = fmt.Sprintf("%s (%s)", fromName, fromProvider)
+		toName = fmt.Sprintf("%s (%s)", toName, toProvider)
+	}
+	return &revision.LiveProviderMoveError{
+		Domain:       domain,
+		FromProvider: fromProvider,
+		FromKind:     fromKind,
+		ToProvider:   toProvider,
+		ToKind:       toKind,
+		Message: fmt.Sprintf(
+			"%s already has DNS records at %s. Moving them to %s could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet",
+			domain, fromName, toName,
+		),
+	}
 }
 
 func outsideProject(provider, name string) error {
@@ -606,11 +720,22 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			Provider: t.provider, ProviderKind: t.providerKind, Target: t.zone.Name, Name: name, To: p.writesWords(ctx, t, d), ZoneID: t.zone.ID,
 			Record: &resource.ProviderRecord{Type: d.Type, Name: d.Name, Content: d.Content, Proxied: d.Proxied, TTL: d.TTL, Comment: d.Comment},
 		}
-		// Ours, as wanted: nothing to do.
+		// Ours, as wanted: nothing to write at the provider. If the route
+		// switched to an equivalent connection in the same scope, reassign
+		// the receipt in place (E7).
 		if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
 			return ours(x.ID) != nil && x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied
 		}); i >= 0 {
-			keep[there[i].ID] = true
+			x := there[i]
+			keep[x.ID] = true
+			if w := ours(x.ID); w != nil && w.Provider != t.provider {
+				steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
+					Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderTakeOnRecord, Target: t.zone.Name, Name: name,
+					Was: recordWords(x), ZoneID: t.zone.ID,
+					Record:     &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment},
+					HandOverTo: r.ID, Routing: "Reassigned to " + t.provider + " in the same zone",
+				}))
+			}
 			continue
 		}
 		var conflict *dnsproviders.Record
@@ -765,9 +890,21 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			continue
 		}
 		if i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return w.State == store.CloudflareWithdrawn && w.Provider == t.provider && p.sameRecordScope(ctx, w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
+			return (w.State == store.CloudflareWithdrawn || w.State == store.CloudflareWithdrawing) && p.sameRecordScope(ctx, w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
 		}); i >= 0 {
-			keep[written[i].ID] = true
+			w := written[i]
+			keep[w.ID] = true
+			if w.Provider != t.provider || !w.Fleet || w.ServerID != server {
+				// Equivalent connection in the same scope: reassign held and
+				// withdrawn receipts in place instead of deleting and losing
+				// them (E7).
+				steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
+					Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderTakeOnRecord, Target: t.zone.Name, Name: name,
+					Was: recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied}), ZoneID: t.zone.ID,
+					Record:     &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment, Server: server},
+					HandOverTo: r.ID, Routing: "Reassigned to " + t.provider + " in the same zone",
+				}))
+			}
 			continue
 		}
 		if len(blocking) > 0 {

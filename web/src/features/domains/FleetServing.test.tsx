@@ -27,7 +27,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { anApp, ENV } from "../../test/apps";
+import { anApp, ENV, places } from "../../test/apps";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 
@@ -70,6 +70,7 @@ function renderDomains(
   watch.push(...fleet.map(changed), snapshotComplete);
   const rendered = renderAt("/domains", {
     ...extra,
+    resources: { ...places(), ...extra.resources },
     servers: { watchServers: watch.stream, ...extra.servers },
     services: { listServices: () => ({ services: [anApp("web", "nginx:1.27")] }), ...extra.services },
     domains: {
@@ -1027,46 +1028,199 @@ describe("Domains fleet serving view (E4)", () => {
     });
   });
 
-  // Issue #1156: Live provider move refusal surfaces with its docs link in ChangeSheet.
-  it("shows the #1156 docs link when a live DNS provider move is refused", async () => {
+  // D9: Paginate environments across nextPageToken when resolving project scope,
+  // and raise a retryable error rather than querying unscoped providers when
+  // the environment's scope is missing.
+  it("paginates environments for project-scoped lookup and rejects missing scope with retry (D9)", async () => {
     const user = userEvent.setup();
     const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
     const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
-    const liveDomain = create(DomainSchema, {
-      name: "live.example.com",
-      environmentId: ENV,
-      fleet: false,
-      routes: [{ id: "rte_live", name: "live", service: "web", port: 8080 }],
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_paged",
+        summary: "Serve paged.example.com from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const otherEnv = "env_on_page_2";
+    const pagedDomain = create(DomainSchema, {
+      name: "paged.example.com",
+      environmentId: otherEnv,
+      fleet: true,
+      routes: [{ id: "rte_paged", name: "paged", service: "web", port: 8080 }],
       servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const pagedPath = create(TrafficPathSchema, {
+      domain: "paged.example.com",
+      environmentId: otherEnv,
+      mesh: true,
+      ingress: [],
+    });
+    const outOfProjectCF = create(DnsProviderInfoSchema, {
+      id: "dnp_other_cf",
+      name: "other-cf",
+      provider: "cloudflare",
+      zones: ["example.com"],
+      projects: ["prj_other"],
+    });
+    const outOfProjectHZ = create(DnsProviderInfoSchema, {
+      id: "dnp_other_hz",
+      name: "other-hz",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_other"],
+    });
+    const inProjectHZ = create(DnsProviderInfoSchema, {
+      id: "dnp_mine_hz",
+      name: "mine-hz",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_page2"],
+    });
+
+    let includePage2 = false;
+    const listDnsProviders = vi.fn((req: { projectId?: string }) => {
+      if (!req.projectId) {
+        return { providers: [outOfProjectCF, outOfProjectHZ, inProjectHZ] };
+      }
+      if (req.projectId === "prj_page2") {
+        return { providers: [inProjectHZ] };
+      }
+      return { providers: [] };
     });
 
     renderDomains(
       [hz1, hz2],
-      [liveDomain],
-      {},
+      [pagedDomain],
+      { "paged.example.com": pagedPath },
       {
-        domains: {
-          listDnsProviders: () => ({ providers: [] }),
-          planFleetDomain: () => {
-            throw new ConnectError(
-              "live.example.com's records are live at Cloudflare. Moving them to Hetzner could leave the name with no answer, so Dockwell doesn't move a live domain between providers yet",
-              Code.FailedPrecondition,
-              { "dockwell-error": "dns_provider_move_unsupported" },
-            );
+        resources: {
+          listResources: ({ kind, pageToken }) => {
+            if (kind === "environment") {
+              if (!pageToken) {
+                return {
+                  resources: [
+                    create(ResourceSchema, {
+                      id: "env_unrelated",
+                      resource: { kind: "environment", scope: "prj_other", name: "staging" },
+                    }),
+                  ],
+                  nextPageToken: includePage2 ? "tok_page_2" : "",
+                };
+              }
+              if (pageToken === "tok_page_2" && includePage2) {
+                return {
+                  resources: [
+                    create(ResourceSchema, {
+                      id: otherEnv,
+                      resource: { kind: "environment", scope: "prj_page2", name: "production" },
+                    }),
+                  ],
+                  nextPageToken: "",
+                };
+              }
+            }
+            return { resources: [] };
           },
+        },
+        domains: {
+          listDnsProviders,
+          planFleetDomain: planned,
         },
       },
     );
 
-    const row = await screen.findByRole("row", { name: /live\.example\.com/ });
-    await user.click(within(row).getByRole("button", { name: /Actions for live\.example\.com/ }));
-    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+    const row = await screen.findByRole("row", { name: /paged\.example\.com/ });
+    listDnsProviders.mockClear();
+    await user.click(within(row).getByRole("button", { name: "Serve from every server" }));
 
-    const link = await screen.findByRole("link", { name: "Read why" });
-    expect(link).toHaveAttribute(
-      "href",
-      "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers",
-    );
-    expect(screen.getByText(/Moving them to Hetzner could leave the name with no answer/)).toBeVisible();
+    // 1. Missing environment scope raises a retryable error and NEVER queries unscoped providers.
+    const dialog = await screen.findByRole("dialog", { name: "Choose DNS provider" });
+    expect(
+      within(dialog).getByText("Couldn't determine which project owns paged.example.com. Try again."),
+    ).toBeVisible();
+    expect(listDnsProviders).not.toHaveBeenCalled();
+    expect(planned).not.toHaveBeenCalled();
+
+    // 2. Retry finds the environment on page 2 via nextPageToken, queries only
+    // projectId="prj_page2" (single match, no false tie from prj_other), and opens the plan.
+    includePage2 = true;
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+    expect(listDnsProviders).toHaveBeenCalledTimes(1);
+    expect(listDnsProviders.mock.calls[0]?.[0]).toMatchObject({ projectId: "prj_page2" });
   });
+
+  // E5 & #1156: Live provider move refusal localizes from its stable code and
+  // structured domain/provider metadata in both English and zh-CN, with its docs link.
+  it.each([
+    {
+      locale: "en" as const,
+      actionLabel: "Serve from every server",
+      menuLabel: /Actions for live\.example\.com/,
+      wantBody:
+        "live.example.com already has DNS records at Cloudflare. Moving them to Hetzner could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.",
+      wantLink: "Read why",
+    },
+    {
+      locale: "zh-CN" as const,
+      actionLabel: "从所有服务器提供",
+      menuLabel: /live\.example\.com 的操作/,
+      wantBody:
+        "live.example.com 在 Cloudflare 已有 DNS 记录。将其迁移到 Hetzner 可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。",
+      wantLink: "了解原因",
+    },
+  ])(
+    "localizes the #1156 refusal from structured metadata in $locale (E5)",
+    async ({ locale, actionLabel, menuLabel, wantBody, wantLink }) => {
+      await activateLocale(locale);
+      try {
+        const user = userEvent.setup();
+        const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+        const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+        const liveDomain = create(DomainSchema, {
+          name: "live.example.com",
+          environmentId: ENV,
+          fleet: false,
+          routes: [{ id: "rte_live", name: "live", service: "web", port: 8080 }],
+          servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+        });
+
+        renderDomains(
+          [hz1, hz2],
+          [liveDomain],
+          {},
+          {
+            domains: {
+              listDnsProviders: () => ({ providers: [] }),
+              planFleetDomain: () => {
+                throw new ConnectError("RAW_ENGLISH_SERVER_MESSAGE_SHOULD_NOT_SHOW", Code.FailedPrecondition, {
+                  "dockwell-error": "dns_provider_move_unsupported",
+                  "dockwell-domain": "live.example.com",
+                  "dockwell-from-provider": "cloudflare",
+                  "dockwell-from-provider-kind": "cloudflare",
+                  "dockwell-to-provider": "hetzner",
+                  "dockwell-to-provider-kind": "hetzner",
+                });
+              },
+            },
+          },
+        );
+
+        const row = await screen.findByRole("row", { name: /live\.example\.com/ });
+        await user.click(within(row).getByRole("button", { name: menuLabel }));
+        await user.click(await screen.findByRole("menuitem", { name: actionLabel }));
+
+        const link = await screen.findByRole("link", { name: wantLink });
+        expect(link).toHaveAttribute(
+          "href",
+          "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers",
+        );
+        expect(screen.getByText(wantBody)).toBeVisible();
+        expect(screen.queryByText(/RAW_ENGLISH_SERVER_MESSAGE_SHOULD_NOT_SHOW/)).toBeNull();
+      } finally {
+        await activateLocale("en");
+      }
+    },
+  );
 });

@@ -81,7 +81,7 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 	switch s.Action {
 	case resource.ProviderCreateRecord, resource.ProviderReplaceRecord, resource.ProviderTakeOnRecord,
 		resource.ProviderAddRule, resource.ProviderTakeOnRule, resource.ProviderMoveRule:
-		if s.HandOverTo == "" {
+		if s.HandOverTo == "" || s.HandOverTo == route.ID {
 			if err := p.checkReach(ctx, route, s.Provider); err != nil {
 				return "", err
 			}
@@ -109,7 +109,7 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		return p.replaceRecord(ctx, changeID, route, s)
 	case resource.ProviderTakeOnRecord:
 		if s.HandOverTo != "" {
-			return p.handOverRecord(ctx, changeID, s)
+			return p.handOverRecord(ctx, changeID, route, s)
 		}
 		return p.takeOnRecord(ctx, changeID, route, s)
 	case resource.ProviderAddRule:
@@ -351,11 +351,16 @@ func (p *Publisher) deleteRecord(ctx context.Context, changeID, routeID string, 
 		if err := forget(); err != nil {
 			return "", err
 		}
-		p.note(ctx, ActionLetGo, routeID, told{
-			Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: s.Name,
-			Action: int(s.Action), ChangeID: changeID,
-		})
-		return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so Dockwell let go and it stays"}
+		// Cloudflare keeps main's quiet let-go behavior with no cloudflare.let_go
+		// Activity event when an externally edited record is left in place (C5).
+		if hetzner {
+			p.note(ctx, ActionLetGo, routeID, told{
+				Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: s.Name,
+				Action: int(s.Action), ChangeID: changeID,
+			})
+			return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so Dockwell let go and it stays"}
+		}
+		return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so it stays"}
 	}
 	there, err := t.dns.RecordByID(ctx, t.zone, s.Record.ID)
 	switch {
@@ -508,9 +513,10 @@ func (p *Publisher) letGoOfRecord(ctx context.Context, s resource.ProviderStep) 
 	return "", letGo{"Dockwell let go of " + s.Name + "'s record, which stays as it is"}
 }
 
-// handOverRecord has a record go on with another route of the change, as it is: the
-// store's alone.
-func (p *Publisher) handOverRecord(ctx context.Context, changeID string, s resource.ProviderStep) (string, error) {
+// handOverRecord has a record go on with another route of the change, or
+// reassigns it in place to an equivalent connection in the same scope (E7):
+// store-only, writing nothing at the DNS provider.
+func (p *Publisher) handOverRecord(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep) (string, error) {
 	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -520,9 +526,25 @@ func (p *Publisher) handOverRecord(ctx context.Context, changeID string, s resou
 			return err
 		}
 		row.RouteID, row.ChangeID = s.HandOverTo, changeID
+		if s.Provider != "" {
+			row.Provider = s.Provider
+		}
+		if s.ZoneID != "" {
+			row.ZoneID = s.ZoneID
+		}
+		if s.Target != "" {
+			row.Zone = s.Target
+		}
+		if s.HandOverTo == route.ID && s.Record != nil && s.Record.Server != "" {
+			row.Fleet = route.After.GetFleet() != nil
+			row.ServerID = s.Record.Server
+		}
 		return tx.PutCloudflareRecord(ctx, row)
 	}); err != nil {
 		return "", err
+	}
+	if s.HandOverTo == route.ID {
+		return "", letGo{s.Name + "'s record stays in the same zone under " + s.Provider}
 	}
 	return "", letGo{s.Name + "'s record goes on with the route that publishes it now"}
 }

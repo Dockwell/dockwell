@@ -2371,6 +2371,26 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
 		return refusal
 	}
+	var providerMove *revision.LiveProviderMoveError
+	if errors.As(err, &providerMove) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "dns_provider_move_unsupported")
+		if providerMove.Domain != "" {
+			refusal.Meta().Set("Dockwell-Domain", providerMove.Domain)
+		}
+		if providerMove.FromProvider != "" {
+			refusal.Meta().Set("Dockwell-From-Provider", providerMove.FromProvider)
+		}
+		if providerMove.FromKind != "" {
+			refusal.Meta().Set("Dockwell-From-Provider-Kind", providerMove.FromKind)
+		}
+		if providerMove.ToProvider != "" {
+			refusal.Meta().Set("Dockwell-To-Provider", providerMove.ToProvider)
+		}
+		if providerMove.ToKind != "" {
+			refusal.Meta().Set("Dockwell-To-Provider-Kind", providerMove.ToKind)
+		}
+		return refusal
+	}
 	var fleetReplica *revision.FleetMoveReplicaError
 	if errors.As(err, &fleetReplica) {
 		return authapi.ReasonError(connect.CodeFailedPrecondition, err, "fleet_move_replica")

@@ -13659,6 +13659,9 @@ msgstr "The passkey prompt closed, so nothing was applied and the plan is still 
 msgid "The plan didn't work"
 msgstr "The plan didn't work"
 
+msgid "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgstr "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+
 msgid "This private network plan is out of date"
 msgstr "This private network plan is out of date"
 
@@ -13830,6 +13833,9 @@ msgstr "{cleanupChanged} changed since you reviewed"
 
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
+
+msgid "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgstr "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
 
 msgid "{ing} failed"
 msgstr "{ing} failed"
@@ -22657,6 +22663,9 @@ msgstr "Cloudflare, proxied"
 #. placeholder {0}: sentence(error)
 msgid "Couldn't check which DNS providers serve {domain}: {0}"
 msgstr "Couldn't check which DNS providers serve {domain}: {0}"
+
+msgid "Couldn't determine which project owns {domain}. Try again."
+msgstr "Couldn't determine which project owns {domain}. Try again."
 
 msgid "Direct DNS"
 msgstr "Direct DNS"

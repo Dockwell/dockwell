@@ -24,6 +24,10 @@ const (
 	// Cloudflare while that server is unhealthy, and put back once it's healthy (ADR
 	// 0120). Its ID is the record it was.
 	CloudflareWithdrawn = "withdrawn"
+	// CloudflareWithdrawing records that a Hetzner fleet withdrawal was started
+	// before the provider call so an ambiguous timeout or crash reconciles to
+	// withdrawn instead of gone on the next look (E4).
+	CloudflareWithdrawing = "withdrawing"
 	// CloudflareTunnelDeleted is a rule whose tunnel was deleted in Cloudflare.
 	CloudflareTunnelDeleted = "tunnel_deleted"
 	// CloudflareUnreadable is what Dockwell can't read: its provider isn't connected

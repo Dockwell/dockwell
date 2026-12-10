@@ -554,3 +554,212 @@ func TestHetznerEditedCommentAppearsInPublicActivityList(t *testing.T) {
 		}
 	}
 }
+
+// Unified scope rule table test over all four entry points:
+//  1. fleet plan (PlanFleetDomain)
+//  2. route edit (ProposeChange editing publish.provider)
+//  3. generic change deleting the old route and creating a new route on the other provider (E2)
+//  4. connection edit changing a saved dns.provider's provider kind with a fresh token (E8)
+//
+// Also proves structured metadata is returned for panel localization (E5) and
+// that removing the domain first deletes its receipts so adding it again on
+// the other provider succeeds.
+func TestProviderMoveRefusalAcrossAllEntryPoints(t *testing.T) {
+	t.Parallel()
+	hz := hztest.New(hetznerDNSToken, "example.com")
+	hzSrv := httptest.NewServer(hz)
+	t.Cleanup(hzSrv.Close)
+
+	s := newPublishStandOn(t, store.SQLite)
+	s.f.server.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
+		return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+	}
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	s.f.addServerNamed(t, "hz-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
+	var second string
+	deadline := time.Now().Add(10 * time.Second)
+	for second == "" && time.Now().Before(deadline) {
+		_ = s.f.store.View(t.Context(), func(tx *store.Tx) error {
+			servers, err := tx.ListServers(t.Context())
+			for _, srv := range servers {
+				if srv.Name == "hz-2" {
+					second = srv.ID
+				}
+			}
+			return err
+		})
+	}
+	if second == "" {
+		t.Fatal("hz-2 never joined")
+	}
+	addresses := map[string]netip.Addr{s.server: netip.MustParseAddr("203.0.113.10"), second: netip.MustParseAddr("198.51.100.20")}
+	pub := s.f.server.publisher
+	read := pub.Server
+	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
+		f, err := read(ctx, server)
+		f.Public = []netip.Addr{addresses[server]}
+		return f, err
+	}
+	ch := changes.New(s.f.engine, nil, s.f.store, nil)
+	dom := domains.New(s.f.engine.Kinds(), s.f.store, nil, nil, nil)
+	dom.DNS = s.f.server.publisher.Providers
+	dom.Cloudflare = s.f.server.publisher
+	dom.Changes = ch
+	dom.Fleet = s.f.server.fleetIngress.view
+	adminCtx := changes.AsDockwell(place.WithCaller(t.Context(), place.Caller{
+		UserID: "usr_admin",
+		Grants: []store.Grant{{ProjectID: store.Install, Role: store.RoleAdmin}},
+	}))
+
+	apply(t, s.person, propose(t, s.person, "Connect Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
+		Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, EveryProject: true,
+	})))
+
+	// Publish scope.example.com on Cloudflare first.
+	routeRef := &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "scope"}
+	pubCh := propose(t, s.person, "Publish scope.example.com on Cloudflare", &dockwellv1.Edit{
+		Resource: routeRef,
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain:  "scope.example.com",
+			Service: "web",
+			Port:    8080,
+			Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		}}},
+		Servers: []string{s.server},
+	})
+	w := watch(t, s.person, pubCh.GetId())
+	if err := s.applyWithPasskey(t, pubCh); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitWatch(t, w).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("apply cloudflare route = %v (%s)", got.GetState(), got.GetError())
+	}
+
+	cases := []struct {
+		name       string
+		run        func() error
+		wantReason string
+		wantMeta   bool
+	}{
+		{
+			name: "fleet_plan",
+			run: func() error {
+				_, err := dom.PlanFleetDomain(adminCtx, connect.NewRequest(&dockwellv1.PlanFleetDomainRequest{
+					Domain: "scope.example.com", Fleet: true, DnsProvider: "hetzner",
+				}))
+				return err
+			},
+			wantReason: "dns_provider_move_unsupported",
+			wantMeta:   true,
+		},
+		{
+			name: "route_edit",
+			run: func() error {
+				_, err := s.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+					Summary: "Move route to Hetzner",
+					Edits: []*dockwellv1.Edit{{
+						Resource: routeRef,
+						Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+							Domain:  "scope.example.com",
+							Service: "web",
+							Port:    8080,
+							Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+						}}},
+						Servers: []string{s.server},
+					}},
+				}))
+				return err
+			},
+			wantReason: "dns_provider_move_unsupported",
+			wantMeta:   true,
+		},
+		{
+			name: "generic_delete_and_create_route",
+			run: func() error {
+				_, err := s.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+					Summary: "Replace route on Hetzner",
+					Edits: []*dockwellv1.Edit{
+						{Resource: routeRef, Delete: true},
+						{
+							Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "scope-new"},
+							Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+								Domain:  "scope.example.com",
+								Service: "web",
+								Port:    8080,
+								Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+							}}},
+							Servers: []string{s.server},
+						},
+					},
+				}))
+				return err
+			},
+			wantReason: "dns_provider_move_unsupported",
+			wantMeta:   true,
+		},
+		{
+			name: "connection_edit_kind",
+			run: func() error {
+				_, err := s.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+					Summary: "Change Cloudflare connection to Hetzner",
+					Edits: []*dockwellv1.Edit{dnsEdit("cloudflare", &resourcev1.DnsProvider{
+						Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, EveryProject: true,
+					})},
+				}))
+				return err
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run()
+			if err == nil {
+				t.Fatalf("%s unexpectedly succeeded", tc.name)
+			}
+			var cerr *connect.Error
+			if !errors.As(err, &cerr) {
+				t.Fatalf("%s error = %T (%v), want *connect.Error", tc.name, err, err)
+			}
+			if tc.wantReason != "" && cerr.Meta().Get(authapi.ReasonKey) != tc.wantReason {
+				t.Fatalf("%s reason = %q, want %q (err=%v)", tc.name, cerr.Meta().Get(authapi.ReasonKey), tc.wantReason, err)
+			}
+			if tc.wantMeta {
+				if cerr.Meta().Get("Dockwell-Domain") != "scope.example.com" ||
+					cerr.Meta().Get("Dockwell-From-Provider-Kind") != "cloudflare" ||
+					cerr.Meta().Get("Dockwell-To-Provider-Kind") != "hetzner" {
+					t.Fatalf("%s structured metadata = domain=%q fromKind=%q toKind=%q",
+						tc.name, cerr.Meta().Get("Dockwell-Domain"), cerr.Meta().Get("Dockwell-From-Provider-Kind"), cerr.Meta().Get("Dockwell-To-Provider-Kind"))
+				}
+			}
+		})
+	}
+
+	// Removing the domain deletes its Cloudflare record and receipt, after
+	// which adding it again on Hetzner succeeds cleanly.
+	delCh := propose(t, s.person, "Remove scope.example.com", &dockwellv1.Edit{Resource: routeRef, Delete: true})
+	wDel := watch(t, s.person, delCh.GetId())
+	if err := s.applyWithPasskey(t, delCh); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitWatch(t, wDel).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("remove cloudflare route = %v (%s)", got.GetState(), got.GetError())
+	}
+	readdCh := propose(t, s.person, "Re-add scope.example.com on Hetzner", &dockwellv1.Edit{
+		Resource: routeRef,
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain:  "scope.example.com",
+			Service: "web",
+			Port:    8080,
+			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		}}},
+		Servers: []string{s.server},
+	})
+	wAdd := watch(t, s.person, readdCh.GetId())
+	if err := s.applyWithPasskey(t, readdCh); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitWatch(t, wAdd).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("re-add on Hetzner after removal = %v (%s)", got.GetState(), got.GetError())
+	}
+}

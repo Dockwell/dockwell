@@ -354,26 +354,51 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 			}
 		}
 	}
-	type zoneKey struct{ provider, zoneID string }
+	// C5: Global drift groups Cloudflare rows by zone ID alone (reading the
+	// zone once under its first receipt's connection, matching main). Scoped
+	// Sync (provider != "") and non-Cloudflare providers group by connection
+	// name and zone ID.
+	type zoneKey struct{ kind, provider, zoneID string }
 	byZone := map[zoneKey][]store.CloudflareRecord{}
+	var zoneOrder []zoneKey
 	for i := range records {
 		// What fleet ingress took out for an unhealthy server is its to put back
-		// (ADR 0120), not drift.
-		if records[i].Type != store.CloudflarePendingType && records[i].State != store.CloudflareWithdrawn {
-			k := zoneKey{records[i].Provider, records[i].ZoneID}
-			byZone[k] = append(byZone[k], records[i])
+		// (ADR 0120), not drift. In-progress withdrawals (CloudflareWithdrawing)
+		// ARE checked so drift reconciles them to withdrawn or published (E4).
+		if records[i].Type == store.CloudflarePendingType || records[i].State == store.CloudflareWithdrawn {
+			continue
 		}
+		kind := p.recordKindOf(ctx, records[i])
+		k := zoneKey{kind: kind, provider: records[i].Provider, zoneID: records[i].ZoneID}
+		if provider == "" && kind == dnsprovider.Cloudflare && records[i].ZoneID != "" {
+			k.provider = ""
+		}
+		if _, ok := byZone[k]; !ok {
+			zoneOrder = append(zoneOrder, k)
+		}
+		byZone[k] = append(byZone[k], records[i])
 	}
-	for zk, held := range byZone {
-		if isThrottled(zk.provider) {
-			skipped[zk.provider] = true
+	for _, zk := range zoneOrder {
+		held := byZone[zk]
+		readProv := held[0].Provider
+		if isThrottled(readProv) {
+			for i := range held {
+				skipped[held[i].Provider] = true
+			}
 			continue
 		}
 		if err := p.driftZone(ctx, held); err != nil {
-			noteTooMany(zk.provider, err)
-			errLists[zk.provider] = append(errLists[zk.provider], err)
+			noteTooMany(readProv, err)
+			seenErrProv := map[string]bool{}
+			for i := range held {
+				hp := held[i].Provider
+				if !seenErrProv[hp] {
+					seenErrProv[hp] = true
+					errLists[hp] = append(errLists[hp], err)
+				}
+			}
 			if provider != "" && rateLimited(err) {
-				provErrs[zk.provider] = errors.Join(errLists[zk.provider]...)
+				provErrs[readProv] = errors.Join(errLists[readProv]...)
 				return completed, provErrs, skipped, nil
 			}
 		}
@@ -624,20 +649,30 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 // ID, or, for unreadable, as Dockwell can't read them, putting each one newly not
 // published on Activity. Cloudflare matches main's behavior without comparing
 // comments (C5); Hetzner distinguishes a live value whose comment changed
-// (changed, not gone) from a missing record (C4).
+// (changed, not gone) from a missing record (C4) and reconciles in-progress
+// withdrawals (CloudflareWithdrawing) to withdrawn or published (E4).
 func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, liveAll []dnsproviders.Record, unreadable bool, providerKind string) error {
 	now := p.now()
+	type driftKind int
+	const (
+		driftGone driftKind = iota
+		driftLetGo
+		driftWithdrawn
+	)
 	type driftEvent struct {
-		letGo bool
+		kind  driftKind
 		route string
 		t     told
 	}
 	var events []driftEvent
 	defer func() {
 		for i := range events {
-			if events[i].letGo {
+			switch events[i].kind {
+			case driftLetGo:
 				p.note(ctx, ActionLetGo, events[i].route, events[i].t)
-			} else {
+			case driftWithdrawn:
+				p.note(ctx, ActionWithdrawn, events[i].route, events[i].t)
+			default:
 				p.note(ctx, ActionGone, events[i].route, events[i].t)
 			}
 		}
@@ -659,25 +694,48 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 		events = nil
 		for i := range held {
 			r := &held[i]
+			withdrawing := r.State == store.CloudflareWithdrawing
 			state := store.CloudflarePublished
 			got, ok := byID[r.ID]
 			switch {
 			case unreadable:
-				state = store.CloudflareUnreadable
+				if withdrawing {
+					// Preserve in-progress withdrawal intent until the zone is readable (E4).
+					state = store.CloudflareWithdrawing
+				} else {
+					state = store.CloudflareUnreadable
+				}
 			case !ok && hasLiveValue(r):
 				// Value is still live at Hetzner under an edited comment (C4).
 				state = store.CloudflareChanged
 			case !ok:
-				state = store.CloudflareGone
+				if withdrawing {
+					// Hetzner completed the withdrawal before the timeout: reconcile
+					// to withdrawn so the keeper restores it on recovery (E4).
+					state = store.CloudflareWithdrawn
+				} else {
+					state = store.CloudflareGone
+				}
 			case got.Type != r.Type || got.Content != r.Content || got.Proxied != r.Proxied || (hetzner && got.Comment != r.Comment):
 				state = store.CloudflareChanged
 			}
 			if state == r.State {
 				continue
 			}
-			if state != store.CloudflarePublished && r.State == store.CloudflarePublished {
+			switch {
+			case withdrawing && state == store.CloudflareWithdrawn:
 				events = append(events, driftEvent{
-					letGo: hetzner && state == store.CloudflareChanged,
+					kind:  driftWithdrawn,
+					route: r.RouteID,
+					t:     told{Provider: r.Provider, ProviderKind: providerKind, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderDeleteRecord)},
+				})
+			case state != store.CloudflarePublished && (r.State == store.CloudflarePublished || withdrawing):
+				evKind := driftGone
+				if hetzner && state == store.CloudflareChanged {
+					evKind = driftLetGo
+				}
+				events = append(events, driftEvent{
+					kind:  evKind,
 					route: r.RouteID,
 					t:     told{Provider: r.Provider, ProviderKind: providerKind, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderCreateRecord), Drift: true},
 				})

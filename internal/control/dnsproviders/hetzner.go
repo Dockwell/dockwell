@@ -44,6 +44,19 @@ type Hetzner struct {
 	Client Doer
 	// PollInterval sets the initial action poll interval; zero uses 250ms.
 	PollInterval time.Duration
+	// LockWaitTimeout bounds how long a caller waits to enter a per-RRSet lock
+	// before giving up so the fleet keeper moves on and retries (D10, E1).
+	// Provider HTTP calls keep Client's own timeout (15s). Zero uses 10s.
+	LockWaitTimeout time.Duration
+}
+
+const defaultHetznerLockWait = 10 * time.Second
+
+func (h *Hetzner) lockWaitTimeout() time.Duration {
+	if h.LockWaitTimeout > 0 {
+		return h.LockWaitTimeout
+	}
+	return defaultHetznerLockWait
 }
 
 var (
@@ -65,12 +78,15 @@ var hetznerRRLocks = struct {
 
 // lockRRSet serializes Dockwell operations targeting the same Hetzner RRSet
 // across client instances in this process (C2) while respecting ctx
-// cancellation so a slow mutation cannot stall the fleet keeper past its
-// withdrawal budget (D10).
+// cancellation and bounding only the lock wait to LockWaitTimeout (10s default)
+// so a slow mutation cannot stall the fleet keeper indefinitely without cutting
+// off provider HTTP timeouts (D10, E1).
 func (h *Hetzner) lockRRSet(ctx context.Context, zoneID, rrName, rrType string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	lockCtx, cancel := context.WithTimeout(ctx, h.lockWaitTimeout())
+	defer cancel()
 	key := h.baseURL() + "\x00" + zoneID + "\x00" + strings.ToLower(rrName) + "\x00" + strings.ToUpper(rrType)
 	hetznerRRLocks.mu.Lock()
 	l := hetznerRRLocks.locks[key]
@@ -92,14 +108,14 @@ func (h *Hetzner) lockRRSet(ctx context.Context, zoneID, rrName, rrType string) 
 			}
 			hetznerRRLocks.mu.Unlock()
 		}, nil
-	case <-ctx.Done():
+	case <-lockCtx.Done():
 		hetznerRRLocks.mu.Lock()
 		l.refs--
 		if l.refs == 0 {
 			delete(hetznerRRLocks.locks, key)
 		}
 		hetznerRRLocks.mu.Unlock()
-		return nil, ctx.Err()
+		return nil, lockCtx.Err()
 	}
 }
 

@@ -177,12 +177,22 @@ export function tiedFleetProviders(
   return best.length > 1 ? best : [];
 }
 
+const ENVIRONMENT_PAGE_SIZE = 200;
+
+/** Raised when a route's project scope cannot be resolved before querying DNS providers (D9). */
+export class FleetProjectScopeError extends Error {
+  constructor() {
+    super("Couldn't find the route's project");
+    this.name = "FleetProjectScopeError";
+  }
+}
+
 /**
  * Resolves the route's project-scoped DNS provider candidates before deciding
  * whether to show the fleet provider picker or open the plan directly (C10, D9).
- * Waits for environment project resolution if places hasn't loaded yet, and
- * rejects on lookup failure so callers offer retry instead of falling back to
- * unscoped providers.
+ * Paginates environments to find the route's project scope if places hasn't
+ * loaded yet, and raises a retryable lookup failure when scope is missing
+ * instead of falling back to unscoped providers.
  */
 export async function resolveFleetProviderCandidates(
   transport: Transport,
@@ -192,12 +202,31 @@ export async function resolveFleetProviderCandidates(
 ): Promise<DnsProviderInfo[]> {
   let projectId = knownProjectId;
   if (!projectId && envScope) {
-    const res = await createClient(ResourceService, transport).listResources({ kind: "environment" });
-    const env = res.resources.find((r) => r.id === envScope);
-    projectId = env?.resource?.scope ?? "";
+    const client = createClient(ResourceService, transport);
+    let pageToken = "";
+    const seen = new Set<string>();
+    for (;;) {
+      const res = await client.listResources({
+        kind: "environment",
+        pageSize: ENVIRONMENT_PAGE_SIZE,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      const env = res.resources.find((r) => r.id === envScope);
+      if (env?.resource?.scope) {
+        projectId = env.resource.scope;
+        break;
+      }
+      const next = res.nextPageToken;
+      if (!next || seen.has(next)) break;
+      seen.add(next);
+      pageToken = next;
+    }
   }
-  const listed = await createClient(DomainService, transport).listDnsProviders(projectId ? { projectId } : {});
-  return tiedFleetProviders(listed.providers, domain, projectId || undefined);
+  if (!projectId) {
+    throw new FleetProjectScopeError();
+  }
+  const listed = await createClient(DomainService, transport).listDnsProviders({ projectId });
+  return tiedFleetProviders(listed.providers, domain, projectId);
 }
 
 /**
@@ -246,7 +275,9 @@ export function FleetProviderPickerSheet({
               ) : undefined
             }
           >
-            {t`Couldn't check which DNS providers serve ${domain}: ${sentence(error)}`}
+            {error instanceof FleetProjectScopeError
+              ? t`Couldn't determine which project owns ${domain}. Try again.`
+              : t`Couldn't check which DNS providers serve ${domain}: ${sentence(error)}`}
           </Callout>
         ) : (
           <>

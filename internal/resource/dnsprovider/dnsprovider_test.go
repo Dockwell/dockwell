@@ -83,6 +83,15 @@ func TestAProvidersTokenIsKept(t *testing.T) {
 	if _, err := (Type{}).Keep(was, moved); err == nil || moved.GetApiToken() != "" {
 		t.Errorf("a move to another provider's API kept the token: %v", err)
 	}
+	// E8: Changing provider kind on an existing connection is refused even with a new token or use_cloud_project.
+	movedWithToken := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, ApiToken: "fresh-hz-token"}
+	if _, err := (Type{}).Keep(was, movedWithToken); err == nil {
+		t.Error("changing provider kind with a fresh token was allowed")
+	}
+	movedWithCloud := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true}
+	if _, err := (Type{}).Keep(was, movedWithCloud); err == nil {
+		t.Error("changing provider kind with use_cloud_project was allowed")
+	}
 	given := &resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"example.com"}, ApiToken: "new-token"}
 	if _, err := (Type{}).Keep(was, given); err != nil || given.GetApiToken() != "new-token" {
 		t.Errorf("a new token was replaced: %q, %v", given.GetApiToken(), err)

@@ -344,8 +344,8 @@ func (Type) CheckNew(spec proto.Message) error {
 }
 
 // Keep holds on to the token when an update leaves it out, so a form can change
-// a provider's zones without asking for it again, unless the update moves it to
-// another provider's API, which never gets a token it wasn't saved for.
+// a provider's zones without asking for it again. A connection's provider kind
+// cannot change once it exists; changing kinds requires a new connection (E8).
 func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	was, ok := current.(*resourcev1.DnsProvider)
 	is, same := desired.(*resourcev1.DnsProvider)
@@ -356,6 +356,9 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	// is spent here: it's never stored.
 	clearing := is.GetClearTunnelApiToken()
 	is.ClearTunnelApiToken = false
+	if is.GetProvider() != was.GetProvider() {
+		return resource.Kept{}, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", DisplayName(was.GetProvider()), DisplayName(is.GetProvider()))
+	}
 	if !is.GetUseCloudProject() && is.GetApiToken() == "" && was.GetApiToken() == "" {
 		return resource.Kept{}, errors.New("switching off cloud project token reuse requires a standalone API token")
 	}
@@ -363,9 +366,6 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	keepTunnel := is.GetTunnelApiToken() == "" && was.GetTunnelApiToken() != "" && !clearing
 	if !keepMain && !keepTunnel {
 		return resource.Kept{}, nil
-	}
-	if is.GetProvider() != was.GetProvider() {
-		return resource.Kept{}, errors.New("the provider moves to another provider's API, so it needs a token for that one")
 	}
 	if keepTunnel {
 		// The second token, for tunnels, is kept the same way (ADR 0104).
