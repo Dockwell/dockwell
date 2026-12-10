@@ -497,15 +497,6 @@ func TestListenOverrideOnlyUnderDockwellTest(t *testing.T) {
 		}
 	}
 
-	// Live bind test beside a real 127.0.0.2 listener on an ephemeral port.
-	port := testport.Free(t)
-	portStr := strconv.Itoa(port)
-	alias, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.2", portStr))
-	if err != nil {
-		t.Fatalf("bind alias 127.0.0.2:%d: %v", port, err)
-	}
-	defer func() { _ = alias.Close() }()
-
 	// Check whether host supports IPv6 loopback.
 	hasV6 := false
 	if probe, err := net.Listen("tcp6", "[::1]:0"); err == nil {
@@ -517,10 +508,32 @@ func TestListenOverrideOnlyUnderDockwellTest(t *testing.T) {
 		raw = "127.0.0.1,::"
 	}
 
-	ln, err := listenOverride(t.Context(), ":"+portStr, envTestHTTPSListen, raw, false)
-	if err != nil {
-		t.Fatalf("listenOverride beside 127.0.0.2:%d failed: %v", port, err)
+	// Live bind test beside a real 127.0.0.2 listener. The kernel picks the
+	// alias's port, so nothing else holds it there; another test may still hold
+	// the same port on 127.0.0.1 or ::, so try a few ports before failing.
+	var (
+		port  int
+		alias net.Listener
+		ln    net.Listener
+	)
+	for attempt := 1; ; attempt++ {
+		a, err := net.Listen("tcp4", "127.0.0.2:0")
+		if err != nil {
+			t.Fatalf("bind alias 127.0.0.2: %v", err)
+		}
+		port = a.Addr().(*net.TCPAddr).Port
+		l, err := listenOverride(t.Context(), ":"+strconv.Itoa(port), envTestHTTPSListen, raw, false)
+		if err == nil {
+			alias, ln = a, l
+			break
+		}
+		_ = a.Close()
+		if !errors.Is(err, syscall.EADDRINUSE) || attempt == 5 {
+			t.Fatalf("listenOverride beside 127.0.0.2:%d failed: %v", port, err)
+		}
 	}
+	defer func() { _ = alias.Close() }()
+	portStr := strconv.Itoa(port)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
