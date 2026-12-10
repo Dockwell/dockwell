@@ -743,6 +743,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Stop ([A-Za-z0-9][\w.-]*) on (.+?)$/, "wl", ([, unit = "", on = ""], i18n) => i18n._(msg`Stop ${unit} on ${on}`)],
   [/^Mask ([A-Za-z0-9][\w.-]*) on (.+?)$/, "wl", ([, unit = "", on = ""], i18n) => i18n._(msg`Mask ${unit} on ${on}`)],
   [/^Restart (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Restart ${name}`)],
+  [
+    /^Restore sign-in for (\S+) after the agent restarted$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Restore sign-in for ${name} after the agent restarted`),
+  ],
   [/^Restore (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Restore ${name}`)],
   [/^Pin (\S+) to (.+?)$/, "kl", ([, name = "", servers = ""], i18n) => i18n._(msg`Pin ${name} to ${servers}`)],
   [

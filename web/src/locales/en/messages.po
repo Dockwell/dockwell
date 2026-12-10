@@ -2475,6 +2475,9 @@ msgstr "Restart {name}"
 msgid "Restart {unit} on {on}"
 msgstr "Restart {unit} on {on}"
 
+msgid "Restore sign-in for {name} after the agent restarted"
+msgstr "Restore sign-in for {name} after the agent restarted"
+
 msgid "Restore the catalog source for {name}"
 msgstr "Restore the catalog source for {name}"
 
