@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ProcessesPage } from "../../features/servers/ProcessesPage";
-import { readListSearch } from "../../features/shell/list";
+import { ProcessesPage, type ProcessView, readProcessView } from "../../features/servers/ProcessesPage";
+import { type ListSearch, readListSearch } from "../../features/shell/list";
+
+type ProcessSearch = ListSearch & { view?: ProcessView | undefined };
+
+function readProcessSearch(search: Record<string, unknown>): ProcessSearch {
+  const base = readListSearch(search);
+  const view = readProcessView(search["view"]);
+  return view ? { ...base, view } : base;
+}
 
 /** What runs on a server, process by process. */
 export const Route = createFileRoute("/_shell/servers/$serverId/processes")({
-  validateSearch: readListSearch,
+  validateSearch: readProcessSearch,
   component: function Processes() {
     const { serverId } = Route.useParams();
     const search = Route.useSearch();

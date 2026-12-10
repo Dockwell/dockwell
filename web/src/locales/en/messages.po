@@ -27980,8 +27980,50 @@ msgstr "{memShare} in use"
 msgid "{rx} in · {tx} out"
 msgstr "{rx} in · {tx} out"
 
+msgid "Another Docker network conflicts with Dockwell's ingress network, so this server's routes answer 503 until it is removed."
+msgstr "Another Docker network conflicts with Dockwell's ingress network, so this server's routes answer 503 until it is removed."
+
+msgid "Another Docker network uses the ingress subnet"
+msgstr "Another Docker network uses the ingress subnet"
+
+msgid "Another process holds ports 80 or 443, so Caddy can't start and this server's routes don't answer."
+msgstr "Another process holds ports 80 or 443, so Caddy can't start and this server's routes don't answer."
+
+msgid "Another process holds this server's public ports"
+msgstr "Another process holds this server's public ports"
+
+msgid "Another process holds {portList}, so Caddy can't start and this server's routes don't answer."
+msgstr "Another process holds {portList}, so Caddy can't start and this server's routes don't answer."
+
 msgid "Caddy isn't running on this server"
 msgstr "Caddy isn't running on this server"
+
+msgid "Show networks"
+msgstr "Show networks"
+
+msgid "Show open ports"
+msgstr "Show open ports"
+
+msgid "Technical details"
+msgstr "Technical details"
+
+msgid "The network {network} conflicts with Dockwell's ingress network, so this server's routes answer 503 until it is removed."
+msgstr "The network {network} conflicts with Dockwell's ingress network, so this server's routes answer 503 until it is removed."
+
+msgid "another process"
+msgstr "another process"
+
+msgid "unknown process"
+msgstr "unknown process"
+
+msgid "{legacyHolders} hold this server's public ports, so Caddy can't start and this server's routes don't answer."
+msgstr "{legacyHolders} hold this server's public ports, so Caddy can't start and this server's routes don't answer."
+
+msgid "{ownerList} hold {portList}, so Caddy can't start and this server's routes don't answer."
+msgstr "{ownerList} hold {portList}, so Caddy can't start and this server's routes don't answer."
+
+msgid "{singleOwner} holds {portList}, so Caddy can't start and this server's routes don't answer."
+msgstr "{singleOwner} holds {portList}, so Caddy can't start and this server's routes don't answer."
 
 msgid "Can't read Docker"
 msgstr "Can't read Docker"

@@ -37,3 +37,93 @@
 .server-pair > * {
   min-width: 0;
 }
+
+/* Ingress callout actions keep a 44 px hit target at both desktop and phone widths (L2). */
+.ingress-callout .dw-callout-actions .dw-btn {
+  --h: var(--touch-target);
+  min-height: var(--touch-target);
+  min-width: var(--touch-target);
+}
+
+.ingress-callout-details {
+  margin-top: var(--space-2);
+}
+
+.ingress-callout-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-7);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-xs);
+}
+
+.ingress-callout-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ingress-callout-summary::before {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-left: 5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform 120ms ease;
+}
+
+.ingress-callout-details[open] .ingress-callout-summary::before {
+  transform: rotate(90deg);
+}
+
+.ingress-callout-summary:hover {
+  color: var(--ink);
+}
+
+.ingress-callout-summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ingress-callout-detail-body {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.ingress-callout-sockets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ingress-callout-addr {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ingress-callout-raw {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.ingress-callout-detail-body > .ingress-callout-raw:first-child {
+  margin-top: 0;
+}
