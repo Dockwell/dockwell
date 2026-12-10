@@ -3015,14 +3015,11 @@ msgstr "告警渠道"
 msgid "Back to alerts"
 msgstr "返回告警"
 
+msgid "Can't load alert deliveries"
+msgstr "无法加载告警的发送记录"
+
 msgid "Can't load the incident"
 msgstr "无法加载事件"
-
-msgid "Delivered"
-msgstr "已送达"
-
-msgid "Failed"
-msgstr "失败"
 
 msgid "Failed runs in a row"
 msgstr "连续失败次数"
@@ -3043,6 +3040,9 @@ msgstr "上次检查"
 
 msgid "Lasted"
 msgstr "持续时间"
+
+msgid "Loading alert deliveries"
+msgstr "正在加载告警的发送记录"
 
 msgid "Loading the alert"
 msgstr "正在加载告警"
@@ -3071,20 +3071,8 @@ msgstr "打开动态"
 msgid "Open for"
 msgstr "已持续"
 
-msgid "Pending"
-msgstr "待发送"
-
-msgid "Rate limited"
-msgstr "已限流"
-
-msgid "Retrying"
-msgstr "正在重试"
-
 msgid "Sending"
 msgstr "发送"
-
-msgid "Skipped"
-msgstr "已跳过"
 
 msgid "This alert"
 msgstr "这条告警"
@@ -3341,10 +3329,6 @@ msgstr "渠道"
 msgid "Dockwell didn't send a test to {name}"
 msgstr "Dockwell 没有向 {name} 发送测试"
 
-#. placeholder {0}: list(r.failed)
-msgid "Failed to {0}"
-msgstr "发送到 {0} 失败"
-
 msgid "Filter alert channels"
 msgstr "筛选告警渠道"
 
@@ -3392,9 +3376,6 @@ msgstr "向 {0} 发送测试"
 msgid "Sending…"
 msgstr "正在发送…"
 
-msgid "Sent to"
-msgstr "发送到"
-
 msgid "Status"
 msgstr "状态"
 
@@ -3432,6 +3413,9 @@ msgstr "{failed, plural, other {# 个失败}}"
 
 msgid "{failing, plural, one {# failing} other {# failing}}"
 msgstr "{failing, plural, other {# 个发送失败}}"
+
+msgid "{name}: {word}"
+msgstr "{name}：{word}"
 
 msgid "{waiting, plural, one {# rule sends to it once there's one.} other {# rules send to it once there's one.}}"
 msgstr "{waiting, plural, other {添加后，# 条规则会发送到这里。}}"
@@ -3556,6 +3540,9 @@ msgstr "Dockwell 仅通过 <0>TLS</0> 发送密码，因此未发送消息。请
 
 msgid "Dockwell stopped trying to send this message."
 msgstr "Dockwell 已停止尝试发送此消息。"
+
+msgid "Dockwell will send at {at}."
+msgstr "Dockwell 将于 {at} 发送。"
 
 msgid "Dockwell will send when the receiver's rate limit clears."
 msgstr "接收方解除限流后，Dockwell 将发送消息。"
@@ -3700,6 +3687,9 @@ msgstr "变更于 {changedAt} 发生"
 
 msgid "Check server"
 msgstr "查看服务器"
+
+msgid "Failed"
+msgstr "失败"
 
 msgid "Full deploy log"
 msgstr "完整部署日志"
@@ -4299,6 +4289,24 @@ msgstr "正常"
 
 msgid "Waiting for its first run"
 msgstr "等待首次检查"
+
+msgid "Delivered"
+msgstr "已送达"
+
+msgid "Partially delivered"
+msgstr "部分送达"
+
+msgid "Pending"
+msgstr "待发送"
+
+msgid "Rate limited"
+msgstr "已限流"
+
+msgid "Retrying"
+msgstr "正在重试"
+
+msgid "Skipped"
+msgstr "已跳过"
 
 msgid "Discord"
 msgstr "Discord"

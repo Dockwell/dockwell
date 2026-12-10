@@ -211,9 +211,23 @@ it("words the next try, hides an expired time and joins Chinese sentences withou
     </I18nProvider>
   );
   const { container, rerender } = render(words(pending(60_000)));
-  expect(container).toHaveTextContent(/Dockwell 将于 .*重试。接收方对此消息限流（429）。/);
+  expect(container).toHaveTextContent(/接收方对此消息限流（429）。Dockwell 将于 .*重试。/);
   rerender(words(pending(-60_000)));
-  expect(container).toHaveTextContent("Dockwell 将重试。接收方对此消息限流（429）。");
+  expect(container).toHaveTextContent("接收方对此消息限流（429）。Dockwell 将重试。");
+  rerender(words(pending(60_000, Reason.WAIT_RATE_LIMIT)));
+  expect(container).toHaveTextContent(/接收方对此消息限流（429）。Dockwell 将于 .*重试。/);
   rerender(words(pending(-60_000, Reason.WAIT_RATE_LIMIT)));
-  expect(container).toHaveTextContent("接收方解除限流后，Dockwell 将发送消息。接收方对此消息限流（429）。");
+  expect(container).toHaveTextContent("接收方对此消息限流（429）。接收方解除限流后，Dockwell 将发送消息。");
+  rerender(
+    words(
+      create(AlertDeliverySchema, {
+        outcome: {
+          code: Code.PENDING,
+          reason: Reason.WAIT_RATE_LIMIT,
+          retryAt: timestampFromDate(new Date(Date.now() + 60_000)),
+        },
+      }),
+    ),
+  );
+  expect(container).toHaveTextContent(/Dockwell 将于 .*发送。/);
 });

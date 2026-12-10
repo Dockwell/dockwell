@@ -20,11 +20,11 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-// An alert whose message no channel took says so, and its own messages list how
-// each went; once the channel takes it, it reads delivered. Its messages are an
+// A failed attempt that is still retrying is pending; once the channel takes
+// it, the alert reads delivered. Its messages are an
 // admin's, as every channel's are, so asking for one alert's widens nothing: a
 // developer is refused, as for the whole list (#794).
-func TestAnAlertNoChannelTookSaysSo(t *testing.T) {
+func TestAnAlertStillRetryingDoesNotReadAsUndelivered(t *testing.T) {
 	t.Parallel()
 	var refuse atomic.Bool
 	refuse.Store(true)
@@ -60,16 +60,6 @@ func TestAnAlertNoChannelTookSaysSo(t *testing.T) {
 		return nil
 	}
 	var a *dockwellv1.Alert
-	for range 60 {
-		tickOn(t, e)
-		at.add(alerts.Every)
-		if a = firing(); a != nil && a.GetUndelivered() {
-			break
-		}
-	}
-	if a == nil || !a.GetUndelivered() {
-		t.Fatalf("an alert no channel took reads %v", a)
-	}
 	mine := func() []*dockwellv1.AlertDelivery {
 		t.Helper()
 		res, err := sites.ListAlertDeliveries(t.Context(), connect.NewRequest(&dockwellv1.ListAlertDeliveriesRequest{AlertId: a.GetId()}))
@@ -77,6 +67,18 @@ func TestAnAlertNoChannelTookSaysSo(t *testing.T) {
 			t.Fatal(err)
 		}
 		return res.Msg.GetDeliveries()
+	}
+	for range 60 {
+		tickOn(t, e)
+		at.add(alerts.Every)
+		if a = firing(); a != nil {
+			if got := mine(); len(got) == 1 && got[0].GetOutcome().GetLastAttempt() != nil {
+				break
+			}
+		}
+	}
+	if a == nil || a.GetUndelivered() {
+		t.Fatalf("a retrying alert reads %v", a)
 	}
 	if got := mine(); len(got) != 1 || got[0].GetOk() || got[0].GetChannel() != "ops" || got[0].GetAlertId() != a.GetId() || got[0].GetSaid() == "" ||
 		got[0].GetOutcome().GetCode() != alertoutcome.Pending || got[0].GetOutcome().GetRetryAt() == nil ||
@@ -90,7 +92,7 @@ func TestAnAlertNoChannelTookSaysSo(t *testing.T) {
 	for range 60 {
 		at.add(alerts.Every)
 		tickOn(t, e)
-		if got := firing(); got != nil && !got.GetUndelivered() {
+		if got := mine(); len(got) == 1 && got[0].GetOk() {
 			break
 		}
 	}

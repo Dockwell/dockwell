@@ -12,6 +12,7 @@ import { RouterButtonLink, RouterTabLink } from "../../lib/links";
 import { Page } from "../shell/Page";
 import { useChecks } from "./checks";
 import { DeliveryWords } from "./DeliveryWords";
+import { deliveryState } from "./deliveryState";
 import { ruleCounts, useAlerts, useChannels, useRules, useSendTest } from "./useAlerts";
 import "./Alerts.css";
 
@@ -37,7 +38,7 @@ export function AlertsPage({
   // Checks are an admin's: the tab is there for whoever may list them.
   const checks = useChecks();
   // A channel whose newest message failed reaches no one until it takes one (#794).
-  const failing = channels?.filter((c) => c.last && !c.last.ok) ?? [];
+  const failing = channels?.filter((c) => c.last && deliveryState(c.last) === "failed") ?? [];
   const reaching = (channels?.length ?? 0) - failing.length;
   const lead =
     counts && channels

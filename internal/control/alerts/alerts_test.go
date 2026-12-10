@@ -546,6 +546,40 @@ func TestQueuedDeliveryCountsRateLimitedAttempts(t *testing.T) {
 	}
 }
 
+func TestUndeliveredCountsOnlyCompletedFailuresOfNewestMessage(t *testing.T) {
+	failed := store.AlertSend{Status: "resolved", DoneAt: &t0, Outcome: &alertoutcome.Outcome{Code: alertoutcome.GaveUp}}
+	olderFailure := failed
+	olderFailure.Status = "firing"
+	if !undelivered([]store.AlertSend{failed}) {
+		t.Fatal("the completed failure should count")
+	}
+	for _, test := range []struct {
+		name string
+		send store.AlertSend
+	}{
+		{"still retrying", store.AlertSend{Tries: 3, Outcome: &alertoutcome.Outcome{Code: alertoutcome.Unreachable}}},
+		{"sent", store.AlertSend{DoneAt: &t0, OK: true}},
+		{"partial delivery", store.AlertSend{DoneAt: &t0, Outcome: &alertoutcome.Outcome{Code: alertoutcome.SomeRecipientsRefused}}},
+		{"pending", store.AlertSend{DoneAt: &t0, Outcome: &alertoutcome.Outcome{Code: alertoutcome.Pending}}},
+		{"rate limited", store.AlertSend{DoneAt: &t0, Outcome: &alertoutcome.Outcome{Code: alertoutcome.RateLimited}}},
+		{"resolved before send", store.AlertSend{DoneAt: &t0, Outcome: &alertoutcome.Outcome{Code: alertoutcome.ResolvedBeforeSend}}},
+		{"removed channel", store.AlertSend{DoneAt: &t0, Outcome: &alertoutcome.Outcome{Code: alertoutcome.ChannelRemoved}}},
+		{"legacy skipped row", store.AlertSend{DoneAt: &t0, Said: "it resolved before this went"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.send.Status = "resolved"
+			if undelivered([]store.AlertSend{olderFailure, failed, test.send}) {
+				t.Fatal("not every delivery ended in failure")
+			}
+		})
+	}
+	oldSuccess := store.AlertSend{Status: "firing", DoneAt: &t0, OK: true}
+	legacyFailure := store.AlertSend{Status: "resolved", DoneAt: &t0, Said: "no such host"}
+	if undelivered(nil) || !undelivered([]store.AlertSend{oldSuccess, legacyFailure}) {
+		t.Fatal("only completed sends of the latest message should count")
+	}
+}
+
 func TestPendingDeliveryReportsTheChannelWait(t *testing.T) {
 	now := t0
 	e := evaluator(&now)
@@ -557,10 +591,15 @@ func TestPendingDeliveryReportsTheChannelWait(t *testing.T) {
 	}
 	e.held[send.ChannelID] = now.Add(time.Hour)
 	now = now.Add(time.Minute)
-	if got := e.pendingDelivery(&send, last); got.GetRetryAt() != nil || got.GetReason() != alertoutcome.WaitRateLimit || got.GetLastAttempt() != last {
+	if got := e.pendingDelivery(&send, last); !got.GetRetryAt().AsTime().Equal(e.held[send.ChannelID]) || got.GetReason() != alertoutcome.WaitRateLimit || got.GetLastAttempt() != last {
 		t.Errorf("retry held by another delivery's rate limit = %v", got)
 	}
+	send.DueAt = t0.Add(2 * time.Hour)
+	if got := e.pendingDelivery(&send, last); !got.GetRetryAt().AsTime().Equal(send.DueAt) || got.GetReason() != alertoutcome.WaitRateLimit {
+		t.Errorf("retry scheduled after a rate limit clears = %v", got)
+	}
 	now = now.Add(time.Hour)
+	send.DueAt = t0
 	e.busy[send.ChannelID] = true
 	if got := e.pendingDelivery(&send, last); got.GetRetryAt() != nil || got.GetReason() != alertoutcome.WaitChannelBusy {
 		t.Errorf("retry held by an ongoing send = %v", got)

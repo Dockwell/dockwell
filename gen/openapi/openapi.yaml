@@ -13860,9 +13860,8 @@ components:
                 undelivered:
                     type: boolean
                     description: |-
-                        Whether no channel took its newest message: each one it went to refused it,
-                         or couldn't be reached, at least once and never took it since. Unset while
-                         its first tries are still going, and where nothing went (sent_time unset).
+                        Whether every delivery of its newest message ended in failure. Pending,
+                         skipped and partial deliveries do not count as failed.
                 builtInRule:
                     enum:
                         - CONDITION_UNSPECIFIED
@@ -14236,8 +14235,8 @@ components:
                 retryAt:
                     type: string
                     description: |-
-                        The pending delivery's next scheduled attempt, when the time is still ahead
-                         and the outbox isn't waiting for the channel.
+                        The pending delivery's next scheduled attempt, when the time is still ahead.
+                         Includes any known wait for the receiver's rate limit.
                     format: date-time
                 recordedDetail:
                     type: string

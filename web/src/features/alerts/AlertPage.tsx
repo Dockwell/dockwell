@@ -9,7 +9,6 @@ import {
   AlertState,
   AlertRule_Condition as Condition,
   AlertDeliveryOutcome_Code as DeliveryCode,
-  AlertDeliveryOutcome_Reason as DeliveryReason,
   EventKind,
   type GetAlertIncidentResponse,
   AlertRule_Severity as Severity,
@@ -20,6 +19,7 @@ import {
   Loading,
   Panel,
   PHONE_QUERY,
+  Skeleton,
   SkeletonCard,
   SkeletonRows,
   StatusBadge,
@@ -48,6 +48,7 @@ import { useAlertKind } from "./alertKind";
 import { firedRuleName, useCheckReason } from "./alertWords";
 import { DeliveryWords } from "./DeliveryWords";
 import { deliveryOutcome } from "./deliveryOutcome";
+import { deliveryState, deliveryStatus } from "./deliveryState";
 import { IncidentEvidence, incidentActivity } from "./IncidentEvidence";
 import { useRules } from "./useAlerts";
 import "./Alerts.css";
@@ -194,6 +195,7 @@ function Body({
     AlertService.method.listAlertDeliveries,
     { alertId: alert.id },
     {
+      retry: false,
       refetchInterval: (query) =>
         query.state.data?.deliveries.some((delivery) => deliveryOutcome(delivery).code === DeliveryCode.PENDING)
           ? 5_000
@@ -319,39 +321,41 @@ function Body({
             </span>
           }
         >
-          {sent.length === 0 ? (
+          {deliveries.isPending ? (
+            <Loading label={t`Loading alert deliveries`}>
+              <ul className="alert-sent" aria-hidden="true">
+                {["first", "second", "third"].map((row) => (
+                  <li key={row}>
+                    <Skeleton shape="pill" width={128} />
+                    <Skeleton text="caption" width={96} />
+                    <Skeleton width="85%" />
+                  </li>
+                ))}
+              </ul>
+            </Loading>
+          ) : !deliveries.data && deliveries.isError ? (
+            <ReadFailed
+              title={t`Can't load alert deliveries`}
+              error={deliveries.error}
+              onRetry={() => void deliveries.refetch()}
+              retrying={deliveries.isFetching}
+            />
+          ) : sent.length === 0 ? (
             <p className="alerts-muted alerts-note">
               {alert.muted ? <Trans>A mute holds what it would send.</Trans> : <Trans>Nothing was sent for it.</Trans>}
             </p>
           ) : (
             <ul className="alert-sent">
               {sent.map((d) => {
-                const { code, lastAttempt, reason } = deliveryOutcome(d);
-                const limited =
-                  code === DeliveryCode.RATE_LIMITED ||
-                  (code === DeliveryCode.PENDING &&
-                    (reason === DeliveryReason.WAIT_RATE_LIMIT || lastAttempt?.code === DeliveryCode.RATE_LIMITED));
-                const pending = code === DeliveryCode.PENDING;
-                const skipped = code === DeliveryCode.RESOLVED_BEFORE_SEND || code === DeliveryCode.CHANNEL_REMOVED;
+                const { status, word } = deliveryStatus[deliveryState(d)];
                 return (
                   <li key={`${d.channel}-${String(d.time?.seconds)}-${d.about}`}>
                     <span className="alert-sent-to">
                       <StatusBadge
-                        status={d.ok ? "healthy" : pending || skipped || limited ? "unknown" : "down"}
+                        status={status}
                         label={d.channel || t`Alert channel`}
-                        meta={
-                          d.ok
-                            ? t`Delivered`
-                            : limited
-                              ? t`Rate limited`
-                              : pending && lastAttempt
-                                ? t`Retrying`
-                                : pending
-                                  ? t`Pending`
-                                  : skipped
-                                    ? t`Skipped`
-                                    : t`Failed`
-                        }
+                        labelIsState
+                        meta={i18n._(word)}
                       />
                     </span>
                     <span className="alerts-muted">{when(d.time)}</span>

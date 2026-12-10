@@ -3020,14 +3020,11 @@ msgstr "Alert channel"
 msgid "Back to alerts"
 msgstr "Back to alerts"
 
+msgid "Can't load alert deliveries"
+msgstr "Can't load alert deliveries"
+
 msgid "Can't load the incident"
 msgstr "Can't load the incident"
-
-msgid "Delivered"
-msgstr "Delivered"
-
-msgid "Failed"
-msgstr "Failed"
 
 msgid "Failed runs in a row"
 msgstr "Failed runs in a row"
@@ -3048,6 +3045,9 @@ msgstr "Last run"
 
 msgid "Lasted"
 msgstr "Lasted"
+
+msgid "Loading alert deliveries"
+msgstr "Loading alert deliveries"
 
 msgid "Loading the alert"
 msgstr "Loading the alert"
@@ -3076,20 +3076,8 @@ msgstr "Open Activity"
 msgid "Open for"
 msgstr "Open for"
 
-msgid "Pending"
-msgstr "Pending"
-
-msgid "Rate limited"
-msgstr "Rate limited"
-
-msgid "Retrying"
-msgstr "Retrying"
-
 msgid "Sending"
 msgstr "Sending"
-
-msgid "Skipped"
-msgstr "Skipped"
 
 msgid "This alert"
 msgstr "This alert"
@@ -3346,10 +3334,6 @@ msgstr "Channel"
 msgid "Dockwell didn't send a test to {name}"
 msgstr "Dockwell didn't send a test to {name}"
 
-#. placeholder {0}: list(r.failed)
-msgid "Failed to {0}"
-msgstr "Failed to {0}"
-
 msgid "Filter alert channels"
 msgstr "Filter alert channels"
 
@@ -3397,9 +3381,6 @@ msgstr "Send a test to {0}"
 msgid "Sending…"
 msgstr "Sending…"
 
-msgid "Sent to"
-msgstr "Sent to"
-
 msgid "Status"
 msgstr "Status"
 
@@ -3437,6 +3418,9 @@ msgstr "{failed, plural, one {# failed} other {# failed}}"
 
 msgid "{failing, plural, one {# failing} other {# failing}}"
 msgstr "{failing, plural, one {# failing} other {# failing}}"
+
+msgid "{name}: {word}"
+msgstr "{name}: {word}"
 
 msgid "{waiting, plural, one {# rule sends to it once there's one.} other {# rules send to it once there's one.}}"
 msgstr "{waiting, plural, one {# rule sends to it once there's one.} other {# rules send to it once there's one.}}"
@@ -3561,6 +3545,9 @@ msgstr "Dockwell sends a password only over <0>TLS</0>, so it sent nothing. Turn
 
 msgid "Dockwell stopped trying to send this message."
 msgstr "Dockwell stopped trying to send this message."
+
+msgid "Dockwell will send at {at}."
+msgstr "Dockwell will send at {at}."
 
 msgid "Dockwell will send when the receiver's rate limit clears."
 msgstr "Dockwell will send when the receiver's rate limit clears."
@@ -3705,6 +3692,9 @@ msgstr "Change at {changedAt}"
 
 msgid "Check server"
 msgstr "Check server"
+
+msgid "Failed"
+msgstr "Failed"
 
 msgid "Full deploy log"
 msgstr "Full deploy log"
@@ -4304,6 +4294,24 @@ msgstr "Up"
 
 msgid "Waiting for its first run"
 msgstr "Waiting for its first run"
+
+msgid "Delivered"
+msgstr "Delivered"
+
+msgid "Partially delivered"
+msgstr "Partially delivered"
+
+msgid "Pending"
+msgstr "Pending"
+
+msgid "Rate limited"
+msgstr "Rate limited"
+
+msgid "Retrying"
+msgstr "Retrying"
+
+msgid "Skipped"
+msgstr "Skipped"
 
 msgid "Discord"
 msgstr "Discord"

@@ -184,8 +184,8 @@ func (h *Handler) ListAlerts(ctx context.Context, req *connect.Request[dockwellv
 	return connect.NewResponse(res), nil
 }
 
-// markUndelivered sets undelivered on each alert no channel took the newest
-// message of: every send of its newest status was tried and none was taken (#794).
+// markUndelivered sets undelivered when every send of an alert's newest
+// message ended in failure (#794).
 func markUndelivered(ctx context.Context, tx *store.Tx, list []*dockwellv1.Alert) error {
 	ids := make([]string, 0, len(list))
 	for _, a := range list {
@@ -206,9 +206,7 @@ func markUndelivered(ctx context.Context, tx *store.Tx, list []*dockwellv1.Alert
 	return nil
 }
 
-// undelivered says whether no channel took an alert's newest message, of the
-// sends it has, oldest first: each of its newest status's was tried at least once,
-// and none was taken. One still on its first try says nothing yet.
+// undelivered checks the latest status in the outbox, ordered oldest first.
 func undelivered(sends []store.AlertSend) bool {
 	if len(sends) == 0 {
 		return false
@@ -219,7 +217,16 @@ func undelivered(sends []store.AlertSend) bool {
 		if s.Status != status {
 			continue
 		}
-		if s.OK || s.Tries == 0 && s.DoneAt == nil {
+		if s.DoneAt == nil || s.OK {
+			return false
+		}
+		outcome := s.Outcome
+		if outcome == nil {
+			outcome = alertoutcome.Legacy(s.Said, s.OK)
+		}
+		switch outcome.GetCode() { //nolint:exhaustive // Outcomes that are accepted, skipped or still in progress.
+		case alertoutcome.Sent, alertoutcome.SomeRecipientsRefused, alertoutcome.Pending,
+			alertoutcome.ResolvedBeforeSend, alertoutcome.ChannelRemoved, alertoutcome.RateLimited:
 			return false
 		}
 	}
@@ -436,6 +443,10 @@ func (e *Evaluator) pendingDelivery(s *store.AlertSend, last *alertoutcome.Outco
 	switch {
 	case held.After(now):
 		o.Reason = alertoutcome.WaitRateLimit
+		o.RetryAt = timestamppb.New(held)
+		if s.DueAt.After(held) {
+			o.RetryAt = timestamppb.New(s.DueAt)
+		}
 	case s.DueAt.After(now):
 		o.RetryAt = timestamppb.New(s.DueAt)
 	case busy:
