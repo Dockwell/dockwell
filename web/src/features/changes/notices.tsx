@@ -1910,6 +1910,24 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`By the same private name its link holds.`,
         };
       }
+      case "catalog_need_server": {
+        // A database an install makes beside an app on several servers runs on one of them, and why (ADR 0134).
+        const [database = "", on = "", app = "", others = "", why = "", free = "", memory = "", cpu = ""] = note.names;
+        const detail = t`${app} on ${others} reaches it by its private name.`;
+        if (why === "picked") return { key, title: t`${database} runs on ${on} alone, as picked`, detail };
+        if (why === "unknown")
+          return {
+            key,
+            title: t`${database} runs on ${on} alone: no server of ${app}'s has said its load yet, so it takes the first by name`,
+            detail,
+          };
+        const memoryFree = free ? `${formatBytes(BigInt(free), i18n.locale)} (${memory}%)` : `${memory}%`;
+        return {
+          key,
+          title: t`${database} runs on ${on} alone: the most free memory of ${app}'s servers, ${memoryFree}, and ${cpu}% CPU free`,
+          detail,
+        };
+      }
       case "link_apart": {
         // A reader goes where its database isn't, so the link takes the name
         // every server answers (ADR 0134).

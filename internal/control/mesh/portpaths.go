@@ -63,6 +63,17 @@ func (m *Manager) readPortLinks(ctx context.Context, s *snapshot) error {
 	if err != nil {
 		return err
 	}
+	// A database within its readers' environment that isn't pinned, as one an
+	// install made new beside an app on several servers, is checked at the address
+	// its server reports, once it serves (ADR 0134).
+	for i := range links {
+		l := &links[i]
+		if l.Observed && l.Address == "" && len(l.DatabaseServers) == 1 {
+			if seen := m.Observed(l.DatabaseServers[0], l.DatabaseEnvironment, l.DatabaseService); seen.GetServing() {
+				l.Address = seen.GetAddress()
+			}
+		}
+	}
 	// A link that can't be read opens no path, but keeps its reach row, from when
 	// it last read, so its card row and its alert say why its path closed (the
 	// re-check's R6): from this control plane's last read, or, after a restart,

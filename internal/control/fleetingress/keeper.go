@@ -1012,8 +1012,8 @@ func (k *Keeper) LinkHoldsNow() map[Replica]LinkHold {
 // keptHolds are holds, with each replica an ingress keeps sending to, as it has
 // nothing else, said kept.
 func keptHolds(holds map[Replica]LinkHold, kept map[Replica]bool) map[Replica]LinkHold {
-	for r, h := range holds {
-		if kept[r] {
+	for r := range kept {
+		if h, ok := holds[r]; ok {
 			h.PassedOver = false
 			holds[r] = h
 		}
@@ -1536,8 +1536,8 @@ func (k *Keeper) checkDrainCoverage(ctx context.Context, replica Replica) error 
 func (k *Keeper) heldOthers(replica Replica) string {
 	holds := k.LinkHolds()
 	var names []string
-	for r, h := range holds {
-		if r.Server != replica.Server && r.Environment == replica.Environment && r.Service == replica.Service && h.PassedOver && !slices.Contains(names, h.Database) {
+	for r := range holds {
+		if h := holds[r]; r.Server != replica.Server && r.Environment == replica.Environment && r.Service == replica.Service && h.PassedOver && !slices.Contains(names, h.Database) {
 			names = append(names, h.Database)
 		}
 	}

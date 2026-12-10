@@ -1211,10 +1211,11 @@ describe("a fleet domain's traffic path", () => {
   });
 
   it("holds out a replica whose database link fails, with why and its fix (ADR 0134)", async () => {
+    const first = kept.replicas[0] as (typeof kept.replicas)[number];
     const path = {
       ...kept,
       replicas: [
-        kept.replicas[0],
+        first,
         {
           service: "shop",
           serverId: "srv_2",

@@ -89,6 +89,9 @@ type Handler struct {
 	owners OwnerRetrier
 	// stepUps confirms a person's passkey, for a setup link (ADR 0105).
 	stepUps StepUps
+	// firstOf ranks the servers an app is placed on for a database the install
+	// makes beside it (FirstOfWith). Nil takes the first.
+	firstOf FirstOf
 }
 
 // EntriesFrom has the catalog take the entries in dir, read each time, over
@@ -449,6 +452,13 @@ func (h *Handler) InstallCatalogEntry(ctx context.Context, req *connect.Request[
 		// An app that shares a server goes where it is.
 		servers = sharedOn
 	}
+	// A database the install makes beside an app placed on several servers runs on
+	// one of them (ADR 0134).
+	placed, placedNotes, err := h.newNeedsOn(ctx, entry, needed, m.GetNeedServers(), servers)
+	if err != nil {
+		return nil, err
+	}
+	pinNotes = append(pinNotes, placedNotes...)
 	project := cmp.Or(m.GetProject(), free.project)
 	if err := (scope.ProjectType{}).CheckName(project); err != nil {
 		return nil, authapi.ReasonError(connect.CodeInvalidArgument, err, "invalid")
@@ -472,6 +482,7 @@ func (h *Handler) InstallCatalogEntry(ctx context.Context, req *connect.Request[
 		Secrets:        filled.Secrets,
 		Stands:         filled.Stands(),
 		Servers:        servers,
+		Placed:         placed,
 		FirstSteps:     catalog.FirstWords(entry, choice),
 		Pin:            pin,
 		Limits:         limitsOf(m),

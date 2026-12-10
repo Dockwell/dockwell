@@ -161,6 +161,30 @@ describe("the plan sheet", () => {
     }
   });
 
+  it("says where a new database beside an app on several servers runs, and why (ADR 0134)", async () => {
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "catalog_need_server",
+        names: ["db", "web-1", "Blog", "vps-2", "load", String(3 * 1024 ** 3), "41", "80"],
+        message: "db runs on web-1 alone",
+      }),
+      create(PlanNoteSchema, {
+        reason: "catalog_need_server",
+        names: ["cache", "vps-2", "Blog", "web-1", "picked"],
+        message: "cache runs on vps-2 alone, as picked",
+      }),
+    ];
+    renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    await within(sheet).findByText(
+      "db runs on web-1 alone: the most free memory of Blog's servers, 3 GB (41%), and 80% CPU free",
+    );
+    expect(sheet).toHaveTextContent("Blog on vps-2 reaches it by its private name.");
+    expect(sheet).toHaveTextContent("cache runs on vps-2 alone, as picked. Blog on web-1 reaches it by its private name.");
+  });
+
   it("says what moving a link's ends together, apart or off a compromised server does (the review's H2, M5, L6)", async () => {
     const planned = webPlanned();
     if (!planned.plan) throw new Error("webPlanned has no plan");

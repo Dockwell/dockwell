@@ -1166,3 +1166,32 @@ func serverNamesList(fleet []scheduler.Server, ids []string) string {
 	}
 	return human.List(names)
 }
+
+// FirstOf is the server among those named that the scheduler gives a new replica
+// of a service first, with why: the most free memory, then CPU, then the fewest
+// services (ADR 0118). An install that meets a need new beside an app on several
+// servers runs its database there (ADR 0134). A server that can't take one, as
+// one offline or of another architecture, isn't chosen while another can.
+func (e *Engine) FirstOf(ctx context.Context, service string, architectures, among []string) (scheduler.Choice, error) {
+	var out scheduler.Choice
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		fleet, err := e.fleetOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		fleet = slices.DeleteFunc(fleet, func(s scheduler.Server) bool { return !slices.Contains(among, s.ID) })
+		res, err := scheduler.Place(scheduler.Ask{Service: service, Replicas: 1, Architectures: architectures}, fleet)
+		if r := (*scheduler.Refusal)(nil); errors.As(err, &r) {
+			return fault.New(ErrInvalid, "%s", r.Message)
+		}
+		if err != nil {
+			return err
+		}
+		if len(res.Add) == 0 {
+			return fault.New(ErrInvalid, "no server can take %s", service)
+		}
+		out = res.Add[0]
+		return nil
+	})
+	return out, err
+}

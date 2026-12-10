@@ -64,6 +64,10 @@ type Link struct {
 	// Unreadable says Dockwell couldn't read the link this time: it's the link as
 	// last read, kept so its reach says why its path closed, and opens no path.
 	Unreadable bool
+	// Observed says a link within one environment whose database isn't pinned,
+	// as one an install made new beside an app on several servers, may take the
+	// address its server reports it at as Address (ADR 0134).
+	Observed bool `json:",omitempty"`
 }
 
 // Skipped is a link Links couldn't read, by its key, and why.
@@ -163,6 +167,7 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link, row *s
 				database.CacheLinkProblem(link.Engine, svc.GetApp()) == "" &&
 				(link.Engine != resourcev1.LinkEngine_LINK_ENGINE_REDIS || database.RedisLinkVersionAt(ctx, tx, db.ID, svc.GetApp().GetImage())) {
 				link.Address = svc.GetApp().GetPostgresPrimaryAddress()
+				link.Observed = link.Address == "" && link.SameEnvironment()
 			}
 		}
 	}

@@ -233,3 +233,40 @@ func TestAStagedCachePathAdvertisesTheDestinationBridge(t *testing.T) {
 		}
 	}
 }
+
+// A database within its readers' environment that an install made new beside an
+// app on several servers isn't pinned: its readers on other servers are checked at
+// the address its server reports, once it serves, and at a new one if it moves
+// (ADR 0134).
+func TestAnUnpinnedDatabaseIsCheckedWhereItServes(t *testing.T) {
+	link := linkpaths.Link{
+		Key: "env_APP/db", Name: "db", AppEnvironment: "env_APP", Readers: []string{"wordpress"}, ReaderIDs: []string{"svc_wp"},
+		AppServers: []string{"vps", "web"}, DatabaseEnvironment: "env_APP", DatabaseService: "db", DatabaseServers: []string{"vps"},
+		Port: 3306, Engine: resourcev1.LinkEngine_LINK_ENGINE_MARIADB, PrivateName: "db.production.dockwell.internal", Observed: true,
+	}
+	m := &Manager{}
+	m.SetPortPaths(func(context.Context) ([]linkpaths.Link, []string, error) { return []linkpaths.Link{link}, nil, nil }, nil)
+	read := func() *snapshot {
+		t.Helper()
+		s := &snapshot{networks: map[string][]*agentv1.MeshNetwork{"web": {{Scope: "env_APP", Subnet: "10.112.0.0/26"}}}}
+		if err := m.collectPortPaths(t.Context(), s, m.readPortLinks(t.Context(), s)); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := read(); len(s.portPaths["web"]) != 0 {
+		t.Fatalf("a database that hasn't served yet has a path: %v", s.portPaths)
+	}
+	m.mu.Lock()
+	m.reports = map[string]*agentv1.MeshReport{"vps": {DnsObservations: []*agentv1.MeshDNSObservation{{Scope: "env_APP", Service: "db", Address: "10.112.16.7", Serving: true}}}}
+	m.mu.Unlock()
+	s := read()
+	if p := s.portPaths["web"]; len(p) != 1 || p[0].GetDatabaseAddress() != "10.112.16.7" || p[0].GetPort() != 3306 || len(s.portPaths["vps"]) != 0 {
+		t.Fatalf("once it serves: %v", s.portPaths)
+	}
+	// A pinned database keeps its pin, whatever its server reports.
+	link.Observed, link.Address = false, "10.112.16.9"
+	if p := read().portPaths["web"]; len(p) != 1 || p[0].GetDatabaseAddress() != "10.112.16.9" {
+		t.Fatalf("a pinned database: %v", p)
+	}
+}

@@ -220,6 +220,9 @@ export function InstallSheet({
   const [chosenServers, setChosenServers] = useState<readonly string[]>([]);
   // How each need is met, by its name, as someone picked it: its first option until they do (ADR 0084).
   const [needPicks, setNeedPicks] = useState<Readonly<Record<string, string>>>({});
+  // Where a need met new runs, by its name, for an app on several servers: the one Dockwell ranks first until
+  // someone picks another (ADR 0134).
+  const [needServers, setNeedServers] = useState<Readonly<Record<string, string>>>({});
   // The defaults someone pressed Change on, which show as their fields from then on.
   const [changing, setChanging] = useState<ReadonlySet<string>>(new Set());
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -248,6 +251,7 @@ export function InstallSheet({
     setOwn({});
     setTurned({});
     setNeedPicks({});
+    setNeedServers({});
     setChanging(new Set());
     setFailure(undefined);
     setNameError(undefined);
@@ -448,6 +452,17 @@ export function InstallSheet({
       needPicks[name],
       needs.some((n) => n.name === name && isMail(n)),
     );
+  // The needs met new beside an app placed on several servers, whose database runs on one of them (ADR 0134).
+  const spreadNeeds =
+    fleet && chosenServers.length > 1
+      ? needs.filter((need) => !isConnected(need) && pickOf(need.name) !== undefined && !pickOf(need.name)?.service)
+      : [];
+  const needServersAsked = Object.fromEntries(
+    spreadNeeds.flatMap((need) => {
+      const on = needServers[need.name];
+      return on && chosenServers.includes(on) ? [[need.name, on] as const] : [];
+    }),
+  );
   const unmet = needs.find((need) => pickOf(need.name) === undefined);
   const unmetShares = unmet !== undefined && (needOptions.get(unmet.name) ?? []).some((o) => !unavailable(o));
   // Where it runs, as its catalog says: a server of another architecture, or one that
@@ -533,6 +548,7 @@ export function InstallSheet({
           restart,
           companions: Object.fromEntries(companions.filter((c) => isOn(c) !== c.on).map((c) => [c.service, isOn(c)])),
           needs: needsRequest(needs, needOptions, needPicks, true),
+          needServers: needServersAsked,
         },
         (_path, key) => !secrets.has(key),
       )
@@ -647,6 +663,7 @@ export function InstallSheet({
         restart,
         companions: Object.fromEntries(companions.map((c) => [c.service, isOn(c)])),
         needs: needsRequest(needs, needOptions, needPicks),
+        needServers: needServersAsked,
         ...(wanted.kind === "route" ? { route: wanted.route } : {}),
       });
       if (picked.current !== asked) return;
@@ -997,6 +1014,23 @@ export function InstallSheet({
             <Facts facts={facts} className="catalog-sheet-facts" />
             <Advanced open={advancedOpen} onOpenChange={setAdvancedOpen} summary={summary}>
               {more.map(field)}
+              {spreadNeeds.map((need) => (
+                <SelectField
+                  key={`runs-${need.name}`}
+                  label={t`Where ${inSentence(need.label)} runs`}
+                  hint={t`${app} on its other servers reaches it by its private name.`}
+                  value={needServersAsked[need.name] ?? ""}
+                  disabled={busy}
+                  onChange={(event) => setNeedServers((was) => ({ ...was, [need.name]: event.target.value }))}
+                  options={[
+                    { value: "", label: t`The server with the most free memory` },
+                    ...chosenServers.map((id) => ({
+                      value: id,
+                      label: servers?.find((server) => server.id === id)?.name ?? id,
+                    })),
+                  ]}
+                />
+              ))}
               {generated.length > 0 ? (
                 <div className="catalog-chosen-list">
                   {generated.map((input) =>

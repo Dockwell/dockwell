@@ -1038,6 +1038,11 @@ message InstallCatalogEntryRequest {
   // GetCatalogEntry lists. A need left out takes its first option. Numbered apart,
   // as open work adds to this message.
   map<string, string> needs = 80;
+  // Where a need met new runs, by the need's name and a server ID among servers,
+  // for an app placed on several (ADR 0134). A need left out runs on the one the
+  // scheduler ranks first, and the plan says why. Each of the app's servers but
+  // that one reaches it by its private name.
+  map<string, string> need_servers = 681;
   // The owner's email, for an entry whose owner Dockwell makes (ADR 0105). Empty
   // takes the email of the person installing it; an install by a token with none
   // waits held for one, as SetCatalogOwnerEmail gives it.

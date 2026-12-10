@@ -318,3 +318,57 @@ func TestAMongoReplicaSetHasNoPortPath(t *testing.T) {
 		}
 	})
 }
+
+// A link within one environment to a database that isn't pinned yet, as one an
+// install made beside an app on several servers, may take the address its server
+// reports; one across environments, or one whose topology keeps its readers beside
+// it, may not (ADR 0134).
+func TestAnUnpinnedDatabaseWithinItsEnvironmentIsObserved(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx, now := t.Context(), time.Now()
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_db", Summary: "Databases", Actor: "tests", State: store.ChangeApplied, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now}); err != nil {
+				return err
+			}
+			for name, image := range map[string]string{"maria": "mariadb:11.4", "replica": "mongo:8.0"} {
+				app := &resourcev1.Container{Image: image}
+				if name == "replica" {
+					app.Command = []string{"mongod", "--replSet", "rs0"}
+				}
+				raw, err := proto.Marshal(&resourcev1.Service{Runs: &resourcev1.Service_App{App: app}})
+				if err != nil {
+					return err
+				}
+				if _, err := tx.AddRevision(ctx, store.NewRevision{ID: "svc_" + name, Scope: "env_APP", Kind: "service", Name: name, Spec: raw, Change: "chg_db", At: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			for _, c := range []struct {
+				name, env string
+				engine    resourcev1.LinkEngine
+				want      bool
+			}{
+				{"maria", "env_APP", resourcev1.LinkEngine_LINK_ENGINE_MARIADB, true},
+				{"maria", "env_OTHER", resourcev1.LinkEngine_LINK_ENGINE_MARIADB, false},
+				{"replica", "env_APP", resourcev1.LinkEngine_LINK_ENGINE_MONGODB, false},
+			} {
+				link := Link{Engine: c.engine, AppEnvironment: c.env, DatabaseEnvironment: "env_APP", DatabaseService: c.name}
+				if err := fill(ctx, tx, rawDecoder{}, &link); err != nil {
+					return err
+				}
+				if link.Observed != c.want || link.Address != "" {
+					t.Errorf("%s read from %s: observed %t, address %q", c.name, c.env, link.Observed, link.Address)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

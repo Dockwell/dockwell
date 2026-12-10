@@ -12168,6 +12168,9 @@ msgstr "The agent on {target} can't keep this link's path"
 msgid "The agent on {to} can't end cache sessions after a password change"
 msgstr "The agent on {to} can't end cache sessions after a password change"
 
+msgid "The server with the most free memory"
+msgstr "The server with the most free memory"
+
 msgid "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
 msgstr "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
 
@@ -12220,6 +12223,10 @@ msgstr "Use {0} hex digits."
 msgid "What it installs"
 msgstr "What it installs"
 
+#. placeholder {0}: inSentence(need.label)
+msgid "Where {0} runs"
+msgstr "Where {0} runs"
+
 msgid "capability"
 msgstr "capability"
 
@@ -12259,6 +12266,9 @@ msgstr "{0} · Not tested by Dockwell"
 
 msgid "{app} is under the {license} licence."
 msgstr "{app} is under the {license} licence."
+
+msgid "{app} on its other servers reaches it by its private name."
+msgstr "{app} on its other servers reaches it by its private name."
 
 msgid "{app} runs on a network of its own, which the private network doesn't carry"
 msgstr "{app} runs on a network of its own, which the private network doesn't carry"
@@ -16709,6 +16719,9 @@ msgstr "{apps} keeps the password it installed with, so its old password still s
 msgid "{app} connects as administrator {user}"
 msgstr "{app} connects as administrator {user}"
 
+msgid "{app} on {others} reaches it by its private name."
+msgstr "{app} on {others} reaches it by its private name."
+
 msgid "{app} on {server} has no working path to {target}, so it loses {database}"
 msgstr "{app} on {server} has no working path to {target}, so it loses {database}"
 
@@ -16756,6 +16769,15 @@ msgstr "{counts} {lifting}"
 
 msgid "{database} is {ms} ms from {from}"
 msgstr "{database} is {ms} ms from {from}"
+
+msgid "{database} runs on {on} alone, as picked"
+msgstr "{database} runs on {on} alone, as picked"
+
+msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
+msgstr "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
+
+msgid "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
+msgstr "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
 
 msgid "{database} runs only while the dump loads, then stops again."
 msgstr "{database} runs only while the dump loads, then stops again."

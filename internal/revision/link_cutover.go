@@ -236,15 +236,18 @@ func kindIsAddress(l *spec.Link, name string) bool {
 // (ADR 0121, 0134), read once.
 type privateNames struct {
 	env, project string
+	// items are the change's, whose environment and project an install makes in
+	// the same change as the database it names (ADR 0134).
+	items []item
 }
 
 func (p *privateNames) of(ctx context.Context, tx *store.Tx, ref resource.Ref, from string) (string, error) {
 	if p.env == "" {
-		env, err := tx.GetResourceByID(ctx, ref.Scope)
+		env, err := p.named(ctx, tx, ref.Scope)
 		if err != nil {
 			return "", err
 		}
-		project, err := tx.GetResourceByID(ctx, env.Scope)
+		project, err := p.named(ctx, tx, env.Scope)
 		if err != nil {
 			return "", err
 		}
@@ -254,6 +257,21 @@ func (p *privateNames) of(ctx context.Context, tx *store.Tx, ref resource.Ref, f
 		return mesh.DNSName(ref.Name, p.env), nil
 	}
 	return mesh.LinkedDNSName(ref.Name, p.env, p.project), nil
+}
+
+// named is the scope of ID id as the change leaves it: one the change makes, or
+// as stored.
+func (p *privateNames) named(ctx context.Context, tx *store.Tx, id string) (resource.Ref, error) {
+	for i := range p.items {
+		if p.items[i].id == id {
+			return p.items[i].ref, nil
+		}
+	}
+	r, err := tx.GetResourceByID(ctx, id)
+	if err != nil {
+		return resource.Ref{}, err
+	}
+	return resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}, nil
 }
 
 // remoteLinkReaders pairs each reader of a managed link with the servers that

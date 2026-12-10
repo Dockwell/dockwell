@@ -159,6 +159,47 @@ describe("An app's needs as it's installed", () => {
     expect(asked?.needs).toEqual({ db: "new:mariadb" });
   });
 
+  // On several servers, a new database runs on one of them: the one with the most free memory unless someone
+  // picks another under Advanced, which goes in the plan's request (ADR 0134).
+  it("runs a new database on one of the app's servers, picked under Advanced", async () => {
+    const user = userEvent.setup();
+    let asked: InstallCatalogEntryRequest | undefined;
+    const change = create(ChangeSchema, { id: "chg_wp", summary: "Install WordPress", state: ChangeState.PLANNED });
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_1", name: "hz-1" })),
+      changed(aServer({ id: "srv_2", name: "hz-2" })),
+      snapshotComplete,
+    );
+    renderAt("/catalog/wordpress/install", {
+      ...api(undefined, {
+        installCatalogEntry: (req) => {
+          asked = req;
+          return { change };
+        },
+      }),
+      servers: { watchServers: watch.stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: /Install WordPress/ });
+    const runsOn = await within(sheet).findByRole("group", { name: "Runs on" });
+    const changeWhere = within(runsOn).queryByRole("button", { name: "Change where it runs" });
+    if (changeWhere) await user.click(changeWhere);
+    for (const name of [/hz-1/, /hz-2/]) {
+      const box = within(runsOn).getByRole("checkbox", { name });
+      if (!(box as HTMLInputElement).checked) await user.click(box);
+    }
+    await user.click(within(sheet).getByRole("button", { name: /^Advanced/ }));
+    const where = await within(sheet).findByRole("combobox", { name: "Where database runs" });
+    expect(where).toHaveValue("");
+    expect(within(where).getByRole("option", { name: "The server with the most free memory" })).toBeInTheDocument();
+    expect(where).toHaveAccessibleDescription("WordPress on its other servers reaches it by its private name.");
+    await user.selectOptions(where, "srv_2");
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    await waitFor(() => expect(asked).toBeDefined());
+    expect(asked?.needServers).toEqual({ db: "srv_2" });
+    expect([...(asked?.servers ?? [])].sort()).toEqual(["srv_1", "srv_2"]);
+  });
+
   it("picks another engine the app takes, with what it takes beneath, in the plan and its CLI command", async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();

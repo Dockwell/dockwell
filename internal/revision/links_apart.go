@@ -183,7 +183,7 @@ func (e *Engine) withEdits(ctx context.Context, tx *store.Tx, items []item, name
 // instead, as words after "its link db": a value that holds something else, or a
 // URL that isn't made from its parts.
 func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env, linkName string, l *resourcev1.Link, db resource.Ref) (edits []Edit, why string, stands bool, err error) {
-	var private privateNames
+	private := privateNames{items: items}
 	name, err := private.of(ctx, tx, db, env)
 	if err != nil {
 		return nil, "", false, err
@@ -495,6 +495,13 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		address := ""
 		if e.meshAddress != nil && len(on) == 1 {
 			address = e.meshAddress(on[0], db.Scope, db.Name)
+		}
+		// A database the change makes within its readers' environment, as an install
+		// makes one beside an app on several servers, has no address to pin yet. The
+		// environment's own network reaches it by its private name, and its readers
+		// are checked at the address its server reports once it serves (ADR 0134).
+		if address == "" && db.Scope == env && dbItem.current == nil {
+			return out, nil
 		}
 		if address == "" {
 			return nil, fault.New(ErrInvalid, "%s hasn't reported where %s serves yet, which the path to it needs. Try again in a minute, or open private network to check %s", dbOn, db.Name, dbOn)

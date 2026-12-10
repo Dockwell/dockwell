@@ -12163,6 +12163,9 @@ msgstr "{target} 上的代理无法维持此数据库连接的路径"
 msgid "The agent on {to} can't end cache sessions after a password change"
 msgstr "{to} 上的代理无法在更改密码后断开缓存连接"
 
+msgid "The server with the most free memory"
+msgstr "空闲内存最多的服务器"
+
 msgid "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
 msgstr "此应用未设置键前缀。请让应用和缓存运行在同一台服务器上，或选择其他缓存。"
 
@@ -12215,6 +12218,10 @@ msgstr "请使用 {0} 位十六进制数字。"
 msgid "What it installs"
 msgstr "安装内容"
 
+#. placeholder {0}: inSentence(need.label)
+msgid "Where {0} runs"
+msgstr "{0}的运行位置"
+
 msgid "capability"
 msgstr "能力"
 
@@ -12254,6 +12261,9 @@ msgstr "{0} · 未经 Dockwell 测试"
 
 msgid "{app} is under the {license} licence."
 msgstr "{app} 采用 {license} 许可证。"
+
+msgid "{app} on its other servers reaches it by its private name."
+msgstr "{app} 在其他服务器上通过私有名称访问它。"
 
 msgid "{app} runs on a network of its own, which the private network doesn't carry"
 msgstr "{app} 运行在自己的网络上，私有网络不承载该网络"
@@ -16704,6 +16714,9 @@ msgstr "{apps} 保留安装时的密码，因此其旧密码仍能登录 {databa
 msgid "{app} connects as administrator {user}"
 msgstr "{app} 以管理员 {user} 的身份连接"
 
+msgid "{app} on {others} reaches it by its private name."
+msgstr "{others} 上的 {app} 通过私有名称访问它。"
+
 msgid "{app} on {server} has no working path to {target}, so it loses {database}"
 msgstr "{server} 上的 {app} 到 {target} 没有可用的路径，因此会失去 {database}"
 
@@ -16751,6 +16764,15 @@ msgstr "{counts}{lifting}"
 
 msgid "{database} is {ms} ms from {from}"
 msgstr "{database} 距 {from} {ms} 毫秒"
+
+msgid "{database} runs on {on} alone, as picked"
+msgstr "按所选，{database} 只运行在 {on} 上"
+
+msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
+msgstr "{database} 只运行在 {on} 上：{app} 的服务器都还没有报告负载，因此按名称取第一台"
+
+msgid "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
+msgstr "{database} 只运行在 {on} 上：它是 {app} 的服务器中空闲内存最多的，内存空闲 {memoryFree}，CPU 空闲 {cpu}%"
 
 msgid "{database} runs only while the dump loads, then stops again."
 msgstr "{database} 只在加载转储时运行，加载后会再次停止。"

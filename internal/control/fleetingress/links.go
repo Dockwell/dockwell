@@ -62,14 +62,15 @@ func HoldsFor(routes []Route, failing []LinkFailure, now time.Time) map[Replica]
 		return nil
 	}
 	first := map[Replica]LinkFailure{}
-	for _, f := range failing {
+	for i := range failing {
+		f := &failing[i]
 		if f.Since.IsZero() || now.Sub(f.Since) < LinkFailsAfter {
 			continue
 		}
-		if was, ok := first[f.Replica]; ok && compareFailures(was, f) <= 0 {
+		if was, ok := first[f.Replica]; ok && compareFailures(&was, f) <= 0 {
 			continue
 		}
-		first[f.Replica] = f
+		first[f.Replica] = *f
 	}
 	if len(first) == 0 {
 		return nil
@@ -102,7 +103,7 @@ func HoldsFor(routes []Route, failing []LinkFailure, now time.Time) map[Replica]
 }
 
 // compareFailures orders the failure that began first first, then by link.
-func compareFailures(a, b LinkFailure) int {
+func compareFailures(a, b *LinkFailure) int {
 	return cmp.Or(a.Since.Compare(b.Since), strings.Compare(a.Link, b.Link), strings.Compare(a.Database, b.Database))
 }
 
@@ -110,8 +111,8 @@ func compareFailures(a, b LinkFailure) int {
 // them.
 func passOver(holds map[Replica]LinkHold) map[Replica]bool {
 	var out map[Replica]bool
-	for r, h := range holds {
-		if !h.PassedOver {
+	for r := range holds {
+		if !holds[r].PassedOver {
 			continue
 		}
 		if out == nil {
