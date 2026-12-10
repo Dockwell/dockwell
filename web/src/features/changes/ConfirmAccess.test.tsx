@@ -593,8 +593,9 @@ it("warns when updating an address deny stops excepting ports and notes ports th
     "deny-address no longer keeps 8443/tcp open",
   );
   expect(sheet.querySelector(".plan-risk.dw-tone-warning")).toHaveTextContent(
-    "The blocked addresses can't reach 8443/tcp. Add an allow rule for any port you want to keep open.",
+    "The blocked addresses can't reach 8443/tcp.",
   );
+  expect(sheet.querySelector(".plan-risk.dw-tone-warning")).not.toHaveTextContent("Add an allow rule");
   expect(sheet).not.toHaveTextContent("deny-address now keeps 9443/tcp open");
   expect(sheet).toHaveTextContent(
     "The control plane and every website served on 443/tcp, 9443/tcp stay reachable from these addresses",

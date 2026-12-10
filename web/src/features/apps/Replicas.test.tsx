@@ -387,9 +387,11 @@ describe("each server's row (#1049)", () => {
       renderAt("/apps/svc_web", api({ getServicePlacement: away }, hz1, hz2, hz3));
       const zh = await screen.findByRole("region", { name: "副本" });
       expect(
-        await within(zh).findByText("远离 shared-db：它是另一个环境中的 MySQL，只有它自己的服务器能访问"),
+        await within(zh).findByText(
+          "与 shared-db 不在同一台服务器上，它是另一个环境中的 MySQL，只有它自己的服务器能访问",
+        ),
       ).toBeVisible();
-      expect(within(zh).getByText("远离 shared-db：hz-1 尚未报告它的地址")).toBeVisible();
+      expect(within(zh).getByText("与 shared-db 不在同一台服务器上，且 hz-1 尚未报告它的地址")).toBeVisible();
     } finally {
       await activateLocale("en");
     }

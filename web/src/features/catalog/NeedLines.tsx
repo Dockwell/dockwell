@@ -45,7 +45,7 @@ import { isMail, isStorage, useMayLink } from "./StorageNeed";
  * a project the reader can't see.
  */
 export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): CardRow[] {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const transport = useTransport();
   const sheet = useChangeSheet();
   const places = usePlaces();
@@ -77,7 +77,7 @@ export function useNeedRows(entry: Entry | undefined, install: CatalogInstall): 
       { enabled: appService !== undefined && (entry?.needs.length ?? 0) > 0 },
     ).data?.links ?? [];
   const reachWords = (r: LinkReach): ReactNode => {
-    const ms = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(r.rttMicros / 1000);
+    const ms = i18n.number(r.rttMicros / 1000, { maximumFractionDigits: 1 });
     const db = (
       <RefLink kind="server" id={r.databaseServerId} look="plain">
         {r.databaseServer}

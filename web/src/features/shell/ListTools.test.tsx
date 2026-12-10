@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Table, type TableColumn } from "@dockwell/ui";
 import { I18nProvider } from "@lingui/react";
 import { fireEvent, render as plainRender, screen, within } from "@testing-library/react";
@@ -437,5 +439,12 @@ describe("row menus across a list refresh (#956)", () => {
     rerender(<ResolvableList allowMenu={false} />);
     expect(screen.queryByRole("menu")).toBeNull();
     expect(row).toHaveFocus();
+  });
+
+  it("keeps table sort header buttons at least touch-target sized on phones and coarse pointers (F18)", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "ListTools.css"), "utf8");
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*639\.98px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.list-sort\s*\{[^}]*min-width:\s*var\(--touch-target\);[^}]*min-height:\s*var\(--touch-target\);/s,
+    );
   });
 });

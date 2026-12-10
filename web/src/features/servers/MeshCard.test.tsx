@@ -101,7 +101,7 @@ it("renders the reported failure and directional plan evidence in Chinese", asyn
   expect(await within(sheet).findByText("从 North 经公网 IPv4到 South（无应答）")).toBeVisible();
   expect(
     await within(sheet).findByText(
-      "North 与 South 之间的路径已从「无可用路径」切换到「Tailscale · 100.64.0.2:51820」.",
+      "North 与 South 之间的路径已从「无可用路径」切换到「Tailscale · 100.64.0.2:51820」。",
     ),
   ).toBeVisible();
   expect(sheet).not.toHaveTextContent(evidence);

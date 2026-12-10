@@ -253,10 +253,8 @@ describe("Integrations", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Integrations" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/settings");
     expect(await screen.findByRole("article", { name: "r2" })).toBeVisible();
-    // The phone's header says what the wide screen's lead and aside do.
-    expect(
-      screen.getByText("1 connected · the services Dockwell builds from, deploys with, routes through and backs up to"),
-    ).toBeVisible();
+    // The phone's header keeps its subtitle short so it doesn't clip mid-sentence (F18).
+    expect(screen.getByText("1 connected")).toBeVisible();
     expect(screen.getByRole("link", { name: "Variables" })).toHaveAttribute("href", "/variables");
   });
 
@@ -271,5 +269,13 @@ describe("Integrations", () => {
     renderAt("/settings/integrations", { backups: { listBackupDestinations: () => ({ destinations: [r2] }) } });
     expect(await screen.findByRole("heading", { level: 1, name: "集成" })).toBeVisible();
     expect(await screen.findByText("云服务商将在之后推出。")).toBeVisible();
+  });
+
+  it("shows a short Chinese count in the phone header", async () => {
+    onPhone();
+    await activateLocale("zh-CN");
+    renderAt("/settings/integrations", { backups: { listBackupDestinations: () => ({ destinations: [r2] }) } });
+    expect(await screen.findByRole("heading", { level: 1, name: "集成" })).toBeVisible();
+    expect(await screen.findByText("已连接 1 个")).toBeVisible();
   });
 });

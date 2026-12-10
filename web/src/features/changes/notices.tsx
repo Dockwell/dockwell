@@ -3,6 +3,7 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import {
   BackupMethod,
+  ChangeService,
   Connection,
   DockerCleanupKind,
   type HostAccess,
@@ -16,7 +17,7 @@ import {
   type RestorePlan,
   type StepProgress,
 } from "@dockwell/api";
-import { CopyButton } from "@dockwell/ui";
+import { Button, CopyButton } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
@@ -30,6 +31,7 @@ import { shownRepository } from "../apps/Build";
 import { useDetectionWords } from "../apps/detection";
 import { deployKeyNameOf, gitlabConnectionNameOf } from "../apps/gitHost";
 import { useServices } from "../apps/useServices";
+import { useMay } from "../auth/may";
 import { engineOfImage } from "../databases/useDatabases";
 import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
@@ -38,6 +40,7 @@ import { installationOf, useGitHubApps } from "../settings/github";
 import { RefLink } from "../shell/RefLink";
 import { When } from "../shell/When";
 import { useScheduleWords } from "../updates/scheduleWords";
+import { MachineWords } from "./FailureNotice";
 import { gitHookResumeEffect } from "./GitHookReview";
 import { PlaceCacheReader } from "./PlaceCacheReader";
 import {
@@ -836,9 +839,17 @@ function useRestoreNotices(): (restore: RestorePlan, name: string, key: string, 
   };
 }
 
-export function useRisks(plan: Plan | undefined, applied = false): Notice[] {
+export interface RiskOptions {
+  /** Opens the firewall rule sheet prefilled to keep a closing proxy port open. */
+  onKeepProxyPort?: (port: string, ruleName: string, serverId: string) => void;
+  /** Ports (such as "8443/tcp") already allowed by another edit in this change. */
+  allowedPorts?: ReadonlySet<string>;
+}
+
+export function useRisks(plan: Plan | undefined, applied = false, options?: RiskOptions): Notice[] {
   const { t } = useLingui();
   const { servers: fleetServers } = useFleetView();
+  const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
   const restoreNotices = useRestoreNotices();
   const { root } = useReaches(plan);
   const managed = useManagedElsewhere();
@@ -1052,12 +1063,33 @@ export function useRisks(plan: Plan | undefined, applied = false): Notice[] {
     for (const [i, note] of plan.notes.entries()) {
       if (note.reason !== "firewall_proxy_ports_closed") continue;
       const name = note.resource?.name ?? "";
+      const serverId = note.resource?.scope ?? "";
       const ports = note.names.join(", ");
+      const openable =
+        mayPlan && options?.onKeepProxyPort ? note.names.filter((port) => !options.allowedPorts?.has(port)) : [];
       out.push({
         key: `proxy-ports-closed-${i}`,
         amber: true,
         title: t`${name} no longer keeps ${ports} open`,
-        detail: t`The blocked addresses can't reach ${ports}. Add an allow rule for any port you want to keep open.`,
+        detail: (
+          <>
+            <MachineWords>{t`The blocked addresses can't reach ${ports}.`}</MachineWords>
+            {openable.length > 0 ? (
+              <span className="plan-risk-actions">
+                {openable.map((port) => (
+                  <Button
+                    key={port}
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => options?.onKeepProxyPort?.(port, name, serverId)}
+                  >
+                    <Trans>Keep {port} open</Trans>
+                  </Button>
+                ))}
+              </span>
+            ) : null}
+          </>
+        ),
       });
     }
   }
@@ -1393,7 +1425,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       }
       case "firewall_access_order": {
         const [server] = note.names;
-        return { key, title: t`Firewall edits on ${server} that widen access run first to keep the server reachable.` };
+        return { key, title: t`Firewall edits on ${server} that widen access run first to keep the server reachable` };
       }
       case "firewall_all_ports":
         return { key, title: t`${name} now covers every port for its selected protocols and addresses`, amber: true };
@@ -1839,17 +1871,15 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`ClickHouse sends the app password in clear text inside each server`,
           detail: t`WireGuard encrypts it between servers.`,
         };
-      case "port_path": {
-        const [database = "", port = "", on = "", app = "", from = ""] = note.names;
-        return { key, title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}` };
-      }
       case "port_path_far": {
         const [database = "", ms = "", from = "", total = ""] = note.names;
-        const more = Number(total) >= 1000 ? t`over a second` : t`${total} ms`;
         return {
           key,
           title: t`${database} is ${ms} ms from ${from}`,
-          detail: t`Each query waits that long, so a page that makes 30 queries one after another takes ${more} more.`,
+          detail:
+            Number(total) >= 1000
+              ? t`Each query waits that long, so a page that makes 30 queries one after another takes over a second more.`
+              : t`Each query waits that long, so a page that makes 30 queries one after another takes ${total} ms more.`,
         };
       }
       case "port_path_relay": {
@@ -1869,15 +1899,6 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         return {
           key,
           title: t`${app} runs on ${on}, where ${database} doesn't, so Dockwell prepares the private network for its link ${link}`,
-        };
-      }
-      case "port_path_wait": {
-        // The app's step starts it only once both ends hold its path (ADR 0134).
-        const [app = "", on = "", links = ""] = note.names;
-        return {
-          key,
-          title: t`${app} starts on ${on} once the private network holds the path of its link ${links} at both ends`,
-          detail: t`If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back.`,
         };
       }
       case "link_together": {
@@ -2301,6 +2322,8 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "ufw_restore_traffic",
     "firewall_proxy_ports_closed",
     "firewall_proxy_ports_opened",
+    "port_path",
+    "port_path_wait",
   ]);
   const fromRollouts = rollouts
     .filter((line) => line.warn)
@@ -2576,6 +2599,22 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
       out.push({
         key: `catalog-pinned-${i}`,
         title: t`Stops following its branch, and stays at this commit until you move it.`,
+      });
+    }
+    if (note.reason === "port_path") {
+      const [database = "", port = "", on = "", app = "", from = ""] = note.names;
+      out.push({
+        key: `port-path-${i}`,
+        title: t`Opens ${database}'s port ${port} on ${on} to ${app} on ${from}`,
+      });
+    }
+    if (note.reason === "port_path_wait") {
+      // The app's step starts it only once both ends hold its path (ADR 0134).
+      const [app = "", on = "", links = ""] = note.names;
+      out.push({
+        key: `port-path-wait-${i}`,
+        title: t`${app} starts on ${on} once the private network holds the path of its link ${links} at both ends`,
+        detail: t`If it doesn't reach its database within 30 s of starting, its step fails and the change rolls back.`,
       });
     }
     if (note.reason !== "pulls_again") continue;

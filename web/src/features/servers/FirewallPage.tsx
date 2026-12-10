@@ -40,6 +40,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useReadAgainOnceOver } from "../changes/follow";
 import { type ListRouteProps, ListSectionTable, ListToolbar, useListPlace } from "../shell/ListTools";
+import type { ListSearch } from "../shell/list";
 import { ReadFailed } from "../shell/ReadFailed";
 import { AgentOutdated, isAgentOutdated } from "./AgentOutdated";
 import { scrollToAnchorPanel } from "./anchor";
@@ -52,6 +53,11 @@ import "./FirewallPage.css";
 /** How often the page reads the firewall again while it's open. */
 const READ_EVERY_MS = 30_000;
 
+export interface FirewallSearch extends ListSearch {
+  keepPort?: string;
+  keepRule?: string;
+}
+
 /**
  * A server's Firewall tab, as Server-Firewall.dc.html has it, as far as reading
  * goes: the firewalls already there, ufw and firewalld's zones with their rules,
@@ -60,7 +66,7 @@ const READ_EVERY_MS = 30_000;
  * doesn't weigh one by one. Changing them comes with Dockwell's own rules
  * (ADR 0052).
  */
-export function FirewallPage({ id, search, onSearch }: { id: string } & ListRouteProps) {
+export function FirewallPage({ id, search, onSearch }: { id: string } & ListRouteProps<FirewallSearch>) {
   return (
     <ServerFrame id={id}>{(server) => <Firewall server={server} search={search} onSearch={onSearch} />}</ServerFrame>
   );
@@ -80,7 +86,7 @@ function useFirewallRead(server: Server, connected: boolean) {
   );
 }
 
-function Firewall({ server, search, onSearch }: { server: Server } & ListRouteProps) {
+function Firewall({ server, search, onSearch }: { server: Server } & ListRouteProps<FirewallSearch>) {
   const { t } = useLingui();
   // Down, or waiting for its agent, in the words every fleet screen has for it (#1049).
   const title = useServerState()(server).title;
@@ -153,7 +159,7 @@ function FirewallRead({
   ssh,
   search,
   onSearch,
-}: ListRouteProps & {
+}: ListRouteProps<FirewallSearch> & {
   server: Server;
   read: ReturnType<typeof useFirewallRead>;
   onRetry: () => void;
@@ -228,6 +234,12 @@ function FirewallRead({
         yourAddress={read.data?.yourAddress ?? ""}
         place={place}
         onChanged={onChanged}
+        keep={search.keepPort ? { port: search.keepPort, rule: search.keepRule } : undefined}
+        onKeepConsumed={
+          search.keepPort || search.keepRule
+            ? () => onSearch({ ...search, keepPort: undefined, keepRule: undefined })
+            : undefined
+        }
       />
       {there.length === 0 ? (
         <Panel title={t`Inbound traffic`}>

@@ -27,11 +27,13 @@ import {
   type EditSchema,
   EventService,
   FieldOp,
+  FirewallAction,
   ImageService,
   IntentKind,
   type Plan,
   PlanAction,
   type PlannedResource,
+  Protocol,
   ResourceService,
   type StepProgress,
   StepState,
@@ -230,6 +232,11 @@ interface Then {
    * closes the sheet, then goes.
    */
   noteAction?: Partial<Record<string, { label: string; go: () => void }>>;
+  /**
+   * Opens the firewall rule sheet prefilled to keep a closing proxy port open in
+   * the same change (from DockwellRules). The sheet closes before running it.
+   */
+  onKeepProxyPort?: (port: string, ruleName: string) => void;
 }
 
 /** A picker above a plan, between it and others, which `pick` opens. */
@@ -1582,7 +1589,35 @@ function PlanBody({
   const words = useChangeWords();
   const alsoWords = useAlsoWords();
   const fleetView = useFleetView();
-  const risks = useRisks(plan, phase !== "review");
+  const allowedPorts =
+    opening.kind === "propose"
+      ? new Set(
+          opening.edits.flatMap((edit) => {
+            if (edit.spec?.kind?.case !== "firewallRule") return [];
+            const rule = edit.spec.kind.value;
+            if (rule.action !== FirewallAction.ALLOW || !rule.port) return [];
+            const proto = rule.protocol === Protocol.UDP ? "udp" : "tcp";
+            return [`${rule.port}/${proto}`];
+          }),
+        )
+      : undefined;
+  const keepProxyPort = opening.onKeepProxyPort
+    ? (port: string, ruleName: string) => {
+        onLeave();
+        opening.onKeepProxyPort?.(port, ruleName);
+      }
+    : router
+      ? (port: string, ruleName: string, serverId: string) => {
+          if (!serverId) return;
+          onLeave();
+          void router.navigate({
+            to: "/servers/$serverId/firewall",
+            params: { serverId },
+            search: { keepPort: port, keepRule: ruleName },
+          });
+        }
+      : undefined;
+  const risks = useRisks(plan, phase !== "review", { onKeepProxyPort: keepProxyPort, allowedPorts });
   // Worked out from the review on, so an arrival has what it says as it lands, and room for it.
   const reach = useReach(plan, change, phase === "arrived");
   const serving = reach.domains.flatMap(({ read }) =>
@@ -2023,9 +2058,7 @@ function TopNotice({
             .slice(1)
             .map((risk) => (
               <p key={risk.key} className="plan-risk-more">
-                <b>
-                  <MachineWords>{risk.title}</MachineWords>.
-                </b>{" "}
+                <InlineNoticeTitle title={risk.title} followed={Boolean(risk.detail)} />
                 {risk.detail}
               </p>
             ))}
@@ -2076,14 +2109,35 @@ function TopNotice({
       <MachineWords>{lead.detail}</MachineWords>
       {others.map((notice) => (
         <p key={notice.key} className="plan-risk-more">
-          <b>
-            <MachineWords>{notice.title}</MachineWords>.
-          </b>{" "}
-          <MachineWords>{notice.detail}</MachineWords>
+          <InlineNoticeTitle title={notice.title} followed={Boolean(notice.detail)} />
+          {notice.detail ? <MachineWords>{notice.detail}</MachineWords> : null}
         </p>
       ))}
       <HowItWorks notices={notices} />
     </Callout>
+  );
+}
+
+function hasTerminalPunctuation(title: ReactNode): boolean {
+  return typeof title === "string" && /[.!?。！？…]$/.test(title.trimEnd());
+}
+
+/**
+ * A secondary notice's bold lead inside a Callout or How this works disclosure:
+ * ends with locale-appropriate punctuation once, with no extra space in zh-CN.
+ */
+function InlineNoticeTitle({ title, followed }: { title: ReactNode; followed?: boolean }) {
+  const { i18n } = useLingui();
+  const zh = i18n.locale.startsWith("zh");
+  const end = hasTerminalPunctuation(title) ? "" : zh ? "。" : ".";
+  return (
+    <>
+      <b>
+        <MachineWords>{title}</MachineWords>
+        {end}
+      </b>
+      {followed && !zh ? " " : null}
+    </>
   );
 }
 
@@ -2113,13 +2167,7 @@ function HowItWorks({ notices }: { notices: readonly Notice[] }) {
       {groups.flatMap((group) =>
         group.reasons.map(({ key, more }, i) => (
           <p key={key} className="plan-risk-more">
-            {several && open && i === 0 ? (
-              <>
-                <b>
-                  <MachineWords>{group.title}</MachineWords>.
-                </b>{" "}
-              </>
-            ) : null}
+            {several && open && i === 0 ? <InlineNoticeTitle title={group.title} followed /> : null}
             <MachineWords>{more}</MachineWords>
           </p>
         )),

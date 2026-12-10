@@ -147,6 +147,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
       : all === 1
         ? t`1 connected · the services Dockwell builds from, deploys with, routes through and backs up to`
         : t`${all} connected · the services Dockwell builds from, deploys with, routes through and backs up to`;
+  const phoneSub = all === undefined ? undefined : all === 1 ? t`1 connected` : t`${all} connected`;
   const variables = (
     <p className="settings-meta integrations-aside">
       <Trans>
@@ -176,7 +177,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
   const signinCards = Math.max(1, signinList.length);
   const zoneCount = dnsList.reduce((n, p) => n + p.zones.length, 0);
   return (
-    <Page width="narrow" title={t`Integrations`} lead={lead} phoneSub={lead} back="/settings" actions={variables}>
+    <Page width="narrow" title={t`Integrations`} lead={lead} phoneSub={phoneSub} back="/settings" actions={variables}>
       <GitLabHeldCallout />
       {all || place.query ? <ListToolbar place={place} label={t`Filter integrations`} /> : null}
       <div className="integrations-sections">
