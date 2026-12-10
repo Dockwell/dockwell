@@ -75,6 +75,10 @@ type kept struct {
 
 // Put keeps a route's sign-in, at its domain and path.
 func (k *Keep) Put(id, domain, path string, s *resourcev1.RouteSignIn) error {
+	return k.put(id, domain, path, s, replaceSecretFile)
+}
+
+func (k *Keep) put(id, domain, path string, s *resourcev1.RouteSignIn, persist func(dir, path string, data []byte) error) error {
 	k.policyWrites.Lock()
 	defer k.policyWrites.Unlock()
 	raw, err := k.key(id)
@@ -87,7 +91,7 @@ func (k *Keep) Put(id, domain, path string, s *resourcev1.RouteSignIn) error {
 	}
 	filename := k.policyPath(id)
 	if had, err := os.ReadFile(filename); err != nil || !hmac.Equal(had, mark) { //nolint:gosec // the agent's own directory and a hashed route ID
-		if err := replaceSecretFile(k.Dir, filename, mark); err != nil {
+		if err := persist(k.Dir, filename, mark); err != nil {
 			return fmt.Errorf("can't keep the route's sign-in policy fingerprint: %w", err)
 		}
 	}

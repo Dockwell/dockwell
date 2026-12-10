@@ -2473,6 +2473,9 @@ msgstr "在 {on} 上重启 {unit}"
 msgid "Restore sign-in for {name} after the agent restarted"
 msgstr "代理重启后恢复 {name} 的登录"
 
+msgid "Restore sign-in for {name} on {server}"
+msgstr "恢复 {server} 上 {name} 的登录"
+
 msgid "Restore the catalog source for {name}"
 msgstr "恢复 {name} 的应用目录源"
 
@@ -17259,6 +17262,9 @@ msgstr "位于 {path} 的 Docker 套接字，可控制服务器上的 Docker，�
 msgid "Dockwell can't read where {cantTell} really lands, so it can't say two containers wouldn't write to one place, and the old one stops first"
 msgstr "Dockwell 无法读取 {cantTell} 的实际位置，因此无法确定两个容器不会写入同一处，所以旧容器先停止"
 
+msgid "Dockwell restores the route's approved sign-in policy"
+msgstr "Dockwell 恢复此路由已获批准的登录策略"
+
 msgid "Frees {ports}"
 msgstr "释放 {ports}"
 
@@ -17436,6 +17442,9 @@ msgstr "正在替换"
 msgid "Restarts the proxy on {server}"
 msgstr "重启 {server} 上的代理"
 
+msgid "Restores sign-in on {server}"
+msgstr "恢复 {server} 上的登录"
+
 msgid "Roll back"
 msgstr "回滚"
 
@@ -17480,6 +17489,9 @@ msgstr "API"
 
 msgid "The CLI"
 msgstr "CLI"
+
+msgid "The ingress lost the route's sign-in check"
+msgstr "入口丢失了此路由的登录检查"
 
 msgid "The old container stops first"
 msgstr "旧容器先停止"

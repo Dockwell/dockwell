@@ -7210,8 +7210,14 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				// to replay, an older control plane skips the item on resume.
 				server := repair.SignInRepairServer
 				if it.id == ci.ResourceID && it.base == ci.BaseRevision && slices.Contains(it.placed, server) && !slices.Contains(it.gone, server) {
-					it.servers, it.signInRepairServer = it.placed, server
-					items = append(items, it)
+					live, err := signInRepairLive(ctx, tx, &it, server)
+					if err != nil {
+						return err
+					}
+					if live {
+						it.servers, it.signInRepairServer = it.placed, server
+						items = append(items, it)
+					}
 				}
 				continue
 			}
@@ -7651,8 +7657,17 @@ func (e *Engine) unmoved(ctx context.Context, tx *store.Tx, c store.Change, item
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if r.Revision != it.base {
+		if r.Revision != it.base || (it.signInRepairServer != "" && r.ID != it.id) {
 			return fault.New(ErrStale, "%s changed in %s after %s was planned, so its plan is out of date. Propose the change again", it.ref, r.ChangeID, c.ID)
+		}
+		if it.signInRepairServer != "" {
+			live, err := signInRepairLive(ctx, tx, it, it.signInRepairServer)
+			if err != nil {
+				return err
+			}
+			if !live {
+				return fault.New(ErrStale, "the route %s is no longer live on this ingress", it.ref.Name)
+			}
 		}
 	}
 	if err := e.checkPlanned(ctx, tx, c, items); err != nil {
@@ -7678,6 +7693,10 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	var afterFailure func(*store.RevisionTx) error
 	var evacuated string
 	asked := readPlan(c)
+	repairingSignIn := signInRepairIn(asked, at) != nil
+	if repairingSignIn {
+		plain = strings.TrimRight(plain, ".") + ". Signed-in requests stay closed. Dockwell retries automatically."
+	}
 	rm := removalIn(asked)
 	if cloudServerDeletionFailed(at.Kind, cause) {
 		if rm != nil && !rm.Compromised {
@@ -7693,7 +7712,7 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	}
 	// The daemon worker restores the reviewed file and activation itself. A
 	// fresh automatic revision would activate Docker without review or passkey.
-	if IsRollback(c) || at.Kind == "docker.daemon" || signInRepairIn(asked, at) != nil || errors.Is(cause, ErrCloudCleanup) ||
+	if IsRollback(c) || at.Kind == "docker.daemon" || repairingSignIn || errors.Is(cause, ErrCloudCleanup) ||
 		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
 		return ferr

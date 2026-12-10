@@ -486,7 +486,37 @@ func (m *Manager) observe(ctx context.Context, ref resource.Ref) (*resourcev1.Ro
 	if i < 0 {
 		return nil, nil
 	}
-	r := routes[i]
+	return m.observedRoute(ref, routes[i])
+}
+
+// ObserveRoutes reads one proxy snapshot for all the requested routes.
+func (m *Manager) ObserveRoutes(ctx context.Context, refs []resource.Ref) ([]*resourcev1.Route, error) {
+	if err := m.mu.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer m.mu.unlock()
+	routes, err := m.Proxy.Routes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]Route, len(routes))
+	for i := len(routes) - 1; i >= 0; i-- {
+		byID[routes[i].ID] = routes[i]
+	}
+	out := make([]*resourcev1.Route, len(refs))
+	for i, ref := range refs {
+		if r, ok := byID[RouteID(ref)]; ok {
+			out[i], err = m.observedRoute(ref, r)
+			if err != nil {
+				return nil, fmt.Errorf("can't read %s: %w", ref, err)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *Manager) observedRoute(ref resource.Ref, r Route) (*resourcev1.Route, error) {
+	id := r.ID
 	m.splitRemote(&r)
 	out := &resourcev1.Route{Domain: r.Domain, Path: r.Path, TrustedProxies: proxyNames(r.TrustedProxies, r.EdgeProxies), PlainForAnyone: r.PlainForAnyone, Held: r.Held, Access: accessSpec(r)}
 	if r.Balance != nil {

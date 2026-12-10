@@ -3,6 +3,8 @@
 package caddy
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +19,33 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/signin"
 	"github.com/dockwell/dockwell/internal/ingress"
 )
+
+func TestCaddyAgentChecksRenderShortKeepAlivePools(t *testing.T) {
+	dial := "unix//run/dockwell/signin.sock"
+	r := ingress.Route{
+		ID: "dockwell.shop.private", SignIn: dial, Setup: dial,
+		RateLimit: &ingress.RateLimit{RequestsPerMinute: 60, Dial: dial},
+	}
+	for _, tc := range []struct {
+		name string
+		step handler
+		asks int
+	}{
+		{"sign-in", signInGate(r, true), 3},
+		{"rate limit", rateLimitAsk(r, true), 1},
+		{"setup", setupAsk(r, true), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, err := json.Marshal(tc.step)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bytes.Count(rendered, []byte(`"keep_alive":{"idle_timeout":"750ms","max_idle_conns_per_host":2}`)); got != tc.asks {
+				t.Errorf("got %d short idle pools, want %d", got, tc.asks)
+			}
+		})
+	}
+}
 
 func TestSignedInRequestWaitsForAgentOnRealCaddy(t *testing.T) {
 	c := startCaddy(t)

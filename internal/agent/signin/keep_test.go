@@ -7,8 +7,63 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 )
+
+func TestVisitorChecksCanReadWhileThePolicyIsWritten(t *testing.T) {
+	const id, domain = "dockwell.env_a.www", "app.example.com"
+	k := &Keep{Dir: t.TempDir()}
+	current := &resourcev1.RouteSignIn{Generation: 1, Filled: &resourcev1.RouteSignInProvider{Issuer: "https://auth.example.com", ClientId: "app"}}
+	if err := k.Put(id, domain, "", current); err != nil {
+		t.Fatal(err)
+	}
+	next := proto.CloneOf(current)
+	next.Generation++
+	writing, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- k.put(id, domain, "", next, func(dir, name string, mark []byte) error {
+			close(writing)
+			<-release
+			return replaceSecretFile(dir, name, mark)
+		})
+	}()
+	t.Cleanup(func() {
+		if release != nil {
+			close(release)
+			_ = <-done
+		}
+	})
+	select {
+	case <-writing:
+	case <-time.After(2 * time.Second):
+		t.Error("the policy write did not start")
+		return
+	}
+	read := make(chan Route, 1)
+	go func() {
+		route, _ := k.Route(id)
+		read <- route
+	}()
+	select {
+	case route := <-read:
+		if route.Generation != current.Generation {
+			t.Errorf("the visitor saw generation %d during the write", route.Generation)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the visitor check waited for the policy write")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	release = nil
+	if route, _ := k.Route(id); route.Generation != next.Generation {
+		t.Errorf("the visitor saw generation %d after the write", route.Generation)
+	}
+}
 
 // A fleet route's servers sign its cookies with the key they're all given, so a
 // visitor who signs in on one is signed in on another, and its flow, begun on one,

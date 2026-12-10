@@ -4,10 +4,13 @@ package ingress
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"slices"
 	"strings"
+	"syscall"
 
 	"google.golang.org/protobuf/proto"
 
@@ -223,7 +226,17 @@ func (m *Manager) restoreSignIn(ctx context.Context, ref resource.Ref, spec *res
 	if !missing {
 		return nil // The earlier attempt already installed it.
 	}
-	return m.keepSignIn(ref, spec)
+	err = m.keepSignIn(ref, spec)
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return resource.Plainly("The agent's disk is full. Free disk space so Dockwell can save the sign-in policy.", err)
+	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
+		return resource.Plainly("The agent can't write its sign-in policy. Restore write access to the agent's data directory.", err)
+	case errors.Is(err, fs.ErrExist), errors.Is(err, syscall.EISDIR):
+		return resource.Plainly("The agent can't replace the sign-in fingerprint. Check the fingerprint path in the error details and clear anything blocking it.", err)
+	default:
+		return resource.Plainly("The agent couldn't save the route's sign-in policy. Check the error details on this server.", err)
+	}
 }
 
 // SignInAsker is a proxy that can ask an agent whether a visitor has signed in.
