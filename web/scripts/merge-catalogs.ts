@@ -37,12 +37,22 @@ function git(...args: string[]): string {
   return execFileSync("git", args, { cwd: web, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+// A catalog outgrew Node's 1 MiB default, which made every read of it look like
+// a commit without it; this leaves room for any catalog we'll have.
+const maxBuffer = 256 << 20;
+
 /** A file as a commit has it, or nothing when it has none. */
 function show(rev: string, path: string): string | undefined {
   try {
-    return execFileSync("git", ["show", `${rev}:${path}`], { cwd: root, encoding: "utf8", stdio: "pipe" });
-  } catch {
-    return undefined;
+    return execFileSync("git", ["show", `${rev}:${path}`], { cwd: root, encoding: "utf8", stdio: "pipe", maxBuffer });
+  } catch (err) {
+    // Only git saying the commit has no such path means "none". Anything else
+    // (a buffer too small, a bad revision) would merge from the wrong text.
+    const stderr = String((err as { stderr?: unknown }).stderr ?? "");
+    if (/^fatal: path '.*' (does not exist in|exists on disk, but not in) /m.test(stderr)) {
+      return undefined;
+    }
+    fail(`can't read ${path} at ${rev}: ${stderr.trim() || (err as Error).message}`);
   }
 }
 
