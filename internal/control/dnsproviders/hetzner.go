@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dockwell/dockwell/internal/netguard"
@@ -47,8 +49,44 @@ type Hetzner struct {
 var (
 	_ RecordAPI         = (*Hetzner)(nil)
 	_ TTLUpdater        = (*Hetzner)(nil)
+	_ GuardedDeleter    = (*Hetzner)(nil)
 	_ CapabilityChecker = (*Hetzner)(nil)
 )
+
+type rrsetLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var hetznerRRLocks = struct {
+	mu    sync.Mutex
+	locks map[string]*rrsetLock
+}{locks: map[string]*rrsetLock{}}
+
+// lockRRSet serializes Dockwell operations targeting the same Hetzner RRSet
+// across client instances in this process (C2).
+func (h *Hetzner) lockRRSet(zoneID, rrName, rrType string) func() {
+	key := h.baseURL() + "\x00" + zoneID + "\x00" + strings.ToLower(rrName) + "\x00" + strings.ToUpper(rrType)
+	hetznerRRLocks.mu.Lock()
+	l := hetznerRRLocks.locks[key]
+	if l == nil {
+		l = &rrsetLock{}
+		hetznerRRLocks.locks[key] = l
+	}
+	l.refs++
+	hetznerRRLocks.mu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		hetznerRRLocks.mu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(hetznerRRLocks.locks, key)
+		}
+		hetznerRRLocks.mu.Unlock()
+	}
+}
 
 // NewHetzner reaches Hetzner Cloud's DNS API through netguard with token.
 func NewHetzner(token string) *Hetzner {
@@ -358,6 +396,9 @@ func (h *Hetzner) AppendTXT(ctx context.Context, zone Zone, name, value string) 
 	clean := normalizeHetznerContent("TXT", value)
 	wireVal := formatHetznerValue("TXT", clean)
 
+	unlock := h.lockRRSet(zone.ID, rrName, "TXT")
+	defer unlock()
+
 	existing, getErr := h.getRRSet(ctx, zone, rrName, "TXT")
 	if getErr != nil && !isRecordMissing(getErr) {
 		return "", getErr
@@ -402,7 +443,15 @@ func (h *Hetzner) AppendTXT(ctx context.Context, zone Zone, name, value string) 
 	if err := h.waitAction(ctx, act); err != nil {
 		return "", err
 	}
-	return hetznerRecordID(zone.ID, rrName, "TXT", wireVal, ""), nil
+	// Confirm the wire value Hetzner stored so the receipt ID matches what the
+	// provider actually returns (C7).
+	savedWire := wireVal
+	if cur, readErr := h.getRRSet(ctx, zone, rrName, "TXT"); readErr == nil {
+		if matched, ok := findReturnedTXTValue(cur.Records, wireVal, value, ""); ok {
+			savedWire = matched
+		}
+	}
+	return hetznerRecordID(zone.ID, rrName, "TXT", savedWire, ""), nil
 }
 
 // TXTAt lists the TXT records at name in zone, preserving each record's exact
@@ -454,7 +503,10 @@ func (h *Hetzner) RecordsCommented(ctx context.Context, zone Zone, prefix string
 }
 
 // RecordByID reads one record by its deterministic Hetzner record ID, matching
-// pinned zone ID, RRSet name/type, exact wire value, AND comment digest (H2).
+// pinned zone ID, RRSet name/type, canonical/wire value, AND comment digest
+// (H2, C4, C7). If the live value still exists under a different comment, it
+// returns ErrOwnershipChanged rather than not_found so callers do not confuse
+// an operator edit with absence.
 func (h *Hetzner) RecordByID(ctx context.Context, zone Zone, id string) (Record, error) {
 	key, ok := parseHetznerRecordID(id)
 	if !ok || (zone.ID != "" && key.zoneID != zone.ID) {
@@ -464,17 +516,25 @@ func (h *Hetzner) RecordByID(ctx context.Context, zone Zone, id string) (Record,
 	if err != nil {
 		return Record{}, err
 	}
+	matchedValue := false
 	for _, r := range rrset.Records {
-		if r.Value == key.wireValue && hetznerCommentDigest(r.Comment) == key.commentDigest {
-			return hetznerRecordFromWire(zone, rrset, r), nil
+		if hetznerValueMatches(key.rrType, r.Value, key.wireValue) {
+			matchedValue = true
+			if hetznerCommentDigest(r.Comment) == key.commentDigest {
+				return hetznerRecordFromWire(zone, rrset, r), nil
+			}
 		}
+	}
+	if matchedValue {
+		return Record{}, fmt.Errorf("%w: %s %s in zone %s", ErrOwnershipChanged, key.rrType, hetznerFQDN(zone.Name, key.rrName), zone.Name)
 	}
 	return Record{}, &APIError{Provider: hetznerName, Status: http.StatusNotFound, ErrorCode: "not_found", Message: "record not found", RecordMissing: true}
 }
 
 // CreateRecord adds r to its RRSet in zone, creating the RRSet if needed, and
 // applies its explicit TTL when set (>= 60 s) without triggering Hetzner's
-// add_records TTL mismatch rule on pre-existing RRSets (M1).
+// add_records TTL mismatch rule on pre-existing RRSets (M1). It confirms the
+// provider's returned wire value before building the receipt ID (C7).
 func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record, error) {
 	if r.Proxied {
 		return Record{}, &APIError{Provider: hetznerName, Status: http.StatusBadRequest, Message: "proxied records are only available on Cloudflare"}
@@ -484,6 +544,9 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 	clean := normalizeHetznerContent(rrType, r.Content)
 	wireVal := formatHetznerValue(rrType, clean)
 	wantTTL := effectiveHetznerTTL(r.TTL)
+
+	unlock := h.lockRRSet(zone.ID, rrName, rrType)
+	defer unlock()
 
 	existing, getErr := h.getRRSet(ctx, zone, rrName, rrType)
 	if getErr != nil && !isRecordMissing(getErr) {
@@ -518,13 +581,15 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 	if err == nil {
 		err = h.waitAction(ctx, act)
 	}
+	var confirmed *hetznerRRSetWire
 	if err != nil {
 		// Reconcile an ambiguous add/action error by checking whether our exact
 		// record actually landed at Hetzner (M1).
 		if !refusedWrite(err) {
 			if cur, checkErr := h.getRRSet(ctx, zone, rrName, rrType); checkErr == nil {
-				if hasWireRecord(cur.Records, wireVal, r.Comment) {
+				if _, ok := findReturnedRecord(cur.Records, rrType, wireVal, clean, r.Comment); ok {
 					existing = cur
+					confirmed = &cur
 					rrExists = true
 					err = nil
 				}
@@ -548,6 +613,7 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 		if err := h.changeRRSetTTL(ctx, zone, rrName, rrType, wantTTL); err != nil {
 			return Record{}, err
 		}
+		confirmed = nil
 	case outTTL == 0:
 		if rrExists && existing.TTL != nil && *existing.TTL > 0 {
 			outTTL = *existing.TTL
@@ -556,11 +622,28 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 		}
 	}
 
+	// Read back the RRSet so the saved receipt ID and content match the exact
+	// wire value Hetzner returned (C7).
+	savedWire := wireVal
+	if confirmed == nil {
+		if cur, readErr := h.getRRSet(ctx, zone, rrName, rrType); readErr == nil {
+			confirmed = &cur
+		}
+	}
+	if confirmed != nil {
+		if rec, ok := findReturnedRecord(confirmed.Records, rrType, wireVal, clean, r.Comment); ok {
+			savedWire = rec.Value
+		}
+		if confirmed.TTL != nil && *confirmed.TTL > 0 {
+			outTTL = *confirmed.TTL
+		}
+	}
+
 	return Record{
-		ID:      hetznerRecordID(zone.ID, rrName, rrType, wireVal, r.Comment),
+		ID:      hetznerRecordID(zone.ID, rrName, rrType, savedWire, r.Comment),
 		Type:    rrType,
 		Name:    hetznerFQDN(zone.Name, rrName),
-		Content: clean,
+		Content: normalizeHetznerContent(rrType, savedWire),
 		Proxied: false,
 		TTL:     outTTL,
 		Comment: r.Comment,
@@ -573,6 +656,8 @@ func (h *Hetzner) ChangeTTL(ctx context.Context, zone Zone, r Record, ttl int) (
 	rrType := strings.ToUpper(strings.TrimSpace(r.Type))
 	rrName := hetznerRRName(zone.Name, r.Name)
 	wantTTL := effectiveHetznerTTL(ttl)
+	unlock := h.lockRRSet(zone.ID, rrName, rrType)
+	defer unlock()
 	if err := h.changeRRSetTTL(ctx, zone, rrName, rrType, wantTTL); err != nil {
 		return Record{}, err
 	}
@@ -611,33 +696,50 @@ func (h *Hetzner) changeRRSetTTL(ctx context.Context, zone Zone, rrName, rrType 
 
 // Delete removes one record from its RRSet without disturbing sibling records.
 //
-// Deletion contract (H2, H8): Hetzner's remove_records matches by wire value
-// alone, so Delete reads the live RRSet in the pinned zone first and verifies
-// that a live entry matches BOTH the exact wire value AND the ownership comment
-// digest encoded in id. If a live entry has the same value under a different
-// comment (for example, an operator replaced it by hand), Delete refuses with
-// ErrOwnershipChanged and leaves it untouched. Because Hetzner does not offer
-// compare-and-delete on comment, this read-before-remove narrows the window
-// against concurrent external writers but cannot make it atomic.
+// Deletion contract (H2, H8, C2, C8): Hetzner's remove_records matches by wire
+// value alone, so Delete serializes operations on the RRSet, reads the live
+// RRSet in the pinned zone first, and verifies that a live entry matches BOTH
+// the value (canonical for A/AAAA/CNAME, exact wire for TXT) AND the ownership
+// comment digest encoded in id. If a live entry has the same value under a
+// different comment, Delete refuses with ErrOwnershipChanged and leaves it
+// untouched.
 func (h *Hetzner) Delete(ctx context.Context, zone Zone, id string) error {
+	return h.deleteRecord(ctx, zone, id, false)
+}
+
+// DeleteKeepingOne removes one record from its RRSet only when the same final
+// RRSet read that proves ownership also shows at least one other live record
+// remaining in that RRSet (C2).
+func (h *Hetzner) DeleteKeepingOne(ctx context.Context, zone Zone, id string) error {
+	return h.deleteRecord(ctx, zone, id, true)
+}
+
+func (h *Hetzner) deleteRecord(ctx context.Context, zone Zone, id string, keepOne bool) error {
 	key, ok := parseHetznerRecordID(id)
 	if !ok || (zone.ID != "" && key.zoneID != zone.ID) {
 		return ErrNotARecordID
 	}
+	unlock := h.lockRRSet(zone.ID, key.rrName, key.rrType)
+	defer unlock()
+
 	rrset, err := h.getRRSet(ctx, zone, key.rrName, key.rrType)
 	if err != nil {
 		return err
 	}
 	matchedValue := false
 	matchedOwner := false
+	matchedWireVal := ""
+	otherLive := 0
 	for _, r := range rrset.Records {
-		if r.Value == key.wireValue {
+		if !matchedOwner && hetznerValueMatches(key.rrType, r.Value, key.wireValue) {
 			matchedValue = true
 			if hetznerCommentDigest(r.Comment) == key.commentDigest {
 				matchedOwner = true
-				break
+				matchedWireVal = r.Value
+				continue
 			}
 		}
+		otherLive++
 	}
 	if !matchedValue {
 		return &APIError{Provider: hetznerName, Status: http.StatusNotFound, ErrorCode: "not_found", Message: "record not found in rrset", RecordMissing: true}
@@ -645,16 +747,50 @@ func (h *Hetzner) Delete(ctx context.Context, zone Zone, id string) error {
 	if !matchedOwner {
 		return fmt.Errorf("%w: %s %s in zone %s", ErrOwnershipChanged, key.rrType, hetznerFQDN(zone.Name, key.rrName), zone.Name)
 	}
-	rrName, rrType, wireVal := key.rrName, key.rrType, key.wireValue
-	body := map[string]any{
-		"records": []hetznerRRSetRecord{{Value: wireVal}},
+	if keepOne && otherLive == 0 {
+		return fmt.Errorf("%w: %s %s in zone %s", ErrLastLiveRecord, key.rrType, hetznerFQDN(zone.Name, key.rrName), zone.Name)
 	}
-	path := hetznerRRSetPath(zone.ID, rrName, rrType) + "/actions/remove_records"
+	body := map[string]any{
+		"records": []hetznerRRSetRecord{{Value: matchedWireVal}},
+	}
+	path := hetznerRRSetPath(zone.ID, key.rrName, key.rrType) + "/actions/remove_records"
 	act, err := h.callMutate(ctx, path, body)
 	if err != nil {
-		return h.classifyRRSetNotFound(ctx, zone, err)
+		return h.confirmRemovalNotFound(ctx, zone, key, matchedWireVal, err)
 	}
-	return h.waitAction(ctx, act)
+	if err := h.waitAction(ctx, act); err != nil {
+		return h.confirmRemovalNotFound(ctx, zone, key, matchedWireVal, err)
+	}
+	return nil
+}
+
+// confirmRemovalNotFound re-reads the pinned RRSet when remove_records returns
+// HTTP 404 not_found so a missing action endpoint is never mistaken for a
+// missing record while the live value still exists (C8).
+func (h *Hetzner) confirmRemovalNotFound(ctx context.Context, zone Zone, key hetznerRecordKey, wireVal string, err error) error {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound || apiErr.ErrorCode != "not_found" {
+		return err
+	}
+	cur, readErr := h.getRRSet(ctx, zone, key.rrName, key.rrType)
+	if readErr != nil {
+		if isRecordMissing(readErr) {
+			return readErr
+		}
+		return err
+	}
+	for _, r := range cur.Records {
+		if hetznerValueMatches(key.rrType, r.Value, wireVal) {
+			// The live value still exists at Hetzner, so the 404 came from a
+			// missing/broken action endpoint rather than an absent record.
+			cp := *apiErr
+			cp.RecordMissing = false
+			return &cp
+		}
+	}
+	cp := *apiErr
+	cp.RecordMissing = true
+	return &cp
 }
 
 // CheckCapabilitiesForZones reports what a Hetzner Cloud token can do without
@@ -718,13 +854,43 @@ func isRecordMissing(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.NotFound()
 }
 
-func hasWireRecord(recs []hetznerRRSetRecord, wireVal, comment string) bool {
+func hetznerValueMatches(rrType, wireA, wireB string) bool {
+	switch strings.ToUpper(rrType) {
+	case "A", "AAAA":
+		a, errA := netip.ParseAddr(strings.TrimSpace(wireA))
+		b, errB := netip.ParseAddr(strings.TrimSpace(wireB))
+		if errA == nil && errB == nil {
+			return a.Unmap() == b.Unmap()
+		}
+		return strings.EqualFold(strings.TrimSpace(wireA), strings.TrimSpace(wireB))
+	case "CNAME":
+		return strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(wireA), "."), strings.TrimSuffix(strings.TrimSpace(wireB), "."))
+	default:
+		// Retain exact segment representation for TXT and all other record types (C7).
+		return wireA == wireB
+	}
+}
+
+func findReturnedRecord(recs []hetznerRRSetRecord, rrType, wireVal, cleanVal, comment string) (hetznerRRSetRecord, bool) {
 	for _, r := range recs {
-		if r.Value == wireVal && r.Comment == comment {
-			return true
+		if r.Comment != comment {
+			continue
+		}
+		if hetznerValueMatches(rrType, r.Value, wireVal) {
+			return r, true
+		}
+		if strings.EqualFold(rrType, "TXT") && parseHetznerTXT(r.Value) == cleanVal {
+			return r, true
 		}
 	}
-	return false
+	return hetznerRRSetRecord{}, false
+}
+
+func findReturnedTXTValue(recs []hetznerRRSetRecord, wireVal, cleanVal, comment string) (string, bool) {
+	if rec, ok := findReturnedRecord(recs, "TXT", wireVal, cleanVal, comment); ok {
+		return rec.Value, true
+	}
+	return "", false
 }
 
 func (h *Hetzner) listRRSets(ctx context.Context, zone Zone, q url.Values) ([]Record, error) {

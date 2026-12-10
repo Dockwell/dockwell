@@ -25736,6 +25736,11 @@ components:
                     type: string
                     description: The change that wrote it, by its ID; empty for what
                         the drift timer found.
+                providerKind:
+                    type: string
+                    description: |-
+                        The DNS provider kind ("cloudflare" or "hetzner") for accurate UI copy;
+                         empty on older events written before provider-neutral DNS (ADR 0136).
             description: EventCloudflare is one thing Dockwell wrote at Cloudflare,
                 or found gone there.
         EventControlBackup:

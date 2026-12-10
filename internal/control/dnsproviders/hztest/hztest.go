@@ -237,6 +237,13 @@ func (a *API) RRSets(zone string) []RRSet {
 	return out
 }
 
+// Calls returns a race-free snapshot of requests received by the stand-in.
+func (a *API) Calls() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.Asked)
+}
+
 // ServeHTTP serves the subset of Hetzner Cloud DNS v1 used by Dockwell.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()

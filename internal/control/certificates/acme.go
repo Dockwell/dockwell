@@ -155,23 +155,33 @@ func parseKey(p []byte) (crypto.Signer, error) {
 
 // solver writes a name's challenge record through the provider whose zone holds it.
 type solver struct {
-	m         *Manager
-	providers map[string]dnsproviders.API // by provider name
-	zones     map[string][]dnsproviders.Zone
+	m           *Manager
+	providers   map[string]dnsproviders.API // by provider name
+	zones       map[string][]dnsproviders.Zone
+	pinnedZones map[string]string // by domain -> pinned zone ID from committed receipt (C12)
 	// written are the records written, to delete whatever happens.
 	written []noted
 }
 
 // write writes value at _acme-challenge.<host>, through the provider that proves
-// host, noting it first so a crash leaves nothing behind.
+// host, noting it first so a crash leaves nothing behind. When a committed
+// publishing receipt pinned a zone ID for host, the live zone's ID must match
+// it so DNS-01 never writes into a replacement zone with the same name (C12).
 func (s *solver) write(ctx context.Context, provider, host, value string) error {
 	api := s.providers[provider]
 	if api == nil {
 		return fmt.Errorf("the DNS provider %s isn't there", provider)
 	}
+	wantZoneID := s.pinnedZones[host]
+	if wantZoneID == "" {
+		wantZoneID = s.pinnedZones[strings.ToLower(host)]
+	}
 	zone, ok := zoneFor(s.zones[provider], host)
 	if !ok {
 		return fmt.Errorf("the DNS provider %s's token doesn't reach a zone that holds %s. Give it DNS:Edit there", provider, host)
+	}
+	if wantZoneID != "" && zone.ID != wantZoneID {
+		return fmt.Errorf("the DNS provider %s holds %s in zone %s instead of pinned zone %s; re-publish %s before issuing its certificate", provider, host, zone.ID, wantZoneID, host)
 	}
 	n := noted{Provider: provider, ZoneID: zone.ID, Zone: zone.Name, Name: "_acme-challenge." + host, Value: value, At: s.m.now()}
 	if err := s.m.note(ctx, n, ""); err != nil {

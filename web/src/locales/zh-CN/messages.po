@@ -1240,12 +1240,12 @@ msgstr "邀请 {0} 成为 {1}"
 msgid "Invited {member} to a terminal on {server}"
 msgstr "邀请了 {member} 使用 {server} 上的终端"
 
-msgid "Kept a copy of a record made in Cloudflare"
-msgstr "保留了一条在 Cloudflare 中创建的记录的副本"
+msgid "Kept a copy of a record made in {providerName}"
+msgstr "保留了在 {providerName} 中创建的一条记录的副本"
 
 #. placeholder {0}: cf.name
-msgid "Kept a copy of {0}'s record made in Cloudflare, as the name holds another now"
-msgstr "保留了 {0} 处在 Cloudflare 中手动创建的记录的副本，因为该名称现在有另一条记录"
+msgid "Kept a copy of {0}'s record made in {providerName}, as the name holds another now"
+msgstr "保留了在 {providerName} 中创建的 {0} 记录副本，因为该域名现在已有其他记录"
 
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "已在 {server} 上强制结束 {what}（PID {pid}），因为它在 10 秒内没有停止"
@@ -1255,6 +1255,14 @@ msgstr "离开了 {server} 上的共享终端"
 
 msgid "Let everyone choose how often their passkey is asked for"
 msgstr "允许每个人自行选择多久验证一次通行密钥"
+
+msgid "Let go of a DNS record at {providerName}; the record stays as edited"
+msgstr "已放弃管理 {providerName} 上的一条 DNS 记录；该记录已按修改后的内容保留"
+
+#. placeholder {0}: cf.name
+#. placeholder {1}: cf.target
+msgid "Let go of {0} in {1} at {providerName}; its record stays as edited"
+msgstr "已放弃管理 {providerName} 上 {1} 中的 {0}；其记录已按修改后的内容保留"
 
 msgid "Linked an account at a sign-in provider"
 msgstr "关联了登录提供方的账户"
@@ -1373,8 +1381,8 @@ msgstr "通过面板打开了一个应用"
 msgid "Opened {name} through the panel"
 msgstr "通过面板打开了 {name}"
 
-msgid "Published {name} at Cloudflare, in {where}"
-msgstr "已在 Cloudflare 的 {where} 中发布 {name}"
+msgid "Published {name} at {providerName}, in {where}"
+msgstr "已在 {providerName} 的 {where} 发布 {name}"
 
 msgid "Put a server's record back in DNS, as it's healthy again"
 msgstr "服务器已恢复健康，已将它的记录放回 DNS"
@@ -1383,8 +1391,8 @@ msgstr "服务器已恢复健康，已将它的记录放回 DNS"
 msgid "Put a server's record of {0} back in DNS, as it's healthy again"
 msgstr "服务器已恢复健康，已将它的 {0} 记录放回 DNS"
 
-msgid "Put back the DNS record for {name} at Cloudflare, in {where}"
-msgstr "已在 Cloudflare 的 {where} 中恢复 {name} 的 DNS 记录"
+msgid "Put back the DNS record for {name} at {providerName}, in {where}"
+msgstr "已在 {providerName} 的 {where} 恢复 {name} 的 DNS 记录"
 
 msgid "Put back {name}'s rule made in Cloudflare, in the tunnel {where}"
 msgstr "已在隧道 {where} 中恢复 {name} 在 Cloudflare 中创建的规则"
@@ -1425,8 +1433,8 @@ msgstr "移除了通行密钥 {name}"
 msgid "Removed {name} from the tunnel {where}"
 msgstr "已从隧道 {where} 中移除 {name}"
 
-msgid "Removed {name}'s DNS record at Cloudflare, in {where}"
-msgstr "已在 Cloudflare 的 {where} 中移除 {name} 的 DNS 记录"
+msgid "Removed {name}'s DNS record at {providerName}, in {where}"
+msgstr "已在 {providerName} 的 {where} 移除 {name} 的 DNS 记录"
 
 msgid "Removed {server} from the fleet"
 msgstr "从集群中移除了 {server}"
@@ -1461,8 +1469,8 @@ msgstr "添加 {rule} 时替换了在 Cloudflare 中对 {target} 所做的修改
 msgid "Replaced an edit to {target} made in Cloudflare, removing {rule}"
 msgstr "移除 {rule} 时替换了在 Cloudflare 中对 {target} 所做的修改"
 
-msgid "Replaced the DNS record made in Cloudflare for {name}, in {where}"
-msgstr "已替换在 Cloudflare 的 {where} 中为 {name} 创建的 DNS 记录"
+msgid "Replaced the DNS record made in {providerName} for {name}, in {where}"
+msgstr "已替换在 {providerName} 的 {where} 中创建的 {name} DNS 记录"
 
 msgid "Requested a control plane backup"
 msgstr "已请求备份控制平面"
@@ -1627,8 +1635,8 @@ msgstr "登录了"
 msgid "Signed out other sessions"
 msgstr "退出了其他会话"
 
-msgid "Something Dockwell published at Cloudflare is gone"
-msgstr "Dockwell 在 Cloudflare 发布的内容已不在了"
+msgid "Something Dockwell published at {providerName} is gone"
+msgstr "Dockwell 在 {providerName} 发布的一项内容已不存在"
 
 msgid "Started compressing {path} on {server}"
 msgstr "开始在 {server} 上压缩 {path}"
@@ -1727,8 +1735,8 @@ msgstr "已收回 {who} 作为{before}的角色，这使其退出登录并撤销
 msgid "Took back {who}'s role as {before}, which signed them out and revoked their tokens and invites"
 msgstr "已收回 {who} 作为{before}的角色，这使其退出登录并撤销了其令牌和邀请"
 
-msgid "Took on the DNS record made in Cloudflare for {name}, in {where}"
-msgstr "已接管在 Cloudflare 的 {where} 中为 {name} 创建的 DNS 记录"
+msgid "Took on the DNS record made in {providerName} for {name}, in {where}"
+msgstr "已接管在 {providerName} 的 {where} 中创建的 {name} DNS 记录"
 
 msgid "Took on {name} in the tunnel {where}"
 msgstr "已接管隧道 {where} 中的 {name}"
@@ -1802,11 +1810,11 @@ msgstr "已上传 {path} 到 {server}，{size}，并解压到 {to}"
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "Dockwell 在 Cloudflare 的 {subject} 中发布的内容已不在了"
 
-msgid "Wrote at Cloudflare for a domain"
-msgstr "已为一个域名在 Cloudflare 中写入"
+msgid "Wrote at {providerName} for a domain"
+msgstr "已在 {providerName} 为一个域名写入记录"
 
-msgid "Wrote {name} at Cloudflare, in {where}"
-msgstr "已在 Cloudflare 的 {where} 中写入 {name}"
+msgid "Wrote {name} at {providerName}, in {where}"
+msgstr "已在 {providerName} 的 {where} 写入 {name}"
 
 msgid "a server"
 msgstr "一台服务器"
@@ -1823,8 +1831,8 @@ msgstr "{0, plural, other {将 # 对服务器切换到经过测试的私有网�
 
 #. placeholder {0}: cf.name
 #. placeholder {1}: cf.target
-msgid "{0} is gone from {1} at Cloudflare"
-msgstr "{0} 已不在 Cloudflare 的 {1} 中"
+msgid "{0} is gone from {1} at {providerName}"
+msgstr "{0} 已从 {providerName} 的 {1} 中消失"
 
 #. placeholder {0}: s.create
 msgid "{0} to create"

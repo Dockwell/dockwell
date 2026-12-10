@@ -4,6 +4,7 @@ package fleetingress
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -43,6 +44,14 @@ type Recorder interface {
 	Withdraw(ctx context.Context, id string) error
 	PutBack(ctx context.Context, id string) error
 	Readdress(ctx context.Context, id, content string) error
+}
+
+// CutoverRetirer is optionally implemented by Recorder (such as publish.Publisher)
+// to confirm a destination record is live before retiring source-provider rows
+// during a make-before-break fleet provider cutover (C1).
+type CutoverRetirer interface {
+	ConfirmPublished(ctx context.Context, id string) (bool, error)
+	RetireSource(ctx context.Context, id string) error
 }
 
 // Records keeps each fleet route's DNS records to the servers that serve its
@@ -446,12 +455,26 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			byAddress[a.Unmap()] = s
 		}
 	}
+	// C1: Separate source-provider rows from destination-provider rows when a
+	// route has a configured Provider. Source-provider rows never participate in
+	// ordinary keeper writes (Readdress/PutBack/Withdraw); they are retired only
+	// once destination DNS is confirmed live.
 	type nameType struct{ name, typ string }
 	groups := map[nameType][]held{}
+	sourceByKey := map[nameType][]*store.CloudflareRecord{}
 	var order []nameType
 	for i := range rows {
 		row := &rows[i]
 		if row.Type != "A" && row.Type != "AAAA" {
+			continue
+		}
+		k := nameType{strings.ToLower(row.Name), row.Type}
+		if rt.Provider != "" && row.Provider != "" && row.Provider != rt.Provider {
+			sourceByKey[k] = append(sourceByKey[k], row)
+			if _, ok := groups[k]; !ok {
+				order = append(order, k)
+				groups[k] = nil
+			}
 			continue
 		}
 		a, err := netip.ParseAddr(row.Content)
@@ -474,7 +497,6 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			h.server = row.ServerID
 			h.stale = true
 		}
-		k := nameType{strings.ToLower(row.Name), row.Type}
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
@@ -515,6 +537,45 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			h.row.State = store.CloudflarePublished
 			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name))
 		}
+		// C1: Make-before-break cutover retirement. Once destination DNS has at
+		// least one confirmed live record for (name, type), retire all source
+		// rows for that (name, type) with resumable cleanup.
+		if sources := sourceByKey[k]; len(sources) > 0 {
+			if retirer, ok := r.Recorder.(CutoverRetirer); ok {
+				// Re-read current destination rows from DB so newly PutBack'd
+				// rows carry their real provider IDs (PutBack replaces held:* IDs).
+				var fresh []store.CloudflareRecord
+				if r.DB != nil {
+					_ = r.DB.View(ctx, func(tx *store.Tx) error {
+						var err error
+						fresh, err = tx.CloudflareRecordsOf(ctx, rt.ID)
+						return err
+					})
+				}
+				destLive := false
+				for i := range fresh {
+					fr := &fresh[i]
+					if fr.Provider != rt.Provider || !strings.EqualFold(fr.Name, k.name) || fr.Type != k.typ || fr.State != store.CloudflarePublished {
+						continue
+					}
+					confirmed, err := retirer.ConfirmPublished(ctx, fr.ID)
+					if err != nil {
+						return err
+					}
+					if confirmed {
+						destLive = true
+						break
+					}
+				}
+				if destLive {
+					for _, src := range sources {
+						if err := retirer.RetireSource(ctx, src.ID); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
 		live := 0
 		for _, h := range list {
 			// Only rows currently known to be published count as surviving live
@@ -528,11 +589,25 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			if !known || healthy || h.row.State == store.CloudflareWithdrawn {
 				continue
 			}
+			// Never retry a row whose live record was already marked changed by
+			// an operator or drift on Hetzner (C4).
+			if h.row.State == store.CloudflareChanged {
+				continue
+			}
 			if live == 0 && !excluded[h.server] {
 				r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
 				continue
 			}
 			if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
+				if isLastLiveRecord(err) {
+					r.logger().WarnContext(ctx, "the provider holds only one live record of this type, so it stays in DNS", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
+					continue
+				}
+				if isOwnershipChanged(err) {
+					// C4: Dockwell let go of this externally edited record; do
+					// not log "out of DNS", do not hold-down, and do not retry.
+					continue
+				}
 				return err
 			}
 			if h.server != "" {
@@ -542,6 +617,16 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 		}
 	}
 	return nil
+}
+
+func isLastLiveRecord(err error) bool {
+	var target interface{ LastLiveRecord() bool }
+	return errors.As(err, &target) && target.LastLiveRecord()
+}
+
+func isOwnershipChanged(err error) bool {
+	var target interface{ OwnershipChanged() bool }
+	return errors.As(err, &target) && target.OwnershipChanged()
 }
 
 // holding says whether a server's records of a domain are still in their hold-down.

@@ -6,6 +6,8 @@ import {
   ChangeService,
   type DnsProviderInfo,
   DomainService,
+  type RoutePublish,
+  RouteWay,
   type TrafficAwaited,
   TrafficAwaitedReason,
   type TrafficIngress,
@@ -17,6 +19,7 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { type MouseEvent, useId, useMemo, useState } from "react";
 
+import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { providerCardName, useDnsProviders } from "../dns/dns";
@@ -138,15 +141,26 @@ function useEntryWords(): (path: TrafficPath) => string {
 }
 
 /**
- * Returns the connected DNS providers tied for the most-specific zone covering
- * domain, or an empty array when zero or one provider covers it (M2).
+ * Returns the connected DNS providers eligible for projectId that are tied for
+ * the most-specific zone covering domain, or an empty array when zero or one
+ * eligible provider covers it (M2, C10).
  */
-export function tiedFleetProviders(providers: readonly DnsProviderInfo[], domain: string): DnsProviderInfo[] {
+export function tiedFleetProviders(
+  providers: readonly DnsProviderInfo[],
+  domain: string,
+  projectId?: string,
+): DnsProviderInfo[] {
   const low = domain.trim().toLowerCase().replace(/\.$/, "");
   if (!low) return [];
+  // When any provider carries project-reach metadata (admin unscoped list),
+  // filter to providers serving projectId so out-of-project providers never
+  // create a false tie or get offered to the user (C10).
+  const hasScope = Boolean(projectId) && providers.some((p) => p.everyProject || p.projects.length > 0);
+  const eligible =
+    hasScope && projectId ? providers.filter((p) => p.everyProject || p.projects.includes(projectId)) : providers;
   let bestZone = "";
   let best: DnsProviderInfo[] = [];
-  for (const p of providers) {
+  for (const p of eligible) {
     for (const raw of p.zones) {
       const z = raw.trim().toLowerCase().replace(/\.$/, "");
       if (low !== z && !low.endsWith(`.${z}`)) continue;
@@ -218,11 +232,13 @@ export function FleetProviderPickerSheet({
 export function FleetServingRow({
   path,
   environmentId,
+  routePublish,
   providers = [],
   onTraffic,
 }: {
   path: TrafficPath;
   environmentId?: string | undefined;
+  routePublish?: RoutePublish | undefined;
   providers?: readonly DnsProviderInfo[];
   onTraffic: (domain: string) => void;
 }) {
@@ -233,6 +249,8 @@ export function FleetServingRow({
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const envScope = environmentId || path.environmentId;
+  const places = usePlaces();
+  const projectId = envScope ? (places.place(envScope)?.scope ?? "") : "";
   const mayFleet = useMay()(DomainService.method.planFleetDomain, envScope ? { environment: envScope } : undefined);
   const sheet = useChangeSheet();
   const transport = useTransport();
@@ -241,12 +259,22 @@ export function FleetServingRow({
   const ingress = path.ingress;
   const awaiting = path.awaiting;
   const noIngress = ingress.length === 0 && awaiting.length === 0;
-  const queriedProviders = useDnsProviders(providers.length === 0 && noIngress && mayFleet.allowed);
-  const allProviders = providers.length > 0 ? providers : (queriedProviders.data?.providers ?? []);
+  const fixedIntent =
+    Boolean(path.entry?.provider) || Boolean(routePublish?.provider) || routePublish?.way === RouteWay.FRONT;
+  const queriedProviders = useDnsProviders(
+    !fixedIntent && (providers.length === 0 || Boolean(projectId)) && noIngress && mayFleet.allowed,
+    projectId || undefined,
+  );
+  const allProviders =
+    projectId && queriedProviders.data?.providers
+      ? queriedProviders.data.providers
+      : providers.length > 0
+        ? providers
+        : (queriedProviders.data?.providers ?? []);
 
   const tied = useMemo(
-    () => (path.entry?.provider ? [] : tiedFleetProviders(allProviders, path.domain)),
-    [path.entry?.provider, path.domain, allProviders],
+    () => (fixedIntent ? [] : tiedFleetProviders(allProviders, path.domain, projectId || undefined)),
+    [fixedIntent, path.domain, allProviders, projectId],
   );
   const openFleetPlan = (dnsProvider?: string) => {
     sheet.open({

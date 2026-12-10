@@ -144,9 +144,11 @@ type Holder = string
 type want struct {
 	Holder Holder
 	Name   string
-	// Names, and the provider that proves each.
+	// Names, the provider that proves each, and any pinned zone ID from a
+	// committed publishing receipt (C12).
 	Names    []string
 	Provider map[string]string
+	ZoneID   map[string]string
 	// Servers are where its key goes, and Projects whose routes it serves.
 	Servers  []string
 	Projects map[string]bool
@@ -211,7 +213,7 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 				return err
 			}
 			chosen := certificate.RoutePublisher(rt)
-			published, err := publishedBy(ctx, tx, providers, r.ID, rt)
+			published, pinnedZoneID, err := publishedBy(ctx, tx, providers, r.ID, rt)
 			if err != nil {
 				return err
 			}
@@ -226,9 +228,11 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 				}
 				if rt.GetFleet() != nil {
 					m.placeFleet(out, shared, providers, rt.GetDomain(), project, server, panels, published)
+					pinZone(out, rt.GetDomain(), published, pinnedZoneID)
 					continue
 				}
 				m.place(out, shared, providers, rt.GetDomain(), project, server, panels, published)
+				pinZone(out, rt.GetDomain(), published, pinnedZoneID)
 			}
 		}
 		return nil
@@ -307,20 +311,17 @@ func (m *Manager) providerSpecs(ctx context.Context, tx *store.Tx) (map[string]*
 }
 
 // publishedBy checks the receipt of the route's publishing step before
-// every-project reach can be used for an order. Revisions are committed before
-// that step runs, so the route's spec alone cannot authorize an order. For a
-// fleet route whose records are intentionally held back until its servers hold
-// a certificate (ADR 0120), a committed held fleet receipt authorizes the
-// route's chosen provider while still requiring the publishing step to have
-// committed a receipt for that exact domain (H6).
-func publishedBy(ctx context.Context, tx *store.Tx, providers map[string]*resourcev1.DnsProvider, id string, rt *resourcev1.Route) (string, error) {
+// every-project reach can be used for an order, and returns the pinned zone ID
+// recorded on the committed receipt so DNS-01 never writes into a different
+// replacement zone with the same name (H6, C12).
+func publishedBy(ctx context.Context, tx *store.Tx, providers map[string]*resourcev1.DnsProvider, id string, rt *resourcev1.Route) (provider, zoneID string, err error) {
 	name := certificate.RoutePublisher(rt)
-	if name == "" || !providers[name].GetEveryProject() {
-		return name, nil
+	if name == "" {
+		return "", "", nil
 	}
 	records, err := tx.CloudflareRecordsOf(ctx, id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for i := range records {
 		r := &records[i]
@@ -335,13 +336,30 @@ func publishedBy(ctx context.Context, tx *store.Tx, providers map[string]*resour
 		p := rt.GetPublish()
 		if p.GetWay() == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
 			if r.Type == "CNAME" && r.Content == p.GetTunnel()+".cfargotunnel.com" {
-				return name, nil
+				return name, r.ZoneID, nil
 			}
 		} else if (r.Type == "A" || r.Type == "AAAA") && r.Proxied == (p.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY) {
-			return name, nil
+			return name, r.ZoneID, nil
 		}
 	}
-	return "", nil
+	if !providers[name].GetEveryProject() {
+		return name, "", nil
+	}
+	return "", "", nil
+}
+
+func pinZone(out map[Holder]*want, domain, provider, zoneID string) {
+	if provider == "" || zoneID == "" {
+		return
+	}
+	for _, w := range out {
+		if w.Provider[domain] == provider {
+			if w.ZoneID == nil {
+				w.ZoneID = map[string]string{}
+			}
+			w.ZoneID[domain] = zoneID
+		}
+	}
 }
 
 // place puts a route's domain on server under the certificate that serves it there:
@@ -356,7 +374,7 @@ func (m *Manager) place(out map[Holder]*want, shared []certificate.Shared, specs
 		}
 		w := out[c.ID]
 		if w == nil {
-			w = &want{Holder: c.ID, Name: c.Name, Names: c.Spec.GetDomains(), Provider: map[string]string{}, Projects: map[string]bool{}, Serves: map[string][]string{}}
+			w = &want{Holder: c.ID, Name: c.Name, Names: c.Spec.GetDomains(), Provider: map[string]string{}, ZoneID: map[string]string{}, Projects: map[string]bool{}, Serves: map[string][]string{}}
 			for _, n := range w.Names {
 				w.Provider[n] = c.Spec.GetDnsProvider()
 			}
@@ -373,7 +391,7 @@ func (m *Manager) place(out map[Holder]*want, shared []certificate.Shared, specs
 	}
 	w := out[server]
 	if w == nil {
-		w = &want{Holder: server, Name: server, Provider: map[string]string{}, Projects: map[string]bool{}, Serves: map[string][]string{}}
+		w = &want{Holder: server, Name: server, Provider: map[string]string{}, ZoneID: map[string]string{}, Projects: map[string]bool{}, Serves: map[string][]string{}}
 		out[server] = w
 	}
 	w.Projects[project] = true
@@ -401,7 +419,7 @@ func (m *Manager) placeFleet(out map[Holder]*want, shared []certificate.Shared, 
 	h := certificate.FleetHolder(domain)
 	w := out[h]
 	if w == nil {
-		w = &want{Holder: h, Name: domain, Names: []string{domain}, Provider: map[string]string{domain: provider}, Projects: map[string]bool{}, Serves: map[string][]string{}}
+		w = &want{Holder: h, Name: domain, Names: []string{domain}, Provider: map[string]string{domain: provider}, ZoneID: map[string]string{}, Projects: map[string]bool{}, Serves: map[string][]string{}}
 		out[h] = w
 	}
 	w.Projects[project] = true
@@ -809,7 +827,7 @@ func (m *Manager) apiOf(ctx context.Context, name string) (dnsproviders.API, err
 // orderFor reaches each provider names need, in the zones it was saved with alone,
 // and orders.
 func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved map[string][]string) (*issued, error) {
-	s := &solver{m: m, providers: map[string]dnsproviders.API{}, zones: map[string][]dnsproviders.Zone{}}
+	s := &solver{m: m, providers: map[string]dnsproviders.API{}, zones: map[string][]dnsproviders.Zone{}, pinnedZones: w.ZoneID}
 	for _, name := range names {
 		p := w.Provider[name]
 		if s.providers[p] != nil {

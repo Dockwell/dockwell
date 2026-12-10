@@ -353,11 +353,13 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	}
 	var steps []resource.Step
 	keep := map[string]bool{} // written records this plan keeps, by ID
+	var destTarget *target
 	if pub := r.After.GetPublish(); pub != nil && pub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
-		pre, kept, err := p.planWrites(ctx, r, pub, written, rules, inChange, serving)
+		pre, kept, dt, err := p.planWrites(ctx, r, pub, written, rules, inChange, serving)
 		if err != nil {
 			return nil, err
 		}
+		destTarget = dt
 		steps = append(steps, pre...)
 		for id := range kept {
 			keep[id] = true
@@ -376,27 +378,36 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			delete(keep, w.ID)
 		}
 	}
-	// The name this plan still writes or keeps a record of the route's at. Nothing is
-	// put back there: what a record there replaced is carried on to it (the re-check's
-	// H1a).
-	published := ""
+	// Scope published names by (provider, zoneID, name) so backups in an old
+	// provider/zone are restored there during a provider cutover instead of
+	// being suppressed by a write in the destination provider (C1).
+	type recordScope struct{ provider, zoneID, name string }
+	published := map[recordScope]bool{}
 	for id := range keep {
 		if i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool { return w.ID == id }); i >= 0 {
-			published = written[i].Name
+			published[recordScope{written[i].Provider, written[i].ZoneID, strings.ToLower(written[i].Name)}] = true
 		}
 	}
 	for i := range steps {
-		if ps := steps[i].Provider; ps != nil && ps.Record != nil && published == "" {
-			published = strings.ToLower(ps.Name)
+		if ps := steps[i].Provider; ps != nil && ps.Record != nil {
+			published[recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}] = true
 		}
 	}
 	// What Dockwell wrote that this route doesn't publish any more comes off, after
 	// the route is gone from its server, and what it replaced goes back where the route
-	// writes nothing any more. Deleting it keeps that backup first (keepBackup), and
-	// putting it back takes it from there.
+	// writes nothing any more in that provider/zone. Deleting it keeps that backup
+	// first (keepBackup), and putting it back takes it from there.
 	for i := range written {
 		w := &written[i]
 		if keep[w.ID] {
+			continue
+		}
+		// C1: Make-before-break live fleet provider cutover. When a fleet route
+		// cuts over to a different provider or zone, keep live source records
+		// intact until the fleet record keeper publishes and confirms the
+		// destination live, then retires the source with resumable cleanup.
+		if r.After.GetFleet() != nil && destTarget != nil && w.State == store.CloudflarePublished &&
+			(w.Fleet || w.Type == "A" || w.Type == "AAAA") && !p.sameRecordScope(ctx, *w, destTarget) {
 			continue
 		}
 		wKind := p.providerKindOf(ctx, w.Provider)
@@ -439,7 +450,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
 			Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 		}))
-		if w.Replaced != "" && !strings.EqualFold(w.Name, published) {
+		if w.Replaced != "" && !published[recordScope{w.Provider, w.ZoneID, strings.ToLower(w.Name)}] {
 			var old dnsproviders.Record
 			if json.Unmarshal([]byte(w.Replaced), &old) == nil {
 				steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
@@ -451,12 +462,13 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		}
 	}
 	// What a replace kept of a record made by hand, before a delete that landed without
-	// its write, goes back where the route doesn't publish that name any more. Where it
-	// does, the write takes it on (createRecord) (the review's H1).
+	// its write, goes back where the route doesn't publish that name in that
+	// provider/zone any more. Where it does, the write takes it on (createRecord)
+	// (the review's H1, C1).
 	for i := range kept {
 		k := &kept[i]
 		var old dnsproviders.Record
-		if strings.EqualFold(k.Name, published) || json.Unmarshal([]byte(k.Replaced), &old) != nil {
+		if published[recordScope{k.Provider, k.ZoneID, strings.ToLower(k.Name)}] || json.Unmarshal([]byte(k.Replaced), &old) != nil {
 			continue
 		}
 		steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
@@ -476,19 +488,19 @@ func outsideProject(provider, name string) error {
 }
 
 // planWrites plans what a route publishes: its records, and its tunnel's rule.
-func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub *resourcev1.RoutePublish, written []store.CloudflareRecord, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, map[string]bool, error) {
+func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub *resourcev1.RoutePublish, written []store.CloudflareRecord, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, map[string]bool, *target, error) {
 	name := strings.ToLower(r.After.GetDomain())
 	project := r.Project
 	if project == "" {
 		var err error
 		if project, err = p.ProjectOf(ctx, r.Environment); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	provider := pub.GetProvider()
 	saved, err := p.Providers.Named(ctx, provider)
 	if err != nil {
-		return nil, nil, Unreadable{fmt.Errorf("%s names the DNS provider %s, which isn't connected", name, provider)}
+		return nil, nil, nil, Unreadable{fmt.Errorf("%s names the DNS provider %s, which isn't connected", name, provider)}
 	}
 	// The change's proposed reach takes precedence over what is saved (ADR 0104).
 	spec := saved.Spec
@@ -496,64 +508,65 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 		spec = edited
 	}
 	if !dnsprovider.Serves(spec, project) {
-		return nil, nil, outsideProject(provider, name)
+		return nil, nil, nil, outsideProject(provider, name)
 	}
 	saved.Spec = spec
 	t, err := p.targetFrom(ctx, saved, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	way := pub.GetWay()
 	if t.zone.ReadOnly {
-		return nil, nil, fmt.Errorf("%s is a secondary zone at %s, so Dockwell can't write records there. Switch it to primary at %s or pick another zone", t.zone.Name, t.displayName, t.displayName)
+		return nil, nil, nil, fmt.Errorf("%s is a secondary zone at %s, so Dockwell can't write records there. Switch it to primary at %s or pick another zone", t.zone.Name, t.displayName, t.displayName)
 	}
 	if way == resourcev1.RouteWay_ROUTE_WAY_PROXY && t.proxy == nil {
-		return nil, nil, fmt.Errorf("%s doesn't proxy traffic. Publish %s with the server's own HTTPS or something else in front", t.displayName, name)
+		return nil, nil, nil, fmt.Errorf("%s doesn't proxy traffic. Publish %s with the server's own HTTPS or something else in front", t.displayName, name)
 	}
 	if (way == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL || way == resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL) && t.tunnels == nil {
-		return nil, nil, fmt.Errorf("%s doesn't run tunnels. Publish %s with the server's own HTTPS or something else in front", t.displayName, name)
+		return nil, nil, nil, fmt.Errorf("%s doesn't run tunnels. Publish %s with the server's own HTTPS or something else in front", t.displayName, name)
 	}
 	if t.proxy != nil && pastCertificate(t.zone.Name, name) && way != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS {
-		return nil, nil, fmt.Errorf("%s is past Cloudflare's free certificate, which covers one level below %s. Pick a name one level down, such as %s", name, t.zone.Name,
+		return nil, nil, nil, fmt.Errorf("%s is past Cloudflare's free certificate, which covers one level below %s. Pick a name one level down, such as %s", name, t.zone.Name,
 			strings.ReplaceAll(strings.TrimSuffix(name, "."+t.zone.Name), ".", "-")+"."+t.zone.Name)
 	}
 	if r.After.GetFleet() != nil {
 		switch way {
 		case resourcev1.RouteWay_ROUTE_WAY_PROXY, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS:
-			return p.planFleetWrites(ctx, r, pub, t, written, name, way)
+			steps, keep, err := p.planFleetWrites(ctx, r, pub, t, written, name, way)
+			return steps, keep, t, err
 		case resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL, resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL:
-			return nil, nil, fmt.Errorf("%s is served from every server, and a tunnel reaches one of them. Publish it through Cloudflare's proxy or the servers' own HTTPS, or serve it from one server", name)
+			return nil, nil, nil, fmt.Errorf("%s is served from every server, and a tunnel reaches one of them. Publish it through Cloudflare's proxy or the servers' own HTTPS, or serve it from one server", name)
 		case resourcev1.RouteWay_ROUTE_WAY_FRONT, resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED:
 		}
 	}
 	facts, err := p.Server(ctx, r.Server)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	comment := p.Comment(r.ID)
 	want, err := desired(name, pub.GetTunnel(), way, facts, comment)
 	if err != nil {
 		if t.tunnels == nil {
-			return nil, nil, fmt.Errorf("%s has no public address, so a record can't point at it. Give the server a public address or put something else in front of %s", facts.Name, name)
+			return nil, nil, nil, fmt.Errorf("%s has no public address, so a record can't point at it. Give the server a public address or put something else in front of %s", facts.Name, name)
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var steps []resource.Step
 	if way == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
 		rule, err := p.planRule(ctx, r, t, pub.GetTunnel(), name, facts, rules)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		steps = append(steps, rule...)
 	}
 	there, err := t.dns.RecordsAt(ctx, t.zone, name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, name, err)
+		return nil, nil, nil, fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, name, err)
 	}
 	keep := map[string]bool{}
 	ours := func(id string) *store.CloudflareRecord {
 		i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return w.ID == id && w.Provider == t.provider && w.ZoneID == t.zone.ID
+			return w.ID == id && p.sameRecordScope(ctx, w, t)
 		})
 		if i < 0 {
 			return nil
@@ -570,7 +583,7 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 		}
 		// Ours, as wanted: nothing to do.
 		if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
-			return ours(x.ID) != nil && x.Type == d.Type && x.Content == d.Content && x.Proxied == d.Proxied
+			return ours(x.ID) != nil && x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied
 		}); i >= 0 {
 			keep[there[i].ID] = true
 			continue
@@ -587,13 +600,13 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 		// Dockwell's own record of a route this change moves the name from goes on with
 		// this one, as it is: the other route's step hands it over (the review's M1).
 		if conflict != nil && p.handedOver(ctx, conflict.ID, r.ID, name, inChange) {
-			if conflict.Type != d.Type || conflict.Content != d.Content || conflict.Proxied != d.Proxied {
-				return nil, nil, fmt.Errorf("%s moves to this route in this change, published another way. Move it as it is, then change how it's published in another change", name)
+			if conflict.Type != d.Type || !sameCanonicalValue(d.Type, conflict.Content, d.Content) || conflict.Proxied != d.Proxied {
+				return nil, nil, nil, fmt.Errorf("%s moves to this route in this change, published another way. Move it as it is, then change how it's published in another change", name)
 			}
 			continue
 		}
 		switch {
-		case conflict == nil || conflict.Comment == comment && conflict.Type == d.Type && conflict.Content == d.Content && conflict.Proxied == d.Proxied:
+		case conflict == nil || conflict.Comment == comment && conflict.Type == d.Type && sameCanonicalValue(d.Type, conflict.Content, d.Content) && conflict.Proxied == d.Proxied:
 			// Free, or written for this route by a step a crash cut short, which
 			// writing finds and keeps. A record of Dockwell's of this type that's gone
 			// from there is written again, so it isn't removed as well.
@@ -602,9 +615,9 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			// A row of this type in the same provider/zone, or of any type whose record
 			// is gone, as a replace across types cut short leaves it, is what the write
 			// stands for: kept, so what it replaced is carried on, never put back beside
-			// it (the re-check's H1a; provider-scoped per H5).
+			// it (the re-check's H1a; provider-scoped per H5, Cloudflare zone-ID parity per C5).
 			for i := range written {
-				if written[i].Provider != t.provider || written[i].ZoneID != t.zone.ID {
+				if !p.sameRecordScope(ctx, written[i], t) {
 					continue
 				}
 				gone := !slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return x.ID == written[i].ID })
@@ -619,25 +632,25 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			base.Record.ID = conflict.ID
 			keep[conflict.ID] = true
 			steps = append(steps, step(r, resource.ActionUpdate, base))
-		case conflict.Type == d.Type && conflict.Content == d.Content && conflict.Proxied == d.Proxied:
+		case conflict.Type == d.Type && sameCanonicalValue(d.Type, conflict.Content, d.Content) && conflict.Proxied == d.Proxied:
 			// Made by hand, and pointing where Dockwell would: taken on, writing
 			// nothing, with consent.
 			if !consented(conflict.ID) {
-				return nil, nil, fmt.Errorf("%s has a record at %s made by hand that points here already. An admin can take it on, so Dockwell manages it", name, t.displayName)
+				return nil, nil, nil, fmt.Errorf("%s has a record at %s made by hand that points here already. An admin can take it on, so Dockwell manages it", name, t.displayName)
 			}
 			base.Action, base.Was = resource.ProviderTakeOnRecord, recordWords(*conflict)
 			base.Record.ID = conflict.ID
 			steps = append(steps, step(r, resource.ActionCreate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict)}))
 		default:
 			if !consented(conflict.ID) {
-				return nil, nil, fmt.Errorf("%s is taken at %s by a record Dockwell didn't make. An admin can replace it, or pick another name", name, t.displayName)
+				return nil, nil, nil, fmt.Errorf("%s is taken at %s by a record Dockwell didn't make. An admin can replace it, or pick another name", name, t.displayName)
 			}
 			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(*conflict)+", made in "+t.displayName
 			base.Record.ID = conflict.ID
 			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict)}))
 		}
 	}
-	return steps, keep, nil
+	return steps, keep, t, nil
 }
 
 // FleetTTL is the TTL of a fleet route's records, so a client finds a server that
@@ -683,7 +696,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	}
 	ours := func(id string) *store.CloudflareRecord {
 		i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return w.ID == id && w.Provider == t.provider && w.ZoneID == t.zone.ID
+			return w.ID == id && p.sameRecordScope(ctx, w, t)
 		})
 		if i < 0 {
 			return nil
@@ -710,7 +723,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			Record: &resource.ProviderRecord{Type: d.Type, Name: d.Name, Content: d.Content, Proxied: d.Proxied, TTL: d.TTL, Comment: d.Comment, Server: server},
 		}
 		if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
-			return (ours(x.ID) != nil || x.Comment == comment) && x.Type == d.Type && x.Content == d.Content && x.Proxied == d.Proxied
+			return (ours(x.ID) != nil || x.Comment == comment) && x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied
 		}); i >= 0 {
 			x := there[i]
 			keep[x.ID] = true
@@ -718,7 +731,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			if (x.TTL != d.TTL && !d.Proxied) || w == nil || !w.Fleet || w.ServerID != server {
 				// Ours, at the TTL of a route on one server or without fleet
 				// receipt metadata yet: update TTL in place (on RRSet providers)
-				// and retain/mark the fleet receipt (H3).
+				// or update receipt metadata in place without delete+create (H3, C5).
 				base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)
 				base.Record.ID = x.ID
 				steps = append(steps, step(r, resource.ActionUpdate, base))
@@ -726,7 +739,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			continue
 		}
 		if i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return w.State == store.CloudflareWithdrawn && w.Provider == t.provider && w.ZoneID == t.zone.ID && w.Type == d.Type && w.Content == d.Content && w.Proxied == d.Proxied
+			return w.State == store.CloudflareWithdrawn && p.sameRecordScope(ctx, w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
 		}); i >= 0 {
 			keep[written[i].ID] = true
 			continue
@@ -946,11 +959,18 @@ func (p *Publisher) removalRouting(ctx context.Context, t *target, tunnel string
 	var own []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
-		own, err = tx.CloudflareRecordsInProvider(ctx, t.provider, t.zone.ID)
+		if t.providerKind == dnsprovider.Cloudflare {
+			own, err = tx.CloudflareRecordsIn(ctx, t.zone.ID)
+		} else {
+			own, err = tx.CloudflareRecordsInProvider(ctx, t.provider, t.zone.ID)
+		}
 		return err
 	}); err != nil {
 		return Routing{}, err
 	}
+	own = slices.DeleteFunc(own, func(r store.CloudflareRecord) bool {
+		return !p.sameRecordScope(ctx, r, t)
+	})
 	rt.Names = slices.DeleteFunc(rt.Names, func(n string) bool {
 		return strings.EqualFold(n, leaving) || slices.ContainsFunc(own, func(r store.CloudflareRecord) bool { return strings.EqualFold(r.Name, n) })
 	})

@@ -36,10 +36,14 @@ const (
 	// ActionKept is a record made by hand that Dockwell couldn't put back, as its name
 	// held another, and keeps a copy of: the DNS provider's info lists it.
 	ActionKept = "cloudflare.kept"
+	// ActionLetGo is a record Dockwell stopped managing because it was edited at the
+	// DNS provider (such as its ownership comment changing): Dockwell leaves the
+	// live record untouched (C4).
+	ActionLetGo = "cloudflare.let_go"
 )
 
 // Actions are the actions this package writes on Activity.
-var Actions = []string{ActionWrite, ActionGone, ActionReplaced, ActionKept, ActionWithdrawn, ActionRestored}
+var Actions = []string{ActionWrite, ActionGone, ActionReplaced, ActionKept, ActionLetGo, ActionWithdrawn, ActionRestored}
 
 // told is what an event of this package keeps: never a token, nor a record's
 // content.
@@ -68,7 +72,7 @@ func ReadEvent(e *store.Event) (*dockwellv1.EventCloudflare, bool) {
 		return nil, false
 	}
 	return &dockwellv1.EventCloudflare{
-		Provider: t.Provider, Target: t.Target, Name: t.Name, Action: dockwellv1.ProviderAction(t.Action), //nolint:gosec // a small enum
+		Provider: t.Provider, ProviderKind: t.ProviderKind, Target: t.Target, Name: t.Name, Action: dockwellv1.ProviderAction(t.Action), //nolint:gosec // a small enum
 		Drift: t.Drift, Version: int32(min(t.Version, 1<<30)), ReadVersion: int32(min(t.ReadVersion, 1<<30)), //nolint:gosec // bounded
 		ChangeId: t.ChangeID,
 	}, true
@@ -194,11 +198,16 @@ type driftRun struct {
 	provider string
 	done     chan struct{}
 	err      error
+	topErr   error
+	errs     map[string]error
+	read     map[string]bool
+	skipped  map[string]bool
 }
 
 // readOnce reads provider, or every provider for empty, one read at a time: a read
 // that comes while another covers what it would read joins it, and one that doesn't
-// waits for it and then reads.
+// waits for it and then reads. A scoped Sync joins only its own provider's result,
+// and readAt moves only for providers whose read completed (C6).
 func (p *Publisher) readOnce(ctx context.Context, provider string) error {
 	for {
 		p.drifting.mu.Lock()
@@ -207,16 +216,32 @@ func (p *Publisher) readOnce(ctx context.Context, provider string) error {
 			run = &driftRun{provider: provider, done: make(chan struct{})}
 			p.drifting.run = run
 			p.drifting.mu.Unlock()
-			var read []string
-			read, run.err = p.drift(ctx, provider)
+			run.read, run.errs, run.skipped, run.topErr = p.drift(ctx, provider)
+			switch {
+			case run.topErr != nil:
+				run.err = run.topErr
+			case provider != "":
+				run.err = run.errs[provider]
+			default:
+				var allErrs []error
+				for _, name := range slices.Sorted(maps.Keys(run.errs)) {
+					if run.errs[name] != nil {
+						allErrs = append(allErrs, run.errs[name])
+					}
+				}
+				run.err = errors.Join(allErrs...)
+			}
 			p.drifting.mu.Lock()
 			p.drifting.run = nil
-			if run.err == nil {
+			if run.topErr == nil {
 				if p.drifting.readAt == nil {
 					p.drifting.readAt = map[string]time.Time{}
 				}
-				for _, name := range read {
-					p.drifting.readAt[name] = p.now()
+				now := p.now()
+				for name, ok := range run.read {
+					if ok {
+						p.drifting.readAt[name] = now
+					}
 				}
 			}
 			p.drifting.mu.Unlock()
@@ -232,8 +257,20 @@ func (p *Publisher) readOnce(ctx context.Context, provider string) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		if run.provider == "" || run.provider == provider {
+		if run.provider == provider {
 			return run.err
+		}
+		if run.provider == "" && provider != "" {
+			if run.topErr != nil {
+				return run.topErr
+			}
+			if run.skipped[provider] {
+				if run.errs[provider] != nil {
+					return run.errs[provider]
+				}
+				continue
+			}
+			return run.errs[provider]
 		}
 	}
 }
@@ -259,9 +296,13 @@ func (p *Publisher) Managed(ctx context.Context, provider string) (records int32
 	return records, readAt, err
 }
 
-// drift is one read of provider, or of every provider for empty, and says which
-// providers it read.
-func (p *Publisher) drift(ctx context.Context, provider string) (read []string, err error) {
+// drift is one read of provider, or of every provider for empty, tracking
+// completion and errors per provider so one provider's 429 never taints another
+// provider's Sync or advances a skipped provider's readAt (H7, C6).
+func (p *Publisher) drift(ctx context.Context, provider string) (completed map[string]bool, provErrs map[string]error, skipped map[string]bool, topErr error) {
+	completed = map[string]bool{}
+	provErrs = map[string]error{}
+	skipped = map[string]bool{}
 	var rules []store.CloudflareRule
 	var records []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
@@ -272,7 +313,7 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 		records, err = tx.CloudflareRecordsAll(ctx)
 		return err
 	}); err != nil {
-		return nil, err
+		return completed, provErrs, skipped, err
 	}
 	if provider != "" {
 		rules = slices.DeleteFunc(rules, func(r store.CloudflareRule) bool { return r.Provider != provider })
@@ -280,21 +321,19 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 	}
 	// Each tunnel and zone is read on its own: one that fails says so and the rest
 	// are read. A 429 throttles only that provider's API quota scope so other
-	// providers keep drifting normally (H7).
-	var errs []error
+	// providers keep drifting normally (H7, C6).
+	errLists := map[string][]error{}
 	throttled := map[string]bool{}
 	isThrottled := func(prov string) bool {
 		scope := p.quotaScope(ctx, prov)
 		return throttled[scope] || p.now().Before(p.cache.slowUntil(scope))
 	}
-	tooMany := func(prov string, err error) bool {
+	noteTooMany := func(prov string, err error) {
 		if rateLimited(err) {
 			scope := p.quotaScope(ctx, prov)
 			_ = p.cache.slowOn(scope, err, p.now())
 			throttled[scope] = true
-			return true
 		}
-		return false
 	}
 	byTunnel := map[string][]store.CloudflareRule{}
 	for i := range rules {
@@ -303,17 +342,16 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 	for tunnel, held := range byTunnel {
 		prov := held[0].Provider
 		if isThrottled(prov) {
+			skipped[prov] = true
 			continue
 		}
 		if err := p.driftTunnel(ctx, tunnel, held); err != nil {
-			if tooMany(prov, err) {
-				if provider != "" {
-					return nil, err
-				}
-				errs = append(errs, err)
-				continue
+			noteTooMany(prov, err)
+			errLists[prov] = append(errLists[prov], err)
+			if provider != "" && rateLimited(err) {
+				provErrs[prov] = errors.Join(errLists[prov]...)
+				return completed, provErrs, skipped, nil
 			}
-			errs = append(errs, err)
 		}
 	}
 	type zoneKey struct{ provider, zoneID string }
@@ -328,21 +366,21 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 	}
 	for zk, held := range byZone {
 		if isThrottled(zk.provider) {
+			skipped[zk.provider] = true
 			continue
 		}
 		if err := p.driftZone(ctx, held); err != nil {
-			if tooMany(zk.provider, err) {
-				if provider != "" {
-					return nil, err
-				}
-				errs = append(errs, err)
-				continue
+			noteTooMany(zk.provider, err)
+			errLists[zk.provider] = append(errLists[zk.provider], err)
+			if provider != "" && rateLimited(err) {
+				provErrs[zk.provider] = errors.Join(errLists[zk.provider]...)
+				return completed, provErrs, skipped, nil
 			}
-			errs = append(errs, err)
 		}
 	}
 	// What it read is every provider a row names, and the one asked for, which may
-	// keep nothing yet.
+	// keep nothing yet. Only providers with no errors and no skipped reads advance
+	// their readAt timestamp (C6).
 	names := map[string]bool{}
 	if provider != "" {
 		names[provider] = true
@@ -353,7 +391,17 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 	for i := range records {
 		names[records[i].Provider] = true
 	}
-	return slices.Sorted(maps.Keys(names)), errors.Join(errs...)
+	for name := range names {
+		if len(errLists[name]) > 0 {
+			provErrs[name] = errors.Join(errLists[name]...)
+			continue
+		}
+		if skipped[name] {
+			continue
+		}
+		completed[name] = true
+	}
+	return completed, provErrs, skipped, nil
 }
 
 func (p *Publisher) driftTunnel(ctx context.Context, tunnel string, held []store.CloudflareRule) error {
@@ -485,14 +533,29 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 	first := &held[0]
 	t, err := p.target(ctx, first.Provider, first.Name)
 	if errors.As(err, new(Unreadable)) {
-		return p.markRecords(ctx, held, nil, true, "")
+		return p.markRecords(ctx, held, nil, nil, true, "")
 	}
 	if err != nil {
 		return err
 	}
-	there, err := t.dns.RecordsCommented(ctx, t.zone, "dockwell "+p.Install)
+	// Drain any queued temporary probe cleanups for this saved provider in the
+	// background when drift runs (C9).
+	if len(p.Providers.PendingProbeCleanups()) > 0 {
+		p.Providers.DrainProbeCleanups(ctx, first.Provider, t.dns, []dnsproviders.Zone{t.zone})
+	}
+	var there []dnsproviders.Record
+	var liveAll []dnsproviders.Record
+	if t.providerKind == dnsprovider.Hetzner {
+		// On Hetzner, ZoneRecords uses the same single paginated listing as
+		// RecordsCommented and also reveals records whose ownership comment was
+		// edited externally so drift marks them changed rather than gone (C4).
+		liveAll, err = t.dns.ZoneRecords(ctx, t.zone)
+		there = liveAll
+	} else {
+		there, err = t.dns.RecordsCommented(ctx, t.zone, "dockwell "+p.Install)
+	}
 	if refused(err) {
-		return p.markRecords(ctx, held, nil, true, t.providerKind)
+		return p.markRecords(ctx, held, nil, nil, true, t.providerKind)
 	}
 	if err != nil {
 		return err
@@ -510,13 +573,15 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 			byID[r.ID] = r
 		}
 	}
-	return p.markRecords(ctx, held, byID, false, t.providerKind)
+	return p.markRecords(ctx, held, byID, liveAll, false, t.providerKind)
 }
 
 // markRecords marks each of a zone's records with what the provider holds by its
 // ID, or, for unreadable, as Dockwell can't read them, putting each one newly not
-// published on Activity.
-func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, unreadable bool, providerKind string) error {
+// published on Activity. Cloudflare matches main's behavior without comparing
+// comments (C5); Hetzner distinguishes a live value whose comment changed
+// (changed, not gone) from a missing record (C4).
+func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, liveAll []dnsproviders.Record, unreadable bool, providerKind string) error {
 	now := p.now()
 	type goneRecord struct {
 		route string
@@ -528,6 +593,19 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 			p.note(ctx, ActionGone, gone[i].route, gone[i].t)
 		}
 	}()
+	hetzner := providerKind == dnsprovider.Hetzner
+	hasLiveValue := func(r *store.CloudflareRecord) bool {
+		if !hetzner {
+			return false
+		}
+		for i := range liveAll {
+			x := &liveAll[i]
+			if strings.EqualFold(x.Name, r.Name) && strings.EqualFold(x.Type, r.Type) && sameCanonicalValue(r.Type, x.Content, r.Content) {
+				return true
+			}
+		}
+		return false
+	}
 	return p.DB.Update(ctx, func(tx *store.Tx) error {
 		gone = nil
 		for i := range held {
@@ -537,9 +615,12 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 			switch {
 			case unreadable:
 				state = store.CloudflareUnreadable
+			case !ok && hasLiveValue(r):
+				// Value is still live at Hetzner under an edited comment (C4).
+				state = store.CloudflareChanged
 			case !ok:
 				state = store.CloudflareGone
-			case got.Type != r.Type || got.Content != r.Content || got.Proxied != r.Proxied || got.Comment != r.Comment:
+			case got.Type != r.Type || got.Content != r.Content || got.Proxied != r.Proxied || (hetzner && got.Comment != r.Comment):
 				state = store.CloudflareChanged
 			}
 			if state == r.State {

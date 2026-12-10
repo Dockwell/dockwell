@@ -161,6 +161,19 @@ func (m *Manager) propose(ctx context.Context, by revision.By, summary string, e
 	})
 }
 
+// CheckProjectCommit revalidates linked Hetzner DNS dependencies right before
+// committing a reviewed cloud.project rotation or disconnect so a stale plan
+// can never commit an inadequate token or strand a linked DNS provider (C11).
+func (m *Manager) CheckProjectCommit(ctx context.Context, _ resource.Ref, s *spec.CloudProject) error {
+	if s == nil {
+		return m.checkDNSNotUsingCloudToken(ctx)
+	}
+	if s.GetProvider() != Hetzner {
+		return nil
+	}
+	return m.checkDNSZonesWithCloudToken(ctx, s.GetApiToken())
+}
+
 func (m *Manager) checkDNSNotUsingCloudToken(ctx context.Context) error {
 	var usedBy string
 	err := m.DB.View(ctx, func(tx *store.Tx) error {

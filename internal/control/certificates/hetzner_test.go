@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,16 +170,16 @@ func TestDNS01FleetHeldReceiptUsesChosenProviderAndRefusesTie(t *testing.T) {
 
 	// Before the publishing step commits its held receipt, publishedBy returns ""
 	// so every-project credentials cannot prove an unowned/uncommitted name.
-	var got string
+	var got, zoneID string
 	if err := db.View(t.Context(), func(tx *store.Tx) error {
 		var err error
-		got, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
+		got, zoneID, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got != "" {
-		t.Fatalf("publishedBy before held receipt = %q, want empty", got)
+	if got != "" || zoneID != "" {
+		t.Fatalf("publishedBy before held receipt = (%q, %q), want empty", got, zoneID)
 	}
 
 	// Commit the held fleet receipt written by publish.Apply (holdRecord).
@@ -193,25 +194,47 @@ func TestDNS01FleetHeldReceiptUsesChosenProviderAndRefusesTie(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Now publishedBy authorizes Hetzner (not Cloudflare!).
+	// Now publishedBy authorizes Hetzner (not Cloudflare!) AND carries pinned ZoneID "1001" (C12).
 	if err := db.View(t.Context(), func(tx *store.Tx) error {
 		var err error
-		got, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
+		got, zoneID, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got != "hetzner" {
-		t.Fatalf("publishedBy with committed held fleet receipt = %q, want hetzner", got)
+	if got != "hetzner" || zoneID != "1001" {
+		t.Fatalf("publishedBy with committed held fleet receipt = (%q, %q), want (hetzner, 1001)", got, zoneID)
 	}
 
-	// And placeFleet places the fleet domain on Hetzner, not Cloudflare.
-	m := &Manager{}
+	// And placeFleet places the fleet domain on Hetzner with pinned ZoneID "1001".
+	m := &Manager{DB: db}
 	out := map[Holder]*want{}
 	m.placeFleet(out, nil, providers, "fleet.example.com", "prj_1", "srv_1", nil, got)
+	pinZone(out, "fleet.example.com", got, zoneID)
 	w := out[certificate.FleetHolder("fleet.example.com")]
-	if w == nil || w.Provider["fleet.example.com"] != "hetzner" {
-		t.Fatalf("placeFleet chose %+v, want hetzner", w)
+	if w == nil || w.Provider["fleet.example.com"] != "hetzner" || w.ZoneID["fleet.example.com"] != "1001" {
+		t.Fatalf("placeFleet chose %+v, want hetzner pinned to zone 1001", w)
+	}
+
+	// C12: If the provider now exposes a replacement example.com zone under a
+	// different ZoneID ("9999"), solver.write MUST refuse without writing TXT!
+	const tok = "hz-dns01-token-0123456789abcdefghijklmnopqrstuvwxyz"
+	fake := hztest.New(tok, "example.com")
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	hzAPI := &dnsproviders.Hetzner{Token: tok, Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+	sMismatch := &solver{
+		m:           m,
+		providers:   map[string]dnsproviders.API{"hetzner": hzAPI},
+		zones:       map[string][]dnsproviders.Zone{"hetzner": {{ID: "9999", Name: "example.com"}}},
+		pinnedZones: w.ZoneID,
+	}
+	err := sMismatch.write(t.Context(), "hetzner", "fleet.example.com", "challenge-token")
+	if err == nil || !strings.Contains(err.Error(), "pinned zone 1001") {
+		t.Fatalf("solver.write with mismatched replacement zone ID = %v, want pinned zone refusal", err)
+	}
+	if len(fake.RRSets("example.com")) != 0 {
+		t.Fatalf("solver.write wrote TXT into replacement zone despite pinned zone mismatch: %+v", fake.RRSets("example.com"))
 	}
 
 	// On a manual/FRONT route with two project-scoped overlapping providers, place

@@ -14,6 +14,8 @@ import {
   DomainServerSchema,
   DomainStatusSchema,
   PlanAction,
+  ResourceSchema,
+  RouteWay,
   TrafficAwaitedReason,
   TrafficBalancing,
   TrafficPathSchema,
@@ -793,5 +795,124 @@ describe("Domains fleet serving view (E4)", () => {
       fleet: true,
       dnsProvider: "hetzner",
     });
+  });
+
+  // C10: Do not open the fleet provider picker when only one overlapping DNS
+  // connection serves the route's project, or when the route explicitly uses
+  // ROUTE_WAY_FRONT.
+  it("skips the fleet provider picker when out-of-project connections don't tie or route is explicit FRONT (C10)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_fleet",
+        summary: "Serve domain from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const scopedDomain = create(DomainSchema, {
+      name: "scoped.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_scoped", name: "scoped", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const frontDomain = create(DomainSchema, {
+      name: "front.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_front", name: "front", service: "web", port: 8080, publish: { way: RouteWay.FRONT } }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const noIngressDomain = create(DomainSchema, {
+      name: "noingress.example.com",
+      environmentId: ENV,
+      fleet: true,
+      routes: [{ id: "rte_noingress", name: "noingress", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const noIngressPath = create(TrafficPathSchema, {
+      domain: "noingress.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [],
+      awaiting: [],
+    });
+    const cfOther = create(DnsProviderInfoSchema, {
+      id: "dnp_cf",
+      name: "cloudflare",
+      provider: "cloudflare",
+      zones: ["example.com"],
+      projects: ["prj_other"],
+    });
+    const hzMine = create(DnsProviderInfoSchema, {
+      id: "dnp_hz",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_mine"],
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [scopedDomain, frontDomain, noIngressDomain],
+      { "noingress.example.com": noIngressPath },
+      {
+        resources: {
+          listResources: ({ kind }) => ({
+            resources:
+              kind === "environment"
+                ? [
+                    create(ResourceSchema, {
+                      id: ENV,
+                      resource: { kind: "environment", scope: "prj_mine", name: "production" },
+                    }),
+                  ]
+                : kind === "project"
+                  ? [
+                      create(ResourceSchema, {
+                        id: "prj_mine",
+                        resource: { kind: "project", scope: "org_1", name: "mine" },
+                      }),
+                    ]
+                  : [],
+          }),
+        },
+        domains: {
+          listDnsProviders: (req) => ({
+            providers: req.projectId
+              ? [cfOther, hzMine].filter((p) => p.projects.includes(req.projectId))
+              : [cfOther, hzMine],
+          }),
+          planFleetDomain: planned,
+        },
+      },
+    );
+
+    // 1. Out-of-project Cloudflare connection does not cause a tie for scoped.example.com.
+    const scopedRow = await screen.findByRole("row", { name: /scoped\.example\.com/ });
+    await user.click(within(scopedRow).getByRole("button", { name: /Actions for scoped\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+    expect(planned.mock.calls[0]?.[0]).toMatchObject({ domain: "scoped.example.com", fleet: true });
+    await user.keyboard("{Escape}");
+
+    // 2. Explicit ROUTE_WAY_FRONT skips the picker even when two connections exist.
+    const frontRow = await screen.findByRole("row", { name: /front\.example\.com/ });
+    await user.click(within(frontRow).getByRole("button", { name: /Actions for front\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+    expect(planned.mock.calls[1]?.[0]).toMatchObject({ domain: "front.example.com", fleet: true });
+    await user.keyboard("{Escape}");
+
+    // 3. FleetServingRow's inline Serve from every server button also uses project-scoped candidates.
+    const noIngressRow = await screen.findByRole("row", { name: /noingress\.example\.com/ });
+    await user.click(within(noIngressRow).getByRole("button", { name: "Serve from every server" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+    expect(planned.mock.calls[2]?.[0]).toMatchObject({ domain: "noingress.example.com", fleet: true });
   });
 });

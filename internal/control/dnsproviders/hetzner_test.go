@@ -3,10 +3,13 @@
 package dnsproviders_test
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -494,5 +497,254 @@ func TestHetznerProbeCleanupRetryAndWording(t *testing.T) {
 	txts, err := client.TXTAt(t.Context(), zones[0], res.PendingCleanups[0].Name)
 	if err != nil || len(txts) != 1 || txts[0].Value != "keep-unrelated-value" {
 		t.Fatalf("after probe cleanup drain, TXT records = %+v, %v; want only keep-unrelated-value", txts, err)
+	}
+}
+
+// C2: DeleteKeepingOne verifies ownership and sibling existence from the same
+// final RRSet read, refusing to remove the last live value even if a sibling
+// vanished after an earlier list.
+func TestHetznerDeleteKeepingOneUsesSameFinalReadAndRefusesLast(t *testing.T) {
+	t.Parallel()
+	fake, client := newHetznerTest(t, "example.com")
+	zones, err := client.Zones(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zones[0]
+	r1, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "fleet.example.com", Content: "203.0.113.10", TTL: 60, Comment: "dockwell ins_1 rte_1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "fleet.example.com", Content: "203.0.113.11", TTL: 60, Comment: "dockwell ins_1 rte_1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Remove sibling r2 directly at the stand-in right before DeleteKeepingOne.
+	fake.RemoveRecordValue("example.com", "fleet", "A", "203.0.113.11")
+	_ = r2
+
+	err = client.DeleteKeepingOne(t.Context(), z, r1.ID)
+	if !errors.Is(err, dnsproviders.ErrLastLiveRecord) {
+		t.Fatalf("DeleteKeepingOne on last live value = %v, want ErrLastLiveRecord", err)
+	}
+	live, err := client.RecordsAt(t.Context(), z, "fleet.example.com")
+	if err != nil || len(live) != 1 || live[0].Content != "203.0.113.10" {
+		t.Fatalf("last live A value must remain untouched: %+v, %v", live, err)
+	}
+
+	// Re-add sibling; now DeleteKeepingOne removes r1 and leaves the sibling.
+	if _, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "fleet.example.com", Content: "203.0.113.11", TTL: 60, Comment: "dockwell ins_1 rte_1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeleteKeepingOne(t.Context(), z, r1.ID); err != nil {
+		t.Fatalf("DeleteKeepingOne with live sibling failed: %v", err)
+	}
+	live, err = client.RecordsAt(t.Context(), z, "fleet.example.com")
+	if err != nil || len(live) != 1 || live[0].Content != "203.0.113.11" {
+		t.Fatalf("after DeleteKeepingOne with sibling, live = %+v, %v", live, err)
+	}
+}
+
+// C4: RecordByID distinguishes a live value whose comment was edited externally
+// (ErrOwnershipChanged) from an absent record (NotFound).
+func TestHetznerRecordByIDDistinguishesChangedCommentFromAbsence(t *testing.T) {
+	t.Parallel()
+	fake, client := newHetznerTest(t, "example.com")
+	zones, err := client.Zones(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zones[0]
+	rec, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "app.example.com", Content: "203.0.113.20", TTL: 60, Comment: "dockwell ins_1 rte_c4",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.ReplaceRecordComment("example.com", "app", "A", "203.0.113.20", "operator-edited")
+
+	_, err = client.RecordByID(t.Context(), z, rec.ID)
+	if !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		t.Fatalf("RecordByID after comment edit = %v, want ErrOwnershipChanged", err)
+	}
+	var apiErr *dnsproviders.APIError
+	if errors.As(err, &apiErr) && apiErr.NotFound() {
+		t.Fatalf("RecordByID after comment edit must NOT be NotFound(): %v", err)
+	}
+}
+
+// C7: CreateRecord confirms the wire value Hetzner returned (such as a
+// compressed IPv6 spelling) before saving the receipt, and matches addresses
+// canonically on RecordByID and Delete.
+func TestHetznerSavesReturnedCompressedIPv6AndMatchesCanonically(t *testing.T) {
+	t.Parallel()
+	type rrRec struct {
+		Value   string `json:"value"`
+		Comment string `json:"comment"`
+	}
+	var stored []rrRec
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/zones/1/rrsets/v6/AAAA":
+			if len(stored) == 0 {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"rrset not found"}}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"rrset": map[string]any{"id": "v6/AAAA", "name": "v6", "type": "AAAA", "ttl": 60, "records": stored},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/zones/1":
+			_, _ = w.Write([]byte(`{"zone":{"id":1,"name":"example.com","mode":"primary","ttl":3600}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/zones/1/rrsets/v6/AAAA/actions/add_records":
+			// Simulate Hetzner compressing the submitted IPv6 wire spelling.
+			stored = []rrRec{{Value: "2001:db8::1", Comment: "dockwell ins_1 rte_v6"}}
+			_, _ = w.Write([]byte(`{"action":{"id":1,"status":"success"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/zones/1/rrsets/v6/AAAA/actions/remove_records":
+			var req struct {
+				Records []rrRec `json:"records"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if len(req.Records) != 1 || req.Records[0].Value != "2001:db8::1" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"value mismatch"}}`))
+				return
+			}
+			stored = nil
+			_, _ = w.Write([]byte(`{"action":{"id":2,"status":"success"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client := &dnsproviders.Hetzner{Token: "tok", Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+	z := dnsproviders.Zone{ID: "1", Name: "example.com", DefaultTTL: 3600}
+	created, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "AAAA", Name: "v6.example.com", Content: "2001:0db8:0000:0000:0000:0000:0000:0001", TTL: 60, Comment: "dockwell ins_1 rte_v6",
+	})
+	if err != nil {
+		t.Fatalf("CreateRecord: %v", err)
+	}
+	if created.Content != "2001:db8::1" {
+		t.Fatalf("created.Content = %q, want returned compressed 2001:db8::1", created.Content)
+	}
+	if _, err := client.RecordByID(t.Context(), z, created.ID); err != nil {
+		t.Fatalf("RecordByID on returned ID: %v", err)
+	}
+	if err := client.Delete(t.Context(), z, created.ID); err != nil {
+		t.Fatalf("Delete on returned ID: %v", err)
+	}
+}
+
+// C8: A JSON 404 not_found from remove_records while the zone, RRSet, and
+// managed value still exist must NOT be classified as RecordMissing / NotFound.
+func TestHetznerMissingDeleteEndpointDoesNotMarkRecordGone(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/zones/1":
+			_, _ = w.Write([]byte(`{"zone":{"id":1,"name":"example.com","mode":"primary","ttl":3600}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/zones/1/rrsets":
+			_, _ = w.Write([]byte(`{"rrsets":[{"id":"app/A","name":"app","type":"A","ttl":60,"records":[{"value":"203.0.113.10","comment":"dockwell ins_1 rte_c8"}]}],"meta":{"pagination":{"page":1,"per_page":50,"next_page":null}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/zones/1/rrsets/app/A":
+			_, _ = w.Write([]byte(`{"rrset":{"id":"app/A","name":"app","type":"A","ttl":60,"records":[{"value":"203.0.113.10","comment":"dockwell ins_1 rte_c8"}]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/zones/1/rrsets/app/A/actions/remove_records":
+			// Simulate broken/missing action endpoint while the live record stays intact.
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"unknown action endpoint"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client := &dnsproviders.Hetzner{Token: "tok", Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+	z := dnsproviders.Zone{ID: "1", Name: "example.com", DefaultTTL: 3600}
+	recs, err := client.RecordsAt(t.Context(), z, "app.example.com")
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("RecordsAt = %+v, %v", recs, err)
+	}
+	err = client.Delete(t.Context(), z, recs[0].ID)
+	var apiErr *dnsproviders.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("Delete err = %v, want *APIError", err)
+	}
+	if apiErr.NotFound() {
+		t.Fatalf("missing remove_records endpoint with live record still present was misclassified as NotFound(): %+v", apiErr)
+	}
+}
+
+// C9: DrainProbeCleanups merges results atomically without overwriting items
+// enqueued concurrently, and ambiguous add failures retain cleanup intents.
+func TestProbeCleanupQueueMergesConcurrentlyAndRetainsAmbiguousAdd(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var firstOnce sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/zones":
+			_, _ = w.Write([]byte(`{"zones":[{"id":1,"name":"example.com","mode":"primary","ttl":3600}],"meta":{"pagination":{"page":1,"per_page":50,"next_page":null}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/zones/1":
+			_, _ = w.Write([]byte(`{"zone":{"id":1,"name":"example.com","mode":"primary","ttl":3600}}`))
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/actions/add_records"):
+			// Ambiguous 502 on add_records (record not visible yet on immediate read).
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":{"code":"server_error","message":"gateway timeout"}}`))
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "probe-a"):
+			firstOnce.Do(func() {
+				close(started)
+				<-release
+			})
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"rrset not found"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"rrset not found"}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client := &dnsproviders.Hetzner{Token: "tok", Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+	z := dnsproviders.Zone{ID: "1", Name: "example.com"}
+
+	// Part 1: Ambiguous add failure retains a pending cleanup intent even when
+	// immediate TXTAt saw nothing.
+	res := dnsproviders.Check(t.Context(), client, []string{"example.com"})
+	if len(res.PendingCleanups) != 1 {
+		t.Fatalf("ambiguous add_records 502 left PendingCleanups = %+v, want 1 retained intent", res.PendingCleanups)
+	}
+
+	// Part 2: Enqueueing item B while DrainProbeCleanups is mid-flight on item A
+	// must never drop item B when the drain completes.
+	provs := &dnsproviders.Providers{}
+	provs.QueueProbeCleanups("hetzner", []dnsproviders.PendingProbeCleanup{
+		{Zone: z, Name: "_dockwell-check-probe-a.example.com", Value: "val-a"},
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		provs.DrainProbeCleanups(t.Context(), "hetzner", client, []dnsproviders.Zone{z})
+	}()
+	<-started
+	provs.QueueProbeCleanups("hetzner", []dnsproviders.PendingProbeCleanup{
+		{Zone: z, Name: "_dockwell-check-probe-b.example.com", Value: "val-b"},
+	})
+	close(release)
+	<-done
+
+	left := provs.PendingProbeCleanups()
+	if len(left) != 1 || left[0].Value != "val-b" {
+		t.Fatalf("concurrent enqueue lost during drain: left = %+v, want [val-b]", left)
 	}
 }

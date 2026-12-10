@@ -43,9 +43,12 @@ export function providerCardName(kind?: string): string {
   }
 }
 
-/** The DNS providers an admin connected, by name and zones (ADR 0088). */
-export function useDnsProviders(enabled = true) {
-  return useQuery(DomainService.method.listDnsProviders, {}, { enabled, staleTime: 30_000 });
+/** The DNS providers an admin connected, by name and zones (ADR 0088). Pass projectId to scope candidates to one project (C10). */
+export function useDnsProviders(enabled = true, projectId?: string) {
+  return useQuery(DomainService.method.listDnsProviders, projectId ? { projectId } : {}, {
+    enabled,
+    staleTime: 30_000,
+  });
 }
 
 /** A provider's name, not yet taken: the provider's own, then numbered. */

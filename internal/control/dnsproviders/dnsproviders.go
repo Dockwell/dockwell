@@ -96,6 +96,22 @@ type TTLUpdater interface {
 	ChangeTTL(ctx context.Context, zone Zone, r Record, ttl int) (Record, error)
 }
 
+type lastLiveRecordError struct{}
+
+func (lastLiveRecordError) Error() string        { return "refusing to remove the last live DNS record" }
+func (lastLiveRecordError) LastLiveRecord() bool { return true }
+
+// ErrLastLiveRecord is returned by GuardedDeleter.DeleteKeepingOne when
+// removing the target record would leave its RRSet with zero live records (C2).
+var ErrLastLiveRecord error = lastLiveRecordError{}
+
+// GuardedDeleter deletes a record only after confirming from the same final
+// provider read that ownership still matches and at least one other live value
+// remains in the RRSet (C2).
+type GuardedDeleter interface {
+	DeleteKeepingOne(ctx context.Context, zone Zone, id string) error
+}
+
 // CapabilityChecker inspects a token's capabilities without writing DNS records
 // (ADR 0099, ADR 0104, ADR 0136).
 type CapabilityChecker interface {
@@ -120,34 +136,68 @@ type Providers struct {
 	pendingCleanup []PendingProbeCleanup
 }
 
+const (
+	maxPendingProbeCleanups = 256
+	probeCleanupTTL         = 24 * time.Hour
+	maxProbeCleanupAttempts = 20
+)
+
 // PendingProbeCleanup is a temporary check TXT record whose cleanup did not
-// finish during Check and is retained for automatic retry (ADR 0136).
+// finish during Check (or whose add outcome was ambiguous) and is retained in a
+// bounded in-memory queue for automatic retry (ADR 0136, C9).
 type PendingProbeCleanup struct {
-	Provider string
-	Zone     Zone
-	ID       string
-	Name     string
-	Value    string
-	RetryAt  time.Time
+	Provider  string
+	Zone      Zone
+	ID        string
+	Name      string
+	Value     string
+	RetryAt   time.Time
+	CreatedAt time.Time
+	Attempts  int
+}
+
+type probeCleanupKey struct {
+	provider string
+	zoneID   string
+	name     string
+	value    string
+}
+
+func probeKeyOf(it PendingProbeCleanup) probeCleanupKey {
+	return probeCleanupKey{
+		provider: it.Provider,
+		zoneID:   it.Zone.ID,
+		name:     strings.ToLower(it.Name),
+		value:    it.Value,
+	}
 }
 
 // QueueProbeCleanups retains any temporary probe records whose immediate cleanup
-// failed so Dockwell retries removing those exact values automatically.
+// failed or whose add outcome was ambiguous so Dockwell retries removing those
+// exact values automatically (C9).
 func (p *Providers) QueueProbeCleanups(provider string, items []PendingProbeCleanup) {
 	if p == nil || len(items) == 0 {
 		return
 	}
+	now := time.Now()
 	p.cleanupMu.Lock()
 	defer p.cleanupMu.Unlock()
 	for i := range items {
 		it := items[i]
 		it.Provider = provider
+		if it.CreatedAt.IsZero() {
+			it.CreatedAt = now
+		}
+		k := probeKeyOf(it)
 		exists := slices.ContainsFunc(p.pendingCleanup, func(cur PendingProbeCleanup) bool {
-			return cur.Provider == it.Provider && cur.Zone.ID == it.Zone.ID && cur.Name == it.Name && cur.Value == it.Value
+			return probeKeyOf(cur) == k
 		})
 		if !exists {
 			p.pendingCleanup = append(p.pendingCleanup, it)
 		}
+	}
+	if len(p.pendingCleanup) > maxPendingProbeCleanups {
+		p.pendingCleanup = append([]PendingProbeCleanup(nil), p.pendingCleanup[len(p.pendingCleanup)-maxPendingProbeCleanups:]...)
 	}
 }
 
@@ -164,7 +214,8 @@ func (p *Providers) PendingProbeCleanups() []PendingProbeCleanup {
 
 // DrainProbeCleanups retries cleaning up any queued temporary probe records for
 // provider whose zone matches one of found, deleting only records matching the
-// exact generated probe value.
+// exact generated probe value. Queue results are merged atomically so items
+// enqueued concurrently while a drain is in flight are never lost (C9).
 func (p *Providers) DrainProbeCleanups(ctx context.Context, provider string, api API, found []Zone) {
 	if p == nil || api == nil {
 		return
@@ -182,11 +233,14 @@ func (p *Providers) DrainProbeCleanups(ctx context.Context, provider string, api
 		return
 	}
 	now := time.Now()
-	var remaining []PendingProbeCleanup
+	type drainResult struct {
+		done    bool
+		retryAt time.Time
+	}
+	results := map[probeCleanupKey]drainResult{}
 	for i := range items {
 		it := items[i]
 		if it.Provider != "" && provider != "" && it.Provider != provider {
-			remaining = append(remaining, it)
 			continue
 		}
 		zone, ok := byID[it.Zone.ID]
@@ -194,27 +248,55 @@ func (p *Providers) DrainProbeCleanups(ctx context.Context, provider string, api
 			zone, ok = byName[it.Zone.Name]
 		}
 		if !ok {
-			remaining = append(remaining, it)
 			continue
 		}
 		if !it.RetryAt.IsZero() && now.Before(it.RetryAt) {
-			remaining = append(remaining, it)
 			continue
 		}
+		k := probeKeyOf(it)
 		cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := deleteProbeValue(cleanupCtx, api, zone, it.ID, it.Name, it.Value)
 		cancel()
-		if err != nil {
-			var apiErr *APIError
-			if errors.As(err, &apiErr) && apiErr.RateLimited() && !apiErr.ResetAt.IsZero() {
-				it.RetryAt = apiErr.ResetAt
-			}
-			remaining = append(remaining, it)
+		if err == nil {
+			results[k] = drainResult{done: true}
+			continue
 		}
+		var nextRetry time.Time
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.RateLimited() && !apiErr.ResetAt.IsZero() {
+			nextRetry = apiErr.ResetAt
+		} else {
+			nextRetry = now.Add(min(time.Duration(it.Attempts+1)*15*time.Second, 5*time.Minute))
+		}
+		results[k] = drainResult{done: false, retryAt: nextRetry}
+	}
+	if len(results) == 0 {
+		return
 	}
 	p.cleanupMu.Lock()
-	p.pendingCleanup = remaining
-	p.cleanupMu.Unlock()
+	defer p.cleanupMu.Unlock()
+	next := make([]PendingProbeCleanup, 0, len(p.pendingCleanup))
+	for i := range p.pendingCleanup {
+		cur := p.pendingCleanup[i]
+		if !cur.CreatedAt.IsZero() && now.Sub(cur.CreatedAt) > probeCleanupTTL {
+			continue
+		}
+		res, attempted := results[probeKeyOf(cur)]
+		if !attempted {
+			next = append(next, cur)
+			continue
+		}
+		if res.done {
+			continue
+		}
+		cur.Attempts++
+		if cur.Attempts >= maxProbeCleanupAttempts {
+			continue
+		}
+		cur.RetryAt = res.retryAt
+		next = append(next, cur)
+	}
+	p.pendingCleanup = next
 }
 
 // New reads providers from db, opened with keeper.
@@ -546,6 +628,11 @@ func writeAndDelete(ctx context.Context, api API, zone Zone) (ok bool, detail st
 				pending = pendingProbe(zone, "", name, value, left)
 				return false, words(err) + ". Dockwell couldn't finish removing the temporary check record (" + name + ") yet and will retry automatically; check again shortly", false, pending
 			}
+			// Even when the immediate cleanup read saw nothing, an ambiguous add
+			// (timeout, transport drop, or 5xx) can settle asynchronously at the
+			// provider; retain the exact probe intent for background retry (C9).
+			pending = pendingProbe(zone, "", name, value, err)
+			return false, writeDeniedHint(api, err), false, pending
 		}
 		var apiErr *APIError
 		denied := errors.As(err, &apiErr) && apiErr.Denied()

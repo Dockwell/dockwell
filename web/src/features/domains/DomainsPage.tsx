@@ -8,6 +8,7 @@ import {
   type Domain,
   type DomainRoute,
   DomainService,
+  RouteWay,
   type ServiceInfo,
   type TrafficPath,
   type WebsiteInfo,
@@ -412,20 +413,45 @@ export function DomainsPage({
               ...may(DomainService.method.planFleetDomain, { environment: scope }).off,
               onSelect: () => {
                 const on = !row.domain.fleet;
-                if (on && row.domain.published.length === 0) {
-                  const tied = tiedFleetProviders(providers, row.domain.name);
-                  if (tied.length > 1) {
-                    setFleetProviderPick({ domain: row.domain.name, providers: tied });
+                const openPlan = (dnsProvider?: string) =>
+                  sheet.open({
+                    kind: "plan",
+                    make: () =>
+                      domainClient.planFleetDomain({
+                        domain: row.domain.name,
+                        fleet: on,
+                        ...(dnsProvider ? { dnsProvider } : {}),
+                      }),
+                    planningLabel: on
+                      ? t`Planning ${row.domain.name} on every server`
+                      : t`Planning ${row.domain.name} on one server`,
+                  });
+                const routePublish = row.route.publish;
+                const fixedIntent =
+                  row.domain.published.length > 0 ||
+                  Boolean(routePublish?.provider) ||
+                  routePublish?.way === RouteWay.FRONT;
+                if (on && !fixedIntent) {
+                  const projectId = places.place(scope)?.scope ?? "";
+                  const openWithCandidates = (list: readonly DnsProviderInfo[]) => {
+                    const tied = tiedFleetProviders(list, row.domain.name, projectId || undefined);
+                    if (tied.length > 1) {
+                      setFleetProviderPick({ domain: row.domain.name, providers: tied });
+                      return;
+                    }
+                    openPlan();
+                  };
+                  if (projectId) {
+                    void domainClient
+                      .listDnsProviders({ projectId })
+                      .then((res) => openWithCandidates(res.providers))
+                      .catch(() => openWithCandidates(providers));
                     return;
                   }
+                  openWithCandidates(providers);
+                  return;
                 }
-                sheet.open({
-                  kind: "plan",
-                  make: () => domainClient.planFleetDomain({ domain: row.domain.name, fleet: on }),
-                  planningLabel: on
-                    ? t`Planning ${row.domain.name} on every server`
-                    : t`Planning ${row.domain.name} on one server`,
-                });
+                openPlan();
               },
             },
           ]
@@ -1251,7 +1277,14 @@ function DomainsTable({
             ? (() => {
                 const path = fleetPaths.paths.get(row.domain.name);
                 if (path) {
-                  return <FleetServingRow path={path} environmentId={row.domain.environmentId} onTraffic={onTraffic} />;
+                  return (
+                    <FleetServingRow
+                      path={path}
+                      environmentId={row.domain.environmentId}
+                      routePublish={row.route.publish}
+                      onTraffic={onTraffic}
+                    />
+                  );
                 }
                 return fleetPaths.isError ? (
                   <div className="domains-fleet">
@@ -1502,7 +1535,12 @@ function PhoneRow({
       <Unserved row={row} />
       {read === "read" ? (
         fleetPath ? (
-          <FleetServingRow path={fleetPath} environmentId={row.domain.environmentId} onTraffic={onTraffic} />
+          <FleetServingRow
+            path={fleetPath}
+            environmentId={row.domain.environmentId}
+            routePublish={row.route.publish}
+            onTraffic={onTraffic}
+          />
         ) : fleetPathsError && onRetryFleetPaths ? (
           <div className="domains-fleet">
             <FleetServingError isFetching={fleetPathsFetching} onRetry={onRetryFleetPaths} />

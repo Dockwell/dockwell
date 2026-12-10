@@ -129,6 +129,14 @@ func TestAnAdminConnectsHetznerDNSAndReusesCloudToken(t *testing.T) {
 	}
 	applyReviewed(cloudPlan.Msg.GetChange())
 
+	// C11: Plan a read-only Hetzner Cloud token rotation BEFORE any linked DNS
+	// provider exists. Planning succeeds now, but after Hetzner DNS links to the
+	// Cloud project, applying this stale rotation plan MUST fail revalidation.
+	staleRot, err := c.PlanHetznerProject(t.Context(), connect.NewRequest(&dockwellv1.PlanHetznerProjectRequest{ApiToken: hetznerROToken}))
+	if err != nil {
+		t.Fatalf("PlanHetznerProject before DNS link: %v", err)
+	}
+
 	reusedCheck, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
 		Provider: "hetzner", UseCloudProject: true, Zones: []string{"example.com"},
 	}))
@@ -147,6 +155,23 @@ func TestAnAdminConnectsHetznerDNSAndReusesCloudToken(t *testing.T) {
 		if strings.Contains(text, hetznerDNSToken) {
 			t.Errorf("change leaked Hetzner token: %s", text)
 		}
+	}
+
+	// Applying the stale read-only rotation plan after linking Hetzner DNS must
+	// fail commit revalidation and leave the writable Cloud token active (C11).
+	staleCh := staleRot.Msg.GetChange()
+	staleFP := staleCh.GetPlan().GetFingerprint()
+	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+		Id: staleCh.GetId(), Fingerprint: staleFP,
+		Proof: stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, staleCh.GetId()+":"+staleFP),
+	})); err == nil {
+		t.Fatalf("expected stale read-only Cloud rotation plan to be refused at apply after linking Hetzner DNS")
+	}
+	stillWrites, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Name: "hetzner", Zones: []string{"example.com"},
+	}))
+	if err != nil || stillWrites.Msg.GetState() != dockwellv1.DnsProviderState_DNS_PROVIDER_STATE_WRITES {
+		t.Fatalf("Hetzner DNS after refused stale rotation = %+v, %v; want WRITES", stillWrites, err)
 	}
 
 	// ListDnsProviders reports provider="hetzner" and use_cloud_project=true without leaking the token.
@@ -329,8 +354,9 @@ func TestPlanFleetDomainAutoPickTieAndProviderCutover(t *testing.T) {
 		t.Fatalf("apply cloudflare route = %v (%s)", got.GetState(), got.GetError())
 	}
 
-	// H5: Now call PlanFleetDomain on the ALREADY-PUBLISHED route with dns_provider="hetzner".
-	// It MUST cut over to Hetzner (create Hetzner step + delete old Cloudflare step), never silently keep Cloudflare!
+	// H5 + C1: Now call PlanFleetDomain on the ALREADY-PUBLISHED route with dns_provider="hetzner".
+	// It MUST cut over to Hetzner make-before-break: plan creating the Hetzner fleet record
+	// while keeping the live Cloudflare record until Hetzner is confirmed live.
 	hzCutover, err := dom.PlanFleetDomain(adminCtx, connect.NewRequest(&dockwellv1.PlanFleetDomainRequest{
 		Domain: "fleet.example.com", Fleet: true, DnsProvider: "hetzner",
 	}))
@@ -346,7 +372,13 @@ func TestPlanFleetDomainAutoPickTieAndProviderCutover(t *testing.T) {
 			deletesCF = true
 		}
 	}
-	if !createsHZ || !deletesCF {
-		t.Fatalf("PlanFleetDomain cutover steps = %+v, want create on hetzner + delete on cloudflare", providerSteps(hzCutover.Msg.GetChange()))
+	if !createsHZ || deletesCF {
+		t.Fatalf("PlanFleetDomain cutover steps = %+v, want create on hetzner and NO eager delete on cloudflare (C1 make-before-break)", providerSteps(hzCutover.Msg.GetChange()))
+	}
+	// Make-before-break: the live Cloudflare record remains published until the
+	// fleet keeper publishes and confirms Hetzner live (exercised end-to-end in
+	// internal/control/publish TestLiveFleetProviderCutoverIsMakeBeforeBreakWithResumableCleanupAndBackupRestore).
+	if cfRecs := s.cf.Records("example.com"); len(cfRecs) == 0 {
+		t.Fatalf("Cloudflare live record was eagerly deleted during make-before-break cutover!")
 	}
 }

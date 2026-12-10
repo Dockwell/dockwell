@@ -104,7 +104,7 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		if s.Mode == letGoRule {
 			return p.letGoOfRecord(ctx, s)
 		}
-		return p.deleteRecord(ctx, s)
+		return p.deleteRecord(ctx, changeID, route.ID, s)
 	case resource.ProviderReplaceRecord:
 		return p.replaceRecord(ctx, changeID, route, s)
 	case resource.ProviderTakeOnRecord:
@@ -278,7 +278,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 			return err
 		}
 		for i := range kept {
-			if strings.EqualFold(kept[i].Name, got.Name) && kept[i].Provider == s.Provider && kept[i].ZoneID == t.zone.ID {
+			if strings.EqualFold(kept[i].Name, got.Name) && p.sameRecordScope(ctx, kept[i], t) {
 				if err := carry(kept[i], true); err != nil {
 					return err
 				}
@@ -295,7 +295,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 		// A fleet route has a record of each server at the name, so only one of the
 		// same server's address stands for this one (ADR 0120).
 		for i := range was {
-			if was[i].Provider != s.Provider || was[i].ZoneID != t.zone.ID {
+			if !p.sameRecordScope(ctx, was[i], t) {
 				continue
 			}
 			same := was[i].Type == got.Type || !atNow[was[i].ID]
@@ -317,8 +317,11 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 }
 
 // deleteRecord removes a record Dockwell wrote, only while it reads as written: one
-// changed in Cloudflare since stays, and is let go.
-func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (string, error) {
+// changed at the provider since stays, and is let go. Cloudflare keeps main's
+// behavior (type/content/proxied check without comment comparison, C5); Hetzner
+// also enforces ownership-comment safety and emits ActionLetGo when an operator
+// edited the live comment (C4).
+func (p *Publisher) deleteRecord(ctx context.Context, changeID, routeID string, s resource.ProviderStep) (string, error) {
 	forget := func() error {
 		return p.DB.Update(ctx, func(tx *store.Tx) error {
 			if err := p.keepBackup(ctx, tx, s.Record.ID); err != nil {
@@ -327,7 +330,7 @@ func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (
 			return tx.DeleteCloudflareRecord(ctx, s.Record.ID)
 		})
 	}
-	// A fleet route's record held back or taken out isn't at Cloudflare (ADR 0120).
+	// A fleet route's record held back or taken out isn't at the DNS provider (ADR 0120).
 	var held bool
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
@@ -343,24 +346,31 @@ func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (
 	if err != nil {
 		return "", err
 	}
+	hetzner := t.providerKind == dnsprovider.Hetzner
+	letGoEdited := func() (string, error) {
+		if err := forget(); err != nil {
+			return "", err
+		}
+		p.note(ctx, ActionLetGo, routeID, told{
+			Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: s.Name,
+			Action: int(s.Action), ChangeID: changeID,
+		})
+		return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so Dockwell let go and it stays"}
+	}
 	there, err := t.dns.RecordByID(ctx, t.zone, s.Record.ID)
 	switch {
+	case errors.Is(err, dnsproviders.ErrOwnershipChanged):
+		return letGoEdited()
 	case notFound(err):
 		return "", forget()
 	case err != nil:
 		return "", fmt.Errorf("can't read the DNS record for %s: %w", s.Name, err)
-	case there.Type != s.Record.Type || there.Content != s.Record.Content || there.Proxied != s.Record.Proxied || there.Comment != s.Record.Comment:
-		if err := forget(); err != nil {
-			return "", err
-		}
-		return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so it stays"}
+	case there.Type != s.Record.Type || !sameCanonicalValue(s.Record.Type, there.Content, s.Record.Content) || there.Proxied != s.Record.Proxied || (hetzner && there.Comment != s.Record.Comment):
+		return letGoEdited()
 	}
 	if err := t.dns.Delete(ctx, t.zone, s.Record.ID); err != nil {
 		if errors.Is(err, dnsproviders.ErrOwnershipChanged) {
-			if err := forget(); err != nil {
-				return "", err
-			}
-			return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so it stays"}
+			return letGoEdited()
 		}
 		if !notFound(err) {
 			return "", fmt.Errorf("can't remove the DNS record for %s: %w", s.Name, err)
@@ -371,15 +381,20 @@ func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (
 
 // replaceRecord replaces the record at a name with the step's. Someone else's is kept
 // whole first, so undo writes it back; Dockwell's own, written another way, isn't.
-// When only the TTL or fleet receipt metadata changes on a provider implementing
-// TTLUpdater (such as Hetzner), the TTL is changed in place without deleting the
-// live value or losing the receipt (H3).
+// When the live DNS record already matches (type, content, proxied, and TTL),
+// receipt metadata is updated in place without deleting and recreating the record
+// on any provider (C5). When only TTL changes on a provider implementing
+// TTLUpdater (Hetzner), the TTL is updated in place via change_ttl (H3).
 func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep) (string, error) {
 	t, err := p.zoneOf(ctx, s)
 	if err != nil {
 		return "", err
 	}
+	hetzner := t.providerKind == dnsprovider.Hetzner
 	old, err := t.dns.RecordByID(ctx, t.zone, s.Record.ID)
+	if errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		return "", fmt.Errorf("%s's record was changed in %s, so Dockwell won't replace it without new consent. Plan it again", s.Name, t.displayName)
+	}
 	if notFound(err) {
 		// Gone already, as a step a crash cut short leaves it: what was kept of it stays,
 		// and the write takes it on (createRecord).
@@ -390,13 +405,15 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	}
 	// Dockwell's own only where the store holds this very record for this route, or
 	// its comment is this route's own: another record at the name, of the same type,
-	// is someone else's, and kept (the review's H1).
+	// is someone else's, and kept (the review's H1). Cloudflare keeps main's rule
+	// without requiring comment equality on an already-owned row (C5).
 	var mine bool
 	var existingRow store.CloudflareRecord
 	replaced := ""
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		row, err := tx.CloudflareRecordByID(ctx, old.ID)
-		mine = err == nil && row.RouteID == route.ID && row.Comment == old.Comment || old.Comment == p.Comment(route.ID)
+		rowMatch := err == nil && row.RouteID == route.ID && (!hetzner || row.Comment == old.Comment)
+		mine = rowMatch || old.Comment == p.Comment(route.ID)
 		if mine && err == nil {
 			// Its own record, written another way: what that one replaced, the new one
 			// stands for now.
@@ -409,15 +426,24 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	}
 	want := asRecord(s.Record)
 	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
-	// H3: Change TTL in place without dropping the live value or losing the receipt.
-	if mine && old.Type == want.Type && old.Content == want.Content && old.Proxied == want.Proxied && old.Comment == want.Comment {
+	// C5 & H3: If the live record already matches our desired DNS value and
+	// proxy setting, update receipt metadata in place without deleting/recreating
+	// the live record; if only TTL differs, use TTLUpdater.ChangeTTL in place.
+	if mine && old.Type == want.Type && sameCanonicalValue(want.Type, old.Content, want.Content) && old.Proxied == want.Proxied && (!hetzner || old.Comment == want.Comment) {
+		ttlNeedsChange := !want.Proxied && want.TTL > 0 && old.TTL != want.TTL
+		if !ttlNeedsChange {
+			return "", p.DB.Update(ctx, func(tx *store.Tx) error {
+				return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
+					ID: old.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: old.Name, Type: old.Type, Content: old.Content,
+					Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced,
+					TakenOnAt: existingRow.TakenOnAt, CreatedAt: p.now(), Fleet: fleet, ServerID: s.Record.Server,
+				})
+			})
+		}
 		if ttlUp, ok := t.dns.(dnsproviders.TTLUpdater); ok {
-			got := old
-			if !want.Proxied && want.TTL > 0 && old.TTL != want.TTL {
-				got, err = ttlUp.ChangeTTL(ctx, t.zone, old, want.TTL)
-				if err != nil {
-					return "", fmt.Errorf("can't update the TTL for %s at %s: %w", s.Name, t.displayName, err)
-				}
+			got, err := ttlUp.ChangeTTL(ctx, t.zone, old, want.TTL)
+			if err != nil {
+				return "", fmt.Errorf("can't update the TTL for %s at %s: %w", s.Name, t.displayName, err)
 			}
 			return "", p.DB.Update(ctx, func(tx *store.Tx) error {
 				return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{

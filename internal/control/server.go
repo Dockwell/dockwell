@@ -599,6 +599,7 @@ func New(cfg Config) (*Server, error) {
 			}
 		}
 		cfg.Changes.SetCloudProvider(cloudManager)
+		cfg.Changes.CheckCloudProject(cloudManager.CheckProjectCommit)
 		if cfg.fleetIngress != nil && cfg.publisher != nil {
 			cloudManager.EntryRoutes = &cloudEntryRoutes{
 				db: cfg.Store, secrets: cfg.Secrets, records: cfg.fleetIngress.records,

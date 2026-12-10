@@ -337,17 +337,23 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 	if err != nil {
 		return nil, p.cache.slowOn(t.quotaScope, err, now)
 	}
-	var ours []store.CloudflareRecord
+	var all []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		all, err := tx.CloudflareRecordsInProvider(ctx, t.provider, t.zone.ID)
-		for i := range all {
-			if all[i].Name == name {
-				ours = append(ours, all[i])
-			}
+		var err error
+		if t.providerKind == dnsprovider.Cloudflare {
+			all, err = tx.CloudflareRecordsIn(ctx, t.zone.ID)
+		} else {
+			all, err = tx.CloudflareRecordsInProvider(ctx, t.provider, t.zone.ID)
 		}
 		return err
 	}); err != nil {
 		return nil, err
+	}
+	var ours []store.CloudflareRecord
+	for i := range all {
+		if all[i].Name == name && p.sameRecordScope(ctx, all[i], t) {
+			ours = append(ours, all[i])
+		}
 	}
 	facts, err := p.Server(ctx, a.Server)
 	if err != nil {

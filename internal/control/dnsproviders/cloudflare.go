@@ -61,10 +61,18 @@ type APIError struct {
 	ResetAt time.Time
 }
 
+type ownershipChangedError struct{}
+
+func (ownershipChangedError) Error() string {
+	return "record ownership comment changed at the DNS provider"
+}
+
+func (ownershipChangedError) OwnershipChanged() bool { return true }
+
 // ErrOwnershipChanged is returned when a live record at the provider has the
 // expected address/value under a different ownership comment, so Dockwell
 // refuses to delete it (ADR 0136).
-var ErrOwnershipChanged = errors.New("record ownership comment changed at the DNS provider")
+var ErrOwnershipChanged error = ownershipChangedError{}
 
 func (e *APIError) Error() string {
 	if e.Code != 0 {
