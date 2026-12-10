@@ -1139,6 +1139,9 @@ const (
 	// IngressFreesPorts is the last route that needs a certificate going: the
 	// proxy keeps running, and frees the ports only that needed.
 	IngressFreesPorts
+	// IngressRestoresSignIn reinstalls the policy for a managed route whose
+	// agent lost it. It does not change the route in the proxy.
+	IngressRestoresSignIn
 )
 
 // IngressEffect is what a step does to a server's ingress.

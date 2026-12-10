@@ -60,6 +60,9 @@ func Serve(ln net.Listener, h http.Handler, wait time.Duration, logger *slog.Log
 }
 
 const (
+	// Between requests, free idle sockets before new requests exhaust the proxy's
+	// two-second response-header timeout waiting for a slot.
+	idleWait = time.Second
 	// maxRequest bounds a request's body, which no ask of the agent's has, and an
 	// answer.
 	maxRequest = 64 << 10
@@ -88,6 +91,10 @@ func serveConn(conn net.Conn, h http.Handler, wait time.Duration, logger *slog.L
 	w := answer{header: make(http.Header, 4)}
 	for {
 		head.N = maxHeader
+		_ = conn.SetReadDeadline(time.Now().Add(min(wait, idleWait)))
+		if _, err := r.Peek(1); err != nil {
+			return
+		}
 		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		if rlSrv != nil {
 			handled, keepOpen := tryServeRateLimitFast(conn, r, bw, head, rlSrv, wait)
@@ -131,9 +138,6 @@ var (
 // or header maps, keeping agent RSS under 40 MB even during concurrent file transfers
 // and a multi-route rate-limit flood (M4).
 func tryServeRateLimitFast(conn net.Conn, r *bufio.Reader, bw *bufio.Writer, head *io.LimitedReader, s *Server, wait time.Duration) (handled, keepOpen bool) {
-	if _, err := r.Peek(1); err != nil {
-		return true, false
-	}
 	peek, _ := r.Peek(r.Buffered())
 	nl := bytes.IndexByte(peek, '\n')
 	if nl < 0 {

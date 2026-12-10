@@ -3172,6 +3172,8 @@ enum IngressChange {
   // It keeps running and frees ports, as the last route that needs a certificate
   // goes, or stops needing one. Its routes that take none go on answering.
   INGRESS_CHANGE_FREES_PORTS = 5;
+  // Restores a route's applied sign-in policy after its agent restarted.
+  INGRESS_CHANGE_RESTORES_SIGN_IN = 6;
 }
 
 // DomainCheck is what DNS says of a domain, as a server sees it.

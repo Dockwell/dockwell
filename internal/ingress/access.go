@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
 )
@@ -173,6 +175,55 @@ type SignIns interface {
 	// PutKey keeps the key a fleet route's cookies are signed with on every server,
 	// in place of one this server made, before Put (ADR 0120).
 	PutKey(id string, key []byte) error
+}
+
+// MissingSignInPolicy reports the empty marker from Observe when all of the
+// route's observable settings still match the applied revision.
+func MissingSignInPolicy(applied, observed *resourcev1.Route) bool {
+	policy := observed.GetAccess().GetSignIn()
+	return applied.GetAccess().GetSignIn() != nil && policy != nil &&
+		proto.Equal(policy, &resourcev1.RouteSignIn{}) && sameRouteWithPolicy(applied, observed, policy)
+}
+
+func sameRouteWithPolicy(applied, observed *resourcev1.Route, policy *resourcev1.RouteSignIn) bool {
+	want := proto.CloneOf(applied)
+	// Observe has no copy of the control plane's publication, certificate proof
+	// or fleet placement policy. It reads the two key fingerprints instead of
+	// the keys themselves.
+	want.Publish, want.Unwatched, want.Proof = nil, false, ""
+	if f := want.GetFleet(); f != nil {
+		f.SignInKey, f.AddressSlot, f.Awaiting = "", 0, nil
+	}
+	if cert := want.GetCustomCert(); cert != nil {
+		cert.KeyPem = ""
+	}
+	want.Access.SignIn = policy
+	return proto.Equal(want, observed)
+}
+
+// restoreSignIn rechecks the installed route under the ingress lock. It never
+// rewrites Caddy or an existing, different verifier.
+func (m *Manager) restoreSignIn(ctx context.Context, ref resource.Ref, spec *resourcev1.Route) error {
+	observed, err := m.observe(ctx, ref)
+	if err != nil {
+		return err
+	}
+	missing := MissingSignInPolicy(spec, observed)
+	signIn := spec.GetAccess().GetSignIn()
+	if !missing && (signIn == nil || !sameRouteWithPolicy(spec, observed, signIn)) {
+		return fmt.Errorf("the route %s changed before its sign-in policy could be restored", ref.Name)
+	}
+	dial, err := m.signInDial()
+	if err != nil {
+		return err
+	}
+	if err := m.verify(ctx, ref, dial); err != nil {
+		return err
+	}
+	if !missing {
+		return nil // The earlier attempt already installed it.
+	}
+	return m.keepSignIn(ref, spec)
 }
 
 // SignInAsker is a proxy that can ask an agent whether a visitor has signed in.

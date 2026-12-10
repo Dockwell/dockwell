@@ -225,6 +225,8 @@ type Engine struct {
 	// fills holds, for each server, a *sync.Mutex its fills take turns on, so
 	// one never reads what an agent holds while another is changing it.
 	fills sync.Map
+	// signInRepairs keeps one worker and its retry times for each server.
+	signInRepairs sync.Map
 	// mu makes commits take turns: checking again that nothing moved since
 	// the plan, and committing the revisions, happen together. Planning
 	// asks agents, so it happens outside mu, and so do the steps: a slow
@@ -773,7 +775,8 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
-	UpdateSchedule *dockwellv1.UpdateScheduleReview `json:",omitempty"`
+	SignInRepairServer string                           `json:",omitempty"`
+	UpdateSchedule     *dockwellv1.UpdateScheduleReview `json:",omitempty"`
 	// MeshPathsOnly identifies path changes covered by existing endpoint approval.
 	MeshPathsOnly bool `json:",omitempty"`
 	// FleetIngress is "on" for a route that serves from every server and didn't, new
@@ -1055,6 +1058,7 @@ func (p *Plan) Destructive() bool {
 
 // item is one edit with what it starts from.
 type item struct {
+	signInRepairServer string
 	replicaRetired     string
 	replicaCarried     bool
 	replicaDeferred    string
@@ -1265,6 +1269,9 @@ func (it item) changes() bool {
 // targets are the servers applying the item takes steps on: where it is
 // and where it goes, less the servers that were removed.
 func (it item) targets() []string {
+	if it.signInRepairServer != "" {
+		return []string{it.signInRepairServer}
+	}
 	if it.replicaCarried {
 		return nil
 	}
@@ -2241,9 +2248,13 @@ func (e *Engine) changeItems(ctx context.Context, tx *store.Tx, changeID string,
 	out := make([]store.ChangeItem, len(items))
 	for i := range items {
 		it := &items[i]
-		spec, err := e.stored(ctx, tx, it, store.InChange(it.id, string(it.ref.Kind), changeID, i))
-		if err != nil {
-			return nil, err
+		var spec []byte
+		if it.signInRepairServer == "" {
+			var err error
+			spec, err = e.stored(ctx, tx, it, store.InChange(it.id, string(it.ref.Kind), changeID, i))
+			if err != nil {
+				return nil, err
+			}
 		}
 		out[i] = store.ChangeItem{
 			ResourceID: it.id, Kind: string(it.ref.Kind), Scope: it.ref.Scope, Name: it.ref.Name, BaseRevision: it.base, Spec: spec,
@@ -3489,6 +3500,9 @@ func itOrThem(n int) string {
 // planned from its server's last known desired state, like an offline
 // one, and its steps wait for Resume to plan them against the server.
 func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollback bool, with planWith) (*Plan, error) {
+	if len(items) == 1 && items[0].signInRepairServer != "" {
+		return e.planSignInRepair(ctx, changeID, &items[0])
+	}
 	markReplicaRetired(items)
 	carryFleetMoveAccounts(items, with.fleetMove, with.reverts != "")
 	if err := validateLossPlacement(with.loss, items); err != nil {
@@ -4742,7 +4756,8 @@ func (it item) resourcePlan(steps []resource.Action) ResourcePlan {
 		diff = resource.DiffRotating
 	}
 	rp := ResourcePlan{
-		ID: it.id, Ref: it.ref, Base: it.base, Changes: diff(it.current, it.spec),
+		SignInRepairServer: it.signInRepairServer,
+		ID:                 it.id, Ref: it.ref, Base: it.base, Changes: diff(it.current, it.spec),
 		DockerLoggingTarget: it.dockerLoggingTarget,
 		Servers:             slices.Clone(it.servers), Previous: slices.Clone(it.placed), Restart: it.restart != "", RestartTarget: it.restartTarget, Restore: it.restore, Backups: it.backups, Move: it.move,
 		BackupOne: it.backupOne, BackupAlso: it.backupAlso, AlsoFor: it.alsoFor,
@@ -7039,6 +7054,9 @@ func (e *Engine) deployedImage(ctx context.Context, changeID string, it *item, s
 		if err := writeProgress(ctx, tx, changeID, progress); err != nil {
 			return err
 		}
+		if it.signInRepairServer != "" {
+			return nil // Repairing the verifier does not deploy the route.
+		}
 		switch {
 		case failed != nil && it.noRevision():
 			// A restart that failed leaves the revision where it was: it isn't
@@ -7186,6 +7204,16 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				if it.encoded, err = resource.Encode(it.current); err != nil {
 					return err
 				}
+			}
+			if repair := signInRepairIn(planned, ref); repair != nil {
+				// The plan references the already-applied revision. With no spec
+				// to replay, an older control plane skips the item on resume.
+				server := repair.SignInRepairServer
+				if it.id == ci.ResourceID && it.base == ci.BaseRevision && slices.Contains(it.placed, server) && !slices.Contains(it.gone, server) {
+					it.servers, it.signInRepairServer = it.placed, server
+					items = append(items, it)
+				}
+				continue
 			}
 			asked, err := e.open(ctx, tx, store.InChange(cmp.Or(ci.ResourceID, it.id), ci.Kind, c.ID, i), ci.Spec)
 			if err != nil {
@@ -7524,6 +7552,9 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 	for i := range c.Items {
 		ci := &c.Items[i]
 		ref := resource.Ref{Kind: resource.Kind(ci.Kind), Scope: ci.Scope, Name: ci.Name}
+		if signInRepairIn(asked, ref) != nil {
+			return nil, fault.New(ErrInvalid, "Dockwell applies sign-in repairs automatically")
+		}
 		it, err := e.load(ctx, tx, ref)
 		if err != nil {
 			return nil, err
@@ -7662,7 +7693,7 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	}
 	// The daemon worker restores the reviewed file and activation itself. A
 	// fresh automatic revision would activate Docker without review or passkey.
-	if IsRollback(c) || at.Kind == "docker.daemon" || errors.Is(cause, ErrCloudCleanup) ||
+	if IsRollback(c) || at.Kind == "docker.daemon" || signInRepairIn(asked, at) != nil || errors.Is(cause, ErrCloudCleanup) ||
 		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
 		return ferr

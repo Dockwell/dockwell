@@ -31,8 +31,11 @@ type Keep struct {
 	// Dir holds the routes' cookie keys.
 	Dir string
 
-	mu     sync.Mutex
-	routes map[string]kept
+	// policyWrites serializes key and fingerprint changes without making
+	// visitor checks wait for disk I/O.
+	policyWrites sync.Mutex
+	mu           sync.Mutex
+	routes       map[string]kept
 	// setups are held routes' setup links (ADR 0105), by the same IDs.
 	setups map[string]keptSetup
 	// used are setup links' keys used already, by hash, where there's no Dir.
@@ -72,8 +75,8 @@ type kept struct {
 
 // Put keeps a route's sign-in, at its domain and path.
 func (k *Keep) Put(id, domain, path string, s *resourcev1.RouteSignIn) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	k.policyWrites.Lock()
+	defer k.policyWrites.Unlock()
 	raw, err := k.key(id)
 	if err != nil {
 		return err
@@ -96,8 +99,8 @@ func (k *Keep) Put(id, domain, path string, s *resourcev1.RouteSignIn) error {
 // installed it. A change that failed after updating sign-in can leave an older
 // record in desired state. It must never restore the older policy.
 func (k *Keep) Restore(id, domain, path string, s *resourcev1.RouteSignIn) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	k.policyWrites.Lock()
+	defer k.policyWrites.Unlock()
 	if k.Dir == "" {
 		return errors.New("this agent has nowhere to keep a route's sign-in policy fingerprint")
 	}
@@ -124,10 +127,13 @@ func (k *Keep) Restore(id, domain, path string, s *resourcev1.RouteSignIn) error
 }
 
 func (k *Keep) keep(r Route, s *resourcev1.RouteSignIn) {
+	spec := proto.CloneOf(s)
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.routes == nil {
 		k.routes = map[string]kept{}
 	}
-	k.routes[r.ID] = kept{spec: proto.CloneOf(s), route: r}
+	k.routes[r.ID] = kept{spec: spec, route: r}
 }
 
 func routePolicy(id, domain, path string, s *resourcev1.RouteSignIn, raw []byte) (Route, []byte, error) {
@@ -163,8 +169,8 @@ func routePolicy(id, domain, path string, s *resourcev1.RouteSignIn, raw []byte)
 // Drop forgets a route's sign-in. Its key stays, so the route signing people in
 // here again keeps who had signed in, until its generation says otherwise.
 func (k *Keep) Drop(id string) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	k.policyWrites.Lock()
+	defer k.policyWrites.Unlock()
 	if k.Dir != "" {
 		if err := os.Remove(k.policyPath(id)); err == nil {
 			if err := syncDirectory(k.Dir); err != nil {
@@ -174,7 +180,9 @@ func (k *Keep) Drop(id string) error {
 			return err
 		}
 	}
+	k.mu.Lock()
 	delete(k.routes, id)
+	k.mu.Unlock()
 	return nil
 }
 
@@ -207,8 +215,8 @@ func (k *Keep) PutKey(id string, key []byte) error {
 	if k.Dir == "" {
 		return errors.New("this agent has nowhere to keep a route's cookie key")
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	k.policyWrites.Lock()
+	defer k.policyWrites.Unlock()
 	if had, err := k.key(id); err == nil && hmac.Equal(had, key) {
 		return nil
 	}

@@ -370,11 +370,12 @@ func fromRollout(r *dockwellv1.RolloutPlan) *resource.RolloutPlan {
 }
 
 var ingressChanges = map[resource.IngressChange]dockwellv1.IngressChange{
-	resource.IngressStarts:     dockwellv1.IngressChange_INGRESS_CHANGE_STARTS,
-	resource.IngressStops:      dockwellv1.IngressChange_INGRESS_CHANGE_STOPS,
-	resource.IngressRestarts:   dockwellv1.IngressChange_INGRESS_CHANGE_RESTARTS,
-	resource.IngressTakesPorts: dockwellv1.IngressChange_INGRESS_CHANGE_TAKES_PORTS,
-	resource.IngressFreesPorts: dockwellv1.IngressChange_INGRESS_CHANGE_FREES_PORTS,
+	resource.IngressStarts:         dockwellv1.IngressChange_INGRESS_CHANGE_STARTS,
+	resource.IngressStops:          dockwellv1.IngressChange_INGRESS_CHANGE_STOPS,
+	resource.IngressRestarts:       dockwellv1.IngressChange_INGRESS_CHANGE_RESTARTS,
+	resource.IngressTakesPorts:     dockwellv1.IngressChange_INGRESS_CHANGE_TAKES_PORTS,
+	resource.IngressFreesPorts:     dockwellv1.IngressChange_INGRESS_CHANGE_FREES_PORTS,
+	resource.IngressRestoresSignIn: dockwellv1.IngressChange_INGRESS_CHANGE_RESTORES_SIGN_IN,
 }
 
 var routeReaches = map[resource.RouteReach]dockwellv1.RouteReach{

@@ -552,7 +552,7 @@ type sessionPeer struct {
 func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agentv1.ConnectResponse) error, peers ...sessionPeer) *Session {
 	s := &Session{
 		agents: a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), downloadsBackups: hello.GetDownloadsBackups(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), takesOverUFW: hello.GetTakesOverUfw(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), movesFleetRangeNetworks: hello.GetMovesFleetRangeNetworks(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), portPaths: hello.GetPortPaths(), sameEnvironmentPortChecks: hello.GetSameEnvironmentPortChecks(), cacheSessionRevocation: hello.GetCacheSessionRevocation(), fleetCacheCheck: hello.GetFleetCacheCheck(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
-		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
+		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), fleetAddress: hello.GetFleetAddress(), fleetAddressProblem: hello.GetFleetAddressProblem(), fleetAddressReason: hello.GetFleetAddressReason(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
 		kicked: make(chan struct{}),
@@ -709,7 +709,8 @@ type Session struct {
 	keepsRoutesPrivate bool
 	// signsIn says the agent answers its proxy of who signed in to a route with a
 	// provider (ADR 0087).
-	signsIn bool
+	signsIn             bool
+	restoresRouteSignIn bool
 	// ownSettings says the agent sets what a container asks of itself, and
 	// writesFiles that it writes the files a container mounts, and ownsVolumes that
 	// it gives a volume's empty folder its owner (ADR 0085).
@@ -1719,6 +1720,9 @@ func (s *Session) Plan(ctx context.Context, desired []resource.Desired) ([]resou
 // that stream, can open. A step sent again on the agent's next stream, as
 // when it moves to a renewed certificate, is sealed again for that one.
 func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
+	if step.Ingress != nil && step.Ingress.Change == resource.IngressRestoresSignIn && !s.restoresRouteSignIn {
+		return fault.New(ErrOlderAgent, "update the agent before restoring the route's sign-in policy")
+	}
 	svc, _ := desired.(*resourcev1.Service)
 	distributed := svc.GetBuild().GetDistributed()
 	if distributed && !s.fleetImages {
@@ -2208,6 +2212,9 @@ func (s *Session) checkTakenWrites(ref resource.Ref, adopts string, spec proto.M
 	}
 	return fmt.Errorf("the agent on %s can't keep a taken-on container's values by name, and taking %s on names one. Update the agent on %s", s.name, ref.Name, s.name)
 }
+
+// RestoresRouteSignIn reports whether the agent supports the verifier-only step.
+func (s *Session) RestoresRouteSignIn() bool { return s.restoresRouteSignIn }
 
 // CheckRead refuses to read back a route that answers with a redirect from an agent
 // that doesn't serve them, as it would read the redirect's handlers as a hand edit,

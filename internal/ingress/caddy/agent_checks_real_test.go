@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,7 +45,13 @@ func TestSignedInRequestWaitsForAgentOnRealCaddy(t *testing.T) {
 	cookie := map[string]string{"Cookie": name + "=" + value}
 
 	path := SignInSocket(c.Dir)
-	stop, err := startAgentCheckSocket(path, &signin.Server{Routes: keep.Route})
+	// The previous agent ignores the session-check header and still serves
+	// this config using the existing forward-auth exchange.
+	previous := &signin.Server{Routes: keep.Route}
+	stop, err := startAgentCheckSocket(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del(signin.SessionCheckHeader)
+		previous.ServeHTTP(w, r)
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,8 +90,8 @@ func TestSignedInRequestWaitsForAgentOnRealCaddy(t *testing.T) {
 	if got := visit(t, browser, http.MethodGet, addr, cookie); got.status != http.StatusBadGateway {
 		t.Fatalf("with the agent down: %d, want 502", got.status)
 	}
-	if duration := time.Since(start); duration < 7*time.Second || duration > 9*time.Second {
-		t.Errorf("the unavailable socket took %v, want about 7 s", duration)
+	if duration := time.Since(start); duration < 10*time.Second || duration > 12*time.Second {
+		t.Errorf("the unavailable socket took %v, want about 10 s", duration)
 	}
 	start = time.Now()
 	if got := visit(t, browser, http.MethodGet, "https://"+domain+signin.Prefix+"out", cookie); got.status != http.StatusBadGateway {
@@ -147,7 +154,80 @@ func TestRateLimitedRequestWaitsForAgentOnRealCaddy(t *testing.T) {
 	hit(http.StatusTooManyRequests)
 }
 
-func startAgentCheckSocket(path string, server *signin.Server) (func(), error) {
+func TestProtectedRoutesShareTheAgentSocketOnRealCaddy(t *testing.T) {
+	c, up := startReal(t)
+	var routes []ingress.Route
+	for i := range 40 {
+		routes = append(routes, ingress.Route{
+			ID: fmt.Sprintf("dockwell.shop.limit%d", i), Domain: fmt.Sprintf("limit%d.example.com", i),
+			Upstreams: []string{up}, Plain: true, PlainForAnyone: true,
+			RateLimit: &ingress.RateLimit{RequestsPerMinute: 60, Dial: c.SignInDial()},
+		})
+	}
+	if err := c.PutRoutes(t.Context(), routes); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := startAgentCheckSocket(SignInSocket(c.Dir), &signin.Server{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	client := &http.Client{Timeout: 2 * time.Second}
+	for _, r := range routes {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", c.HTTPPort), http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = r.Domain
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", r.Domain, err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s got %d, want 200", r.Domain, res.StatusCode)
+		}
+	}
+}
+
+func TestCaddyDoesNotReplayAnAgentCheckItAlreadySent(t *testing.T) {
+	c, up := startReal(t)
+	r := ingress.Route{
+		ID: "dockwell.shop.limit", Domain: "limit.example.com", Upstreams: []string{up},
+		Plain: true, PlainForAnyone: true, RateLimit: &ingress.RateLimit{RequestsPerMinute: 60, Dial: c.SignInDial()},
+	}
+	if err := c.PutRoute(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	var asks atomic.Int32
+	stop, err := startAgentCheckSocket(SignInSocket(c.Dir), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asks.Add(1) == 1 {
+			panic("the agent ended the connection after receiving the check")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", c.HTTPPort), http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = r.Domain
+	client := &http.Client{Timeout: 12 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway || asks.Load() != 1 {
+		t.Fatalf("status %d after %d checks, want 502 from one check", res.StatusCode, asks.Load())
+	}
+}
+
+func startAgentCheckSocket(path string, server http.Handler) (func(), error) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		return nil, err

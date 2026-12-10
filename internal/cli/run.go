@@ -763,7 +763,7 @@ func restoreSignIn(ctx context.Context, logger *slog.Logger, keep *signin.Keep, 
 			err = keep.Restore(ingress.RouteID(ref), spec.GetDomain(), spec.GetPath(), policy)
 		}
 		if err != nil {
-			logger.WarnContext(ctx, "can't restore a route's sign-in policy, so its visitor sign-in stays closed. Apply the route again",
+			logger.WarnContext(ctx, "can't restore a route's sign-in policy from disk. Visitor sign-in stays closed until the control plane can restore it",
 				slog.String("route", ref.String()), slog.String("error", err.Error()))
 		}
 	}

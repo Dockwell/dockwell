@@ -569,6 +569,9 @@ message Hello {
   // Caddy's forward_auth asks it before each request (ADR 0087). The control plane
   // plans no route with sign_in on an agent that doesn't say so.
   bool signs_in = 111;
+  // True when the agent can restore a route's lost sign-in verifier without
+  // changing its proxy configuration.
+  bool restores_route_sign_in = 112;
   // True when the agent reads what 1Panel keeps on the server (ReadOnePanelCall).
   // The importer takes 180 to 189 in agent messages.
   bool reads_onepanel = 180;

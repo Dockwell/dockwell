@@ -248,7 +248,7 @@ func TestSigningInGoesThroughTheAgentOnRealCaddy(t *testing.T) {
 		t.Fatalf("%s never answered: %v", domain, err)
 	}
 
-	got := visit(t, b, http.MethodGet, home, nil)
+	got := visit(t, b, http.MethodGet, home, map[string]string{signin.SessionCheckHeader: "1"})
 	toProvider := got.to
 	if got.status != http.StatusFound || toProvider == nil || !strings.HasPrefix(toProvider.String(), p.srv.URL+"/authorize?") {
 		t.Fatalf("a navigation gets %d to %v, want a redirect to the provider", got.status, toProvider)

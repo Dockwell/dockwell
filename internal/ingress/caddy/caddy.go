@@ -480,6 +480,7 @@ type transport struct {
 type keepAlive struct {
 	Enabled         *bool  `json:"enabled,omitempty"`
 	IdleConnTimeout string `json:"idle_timeout,omitempty"`
+	MaxIdlePerHost  int    `json:"max_idle_conns_per_host,omitempty"`
 }
 
 // upstreamIdle is how long Caddy keeps a connection to an upstream with no request
@@ -896,7 +897,7 @@ func routeWithAgentRetries(r ingress.Route, retry bool) route {
 		// that came with its key (ADR 0105).
 		first := heldHandler()
 		if r.Setup != "" {
-			first = setupAsk(r)
+			first = setupAsk(r, retry)
 		}
 		handle = append([]handler{first}, handle...)
 	}
@@ -1067,14 +1068,24 @@ const signInClientHeader = "X-Dockwell-Client"
 // the agent. In particular, a rate check may already have spent a token.
 func waitForAgent() *loadBalancing {
 	return &loadBalancing{
-		TryDuration: "7s",
+		TryDuration: "10s",
 		TryInterval: "100ms",
 		RetryMatch:  []methodMatch{{Method: []string{}}},
 	}
 }
 
+func agentTransport() *transport {
+	// The agent closes idle sockets after one second, including old pools.
+	return &transport{Protocol: "http", DialTimeout: "250ms", KeepAlive: &keepAlive{
+		IdleConnTimeout: "750ms",
+		MaxIdlePerHost:  2,
+	}}
+}
+
 func agentCheckTransport() *transport {
-	return &transport{Protocol: "http", DialTimeout: "250ms", ResponseHeaderTimeout: "2s"}
+	t := agentTransport()
+	t.ResponseHeaderTimeout = "2s"
+	return t
 }
 
 // signInCookiesSet takes out what an app's answer sets of Dockwell's sign-in
@@ -1135,6 +1146,7 @@ func signInGate(r ingress.Route, retry bool) handler {
 	// Keep the old wire format when reading legacy configuration. Only the
 	// retrying check may carry the check-only header from Caddy.
 	interactive.Headers.Request.Delete = []string{signin.SessionCheckHeader}
+	interactive.Transport = agentTransport()
 	session := signInAsk(r)
 	session.Headers.Request.Set[signin.SessionCheckHeader] = []string{"1"}
 	session.LoadBalancing = waitForAgent()
@@ -1248,8 +1260,8 @@ func pausedHandler() handler {
 // as forward_auth does: a 2xx answer goes on to the rest of the route, its own access
 // included, and any other goes back to the visitor as it is, the link's page and
 // cookie or "isn't open yet". An agent that doesn't answer is 502, never the app.
-func setupAsk(r ingress.Route) handler {
-	return handler{
+func setupAsk(r ingress.Route, pooled bool) handler {
+	ask := handler{
 		Handler:   "reverse_proxy",
 		Upstreams: []upstream{{Dial: r.Setup}},
 		Rewrite:   &rewrite{Method: http.MethodGet, URI: setupURI(r.ID)},
@@ -1261,6 +1273,10 @@ func setupAsk(r ingress.Route) handler {
 			{Handle: []map[string]any{{"handler": "vars"}}},
 		}}},
 	}
+	if pooled {
+		ask.Transport = agentTransport()
+	}
+	return ask
 }
 
 // setupURI is what a held route's step asks its agent, which names the route.

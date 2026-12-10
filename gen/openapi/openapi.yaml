@@ -30015,6 +30015,7 @@ components:
                         - INGRESS_CHANGE_RESTARTS
                         - INGRESS_CHANGE_TAKES_PORTS
                         - INGRESS_CHANGE_FREES_PORTS
+                        - INGRESS_CHANGE_RESTORES_SIGN_IN
                     type: string
                     description: What happens to the proxy.
                     format: enum

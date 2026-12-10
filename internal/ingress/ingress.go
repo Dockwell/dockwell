@@ -473,6 +473,10 @@ func (m *Manager) Observe(ctx context.Context, ref resource.Ref) (*resourcev1.Ro
 		return nil, err
 	}
 	defer m.mu.unlock()
+	return m.observe(ctx, ref)
+}
+
+func (m *Manager) observe(ctx context.Context, ref resource.Ref) (*resourcev1.Route, error) {
 	routes, err := m.Proxy.Routes(ctx)
 	if err != nil {
 		return nil, err
@@ -550,7 +554,7 @@ func (m *Manager) Observe(ctx context.Context, ref resource.Ref) (*resourcev1.Ro
 			continue
 		case err != nil || !known || inst.Project != docker.Project(ref.Scope):
 			out.Service, out.Port = up, 0
-			return out, nil
+			return out, nil //nolint:nilerr // report an unrecognized upstream as drift
 		case out.Service != "" && (out.Service != inst.Service || out.Port != port):
 			out.Service, out.Port = up, 0
 			return out, nil
@@ -1095,6 +1099,9 @@ func (m *Manager) Apply(ctx context.Context, ref resource.Ref, spec *resourcev1.
 		return err
 	}
 	defer m.mu.unlock()
+	if effect != nil && effect.Change == resource.IngressRestoresSignIn {
+		return m.restoreSignIn(ctx, ref, spec)
+	}
 	if err := m.table.load(m.Dir); err != nil {
 		return err
 	}
@@ -1202,22 +1209,8 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 			return fmt.Errorf("the route %s signs people in: %w", ref.Name, err)
 		}
 		r.SignIn = dial
-		// A fleet route's cookies are signed with the key every server shares, so a
-		// visitor signed in on one is on the others (ADR 0120).
-		if k := spec.GetFleet().GetSignInKey(); k != "" {
-			key, err := base64.StdEncoding.DecodeString(k)
-			if err != nil {
-				return fmt.Errorf("the route %s's sign-in key doesn't read: %w", ref.Name, err)
-			}
-			if err := m.SignIns.PutKey(r.ID, key); err != nil {
-				return fmt.Errorf("can't keep the route %s's sign-in key: %w", ref.Name, err)
-			}
-			if err := m.ownFleetKey(r.ID, spec.GetFleet().GetSignInKeyFingerprint()); err != nil {
-				return err
-			}
-		}
-		if err := m.SignIns.Put(r.ID, spec.GetDomain(), spec.GetPath(), signIn); err != nil {
-			return fmt.Errorf("can't keep how the route %s signs people in: %w", ref.Name, err)
+		if err := m.keepSignIn(ref, spec); err != nil {
+			return err
 		}
 	}
 	// A held route's setup link is the agent's to check, before the proxy asks
@@ -1289,6 +1282,27 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 	}
 	m.ensureKeeper(ctx, true)
 	m.watchNow()
+	return nil
+}
+
+func (m *Manager) keepSignIn(ref resource.Ref, spec *resourcev1.Route) error {
+	id := RouteID(ref)
+	// Fleet routes keep the same cookie key on every ingress (ADR 0120).
+	if k := spec.GetFleet().GetSignInKey(); k != "" {
+		key, err := base64.StdEncoding.DecodeString(k)
+		if err != nil {
+			return fmt.Errorf("the route %s's sign-in key doesn't read: %w", ref.Name, err)
+		}
+		if err := m.SignIns.PutKey(id, key); err != nil {
+			return fmt.Errorf("can't keep the route %s's sign-in key: %w", ref.Name, err)
+		}
+		if err := m.ownFleetKey(id, spec.GetFleet().GetSignInKeyFingerprint()); err != nil {
+			return err
+		}
+	}
+	if err := m.SignIns.Put(id, spec.GetDomain(), spec.GetPath(), spec.GetAccess().GetSignIn()); err != nil {
+		return fmt.Errorf("can't keep how the route %s signs people in: %w", ref.Name, err)
+	}
 	return nil
 }
 
@@ -1483,6 +1497,10 @@ func (m *Manager) Verify(ctx context.Context, ref resource.Ref) error {
 		return err
 	}
 	defer m.mu.unlock()
+	return m.verify(ctx, ref, "")
+}
+
+func (m *Manager) verify(ctx context.Context, ref resource.Ref, signInDial string) error {
 	st, err := m.Proxy.Status(ctx)
 	if err != nil {
 		return err
@@ -1502,6 +1520,10 @@ func (m *Manager) Verify(ctx context.Context, ref resource.Ref) error {
 	}
 	// The first that matches serves, and only that is what was asked for.
 	mine := routes[i]
+	if signInDial != "" && (mine.Edited || mine.SignIn != signInDial ||
+		mine.Setup != "" && mine.Setup != signInDial || mine.RateLimit != nil && mine.RateLimit.Dial != signInDial) {
+		return fmt.Errorf("%s's route %s no longer uses the managed agent checks", m.Proxy.Name(), ref.Name)
+	}
 	if first := slices.IndexFunc(routes, func(r Route) bool { return r.Domain == mine.Domain && r.Path == mine.Path }); first != i {
 		return fmt.Errorf("%s has the route %s, but %s comes ahead of it for %s%s, so that one serves. Remove it through %s's admin API, or edit this route again, which replaces it",
 			m.Proxy.Name(), ref.Name, routes[first].ID, mine.Domain, mine.Path, m.Proxy.Name())

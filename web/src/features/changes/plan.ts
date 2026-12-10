@@ -140,7 +140,12 @@ export function startsStopped(step: PlanStep): boolean {
 export function reloadsProxy(step: PlanStep): boolean {
   if (step.resource?.kind !== "route" || step.action === PlanAction.NONE) return false;
   const change = step.ingress?.change;
-  return change !== IngressChange.STARTS && change !== IngressChange.STOPS && change !== IngressChange.RESTARTS;
+  return (
+    change !== IngressChange.STARTS &&
+    change !== IngressChange.STOPS &&
+    change !== IngressChange.RESTARTS &&
+    change !== IngressChange.RESTORES_SIGN_IN
+  );
 }
 
 /**

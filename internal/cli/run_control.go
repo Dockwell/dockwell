@@ -638,6 +638,27 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	defer local.Close()
 	go resume()
 	var wg sync.WaitGroup
+	restoreSignIns := func(server string) {
+		if err := engine.RestoreRouteSignIns(ctx, server); err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "can't restore route sign-in policies yet. Dockwell tries again shortly",
+				slog.String("server", server), slog.String("error", err.Error()))
+		}
+	}
+	agents.OnConnect(restoreSignIns)
+	wg.Go(func() {
+		tick := time.NewTicker(revision.SignInRepairEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				for _, server := range agents.Connected() {
+					restoreSignIns(server)
+				}
+			}
+		}
+	})
 	var controlErr, agentErr, localErr error
 	wg.Go(func() {
 		controlErr = srv.Run(ctx, ls)

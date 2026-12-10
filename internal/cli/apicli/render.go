@@ -1212,6 +1212,8 @@ func ingressWords(e *dockwellv1.IngressEffect, server string) []string {
 		out = append(out, fmt.Sprintf("This is the first route on %s that takes a certificate, so %s takes ports %s too, and nothing it serves stops.", server, proxy, ports))
 	case dockwellv1.IngressChange_INGRESS_CHANGE_FREES_PORTS:
 		out = append(out, fmt.Sprintf("No route on %s takes a certificate after this, so %s frees ports %s. Its routes that take none go on answering.", server, proxy, ports))
+	case dockwellv1.IngressChange_INGRESS_CHANGE_RESTORES_SIGN_IN:
+		out = append(out, fmt.Sprintf("Restores the route's sign-in policy after the agent on %s restarted.", server))
 	default:
 	}
 	return out

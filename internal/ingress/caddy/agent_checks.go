@@ -43,7 +43,7 @@ func (c *Caddy) refreshAgentChecks(ctx context.Context, config []byte) error {
 
 func upgradeAgentChecks(raw json.RawMessage) (json.RawMessage, bool) {
 	r, ok := readRoute(raw)
-	if !ok || r.Edited || (r.SignIn == "" && r.RateLimit == nil) {
+	if !ok || r.Edited || (r.Setup == "" && r.SignIn == "" && r.RateLimit == nil) {
 		return nil, false
 	}
 	var top map[string]json.RawMessage
