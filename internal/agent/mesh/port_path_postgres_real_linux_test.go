@@ -67,6 +67,7 @@ type dockerLinkDatabase struct {
 	otherSeed, otherRead     string
 	dnsError, denied         string
 	sameEnvironment          bool
+	fleetCacheMove           bool
 	cacheCLI                 string
 }
 
@@ -76,6 +77,19 @@ func TestALinkReachesRedisOnAnotherServerOnRealDocker(t *testing.T) {
 
 func TestALinkReachesValkeyOnAnotherServerOnRealDocker(t *testing.T) {
 	testDatabaseLinkOnRealDocker(t, cacheLinkDatabase("valkey", "VALKEY_PASSWORD", "valkey-cli"), false)
+}
+
+func TestFleetCacheMoveOnRealDocker(t *testing.T) {
+	for _, entry := range []struct{ name, password, cli string }{
+		{"redis", "REDIS_PASSWORD", "redis-cli"},
+		{"valkey", "VALKEY_PASSWORD", "valkey-cli"},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			db := cacheLinkDatabase(entry.name, entry.password, entry.cli)
+			db.sameEnvironment, db.fleetCacheMove = true, true
+			testDatabaseLinkOnRealDocker(t, db, false)
+		})
+	}
 }
 
 func cacheLinkDatabase(entry, input, cli string) dockerLinkDatabase {
@@ -456,6 +470,9 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 		Key: appEnv + "/database", AppServer: "a", AppSubnet: pa.GetSubnet(), AppScope: appEnv, Readers: []string{"blog"},
 		DatabaseServer: "b", DatabaseAddress: dbAddr, Port: dbCase.ports[0], DatabaseScope: dbEnv, DatabaseService: "shared-db", PrivateName: name,
 	}
+	if dbCase.fleetCacheMove {
+		path.Readers = append(path.Readers, "worker")
+	}
 	a.d.PortPaths = []*agentv1.MeshPortPath{path}
 	if !dbCase.sameEnvironment {
 		b.d.PortPaths = []*agentv1.MeshPortPath{proto.CloneOf(path)}
@@ -616,6 +633,18 @@ func testDatabaseLinkOnRealDocker(t *testing.T, dbCase dockerLinkDatabase, lifec
 			time.Sleep(time.Second)
 		}
 	}
+	if dbCase.fleetCacheMove {
+		fixture := fleetCacheDockerFixture{
+			source: b, target: a, sourceNetwork: nb, targetNetwork: na,
+			sourceAddress: dbAddr, targetAddress: nthAddr(netip.MustParsePrefix(pa.GetSubnet()), 10),
+			scope: dbEnv, catalog: catalogSpec, cli: dbCase.cacheCLI, path: path,
+			database: sharedDB, sourceUsers: users, password: password,
+			reader: reader, worker: worker, client: client, privateName: name,
+		}
+		fixture.moveAndUndo(t)
+		return
+	}
+
 	refused := func(container, host string) {
 		cur.Helper()
 		if got, err := signIn(container, host); err == nil {

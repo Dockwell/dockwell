@@ -100,12 +100,13 @@ type StepProgress struct {
 // Progress is how each step of an applying change is going: the plan's
 // steps, server by server, each in the order it runs there.
 type Progress struct {
-	Steps          []StepProgress                      `json:"steps"`
-	FleetTransfers map[string][]resource.BuildTransfer `json:"fleet_transfers,omitempty"`
+	FleetCacheCutover bool                                `json:"fleet_cache_cutover,omitempty"`
+	Steps             []StepProgress                      `json:"steps"`
+	FleetTransfers    map[string][]resource.BuildTransfer `json:"fleet_transfers,omitempty"`
 }
 
 func (p *Progress) clone() Progress {
-	out := Progress{Steps: slices.Clone(p.Steps)}
+	out := Progress{Steps: slices.Clone(p.Steps), FleetCacheCutover: p.FleetCacheCutover}
 	if p.FleetTransfers != nil {
 		out.FleetTransfers = make(map[string][]resource.BuildTransfer, len(p.FleetTransfers))
 		for id, transfers := range p.FleetTransfers {

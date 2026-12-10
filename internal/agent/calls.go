@@ -32,6 +32,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/system"
 	"github.com/dockwell/dockwell/internal/backup"
 	"github.com/dockwell/dockwell/internal/backup/sftpstore"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/delivery"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/ingress"
@@ -45,6 +46,10 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/sshconfig"
 	volumekind "github.com/dockwell/dockwell/internal/resource/volume"
 )
+
+type fleetCacheChecker interface {
+	CheckFleetCache(context.Context, *agentv1.CheckFleetCacheCall, string) error
+}
 
 // errNoFiles answers a call for a server's files on an agent set up without them.
 var errNoFiles = errors.New("this agent doesn't read files")
@@ -700,6 +705,11 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		if ref.Kind == sshconfig.Kind {
 			defer c.cfg.fail2ban.forget()
 		}
+		if apply := call.GetApply(); len(apply.GetFleetCacheLinkNetworks()) != 0 || len(apply.GetFleetCacheUsers()) != 0 {
+			ctx = resource.WithFleetCacheStage(ctx, resource.FleetCacheStage{
+				LinkNetworks: apply.GetFleetCacheLinkNetworks(), Users: apply.GetFleetCacheUsers(),
+			})
+		}
 		step.PlannedLeads = call.GetApply().GetPlannedLeads()
 		// A restore into a new database reads its backup from the volume the call
 		// names (ADR 0106), a staged dump import carries its import source through ctx,
@@ -949,6 +959,22 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			return callFailed(err)
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_DockerLifecyclePreview{DockerLifecyclePreview: out}}
+	case call.GetCheckFleetCache() != nil:
+		ask := call.GetCheckFleetCache()
+		checker, ok := c.cfg.Mesh.(fleetCacheChecker)
+		if !ok || c.delivery == nil {
+			return callFailed(errors.New("the agent can't check cache logins from its containers"))
+		}
+		ref := resource.Ref{Kind: database.UserKind, Scope: ask.GetCacheEnvironment(), Name: ask.GetUser()}
+		values, err := c.delivery.Open(c.server, ref, ask.GetSealed())
+		if err != nil {
+			return callFailed(err)
+		}
+		defer clear(values)
+		if err := checker.CheckFleetCache(ctx, ask, values[database.CacheUserPasswordBinding]); err != nil {
+			return callFailed(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_CheckFleetCache{CheckFleetCache: &agentv1.CheckFleetCacheResult{}}}
 	case call.GetFleetVolume() != nil:
 		if c.cfg.FleetVolumes == nil {
 			return callFailed(errors.New("the agent does not support moving volumes over the private network"))

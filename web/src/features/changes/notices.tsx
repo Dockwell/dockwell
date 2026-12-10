@@ -1990,6 +1990,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           ),
         };
       }
+      case "fleet_move_cache_accounts": {
+        const users = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
+        return {
+          key,
+          title: t`Move cache users ${users} and keep their passwords`,
+          detail: t`Dockwell checks that apps can sign in before switching them to the destination.`,
+        };
+      }
       case "fleet_move_links": {
         const apps = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
         return { key, title: t`Update links and restart ${apps} after the service starts on its destination` };

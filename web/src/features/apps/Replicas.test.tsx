@@ -137,15 +137,23 @@ describe("an app's replicas", () => {
     return { user, placements };
   }
 
-  it("opens database replicas when a volume move would leave managed cache users behind", async () => {
-    await reviewRefusedCacheMove("fleet_move_cache_users");
+  it("opens database replicas when a database still has a read replica", async () => {
+    await reviewRefusedCacheMove("fleet_move_replica");
     expect(await screen.findByRole("link", { name: "Open database replicas" })).toHaveAttribute(
       "href",
       "/databases/svc_web#replicas",
     );
     expect(
-      screen.getByText("This move copies the cache data. Its managed users stay on the source server."),
+      screen.getByText("This database has a read replica. Review promotion before moving its data."),
     ).toBeVisible();
+  });
+
+  it("opens the reader server's updates when its agent can't check a cache move", async () => {
+    await reviewRefusedCacheMove("fleet_move_cache_agent", { "Dockwell-Server": "srv_2" });
+    expect(await screen.findByRole("link", { name: "Open server updates" })).toHaveAttribute(
+      "href",
+      "/servers/srv_2/updates",
+    );
   });
 
   it("offers to review moving the cache's default-user reader first", async () => {

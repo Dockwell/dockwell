@@ -8444,6 +8444,9 @@ msgstr "{total} 个中有 {taking} 个正在接收流量"
 msgid "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
 msgstr "<0>{reader}</0> 以管理员身份登录 {cache}。迁移缓存会使该密码以明文跨服务器传输。请先将应用迁移到 {target}。"
 
+msgid "A reader's agent can't check the cache before the move. Update the agent and review the move again."
+msgstr "读取应用所在服务器的代理无法在迁移前检查缓存。请更新代理，然后重新查看迁移计划。"
+
 msgid "Can't place {asking} replicas"
 msgstr "无法放置 {asking} 个副本"
 
@@ -8497,6 +8500,9 @@ msgstr "它可运行的服务器都无法再接收副本。"
 msgid "Open database replicas"
 msgstr "打开数据库副本"
 
+msgid "Open server updates"
+msgstr "打开服务器更新"
+
 msgid "Open servers"
 msgstr "打开服务器"
 
@@ -8530,8 +8536,11 @@ msgstr "查看迁移计划"
 msgid "Servers matching"
 msgstr "匹配的服务器"
 
-msgid "This move copies the cache data. Its managed users stay on the source server."
-msgstr "此次迁移会复制缓存数据。托管用户会留在源服务器上。"
+msgid "The destination's agent can't end sessions for cache users. Update the agent and review the move again."
+msgstr "目标服务器的代理无法结束缓存用户的会话。请更新代理，然后重新查看迁移计划。"
+
+msgid "This database has a read replica. Review promotion before moving its data."
+msgstr "此数据库有只读副本。迁移数据前，请先查看副本提升计划。"
 
 msgid "Use {fits}"
 msgstr "使用 {fits} 个"
@@ -15781,6 +15790,9 @@ msgstr "开发者可以在 {zones} 发布域名，并通过 DNS 验证自己在�
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker 清理将永久删除所选 Docker 对象"
 
+msgid "Dockwell checks that apps can sign in before switching them to the destination."
+msgstr "Dockwell 会先确认应用可以登录，再将它们切换到目标服务器。"
+
 msgid "Dockwell couldn't list the repository's branches and tags"
 msgstr "Dockwell 无法列出该仓库的分支和标签"
 
@@ -16090,6 +16102,9 @@ msgstr "将 SSH 从端口 {fromPort} 移至 {toPort}"
 
 msgid "Move back copies the latest data before starting the service there."
 msgstr "迁回时，先复制最新数据，再在原服务器上启动服务。"
+
+msgid "Move cache users {users} and keep their passwords"
+msgstr "迁移缓存用户 {users} 并保留其密码"
 
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "同时迁移 fail2ban 的 sshd 防护规则。"

@@ -23,6 +23,7 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/resource/volume"
@@ -131,6 +132,7 @@ type fleetMoveBench struct {
 	retries    int
 	targetAway atomic.Bool
 	sourceAway atomic.Bool
+	cacheCheck func(string, *agentv1.CheckFleetCacheCall, resource.Ref, *spec.DatabaseUser) error
 }
 
 func (f fleetMoveFake) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
@@ -165,6 +167,12 @@ func (f fleetMoveFake) Apply(ctx context.Context, step resource.Step, desired pr
 		return errors.New("test target health failed")
 	}
 	return f.Agent.Apply(ctx, step, desired)
+}
+
+func (f fleetMoveFake) ChecksFleetCache() bool { return f.bench.cacheCheck != nil }
+
+func (f fleetMoveFake) CheckFleetCache(_ context.Context, check *agentv1.CheckFleetCacheCall, _ string, ref resource.Ref, user *spec.DatabaseUser) error {
+	return f.bench.cacheCheck(f.id, check, ref, user)
 }
 
 func (f fleetMoveFake) FleetVolume(ctx context.Context, ask *agentv1.FleetVolumeCall) (*agentv1.FleetVolumeResult, error) {
@@ -565,7 +573,170 @@ func TestFleetMoveOnlyRefusesMongoDiscoveryWhenReadersEndUpAway(t *testing.T) {
 	})
 }
 
-func TestFleetMoveRefusesCacheUsersOutsideTheVolume(t *testing.T) {
+func TestFleetMoveManagedCacheUsers(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		for _, phase := range []string{"move and undo", "reader fails", "ACL creation fails"} {
+			t.Run(phase, func(t *testing.T) {
+				e, x := fleetMoveFixture(t, b)
+				ctx := t.Context()
+				driver := &database.UserDriver{}
+				e.kinds = e.kinds.With(link.Type{}, variable.Type{}, variable.SecretType{}, driver)
+				e.sealer = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+				e.SetMeshPeerPath(func(string, string) bool { return true })
+				userStates := map[string]map[resource.Ref]proto.Message{}
+				agents := e.agents.(*fleetMoveAgents).onDocker
+				for server, agent := range agents {
+					fake := agent.(fleetMoveFake)
+					local := fake.Agent.(resource.Local)
+					state := map[resource.Ref]proto.Message{}
+					userStates[server] = state
+					failure := func(ref resource.Ref, action resource.Action) error {
+						if server == "srv_B" && phase == "ACL creation fails" && ref.Name == "second" && action == resource.ActionCreate {
+							return errors.New("cache ACL creation failed")
+						}
+						return nil
+					}
+					local.Drivers = local.Drivers.With(fleetUserDriver{fakeKindDriver{Type: driver, state: state}, failure})
+					local.Values = secretstest.Keeper(e.db, e.kinds.With(scope.Types()...))
+					local.Server = server
+					kind, err := local.Drivers.Driver(container.Kind)
+					if err != nil {
+						t.Fatal(err)
+					}
+					runtime := kind.(*container.Driver).Runtime.(*container.Docker)
+					bridge := docker.ScopedName(docker.Project(x.service.Scope), "mesh")
+					x.engines[server].AddNetwork(docker.Network{ID: bridge, Name: bridge, Driver: "bridge"})
+					runtime.MeshBridge = func(context.Context, string) (string, error) { return bridge, nil }
+					runtime.MeshPortPaths = func(context.Context, []string) error { return nil }
+					fake.Agent = local
+					agents[server] = fake
+					x.engines[server].AddLocalImage("redis:8", dockertest.Image{})
+				}
+				env := x.service.Scope
+				cache := webSpecOf(t, e, e.db, env, x.service.Name)
+				cache.GetApp().Image = "redis:8"
+				apply(t, e, propose(t, e, "Run the cache", Edit{Ref: x.service, Spec: cache}))
+				users := []string{"first", "second"}
+				for _, name := range users {
+					user := resource.Ref{Kind: database.UserKind, Scope: env, Name: name}
+					reader := named(name, env, "nginx:1.27", "srv_A")
+					host, password := "HOST_"+name, "PASSWORD_"+name
+					reader.Spec.(*spec.Service).Variables = map[string]string{"DB_HOST": host}
+					apply(t, e, propose(t, e, "Run a scoped cache user and reader",
+						secretEdit(env, password, "password-for-"+name),
+						Edit{Ref: user, Servers: []string{"srv_A"}, Spec: &spec.DatabaseUser{
+							Service: x.service.Name, Password: password, Shared: true, KeyPrefix: name + ":",
+						}}, reader,
+						Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: env, Name: host}, Spec: &spec.Variable{Value: x.service.Name}},
+						Edit{Ref: resource.Ref{Kind: link.Kind, Scope: env, Name: name}, Spec: &spec.Link{
+							Label: "Cache", Engine: spec.LinkEngine_LINK_ENGINE_REDIS, Service: x.service.Name, User: name,
+							Accepts: []*spec.LinkAccept{{Engine: spec.LinkEngine_LINK_ENGINE_REDIS}},
+							Sets:    []*spec.LinkSet{{Name: host, Part: spec.LinkPart_LINK_PART_HOST}},
+						}},
+					))
+				}
+				var checked []string
+				destination, source := "srv_B", "srv_A"
+				x.cacheCheck = func(_ string, check *agentv1.CheckFleetCacheCall, ref resource.Ref, user *spec.DatabaseUser) error {
+					for _, name := range users {
+						r := resource.Ref{Kind: database.UserKind, Scope: env, Name: name}
+						if userStates[source][r] == nil || userStates[destination][r] == nil {
+							t.Fatalf("both ACL recipes must be intact while checking %s", name)
+						}
+					}
+					if !proto.Equal(userStates[destination][ref], user) || check.GetUser() != ref.Name || user.GetPassword() != "PASSWORD_"+ref.Name || user.GetKeyPrefix() != ref.Name+":" {
+						t.Fatalf("wrong ACL rule or password binding passed to the check: %v, %v", check, user)
+					}
+					if err := e.db.View(ctx, func(tx *store.Tx) error {
+						live, err := tx.MeshServices(ctx)
+						if slices.Contains(live, store.MeshService{Server: destination, Scope: env, Name: x.service.Name}) {
+							t.Error("destination is visible before reader authentication")
+						}
+						return err
+					}); err != nil {
+						return err
+					}
+					checked = append(checked, check.GetReader())
+					if phase == "reader fails" && ref.Name == "second" {
+						return errors.New("second reader cannot sign in")
+					}
+					return nil
+				}
+				move, err := e.PlanFleetMove(ctx, x.service, destination, "", restoreBy())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := noteOf(move, "fleet_move_cache_accounts"); got != "Move cache users first and second and keep their passwords" {
+					t.Errorf("ACL plan text = %q", got)
+				}
+				if noteOf(move, "cache_link_password") == "" {
+					t.Error("missing clear-text note")
+				}
+				err = e.Apply(ctx, move.Change)
+				if phase != "move and undo" {
+					if err == nil || !strings.Contains(err.Error(), map[string]string{
+						"reader fails": "second reader cannot sign in", "ACL creation fails": "cache ACL creation failed",
+					}[phase]) || !x.running(ctx, source) || x.running(ctx, destination) ||
+						len(userStates[source]) != 2 || len(userStates[destination]) != 0 {
+						t.Fatalf("failed move did not restore the source: %v", err)
+					}
+					return
+				}
+				if err != nil || !slices.Equal(checked, users) || len(userStates[source]) != 0 || len(userStates[destination]) != 2 {
+					t.Fatalf("move did not check both readers before cleaning up: %v, checked %v", err, checked)
+				}
+				checked = nil
+				destination, source = source, destination
+				back, err := e.Undo(ctx, move.Change, restoreBy())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if noteOf(back, "cache_link_password") != "" {
+					t.Error("clear-text note for local readers")
+				}
+				if err := e.Apply(ctx, back.Change); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(checked, users) || !x.running(ctx, destination) || x.running(ctx, source) ||
+					len(userStates[destination]) != 2 || len(userStates[source]) != 0 {
+					t.Fatalf("undo did not recreate the ACLs and check both readers: checked %v", checked)
+				}
+				if err := e.db.View(ctx, func(tx *store.Tx) error {
+					for _, name := range users {
+						row, err := tx.GetResource(ctx, string(variable.VariableKind), env, "HOST_"+name)
+						if err != nil {
+							return err
+						}
+						var value spec.Variable
+						if err := proto.Unmarshal(row.Spec, &value); err != nil {
+							return err
+						}
+						if value.GetValue() != x.service.Name {
+							t.Errorf("undo left the moved endpoint: %v", &value)
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	})
+}
+
+type fleetUserDriver struct {
+	fakeKindDriver
+	fails func(resource.Ref, resource.Action) error
+}
+
+func (d fleetUserDriver) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
+	if err := d.fails(step.Ref, step.Action); err != nil {
+		return err
+	}
+	return d.fakeKindDriver.Apply(ctx, step, desired)
+}
+
+func TestFleetMoveRefusesAdministratorReaderEvenWithManagedUsers(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x := fleetMoveFixture(t, b)
 		driver := &database.UserDriver{}
@@ -600,8 +771,8 @@ func TestFleetMoveRefusesCacheUsersOutsideTheVolume(t *testing.T) {
 				Sets:    []*spec.LinkSet{{Name: "DB_HOST", Part: spec.LinkPart_LINK_PART_HOST}},
 			}},
 		))
-		if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); !errors.Is(err, ErrFleetMoveCacheUsers) ||
-			!strings.Contains(err.Error(), "ACLs are kept on srv_A, outside the volumes this move copies") {
+		if _, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy()); !errors.Is(err, ErrInvalid) ||
+			!strings.Contains(err.Error(), "signs in to") {
 			t.Fatalf("moving a cache while it has a managed user: %v", err)
 		}
 	})

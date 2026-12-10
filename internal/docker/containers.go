@@ -825,6 +825,10 @@ func (c *Client) ConnectEndpoint(ctx context.Context, network, container string,
 	}{container, ep}, nil)
 }
 
+// ManagedServiceInstance identifies a canonical service container for checks
+// that must visit each running instance.
+func (c *ContainerSummary) ManagedServiceInstance() bool { return canonicalContainer(c) }
+
 // Number is a container's number among its service's, as Compose's label has
 // it, or 0 for one with no such label.
 func (c *ContainerSummary) Number() int {

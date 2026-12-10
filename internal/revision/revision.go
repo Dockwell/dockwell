@@ -164,6 +164,7 @@ type Engine struct {
 	onUnit        func(server string)
 	meshDNSDrain  func(context.Context, resource.Ref, string) (func(bool), error)
 	meshPeerPath  func(string, string) bool
+	meshWake      func()
 	meshPathCheck func(*resourcev1.FleetMesh, *resourcev1.FleetMesh, bool) error
 	// meshAddress is a service's address on its environment's bridge on a server,
 	// as that server's agent reports it serving there, or "" (ADR 0134).
@@ -3892,6 +3893,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			}
 			orderFirewall(steps, proposalPositions, func(step resource.Step) resource.Ref { return step.Ref })
 		}
+		steps = fleetCacheCleanupSteps(with.fleetMove, with.reverts != "", server, steps, its)
 		steps = e.deletesBeforeMoves(e.insideGoesAfter(order(steps), its), its)
 		orderUFWSteps(steps, its)
 		if len(firewallPositions) > 1 {
@@ -5169,7 +5171,7 @@ func (e *Engine) commit(ctx context.Context, changeID string, by By) (*committed
 				return err
 			}
 		}
-		held, err = e.holdsToo(ctx, tx, items)
+		held, err = e.holdsToo(ctx, tx, items, fleetMoveIn(asked))
 		return err
 	})
 	if err == nil {
@@ -5383,6 +5385,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			}
 		}
 		if !rollback {
+			if err := e.checkFleetCacheReview(ctx, tx.Tx, plan.FleetMove); err != nil {
+				return err
+			}
 			if err := e.checkLossCommit(ctx, tx.Tx, plan.LossMove); err != nil {
 				return err
 			}
@@ -5638,6 +5643,16 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		progress = &Progress{}
 	}
 	cutover := !IsRollback(c) && fleetCutover(plan.FleetMove, progress)
+	var cacheStage resource.FleetCacheStage
+	if m := plan.FleetMove; m != nil && !IsRollback(c) {
+		for _, ref := range m.localCacheNetworks() {
+			cacheStage.LinkNetworks = append(cacheStage.LinkNetworks, network.TargetOf(ref).Name)
+		}
+		for _, ref := range m.CacheUsers {
+			cacheStage.Users = append(cacheStage.Users, ref.Name)
+		}
+	}
+	cacheLinksPublished := false
 	type queued struct {
 		server, name string
 		step         *resource.Step
@@ -6274,6 +6289,14 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		last, guarded := lastAccess[q.server]
 		callCtx = resource.WithDeploy(callCtx, resource.Deploy{Revision: it.rev, Change: c.ID, Rollback: IsRollback(c), Undoes: c.Reverts, LastAccess: guarded && last == qi})
+		if m := plan.FleetMove; !cutover && m != nil && q.server == m.Target && !IsRollback(c) {
+			switch {
+			case q.step.Ref == m.Service:
+				callCtx = resource.WithFleetCacheStage(callCtx, resource.FleetCacheStage{LinkNetworks: cacheStage.LinkNetworks})
+			case slices.Contains(m.CacheUsers, q.step.Ref):
+				callCtx = resource.WithFleetCacheStage(callCtx, resource.FleetCacheStage{Users: cacheStage.Users})
+			}
+		}
 		// A restore into a new database or from a staged dump upload passes its
 		// source through ctx, as the step's plan doesn't carry From or ImportID.
 		if src := it.restoreOn(q.server); src != nil && (src.IntoNew() || src.ImportID != "") {
@@ -6322,6 +6345,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		if err == nil {
 			err = e.applyStep(callCtx, agent, q.server, step, desired)
+			if m := plan.FleetMove; err == nil && m != nil && len(m.CacheUsers) != 0 && IsRollback(c) &&
+				q.server == m.Source && step.Ref == m.Service && step.Action != resource.ActionDelete {
+				err = e.restoreFleetCacheAccounts(callCtx, c.ID, agent, m, items)
+			}
 		} else {
 			told.Untouched = true
 		}
@@ -6458,6 +6485,15 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			q.step.Ref == plan.FleetMove.Service && q.step.Action == resource.ActionCreate
 		image := resource.Image{Digest: told.Digest, ID: told.LocalImageID}
 		images[at{q.server, it.ref}] = image
+		if m := plan.FleetMove; completedCutover && len(m.CacheUsers) != 0 {
+			if err := e.stageFleetCache(ctx, c.ID, it, q.server, p, image); err != nil {
+				e.logger.WarnContext(ctx, "can't record the staged cache", "change", c.ID, "error", err)
+				return result{outcome: interrupted, err: ErrInterrupted}
+			}
+			e.announce(c.ID, u)
+			done[at{q.server, it.ref}] = true
+			return result{}
+		}
 		if e.deployedImage(ctx, c.ID, it, q.server, nil, p, image) {
 			e.announce(c.ID, u)
 		} else if completedCutover {
@@ -6561,6 +6597,78 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	interruptCacheGate := func(qi int) error {
+		if qi == len(queue) {
+			return ErrInterrupted
+		}
+		return interrupt(qi)
+	}
+	finishCacheCutover := func(qi int) error {
+		m := plan.FleetMove
+		if m == nil || len(m.CacheUsers) == 0 || IsRollback(c) || cacheLinksPublished {
+			return nil
+		}
+		if !cutover {
+			mu.Unlock()
+			callCtx, called := e.calling(ctx)
+			if e.meshWake != nil {
+				e.meshWake()
+			}
+			err := e.checkFleetCache(callCtx, m, func(ref resource.Ref) *resourcev1.DatabaseUser {
+				if it := byRef[ref]; it != nil {
+					u, _ := it.spec.(*resourcev1.DatabaseUser)
+					return u
+				}
+				return nil
+			})
+			called()
+			mu.Lock()
+			if err != nil {
+				if e.stoppedBy(err) {
+					return interruptCacheGate(qi)
+				}
+				e.failed(c.ID, progress.index(m.Target, byRef[m.Service].id), err)
+				for _, rest := range queue[qi:] {
+					e.step(c.ID, rest.index, StepSkipped, stepMessage(StepSkipped, rest.step, rest.name))
+				}
+				return e.fail(ctx, c, m.Service, err, err.Error())
+			}
+			p := e.progress(c.ID)
+			p.FleetCacheCutover = true
+			if !e.deployed(ctx, c.ID, byRef[m.Service], m.Target, nil, p) {
+				return ErrInterrupted
+			}
+			e.track(c.ID, *p)
+			if e.meshWake != nil {
+				e.meshWake()
+			}
+			cutover = true
+		}
+		mu.Unlock()
+		callCtx, called := e.calling(ctx)
+		err := e.publishLocalCacheNetworks(callCtx, c.ID, m)
+		called()
+		mu.Lock()
+		if err != nil {
+			if e.stoppedBy(err) {
+				return interruptCacheGate(qi)
+			}
+			name := m.Target
+			for _, server := range plan.Servers {
+				if server.Server == m.Target {
+					name = server.Name
+				}
+			}
+			if recorded := e.recordMoveCleanup(ctx, c, m, map[string]string{m.Target: name}, map[string]string{m.Target: couldntPlan(err)}); recorded != nil {
+				e.logger.WarnContext(ctx, "can't record cache link publication failure", "error", recorded)
+			}
+			e.scheduleFleetCleanup(c.ID)
+			return fault.New(ErrPending, "the cache moved and Dockwell will retry publishing the local link")
+		}
+		cacheLinksPublished = true
+		return nil
+	}
+
 	for qi := 0; qi < len(queue); {
 		q := queue[qi]
 		if cloudStepOrder(q.step, false) > 0 && len(pending) != 0 {
@@ -6612,6 +6720,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			continue
 		}
 		for ; qi < end; qi++ {
+			if m := plan.FleetMove; m != nil && fleetMoveOrder(m, IsRollback(c), queue[qi].server, queue[qi].step) >= 4 {
+				if err := finishCacheCutover(qi); err != nil {
+					return err
+				}
+			}
 			switch r := runOne(qi, queue[qi]); r.outcome {
 			case stopHere:
 				if !cutover {
@@ -6643,6 +6756,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				return interrupt(qi + 1)
 			}
 		}
+	}
+	if err := finishCacheCutover(len(queue)); err != nil {
+		return err
 	}
 	// Where a revision needed no step, the server already has it. So does one a
 	// pull found nothing newer on, where another server's pull made a revision
@@ -7172,15 +7288,21 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		e.letGo(ctx, changeID)
 		return nil, err
 	}
-	if step := failedPromotion(planned, before); step != nil {
+	failed, failure := failedPromotion(planned, before), "Promotion did not finish. Check both database servers before reviewing a new plan"
+	if move != nil && len(move.CacheUsers) != 0 && !IsRollback(c) && !fleetCutover(move, &before) {
+		if i := slices.IndexFunc(before.Steps, func(st StepProgress) bool { return st.State == StepFailed }); i >= 0 {
+			failed, failure = &before.Steps[i], "The cache move stopped before cutover. Check both servers before reviewing a new plan"
+		}
+	}
+	if step := failed; step != nil {
 		defer e.letGo(ctx, changeID)
 		e.track(changeID, before)
 		for i := range before.Steps {
 			if !before.Steps[i].State.Final() {
-				e.step(changeID, i, StepSkipped, "Skipped because promotion failed")
+				e.step(changeID, i, StepSkipped, "Skipped because an earlier step failed")
 			}
 		}
-		plain := cmp.Or(step.Message, "Promotion did not finish. Check both database servers before reviewing a new plan")
+		plain := cmp.Or(step.Message, failure)
 		cause := errors.New(cmp.Or(step.Detail, plain))
 		if step.Reason == resource.ReasonPostgresDrainAborted {
 			cause = errors.Join(cause, resource.ErrPostgresDrainAborted)
@@ -7226,7 +7348,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	var held []item
 	if err := e.db.View(ctx, func(tx *store.Tx) error {
 		var err error
-		held, err = e.holdsToo(ctx, tx, items)
+		held, err = e.holdsToo(ctx, tx, items, move)
 		return err
 	}); err != nil {
 		e.letGo(ctx, changeID)
@@ -7304,7 +7426,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		}
 		plan.Servers = slices.DeleteFunc(plan.Servers, func(sp ServerPlan) bool { return len(sp.Steps) == 0 && !sp.Removed })
 	}
-	if cutover {
+	if cutover || move != nil && len(move.CacheUsers) != 0 {
 		for i := range plan.Servers {
 			sp := &plan.Servers[i]
 			sp.Steps = slices.DeleteFunc(sp.Steps, func(st resource.Step) bool {
@@ -7929,6 +8051,9 @@ type BackupStep struct {
 	For resource.Ref
 }
 
+// SetMeshWake requests redistribution when a cache is staged or published.
+func (e *Engine) SetMeshWake(wake func()) { e.meshWake = wake }
+
 // SetMeshDNSDrain installs the discovery withdrawal for a replica leaving service.
 func (e *Engine) SetMeshDNSDrain(drain func(context.Context, resource.Ref, string) (func(bool), error)) {
 	e.meshDNSDrain = drain
@@ -8280,7 +8405,7 @@ func (e *Engine) restoresTheLinks(ctx context.Context, it *item, planned *resour
 // holdsToo is what a change holds while it applies: its items, and for a restore,
 // every service in the volume's environment. Its step stops and starts them, so a
 // deploy of one that started meanwhile would run on data that's being replaced.
-func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item) ([]item, error) {
+func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item, move *FleetMove) ([]item, error) {
 	held := items
 	// A change to who reaches a server waits for its confirmation, and claims the
 	// server's access as it does, so only one waits there at a time: two that
@@ -8330,6 +8455,19 @@ func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item) ([]it
 			held = append(held, item{id: r.ID, ref: resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}})
 		}
 	}
+	if move != nil {
+		for i := range move.CacheReaders {
+			reader := &move.CacheReaders[i]
+			for _, ref := range []resource.Ref{reader.App, {Kind: linkKind, Scope: reader.App.Scope, Name: reader.Link}} {
+				r, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
+				if err != nil {
+					return nil, err
+				}
+				held = append(held, item{id: r.ID, ref: ref})
+			}
+		}
+	}
+
 	return held, nil
 }
 

@@ -8449,6 +8449,9 @@ msgstr "{taking} of {total} taking traffic"
 msgid "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
 msgstr "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
 
+msgid "A reader's agent can't check the cache before the move. Update the agent and review the move again."
+msgstr "A reader's agent can't check the cache before the move. Update the agent and review the move again."
+
 msgid "Can't place {asking} replicas"
 msgstr "Can't place {asking} replicas"
 
@@ -8502,6 +8505,9 @@ msgstr "No server it may run on takes one."
 msgid "Open database replicas"
 msgstr "Open database replicas"
 
+msgid "Open server updates"
+msgstr "Open server updates"
+
 msgid "Open servers"
 msgstr "Open servers"
 
@@ -8535,8 +8541,11 @@ msgstr "Review move"
 msgid "Servers matching"
 msgstr "Servers matching"
 
-msgid "This move copies the cache data. Its managed users stay on the source server."
-msgstr "This move copies the cache data. Its managed users stay on the source server."
+msgid "The destination's agent can't end sessions for cache users. Update the agent and review the move again."
+msgstr "The destination's agent can't end sessions for cache users. Update the agent and review the move again."
+
+msgid "This database has a read replica. Review promotion before moving its data."
+msgstr "This database has a read replica. Review promotion before moving its data."
 
 msgid "Use {fits}"
 msgstr "Use {fits}"
@@ -15786,6 +15795,9 @@ msgstr "Developers can publish names in {zones} and prove the names they publish
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker cleanup permanently removes the selected Docker artifacts"
 
+msgid "Dockwell checks that apps can sign in before switching them to the destination."
+msgstr "Dockwell checks that apps can sign in before switching them to the destination."
+
 msgid "Dockwell couldn't list the repository's branches and tags"
 msgstr "Dockwell couldn't list the repository's branches and tags"
 
@@ -16095,6 +16107,9 @@ msgstr "Move SSH from port {fromPort} to {toPort}"
 
 msgid "Move back copies the latest data before starting the service there."
 msgstr "Move back copies the latest data before starting the service there."
+
+msgid "Move cache users {users} and keep their passwords"
+msgstr "Move cache users {users} and keep their passwords"
 
 msgid "Move the fail2ban sshd jail with the listener."
 msgstr "Move the fail2ban sshd jail with the listener."

@@ -1409,8 +1409,13 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 	// Link networks of other environments that name its service, which a network
 	// not made yet joins it to as it's made (ADR 0084).
 	if d.Joins != nil && t.Scoped {
+		stage := resource.FleetCacheStageOf(ctx)
 		for _, j := range d.Joins(t) {
-			if err := d.Client.ConnectNetwork(ctx, j.Network, id, []string{j.Alias}); err != nil && !docker.IsNotFound(err) {
+			var aliases []string
+			if !slices.Contains(stage.LinkNetworks, j.Network) {
+				aliases = []string{j.Alias}
+			}
+			if err := d.Client.ConnectNetwork(ctx, j.Network, id, aliases); err != nil && !docker.IsNotFound(err) {
 				return "", nil, discard(fmt.Errorf("can't put %s on the link network %s: %w", t.Name, j.Network, err))
 			}
 		}

@@ -4,6 +4,7 @@ package linkpaths
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,8 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -71,7 +74,113 @@ func TestPathsFollowLinksAndPlacements(t *testing.T) {
 		if len(got["s1"]) != 1 || len(got["s2"]) != 1 || got["s1"][0].GetPort() != 6380 {
 			t.Errorf("%s custom port: %v", engine, got)
 		}
+		cache.Staged = true
+		got = Paths([]Link{cache}, networks)
+		if len(got["s1"]) != 1 || len(got["s2"]) != 1 || got["s1"][0].GetPrivateName() != "" ||
+			got["s1"][0].GetDatabaseAddress() != cache.Address {
+			t.Errorf("%s exposed the cache's name before cutover or never opened its check: %v", engine, got)
+		}
 	}
+}
+
+func TestCachePathFollowsTheSourceUntilItStopsAndHidesTheStagedName(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx, now := t.Context(), time.Now()
+		const name, oldIP, newIP = "cache.production.data.dockwell.internal", "10.112.16.4", "10.112.32.4"
+		move := revision.FleetMove{
+			Source: "srv_from", Target: "srv_to",
+			CacheUsers: []resource.Ref{{Kind: "database.user", Scope: "env_DB", Name: "reader"}},
+		}
+		plan, err := json.Marshal(revision.Plan{FleetMove: &move})
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := func(ip string) *resourcev1.Service {
+			return &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+				Image: "redis:8.2", PostgresPrimaryAddress: ip,
+			}}}
+		}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			for _, server := range []string{"srv_reader", move.Source, move.Target} {
+				if err := tx.CreateServer(ctx, store.Server{ID: server, Name: server, CertSerial: server, CreatedAt: now, CertNotAfter: now}); err != nil {
+					return err
+				}
+			}
+			for _, c := range []store.Change{
+				{ID: "chg_link", Summary: "link", Actor: "test", State: store.ChangeApplied, Fingerprint: "1", Plan: []byte("{}"), CreatedAt: now},
+				{ID: "chg_move", Summary: "move", Actor: "test", State: store.ChangeApplying, Fingerprint: "2", Plan: plan, CreatedAt: now},
+			} {
+				if err := tx.CreateChange(ctx, c); err != nil {
+					return err
+				}
+			}
+			for _, fixture := range []struct {
+				row           store.NewRevision
+				spec          proto.Message
+				server, state string
+			}{
+				{store.NewRevision{ID: "svc_cache", Name: "cache", Scope: "env_DB", Kind: "service", Change: "chg_link"}, spec(oldIP), move.Source, store.DeploymentLive},
+				{store.NewRevision{ID: "svc_cache", Name: "cache", Scope: "env_DB", Kind: "service", Change: "chg_move"}, spec(newIP), move.Target, store.DeploymentPending},
+				{store.NewRevision{ID: "svc_reader", Name: "reader", Scope: "env_APP", Kind: "service", Change: "chg_link"}, &resourcev1.Service{Variables: map[string]string{"CACHE": "HOST"}}, "srv_reader", store.DeploymentLive},
+				{store.NewRevision{ID: "lnk_cache", Name: "cache", Scope: "env_APP", Kind: "link", Change: "chg_link"}, &resourcev1.Link{
+					Service: "cache", MeetsEnvironment: "env_DB", Engine: resourcev1.LinkEngine_LINK_ENGINE_REDIS, PrivateName: name,
+					Sets: []*resourcev1.LinkSet{{Name: "HOST"}},
+				}, "", ""},
+			} {
+				row := fixture.row
+				row.At = now
+				var err error
+				if row.Spec, err = proto.Marshal(fixture.spec); err != nil {
+					return err
+				}
+				rev, err := tx.AddRevision(ctx, row)
+				if err != nil {
+					return err
+				}
+				if fixture.server == "" {
+					continue
+				}
+				if err := tx.PlaceRevision(ctx, row.ID, rev.Revision, []string{fixture.server}, now); err != nil {
+					return err
+				}
+				if err := tx.SetDeploymentState(ctx, store.Deployment{ResourceID: row.ID, Revision: rev.Revision, Server: fixture.server, State: fixture.state, UpdatedAt: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := func(address string, staged bool) {
+			t.Helper()
+			if err := db.View(ctx, func(tx *store.Tx) error {
+				got, skipped, err := Links(ctx, tx, rawDecoder{})
+				if err != nil {
+					return err
+				}
+				if len(skipped) != 0 || len(got) != 1 || got[0].Address != address || got[0].Staged != staged {
+					t.Fatalf("cache path = %+v, skipped %v, want address %q (staged %t)", got, skipped, address, staged)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want(oldIP, false)
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.Supersede(ctx, "svc_cache", move.Source, 2, now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want(newIP, true)
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.SetChangeState(ctx, "chg_move", store.ChangeFailed, "reader check refused", time.Time{})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want("", true)
+	})
 }
 
 // rawDecoder reads a stored spec as its kind's message, as the control plane's
@@ -181,7 +290,7 @@ func TestAMongoReplicaSetHasNoPortPath(t *testing.T) {
 		if err := db.View(ctx, func(tx *store.Tx) error {
 			for name, want := range map[string]string{"replica": "", "router": "10.112.16.10"} {
 				link := Link{Engine: resourcev1.LinkEngine_LINK_ENGINE_MONGODB, DatabaseEnvironment: "env_DB", DatabaseService: name}
-				if err := fill(ctx, tx, rawDecoder{}, &link); err != nil {
+				if err := fill(ctx, tx, rawDecoder{}, &link, nil); err != nil {
 					return err
 				}
 				if link.Address != want {
