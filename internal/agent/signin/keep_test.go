@@ -33,7 +33,9 @@ func TestVisitorChecksCanReadWhileThePolicyIsWritten(t *testing.T) {
 	t.Cleanup(func() {
 		if release != nil {
 			close(release)
-			_ = <-done
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
 		}
 	})
 	select {
