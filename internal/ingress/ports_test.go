@@ -4,7 +4,9 @@ package ingress
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -485,7 +487,7 @@ func TestAnUnreadableProcNetIsAnErrorNotAPanic(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Holders{Proc: dir}
-	_, err := h.sockets(func(netip.Addr) bool { return true })
+	_, err := h.sockets(map[Port]bool{{Number: 80}: true}, func(Port, netip.Addr) bool { return true })
 	if err == nil || !strings.Contains(err.Error(), path) {
 		t.Errorf("sockets = %v, want an error naming %s", err, path)
 	}
@@ -780,5 +782,145 @@ func TestSocketOwnersAreKeptAWhile(t *testing.T) {
 	now = now.Add(3 * time.Second)
 	if got := name(80); got != "caddy" {
 		t.Errorf("after the time, port 80 reads %q", got)
+	}
+}
+
+// listenAddr writes a /proc/net row bound to a specific IPv4 or IPv6 address.
+func (p *proc) listenAddr(table string, addr netip.Addr, port int, state, inode string) {
+	p.t.Helper()
+	var hexAddr string
+	if addr.Is4() {
+		b := addr.As4()
+		hexAddr = fmt.Sprintf("%08X", binary.LittleEndian.Uint32(b[:]))
+	} else {
+		b := addr.As16()
+		hexAddr = fmt.Sprintf("%08X%08X%08X%08X",
+			binary.LittleEndian.Uint32(b[0:4]),
+			binary.LittleEndian.Uint32(b[4:8]),
+			binary.LittleEndian.Uint32(b[8:12]),
+			binary.LittleEndian.Uint32(b[12:16]))
+	}
+	path := filepath.Join(p.root, "net", table)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		b = []byte(procHeader)
+	}
+	line := fmt.Sprintf("   0: %s:%04X %s:0000 %s 00000000:00000000 00:00000000 00000000     0        0 %s 1 0000000000000000 100 0 0 10 0\n",
+		hexAddr, port, strings.Repeat("0", len(hexAddr)), state, inode)
+	if err := os.WriteFile(path, append(b, line...), 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// Connected UDP sockets (kernel state 01) still reserve the local port and block
+// Caddy's HTTP/3 listener, so Holders must report them just like unconnected ones (H6).
+func TestConnectedUDPHolderIsReported(t *testing.T) {
+	conn, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0}, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	local := conn.LocalAddr().(*net.UDPAddr)
+
+	h := &Holders{PID: -1}
+	got, err := h.Of(t.Context(), []Port{{Number: local.Port, UDP: true}})
+	if err != nil {
+		t.Fatalf("Of(UDP %d) = %v", local.Port, err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("Of(UDP %d) = %+v, want 1 connected UDP holder", local.Port, got)
+	}
+	if got[0].Port != (Port{Number: local.Port, UDP: true}) {
+		t.Errorf("port = %+v, want UDP %d", got[0].Port, local.Port)
+	}
+	if !slices.Contains(got[0].Addresses, netip.MustParseAddr("127.0.0.1")) {
+		t.Errorf("addresses = %v, want 127.0.0.1", got[0].Addresses)
+	}
+}
+
+// Disjoint owners on the same port stay separate with their own addresses,
+// wildcard addresses keep their family, unknown owners retain their address,
+// and multiple Docker containers publishing the same port are all preserved (M1).
+func TestDisjointOwnersAndAddressesStayPaired(t *testing.T) {
+	p := newProc(t)
+	// Two distinct processes on port 443: nginx on 127.0.0.1, envoy on 127.0.0.2.
+	p.listenAddr("tcp", netip.MustParseAddr("127.0.0.1"), 443, "0A", "101")
+	p.listenAddr("tcp", netip.MustParseAddr("127.0.0.2"), 443, "0A", "102")
+	// Unreadable owner on UDP 443 at 127.0.0.2 (inode not in any PID fd).
+	p.listenAddr("udp", netip.MustParseAddr("127.0.0.2"), 443, "01", "103")
+	// Wildcard IPv4 and IPv6 on port 80 owned by apache2.
+	p.listenAddr("tcp", netip.MustParseAddr("0.0.0.0"), 80, "0A", "104")
+	p.listenAddr("tcp6", netip.MustParseAddr("::"), 80, "0A", "105")
+	// Unrelated port 8080 must be filtered out before owner attribution.
+	p.listenAddr("tcp", netip.MustParseAddr("0.0.0.0"), 8080, "0A", "106")
+	p.process(201, "nginx", "0::/system.slice/nginx.service", "101")
+	p.process(202, "envoy", "0::/system.slice/envoy.service", "102")
+	p.process(203, "apache2", "0::/system.slice/apache2.service", "104", "105")
+
+	h := holdersOn(t, dockertest.New(t), p)
+	got, err := h.Of(t.Context(), DefaultPorts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("Of = %+v, want 4 distinct holders (apache2:80, nginx:443, envoy:443, unknown:443/udp)", got)
+	}
+	// Wildcard family preserved for both 0.0.0.0 and ::.
+	if got[0].Process != "apache2" || got[0].AddrWords() != "0.0.0.0, ::" {
+		t.Errorf("port 80 holder = %+v (addrs %q), want apache2 on 0.0.0.0, ::", got[0], got[0].AddrWords())
+	}
+	// Two separate TCP 443 owners keep their respective addresses.
+	var sawNginx, sawEnvoy bool
+	for _, holder := range got[1:3] {
+		switch holder.Process {
+		case "nginx":
+			sawNginx = holder.AddrWords() == "127.0.0.1"
+		case "envoy":
+			sawEnvoy = holder.AddrWords() == "127.0.0.2"
+		}
+	}
+	if !sawNginx || !sawEnvoy {
+		t.Errorf("TCP 443 holders = %+v, want separate nginx(127.0.0.1) and envoy(127.0.0.2)", got[1:3])
+	}
+	// Unknown owner keeps its address intact.
+	unk := got[3]
+	if !unk.Unknown || !unk.Port.UDP || unk.AddrWords() != "127.0.0.2" {
+		t.Errorf("UDP 443 unknown holder = %+v, want unknown on 127.0.0.2", unk)
+	}
+	if desc := holderDesc(unk); desc != "a process the agent can't name on 127.0.0.2" {
+		t.Errorf("holderDesc(unknown) = %q, want %q", desc, "a process the agent can't name on 127.0.0.2")
+	}
+}
+
+// Two Docker containers publishing disjoint addresses on the same port are both
+// kept with their own addresses (M1).
+func TestMultiplePublishedContainersOnSamePortStaySeparate(t *testing.T) {
+	e := dockertest.New(t)
+	e.AddContainer(docker.Container{
+		Name: "/proxy-a", State: docker.State{Running: true, Status: "running"},
+		HostConfig: docker.HostConfig{
+			PortBindings: map[string][]docker.PortBinding{"80/tcp": {{HostIP: "127.0.0.1", HostPort: "80"}}},
+		},
+	})
+	e.AddContainer(docker.Container{
+		Name: "/proxy-b", State: docker.State{Running: true, Status: "running"},
+		HostConfig: docker.HostConfig{
+			PortBindings: map[string][]docker.PortBinding{"80/tcp": {{HostIP: "192.0.2.10", HostPort: "80"}}},
+		},
+	})
+
+	h := holdersOn(t, e, newProc(t))
+	got, err := h.Of(t.Context(), []Port{{Number: 80}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Of(80) = %+v, want 2 separate container holders", got)
+	}
+	if got[0].Container != "proxy-a" || got[0].AddrWords() != "127.0.0.1" {
+		t.Errorf("first = %+v, want proxy-a on 127.0.0.1", got[0])
+	}
+	if got[1].Container != "proxy-b" || got[1].AddrWords() != "192.0.2.10" {
+		t.Errorf("second = %+v, want proxy-b on 192.0.2.10", got[1])
 	}
 }

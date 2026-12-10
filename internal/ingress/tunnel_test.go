@@ -689,13 +689,24 @@ func TestAStartFailureIsntBlamedOnPortsItDidntWant(t *testing.T) {
 			t.Errorf("Reconcile = %v", err)
 		}
 	})
-	// One it wanted is named, with what the proxy said beside it.
+	// One it wanted is named on a bind/exit failure, with what the proxy said beside it.
 	t.Run("on a port it wanted", func(t *testing.T) {
+		const exited = "caddy didn't start: it exited"
+		s := newSetup(t)
+		s.proxy.startErr = resource.PlainlyBecause(resource.ReasonIngressStart, exited, errors.New(exited))
+		s.proxy.onStart = func() { s.take(t, 80, "nginx") }
+		err := s.Apply(t.Context(), routeRef("www"), plainSpec("app.example.com"), nil)
+		if err == nil || !strings.Contains(err.Error(), "Port 80 is held by nginx") || !strings.Contains(err.Error(), exited) {
+			t.Errorf("Apply = %v", err)
+		}
+	})
+	// An unrelated start failure isn't blamed on a port even if something holds one.
+	t.Run("unrelated failure with a wanted port taken", func(t *testing.T) {
 		s := newSetup(t)
 		s.proxy.startErr = errors.New(why)
 		s.proxy.onStart = func() { s.take(t, 80, "nginx") }
 		err := s.Apply(t.Context(), routeRef("www"), plainSpec("app.example.com"), nil)
-		if err == nil || !strings.Contains(err.Error(), "Port 80 is held by nginx") || !strings.Contains(err.Error(), why) {
+		if err == nil || !strings.Contains(err.Error(), why) || strings.Contains(err.Error(), "Port 80") {
 			t.Errorf("Apply = %v", err)
 		}
 	})
