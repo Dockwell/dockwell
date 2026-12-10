@@ -62,11 +62,12 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 		return nil, fault.New(ErrNeedsRole, "only an install admin can move a service's data between servers")
 	}
 	var move FleetMove
+	var remoteReaders bool
 	var edits []Edit
 	var notes []Note
 	var sourceName, targetName string
 	var linked bool
-	var oldAddress string
+	var oldAddress, previousEndpoint string
 	var restoreCache bool
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		it, err := e.load(ctx, tx, ref)
@@ -98,6 +99,12 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			}
 			target = previous.Source
 			restoreCache = len(previous.CacheUsers) != 0
+			if restoreCache {
+				previousEndpoint, err = e.cacheReturnEndpoint(ctx, tx, ref, old.Items)
+				if err != nil {
+					return err
+				}
+			}
 			returnUntil = old.AppliedAt.Add(fleetRetention)
 		}
 		if target == "" || source == target {
@@ -197,6 +204,9 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 					names = append(names, user.Name)
 				}
 				notes = append(notes, Note{
+					Reason: "fleet_move_cache_early_writes", Ref: ref,
+					Message: "Unmanaged clients can reach the destination during the move. Their writes there are lost if the move rolls back",
+				}, Note{
 					Reason: "fleet_move_cache_accounts", Ref: ref, Names: names,
 					Message: fmt.Sprintf("Move cache users %s and keep their passwords", human.List(names)),
 				})
@@ -252,6 +262,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 				return fault.New(ErrInvalid, "%s links to %s on a custom network. Use the managed mesh bridge before moving", row.Name, ref.Name)
 			}
 			if len(readers) > 0 {
+				remoteReaders = true
 				if database.CacheLink(link.GetEngine()) {
 					if cacheDefaultUser(&link) {
 						first := slices.Sorted(maps.Keys(readers))[0]
@@ -268,7 +279,7 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 					if len(problems) > 0 {
 						problem := problems[0]
 						if problem.Reason == "promotion_cache_agent" {
-							return &FleetCacheAgentError{Server: target, Why: problem.Message}
+							return &FleetCacheAgentError{Server: target, Name: targetName, Why: problem.Message}
 						}
 						return fault.New(ErrInvalid, "%s", problem.Message)
 					}
@@ -328,19 +339,14 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 	if err != nil {
 		return nil, err
 	}
+	if restoreCache && previousEndpoint == "" && remoteReaders {
+		return nil, &FleetCacheReturnError{Target: move.Target, Name: targetName}
+	}
 	var returning []Edit
-	var previousEndpoint string
 	if restoreCache {
 		returning, err = e.reverse(ctx, back)
 		if err != nil {
 			return nil, err
-		}
-		for i := range returning {
-			edit := &returning[i]
-			if edit.Ref == ref {
-				svc, _ := edit.Spec.(*spec.Service)
-				previousEndpoint = svc.GetApp().GetPostgresPrimaryAddress()
-			}
 		}
 	}
 	if linked || oldAddress != "" {
@@ -349,10 +355,16 @@ func (e *Engine) PlanFleetMove(ctx context.Context, ref resource.Ref, target, ba
 			Environment: ref.Scope, PeerServer: move.Source, Service: ref.Name, ExpectedEndpoint: previousEndpoint,
 		})
 		if err != nil {
+			if previousEndpoint != "" {
+				return nil, &FleetCacheReturnError{Target: move.Target, Name: targetName, cause: err}
+			}
 			return nil, err
 		}
-		if reply.GetEndpoint() == "" || previousEndpoint != "" && reply.GetEndpoint() != previousEndpoint {
-			return nil, fault.New(ErrInvalid, "the destination could not reserve a private endpoint for %s", ref.Name)
+		if previousEndpoint != "" && reply.GetEndpoint() != previousEndpoint {
+			return nil, &FleetCacheReturnError{Target: move.Target, Name: targetName}
+		}
+		if reply.GetEndpoint() == "" {
+			return nil, fault.New(ErrInvalid, "%s could not reserve a private endpoint for %s. Check its private network or choose a different destination", targetName, ref.Name)
 		}
 		move.Endpoint = reply.GetEndpoint()
 		for i := range edits {
@@ -694,7 +706,7 @@ func fleetMoveOrder(m *FleetMove, rollback bool, server string, step *resource.S
 	}
 }
 
-func (e *Engine) validateFleetMoveSteps(p *Plan) error {
+func (e *Engine) validateFleetMoveSteps(ctx context.Context, p *Plan) error {
 	m := p.FleetMove
 	if m == nil {
 		return nil
@@ -704,7 +716,7 @@ func (e *Engine) validateFleetMoveSteps(p *Plan) error {
 	}
 	for i := range m.CacheReaders {
 		reader := &m.CacheReaders[i]
-		if _, err := e.cacheReaderAgent(reader.Server); err != nil {
+		if _, err := e.cacheReaderAgent(ctx, reader.Server); err != nil {
 			return err
 		}
 	}

@@ -8449,9 +8449,6 @@ msgstr "{taking} of {total} taking traffic"
 msgid "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
 msgstr "<0>{reader}</0> signs in to {cache} as its administrator. Moving the cache would send that password between servers in clear text. Move the app to {target} first."
 
-msgid "A reader's agent can't check the cache before the move. Update the agent and review the move again."
-msgstr "A reader's agent can't check the cache before the move. Update the agent and review the move again."
-
 msgid "Can't place {asking} replicas"
 msgstr "Can't place {asking} replicas"
 
@@ -8505,6 +8502,9 @@ msgstr "No server it may run on takes one."
 msgid "Open database replicas"
 msgstr "Open database replicas"
 
+msgid "Open server"
+msgstr "Open server"
+
 msgid "Open server updates"
 msgstr "Open server updates"
 
@@ -8535,14 +8535,23 @@ msgstr "Reading where it runs"
 msgid "Replicas"
 msgstr "Replicas"
 
+msgid "Review a new move"
+msgstr "Review a new move"
+
 msgid "Review move"
 msgstr "Review move"
 
 msgid "Servers matching"
 msgstr "Servers matching"
 
-msgid "The destination's agent can't end sessions for cache users. Update the agent and review the move again."
-msgstr "The destination's agent can't end sessions for cache users. Update the agent and review the move again."
+msgid "The agent on {serverName} can't check the cache before the move. Update the agent and review the move again."
+msgstr "The agent on {serverName} can't check the cache before the move. Update the agent and review the move again."
+
+msgid "The agent on {serverName} can't end sessions for cache users. Update the agent and review the move again."
+msgstr "The agent on {serverName} can't end sessions for cache users. Update the agent and review the move again."
+
+msgid "The original cache endpoint on {serverName} can't serve the current readers."
+msgstr "The original cache endpoint on {serverName} can't serve the current readers."
 
 msgid "This database has a read replica. Review promotion before moving its data."
 msgstr "This database has a read replica. Review promotion before moving its data."
@@ -8561,6 +8570,9 @@ msgstr "{others, plural, one {# more server runs none} other {# more servers run
 
 msgid "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
 msgstr "{pinnedTo, plural, one {Pinned to # server} other {Pinned to # servers}}"
+
+msgid "{serverName} is disconnected, so Dockwell can't check the cache from its reader. Reconnect its agent and review the move again."
+msgstr "{serverName} is disconnected, so Dockwell can't check the cache from its reader. Reconnect its agent and review the move again."
 
 #. placeholder {0}: conn.name
 msgid "Add read_api to pick projects from {0}. You can still paste a URL."
@@ -16401,6 +16413,9 @@ msgstr "The timer keeps its delay of up to {delay}"
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 
+msgid "Their writes there are lost if the move rolls back."
+msgstr "Their writes there are lost if the move rolls back."
+
 msgid "They are {list}."
 msgstr "They are {list}."
 
@@ -16499,6 +16514,9 @@ msgstr "Undoing this puts back {from}. The release before it can't run the data.
 
 msgid "Undoing this, or removing the jail, doesn't lift a ban already made: sign in from another address or your provider's console, and run fail2ban-client unban with the address."
 msgstr "Undoing this, or removing the jail, doesn't lift a ban already made: sign in from another address or your provider's console, and run fail2ban-client unban with the address."
+
+msgid "Unmanaged clients can reach the destination during the move"
+msgstr "Unmanaged clients can reach the destination during the move"
 
 msgid "Unpauses on every placed server"
 msgstr "Unpauses on every placed server"
@@ -28059,9 +28077,6 @@ msgstr "No groups"
 
 msgid "No {key}"
 msgstr "No {key}"
-
-msgid "Open server"
-msgstr "Open server"
 
 msgid "Pick every server shown"
 msgstr "Pick every server shown"

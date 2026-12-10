@@ -162,6 +162,21 @@ func TestCachePathFollowsTheSourceUntilItStopsAndHidesTheStagedName(t *testing.T
 				if len(skipped) != 0 || len(got) != 1 || got[0].Address != address || got[0].Staged != staged {
 					t.Fatalf("cache path = %+v, skipped %v, want address %q (staged %t)", got, skipped, address, staged)
 				}
+				paths := Paths(got, map[string][]*agentv1.MeshNetwork{"srv_reader": {{Scope: "env_APP", Subnet: "10.112.0.0/26"}}})
+				if address == "" {
+					if len(paths) != 0 {
+						t.Fatalf("the failed destination still has paths: %v", paths)
+					}
+					return nil
+				}
+				dns := name
+				if staged {
+					dns = ""
+				}
+				rendered := paths["srv_reader"]
+				if len(rendered) != 1 || rendered[0].GetDatabaseAddress() != address || rendered[0].GetPrivateName() != dns {
+					t.Fatalf("reader path = %v, want address %s and name %q", rendered, address, dns)
+				}
 				return nil
 			}); err != nil {
 				t.Fatal(err)

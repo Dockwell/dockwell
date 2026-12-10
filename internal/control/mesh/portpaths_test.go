@@ -211,3 +211,25 @@ func TestClickHouseReachRequiresBothPorts(t *testing.T) {
 		t.Fatalf("the reader's timeout hid the database's address conflict from the alert: %v", got)
 	}
 }
+
+func TestAStagedCachePathAdvertisesTheDestinationBridge(t *testing.T) {
+	m := &Manager{}
+	for _, staged := range []bool{true, false} {
+		m.SetPortPaths(func(context.Context) ([]linkpaths.Link, []string, error) {
+			return []linkpaths.Link{{
+				Key: "env_APP/cache", AppEnvironment: "env_APP", Readers: []string{"web"}, AppServers: []string{"app"},
+				DatabaseEnvironment: "env_CACHE", DatabaseServers: []string{"destination"}, DatabaseService: "cache",
+				Engine: resourcev1.LinkEngine_LINK_ENGINE_REDIS, PrivateName: "cache.dockwell.internal",
+				Address: "10.112.16.10", Port: 6379, Staged: staged,
+			}}, nil, nil
+		}, nil)
+		// No live deployment on the destination is visible before cutover.
+		s := &snapshot{placed: map[string]map[string]bool{"destination": {"env_CACHE": true}}}
+		if err := m.readPortLinks(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.advertisable("destination")["env_CACHE"]; got != staged {
+			t.Fatalf("destination bridge advertised = %t with staged = %t", got, staged)
+		}
+	}
+}

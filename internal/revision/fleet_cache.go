@@ -5,6 +5,7 @@ package revision
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -62,7 +63,7 @@ func (e *Engine) fleetCacheUsers(ctx context.Context, tx *store.Tx, ref resource
 			return nil, nil, err
 		}
 		if len(it.placed) != 1 || it.placed[0] != source {
-			return nil, nil, fault.New(ErrPlanChanged, "%s is being placed on another server. Review the cache move again once that change finishes", user.Name)
+			return nil, nil, fault.New(ErrPlanChanged, "%s is not placed on the cache's source server. Check its placement and review the move again", user.Name)
 		}
 		users = append(users, user)
 		edits = append(edits, Edit{Ref: user, Spec: it.current, Base: it.base, Servers: []string{target}})
@@ -96,33 +97,48 @@ type fleetCacheChecker interface {
 	CheckFleetCache(context.Context, *agentv1.CheckFleetCacheCall, string, resource.Ref, *spec.DatabaseUser) error
 }
 
-func (e *Engine) cacheReaderAgent(server string) (fleetCacheChecker, error) {
+func (e *Engine) cacheReaderAgent(ctx context.Context, server string) (fleetCacheChecker, error) {
 	a, online := e.agents.Agent(server)
-	if !online {
-		return nil, fault.New(ErrOffline, "a cache reader's server disconnected. Check its agent and try again")
-	}
 	checker, ok := a.(fleetCacheChecker)
-	if !ok || !checker.ChecksFleetCache() {
-		return nil, &FleetCacheAgentError{Server: server}
+	if online && ok && checker.ChecksFleetCache() {
+		return checker, nil
 	}
-	return checker, nil
+	names, err := e.serverNames(ctx, []string{server})
+	if err != nil {
+		return nil, err
+	}
+	return nil, &FleetCacheAgentError{Server: server, Name: cmp.Or(names[server], server), Offline: !online}
 }
 
 // FleetCacheAgentError identifies the reader whose agent needs the cache check.
-type FleetCacheAgentError struct{ Server, Why string }
-
-func (e *FleetCacheAgentError) Error() string {
-	return cmp.Or(e.Why, "a reader's agent can't check the cache before cutover. Update the agent and review the move again")
+type FleetCacheAgentError struct {
+	Server, Name, Why string
+	Offline           bool
 }
 
-func (*FleetCacheAgentError) Unwrap() error { return ErrInvalid }
+func (e *FleetCacheAgentError) Error() string {
+	if e.Offline {
+		return e.Name + " is disconnected, so Dockwell can't check the cache from its reader. Reconnect its agent and review the move again"
+	}
+	if e.Why != "" {
+		return e.Why
+	}
+	return fmt.Sprintf("the agent on %s can't check the cache before cutover. Update the agent and review the move again", e.Name)
+}
+
+func (e *FleetCacheAgentError) Unwrap() error {
+	if e.Offline {
+		return ErrOffline
+	}
+	return ErrInvalid
+}
 
 func (e *Engine) checkFleetCache(ctx context.Context, m *FleetMove, account func(resource.Ref) *spec.DatabaseUser) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for i := range m.CacheReaders {
 		reader := &m.CacheReaders[i]
-		checker, err := e.cacheReaderAgent(reader.Server)
+		checker, err := e.cacheReaderAgent(ctx, reader.Server)
 		if err != nil {
 			return err
 		}
@@ -142,10 +158,46 @@ func (e *Engine) checkFleetCache(ctx context.Context, m *FleetMove, account func
 			}
 		}
 		if err := checker.CheckFleetCache(ctx, check, m.Target, reader.User, user); err != nil {
-			return fmt.Errorf("%s could not sign in to %s as %s on the destination: %w", reader.App.Name, m.Service.Name, reader.User.Name, err)
+			names, _ := e.serverNames(ctx, []string{m.Target})
+			return fmt.Errorf("%s could not sign in to %s as %s on %s, so the move rolls back. Check the app's connection to the cache and review the move again: %w",
+				reader.App.Name, m.Service.Name, reader.User.Name, cmp.Or(names[m.Target], m.Target), err)
 		}
 	}
 	return nil
+}
+
+// FleetCacheReturnError identifies the server that can take a new move instead.
+type FleetCacheReturnError struct {
+	Target, Name string
+	cause        error
+}
+
+func (e *FleetCacheReturnError) Error() string {
+	return fmt.Sprintf("the original cache endpoint on %s can't serve the current readers. Review a new move to %s to prepare a working endpoint", e.Name, e.Name)
+}
+
+func (e *FleetCacheReturnError) Unwrap() error { return errors.Join(ErrCantUndo, e.cause) }
+
+// cacheReturnEndpoint reads the cache's pin before the original move, even when
+// a later reader placement prevents reversing the old set of edits verbatim.
+func (e *Engine) cacheReturnEndpoint(ctx context.Context, tx *store.Tx, cache resource.Ref, items []store.ChangeItem) (string, error) {
+	for i := range items {
+		it := &items[i]
+		if it.Kind != string(cache.Kind) || it.Scope != cache.Scope || it.Name != cache.Name || it.BaseRevision == 0 {
+			continue
+		}
+		prev, err := tx.GetRevision(ctx, it.ResourceID, it.BaseRevision)
+		if err != nil {
+			return "", err
+		}
+		msg, err := e.decode(ctx, tx, store.InRevision(it.ResourceID, it.Kind, prev.Revision), prev.Spec)
+		if err != nil {
+			return "", err
+		}
+		svc, _ := msg.(*spec.Service)
+		return svc.GetApp().GetPostgresPrimaryAddress(), nil
+	}
+	return "", nil
 }
 
 func returnFleetCache(previous, edits []Edit) []Edit {

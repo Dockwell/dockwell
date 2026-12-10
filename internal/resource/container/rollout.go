@@ -1408,15 +1408,23 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 	}
 	// Link networks of other environments that name its service, which a network
 	// not made yet joins it to as it's made (ADR 0084).
-	if d.Joins != nil && t.Scoped {
+	if t.Scoped {
 		stage := resource.FleetCacheStageOf(ctx)
-		for _, j := range d.Joins(t) {
-			var aliases []string
-			if !slices.Contains(stage.LinkNetworks, j.Network) {
-				aliases = []string{j.Alias}
+		if d.Joins != nil {
+			for _, j := range d.Joins(t) {
+				if slices.Contains(stage.LinkNetworks, j.Network) {
+					continue
+				}
+				if err := d.Client.ConnectNetwork(ctx, j.Network, id, []string{j.Alias}); err != nil && !docker.IsNotFound(err) {
+					return "", nil, discard(fmt.Errorf("can't put %s on the link network %s: %w", t.Name, j.Network, err))
+				}
 			}
-			if err := d.Client.ConnectNetwork(ctx, j.Network, id, aliases); err != nil && !docker.IsNotFound(err) {
-				return "", nil, discard(fmt.Errorf("can't put %s on the link network %s: %w", t.Name, j.Network, err))
+		}
+		// A new staged link network has no cache member in the agent's desired
+		// state until the readers pass their checks.
+		for _, name := range stage.LinkNetworks {
+			if err := d.Client.ConnectNetwork(ctx, name, id, nil); err != nil {
+				return "", nil, discard(fmt.Errorf("can't put %s on the staged link network %s: %w", t.Name, name, err))
 			}
 		}
 	}

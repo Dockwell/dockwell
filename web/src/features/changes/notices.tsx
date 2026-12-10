@@ -1990,6 +1990,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           ),
         };
       }
+      case "fleet_move_cache_early_writes":
+        return {
+          key,
+          amber: true,
+          title: t`Unmanaged clients can reach the destination during the move`,
+          detail: t`Their writes there are lost if the move rolls back.`,
+        };
       case "fleet_move_cache_accounts": {
         const users = new Intl.ListFormat(i18n.locale, { style: "long", type: "conjunction" }).format(note.names);
         return {

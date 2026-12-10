@@ -2376,11 +2376,26 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 	}
 	var cacheAgent *revision.FleetCacheAgentError
 	if errors.As(err, &cacheAgent) {
-		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "fleet_move_cache_agent")
+		code := connect.CodeFailedPrecondition
+		if cacheAgent.Offline {
+			code = connect.CodeUnavailable
+		}
+		refusal := authapi.ReasonError(code, err, "fleet_move_cache_agent")
 		refusal.Meta().Set("Dockwell-Server", cacheAgent.Server)
+		refusal.Meta().Set("Dockwell-Server-Name", cacheAgent.Name)
+		if cacheAgent.Offline {
+			refusal.Meta().Set("Dockwell-Server-Offline", "true")
+		}
 		if cacheAgent.Why != "" {
 			refusal.Meta().Set("Dockwell-Cache-Target-Agent", "true")
 		}
+		return refusal
+	}
+	var cacheReturn *revision.FleetCacheReturnError
+	if errors.As(err, &cacheReturn) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "fleet_move_cache_return")
+		refusal.Meta().Set("Dockwell-Target", cacheReturn.Name)
+		refusal.Meta().Set("Dockwell-Target-Id", cacheReturn.Target)
 		return refusal
 	}
 	var cacheReader *revision.CacheMoveReaderError

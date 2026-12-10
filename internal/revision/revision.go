@@ -1578,7 +1578,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err != nil {
 		return nil, err
 	}
-	if err := e.validateFleetMoveSteps(plan); err != nil {
+	if err := e.validateFleetMoveSteps(ctx, plan); err != nil {
 		return nil, err
 	}
 	if err := e.detectBuilds(ctx, plan, items); err != nil {
@@ -5328,7 +5328,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		plan.Drains, plan.Gains, plan.DrainSaw, plan.Defers = slices.Clone(asked.plan.Drains), slices.Clone(asked.plan.Gains), slices.Clone(asked.plan.DrainSaw), slices.Clone(asked.plan.Defers)
 	}
 	if plan.FleetMove != nil && !rollback {
-		if err := e.validateFleetMoveSteps(plan); err != nil {
+		if err := e.validateFleetMoveSteps(ctx, plan); err != nil {
 			return nil, err
 		}
 		if err := e.fleetMoveRoom(ctx, plan.FleetMove); err != nil {
@@ -5652,7 +5652,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			cacheStage.Users = append(cacheStage.Users, ref.Name)
 		}
 	}
-	cacheLinksPublished := false
+	cacheLinksAttempted, cacheLinkWait := false, ""
 	type queued struct {
 		server, name string
 		step         *resource.Step
@@ -6306,6 +6306,17 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// it's given is read first, as another server's step may change the item
 		// once the lock is let go.
 		step, desired := *q.step, it.desiredOn(q.server)
+		if m := plan.FleetMove; !cutover && m != nil && q.server == m.Target && !IsRollback(c) &&
+			step.Ref.Kind == network.Kind && step.Action == resource.ActionCreate &&
+			slices.Contains(cacheStage.LinkNetworks, network.TargetOf(step.Ref).Name) {
+			// The link network exists before the cache starts. Keep the member
+			// out of the agent's desired network until cutover publishes it.
+			staged := proto.CloneOf(desired.(*resourcev1.Network))
+			staged.Members = slices.DeleteFunc(staged.Members, func(member *resourcev1.NetworkMember) bool {
+				return member.GetEnvironment() == m.Service.Scope && member.GetService() == m.Service.Name
+			})
+			desired = staged
+		}
 		step.NeedsRunControl = step.NeedsRunControl || resource.RunIntent(it.currentOn(q.server)) != 0
 		step.NeedsPauseControl = resource.RunIntent(it.currentOn(q.server)) == resourcev1.DesiredRunState_DESIRED_RUN_STATE_PAUSED
 		if q.backupOnly {
@@ -6605,7 +6616,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	}
 	finishCacheCutover := func(qi int) error {
 		m := plan.FleetMove
-		if m == nil || len(m.CacheUsers) == 0 || IsRollback(c) || cacheLinksPublished {
+		if m == nil || len(m.CacheUsers) == 0 || IsRollback(c) || cacheLinksAttempted {
 			return nil
 		}
 		if !cutover {
@@ -6659,13 +6670,12 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 					name = server.Name
 				}
 			}
-			if recorded := e.recordMoveCleanup(ctx, c, m, map[string]string{m.Target: name}, map[string]string{m.Target: couldntPlan(err)}); recorded != nil {
-				e.logger.WarnContext(ctx, "can't record cache link publication failure", "error", recorded)
-			}
-			e.scheduleFleetCleanup(c.ID)
-			return fault.New(ErrPending, "the cache moved and Dockwell will retry publishing the local link")
+			why := couldntPlan(err)
+			pending[m.Target] = name
+			cleanupFailures[m.Target] = "publishing the local cache link: " + why
+			cacheLinkWait = fmt.Sprintf("Waiting to publish the cache link on %s: %s. Dockwell will retry it.", name, why)
 		}
-		cacheLinksPublished = true
+		cacheLinksAttempted = true
 		return nil
 	}
 
@@ -6724,6 +6734,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				if err := finishCacheCutover(qi); err != nil {
 					return err
 				}
+			}
+			if cacheLinkWait != "" && queue[qi].server == plan.FleetMove.Target {
+				_, u := e.step(c.ID, queue[qi].index, StepWaiting, cacheLinkWait)
+				waits = append(waits, u)
+				continue
 			}
 			switch r := runOne(qi, queue[qi]); r.outcome {
 			case stopHere:
@@ -8460,6 +8475,9 @@ func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item, move 
 			reader := &move.CacheReaders[i]
 			for _, ref := range []resource.Ref{reader.App, {Kind: linkKind, Scope: reader.App.Scope, Name: reader.Link}} {
 				r, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
+				if errors.Is(err, store.ErrNotFound) || err == nil && r.Spec == nil {
+					return nil, fault.New(ErrPlanChanged, "the cache's readers changed. Review the move again")
+				}
 				if err != nil {
 					return nil, err
 				}

@@ -531,3 +531,42 @@ func TestARedisNotListeningYetIsWaitedFor(t *testing.T) {
 		t.Errorf("making a user on a Redis that answers without its version = %v", err)
 	}
 }
+
+func TestFleetCacheStageExemptsOnlyReviewedACLPeers(t *testing.T) {
+	for _, keepsApart := range []bool{true, false} {
+		name := "unscoped user beside kept-apart peer"
+		if keepsApart {
+			name = "kept-apart user beside copied ACL"
+		}
+		t.Run(name, func(t *testing.T) {
+			d, redis, _, _ := redisStand(t)
+			ctx := resource.WithValues(t.Context(), map[string]string{passwordUse: "fixture-password"})
+			step := func(name string) resource.Step {
+				return resource.Step{Ref: resource.Ref{Kind: UserKind, Scope: "env_1", Name: name}, Action: resource.ActionCreate}
+			}
+			u := &resourcev1.DatabaseUser{Service: "cache", Password: "P", Shared: true}
+			if keepsApart {
+				redis.handmade = true // The copied ACL has no local agent record yet.
+				u.KeyPrefix, u.KeepsApart = "new:", true
+			} else {
+				peer := &resourcev1.DatabaseUser{Service: "cache", Password: "P", Shared: true, KeyPrefix: "jobs:", KeepsApart: true}
+				if err := d.Apply(ctx, step("jobs"), peer); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			unreviewed := resource.WithFleetCacheStage(ctx, resource.FleetCacheStage{Users: []string{"new"}})
+			if err := d.Apply(unreviewed, step("new"), u); err == nil || !strings.Contains(err.Error(), "jobs") {
+				t.Fatalf("the unreviewed peer must still block the step: %v", err)
+			}
+			reviewed := resource.WithFleetCacheStage(ctx, resource.FleetCacheStage{Users: []string{"jobs", "new"}})
+			if err := d.Apply(reviewed, step("new"), u); err != nil {
+				t.Fatalf("the reviewed peer must not block the step: %v", err)
+			}
+			want := redisRules(redisHash("fixture-password"), true, u.GetKeyPrefix(), redisServer{Subcommands: true})
+			if got := redis.users["new"]; got != want {
+				t.Fatalf("the peer exemption changed the user's rules: %s", got)
+			}
+		})
+	}
+}

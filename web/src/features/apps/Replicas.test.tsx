@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type {
   GetServicePlacementRequest,
@@ -149,10 +150,64 @@ describe("an app's replicas", () => {
   });
 
   it("opens the reader server's updates when its agent can't check a cache move", async () => {
-    await reviewRefusedCacheMove("fleet_move_cache_agent", { "Dockwell-Server": "srv_2" });
+    await reviewRefusedCacheMove("fleet_move_cache_agent", {
+      "Dockwell-Server": "srv_2",
+      "Dockwell-Server-Name": "hz-2",
+    });
+    expect(await screen.findByText(/^The agent on hz-2 can't check the cache/)).toBeVisible();
     expect(await screen.findByRole("link", { name: "Open server updates" })).toHaveAttribute(
       "href",
       "/servers/srv_2/updates",
+    );
+  });
+
+  it("opens the disconnected reader server", async () => {
+    await reviewRefusedCacheMove("fleet_move_cache_agent", {
+      "Dockwell-Server": "srv_2",
+      "Dockwell-Server-Name": "hz-2",
+      "Dockwell-Server-Offline": "true",
+    });
+    expect(await screen.findByRole("link", { name: /^Open server$/ })).toHaveAttribute("href", "/servers/srv_2");
+    expect(screen.getByText(/^hz-2 is disconnected/)).toBeVisible();
+  });
+
+  it("reviews a fresh move to the original server when move back can't restore the endpoint", async () => {
+    const user = userEvent.setup();
+    const asked: RelocateServiceRequest[] = [];
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: (req) => ({
+            ...placement(req),
+            canMoveData: true,
+            moveBackChangeId: "chg_previous",
+            moveBackUntil: timestampFromDate(new Date(Date.now() + 86_400_000)),
+          }),
+          relocateService: (req) => {
+            asked.push(req);
+            if (req.moveBackChangeId) {
+              throw new ConnectError("The original endpoint cannot serve the readers", Code.FailedPrecondition, {
+                "Dockwell-Error": "fleet_move_cache_return",
+                "Dockwell-Target": "hz-2",
+                "Dockwell-Target-Id": "srv_2",
+              });
+            }
+            return { change: webPlanned() };
+          },
+        },
+        hz1,
+        hz2,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    await user.click(await within(panel).findByRole("button", { name: "Move back" }));
+    await user.click(await screen.findByRole("button", { name: "Review a new move" }));
+    await waitFor(() =>
+      expect(asked).toMatchObject([
+        { id: web.id, moveBackChangeId: "chg_previous", targetServerId: "" },
+        { id: web.id, moveBackChangeId: "", targetServerId: "srv_2" },
+      ]),
     );
   });
 
