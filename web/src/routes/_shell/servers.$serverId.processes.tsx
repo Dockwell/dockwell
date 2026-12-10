@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ProcessesPage, type ProcessView, readProcessView } from "../../features/servers/ProcessesPage";
+import { ProcessesPage } from "../../features/servers/ProcessesPage";
+import { type ProcessView, readProcessView } from "../../features/servers/processView";
 import { type ListSearch, readListSearch } from "../../features/shell/list";
 
 type ProcessSearch = ListSearch & { view?: ProcessView | undefined };

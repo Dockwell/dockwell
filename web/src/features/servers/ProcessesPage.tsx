@@ -51,6 +51,7 @@ import {
   sortProcesses,
   useProcesses,
 } from "./processes";
+import type { ProcessView } from "./processView";
 import { ServerFrame } from "./ServerFrame";
 import { useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
@@ -65,14 +66,6 @@ const SORT_KEYS = Object.keys(FIRST_WAY) as SortKey[];
 const GROUP_SORT_KEYS = ["name", "count", "cpu", "memory"] as const;
 /** How many units the Services panel names. */
 const UNITS = 7;
-
-export type ProcessView = "processes" | "connections" | "services" | "containers";
-
-export function readProcessView(value: unknown): ProcessView | undefined {
-  return value === "processes" || value === "connections" || value === "services" || value === "containers"
-    ? value
-    : undefined;
-}
 
 type ProcessListProps = {
   search: ListRouteProps["search"] & { view?: ProcessView | undefined };

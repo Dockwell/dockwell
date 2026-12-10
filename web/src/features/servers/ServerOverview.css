@@ -46,14 +46,15 @@
 }
 
 .ingress-callout-details {
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .ingress-callout-summary {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: var(--space-7);
+  min-height: var(--touch-target);
+  min-width: var(--touch-target);
   color: var(--ink-muted);
   font-size: 12px;
   font-weight: 500;

@@ -430,27 +430,55 @@ func TestAClosedListenerFreesItsPortThoughACopyIsHeld(t *testing.T) {
 func TestListenOverrideOnlyUnderDockwellTest(t *testing.T) {
 	t.Parallel()
 
-	// Without DOCKWELL_TEST=1, override env vars are ignored completely.
+	// Without DOCKWELL_TEST enabled, override env vars must be ignored by both
+	// testOverrideFor and listenWithEnv itself (C4).
 	for name, env := range map[string]map[string]string{
-		"unset":           {envTestHTTPSListen: "127.0.0.1"},
-		"DOCKWELL_TEST=0": {envTest: "0", envTestHTTPSListen: "127.0.0.1"},
-		"specific host":   {envTest: "1", envTestHTTPSListen: "127.0.0.1"},
+		"unset":               {envTestHTTPSListen: "not-an-ip"},
+		"DOCKWELL_TEST=0":     {envTest: "0", envTestHTTPSListen: "not-an-ip"},
+		"DOCKWELL_TEST=false": {envTest: "false", envTestHTTPSListen: "not-an-ip"},
+		"specific host":       {envTest: "1", envTestHTTPSListen: "not-an-ip"},
 	} {
 		addr := ":443"
 		if name == "specific host" {
 			addr = "127.0.0.1:443"
 		}
-		if _, _, _, ok := testOverrideFor(addr, func(k string) string { return env[k] }); ok && name == "specific host" {
-			t.Errorf("%s: unexpectedly matched override", name)
+		getenv := func(k string) string { return env[k] }
+		if _, _, _, ok := testOverrideFor(addr, getenv); ok {
+			t.Errorf("%s: testOverrideFor(%q) matched unexpectedly", name, addr)
 		}
-		if name != "specific host" && isTestEnv(env[envTest]) {
-			t.Errorf("%s: isTestEnv = true, want false", name)
+		// Calling listenWithEnv directly must NOT enter listenOverride (which would
+		// fail parsing "not-an-ip" with an error naming DOCKWELL_TEST_HTTPS_LISTEN).
+		ln, err := listenWithEnv(t.Context(), addr, getenv)
+		if ln != nil {
+			_ = ln.Close()
 		}
+		if err != nil && strings.Contains(err.Error(), envTestHTTPSListen) {
+			t.Errorf("%s: listenWithEnv entered override path despite gate: %v", name, err)
+		}
+	}
+
+	// Verify DOCKWELL_TEST=1 DOES enter listenOverride and fails on invalid IP.
+	if ln, err := listenWithEnv(t.Context(), ":443", func(k string) string {
+		if k == envTest {
+			return "1"
+		}
+		if k == envTestHTTPSListen {
+			return "not-an-ip"
+		}
+		return ""
+	}); err == nil || !strings.Contains(err.Error(), envTestHTTPSListen) {
+		if ln != nil {
+			_ = ln.Close()
+		}
+		t.Errorf("DOCKWELL_TEST=1 with invalid override = %v, want error naming %s", err, envTestHTTPSListen)
 	}
 
 	// Verify testOverrideFor preserves IPv4-only for 0.0.0.0 and dual-stack for "" and "::".
 	env := func(k string) string {
-		if k == envTestHTTPSListen {
+		switch k {
+		case envTest:
+			return "1"
+		case envTestHTTPSListen:
 			return "127.0.0.1,::"
 		}
 		return ""

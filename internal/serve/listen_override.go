@@ -19,19 +19,18 @@ const (
 	envTestHTTPSListen = "DOCKWELL_TEST_HTTPS_LISTEN"
 )
 
-func isTestEnv(v string) bool {
-	v = strings.TrimSpace(v)
-	return v != "" && v != "0" && !strings.EqualFold(v, "false")
+// TestEnvEnabled reports whether a boolean environment variable such as
+// DOCKWELL_TEST is enabled, using the same rule as internal/cli's isSet.
+func TestEnvEnabled(v string) bool {
+	return v != "" && v != "0" && v != "false"
 }
 
 // listenWithEnv listens on addr, honoring DOCKWELL_TEST_HTTP_LISTEN (port 80)
 // and DOCKWELL_TEST_HTTPS_LISTEN (port 443) only when DOCKWELL_TEST is set and
 // addr uses a wildcard host. Production never hits the override path.
 func listenWithEnv(ctx context.Context, addr string, getenv func(string) string) (net.Listener, error) {
-	if isTestEnv(getenv(envTest)) {
-		if envName, raw, ipv4Only, ok := testOverrideFor(addr, getenv); ok {
-			return listenOverride(ctx, addr, envName, raw, ipv4Only)
-		}
+	if envName, raw, ipv4Only, ok := testOverrideFor(addr, getenv); ok {
+		return listenOverride(ctx, addr, envName, raw, ipv4Only)
 	}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", addr)
@@ -42,6 +41,9 @@ func listenWithEnv(ctx context.Context, addr string, getenv func(string) string)
 }
 
 func testOverrideFor(addr string, getenv func(string) string) (envName, raw string, ipv4Only, ok bool) {
+	if !TestEnvEnabled(getenv(envTest)) {
+		return "", "", false, false
+	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return "", "", false, false

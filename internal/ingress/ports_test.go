@@ -924,3 +924,53 @@ func TestMultiplePublishedContainersOnSamePortStaySeparate(t *testing.T) {
 		t.Errorf("second = %+v, want proxy-b on 192.0.2.10", got[1])
 	}
 }
+
+// Two distinct host processes bound to different addresses on the same port
+// stay separate holders with their own addresses, and excluding Dockwell's own
+// panel PID never discards another process's address (C5, M1).
+func TestTwoProcessesOnSamePortKeepSeparateHolders(t *testing.T) {
+	p := newProc(t)
+	p.listenAddr("tcp", netip.MustParseAddr("127.0.0.1"), 443, "0A", "301")
+	p.listenAddr("tcp", netip.MustParseAddr("127.0.0.2"), 443, "0A", "302")
+	p.process(401, "nginx", "0::/system.slice/nginx.service", "301")
+	p.process(402, "envoy", "0::/system.slice/envoy.service", "302")
+
+	h := holdersOn(t, dockertest.New(t), p)
+	got, err := h.Of(t.Context(), []Port{{Number: 443}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Of(443) = %+v, want 2 separate process holders", got)
+	}
+	byProc := map[string]Holder{}
+	for _, holder := range got {
+		byProc[holder.Process] = holder
+	}
+	if byProc["nginx"].AddrWords() != "127.0.0.1" {
+		t.Errorf("nginx holder = %+v, want address 127.0.0.1 alone", byProc["nginx"])
+	}
+	if byProc["envoy"].AddrWords() != "127.0.0.2" {
+		t.Errorf("envoy holder = %+v, want address 127.0.0.2 alone", byProc["envoy"])
+	}
+
+	// Now put Dockwell's own panel PID (99) on 127.0.0.1 and envoy on 127.0.0.2:
+	// Manager.othersOn must drop self without discarding envoy or its address.
+	p2 := newProc(t)
+	p2.listenAddr("tcp", netip.MustParseAddr("127.0.0.1"), 443, "0A", "311")
+	p2.listenAddr("tcp", netip.MustParseAddr("127.0.0.2"), 443, "0A", "312")
+	p2.process(99, "dockwell", "0::/system.slice/dockwell.service", "311")
+	p2.process(402, "envoy", "0::/system.slice/envoy.service", "312")
+
+	m := &Manager{
+		Holders: holdersOn(t, dockertest.New(t), p2),
+		Panel:   &Panel{Domain: "panel.example.com", Release: func(context.Context) error { return nil }},
+	}
+	others, err := m.othersOn(t.Context(), []Port{{Number: 443}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(others) != 1 || others[0].Process != "envoy" || others[0].AddrWords() != "127.0.0.2" {
+		t.Fatalf("othersOn(443) = %+v, want envoy on 127.0.0.2 alone", others)
+	}
+}

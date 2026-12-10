@@ -259,6 +259,24 @@ fail() {
   exit 1
 }
 
+stop_dockwell() {
+  priv kill "$pid"
+  wait "$pid" 2>/dev/null || true
+  # Everything that says "with Dockwell down" depends on this.
+  if curl -fsS --max-time 2 "http://$addr/healthz" >/dev/null 2>&1; then fail "Dockwell still answers after it was stopped"; fi
+  connected=$(grep -c 'connected to the control plane' "$log" || true)
+}
+# wait_for_dockwell waits for what stop_dockwell stopped to answer, and for its
+# agent to connect, which every plan needs.
+wait_for_dockwell() {
+  for _ in $(seq 300); do
+    curl -fsS "http://$addr/healthz" >/dev/null 2>&1 &&
+      [[ "$(grep -c 'connected to the control plane' "$log")" -gt "$connected" ]] && return 0
+    sleep 0.1
+  done
+  fail "Dockwell didn't come back within 30 s"
+}
+
 # Local access on the control server: the CLI finds the control plane, and
 # makes its own token, from the data directory.
 dw() { priv env DOCKWELL_DATA_DIR="$data" DOCKWELL_LOG_FORMAT=text "$bin" "$@"; }
@@ -499,21 +517,20 @@ read_ingress_sockets() {
   fi
 }
 
-# e2e_listen_hosts lists the addresses the e2e actually reaches when a loopback
-# alias holds port 80 or 443: 127.0.0.1, :: if the host has IPv6, and any
-# non-loopback non-link-local IPv4 addresses on host interfaces (such as docker0).
+# e2e_listen_hosts lists only stable addresses that cannot disappear during a
+# run: 127.0.0.1 and :: (when IPv6 loopback is present). For HTTP (port 80), it
+# also includes the single primary non-bridge host IPv4 dialed by the plain-HTTP
+# stranger check. Never includes Docker bridge addresses, which can be removed
+# mid-run (H4).
 e2e_listen_hosts() {
-  local hosts=("127.0.0.1") addr
+  local port="${1:-443}" hosts=("127.0.0.1") addr
   if ip -6 -o addr show scope host 2>/dev/null | grep -q '::1/'; then
     hosts+=("::")
   fi
-  while read -r addr; do
-    [[ -n "$addr" ]] || continue
-    case "$addr" in
-      127.* | 169.254.*) continue ;;
-    esac
-    hosts+=("$addr")
-  done < <(ip -4 -o addr show 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }' | awk '!seen[$0]++')
+  if [[ "$port" == 80 ]]; then
+    addr=$(ip -4 -o addr show 2>/dev/null | awk '$2 !~ /^(lo|docker|br-|veth|virbr|cni|flannel|podman)/ { split($4, a, "/"); if (a[1] !~ /^(127\.|169\.254\.)/) { print a[1]; exit } }')
+    [[ -z "$addr" ]] || hosts+=("$addr")
+  fi
   local IFS=,
   printf '%s' "${hosts[*]}"
 }
@@ -550,13 +567,14 @@ configure_ingress_listen_override() {
     exit 1
   fi
 
-  local want_http="" want_https="" listen_hosts=""
+  local want_http="" want_https=""
   if [[ -n "$alias_80" || -n "$alias_443" ]]; then
-    listen_hosts=$(e2e_listen_hosts)
-    [[ -z "$alias_80" ]] || want_http="$listen_hosts"
-    [[ -z "$alias_443" ]] || want_https="$listen_hosts"
-    echo "docker-e2e ($phase): loopback-alias holder(s) on 80/443 detected; enabling test-only listen override (HTTP=${want_http:-wildcard}, HTTPS=${want_https:-wildcard}):" >&2
+    [[ -z "$alias_80" ]] || want_http=$(e2e_listen_hosts 80)
+    [[ -z "$alias_443" ]] || want_https=$(e2e_listen_hosts 443)
+    echo "docker-e2e ($phase): loopback-alias holder(s) on 80/443 detected; wildcard binds cannot be used for affected port(s), so enabling test-only listen override (HTTP=${want_http:-wildcard}, HTTPS=${want_https:-wildcard}):" >&2
     printf '  %s\n' "${alias_lines[@]}" >&2
+  elif [[ -n "$test_http_listen" || -n "$test_https_listen" ]]; then
+    echo "docker-e2e ($phase): ports 80 and 443 are free; restoring production wildcard binds" >&2
   fi
 
   if [[ "$want_http" != "$test_http_listen" || "$want_https" != "$test_https_listen" ]]; then
@@ -579,6 +597,22 @@ listening_tcp() {
     is_loopback_alias_addr "$local_addr" || return 0
   done <<<"$out"
   return 1
+}
+
+listening() { listening_tcp "$@"; }
+
+# fail_on_caddy_bind_error fails fast if dockwell-ingress exited on a bind error
+# (such as cannot assign requested address or address already in use) instead of
+# letting a wait loop spin until the job times out.
+fail_on_caddy_bind_error() {
+  local running caddy_err
+  running=$(docker inspect --format '{{.State.Running}}' dockwell-ingress 2>/dev/null) || return 0
+  if [[ "$running" == false ]]; then
+    caddy_err=$(docker logs --tail 25 dockwell-ingress 2>&1 || true)
+    if grep -Eqi 'bind:|cannot assign requested address|address already in use' <<<"$caddy_err"; then
+      fail "$1: dockwell-ingress exited with a bind error: $caddy_err"
+    fi
+  fi
 }
 
 listening_udp() {
@@ -1588,23 +1622,6 @@ status=$?
 set -e
 [[ "$status" == 4 ]] || fail "volumes delete exited $status, want 4: a plan that destroys data waits for a person"
 
-stop_dockwell() {
-  priv kill "$pid"
-  wait "$pid" 2>/dev/null || true
-  # Everything that says "with Dockwell down" depends on this.
-  if curl -fsS --max-time 2 "http://$addr/healthz" >/dev/null 2>&1; then fail "Dockwell still answers after it was stopped"; fi
-  connected=$(grep -c 'connected to the control plane' "$log" || true)
-}
-# wait_for_dockwell waits for what stop_dockwell stopped to answer, and for its
-# agent to connect, which every plan needs.
-wait_for_dockwell() {
-  for _ in $(seq 300); do
-    curl -fsS "http://$addr/healthz" >/dev/null 2>&1 &&
-      [[ "$(grep -c 'connected to the control plane' "$log")" -gt "$connected" ]] && return 0
-    sleep 0.1
-  done
-  fail "Dockwell didn't come back within 30 s"
-}
 # kill_dockwell stops it with no warning, in the middle of whatever it's doing, as a
 # power cut or the OOM killer would. A clean stop lets a step finish first. As root
 # $pid is sudo's, and sudo can't pass on a SIGKILL, so this kills the processes
@@ -2062,9 +2079,6 @@ for _ in $(seq 100); do
 done
 curl -fsS --cacert "$pebble_dir/cert.pem" https://localhost:14000/dir >/dev/null || fail "Pebble didn't answer within 10 s"
 
-if [[ -n "${E2E_ALIAS_PROXY:-}" ]]; then
-  start_alias_proxy
-fi
 configure_ingress_listen_override "ingress"
 
 dw services create web --app-image nginx:1.27-alpine --app-env GREETING=hello --yes || fail "services create web failed"
@@ -2257,6 +2271,7 @@ autosave=$data/ingress/config/caddy/autosave.json
 serves() {
   for _ in $(seq 300); do
     over_https >/dev/null 2>&1 && break
+    fail_on_caddy_bind_error "$1"
     sleep 0.1
   done
   says nginx over_https || fail "$1"
@@ -2370,6 +2385,7 @@ code=""
 for _ in $(seq 300); do
   code=$(curl -sS --max-time 5 --cacert "$pebble_dir/root.pem" --resolve "$domain:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$domain/" 2>/dev/null) || code=""
   [[ "$code" == 503 ]] && break
+  fail_on_caddy_bind_error "with another network on its subnet"
   sleep 0.1
 done
 [[ "$code" == 503 ]] || fail "with another network on its subnet, https://$domain/ answers $code, want 503"
@@ -2881,56 +2897,60 @@ reached=$(curl -sS --max-time 10 -H "Host: $behind" "http://$stranger/") || fail
 from_host=$(docker run --rm --network host nginx:1.27-alpine wget -q -T 5 -O- --header "Host: $behind" http://127.0.0.1:80/) ||
   fail "a container on the server's own network can't reach Caddy at 127.0.0.1:80"
 [[ "$from_host" == *nginx* ]] || fail "from the server's own network, 127.0.0.1:80 answers: $from_host"
-on_network() { docker run --rm --network "$1" --add-host host.docker.internal:host-gateway nginx:1.27-alpine sh -c "wget -T 5 -O- --header 'Host: $2' http://host.docker.internal:80/ 2>&1" || true; }
-docker network create -o com.docker.network.bridge.name=e2e-tunnel0 e2e-tunnel >/dev/null || fail "docker network create e2e-tunnel failed"
-from_tunnel=$(on_network e2e-tunnel "$behind")
-[[ "$from_tunnel" == *"404"* ]] || fail "a container on a network of its own, with its range not named, got: $from_tunnel"
-tunnel_range=$(docker network inspect --format '{{(index .IPAM.Config 0).Subnet}}' e2e-tunnel) || fail "docker network inspect e2e-tunnel failed"
-bridged=bridged.e2e-dockwell.example.net
-set +e
-planned=$(dw routes create bridged --domain "$bridged" --service web --port 80 --tls off --trusted-proxies "$tunnel_range" --yes 2>&1)
-status=$?
-set -e
-[[ "$status" == 4 ]] || fail "a route naming a proxy exited $status, want 4: it waits for a person: $planned"
-changes=$(dw changes list --json) || fail "changes list failed"
-person_apply "$(jq -r '.changes[0].id' <<<"$changes")"
-from_tunnel=$(on_network e2e-tunnel "$bridged")
-[[ "$from_tunnel" == *nginx* ]] || fail "a container on a network of its own, with its range named, got: $from_tunnel"
-# Docker's default network is where a service with no networks runs, and a token can
-# deploy one, so what's there must not be what this route answers.
-from_default=$(on_network bridge "$bridged")
-[[ "$from_default" == *"404"* ]] || fail "a container on Docker's default network reached a route naming another network: $from_default"
-dw routes delete bridged --yes || fail "routes delete bridged failed"
-docker network rm e2e-tunnel >/dev/null || fail "docker network rm e2e-tunnel failed"
+if [[ -n "$test_http_listen" ]]; then
+  echo "docker-e2e: skipping Docker bridge-gateway port-80 checks because this host has a loopback alias on port 80 (HTTP override=$test_http_listen)" >&2
+else
+  on_network() { docker run --rm --network "$1" --add-host host.docker.internal:host-gateway nginx:1.27-alpine sh -c "wget -T 5 -O- --header 'Host: $2' http://host.docker.internal:80/ 2>&1" || true; }
+  docker network create -o com.docker.network.bridge.name=e2e-tunnel0 e2e-tunnel >/dev/null || fail "docker network create e2e-tunnel failed"
+  from_tunnel=$(on_network e2e-tunnel "$behind")
+  [[ "$from_tunnel" == *"404"* ]] || fail "a container on a network of its own, with its range not named, got: $from_tunnel"
+  tunnel_range=$(docker network inspect --format '{{(index .IPAM.Config 0).Subnet}}' e2e-tunnel) || fail "docker network inspect e2e-tunnel failed"
+  bridged=bridged.e2e-dockwell.example.net
+  set +e
+  planned=$(dw routes create bridged --domain "$bridged" --service web --port 80 --tls off --trusted-proxies "$tunnel_range" --yes 2>&1)
+  status=$?
+  set -e
+  [[ "$status" == 4 ]] || fail "a route naming a proxy exited $status, want 4: it waits for a person: $planned"
+  changes=$(dw changes list --json) || fail "changes list failed"
+  person_apply "$(jq -r '.changes[0].id' <<<"$changes")"
+  from_tunnel=$(on_network e2e-tunnel "$bridged")
+  [[ "$from_tunnel" == *nginx* ]] || fail "a container on a network of its own, with its range named, got: $from_tunnel"
+  # Docker's default network is where a service with no networks runs, and a token can
+  # deploy one, so what's there must not be what this route answers.
+  from_default=$(on_network bridge "$bridged")
+  [[ "$from_default" == *"404"* ]] || fail "a container on Docker's default network reached a route naming another network: $from_default"
+  dw routes delete bridged --yes || fail "routes delete bridged failed"
+  docker network rm e2e-tunnel >/dev/null || fail "docker network rm e2e-tunnel failed"
 
-# Both sides of why the guide gives a proxy a network of its own: a service with no
-# networks, which a token can deploy, runs on Docker's default network, so a route
-# naming that range answers it and believes what it says. web is such a service. A
-# container on any other network is a stranger to that route.
-[[ "$(docker inspect --format '{{if index .NetworkSettings.Networks "bridge"}}yes{{end}}' "$web")" == yes ]] ||
-  fail "web, a service with no networks, isn't on Docker's default network: $(docker inspect --format '{{json .NetworkSettings.Networks}}' "$web")"
-bridge_range=$(docker network inspect --format '{{(index .IPAM.Config 0).Subnet}}' bridge) || fail "docker network inspect bridge failed"
-bridge_gateway=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' bridge) || fail "docker network inspect bridge failed"
-on_bridge=onbridge.e2e-dockwell.example.net
-set +e
-planned=$(dw routes create onbridge --domain "$on_bridge" --service web --port 80 --tls off --trusted-proxies "$bridge_range" --yes 2>&1)
-status=$?
-set -e
-[[ "$status" == 4 ]] || fail "a route naming Docker's default network exited $status, want 4: it waits for a person: $planned"
-changes=$(dw changes list --json) || fail "changes list failed"
-person_apply "$(jq -r '.changes[0].id' <<<"$changes")"
-from_service=$(docker exec "$web" wget -q -T 5 -O- --header "Host: $on_bridge" --header 'X-Forwarded-For: 203.0.113.9' "http://$bridge_gateway:80/" 2>&1) ||
-  fail "web, a service on Docker's default network, can't reach a route naming that range: $from_service"
-[[ "$from_service" == *nginx* ]] || fail "web, a service on Docker's default network, got this from a route naming that range: $from_service"
-sleep 0.5
-seen=$(docker logs --tail 5 "$web" 2>&1) || fail "docker logs $web failed"
-seen=${seen##*$'\n'}
-[[ "$seen" == *'"203.0.113.9"' ]] || fail "a route naming Docker's default network didn't believe a service there on its client: $seen"
-docker network create e2e-other >/dev/null || fail "docker network create e2e-other failed"
-from_other=$(on_network e2e-other "$on_bridge")
-[[ "$from_other" == *"404"* ]] || fail "a container on another network reached a route naming Docker's default network: $from_other"
-dw routes delete onbridge --yes || fail "routes delete onbridge failed"
-docker network rm e2e-other >/dev/null || fail "docker network rm e2e-other failed"
+  # Both sides of why the guide gives a proxy a network of its own: a service with no
+  # networks, which a token can deploy, runs on Docker's default network, so a route
+  # naming that range answers it and believes what it says. web is such a service. A
+  # container on any other network is a stranger to that route.
+  [[ "$(docker inspect --format '{{if index .NetworkSettings.Networks "bridge"}}yes{{end}}' "$web")" == yes ]] ||
+    fail "web, a service with no networks, isn't on Docker's default network: $(docker inspect --format '{{json .NetworkSettings.Networks}}' "$web")"
+  bridge_range=$(docker network inspect --format '{{(index .IPAM.Config 0).Subnet}}' bridge) || fail "docker network inspect bridge failed"
+  bridge_gateway=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' bridge) || fail "docker network inspect bridge failed"
+  on_bridge=onbridge.e2e-dockwell.example.net
+  set +e
+  planned=$(dw routes create onbridge --domain "$on_bridge" --service web --port 80 --tls off --trusted-proxies "$bridge_range" --yes 2>&1)
+  status=$?
+  set -e
+  [[ "$status" == 4 ]] || fail "a route naming Docker's default network exited $status, want 4: it waits for a person: $planned"
+  changes=$(dw changes list --json) || fail "changes list failed"
+  person_apply "$(jq -r '.changes[0].id' <<<"$changes")"
+  from_service=$(docker exec "$web" wget -q -T 5 -O- --header "Host: $on_bridge" --header 'X-Forwarded-For: 203.0.113.9' "http://$bridge_gateway:80/" 2>&1) ||
+    fail "web, a service on Docker's default network, can't reach a route naming that range: $from_service"
+  [[ "$from_service" == *nginx* ]] || fail "web, a service on Docker's default network, got this from a route naming that range: $from_service"
+  sleep 0.5
+  seen=$(docker logs --tail 5 "$web" 2>&1) || fail "docker logs $web failed"
+  seen=${seen##*$'\n'}
+  [[ "$seen" == *'"203.0.113.9"' ]] || fail "a route naming Docker's default network didn't believe a service there on its client: $seen"
+  docker network create e2e-other >/dev/null || fail "docker network create e2e-other failed"
+  from_other=$(on_network e2e-other "$on_bridge")
+  [[ "$from_other" == *"404"* ]] || fail "a container on another network reached a route naming Docker's default network: $from_other"
+  dw routes delete onbridge --yes || fail "routes delete onbridge failed"
+  docker network rm e2e-other >/dev/null || fail "docker network rm e2e-other failed"
+fi
 
 # Anyone takes a person, and says so.
 open=open.e2e-dockwell.example.net
@@ -3580,7 +3600,75 @@ if [[ -n "${E2E_PANEL:-}" ]]; then
 else
   echo "E2E_PANEL isn't set, so moving the panel's domain behind Caddy wasn't checked on real Docker. CI sets it"
 fi
-stop_alias_proxy
+
+if [[ -n "${E2E_ALIAS_PROXY:-}" ]]; then
+  step "Ingress: loopback-alias host proof beside 127.0.0.2:443 (#1150)"
+  alias_domain=alias.e2e-dockwell.example.net
+  alias_panel=alias-panel.e2e-dockwell.example.net
+  alias_has_v6=""
+  if ip -6 -o addr show scope host 2>/dev/null | grep -q '::1/'; then
+    alias_has_v6=1
+  fi
+
+  # Start our own temporary 127.0.0.2:443 listener unless the runner already has one.
+  start_alias_proxy
+  configure_ingress_listen_override "alias-proof"
+  [[ -n "$test_https_listen" ]] || fail "alias-proof expected DOCKWELL_TEST_HTTPS_LISTEN to be set beside 127.0.0.2:443"
+
+  # 1. Prove the panel (--domain) answers over IPv4 and IPv6 beside 127.0.0.2:443.
+  if [[ -n "${E2E_PANEL:-}" ]]; then
+    if [[ -z "${E2E_ROOT:-}" ]]; then
+      sudo -n sysctl -q -w net.ipv4.ip_unprivileged_port_start=80 || fail "can't let this user bind ports 80 and 443 for alias panel proof"
+    fi
+    stop_dockwell
+    start_dockwell --domain "$alias_panel"
+    wait_for_dockwell
+    alias_panel_ok=""
+    for _ in $(seq 120); do
+      if [[ "$(curl -fsS --max-time 5 --cacert "$pebble_dir/root.pem" --resolve "$alias_panel:443:127.0.0.1" "https://$alias_panel/healthz" 2>/dev/null)" == ok ]]; then
+        alias_panel_ok=1
+        break
+      fi
+      sleep 0.5
+    done
+    [[ -n "$alias_panel_ok" ]] || fail "alias-proof: panel https://$alias_panel/healthz didn't answer over IPv4 beside 127.0.0.2:443"
+    if [[ -n "$alias_has_v6" ]]; then
+      [[ "$(curl -fsS --max-time 5 --cacert "$pebble_dir/root.pem" --resolve "$alias_panel:443:[::1]" "https://$alias_panel/healthz")" == ok ]] ||
+        fail "alias-proof: panel https://$alias_panel/healthz didn't answer over IPv6 beside 127.0.0.2:443"
+    fi
+    stop_dockwell
+    if [[ -z "${E2E_ROOT:-}" ]]; then
+      sudo -n sysctl -q -w net.ipv4.ip_unprivileged_port_start=1024 || true
+    fi
+    start_dockwell
+    wait_for_dockwell
+  fi
+
+  # 2. Prove Caddy serves an HTTPS route over IPv4, IPv6, and UDP 443 (HTTP/3) beside 127.0.0.2:443.
+  alias_route=$(dw routes create alias-www --domain "$alias_domain" --service web --port 80 --yes 2>&1) ||
+    fail "alias-proof: routes create alias-www failed beside 127.0.0.2:443: $alias_route"
+  alias_https_ok=""
+  for _ in $(seq 120); do
+    if says nginx curl -fsS --max-time 5 --cacert "$pebble_dir/root.pem" --resolve "$alias_domain:443:127.0.0.1" "https://$alias_domain/" 2>/dev/null; then
+      alias_https_ok=1
+      break
+    fi
+    fail_on_caddy_bind_error "alias-proof: Caddy https://$alias_domain/"
+    sleep 0.5
+  done
+  [[ -n "$alias_https_ok" ]] || fail "alias-proof: Caddy https://$alias_domain/ didn't answer over IPv4 beside 127.0.0.2:443"
+  if [[ -n "$alias_has_v6" ]]; then
+    says nginx curl -fsS --max-time 5 --cacert "$pebble_dir/root.pem" --resolve "$alias_domain:443:[::1]" "https://$alias_domain/" ||
+      fail "alias-proof: Caddy https://$alias_domain/ didn't answer over IPv6 beside 127.0.0.2:443"
+  fi
+  listening_udp 443 || fail "alias-proof: nothing listens on UDP 443 for HTTP/3 beside 127.0.0.2:443"
+
+  # 3. Clean up the route, remove our temporary listener, and restore wildcards unless the runner holds an alias.
+  dw routes delete alias-www --yes >/dev/null || fail "alias-proof: routes delete alias-www failed"
+  if docker inspect dockwell-ingress >/dev/null 2>&1; then fail "alias-proof: dockwell-ingress stayed after deleting alias-www"; fi
+  stop_alias_proxy
+  configure_ingress_listen_override "after-alias-proof"
+fi
 
 step "Ingress: a token can't take a domain another environment held"
 dw environments create staging --yes || fail "environments create staging failed"

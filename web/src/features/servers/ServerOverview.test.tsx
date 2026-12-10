@@ -1040,6 +1040,39 @@ describe("ServerOverview", () => {
     expect(within(legacyAlert).queryByRole("button", { name: "Show Caddy's log" })).toBeNull();
   });
 
+  it("uses singular and plural verbs for legacy holder lists from older agents", async () => {
+    const { unmount } = await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.PORTS_TAKEN,
+          holders: ["nginx"],
+        }),
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "nginx holds this server's public ports, so Caddy can't start",
+    );
+    unmount();
+
+    await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.PORTS_TAKEN,
+          holders: ["nginx", "envoy"],
+        }),
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "nginx and envoy hold this server's public ports, so Caddy can't start",
+    );
+  });
+
   it("renders structured subnet conflict and localizes ingress callouts in zh-CN", async () => {
     await activateLocale("zh-CN");
     await renderServer(

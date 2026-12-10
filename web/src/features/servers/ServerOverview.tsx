@@ -158,6 +158,7 @@ function IngressProblemCallout({ serverId, ingress }: { serverId: string; ingres
     const portList = formatList(ports, i18n.locale);
     const ownerList = formatList(displayOwners, i18n.locale);
     const singleOwner = namedOwners[0];
+    const legacyHolder = ingress.holders[0];
     const legacyHolders = formatList(ingress.holders, i18n.locale);
     const hasStructured = holders.length > 0 || ingress.holders.length > 0;
 
@@ -194,6 +195,10 @@ function IngressProblemCallout({ serverId, ingress }: { serverId: string; ingres
           ) : (
             <Trans>Another process holds {portList}, so Caddy can't start and this server's routes don't answer.</Trans>
           )
+        ) : ingress.holders.length === 1 && legacyHolder ? (
+          <Trans>
+            {legacyHolder} holds this server's public ports, so Caddy can't start and this server's routes don't answer.
+          </Trans>
         ) : ingress.holders.length > 0 ? (
           <Trans>
             {legacyHolders} hold this server's public ports, so Caddy can't start and this server's routes don't answer.
