@@ -634,4 +634,28 @@ describe("adding a free test address", () => {
       publish: { provider: "hetzner", way: RouteWay.OWN_HTTPS },
     });
   });
+
+  // H10: A valid 63-character provider name renders with bounded wrapping classes
+  // so it never clips a 390 px sheet.
+  it("wraps valid 63-character provider names in the two-provider picker (H10)", async () => {
+    const longName = "hetzner-production-eu-central-primary-dns-zone-connection-01234";
+    expect(longName).toHaveLength(63);
+    const api = publishApi(
+      () => ({
+        zone: "example.com",
+        state: CloudflareName.AMBIGUOUS_PROVIDER,
+        providers: [
+          { name: "cloudflare", provider: "cloudflare" },
+          { name: longName, provider: "hetzner" },
+        ],
+      }),
+      [],
+    );
+    renderAt("/apps/svc_wordpress", api);
+    const { user, sheet } = await openSheet();
+    await user.type(within(sheet).getByRole("textbox", { name: "Subdomain" }), "long");
+    const btn = await within(sheet).findByRole("button", { name: `Use Hetzner DNS (${longName})` }, { timeout: 3000 });
+    expect(btn).toHaveClass("domain-step-provider-pick");
+    expect(within(btn).getByText(`(${longName})`)).toHaveClass("domain-step-provider-name");
+  });
 });

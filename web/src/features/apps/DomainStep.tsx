@@ -29,9 +29,9 @@ export function StateLine({ status, children, action }: { status: Status; childr
 }
 
 /** An action in a state line: a link-like button that does it here. */
-function Act({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+function Act({ onClick, children, className }: { onClick: () => void; children: ReactNode; className?: string }) {
   return (
-    <button type="button" className="domain-step-act" onClick={onClick}>
+    <button type="button" className={cx("domain-step-act", className)} onClick={onClick}>
       {children}
     </button>
   );
@@ -186,8 +186,9 @@ function RecordState({
           {onPickProvider ? (
             <fieldset className="domain-step-provider-picks" aria-label={t`DNS provider`}>
               {check.providers.map((p) => (
-                <Act key={p.name} onClick={() => onPickProvider(p.name)}>
-                  {t`Use ${providerCardName(p.provider)} (${p.name})`}
+                <Act key={p.name} className="domain-step-provider-pick" onClick={() => onPickProvider(p.name)}>
+                  <span>{t`Use ${providerCardName(p.provider)}`}</span>{" "}
+                  <span className="domain-step-provider-name">({p.name})</span>
                 </Act>
               ))}
             </fieldset>

@@ -4,6 +4,7 @@ import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
+  type DnsProviderInfo,
   type Domain,
   type DomainRoute,
   DomainService,
@@ -94,8 +95,10 @@ import { DnsReadsContext, useDnsOf, useDnsReads, useDnsReadsHere, useDnsWord } f
 import {
   FleetIngressPanel,
   type FleetPathsState,
+  FleetProviderPickerSheet,
   FleetServingError,
   FleetServingRow,
+  tiedFleetProviders,
   useFleetPaths,
 } from "./FleetServing";
 import { domainPlacement } from "./fleetLive";
@@ -227,6 +230,8 @@ export function DomainsPage({
   };
   // A fleet domain's traffic path, by its name (ADR 0120).
   const [traffic, setTraffic] = useState<string>();
+  // When two connected providers hold the same zone on "Serve from every server" (M2).
+  const [fleetProviderPick, setFleetProviderPick] = useState<{ domain: string; providers: DnsProviderInfo[] }>();
   const transport = useTransport();
   const domainClient = useMemo(() => createClient(DomainService, transport), [transport]);
   // A name made in Cloudflare that an admin takes on, or moves, from its row.
@@ -407,6 +412,13 @@ export function DomainsPage({
               ...may(DomainService.method.planFleetDomain, { environment: scope }).off,
               onSelect: () => {
                 const on = !row.domain.fleet;
+                if (on && row.domain.published.length === 0) {
+                  const tied = tiedFleetProviders(providers, row.domain.name);
+                  if (tied.length > 1) {
+                    setFleetProviderPick({ domain: row.domain.name, providers: tied });
+                    return;
+                  }
+                }
                 sheet.open({
                   kind: "plan",
                   make: () => domainClient.planFleetDomain({ domain: row.domain.name, fleet: on }),
@@ -745,6 +757,22 @@ export function DomainsPage({
               <AddDomainSheet service={managing.service} named={managing.name} onClose={() => setManaging(undefined)} />
             ) : null}
             {traffic ? <TrafficPathSheet domain={traffic} onClose={() => setTraffic(undefined)} /> : null}
+            {fleetProviderPick ? (
+              <FleetProviderPickerSheet
+                domain={fleetProviderPick.domain}
+                providers={fleetProviderPick.providers}
+                onPick={(dnsProvider) => {
+                  const domain = fleetProviderPick.domain;
+                  setFleetProviderPick(undefined);
+                  sheet.open({
+                    kind: "plan",
+                    make: () => domainClient.planFleetDomain({ domain, fleet: true, dnsProvider }),
+                    planningLabel: t`Planning ${domain} on every server`,
+                  });
+                }}
+                onClose={() => setFleetProviderPick(undefined)}
+              />
+            ) : null}
           </Page>
         </ManageNameContext.Provider>
       </ZonesContext.Provider>

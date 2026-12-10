@@ -13,7 +13,7 @@ import {
 } from "@dockwell/api";
 import { Advanced, Button, Callout, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { useMay } from "../auth/may";
@@ -87,7 +87,10 @@ export function DnsProviderSheet({
   const canReuseCloudToken =
     isHetzner && (hetznerCloudConnected || Boolean(editing?.useCloudProject) || Boolean(initialUseCloudProject));
   const effectiveUseCloudProject = isHetzner && useCloudProject;
-  const checkable = mayCheck.allowed && (effectiveUseCloudProject || token !== "" || editing !== undefined);
+  // M3: Switching off Cloud token reuse requires a newly checked standalone token.
+  const turningOffCloudReuse = Boolean(editing?.useCloudProject) && !effectiveUseCloudProject;
+  const checkable =
+    mayCheck.allowed && (effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse));
   // No zone picked yet and none of several picked ask the same, so neither asks again.
   const what = JSON.stringify([
     providerKind,
@@ -109,7 +112,10 @@ export function DnsProviderSheet({
       try {
         const sendingNewToken = !effectiveUseCloudProject && token !== "";
         const said = await client.checkDnsProvider({
-          name: sendingNewToken || (effectiveUseCloudProject && !editing?.useCloudProject) ? "" : (editing?.name ?? ""),
+          name:
+            sendingNewToken || turningOffCloudReuse || (effectiveUseCloudProject && !editing?.useCloudProject)
+              ? ""
+              : (editing?.name ?? ""),
           provider: providerKind,
           apiToken: effectiveUseCloudProject ? "" : token,
           useCloudProject: effectiveUseCloudProject,
@@ -141,7 +147,8 @@ export function DnsProviderSheet({
   const cloudLinkChanged = editing !== undefined && effectiveUseCloudProject !== editing.useCloudProject;
   const providerChanged = !editing || token !== "" || cloudLinkChanged || zones.join() !== editing.zones.join();
   const reachReady = everyProject || namedProjects.length > 0;
-  const ready = zones.length > 0 && reachReady && (providerChanged ? writes : reachChanged);
+  const hasCredential = effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse);
+  const ready = hasCredential && zones.length > 0 && reachReady && (providerChanged ? writes : reachChanged);
   const offered = [...new Set([...(answer?.reaches ?? []), ...(editing?.zones ?? [])])].sort();
   // The token reaches more than it's used for, whether or not it has written yet.
   const good = answer?.state === DnsProviderState.WRITES || answer?.state === DnsProviderState.REACHES;
@@ -216,7 +223,52 @@ export function DnsProviderSheet({
         : a.state === DnsProviderState.UNREACHABLE
           ? "unknown"
           : "down";
-  const zoneSaid = (zone: string) => answer?.zones.find((z) => z.zone === zone && !z.writes)?.detail;
+  const zoneIdPrefix = useId();
+  const translateDetail = (raw: string): string => {
+    if (!raw) return "";
+    const low = raw.toLowerCase();
+    if (dnsLacks) {
+      return isHetzner
+        ? t`This Hetzner token lacks write access for DNS. Create a Read & Write API token in Hetzner Console, then paste it here.`
+        : t`This Cloudflare token lacks DNS:Edit permission for this zone.`;
+    }
+    if (low.includes("secondary zone")) {
+      return t`This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at ${displayName} or connect its primary DNS provider.`;
+    }
+    if (low.includes("maintenance")) {
+      return t`${displayName} DNS is under maintenance. Wait a few minutes and try again.`;
+    }
+    if (low.includes("record limit") || low.includes("resource_limit_exceeded")) {
+      return t`This ${displayName} zone or project reached its DNS record limit. Remove unused records or raise the limit in ${displayName} Console.`;
+    }
+    if (low.includes("change protection") || low.includes("(protected)")) {
+      return t`Change protection is enabled on this RRSet at ${displayName}. Remove change protection and try again.`;
+    }
+    if (low.includes("locked by another") || low.includes("(locked)")) {
+      return t`Another operation is locking this resource at ${displayName}. Wait a moment and try again.`;
+    }
+    if (low.includes("updated this hetzner rrset at the same time") || low.includes("(conflict)")) {
+      return t`Another change updated this RRSet at the same time. Try again.`;
+    }
+    if (low.includes("temporary check record")) {
+      return t`Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly.`;
+    }
+    if (low.includes("too many requests") || low.includes("rate limit") || low.includes("api limit")) {
+      return t`Too many requests at ${displayName}. Wait a minute and try again.`;
+    }
+    return raw;
+  };
+  const topDetail =
+    answer && !checking && answer.state !== DnsProviderState.WRITES && answer.detail
+      ? translateDetail(answer.detail)
+      : "";
+  // M8: Show zone-specific detail only when it differs from the top-level check message.
+  const zoneSaid = (zone: string) => {
+    const raw = answer?.zones.find((z) => z.zone === zone && !z.writes)?.detail;
+    if (!raw || raw === answer?.detail) return undefined;
+    const translated = translateDetail(raw);
+    return translated === topDetail ? undefined : translated;
+  };
 
   return (
     <Sheet
@@ -259,11 +311,13 @@ export function DnsProviderSheet({
               type="password"
               autoComplete="off"
               value={token}
-              placeholder={editing ? t`Kept unless you paste one` : undefined}
+              placeholder={editing && !turningOffCloudReuse ? t`Kept unless you paste one` : undefined}
               hint={
-                isHetzner
-                  ? t`A Read & Write API token from your Hetzner Cloud project.`
-                  : t`An API token with Zone:Read and DNS:Edit for your zones.`
+                turningOffCloudReuse
+                  ? t`Paste a Read & Write API token to stop reusing the Hetzner Cloud token.`
+                  : isHetzner
+                    ? t`A Read & Write API token from your Hetzner Cloud project.`
+                    : t`An API token with Zone:Read and DNS:Edit for your zones.`
               }
               onChange={(event) => {
                 setToken(event.target.value.trim());
@@ -281,9 +335,7 @@ export function DnsProviderSheet({
           ) : answer ? (
             <StatusBadge status={stateStatus(answer)} label={stateLabel(answer)} labelIsState />
           ) : null}
-          {answer && !checking && answer.state !== DnsProviderState.WRITES && answer.detail ? (
-            <p className="dns-sheet-said">{answer.detail}</p>
-          ) : null}
+          {topDetail ? <p className="dns-sheet-said">{topDetail}</p> : null}
           {!checking && dnsLacks?.fixUrl ? (
             <p className="dns-sheet-said">
               <a href={dnsLacks.fixUrl} target="_blank" rel="noreferrer" className="cp-link">
@@ -313,19 +365,30 @@ export function DnsProviderSheet({
         {offered.length > 0 ? (
           <fieldset className="dns-zones">
             <legend>{t`Zones`}</legend>
-            {offered.map((zone) => (
-              <label key={zone} className="dns-zone">
-                <input
-                  type="checkbox"
-                  checked={zones.includes(zone)}
-                  onChange={(event) =>
-                    setPicked(event.target.checked ? [...zones, zone].sort() : zones.filter((z) => z !== zone))
-                  }
-                />
-                <span>{zone}</span>
-                {zoneSaid(zone) ? <span className="dns-zone-said">{zoneSaid(zone)}</span> : null}
-              </label>
-            ))}
+            {offered.map((zone) => {
+              const detail = zoneSaid(zone);
+              const detailId = detail ? `${zoneIdPrefix}-${zone}` : undefined;
+              return (
+                <div key={zone} className="dns-zone-item">
+                  <label className="dns-zone">
+                    <input
+                      type="checkbox"
+                      checked={zones.includes(zone)}
+                      aria-describedby={detailId}
+                      onChange={(event) =>
+                        setPicked(event.target.checked ? [...zones, zone].sort() : zones.filter((z) => z !== zone))
+                      }
+                    />
+                    <span>{zone}</span>
+                  </label>
+                  {detail ? (
+                    <span id={detailId} className="dns-zone-said">
+                      {detail}
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })}
           </fieldset>
         ) : null}
         <Switch checked={!everyProject} onChange={(on) => setEveryProject(!on)} label={t`Only some projects`} />

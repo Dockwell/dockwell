@@ -9,6 +9,7 @@ import {
   ChangeSchema,
   ChangeState,
   Connection,
+  DnsProviderInfoSchema,
   DomainSchema,
   DomainServerSchema,
   DomainStatusSchema,
@@ -733,5 +734,64 @@ describe("Domains fleet serving view (E4)", () => {
     });
     const row = await screen.findByRole("row", { name: /fleet\.example\.com/ });
     expect(await within(row).findByText("Hetzner DNS")).toBeVisible();
+  });
+
+  // M2: When two connected DNS providers hold the domain's zone, clicking
+  // "Serve from every server" opens a provider picker and passes dnsProvider.
+  it("opens a provider picker on Serve from every server when two providers hold the zone (M2)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_fleet",
+        summary: "Serve app.example.com from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const singleDomain = create(DomainSchema, {
+      name: "app.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ name: "app", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const cf = create(DnsProviderInfoSchema, {
+      id: "dnp_cf",
+      name: "cloudflare",
+      provider: "cloudflare",
+      zones: ["example.com"],
+    });
+    const hz = create(DnsProviderInfoSchema, {
+      id: "dnp_hz",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [singleDomain],
+      {},
+      {
+        domains: {
+          listDnsProviders: () => ({ providers: [cf, hz] }),
+          planFleetDomain: planned,
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /app\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for app\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+
+    const picker = await screen.findByRole("dialog", { name: "Choose DNS provider" });
+    await user.click(within(picker).getByRole("button", { name: /Use Hetzner DNS \(hetzner\)/ }));
+    await waitFor(() => expect(planned).toHaveBeenCalled());
+    expect(planned.mock.calls[0]?.[0]).toMatchObject({
+      domain: "app.example.com",
+      fleet: true,
+      dnsProvider: "hetzner",
+    });
   });
 });

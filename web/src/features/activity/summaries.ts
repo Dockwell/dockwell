@@ -395,6 +395,23 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, engine = "", server = ""], i18n) => i18n._(msg`Promote the ${engine} replica on ${server}`),
   ],
   [/^Forget (\S+)'s owner password$/, "k", ([, app = ""], i18n) => i18n._(msg`Forget ${app}'s owner password`)],
+  [/^Prove names by DNS through Hetzner$/, "", (_, i18n) => i18n._(msg`Prove names by DNS through Hetzner`)],
+  [/^Prove names by DNS through Cloudflare$/, "", (_, i18n) => i18n._(msg`Prove names by DNS through Cloudflare`)],
+  [
+    /^Change the DNS provider ([A-Za-z0-9][\w.-]*)$/,
+    "w",
+    ([, name = ""], i18n) => i18n._(msg`Change the DNS provider ${name}`),
+  ],
+  [
+    /^Put the record for (\S+) back at Hetzner$/,
+    "d",
+    ([, name = ""], i18n) => i18n._(msg`Put the record for ${name} back at Hetzner`),
+  ],
+  [
+    /^Put the record for (\S+) back at Cloudflare$/,
+    "d",
+    ([, name = ""], i18n) => i18n._(msg`Put the record for ${name} back at Cloudflare`),
+  ],
   [
     /^Remove the DNS provider ([A-Za-z0-9][\w.-]*)$/,
     "w",

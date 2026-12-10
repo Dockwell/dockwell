@@ -383,6 +383,138 @@ describe("Hetzner DNS", () => {
       useCloudProject: true,
     });
   });
+
+  // M3: Turning off Cloud token reuse with an empty token must NOT fall back to
+  // checking the saved Cloud token or enable Review plan.
+  it("requires a newly checked standalone token when turning off Cloud token reuse (M3)", async () => {
+    const user = userEvent.setup();
+    const checks: CheckDnsProviderRequest[] = [];
+    const hzSaved = create(DnsProviderInfoSchema, {
+      id: "dnp_hz",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+      everyProject: true,
+      useCloudProject: true,
+      revision: 3n,
+    });
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      servers: { listHetznerOptions: () => ({ connected: true }) },
+      domains: {
+        listDnsProviders: () => ({ providers: [hzSaved] }),
+        checkDnsProvider: (req) => {
+          checks.push(req);
+          return {
+            state: DnsProviderState.WRITES,
+            reaches: ["example.com"],
+            zones: [{ zone: "example.com", writes: true }],
+          };
+        },
+      },
+      changes: { proposeChange: planned(), watchChange: feed<WatchChangeResponse>().stream },
+    });
+
+    const card = await screen.findByRole("article", { name: "Hetzner DNS" });
+    await user.click(within(card).getByRole("button", { name: "Manage" }));
+    const sheet = await screen.findByRole("dialog", { name: "DNS provider hetzner" });
+    expect(await within(sheet).findByText("Can write DNS for example.com", {}, { timeout: 5000 })).toBeVisible();
+    const callsBefore = checks.length;
+
+    // Toggle reuse OFF while leaving token blank -> Review plan stays disabled and no saved-token check runs.
+    await user.click(within(sheet).getByRole("switch", { name: "Use connected Hetzner Cloud token" }));
+    const review = within(sheet).getByRole("button", { name: "Review plan" });
+    expect(review).toBeDisabled();
+    await new Promise((r) => setTimeout(r, 750));
+    expect(checks.length).toBe(callsBefore);
+    expect(review).toBeDisabled();
+
+    // Typing a standalone token checks it with name="" and enables Review plan once writable.
+    await user.type(within(sheet).getByLabelText("API token", { exact: true }), "standalone-rw-token");
+    expect(await within(sheet).findByText("Can write DNS for example.com", {}, { timeout: 5000 })).toBeVisible();
+    expect(checks.at(-1)).toMatchObject({ name: "", apiToken: "standalone-rw-token", useCloudProject: false });
+    expect(review).toBeEnabled();
+  });
+
+  // M8: Read-only error shows once outside the checkbox's accessible name, never duplicated.
+  it("renders read-only error once outside the zone checkbox label (M8)", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      servers: { listHetznerOptions: () => ({ connected: false }) },
+      domains: {
+        listDnsProviders: () => ({ providers: [] }),
+        checkDnsProvider: (req) => {
+          if (req.zones.length === 0) return { state: DnsProviderState.REACHES, reaches: ["example.com"] };
+          return {
+            state: DnsProviderState.CANT_WRITE,
+            reaches: ["example.com"],
+            detail: "Hetzner: insufficient permissions (forbidden). Create a Read & Write API token",
+            zones: [
+              {
+                zone: "example.com",
+                writes: false,
+                detail: "Hetzner: insufficient permissions (forbidden). Create a Read & Write API token",
+              },
+            ],
+            capabilities: [
+              {
+                capability: Capability.DNS,
+                state: CapabilityState.LACKS,
+                detail: "The Hetzner token lacks write access for DNS.",
+                fixUrl: "https://console.hetzner.cloud/",
+              },
+            ],
+          };
+        },
+      },
+      changes: { proposeChange: planned(), watchChange: feed<WatchChangeResponse>().stream },
+    });
+
+    const card = await screen.findByRole("article", { name: "Hetzner Cloud" });
+    await user.click(within(card).getByRole("button", { name: "Connect DNS" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Hetzner DNS" });
+    await user.type(within(sheet).getByLabelText("API token", { exact: true }), "ro-token");
+    expect(await within(sheet).findByText("Can't write DNS", {}, { timeout: 5000 })).toBeVisible();
+
+    // Checkbox accessible name must be ONLY "example.com", never polluted with the error text!
+    const checkbox = within(sheet).getByRole("checkbox", { name: "example.com" });
+    expect(checkbox).toBeChecked();
+    // Error appears once, not duplicated inside the zone row.
+    expect(within(sheet).getAllByText(/lacks write access for DNS/i)).toHaveLength(1);
+  });
+
+  // L1: Keep a Connect DNS entry point for a second Hetzner DNS connection and
+  // distinguish two Hetzner DNS cards by name.
+  it("keeps a Connect DNS action for a second Hetzner DNS connection and distinguishes duplicate kinds (L1)", async () => {
+    const user = userEvent.setup();
+    const hz1 = create(DnsProviderInfoSchema, {
+      id: "dnp_hz1",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+      everyProject: true,
+    });
+    const hz2 = create(DnsProviderInfoSchema, {
+      id: "dnp_hz2",
+      name: "hetzner-2",
+      provider: "hetzner",
+      zones: ["example.org"],
+      everyProject: true,
+    });
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      servers: { listHetznerOptions: () => ({ connected: true }) },
+      domains: { listDnsProviders: () => ({ providers: [hz1, hz2] }) },
+      changes: { proposeChange: planned(), watchChange: feed<WatchChangeResponse>().stream },
+    });
+
+    const section = await screen.findByRole("region", { name: "DNS and proxies" });
+    expect(await within(section).findByRole("article", { name: "Hetzner DNS · hetzner" })).toBeVisible();
+    expect(within(section).getByRole("article", { name: "Hetzner DNS · hetzner-2" })).toBeVisible();
+    await user.click(within(section).getByRole("button", { name: "Connect DNS" }));
+    expect(await screen.findByRole("dialog", { name: "Connect Hetzner DNS" })).toBeVisible();
+  });
 });
 
 describe("dns", () => {

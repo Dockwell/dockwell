@@ -38,6 +38,12 @@
   font-weight: 500;
 }
 
+.dns-zone-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
 .dns-zone {
   display: flex;
   align-items: center;
@@ -50,6 +56,17 @@
   color: var(--critical);
   font-family: var(--font-sans);
   font-size: 12px;
+  padding-inline-start: 24px;
+}
+
+/* M8: Phone targets for zone rows and recovery/console links are at least 44 px tall. */
+@media (max-width: 639.98px) {
+  .dns-zone,
+  .dns-sheet .cp-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
 }
 
 /* Remove sits apart from Cancel and Review plan, at the footer's start. */

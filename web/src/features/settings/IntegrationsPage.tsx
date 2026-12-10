@@ -344,16 +344,32 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
               {zoneCount > 0 ? (
                 <span className="integrations-count">{zoneCount === 1 ? t`1 zone` : t`${zoneCount} zones`}</span>
               ) : null}
+              {dnsList.length > 0 ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="plus"
+                  onClick={() => setProvider({ initialProvider: "hetzner" })}
+                  {...mayPlan.off}
+                >
+                  <Trans>Connect DNS</Trans>
+                </Button>
+              ) : null}
             </div>
             <div className="integrations-grid">
-              {dnsPages.page.rows.map((p) => (
-                <ProviderCard
-                  key={p.id}
-                  provider={p}
-                  onManage={() => setProvider({ editing: p })}
-                  manage={mayPlan.off}
-                />
-              ))}
+              {dnsPages.page.rows.map((p) => {
+                const kind = p.provider || "cloudflare";
+                const duplicateKind = dnsList.filter((x) => (x.provider || "cloudflare") === kind).length > 1;
+                return (
+                  <ProviderCard
+                    key={p.id}
+                    provider={p}
+                    duplicateKind={duplicateKind}
+                    onManage={() => setProvider({ editing: p })}
+                    manage={mayPlan.off}
+                  />
+                );
+              })}
               {/* Not connected only once the list says so, never while it loads. */}
               {hasCloudflareDns || (!dns.data && !dns.error) ? null : (
                 <Card
@@ -800,10 +816,12 @@ const KEPT_SHOWN = 3;
 /** A DNS provider an admin connected, with the zones it writes in, and the records made by hand it keeps a copy of. */
 function ProviderCard({
   provider: p,
+  duplicateKind = false,
   onManage,
   manage,
 }: {
   provider: DnsProviderInfo;
+  duplicateKind?: boolean;
   onManage: () => void;
   manage: { off?: string; disabled?: true };
 }) {
@@ -834,7 +852,7 @@ function ProviderCard({
     <Card
       icon="globe"
       brand={isHetzner ? undefined : "cloudflare"}
-      name={providerCardName(kind)}
+      name={duplicateKind ? `${providerCardName(kind)} · ${p.name}` : providerCardName(kind)}
       state={<StatusBadge status="healthy" label={t`Connected`} />}
       text={
         <>

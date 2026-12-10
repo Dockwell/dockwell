@@ -1501,6 +1501,81 @@ describe("An app's domain as it's installed (#792)", () => {
     await waitFor(() => expect(asked).toBeDefined());
     expect(asked?.route).toMatchObject({ domain: "blog.example.org" });
   });
+
+  it("keeps the domain step open and shows the provider picker when two providers serve the zone", async () => {
+    const user = userEvent.setup();
+    let asked: InstallCatalogEntryRequest | undefined;
+    const change = create(ChangeSchema, { id: "chg_wp", summary: "Install WordPress", state: ChangeState.PLANNED });
+    const base = zoned({
+      installCatalogEntry: (req) => {
+        asked = req;
+        return { change };
+      },
+    });
+    renderAt("/catalog/wordpress/install", {
+      ...base,
+      domains: {
+        ...base.domains,
+        listDnsProviders: () => ({
+          providers: [
+            {
+              id: "dnp_cf",
+              name: "cloudflare",
+              provider: "cloudflare",
+              zones: ["example.com"],
+              projects: [],
+              strictZones: [],
+            },
+            {
+              id: "dnp_hz",
+              name: "hetzner",
+              provider: "hetzner",
+              zones: ["example.com"],
+              projects: [],
+              strictZones: [],
+            },
+          ],
+        }),
+        checkDomain: (req) => {
+          if (req.publish?.provider === "hetzner") {
+            return {
+              cloudflare: {
+                zone: "example.com",
+                provider: "hetzner",
+                providerKind: "hetzner",
+                state: CloudflareName.FREE,
+                way: RouteWay.OWN_HTTPS,
+                ways: [{ way: RouteWay.OWN_HTTPS }],
+              },
+            };
+          }
+          return {
+            cloudflare: {
+              zone: "example.com",
+              state: CloudflareName.AMBIGUOUS_PROVIDER,
+              ways: [],
+              providers: [
+                { name: "cloudflare", provider: "cloudflare" },
+                { name: "hetzner", provider: "hetzner" },
+              ],
+            },
+          };
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Install WordPress" });
+    const picker = await within(sheet).findByRole("group", { name: "DNS provider" }, { timeout: 3000 });
+    expect(within(sheet).queryByText("Only on the server, at its port")).not.toBeInTheDocument();
+    await user.click(within(picker).getByRole("button", { name: /Use Hetzner DNS \(hetzner\)/ }));
+    expect(await within(sheet).findByText("Free in Dockwell and at Hetzner", {}, { timeout: 3000 })).toBeVisible();
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    await waitFor(() => expect(asked).toBeDefined());
+    expect(asked?.route).toMatchObject({
+      domain: "wordpress.example.com",
+      tls: "",
+      publish: { way: RouteWay.OWN_HTTPS, provider: "hetzner" },
+    });
+  });
 });
 
 describe("A database on another server", () => {

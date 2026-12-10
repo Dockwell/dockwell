@@ -2120,6 +2120,9 @@ msgstr "更改 {name} 的自动更新时间安排"
 msgid "Change deploy approval for {name}"
 msgstr "更改 {name} 的部署审批"
 
+msgid "Change the DNS provider {name}"
+msgstr "更改 DNS 服务商 {name}"
+
 msgid "Change the build registry for {label}"
 msgstr "更改 {label} 的构建镜像仓库"
 
@@ -2371,6 +2374,12 @@ msgstr "将 {app} 指向 {address}"
 msgid "Promote the {engine} replica on {server}"
 msgstr "提升 {server} 上的 {engine} 副本"
 
+msgid "Prove names by DNS through Cloudflare"
+msgstr "通过 Cloudflare 用 DNS 证明域名"
+
+msgid "Prove names by DNS through Hetzner"
+msgstr "通过 Hetzner 用 DNS 证明域名"
+
 msgid "Publish port {port} on {name}"
 msgstr "在 {name} 上公开端口 {port}"
 
@@ -2379,6 +2388,12 @@ msgstr "推送 Docker 镜像"
 
 msgid "Put back the update time on {name}"
 msgstr "恢复 {name} 的更新时间"
+
+msgid "Put the record for {name} back at Cloudflare"
+msgstr "在 Cloudflare 恢复 {name} 的记录"
+
+msgid "Put the record for {name} back at Hetzner"
+msgstr "在 Hetzner 恢复 {name} 的记录"
 
 msgid "Put the record for {name} back at {displayName}"
 msgstr "在 {displayName} 恢复 {name} 的记录"
@@ -7131,10 +7146,10 @@ msgstr "通过 {server} 的 Cloudflare 隧道"
 msgid "Use Full (strict)"
 msgstr "使用完全（严格）"
 
+#. placeholder {0}: problem.next
 #. placeholder {0}: providerCardName(p.provider)
-#. placeholder {1}: p.name
-msgid "Use {0} ({1})"
-msgstr "使用 {0}（{1}）"
+msgid "Use {0}"
+msgstr "使用 {0}"
 
 msgid "Use {next}"
 msgstr "使用 {next}"
@@ -11929,6 +11944,9 @@ msgstr "改为仅在服务器上"
 msgid "Only on the server, at its port"
 msgstr "仅在服务器上，通过它的端口访问"
 
+msgid "Pick which DNS provider to use for {zone}."
+msgstr "选择要用于 {zone} 的 DNS 提供商。"
+
 msgid "Type the app's domain, or install it on the server alone."
 msgstr "请输入应用的域名，或仅在服务器上安装。"
 
@@ -14761,8 +14779,14 @@ msgstr "在 Cloudflare"
 msgid "At DNS provider"
 msgstr "在 DNS 服务商"
 
+msgid "At Hetzner"
+msgstr "在 Hetzner"
+
 msgid "At Hetzner DNS"
 msgstr "在 Hetzner DNS"
+
+msgid "Cloudflare"
+msgstr "Cloudflare"
 
 msgid "Create the Hetzner entry for {name}"
 msgstr "为 {name} 创建 Hetzner 入口"
@@ -14785,20 +14809,23 @@ msgstr "已在 Hetzner 删除 {name}"
 msgid "From {was}"
 msgstr "原为 {was}"
 
+msgid "Hetzner"
+msgstr "Hetzner"
+
 msgid "Keep {name} in the tunnel {target}"
 msgstr "在隧道 {target} 中保留 {name}"
 
 msgid "Kept {name} in the tunnel {target}"
 msgstr "已在隧道 {target} 中保留 {name}"
 
-msgid "Leave the DNS record for {name} as it is at Cloudflare"
-msgstr "在 Cloudflare 保留 {name} 的 DNS 记录不变"
+msgid "Leave the DNS record for {name} as it is at {providerName}"
+msgstr "保留 {providerName} 上 {name} 的 DNS 记录不变"
 
 msgid "Leave {name} in the tunnel {target} as it is"
 msgstr "在隧道 {target} 中保留 {name} 不变"
 
-msgid "Left the DNS record for {name} as it is at Cloudflare"
-msgstr "已在 Cloudflare 保留 {name} 的 DNS 记录不变"
+msgid "Left the DNS record for {name} as it is at {providerName}"
+msgstr "已保留 {providerName} 上 {name} 的 DNS 记录不变"
 
 msgid "Left {name} in the tunnel {target} as it is"
 msgstr "已在隧道 {target} 中保留 {name} 不变"
@@ -14812,14 +14839,14 @@ msgstr "已将隧道 {target} 中的 {name} 改为经由服务器的代理"
 msgid "Now {was}"
 msgstr "现为 {was}"
 
-msgid "Put back the DNS record for {name} at Cloudflare"
-msgstr "在 Cloudflare 恢复 {name} 的 DNS 记录"
+msgid "Put back the DNS record for {name} at {providerName}"
+msgstr "在 {providerName} 恢复 {name} 的 DNS 记录"
 
 msgid "Put back {name} in the tunnel {target}"
 msgstr "在隧道 {target} 中恢复 {name}"
 
-msgid "Remove the DNS record for {name} at Cloudflare"
-msgstr "在 Cloudflare 移除 {name} 的 DNS 记录"
+msgid "Remove the DNS record for {name} at {providerName}"
+msgstr "在 {providerName} 移除 {name} 的 DNS 记录"
 
 msgid "Remove the Hetzner entry for {name}"
 msgstr "移除 {name} 的 Hetzner 入口"
@@ -14830,8 +14857,8 @@ msgstr "从 {name} 的 Hetzner 入口移除服务器"
 msgid "Remove {name} from the tunnel {target} at Cloudflare"
 msgstr "在 Cloudflare 从隧道 {target} 中移除 {name}"
 
-msgid "Removed the DNS record for {name} at Cloudflare"
-msgstr "已在 Cloudflare 移除 {name} 的 DNS 记录"
+msgid "Removed the DNS record for {name} at {providerName}"
+msgstr "已在 {providerName} 移除 {name} 的 DNS 记录"
 
 msgid "Removed the Hetzner entry for {name}"
 msgstr "已移除 {name} 的 Hetzner 入口"
@@ -14842,23 +14869,23 @@ msgstr "已从 {name} 的 Hetzner 入口移除服务器"
 msgid "Removed {name} from the tunnel {target} at Cloudflare"
 msgstr "已在 Cloudflare 从隧道 {target} 中移除 {name}"
 
-msgid "Replace the DNS record for {name} at Cloudflare, keeping what was there"
-msgstr "在 Cloudflare 替换 {name} 的 DNS 记录，并保留原有记录"
+msgid "Replace the DNS record for {name} at {providerName}, keeping what was there"
+msgstr "替换 {providerName} 上 {name} 的 DNS 记录，同时保留原有记录"
 
-msgid "Replaced the DNS record for {name} at Cloudflare, keeping what was there"
-msgstr "已在 Cloudflare 替换 {name} 的 DNS 记录，并保留原有记录"
+msgid "Replaced the DNS record for {name} at {providerName}, keeping what was there"
+msgstr "已替换 {providerName} 上 {name} 的 DNS 记录，同时保留原有记录"
 
 msgid "Set {name} to {to} at Cloudflare"
 msgstr "在 Cloudflare 将 {name} 设为 {to}"
 
-msgid "Take on the DNS record for {name}, made in Cloudflare"
-msgstr "接管在 Cloudflare 中创建的 {name} 的 DNS 记录"
+msgid "Take on the DNS record for {name}, made in {providerName}"
+msgstr "接管在 {providerName} 创建的 {name} DNS 记录"
 
 msgid "Take on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "接管隧道 {target} 中在 Cloudflare 创建的 {name}"
 
-msgid "Took on the DNS record for {name}, made in Cloudflare"
-msgstr "已接管在 Cloudflare 中创建的 {name} 的 DNS 记录"
+msgid "Took on the DNS record for {name}, made in {providerName}"
+msgstr "已接管在 {providerName} 创建的 {name} DNS 记录"
 
 msgid "Took on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "已接管隧道 {target} 中在 Cloudflare 创建的 {name}"
@@ -14866,20 +14893,20 @@ msgstr "已接管隧道 {target} 中在 Cloudflare 创建的 {name}"
 msgid "Wait for {name} to join Dockwell"
 msgstr "等待 {name} 加入 Dockwell"
 
-msgid "Write the DNS record for {name} at Cloudflare"
-msgstr "在 Cloudflare 写入 {name} 的 DNS 记录"
+msgid "Write the DNS record for {name} at {providerName}"
+msgstr "在 {providerName} 写入 {name} 的 DNS 记录"
 
-msgid "Write {name} at Cloudflare"
-msgstr "在 Cloudflare 写入 {name}"
+msgid "Write {name} at {providerName}"
+msgstr "在 {providerName} 写入 {name}"
 
 msgid "Writes {to}"
 msgstr "写入 {to}"
 
-msgid "Wrote the DNS record for {name} at Cloudflare"
-msgstr "已在 Cloudflare 写入 {name} 的 DNS 记录"
+msgid "Wrote the DNS record for {name} at {providerName}"
+msgstr "已在 {providerName} 写入 {name} 的 DNS 记录"
 
-msgid "Wrote {name} at Cloudflare"
-msgstr "已在 Cloudflare 写入 {name}"
+msgid "Wrote {name} at {providerName}"
+msgstr "已在 {providerName} 写入 {name}"
 
 msgid "{name} joined Dockwell"
 msgstr "{name} 已加入 Dockwell"
@@ -19933,6 +19960,12 @@ msgstr "来自 Hetzner Cloud 项目的读写（Read & Write）API 令牌。"
 msgid "An API token with Zone:Read and DNS:Edit for your zones."
 msgstr "一个对你的区域具有 Zone:Read 和 DNS:Edit 权限的 API 令牌。"
 
+msgid "Another change updated this RRSet at the same time. Try again."
+msgstr "另一项更改同时更新了此 RRSet。请重试。"
+
+msgid "Another operation is locking this resource at {displayName}. Wait a moment and try again."
+msgstr "{displayName} 上有另一项操作正在锁定此资源。请稍等片刻后重试。"
+
 #. placeholder {0}: zones[0]
 msgid "Can write DNS for {0}"
 msgstr "可以为 {0} 写入 DNS"
@@ -19947,8 +19980,8 @@ msgstr "无法访问 {displayName}"
 msgid "Can't write DNS"
 msgstr "无法写入 DNS"
 
-msgid "Change the DNS provider {name}"
-msgstr "更改 DNS 服务商 {name}"
+msgid "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
+msgstr "{displayName} 上的此 RRSet 已启用变更保护。请移除变更保护后重试。"
 
 msgid "Connect Hetzner DNS"
 msgstr "连接 Hetzner DNS"
@@ -19959,6 +19992,9 @@ msgstr "请创建仅能编辑 DNS 且无 API 令牌管理权限的受限令牌�
 #. placeholder {0}: editing.name
 msgid "DNS provider {0}"
 msgstr "DNS 服务商 {0}"
+
+msgid "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
+msgstr "Dockwell 写入了一条临时检查记录，暂时未能移除。Dockwell 将自动重试移除；请稍后再检查。"
 
 msgid "Fix token rights at {displayName}"
 msgstr "在 {displayName} 修复令牌权限"
@@ -19972,14 +20008,11 @@ msgstr "在 Cloudflare 创建令牌"
 msgid "Make a token in Hetzner Console"
 msgstr "在 Hetzner Console 创建令牌"
 
+msgid "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
+msgstr "粘贴一个读写 API 令牌以停止复用 Hetzner Cloud 令牌。"
+
 msgid "Pick a project, or serve every project."
 msgstr "请选择一个项目，或允许所有项目使用。"
-
-msgid "Prove names by DNS through Cloudflare"
-msgstr "通过 Cloudflare 用 DNS 证明域名"
-
-msgid "Prove names by DNS through Hetzner"
-msgstr "通过 Hetzner 用 DNS 证明域名"
 
 msgid "Scope it to these zones"
 msgstr "将其范围限定为这些区域"
@@ -19988,11 +20021,26 @@ msgstr "将其范围限定为这些区域"
 msgid "The token reaches {0} zones."
 msgstr "该令牌可访问 {0} 个区域。"
 
+msgid "This Cloudflare token lacks DNS:Edit permission for this zone."
+msgstr "此 Cloudflare 令牌缺少该区域的 DNS:Edit 权限。"
+
+msgid "This Hetzner token lacks write access for DNS. Create a Read & Write API token in Hetzner Console, then paste it here."
+msgstr "此 Hetzner 令牌缺少 DNS 写入权限。请在 Hetzner Console 中创建读写 API 令牌，然后粘贴到此处。"
+
+msgid "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
+msgstr "这是一个辅助区域，Dockwell 无法在此编辑其记录。请在 {displayName} 将其切换为主区域，或连接其主 DNS 提供商。"
+
+msgid "This {displayName} zone or project reached its DNS record limit. Remove unused records or raise the limit in {displayName} Console."
+msgstr "此 {displayName} 区域或项目已达到 DNS 记录上限。请在 {displayName} Console 中移除未使用的记录或提高限额。"
+
 msgid "Token can create API tokens"
 msgstr "该令牌可以创建 API 令牌"
 
 msgid "Token works · pick its zones"
 msgstr "令牌可用 · 选择其区域"
+
+msgid "Too many requests at {displayName}. Wait a minute and try again."
+msgstr "对 {displayName} 的请求过于频繁。请等待一分钟后重试。"
 
 msgid "Use connected Hetzner Cloud token"
 msgstr "使用已连接的 Hetzner Cloud 令牌"
@@ -20005,6 +20053,9 @@ msgstr "令牌错误"
 
 msgid "Zones"
 msgstr "区域"
+
+msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
+msgstr "{displayName} DNS 正在维护中。请等待几分钟后重试。"
 
 msgid "Both versions are below."
 msgstr "下方保留了两个版本。"
@@ -22509,6 +22560,9 @@ msgstr "正在规划在所有服务器上提供 {0}"
 msgid "Planning {0} on one server"
 msgstr "正在规划在一台服务器上提供 {0}"
 
+msgid "Planning {domain} on every server"
+msgstr "正在规划在每台服务器上提供 {domain}"
+
 msgid "Published DNS"
 msgstr "已发布 DNS"
 
@@ -22570,6 +22624,9 @@ msgstr "{days, plural, other {# 天后}}"
 msgid "+{extraServing} more"
 msgstr "另有 {extraServing} 台"
 
+msgid "Choose DNS provider"
+msgstr "选择 DNS 提供商"
+
 msgid "Cloudflare, proxied"
 msgstr "Cloudflare，已代理"
 
@@ -22593,6 +22650,9 @@ msgstr "入口"
 
 msgid "Manual DNS"
 msgstr "手动 DNS"
+
+msgid "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
+msgstr "多个 DNS 提供商持有 {domain}。请选择由哪个提供商管理其集群 DNS 记录。"
 
 msgid "No ingress server"
 msgstr "没有入口服务器"
@@ -27684,10 +27744,6 @@ msgstr "当前为 {0} 个字符，名称最多 {LONGEST_SERVER_NAME} 个字符�
 
 msgid "Use one hyphen at a time."
 msgstr "不要连续使用两个连字符。"
-
-#. placeholder {0}: problem.next
-msgid "Use {0}"
-msgstr "使用 {0}"
 
 msgid "Add one to reach an app at a name of yours"
 msgstr "添加一个，用你自己的域名访问应用"
