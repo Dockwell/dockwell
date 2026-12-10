@@ -182,7 +182,9 @@ describe("the plan sheet", () => {
       "db runs on web-1 alone: the most free memory of Blog's servers, 3 GB (41%), and 80% CPU free",
     );
     expect(sheet).toHaveTextContent("Blog on vps-2 reaches it by its private name.");
-    expect(sheet).toHaveTextContent("cache runs on vps-2 alone, as picked. Blog on web-1 reaches it by its private name.");
+    expect(sheet).toHaveTextContent(
+      "cache runs on vps-2 alone, as picked. Blog on web-1 reaches it by its private name.",
+    );
   });
 
   it("says what moving a link's ends together, apart or off a compromised server does (the review's H2, M5, L6)", async () => {

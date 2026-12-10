@@ -307,6 +307,7 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 	lines := make(chan string)
 	go func() {
 		scanner := bufio.NewScanner(os.Stdin)
+		scanner.Buffer(make([]byte, 1<<16), 1<<20)
 		for scanner.Scan() {
 			lines <- scanner.Text()
 		}
@@ -323,6 +324,20 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 			switch {
 			case !ok:
 				return
+			case strings.HasPrefix(line, "apply "):
+				// A new policy, as the control plane sends one: a change that moves an
+				// end of a link (ADR 0134, slice 4).
+				next := &agentv1.MeshDesired{}
+				err := protojson.Unmarshal([]byte(strings.TrimPrefix(line, "apply ")), next)
+				if err == nil {
+					err = m.Apply(ctx, next)
+				}
+				if err == nil {
+					m.mu.Lock()
+					err = m.refreshDNS(ctx)
+					m.mu.Unlock()
+				}
+				say("applied %v", err)
 			case line == "reload":
 				m.mu.Lock()
 				err := m.applyFirewall(ctx, m.lastLocal, true, m.dnsRules)

@@ -809,7 +809,14 @@ describe("an app's replicas' traffic state (E5)", () => {
         ],
         routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
         replicas: [
-          { service: "web", serverId: SERVER, serverName: "hz-1", health: HealthState.HEALTHY, share: 1, reachable: true },
+          {
+            service: "web",
+            serverId: SERVER,
+            serverName: "hz-1",
+            health: HealthState.HEALTHY,
+            share: 1,
+            reachable: true,
+          },
           {
             service: "web",
             serverId: "srv_2",
@@ -830,7 +837,9 @@ describe("an app's replicas' traffic state (E5)", () => {
           },
         ],
       });
-    const { unmount } = renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], { "shop.example.com": held(true) });
+    const { unmount } = renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], {
+      "shop.example.com": held(true),
+    });
     const replicas = await screen.findByRole("region", { name: "Replicas" });
     await within(replicas).findByText("1 of 2 taking traffic");
     expect(within(replicas).getByText("Held out · can't reach shared-db")).toBeVisible();
@@ -847,6 +856,9 @@ describe("an app's replicas' traffic state (E5)", () => {
     await within(kept).findByText("2 of 2 taking traffic");
     expect(within(kept).getByText("Kept · no replica reaches shared-db")).toBeVisible();
     expect(within(kept).getByText("shared-db doesn't take connections on port 5432")).toBeVisible();
-    expect(within(kept).getByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute("href", "/apps/svc_shared/logs");
+    expect(within(kept).getByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute(
+      "href",
+      "/apps/svc_shared/logs",
+    );
   });
 });
