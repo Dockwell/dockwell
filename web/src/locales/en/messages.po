@@ -19100,14 +19100,8 @@ msgstr "Add a streaming standby on a separate server first."
 msgid "Armed"
 msgstr "Armed"
 
-msgid "Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly. Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover is turned off."
-msgstr "Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly. Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover is turned off."
-
 msgid "Automatic failover"
 msgstr "Automatic failover"
-
-msgid "Automatic failover currently supports one standby. Remove extra replicas first."
-msgstr "Automatic failover currently supports one standby. Remove extra replicas first."
 
 msgid "Automatic failover is degraded."
 msgstr "Automatic failover is degraded."
@@ -19126,6 +19120,9 @@ msgstr "Automatic failover settings"
 msgid "Between {0} and {1} seconds."
 msgstr "Between {0} and {1} seconds."
 
+msgid "Counting down"
+msgstr "Counting down"
+
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
 msgid "Enter a max lag between {0} and {1} seconds."
@@ -19142,11 +19139,11 @@ msgstr "Failed over"
 msgid "Failed over to {toName}. Rebuild a standby to arm failover again."
 msgstr "Failed over to {toName}. Rebuild a standby to arm failover again."
 
-msgid "Failing over"
-msgstr "Failing over"
-
 msgid "Failover is suspended because an agent reports a newer generation or local fence than this control server."
 msgstr "Failover is suspended because an agent reports a newer generation or local fence than this control server."
+
+msgid "Failover is suspended because {blockingName} reports a newer generation or local fence than this control server."
+msgstr "Failover is suspended because {blockingName} reports a newer generation or local fence than this control server."
 
 msgid "Failover timing and lag limits"
 msgstr "Failover timing and lag limits"
@@ -19176,14 +19173,23 @@ msgstr "Max replication lag (seconds)"
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "Needs 3 servers: control server, primary and standby on separate servers."
 
+msgid "Open {blockingName}"
+msgstr "Open {blockingName}"
+
 msgid "Open {standbyName}"
 msgstr "Open {standbyName}"
+
+msgid "Promote replica"
+msgstr "Promote replica"
 
 msgid "Promote {standbyName} automatically if {primaryName} goes offline."
 msgstr "Promote {standbyName} automatically if {primaryName} goes offline."
 
 msgid "Promoting"
 msgstr "Promoting"
+
+msgid "Remove an extra replica above so one streaming standby remains."
+msgstr "Remove an extra replica above so one streaming standby remains."
 
 msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
 msgstr "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
@@ -19210,6 +19216,10 @@ msgstr "Wait for {standbyName} to finish seeding and stream from the primary."
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
 msgstr "Wait {0} s · Max lag {1} s"
+
+#. placeholder {0}: String(boundLossSec)
+msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
+msgstr "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
 
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
@@ -19543,9 +19553,6 @@ msgstr "Open {0} to stop the old primary"
 
 msgid "Private network is off"
 msgstr "Private network is off"
-
-msgid "Promote replica"
-msgstr "Promote replica"
 
 msgid "Promotion becomes available once the standby can apply changes."
 msgstr "Promotion becomes available once the standby can apply changes."

@@ -111,6 +111,26 @@ export function DatabaseReplicas({
       make: () => client.promoteDatabaseReplica({ id: db.id, server: row.serverId }),
       onDone: refresh,
     });
+  const addReplicaPlan = (serverId: string) =>
+    sheet.open({
+      kind: "plan",
+      make: () => client.addDatabaseReplica({ id: db.id, server: serverId }),
+      fixRefusal: (error, leave) => {
+        if (reasonOf(error) !== "replica_agent_outdated") return undefined;
+        const metadata = ConnectError.from(error).metadata;
+        const server = metadata.get("Dockwell-Server-Id");
+        if (!server) return undefined;
+        const name = metadata.get("Dockwell-Server-Name") || server;
+        return {
+          message: t`${name}'s agent needs an update to add a replica`,
+          action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
+        };
+      },
+      onDone: refresh,
+    });
+  const standbyReplicaRow = failover?.standbyServerId
+    ? replicas.find((r) => r.serverId === failover.standbyServerId)
+    : undefined;
   /** The primary of a replica, as the fleet says its server is and as its database last read. */
   const primaryOf = (row: DatabaseReplica) => {
     const listed = servers?.find((s) => s.id === row.primaryServerId);
@@ -430,32 +450,20 @@ export function DatabaseReplicas({
                   onChange={(event) => select(event.target.value)}
                 />
               ) : null}
-              <Button
-                size="sm"
-                onClick={() =>
-                  sheet.open({
-                    kind: "plan",
-                    make: () => client.addDatabaseReplica({ id: db.id, server: target.serverId }),
-                    fixRefusal: (error, leave) => {
-                      if (reasonOf(error) !== "replica_agent_outdated") return undefined;
-                      const metadata = ConnectError.from(error).metadata;
-                      const server = metadata.get("Dockwell-Server-Id");
-                      if (!server) return undefined;
-                      const name = metadata.get("Dockwell-Server-Name") || server;
-                      return {
-                        message: t`${name}'s agent needs an update to add a replica`,
-                        action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
-                      };
-                    },
-                    onDone: refresh,
-                  })
-                }
-              >
+              <Button size="sm" onClick={() => addReplicaPlan(target.serverId)}>
                 {candidates.length > 1 ? <Trans>Add a replica</Trans> : t`Add a replica on ${label(target)}`}
               </Button>
             </div>
           ) : null}
-          <DatabaseFailoverRow db={db} failover={failover} refresh={refresh} />
+          <DatabaseFailoverRow
+            db={db}
+            failover={failover}
+            refresh={refresh}
+            onAddReplica={add.allowed && target ? () => addReplicaPlan(target.serverId) : undefined}
+            onPromoteStandby={
+              promote.allowed && standbyReplicaRow?.canPromote ? () => promotePlan(standbyReplicaRow) : undefined
+            }
+          />
         </div>
       </Panel>
     </div>

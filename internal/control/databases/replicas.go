@@ -658,10 +658,14 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 			Servers:              []string{p.servers[0].ID},
 			SetsDatabaseFailover: true,
 		})
+		disarmMsg := fmt.Sprintf("Removing this standby also turns off automatic failover for %s and removes its write leases.", p.ref.Name)
+		if !h.replicaOnline(p.servers[0].ID) {
+			disarmMsg = fmt.Sprintf("Removing this standby also turns off automatic failover for %s. Because %s is offline to the control server, the standby will keep renewing %s's write lease until %s reconnects and disarms.", p.ref.Name, p.servers[0].Name, p.ref.Name, p.servers[0].Name)
+		}
 		notes = append(notes, revision.Note{
 			Reason:  "database_failover_disarmed",
 			Ref:     p.ref,
-			Message: fmt.Sprintf("Removing this standby also turns off automatic failover for %s and removes its write leases.", p.ref.Name),
+			Message: disarmMsg,
 		})
 	}
 	change, err := h.planReplica(ctx, ref, nil, row.row.Revision, "Remove the "+pgreplica.Name(row.spec.GetEngine())+" replica on "+h.replicaServerName(ctx, row.spec.GetServer()), notes, extra...)

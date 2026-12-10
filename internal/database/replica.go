@@ -600,6 +600,51 @@ LEFT JOIN pg_stat_replication ON pid = active_pid`, slot))
 	return res, nil
 }
 
+// primaryFailoverWAL samples the primary's flushed WAL position and the standby
+// slot's confirmed flush/sent position and flush lag so the failover coordinator
+// can bound unshipped committed writes even when the primary-to-standby link is
+// the bottleneck (ADR 0137 H2).
+func (r *ReplicaRuntime) primaryFailoverWAL(ctx context.Context, scope string, rec *FailoverLeaseRecord) (primaryFlushLSN, replicaFlushLSN string, flushLagSec, flushLagBytes *int64, err error) {
+	if rec == nil || rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || !pgreplica.ValidSlot(rec.Slot) || rec.FirstUser == "" {
+		return "", "", nil, nil, errors.New("primary failover WAL sampling unavailable")
+	}
+	cid := rec.ContainerID
+	if cid == "" {
+		c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: rec.Service, Engine: rec.Engine})
+		if err != nil {
+			return "", "", nil, nil, err
+		}
+		cid = c.ID
+	}
+	out, err := r.psql(ctx, cid, rec.FirstUser, fmt.Sprintf(`
+SELECT pg_current_wal_flush_lsn()::text,
+       COALESCE(flush_lsn::text, sent_lsn::text, ''),
+       CASE WHEN pg_current_wal_flush_lsn() = COALESCE(flush_lsn, sent_lsn) THEN 0
+            WHEN COALESCE(flush_lsn, sent_lsn) IS NULL THEN -1
+            ELSE GREATEST(
+                COALESCE(EXTRACT(EPOCH FROM COALESCE(flush_lag, write_lag))::bigint, 0),
+                COALESCE(EXTRACT(EPOCH FROM (now() - reply_time))::bigint, 0)
+            ) END,
+       pg_wal_lsn_diff(pg_current_wal_flush_lsn(), COALESCE(flush_lsn, sent_lsn))::bigint
+FROM (SELECT 1) one
+LEFT JOIN pg_replication_slots ON slot_name = '%s' AND slot_type = 'physical'
+LEFT JOIN pg_stat_replication ON pid = active_pid`, rec.Slot))
+	if err != nil {
+		return "", "", nil, nil, err
+	}
+	fields := strings.Split(strings.TrimSpace(out), "|")
+	if len(fields) != 4 {
+		return "", "", nil, nil, errors.New("unexpected primary WAL sample output")
+	}
+	primaryFlushLSN = strings.TrimSpace(fields[0])
+	replicaFlushLSN = strings.TrimSpace(fields[1])
+	if v, perr := strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64); perr == nil && v >= 0 {
+		flushLagSec = &v
+	}
+	flushLagBytes = nonnegativeReading(strings.TrimSpace(fields[3]))
+	return primaryFlushLSN, replicaFlushLSN, flushLagSec, flushLagBytes, nil
+}
+
 func nonnegativeReading(value string) *int64 {
 	v, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {

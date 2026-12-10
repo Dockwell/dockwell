@@ -73,10 +73,20 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	}
 	next := proto.CloneOf(r.spec)
 	next.Promoted, next.PrimaryAway, next.ReplicaAddress = true, !online, state.GetAddress()
-	if next.GetAutomaticFailover() {
+	if next.GetAutomaticFailover() || next.GetFailoverGeneration() > 0 {
+		var storedGen uint64
+		if h.db != nil {
+			_ = h.db.View(ctx, func(tx *store.Tx) error {
+				if st, err := tx.GetDatabaseFailoverState(ctx, db.db.GetId()); err == nil {
+					storedGen = st.Generation
+				}
+				return nil
+			})
+		}
+		maxAgentGen, _, _ := h.checkFailoverGenerationAgreement(db.db.GetId(), old.ID, next.GetServer(), next, store.DatabaseFailoverState{Generation: storedGen})
 		next.AutomaticFailover = false
 		next.FailoverLeaseKey = nil
-		next.FailoverGeneration++
+		next.FailoverGeneration = max(next.GetFailoverGeneration(), storedGen, maxAgentGen) + 1
 	}
 	name := pgreplica.Name(next.GetEngine())
 	if online {
@@ -394,16 +404,40 @@ func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.Post
 func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *spec.PostgresReplica) (string, error) {
 	if was.GetAutomaticFailover() && was.GetFailoverGeneration() > 0 {
 		gen := was.GetFailoverGeneration()
-		if h.failover != nil {
-			h.failover.mu.Lock()
-			st := h.failover.dbLocked(p.GetDatabaseId())
-			if gen > st.vetoedGen {
-				st.vetoedGen = gen
-			}
-			h.failover.mu.Unlock()
+		if p.GetFailoverGeneration() > gen+1 {
+			gen = p.GetFailoverGeneration() - 1
 		}
-		if err := h.failoverLeaseCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, was, "", gen, nil, ""); err != nil {
+		cLastGrantAt, cLastGrantGen := h.vetoLocalFailoverLease(p.GetDatabaseId(), gen)
+		vetoRes, err := h.failoverLeaseCallResult(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, was, "", gen, nil, "", false)
+		if err != nil {
 			return "", fmt.Errorf("veto standby failover lease before promotion: %w", err)
+		}
+		// M12: when promoting an armed database with an unreachable primary, wait
+		// until the 35 s monotonic lease barrier has elapsed on both C and R
+		// before making the standby writable so an isolated-from-C primary cannot
+		// overlap writes with the newly promoted standby.
+		if p.GetPrimaryAway() {
+			var wait time.Duration
+			if cLastGrantGen == was.GetFailoverGeneration() && !cLastGrantAt.IsZero() && h.failover != nil {
+				if rem := failoverBarrierDuration - h.failover.nowMono().Sub(cLastGrantAt); rem > wait {
+					wait = rem
+				}
+			}
+			if vetoRes != nil && (vetoRes.GetVetoedGeneration() > 0 || vetoRes.GetAgentUptimeMs() > 0 || vetoRes.GetLastGrantAgeMs() != 0) {
+				if ageMs := vetoRes.GetLastGrantAgeMs(); ageMs >= 0 {
+					if rem := failoverBarrierDuration - time.Duration(ageMs)*time.Millisecond; rem > wait {
+						wait = rem
+					}
+				}
+				if uptimeMs := vetoRes.GetAgentUptimeMs(); uptimeMs >= 0 {
+					if rem := failoverBarrierDuration - time.Duration(uptimeMs)*time.Millisecond; rem > wait {
+						wait = rem
+					}
+				}
+			}
+			if err := h.waitFailoverBarrier(ctx, wait); err != nil {
+				return "", fmt.Errorf("wait for failover lease barrier before promotion: %w", err)
+			}
 		}
 		if h.db != nil {
 			_ = h.db.Update(ctx, func(tx *store.Tx) error {

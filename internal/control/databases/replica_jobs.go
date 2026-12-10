@@ -17,11 +17,12 @@ import (
 )
 
 type replicaJob struct {
-	Operation  agentv1.PostgresReplicaCall_Operation
-	Server     string
-	ServerName string
-	Scope      string
-	Replica    *spec.PostgresReplica
+	Operation        agentv1.PostgresReplicaCall_Operation
+	Server           string
+	ServerName       string
+	Scope            string
+	Replica          *spec.PostgresReplica
+	ThenDisarmServer string
 }
 
 type replicaFenceOutcome struct {
@@ -46,6 +47,10 @@ func replicaFenceKey(p *spec.PostgresReplica) string {
 
 func replicaJobKey(op agentv1.PostgresReplicaCall_Operation, p *spec.PostgresReplica) string {
 	return fmt.Sprintf("postgres.replica.job.%d.%s", op, p.GetSlot())
+}
+
+func disarmReplicaJobKey(server string, p *spec.PostgresReplica) string {
+	return fmt.Sprintf("postgres.replica.job.%d.%s.%s", agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, p.GetSlot(), server)
 }
 
 func (h *Handler) fenceRecorded(ctx context.Context, p *spec.PostgresReplica) bool {
@@ -109,16 +114,26 @@ func retiredReplicaServer(ctx context.Context, tx *store.Tx, serverID string) (s
 }
 
 func (h *Handler) queueReplicaJob(ctx context.Context, op agentv1.PostgresReplicaCall_Operation, server, scope string, p *spec.PostgresReplica) error {
+	return h.queueReplicaJobWithFollowup(ctx, op, server, scope, p, "")
+}
+
+func (h *Handler) queueReplicaJobWithFollowup(ctx context.Context, op agentv1.PostgresReplicaCall_Operation, server, scope string, p *spec.PostgresReplica, thenDisarmServer string) error {
 	// Only what the cleanup needs. Passwords and accounts stay in sealed revisions.
 	ask := &spec.PostgresReplica{
 		DatabaseId: p.GetDatabaseId(), Service: p.GetService(), Slot: p.GetSlot(),
-		Server:           p.GetServer(),
+		Server: p.GetServer(), PrimaryServer: p.GetPrimaryServer(),
+		PrimaryAddress: p.GetPrimaryAddress(), ReplicaAddress: p.GetReplicaAddress(), Port: p.GetPort(),
 		PrimaryContainer: p.GetPrimaryContainer(), PrimaryVolume: p.GetPrimaryVolume(),
-		FirstUser: p.GetFirstUser(), PrimaryAway: p.GetPrimaryAway(), Engine: p.GetEngine(), PrimaryVolumeCreated: p.GetPrimaryVolumeCreated(),
+		FirstUser: p.GetFirstUser(), PrimaryAway: p.GetPrimaryAway(), Engine: p.GetEngine(),
+		PrimaryVolumeCreated: p.GetPrimaryVolumeCreated(),
+		FailoverGeneration:   p.GetFailoverGeneration(),
 	}
 	key := replicaJobKey(op, p)
+	if op == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE {
+		key = disarmReplicaJobKey(server, p)
+	}
 	return h.db.Update(ctx, func(tx *store.Tx) error {
-		job := replicaJob{Operation: op, Server: server, Scope: scope, Replica: ask}
+		job := replicaJob{Operation: op, Server: server, Scope: scope, Replica: ask, ThenDisarmServer: thenDisarmServer}
 		if op == agentv1.PostgresReplicaCall_OPERATION_FENCE {
 			_, err := tx.GetSetting(ctx, replicaFenceKey(p))
 			if !errors.Is(err, store.ErrNotFound) {
@@ -169,6 +184,21 @@ func (h *Handler) tryReturningPrimaryFence(ctx context.Context, scope string, p 
 }
 
 func (h *Handler) completeReplicaJob(ctx context.Context, key string, job replicaJob) error {
+	if job.Operation == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE {
+		if err := h.failoverLeaseCall(ctx, job.Server, job.Scope, job.Operation, job.Replica, "", job.Replica.GetFailoverGeneration(), nil, ""); err != nil {
+			return err
+		}
+		if job.ThenDisarmServer != "" {
+			if err := h.disarmFollowupStandby(ctx, job); err != nil {
+				return err
+			}
+		}
+		if err := h.db.Update(ctx, func(tx *store.Tx) error { return tx.DeleteSetting(ctx, key) }); err != nil {
+			return err
+		}
+		h.wakeFailoverMesh()
+		return nil
+	}
 	if _, err := h.replicaCall(ctx, job.Server, job.Scope, job.Operation, job.Replica, ""); err != nil {
 		return err
 	}
@@ -185,6 +215,16 @@ func (h *Handler) completeReplicaJob(ctx context.Context, key string, job replic
 		}
 		return tx.DeleteSetting(ctx, key)
 	})
+}
+
+func (h *Handler) disarmFollowupStandby(ctx context.Context, job replicaJob) error {
+	if job.ThenDisarmServer == "" {
+		return nil
+	}
+	if h.replicaOnline(job.ThenDisarmServer) {
+		return h.failoverLeaseCall(ctx, job.ThenDisarmServer, job.Scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, job.Replica, "", job.Replica.GetFailoverGeneration(), nil, "")
+	}
+	return h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, job.ThenDisarmServer, job.Scope, job.Replica)
 }
 
 func (h *Handler) wakeReplicaJobs() {
@@ -262,6 +302,11 @@ func (h *Handler) retireRevokedReplicaJob(ctx context.Context, key string, job r
 			return false, err
 		}
 	}
+	if job.Operation == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE && job.ThenDisarmServer != "" {
+		if err := h.disarmFollowupStandby(ctx, job); err != nil {
+			return false, err
+		}
+	}
 	err = h.db.Update(ctx, func(tx *store.Tx) error {
 		if job.Operation == agentv1.PostgresReplicaCall_OPERATION_FENCE {
 			if err := recordReplicaFence(ctx, tx, job.Replica, replicaFenceOutcome{State: receipt, ServerName: job.ServerName}); err != nil {
@@ -270,6 +315,9 @@ func (h *Handler) retireRevokedReplicaJob(ctx context.Context, key string, job r
 		}
 		return tx.DeleteSetting(ctx, key)
 	})
+	if err == nil && job.Operation == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE {
+		h.wakeFailoverMesh()
+	}
 	if err == nil && job.Operation == agentv1.PostgresReplicaCall_OPERATION_FENCE && h.replicaEngine != nil {
 		return true, h.replicaEngine.Resume(ctx)
 	}

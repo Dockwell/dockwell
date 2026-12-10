@@ -40,6 +40,159 @@ func RepointServiceLinks(ctx context.Context, tx *store.Tx, ref resource.Ref, ol
 	return repointLinks(ctx, tx, links, ref, oldAddress, address, port, promoted, decode)
 }
 
+// UpgradeServiceLinksToPrivateName upgrades non-replica links to ref that still
+// hold a short service name, link alias, or literal primary IP address to use
+// Link.private_name while the primary is healthy (ADR 0137 section 4 / M11).
+// It also returns names of linked apps currently placed exclusively on primaryID
+// so the arming plan can warn that those apps stay down with the primary.
+func UpgradeServiceLinksToPrivateName(ctx context.Context, tx *store.Tx, ref resource.Ref, primaryAddress, primaryID string,
+	decode func(context.Context, *store.Tx, store.SpecAt, []byte) (proto.Message, error),
+) ([]Edit, []Note, []string, error) {
+	links, err := tx.ListKind(ctx, "link")
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var edits []Edit
+	appsUpgraded := map[string]bool{}
+	appsOnlyOnPrimary := map[string]bool{}
+	values := map[string]*spec.Variable{}
+	var private privateNames
+	for i := range links {
+		row := &links[i]
+		var l spec.Link
+		if err := proto.Unmarshal(row.Spec, &l); err != nil {
+			return nil, nil, nil, err
+		}
+		if l.GetService() != ref.Name || cmp.Or(l.GetMeetsEnvironment(), row.Scope) != ref.Scope {
+			continue
+		}
+		// Check which apps use this link and whether any run exclusively on primaryID.
+		var linkUsers []string
+		for _, set := range l.GetSets() {
+			kind := variable.VariableKind
+			if link.SecretIn(&l, set) {
+				kind = variable.SecretKind
+			}
+			users, err := tx.UsersOf(ctx, row.Scope, string(kind), set.GetName())
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			for j := range users {
+				u := &users[j]
+				if u.Kind == "service" && u.Name != ref.Name {
+					linkUsers = append(linkUsers, u.Name)
+					if primaryID != "" {
+						if dep, derr := tx.GetResource(ctx, "service", row.Scope, u.Name); derr == nil {
+							if deps, serr := tx.LatestDeployments(ctx, []string{dep.ID}); serr == nil {
+								var activeSrvs []string
+								list := deps[dep.ID]
+								for k := range list {
+									if list[k].State != store.DeploymentSuperseded && !slices.Contains(activeSrvs, list[k].Server) {
+										activeSrvs = append(activeSrvs, list[k].Server)
+									}
+								}
+								if len(activeSrvs) == 1 && activeSrvs[0] == primaryID {
+									appsOnlyOnPrimary[u.Name] = true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		// Leave read-only replica links and links already holding private_name alone.
+		if l.GetReplicaServer() != "" || l.GetPrivateName() != "" {
+			continue
+		}
+		named, err := private.of(ctx, tx, ref, row.Scope)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		alias := row.Name + "-link"
+		names := make(map[string]bool)
+		required := make(map[string]bool)
+		for _, set := range l.GetSets() {
+			name := set.GetName()
+			kind := variable.VariableKind
+			if link.SecretIn(&l, set) {
+				kind = variable.SecretKind
+			}
+			switch set.GetPart() {
+			case spec.LinkPart_LINK_PART_HOST, spec.LinkPart_LINK_PART_ADDRESS:
+				required[name] = true
+				names[name] = true
+			case spec.LinkPart_LINK_PART_URL:
+				url, err := tx.GetResource(ctx, string(kind), row.Scope, name)
+				if errors.Is(err, store.ErrNotFound) && kind == variable.VariableKind {
+					url, err = tx.GetResource(ctx, string(variable.SecretKind), row.Scope, name)
+				}
+				if errors.Is(err, store.ErrNotFound) {
+					return nil, nil, nil, fault.New(ErrInvalid, "%s is missing the managed endpoint %s. Review that link", row.Name, name)
+				}
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				decoded, err := decode(ctx, tx, store.InRevision(url.ID, url.Kind, url.Revision), url.Spec)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				value, ok := decoded.(interface{ GetFrom() *spec.ValueFrom })
+				if !ok || value.GetFrom().GetTemplate() == nil {
+					return nil, nil, nil, fault.New(ErrInvalid, "%s uses a URL without a managed endpoint. Review that link", row.Name)
+				}
+				for _, key := range hostNamesOf(set.GetTemplate(), value.GetFrom().GetTemplate()) {
+					names[key] = true
+				}
+			default:
+				// Only host, address and URL parts carry endpoints.
+			}
+		}
+		upgraded := false
+		for _, name := range slices.Sorted(maps.Keys(names)) {
+			r, err := tx.GetResource(ctx, string(variable.VariableKind), row.Scope, name)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			var v spec.Variable
+			if err := proto.Unmarshal(r.Spec, &v); err != nil {
+				return nil, nil, nil, err
+			}
+			if v.GetFrom() != nil {
+				return nil, nil, nil, fault.New(ErrInvalid, "%s uses a custom endpoint in %s. Review that link before arming failover", row.Name, name)
+			}
+			host, rest := splitHostPort(v.GetValue())
+			if host != ref.Name && host != alias && (primaryAddress == "" || host != primaryAddress) {
+				if required[name] {
+					return nil, nil, nil, fault.New(ErrInvalid, "%s has an endpoint in %s that cannot be repointed. Review that link", row.Name, name)
+				}
+				continue
+			}
+			upgraded = true
+			if values[name] == nil {
+				v.Value = named + rest
+				values[name] = &v
+				edits = append(edits, Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: row.Scope, Name: name}, Base: r.Revision, Spec: values[name]})
+			}
+		}
+		if upgraded {
+			l.PrivateName = named
+			edits = append(edits, Edit{Ref: resource.Ref{Kind: "link", Scope: row.Scope, Name: row.Name}, Base: row.Revision, Spec: &l})
+			for _, app := range linkUsers {
+				appsUpgraded[app] = true
+			}
+		}
+	}
+	var notes []Note
+	if len(appsUpgraded) > 0 {
+		names := slices.Sorted(maps.Keys(appsUpgraded))
+		notes = append(notes, Note{
+			Reason: "database_failover_links_upgraded", Ref: ref, Names: names,
+			Message: fmt.Sprintf("Switch linked apps %s to %s's private name so they follow automatic failover without restarting.", strings.Join(names, ", "), ref.Name),
+		})
+	}
+	return edits, notes, slices.Sorted(maps.Keys(appsOnlyOnPrimary)), nil
+}
+
 // repointLinks is RepointServiceLinks for the links named, of those to ref's
 // database.
 func repointLinks(ctx context.Context, tx *store.Tx, links []store.Resource, ref resource.Ref, oldAddress, address string, port uint32, promoted string,

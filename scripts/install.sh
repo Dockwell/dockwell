@@ -406,9 +406,11 @@ going_back() {
 		cost="An older agent can lack what the control plane relies on: one from before a command could name a value reads such a command with its values written in, so the control plane reads, plans and applies nothing on this server that names one until it is updated again."
 	fi
 	if [ -n "$downgrade" ]; then
+		check_armed_database_failover downgrading
 		say "$going $cost"
 		return 0
 	fi
+	check_armed_database_failover downgrading
 	fail "$why $cost $again"
 }
 
@@ -1062,15 +1064,16 @@ uninstall_ssh_restore() {
 	fi
 }
 
-# check_armed_database_failover refuses uninstall while this server hosts any
-# primary database with automatic failover armed (ADR 0137 M4). Stopping the
-# agent stops renewing the write lease, so the kernel fences the database after
-# 30 seconds.
+# check_armed_database_failover refuses uninstall or downgrade while this server
+# hosts any primary database with automatic failover armed (ADR 0137 M4, M6).
+# Stopping or downgrading the agent stops renewing the write lease, so the
+# kernel fences the database after 30 seconds and leaves lease tables behind.
 check_armed_database_failover() {
+	action=${1:-uninstalling}
 	armed_file=$DATA/agent/db-leases/armed-primaries
 	[ -s "$armed_file" ] || return 0
 	dbs=$(tr '\n' ',' <"$armed_file" | sed 's/,$//; s/,/, /g')
-	fail "Automatic database failover is armed for primary database(s) on this server ($dbs). Stopping or uninstalling Dockwell stops renewing their write leases, so those databases stop taking connections after 30 seconds. Turn off automatic failover in the panel or with dockwell before uninstalling."
+	fail "Automatic database failover is armed for primary database(s) on this server ($dbs). Stopping or $action Dockwell stops renewing their write leases, so those databases stop taking connections after 30 seconds. Turn off automatic failover in the panel or with dockwell before $action."
 }
 
 uninstall() {

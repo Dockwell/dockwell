@@ -5553,6 +5553,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			if err := tx.PlaceRevision(ctx, rev.ID, rev.Revision, it.servers, now); err != nil {
 				return err
 			}
+			// Keep database_failover_state's high-water generation in lockstep with
+			// the committed replica revision in the same transaction (ADR 0137 H4).
+			if rep, ok := it.spec.(*resourcev1.PostgresReplica); ok && rep.GetFailoverGeneration() > 0 && rep.GetDatabaseId() != "" {
+				if _, err := tx.AdoptDatabaseFailoverGeneration(ctx, rep.GetDatabaseId(), rep.GetFailoverGeneration(), now); err != nil {
+					return err
+				}
+			}
 			// A hook leaves with the source it followed. Undo doesn't restore
 			// its credential (ADR 0046 and ADR 0113).
 			if spec == nil || gitHookSourceChanged(it.current, it.spec) {

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -38,16 +39,27 @@ const (
 	minFailoverMaxLagSeconds     = 5
 	maxFailoverMaxLagSeconds     = 900
 	failoverLeaseWindow          = 30 * time.Second
+	failoverBarrierDuration      = 35 * time.Second
 	failoverWitnessFreshWindow   = 15 * time.Second
+	failoverReportingIntervalSec = 15
 	failoverRecentOutageWindow   = 24 * time.Hour
 )
 
 type failoverRuntime struct {
 	mu              sync.Mutex
 	startedAt       time.Time
+	nowFn           func() time.Time
+	barrierWait     func(context.Context, time.Duration) error
 	controlServerID func() string
 	meshWake        func()
 	dbs             map[string]*failoverDBState
+}
+
+func (f *failoverRuntime) nowMono() time.Time {
+	if f != nil && f.nowFn != nil {
+		return f.nowFn()
+	}
+	return time.Now()
 }
 
 type failoverDBState struct {
@@ -58,6 +70,13 @@ type failoverDBState struct {
 	lastRemainingMs      int64
 	lastPeerRecent       bool
 	lastContainerRunning bool
+
+	// Primary-reported WAL flush telemetry for H2 committed-write lag bounding.
+	lastPrimaryFlushLSN      string
+	lastReplicaFlushLSN      string
+	lastPrimaryFlushLagSec   *int64
+	lastPrimaryFlushLagBytes *int64
+	lastPrimaryWALAt         time.Time
 
 	// Monotonic standby witness tracking.
 	lastWitnessAt     time.Time
@@ -130,16 +149,32 @@ func (h *Handler) wakeFailoverMesh() {
 
 // AdoptAgentHello adopts each agent's persisted failover generation high-water
 // marks and local fence flags into database_failover_state on connect (ADR 0137 M1).
+// Claims are accepted only from servers that host or hosted the database (M5).
 func (h *Handler) AdoptAgentHello(ctx context.Context, serverID string, states []*agentv1.DatabaseFailoverAgentState) {
 	if h.failover == nil || serverID == "" || len(states) == 0 {
 		return
 	}
-	now := h.now()
-	h.failover.mu.Lock()
+	authorized := make([]*agentv1.DatabaseFailoverAgentState, 0, len(states))
 	for _, st := range states {
-		if st.GetDatabaseId() == "" {
+		dbID := st.GetDatabaseId()
+		if dbID == "" {
 			continue
 		}
+		if !h.serverAuthorizedForDatabaseHello(ctx, serverID, dbID) {
+			if h.logger != nil {
+				h.logger.WarnContext(ctx, "ignoring database failover Hello claim from unrelated server", "server", serverID, "database", dbID)
+			}
+			continue
+		}
+		authorized = append(authorized, st)
+	}
+	if len(authorized) == 0 {
+		return
+	}
+
+	now := h.now()
+	h.failover.mu.Lock()
+	for _, st := range authorized {
 		db := h.failover.dbLocked(st.GetDatabaseId())
 		db.agentStates[serverID] = proto.CloneOf(st)
 		if st.GetVetoedGeneration() > db.vetoedGen {
@@ -152,11 +187,8 @@ func (h *Handler) AdoptAgentHello(ctx context.Context, serverID string, states [
 		return
 	}
 	_ = h.db.Update(ctx, func(tx *store.Tx) error {
-		for _, st := range states {
+		for _, st := range authorized {
 			dbID := st.GetDatabaseId()
-			if dbID == "" {
-				continue
-			}
 			seen := max(st.GetHighestGeneration(), st.GetVetoedGeneration())
 			if seen == 0 {
 				continue
@@ -169,12 +201,75 @@ func (h *Handler) AdoptAgentHello(ctx context.Context, serverID string, states [
 	})
 }
 
+func (h *Handler) serverAuthorizedForDatabaseHello(ctx context.Context, serverID, dbID string) bool {
+	if h.db == nil {
+		return true
+	}
+	ok := false
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		if deployed, err := tx.HasDeploymentOn(ctx, dbID, serverID); err == nil && deployed {
+			ok = true
+			return nil
+		}
+		if st, err := tx.GetDatabaseFailoverState(ctx, dbID); err == nil {
+			if st.LastFromServer == serverID || st.LastToServer == serverID {
+				ok = true
+				return nil
+			}
+		}
+		svcRow, err := tx.GetResourceByID(ctx, dbID)
+		if err != nil {
+			return err
+		}
+		repRows, err := tx.ListResources(ctx, svcRow.Scope, string(pgreplica.Kind))
+		if err != nil {
+			return err
+		}
+		if len(repRows) == 0 {
+			return nil
+		}
+		specs := make([]store.StoredSpec, 0, len(repRows))
+		for _, row := range repRows {
+			specs = append(specs, store.StoredSpec{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec})
+		}
+		if h.keeper == nil {
+			return nil
+		}
+		decoded, rejected, err := h.keeper.DecodeEach(ctx, tx, specs)
+		if err != nil {
+			return err
+		}
+		for i := range repRows {
+			if rejected[i] != nil {
+				continue
+			}
+			p, isRep := decoded[i].(*spec.PostgresReplica)
+			if isRep && p.GetDatabaseId() == dbID && (p.GetServer() == serverID || p.GetPrimaryServer() == serverID) {
+				ok = true
+				return nil
+			}
+		}
+		return nil
+	})
+	return ok
+}
+
 // HandleWitnessReport records the standby agent's latest witness observation.
-func (h *Handler) HandleWitnessReport(_ context.Context, serverID string, report *agentv1.DatabaseWitnessReport) {
+// Reports are accepted only from the committed active standby server (M5).
+func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, report *agentv1.DatabaseWitnessReport) {
 	if h.failover == nil || serverID == "" || report.GetDatabaseId() == "" {
 		return
 	}
-	now := time.Now()
+	if h.db != nil {
+		active, _, _, err := h.lookupArmedFailover(ctx, report.GetDatabaseId())
+		if err != nil || active == nil || active.GetPromoted() || active.GetServer() != serverID {
+			if h.logger != nil {
+				h.logger.WarnContext(ctx, "ignoring database failover witness report from non-standby server", "server", serverID, "database", report.GetDatabaseId())
+			}
+			return
+		}
+	}
+	now := h.failover.nowMono()
 	h.failover.mu.Lock()
 	db := h.failover.dbLocked(report.GetDatabaseId())
 	db.lastWitness = proto.CloneOf(report)
@@ -186,7 +281,38 @@ func (h *Handler) HandleWitnessReport(_ context.Context, serverID string, report
 	h.failover.mu.Unlock()
 }
 
+// vetoLocalFailoverLease atomically raises the in-memory veto floor to at least
+// gen and returns the last lease grant timestamp observed on C under the exact
+// same mutex that HandleLeaseRenew holds when checking veto and granting (H6).
+func (h *Handler) vetoLocalFailoverLease(dbID string, gen uint64) (time.Time, uint64) {
+	if h.failover == nil || dbID == "" || gen == 0 {
+		return time.Time{}, 0
+	}
+	h.failover.mu.Lock()
+	defer h.failover.mu.Unlock()
+	st := h.failover.dbLocked(dbID)
+	if gen > st.vetoedGen {
+		st.vetoedGen = gen
+	}
+	return st.lastGrantAt, st.lastGrantGen
+}
+
+// releaseLocalFailoverVeto lowers C's in-memory veto floor from gen back to
+// gen - 1 when a pre-promotion check or Start fails before promotion commits (H3).
+func (h *Handler) releaseLocalFailoverVeto(dbID string, gen uint64) {
+	if h.failover == nil || dbID == "" || gen == 0 {
+		return
+	}
+	h.failover.mu.Lock()
+	if st := h.failover.dbs[dbID]; st != nil && st.vetoedGen == gen {
+		st.vetoedGen = gen - 1
+	}
+	h.failover.mu.Unlock()
+}
+
 // HandleLeaseRenew processes a primary agent's mTLS lease renewal request.
+// Veto checking and grant timestamp recording happen inside one h.failover.mu
+// critical section so HandleLeaseRenew can never race with vetoLocalFailoverLease (H6).
 func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *agentv1.DatabaseLeaseRenew) *agentv1.DatabaseLeaseReply {
 	if renew == nil || renew.GetDatabaseId() == "" {
 		return nil
@@ -203,24 +329,28 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		return reply
 	}
 
+	var activeGen uint64
+	if active != nil {
+		activeGen = active.GetFailoverGeneration()
+	}
+
+	if h.failover != nil {
+		h.failover.mu.Lock()
+		defer h.failover.mu.Unlock()
+	}
+
 	var inMemVeto uint64
 	var mismatch bool
 	if h.failover != nil {
-		h.failover.mu.Lock()
 		if st := h.failover.dbs[dbID]; st != nil {
 			inMemVeto = st.vetoedGen
 			if ag := st.agentStates[serverID]; ag != nil && ag.GetLocallyFenced() {
 				mismatch = true
 			}
 		}
-		h.failover.mu.Unlock()
 	}
 
 	highWater := max(storedState.Generation, inMemVeto)
-	var activeGen uint64
-	if active != nil {
-		activeGen = active.GetFailoverGeneration()
-	}
 	currentGen := max(highWater, activeGen)
 	reply.CurrentGeneration = currentGen
 
@@ -246,9 +376,8 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		return reply
 	}
 
-	now := time.Now()
 	if h.failover != nil {
-		h.failover.mu.Lock()
+		now := h.failover.nowMono()
 		st := h.failover.dbLocked(dbID)
 		st.lastGrantAt = now
 		st.lastGrantGen = activeGen
@@ -256,7 +385,24 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		st.lastRemainingMs = renew.GetLeaseRemainingMs()
 		st.lastPeerRecent = renew.GetPeerRenewedRecently()
 		st.lastContainerRunning = renew.GetContainerRunning()
-		h.failover.mu.Unlock()
+		// Capture primary-reported flushed WAL telemetry for H2 lag bounding.
+		if renew.GetPrimaryFlushLsn() != "" && renew.GetWalSampleAgeMs() >= 0 {
+			st.lastPrimaryFlushLSN = renew.GetPrimaryFlushLsn()
+			st.lastReplicaFlushLSN = renew.GetReplicaFlushLsn()
+			st.lastPrimaryWALAt = now.Add(-time.Duration(renew.GetWalSampleAgeMs()) * time.Millisecond)
+			if renew.FlushLagSeconds != nil {
+				v := renew.GetFlushLagSeconds()
+				st.lastPrimaryFlushLagSec = &v
+			} else {
+				st.lastPrimaryFlushLagSec = nil
+			}
+			if renew.FlushLagBytes != nil {
+				v := renew.GetFlushLagBytes()
+				st.lastPrimaryFlushLagBytes = &v
+			} else {
+				st.lastPrimaryFlushLagBytes = nil
+			}
+		}
 	}
 
 	reply.Granted = true
@@ -284,6 +430,7 @@ func (h *Handler) DesiredDatabaseLeases(ctx context.Context, meshIPs map[string]
 		if err != nil {
 			return err
 		}
+		seenDBs := make(map[string]bool)
 		for i, row := range rows {
 			if rejected[i] != nil {
 				continue
@@ -300,6 +447,7 @@ func (h *Handler) DesiredDatabaseLeases(ctx context.Context, meshIPs map[string]
 			if out == nil {
 				out = make(map[string][]*agentv1.DatabaseLeaseDesired)
 			}
+			seenDBs[p.GetDatabaseId()] = true
 			out[p.GetPrimaryServer()] = append(out[p.GetPrimaryServer()], &agentv1.DatabaseLeaseDesired{
 				DatabaseId:       p.GetDatabaseId(),
 				Scope:            row.Scope,
@@ -323,6 +471,51 @@ func (h *Handler) DesiredDatabaseLeases(ctx context.Context, meshIPs map[string]
 				Generation:       p.GetFailoverGeneration(),
 			})
 		}
+		// M2: keep UDP 51827 open between P and R while a deferred primary disarm
+		// is queued for an offline primary so R can keep granting P's lease.
+		if jobs, err := tx.PostgresReplicaJobs(ctx); err == nil {
+			for _, payload := range jobs {
+				var job replicaJob
+				if json.Unmarshal(payload, &job) != nil ||
+					job.Operation != agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE ||
+					job.ThenDisarmServer == "" ||
+					job.Replica == nil ||
+					seenDBs[job.Replica.GetDatabaseId()] {
+					continue
+				}
+				pIP := meshIPs[job.Server]
+				rIP := meshIPs[job.ThenDisarmServer]
+				if pIP == "" || rIP == "" {
+					continue
+				}
+				if out == nil {
+					out = make(map[string][]*agentv1.DatabaseLeaseDesired)
+				}
+				seenDBs[job.Replica.GetDatabaseId()] = true
+				out[job.Server] = append(out[job.Server], &agentv1.DatabaseLeaseDesired{
+					DatabaseId:       job.Replica.GetDatabaseId(),
+					Scope:            job.Scope,
+					Service:          job.Replica.GetService(),
+					Role:             "primary",
+					PeerServerId:     job.ThenDisarmServer,
+					PeerMeshIp:       rIP,
+					ContainerAddress: job.Replica.GetPrimaryAddress(),
+					ContainerPort:    job.Replica.GetPort(),
+					Generation:       job.Replica.GetFailoverGeneration(),
+				})
+				out[job.ThenDisarmServer] = append(out[job.ThenDisarmServer], &agentv1.DatabaseLeaseDesired{
+					DatabaseId:       job.Replica.GetDatabaseId(),
+					Scope:            job.Scope,
+					Service:          job.Replica.GetService(),
+					Role:             "standby",
+					PeerServerId:     job.Server,
+					PeerMeshIp:       pIP,
+					ContainerAddress: job.Replica.GetReplicaAddress(),
+					ContainerPort:    job.Replica.GetPort(),
+					Generation:       job.Replica.GetFailoverGeneration(),
+				})
+			}
+		}
 		return nil
 	})
 	return out
@@ -342,25 +535,37 @@ func (h *Handler) lookupArmedFailover(ctx context.Context, dbID string) (*spec.P
 		}
 		storedState = st
 
-		rows, err := tx.ListKind(ctx, string(pgreplica.Kind))
+		svcRow, err := tx.GetResourceByID(ctx, dbID)
+		if errors.Is(err, store.ErrNotFound) || svcRow.Kind != "service" {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		var matching []store.Resource
-		var specs []store.StoredSpec
-		for _, row := range rows {
-			matching = append(matching, row)
-			specs = append(specs, store.StoredSpec{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec})
+		if len(svcRow.Spec) > 0 && h.keeper != nil {
+			vals, rej, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: store.InRevision(svcRow.ID, svcRow.Kind, svcRow.Revision), Spec: svcRow.Spec}})
+			if err == nil && rej[0] == nil {
+				if svc, ok := vals[0].(*spec.Service); ok {
+					svcFailover = svc.GetDatabaseFailover()
+				}
+			}
 		}
-		if len(specs) == 0 {
-			return nil
+
+		// L1: read only replicas inside this database's environment instead of
+		// decoding every replica across the entire fleet on every renewal.
+		rows, err := tx.ListResources(ctx, svcRow.Scope, string(pgreplica.Kind))
+		if err != nil || len(rows) == 0 || h.keeper == nil {
+			return err
+		}
+		specs := make([]store.StoredSpec, 0, len(rows))
+		for _, row := range rows {
+			specs = append(specs, store.StoredSpec{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec})
 		}
 		decoded, rejected, err := h.keeper.DecodeEach(ctx, tx, specs)
 		if err != nil {
 			return err
 		}
-		var scope, serviceName string
-		for i, row := range matching {
+		for i := range rows {
 			if rejected[i] != nil {
 				continue
 			}
@@ -370,25 +575,10 @@ func (h *Handler) lookupArmedFailover(ctx context.Context, dbID string) (*spec.P
 			}
 			if !p.GetPromoted() {
 				replica = p
-				scope = row.Scope
-				serviceName = p.GetService()
 				break
 			}
 			if replica == nil {
 				replica = p
-				scope = row.Scope
-				serviceName = p.GetService()
-			}
-		}
-		if scope != "" && serviceName != "" {
-			svcRow, err := tx.GetResource(ctx, "service", scope, serviceName)
-			if err == nil && len(svcRow.Spec) > 0 {
-				vals, rej, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: store.InRevision(svcRow.ID, svcRow.Kind, svcRow.Revision), Spec: svcRow.Spec}})
-				if err == nil && rej[0] == nil {
-					if svc, ok := vals[0].(*spec.Service); ok {
-						svcFailover = svc.GetDatabaseFailover()
-					}
-				}
 			}
 		}
 		return nil
@@ -480,10 +670,14 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			"database": p.ref.Name,
 		})
 		summary := changesummary.English(summaryMsg)
+		disableMsg := fmt.Sprintf("Remove write leases from %s and its standby and restore the primary's Docker restart policy without restarting %s.", p.servers[0].Name, p.ref.Name)
+		if !h.replicaOnline(p.servers[0].ID) {
+			disableMsg = fmt.Sprintf("%s is currently offline to the control server. The standby will keep renewing %s's write lease until %s reconnects and removes its lease without restarting %s.", p.servers[0].Name, p.ref.Name, p.servers[0].Name, p.ref.Name)
+		}
 		notes := []revision.Note{{
 			Reason:  "database_failover_disable",
 			Ref:     p.ref,
-			Message: fmt.Sprintf("Remove write leases from %s and its standby and restore the primary's Docker restart policy without restarting %s.", p.servers[0].Name, p.ref.Name),
+			Message: disableMsg,
 		}}
 		change, err := planner.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
 			return h.replicaEngine.Propose(ctx, revision.Proposal{
@@ -574,9 +768,66 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
-	maxAgentGen, mismatch := h.checkFailoverGenerationAgreement(p.db.GetId(), primaryID, standbyID, standbyRow.spec, storedState)
+	maxAgentGen, mismatch, _ := h.checkFailoverGenerationAgreement(p.db.GetId(), primaryID, standbyID, standbyRow.spec, storedState)
 	if mismatch {
 		return nil, replicaProblem("failover_restore_mismatch", "An agent holds a newer failover generation or local fence for this database than this control server's record. Resolve the control-plane restore state before arming failover")
+	}
+
+	// M11 / ADR section 4: dry-run promotion link cutover against R so any
+	// un-repointable link fails at arming time instead of after a failover veto,
+	// upgrade legacy non-private-name links to Link.private_name while healthy,
+	// and surface reach/placement warnings in the arming plan.
+	var linkUpgradeEdits []revision.Edit
+	var linkArmNotes []revision.Note
+	if h.db != nil && h.keeper != nil {
+		decode := func(ctx context.Context, tx *store.Tx, at store.SpecAt, stored []byte) (proto.Message, error) {
+			values, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: at, Spec: stored}})
+			if err != nil {
+				return nil, err
+			}
+			return values[0], rejected[0]
+		}
+		var appsOnlyOnPrimary []string
+		err = h.db.View(ctx, func(tx *store.Tx) error {
+			_, dryNotes, derr := h.repointReplicaLinks(ctx, tx, p, probe, standbyState.GetAddress())
+			if derr != nil {
+				return derr
+			}
+			for i := range dryNotes {
+				if dryNotes[i].Reason != "postgres_replica_apps" {
+					linkArmNotes = append(linkArmNotes, dryNotes[i])
+				}
+			}
+			upEdits, upNotes, primaryOnly, uerr := revision.UpgradeServiceLinksToPrivateName(
+				ctx, tx, p.ref, p.spec.GetApp().GetPostgresPrimaryAddress(), primaryID, decode,
+			)
+			if errors.Is(uerr, revision.ErrInvalid) {
+				return replicaProblem("replica_link_cutover", uerr.Error())
+			}
+			if uerr != nil {
+				return uerr
+			}
+			linkUpgradeEdits = upEdits
+			linkArmNotes = append(linkArmNotes, upNotes...)
+			appsOnlyOnPrimary = primaryOnly
+			return nil
+		})
+		if err != nil {
+			var cerr *connect.Error
+			if errors.As(err, &cerr) {
+				return nil, err
+			}
+			return nil, h.fail(ctx, err)
+		}
+		if len(appsOnlyOnPrimary) > 0 {
+			linkArmNotes = append(linkArmNotes, revision.Note{
+				Reason: "database_failover_app_on_primary",
+				Ref:    p.ref,
+				Names:  appsOnlyOnPrimary,
+				Message: fmt.Sprintf("Linked app(s) %s run only on %s and will stay down if %s fails until that server returns. Place a replica on another server from Placement if they must stay up during failover.",
+					strings.Join(appsOnlyOnPrimary, ", "), primaryName, primaryName),
+			})
+		}
 	}
 
 	nextPolicy := &spec.DatabaseFailover{
@@ -590,7 +841,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	nextSvc.DatabaseFailover = nextPolicy
 
 	alreadyArmed := currentPolicy.GetEnabled() && standbyRow.spec.GetAutomaticFailover()
-	if alreadyArmed && proto.Equal(currentPolicy, nextPolicy) {
+	if alreadyArmed && proto.Equal(currentPolicy, nextPolicy) && len(linkUpgradeEdits) == 0 {
 		return nil, replicaProblem("failover_unchanged", "Automatic failover already uses those settings")
 	}
 
@@ -601,11 +852,15 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 		Servers:              []string{primaryID},
 		SetsDatabaseFailover: true,
 	}}
+	edits = append(edits, linkUpgradeEdits...)
+	boundLossSec := maxLagSec + failoverReportingIntervalSec
 	notes := []revision.Note{{
-		Reason:  "database_failover_async",
-		Ref:     p.ref,
-		Message: fmt.Sprintf("Asynchronous failover can lose up to %d s of uncommitted or unshipped writes if %s stops suddenly. Failing over does not re-arm automatically.", maxLagSec, primaryName),
+		Reason: "database_failover_async",
+		Ref:    p.ref,
+		Message: fmt.Sprintf("Asynchronous failover can lose up to %d s of recent committed writes (%d s max lag plus ~%d s reporting interval) if %s stops suddenly. Failing over does not re-arm automatically.",
+			boundLossSec, maxLagSec, failoverReportingIntervalSec, primaryName),
 	}}
+	notes = append(notes, linkArmNotes...)
 
 	action := "update"
 	if !alreadyArmed {
@@ -743,18 +998,30 @@ func (h *Handler) failoverPreflightDB(ctx context.Context, dbID, primaryID, stan
 	return storedState, recentOutage, autoReboot, err
 }
 
-func (h *Handler) checkFailoverGenerationAgreement(dbID, primaryID, standbyID string, replica *spec.PostgresReplica, stored store.DatabaseFailoverState) (uint64, bool) {
+func (h *Handler) checkFailoverGenerationAgreement(dbID, primaryID, standbyID string, replica *spec.PostgresReplica, stored store.DatabaseFailoverState) (uint64, bool, string) {
 	var maxGen uint64
 	mismatch := false
+	blockingServerID := ""
+	noteServer := func(srvID string, gen uint64, fenced bool) {
+		if gen > maxGen {
+			maxGen = gen
+			if replica == nil || gen > replica.GetFailoverGeneration() {
+				blockingServerID = srvID
+			}
+		}
+		if srvID == primaryID && fenced {
+			mismatch = true
+			if blockingServerID == "" {
+				blockingServerID = srvID
+			}
+		}
+	}
 	if h.failover != nil {
 		h.failover.mu.Lock()
 		if st := h.failover.dbs[dbID]; st != nil {
 			maxGen = max(maxGen, st.vetoedGen)
 			for srvID, ag := range st.agentStates {
-				maxGen = max(maxGen, ag.GetHighestGeneration(), ag.GetVetoedGeneration())
-				if srvID == primaryID && ag.GetLocallyFenced() {
-					mismatch = true
-				}
+				noteServer(srvID, max(ag.GetHighestGeneration(), ag.GetVetoedGeneration()), ag.GetLocallyFenced())
 			}
 		}
 		h.failover.mu.Unlock()
@@ -766,10 +1033,7 @@ func (h *Handler) checkFailoverGenerationAgreement(dbID, primaryID, standbyID st
 					if ag.GetDatabaseId() != dbID {
 						continue
 					}
-					maxGen = max(maxGen, ag.GetHighestGeneration(), ag.GetVetoedGeneration())
-					if srvID == primaryID && ag.GetLocallyFenced() {
-						mismatch = true
-					}
+					noteServer(srvID, max(ag.GetHighestGeneration(), ag.GetVetoedGeneration()), ag.GetLocallyFenced())
 				}
 			}
 		}
@@ -777,7 +1041,7 @@ func (h *Handler) checkFailoverGenerationAgreement(dbID, primaryID, standbyID st
 	if replica != nil && replica.GetAutomaticFailover() && (stored.Generation > replica.GetFailoverGeneration() || maxGen > replica.GetFailoverGeneration()) {
 		mismatch = true
 	}
-	return maxGen, mismatch
+	return maxGen, mismatch, blockingServerID
 }
 
 // applyFailoverLease arms or disarms write leases on standby and primary without
@@ -809,22 +1073,34 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 
 	// Disarm primary first (if online), then standby.
 	gen := max(was.GetFailoverGeneration(), next.GetFailoverGeneration())
+	disarmSpec := proto.CloneOf(was)
+	disarmSpec.FailoverGeneration = gen
 	if h.replicaOnline(was.GetPrimaryServer()) {
-		if err := h.failoverLeaseCall(ctx, was.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was, "", gen, nil, ""); err != nil {
+		if err := h.failoverLeaseCall(ctx, was.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
 			return "", fmt.Errorf("disarm primary failover lease: %w", err)
 		}
-	} else {
-		_ = h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was.GetPrimaryServer(), scope, was)
-	}
-	if h.replicaOnline(was.GetServer()) {
-		if err := h.failoverLeaseCall(ctx, was.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was, "", gen, nil, ""); err != nil {
-			return "", fmt.Errorf("disarm standby failover lease: %w", err)
+		if h.replicaOnline(was.GetServer()) {
+			if err := h.failoverLeaseCall(ctx, was.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
+				return "", fmt.Errorf("disarm standby failover lease: %w", err)
+			}
+		} else {
+			if err := h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was.GetServer(), scope, disarmSpec); err != nil {
+				return "", err
+			}
+			h.wakeReplicaJobs()
 		}
-	} else {
-		_ = h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was.GetServer(), scope, was)
+		h.wakeFailoverMesh()
+		return "Turned off automatic failover and removed write leases", nil
 	}
+
+	// M2: primary is offline to C (may still be live and renewing via R). Queue
+	// P's disarm and keep R armed granting P's lease until P reconnects and disarms!
+	if err := h.queueReplicaJobWithFollowup(ctx, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was.GetPrimaryServer(), scope, disarmSpec, was.GetServer()); err != nil {
+		return "", err
+	}
+	h.wakeReplicaJobs()
 	h.wakeFailoverMesh()
-	return "Turned off automatic failover and removed write leases", nil
+	return "Queued primary lease removal for when the primary reconnects; standby keeps renewing the primary's write lease until then", nil
 }
 
 func (h *Handler) meshServerIPs(ctx context.Context, primaryID, standbyID string) (string, string) {
@@ -856,6 +1132,11 @@ func stripMeshPrefix(raw string) string {
 }
 
 func (h *Handler) failoverLeaseCall(ctx context.Context, server, scope string, op agentv1.PostgresReplicaCall_Operation, p *spec.PostgresReplica, role string, gen uint64, key []byte, peerMeshIP string) error {
+	_, err := h.failoverLeaseCallResult(ctx, server, scope, op, p, role, gen, key, peerMeshIP, false)
+	return err
+}
+
+func (h *Handler) failoverLeaseCallResult(ctx context.Context, server, scope string, op agentv1.PostgresReplicaCall_Operation, p *spec.PostgresReplica, role string, gen uint64, key []byte, peerMeshIP string, releaseVeto bool) (*agentv1.PostgresReplicaResult, error) {
 	ask := proto.CloneOf(p)
 	ask.Accounts = nil
 	ask.Password = ""
@@ -868,18 +1149,34 @@ func (h *Handler) failoverLeaseCall(ctx context.Context, server, scope string, o
 		ReplicaAddress: role,
 		Generation:     gen,
 		LeaseKey:       slices.Clone(key),
+		ReleaseVeto:    releaseVeto,
 		PeerMeshIp:     peerMeshIP,
 	}
 	if h.replicaRPC != nil {
-		_, err := h.replicaRPC(ctx, server, call)
-		return err
+		return h.replicaRPC(ctx, server, call)
 	}
 	s, ok := h.agents.Session(server)
 	if !ok {
-		return fmt.Errorf("%w: reconnect the server's agent", resource.ErrNotConnected)
+		return nil, fmt.Errorf("%w: reconnect the server's agent", resource.ErrNotConnected)
 	}
-	_, err := s.PostgresReplica(ctx, call)
-	return err
+	return s.PostgresReplica(ctx, call)
+}
+
+func (h *Handler) waitFailoverBarrier(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	if h.failover != nil && h.failover.barrierWait != nil {
+		return h.failover.barrierWait(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // buildFailoverStatus computes DatabaseFailoverStatus for ListDatabaseReplicas.
@@ -1029,10 +1326,16 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			out.BlockingServerName = pair[1]
 			return out
 		}
-		if _, mismatch := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, activeStandbys[0].spec, storedState); mismatch {
+		if _, mismatch, blockingID := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, activeStandbys[0].spec, storedState); mismatch {
 			out.State = "paused"
 			out.ReasonCode = "failover_restore_mismatch"
-			out.Reason = "An agent holds a newer failover generation or local fence than this control server."
+			out.BlockingServerId = blockingID
+			if blockingID != "" {
+				out.BlockingServerName = h.replicaServerName(ctx, blockingID)
+				out.Reason = out.BlockingServerName + " holds a newer failover generation or local fence than this control server."
+			} else {
+				out.Reason = "An agent holds a newer failover generation or local fence than this control server."
+			}
 			return out
 		}
 		// Check whether the single standby is streaming.
@@ -1067,15 +1370,21 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		return out
 	}
 
-	if _, mismatch := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, standbyRow.spec, storedState); mismatch {
+	if _, mismatch, blockingID := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, standbyRow.spec, storedState); mismatch {
 		out.State = "paused"
 		out.ReasonCode = "failover_restore_mismatch"
-		out.Reason = "Failover is suspended because an agent reports a newer generation or local fence than this control server."
+		out.BlockingServerId = blockingID
+		if blockingID != "" {
+			out.BlockingServerName = h.replicaServerName(ctx, blockingID)
+			out.Reason = fmt.Sprintf("Failover is suspended because %s reports a newer generation or local fence than this control server.", out.BlockingServerName)
+		} else {
+			out.Reason = "Failover is suspended because an agent reports a newer generation or local fence than this control server."
+		}
 		return out
 	}
 
 	// Populate live lease & witness telemetry from monotonic memory state.
-	now := time.Now()
+	now := h.failover.nowMono()
 	if h.failover != nil {
 		h.failover.mu.Lock()
 		if st := h.failover.dbs[p.db.GetId()]; st != nil {

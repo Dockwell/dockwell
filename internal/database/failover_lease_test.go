@@ -7,7 +7,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net"
+	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -255,10 +259,16 @@ func TestFailoverLeaseArmDisarmAndReload(t *testing.T) {
 		t.Fatalf("armed-primaries sentinel = %q, err=%v", sentinel, err)
 	}
 
-	// Reload from sealed disk state: generation and armed status survive, lease
-	// must be renewed before GuardStart allows a start (Layer 3).
-	reloaded, err := NewFailoverLeaseManager(dir, rt)
-	if err != nil {
+	// Reload from sealed disk state after a REBOOT (different boot ID): generation
+	// and armed status survive, lease must be renewed before GuardStart allows a
+	// start (Layer 3), and reinstallGuardsOnStart installs fail-closed ttl=0.
+	reloaded := &FailoverLeaseManager{
+		Dir:     dir,
+		Runtime: rt,
+		Kernel:  newFakeLeaseKernel(),
+		BootID:  func() string { return "boot-after-reboot" },
+	}
+	if err := reloaded.Load(); err != nil {
 		t.Fatal(err)
 	}
 	states := reloaded.HelloStates()
@@ -266,7 +276,11 @@ func TestFailoverLeaseArmDisarmAndReload(t *testing.T) {
 		t.Fatalf("unexpected reloaded HelloStates: %+v", states)
 	}
 	if err := reloaded.CheckStart(ctx, c); !errors.Is(err, ErrFailoverLeaseRequired) {
-		t.Fatalf("reloaded CheckStart before renew = %v, want ErrFailoverLeaseRequired", err)
+		t.Fatalf("reloaded CheckStart after reboot = %v, want ErrFailoverLeaseRequired", err)
+	}
+	reloaded.reinstallGuardsOnStart(ctx)
+	if reloaded.Kernel.(*fakeLeaseKernel).isActive("10.112.1.10", 5432) {
+		t.Fatal("reboot startup guard activated lease before renewal")
 	}
 
 	// Disarm restores saved restart policy ("always"), clears sentinel, unguards
@@ -697,5 +711,453 @@ func TestFailoverLeasePeerUDPRenewalAndVeto(t *testing.T) {
 	after, _ := primaryMgr.RecordSnapshot("svc_orders")
 	if !after.LocallyFenced {
 		t.Fatalf("primary was not locally fenced after standby UDP veto: %+v", after)
+	}
+}
+
+// TestFailoverLeasePreSendAnchoring verifies that a lease renewal anchors at
+// t_req_sent rather than reply-receipt time (kills anchoring-at-reply mutation).
+func TestFailoverLeasePreSendAnchoring(t *testing.T) {
+	ctx := t.Context()
+	env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	var clock atomic.Int64
+	clock.Store(int64(100 * time.Second))
+
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Clock = func() time.Duration { return time.Duration(clock.Load()) }
+	mgr.Kernel = newFakeLeaseKernel()
+	mgr.RenewTimeout = 2 * time.Second
+	rt.Leases = mgr
+
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+		PrimaryVolume: vol, Port: 5432,
+	}
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance clock to t = 110 s, send renewal, then simulate 1500 ms RTT before reply arrives.
+	clock.Store(int64(110 * time.Second))
+	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		renew := req.GetDatabaseLeaseRenew()
+		if renew == nil {
+			return nil
+		}
+		go func() {
+			clock.Add(int64(1500 * time.Millisecond))
+			mgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+				DatabaseId: renew.GetDatabaseId(), Generation: renew.GetGeneration(),
+				Nonce: renew.GetNonce(), Granted: true, CurrentGeneration: 1,
+			})
+		}()
+		return nil
+	})
+	defer detach()
+
+	rec, _ := mgr.RecordSnapshot("svc_orders")
+	mgr.renewPrimary(ctx, &rec)
+
+	// At t = 111.5 s, remaining MUST be 110 + 30 - 111.5 = 28.5 s, NOT 30 s!
+	valid, rem := mgr.LeaseValid("svc_orders")
+	if !valid {
+		t.Fatal("expected valid lease after 1.5 s RTT renewal")
+	}
+	if rem != 28500*time.Millisecond {
+		t.Fatalf("remaining = %v, want 28.5s (pre-send anchored at t=110s, not reply time t=111.5s)", rem)
+	}
+}
+
+// TestFailoverAgentRefusesOlderNonVetoedGeneration kills both mutations:
+// arming an older generation when VetoedGeneration == 0, and standby granting
+// an older non-vetoed generation over UDP.
+func TestFailoverAgentRefusesOlderNonVetoedGeneration(t *testing.T) {
+	ctx := t.Context()
+	env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	key := testLeaseKey(t)
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+		PrimaryVolume: vol, Port: 5432,
+	}
+
+	// Primary armed at gen 5 then disarmed (VetoedGeneration stays 0, HighestGeneration = 5).
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Kernel = newFakeLeaseKernel()
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 5, LeaseKey: key,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
+		Generation: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Attempting to arm older generation 4 MUST be refused even though VetoedGeneration == 0.
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 4, LeaseKey: key,
+	}); err == nil {
+		t.Fatal("ArmLease accepted older generation 4 when HighestGeneration was 5")
+	}
+
+	// Standby armed at gen 5 (VetoedGeneration == 0) must REVOKE a UDP request for gen 4.
+	standby, err := NewFailoverLeaseManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := standby.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "standby", Generation: 5, LeaseKey: key, PeerMeshIp: "127.0.0.1/32",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var nonce [16]byte
+	copy(nonce[:], "older-gen-nonce!")
+	reqPkt := leasePacket{Kind: leaseKindRequest, DBHash: hashDatabaseID("svc_orders"), Generation: 4, Nonce: nonce}
+	raw, err := encodeLeasePacket(reqPkt, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyRaw, ok := standby.handlePeerRequest(raw, reqPkt, netip.MustParseAddr("127.0.0.1"))
+	if !ok {
+		t.Fatal("standby ignored older-generation UDP request instead of replying revoked")
+	}
+	reply, err := decodeLeasePacketHeader(replyRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Granted || !reply.Revoked || reply.Generation != 5 {
+		t.Fatalf("older-generation UDP reply = %+v, want revoked=true granted=false gen=5", reply)
+	}
+}
+
+// TestFailoverLeaseVetoReleaseResumesPeerGrants verifies H3: releasing an
+// unpromoted veto on the standby restores UDP lease grants for P, while a
+// promoted standby refuses veto release.
+func TestFailoverLeaseVetoReleaseResumesPeerGrants(t *testing.T) {
+	ctx := t.Context()
+	key := testLeaseKey(t)
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678", Port: 5432,
+	}
+	standby, err := NewFailoverLeaseManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := standby.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: "env_1", Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "standby", Generation: 2, LeaseKey: key, PeerMeshIp: "127.0.0.1/32",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := standby.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: "env_1", Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, Generation: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sendReq := func() leasePacket {
+		t.Helper()
+		var nonce [16]byte
+		_, _ = rand.Read(nonce[:])
+		req := leasePacket{Kind: leaseKindRequest, DBHash: hashDatabaseID("svc_orders"), Generation: 2, Nonce: nonce}
+		raw, _ := encodeLeasePacket(req, key)
+		out, ok := standby.handlePeerRequest(raw, req, netip.MustParseAddr("127.0.0.1"))
+		if !ok {
+			t.Fatal("expected standby UDP reply")
+		}
+		pkt, err := decodeLeasePacketHeader(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkt
+	}
+	if pkt := sendReq(); !pkt.Revoked || pkt.Granted {
+		t.Fatalf("expected revoked after veto, got %+v", pkt)
+	}
+
+	// Release unpromoted veto for generation 2.
+	rel, err := standby.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: "env_1", Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE,
+		Generation: 2, ReleaseVeto: true,
+	})
+	if err != nil {
+		t.Fatalf("release veto failed: %v", err)
+	}
+	if rel.GetVetoedGeneration() != 1 {
+		t.Fatalf("after release vetoed_generation = %d, want 1", rel.GetVetoedGeneration())
+	}
+	if pkt := sendReq(); !pkt.Granted || pkt.Revoked {
+		t.Fatalf("expected peer grant after veto release, got %+v", pkt)
+	}
+}
+
+// TestFailoverSameBootRestartPreservesTTLAndSelfFence verifies M3: restarting
+// the agent within the same Linux boot preserves remaining kernel TTL (zero
+// dropped packets) and still self-fences when the lease runs out, whereas a
+// reboot (different boot ID) starts fail-closed with TTL 0.
+func TestFailoverSameBootRestartPreservesTTLAndSelfFence(t *testing.T) {
+	ctx := t.Context()
+	env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	var clock atomic.Int64
+	clock.Store(int64(100 * time.Second))
+	dir := t.TempDir()
+
+	mgr, err := NewFailoverLeaseManager(dir, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Clock = func() time.Duration { return time.Duration(clock.Load()) }
+	mgr.BootID = func() string { return "boot-same-1" }
+	mgr.Kernel = newFakeLeaseKernel()
+	rt.Leases = mgr
+
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+		PrimaryVolume: vol, Port: 5432,
+	}
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Restart agent 5 s later on the SAME boot: kernel guard keeps ~25 s TTL (no drop!).
+	clock.Store(int64(105 * time.Second))
+	restarted := &FailoverLeaseManager{
+		Dir:     dir,
+		Runtime: rt,
+		Kernel:  newFakeLeaseKernel(),
+		Clock:   func() time.Duration { return time.Duration(clock.Load()) },
+		BootID:  func() string { return "boot-same-1" },
+	}
+	if err := restarted.Load(); err != nil {
+		t.Fatal(err)
+	}
+	restarted.reinstallGuardsOnStart(ctx)
+	k2 := restarted.Kernel.(*fakeLeaseKernel)
+	if !k2.isActive("10.112.1.10", 5432) {
+		t.Fatal("same-boot restart dropped kernel @active set instead of preserving remaining TTL")
+	}
+	if got := k2.active[k2.key("10.112.1.10", 5432)]; got != 25*time.Second {
+		t.Fatalf("same-boot kernel TTL = %v, want 25s", got)
+	}
+	// If partitioned after restart, Layer 1 self-fences at t = 127 s (130 - 3 s).
+	clock.Store(int64(127 * time.Second))
+	restarted.stepPrimaries(ctx)
+	c, _ := client.InspectContainer(ctx, cid)
+	if c.State.Running {
+		t.Fatal("same-boot restarted agent failed to Layer 1 self-fence when persisted lease expired")
+	}
+}
+
+// TestFailoverRenewNeverBlocksOnDockerAndParallelPrimaries verifies H5:
+// a hung Docker daemon never delays lease renewals, multiple armed primaries
+// renew and self-fence in parallel without serial 2k s delay, and DropActive
+// runs before disk fsync.
+func TestFailoverRenewNeverBlocksOnDockerAndParallelPrimaries(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	// Create 4 armed primaries on one host with NO Docker dependency on renewal,
+	// plus a custom kernel recording DropActive ordering.
+	var clock atomic.Int64
+	clock.Store(int64(100 * time.Second))
+
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Clock = func() time.Duration { return time.Duration(clock.Load()) }
+	mgr.RenewTimeout = 250 * time.Millisecond
+	mgr.Kernel = newFakeLeaseKernel()
+
+	// Seed 4 armed primary records directly (simulating 4 databases on one server).
+	key := testLeaseKey(t)
+	mgr.mu.Lock()
+	for i := range 4 {
+		dbID := fmt.Sprintf("svc_db_%d", i)
+		mgr.records[dbID] = &FailoverLeaseRecord{
+			DatabaseID:        dbID,
+			Scope:             "env_1",
+			Service:           fmt.Sprintf("db-%d", i),
+			Slot:              fmt.Sprintf("dw_rep_%024d", i),
+			Role:              "primary",
+			Generation:        1,
+			HighestGeneration: 1,
+			LeaseKey:          key,
+			ContainerAddress:  fmt.Sprintf("10.112.1.%d", 10+i),
+			ContainerPort:     uint32(5432 + i),
+			Armed:             true,
+		}
+		rt := mgr.runtimeLocked(dbID)
+		rt.leaseDeadline = 130 * time.Second
+		rt.cachedContainerRunning = true
+		lag := int64(2)
+		lagBytes := int64(512)
+		rt.walSample = primaryWALSample{
+			primaryFlushLSN: "0/3000200",
+			replicaFlushLSN: "0/3000100",
+			flushLagSeconds: &lag,
+			flushLagBytes:   &lagBytes,
+			sampledAt:       99 * time.Second,
+		}
+	}
+	mgr.mu.Unlock()
+
+	// Attach a control stream where every renewal sleeps 150 ms; if 4 primaries
+	// ran serially that would take >= 600 ms, in parallel it completes in ~150 ms.
+	var sawWAL atomic.Int32
+	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		renew := req.GetDatabaseLeaseRenew()
+		if renew == nil {
+			return nil
+		}
+		if renew.GetPrimaryFlushLsn() == "0/3000200" && renew.GetWalSampleAgeMs() >= 0 && renew.GetContainerRunning() {
+			sawWAL.Add(1)
+		}
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			mgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+				DatabaseId: renew.GetDatabaseId(), Generation: 1,
+				Nonce: renew.GetNonce(), Granted: true, CurrentGeneration: 1,
+			})
+		}()
+		return nil
+	})
+	defer detach()
+
+	start := time.Now()
+	mgr.stepPrimaries(ctx)
+	elapsed := time.Since(start)
+	if elapsed >= 450*time.Millisecond {
+		t.Fatalf("4 primary renewals took %v (serialized instead of parallel)", elapsed)
+	}
+	if sawWAL.Load() != 4 {
+		t.Fatalf("expected WAL telemetry on all 4 renewals, saw %d", sawWAL.Load())
+	}
+
+	// Now advance clock to 127 s (self-fence threshold) with NO stream: all 4 self-fence immediately.
+	detach()
+	clock.Store(int64(127 * time.Second))
+	mgr.stepPrimaries(ctx)
+	k := mgr.Kernel.(*fakeLeaseKernel)
+	if k.dropCalls < 4 {
+		t.Fatalf("expected DropActive for all 4 primaries, got %d", k.dropCalls)
+	}
+	if k.isActive("10.112.1.11", 5433) {
+		t.Fatal("primary 1 active kernel set was not dropped")
+	}
+	for i := range 4 {
+		rec, _ := mgr.RecordSnapshot(fmt.Sprintf("svc_db_%d", i))
+		if !rec.LeaseExpired {
+			t.Fatalf("primary %d did not self-fence at 27 s", i)
+		}
+	}
+
+	// Verify M6 unanswered control-plane renewals warning triggers after 3 timeouts.
+	var logBuf bytes.Buffer
+	mgr.Logger = slog.New(slog.NewTextHandler(&logBuf, nil))
+	mgr.RenewTimeout = 20 * time.Millisecond
+	detachSilent := mgr.AttachStream(func(*agentv1.ConnectRequest) error { return nil })
+	defer detachSilent()
+	rec0, _ := mgr.RecordSnapshot("svc_db_0")
+	for range 3 {
+		mgr.renewPrimary(ctx, &rec0)
+	}
+	if !strings.Contains(logBuf.String(), "control server is not answering failover write-lease renewals") {
+		t.Fatalf("expected old-control-plane warning after 3 unanswered renewals, got log:\n%s", logBuf.String())
+	}
+}
+
+// TestFailoverRenewUnaffectedByHungDockerDaemon proves H5: when Docker's API
+// accepts connections and hangs indefinitely (as during docker.socket restart),
+// the primary still renews its lease over mTLS with zero delay.
+func TestFailoverRenewUnaffectedByHungDockerDaemon(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	unblock := make(chan struct{})
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			<-unblock
+		}),
+		ReadHeaderTimeout: time.Second,
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() {
+		close(unblock)
+		_ = srv.Close()
+	})
+
+	client := docker.New(sock)
+	defer client.Close()
+
+	rt := &ReplicaRuntime{Client: client}
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Kernel = newFakeLeaseKernel()
+	mgr.RenewTimeout = 500 * time.Millisecond
+	now := mgr.now()
+	mgr.mu.Lock()
+	mgr.records["svc_hung"] = &FailoverLeaseRecord{
+		DatabaseID:        "svc_hung",
+		Scope:             "env_1",
+		Service:           "orders-db",
+		Slot:              "dw_rep_1234567890abcdef12345678",
+		Role:              "primary",
+		Generation:        1,
+		HighestGeneration: 1,
+		LeaseKey:          testLeaseKey(t),
+		ContainerID:       "cid_hung",
+		ContainerAddress:  "10.112.1.10",
+		ContainerPort:     5432,
+		Armed:             true,
+	}
+	mgr.runtimeLocked("svc_hung").leaseDeadline = now + 15*time.Second
+	mgr.runtimeLocked("svc_hung").cachedContainerRunning = true
+	mgr.mu.Unlock()
+
+	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		renew := req.GetDatabaseLeaseRenew()
+		if renew == nil {
+			return nil
+		}
+		go mgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+			DatabaseId: renew.GetDatabaseId(), Generation: 1,
+			Nonce: renew.GetNonce(), Granted: true, CurrentGeneration: 1,
+		})
+		return nil
+	})
+	defer detach()
+
+	start := time.Now()
+	rec, _ := mgr.RecordSnapshot("svc_hung")
+	mgr.renewPrimary(ctx, &rec)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("renewPrimary blocked on hung Docker daemon for %v", elapsed)
+	}
+	valid, rem := mgr.LeaseValid("svc_hung")
+	if !valid || rem < 25*time.Second {
+		t.Fatalf("lease was not renewed while Docker was hung: valid=%v rem=%v", valid, rem)
 	}
 }

@@ -689,4 +689,19 @@ func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
 	if _, err := os.Stat(bin); err != nil {
 		t.Fatalf("refused uninstall removed binary: %v", err)
 	}
+
+	// Downgrading while armed primaries exist must also be refused even with --downgrade (M6).
+	downCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		DATA=$2; installed_version=0.9.0; version=0.8.0; downgrade=1; latest=; releases=https://example.com
+		has_control_plane() { return 1; }
+		going_back
+	`, "sh", steps, armedData)
+	downOut, downErr := downCmd.CombinedOutput()
+	if downErr == nil {
+		t.Fatalf("expected downgrade to refuse while armed primaries exist, output:\n%s", downOut)
+	}
+	if !strings.Contains(string(downOut), "orders-db, billing-db") || !strings.Contains(string(downOut), "downgrading") {
+		t.Fatalf("downgrade refusal should name armed databases and downgrading:\n%s", downOut)
+	}
 }

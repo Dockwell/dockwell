@@ -19095,14 +19095,8 @@ msgstr "请先在另一台服务器上添加流复制备用副本。"
 msgid "Armed"
 msgstr "已启用"
 
-msgid "Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly. Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover is turned off."
-msgstr "如果 {primaryName} 突然停止，异步故障转移可能会丢失近期未提交或未发送的写入。在关闭自动故障转移之前，停止 {primaryName} 上的 Dockwell 代理也会在 30 秒后停止此数据库。"
-
 msgid "Automatic failover"
 msgstr "自动故障转移"
-
-msgid "Automatic failover currently supports one standby. Remove extra replicas first."
-msgstr "自动故障转移目前仅支持一个备用副本。请先移除多余的副本。"
 
 msgid "Automatic failover is degraded."
 msgstr "自动故障转移已降级。"
@@ -19121,6 +19115,9 @@ msgstr "自动故障转移设置"
 msgid "Between {0} and {1} seconds."
 msgstr "介于 {0} 到 {1} 秒之间。"
 
+msgid "Counting down"
+msgstr "正在倒计时"
+
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
 msgid "Enter a max lag between {0} and {1} seconds."
@@ -19137,11 +19134,11 @@ msgstr "已故障转移"
 msgid "Failed over to {toName}. Rebuild a standby to arm failover again."
 msgstr "已故障转移至 {toName}。重新构建备用副本后可再次启用自动故障转移。"
 
-msgid "Failing over"
-msgstr "正在故障转移"
-
 msgid "Failover is suspended because an agent reports a newer generation or local fence than this control server."
 msgstr "由于某台代理报告了比当前控制服务器更新的代数或本地隔离标记，自动故障转移已暂停。"
+
+msgid "Failover is suspended because {blockingName} reports a newer generation or local fence than this control server."
+msgstr "由于 {blockingName} 上报的代数较新或已启用本地隔离，自动故障转移已暂停。"
 
 msgid "Failover timing and lag limits"
 msgstr "故障转移等待时间与延迟上限"
@@ -19171,14 +19168,23 @@ msgstr "最大复制延迟（秒）"
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "需要 3 台服务器：控制服务器、主库和备用副本分别位于不同服务器上。"
 
+msgid "Open {blockingName}"
+msgstr "打开 {blockingName}"
+
 msgid "Open {standbyName}"
 msgstr "打开 {standbyName}"
+
+msgid "Promote replica"
+msgstr "提升副本"
 
 msgid "Promote {standbyName} automatically if {primaryName} goes offline."
 msgstr "当 {primaryName} 离线时自动将 {standbyName} 提升为主库。"
 
 msgid "Promoting"
 msgstr "正在提升"
+
+msgid "Remove an extra replica above so one streaming standby remains."
+msgstr "请先在上方移除多余副本，仅保留一个流式备用副本。"
 
 msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
 msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无法执行自动故障转移。"
@@ -19205,6 +19211,10 @@ msgstr "请等待 {standbyName} 完成初始同步并开始从主库流式复制
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
 msgstr "等待 {0} 秒 · 最大延迟 {1} 秒"
+
+#. placeholder {0}: String(boundLossSec)
+msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
+msgstr "写入保持高速，故障转移最多可能丢失最近 {0} 秒的已提交写入。"
 
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
@@ -19538,9 +19548,6 @@ msgstr "打开 {0} 以停止旧主库"
 
 msgid "Private network is off"
 msgstr "私有网络未启用"
-
-msgid "Promote replica"
-msgstr "提升副本"
 
 msgid "Promotion becomes available once the standby can apply changes."
 msgstr "备用库能够应用变更后即可提升。"

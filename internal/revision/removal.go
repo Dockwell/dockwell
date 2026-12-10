@@ -116,10 +116,6 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		if err != nil {
 			return err
 		}
-		online := false
-		if e.agents != nil {
-			_, online = e.agents.Agent(r.Server)
-		}
 		editedRefs := map[resource.Ref]bool{}
 		for i := range placed {
 			ref := resource.Ref{Kind: resource.Kind(placed[i].Kind), Scope: placed[i].Scope, Name: placed[i].Name}
@@ -127,12 +123,9 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 			if err != nil {
 				return err
 			}
-			// ADR 0137 M4: removing a live primary server with armed failover
-			// stops lease renewal and fences the database after 30 s.
+			// ADR 0137 M4 / H7: removing a primary server with armed failover turns
+			// automatic failover off and disarms leases as part of the removal plan.
 			if svc, ok := it.current.(*resourcev1.Service); ok && svc.GetDatabaseFailover().GetEnabled() {
-				if !r.Compromised && online {
-					return fault.New(ErrInvalid, "automatic failover is armed for %s on %s. Removing this server stops renewing its write lease, so the database stops after 30 s. Turn off automatic failover on %s first", ref.Name, name, ref.Name)
-				}
 				ed := removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised)
 				if curSvc, ok := ed.Spec.(*resourcev1.Service); ok && curSvc != nil {
 					nextSvc := proto.CloneOf(curSvc)
@@ -143,9 +136,33 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 				}
 				edits = append(edits, ed)
 				editedRefs[ref] = true
+				// Also remove/disarm any active failover standby record replicating this
+				// primary so apply removes the write leases before the primary server leaves
+				// and the removal plan passes reference checks without manual steps (H7).
+				if repRows, err := tx.ListResources(ctx, ref.Scope, "database.replica"); err == nil {
+					for _, rr := range repRows {
+						repRef := resource.Ref{Kind: "database.replica", Scope: rr.Scope, Name: rr.Name}
+						if editedRefs[repRef] {
+							continue
+						}
+						repIt, rerr := e.load(ctx, tx, repRef)
+						if rerr != nil {
+							return rerr
+						}
+						rep, ok := repIt.current.(*resourcev1.PostgresReplica)
+						if !ok || rep.GetPromoted() || !rep.GetAutomaticFailover() || rep.GetService() != ref.Name || rep.GetPrimaryServer() != r.Server {
+							continue
+						}
+						edits = append(edits, Edit{
+							Ref:  repRef,
+							Base: repIt.base,
+						})
+						editedRefs[repRef] = true
+					}
+				}
 				replicaNotes = append(replicaNotes, Note{
 					Reason: "database_failover_disarmed", Ref: ref,
-					Message: fmt.Sprintf("Automatic failover for %s turns off as %s is removed.", ref.Name, name),
+					Message: fmt.Sprintf("Turn off automatic failover for %s and remove its write leases before removing %s.", ref.Name, name),
 				})
 				continue
 			}

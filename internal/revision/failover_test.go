@@ -3,9 +3,19 @@
 package revision
 
 import (
+	"context"
+	"slices"
+	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 func TestArmsDatabaseFailoverAndHoldPolicy(t *testing.T) {
@@ -40,4 +50,74 @@ func TestArmsDatabaseFailoverAndHoldPolicy(t *testing.T) {
 	if !desired.GetDatabaseFailover().GetEnabled() || desired.GetDatabaseFailover().GetWaitSeconds() != 45 {
 		t.Fatalf("holdDatabaseFailover did not preserve policy: %+v", desired.GetDatabaseFailover())
 	}
+}
+
+// TestRemoveLiveArmedPrimaryDisarmsInPlan verifies H7 / M4: removing a live
+// server hosting an armed primary database puts disarming failover (both the
+// service policy and its active standby replica) into the removal plan instead
+// of refusing and asking the operator to turn failover off by hand.
+func TestRemoveLiveArmedPrimaryDisarmsInPlan(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, fl, db := setup(t, b, "srv_A", "srv_B", "srv_C")
+		e.kinds = e.kinds.With(pgreplica.Type{})
+		e.sealer = secretstest.Keeper(db, e.kinds)
+		for _, s := range fl {
+			s.agent = asServer{Agent: s.agent, kinds: e.kinds}
+		}
+		ctx := t.Context()
+		env := production(t, db)
+
+		image := "postgres:17.4@sha256:" + strings.Repeat("a", 64)
+		source := app(env, image, "srv_A")
+		svcSpec := proto.CloneOf(source.Spec.(*spec.Service))
+		svcSpec.DatabaseFailover = &spec.DatabaseFailover{
+			Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+			WaitSeconds: 45, MaxLagSeconds: 30,
+		}
+		source.Spec = svcSpec
+		source.SetsDatabaseFailover = true
+		p1 := propose(t, e, "Primary", source)
+		apply(t, e, p1)
+
+		repRef := resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}
+		repSpec := &spec.PostgresReplica{
+			Service: source.Ref.Name, DatabaseId: p1.Resources[0].ID,
+			PrimaryServer: "srv_A", Server: "srv_B",
+			Image: image, Major: 17, Port: 5432, FirstUser: "postgres",
+			PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2",
+			Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+			AutomaticFailover: true, FailoverGeneration: 2, FailoverLeaseKey: make([]byte, 32),
+		}
+		e.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
+			return "Streaming", nil
+		}, nil)
+		p2 := propose(t, e, "Standby", Edit{Ref: repRef, Spec: repSpec, Servers: []string{"srv_B"}})
+		apply(t, e, p2)
+
+		// H4 check: committing p2 atomically adopted generation 2 into database_failover_state.
+		var stored store.DatabaseFailoverState
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			var err error
+			stored, err = tx.GetDatabaseFailoverState(ctx, p1.Resources[0].ID)
+			return err
+		}); err != nil {
+			t.Fatalf("expected database_failover_state adopted in commit tx: %v", err)
+		}
+		if stored.Generation != 2 {
+			t.Fatalf("stored generation after commit = %d, want 2", stored.Generation)
+		}
+
+		// H7: removing live server srv_A (moving workloads to srv_C) MUST NOT refuse;
+		// it puts disarming failover (both service policy and standby replica) into the plan.
+		rem, err := e.RemoveServer(ctx, RemoveServer{Server: "srv_A", Apps: AppsMove, MoveTo: "srv_C"}, By{Actor: "usr_test"})
+		if err != nil {
+			t.Fatalf("RemoveServer on live armed primary refused instead of disarming in plan: %v", err)
+		}
+		if !hasNote(rem, "database_failover_disarmed", "Turn off automatic failover") {
+			t.Fatalf("expected database_failover_disarmed note, got %+v", rem.Notes)
+		}
+		if !slices.ContainsFunc(rem.Resources, func(r ResourcePlan) bool { return r.Ref == repRef }) {
+			t.Fatalf("expected removal plan to disarm standby replica %v, got %+v", repRef, rem.Resources)
+		}
+	})
 }

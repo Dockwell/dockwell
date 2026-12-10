@@ -24,24 +24,26 @@ type DatabaseFailoverState struct {
 	LastToServer   string
 	LastToName     string
 	// Negative values mean unknown.
-	LastLagSeconds int64
-	LastLagBytes   int64
-	LastSyncMode   bool
-	LastOutcome    string
-	LastReason     string
-	UpdatedAt      time.Time
+	LastLagSeconds         int64
+	LastLagBytes           int64
+	LastSyncMode           bool
+	LastOutcome            string
+	LastReason             string
+	CancelledOutageAt      time.Time
+	CancelledPrimaryServer string
+	UpdatedAt              time.Time
 }
 
-const failoverStateColumns = `database_id, generation, last_failover_at, last_change_id, last_from_server, last_from_name, last_to_server, last_to_name, last_lag_seconds, last_lag_bytes, last_sync_mode, last_outcome, last_reason, updated_at`
+const failoverStateColumns = `database_id, generation, last_failover_at, last_change_id, last_from_server, last_from_name, last_to_server, last_to_name, last_lag_seconds, last_lag_bytes, last_sync_mode, last_outcome, last_reason, cancelled_outage_at, cancelled_primary_server, updated_at`
 
 func scanFailoverState(scan func(...any) error) (DatabaseFailoverState, error) {
 	var s DatabaseFailoverState
-	var gen, failoverAt, syncMode, updatedAt int64
+	var gen, failoverAt, syncMode, cancelledAt, updatedAt int64
 	if err := scan(
 		&s.DatabaseID, &gen, &failoverAt, &s.LastChangeID,
 		&s.LastFromServer, &s.LastFromName, &s.LastToServer, &s.LastToName,
 		&s.LastLagSeconds, &s.LastLagBytes, &syncMode,
-		&s.LastOutcome, &s.LastReason, &updatedAt,
+		&s.LastOutcome, &s.LastReason, &cancelledAt, &s.CancelledPrimaryServer, &updatedAt,
 	); err != nil {
 		return DatabaseFailoverState{}, err
 	}
@@ -52,6 +54,9 @@ func scanFailoverState(scan func(...any) error) (DatabaseFailoverState, error) {
 		s.LastFailoverAt = fromMillis(failoverAt)
 	}
 	s.LastSyncMode = syncMode != 0
+	if cancelledAt > 0 {
+		s.CancelledOutageAt = fromMillis(cancelledAt)
+	}
 	if updatedAt > 0 {
 		s.UpdatedAt = fromMillis(updatedAt)
 	}
@@ -121,29 +126,41 @@ func (t *Tx) AdoptDatabaseFailoverGeneration(ctx context.Context, databaseID str
 	return cur.Generation, nil
 }
 
-// BumpDatabaseFailoverGeneration atomically advances databaseID's high-water
-// generation to max(current, floor) + 1 and returns the new generation.
-func (t *Tx) BumpDatabaseFailoverGeneration(ctx context.Context, databaseID string, floor uint64, now time.Time) (uint64, error) {
+// SetDatabaseFailoverCancelled records that an operator cancelled automatic
+// failover for the current outage on primaryServer so the cancellation survives
+// a control-plane restart (ADR 0137).
+func (t *Tx) SetDatabaseFailoverCancelled(ctx context.Context, databaseID, primaryServer string, at time.Time) error {
 	if databaseID == "" {
-		return 0, errors.New("database_id is required")
+		return errors.New("database_id is required")
 	}
-	cur, err := t.GetDatabaseFailoverState(ctx, databaseID)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return 0, err
-	}
-	next := max(cur.Generation, floor) + 1
-	//nolint:gosec // generation counters fit in signed 64-bit SQL INTEGER.
-	nextInt := int64(next)
-	_, err = t.exec(ctx, `INSERT INTO database_failover_state (database_id, generation, updated_at)
-		VALUES (?, ?, ?)
+	ts := millis(at)
+	_, err := t.exec(ctx, `INSERT INTO database_failover_state (database_id, cancelled_outage_at, cancelled_primary_server, updated_at)
+		VALUES (?, ?, ?, ?)
 		ON CONFLICT (database_id) DO UPDATE SET
-			generation = CASE WHEN excluded.generation > database_failover_state.generation THEN excluded.generation ELSE database_failover_state.generation END,
+			cancelled_outage_at = excluded.cancelled_outage_at,
+			cancelled_primary_server = excluded.cancelled_primary_server,
 			updated_at = excluded.updated_at`,
-		databaseID, nextInt, millis(now))
+		databaseID, ts, primaryServer, ts)
 	if err != nil {
-		return 0, fmt.Errorf("can't advance database failover generation for %s: %w", databaseID, err)
+		return fmt.Errorf("can't record failover cancellation for %s: %w", databaseID, err)
 	}
-	return next, nil
+	return nil
+}
+
+// ClearDatabaseFailoverCancelled clears any persisted outage cancellation for
+// databaseID once the primary returns or failover state resets.
+func (t *Tx) ClearDatabaseFailoverCancelled(ctx context.Context, databaseID string, now time.Time) error {
+	if databaseID == "" {
+		return errors.New("database_id is required")
+	}
+	_, err := t.exec(ctx, `UPDATE database_failover_state
+		SET cancelled_outage_at = 0, cancelled_primary_server = '', updated_at = ?
+		WHERE database_id = ? AND (cancelled_outage_at <> 0 OR cancelled_primary_server <> '')`,
+		millis(now), databaseID)
+	if err != nil {
+		return fmt.Errorf("can't clear failover cancellation for %s: %w", databaseID, err)
+	}
+	return nil
 }
 
 // SaveDatabaseFailoverOutcome persists the last automatic failover outcome for
@@ -152,9 +169,12 @@ func (t *Tx) SaveDatabaseFailoverOutcome(ctx context.Context, s DatabaseFailover
 	if s.DatabaseID == "" {
 		return errors.New("database_id is required")
 	}
-	var failoverAt, updatedAt, syncMode int64
+	var failoverAt, cancelledAt, updatedAt, syncMode int64
 	if !s.LastFailoverAt.IsZero() {
 		failoverAt = millis(s.LastFailoverAt)
+	}
+	if !s.CancelledOutageAt.IsZero() {
+		cancelledAt = millis(s.CancelledOutageAt)
 	}
 	if !s.UpdatedAt.IsZero() {
 		updatedAt = millis(s.UpdatedAt)
@@ -165,7 +185,7 @@ func (t *Tx) SaveDatabaseFailoverOutcome(ctx context.Context, s DatabaseFailover
 	//nolint:gosec // generation counters fit in signed 64-bit SQL INTEGER.
 	genInt := int64(s.Generation)
 	_, err := t.exec(ctx, `INSERT INTO database_failover_state (`+failoverStateColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (database_id) DO UPDATE SET
 			generation = CASE WHEN excluded.generation > database_failover_state.generation THEN excluded.generation ELSE database_failover_state.generation END,
 			last_failover_at = CASE WHEN excluded.last_failover_at > 0 THEN excluded.last_failover_at ELSE database_failover_state.last_failover_at END,
@@ -179,11 +199,13 @@ func (t *Tx) SaveDatabaseFailoverOutcome(ctx context.Context, s DatabaseFailover
 			last_sync_mode = excluded.last_sync_mode,
 			last_outcome = excluded.last_outcome,
 			last_reason = excluded.last_reason,
+			cancelled_outage_at = CASE WHEN excluded.last_outcome = 'promoted' THEN 0 ELSE database_failover_state.cancelled_outage_at END,
+			cancelled_primary_server = CASE WHEN excluded.last_outcome = 'promoted' THEN '' ELSE database_failover_state.cancelled_primary_server END,
 			updated_at = excluded.updated_at`,
 		s.DatabaseID, genInt, failoverAt, s.LastChangeID,
 		s.LastFromServer, s.LastFromName, s.LastToServer, s.LastToName,
 		s.LastLagSeconds, s.LastLagBytes, syncMode,
-		s.LastOutcome, s.LastReason, updatedAt)
+		s.LastOutcome, s.LastReason, cancelledAt, s.CancelledPrimaryServer, updatedAt)
 	if err != nil {
 		return fmt.Errorf("can't save database failover outcome for %s: %w", s.DatabaseID, err)
 	}

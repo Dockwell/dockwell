@@ -5,6 +5,7 @@ package databases
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -127,7 +128,7 @@ func TestConfigureDatabaseFailoverPlanAndNotes(t *testing.T) {
 		case "database_failover_recent_outage":
 			hasRecentOutageNote = true
 		case "database_failover_async":
-			hasAsyncNote = true
+			hasAsyncNote = strings.Contains(n.Message, "committed writes") && strings.Contains(n.Message, "45 s")
 		}
 	}
 	if !hasAgentStopNote || !hasRecentOutageNote || !hasAsyncNote {
@@ -278,5 +279,289 @@ func TestApplyFailoverLeaseOrder(t *testing.T) {
 	}
 	if strings.Join(order, ",") != strings.Join(wantDisarm, ",") {
 		t.Fatalf("disarm order = %v, want %v", order, wantDisarm)
+	}
+}
+
+// TestHandleLeaseRenewAndVetoAtomicInterleaving verifies H6: under concurrent
+// HandleLeaseRenew and vetoLocalFailoverLease calls, a lease renewal can NEVER
+// return Granted without vetoLocalFailoverLease observing its new grant time.
+func TestHandleLeaseRenewAndVetoAtomicInterleaving(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC, WaitSeconds: 45, MaxLagSeconds: 30}
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.FailoverGeneration = 2
+	rep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+
+	for i := range 80 {
+		base := time.Date(2026, 12, 10, 12, 0, i, 0, time.UTC)
+		oldGrant := base.Add(-40 * time.Second)
+		f.failover.mu.Lock()
+		f.failover.nowFn = func() time.Time { return base }
+		st := f.failover.dbLocked("svc_database")
+		st.vetoedGen = 0
+		st.lastGrantAt = oldGrant
+		st.lastGrantGen = 2
+		f.failover.mu.Unlock()
+
+		var wg sync.WaitGroup
+		var reply *agentv1.DatabaseLeaseReply
+		var vetoSawGrant time.Time
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			reply = f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+				DatabaseId: "svc_database", Generation: 2, Nonce: []byte("0123456789abcdef"),
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			vetoSawGrant, _ = f.vetoLocalFailoverLease("svc_database", 2)
+		}()
+		wg.Wait()
+
+		if reply.GetGranted() && vetoSawGrant.Equal(oldGrant) {
+			t.Fatalf("iteration %d: H6 race violated! renew granted at %v while veto saw stale grant %v", i, base, vetoSawGrant)
+		}
+		if !reply.GetGranted() && !reply.GetRevoked() {
+			t.Fatalf("iteration %d: expected either Granted or Revoked, got %+v", i, reply)
+		}
+	}
+}
+
+// TestFailoverHighWaterInMemVetoHelloAndUnauthorizedServers kills M9 mutations
+// (C high-water check, C in-memory veto, Hello veto adoption) and proves M5
+// (unrelated servers cannot inject Hello or witness claims).
+func TestFailoverHighWaterInMemVetoHelloAndUnauthorizedServers(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC, WaitSeconds: 45, MaxLagSeconds: 30}
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.FailoverGeneration = 2
+	rep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+
+	// M5: unrelated server sending Hello or witness report MUST be ignored.
+	f.AdoptAgentHello(ctx, "srv_stranger", []*agentv1.DatabaseFailoverAgentState{{
+		DatabaseId: "svc_database", HighestGeneration: 99, VetoedGeneration: 99, LocallyFenced: true,
+	}})
+	f.HandleWitnessReport(ctx, "srv_stranger", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 2, VetoedGeneration: 99, LastGrantAgeMs: 90_000, AgentUptimeMs: 600_000,
+	})
+	if r := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 2, Nonce: []byte("1111111111111111"),
+	}); !r.GetGranted() || r.GetRevoked() {
+		t.Fatalf("unrelated server poisoned failover lease: %+v", r)
+	}
+
+	// C in-memory veto revokes gen 2 even when stored high-water mark is 0.
+	f.vetoLocalFailoverLease("svc_database", 2)
+	if r := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 2, Nonce: []byte("2222222222222222"),
+	}); r.GetGranted() || !r.GetRevoked() {
+		t.Fatalf("C in-memory veto failed to revoke gen 2: %+v", r)
+	}
+	f.releaseLocalFailoverVeto("svc_database", 2)
+
+	// Hello veto adoption from authorized standby revokes gen 2 even when HighestGeneration == activeGen.
+	f.AdoptAgentHello(ctx, "srv_standby", []*agentv1.DatabaseFailoverAgentState{{
+		DatabaseId: "svc_database", HighestGeneration: 2, VetoedGeneration: 2,
+	}})
+	if r := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 2, Nonce: []byte("3333333333333333"),
+	}); r.GetGranted() || !r.GetRevoked() {
+		t.Fatalf("Hello veto adoption failed to revoke gen 2: %+v", r)
+	}
+
+	// Stored high-water mark > activeGen revokes gen 2 even with cleared in-memory veto.
+	f.failover.mu.Lock()
+	f.failover.dbLocked("svc_database").vetoedGen = 0
+	f.failover.mu.Unlock()
+	if err := f.store.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.AdoptDatabaseFailoverGeneration(ctx, "svc_database", 3, f.now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 2, Nonce: []byte("4444444444444444"),
+	}); r.GetGranted() || !r.GetRevoked() {
+		t.Fatalf("stored high-water mark 3 failed to revoke gen 2: %+v", r)
+	}
+}
+
+// TestOfflinePrimaryDisarmKeepsStandbyGrantingUntilPrimaryDisarms verifies M2:
+// turning failover off while P is offline to C queues P's disarm and keeps R
+// armed and UDP 51827 open until P reconnects and completes its disarm job.
+func TestOfflinePrimaryDisarmKeepsStandbyGrantingUntilPrimaryDisarms(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	armed := fixtureReplica()
+	armed.AutomaticFailover = true
+	armed.FailoverGeneration = 2
+	armed.FailoverLeaseKey = make([]byte, 32)
+	disarmed := fixtureReplica()
+	disarmed.FailoverGeneration = 2
+
+	var calls []string
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		calls = append(calls, server+":"+call.GetOperation().String())
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+
+	// P is offline to C, R is online.
+	f.up["srv_primary"] = false
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, armed, disarmed); err != nil {
+		t.Fatalf("applyFailoverLease while P offline: %v", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("expected R to stay armed while P is offline, got immediate calls %v", calls)
+	}
+	// DesiredDatabaseLeases MUST keep UDP 51827 open between P and R while deferred disarm is queued.
+	desired := f.DesiredDatabaseLeases(ctx, map[string]string{
+		"srv_primary": "10.111.255.2",
+		"srv_standby": "10.111.255.3",
+	})
+	if len(desired["srv_standby"]) != 1 || len(desired["srv_primary"]) != 1 {
+		t.Fatalf("expected UDP 51827 kept open during deferred disarm, got %+v", desired)
+	}
+
+	// Now P reconnects: retryReplicaJobs disarms P FIRST, then disarms R, then closes UDP 51827.
+	f.up["srv_primary"] = true
+	f.retryReplicaJobs(ctx)
+	want := "srv_primary:OPERATION_DISARM_LEASE,srv_standby:OPERATION_DISARM_LEASE"
+	if strings.Join(calls, ",") != want {
+		t.Fatalf("deferred disarm sequence = %v, want %s", calls, want)
+	}
+	desiredAfter := f.DesiredDatabaseLeases(ctx, map[string]string{
+		"srv_primary": "10.111.255.2",
+		"srv_standby": "10.111.255.3",
+	})
+	if len(desiredAfter["srv_standby"]) != 0 {
+		t.Fatalf("expected UDP 51827 removed after deferred disarm finished, got %+v", desiredAfter)
+	}
+}
+
+// TestConfigureDatabaseFailoverChecksAndUpgradesLinks verifies M11:
+// arming refuses an un-repointable link up front, upgrades legacy short-name
+// links to Link.private_name in the arming plan, and notes reach warnings.
+func TestConfigureDatabaseFailoverChecksAndUpgradesLinks(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("refuses un-repointable link at arming time", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		// Link with URL variable missing a managed template (cannot be repointed).
+		f.save(t, "variable", replicaEnv, "DATABASE_URL", "var_bad", &spec.Variable{Value: "postgres://static-host/app"}, "")
+		f.save(t, "link", replicaEnv, "api-db", "lnk_bad", &spec.Link{
+			Service: "db",
+			Engine:  spec.LinkEngine_LINK_ENGINE_POSTGRESQL,
+			Sets: []*spec.LinkSet{{
+				Name: "DATABASE_URL",
+				Part: spec.LinkPart_LINK_PART_URL,
+			}},
+		}, "")
+		_, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+			Id: "svc_database", Enabled: true,
+		}))
+		if reasonCodeOf(err) != "replica_link_cutover" || !strings.Contains(err.Error(), "api-db") {
+			t.Fatalf("expected replica_link_cutover naming api-db, got reason=%q err=%v", reasonCodeOf(err), err)
+		}
+	})
+
+	t.Run("upgrades legacy link to private_name and notes missing reach to standby", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		// Add a 4th app server srv_app with no mesh peer path to srv_standby, running app "web" using short name "db".
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			return tx.CreateServer(ctx, store.Server{ID: "srv_app", Name: "app-1", CreatedAt: f.now(), CertSerial: "app1", CertNotAfter: f.now().Add(time.Hour)})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.save(t, "variable", replicaEnv, "DB_HOST", "var_host", &spec.Variable{Value: "db"}, "")
+		f.save(t, "link", replicaEnv, "web-db", "lnk_web", &spec.Link{
+			Service: "db",
+			Engine:  spec.LinkEngine_LINK_ENGINE_POSTGRESQL,
+			Sets: []*spec.LinkSet{{
+				Name: "DB_HOST",
+				Part: spec.LinkPart_LINK_PART_HOST,
+			}},
+		}, "")
+		f.save(t, "service", replicaEnv, "web", "svc_web", &spec.Service{
+			Runs: &spec.Service_App{App: &spec.Container{Image: "nginx:1.27"}},
+		}, "srv_app", store.Use{Kind: "variable", Name: "DB_HOST"})
+
+		if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+			Id: "svc_database", Enabled: true,
+		})); err != nil {
+			t.Fatalf("ConfigureDatabaseFailover failed: %v", err)
+		}
+		var sawPrivateNameEdit, sawUpgradeNote, sawNoPathNote bool
+		for _, ed := range f.plans.Edits {
+			if lnk, ok := ed.Spec.(*spec.Link); ok && strings.HasPrefix(lnk.GetPrivateName(), "db.") {
+				sawPrivateNameEdit = true
+			}
+		}
+		for _, n := range f.plans.Notes {
+			if n.Reason == "database_failover_links_upgraded" {
+				sawUpgradeNote = true
+			}
+			if n.Reason == "promotion_no_path" && strings.Contains(n.Message, "web") {
+				sawNoPathNote = true
+			}
+		}
+		if !sawPrivateNameEdit || !sawUpgradeNote || !sawNoPathNote {
+			t.Fatalf("missing M11 arming link upgrade/reach outputs: edit=%v upgradeNote=%v noPathNote=%v notes=%+v",
+				sawPrivateNameEdit, sawUpgradeNote, sawNoPathNote, f.plans.Notes)
+		}
+	})
+}
+
+// TestManualPromoteArmedPrimaryAwayWaits35sBarrier verifies M12: manual Promote
+// replica on an armed database when P is away waits until 35 s have passed
+// since R's last lease grant before calling OPERATION_PROMOTE.
+func TestManualPromoteArmedPrimaryAwayWaits35sBarrier(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	was := fixtureReplica()
+	was.AutomaticFailover = true
+	was.FailoverGeneration = 1
+	next := proto.CloneOf(was)
+	next.Promoted = true
+	next.PrimaryAway = true
+	next.AutomaticFailover = false
+	next.FailoverGeneration = 2
+
+	f.up["srv_primary"] = false
+	var waited time.Duration
+	var order []string
+	f.failover.barrierWait = func(_ context.Context, d time.Duration) error {
+		waited = d
+		order = append(order, "WAIT")
+		return nil
+	}
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		order = append(order, call.GetOperation().String())
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+			// R granted a lease 10 s ago, so 25 s remain until the 35 s barrier.
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 10_000, AgentUptimeMs: 600_000}, nil
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+
+	if _, err := f.promoteReplicaFrom(ctx, replicaEnv, was, next); err != nil {
+		t.Fatalf("promoteReplicaFrom failed: %v", err)
+	}
+	if waited != 25*time.Second {
+		t.Fatalf("manual promote waited %v, want 25s (35s barrier - 10s last grant age)", waited)
+	}
+	wantOrder := "OPERATION_VETO_LEASE,WAIT,OPERATION_PROMOTE,OPERATION_DISARM_LEASE"
+	if strings.Join(order, ",") != wantOrder {
+		t.Fatalf("manual promote order = %v, want %s", order, wantOrder)
 	}
 }

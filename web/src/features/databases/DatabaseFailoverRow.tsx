@@ -22,10 +22,14 @@ export function DatabaseFailoverRow({
   db,
   failover,
   refresh,
+  onAddReplica,
+  onPromoteStandby,
 }: {
   db: Database;
   failover: DatabaseFailoverStatus | undefined;
   refresh: () => void;
+  onAddReplica?: () => void;
+  onPromoteStandby?: () => void;
 }) {
   const { t } = useLingui();
   const sheet = useChangeSheet();
@@ -56,7 +60,7 @@ export function DatabaseFailoverRow({
     armed: { word: t`Armed`, status: "healthy" },
     paused: { word: t`Paused`, status: "degraded" },
     degraded: { word: t`Degraded`, status: "degraded" },
-    counting_down: { word: t`Failing over`, status: "deploying" },
+    counting_down: { word: t`Counting down`, status: "deploying" },
     promoting: { word: t`Promoting`, status: "deploying" },
     failed_over: { word: t`Failed over`, status: "degraded" },
   };
@@ -140,7 +144,9 @@ export function DatabaseFailoverRow({
     }
     if (failover.state === "paused") {
       if (failover.reasonCode === "failover_restore_mismatch") {
-        return t`Failover is suspended because an agent reports a newer generation or local fence than this control server.`;
+        return blockingName
+          ? t`Failover is suspended because ${blockingName} reports a newer generation or local fence than this control server.`
+          : t`Failover is suspended because an agent reports a newer generation or local fence than this control server.`;
       }
       if (failover.reasonCode === "failover_agent_outdated" && blockingName) {
         return t`${blockingName}'s agent needs an update to hold failover write leases.`;
@@ -166,7 +172,7 @@ export function DatabaseFailoverRow({
       case "failover_needs_standby":
         return t`Add a streaming standby on a separate server first.`;
       case "failover_single_standby":
-        return t`Automatic failover currently supports one standby. Remove extra replicas first.`;
+        return t`Remove an extra replica above so one streaming standby remains.`;
       case "failover_agent_outdated":
         return t`${blockingName}'s agent needs an update to hold failover write leases.`;
       case "failover_not_streaming":
@@ -185,6 +191,32 @@ export function DatabaseFailoverRow({
   const renderActions = () => {
     if (failover.reasonCode === "failover_agent_outdated" && failover.blockingServerId) {
       return <UpgradeAgentLink serverIds={[failover.blockingServerId]} />;
+    }
+    if (failover.reasonCode === "failover_restore_mismatch") {
+      return (
+        <div className="database-replica-actions">
+          {onPromoteStandby ? (
+            <Button size="sm" variant="secondary" onClick={onPromoteStandby}>
+              <Trans>Promote replica</Trans>
+            </Button>
+          ) : null}
+          {failover.blockingServerId ? (
+            <RouterButtonLink
+              to="/servers/$serverId"
+              params={{ serverId: failover.blockingServerId }}
+              size="sm"
+              variant={onPromoteStandby ? "ghost" : "secondary"}
+            >
+              {t`Open ${blockingName}`}
+            </RouterButtonLink>
+          ) : null}
+          {failover.enabled && configure.allowed ? (
+            <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+              <Trans>Turn off</Trans>
+            </Button>
+          ) : null}
+        </div>
+      );
     }
     if (
       failover.state === "degraded" &&
@@ -236,7 +268,21 @@ export function DatabaseFailoverRow({
           </RouterButtonLink>
         );
       }
-      if (failover.reasonCode === "failover_relayed_through_control") {
+      if (failover.reasonCode === "failover_needs_standby") {
+        if (onAddReplica) {
+          return (
+            <Button size="sm" variant="secondary" onClick={onAddReplica}>
+              <Trans>Add a replica</Trans>
+            </Button>
+          );
+        }
+        return (
+          <RouterButtonLink to="/servers" size="sm" variant="secondary">
+            <Trans>Open servers</Trans>
+          </RouterButtonLink>
+        );
+      }
+      if (failover.reasonCode === "failover_relayed_through_control" || failover.reasonCode === "mesh_off") {
         return (
           <RouterButtonLink to="/servers" size="sm" variant="secondary">
             <Trans>Open private network</Trans>
@@ -247,6 +293,9 @@ export function DatabaseFailoverRow({
     return null;
   };
 
+  const parsedLagForCopy = Number.parseInt(lagInput.trim(), 10);
+  const boundLossSec =
+    (Number.isFinite(parsedLagForCopy) && parsedLagForCopy >= MIN_LAG_SECONDS ? parsedLagForCopy : maxLagSec) + 15;
   const defaultsSummary = t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagSec)} s`;
 
   return (
@@ -284,9 +333,7 @@ export function DatabaseFailoverRow({
         <div className="database-failover-sheet">
           <p className="database-line">
             <Trans>
-              Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly.
-              Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover
-              is turned off.
+              Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
             </Trans>
           </p>
           <Advanced

@@ -265,6 +265,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Turn on automatic failover" }));
     const sheet = await screen.findByRole("dialog", { name: "Turn on automatic failover" });
+    expect(sheet).toHaveTextContent("Writes stay fast, and failover can lose up to 45 s of recent committed writes.");
     expect(sheet).toHaveTextContent("Wait 45 s · Max lag 30 s");
     await user.click(within(sheet).getByRole("button", { name: "Review plan" }));
     await waitFor(() =>
@@ -309,5 +310,46 @@ describe("automatic database failover controls (ADR 0137)", () => {
         expect.anything(),
       ),
     );
+  });
+
+  it("shows prerequisite actions for mesh_off and restore mismatch remediation", async () => {
+    const first = renderReplicas({
+      meshEnabled: false,
+      failover: create(DatabaseFailoverStatusSchema, {
+        state: "off",
+        reasonCode: "mesh_off",
+      }),
+    });
+    expect(await screen.findByRole("link", { name: "Open private network" })).toBeVisible();
+    first.unmount();
+
+    renderReplicas({
+      replicas: [
+        create(DatabaseReplicaSchema, {
+          placementId: "dbr_1",
+          serverId: "srv_2",
+          serverName: "db-2",
+          primaryServerId: "srv_1",
+          state: "streaming",
+          canPromote: true,
+        }),
+      ],
+      failover: create(DatabaseFailoverStatusSchema, {
+        enabled: true,
+        state: "paused",
+        reasonCode: "failover_restore_mismatch",
+        standbyServerId: "srv_2",
+        standbyServerName: "db-2",
+        blockingServerId: "srv_2",
+        blockingServerName: "db-2",
+      }),
+    });
+    expect(
+      await screen.findByText(
+        "Failover is suspended because db-2 reports a newer generation or local fence than this control server.",
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Promote replica" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("link", { name: "Open db-2" })).toBeVisible();
   });
 });

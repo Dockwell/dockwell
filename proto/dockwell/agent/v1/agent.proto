@@ -4497,6 +4497,9 @@ message PostgresReplicaCall {
   uint64 generation = 690;
   // Sealed 32-byte HMAC key delivered on OPERATION_ARM_LEASE to primary and standby.
   bytes lease_key = 691;
+  // When true on OPERATION_VETO_LEASE, lowers a previously persisted veto for
+  // generation if the standby is still in recovery and unpromoted.
+  bool release_veto = 692;
   // WireGuard inner /32 address of the peer server for UDP 51827 lease renewal.
   string peer_mesh_ip = 693;
 }
@@ -4559,6 +4562,19 @@ message DatabaseLeaseRenew {
   int64 lease_remaining_ms = 4;
   bool peer_renewed_recently = 5;
   bool container_running = 6;
+  // Primary's latest flushed WAL position (pg_current_wal_flush_lsn()), sampled
+  // in the background off the renewal hot path (ADR 0137).
+  string primary_flush_lsn = 7;
+  // Standby replication slot's last confirmed flush_lsn (or sent_lsn fallback)
+  // reported by the primary's pg_stat_replication view.
+  string replica_flush_lsn = 8;
+  // Primary-reported flush lag in seconds (0 when standby has flushed current WAL).
+  optional int64 flush_lag_seconds = 9;
+  // Primary-reported unshipped/unflushed WAL bytes between primary and standby.
+  optional int64 flush_lag_bytes = 10;
+  // Monotonic milliseconds since the primary captured the WAL sample above, or -1
+  // if no sample has succeeded yet.
+  int64 wal_sample_age_ms = 11;
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).

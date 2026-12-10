@@ -27359,6 +27359,9 @@ type PostgresReplicaCall struct {
 	Generation uint64 `protobuf:"varint,690,opt,name=generation,proto3" json:"generation,omitempty"`
 	// Sealed 32-byte HMAC key delivered on OPERATION_ARM_LEASE to primary and standby.
 	LeaseKey []byte `protobuf:"bytes,691,opt,name=lease_key,json=leaseKey,proto3" json:"lease_key,omitempty"`
+	// When true on OPERATION_VETO_LEASE, lowers a previously persisted veto for
+	// generation if the standby is still in recovery and unpromoted.
+	ReleaseVeto bool `protobuf:"varint,692,opt,name=release_veto,json=releaseVeto,proto3" json:"release_veto,omitempty"`
 	// WireGuard inner /32 address of the peer server for UDP 51827 lease renewal.
 	PeerMeshIp    string `protobuf:"bytes,693,opt,name=peer_mesh_ip,json=peerMeshIp,proto3" json:"peer_mesh_ip,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -27435,6 +27438,13 @@ func (x *PostgresReplicaCall) GetLeaseKey() []byte {
 		return x.LeaseKey
 	}
 	return nil
+}
+
+func (x *PostgresReplicaCall) GetReleaseVeto() bool {
+	if x != nil {
+		return x.ReleaseVeto
+	}
+	return false
 }
 
 func (x *PostgresReplicaCall) GetPeerMeshIp() string {
@@ -27815,8 +27825,21 @@ type DatabaseLeaseRenew struct {
 	LeaseRemainingMs    int64                  `protobuf:"varint,4,opt,name=lease_remaining_ms,json=leaseRemainingMs,proto3" json:"lease_remaining_ms,omitempty"`
 	PeerRenewedRecently bool                   `protobuf:"varint,5,opt,name=peer_renewed_recently,json=peerRenewedRecently,proto3" json:"peer_renewed_recently,omitempty"`
 	ContainerRunning    bool                   `protobuf:"varint,6,opt,name=container_running,json=containerRunning,proto3" json:"container_running,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Primary's latest flushed WAL position (pg_current_wal_flush_lsn()), sampled
+	// in the background off the renewal hot path (ADR 0137).
+	PrimaryFlushLsn string `protobuf:"bytes,7,opt,name=primary_flush_lsn,json=primaryFlushLsn,proto3" json:"primary_flush_lsn,omitempty"`
+	// Standby replication slot's last confirmed flush_lsn (or sent_lsn fallback)
+	// reported by the primary's pg_stat_replication view.
+	ReplicaFlushLsn string `protobuf:"bytes,8,opt,name=replica_flush_lsn,json=replicaFlushLsn,proto3" json:"replica_flush_lsn,omitempty"`
+	// Primary-reported flush lag in seconds (0 when standby has flushed current WAL).
+	FlushLagSeconds *int64 `protobuf:"varint,9,opt,name=flush_lag_seconds,json=flushLagSeconds,proto3,oneof" json:"flush_lag_seconds,omitempty"`
+	// Primary-reported unshipped/unflushed WAL bytes between primary and standby.
+	FlushLagBytes *int64 `protobuf:"varint,10,opt,name=flush_lag_bytes,json=flushLagBytes,proto3,oneof" json:"flush_lag_bytes,omitempty"`
+	// Monotonic milliseconds since the primary captured the WAL sample above, or -1
+	// if no sample has succeeded yet.
+	WalSampleAgeMs int64 `protobuf:"varint,11,opt,name=wal_sample_age_ms,json=walSampleAgeMs,proto3" json:"wal_sample_age_ms,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DatabaseLeaseRenew) Reset() {
@@ -27889,6 +27912,41 @@ func (x *DatabaseLeaseRenew) GetContainerRunning() bool {
 		return x.ContainerRunning
 	}
 	return false
+}
+
+func (x *DatabaseLeaseRenew) GetPrimaryFlushLsn() string {
+	if x != nil {
+		return x.PrimaryFlushLsn
+	}
+	return ""
+}
+
+func (x *DatabaseLeaseRenew) GetReplicaFlushLsn() string {
+	if x != nil {
+		return x.ReplicaFlushLsn
+	}
+	return ""
+}
+
+func (x *DatabaseLeaseRenew) GetFlushLagSeconds() int64 {
+	if x != nil && x.FlushLagSeconds != nil {
+		return *x.FlushLagSeconds
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetFlushLagBytes() int64 {
+	if x != nil && x.FlushLagBytes != nil {
+		return *x.FlushLagBytes
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetWalSampleAgeMs() int64 {
+	if x != nil {
+		return x.WalSampleAgeMs
+	}
+	return 0
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
@@ -31157,7 +31215,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlocal_scope\x18\x02 \x01(\tR\n" +
 	"localScope\x12#\n" +
 	"\rremote_subnet\x18\x03 \x01(\tR\fremoteSubnet\x12!\n" +
-	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\xa5\x06\n" +
+	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\xc9\x06\n" +
 	"\x13PostgresReplicaCall\x12N\n" +
 	"\toperation\x18\x01 \x01(\x0e20.dockwell.agent.v1.PostgresReplicaCall.OperationR\toperation\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12E\n" +
@@ -31166,7 +31224,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\xb2\x05 \x01(\x04R\n" +
 	"generation\x12\x1c\n" +
-	"\tlease_key\x18\xb3\x05 \x01(\fR\bleaseKey\x12!\n" +
+	"\tlease_key\x18\xb3\x05 \x01(\fR\bleaseKey\x12\"\n" +
+	"\frelease_veto\x18\xb4\x05 \x01(\bR\vreleaseVeto\x12!\n" +
 	"\fpeer_mesh_ip\x18\xb5\x05 \x01(\tR\n" +
 	"peerMeshIp\"\xd5\x03\n" +
 	"\tOperation\x12\x19\n" +
@@ -31240,7 +31299,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0elocally_fenced\x18\x04 \x01(\bR\rlocallyFenced\x12\x1f\n" +
 	"\vlease_armed\x18\x05 \x01(\bR\n" +
 	"leaseArmed\x12\x12\n" +
-	"\x04role\x18\x06 \x01(\tR\x04role\"\xfa\x01\n" +
+	"\x04role\x18\x06 \x01(\tR\x04role\"\x85\x04\n" +
 	"\x12DatabaseLeaseRenew\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31250,7 +31309,15 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05nonce\x18\x03 \x01(\fR\x05nonce\x12,\n" +
 	"\x12lease_remaining_ms\x18\x04 \x01(\x03R\x10leaseRemainingMs\x122\n" +
 	"\x15peer_renewed_recently\x18\x05 \x01(\bR\x13peerRenewedRecently\x12+\n" +
-	"\x11container_running\x18\x06 \x01(\bR\x10containerRunning\"\x87\x02\n" +
+	"\x11container_running\x18\x06 \x01(\bR\x10containerRunning\x12*\n" +
+	"\x11primary_flush_lsn\x18\a \x01(\tR\x0fprimaryFlushLsn\x12*\n" +
+	"\x11replica_flush_lsn\x18\b \x01(\tR\x0freplicaFlushLsn\x12/\n" +
+	"\x11flush_lag_seconds\x18\t \x01(\x03H\x00R\x0fflushLagSeconds\x88\x01\x01\x12+\n" +
+	"\x0fflush_lag_bytes\x18\n" +
+	" \x01(\x03H\x01R\rflushLagBytes\x88\x01\x01\x12)\n" +
+	"\x11wal_sample_age_ms\x18\v \x01(\x03R\x0ewalSampleAgeMsB\x14\n" +
+	"\x12_flush_lag_secondsB\x12\n" +
+	"\x10_flush_lag_bytes\"\x87\x02\n" +
 	"\x12DatabaseLeaseReply\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -32827,6 +32894,7 @@ func file_dockwell_agent_v1_agent_proto_init() {
 	}
 	file_dockwell_agent_v1_agent_proto_msgTypes[297].OneofWrappers = []any{}
 	file_dockwell_agent_v1_agent_proto_msgTypes[304].OneofWrappers = []any{}
+	file_dockwell_agent_v1_agent_proto_msgTypes[306].OneofWrappers = []any{}
 	file_dockwell_agent_v1_agent_proto_msgTypes[308].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

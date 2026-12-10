@@ -11,3 +11,7 @@ var bootFallbackStart = time.Now()
 func boottimeNow() time.Duration {
 	return time.Since(bootFallbackStart)
 }
+
+func hostBootID() string {
+	return ""
+}

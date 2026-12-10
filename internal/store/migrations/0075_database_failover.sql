@@ -13,5 +13,7 @@ CREATE TABLE database_failover_state (
   last_sync_mode INTEGER NOT NULL DEFAULT 0,
   last_outcome TEXT NOT NULL DEFAULT '',
   last_reason TEXT NOT NULL DEFAULT '',
+  cancelled_outage_at INTEGER NOT NULL DEFAULT 0,
+  cancelled_primary_server TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL DEFAULT 0
 );
