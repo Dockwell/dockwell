@@ -233,7 +233,7 @@ Beside what each decision above turns down:
 - Database traffic between servers is in the clear only inside the two servers, and there to root and an admin's host-network workloads alone.
 - Every pair of servers has a measured round trip, which the private network card shows the install admin.
 - Fleet ingress passes over a replica whose link fails, from its own agent's check, 2 minutes in, and keeps every replica where all of them fail. It moves no database and restarts nothing.
-- The end-to-end proof runs on two real Docker servers in CI's Docker job (`TestLinksThroughMovesAndPromotionOnRealDocker`): an app moved to another environment while it reads, the database moved to the app's server with its volume, a streaming replica promoted with readers in another environment, and an ingress replica passed over while its path fails and listed again once it passes.
+- The end-to-end proof runs on two real Docker servers in CI's Docker job (`TestLinksThroughMovesAndPromotionOnRealDocker`): an app moved to another environment while it reads, the database moved to the app's server with its volume, a streaming replica promoted with readers in another environment, and an ingress replica passed over by both ingresses while its link alone fails, kept by its own ingress once the tunnel between the servers fails too, and listed again once both pass.
 
 ## Order of work
 

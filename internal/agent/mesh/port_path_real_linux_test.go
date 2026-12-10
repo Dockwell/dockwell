@@ -401,6 +401,20 @@ func TestMeshPortPathAgentHelper(t *testing.T) {
 				callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 				say("cache %v", m.CheckFleetCache(callCtx, &check.Request, check.Password))
 				cancel()
+			case line == "peers":
+				// Whether each peer answers through the tunnel, by the probe this
+				// agent reports its peers with.
+				m.mu.Lock()
+				desired := m.desired
+				m.mu.Unlock()
+				rows, err := readKernel(desired)
+				if err != nil {
+					say("peers error %v", err)
+					continue
+				}
+				probePeers(desired, rows)
+				body, _ := protojson.Marshal(&agentv1.MeshReport{Peers: rows})
+				say("peers %s", body)
 			case line == "check":
 				m.checkPorts(ctx)
 				m.mu.Lock()
@@ -506,6 +520,26 @@ func (a *portAgent) states(t *testing.T) []*agentv1.MeshPortPathState {
 		t.Fatalf("read the agent's states %q: %v", line, err)
 	}
 	return r.GetPortPaths()
+}
+
+// peers says which of its peers the agent's own probe finds answering through
+// the tunnel now.
+func (a *portAgent) peers(t *testing.T) map[string]bool {
+	t.Helper()
+	line := a.ask(t, "peers")
+	body, ok := strings.CutPrefix(line, "peers ")
+	if !ok || strings.HasPrefix(body, "error ") {
+		t.Fatalf("the agent's probe of its peers said %q", line)
+	}
+	var r agentv1.MeshReport
+	if err := protojson.Unmarshal([]byte(body), &r); err != nil {
+		t.Fatalf("read the agent's peers %q: %v", line, err)
+	}
+	out := map[string]bool{}
+	for _, p := range r.GetPeers() {
+		out[p.GetServerId()] = p.GetProbePassed()
+	}
+	return out
 }
 
 func (a *portAgent) kill() {

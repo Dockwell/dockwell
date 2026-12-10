@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -583,7 +584,7 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 	}
 
 	step("ingress_passes_over_a_replica_whose_link_fails_and_back", func(t *testing.T) {
-		// blog serves on both servers, each ingress for it: A's replica reaches
+		// blog serves on both servers, each an ingress for it: A's replica reaches
 		// the database through its path, B's beside it.
 		route := fleetingress.Route{ID: "rte_blog", Environment: appY, Name: "www", Service: "blog", Port: 5432, Ingress: []string{"a", "b"}, Replicas: []string{"a", "b"}}
 		replicaA := fleetingress.Replica{Server: "a", Environment: appY, Service: "blog"}
@@ -593,6 +594,7 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 		}
 		var failing []fleetingress.LinkFailure
 		now := time.Now()
+		statuses := &tunnelStatus{route: route, answers: map[string]map[string]bool{}}
 		keeper := &fleetingress.Keeper{
 			Routes: func(context.Context) ([]fleetingress.Route, error) { return []fleetingress.Route{route}, nil },
 			Mesh: twoServerMesh{members: map[string]fleetingress.Member{
@@ -600,6 +602,7 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 				"b": {Address: meshAddr(b.d), Running: true},
 			}},
 			Health: fixedHealth(addresses),
+			Agents: statuses,
 			Links:  func() []fleetingress.LinkFailure { return failing },
 			Now:    func() time.Time { return now },
 		}
@@ -618,53 +621,74 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 			}
 			return meshcontrol.Failures(meshcontrol.ReachOf([]linkpaths.Link{promotedLink}, reports, map[string]time.Time{"a": at, "b": at}))
 		}
-		// passedOver says what B's ingress list does with A's replica, and what
-		// B's proxy would dial of the others from it.
-		passedOver := func() bool {
+		// answered is whether an agent's probe finds a peer through the tunnel,
+		// tried three times, as the firewall lets two echoes a second through.
+		answered := func(agent *portAgent, peer string) bool {
 			t.Helper()
+			for try := range 3 {
+				if try > 0 {
+					time.Sleep(time.Second)
+				}
+				if agent.peers(t)[peer] {
+					return true
+				}
+			}
+			return false
+		}
+		// lists has the keeper read the fleet again, each ingress's status as its
+		// agent finds the tunnel now, and says whether B's ingress list passes over
+		// A's replica, as B's proxy dials it, and whether A's own list does.
+		lists := func() (byB, byA bool) {
+			t.Helper()
+			statuses.set("a", map[string]bool{"b": answered(agentA, "b")})
+			statuses.set("b", map[string]bool{"a": answered(agentB, "a")})
 			if err := keeper.Refresh(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			plan, _ := keeper.Plan()
 			call := plan.Calls["b"]
-			if call == nil || len(call.GetRoutes()) != 1 {
-				t.Fatalf("B's ingress list: %v", call)
+			if call == nil || len(call.GetRoutes()) != 1 || len(plan.Calls["a"].GetRoutes()) != 1 {
+				t.Fatalf("the ingress lists: %v", plan.Calls)
 			}
 			r := call.GetRoutes()[0]
 			fr := ingress.FleetRoute{Environment: r.GetEnvironment(), Name: r.GetName(), Service: r.GetService(), Port: r.GetPort()}
-			draining := false
 			for _, u := range r.GetUpstreams() {
 				if u.GetServerId() == "a" {
-					draining = u.GetDraining()
+					byB = u.GetDraining()
 				}
 				fr.Upstreams = append(fr.Upstreams, ingress.FleetUpstream{Server: u.GetServerId(), Address: u.GetAddress(), Draining: u.GetDraining()})
 			}
-			dialed := ingress.Remote(fr, "", nil, func(string) (bool, bool) { return true, true })
-			if draining != (len(dialed) == 0) {
-				t.Fatalf("B's list says A's replica drains %t, and its proxy dials %v", draining, dialed)
+			if dialed := ingress.Remote(fr, "", nil, func(string) (bool, bool) { return true, true }); byB != (len(dialed) == 0) {
+				t.Fatalf("B's list says A's replica drains %t, and its proxy dials %v", byB, dialed)
 			}
-			if local := plan.Calls["a"].GetRoutes()[0].GetLocalDraining(); local != draining {
-				t.Fatalf("A's own list passes over its replica %t, B's %t", local, draining)
+			return byB, plan.Calls["a"].GetRoutes()[0].GetLocalDraining()
+		}
+		holdOfA := func() fleetingress.LinkHold {
+			h, ok := keeper.LinkHolds()[replicaA]
+			if !ok || h.Database != "shared-db" || h.DatabaseServer != "b" {
+				t.Fatalf("the keeper holds %+v", keeper.LinkHolds())
 			}
-			return draining
+			return h
 		}
 		for until := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
-			if failing = failures(); len(failing) == 0 {
+			if failing = failures(); len(failing) == 0 && answered(agentA, "b") && answered(agentB, "a") {
 				break
 			}
 			if time.Now().After(until) {
-				t.Fatalf("A's check of its path before anything breaks: %v", failing)
+				t.Fatalf("before anything breaks, A's check of its path says %v, or the agents don't find each other through the tunnel", failing)
 			}
 		}
-		if passedOver() {
-			t.Fatal("A's replica is passed over while its link answers")
+		if byB, byA := lists(); byB || byA {
+			t.Fatalf("A's replica is passed over while its link answers: by B %t, by A %t", byB, byA)
 		}
-		// A's path to the database breaks: WireGuard between the two servers drops.
-		in(a, "nft", "add", "table", "inet", "dwtest_cut")
-		in(a, "nft", "add", "chain", "inet", "dwtest_cut", "out", "{ type filter hook output priority -300; policy accept; }")
-		in(a, "nft", "add", "chain", "inet", "dwtest_cut", "in", "{ type filter hook input priority -300; policy accept; }")
-		in(a, "nft", "add", "rule", "inet", "dwtest_cut", "out", "udp", "dport", "51820", "drop")
-		in(a, "nft", "add", "rule", "inet", "dwtest_cut", "in", "udp", "sport", "51820", "drop")
+
+		// A's link to the database breaks, and nothing else: B drops what comes
+		// through the tunnel for the database's port, so both ingresses still
+		// reach both replicas.
+		in(b, "nft", "add", "table", "inet", "dwtest_link")
+		in(b, "nft", "add", "chain", "inet", "dwtest_link", "fwd", "{ type filter hook forward priority -300; policy accept; }")
+		in(b, "nft", "add", "rule", "inet", "dwtest_link", "fwd", "iifname", `"`+fleet.Interface+`"`,
+			"ip", "daddr", promotedLink.Address, "tcp", "dport", "5432", "drop")
 		for until := time.Now().Add(2 * time.Minute); ; time.Sleep(2 * time.Second) {
 			if failing = failures(); len(failing) == 1 {
 				seen = failing[0].Since
@@ -679,22 +703,47 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 		}
 		refused("a", movedReader, name)
 		t.Logf("A's check: %v since %s", failing[0].Problem, failing[0].Since)
-		// Under the alert's two minutes, it's kept; from then, passed over.
+		// Under the alert's two minutes, it's kept; from then, both ingresses pass
+		// it over.
 		now = failing[0].Since.Add(fleetingress.LinkFailsAfter - time.Second)
-		if passedOver() {
-			t.Fatal("A's replica is passed over before its link failed for two minutes")
+		if byB, byA := lists(); byB || byA {
+			t.Fatalf("A's replica is passed over before its link failed for two minutes: by B %t, by A %t", byB, byA)
 		}
 		now = failing[0].Since.Add(fleetingress.LinkFailsAfter)
-		if !passedOver() {
-			t.Fatal("A's replica isn't passed over once its link failed for two minutes")
+		if byB, byA := lists(); !byB || !byA {
+			t.Fatalf("once its link failed for two minutes, A's replica is passed over by B %t, by A %t", byB, byA)
 		}
-		if h := keeper.LinkHolds()[replicaA]; !h.PassedOver || h.Database != "shared-db" {
-			t.Fatalf("the keeper holds %v", keeper.LinkHolds())
+		if h := holdOfA(); !h.PassedOver || h.KeptAlone {
+			t.Fatalf("the keeper says A's replica is passed over %t, kept alone %t", h.PassedOver, h.KeptAlone)
 		}
 		// B's replica, beside the database, still reads.
 		reads("b", otherReader, name, "select count(*) from proof", "5", 10*time.Second)
-		// The path is back: A's check passes, and its replica is listed again.
+
+		// Then the tunnel between the two servers drops too: A's ingress reaches
+		// no other replica, so it keeps its own, while B's still passes it over.
+		in(a, "nft", "add", "table", "inet", "dwtest_cut")
+		in(a, "nft", "add", "chain", "inet", "dwtest_cut", "out", "{ type filter hook output priority -300; policy accept; }")
+		in(a, "nft", "add", "chain", "inet", "dwtest_cut", "in", "{ type filter hook input priority -300; policy accept; }")
+		in(a, "nft", "add", "rule", "inet", "dwtest_cut", "out", "udp", "dport", "51820", "drop")
+		in(a, "nft", "add", "rule", "inet", "dwtest_cut", "in", "udp", "sport", "51820", "drop")
+		for until := time.Now().Add(time.Minute); answered(agentA, "b"); time.Sleep(2 * time.Second) {
+			if time.Now().After(until) {
+				t.Fatal("A's agent still finds B through the tunnel once it's cut")
+			}
+		}
+		if failing = failures(); len(failing) != 1 || failing[0].Replica != replicaA {
+			t.Fatalf("with the tunnel cut too, the control plane reads %v", failing)
+		}
+		if byB, byA := lists(); !byB || byA {
+			t.Fatalf("with the tunnel cut, A's replica is passed over by B %t, by A %t", byB, byA)
+		}
+		if h := holdOfA(); h.PassedOver || !h.KeptAlone {
+			t.Fatalf("the keeper says A's replica is passed over %t, kept alone %t", h.PassedOver, h.KeptAlone)
+		}
+
+		// Both are back: A's check passes, and its replica is listed again.
 		in(a, "nft", "delete", "table", "inet", "dwtest_cut")
+		in(b, "nft", "delete", "table", "inet", "dwtest_link")
 		for until := time.Now().Add(2 * time.Minute); ; time.Sleep(2 * time.Second) {
 			if failing = failures(); len(failing) == 0 {
 				seen = time.Time{}
@@ -704,8 +753,11 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 				t.Fatalf("A's check still fails once its path is back: %v", failing)
 			}
 		}
-		if passedOver() {
-			t.Fatal("A's replica stays passed over once its link answers")
+		if byB, byA := lists(); byB || byA {
+			t.Fatalf("A's replica stays passed over once its link answers: by B %t, by A %t", byB, byA)
+		}
+		if _, held := keeper.LinkHolds()[replicaA]; held {
+			t.Fatalf("the keeper still holds A's replica: %+v", keeper.LinkHolds())
 		}
 		reads("a", movedReader, name, "select count(*) from proof", "5", time.Minute)
 	})
@@ -731,6 +783,53 @@ type twoServerMesh struct {
 func (m twoServerMesh) Members() map[string]fleetingress.Member      { return m.members }
 func (twoServerMesh) SetIngress(func(string) []*agentv1.MeshIngress) {}
 func (twoServerMesh) Wake()                                          {}
+
+// tunnelStatus is each ingress's fleet status: which of the route's replicas on
+// other servers its proxy last found answering. No proxy runs here, so each
+// says what its agent's own probe finds of the tunnel to the replica's server.
+type tunnelStatus struct {
+	mu      sync.Mutex
+	route   fleetingress.Route
+	answers map[string]map[string]bool
+}
+
+func (s *tunnelStatus) set(server string, peers map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answers[server] = peers
+}
+
+func (s *tunnelStatus) Connected() []string { return s.route.Ingress }
+
+func (s *tunnelStatus) Balancer(server string) (fleetingress.Balancer, bool) {
+	return tunnelBalancer{status: s, ingress: server}, true
+}
+
+type tunnelBalancer struct {
+	status  *tunnelStatus
+	ingress string
+}
+
+func (tunnelBalancer) BalancesFleet() bool { return true }
+
+func (tunnelBalancer) PutFleet(_ context.Context, call *agentv1.PutFleetCall) (uint64, error) {
+	return call.GetGeneration(), nil
+}
+
+func (b tunnelBalancer) FleetStatus(context.Context) (*agentv1.FleetStatusResult, error) {
+	s := b.status
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := &agentv1.FleetStatusResult{}
+	for _, server := range s.route.Replicas {
+		if server != b.ingress && s.answers[b.ingress][server] {
+			out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
+				Environment: s.route.Environment, Name: s.route.Name, ServerId: server, Healthy: true,
+			})
+		}
+	}
+	return out, nil
+}
 
 // fixedHealth is each replica's containers that serve, by their address.
 type fixedHealth map[fleetingress.Replica][]fleetingress.Address
