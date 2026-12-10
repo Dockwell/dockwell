@@ -30,10 +30,11 @@ export function NeedOptionCard({
   children?: ReactNode;
 }) {
   const id = useId();
+  const State = stateHasLink ? "p" : "span";
   const description = (
-    <span id={`${id}-state`} className="catalog-need-server-state">
+    <State id={`${id}-state`} className="catalog-need-server-state">
       {state}
-    </span>
+    </State>
   );
   return (
     <div className={cx("catalog-need-server", "catalog-need-card", selected && "is-picked", off && "is-off")}>

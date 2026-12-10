@@ -256,8 +256,8 @@ func TestAnAppThatCantReachItsDatabase(t *testing.T) {
 	s := &signals{e: &Evaluator{Unreached: func() []Unreached { return rows }}}
 	found := s.unreached()
 	if len(found) != 1 || found[0].verdict != holds || found[0].title != "blog on web-1 can't reach its database" ||
-		found[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. Open the app's page to repair it." ||
-		found[0].subjectID != "svc_blog" || found[0].serverID != "srv_web" {
+		found[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2." ||
+		found[0].subjectID != "svc_blog" || found[0].serverID != "srv_web" || found[0].facts.Where != "shared-db · vps-2" {
 		t.Fatalf("a failing link: %+v", found)
 	}
 	rows[0].OK = true

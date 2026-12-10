@@ -185,14 +185,13 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
       break;
     case Condition.DATABASE_UNREACHABLE:
       actions = [
-        <RouterButtonLink
-          key="app"
-          to="/apps/$serviceId"
-          params={{ serviceId: alert.subjectId }}
-          icon="arrow-up"
-          {...small}
-        >
-          <Trans>Open the app</Trans>
+        alert.subjectId ? (
+          <RouterButtonLink key="app" to="/apps/$serviceId" params={{ serviceId: alert.subjectId }} {...small}>
+            <Trans>Open the app</Trans>
+          </RouterButtonLink>
+        ) : null,
+        <RouterButtonLink key="network" to="/servers" {...small}>
+          <Trans>Open private network</Trans>
         </RouterButtonLink>,
       ];
       break;

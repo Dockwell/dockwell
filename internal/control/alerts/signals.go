@@ -1154,8 +1154,12 @@ func (s *signals) unreached() []finding {
 		if !u.OK {
 			f.verdict = holds
 			f.title = fmt.Sprintf("%s on %s can't reach its database", u.App, u.ServerName)
-			f.detail = fmt.Sprintf("%s on %s: %s. Open the app's page to repair it.", u.Database, u.DatabaseServer, u.Problem)
+			f.detail = fmt.Sprintf("%s on %s: %s.", u.Database, u.DatabaseServer, u.Problem)
 			f.facts.Server = u.ServerName
+			f.facts.Where = u.Database
+			if u.DatabaseServer != "" {
+				f.facts.Where += " · " + u.DatabaseServer
+			}
 		}
 		out = append(out, f)
 	}

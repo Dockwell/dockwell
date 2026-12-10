@@ -16862,6 +16862,10 @@ components:
                     format: enum
                 why:
                     type: string
+                blockingServerId:
+                    type: string
+                    description: The endpoint whose agent needs attention, where block
+                        identifies one.
             description: |-
                 CatalogNeedReach is how one of the app's servers reaches a database on another
                  over the private network: the link's state, shown to whoever may use the

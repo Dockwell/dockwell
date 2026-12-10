@@ -55,12 +55,13 @@ import { useMethodWord, useScheduleWords } from "../backups/words";
 import { CompanionsPanel } from "../catalog/Companions";
 import { useUpgradeUnavailable } from "../catalog/useCatalog";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { UpgradeAgentTextLink } from "../servers/AgentUpdate";
+import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useFleetView } from "../servers/useFleet";
 import { useReveals } from "../variables/useReveal";
 import { useThisDatabase } from "./DatabaseLayout";
 import { DatabaseReplicas } from "./DatabaseReplicas";
 import { ExternalAccess } from "./ExternalAccess";
+import { LinkedAppNames, LinkReachStatus, linkReaders } from "./LinkReachStatus";
 import "../servers/ServerMetrics.css";
 import { MayEdit } from "../auth/MayEdit";
 import { useMay } from "../auth/may";
@@ -72,7 +73,6 @@ import {
   engineName,
   firstReading,
   firstUser,
-  isCacheEngine,
   policiesOf,
   readOf,
   speaksSQL,
@@ -143,69 +143,72 @@ export function DatabaseOverview() {
 }
 
 function DatabaseLinkedApps({ db }: { db: Database }) {
-  const { i18n } = useLingui();
   const links = useQuery(DatabaseService.method.listLinkReach, { serviceId: db.id }, { refetchInterval: 30_000 });
   const services = useServices().data;
   const service = services?.find((s) => s.id === db.id);
   const across = links.data?.links.filter((app) => app.reach.length > 0) ?? [];
   if (across.length === 0) return null;
-  const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
   return (
     <Panel title={<Trans>Apps on other servers</Trans>}>
-      <ul className="databases-linked-apps">
-        {across.flatMap((app) =>
-          app.reach.map((r) => (
-            <li key={`${app.environmentId}/${app.link}/${r.serverId}`}>
-              <Trans>
-                {app.app} on{" "}
-                <RefLink kind="server" id={r.serverId} look="plain">
-                  {r.server}
-                </RefLink>
-              </Trans>
-              {" · "}
-              {engineName(r.engine || db.engine)}
-              {r.ports.length || (isCacheEngine(db.engine) && db.port) ? (
-                <>
-                  {" · "}
-                  <Trans>TCP {(r.ports.length ? r.ports : [db.port]).join(", ")}</Trans>
-                </>
-              ) : null}
-              {r.problem ? (
-                <span className="databases-warning">
-                  {" · "}
-                  <DatabaseLinkProblem
-                    db={db}
-                    reach={r}
-                    service={service}
-                    reader={services?.find(
-                      (s) => s.resource?.name === app.app && s.resource.scope === app.environmentId,
+      <ul className="database-path-rows">
+        {across.flatMap((app) => {
+          const readers = linkReaders(app, services);
+          return app.reach.map((r) => {
+            const ports = r.ports.length > 0 ? r.ports : db.port ? [db.port] : [];
+            return (
+              <li key={`${app.environmentId}/${app.link}/${r.serverId}`} className="database-path-row">
+                <div className="database-path-main">
+                  <div className="database-path-names">
+                    <LinkedAppNames readers={readers} />
+                    {r.serverId ? (
+                      <RefLink kind="server" id={r.serverId} look="plain">
+                        {r.server}
+                      </RefLink>
+                    ) : (
+                      r.server
                     )}
-                  />
-                </span>
-              ) : r.rttMicros ? (
-                <>
-                  {" · "}
-                  <Trans>{ms.format(r.rttMicros / 1000)} ms</Trans>
-                </>
-              ) : null}
-            </li>
-          )),
-        )}
+                  </div>
+                  <span className="databases-muted">
+                    {engineName(r.engine || db.engine)}
+                    {ports.length > 0 ? (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <Trans>
+                          TCP <code>{ports.join(", ")}</code>
+                        </Trans>
+                      </>
+                    ) : null}
+                  </span>
+                  <span className="databases-muted">
+                    <LinkReachStatus
+                      problem={r.problem}
+                      port={r.problemPort}
+                      rttMicros={r.rttMicros}
+                      idle={<Trans>Not checked yet</Trans>}
+                    />
+                  </span>
+                </div>
+                {r.problem ? <DatabaseLinkAction db={db} reach={r} service={service} readers={readers} /> : null}
+              </li>
+            );
+          });
+        })}
       </ul>
     </Panel>
   );
 }
 
-function DatabaseLinkProblem({
+function DatabaseLinkAction({
   db,
   reach,
   service,
-  reader,
+  readers,
 }: {
   db: Database;
   reach: LinkReach;
   service?: ServiceInfo;
-  reader?: ServiceInfo;
+  readers: ReturnType<typeof linkReaders>;
 }) {
   const { t } = useLingui();
   const may = useMay();
@@ -213,79 +216,54 @@ function DatabaseLinkProblem({
   const where = { environment: db.resource?.scope ?? "" };
   const name = db.resource?.name ?? "";
   switch (reach.problem) {
-    case LinkReachProblem.NOT_ANSWERED:
-      return (
-        <>
-          <Trans>The database isn't running</Trans>
-          {service?.resource ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => service.resource && changeRun(service.resource, service.revision, true)}
-              {...may(ChangeService.method.proposeChange, where).off}
-            >
-              <Trans>Start {name}</Trans>
-            </Button>
-          ) : null}
-        </>
-      );
+    case LinkReachProblem.NOT_ANSWERED: {
+      const resource = service?.resource;
+      return service && resource ? (
+        <Button
+          size="sm"
+          onClick={() => changeRun(resource, service.revision, true)}
+          {...may(ChangeService.method.proposeChange, where).off}
+        >
+          <Trans>Start {name}</Trans>
+        </Button>
+      ) : null;
+    }
     case LinkReachProblem.NO_PATH:
     case LinkReachProblem.TIMED_OUT:
       return (
-        <>
-          {reach.problem === LinkReachProblem.NO_PATH ? (
-            <Trans>No working path</Trans>
-          ) : (
-            <Trans>No answer within 5 s</Trans>
-          )}
-          <RouterButtonLink to="/servers" variant="ghost" size="sm">
-            <Trans>Open private network</Trans>
-          </RouterButtonLink>
-        </>
+        <RouterButtonLink to="/servers" size="sm">
+          <Trans>Open private network</Trans>
+        </RouterButtonLink>
       );
     case LinkReachProblem.REFUSED:
       return (
-        <>
-          {reach.problemPort ? <Trans>Refused on port {reach.problemPort}</Trans> : <Trans>Connection refused</Trans>}
-          <RouterButtonLink to="/apps/$serviceId/logs" params={{ serviceId: db.id }} variant="ghost" size="sm">
-            <Trans>Open {name}'s logs</Trans>
-          </RouterButtonLink>
-        </>
+        <RouterButtonLink to="/apps/$serviceId/logs" params={{ serviceId: db.id }} size="sm">
+          <Trans>Open {name}'s logs</Trans>
+        </RouterButtonLink>
       );
     case LinkReachProblem.ADDRESS_TAKEN:
       return (
-        <>
-          <Trans>{name} came back at another address</Trans>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => restart(db.id, undefined, t`Redeploy ${name}`)}
-            {...may(ChangeService.method.restartService, where).off}
-          >
-            <Trans>Redeploy {name}</Trans>
-          </Button>
-        </>
+        <Button
+          size="sm"
+          onClick={() => restart(db.id, undefined, t`Redeploy ${name}`)}
+          {...may(ChangeService.method.restartService, where).off}
+        >
+          <Trans>Redeploy {name}</Trans>
+        </Button>
       );
     case LinkReachProblem.AGENT_OUTDATED:
-      return (
-        <>
-          <Trans>An agent is out of date</Trans>
-          <UpgradeAgentTextLink serverId={`${reach.serverId},${reach.databaseServerId}`} before=" · " />
-        </>
-      );
-    case LinkReachProblem.UNREADABLE:
-      return (
-        <>
-          <Trans>Dockwell can't read its link</Trans>
-          {reader ? (
-            <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: reader.id }} variant="ghost" size="sm">
-              <Trans>Open {reader.resource?.name ?? ""}</Trans>
-            </RouterButtonLink>
-          ) : null}
-        </>
-      );
+      return <UpgradeAgentLink serverIds={[reach.serverId, reach.databaseServerId].filter(Boolean)} />;
+    case LinkReachProblem.UNREADABLE: {
+      // A shared link can feed several readers. Their own links above already open each one.
+      const reader = readers.length === 1 ? readers[0] : undefined;
+      return reader?.service ? (
+        <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: reader.service.id }} size="sm">
+          <Trans>Open {reader.name}</Trans>
+        </RouterButtonLink>
+      ) : null;
+    }
     default:
-      return <Trans>Can't reach the database</Trans>;
+      return null;
   }
 }
 

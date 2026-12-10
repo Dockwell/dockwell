@@ -1397,6 +1397,9 @@ export function alertTitle(
           return i18n._(msg`${subject} keeps restarting on ${server}`);
       }
       break;
+    case AlertRule_Condition.DATABASE_UNREACHABLE:
+      if (subject && server) return i18n._(msg`${subject} on ${server} can't reach its database`);
+      break;
     case AlertRule_Condition.SERVER_UNREACHABLE:
       if (a.variant === "fleet_replica_replaced") return i18n._(msg`Replaced a lost replica of ${subject}`);
       if (a.variant === "fleet_replacement_blocked") return i18n._(msg`Could not replace a lost replica of ${subject}`);

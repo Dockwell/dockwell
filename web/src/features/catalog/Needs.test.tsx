@@ -1463,6 +1463,76 @@ describe("An app's domain as it's installed (#792)", () => {
 });
 
 describe("A database on another server", () => {
+  it.each([
+    {
+      block: CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED,
+      server: "srv_app",
+      action: "Upgrade agent",
+      href: "/fleet-actions?servers=srv_app&action=upgrade",
+      version: "0.11.0",
+    },
+    {
+      block: CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED,
+      server: "srv_db",
+      action: "Server updates",
+      href: "/servers/srv_db/updates",
+      version: "0.11.0-dev",
+    },
+    {
+      block: CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED,
+      server: "srv_db",
+      action: "Upgrade agent",
+      href: "/fleet-actions?servers=srv_db&action=upgrade",
+      version: "0.11.0",
+    },
+    {
+      block: CatalogDatabaseBlock.SERVER_NOT_CONNECTED,
+      server: "srv_db",
+      action: "Open the server",
+      href: "/servers/srv_db",
+      version: "0.11.0",
+    },
+  ])("shows $action for the blocked endpoint $server", async ({ block, server, action, href, version }) => {
+    const user = userEvent.setup();
+    const watch = feed<WatchServersResponse>();
+    const build = { version: "0.10.0" };
+    watch.push(
+      changed(aServer({ id: "srv_app", name: "hz-1", agentBuild: build })),
+      changed(aServer({ id: "srv_db", name: "web-2", agentBuild: build })),
+      snapshotComplete,
+    );
+    const db = create(CatalogNeedOptionSchema, {
+      ...sharedDB,
+      servers: ["web-2"],
+      reach: [
+        create(CatalogNeedReachSchema, {
+          fromServerId: "srv_app",
+          fromServer: "hz-1",
+          toServerId: "srv_db",
+          toServer: "web-2",
+          block,
+          blockingServerId: server,
+        }),
+      ],
+    });
+    renderAt("/catalog/wordpress/install", {
+      ...api([db]),
+      servers: { watchServers: watch.stream },
+      system: { getVersion: () => ({ build: { version } }) },
+    });
+    const sheet = await screen.findByRole("dialog", { name: /Install WordPress/i });
+    const runsOn = await within(sheet).findByRole("group", { name: "Runs on" });
+    const change = within(runsOn).queryByRole("button", { name: "Change where it runs" });
+    if (change) await user.click(change);
+    const app = within(runsOn).getByRole<HTMLInputElement>("checkbox", { name: /hz-1/ });
+    if (!app.checked) await user.click(app);
+    const other = within(runsOn).getByRole<HTMLInputElement>("checkbox", { name: /web-2/ });
+    if (other.checked) await user.click(other);
+    const picker = await within(sheet).findByRole("group", { name: "Database" });
+    expect(await within(picker).findByRole("link", { name: action })).toHaveAttribute("href", href);
+    expect(within(picker).queryByRole("link", { name: "Open db" })).toBeNull();
+  });
+
   // The app runs on hz-1, and the databases on web-2: each says how hz-1 reaches it,
   // or why it can't, and one that's far says so with its two ways out (ADR 0134).
   it("reads each database by where the app runs", async () => {
@@ -1535,6 +1605,13 @@ describe("A database on another server", () => {
     expect(within(picker).getByRole("radio", { name: "db in data" })).toHaveAccessibleDescription(
       "db is 41 ms from hz-1, so each query waits that long",
     );
+    expect(
+      within(picker)
+        .getByText(/db is 41 ms/)
+        .closest(".catalog-need-latency")
+        ?.querySelector(".dw-glyph"),
+    ).not.toBeNull();
+    expect(within(picker).getByRole("link", { name: "web-2" }).closest("p")).not.toBeNull();
     expect(within(picker).getByRole("button", { name: "Run on web-2" })).toBeEnabled();
     const blocked = within(picker).getByRole("radio", { name: "down in data" });
     expect(blocked).toBeDisabled();

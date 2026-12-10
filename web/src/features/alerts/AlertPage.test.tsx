@@ -137,6 +137,33 @@ afterEach(() => {
 });
 
 describe("an alert's page", () => {
+  it.each([false, true])(
+    "links the app and names the target of an unreachable database on desktop and phone (%s)",
+    async (phone) => {
+      if (phone) onPhone();
+      renderAt(
+        "/alerts/alt_1",
+        api([
+          down({
+            condition: Condition.DATABASE_UNREACHABLE,
+            where: "shared-db · vps-2",
+            variant: "",
+          }),
+        ]),
+      );
+      expect(await screen.findByRole("link", { name: /^web$/ })).toHaveAttribute("href", "/apps/svc_web");
+      expect(screen.getByText("shared-db · vps-2", { exact: false })).toBeVisible();
+      expect(screen.getByRole("link", { name: "Open the app" }).querySelector("svg")).toBeNull();
+      expect(screen.getByRole("link", { name: "Open private network" })).toHaveAttribute("href", "/servers");
+    },
+  );
+
+  it("keeps the private network action when a database incident has no reader ID", async () => {
+    renderAt("/alerts/alt_1", api([down({ condition: Condition.DATABASE_UNREACHABLE, subjectId: "" })]));
+    expect(await screen.findByRole("link", { name: "Open private network" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open the app" })).toBeNull();
+  });
+
   it("retries the cleanup of a move whose destination is healthy", async () => {
     const retry = vi.fn(() => ({}));
     renderAt(

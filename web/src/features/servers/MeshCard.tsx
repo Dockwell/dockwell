@@ -32,18 +32,18 @@ import {
 } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { Link } from "@tanstack/react-router";
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
-
+import { RouterButtonLink } from "../../lib/links";
 import { environmentOf } from "../apps/app";
 import { useServices } from "../apps/useServices";
 import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { LinkReachStatus } from "../databases/LinkReachStatus";
 import { engineName, isCacheEngine } from "../databases/useDatabases";
 import { RefLink } from "../shell/RefLink";
 
-import { UpgradeAgentTextLink } from "./AgentUpdate";
+import { UpgradeAgentLink } from "./AgentUpdate";
 
 import { MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
 import { type MeshPair, meshPairs, needsAttention, onFallback } from "./meshPairs";
@@ -808,7 +808,7 @@ export function MeshSettings({
  * and a problem's action from the ADR's table beside it (the review's L6). Each path shows once, from its app's server.
  */
 function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const may = useMay();
   const services = useServices().data;
   const { changeRun, restart } = useWorkloadControls();
@@ -819,31 +819,6 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
     }
   }
   if (paths.size === 0) return null;
-  const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
-  const problem = (p: ServerMeshPortPath) => {
-    switch (p.problem) {
-      case LinkReachProblem.NOT_ANSWERED:
-        return t`${p.database} isn't running`;
-      case LinkReachProblem.NO_PATH:
-        return t`No working path`;
-      case LinkReachProblem.REFUSED:
-        return t`Refused on port ${p.port}`;
-      case LinkReachProblem.TIMED_OUT:
-        return t`No answer within 5 s`;
-      case LinkReachProblem.ADDRESS_TAKEN:
-        return t`${p.database} came back at another address`;
-      case LinkReachProblem.AGENT_OUTDATED:
-        return t`An agent can't keep it`;
-      case LinkReachProblem.UNREADABLE:
-        return t`Dockwell can't read its link`;
-      default:
-        return p.rttMicros
-          ? t`${ms.format(p.rttMicros / 1000)} ms`
-          : p.readers === 0
-            ? t`No reader runs yet`
-            : t`Not checked yet`;
-    }
-  };
   // What fixes a path's problem, one step away. A path with no working way between its servers is this card's own
   // pairs above, so it has none of its own.
   const action = (p: ServerMeshPortPath): ReactNode => {
@@ -856,7 +831,6 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         if (!db || !resource) return null;
         return (
           <Button
-            variant="ghost"
             size="sm"
             onClick={() => changeRun(resource, db.revision, true)}
             {...may(ChangeService.method.proposeChange, where).off}
@@ -867,14 +841,13 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
       }
       case LinkReachProblem.REFUSED:
         return p.databaseId ? (
-          <Link to="/apps/$serviceId/logs" params={{ serviceId: p.databaseId }}>
+          <RouterButtonLink to="/apps/$serviceId/logs" params={{ serviceId: p.databaseId }} size="sm">
             <Trans>Open {database}'s logs</Trans>
-          </Link>
+          </RouterButtonLink>
         ) : null;
       case LinkReachProblem.ADDRESS_TAKEN:
         return p.databaseId ? (
           <Button
-            variant="ghost"
             size="sm"
             onClick={() => restart(p.databaseId, undefined, t`Redeploy ${database}`)}
             {...may(ChangeService.method.restartService, where).off}
@@ -883,12 +856,12 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
           </Button>
         ) : null;
       case LinkReachProblem.AGENT_OUTDATED:
-        return <UpgradeAgentTextLink serverId={`${p.appServerId},${p.databaseServerId}`} />;
+        return <UpgradeAgentLink serverIds={[p.appServerId, p.databaseServerId].filter(Boolean)} />;
       case LinkReachProblem.UNREADABLE:
         return p.appId ? (
-          <Link to="/apps/$serviceId" params={{ serviceId: p.appId }}>
+          <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: p.appId }} size="sm">
             <Trans>Open {app}</Trans>
-          </Link>
+          </RouterButtonLink>
         ) : null;
       default:
         return null;
@@ -900,48 +873,59 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         <Icon name="chevron-right" size={14} className="mesh-chevron" />
         <Trans>Database paths</Trans>
       </summary>
-      <ul>
+      <ul className="database-path-rows">
         {[...paths].map(([key, p]) => {
-          const { app, appProject, appEnvironment, database, databaseProject, databaseEnvironment, port } = p;
+          const { appProject, appEnvironment, databaseProject, databaseEnvironment, port } = p;
           const fix = action(p);
-          const cacheRoundTrip = isCacheEngine(p.engine) && !p.problem && p.rttMicros > 0;
-          const delay = cacheRoundTrip ? t`${ms.format(p.rttMicros / 1000)} ms` : "";
-          const appServer = (
+          const app = p.appId ? (
+            <RefLink kind="app" id={p.appId} look="plain">
+              {p.app}
+            </RefLink>
+          ) : (
+            p.app
+          );
+          const database = p.databaseId ? (
+            <RefLink kind="database" id={p.databaseId} look="plain">
+              {p.database}
+            </RefLink>
+          ) : (
+            p.database
+          );
+          const appServer = p.appServerId ? (
             <RefLink kind="server" id={p.appServerId} look="plain">
               {p.appServer}
             </RefLink>
+          ) : (
+            p.appServer
           );
-          const databaseServer = (
+          const databaseServer = p.databaseServerId ? (
             <RefLink kind="server" id={p.databaseServerId} look="plain">
               {p.databaseServer}
             </RefLink>
+          ) : (
+            p.databaseServer
           );
           return (
-            <li key={key}>
-              {/* A sentence, so its server links stay in its line on a phone. */}
-              <p className="mesh-port-path">
-                {cacheRoundTrip ? (
-                  <>
-                    <strong className="mesh-port-latency">
-                      <Trans>
-                        Round trip <code>{delay}</code>
-                      </Trans>
-                    </strong>{" "}
-                  </>
-                ) : null}
-                <Trans>
-                  {app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} /{" "}
-                  {databaseEnvironment} on {databaseServer}, port {port}
-                </Trans>{" "}
-                {p.engine !== DatabaseEngine.UNSPECIFIED ? <>· {engineName(p.engine)} </> : null}
-                {!cacheRoundTrip ? (
-                  <>
-                    · <span className={cx(p.problem ? "fact-warning" : "fact-muted")}>{problem(p)}</span>
-                  </>
-                ) : null}
-                {/* On a line of its own on a phone, so a long name can't push it past the card. */}
-                {fix ? <span className="mesh-port-action">{fix}</span> : null}
-              </p>
+            <li key={key} className="database-path-row">
+              <div className="database-path-main">
+                <p className="mesh-port-path">
+                  <Trans>
+                    {app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} /{" "}
+                    {databaseEnvironment} on {databaseServer}, port <code>{port}</code>
+                  </Trans>
+                  {p.engine !== DatabaseEngine.UNSPECIFIED ? <> · {engineName(p.engine)}</> : null}
+                </p>
+                <span className="fact-muted">
+                  <LinkReachStatus
+                    problem={p.problem}
+                    port={p.port}
+                    rttMicros={p.rttMicros}
+                    showRoundTrip={isCacheEngine(p.engine)}
+                    idle={p.readers === 0 ? t`No reader runs yet` : t`Not checked yet`}
+                  />
+                </span>
+              </div>
+              {fix ? <div className="mesh-port-action">{fix}</div> : null}
             </li>
           );
         })}

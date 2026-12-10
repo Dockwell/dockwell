@@ -133,6 +133,79 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe("connecting an app to a database", () => {
+  it("shows fleet placements without live readings and hides fields for a remote MongoDB replica set", async () => {
+    const user = userEvent.setup();
+    const source = api(anApp("blog", "nginx:alpine"), []);
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: SERVER, name: "hz-1" })),
+      changed(aServer({ id: "srv_2", name: "vps-2" })),
+      snapshotComplete,
+    );
+    renderAt("/apps/svc_blog/environment", {
+      ...source,
+      servers: { watchServers: watch.stream },
+      services: {
+        ...source.services,
+        listServices: () => ({
+          services: [
+            anApp("blog", "nginx:alpine"),
+            anApp("db", "postgres:17", {}, { deployments: [{ serverId: "srv_2", serverName: "vps-2" }] }),
+          ],
+        }),
+      },
+      databases: {
+        ...source.databases,
+        listDatabases: () => ({
+          databases: [
+            aDatabase({ readings: [] }),
+            aDatabase({
+              id: "svc_mongo",
+              resource: { kind: "service", scope: ENV, name: "mongo" },
+              engine: DatabaseEngine.MONGODB,
+              image: "mongo:8",
+              port: 27017,
+              readings: [{ serverId: "srv_2", serverName: "vps-2", replicaSet: "rs0", version: "8" }],
+            }),
+          ],
+        }),
+      },
+    });
+    const sheet = await open(user);
+    const select = await within(sheet).findByRole("combobox", { name: "Database server" });
+    expect(within(select).getByRole("option", { name: /db .* vps-2/ })).toBeInTheDocument();
+    const caption = sheet.querySelector(".app-connect-caption");
+    expect(caption?.querySelector("code")).toHaveTextContent("5432");
+    expect(within(sheet).getByRole("link", { name: "vps-2" })).toHaveAttribute("href", "/servers/srv_2");
+    await user.selectOptions(select, "svc_mongo");
+    expect(within(sheet).getByText("MongoDB uses a replica set")).toBeVisible();
+    expect(within(sheet).getAllByRole("combobox")).toEqual([select]);
+    expect(within(sheet).getByRole("button", { name: /Review plan/ })).toBeDisabled();
+  });
+
+  it("draws the picker while it loads, then shows the fleet empty state with its action", async () => {
+    const user = userEvent.setup();
+    const source = api(anApp("blog", "nginx:alpine"), []);
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: SERVER })), changed(aServer({ id: "srv_2" })), snapshotComplete);
+    let finish!: (response: { databases: [] }) => void;
+    const pending = new Promise<{ databases: [] }>((resolve) => {
+      finish = resolve;
+    });
+    renderAt("/apps/svc_blog/environment", {
+      ...source,
+      servers: { watchServers: watch.stream },
+      databases: { ...source.databases, listDatabases: () => pending },
+    });
+    const sheet = await open(user);
+    expect(await within(sheet).findByText("Loading database choices")).toBeInTheDocument();
+    expect(sheet.querySelector(".app-connect-loading")).toHaveAttribute("aria-busy", "true");
+    expect(within(sheet).getByRole("button", { name: /Review plan/ })).toBeDisabled();
+    finish({ databases: [] });
+    expect(await within(sheet).findByText("No database in this fleet")).toBeVisible();
+    expect(within(sheet).getByRole("link", { name: "Open Databases" })).toHaveAttribute("href", "/databases");
+  });
+
   it("takes on the database the app has, with the names it reads suggested, as one plan", async () => {
     const user = userEvent.setup();
     const asked: ConnectDatabaseRequest[] = [];

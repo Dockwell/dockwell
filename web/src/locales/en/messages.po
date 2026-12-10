@@ -1998,6 +1998,9 @@ msgstr "{subject} keeps restarting on {server}"
 msgid "{subject} moved, cleanup pending"
 msgstr "{subject} moved, cleanup pending"
 
+msgid "{subject} on {server} can't reach its database"
+msgstr "{subject} on {server} can't reach its database"
+
 msgid "{subject}'s certificate has ended"
 msgstr "{subject}'s certificate has ended"
 
@@ -2897,6 +2900,9 @@ msgstr "Open Catalog sources"
 
 msgid "Open Domains"
 msgstr "Open Domains"
+
+msgid "Open private network"
+msgstr "Open private network"
 
 msgid "Open the change"
 msgstr "Open the change"
@@ -6429,6 +6435,9 @@ msgstr "Add a replica"
 msgid "Administrator <0>{0}</0> can read and change every database. Only one app link can use this administrator."
 msgstr "Administrator <0>{0}</0> can read and change every database. Only one app link can use this administrator."
 
+msgid "Can't load database choices"
+msgstr "Can't load database choices"
+
 msgid "Checked as the plan applies"
 msgstr "Checked as the plan applies"
 
@@ -6465,8 +6474,8 @@ msgstr "HTTP port"
 
 #. placeholder {0}: server.httpPort
 #. placeholder {1}: server.port
-msgid "HTTP port {0} · Native port {1}"
-msgstr "HTTP port {0} · Native port {1}"
+msgid "HTTP port <0>{0}</0> · Native port <1>{1}</1>"
+msgstr "HTTP port <0>{0}</0> · Native port <1>{1}</1>"
 
 msgid "Host"
 msgstr "Host"
@@ -6489,6 +6498,9 @@ msgstr "Its values come from the link, and follow the database"
 msgid "Key prefix"
 msgstr "Key prefix"
 
+msgid "Loading database choices"
+msgstr "Loading database choices"
+
 msgid "MongoDB uses a replica set"
 msgstr "MongoDB uses a replica set"
 
@@ -6498,7 +6510,10 @@ msgstr "Native port"
 msgid "Never its administrator"
 msgstr "Never its administrator"
 
-#. placeholder {0}: serversOf(service).length > 1 ? t`its servers` : (service.deployments[0]?.serverName ?? t`its server`)
+msgid "No database in this fleet"
+msgstr "No database in this fleet"
+
+#. placeholder {0}: service.deployments[0]?.serverName ?? t`its server`
 msgid "No database on {0}"
 msgstr "No database on {0}"
 
@@ -6509,7 +6524,7 @@ msgid "Not set"
 msgstr "Not set"
 
 #. placeholder {0}: placement.names
-#. placeholder {0}: remoteServer.serverName
+#. placeholder {0}: remoteServer.serverName || remoteServer.serverId
 msgid "On <0>{0}</0>"
 msgstr "On <0>{0}</0>"
 
@@ -6519,9 +6534,9 @@ msgstr "Open Databases"
 msgid "Pick a secret"
 msgstr "Pick a secret"
 
-#. placeholder {0}: server.port
-msgid "Port {0}"
-msgstr "Port {0}"
+#. placeholder {0}: server.port || server.httpPort
+msgid "Port <0>{0}</0>"
+msgstr "Port <0>{0}</0>"
 
 msgid "Primary"
 msgstr "Primary"
@@ -6562,9 +6577,6 @@ msgstr "User for this app"
 
 msgid "What {name} reads"
 msgstr "What {name} reads"
-
-msgid "its servers"
-msgstr "its servers"
 
 msgid "{name} reads no variable or secret of its environment."
 msgstr "{name} reads no variable or secret of its environment."
@@ -8485,7 +8497,7 @@ msgstr "Open database replicas"
 msgid "Open servers"
 msgstr "Open servers"
 
-#. placeholder {0}: reader.resource?.name ?? ""
+#. placeholder {0}: reader.name
 #. placeholder {0}: s.serverName
 msgid "Open {0}"
 msgstr "Open {0}"
@@ -11990,12 +12002,6 @@ msgstr "On {to} · {low} ms"
 msgid "On {to} · {low} to {high} ms from {count} servers"
 msgstr "On {to} · {low} to {high} ms from {count} servers"
 
-msgid "Open private network"
-msgstr "Open private network"
-
-msgid "Open server updates"
-msgstr "Open server updates"
-
 msgid "Open {app}"
 msgstr "Open {app}"
 
@@ -12081,13 +12087,15 @@ msgstr "Show {label}"
 msgid "Such as 512M or 2G."
 msgstr "Such as 512M or 2G."
 
-#. placeholder {0}: (r.ports.length ? r.ports : [db.port]).join(", ")
 #. placeholder {0}: option.databasePorts.join(", ")
 msgid "TCP {0}"
 msgstr "TCP {0}"
 
 msgid "Take away the space at its start or end."
 msgstr "Take away the space at its start or end."
+
+msgid "The agent on {target} can't keep this link's path"
+msgstr "The agent on {target} can't keep this link's path"
 
 msgid "The agent on {to} can't end cache sessions after a password change"
 msgstr "The agent on {to} can't end cache sessions after a password change"
@@ -12210,9 +12218,6 @@ msgstr "{from} and {to} aren't on a private network, so {app} can't reach {servi
 
 msgid "{from} has no working path to {to}, so {app} can't reach {service}"
 msgstr "{from} has no working path to {to}, so {app} can't reach {service}"
-
-msgid "{from}'s agent can't keep this link's path"
-msgstr "{from}'s agent can't keep this link's path"
 
 msgid "{name} in the catalog"
 msgstr "{name} in the catalog"
@@ -18934,9 +18939,6 @@ msgstr "A volume copy can contain partial writes"
 msgid "All its backups"
 msgstr "All its backups"
 
-msgid "An agent is out of date"
-msgstr "An agent is out of date"
-
 msgid "Anyone who can reach it can sign in."
 msgstr "Anyone who can reach it can sign in."
 
@@ -18945,9 +18947,6 @@ msgstr "Apps on other servers"
 
 msgid "Can do anything"
 msgstr "Can do anything"
-
-msgid "Can't reach the database"
-msgstr "Can't reach the database"
 
 msgid "ClickHouse logs can fill its disk"
 msgstr "ClickHouse logs can fill its disk"
@@ -18961,9 +18960,6 @@ msgstr "ClickHouse takes no password"
 msgid "ClickHouse upgrades in place. Moving to a new major version requires a backup first."
 msgstr "ClickHouse upgrades in place. Moving to a new major version requires a backup first."
 
-msgid "Connection refused"
-msgstr "Connection refused"
-
 msgid "Connection string"
 msgstr "Connection string"
 
@@ -18975,9 +18971,6 @@ msgstr "Copies of its data can contain the password."
 
 msgid "Data at {features}'s features, which its next upgrade raises"
 msgstr "Data at {features}'s features, which its next upgrade raises"
-
-msgid "Dockwell can't read its link"
-msgstr "Dockwell can't read its link"
 
 msgid "From anywhere that reaches this server"
 msgstr "From anywhere that reaches this server"
@@ -19051,14 +19044,8 @@ msgstr "Marks served from cache"
 msgid "Newest"
 msgstr "Newest"
 
-msgid "No answer within 5 s"
-msgstr "No answer within 5 s"
-
 msgid "No users yet"
 msgstr "No users yet"
-
-msgid "No working path"
-msgstr "No working path"
 
 msgid "Not scheduled"
 msgstr "Not scheduled"
@@ -19083,11 +19070,6 @@ msgstr "Reads served from memory"
 
 msgid "Redeploy {name}"
 msgstr "Redeploy {name}"
-
-#. placeholder {0}: p.port
-#. placeholder {0}: reach.problemPort
-msgid "Refused on port {0}"
-msgstr "Refused on port {0}"
 
 msgid "Replica set {set}: each backup is one moment, and can't be restored into a member yet"
 msgstr "Replica set {set}: each backup is one moment, and can't be restored into a member yet"
@@ -19114,8 +19096,9 @@ msgstr "Size"
 msgid "Stops it and removes its container. Its volume stays, with every database and user in it. You review a plan first."
 msgstr "Stops it and removes its container. Its volume stays, with every database and user in it. You review a plan first."
 
-msgid "The database isn't running"
-msgstr "The database isn't running"
+#. placeholder {0}: ports.join(", ")
+msgid "TCP <0>{0}</0>"
+msgstr "TCP <0>{0}</0>"
 
 msgid "The last one failed: {latestError}"
 msgstr "The last one failed: {latestError}"
@@ -19143,17 +19126,6 @@ msgstr "of {mostWords}"
 msgid "{0, plural, one {# user} other {# users}}"
 msgstr "{0, plural, one {# user} other {# users}}"
 
-#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
-#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
-#. placeholder {0}: ms.format(p.rttMicros / 1000)
-msgid "{0} ms"
-msgstr "{0} ms"
-
-#. placeholder {0}: app.app
-#. placeholder {1}: r.server
-msgid "{0} on <0>{1}</0>"
-msgstr "{0} on <0>{1}</0>"
-
 msgid "{databases, plural, one {On disk, in # database} other {On disk, across # databases}}"
 msgstr "{databases, plural, one {On disk, in # database} other {On disk, across # databases}}"
 
@@ -19171,9 +19143,6 @@ msgstr "{engine} {next} is out"
 
 msgid "{keys, plural, one {In memory, with # key} other {In memory, with # keys}}"
 msgstr "{keys, plural, one {In memory, with # key} other {In memory, with # keys}}"
-
-msgid "{name} came back at another address"
-msgstr "{name} came back at another address"
 
 msgid "{own, plural, one {# database of your own} other {# databases of your own}}"
 msgstr "{own, plural, one {# database of your own} other {# databases of your own}}"
@@ -19353,24 +19322,6 @@ msgstr "No server has said yet"
 
 msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "Used by {linked}. Disconnect or stop using it first"
-
-msgid "on {server}"
-msgstr "on {server}"
-
-msgid "on {server}, can't reach it"
-msgstr "on {server}, can't reach it"
-
-msgid "on {server}, its agent is out of date"
-msgstr "on {server}, its agent is out of date"
-
-msgid "on {server}, its link can't be read"
-msgstr "on {server}, its link can't be read"
-
-msgid "on {server}, no answer"
-msgstr "on {server}, no answer"
-
-msgid "on {server}, {ms} ms"
-msgstr "on {server}, {ms} ms"
 
 #. placeholder {0}: Number(d.connections)
 msgid "{0, plural, one {# connection} other {# connections}}"
@@ -19700,6 +19651,39 @@ msgstr "{0} ({1})"
 
 msgid "{engine} accepts {list} dumps. Choose a matching file."
 msgstr "{engine} accepts {list} dumps. Choose a matching file."
+
+msgid "An agent is out of date"
+msgstr "An agent is out of date"
+
+msgid "Can't reach the database"
+msgstr "Can't reach the database"
+
+msgid "Connection refused"
+msgstr "Connection refused"
+
+msgid "Dockwell can't read its database connection"
+msgstr "Dockwell can't read its database connection"
+
+msgid "No answer within 5 s"
+msgstr "No answer within 5 s"
+
+msgid "No working path"
+msgstr "No working path"
+
+msgid "Refused on port <0>{port}</0>"
+msgstr "Refused on port <0>{port}</0>"
+
+msgid "Round trip <0>{ms} ms</0>"
+msgstr "Round trip <0>{ms} ms</0>"
+
+msgid "The database came back at another address"
+msgstr "The database came back at another address"
+
+msgid "The database isn't running"
+msgstr "The database isn't running"
+
+msgid "{ms} ms"
+msgstr "{ms} ms"
 
 msgid "{usedWords} of {ofWords}"
 msgstr "{usedWords} of {ofWords}"
@@ -26693,9 +26677,6 @@ msgstr "When a server is lost"
 msgid "Addresses held after removal"
 msgstr "Addresses held after removal"
 
-msgid "An agent can't keep it"
-msgstr "An agent can't keep it"
-
 #. placeholder {0}: removal.server
 msgid "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
 msgstr "Before reusing the addresses for {0}, waiting for {waiting} to confirm removal."
@@ -26809,9 +26790,6 @@ msgstr "Review options"
 msgid "Rotate WireGuard key"
 msgstr "Rotate WireGuard key"
 
-msgid "Round trip <0>{delay}</0>"
-msgstr "Round trip <0>{delay}</0>"
-
 msgctxt "private network state"
 msgid "Running"
 msgstr "Running"
@@ -26848,16 +26826,8 @@ msgctxt "private network state"
 msgid "Waiting for {peer}"
 msgstr "Waiting for {peer}"
 
-#. placeholder {0}: p.database
-msgid "{0} came back at another address"
-msgstr "{0} came back at another address"
-
-#. placeholder {0}: p.database
-msgid "{0} isn't running"
-msgstr "{0} isn't running"
-
-msgid "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
-msgstr "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port {port}"
+msgid "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port <0>{port}</0>"
+msgstr "{app} in {appProject} / {appEnvironment} on {appServer} reaches {database} in {databaseProject} / {databaseEnvironment} on {databaseServer}, port <0>{port}</0>"
 
 msgctxt "private network pair state"
 msgid "{confirming, plural, one {# pair confirming its return} other {# pairs confirming their return}}"
@@ -27048,6 +27018,11 @@ msgstr "Traffic"
 
 msgid "via {relay}"
 msgstr "via {relay}"
+
+#. placeholder {0}: formatFixed(trip, trip < 10 ? 1 : 0, i18n.locale)
+#. placeholder {0}: milliseconds.format(peer.rttMicros / 1000)
+msgid "{0} ms"
+msgstr "{0} ms"
 
 msgid "{first} and {second}"
 msgstr "{first} and {second}"

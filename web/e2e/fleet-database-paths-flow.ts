@@ -167,12 +167,20 @@ export const flow: Flow = {
             throw new Error(`Database paths lists ${await rows.count()} paths, expected ${expectedPaths}`);
           }
           const reached = rows.filter({ hasText: `on ${appServer} reaches shared-db` });
-          const text = (await reached.textContent())?.replace(/\s+/g, " ").trim();
+          const text = (await reached.locator(".mesh-port-path").textContent())?.replace(/\s+/g, " ").trim();
           if (
             text !==
-            `blog in shop / production on ${appServer} reaches shared-db in data / production on vps-2, port 5432 · 0.8 ms`
+            `blog in shop / production on ${appServer} reaches shared-db in data / production on vps-2, port 5432`
           ) {
             throw new Error(`a checked database path reads "${text}"`);
+          }
+          await reached.getByText("0.8 ms", { exact: true }).waitFor();
+          for (const [name, href] of [
+            ["blog", "/apps/svc_paths_blog"],
+            ["shared-db", "/databases/svc_paths_shared-db"],
+          ]) {
+            const link = await reached.getByRole("link", { name, exact: true }).getAttribute("href");
+            if (link !== href) throw new Error(`${name} in a database path links to ${link}`);
           }
           await rows.filter({ hasText: "on vps-3 reaches" }).getByText("No working path", { exact: true }).waitFor();
           // The action stays inside the card, in its line or, on a phone, below it.
@@ -748,7 +756,7 @@ async function databaseSurfaces(
       released = false;
       const fallback = await cachePicker();
       const updates = fallback.locator(".catalog-need-card", { hasText: "old-agent-cache" }).getByRole("link", {
-        name: /Open server updates|打开服务器更新/,
+        name: /Server updates|服务器更新/,
       });
       await updates.scrollIntoViewIfNeeded();
       if ((await updates.getAttribute("href")) !== `/servers/${dbServerId}/updates`) {

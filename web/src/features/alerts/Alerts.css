@@ -1090,3 +1090,9 @@ a.alerts-resolved-title:hover {
   display: block;
   color: var(--ink-muted);
 }
+
+.mobile-header-sub > .alert-database-lead {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

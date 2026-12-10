@@ -41,6 +41,7 @@ import { useControlPlaneNow } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
 import { ReadFailed } from "../shell/ReadFailed";
+import { RefLink } from "../shell/RefLink";
 import { When } from "../shell/When";
 import { AlertActions } from "./AlertActions";
 import { AlertAcknowledge, Sending } from "./AlertCards";
@@ -90,6 +91,7 @@ export function AlertPage({ alertId }: { alertId: string }) {
       // Taking it, from its page as from its card, so "Nobody yet" comes with the way to change it.
       actions={alert ? <AlertAcknowledge alert={alert} /> : undefined}
       lead={alert ? fleetAlertDetail(alert, i18n) || <Lead alert={alert} /> : undefined}
+      phoneSub={alert?.condition === Condition.DATABASE_UNREACHABLE ? <Lead alert={alert} /> : undefined}
       className="alerts alert-page"
     >
       {incident.data && alert ? (
@@ -142,12 +144,15 @@ function State({ alert }: { alert: Alert }) {
 function Lead({ alert }: { alert: Alert }) {
   const kind = useAlertKind()(alert.condition);
   const parts: ReactNode[] = [];
-  if (alert.condition === Condition.SERVICE_DOWN && alert.subjectId) {
+  const databaseUnreachable = alert.condition === Condition.DATABASE_UNREACHABLE;
+  if ((alert.condition === Condition.SERVICE_DOWN || databaseUnreachable) && alert.subjectId) {
     parts.push(
-      <Link key="app" to="/apps/$serviceId" params={{ serviceId: alert.subjectId }}>
+      <RefLink key="app" kind="app" id={alert.subjectId} look="plain">
         {alert.subjectName || alert.subjectId}
-      </Link>,
+      </RefLink>,
     );
+  } else if (databaseUnreachable && alert.subjectName) {
+    parts.push(alert.subjectName);
   }
   if (alert.serverId) {
     parts.push(
@@ -157,8 +162,9 @@ function Lead({ alert }: { alert: Alert }) {
     );
   }
   parts.push(kind);
+  if (databaseUnreachable && alert.where) parts.push(alert.where);
   return (
-    <>
+    <span className={databaseUnreachable ? "alert-database-lead" : undefined}>
       {parts.map((part, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a fixed, short list
         <span key={i}>
@@ -166,7 +172,7 @@ function Lead({ alert }: { alert: Alert }) {
           {part}
         </span>
       ))}
-    </>
+    </span>
   );
 }
 
