@@ -8427,6 +8427,9 @@ msgstr "Could not refresh fleet traffic. These states may be out of date."
 msgid "Draining"
 msgstr "Draining"
 
+msgid "Held out"
+msgstr "Held out"
+
 msgid "Held out for new requests"
 msgstr "Held out for new requests"
 
@@ -19736,6 +19739,15 @@ msgstr "{0} ({1})"
 msgid "{engine} accepts {list} dumps. Choose a matching file."
 msgstr "{engine} accepts {list} dumps. Choose a matching file."
 
+msgid "Open {database}'s logs"
+msgstr "Open {database}'s logs"
+
+msgid "Redeploy {database}"
+msgstr "Redeploy {database}"
+
+msgid "Start {database}"
+msgstr "Start {database}"
+
 msgid "An agent is out of date"
 msgstr "An agent is out of date"
 
@@ -22537,6 +22549,34 @@ msgstr "{serving} of {0} serving"
 
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
+
+msgid "Held out · can't reach {database}"
+msgstr "Held out · can't reach {database}"
+
+msgid "It can't reach {database}"
+msgstr "It can't reach {database}"
+
+msgid "Kept · no replica reaches {database}"
+msgstr "Kept · no replica reaches {database}"
+
+msgid "{database} came back at another address"
+msgstr "{database} came back at another address"
+
+msgid "{database} didn't answer within 5 s"
+msgstr "{database} didn't answer within 5 s"
+
+msgid "{database} doesn't take connections on its port"
+msgstr "{database} doesn't take connections on its port"
+
+#. placeholder {0}: hold.problemPort
+msgid "{database} doesn't take connections on port {0}"
+msgstr "{database} doesn't take connections on port {0}"
+
+msgid "{database} isn't running, so its name has no address"
+msgstr "{database} isn't running, so its name has no address"
+
+msgid "{server} has no working path to {to}"
+msgstr "{server} has no working path to {to}"
 
 msgid "Changed in Cloudflare, so removing it leaves it"
 msgstr "Changed in Cloudflare, so removing it leaves it"
@@ -26836,9 +26876,6 @@ msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "Not in the network yet"
 
-msgid "Open {database}'s logs"
-msgstr "Open {database}'s logs"
-
 msgid "Options"
 msgstr "Options"
 
@@ -26850,9 +26887,6 @@ msgstr "Private network options"
 
 msgid "Reading the private network"
 msgstr "Reading the private network"
-
-msgid "Redeploy {database}"
-msgstr "Redeploy {database}"
 
 msgid "Relay server"
 msgstr "Relay server"
@@ -26890,9 +26924,6 @@ msgstr "Servers that need attention"
 
 msgid "Show each server"
 msgstr "Show each server"
-
-msgid "Start {database}"
-msgstr "Start {database}"
 
 msgctxt "private network state"
 msgid "Starting WireGuard"

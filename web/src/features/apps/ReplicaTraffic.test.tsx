@@ -15,6 +15,7 @@ import {
   FleetAddressReason,
   FleetRangeConflictKind,
   HealthState,
+  LinkReachProblem,
   PlanAction,
   Role,
   TrafficPathSchema,
@@ -794,5 +795,58 @@ describe("an app's replicas' traffic state (E5)", () => {
     expect(planButtons).toHaveLength(1);
     await user.click(planButtons[0] as HTMLElement);
     expect(plannedMesh).toBe(true);
+  });
+
+  it("holds out a replica whose database link fails, with why and its fix, and keeps one where every replica fails (ADR 0134)", async () => {
+    const held = (passedOver: boolean, problem = LinkReachProblem.NO_PATH) =>
+      create(TrafficPathSchema, {
+        domain: "shop.example.com",
+        environmentId: "env_prod",
+        mesh: true,
+        ingress: [
+          { serverId: SERVER, serverName: "hz-1", healthy: true, share: 0.5 },
+          { serverId: "srv_2", serverName: "hz-2", healthy: true, share: 0.5 },
+        ],
+        routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+        replicas: [
+          { service: "web", serverId: SERVER, serverName: "hz-1", health: HealthState.HEALTHY, share: 1, reachable: true },
+          {
+            service: "web",
+            serverId: "srv_2",
+            serverName: "hz-2",
+            health: HealthState.HEALTHY,
+            share: 0,
+            reachable: true,
+            linkHold: {
+              link: "db",
+              database: "shared-db",
+              databaseId: "svc_shared",
+              databaseServerId: "srv_3",
+              databaseServer: "hz-3",
+              problem,
+              problemPort: 5432,
+              passedOver,
+            },
+          },
+        ],
+      });
+    const { unmount } = renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], { "shop.example.com": held(true) });
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText("1 of 2 taking traffic");
+    expect(within(replicas).getByText("Held out · can't reach shared-db")).toBeVisible();
+    expect(within(replicas).getByText("hz-2 has no working path to hz-3")).toBeVisible();
+    expect(within(replicas).getByRole("link", { name: "Open private network" })).toHaveAttribute("href", "/servers");
+    expect(within(replicas).queryByText("No ingress server can reach it")).toBeNull();
+    unmount();
+
+    // Every replica fails: ingress keeps sending to it, and says why.
+    renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], {
+      "shop.example.com": held(false, LinkReachProblem.REFUSED),
+    });
+    const kept = await screen.findByRole("region", { name: "Replicas" });
+    await within(kept).findByText("2 of 2 taking traffic");
+    expect(within(kept).getByText("Kept · no replica reaches shared-db")).toBeVisible();
+    expect(within(kept).getByText("shared-db doesn't take connections on port 5432")).toBeVisible();
+    expect(within(kept).getByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute("href", "/apps/svc_shared/logs");
   });
 });

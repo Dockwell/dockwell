@@ -6,7 +6,6 @@ import {
   ChangeService,
   DatabaseEngine,
   type GetServerMeshResponse,
-  LinkReachProblem,
   type ServerMesh,
   type ServerMeshAction,
   type ServerMeshNetwork,
@@ -33,17 +32,12 @@ import {
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
-import { RouterButtonLink } from "../../lib/links";
-import { environmentOf } from "../apps/app";
-import { useServices } from "../apps/useServices";
-import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { LinkProblemAction } from "../databases/LinkProblemAction";
 import { LinkReachStatus } from "../databases/LinkReachStatus";
 import { engineName, isCacheEngine } from "../databases/useDatabases";
 import { RefLink } from "../shell/RefLink";
-
-import { UpgradeAgentLink } from "./AgentUpdate";
 
 import { MeshPairs, switchToReview, usePairStates } from "./MeshPairs";
 import { type MeshPair, meshPairs, needsAttention, onFallback } from "./meshPairs";
@@ -809,9 +803,6 @@ export function MeshSettings({
  */
 function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
   const { t } = useLingui();
-  const may = useMay();
-  const services = useServices().data;
-  const { changeRun, restart } = useWorkloadControls();
   const paths = new Map<string, ServerMeshPortPath>();
   for (const server of servers) {
     for (const p of server.portPaths) {
@@ -821,52 +812,18 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
   if (paths.size === 0) return null;
   // What fixes a path's problem, one step away. A path with no working way between its servers is this card's own
   // pairs above, so it has none of its own.
-  const action = (p: ServerMeshPortPath): ReactNode => {
-    const { app, database } = p;
-    const db = services?.find((s) => s.id === p.databaseId);
-    const where = db ? { environment: environmentOf(db) } : undefined;
-    switch (p.problem) {
-      case LinkReachProblem.NOT_ANSWERED: {
-        const resource = db?.resource;
-        if (!db || !resource) return null;
-        return (
-          <Button
-            size="sm"
-            onClick={() => changeRun(resource, db.revision, true)}
-            {...may(ChangeService.method.proposeChange, where).off}
-          >
-            <Trans>Start {database}</Trans>
-          </Button>
-        );
-      }
-      case LinkReachProblem.REFUSED:
-        return p.databaseId ? (
-          <RouterButtonLink to="/apps/$serviceId/logs" params={{ serviceId: p.databaseId }} size="sm">
-            <Trans>Open {database}'s logs</Trans>
-          </RouterButtonLink>
-        ) : null;
-      case LinkReachProblem.ADDRESS_TAKEN:
-        return p.databaseId ? (
-          <Button
-            size="sm"
-            onClick={() => restart(p.databaseId, undefined, t`Redeploy ${database}`)}
-            {...may(ChangeService.method.restartService, where).off}
-          >
-            <Trans>Redeploy {database}</Trans>
-          </Button>
-        ) : null;
-      case LinkReachProblem.AGENT_OUTDATED:
-        return <UpgradeAgentLink serverIds={[p.appServerId, p.databaseServerId].filter(Boolean)} />;
-      case LinkReachProblem.UNREADABLE:
-        return p.appId ? (
-          <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: p.appId }} size="sm">
-            <Trans>Open {app}</Trans>
-          </RouterButtonLink>
-        ) : null;
-      default:
-        return null;
-    }
-  };
+  const action = (p: ServerMeshPortPath): ReactNode =>
+    p.problem ? (
+      <LinkProblemAction
+        problem={p.problem}
+        database={p.database}
+        databaseId={p.databaseId}
+        app={p.app}
+        appId={p.appId}
+        serverIds={[p.appServerId, p.databaseServerId]}
+        privateNetwork={false}
+      />
+    ) : null;
   return (
     <details className="mesh-more" open>
       <summary>

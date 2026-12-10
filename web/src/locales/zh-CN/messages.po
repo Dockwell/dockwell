@@ -8422,6 +8422,9 @@ msgstr "无法刷新集群流量。以下状态可能已过期。"
 msgid "Draining"
 msgstr "正在排空"
 
+msgid "Held out"
+msgstr "未接入流量"
+
 msgid "Held out for new requests"
 msgstr "暂停接收新请求"
 
@@ -19731,6 +19734,15 @@ msgstr "{0} ({1})"
 msgid "{engine} accepts {list} dumps. Choose a matching file."
 msgstr "{engine} 仅支持 {list} 转储文件。请选择对应格式的文件。"
 
+msgid "Open {database}'s logs"
+msgstr "打开 {database} 的日志"
+
+msgid "Redeploy {database}"
+msgstr "重新部署 {database}"
+
+msgid "Start {database}"
+msgstr "启动 {database}"
+
 msgid "An agent is out of date"
 msgstr "有代理需要升级"
 
@@ -22532,6 +22544,34 @@ msgstr "{0} 台中有 {serving} 台在提供服务"
 
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, other {# 条记录已移出}}"
+
+msgid "Held out · can't reach {database}"
+msgstr "未接入流量 · 无法连接 {database}"
+
+msgid "It can't reach {database}"
+msgstr "它无法连接 {database}"
+
+msgid "Kept · no replica reaches {database}"
+msgstr "仍接入流量 · 没有副本能连接 {database}"
+
+msgid "{database} came back at another address"
+msgstr "{database} 以另一个地址重新运行"
+
+msgid "{database} didn't answer within 5 s"
+msgstr "{database} 在 5 秒内没有应答"
+
+msgid "{database} doesn't take connections on its port"
+msgstr "{database} 的端口不接受连接"
+
+#. placeholder {0}: hold.problemPort
+msgid "{database} doesn't take connections on port {0}"
+msgstr "{database} 的端口 {0} 不接受连接"
+
+msgid "{database} isn't running, so its name has no address"
+msgstr "{database} 未在运行，因此其名称没有地址"
+
+msgid "{server} has no working path to {to}"
+msgstr "{server} 到 {to} 没有可用的路径"
 
 msgid "Changed in Cloudflare, so removing it leaves it"
 msgstr "已在 Cloudflare 中更改，因此移除时会保留它"
@@ -26831,9 +26871,6 @@ msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "尚未加入私有网络"
 
-msgid "Open {database}'s logs"
-msgstr "打开 {database} 的日志"
-
 msgid "Options"
 msgstr "选项"
 
@@ -26845,9 +26882,6 @@ msgstr "私有网络选项"
 
 msgid "Reading the private network"
 msgstr "正在读取私有网络"
-
-msgid "Redeploy {database}"
-msgstr "重新部署 {database}"
 
 msgid "Relay server"
 msgstr "中继服务器"
@@ -26885,9 +26919,6 @@ msgstr "需要关注的服务器"
 
 msgid "Show each server"
 msgstr "显示每台服务器"
-
-msgid "Start {database}"
-msgstr "启动 {database}"
 
 msgctxt "private network state"
 msgid "Starting WireGuard"
