@@ -686,8 +686,8 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 		// through the tunnel for the database's port, so both ingresses still
 		// reach both replicas.
 		in(b, "nft", "add", "table", "inet", "dwtest_link")
-		in(b, "nft", "add", "chain", "inet", "dwtest_link", "fwd", "{ type filter hook forward priority -300; policy accept; }")
-		in(b, "nft", "add", "rule", "inet", "dwtest_link", "fwd", "iifname", `"`+fleet.Interface+`"`,
+		in(b, "nft", "add", "chain", "inet", "dwtest_link", "cut", "{ type filter hook forward priority -300; policy accept; }")
+		in(b, "nft", "add", "rule", "inet", "dwtest_link", "cut", "iifname", `"`+fleet.Interface+`"`,
 			"ip", "daddr", promotedLink.Address, "tcp", "dport", "5432", "drop")
 		for until := time.Now().Add(2 * time.Minute); ; time.Sleep(2 * time.Second) {
 			if failing = failures(); len(failing) == 1 {
