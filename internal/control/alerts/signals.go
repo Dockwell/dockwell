@@ -1159,7 +1159,7 @@ func (s *signals) unreached() []finding {
 			f.title = fmt.Sprintf("%s on %s can't reach its database", u.App, u.ServerName)
 			f.detail = fmt.Sprintf("%s on %s: %s.", u.Database, u.DatabaseServer, u.Problem)
 			if u.Fleet {
-				f.detail += fmt.Sprintf(" From 2 minutes in, fleet ingress sends %s's requests to its replicas that reach %s, and to all of them where none does.", u.App, u.Database)
+				f.detail += fmt.Sprintf(" Fleet ingress sends %s's requests to its replicas that reach %s where an ingress can reach one of them, and still sends them here where it can't.", u.App, u.Database)
 			}
 			f.facts.Server = u.ServerName
 			f.facts.Where = u.Database

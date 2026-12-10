@@ -584,6 +584,16 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 	}
 
 	step("ingress_passes_over_a_replica_whose_link_fails_and_back", func(t *testing.T) {
+		// What's real here: the agents' own checks of the link, read through the
+		// control plane's reach and failure rules, and the keeper's own Refresh with
+		// its hold rule, from each ingress's view of the tunnel. What stands in:
+		// - each failures() builds its reach afresh with the test's seen, so the
+		//   control plane's failure clock across reports (reset on a pass, kept
+		//   across a change of kind) is its unit tests', not this step's;
+		// - each ingress's status is its agent's echo of the other server, not a
+		//   fleet proxy's probe of the replica, as no proxy runs here;
+		// - lists() runs B's proxy's choice with every address healthy, so it
+		//   checks the lists' drain marks, not what B's proxy reaches.
 		// blog serves on both servers, each an ingress for it: A's replica reaches
 		// the database through its path, B's beside it.
 		route := fleetingress.Route{ID: "rte_blog", Environment: appY, Name: "www", Service: "blog", Port: 5432, Ingress: []string{"a", "b"}, Replicas: []string{"a", "b"}}
