@@ -33,6 +33,7 @@ import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerSt
 import { useFleetView } from "../servers/useFleet";
 import { useWebsites } from "../websites/website";
 import { useLiveServerCheck } from "./fleetLive";
+import { LinkHoldAction, LinkHoldReason, LinkHoldState } from "./LinkHold";
 import {
   ReplicaActionButton,
   ServerProblemActions,
@@ -78,7 +79,9 @@ export function replicaCanTakeTraffic(
   r: TrafficReplica,
   isLive: (serverId: string) => boolean,
 ): boolean {
-  if (r.draining || replicaStatus(r.health) !== "healthy" || !isLive(r.serverId)) return false;
+  // A replica held out as its link to a database on another server fails takes no new request (ADR 0134).
+  if (r.draining || r.linkHold?.passedOver || replicaStatus(r.health) !== "healthy" || !isLive(r.serverId))
+    return false;
   const liveIngress = (i: TrafficIngress) =>
     i.healthy &&
     isLive(i.serverId) &&
@@ -782,15 +785,24 @@ function ReplicaRow({
   const known = servers?.find((s) => s.id === replica.serverId);
   const away = known && serverStateKind(known.connection) !== "live" ? stateOf(known) : undefined;
   const problem = away ? undefined : problemOf(replica, { serviceId: serviceId || undefined });
-  const status: Status = away ? away.status : replica.draining ? "deploying" : replicaStatus(replica.health);
+  const hold = away ? undefined : replica.linkHold;
+  const status: Status = away
+    ? away.status
+    : replica.draining
+      ? "deploying"
+      : hold?.passedOver && replicaStatus(replica.health) === "healthy"
+        ? "degraded"
+        : replicaStatus(replica.health);
   // Share the same "takes traffic" rule as the app page's Replicas (#1106): a stale sampled share never shows
   // when the replica cannot actually receive requests from any live ingress server.
   const takes = !away && replicaCanTakeTraffic(path, replica, isLive);
   const healthy = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
+  // Held out for its link: what says why is the hold, not the network.
+  const heldForLink = healthy && Boolean(hold?.passedOver);
   const alone = healthy && path.mesh && !replica.reachable;
-  const unreachableByMesh = healthy && !takes && (!path.mesh || !replica.reachable);
+  const unreachableByMesh = healthy && !heldForLink && !takes && (!path.mesh || !replica.reachable);
   const blockedByIngress =
-    healthy && !takes && !unreachableByMesh && !replica.fleetAddressProblem && !replica.agentOutdated;
+    healthy && !heldForLink && !takes && !unreachableByMesh && !replica.fleetAddressProblem && !replica.agentOutdated;
   const hasProblem = Boolean(problem || serverWideOf(replica));
   const canReviewMesh =
     healthy && !takes && path.mesh && !hasProblem && (alone || unreachableByMesh) && mayMesh.allowed;
@@ -829,11 +841,20 @@ function ReplicaRow({
             <span className="traffic-meta traffic-share-line">
               {replica.draining ? (
                 <span>{t`Draining`}</span>
+              ) : heldForLink && hold ? (
+                <span>
+                  <LinkHoldState hold={hold} />
+                </span>
               ) : takes ? (
                 <>
                   <Share share={replica.share} />
                   <span>{t`${percent(replica.share)} of requests`}</span>
                   {alone ? <span>{t`Its own server alone reaches it`}</span> : null}
+                  {hold ? (
+                    <span>
+                      <LinkHoldState hold={hold} />
+                    </span>
+                  ) : null}
                 </>
               ) : healthy ? (
                 <>
@@ -855,6 +876,16 @@ function ReplicaRow({
                 <Trans>Review network plan</Trans>
               </Button>
             </span>
+          ) : null}
+          {hold ? (
+            <>
+              <Problem>
+                <LinkHoldReason hold={hold} server={replica.serverName || replica.serverId} />
+              </Problem>
+              <span className="traffic-actions">
+                <LinkHoldAction hold={hold} serverId={replica.serverId} />
+              </span>
+            </>
           ) : null}
           {problem?.words ? <Problem>{problem.words}</Problem> : null}
           {problem?.action ? (

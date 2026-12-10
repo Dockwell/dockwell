@@ -318,3 +318,189 @@ func TestAMongoReplicaSetHasNoPortPath(t *testing.T) {
 		}
 	})
 }
+
+// A link within one environment to a database that isn't pinned yet, as one an
+// install made beside an app on several servers, may take the address its server
+// reports; one across environments, or one whose topology keeps its readers beside
+// it, may not (ADR 0134).
+func TestAnUnpinnedDatabaseWithinItsEnvironmentIsObserved(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx, now := t.Context(), time.Now()
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_db", Summary: "Databases", Actor: "tests", State: store.ChangeApplied, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now}); err != nil {
+				return err
+			}
+			for name, image := range map[string]string{"maria": "mariadb:11.4", "replica": "mongo:8.0"} {
+				app := &resourcev1.Container{Image: image}
+				if name == "replica" {
+					app.Command = []string{"mongod", "--replSet", "rs0"}
+				}
+				raw, err := proto.Marshal(&resourcev1.Service{Runs: &resourcev1.Service_App{App: app}})
+				if err != nil {
+					return err
+				}
+				if _, err := tx.AddRevision(ctx, store.NewRevision{ID: "svc_" + name, Scope: "env_APP", Kind: "service", Name: name, Spec: raw, Change: "chg_db", At: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			for _, c := range []struct {
+				name, env string
+				engine    resourcev1.LinkEngine
+				want      bool
+			}{
+				{"maria", "env_APP", resourcev1.LinkEngine_LINK_ENGINE_MARIADB, true},
+				{"maria", "env_OTHER", resourcev1.LinkEngine_LINK_ENGINE_MARIADB, false},
+				{"replica", "env_APP", resourcev1.LinkEngine_LINK_ENGINE_MONGODB, false},
+			} {
+				link := Link{Engine: c.engine, AppEnvironment: c.env, DatabaseEnvironment: "env_APP", DatabaseService: c.name}
+				if err := fill(ctx, tx, rawDecoder{}, &link, nil); err != nil {
+					return err
+				}
+				if link.Observed != c.want || link.Address != "" {
+					t.Errorf("%s read from %s: observed %t, address %q", c.name, c.env, link.Observed, link.Address)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A PostgreSQL link within one environment, by the private name, is read too, so
+// its readers on other servers are checked at the address its database serves at,
+// as every other engine's are (the review's M4). One by the need's name isn't.
+func TestAPostgreSQLLinkWithinAnEnvironmentIsRead(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx, now := t.Context(), time.Now()
+		spec := func(m proto.Message) []byte {
+			raw, err := proto.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		sets := []*resourcev1.LinkSet{{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_1", Summary: "links", Actor: "tests", State: store.ChangeApplied, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now}); err != nil {
+				return err
+			}
+			for _, r := range []store.NewRevision{
+				{Kind: "link", Scope: "env_APP", Name: "db", ID: "lnk_named", Spec: spec(&resourcev1.Link{
+					Service: "db", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, PrivateName: "db.production.dockwell.internal", Sets: sets,
+				})},
+				{Kind: "link", Scope: "env_APP", Name: "local", ID: "lnk_local", Spec: spec(&resourcev1.Link{
+					Service: "db", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, Sets: sets,
+				})},
+				{Kind: "service", Scope: "env_APP", Name: "db", ID: "svc_db", Spec: spec(&resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}}})},
+			} {
+				r.Change, r.At = "chg_1", now
+				if _, err := tx.AddRevision(ctx, r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.View(ctx, func(tx *store.Tx) error {
+			links, _, err := Links(ctx, tx, rawDecoder{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(links) != 1 || links[0].Key != "env_APP/db" || !links[0].Observed || !links[0].SameEnvironment() || links[0].Port != 5432 {
+				t.Errorf("the links read: %+v", links)
+			}
+			return nil
+		})
+	})
+}
+
+// A cache within its readers' environment with no pin, as an install made one,
+// whose fleet move failed: the move withdraws its address, and what its server
+// reports doesn't bring it back, as the cache's move decides it while staged.
+func TestAFailedCacheMoveIsntObserved(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx, now := t.Context(), time.Now()
+		move := revision.FleetMove{
+			Source: "srv_from", Target: "srv_to",
+			CacheUsers: []resource.Ref{{Kind: "database.user", Scope: "env_APP", Name: "reader"}},
+		}
+		plan, err := json.Marshal(revision.Plan{FleetMove: &move})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "redis:8.2"}}}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			for _, server := range []string{"srv_reader", move.Source, move.Target} {
+				if err := tx.CreateServer(ctx, store.Server{ID: server, Name: server, CertSerial: server, CreatedAt: now, CertNotAfter: now}); err != nil {
+					return err
+				}
+			}
+			for _, c := range []store.Change{
+				{ID: "chg_link", Summary: "link", Actor: "test", State: store.ChangeApplied, Fingerprint: "1", Plan: []byte("{}"), CreatedAt: now},
+				{ID: "chg_move", Summary: "move", Actor: "test", State: store.ChangeFailed, Fingerprint: "2", Plan: plan, CreatedAt: now},
+			} {
+				if err := tx.CreateChange(ctx, c); err != nil {
+					return err
+				}
+			}
+			for _, fixture := range []struct {
+				row           store.NewRevision
+				spec          proto.Message
+				server, state string
+			}{
+				{store.NewRevision{ID: "svc_cache", Name: "cache", Scope: "env_APP", Kind: "service", Change: "chg_link"}, cache, move.Source, store.DeploymentSuperseded},
+				{store.NewRevision{ID: "svc_cache", Name: "cache", Scope: "env_APP", Kind: "service", Change: "chg_move"}, cache, move.Target, store.DeploymentFailed},
+				{store.NewRevision{ID: "svc_reader", Name: "reader", Scope: "env_APP", Kind: "service", Change: "chg_link"}, &resourcev1.Service{Variables: map[string]string{"CACHE": "HOST"}}, "srv_reader", store.DeploymentLive},
+				{store.NewRevision{ID: "lnk_cache", Name: "cache", Scope: "env_APP", Kind: "link", Change: "chg_link"}, &resourcev1.Link{
+					Service: "cache", Engine: resourcev1.LinkEngine_LINK_ENGINE_REDIS, PrivateName: "cache.production.dockwell.internal",
+					Sets: []*resourcev1.LinkSet{{Name: "HOST"}},
+				}, "", ""},
+			} {
+				row := fixture.row
+				row.At = now
+				var err error
+				if row.Spec, err = proto.Marshal(fixture.spec); err != nil {
+					return err
+				}
+				rev, err := tx.AddRevision(ctx, row)
+				if err != nil {
+					return err
+				}
+				if fixture.server == "" {
+					continue
+				}
+				if err := tx.PlaceRevision(ctx, row.ID, rev.Revision, []string{fixture.server}, now); err != nil {
+					return err
+				}
+				if err := tx.SetDeploymentState(ctx, store.Deployment{ResourceID: row.ID, Revision: rev.Revision, Server: fixture.server, State: fixture.state, UpdatedAt: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			got, skipped, err := Links(ctx, tx, rawDecoder{})
+			if err != nil {
+				return err
+			}
+			if len(skipped) != 0 || len(got) != 1 || !got[0].Staged || got[0].Address != "" || got[0].Observed {
+				t.Fatalf("the failed move's cache: %+v, skipped %v", got, skipped)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

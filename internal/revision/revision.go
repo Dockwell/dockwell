@@ -3508,10 +3508,12 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	var portPaths map[resource.Ref]map[string][]string
 	if slices.ContainsFunc(items, func(it item) bool { return it.ref.Kind == serviceKind && len(it.servers) > 0 }) {
 		if err := e.db.View(ctx, func(tx *store.Tx) (err error) {
-			portPaths, err = e.portPathKeys(ctx, tx, items)
+			var unchecked []Note
+			portPaths, unchecked, err = e.portPathKeys(ctx, tx, items)
 			if err != nil {
 				return err
 			}
+			lossNotes = append(lossNotes, unchecked...)
 			waits, err := e.portPathNotes(ctx, tx, items, portPaths)
 			lossNotes = append(lossNotes, waits...)
 			return err

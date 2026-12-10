@@ -1136,6 +1136,9 @@ type Unreached struct {
 	Since   time.Time
 	// OK says the check passed, which resolves the alert.
 	OK bool
+	// Fleet says the app is on a fleet route, whose ingress passes over a
+	// replica that can't reach its database (ADR 0134).
+	Fleet bool
 }
 
 func (s *signals) unreached() []finding {
@@ -1155,6 +1158,9 @@ func (s *signals) unreached() []finding {
 			f.verdict = holds
 			f.title = fmt.Sprintf("%s on %s can't reach its database", u.App, u.ServerName)
 			f.detail = fmt.Sprintf("%s on %s: %s.", u.Database, u.DatabaseServer, u.Problem)
+			if u.Fleet {
+				f.detail += fmt.Sprintf(" Fleet ingress sends %s's requests to its replicas that reach %s where an ingress can reach one of them, and still sends them here where it can't.", u.App, u.Database)
+			}
 			f.facts.Server = u.ServerName
 			f.facts.Where = u.Database
 			if u.DatabaseServer != "" {

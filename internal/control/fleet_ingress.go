@@ -82,6 +82,11 @@ func newFleetIngress(cfg Config) *fleetIngress {
 	}
 	if cfg.mesh != nil {
 		keeper.Mesh = meshMembers{cfg.mesh}
+		// Each replica's links to databases on other servers, as their checks say,
+		// which ingress follows (ADR 0134).
+		keeper.Links = linkFailures(cfg.mesh)
+		// Whether an ingress's server reaches a held replica's, for a drain.
+		keeper.Reaches = cfg.mesh.Reaches
 	}
 	if cfg.DataDir != "" {
 		keeper.LingerFile = filepath.Join(cfg.DataDir, "fleet-lingering.json")

@@ -264,4 +264,10 @@ func TestAnAppThatCantReachItsDatabase(t *testing.T) {
 	if f := s.unreached(); len(f) != 1 || f[0].verdict != fine || f[0].thing != found[0].thing {
 		t.Fatalf("a link that answers again: %+v", f)
 	}
+	// Where the app is on a fleet route, what fleet ingress does, as its rule,
+	// which stays true while the alert is open (ADR 0134, the review's L3).
+	rows[0].OK, rows[0].Fleet = false, true
+	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. Fleet ingress sends blog's requests to its replicas that reach shared-db where an ingress can reach one of them, and still sends them here where it can't." {
+		t.Fatalf("an app on a fleet route: %q", f[0].detail)
+	}
 }

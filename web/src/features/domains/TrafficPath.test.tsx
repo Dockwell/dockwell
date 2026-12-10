@@ -12,6 +12,7 @@ import {
   type FleetRangeConflict,
   FleetRangeConflictKind,
   HealthState,
+  LinkReachProblem,
   PlanAction,
   type PlanDockerMaintenanceRequest,
   Role,
@@ -1207,6 +1208,42 @@ describe("a fleet domain's traffic path", () => {
     expect(removeCommand({ range: "10.233.255.192/26", networkId: "", ...conflict } as FleetRangeConflict)).toBe(
       command,
     );
+  });
+
+  it("holds out a replica whose database link fails, with why and its fix (ADR 0134)", async () => {
+    const first = kept.replicas[0] as (typeof kept.replicas)[number];
+    const path = {
+      ...kept,
+      replicas: [
+        first,
+        {
+          service: "shop",
+          serverId: "srv_2",
+          serverName: "web-2",
+          health: HealthState.HEALTHY,
+          share: 0.5,
+          reachable: true,
+          linkHold: {
+            link: "db",
+            database: "shared-db",
+            databaseId: "svc_shared",
+            databaseServerId: "srv_3",
+            databaseServer: "web-3",
+            problem: LinkReachProblem.TIMED_OUT,
+            passedOver: true,
+          },
+        },
+      ],
+    };
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path }) },
+    });
+    const replicas = await screen.findByRole("listitem", { name: "Replicas" });
+    expect(await within(replicas).findByText("Held out · can't reach shared-db")).toBeInTheDocument();
+    expect(within(replicas).getByText("shared-db didn't answer within 5 s")).toBeInTheDocument();
+    expect(within(replicas).getByRole("link", { name: "Open private network" })).toHaveAttribute("href", "/servers");
+    // Its stale share isn't shown as requests it takes.
+    expect(within(replicas).getAllByText("50% of requests")).toHaveLength(1);
   });
 
   it("says AAAA records follow the IPv4 check where the control server has no IPv6", async () => {

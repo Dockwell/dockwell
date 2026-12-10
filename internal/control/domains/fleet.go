@@ -593,6 +593,7 @@ func (h *Handler) buildTrafficPath(
 			ReplicaNetworks: problem.networks,
 			EnvironmentId:   plan.envID,
 			AgentOutdated:   problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED,
+			LinkHold:        trafficLinkHold(h.Fleet, replica, servers),
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
@@ -882,6 +883,24 @@ type fleetStatus struct {
 	targets []*agentv1.FleetTargetStatus
 	// remotesClosed says its proxy lists no replica on another server now.
 	remotesClosed bool
+}
+
+// trafficLinkHold is why fleet ingress holds a replica for its link to a database
+// on another server, or nil while its links answer (ADR 0134).
+func trafficLinkHold(v *fleetingress.View, replica fleetingress.Replica, servers map[string]*dockwellv1.Server) *dockwellv1.TrafficLinkHold {
+	h, ok := v.LinkHold(replica)
+	if !ok {
+		return nil
+	}
+	out := &dockwellv1.TrafficLinkHold{
+		Link: h.Link, Database: h.Database, DatabaseId: h.DatabaseID,
+		DatabaseServerId: h.DatabaseServer, DatabaseServer: servers[h.DatabaseServer].GetName(),
+		Problem: h.Problem, ProblemPort: h.Port, PassedOver: h.PassedOver, KeptAlone: h.KeptAlone,
+	}
+	if !h.Since.IsZero() {
+		out.Since = timestamppb.New(h.Since)
+	}
+	return out
 }
 
 func fleetReplicaDraining(replica fleetingress.Replica, statuses []*fleetStatus) bool {

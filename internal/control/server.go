@@ -860,6 +860,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		catalogSources := &catalogapi.Sources{Dir: cfg.CatalogSources, Client: cfg.CatalogClient}
 		catalogHandler := catalogapi.New(imports, ch, cfg.Store, cfg.Secrets, catalogSources, cfg.Build.Commit, cfg.Logger)
 		catalogHandler.EntriesFrom(cfg.CatalogDir)
+		// A database an install makes beside an app on several servers runs where the
+		// scheduler ranks first (ADR 0134).
+		catalogHandler.FirstOfWith(cfg.Changes.FirstOf)
 		if cfg.Auth != nil {
 			// A setup link takes a person's passkey (ADR 0105).
 			catalogHandler.SetStepUps(cfg.Auth)
@@ -1268,7 +1271,11 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			})
 			(*alertsOut).Replicas = dbs.ReplicaReadings
 			if cfg.Fleet != nil {
-				(*alertsOut).Unreached = unreachedLinks(cfg.mesh, cfg.Fleet)
+				var routed func(environment, service string) bool
+				if cfg.fleetIngress != nil {
+					routed = cfg.fleetIngress.keeper.Routed
+				}
+				(*alertsOut).Unreached = unreachedLinks(cfg.mesh.LinkReach, cfg.Fleet.List, routed)
 			}
 			*replicaJobs = dbs.RunReplicaJobs
 		}

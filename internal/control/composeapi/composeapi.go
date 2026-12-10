@@ -127,6 +127,11 @@ type Install struct {
 	Stands  map[string]string
 	Pin     *resourcev1.CatalogPin
 	Servers []string
+	// Placed are services that run on some of Servers alone, by their name in the
+	// file, each with its servers: a database an install makes beside an app placed
+	// on several (ADR 0134). The volumes only they mount, their backup schedules and
+	// their database users go with them.
+	Placed map[string][]string
 	// FirstSteps is what a person needs to know, which the plan says before they
 	// apply it.
 	FirstSteps string
@@ -401,7 +406,7 @@ func (h *Handler) PlanInstall(ctx context.Context, in Install) (*dockwellv1.Chan
 		}
 		restores = map[resource.Ref]resource.RestoreSource{{Kind: service.Kind, Scope: place.environment, Name: r.Service}: r.Source}
 	}
-	return h.plan(ctx, req, stack, place, planning{secrets: in.Secrets, notes: notes, needs: in.Needs, public: in.Public, setsArchitectures: true, ids: in.IDs, restores: restores, records: in.Records, summaryMessage: in.SummaryMessage})
+	return h.plan(ctx, req, stack, place, planning{secrets: in.Secrets, notes: notes, needs: in.Needs, public: in.Public, setsArchitectures: true, ids: in.IDs, restores: restores, records: in.Records, summaryMessage: in.SummaryMessage, placed: in.Placed})
 }
 
 // setEnv sets values in each named service's own environment.
@@ -451,6 +456,9 @@ type planning struct {
 	setsArchitectures bool
 	// ids are what new services are called, by name (Install.IDs).
 	ids map[string]string
+	// placed are services that run on some of the plan's servers alone, by name
+	// (Install.Placed).
+	placed map[string][]string
 	// restores are backups restored into services the plan makes (Install.Restore).
 	restores map[resource.Ref]resource.RestoreSource
 	// records go on the activity log with the change (Install.Records).
@@ -570,6 +578,7 @@ func (h *Handler) plan(ctx context.Context, m *dockwellv1.ImportComposeRequest, 
 		add(service.Kind, s.Name, &resourcev1.Spec{Kind: &resourcev1.Spec_Service{Service: s.Spec}})
 	}
 	edits = append(edits, reaching...)
+	narrowPlaced(edits, stack, also.placed, env, m.GetServers())
 	edits = usersAfterTheirServers(edits, env)
 	if m.GetRemoveOrphans() {
 		// Deletions run last, in reverse: services go before the networks
@@ -666,6 +675,54 @@ func (h *Handler) plan(ctx context.Context, m *dockwellv1.ImportComposeRequest, 
 		}
 		return ""
 	}, changes.Also{SummaryMessage: also.summaryMessage, MustCreate: mustCreate, Restores: also.restores, Records: also.records, Edits: place.made, IDs: ids, Public: public, Owners: owners, SetsArchitectures: sets, BackUp: also.backUp, BackUpOne: also.backUpOne, SkipBackup: also.skipBackup, Empties: also.empties, Intent: also.intent, Notes: slices.Concat(also.notes, updates, planNotes(env, stack.Notices), exposedNotes(env, stack.Exposed, stack.ExposedMore, m.GetVariables()), rotationNotes(env, stack.Rotations))})
+}
+
+// narrowPlaced puts each service that runs on some of the plan's servers alone on
+// those, with what goes with it: the volumes it alone mounts, their backup
+// schedules, and its database users, each of them in env and placed on all the
+// plan's servers until now (ADR 0134).
+func narrowPlaced(edits []*dockwellv1.Edit, stack *compose.Stack, placed map[string][]string, env string, all []string) {
+	if len(placed) == 0 {
+		return
+	}
+	volumes := map[string][]string{}
+	shared := map[string]bool{}
+	for _, s := range stack.Services {
+		on, narrowed := placed[s.Name]
+		for _, m := range s.Spec.GetApp().GetMounts() {
+			v := m.GetVolume()
+			if v == "" {
+				continue
+			}
+			if was, seen := volumes[v]; !narrowed || seen && !slices.Equal(was, on) {
+				shared[v] = true
+			}
+			volumes[v] = on
+		}
+	}
+	for v := range shared {
+		delete(volumes, v)
+	}
+	for _, e := range edits {
+		ref := e.GetResource()
+		if ref.GetScope() != env || !slices.Equal(e.GetServers(), all) {
+			continue
+		}
+		var on []string
+		switch resource.Kind(ref.GetKind()) {
+		case service.Kind:
+			on = placed[ref.GetName()]
+		case volume.Kind:
+			on = volumes[ref.GetName()]
+		case backuppolicy.Kind:
+			on = volumes[e.GetSpec().GetBackupPolicy().GetVolume()]
+		case database.UserKind:
+			on = placed[e.GetSpec().GetDatabaseUser().GetService()]
+		}
+		if len(on) > 0 {
+			e.Servers = slices.Clone(on)
+		}
+	}
 }
 
 // usersAfterTheirServers moves each database user the edits make in env right after

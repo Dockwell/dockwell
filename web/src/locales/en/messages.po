@@ -8427,6 +8427,9 @@ msgstr "Could not refresh fleet traffic. These states may be out of date."
 msgid "Draining"
 msgstr "Draining"
 
+msgid "Held out"
+msgstr "Held out"
+
 msgid "Held out for new requests"
 msgstr "Held out for new requests"
 
@@ -12165,6 +12168,9 @@ msgstr "The agent on {target} can't keep this link's path"
 msgid "The agent on {to} can't end cache sessions after a password change"
 msgstr "The agent on {to} can't end cache sessions after a password change"
 
+msgid "The server with the most free memory"
+msgstr "The server with the most free memory"
+
 msgid "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
 msgstr "This app doesn't set a key prefix. Run it beside the cache or choose another cache."
 
@@ -12217,6 +12223,10 @@ msgstr "Use {0} hex digits."
 msgid "What it installs"
 msgstr "What it installs"
 
+#. placeholder {0}: inSentence(need.label)
+msgid "Where {0} runs"
+msgstr "Where {0} runs"
+
 msgid "capability"
 msgstr "capability"
 
@@ -12256,6 +12266,9 @@ msgstr "{0} · Not tested by Dockwell"
 
 msgid "{app} is under the {license} licence."
 msgstr "{app} is under the {license} licence."
+
+msgid "{app} on its other servers reaches it by its private name."
+msgstr "{app} on its other servers reaches it by its private name."
 
 msgid "{app} runs on a network of its own, which the private network doesn't carry"
 msgstr "{app} runs on a network of its own, which the private network doesn't carry"
@@ -16706,6 +16719,9 @@ msgstr "{apps} keeps the password it installed with, so its old password still s
 msgid "{app} connects as administrator {user}"
 msgstr "{app} connects as administrator {user}"
 
+msgid "{app} on {others} reaches it by its private name."
+msgstr "{app} on {others} reaches it by its private name."
+
 msgid "{app} on {server} has no working path to {target}, so it loses {database}"
 msgstr "{app} on {server} has no working path to {target}, so it loses {database}"
 
@@ -16723,6 +16739,9 @@ msgstr "{app} starts on {on} once DNS answers for its link {link} on the environ
 
 msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
 msgstr "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
+
+msgid "{app} starts there without waiting for its name."
+msgstr "{app} starts there without waiting for its name."
 
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app}'s data stays in {before}; {after} starts empty"
@@ -16753,6 +16772,18 @@ msgstr "{counts} {lifting}"
 
 msgid "{database} is {ms} ms from {from}"
 msgstr "{database} is {ms} ms from {from}"
+
+msgid "{database} runs on {on} alone, as picked"
+msgstr "{database} runs on {on} alone, as picked"
+
+msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
+msgstr "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
+
+msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the one running the fewest services"
+msgstr "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the one running the fewest services"
+
+msgid "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
+msgstr "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
 
 msgid "{database} runs only while the dump loads, then stops again."
 msgstr "{database} runs only while the dump loads, then stops again."
@@ -17061,6 +17092,9 @@ msgstr "{server} may have held the administrator password for {database}"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
+
+msgid "{server}'s agent is too old to check whether {app} reaches {database}"
+msgstr "{server}'s agent is too old to check whether {app} reaches {database}"
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} gets its own fleet address on each server it runs on."
@@ -19735,6 +19769,15 @@ msgstr "{0} ({1})"
 
 msgid "{engine} accepts {list} dumps. Choose a matching file."
 msgstr "{engine} accepts {list} dumps. Choose a matching file."
+
+msgid "Open {database}'s logs"
+msgstr "Open {database}'s logs"
+
+msgid "Redeploy {database}"
+msgstr "Redeploy {database}"
+
+msgid "Start {database}"
+msgstr "Start {database}"
 
 msgid "An agent is out of date"
 msgstr "An agent is out of date"
@@ -22537,6 +22580,37 @@ msgstr "{serving} of {0} serving"
 
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
+
+msgid "<0>{server}</0> has no working path to <1>{to}</1>"
+msgstr "<0>{server}</0> has no working path to <1>{to}</1>"
+
+msgid "Held out · can't reach {database}"
+msgstr "Held out · can't reach {database}"
+
+msgid "It can't reach {database}"
+msgstr "It can't reach {database}"
+
+msgid "Kept · an ingress reaches no other replica"
+msgstr "Kept · an ingress reaches no other replica"
+
+msgid "Kept · no replica reaches {database}"
+msgstr "Kept · no replica reaches {database}"
+
+msgid "{database} came back at another address"
+msgstr "{database} came back at another address"
+
+msgid "{database} didn't answer within 5 s"
+msgstr "{database} didn't answer within 5 s"
+
+msgid "{database} doesn't take connections on its port"
+msgstr "{database} doesn't take connections on its port"
+
+#. placeholder {0}: hold.problemPort
+msgid "{database} doesn't take connections on port {0}"
+msgstr "{database} doesn't take connections on port {0}"
+
+msgid "{database} isn't running, so its name has no address"
+msgstr "{database} isn't running, so its name has no address"
 
 msgid "Changed in Cloudflare, so removing it leaves it"
 msgstr "Changed in Cloudflare, so removing it leaves it"
@@ -26836,9 +26910,6 @@ msgctxt "private network state"
 msgid "Not in the network yet"
 msgstr "Not in the network yet"
 
-msgid "Open {database}'s logs"
-msgstr "Open {database}'s logs"
-
 msgid "Options"
 msgstr "Options"
 
@@ -26850,9 +26921,6 @@ msgstr "Private network options"
 
 msgid "Reading the private network"
 msgstr "Reading the private network"
-
-msgid "Redeploy {database}"
-msgstr "Redeploy {database}"
 
 msgid "Relay server"
 msgstr "Relay server"
@@ -26890,9 +26958,6 @@ msgstr "Servers that need attention"
 
 msgid "Show each server"
 msgstr "Show each server"
-
-msgid "Start {database}"
-msgstr "Start {database}"
 
 msgctxt "private network state"
 msgid "Starting WireGuard"

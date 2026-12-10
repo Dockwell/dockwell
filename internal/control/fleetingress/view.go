@@ -72,3 +72,13 @@ func (v *View) Addresses(r Replica) []Address {
 	}
 	return v.Health.Addresses(resource.Ref{Kind: "service", Scope: r.Environment, Name: r.Service}, r.Server)
 }
+
+// LinkHold is how fleet ingress holds a replica for its link to a database on
+// another server, as the keeper last read the fleet (ADR 0134).
+func (v *View) LinkHold(r Replica) (LinkHold, bool) {
+	if v == nil || v.Keeper == nil {
+		return LinkHold{}, false
+	}
+	h, ok := v.Keeper.LinkHolds()[r]
+	return h, ok
+}

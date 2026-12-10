@@ -183,7 +183,7 @@ func (e *Engine) withEdits(ctx context.Context, tx *store.Tx, items []item, name
 // instead, as words after "its link db": a value that holds something else, or a
 // URL that isn't made from its parts.
 func (e *Engine) apartEdits(ctx context.Context, tx *store.Tx, items []item, env, linkName string, l *resourcev1.Link, db resource.Ref) (edits []Edit, why string, stands bool, err error) {
-	var private privateNames
+	private := privateNames{items: items}
 	name, err := private.of(ctx, tx, db, env)
 	if err != nil {
 		return nil, "", false, err
@@ -496,6 +496,13 @@ func (e *Engine) acrossApart(ctx context.Context, tx *store.Tx, items []item, ap
 		if e.meshAddress != nil && len(on) == 1 {
 			address = e.meshAddress(on[0], db.Scope, db.Name)
 		}
+		// A database the change makes within its readers' environment, as an install
+		// makes one beside an app on several servers, has no address to pin yet. The
+		// environment's own network reaches it by its private name, and its readers
+		// are checked at the address its server reports once it serves (ADR 0134).
+		if address == "" && db.Scope == env && dbItem.current == nil {
+			return out, nil
+		}
 		if address == "" {
 			return nil, fault.New(ErrInvalid, "%s hasn't reported where %s serves yet, which the path to it needs. Try again in a minute, or open private network to check %s", dbOn, db.Name, dbOn)
 		}
@@ -605,8 +612,11 @@ func aliasAs(nw *resourcev1.Network, db resource.Ref, name string) (*resourcev1.
 // portPathKeys are, for each service the change makes or replaces, by server, the
 // keys of the port paths it waits for there before it starts (ADR 0134): one for
 // each port of a linked database on one other server, pinned once the change applies, as
-// the control plane derives them (linkpaths).
-func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (map[resource.Ref]map[string][]string, error) {
+// the control plane derives them (linkpaths). Its notes say where a reader starts
+// unchecked, as its agent is too old to check it.
+func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (map[resource.Ref]map[string][]string, []Note, error) {
+	var notes []Note
+	noted := map[string]bool{}
 	var out map[resource.Ref]map[string][]string
 	byEnv := map[string]map[string]*resourcev1.Link{}
 	for i := range items {
@@ -619,7 +629,7 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 		if !read {
 			var err error
 			if links, err = e.linksAfter(ctx, tx, items, it.ref.Scope); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			byEnv[it.ref.Scope] = links
 		}
@@ -628,23 +638,32 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			dbEnv := cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope)
 			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" ||
 				!database.LinkCarriesAcross(l.GetEngine()) || !readsLink(svc, l) ||
-				dbEnv == it.ref.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" || l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
+				dbEnv == it.ref.Scope && (l.GetPrivateName() == "" || l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 				continue
 			}
 			db := resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}
 			on, err := e.runsOn(ctx, tx, items, db)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if len(on) != 1 {
 				continue
 			}
 			dbItem, err := e.itemOrLoad(ctx, tx, items, db)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			dbSvc, ok := cmp.Or(dbItem.spec, dbItem.current).(*resourcev1.Service)
-			if !ok || dbSvc.GetApp().GetPostgresPrimaryAddress() == "" {
+			// A database the change makes within its readers' environment, as an
+			// install makes one beside an app on several servers, has no pin yet: its
+			// readers away from it wait for the environment's DNS to answer its name
+			// at the address its server reports, as the control plane derives their
+			// paths once it serves, so none starts to be told the name doesn't exist
+			// (the review's M3). This holds for PostgreSQL too; otherwise PostgreSQL
+			// within one environment keeps slice 1's readers, which don't wait.
+			made := ok && dbEnv == it.ref.Scope && dbItem.current == nil
+			if !ok || dbSvc.GetApp().GetPostgresPrimaryAddress() == "" && !made ||
+				dbEnv == it.ref.Scope && !database.LinkChecksInEnvironment(l.GetEngine()) && !made {
 				continue
 			}
 			for _, server := range it.servers {
@@ -659,20 +678,35 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 				if database.CacheLink(l.GetEngine()) && !slices.Contains(it.placed, server) {
 					names, err := serverNamesIn(ctx, tx, on)
 					if err != nil {
-						return nil, err
+						return nil, nil, err
 					}
 					if why, err := e.cacheLinkRefusal(ctx, tx, items, l, db, dbItem.id, dbSvc.GetApp(), on[0], cmp.Or(names[on[0]], on[0]), dbEnv != it.ref.Scope); err != nil {
-						return nil, err
+						return nil, nil, err
 					} else if why != "" {
-						return nil, fault.New(ErrInvalid, "%s", why)
+						return nil, nil, fault.New(ErrInvalid, "%s", why)
 					}
 				}
 				if dbEnv == it.ref.Scope && !e.checksPortsInEnvironment(server) {
 					names, err := serverNamesIn(ctx, tx, []string{server})
 					if err != nil {
-						return nil, err
+						return nil, nil, err
 					}
-					return nil, fault.New(ErrInvalid, "the agent on %s can't check whether %s reaches %s. Update it or run %s beside %s", cmp.Or(names[server], server), it.ref.Name, db.Name, it.ref.Name, db.Name)
+					where := cmp.Or(names[server], server)
+					// A new PostgreSQL's reader whose agent can't check starts without
+					// waiting, as slice 1's readers did, and the plan says so with its
+					// way to update the agent (the check's C4). The other engines'
+					// readers within an environment are checked, so they're refused.
+					if !database.LinkChecksInEnvironment(l.GetEngine()) {
+						if key := it.ref.String() + "\x00" + server + "\x00" + name; !noted[key] {
+							noted[key] = true
+							notes = append(notes, Note{
+								Reason: "link_unchecked_agent", Ref: it.ref, Names: []string{it.ref.Name, where, db.Name, server},
+								Message: fmt.Sprintf("The agent on %s is too old to check whether %s reaches %s, so %s starts there without waiting for %s's name. Update the agent on %s", where, it.ref.Name, db.Name, it.ref.Name, db.Name, where),
+							})
+						}
+						continue
+					}
+					return nil, nil, fault.New(ErrInvalid, "the agent on %s can't check whether %s reaches %s. Update it or run %s beside %s", where, it.ref.Name, db.Name, it.ref.Name, db.Name)
 				}
 				// A step waits only on a path both agents keep (ADR 0134).
 				ends := []string{}
@@ -683,9 +717,9 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 					if !e.keepsPaths(end) {
 						names, err := serverNamesIn(ctx, tx, []string{end})
 						if err != nil {
-							return nil, err
+							return nil, nil, err
 						}
-						return nil, fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or run %s beside %s",
+						return nil, nil, fault.New(ErrInvalid, "%s's agent can't keep this link's path, so %s would lose %s. Update the agent on %s, or run %s beside %s",
 							cmp.Or(names[end], end), it.ref.Name, db.Name, cmp.Or(names[end], end), it.ref.Name, db.Name)
 					}
 				}
@@ -700,7 +734,7 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			}
 		}
 	}
-	return out, nil
+	return out, notes, nil
 }
 
 // portPathNotes explains each startup wait using the link's network scope.

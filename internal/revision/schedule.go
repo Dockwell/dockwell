@@ -1166,3 +1166,56 @@ func serverNamesList(fleet []scheduler.Server, ids []string) string {
 	}
 	return human.List(names)
 }
+
+// FirstChoice is where the scheduler gives a new replica first, and whether it
+// took that server for running the fewest services, as no load told them apart.
+type FirstChoice struct {
+	scheduler.Choice
+	FewestServices bool
+}
+
+// FirstOf is the server among those named that the scheduler gives a new replica
+// of a service first, with why: the most free memory, then CPU, then the fewest
+// services (ADR 0118). An install that meets a need new beside an app on several
+// servers runs its database there (ADR 0134). A server that can't take one, as
+// one offline or of another architecture, isn't chosen while another can.
+func (e *Engine) FirstOf(ctx context.Context, service string, architectures, among []string) (FirstChoice, error) {
+	var out FirstChoice
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		fleet, err := e.fleetOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		fleet = slices.DeleteFunc(fleet, func(s scheduler.Server) bool { return !slices.Contains(among, s.ID) })
+		ask := scheduler.Ask{Service: service, Replicas: 1, Architectures: architectures}
+		res, err := scheduler.Place(ask, fleet)
+		if r := (*scheduler.Refusal)(nil); errors.As(err, &r) {
+			return fault.New(ErrInvalid, "%s", r.Message)
+		}
+		if err != nil {
+			return err
+		}
+		if len(res.Add) == 0 {
+			return fault.New(ErrInvalid, "no server can take %s", service)
+		}
+		out.Choice = res.Add[0]
+		// Where no load is known, what told the servers apart was how many services
+		// each runs, unless they run as many, and then their names.
+		var chosen scheduler.Server
+		for _, s := range fleet {
+			if s.ID == out.Server {
+				chosen = s
+			}
+		}
+		if !chosen.Known {
+			judged := scheduler.Judge(ask, fleet)
+			for i := range judged {
+				if v := &judged[i]; v.Eligible && v.ID != chosen.ID && !v.Known && v.Services > chosen.Services {
+					out.FewestServices = true
+				}
+			}
+		}
+		return nil
+	})
+	return out, err
+}

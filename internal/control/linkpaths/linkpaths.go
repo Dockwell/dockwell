@@ -64,6 +64,10 @@ type Link struct {
 	// Unreadable says Dockwell couldn't read the link this time: it's the link as
 	// last read, kept so its reach says why its path closed, and opens no path.
 	Unreadable bool
+	// Observed says a link within one environment whose database isn't pinned,
+	// as one an install made new beside an app on several servers, may take the
+	// address its server reports it at as Address (ADR 0134).
+	Observed bool `json:",omitempty"`
 }
 
 // Skipped is a link Links couldn't read, by its key, and why.
@@ -80,11 +84,12 @@ func (l Link) Across() bool {
 // SameEnvironment says the link uses the environment's own network.
 func (l Link) SameEnvironment() bool { return l.AppEnvironment == l.DatabaseEnvironment }
 
-// Carried says the agents hold port paths or reader checks for this link.
+// Carried says the agents hold port paths or reader checks for this link. Within
+// one environment that's a reader check alone, for every engine, PostgreSQL's
+// included since slice 4 (the review's M4), where the reader's agent can check.
 func (l Link) Carried() bool {
 	return !l.Unreadable && database.LinkCarriesAcross(l.Engine) && l.Across() && l.Address != "" && len(l.Readers) > 0 &&
-		(!database.CacheLink(l.Engine) || l.PrivateName != "" || l.Staged) &&
-		(!l.SameEnvironment() || database.LinkChecksInEnvironment(l.Engine))
+		(!database.CacheLink(l.Engine) || l.PrivateName != "" || l.Staged)
 }
 
 // Ports returns the database's distinct ports.
@@ -116,7 +121,7 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 		l, ok := msg.(*resourcev1.Link)
 		dbEnv := cmp.Or(l.GetMeetsEnvironment(), row.Scope)
 		if !ok || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" || l.GetService() == "" ||
-			dbEnv == row.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) ||
+			dbEnv == row.Scope && (!database.LinkCarriesAcross(l.GetEngine()) ||
 				l.GetPrivateName() == "" && !database.CacheLink(l.GetEngine()) ||
 				l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 			continue
@@ -163,6 +168,7 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link, row *s
 				database.CacheLinkProblem(link.Engine, svc.GetApp()) == "" &&
 				(link.Engine != resourcev1.LinkEngine_LINK_ENGINE_REDIS || database.RedisLinkVersionAt(ctx, tx, db.ID, svc.GetApp().GetImage())) {
 				link.Address = svc.GetApp().GetPostgresPrimaryAddress()
+				link.Observed = link.Address == "" && link.SameEnvironment()
 			}
 		}
 	}
@@ -207,6 +213,11 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link, row *s
 				break
 			}
 		}
+	}
+	// A cache's move decides its address while it's staged, and a failed one
+	// withdraws it, so what its server reports doesn't stand in for a pin then.
+	if link.Staged {
+		link.Observed = false
 	}
 	ids = ids[1:]
 	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(readers[a], readers[b]) })

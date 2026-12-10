@@ -91,6 +91,12 @@ type Manager struct {
 	keptRead  bool
 	keptSum   [32]byte
 	rtts      map[string]map[string]uint32
+	// failing is when this control plane first saw each server's check of a port
+	// path fail, by server and path key, kept until a check of it passes (ADR 0134).
+	failing map[string]time.Time
+	// served is the address each link's unpinned database last served at, by
+	// link key, which its readers are checked at while it's placed (ADR 0134).
+	served map[string]string
 }
 
 // Member is one server of the private network, as last distributed: its address,
@@ -279,6 +285,7 @@ func (m *Manager) Connect(ctx context.Context, server string, send func(*agentv1
 		}
 		dirty := first || echoChanged || !samePolicyInputs(m.reports[server], report)
 		m.rememberRTT(server, report)
+		m.rememberPortFailures(server, report, now)
 		m.reports[server] = report
 		trial := m.pathTrial
 		immediate := pathProgress && trial != nil && trial.agents[server] != nil && m.fallbackAcknowledged(trial, now)

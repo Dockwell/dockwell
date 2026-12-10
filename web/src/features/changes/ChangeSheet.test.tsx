@@ -161,6 +161,56 @@ describe("the plan sheet", () => {
     }
   });
 
+  it("says where a new database beside an app on several servers runs, and why (ADR 0134)", async () => {
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "catalog_need_server",
+        names: ["db", "web-1", "Blog", "vps-2", "load", String(3 * 1024 ** 3), "41", "80"],
+        message: "db runs on web-1 alone",
+      }),
+      create(PlanNoteSchema, {
+        reason: "catalog_need_server",
+        names: ["cache", "vps-2", "Blog", "web-1", "picked"],
+        message: "cache runs on vps-2 alone, as picked",
+      }),
+      create(PlanNoteSchema, {
+        reason: "catalog_need_server",
+        names: ["queue", "web-1", "Blog", "vps-2", "unknown", "fewest"],
+        message: "queue runs on web-1 alone",
+      }),
+    ];
+    renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    await within(sheet).findByText(
+      "db runs on web-1 alone: the most free memory of Blog's servers, 3 GB (41%), and 80% CPU free",
+    );
+    expect(sheet).toHaveTextContent("Blog on vps-2 reaches it by its private name.");
+    expect(sheet).toHaveTextContent(
+      "queue runs on web-1 alone: no server of Blog's has said its load yet, so it takes the one running the fewest services",
+    );
+    expect(sheet).toHaveTextContent(
+      "cache runs on vps-2 alone, as picked. Blog on web-1 reaches it by its private name.",
+    );
+  });
+
+  it("says a new PostgreSQL's reader whose agent is too old to check it starts unchecked (the check's C4)", async () => {
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "link_unchecked_agent",
+        names: ["app", "vps-2", "db", "srv_vps"],
+        message: "The agent on vps-2 is too old to check whether app reaches db",
+      }),
+    ];
+    renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    await within(sheet).findByText("vps-2's agent is too old to check whether app reaches db");
+    expect(sheet).toHaveTextContent("app starts there without waiting for its name.");
+  });
+
   it("says what moving a link's ends together, apart or off a compromised server does (the review's H2, M5, L6)", async () => {
     const planned = webPlanned();
     if (!planned.plan) throw new Error("webPlanned has no plan");

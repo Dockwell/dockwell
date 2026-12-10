@@ -6,6 +6,7 @@ package dockwell.v1;
 
 import "dockwell/resource/v1alpha1/specs.proto";
 import "dockwell/v1/change.proto";
+import "dockwell/v1/database.proto";
 import "dockwell/v1/health.proto";
 import "dockwell/v1/options.proto";
 import "google/api/annotations.proto";
@@ -1329,6 +1330,34 @@ message TrafficReplica {
   // The replica's environment, whose Compose file says what networks it joins
   // (#1060's review, M3).
   string environment_id = 14;
+  // Its link to a database on another server has failed its check for as long
+  // as the built-in alert waits, so fleet ingress passes over it, or keeps it as
+  // every replica fails (ADR 0134). Unset while its links answer.
+  TrafficLinkHold link_hold = 681;
+}
+
+// TrafficLinkHold is why fleet ingress holds a replica for its link to a database
+// on another server (ADR 0134).
+message TrafficLinkHold {
+  // The link, by its name in the app's environment.
+  string link = 1;
+  // The database it reaches, by service name and ID.
+  string database = 2;
+  string database_id = 3;
+  // The database's server, by ID and name.
+  string database_server_id = 4;
+  string database_server = 5;
+  // Why its check fails, and on which port.
+  LinkReachProblem problem = 6;
+  uint32 problem_port = 7;
+  // When its check first failed.
+  google.protobuf.Timestamp since = 8;
+  // Ingress sends it no new request, as another replica reaches its database.
+  // False keeps it, as every replica fails, or an ingress has nothing else.
+  bool passed_over = 9;
+  // An ingress keeps sending to it as it reaches no other replica, though other
+  // replicas reach the database. False with passed_over false: every replica fails.
+  bool kept_alone = 10;
 }
 
 // FleetReplicaNetwork is a Docker network a replica is on, by its name and driver

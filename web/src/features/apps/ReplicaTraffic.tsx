@@ -7,6 +7,7 @@ import {
   DomainService,
   HealthState,
   type ServiceInfo,
+  type TrafficLinkHold,
   type TrafficPath,
   type TrafficReplica,
 } from "@dockwell/api";
@@ -16,6 +17,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useLiveServerCheck, useRefetchOnFleetChange } from "../domains/fleetLive";
+import { LinkHoldAction, LinkHoldReason, LinkHoldState } from "../domains/LinkHold";
 import {
   ReplicaActionButton,
   type ReplicaProblem,
@@ -35,7 +37,7 @@ import { useAppDomains } from "./domains";
 const STALE_MS = 60_000;
 
 /** Why a healthy replica isn't taking traffic on one of its app's fleet domains (M1). */
-export type ReplicaDomainReason = "alone" | "blockedByIngress" | "problem";
+export type ReplicaDomainReason = "alone" | "blockedByIngress" | "problem" | "link";
 
 /** One fleet domain's traffic state for a replica on the app page (M1, #1106). */
 export interface AppReplicaDomain {
@@ -69,6 +71,8 @@ export interface AppReplicaTraffic {
   domains: AppReplicaDomain[];
   problems: ReplicaProblem[];
   serverWide: ServerWide[];
+  /** Fleet ingress holds it as its link to a database on another server fails (ADR 0134). */
+  linkHold?: TrafficLinkHold | undefined;
 }
 
 export interface AppTrafficView {
@@ -138,6 +142,7 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
       byServer.set(r.serverId, entry);
     }
     entry.draining ||= r.draining;
+    entry.linkHold ??= r.linkHold;
     // If any domain reports unhealthy/stopped/starting, keep the non-healthy state visible.
     if (replicaStatus(entry.health) === "healthy" && replicaStatus(r.health) !== "healthy") {
       entry.health = r.health;
@@ -149,7 +154,9 @@ export function useAppReplicaTraffic(service: ServiceInfo, enabled: boolean): Ap
     entry.meshOff ||= !path.mesh;
     let reason: ReplicaDomainReason | undefined;
     if (!takesHere && !r.draining && replicaStatus(r.health) === "healthy") {
-      if (!path.mesh || !r.reachable) {
+      if (r.linkHold?.passedOver) {
+        reason = "link";
+      } else if (!path.mesh || !r.reachable) {
         reason = "alone";
         entry.unreachableByMesh = true;
       } else if (!r.fleetAddressProblem && !r.agentOutdated) {
@@ -367,6 +374,7 @@ export function ReplicaTrafficLine({
     );
 
   const hasProblem = wideProblems.length > 0 || traffic.problems.length > 0;
+  const hold = traffic.linkHold;
 
   const stateLine = (() => {
     if (traffic.draining) {
@@ -375,6 +383,16 @@ export function ReplicaTrafficLine({
           <StatusBadge status="deploying" label={t`Draining`} labelIsState />
           <span className="replicas-traffic-note">
             <Trans>Held out for new requests</Trans>
+          </span>
+        </span>
+      );
+    }
+    if (hold?.passedOver && replicaStatus(traffic.health) === "healthy") {
+      return (
+        <span className="replicas-traffic-state">
+          <StatusBadge status="degraded" label={t`Held out`} labelIsState />
+          <span className="replicas-traffic-note">
+            <LinkHoldState hold={hold} />
           </span>
         </span>
       );
@@ -412,6 +430,11 @@ export function ReplicaTrafficLine({
             {aloneOnTaking ? (
               <span className="replicas-traffic-note">
                 <Trans>Its own server alone reaches it</Trans>
+              </span>
+            ) : null}
+            {hold ? (
+              <span className="replicas-traffic-note">
+                <LinkHoldState hold={hold} />
               </span>
             ) : null}
           </span>
@@ -499,6 +522,16 @@ export function ReplicaTrafficLine({
   return (
     <div className="replicas-traffic">
       {stateLine}
+      {hold ? (
+        <div className="replicas-traffic-problem">
+          <Problem>
+            <LinkHoldReason hold={hold} server={serverName} />
+          </Problem>
+          <span className="traffic-actions">
+            <LinkHoldAction hold={hold} serverId={serverId} />
+          </span>
+        </div>
+      ) : null}
       {wideProblems.map(({ key, problem }) => (
         <div key={key} className="replicas-traffic-problem">
           <Problem>{problem.words}</Problem>

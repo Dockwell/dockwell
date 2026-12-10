@@ -15,6 +15,7 @@ import {
   FleetAddressReason,
   FleetRangeConflictKind,
   HealthState,
+  LinkReachProblem,
   PlanAction,
   Role,
   TrafficPathSchema,
@@ -794,5 +795,86 @@ describe("an app's replicas' traffic state (E5)", () => {
     expect(planButtons).toHaveLength(1);
     await user.click(planButtons[0] as HTMLElement);
     expect(plannedMesh).toBe(true);
+  });
+
+  it("holds out a replica whose database link fails, with why and its fix, and keeps one where every replica fails (ADR 0134)", async () => {
+    const held = (passedOver: boolean, problem = LinkReachProblem.NO_PATH) =>
+      create(TrafficPathSchema, {
+        domain: "shop.example.com",
+        environmentId: "env_prod",
+        mesh: true,
+        ingress: [
+          { serverId: SERVER, serverName: "hz-1", healthy: true, share: 0.5 },
+          { serverId: "srv_2", serverName: "hz-2", healthy: true, share: 0.5 },
+        ],
+        routes: [{ service: "web", serviceId: web.id, environment: "production", project: "default" }],
+        replicas: [
+          {
+            service: "web",
+            serverId: SERVER,
+            serverName: "hz-1",
+            health: HealthState.HEALTHY,
+            share: 1,
+            reachable: true,
+          },
+          {
+            service: "web",
+            serverId: "srv_2",
+            serverName: "hz-2",
+            health: HealthState.HEALTHY,
+            share: 0,
+            reachable: true,
+            linkHold: {
+              link: "db",
+              database: "shared-db",
+              databaseId: "svc_shared-db",
+              databaseServerId: "srv_3",
+              databaseServer: "hz-3",
+              problem,
+              problemPort: 5432,
+              passedOver,
+            },
+          },
+        ],
+      });
+    const { unmount } = renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], {
+      "shop.example.com": held(true),
+    });
+    const replicas = await screen.findByRole("region", { name: "Replicas" });
+    await within(replicas).findByText("1 of 2 taking traffic");
+    expect(within(replicas).getByText("Held out · can't reach shared-db")).toBeVisible();
+    expect(replicas).toHaveTextContent("hz-2 has no working path to hz-3");
+    // Each server's name breaks whole (the review's N1).
+    expect(within(replicas).getByText("hz-3", { selector: ".traffic-nowrap" })).toBeVisible();
+    expect(within(replicas).getByRole("link", { name: "Open private network" })).toHaveAttribute("href", "/servers");
+    expect(within(replicas).queryByText("No ingress server can reach it")).toBeNull();
+    unmount();
+
+    // Every replica fails: ingress keeps sending to it, and says why, with the database's logs a step away for
+    // someone who can see the database.
+    const sharedDB = anApp("shared-db", "postgres:17");
+    const { unmount: unmountKept } = renderApp(
+      [hz1, hz2, hz3],
+      [SERVER, "srv_2"],
+      [fleetDomain()],
+      { "shop.example.com": held(false, LinkReachProblem.REFUSED) },
+      { services: { listServices: () => ({ services: [web, sharedDB] }) } },
+    );
+    const kept = await screen.findByRole("region", { name: "Replicas" });
+    await within(kept).findByText("2 of 2 taking traffic");
+    expect(within(kept).getByText("Kept · no replica reaches shared-db")).toBeVisible();
+    expect(within(kept).getByText("shared-db doesn't take connections on port 5432")).toBeVisible();
+    expect(await within(kept).findByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute(
+      "href",
+      "/apps/svc_shared-db/logs",
+    );
+    unmountKept();
+    // Someone who can't see the database isn't offered its logs (the review's L8).
+    renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], {
+      "shop.example.com": held(false, LinkReachProblem.REFUSED),
+    });
+    const unseen = await screen.findByRole("region", { name: "Replicas" });
+    await within(unseen).findByText("Kept · no replica reaches shared-db");
+    expect(within(unseen).queryByRole("link", { name: "Open shared-db's logs" })).toBeNull();
   });
 });

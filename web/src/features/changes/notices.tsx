@@ -1910,6 +1910,28 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`By the same private name its link holds.`,
         };
       }
+      case "catalog_need_server": {
+        // A database an install makes beside an app on several servers runs on one of them, and why (ADR 0134). With
+        // no load known, the sixth name says whether the fewest services or the first name decided it.
+        const [database = "", on = "", app = "", others = "", why = "", free = "", memory = "", cpu = ""] = note.names;
+        const detail = t`${app} on ${others} reaches it by its private name.`;
+        if (why === "picked") return { key, title: t`${database} runs on ${on} alone, as picked`, detail };
+        if (why === "unknown")
+          return {
+            key,
+            title:
+              free === "fewest"
+                ? t`${database} runs on ${on} alone: no server of ${app}'s has said its load yet, so it takes the one running the fewest services`
+                : t`${database} runs on ${on} alone: no server of ${app}'s has said its load yet, so it takes the first by name`,
+            detail,
+          };
+        const memoryFree = free ? `${formatBytes(BigInt(free), i18n.locale)} (${memory}%)` : `${memory}%`;
+        return {
+          key,
+          title: t`${database} runs on ${on} alone: the most free memory of ${app}'s servers, ${memoryFree}, and ${cpu}% CPU free`,
+          detail,
+        };
+      }
       case "link_apart": {
         // A reader goes where its database isn't, so the link takes the name
         // every server answers (ADR 0134).
@@ -1918,6 +1940,26 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           key,
           title: t`${app} runs on ${on}, where ${database} doesn't, so its link ${link} takes ${database}'s private name`,
           detail: t`${name}, which every server answers. ${app} restarts with it.`,
+        };
+      }
+      // A new PostgreSQL's reader whose agent is too old to check it starts without waiting for its name, as
+      // before ADR 0134's checks; the fix is upgrading the agent, one step away (the check's C4).
+      case "link_unchecked_agent": {
+        const [app = "", server = "", database = "", id = ""] = note.names;
+        if (!server) break;
+        const update = id && mayUpdateAgents && agentBehind(id);
+        return {
+          key,
+          amber: true,
+          server,
+          title: t`${server}'s agent is too old to check whether ${app} reaches ${database}`,
+          detail: update ? (
+            <>
+              {t`${app} starts there without waiting for its name.`} <UpgradeAgentTextLink serverId={id} />
+            </>
+          ) : (
+            t`${app} starts there without waiting for its name.`
+          ),
         };
       }
       case "link_cut": {
