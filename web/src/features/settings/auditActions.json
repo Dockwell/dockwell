@@ -54,6 +54,7 @@
   "cloud_server.delete",
   "cloudflare.gone",
   "cloudflare.kept",
+  "cloudflare.let_go",
   "cloudflare.replaced",
   "cloudflare.restored",
   "cloudflare.withdrawn",
