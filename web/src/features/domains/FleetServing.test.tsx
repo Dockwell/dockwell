@@ -728,11 +728,9 @@ describe("Domains fleet serving view (E4)", () => {
       },
       ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true, share: 1 }],
     });
-    renderDomains(
-      [hz1, hz2],
-      [aFleetDomain("fleet.example.com", [{ id: "srv_1", name: "hz-1" }])],
-      { "fleet.example.com": path },
-    );
+    renderDomains([hz1, hz2], [aFleetDomain("fleet.example.com", [{ id: "srv_1", name: "hz-1" }])], {
+      "fleet.example.com": path,
+    });
     const row = await screen.findByRole("row", { name: /fleet\.example\.com/ });
     expect(await within(row).findByText("Hetzner DNS")).toBeVisible();
   });

@@ -19,8 +19,8 @@ import { sentence } from "../../lib/errors";
 import { useNow, useTimeWords } from "../../lib/time";
 import { StateLine } from "../apps/DomainStep";
 import { useMay } from "../auth/may";
-import { providerCardName } from "../dns/dns";
 import { DnsProviderSheet } from "../dns/DnsProviderSheet";
+import { providerCardName } from "../dns/dns";
 
 /**
  * Each connected DNS provider beside the list, as Domains-List draws it (#820,

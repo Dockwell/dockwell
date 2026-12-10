@@ -582,8 +582,28 @@ describe("adding a free test address", () => {
           state: CloudflareName.FREE,
           way: RouteWay.OWN_HTTPS,
           ways: [
-            { way: RouteWay.OWN_HTTPS, tunnel: "", tunnelName: "", reaches: "", off: "", action: "", actionUrl: "", addsRule: "", caughtBy: "" },
-            { way: RouteWay.FRONT, tunnel: "", tunnelName: "", reaches: "", off: "", action: "", actionUrl: "", addsRule: "", caughtBy: "" },
+            {
+              way: RouteWay.OWN_HTTPS,
+              tunnel: "",
+              tunnelName: "",
+              reaches: "",
+              off: "",
+              action: "",
+              actionUrl: "",
+              addsRule: "",
+              caughtBy: "",
+            },
+            {
+              way: RouteWay.FRONT,
+              tunnel: "",
+              tunnelName: "",
+              reaches: "",
+              off: "",
+              action: "",
+              actionUrl: "",
+              addsRule: "",
+              caughtBy: "",
+            },
           ],
         };
       }

@@ -88,8 +88,10 @@ func newHetznerStand(t *testing.T, servers map[string]publish.Facts) *testStand 
 			return servers[id], nil
 		},
 		ProjectOf: func(context.Context, string) (string, error) { return "prj_1", nil },
-		Routes:    func(context.Context) (map[string]*resourcev1.Route, error) { return map[string]*resourcev1.Route{}, nil },
-		Now:       func() time.Time { return s.now },
+		Routes: func(context.Context) (map[string]*resourcev1.Route, error) {
+			return map[string]*resourcev1.Route{}, nil
+		},
+		Now: func() time.Time { return s.now },
 	}
 	return s
 }
@@ -294,7 +296,9 @@ func TestHetznerFleetRecordsTTLWithdrawAndLastRecordNeverRemoved(t *testing.T) {
 	// Two consecutive healthy looks publish both servers to Hetzner with 60 s TTL.
 	for range 2 {
 		s.now = s.now.Add(5 * time.Second)
-		keeper.Look(t.Context())
+		if err := keeper.Look(t.Context()); err != nil {
+			t.Fatalf("keeper.Look initial: %v", err)
+		}
 	}
 	rrsets := s.hz.RRSets("example.com")
 	if len(rrsets) != 1 || rrsets[0].TTL != 60 || len(rrsets[0].Records) != 2 {
@@ -305,7 +309,9 @@ func TestHetznerFleetRecordsTTLWithdrawAndLastRecordNeverRemoved(t *testing.T) {
 	healthy["srv_2"] = false
 	for range 3 {
 		s.now = s.now.Add(10 * time.Second)
-		keeper.Look(t.Context())
+		if err := keeper.Look(t.Context()); err != nil {
+			t.Fatalf("keeper.Look srv_2 down: %v", err)
+		}
 	}
 	rrsets = s.hz.RRSets("example.com")
 	if len(rrsets) != 1 || len(rrsets[0].Records) != 1 || rrsets[0].Records[0].Value != "203.0.113.10" {
@@ -316,7 +322,9 @@ func TestHetznerFleetRecordsTTLWithdrawAndLastRecordNeverRemoved(t *testing.T) {
 	healthy["srv_1"] = false
 	for range 5 {
 		s.now = s.now.Add(10 * time.Second)
-		keeper.Look(t.Context())
+		if err := keeper.Look(t.Context()); err != nil {
+			t.Fatalf("keeper.Look all down: %v", err)
+		}
 	}
 	rrsets = s.hz.RRSets("example.com")
 	if len(rrsets) != 1 || len(rrsets[0].Records) != 1 || rrsets[0].Records[0].Value != "203.0.113.10" {
@@ -329,7 +337,9 @@ func TestHetznerFleetRecordsTTLWithdrawAndLastRecordNeverRemoved(t *testing.T) {
 	s.now = s.now.Add(3 * time.Minute)
 	for range 2 {
 		s.now = s.now.Add(5 * time.Second)
-		keeper.Look(t.Context())
+		if err := keeper.Look(t.Context()); err != nil {
+			t.Fatalf("keeper.Look recovery: %v", err)
+		}
 	}
 	rrsets = s.hz.RRSets("example.com")
 	if len(rrsets) != 1 || rrsets[0].TTL != 60 || len(rrsets[0].Records) != 2 {

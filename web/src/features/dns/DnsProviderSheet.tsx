@@ -19,13 +19,7 @@ import { sentence } from "../../lib/errors";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useAllResources } from "../projects/useProjects";
-import {
-  CLOUDFLARE_TOKENS,
-  type DnsProviderKind,
-  freeProviderName,
-  HETZNER_TOKENS,
-  providerDisplayName,
-} from "./dns";
+import { CLOUDFLARE_TOKENS, type DnsProviderKind, freeProviderName, HETZNER_TOKENS, providerDisplayName } from "./dns";
 import "./Dns.css";
 
 /** How long typing pauses before a token is checked. */
@@ -90,11 +84,17 @@ export function DnsProviderSheet({
   const asked = useRef(0);
 
   const name = editing?.name ?? typedName ?? freeProviderName(providerKind, existing);
-  const canReuseCloudToken = isHetzner && (hetznerCloudConnected || Boolean(editing?.useCloudProject) || Boolean(initialUseCloudProject));
+  const canReuseCloudToken =
+    isHetzner && (hetznerCloudConnected || Boolean(editing?.useCloudProject) || Boolean(initialUseCloudProject));
   const effectiveUseCloudProject = isHetzner && useCloudProject;
   const checkable = mayCheck.allowed && (effectiveUseCloudProject || token !== "" || editing !== undefined);
   // No zone picked yet and none of several picked ask the same, so neither asks again.
-  const what = JSON.stringify([providerKind, effectiveUseCloudProject, effectiveUseCloudProject ? "" : token, picked ?? []]);
+  const what = JSON.stringify([
+    providerKind,
+    effectiveUseCloudProject,
+    effectiveUseCloudProject ? "" : token,
+    picked ?? [],
+  ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: it checks again whenever the token or the zones change, which `what` holds
   useEffect(() => {
     const mine = ++asked.current;

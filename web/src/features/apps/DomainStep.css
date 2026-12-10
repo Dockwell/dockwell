@@ -246,7 +246,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  padding-left: 14px;
+  margin: 0;
+  padding: 0 0 0 14px;
+  border: 0;
   font-size: 12px;
   line-height: 18px;
 }

@@ -1386,7 +1386,16 @@ describe("a fleet domain's traffic path", () => {
       },
       ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true, share: 1 }],
       routes: [{ path: "/", service: "web" }],
-      replicas: [{ service: "web", serverId: "srv_1", serverName: "hz-1", health: HealthState.HEALTHY, reachable: true, share: 1 }],
+      replicas: [
+        {
+          service: "web",
+          serverId: "srv_1",
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          reachable: true,
+          share: 1,
+        },
+      ],
     });
     renderWithApi(<TrafficPathSheet domain="fleet.example.com" onClose={() => {}} />, {
       domains: { getTrafficPath: () => ({ path: hzPath }) },

@@ -202,7 +202,9 @@ export function AddDomainSheet({
   const [testAddress, setTestAddress] = useState(false);
   const [settingAddress, setSettingAddress] = useState(false);
   const [updatedServer, setUpdatedServer] = useState<Server>();
-  const connectedZones = allProviders.flatMap((p) => p.zones.map((zone) => ({ zone, provider: p.name })));
+  const connectedZones = allProviders.flatMap((p) =>
+    p.zones.map((zone) => ({ zone, provider: p.name, providerKind: p.provider || "cloudflare" })),
+  );
   const [domain, setDomain] = useState(start?.domain ?? named ?? "");
   const [zonePicked, setZonePicked] = useState<string>();
   const whole = nameIn(domain, "");

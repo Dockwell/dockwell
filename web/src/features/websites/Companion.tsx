@@ -463,7 +463,14 @@ function DomainSheet({
   const [providerPicked, setProviderPicked] = useState<{ zone: string; name: string }>({ zone: "", name: "" });
   const pickedProvider = providerPicked.zone === activeZone ? providerPicked.name : "";
   const zoneInfo = allZones.find((z) => z.zone === activeZone);
-  const cf = useCloudflareCheck(server?.id ?? "", typed, site.id, connected, pickedProvider, zoneInfo?.providerKind ?? "");
+  const cf = useCloudflareCheck(
+    server?.id ?? "",
+    typed,
+    site.id,
+    connected,
+    pickedProvider,
+    zoneInfo?.providerKind ?? "",
+  );
   const outsideProject = cf.check?.state === CloudflareName.OUTSIDE_PROJECT;
   const ambiguousProvider = cf.check?.state === CloudflareName.AMBIGUOUS_PROVIDER;
   const provider = providers.find((p) => p.name === cf.check?.provider && p.provider !== "");

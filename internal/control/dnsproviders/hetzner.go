@@ -612,7 +612,7 @@ func formatHetznerTXT(s string) string {
 		return strconv.Quote(s)
 	}
 	var parts []string
-	for len(s) > 0 {
+	for s != "" {
 		n := min(len(s), chunk)
 		parts = append(parts, strconv.Quote(s[:n]))
 		s = s[n:]
@@ -628,9 +628,9 @@ func parseHetznerTXT(raw string) string {
 	}
 	var b strings.Builder
 	rest := trimmed
-	for len(rest) > 0 {
+	for rest != "" {
 		rest = strings.TrimLeft(rest, " \t")
-		if len(rest) == 0 {
+		if rest == "" {
 			break
 		}
 		if rest[0] != '"' {

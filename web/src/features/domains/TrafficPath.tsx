@@ -481,7 +481,13 @@ function Entry({ path }: { path: Path }) {
   return (
     <>
       <p className="traffic-step-sub">
-        {entry.proxied ? <Trans>Cloudflare, proxied</Trans> : <Trans>{providerName}, zone {entry.zone}</Trans>}
+        {entry.proxied ? (
+          <Trans>Cloudflare, proxied</Trans>
+        ) : (
+          <Trans>
+            {providerName}, zone {entry.zone}
+          </Trans>
+        )}
       </p>
       <ul className="traffic-list">
         {entry.records.map((r) => (

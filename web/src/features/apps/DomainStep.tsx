@@ -184,13 +184,13 @@ function RecordState({
             {t`More than one DNS provider holds ${check.zone} (${names}). Pick which to use`}
           </StateLine>
           {onPickProvider ? (
-            <div className="domain-step-provider-picks" role="group" aria-label={t`DNS provider`}>
+            <fieldset className="domain-step-provider-picks" aria-label={t`DNS provider`}>
               {check.providers.map((p) => (
                 <Act key={p.name} onClick={() => onPickProvider(p.name)}>
                   {t`Use ${providerCardName(p.provider)} (${p.name})`}
                 </Act>
               ))}
-            </div>
+            </fieldset>
           ) : null}
         </div>
       );
@@ -282,7 +282,9 @@ function RecordState({
       const at = check.checksAgain ? formatClock(timestampDate(check.checksAgain), i18n.locale) : "";
       return (
         <StateLine status="unknown">
-          {at ? t`${providerName} asked Dockwell to wait. It checks again at ${at}` : t`${providerName} asked Dockwell to wait`}
+          {at
+            ? t`${providerName} asked Dockwell to wait. It checks again at ${at}`
+            : t`${providerName} asked Dockwell to wait`}
         </StateLine>
       );
     }

@@ -137,20 +137,29 @@ func readFor[T any](p *Publisher, t *target, key string, read func() (T, error))
 	return v.(T), nil //nolint:forcetypeassert // only read puts a value under key
 }
 
+type zoneChoice struct {
+	provider string
+	kind     string
+	zone     string
+	outside  bool
+	choices  []*dockwellv1.DnsProviderChoice
+}
+
 // providerFor finds the most specific connected zone that covers name.
 // When askedProvider is set, only that provider is considered.
 // Otherwise, when two or more providers hold that same most-specific zone
 // (preferring those serving project), choices lists all of them so the caller
 // can ask the user which provider to use (ADR 0136).
-func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvider string) (provider, providerKind, zone string, outside bool, choices []*dockwellv1.DnsProviderChoice, err error) {
+func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvider string) (zoneChoice, error) {
 	all, err := p.Providers.All(ctx)
 	if err != nil {
-		return "", "", "", false, nil, err
+		return zoneChoice{}, err
 	}
 	type match struct {
 		name, kind, zone string
 		outside          bool
 	}
+	var zone string
 	var best []match
 	for _, saved := range all {
 		if askedProvider != "" && saved.Name != askedProvider {
@@ -172,7 +181,7 @@ func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvide
 		}
 	}
 	if len(best) == 0 {
-		return "", "", "", false, nil, nil
+		return zoneChoice{}, nil
 	}
 	// If any provider holding the most-specific zone serves the project, rank
 	// those ahead of providers outside the project.
@@ -186,13 +195,13 @@ func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvide
 		best = serving
 	}
 	if len(best) > 1 && !best[0].outside {
-		choices = make([]*dockwellv1.DnsProviderChoice, 0, len(best))
+		choices := make([]*dockwellv1.DnsProviderChoice, 0, len(best))
 		for _, m := range best {
 			choices = append(choices, &dockwellv1.DnsProviderChoice{Name: m.name, Provider: m.kind})
 		}
-		return "", "", zone, false, choices, nil
+		return zoneChoice{zone: zone, choices: choices}, nil
 	}
-	return best[0].name, best[0].kind, best[0].zone, best[0].outside, nil, nil
+	return zoneChoice{provider: best[0].name, kind: best[0].kind, zone: best[0].zone, outside: best[0].outside}, nil
 }
 
 // Check says what a connected DNS zone (and for Cloudflare, the server's tunnels)
@@ -205,10 +214,11 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 	if a.Project == "" && !a.Admin {
 		return nil, nil
 	}
-	provider, kind, zone, outside, choices, err := p.providerFor(ctx, a.Project, name, a.Provider)
+	picked, err := p.providerFor(ctx, a.Project, name, a.Provider)
 	if err != nil {
 		return nil, err
 	}
+	provider, kind, zone, outside, choices := picked.provider, picked.kind, picked.zone, picked.outside, picked.choices
 	if len(choices) > 1 {
 		return &dockwellv1.CloudflareCheck{
 			Zone:      zone,

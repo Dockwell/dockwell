@@ -77,7 +77,9 @@ export const flow: Flow = {
 
     step("Hetzner DNS: remove Hetzner DNS cleanly");
     await page.goto(`${origin}/settings/integrations`);
-    const cardAgain = page.getByRole("region", { name: "DNS and proxies" }).getByRole("article", { name: "Hetzner DNS" });
+    const cardAgain = page
+      .getByRole("region", { name: "DNS and proxies" })
+      .getByRole("article", { name: "Hetzner DNS" });
     await cardAgain.getByRole("button", { name: "Manage" }).click();
     const manageSheet = page.getByRole("dialog", { name: "DNS provider hetzner" });
     await manageSheet.getByRole("button", { name: "Remove" }).click();
