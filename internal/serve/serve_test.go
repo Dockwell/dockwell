@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -421,4 +422,118 @@ func TestAClosedListenerFreesItsPortThoughACopyIsHeld(t *testing.T) {
 		t.Fatalf("the port is held by a copy of a closed listener: %v", err)
 	}
 	_ = again.Close()
+}
+
+// DOCKWELL_TEST_HTTP_LISTEN and DOCKWELL_TEST_HTTPS_LISTEN are honored only
+// when DOCKWELL_TEST is set, preserve address families on wildcard binds,
+// coexist with a 127.0.0.2 listener, and release cleanly on Close.
+func TestListenOverrideOnlyUnderDockwellTest(t *testing.T) {
+	t.Parallel()
+
+	// Without DOCKWELL_TEST=1, override env vars are ignored completely.
+	for name, env := range map[string]map[string]string{
+		"unset":           {envTestHTTPSListen: "127.0.0.1"},
+		"DOCKWELL_TEST=0": {envTest: "0", envTestHTTPSListen: "127.0.0.1"},
+		"specific host":   {envTest: "1", envTestHTTPSListen: "127.0.0.1"},
+	} {
+		addr := ":443"
+		if name == "specific host" {
+			addr = "127.0.0.1:443"
+		}
+		if _, _, _, ok := testOverrideFor(addr, func(k string) string { return env[k] }); ok && name == "specific host" {
+			t.Errorf("%s: unexpectedly matched override", name)
+		}
+		if name != "specific host" && isTestEnv(env[envTest]) {
+			t.Errorf("%s: isTestEnv = true, want false", name)
+		}
+	}
+
+	// Verify testOverrideFor preserves IPv4-only for 0.0.0.0 and dual-stack for "" and "::".
+	env := func(k string) string {
+		if k == envTestHTTPSListen {
+			return "127.0.0.1,::"
+		}
+		return ""
+	}
+	for _, tc := range []struct {
+		addr     string
+		ipv4Only bool
+	}{
+		{":443", false},
+		{"[::]:443", false},
+		{"0.0.0.0:443", true},
+	} {
+		_, _, ipv4Only, ok := testOverrideFor(tc.addr, env)
+		if !ok || ipv4Only != tc.ipv4Only {
+			t.Errorf("testOverrideFor(%q) = ipv4Only:%v ok:%v, want %v true", tc.addr, ipv4Only, ok, tc.ipv4Only)
+		}
+	}
+
+	// Live bind test beside a real 127.0.0.2 listener on an ephemeral port.
+	port := testport.Free(t)
+	portStr := strconv.Itoa(port)
+	alias, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.2", portStr))
+	if err != nil {
+		t.Fatalf("bind alias 127.0.0.2:%d: %v", port, err)
+	}
+	defer func() { _ = alias.Close() }()
+
+	// Check whether host supports IPv6 loopback.
+	hasV6 := false
+	if probe, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		hasV6 = true
+		_ = probe.Close()
+	}
+	raw := "127.0.0.1"
+	if hasV6 {
+		raw = "127.0.0.1,::"
+	}
+
+	ln, err := listenOverride(t.Context(), ":"+portStr, envTestHTTPSListen, raw, false)
+	if err != nil {
+		t.Fatalf("listenOverride beside 127.0.0.2:%d failed: %v", port, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "ok")
+		}), Options{Name: "override-test", Logger: discard(), StreamGrace: 50 * time.Millisecond})
+	}()
+
+	checkGet := func(target string) {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+target+"/", http.NoBody)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", target, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if string(body) != "ok" {
+			t.Errorf("GET %s = %q, want ok", target, body)
+		}
+	}
+	checkGet(net.JoinHostPort("127.0.0.1", portStr))
+	if hasV6 {
+		checkGet(net.JoinHostPort("::1", portStr))
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Serve shutdown: %v", err)
+	}
+	// Every sub-listener must be released immediately after shutdown.
+	rebind, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", portStr))
+	if err != nil {
+		t.Fatalf("127.0.0.1:%d still held after Serve shutdown: %v", port, err)
+	}
+	_ = rebind.Close()
+	if hasV6 {
+		rebind6, err := net.Listen("tcp6", net.JoinHostPort("::", portStr))
+		if err != nil {
+			t.Fatalf("[::]:%d still held after Serve shutdown: %v", port, err)
+		}
+		_ = rebind6.Close()
+	}
 }

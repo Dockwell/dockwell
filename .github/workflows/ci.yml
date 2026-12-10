@@ -791,6 +791,8 @@ jobs:
       E2E_UBUNTU_MIRROR: http://azure.archive.ubuntu.com/ubuntu/
       E2E_PANEL: "1"
       E2E_ROOT: "1"
+      # Exercise the 127.0.0.2:443 loopback-alias path deliberately on every run (#1150).
+      E2E_ALIAS_PROXY: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The steps after this one run only when this change needs this job,

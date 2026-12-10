@@ -97,6 +97,12 @@ const (
 	// the agent reads what each container uses from under DOCKWELL_TEST, and only
 	// then; without it, a test reads none (#797).
 	envTestCgroup = "DOCKWELL_TEST_CGROUP"
+	// envTestHTTPListen and envTestHTTPSListen name comma-separated host IPs for
+	// the ingress and panel to bind on ports 80 and 443 instead of the wildcard,
+	// under DOCKWELL_TEST, and only then. Used by CI runners that hold a loopback
+	// alias such as 127.0.0.2:443 (#1150).
+	envTestHTTPListen  = "DOCKWELL_TEST_HTTP_LISTEN"
+	envTestHTTPSListen = "DOCKWELL_TEST_HTTPS_LISTEN"
 )
 
 // IO carries the streams and environment a command runs with, so tests can

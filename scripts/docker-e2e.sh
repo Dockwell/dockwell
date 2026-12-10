@@ -96,6 +96,9 @@ shell=$(mktemp)
 real_dir=$(mktemp -d)
 
 load_pid=""
+alias_proxy_pid=""
+test_http_listen=""
+test_https_listen=""
 rollout_dir=$(mktemp -d)
 pebble_dir=$(mktemp -d)
 tools=${E2E_INGRESS_TOOLS:-$(mktemp -d)}
@@ -117,9 +120,12 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
   -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout "$pebble_dir/key.pem" -out "$DOCKWELL_ACME_ROOTS" 2>/dev/null
 
 start_dockwell() {
+  local extra_env=()
+  [[ -z "$test_http_listen" ]] || extra_env+=(DOCKWELL_TEST_HTTP_LISTEN="$test_http_listen")
+  [[ -z "$test_https_listen" ]] || extra_env+=(DOCKWELL_TEST_HTTPS_LISTEN="$test_https_listen")
   # SSL_CERT_FILE is for the panel's own certificates alone, as they come through
   # Go's default roots. sudo keeps none of these unless it is told.
-  "${as_dockwell[@]}" env DOCKWELL_TEST=1 DOCKWELL_CATALOG_DIR="$catalog_dir" SSL_CERT_FILE="$DOCKWELL_ACME_ROOTS" DOCKWELL_ACME_DIRECTORY_URL="$DOCKWELL_ACME_DIRECTORY_URL" DOCKWELL_ACME_ROOTS="$DOCKWELL_ACME_ROOTS" \
+  "${as_dockwell[@]}" env DOCKWELL_TEST=1 DOCKWELL_CATALOG_DIR="$catalog_dir" SSL_CERT_FILE="$DOCKWELL_ACME_ROOTS" DOCKWELL_ACME_DIRECTORY_URL="$DOCKWELL_ACME_DIRECTORY_URL" DOCKWELL_ACME_ROOTS="$DOCKWELL_ACME_ROOTS" "${extra_env[@]}" \
     "$bin" run --listen "$addr" --agent-listen 127.0.0.1:0 --data-dir "$data" --log-format json "$@" >>"$log" 2>&1 &
   pid=$!
 }
@@ -174,6 +180,10 @@ cleanup() {
   docker network rm dockwell-build >/dev/null 2>&1 || true
   docker volume rm dockwell-railpack >/dev/null 2>&1 || true
   [[ -z "$load_pid" ]] || kill "$load_pid" 2>/dev/null || true
+  if [[ -n "$alias_proxy_pid" ]]; then
+    priv kill "$alias_proxy_pid" 2>/dev/null || true
+    alias_proxy_pid=""
+  fi
   priv kill "$pid" 2>/dev/null || true
   for p in "${pebble_pids[@]:-}"; do
     [[ -z "$p" ]] || kill "$p" 2>/dev/null || true
@@ -200,7 +210,8 @@ ingress_state() {
   echo "--- addresses" >&2
   priv cat "$data/ingress/addresses.json" >&2 2>/dev/null || true
   echo "--- who is on ports 80 and 443" >&2
-  priv ss -ltnup 'sport = :80 or sport = :443' >&2 2>/dev/null || true
+  priv ss -H -ltnp '( sport = :80 or sport = :443 )' >&2 2>/dev/null || true
+  priv ss -H -aunp 'sport = :443' >&2 2>/dev/null || true
   echo "--- domains, as the API has them" >&2
   dw domains list --json >&2 2>/dev/null || true
   echo "--- Pebble" >&2
@@ -440,16 +451,221 @@ service_container() {
 # named_container is service_container in the default environment's project.
 named_container() { service_container "$project" "$1"; }
 
-# The ingress's part needs ports 80 and 443 on every address, as Caddy binds
-# them. Say so now rather than after the steps before it: some CI hosts run
-# their own proxy on one of them (#1150), and a run there is better rerun at
-# once than twenty minutes in.
-held=$(ss -H -ltnp "( sport = :80 or sport = :443 )" 2>/dev/null || true)
-if [[ -n "$held" ]]; then
-  echo "docker-e2e: something on this machine already holds port 80 or 443, so the ingress's part can't run. Stop it and run this again; in CI, run the job again, which takes another host. Held by:" >&2
-  echo "$held" >&2
-  exit 1
-fi
+# is_loopback_alias_addr returns 0 when local_addr_port's host is a non-primary
+# IPv4 loopback alias (127.0.0.0/8 other than 127.0.0.1), whether native or
+# IPv4-mapped IPv6 (dotted or hex form, with or without brackets or %iface).
+is_loopback_alias_addr() {
+  local addr_port="$1" host hi lo a b c d
+  host="${addr_port%:*}"
+  host="${host#[}"
+  host="${host%]}"
+  host="${host%%%*}"
+  host="${host,,}"
+  if [[ "$host" =~ ^(::ffff:|0:0:0:0:0:ffff:)([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+    host="${BASH_REMATCH[2]}"
+  elif [[ "$host" =~ ^(::ffff:|0:0:0:0:0:ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$ ]]; then
+    hi=$((16#${BASH_REMATCH[2]}))
+    lo=$((16#${BASH_REMATCH[3]}))
+    a=$((hi >> 8))
+    b=$((hi & 255))
+    c=$((lo >> 8))
+    d=$((lo & 255))
+    host="$a.$b.$c.$d"
+  fi
+  if [[ "$host" =~ ^127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+    if ((10#${BASH_REMATCH[1]} <= 255 && 10#${BASH_REMATCH[2]} <= 255 && 10#${BASH_REMATCH[3]} <= 255)) && [[ "$host" != "127.0.0.1" ]]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# read_ingress_sockets prints listening TCP sockets on 80/443 and all UDP
+# sockets (unconnected and connected) bound to local port 443. Fails clearly if
+# ss itself fails (M3, H6).
+read_ingress_sockets() {
+  local tcp_out udp_out
+  if ! tcp_out=$(priv ss -H -ltnp '( sport = :80 or sport = :443 )'); then
+    fail "ss failed while inspecting TCP ports 80 and 443"
+  fi
+  if ! udp_out=$(priv ss -H -aunp 'sport = :443'); then
+    fail "ss failed while inspecting UDP port 443"
+  fi
+  if [[ -n "$tcp_out" ]]; then
+    awk '{ print "tcp " $0 }' <<<"$tcp_out"
+  fi
+  if [[ -n "$udp_out" ]]; then
+    awk '{ print "udp " $0 }' <<<"$udp_out"
+  fi
+}
+
+# e2e_listen_hosts lists the addresses the e2e actually reaches when a loopback
+# alias holds port 80 or 443: 127.0.0.1, :: if the host has IPv6, and any
+# non-loopback non-link-local IPv4 addresses on host interfaces (such as docker0).
+e2e_listen_hosts() {
+  local hosts=("127.0.0.1") addr
+  if ip -6 -o addr show scope host 2>/dev/null | grep -q '::1/'; then
+    hosts+=("::")
+  fi
+  while read -r addr; do
+    [[ -n "$addr" ]] || continue
+    case "$addr" in
+      127.* | 169.254.*) continue ;;
+    esac
+    hosts+=("$addr")
+  done < <(ip -4 -o addr show 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }' | awk '!seen[$0]++')
+  local IFS=,
+  printf '%s' "${hosts[*]}"
+}
+
+# configure_ingress_listen_override inspects TCP 80/443 and UDP 443 (including
+# connected UDP sockets). Any non-alias holder fails fast (#1151, M3). When
+# every holder is a non-primary loopback alias, it enables the test-only listen
+# override (DOCKWELL_TEST_HTTP_LISTEN / DOCKWELL_TEST_HTTPS_LISTEN) for the
+# affected port(s), logs that it did so, and restarts Dockwell if its override
+# changed.
+configure_ingress_listen_override() {
+  local phase="$1" sockets line local_addr port
+  local blocking=() alias_lines=() alias_80="" alias_443=""
+  sockets=$(read_ingress_sockets)
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    local_addr=$(awk '{ print $5 }' <<<"$line")
+    port="${local_addr##*:}"
+    if is_loopback_alias_addr "$local_addr"; then
+      alias_lines+=("$line")
+      if [[ "$port" == 80 ]]; then
+        alias_80=1
+      elif [[ "$port" == 443 ]]; then
+        alias_443=1
+      fi
+    else
+      blocking+=("$line")
+    fi
+  done <<<"$sockets"
+
+  if ((${#blocking[@]} > 0)); then
+    echo "docker-e2e ($phase): something on this machine already holds port 80 or 443 (TCP or UDP 443), so the ingress's part can't run. Stop it and run this again; in CI, run the job again, which takes another host. Held by:" >&2
+    printf '%s\n' "${blocking[@]}" >&2
+    exit 1
+  fi
+
+  local want_http="" want_https="" listen_hosts=""
+  if [[ -n "$alias_80" || -n "$alias_443" ]]; then
+    listen_hosts=$(e2e_listen_hosts)
+    [[ -z "$alias_80" ]] || want_http="$listen_hosts"
+    [[ -z "$alias_443" ]] || want_https="$listen_hosts"
+    echo "docker-e2e ($phase): loopback-alias holder(s) on 80/443 detected; enabling test-only listen override (HTTP=${want_http:-wildcard}, HTTPS=${want_https:-wildcard}):" >&2
+    printf '  %s\n' "${alias_lines[@]}" >&2
+  fi
+
+  if [[ "$want_http" != "$test_http_listen" || "$want_https" != "$test_https_listen" ]]; then
+    test_http_listen="$want_http"
+    test_https_listen="$want_https"
+    stop_dockwell
+    start_dockwell
+    wait_for_dockwell
+  fi
+}
+
+listening_tcp() {
+  local out line local_addr
+  if ! out=$(priv ss -H -ltn "sport = :$1"); then
+    fail "ss failed while checking TCP port $1"
+  fi
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    local_addr=$(awk '{ print $4 }' <<<"$line")
+    is_loopback_alias_addr "$local_addr" || return 0
+  done <<<"$out"
+  return 1
+}
+
+listening_udp() {
+  local out line local_addr
+  if ! out=$(priv ss -H -aun "sport = :$1"); then
+    fail "ss failed while checking UDP port $1"
+  fi
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    local_addr=$(awk '{ print $4 }' <<<"$line")
+    is_loopback_alias_addr "$local_addr" || return 0
+  done <<<"$out"
+  return 1
+}
+
+# start_alias_proxy ensures a listener is bound to 127.0.0.2:443 before the
+# ingress steps run (E2E_ALIAS_PROXY=1 in CI), reusing any existing runner proxy
+# on 127.0.0.2:443 or starting a temporary test-owned listener removed after.
+start_alias_proxy() {
+  local out
+  if ! out=$(priv ss -H -ltn 'sport = :443'); then
+    fail "ss failed while checking 127.0.0.2:443 before starting alias listener"
+  fi
+  if awk '{ print $4 }' <<<"$out" | grep -Eq '^(127\.0\.0\.2|\[?::ffff:127\.0\.0\.2\]?|\[?::ffff:7f00:0*2\]?)(%[^:]*)?:443$'; then
+    echo "docker-e2e: 127.0.0.2:443 is already held on this host; reusing it for the loopback-alias check" >&2
+    return 0
+  fi
+  cat >"$rollout_dir/alias-proxy.go" <<'GO'
+package main
+
+import (
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+func main() {
+	ln, err := net.Listen("tcp4", "127.0.0.2:443")
+	if err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	defer ln.Close()
+	if err := os.WriteFile(os.Args[1], []byte("ready\n"), 0o644); err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	<-sig
+}
+GO
+  (cd "$rollout_dir" && CGO_ENABLED=0 go build -o "$rollout_dir/alias-proxy" "$rollout_dir/alias-proxy.go") || fail "can't build temporary 127.0.0.2:443 alias listener"
+  local ready="$rollout_dir/alias-proxy.ready"
+  rm -f "$ready"
+  "${as_dockwell[@]}" "$rollout_dir/alias-proxy" "$ready" >"$rollout_dir/alias-proxy.log" 2>&1 &
+  alias_proxy_pid=$!
+  for _ in $(seq 50); do
+    [[ -f "$ready" ]] && break
+    sleep 0.1
+  done
+  [[ -f "$ready" ]] || fail "temporary 127.0.0.2:443 alias listener didn't bind: $(cat "$rollout_dir/alias-proxy.log" 2>/dev/null)"
+  echo "docker-e2e: started deliberate 127.0.0.2:443 alias listener (pid $alias_proxy_pid) for loopback-alias coverage (#1150)" >&2
+}
+
+stop_alias_proxy() {
+  [[ -n "$alias_proxy_pid" ]] || return 0
+  priv kill "$alias_proxy_pid" 2>/dev/null || true
+  wait "$alias_proxy_pid" 2>/dev/null || true
+  alias_proxy_pid=""
+  echo "docker-e2e: stopped temporary 127.0.0.2:443 alias listener" >&2
+}
+
+# The ingress's part needs ports 80 and 443 (TCP and UDP 443). Fail fast if a
+# real holder is present (#1151, M3); if only loopback aliases hold them (such
+# as a CI runner's proxy on 127.0.0.2:443), enable the test-only listen override.
+configure_ingress_listen_override "start-up"
 
 step "Package updates read with each distribution's own tool: apt on Ubuntu and Debian, dnf on AlmaLinux, apk on Alpine"
 # The agent's reader, built on its own, runs as root in a container of each, and
@@ -1846,10 +2062,10 @@ for _ in $(seq 100); do
 done
 curl -fsS --cacert "$pebble_dir/cert.pem" https://localhost:14000/dir >/dev/null || fail "Pebble didn't answer within 10 s"
 
-listening() { [[ -n "$(ss -H -ltn "sport = :$1")" ]]; }
-if listening 80 || listening 443; then
-  fail "something on this machine already holds port 80 or 443, so the ingress's part can't run. Stop it, and run this again"
+if [[ -n "${E2E_ALIAS_PROXY:-}" ]]; then
+  start_alias_proxy
 fi
+configure_ingress_listen_override "ingress"
 
 dw services create web --app-image nginx:1.27-alpine --app-env GREETING=hello --yes || fail "services create web failed"
 web=$(docker ps --filter label=com.docker.compose.service=web --format '{{.Names}}') || fail "docker ps failed"
@@ -1927,9 +2143,9 @@ for _ in $(seq 100); do
 done
 says true docker inspect --format '{{.State.Running}}' dockwell-ingress-keep 2>/dev/null || fail "nothing keeps the ingress network from being pruned: $(docker logs dockwell-ingress-keep 2>&1)"
 for p in 80 443; do
-  listening "$p" || fail "nothing listens on port $p"
+  listening_tcp "$p" || fail "nothing listens on port $p"
 done
-[[ -n "$(ss -H -lun 'sport = :443')" ]] || fail "nothing listens on UDP 443, for HTTP/3"
+listening_udp 443 || fail "nothing listens on UDP 443, for HTTP/3"
 curl -fsS --max-time 2 http://127.0.0.1:2019/config/ >/dev/null 2>&1 && fail "Caddy's admin API answers on TCP"
 priv test -S "$data/ingress/run/admin.sock" || fail "there's no admin socket at $data/ingress/run/admin.sock"
 
@@ -2603,9 +2819,9 @@ made=$(dw routes create behind --domain "$behind" --service web --port 80 --tls 
 [[ "$made" == *"unencrypted"* ]] || fail "the plan doesn't say traffic reaches this server unencrypted: $made"
 [[ "$made" == *"takes ports 80/tcp."* ]] || fail "the plan doesn't say Caddy takes port 80 alone: $made"
 [[ "$made" == *"answers only what runs on"* ]] || fail "the plan doesn't say who it answers: $made"
-listening 80 || fail "nothing listens on port 80 for a route that takes no certificate"
-if listening 443; then fail "something listens on port 443 with no route needing it"; fi
-[[ -z "$(ss -H -lun 'sport = :443')" ]] || fail "something listens on UDP 443 with no route needing it"
+listening_tcp 80 || fail "nothing listens on port 80 for a route that takes no certificate"
+if listening_tcp 443; then fail "something listens on port 443 with no route needing it"; fi
+if listening_udp 443; then fail "something listens on UDP 443 with no route needing it"; fi
 plain_http() { curl -sS --max-time 10 --resolve "$behind:80:127.0.0.1" "$@" "http://$behind/"; }
 answer=$(plain_http -o /dev/null -w '%{http_code} %{redirect_url}') || fail "http://$behind/ didn't answer"
 [[ "$answer" == "200 " ]] || fail "http://$behind/ answers $answer, want it served, as a redirect would loop behind a tunnel"
@@ -3364,6 +3580,7 @@ if [[ -n "${E2E_PANEL:-}" ]]; then
 else
   echo "E2E_PANEL isn't set, so moving the panel's domain behind Caddy wasn't checked on real Docker. CI sets it"
 fi
+stop_alias_proxy
 
 step "Ingress: a token can't take a domain another environment held"
 dw environments create staging --yes || fail "environments create staging failed"
