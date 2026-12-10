@@ -195,6 +195,22 @@ describe("the plan sheet", () => {
     );
   });
 
+  it("says a new PostgreSQL's reader whose agent is too old to check it starts unchecked (the check's C4)", async () => {
+    const planned = webPlanned();
+    if (!planned.plan) throw new Error("webPlanned has no plan");
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "link_unchecked_agent",
+        names: ["app", "vps-2", "db", "srv_vps"],
+        message: "The agent on vps-2 is too old to check whether app reaches db",
+      }),
+    ];
+    renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
+    const sheet = await screen.findByRole("dialog", { name: /plan/i });
+    await within(sheet).findByText("vps-2's agent is too old to check whether app reaches db");
+    expect(sheet).toHaveTextContent("app starts there without waiting for its name.");
+  });
+
   it("says what moving a link's ends together, apart or off a compromised server does (the review's H2, M5, L6)", async () => {
     const planned = webPlanned();
     if (!planned.plan) throw new Error("webPlanned has no plan");

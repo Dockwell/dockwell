@@ -16735,6 +16735,9 @@ msgstr "环境的私有网络能为连接 {link} 提供 DNS 解析后，{app} �
 msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
 msgstr "等私有网络在两端都打通其连接 {links} 的路径后，{app} 才在 {on} 上启动"
 
+msgid "{app} starts there without waiting for its name."
+msgstr "{app} 在那里启动时不等待它的名称可用。"
+
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app} 的数据留在 {before} 中；{after} 从空库开始"
 
@@ -17084,6 +17087,9 @@ msgstr "{server} 可能保存过 {database} 的管理员密码"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} 不会提供 {where}"
+
+msgid "{server}'s agent is too old to check whether {app} reaches {database}"
+msgstr "{server} 的代理版本过旧，无法检查 {app} 能否连到 {database}"
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} 在它运行的每台服务器上都有自己的集群地址。"

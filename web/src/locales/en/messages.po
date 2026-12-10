@@ -16740,6 +16740,9 @@ msgstr "{app} starts on {on} once DNS answers for its link {link} on the environ
 msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
 msgstr "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
 
+msgid "{app} starts there without waiting for its name."
+msgstr "{app} starts there without waiting for its name."
+
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app}'s data stays in {before}; {after} starts empty"
 
@@ -17089,6 +17092,9 @@ msgstr "{server} may have held the administrator password for {database}"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
+
+msgid "{server}'s agent is too old to check whether {app} reaches {database}"
+msgstr "{server}'s agent is too old to check whether {app} reaches {database}"
 
 msgid "{service} gets its own fleet address on each server it runs on."
 msgstr "{service} gets its own fleet address on each server it runs on."

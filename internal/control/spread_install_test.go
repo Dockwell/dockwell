@@ -158,3 +158,55 @@ func TestANewDatabaseBesideASpreadAppRunsOnOneServer(t *testing.T) {
 		}
 	})
 }
+
+// A new PostgreSQL beside an app on several servers, where the agent of a server
+// away from it is too old to check readers within an environment: the reader
+// there starts without waiting for its name, as before ADR 0134's checks, and the
+// plan says so with its way to update the agent. MariaDB, whose readers within an
+// environment are checked, is refused there (the check's C4). On SQLite and
+// Postgres.
+func TestANewPostgreSQLBesideASpreadAppGoesAheadWithAnOldReader(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		dir := t.TempDir()
+		useCatalogDir(t, dir)
+		if err := os.WriteFile(filepath.Join(dir, "blog.yaml"), []byte(blogEntry), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "wordpress.yaml"), []byte(wordpressWithNeeds(t, 5, "")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Neither agent checks its readers within an environment.
+		x := newAcrossServersHello(t, backend, false, nil)
+		cat := catalogClient(x.b)
+		both := []string{x.webID, x.vpsID}
+		planned := installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{
+			Id: "blog", Project: "blog-old-reader", Servers: both, NeedServers: map[string]string{"db": x.webID},
+		})
+		want := "The agent on vps-2 is too old to check whether app reaches db, so app starts there without waiting for db's name. Update the agent on vps-2"
+		if got := notesOf(planned, "link_unchecked_agent"); len(got) != 1 || got[0] != want {
+			t.Fatalf("the plan says %q", got)
+		}
+		for _, n := range planned.GetPlan().GetNotes() {
+			if n.GetReason() == "link_unchecked_agent" && !slices.Equal(n.GetNames(), []string{"app", "vps-2", "db", x.vpsID}) {
+				t.Errorf("the note names %v", n.GetNames())
+			}
+		}
+		for _, sp := range planned.GetPlan().GetServers() {
+			for _, st := range sp.GetSteps() {
+				if len(st.GetPortPaths()) > 0 {
+					t.Errorf("%s waits on %v on %s", st.GetResource().GetName(), st.GetPortPaths(), sp.GetServerId())
+				}
+			}
+		}
+		if got := notesOf(planned, "environment_link_wait"); len(got) != 0 {
+			t.Errorf("the plan says a reader waits: %q", got)
+		}
+		_, err := cat.InstallCatalogEntry(t.Context(), connect.NewRequest(&dockwellv1.InstallCatalogEntryRequest{
+			Id: "wordpress", Project: "wordpress-old-reader", Servers: both, NeedServers: map[string]string{"db": x.webID},
+		}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "the agent on vps-2 can't check whether") {
+			t.Fatalf("WordPress with a new MariaDB and an old reader on vps-2: %v", err)
+		}
+	})
+}

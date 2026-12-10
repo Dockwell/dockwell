@@ -1942,6 +1942,26 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`${name}, which every server answers. ${app} restarts with it.`,
         };
       }
+      // A new PostgreSQL's reader whose agent is too old to check it starts without waiting for its name, as
+      // before ADR 0134's checks; the fix is upgrading the agent, one step away (the check's C4).
+      case "link_unchecked_agent": {
+        const [app = "", server = "", database = "", id = ""] = note.names;
+        if (!server) break;
+        const update = id && mayUpdateAgents && agentBehind(id);
+        return {
+          key,
+          amber: true,
+          server,
+          title: t`${server}'s agent is too old to check whether ${app} reaches ${database}`,
+          detail: update ? (
+            <>
+              {t`${app} starts there without waiting for its name.`} <UpgradeAgentTextLink serverId={id} />
+            </>
+          ) : (
+            t`${app} starts there without waiting for its name.`
+          ),
+        };
+      }
       case "link_cut": {
         const [server = "", apps = "", database = "", end = "", databaseId = "", appId = ""] = note.names;
         // Its ways out, one step away: the database's page, where Move is, and the app's, where its need's
