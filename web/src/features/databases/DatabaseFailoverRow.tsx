@@ -7,11 +7,12 @@ import { Advanced, Button, Sheet, StatusBadge, type StatusBadgeProps, TextField 
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
-import { reasonOf } from "../../lib/errors";
+import { reasonOf, sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
+import { useFailoverCountdownSeconds } from "./DatabaseFailoverBanner";
 
 const MIN_WAIT_SECONDS = 45;
 const MAX_WAIT_SECONDS = 600;
@@ -24,12 +25,14 @@ export function DatabaseFailoverRow({
   refresh,
   onAddReplica,
   onPromoteStandby,
+  onRebuild,
 }: {
   db: Database;
   failover: DatabaseFailoverStatus | undefined;
   refresh: () => void;
   onAddReplica?: () => void;
   onPromoteStandby?: () => void;
+  onRebuild?: (serverId: string, serverName: string) => void;
 }) {
   const { t } = useLingui();
   const sheet = useChangeSheet();
@@ -37,6 +40,8 @@ export function DatabaseFailoverRow({
   const may = useMay();
   const where = { environment: db.resource?.scope ?? "" };
   const configure = may(DatabaseService.method.configureDatabaseFailover, where);
+  const cancelPerm = may(DatabaseService.method.cancelDatabaseFailover, where);
+  const rebuildPerm = may(DatabaseService.method.rebuildDatabaseReplica, where);
   const client = createClient(DatabaseService, transport);
 
   const [configOpen, setConfigOpen] = useState(false);
@@ -45,6 +50,9 @@ export function DatabaseFailoverRow({
   const [lagInput, setLagInput] = useState(String(failover?.maxLagSeconds || 30));
   const [waitError, setWaitError] = useState<string | undefined>(undefined);
   const [lagError, setLagError] = useState<string | undefined>(undefined);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+  const countdownSeconds = useFailoverCountdownSeconds(failover);
 
   if (!failover || failover.reasonCode === "single_server") return null;
   if (failover.reasonCode === "failover_engine_unsupported" && !failover.enabled) return null;
@@ -131,6 +139,19 @@ export function DatabaseFailoverRow({
     });
   };
 
+  const cancelFailover = async () => {
+    setCancelling(true);
+    setCancelError("");
+    try {
+      await client.cancelDatabaseFailover({ id: db.id });
+      refresh();
+    } catch (error) {
+      setCancelError(sentence(error));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   const leaseSummary = () => {
     if (!failover.leaseValid) return t`Lease renewing`;
     if (failover.leaseRenewedBy === "standby") return t`Lease valid via standby`;
@@ -138,25 +159,51 @@ export function DatabaseFailoverRow({
   };
 
   const detailLine = () => {
+    if (failover.state === "counting_down") {
+      return t`${primaryName} is unreachable · Failing over to ${standbyName} in ${String(countdownSeconds)} s`;
+    }
+    if (failover.state === "promoting") {
+      return t`Promoting ${standbyName} and updating linked apps.`;
+    }
     if (failover.state === "armed") {
       const lease = leaseSummary();
       return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s lag · ${lease}`;
     }
     if (failover.state === "paused") {
-      if (failover.reasonCode === "failover_primary_locally_fenced") {
-        return blockingName
-          ? t`${blockingName} was stopped and locally disarmed, so automatic failover is paused.`
-          : t`The primary was stopped and locally disarmed, so automatic failover is paused.`;
+      switch (failover.reasonCode) {
+        case "failover_primary_locally_fenced":
+          return blockingName
+            ? t`${blockingName} was stopped and locally disarmed, so automatic failover is paused.`
+            : t`The primary was stopped and locally disarmed, so automatic failover is paused.`;
+        case "failover_restore_mismatch":
+          return blockingName
+            ? t`${blockingName} already moved ahead of this backup, so automatic failover is suspended.`
+            : t`A database server already moved ahead of this backup, so automatic failover is suspended.`;
+        case "failover_agent_outdated":
+          return blockingName
+            ? t`${blockingName}'s agent needs an update to hold failover write leases.`
+            : t`An agent needs an update to hold failover write leases.`;
+        case "failover_primary_cordoned":
+          return t`Paused while ${primaryName} is cordoned.`;
+        case "failover_primary_maintenance":
+          return t`Paused during maintenance on ${primaryName}.`;
+        case "failover_post_maintenance_grace":
+          return t`Waiting after maintenance on ${primaryName} before resuming automatic failover.`;
+        case "failover_reboot_failed":
+          return t`Paused after a failed reboot on ${primaryName}.`;
+        case "failover_change_applying":
+          return t`Paused while another change is applying.`;
+        case "failover_cancelled":
+          return t`Failover cancelled for this outage on ${primaryName}. Resumes once ${primaryName} reconnects.`;
+        case "failover_primary_renewing_via_standby":
+          return t`${primaryName} cannot reach the control server but is still renewing its write lease with ${standbyName}.`;
+        case "failover_startup_hold":
+          return t`Waiting for servers to reconnect after the control server started.`;
+        case "failover_desired_stopped":
+          return t`Paused while ${db.resource?.name ?? db.id} is intentionally stopped.`;
+        default:
+          return failover.reason || t`Automatic failover is paused.`;
       }
-      if (failover.reasonCode === "failover_restore_mismatch") {
-        return blockingName
-          ? t`${blockingName} already moved ahead of this backup, so automatic failover is suspended.`
-          : t`A database server already moved ahead of this backup, so automatic failover is suspended.`;
-      }
-      if (failover.reasonCode === "failover_agent_outdated" && blockingName) {
-        return t`${blockingName}'s agent needs an update to hold failover write leases.`;
-      }
-      return failover.reason || t`Automatic failover is paused.`;
     }
     if (failover.state === "degraded") {
       if (failover.reasonCode === "failover_standby_offline" && standbyName) {
@@ -200,6 +247,48 @@ export function DatabaseFailoverRow({
   };
 
   const renderActions = () => {
+    if (failover.state === "counting_down") {
+      return failover.canCancel && cancelPerm.allowed ? (
+        <Button size="sm" variant="secondary" loading={cancelling} onClick={() => void cancelFailover()}>
+          <Trans>Cancel failover</Trans>
+        </Button>
+      ) : null;
+    }
+    if (failover.state === "promoting") {
+      return failover.activeChangeId ? (
+        <RouterButtonLink
+          to="/changes/$changeId"
+          params={{ changeId: failover.activeChangeId }}
+          size="sm"
+          variant="secondary"
+        >
+          <Trans>Open change</Trans>
+        </RouterButtonLink>
+      ) : null;
+    }
+    if (failover.state === "failed_over") {
+      const rebuildId = failover.rebuildServerId || failover.lastOutcome?.fromServerId || "";
+      const rebuildName = failover.rebuildServerName || failover.lastOutcome?.fromServerName || rebuildId;
+      const changeId = failover.lastOutcome?.changeId || "";
+      return (
+        <div className="database-replica-actions">
+          {failover.canRebuild && rebuildId && rebuildPerm.allowed && onRebuild ? (
+            <Button size="sm" variant="secondary" onClick={() => onRebuild(rebuildId, rebuildName)}>
+              {t`Rebuild ${rebuildName} as replica`}
+            </Button>
+          ) : rebuildId ? (
+            <RouterButtonLink to="/servers/$serverId" params={{ serverId: rebuildId }} size="sm" variant="secondary">
+              {t`Open ${rebuildName}`}
+            </RouterButtonLink>
+          ) : null}
+          {changeId ? (
+            <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="ghost">
+              <Trans>Open change</Trans>
+            </RouterButtonLink>
+          ) : null}
+        </div>
+      );
+    }
     if (failover.reasonCode === "failover_agent_outdated" && failover.blockingServerId) {
       return (
         <div className="database-replica-actions">
@@ -253,6 +342,49 @@ export function DatabaseFailoverRow({
             </RouterButtonLink>
           ) : null}
           {failover.enabled && configure.allowed ? (
+            <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+              <Trans>Turn off</Trans>
+            </Button>
+          ) : null}
+        </div>
+      );
+    }
+    if (failover.state === "paused" && failover.blockingChangeId) {
+      return (
+        <div className="database-replica-actions">
+          <RouterButtonLink
+            to="/changes/$changeId"
+            params={{ changeId: failover.blockingChangeId }}
+            size="sm"
+            variant="secondary"
+          >
+            <Trans>Open change</Trans>
+          </RouterButtonLink>
+          {configure.allowed ? (
+            <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+              <Trans>Turn off</Trans>
+            </Button>
+          ) : null}
+        </div>
+      );
+    }
+    if (
+      failover.state === "paused" &&
+      (failover.reasonCode === "failover_primary_cordoned" ||
+        failover.reasonCode === "failover_primary_renewing_via_standby") &&
+      failover.primaryServerId
+    ) {
+      return (
+        <div className="database-replica-actions">
+          <RouterButtonLink
+            to="/servers/$serverId"
+            params={{ serverId: failover.primaryServerId }}
+            size="sm"
+            variant="secondary"
+          >
+            {t`Open ${primaryName}`}
+          </RouterButtonLink>
+          {configure.allowed ? (
             <Button size="sm" variant="ghost" onClick={openDisablePlan}>
               <Trans>Turn off</Trans>
             </Button>
@@ -351,6 +483,11 @@ export function DatabaseFailoverRow({
             <StatusBadge status={badge.status} label={badge.word} labelIsState />
           </div>
           <p className="database-failover-detail">{detailLine()}</p>
+          {cancelError ? (
+            <p role="alert" className="database-failover-banner-error">
+              {cancelError}
+            </p>
+          ) : null}
         </div>
         <div className="database-failover-actions">{renderActions()}</div>
       </div>

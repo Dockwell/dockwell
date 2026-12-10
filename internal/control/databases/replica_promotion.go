@@ -398,6 +398,7 @@ func (h *Handler) peerPath(ctx context.Context) func(from, to string) bool {
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {
+	vetoedAuto := p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.isFailoverVetoed(p.GetDatabaseId(), p.GetFailoverGeneration()-1)
 	primaryAvailable := func() bool {
 		if h.primaryServerRevoked(ctx, p.GetPrimaryServer()) || !h.replicaOnline(p.GetPrimaryServer()) {
 			return false
@@ -410,7 +411,7 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 		}
 		return true
 	}
-	if p.GetPrimaryAway() == primaryAvailable() {
+	if !vetoedAuto && p.GetPrimaryAway() == primaryAvailable() {
 		return fault.New(revision.ErrPlanChanged, "the old primary's connection changed. Review a new plan so Dockwell can account for its writes")
 	}
 	read, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
@@ -425,7 +426,7 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 	} else if !p.GetStaleConfirm() && h.staleStandby(read) {
 		return fault.New(revision.ErrPlanChanged, "the standby's last replay is now more than five minutes old or unknown. Review a new plan to confirm the risk")
 	}
-	if p.GetPrimaryAway() == primaryAvailable() {
+	if !vetoedAuto && p.GetPrimaryAway() == primaryAvailable() {
 		return fault.New(revision.ErrPlanChanged, "the old primary reconnected or went away during the checks. Review a new plan before promoting")
 	}
 	return nil

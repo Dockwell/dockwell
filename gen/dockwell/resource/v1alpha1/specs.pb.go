@@ -1689,6 +1689,9 @@ const (
 	// from the app's server has failed for duration, 2 minutes by default (ADR
 	// 0134, whose track holds 680 to 689).
 	AlertRule_CONDITION_DATABASE_UNREACHABLE AlertRule_Condition = 680
+	// Automatic database failover completed, was held back, failed, or detected
+	// a restore generation mismatch (ADR 0137, block 690 to 699).
+	AlertRule_CONDITION_DATABASE_FAILOVER AlertRule_Condition = 690
 )
 
 // Enum value maps for AlertRule_Condition.
@@ -1712,6 +1715,7 @@ var (
 		50:  "CONDITION_DOMAIN_UNPUBLISHED",
 		60:  "CONDITION_DATABASE_REPLICA",
 		680: "CONDITION_DATABASE_UNREACHABLE",
+		690: "CONDITION_DATABASE_FAILOVER",
 	}
 	AlertRule_Condition_value = map[string]int32{
 		"CONDITION_UNSPECIFIED":          0,
@@ -1732,6 +1736,7 @@ var (
 		"CONDITION_DOMAIN_UNPUBLISHED":   50,
 		"CONDITION_DATABASE_REPLICA":     60,
 		"CONDITION_DATABASE_UNREACHABLE": 680,
+		"CONDITION_DATABASE_FAILOVER":    690,
 	}
 )
 
@@ -17070,7 +17075,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vTaskRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12#\n" +
-	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xc4\a\n" +
+	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xe6\a\n" +
 	"\tAlertRule\x12M\n" +
 	"\tcondition\x18\x01 \x01(\x0e2/.dockwell.resource.v1alpha1.AlertRule.ConditionR\tcondition\x12\x1c\n" +
 	"\tthreshold\x18\x02 \x01(\rR\tthreshold\x12\x1a\n" +
@@ -17078,7 +17083,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bseverity\x18\x04 \x01(\x0e2..dockwell.resource.v1alpha1.AlertRule.SeverityR\bseverity\x12\x1a\n" +
 	"\bchannels\x18\x05 \x03(\tR\bchannels\x12\x16\n" +
 	"\x06repeat\x18\x06 \x01(\tR\x06repeat\x12\x1a\n" +
-	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xbe\x04\n" +
+	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xe0\x04\n" +
 	"\tCondition\x12\x19\n" +
 	"\x15CONDITION_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16CONDITION_SERVICE_DOWN\x10\x01\x12 \n" +
@@ -17098,7 +17103,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x1aCONDITION_UPDATE_AVAILABLE\x10(\x12 \n" +
 	"\x1cCONDITION_DOMAIN_UNPUBLISHED\x102\x12\x1e\n" +
 	"\x1aCONDITION_DATABASE_REPLICA\x10<\x12#\n" +
-	"\x1eCONDITION_DATABASE_UNREACHABLE\x10\xa8\x05\"Q\n" +
+	"\x1eCONDITION_DATABASE_UNREACHABLE\x10\xa8\x05\x12 \n" +
+	"\x1bCONDITION_DATABASE_FAILOVER\x10\xb2\x05\"Q\n" +
 	"\bSeverity\x12\x18\n" +
 	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10SEVERITY_WARNING\x10\x01\x12\x15\n" +

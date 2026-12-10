@@ -453,7 +453,7 @@ func (e *Evaluator) Tick(ctx context.Context) error {
 	for i := range st.open {
 		byRule[st.open[i].RuleID] = append(byRule[st.open[i].RuleID], st.open[i])
 	}
-	live := map[string]bool{store.FleetLossAlertRule: true, store.FleetMoveAlertRule: true, store.BuildServerGoneAlertRule: true}
+	live := map[string]bool{store.FleetLossAlertRule: true, store.FleetMoveAlertRule: true, store.BuildServerGoneAlertRule: true, store.DatabaseFailoverAlertRule: true}
 	removed := map[string]string{}
 	for _, r := range st.rules {
 		live[r.id] = !r.spec.GetDisabled()
@@ -558,7 +558,7 @@ func (e *Evaluator) resolveFleetReplacements(ctx context.Context, now time.Time,
 }
 
 func ruleIDIsCustom(ruleID string) bool {
-	return ruleID != store.FleetLossAlertRule && ruleID != store.FleetMoveAlertRule && ruleID != store.BuildServerGoneAlertRule
+	return ruleID != store.FleetLossAlertRule && ruleID != store.FleetMoveAlertRule && ruleID != store.BuildServerGoneAlertRule && ruleID != store.DatabaseFailoverAlertRule
 }
 
 // forget drops what's held for rules that went, or were turned off, so one that
@@ -819,8 +819,13 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 	for _, r := range st.rules {
 		byID[r.id] = r
 	}
-	for id, name := range map[string]string{store.FleetLossAlertRule: "Fleet loss recovery", store.FleetMoveAlertRule: "Fleet move cleanup", store.BuildServerGoneAlertRule: "Build server gone"} {
-		byID[id] = rule{id: id, name: name, spec: &resourcev1.AlertRule{}}
+	for id, name := range map[string]string{store.FleetLossAlertRule: "Fleet loss recovery", store.FleetMoveAlertRule: "Fleet move cleanup", store.BuildServerGoneAlertRule: "Build server gone", store.DatabaseFailoverAlertRule: "Database automatic failover"} {
+		spec := &resourcev1.AlertRule{}
+		if id == store.DatabaseFailoverAlertRule {
+			spec.Condition = resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER
+			spec.Severity = resourcev1.AlertRule_SEVERITY_CRITICAL
+		}
+		byID[id] = rule{id: id, name: name, spec: spec}
 	}
 	byChannel := map[string]channel{}
 	for _, c := range st.channels {

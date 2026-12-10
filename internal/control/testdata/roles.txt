@@ -157,6 +157,7 @@ ControlMoveService.StartControlMove                  destructive  owner      own
 DatabaseService.AddDatabaseReplica                   plan         admin      admin      project
 DatabaseService.BeginDatabaseImport                  apply        admin      admin      project  session
 DatabaseService.BoundClickHouseLogs                  plan         developer  developer  project
+DatabaseService.CancelDatabaseFailover               apply        admin      admin      project
 DatabaseService.CancelDatabaseImport                 destructive  admin      admin      project  session
 DatabaseService.ChangeDatabasePassword               plan         developer  developer  project
 DatabaseService.CheckDatabaseSignIn                  read         developer  admin      project
@@ -171,6 +172,7 @@ DatabaseService.ListDatabases                        read         viewer     vie
 DatabaseService.ListLinkReach                        read         viewer     viewer     project
 DatabaseService.PlanDatabaseImport                   plan         admin      admin      project  session
 DatabaseService.PromoteDatabaseReplica               plan         admin      admin      project
+DatabaseService.RebuildDatabaseReplica               plan         admin      admin      project
 DatabaseService.RemoveDatabaseReplica                plan         admin      admin      project
 DatabaseService.SetDatabaseExternalAccess            plan         admin      admin      project
 DatabaseService.UploadDatabaseImport                 apply        admin      admin      project  session

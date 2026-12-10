@@ -59,6 +59,12 @@ const (
 	// DatabaseServiceConfigureDatabaseFailoverProcedure is the fully-qualified name of the
 	// DatabaseService's ConfigureDatabaseFailover RPC.
 	DatabaseServiceConfigureDatabaseFailoverProcedure = "/dockwell.v1.DatabaseService/ConfigureDatabaseFailover"
+	// DatabaseServiceCancelDatabaseFailoverProcedure is the fully-qualified name of the
+	// DatabaseService's CancelDatabaseFailover RPC.
+	DatabaseServiceCancelDatabaseFailoverProcedure = "/dockwell.v1.DatabaseService/CancelDatabaseFailover"
+	// DatabaseServiceRebuildDatabaseReplicaProcedure is the fully-qualified name of the
+	// DatabaseService's RebuildDatabaseReplica RPC.
+	DatabaseServiceRebuildDatabaseReplicaProcedure = "/dockwell.v1.DatabaseService/RebuildDatabaseReplica"
 	// DatabaseServiceCreateDatabaseUserProcedure is the fully-qualified name of the DatabaseService's
 	// CreateDatabaseUser RPC.
 	DatabaseServiceCreateDatabaseUserProcedure = "/dockwell.v1.DatabaseService/CreateDatabaseUser"
@@ -122,6 +128,12 @@ type DatabaseServiceClient interface {
 	// ConfigureDatabaseFailover plans turning automatic database failover on,
 	// updating its bounds, or turning it off (ADR 0137).
 	ConfigureDatabaseFailover(context.Context, *connect.Request[v1.ConfigureDatabaseFailoverRequest]) (*connect.Response[v1.ConfigureDatabaseFailoverResponse], error)
+	// CancelDatabaseFailover aborts an active automatic failover countdown for a
+	// database and pauses automatic failover until the primary returns (ADR 0137).
+	CancelDatabaseFailover(context.Context, *connect.Request[v1.CancelDatabaseFailoverRequest]) (*connect.Response[v1.CancelDatabaseFailoverResponse], error)
+	// RebuildDatabaseReplica plans seeding a fresh standby on a retired primary
+	// server and optionally re-arming automatic failover once streaming (ADR 0137).
+	RebuildDatabaseReplica(context.Context, *connect.Request[v1.RebuildDatabaseReplicaRequest]) (*connect.Response[v1.RebuildDatabaseReplicaResponse], error)
 	// CreateDatabaseUser plans a database inside a database server, with a user who
 	// owns it, and a password for them that the control plane generates and keeps as a
 	// secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -262,6 +274,18 @@ func NewDatabaseServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(databaseServiceMethods.ByName("ConfigureDatabaseFailover")),
 			connect.WithClientOptions(opts...),
 		),
+		cancelDatabaseFailover: connect.NewClient[v1.CancelDatabaseFailoverRequest, v1.CancelDatabaseFailoverResponse](
+			httpClient,
+			baseURL+DatabaseServiceCancelDatabaseFailoverProcedure,
+			connect.WithSchema(databaseServiceMethods.ByName("CancelDatabaseFailover")),
+			connect.WithClientOptions(opts...),
+		),
+		rebuildDatabaseReplica: connect.NewClient[v1.RebuildDatabaseReplicaRequest, v1.RebuildDatabaseReplicaResponse](
+			httpClient,
+			baseURL+DatabaseServiceRebuildDatabaseReplicaProcedure,
+			connect.WithSchema(databaseServiceMethods.ByName("RebuildDatabaseReplica")),
+			connect.WithClientOptions(opts...),
+		),
 		createDatabaseUser: connect.NewClient[v1.CreateDatabaseUserRequest, v1.CreateDatabaseUserResponse](
 			httpClient,
 			baseURL+DatabaseServiceCreateDatabaseUserProcedure,
@@ -348,6 +372,8 @@ type databaseServiceClient struct {
 	promoteDatabaseReplica    *connect.Client[v1.PromoteDatabaseReplicaRequest, v1.PromoteDatabaseReplicaResponse]
 	removeDatabaseReplica     *connect.Client[v1.RemoveDatabaseReplicaRequest, v1.RemoveDatabaseReplicaResponse]
 	configureDatabaseFailover *connect.Client[v1.ConfigureDatabaseFailoverRequest, v1.ConfigureDatabaseFailoverResponse]
+	cancelDatabaseFailover    *connect.Client[v1.CancelDatabaseFailoverRequest, v1.CancelDatabaseFailoverResponse]
+	rebuildDatabaseReplica    *connect.Client[v1.RebuildDatabaseReplicaRequest, v1.RebuildDatabaseReplicaResponse]
 	createDatabaseUser        *connect.Client[v1.CreateDatabaseUserRequest, v1.CreateDatabaseUserResponse]
 	changeDatabasePassword    *connect.Client[v1.ChangeDatabasePasswordRequest, v1.ChangeDatabasePasswordResponse]
 	boundClickHouseLogs       *connect.Client[v1.BoundClickHouseLogsRequest, v1.BoundClickHouseLogsResponse]
@@ -400,6 +426,16 @@ func (c *databaseServiceClient) RemoveDatabaseReplica(ctx context.Context, req *
 // ConfigureDatabaseFailover calls dockwell.v1.DatabaseService.ConfigureDatabaseFailover.
 func (c *databaseServiceClient) ConfigureDatabaseFailover(ctx context.Context, req *connect.Request[v1.ConfigureDatabaseFailoverRequest]) (*connect.Response[v1.ConfigureDatabaseFailoverResponse], error) {
 	return c.configureDatabaseFailover.CallUnary(ctx, req)
+}
+
+// CancelDatabaseFailover calls dockwell.v1.DatabaseService.CancelDatabaseFailover.
+func (c *databaseServiceClient) CancelDatabaseFailover(ctx context.Context, req *connect.Request[v1.CancelDatabaseFailoverRequest]) (*connect.Response[v1.CancelDatabaseFailoverResponse], error) {
+	return c.cancelDatabaseFailover.CallUnary(ctx, req)
+}
+
+// RebuildDatabaseReplica calls dockwell.v1.DatabaseService.RebuildDatabaseReplica.
+func (c *databaseServiceClient) RebuildDatabaseReplica(ctx context.Context, req *connect.Request[v1.RebuildDatabaseReplicaRequest]) (*connect.Response[v1.RebuildDatabaseReplicaResponse], error) {
+	return c.rebuildDatabaseReplica.CallUnary(ctx, req)
 }
 
 // CreateDatabaseUser calls dockwell.v1.DatabaseService.CreateDatabaseUser.
@@ -487,6 +523,12 @@ type DatabaseServiceHandler interface {
 	// ConfigureDatabaseFailover plans turning automatic database failover on,
 	// updating its bounds, or turning it off (ADR 0137).
 	ConfigureDatabaseFailover(context.Context, *connect.Request[v1.ConfigureDatabaseFailoverRequest]) (*connect.Response[v1.ConfigureDatabaseFailoverResponse], error)
+	// CancelDatabaseFailover aborts an active automatic failover countdown for a
+	// database and pauses automatic failover until the primary returns (ADR 0137).
+	CancelDatabaseFailover(context.Context, *connect.Request[v1.CancelDatabaseFailoverRequest]) (*connect.Response[v1.CancelDatabaseFailoverResponse], error)
+	// RebuildDatabaseReplica plans seeding a fresh standby on a retired primary
+	// server and optionally re-arming automatic failover once streaming (ADR 0137).
+	RebuildDatabaseReplica(context.Context, *connect.Request[v1.RebuildDatabaseReplicaRequest]) (*connect.Response[v1.RebuildDatabaseReplicaResponse], error)
 	// CreateDatabaseUser plans a database inside a database server, with a user who
 	// owns it, and a password for them that the control plane generates and keeps as a
 	// secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -623,6 +665,18 @@ func NewDatabaseServiceHandler(svc DatabaseServiceHandler, opts ...connect.Handl
 		connect.WithSchema(databaseServiceMethods.ByName("ConfigureDatabaseFailover")),
 		connect.WithHandlerOptions(opts...),
 	)
+	databaseServiceCancelDatabaseFailoverHandler := connect.NewUnaryHandler(
+		DatabaseServiceCancelDatabaseFailoverProcedure,
+		svc.CancelDatabaseFailover,
+		connect.WithSchema(databaseServiceMethods.ByName("CancelDatabaseFailover")),
+		connect.WithHandlerOptions(opts...),
+	)
+	databaseServiceRebuildDatabaseReplicaHandler := connect.NewUnaryHandler(
+		DatabaseServiceRebuildDatabaseReplicaProcedure,
+		svc.RebuildDatabaseReplica,
+		connect.WithSchema(databaseServiceMethods.ByName("RebuildDatabaseReplica")),
+		connect.WithHandlerOptions(opts...),
+	)
 	databaseServiceCreateDatabaseUserHandler := connect.NewUnaryHandler(
 		DatabaseServiceCreateDatabaseUserProcedure,
 		svc.CreateDatabaseUser,
@@ -714,6 +768,10 @@ func NewDatabaseServiceHandler(svc DatabaseServiceHandler, opts ...connect.Handl
 			databaseServiceRemoveDatabaseReplicaHandler.ServeHTTP(w, r)
 		case DatabaseServiceConfigureDatabaseFailoverProcedure:
 			databaseServiceConfigureDatabaseFailoverHandler.ServeHTTP(w, r)
+		case DatabaseServiceCancelDatabaseFailoverProcedure:
+			databaseServiceCancelDatabaseFailoverHandler.ServeHTTP(w, r)
+		case DatabaseServiceRebuildDatabaseReplicaProcedure:
+			databaseServiceRebuildDatabaseReplicaHandler.ServeHTTP(w, r)
 		case DatabaseServiceCreateDatabaseUserProcedure:
 			databaseServiceCreateDatabaseUserHandler.ServeHTTP(w, r)
 		case DatabaseServiceChangeDatabasePasswordProcedure:
@@ -777,6 +835,14 @@ func (UnimplementedDatabaseServiceHandler) RemoveDatabaseReplica(context.Context
 
 func (UnimplementedDatabaseServiceHandler) ConfigureDatabaseFailover(context.Context, *connect.Request[v1.ConfigureDatabaseFailoverRequest]) (*connect.Response[v1.ConfigureDatabaseFailoverResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.ConfigureDatabaseFailover is not implemented"))
+}
+
+func (UnimplementedDatabaseServiceHandler) CancelDatabaseFailover(context.Context, *connect.Request[v1.CancelDatabaseFailoverRequest]) (*connect.Response[v1.CancelDatabaseFailoverResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.CancelDatabaseFailover is not implemented"))
+}
+
+func (UnimplementedDatabaseServiceHandler) RebuildDatabaseReplica(context.Context, *connect.Request[v1.RebuildDatabaseReplicaRequest]) (*connect.Response[v1.RebuildDatabaseReplicaResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DatabaseService.RebuildDatabaseReplica is not implemented"))
 }
 
 func (UnimplementedDatabaseServiceHandler) CreateDatabaseUser(context.Context, *connect.Request[v1.CreateDatabaseUserRequest]) (*connect.Response[v1.CreateDatabaseUserResponse], error) {

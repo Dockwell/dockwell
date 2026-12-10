@@ -1307,7 +1307,19 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 				}
 				(*alertsOut).Unreached = unreachedLinks(cfg.mesh.LinkReach, cfg.Fleet.List, routed)
 			}
-			*replicaJobs = dbs.RunReplicaJobs
+			*replicaJobs = func(ctx context.Context) {
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					dbs.RunReplicaJobs(ctx)
+				}()
+				go func() {
+					defer wg.Done()
+					dbs.RunFailoverCoordinator(ctx)
+				}()
+				wg.Wait()
+			}
 		}
 		cfg.Changes.FeaturesFrom(dbs.LastFeatures)
 		// The database servers an app may share, as ways to meet its needs (ADR 0084).

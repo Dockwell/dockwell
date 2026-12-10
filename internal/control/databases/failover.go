@@ -43,6 +43,10 @@ const (
 	failoverWitnessFreshWindow   = 15 * time.Second
 	failoverReportingIntervalSec = 15
 	failoverRecentOutageWindow   = 24 * time.Hour
+	failoverCorroborateAfter     = 10 * time.Second
+	failoverStartupMinHold       = 60 * time.Second
+	failoverPostMaintGrace       = 60 * time.Second
+	failoverCoordinatorTick      = 1 * time.Second
 )
 
 type failoverRuntime struct {
@@ -54,9 +58,21 @@ type failoverRuntime struct {
 	controlServerID       func() string
 	meshWake              func()
 	dbs                   map[string]*failoverDBState
+	maintGraceUntil       map[string]time.Time
+
+	// Timing overrides for deterministic unit tests (zero uses ADR 0137 defaults).
+	corroborateAfter time.Duration
+	barrierDuration  time.Duration
+	startupMinHold   time.Duration
+	postMaintGrace   time.Duration
+	tickInterval     time.Duration
+	monoNow          func() time.Time
 }
 
 func (f *failoverRuntime) nowMono() time.Time {
+	if f != nil && f.monoNow != nil {
+		return f.monoNow()
+	}
 	if f != nil && f.nowFn != nil {
 		return f.nowFn()
 	}
@@ -84,6 +100,27 @@ type failoverDBState struct {
 	lastWitnessServer string
 	lastWitness       *agentv1.DatabaseWitnessReport
 
+	// Last confirmed healthy streaming lag observed before an outage.
+	lastStreamingAt       time.Time
+	lastStreamingLagSec   int64
+	lastStreamingLagBytes int64
+	hasStreamingSample    bool
+
+	// Coordinator live state machine for this database.
+	primarySilentSince time.Time
+	countdownStartedAt time.Time
+	countdownDeadline  time.Time
+	countdownWallEnd   time.Time
+	promoting          bool
+	activeChangeID     string
+	cancelledOutage    bool
+	heldBackOutage     bool
+	pauseReasonCode    string
+	pauseReason        string
+	blockingChangeID   string
+	blockingServerID   string
+	blockingServerName string
+
 	// In-memory veto floor during promotion and M1 agent Hello states.
 	vetoedGen   uint64
 	agentStates map[string]*agentv1.DatabaseFailoverAgentState
@@ -91,9 +128,64 @@ type failoverDBState struct {
 
 func newFailoverRuntime() *failoverRuntime {
 	return &failoverRuntime{
-		startedAt: time.Now(),
-		dbs:       make(map[string]*failoverDBState),
+		startedAt:       time.Now(),
+		dbs:             make(map[string]*failoverDBState),
+		maintGraceUntil: make(map[string]time.Time),
 	}
+}
+
+func (f *failoverRuntime) nowMono() time.Time {
+	if f != nil && f.monoNow != nil {
+		return f.monoNow()
+	}
+	return time.Now()
+}
+
+func (f *failoverRuntime) corroborateDur() time.Duration {
+	if f != nil && f.corroborateAfter > 0 {
+		return f.corroborateAfter
+	}
+	return failoverCorroborateAfter
+}
+
+func (f *failoverRuntime) barrierDur() time.Duration {
+	if f != nil && f.barrierDuration > 0 {
+		return f.barrierDuration
+	}
+	return failoverBarrierDuration
+}
+
+func (f *failoverRuntime) startupHoldMin() time.Duration {
+	if f != nil && f.startupMinHold > 0 {
+		return f.startupMinHold
+	}
+	return failoverStartupMinHold
+}
+
+func (f *failoverRuntime) maintGraceDur() time.Duration {
+	if f != nil && f.postMaintGrace > 0 {
+		return f.postMaintGrace
+	}
+	return failoverPostMaintGrace
+}
+
+func (f *failoverRuntime) tickDur() time.Duration {
+	if f != nil && f.tickInterval > 0 {
+		return f.tickInterval
+	}
+	return failoverCoordinatorTick
+}
+
+func (h *Handler) isFailoverVetoed(dbID string, gen uint64) bool {
+	if h.failover == nil || dbID == "" || gen == 0 {
+		return false
+	}
+	h.failover.mu.Lock()
+	defer h.failover.mu.Unlock()
+	if st := h.failover.dbs[dbID]; st != nil && st.vetoedGen >= gen {
+		return true
+	}
+	return false
 }
 
 func (f *failoverRuntime) dbLocked(dbID string) *failoverDBState {
@@ -276,6 +368,12 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 	db.lastWitness = proto.CloneOf(report)
 	db.lastWitnessAt = now
 	db.lastWitnessServer = serverID
+	if report.GetInRecovery() && report.GetReplicationState() == "streaming" {
+		db.lastStreamingAt = now
+		db.lastStreamingLagSec = report.GetLagSeconds()
+		db.lastStreamingLagBytes = report.GetLagBytes()
+		db.hasStreamingSample = true
+	}
 	if report.GetVetoedGeneration() > db.vetoedGen {
 		db.vetoedGen = report.GetVetoedGeneration()
 	}
@@ -406,6 +504,14 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 			} else {
 				st.lastPrimaryFlushLagBytes = nil
 			}
+		}
+		if !st.promoting {
+			st.primarySilentSince = time.Time{}
+			st.countdownStartedAt = time.Time{}
+			st.countdownDeadline = time.Time{}
+			st.countdownWallEnd = time.Time{}
+			st.cancelledOutage = false
+			st.heldBackOutage = false
 		}
 	}
 
@@ -1084,6 +1190,25 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 			return "", fmt.Errorf("arm primary failover lease: %w", err)
 		}
 		h.clearCachedAgentLocallyFenced(next.GetDatabaseId(), next.GetPrimaryServer())
+		if h.failover != nil {
+			monoNow := h.failover.nowMono()
+			h.failover.mu.Lock()
+			st := h.failover.dbLocked(next.GetDatabaseId())
+			st.hasStreamingSample = true
+			st.lastStreamingAt = monoNow
+			st.lastStreamingLagSec = 0
+			st.lastStreamingLagBytes = 0
+			st.lastGrantAt = monoNow
+			st.lastGrantGen = next.GetFailoverGeneration()
+			st.cancelledOutage = false
+			st.heldBackOutage = false
+			st.pauseReasonCode = ""
+			st.pauseReason = ""
+			st.blockingChangeID = ""
+			st.blockingServerID = ""
+			st.blockingServerName = ""
+			h.failover.mu.Unlock()
+		}
 		h.wakeFailoverMesh()
 		return "Armed automatic failover write lease on standby and primary", nil
 	}
@@ -1358,7 +1483,9 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	for i := range rows {
 		if !rows[i].spec.GetPromoted() {
 			activeStandbys = append(activeStandbys, rows[i])
-		} else {
+		} else if retiredRow == nil ||
+			(storedState.LastFromServer != "" && rows[i].spec.GetPrimaryServer() == storedState.LastFromServer) ||
+			rows[i].row.Revision > retiredRow.row.Revision {
 			retiredRow = &rows[i]
 		}
 	}
@@ -1386,7 +1513,8 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		out.State = "failed_over"
 		out.RebuildServerId = retiredRow.spec.GetPrimaryServer()
 		out.RebuildServerName = h.replicaServerName(ctx, out.RebuildServerId)
-		out.CanRebuild = h.replicaOnline(out.RebuildServerId)
+		fence := h.fenceOutcome(ctx, retiredRow.spec)
+		out.CanRebuild = h.replicaOnline(out.RebuildServerId) && fence.State == "fenced"
 	}
 
 	// If currently off, evaluate prerequisites so the panel can display the exact
@@ -1534,8 +1662,20 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		return out
 	}
 
-	// Populate live lease & witness telemetry from monotonic memory state.
+	// Populate live lease, witness, and coordinator state from monotonic memory.
 	now := h.failover.nowMono()
+	var (
+		promoting          bool
+		activeChangeID     string
+		countingDown       bool
+		countdownRemMs     int64
+		countdownWallEnd   time.Time
+		pauseCode          string
+		pauseMsg           string
+		blockingChangeID   string
+		blockingServerID   string
+		blockingServerName string
+	)
 	if h.failover != nil {
 		h.failover.mu.Lock()
 		if st := h.failover.dbs[p.db.GetId()]; st != nil {
@@ -1560,8 +1700,39 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 					out.LeaseRenewedBy = "standby"
 				}
 			}
+			promoting = st.promoting
+			activeChangeID = st.activeChangeID
+			if !st.countdownStartedAt.IsZero() {
+				countingDown = true
+				countdownRemMs = max(0, st.countdownDeadline.Sub(now).Milliseconds())
+				countdownWallEnd = st.countdownWallEnd
+			}
+			pauseCode = st.pauseReasonCode
+			pauseMsg = st.pauseReason
+			blockingChangeID = st.blockingChangeID
+			blockingServerID = st.blockingServerID
+			blockingServerName = st.blockingServerName
 		}
 		h.failover.mu.Unlock()
+	}
+
+	if promoting {
+		out.State = "promoting"
+		out.ActiveChangeId = activeChangeID
+		out.ReasonCode = "failover_promoting"
+		out.Reason = fmt.Sprintf("Promoting %s and updating linked apps.", out.StandbyServerName)
+		return out
+	}
+	if countingDown {
+		out.State = "counting_down"
+		out.CountdownRemainingMs = countdownRemMs
+		if !countdownWallEnd.IsZero() {
+			out.CountdownDeadline = timestamppb.New(countdownWallEnd)
+		}
+		out.CanCancel = true
+		out.ReasonCode = "failover_counting_down"
+		out.Reason = fmt.Sprintf("%s is unreachable to both the control server and %s.", out.PrimaryServerName, out.StandbyServerName)
+		return out
 	}
 
 	// Check degraded / paused conditions.
@@ -1579,6 +1750,15 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			out.BlockingServerName = pair[1]
 			return out
 		}
+	}
+	if pauseCode != "" {
+		out.State = "paused"
+		out.ReasonCode = pauseCode
+		out.Reason = pauseMsg
+		out.BlockingChangeId = blockingChangeID
+		out.BlockingServerId = blockingServerID
+		out.BlockingServerName = blockingServerName
+		return out
 	}
 	if !h.replicaOnline(out.StandbyServerId) {
 		out.State = "degraded"

@@ -2760,6 +2760,9 @@ message AlertRule {
     // from the app's server has failed for duration, 2 minutes by default (ADR
     // 0134, whose track holds 680 to 689).
     CONDITION_DATABASE_UNREACHABLE = 680;
+    // Automatic database failover completed, was held back, failed, or detected
+    // a restore generation mismatch (ADR 0137, block 690 to 699).
+    CONDITION_DATABASE_FAILOVER = 690;
   }
   // How much it matters, which a message says and a channel can choose by.
   enum Severity {

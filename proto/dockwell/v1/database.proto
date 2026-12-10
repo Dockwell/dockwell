@@ -123,6 +123,34 @@ service DatabaseService {
     };
   }
 
+  // CancelDatabaseFailover aborts an active automatic failover countdown for a
+  // database and pauses automatic failover until the primary returns (ADR 0137).
+  rpc CancelDatabaseFailover(CancelDatabaseFailoverRequest) returns (CancelDatabaseFailoverResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "failover-cancel"};
+    option (google.api.http) = {
+      post: "/v1/databases/{id}/failover:cancel"
+      body: "*"
+    };
+  }
+
+  // RebuildDatabaseReplica plans seeding a fresh standby on a retired primary
+  // server and optionally re-arming automatic failover once streaming (ADR 0137).
+  rpc RebuildDatabaseReplica(RebuildDatabaseReplicaRequest) returns (RebuildDatabaseReplicaResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "replica-rebuild"};
+    option (google.api.http) = {
+      post: "/v1/databases/{id}/replicas:rebuild"
+      body: "*"
+    };
+  }
+
   // CreateDatabaseUser plans a database inside a database server, with a user who
   // owns it, and a password for them that the control plane generates and keeps as a
   // secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -1056,6 +1084,37 @@ message ConfigureDatabaseFailoverRequest {
 
 // ConfigureDatabaseFailoverResponse returns the planned failover policy change.
 message ConfigureDatabaseFailoverResponse {
+  Change change = 1;
+}
+
+// CancelDatabaseFailoverRequest aborts an active automatic failover countdown (ADR 0137).
+message CancelDatabaseFailoverRequest {
+  string id = 1;
+  string project = 2;
+  string environment = 3;
+}
+
+// CancelDatabaseFailoverResponse returns the updated failover status after cancel.
+message CancelDatabaseFailoverResponse {
+  DatabaseFailoverStatus failover = 1;
+}
+
+// RebuildDatabaseReplicaRequest plans rebuilding a retired primary server as a fresh standby (ADR 0137).
+message RebuildDatabaseReplicaRequest {
+  string id = 1;
+  string project = 2;
+  string environment = 3;
+  // Server ID or name of the retired primary to rebuild as a fresh standby.
+  string server = 4;
+  // True to arm automatic failover again once the rebuilt standby streams.
+  bool rearm_failover = 5;
+  dockwell.resource.v1alpha1.DatabaseFailoverMode mode = 6;
+  uint32 wait_seconds = 7;
+  uint32 max_lag_seconds = 8;
+}
+
+// RebuildDatabaseReplicaResponse returns the reviewed rebuild plan.
+message RebuildDatabaseReplicaResponse {
   Change change = 1;
 }
 

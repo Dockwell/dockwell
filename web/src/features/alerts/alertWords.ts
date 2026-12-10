@@ -46,6 +46,8 @@ function conditionTitle(kind: Condition, threshold: number, i18n: I18n): string 
       return i18n._(msg`Database replica unhealthy`);
     case Condition.DATABASE_UNREACHABLE:
       return i18n._(msg`Can't reach its database`);
+    case Condition.DATABASE_FAILOVER:
+      return i18n._(msg`Database automatic failover`);
   }
 }
 

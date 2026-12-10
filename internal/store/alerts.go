@@ -25,6 +25,10 @@ const FleetMoveAlertRule = "fleet-move-cleanup"
 // servers were kept by their ID (ADR 0128).
 const BuildServerGoneAlertRule = "build-server-gone"
 
+// DatabaseFailoverAlertRule identifies built-in notices from the automatic
+// database failover coordinator (ADR 0137).
+const DatabaseFailoverAlertRule = "database-failover"
+
 // Alert is one rule holding for one thing, from when it fired until it resolved.
 // It is the control plane's record, written outside the revision store (ADR 0044).
 type Alert struct {

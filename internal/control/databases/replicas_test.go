@@ -42,11 +42,35 @@ type replicaOperation = agentv1.PostgresReplicaCall_Operation
 
 type replicaProposal struct {
 	revision.Proposal
+	started   []string
+	discarded []string
+	onStart   func(context.Context, string, revision.By) error
+	onChange  func(context.Context, string) (*revision.Record, error)
 }
 
 func (p *replicaProposal) Propose(_ context.Context, proposal revision.Proposal) (*revision.Plan, error) {
 	p.Proposal = proposal
 	return &revision.Plan{Change: "chg_replica", Notes: proposal.Notes}, nil
+}
+
+func (p *replicaProposal) Start(ctx context.Context, changeID string, by revision.By) error {
+	p.started = append(p.started, changeID)
+	if p.onStart != nil {
+		return p.onStart(ctx, changeID, by)
+	}
+	return nil
+}
+
+func (p *replicaProposal) Discard(_ context.Context, changeID string, _ revision.By) error {
+	p.discarded = append(p.discarded, changeID)
+	return nil
+}
+
+func (p *replicaProposal) Change(ctx context.Context, changeID string) (*revision.Record, error) {
+	if p.onChange != nil {
+		return p.onChange(ctx, changeID)
+	}
+	return &revision.Record{ID: changeID, State: store.ChangeApplied}, nil
 }
 
 func (*replicaProposal) Resume(context.Context) error { return nil }

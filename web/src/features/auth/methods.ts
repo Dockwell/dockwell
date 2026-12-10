@@ -190,6 +190,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   // Dump import requires project admin role (and a browser session) because it replaces a database's contents.
   "DatabaseService.beginDatabaseImport": "may",
   "DatabaseService.boundClickHouseLogs": "may",
+  "DatabaseService.cancelDatabaseFailover": "may",
   "DatabaseService.cancelDatabaseImport": "may",
   "DatabaseService.changeDatabasePassword": "may",
   "DatabaseService.checkDatabaseSignIn": "may",
@@ -199,6 +200,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DatabaseService.listDatabaseReplicas": "read",
   "DatabaseService.listLinkReach": "read",
   "DatabaseService.promoteDatabaseReplica": "may",
+  "DatabaseService.rebuildDatabaseReplica": "may",
   "DatabaseService.removeDatabaseReplica": "may",
   "DatabaseService.createDatabaseUser": "may",
   "DatabaseService.createLogicalDatabase": "may",

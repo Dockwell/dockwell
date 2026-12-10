@@ -85,6 +85,8 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		return s.unreached(), nil
 	case resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED:
 		return s.unpublished(ctx, r)
+	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
+		return nil, nil
 	case resourcev1.AlertRule_CONDITION_UNSPECIFIED:
 	}
 	return nil, fmt.Errorf("no signal for %v", r.spec.GetCondition())

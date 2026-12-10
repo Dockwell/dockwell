@@ -3674,6 +3674,39 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/failover:cancel:
+        post:
+            tags:
+                - DatabaseService
+            description: |-
+                CancelDatabaseFailover aborts an active automatic failover countdown for a
+                 database and pauses automatic failover until the primary returns (ADR 0137).
+            operationId: DatabaseService_CancelDatabaseFailover
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CancelDatabaseFailoverRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CancelDatabaseFailoverResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/databases/{id}/imports:
         post:
             tags:
@@ -3993,6 +4026,39 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/RemoveDatabaseReplicaResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/replicas:rebuild:
+        post:
+            tags:
+                - DatabaseService
+            description: |-
+                RebuildDatabaseReplica plans seeding a fresh standby on a retired primary
+                 server and optionally re-arming automatic failover once streaming (ADR 0137).
+            operationId: DatabaseService_RebuildDatabaseReplica
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RebuildDatabaseReplicaRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RebuildDatabaseReplicaResponse'
                 default:
                     description: Default error response
                     content:
@@ -13813,6 +13879,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: What the rule watches for, and how much it matters,
                         as it did when it fired.
@@ -13915,6 +13982,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: The built-in rule's condition, or unset for a rule
                         named by a person.
@@ -14403,6 +14471,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: What it watches for.
                     format: enum
@@ -14503,6 +14572,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: Message ID for the condition's title, independent
                         of the rule's name.
@@ -16433,6 +16503,24 @@ components:
             type: object
             properties: {}
             description: CancelControlMoveResponse confirms the ticket no longer works.
+        CancelDatabaseFailoverRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+            description: CancelDatabaseFailoverRequest aborts an active automatic
+                failover countdown (ADR 0137).
+        CancelDatabaseFailoverResponse:
+            type: object
+            properties:
+                failover:
+                    $ref: '#/components/schemas/DatabaseFailoverStatus'
+            description: CancelDatabaseFailoverResponse returns the updated failover
+                status after cancel.
         CancelDatabaseImportResponse:
             type: object
             properties: {}
@@ -17943,7 +18031,9 @@ components:
                         - CHANGE_SUMMARY_KIND_UNDO
                         - CHANGE_SUMMARY_KIND_ROLL_BACK
                         - CHANGE_SUMMARY_KIND_GIT_HOOK
+                        - CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER
                         - CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY
+                        - CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA
                     type: string
                     format: enum
                 parts:
@@ -25780,6 +25870,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: |-
                         What its title says, apart, for the panel to say in its own language: the
@@ -37515,6 +37606,45 @@ components:
                         lines may match.
             description: ReadSystemLogResponse is a page of a server's system log,
                 newest first.
+        RebuildDatabaseReplicaRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+                server:
+                    type: string
+                    description: Server ID or name of the retired primary to rebuild
+                        as a fresh standby.
+                rearmFailover:
+                    type: boolean
+                    description: True to arm automatic failover again once the rebuilt
+                        standby streams.
+                mode:
+                    enum:
+                        - DATABASE_FAILOVER_MODE_UNSPECIFIED
+                        - DATABASE_FAILOVER_MODE_ASYNC
+                        - DATABASE_FAILOVER_MODE_SYNC
+                    type: string
+                    format: enum
+                waitSeconds:
+                    type: integer
+                    format: uint32
+                maxLagSeconds:
+                    type: integer
+                    format: uint32
+            description: RebuildDatabaseReplicaRequest plans rebuilding a retired
+                primary server as a fresh standby (ADR 0137).
+        RebuildDatabaseReplicaResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: RebuildDatabaseReplicaResponse returns the reviewed rebuild
+                plan.
         RefreshGitHubAppRequest:
             type: object
             properties:

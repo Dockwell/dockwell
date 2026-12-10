@@ -208,6 +208,26 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
         </RouterButtonLink>,
       ];
       break;
+    case Condition.DATABASE_FAILOVER:
+      actions = [
+        alert.subjectId ? (
+          <RouterButtonLink
+            key="database"
+            to="/databases/$serviceId"
+            params={{ serviceId: alert.subjectId }}
+            hash="replicas"
+            {...small}
+          >
+            <Trans>Open the database</Trans>
+          </RouterButtonLink>
+        ) : null,
+        alert.variant === "failover_completed" ||
+        alert.variant === "failover_agent_downgraded" ||
+        alert.variant === "failover_reboot_failed"
+          ? server
+          : null,
+      ];
+      break;
     case Condition.BACKUP_FAILED:
     case Condition.BACKUP_LATE:
     case Condition.RESTORE_DRILL_FAILED:

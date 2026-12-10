@@ -38,6 +38,9 @@ type replicaPlanner interface {
 
 type replicaChangeEngine interface {
 	Propose(context.Context, revision.Proposal) (*revision.Plan, error)
+	Start(context.Context, string, revision.By) error
+	Discard(context.Context, string, revision.By) error
+	Change(context.Context, string) (*revision.Record, error)
 	Resume(context.Context) error
 }
 
@@ -921,6 +924,12 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 			return "", err
 		}
 		if got.GetState() == "streaming" {
+			if p.GetAutomaticFailover() && len(p.GetFailoverLeaseKey()) > 0 {
+				if _, err := h.applyFailoverLease(ctx, scope, nil, p); err != nil {
+					return "", fmt.Errorf("standby is streaming, but arming automatic failover failed: %w", err)
+				}
+				return pgreplica.Name(p.GetEngine()) + " is streaming to the standby and automatic failover is armed", nil
+			}
 			return pgreplica.Name(p.GetEngine()) + " is streaming to the standby", nil
 		}
 		select {

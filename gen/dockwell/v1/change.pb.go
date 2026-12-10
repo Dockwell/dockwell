@@ -299,8 +299,12 @@ const (
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROLL_BACK               ChangeSummaryKind = 26
 	// The app name and whether the hook is created, rotated or deleted.
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_GIT_HOOK ChangeSummaryKind = 27
+	// database, from, to for an automatic failover promotion (ADR 0137 M3).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER ChangeSummaryKind = 690
 	// database, action (enable, disable, update) for automatic failover policy (ADR 0137).
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY ChangeSummaryKind = 691
+	// database, server for rebuilding a retired primary as a fresh standby (ADR 0137).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA ChangeSummaryKind = 692
 )
 
 // Enum value maps for ChangeSummaryKind.
@@ -334,7 +338,9 @@ var (
 		25:  "CHANGE_SUMMARY_KIND_UNDO",
 		26:  "CHANGE_SUMMARY_KIND_ROLL_BACK",
 		27:  "CHANGE_SUMMARY_KIND_GIT_HOOK",
+		690: "CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER",
 		691: "CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY",
+		692: "CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA",
 	}
 	ChangeSummaryKind_value = map[string]int32{
 		"CHANGE_SUMMARY_KIND_UNSPECIFIED":              0,
@@ -365,7 +371,9 @@ var (
 		"CHANGE_SUMMARY_KIND_UNDO":                     25,
 		"CHANGE_SUMMARY_KIND_ROLL_BACK":                26,
 		"CHANGE_SUMMARY_KIND_GIT_HOOK":                 27,
+		"CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER":       690,
 		"CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY": 691,
+		"CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA": 692,
 	}
 )
 
@@ -18772,7 +18780,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cSYSTEM_SERVICE_GUARD_NETWORK\x10\x04\x1a\v\xa2\xbb\x18\aNetwork\x12/\n" +
 	"\x1dSYSTEM_SERVICE_GUARD_FIREWALL\x10\x05\x1a\f\xa2\xbb\x18\bFirewall\x12+\n" +
 	"\x1bSYSTEM_SERVICE_GUARD_SYSTEM\x10\x06\x1a\n" +
-	"\xa2\xbb\x18\x06System*\xb9\t\n" +
+	"\xa2\xbb\x18\x06System*\x99\n" +
+	"\n" +
 	"\x11ChangeSummaryKind\x12#\n" +
 	"\x1fCHANGE_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_BUILD_APP\x10\x01\x12!\n" +
@@ -18802,8 +18811,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"+CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE\x10\x18\x12\x1c\n" +
 	"\x18CHANGE_SUMMARY_KIND_UNDO\x10\x19\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_ROLL_BACK\x10\x1a\x12 \n" +
-	"\x1cCHANGE_SUMMARY_KIND_GIT_HOOK\x10\x1b\x121\n" +
-	",CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY\x10\xb3\x05*\x8f\x01\n" +
+	"\x1cCHANGE_SUMMARY_KIND_GIT_HOOK\x10\x1b\x12+\n" +
+	"&CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER\x10\xb2\x05\x121\n" +
+	",CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY\x10\xb3\x05\x121\n" +
+	",CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA\x10\xb4\x05*\x8f\x01\n" +
 	"\x0eDeployProvider\x12\x1f\n" +
 	"\x1bDEPLOY_PROVIDER_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDEPLOY_PROVIDER_GITHUB_ACTIONS\x10\x01\x12\x1d\n" +

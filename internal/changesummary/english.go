@@ -34,6 +34,8 @@ var templates = map[v1.ChangeSummaryKind]string{
 	RemoveCatalogCompanion: "Remove {app} from {project}",
 	UpgradeCatalogVersion:  "Upgrade {project} from {from} to {version}",
 	UpgradeCatalogRelease:  "Upgrade {project} to release {release} of {app}, the same {version}",
+	AutomaticFailover:      "Fail over {database} from {from} to {to}",
+	RebuildDatabaseReplica: "Rebuild {database} replica on {server}",
 }
 
 var placeholder = regexp.MustCompile(`\{[a-z]+\}`)

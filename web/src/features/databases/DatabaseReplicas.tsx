@@ -35,6 +35,7 @@ import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { When } from "../shell/When";
 import { DatabaseFailoverRow } from "./DatabaseFailoverRow";
+import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
 
 export function DatabaseReplicas({
   db,
@@ -64,11 +65,13 @@ export function DatabaseReplicas({
   const where = { environment: db.resource?.scope ?? "" };
   const add = may(DatabaseService.method.addDatabaseReplica, where);
   const promote = may(DatabaseService.method.promoteDatabaseReplica, where);
+  const rebuild = may(DatabaseService.method.rebuildDatabaseReplica, where);
   const remove = may(DatabaseService.method.removeDatabaseReplica, where);
   const mayMesh = may(ChangeService.method.planServerMesh, { install: true });
   const { servers } = useFleetView();
   const stateOf = useServerState();
   const [selected, select] = useState("");
+  const [rebuildTarget, setRebuildTarget] = useState<{ id: string; name: string } | undefined>(undefined);
   const target = candidates.find((c) => c.serverId === selected) ?? candidates[0];
   const label = (r: DatabaseReplica) => r.serverName || r.serverId;
   const client = createClient(DatabaseService, transport);
@@ -297,8 +300,23 @@ export function DatabaseReplicas({
     </div>
   );
   const actions = (row: DatabaseReplica) => {
-    if (["retired", "fence_pending", "fence_revoked", "fence_removed", "promotion_unconfirmed"].includes(row.state))
+    if (row.state === "retired") {
+      if (rebuild.allowed && failover?.canRebuild && failover.rebuildServerId === row.serverId) {
+        return (
+          <div className="database-replica-actions">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setRebuildTarget({ id: row.serverId, name: label(row) })}
+            >
+              <Trans>Rebuild as replica</Trans>
+            </Button>
+          </div>
+        );
+      }
       return null;
+    }
+    if (["fence_pending", "fence_revoked", "fence_removed", "promotion_unconfirmed"].includes(row.state)) return null;
     // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
@@ -475,9 +493,21 @@ export function DatabaseReplicas({
             onPromoteStandby={
               promote.allowed && standbyReplicaRow?.canPromote ? () => promotePlan(standbyReplicaRow) : undefined
             }
+            onRebuild={(id, name) => setRebuildTarget({ id, name })}
           />
         </div>
       </Panel>
+      {rebuildTarget ? (
+        <DatabaseRebuildSheet
+          open
+          onClose={() => setRebuildTarget(undefined)}
+          db={db}
+          serverId={rebuildTarget.id}
+          serverName={rebuildTarget.name}
+          failover={failover}
+          refresh={refresh}
+        />
+      ) : null}
     </div>
   );
 }

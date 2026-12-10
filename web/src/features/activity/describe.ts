@@ -127,6 +127,12 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             icon: "server",
             tone: "warning",
           };
+        case "database_failover.cancel":
+          return {
+            title: name ? t`Cancelled automatic failover for ${name}` : t`Cancelled automatic failover`,
+            icon: "database",
+            tone: "warning",
+          };
       }
       // A backup by what it's of, then its volume, as the Backups page names it (#1206 audit's review, M2).
       const volume = named.label(named.of(event.subject?.scope ?? "", event.backup?.volume ?? name));
@@ -1461,6 +1467,24 @@ export function alertTitle(
       return i18n._(msg`The catalog ${subject} can't follow its branch`);
     case AlertRule_Condition.DOMAIN_UNPUBLISHED:
       return i18n._(msg`What Dockwell published in ${subject} at Cloudflare is gone`);
+    case AlertRule_Condition.DATABASE_FAILOVER:
+      switch (a.variant) {
+        case "failover_completed":
+          return i18n._(msg`${subject} failed over from ${server} to ${where}`);
+        case "failover_held_back":
+          return i18n._(msg`Automatic failover for ${subject} was held back`);
+        case "failover_failed":
+          return i18n._(msg`Automatic failover for ${subject} failed`);
+        case "failover_restore_mismatch":
+          return i18n._(msg`Automatic failover for ${subject} is suspended after a control-plane restore`);
+        case "failover_agent_downgraded":
+          return i18n._(msg`${server} cannot enforce failover write leases for ${subject}`);
+        case "failover_reboot_failed":
+          return i18n._(msg`Automatic failover for ${subject} paused after a failed reboot on ${server}`);
+        case "failover_relayed_through_control":
+          return i18n._(msg`${server} and ${where} are relayed through the control server`);
+      }
+      break;
   }
   return a.title;
 }

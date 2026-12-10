@@ -91,6 +91,9 @@ func (Rule) Validate(spec proto.Message) error {
 	if _, ok := resourcev1.AlertRule_Condition_name[int32(c)]; !ok || c == resourcev1.AlertRule_CONDITION_UNSPECIFIED {
 		return errors.New("a rule needs a condition, such as CONDITION_DISK_FULL")
 	}
+	if c == resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER {
+		return errors.New("automatic database failover alerts are built in and sent to your channels automatically")
+	}
 	switch c {
 	case resourcev1.AlertRule_CONDITION_DISK_FULL, resourcev1.AlertRule_CONDITION_MEMORY_HIGH:
 		if r.Threshold == 0 {
@@ -271,6 +274,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "a standby that stops or lags"
 	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
 		return "an app that can't reach its database"
+	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
+		return "automatic database failover"
 	default:
 		return "that condition"
 	}
@@ -316,6 +321,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "Database replica unhealthy"
 	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
 		return "Can't reach its database"
+	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
+		return "Database automatic failover"
 	default:
 		return "Unknown condition"
 	}
@@ -362,6 +369,8 @@ func Expression(r *resourcev1.AlertRule) string {
 		return fmt.Sprintf("replica.stopped or replica.lag_seconds > %d", r.GetThreshold())
 	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
 		return "link.reach != ok"
+	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
+		return "database.failover != ok"
 	default:
 		return ""
 	}

@@ -58,6 +58,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useFleetView } from "../servers/useFleet";
 import { useReveals } from "../variables/useReveal";
+import { DatabaseFailoverBanner } from "./DatabaseFailoverBanner";
 import { useThisDatabase } from "./DatabaseLayout";
 import { DatabaseReplicas } from "./DatabaseReplicas";
 import { ExternalAccess } from "./ExternalAccess";
@@ -95,7 +96,14 @@ export function DatabaseOverview() {
   const replicas = useQuery(
     DatabaseService.method.listDatabaseReplicas,
     { id: db.id },
-    { enabled: (hasFleet && supportsReplicas(db.engine)) || sqlReplication, refetchInterval: 15_000, retry: false },
+    {
+      enabled: (hasFleet && supportsReplicas(db.engine)) || sqlReplication,
+      refetchInterval: (query) => {
+        const state = query.state.data?.failover?.state;
+        return state === "counting_down" || state === "promoting" ? 2_000 : 15_000;
+      },
+      retry: false,
+    },
   );
   const reading = firstReading(db);
   const read = readOf(reading);
@@ -108,6 +116,7 @@ export function DatabaseOverview() {
   const unboundedLogs = db.readings.some((r) => r.clickhouseUnboundedLogs);
   return (
     <div className="database-overview">
+      <DatabaseFailoverBanner db={db} failover={replicas.data?.failover} refresh={() => void replicas.refetch()} />
       {reading && !read ? <UnreadNote db={db} reading={reading} /> : null}
       {clickHouse && (unprotected || plaintext) ? <ClickHousePasswordStatus db={db} unprotected={unprotected} /> : null}
       {clickHouse && unboundedLogs ? <ClickHouseLogsStatus db={db} /> : null}

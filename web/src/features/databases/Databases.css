@@ -882,3 +882,14 @@ a.databases-engine:hover .databases-engine-plus {
   display: grid;
   gap: var(--space-3);
 }
+
+.database-failover-banner-line {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.database-failover-banner-error {
+  margin: var(--space-2) 0 0;
+  color: var(--danger);
+  font-size: 13px;
+}

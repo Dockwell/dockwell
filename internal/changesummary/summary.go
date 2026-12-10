@@ -34,7 +34,9 @@ const (
 	Undo                   = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_UNDO
 	RollBack               = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROLL_BACK
 	GitHook                = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_GIT_HOOK
+	AutomaticFailover      = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER
 	DatabaseFailoverPolicy = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY
+	RebuildDatabaseReplica = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA
 )
 
 // New adds message data beside an existing English summary.

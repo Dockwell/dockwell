@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { timestampDate, timestampMs } from "@bufbuild/protobuf/wkt";
+import { createClient } from "@connectrpc/connect";
+import { useTransport } from "@connectrpc/connect-query";
+import { type Database, type DatabaseFailoverStatus, DatabaseService } from "@dockwell/api";
+import { Button, Callout } from "@dockwell/ui";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useEffect, useState } from "react";
+
+import { sentence } from "../../lib/errors";
+import { RouterButtonLink } from "../../lib/links";
+import { useMay } from "../auth/may";
+import { When } from "../shell/When";
+import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
+
+/** Computes live whole seconds remaining for an active automatic failover countdown. */
+export function useFailoverCountdownSeconds(failover: DatabaseFailoverStatus | undefined): number {
+  const active = failover?.state === "counting_down";
+  const deadlineMs = failover?.countdownDeadline ? timestampMs(failover.countdownDeadline) : undefined;
+  const fallbackMs = failover ? Number(failover.countdownRemainingMs) : 0;
+
+  const [seconds, setSeconds] = useState<number>(() => {
+    if (!active) return 0;
+    if (deadlineMs !== undefined) return Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+    return Math.max(0, Math.ceil(fallbackMs / 1000));
+  });
+
+  useEffect(() => {
+    if (!active) {
+      setSeconds(0);
+      return;
+    }
+    const next = () =>
+      deadlineMs !== undefined
+        ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000))
+        : Math.max(0, Math.ceil(fallbackMs / 1000));
+    setSeconds(next());
+    const id = setInterval(() => {
+      setSeconds((prev) =>
+        deadlineMs !== undefined ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)) : Math.max(0, prev - 1),
+      );
+    }, 1000);
+    return () => clearInterval(id);
+  }, [active, deadlineMs, fallbackMs]);
+
+  return seconds;
+}
+
+export function DatabaseFailoverBanner({
+  db,
+  failover,
+  refresh,
+}: {
+  db: Database;
+  failover: DatabaseFailoverStatus | undefined;
+  refresh: () => void;
+}) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const may = useMay();
+  const where = { environment: db.resource?.scope ?? "" };
+  const canCancel = may(DatabaseService.method.cancelDatabaseFailover, where);
+  const canRebuild = may(DatabaseService.method.rebuildDatabaseReplica, where);
+  const client = createClient(DatabaseService, transport);
+
+  const seconds = useFailoverCountdownSeconds(failover);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+  const [rebuildOpen, setRebuildOpen] = useState(false);
+
+  if (!failover) return null;
+
+  const primaryName = failover.primaryServerName || failover.primaryServerId;
+  const standbyName = failover.standbyServerName || failover.standbyServerId;
+
+  const cancelFailover = async () => {
+    setCancelling(true);
+    setCancelError("");
+    try {
+      await client.cancelDatabaseFailover({ id: db.id });
+      refresh();
+    } catch (error) {
+      setCancelError(sentence(error));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  if (failover.state === "counting_down") {
+    return (
+      <Callout
+        tone="warning"
+        title={t`${primaryName} is unreachable · Failing over to ${standbyName} in ${String(seconds)} s`}
+        actions={
+          failover.canCancel && canCancel.allowed ? (
+            <Button size="sm" variant="secondary" loading={cancelling} onClick={() => void cancelFailover()}>
+              <Trans>Cancel failover</Trans>
+            </Button>
+          ) : undefined
+        }
+      >
+        <p className="database-failover-banner-line">
+          <Trans>
+            Both the control server and {standbyName} lost contact with {primaryName}. Promotion runs automatically once
+            the write lease expires.
+          </Trans>
+        </p>
+        {cancelError ? (
+          <p role="alert" className="database-failover-banner-error">
+            {cancelError}
+          </p>
+        ) : null}
+      </Callout>
+    );
+  }
+
+  if (failover.state === "promoting") {
+    return (
+      <Callout
+        tone="info"
+        title={t`Failing over to ${standbyName}`}
+        actions={
+          failover.activeChangeId ? (
+            <RouterButtonLink
+              to="/changes/$changeId"
+              params={{ changeId: failover.activeChangeId }}
+              size="sm"
+              variant="secondary"
+            >
+              <Trans>Open change</Trans>
+            </RouterButtonLink>
+          ) : undefined
+        }
+      >
+        <p className="database-failover-banner-line">
+          <Trans>Promoting {standbyName} to primary and updating linked apps on the private network.</Trans>
+        </p>
+      </Callout>
+    );
+  }
+
+  if (failover.state === "failed_over") {
+    const outcome = failover.lastOutcome;
+    const toName = outcome?.toServerName || primaryName;
+    const rebuildId = failover.rebuildServerId || outcome?.fromServerId || "";
+    const rebuildName = failover.rebuildServerName || outcome?.fromServerName || rebuildId;
+    const lagSec = outcome?.lagSeconds;
+    const boundSec = lagSec !== undefined ? Number(lagSec) + 10 : undefined;
+    const changeId = outcome?.changeId ?? "";
+
+    return (
+      <>
+        <Callout
+          tone="warning"
+          title={
+            outcome?.at ? (
+              <When at={timestampDate(outcome.at)}>{(when) => t`Failed over to ${toName} ${when}`}</When>
+            ) : (
+              t`Failed over to ${toName}`
+            )
+          }
+          actions={
+            <div className="database-replica-actions">
+              {failover.canRebuild && rebuildId && canRebuild.allowed ? (
+                <Button size="sm" variant="primary" onClick={() => setRebuildOpen(true)}>
+                  {t`Rebuild ${rebuildName} as replica`}
+                </Button>
+              ) : rebuildId ? (
+                <RouterButtonLink
+                  to="/servers/$serverId"
+                  params={{ serverId: rebuildId }}
+                  size="sm"
+                  variant="secondary"
+                >
+                  {t`Open ${rebuildName}`}
+                </RouterButtonLink>
+              ) : null}
+              {changeId ? (
+                <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="ghost">
+                  <Trans>Open change</Trans>
+                </RouterButtonLink>
+              ) : null}
+            </div>
+          }
+        >
+          <p className="database-failover-banner-line">
+            {lagSec !== undefined && boundSec !== undefined ? (
+              <Trans>
+                Last observed replication lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent writes may
+                have been lost). Automatic failover is turned off with no replica.
+              </Trans>
+            ) : (
+              <Trans>Automatic failover is turned off with no replica until you rebuild a standby.</Trans>
+            )}
+          </p>
+        </Callout>
+        {rebuildId ? (
+          <DatabaseRebuildSheet
+            open={rebuildOpen}
+            onClose={() => setRebuildOpen(false)}
+            db={db}
+            serverId={rebuildId}
+            serverName={rebuildName}
+            failover={failover}
+            refresh={refresh}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  if (failover.state === "paused" && failover.reasonCode === "failover_restore_mismatch") {
+    return (
+      <Callout tone="warning" title={t`Automatic failover suspended after restore`}>
+        <p className="database-failover-banner-line">
+          <Trans>
+            A database server holds a newer failover generation or local fence than this restored control server. No
+            write leases or automatic failovers will run until desired state matches the surviving primary.
+          </Trans>
+        </p>
+      </Callout>
+    );
+  }
+
+  if (failover.state === "paused" && failover.reasonCode === "failover_reboot_failed") {
+    return (
+      <Callout
+        tone="warning"
+        title={t`Automatic failover paused after failed reboot on ${primaryName}`}
+        actions={
+          <div className="database-replica-actions">
+            {failover.blockingChangeId ? (
+              <RouterButtonLink
+                to="/changes/$changeId"
+                params={{ changeId: failover.blockingChangeId }}
+                size="sm"
+                variant="secondary"
+              >
+                <Trans>Open change</Trans>
+              </RouterButtonLink>
+            ) : null}
+            {failover.primaryServerId ? (
+              <RouterButtonLink
+                to="/servers/$serverId"
+                params={{ serverId: failover.primaryServerId }}
+                size="sm"
+                variant="ghost"
+              >
+                {t`Open ${primaryName}`}
+              </RouterButtonLink>
+            ) : null}
+          </div>
+        }
+      >
+        <p className="database-failover-banner-line">
+          <Trans>
+            {primaryName} did not finish its planned reboot. Automatic failover stays paused so it does not fire during
+            recovery.
+          </Trans>
+        </p>
+      </Callout>
+    );
+  }
+
+  return null;
+}
