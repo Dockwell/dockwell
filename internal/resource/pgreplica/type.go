@@ -67,6 +67,9 @@ func (Type) Validate(m proto.Message) error {
 	if !ValidPassword(r.GetPassword()) {
 		return errors.New("the database replica has no replication password")
 	}
+	if r.GetAutomaticFailover() && (r.GetFailoverGeneration() == 0 || len(r.GetFailoverLeaseKey()) != 32) {
+		return errors.New("automatic failover requires a monotonic failover generation and 32-byte lease key")
+	}
 	return ValidatePlacement(r)
 }
 
@@ -95,6 +98,11 @@ func (Type) ActsElsewhere(current, desired proto.Message) string {
 	}
 	if p, ok := current.(*spec.PostgresReplica); ok && desired == nil && !p.GetPromoted() && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 		return RemovalNeedsNewPlan
+	}
+	if cur, ok := current.(*spec.PostgresReplica); ok {
+		if next, ok := desired.(*spec.PostgresReplica); ok && (cur.GetAutomaticFailover() != next.GetAutomaticFailover() || cur.GetFailoverGeneration() != next.GetFailoverGeneration()) {
+			return "Automatic failover uses monotonic generations. Change failover settings from Replicas instead of undoing"
+		}
 	}
 	return ""
 }

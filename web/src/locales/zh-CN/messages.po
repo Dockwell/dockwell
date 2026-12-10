@@ -2945,6 +2945,15 @@ msgstr "将 {domain} 发送到 {service}，并让 {app} 指向它"
 msgid "Send {wanted} to {name}"
 msgstr "将 {wanted} 发送到 {name}"
 
+msgid "Turn off automatic failover for {database}"
+msgstr "关闭 {database} 的自动故障转移"
+
+msgid "Turn on automatic failover for {database}"
+msgstr "开启 {database} 的自动故障转移"
+
+msgid "Update automatic failover for {database}"
+msgstr "更新 {database} 的自动故障转移设置"
+
 msgid "Upgrade {project} from {from} to {version}"
 msgstr "将 {project} 从 {from} 升级到 {version}"
 
@@ -19079,6 +19088,133 @@ msgstr "最新的 {kept} 个"
 
 msgid "{dumpOf}'s own dump, while it runs"
 msgstr "{dumpOf} 自带的转储，运行中进行"
+
+msgid "Add a streaming standby on a separate server first."
+msgstr "请先在另一台服务器上添加流复制备用副本。"
+
+msgid "Armed"
+msgstr "已启用"
+
+msgid "Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly. Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover is turned off."
+msgstr "如果 {primaryName} 突然停止，异步故障转移可能会丢失近期未提交或未发送的写入。在关闭自动故障转移之前，停止 {primaryName} 上的 Dockwell 代理也会在 30 秒后停止此数据库。"
+
+msgid "Automatic failover"
+msgstr "自动故障转移"
+
+msgid "Automatic failover currently supports one standby. Remove extra replicas first."
+msgstr "自动故障转移目前仅支持一个备用副本。请先移除多余的副本。"
+
+msgid "Automatic failover is degraded."
+msgstr "自动故障转移已降级。"
+
+msgid "Automatic failover is paused."
+msgstr "自动故障转移已暂停。"
+
+msgid "Automatic failover is unavailable."
+msgstr "自动故障转移不可用。"
+
+msgid "Automatic failover settings"
+msgstr "自动故障转移设置"
+
+#. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_WAIT_SECONDS)
+msgid "Between {0} and {1} seconds."
+msgstr "介于 {0} 到 {1} 秒之间。"
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
+msgid "Enter a max lag between {0} and {1} seconds."
+msgstr "请输入 {0} 到 {1} 秒之间的最大延迟。"
+
+#. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_WAIT_SECONDS)
+msgid "Enter a wait time between {0} and {1} seconds."
+msgstr "请输入 {0} 到 {1} 秒之间的等待时间。"
+
+msgid "Failed over"
+msgstr "已故障转移"
+
+msgid "Failed over to {toName}. Rebuild a standby to arm failover again."
+msgstr "已故障转移至 {toName}。重新构建备用副本后可再次启用自动故障转移。"
+
+msgid "Failing over"
+msgstr "正在故障转移"
+
+msgid "Failover is suspended because an agent reports a newer generation or local fence than this control server."
+msgstr "由于某台代理报告了比当前控制服务器更新的代数或本地隔离标记，自动故障转移已暂停。"
+
+msgid "Failover timing and lag limits"
+msgstr "故障转移等待时间与延迟上限"
+
+#. placeholder {0}: String(waitSec)
+#. placeholder {1}: String(maxLagSec)
+msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
+msgstr "{0} 秒后故障转移至 {standbyName} · 异步，最大延迟 {1} 秒 · {lease}"
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
+msgid "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
+msgstr "如果最近一次报告的复制延迟超过此上限（{0} 至 {1} 秒），则暂停自动故障转移。"
+
+msgid "Lease renewing"
+msgstr "正在续租写租约"
+
+msgid "Lease valid"
+msgstr "写租约有效"
+
+msgid "Lease valid via standby"
+msgstr "通过备用副本维持写租约有效"
+
+msgid "Max replication lag (seconds)"
+msgstr "最大复制延迟（秒）"
+
+msgid "Needs 3 servers: control server, primary and standby on separate servers."
+msgstr "需要 3 台服务器：控制服务器、主库和备用副本分别位于不同服务器上。"
+
+msgid "Open {standbyName}"
+msgstr "打开 {standbyName}"
+
+msgid "Promote {standbyName} automatically if {primaryName} goes offline."
+msgstr "当 {primaryName} 离线时自动将 {standbyName} 提升为主库。"
+
+msgid "Promoting"
+msgstr "正在提升"
+
+msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
+msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无法执行自动故障转移。"
+
+msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
+msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
+
+msgid "Turn on automatic failover"
+msgstr "开启自动故障转移"
+
+msgid "Turn on the private network before enabling automatic failover."
+msgstr "请先启用专有网络，再开启自动故障转移。"
+
+msgid "Wait before failing over (seconds)"
+msgstr "故障转移前等待时间（秒）"
+
+msgid "Wait for the standby to start streaming from the primary."
+msgstr "请等待备用副本开始从主库流式复制。"
+
+msgid "Wait for {standbyName} to finish seeding and stream from the primary."
+msgstr "请等待 {standbyName} 完成初始同步并开始从主库流式复制。"
+
+#. placeholder {0}: waitInput.trim() || String(waitSec)
+#. placeholder {1}: lagInput.trim() || String(maxLagSec)
+msgid "Wait {0} s · Max lag {1} s"
+msgstr "等待 {0} 秒 · 最大延迟 {1} 秒"
+
+#. placeholder {0}: db.resource?.name ?? db.id
+msgid "{0} to {standbyName}"
+msgstr "{0} 至 {standbyName}"
+
+msgid "{blockingName}'s agent needs an update to hold failover write leases."
+msgstr "{blockingName} 的代理需要更新后才能持有故障转移写租约。"
+
+msgid "{name}'s agent needs an update before automatic failover can be armed"
+msgstr "{name} 的代理需要更新后才能启用自动故障转移"
 
 msgid "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."
 msgstr "<0>{serviceId}</0> 可能已被删除，或者它运行的已不是 Dockwell 认识的数据库。"

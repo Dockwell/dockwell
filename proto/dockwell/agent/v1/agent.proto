@@ -189,6 +189,9 @@ message ConnectRequest {
     ArchiveJobEnded archive_job_ended = 420;
     // Fleet mesh uses 530 to 539 (ADR 0117).
     MeshReport mesh_report = 530;
+    // Automatic database failover uses 690 to 699 (ADR 0137).
+    DatabaseLeaseRenew database_lease_renew = 690;
+    DatabaseWitnessReport database_witness_report = 691;
   }
 }
 
@@ -478,6 +481,13 @@ message Hello {
   bool cache_session_revocation = 682;
   // Can verify a staged cache from a reader before a fleet volume move publishes it.
   bool fleet_cache_check = 683;
+  // Automatic database failover write-lease support (ADR 0137, block 690 to 699).
+  bool database_failover_lease = 690;
+  // Diagnostic reason when the agent cannot support failover write leases.
+  string database_failover_lease_problem = 691;
+  // Highest failover generations, vetoes and local fences held on this server's
+  // disk so a restored control plane never moves a generation backwards (M1).
+  repeated DatabaseFailoverAgentState database_failover_states = 692;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -819,6 +829,8 @@ message ConnectResponse {
     // the generation, connects to the new address from now on, and ends this
     // stream. The move takes 620 to 629 in agent messages.
     ControlMoved control_moved = 620;
+    // Answer to a primary's write-lease renewal (ADR 0137, block 690 to 699).
+    DatabaseLeaseReply database_lease_reply = 690;
   }
 }
 
@@ -4133,6 +4145,11 @@ message MeshDesired {
   // open to the link's readers on the app's server alone, which that server's
   // agent keeps from Docker (ADR 0134).
   repeated MeshPortPath port_paths = 680;
+  // Non-secret peer /32 and container/port rules for automatic database
+  // failover write leases over WireGuard UDP 51827 and the kernel nftables
+  // lease backstop (ADR 0137, block 690 to 699). Lease HMAC keys stay sealed
+  // in the agent's local db-leases store and never enter MeshDesired.
+  repeated DatabaseLeaseDesired database_leases = 690;
 }
 
 // MeshPortPath is one link's way from its readers on one server to its database's
@@ -4468,11 +4485,20 @@ message PostgresReplicaCall {
     OPERATION_FINISH_SEED = 12;
     OPERATION_REFRESH_ACL = 13;
     OPERATION_AUTHORIZE_REVIEWED = 14;
+    OPERATION_ARM_LEASE = 15;
+    OPERATION_DISARM_LEASE = 16;
+    OPERATION_VETO_LEASE = 17;
   }
   Operation operation = 1;
   string scope = 2;
   dockwell.resource.v1alpha1.PostgresReplica replica = 3;
   string replica_address = 4;
+  // Fencing generation for lease arm, disarm and veto operations (ADR 0137).
+  uint64 generation = 690;
+  // Sealed 32-byte HMAC key delivered on OPERATION_ARM_LEASE to primary and standby.
+  bytes lease_key = 691;
+  // WireGuard inner /32 address of the peer server for UDP 51827 lease renewal.
+  string peer_mesh_ip = 693;
 }
 // PostgresReplicaResult reports the outcome or current PostgreSQL state.
 message PostgresReplicaResult {
@@ -4504,6 +4530,80 @@ message PostgresReplicaResult {
   optional bool cache_persistent = 25;
   // The primary supports authorizing a PostgreSQL slot against a reviewed cap.
   bool reviews_wal_retention = 26;
+  // Highest generation durably vetoed on this standby (ADR 0137).
+  uint64 vetoed_generation = 690;
+  // Monotonic milliseconds elapsed on this standby since its last lease grant
+  // to the primary, or -1 if it never granted one in this process.
+  int64 last_grant_age_ms = 691;
+  // Monotonic milliseconds since this agent process started.
+  int64 agent_uptime_ms = 692;
+}
+
+// DatabaseFailoverAgentState summarizes persisted failover lease, veto and
+// fence generations held on disk by an agent for one database (ADR 0137 M1).
+message DatabaseFailoverAgentState {
+  string database_id = 1;
+  uint64 highest_generation = 2;
+  uint64 vetoed_generation = 3;
+  bool locally_fenced = 4;
+  bool lease_armed = 5;
+  string role = 6;
+}
+
+// DatabaseLeaseRenew asks the control plane to renew a primary's write lease
+// and carries live lease and primary health status (ADR 0137).
+message DatabaseLeaseRenew {
+  string database_id = 1;
+  uint64 generation = 2;
+  bytes nonce = 3;
+  int64 lease_remaining_ms = 4;
+  bool peer_renewed_recently = 5;
+  bool container_running = 6;
+}
+
+// DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
+message DatabaseLeaseReply {
+  string database_id = 1;
+  uint64 generation = 2;
+  bytes nonce = 3;
+  bool granted = 4;
+  bool revoked = 5;
+  uint64 current_generation = 6;
+  int64 duration_ms = 7;
+  string reason = 8;
+}
+
+// DatabaseWitnessReport reports a standby agent's peer lease witness state and
+// compact replication status for automatic failover (ADR 0137).
+message DatabaseWitnessReport {
+  string database_id = 1;
+  uint64 generation = 2;
+  // Monotonic milliseconds since this standby last granted a lease to the
+  // primary, or -1 if none since startup.
+  int64 last_grant_age_ms = 3;
+  int64 agent_uptime_ms = 4;
+  bool in_recovery = 5;
+  string replication_state = 6;
+  optional int64 lag_seconds = 7;
+  optional int64 lag_bytes = 8;
+  string received_lsn = 9;
+  int64 replay_unix = 10;
+  uint64 vetoed_generation = 11;
+}
+
+// DatabaseLeaseDesired carries non-secret firewall and UDP 51827 peer rules
+// for one failover-armed database on this server (ADR 0137).
+message DatabaseLeaseDesired {
+  string database_id = 1;
+  string scope = 2;
+  string service = 3;
+  // "primary" or "standby".
+  string role = 4;
+  string peer_server_id = 5;
+  string peer_mesh_ip = 6;
+  string container_address = 7;
+  uint32 container_port = 8;
+  uint64 generation = 9;
 }
 
 // FleetImagePrepare runs just the build and prepares its read-only distribution.

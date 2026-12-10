@@ -3656,8 +3656,10 @@ type ListDatabaseReplicasResponse struct {
 	MeshEnabled                  bool               `protobuf:"varint,3,opt,name=mesh_enabled,json=meshEnabled,proto3" json:"mesh_enabled,omitempty"`
 	CacheAppendonly              *bool              `protobuf:"varint,4,opt,name=cache_appendonly,json=cacheAppendonly,proto3,oneof" json:"cache_appendonly,omitempty"`
 	CanDisablePrimaryReplication bool               `protobuf:"varint,5,opt,name=can_disable_primary_replication,json=canDisablePrimaryReplication,proto3" json:"can_disable_primary_replication,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// Automatic database failover policy, lease state and prerequisites (ADR 0137).
+	Failover      *DatabaseFailoverStatus `protobuf:"bytes,690,opt,name=failover,proto3" json:"failover,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListDatabaseReplicasResponse) Reset() {
@@ -3723,6 +3725,13 @@ func (x *ListDatabaseReplicasResponse) GetCanDisablePrimaryReplication() bool {
 		return x.CanDisablePrimaryReplication
 	}
 	return false
+}
+
+func (x *ListDatabaseReplicasResponse) GetFailover() *DatabaseFailoverStatus {
+	if x != nil {
+		return x.Failover
+	}
+	return nil
 }
 
 // PromoteDatabaseReplicaRequest selects a standby to make writable.
@@ -3960,6 +3969,557 @@ func (x *RemoveDatabaseReplicaResponse) GetChange() *Change {
 		return x.Change
 	}
 	return nil
+}
+
+// ConfigureDatabaseFailoverRequest sets automatic failover policy for a database (ADR 0137).
+type ConfigureDatabaseFailoverRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Project     string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	Environment string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	// True to turn automatic failover on (or update its bounds); false to turn it off.
+	Enabled bool `protobuf:"varint,4,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Replication durability mode (ASYNC by default; SYNC in Slice 2 for PostgreSQL).
+	Mode v1alpha1.DatabaseFailoverMode `protobuf:"varint,5,opt,name=mode,proto3,enum=dockwell.resource.v1alpha1.DatabaseFailoverMode" json:"mode,omitempty"`
+	// Wait window before automatic promotion, in seconds (0 uses default 45; range 45 to 600).
+	WaitSeconds uint32 `protobuf:"varint,6,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
+	// Maximum last-reported replay lag for SQL async failover, in seconds (0 uses default 30; range 5 to 900).
+	MaxLagSeconds uint32 `protobuf:"varint,7,opt,name=max_lag_seconds,json=maxLagSeconds,proto3" json:"max_lag_seconds,omitempty"`
+	// Maximum last-reported unacknowledged backlog for cache async failover, in bytes.
+	MaxLagBytes   int64 `protobuf:"varint,8,opt,name=max_lag_bytes,json=maxLagBytes,proto3" json:"max_lag_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfigureDatabaseFailoverRequest) Reset() {
+	*x = ConfigureDatabaseFailoverRequest{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfigureDatabaseFailoverRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfigureDatabaseFailoverRequest) ProtoMessage() {}
+
+func (x *ConfigureDatabaseFailoverRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfigureDatabaseFailoverRequest.ProtoReflect.Descriptor instead.
+func (*ConfigureDatabaseFailoverRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetMode() v1alpha1.DatabaseFailoverMode {
+	if x != nil {
+		return x.Mode
+	}
+	return v1alpha1.DatabaseFailoverMode(0)
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetWaitSeconds() uint32 {
+	if x != nil {
+		return x.WaitSeconds
+	}
+	return 0
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetMaxLagSeconds() uint32 {
+	if x != nil {
+		return x.MaxLagSeconds
+	}
+	return 0
+}
+
+func (x *ConfigureDatabaseFailoverRequest) GetMaxLagBytes() int64 {
+	if x != nil {
+		return x.MaxLagBytes
+	}
+	return 0
+}
+
+// ConfigureDatabaseFailoverResponse returns the planned failover policy change.
+type ConfigureDatabaseFailoverResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfigureDatabaseFailoverResponse) Reset() {
+	*x = ConfigureDatabaseFailoverResponse{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfigureDatabaseFailoverResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfigureDatabaseFailoverResponse) ProtoMessage() {}
+
+func (x *ConfigureDatabaseFailoverResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfigureDatabaseFailoverResponse.ProtoReflect.Descriptor instead.
+func (*ConfigureDatabaseFailoverResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *ConfigureDatabaseFailoverResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+// DatabaseFailoverStatus describes a database's automatic failover policy,
+// live lease and witness status, and any prerequisite or pause reason (ADR 0137).
+type DatabaseFailoverStatus struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// One of "off", "armed", "paused", "counting_down", "promoting", "failed_over", "degraded".
+	State             string                        `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	Mode              v1alpha1.DatabaseFailoverMode `protobuf:"varint,3,opt,name=mode,proto3,enum=dockwell.resource.v1alpha1.DatabaseFailoverMode" json:"mode,omitempty"`
+	WaitSeconds       uint32                        `protobuf:"varint,4,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
+	MaxLagSeconds     uint32                        `protobuf:"varint,5,opt,name=max_lag_seconds,json=maxLagSeconds,proto3" json:"max_lag_seconds,omitempty"`
+	MaxLagBytes       int64                         `protobuf:"varint,6,opt,name=max_lag_bytes,json=maxLagBytes,proto3" json:"max_lag_bytes,omitempty"`
+	Generation        uint64                        `protobuf:"varint,7,opt,name=generation,proto3" json:"generation,omitempty"`
+	PrimaryServerId   string                        `protobuf:"bytes,8,opt,name=primary_server_id,json=primaryServerId,proto3" json:"primary_server_id,omitempty"`
+	PrimaryServerName string                        `protobuf:"bytes,9,opt,name=primary_server_name,json=primaryServerName,proto3" json:"primary_server_name,omitempty"`
+	StandbyServerId   string                        `protobuf:"bytes,10,opt,name=standby_server_id,json=standbyServerId,proto3" json:"standby_server_id,omitempty"`
+	StandbyServerName string                        `protobuf:"bytes,11,opt,name=standby_server_name,json=standbyServerName,proto3" json:"standby_server_name,omitempty"`
+	LeaseValid        bool                          `protobuf:"varint,12,opt,name=lease_valid,json=leaseValid,proto3" json:"lease_valid,omitempty"`
+	LeaseRemainingMs  int64                         `protobuf:"varint,13,opt,name=lease_remaining_ms,json=leaseRemainingMs,proto3" json:"lease_remaining_ms,omitempty"`
+	// One of "control", "standby", "both", "".
+	LeaseRenewedBy string `protobuf:"bytes,14,opt,name=lease_renewed_by,json=leaseRenewedBy,proto3" json:"lease_renewed_by,omitempty"`
+	WitnessOk      bool   `protobuf:"varint,15,opt,name=witness_ok,json=witnessOk,proto3" json:"witness_ok,omitempty"`
+	// Stable code explaining why failover is unavailable, paused or degraded.
+	ReasonCode string `protobuf:"bytes,16,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
+	// Plain-English fact, consequence and fix summary.
+	Reason               string                       `protobuf:"bytes,17,opt,name=reason,proto3" json:"reason,omitempty"`
+	BlockingServerId     string                       `protobuf:"bytes,18,opt,name=blocking_server_id,json=blockingServerId,proto3" json:"blocking_server_id,omitempty"`
+	BlockingServerName   string                       `protobuf:"bytes,19,opt,name=blocking_server_name,json=blockingServerName,proto3" json:"blocking_server_name,omitempty"`
+	BlockingChangeId     string                       `protobuf:"bytes,20,opt,name=blocking_change_id,json=blockingChangeId,proto3" json:"blocking_change_id,omitempty"`
+	CountdownRemainingMs int64                        `protobuf:"varint,21,opt,name=countdown_remaining_ms,json=countdownRemainingMs,proto3" json:"countdown_remaining_ms,omitempty"`
+	CountdownDeadline    *timestamppb.Timestamp       `protobuf:"bytes,22,opt,name=countdown_deadline,json=countdownDeadline,proto3" json:"countdown_deadline,omitempty"`
+	ActiveChangeId       string                       `protobuf:"bytes,23,opt,name=active_change_id,json=activeChangeId,proto3" json:"active_change_id,omitempty"`
+	LastOutcome          *DatabaseFailoverLastOutcome `protobuf:"bytes,24,opt,name=last_outcome,json=lastOutcome,proto3" json:"last_outcome,omitempty"`
+	CanEnable            bool                         `protobuf:"varint,25,opt,name=can_enable,json=canEnable,proto3" json:"can_enable,omitempty"`
+	CanCancel            bool                         `protobuf:"varint,26,opt,name=can_cancel,json=canCancel,proto3" json:"can_cancel,omitempty"`
+	CanRebuild           bool                         `protobuf:"varint,27,opt,name=can_rebuild,json=canRebuild,proto3" json:"can_rebuild,omitempty"`
+	RebuildServerId      string                       `protobuf:"bytes,28,opt,name=rebuild_server_id,json=rebuildServerId,proto3" json:"rebuild_server_id,omitempty"`
+	RebuildServerName    string                       `protobuf:"bytes,29,opt,name=rebuild_server_name,json=rebuildServerName,proto3" json:"rebuild_server_name,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *DatabaseFailoverStatus) Reset() {
+	*x = DatabaseFailoverStatus{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DatabaseFailoverStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DatabaseFailoverStatus) ProtoMessage() {}
+
+func (x *DatabaseFailoverStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DatabaseFailoverStatus.ProtoReflect.Descriptor instead.
+func (*DatabaseFailoverStatus) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *DatabaseFailoverStatus) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *DatabaseFailoverStatus) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetMode() v1alpha1.DatabaseFailoverMode {
+	if x != nil {
+		return x.Mode
+	}
+	return v1alpha1.DatabaseFailoverMode(0)
+}
+
+func (x *DatabaseFailoverStatus) GetWaitSeconds() uint32 {
+	if x != nil {
+		return x.WaitSeconds
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverStatus) GetMaxLagSeconds() uint32 {
+	if x != nil {
+		return x.MaxLagSeconds
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverStatus) GetMaxLagBytes() int64 {
+	if x != nil {
+		return x.MaxLagBytes
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverStatus) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverStatus) GetPrimaryServerId() string {
+	if x != nil {
+		return x.PrimaryServerId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetPrimaryServerName() string {
+	if x != nil {
+		return x.PrimaryServerName
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetStandbyServerId() string {
+	if x != nil {
+		return x.StandbyServerId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetStandbyServerName() string {
+	if x != nil {
+		return x.StandbyServerName
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetLeaseValid() bool {
+	if x != nil {
+		return x.LeaseValid
+	}
+	return false
+}
+
+func (x *DatabaseFailoverStatus) GetLeaseRemainingMs() int64 {
+	if x != nil {
+		return x.LeaseRemainingMs
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverStatus) GetLeaseRenewedBy() string {
+	if x != nil {
+		return x.LeaseRenewedBy
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetWitnessOk() bool {
+	if x != nil {
+		return x.WitnessOk
+	}
+	return false
+}
+
+func (x *DatabaseFailoverStatus) GetReasonCode() string {
+	if x != nil {
+		return x.ReasonCode
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetBlockingServerId() string {
+	if x != nil {
+		return x.BlockingServerId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetBlockingServerName() string {
+	if x != nil {
+		return x.BlockingServerName
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetBlockingChangeId() string {
+	if x != nil {
+		return x.BlockingChangeId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetCountdownRemainingMs() int64 {
+	if x != nil {
+		return x.CountdownRemainingMs
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverStatus) GetCountdownDeadline() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CountdownDeadline
+	}
+	return nil
+}
+
+func (x *DatabaseFailoverStatus) GetActiveChangeId() string {
+	if x != nil {
+		return x.ActiveChangeId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetLastOutcome() *DatabaseFailoverLastOutcome {
+	if x != nil {
+		return x.LastOutcome
+	}
+	return nil
+}
+
+func (x *DatabaseFailoverStatus) GetCanEnable() bool {
+	if x != nil {
+		return x.CanEnable
+	}
+	return false
+}
+
+func (x *DatabaseFailoverStatus) GetCanCancel() bool {
+	if x != nil {
+		return x.CanCancel
+	}
+	return false
+}
+
+func (x *DatabaseFailoverStatus) GetCanRebuild() bool {
+	if x != nil {
+		return x.CanRebuild
+	}
+	return false
+}
+
+func (x *DatabaseFailoverStatus) GetRebuildServerId() string {
+	if x != nil {
+		return x.RebuildServerId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetRebuildServerName() string {
+	if x != nil {
+		return x.RebuildServerName
+	}
+	return ""
+}
+
+// DatabaseFailoverLastOutcome records the most recent automatic failover result.
+type DatabaseFailoverLastOutcome struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	At             *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
+	ChangeId       string                 `protobuf:"bytes,2,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	FromServerId   string                 `protobuf:"bytes,3,opt,name=from_server_id,json=fromServerId,proto3" json:"from_server_id,omitempty"`
+	FromServerName string                 `protobuf:"bytes,4,opt,name=from_server_name,json=fromServerName,proto3" json:"from_server_name,omitempty"`
+	ToServerId     string                 `protobuf:"bytes,5,opt,name=to_server_id,json=toServerId,proto3" json:"to_server_id,omitempty"`
+	ToServerName   string                 `protobuf:"bytes,6,opt,name=to_server_name,json=toServerName,proto3" json:"to_server_name,omitempty"`
+	LagSeconds     *int64                 `protobuf:"varint,7,opt,name=lag_seconds,json=lagSeconds,proto3,oneof" json:"lag_seconds,omitempty"`
+	LagBytes       *int64                 `protobuf:"varint,8,opt,name=lag_bytes,json=lagBytes,proto3,oneof" json:"lag_bytes,omitempty"`
+	Synchronous    bool                   `protobuf:"varint,9,opt,name=synchronous,proto3" json:"synchronous,omitempty"`
+	// One of "promoted", "held_back", "failed", "restore_mismatch".
+	Outcome       string `protobuf:"bytes,10,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Reason        string `protobuf:"bytes,11,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DatabaseFailoverLastOutcome) Reset() {
+	*x = DatabaseFailoverLastOutcome{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DatabaseFailoverLastOutcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DatabaseFailoverLastOutcome) ProtoMessage() {}
+
+func (x *DatabaseFailoverLastOutcome) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DatabaseFailoverLastOutcome.ProtoReflect.Descriptor instead.
+func (*DatabaseFailoverLastOutcome) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *DatabaseFailoverLastOutcome) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *DatabaseFailoverLastOutcome) GetChangeId() string {
+	if x != nil {
+		return x.ChangeId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverLastOutcome) GetFromServerId() string {
+	if x != nil {
+		return x.FromServerId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverLastOutcome) GetFromServerName() string {
+	if x != nil {
+		return x.FromServerName
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverLastOutcome) GetToServerId() string {
+	if x != nil {
+		return x.ToServerId
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverLastOutcome) GetToServerName() string {
+	if x != nil {
+		return x.ToServerName
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverLastOutcome) GetLagSeconds() int64 {
+	if x != nil && x.LagSeconds != nil {
+		return *x.LagSeconds
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverLastOutcome) GetLagBytes() int64 {
+	if x != nil && x.LagBytes != nil {
+		return *x.LagBytes
+	}
+	return 0
+}
+
+func (x *DatabaseFailoverLastOutcome) GetSynchronous() bool {
+	if x != nil {
+		return x.Synchronous
+	}
+	return false
+}
+
+func (x *DatabaseFailoverLastOutcome) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *DatabaseFailoverLastOutcome) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
 }
 
 var File_dockwell_v1_database_proto protoreflect.FileDescriptor
@@ -4260,7 +4820,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x1bListDatabaseReplicasRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
-	"\venvironment\x18\x03 \x01(\tR\venvironment\"\xc5\x02\n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\"\x87\x03\n" +
 	"\x1cListDatabaseReplicasResponse\x128\n" +
 	"\breplicas\x18\x01 \x03(\v2\x1c.dockwell.v1.DatabaseReplicaR\breplicas\x12<\n" +
 	"\n" +
@@ -4268,7 +4828,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"candidates\x12!\n" +
 	"\fmesh_enabled\x18\x03 \x01(\bR\vmeshEnabled\x12.\n" +
 	"\x10cache_appendonly\x18\x04 \x01(\bH\x00R\x0fcacheAppendonly\x88\x01\x01\x12E\n" +
-	"\x1fcan_disable_primary_replication\x18\x05 \x01(\bR\x1ccanDisablePrimaryReplicationB\x13\n" +
+	"\x1fcan_disable_primary_replication\x18\x05 \x01(\bR\x1ccanDisablePrimaryReplication\x12@\n" +
+	"\bfailover\x18\xb2\x05 \x01(\v2#.dockwell.v1.DatabaseFailoverStatusR\bfailoverB\x13\n" +
 	"\x11_cache_appendonly\"\x83\x01\n" +
 	"\x1dPromoteDatabaseReplicaRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
@@ -4284,7 +4845,75 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\x12>\n" +
 	"\x1bdisable_primary_replication\x18\x05 \x01(\bR\x19disablePrimaryReplication\"L\n" +
 	"\x1dRemoveDatabaseReplicaResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change*\xd9\x02\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xbd\x02\n" +
+	" ConfigureDatabaseFailoverRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x18\n" +
+	"\aenabled\x18\x04 \x01(\bR\aenabled\x12D\n" +
+	"\x04mode\x18\x05 \x01(\x0e20.dockwell.resource.v1alpha1.DatabaseFailoverModeR\x04mode\x12!\n" +
+	"\fwait_seconds\x18\x06 \x01(\rR\vwaitSeconds\x12&\n" +
+	"\x0fmax_lag_seconds\x18\a \x01(\rR\rmaxLagSeconds\x12\"\n" +
+	"\rmax_lag_bytes\x18\b \x01(\x03R\vmaxLagBytes\"P\n" +
+	"!ConfigureDatabaseFailoverResponse\x12+\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xe7\t\n" +
+	"\x16DatabaseFailoverStatus\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12D\n" +
+	"\x04mode\x18\x03 \x01(\x0e20.dockwell.resource.v1alpha1.DatabaseFailoverModeR\x04mode\x12!\n" +
+	"\fwait_seconds\x18\x04 \x01(\rR\vwaitSeconds\x12&\n" +
+	"\x0fmax_lag_seconds\x18\x05 \x01(\rR\rmaxLagSeconds\x12\"\n" +
+	"\rmax_lag_bytes\x18\x06 \x01(\x03R\vmaxLagBytes\x12\x1e\n" +
+	"\n" +
+	"generation\x18\a \x01(\x04R\n" +
+	"generation\x12*\n" +
+	"\x11primary_server_id\x18\b \x01(\tR\x0fprimaryServerId\x12.\n" +
+	"\x13primary_server_name\x18\t \x01(\tR\x11primaryServerName\x12*\n" +
+	"\x11standby_server_id\x18\n" +
+	" \x01(\tR\x0fstandbyServerId\x12.\n" +
+	"\x13standby_server_name\x18\v \x01(\tR\x11standbyServerName\x12\x1f\n" +
+	"\vlease_valid\x18\f \x01(\bR\n" +
+	"leaseValid\x12,\n" +
+	"\x12lease_remaining_ms\x18\r \x01(\x03R\x10leaseRemainingMs\x12(\n" +
+	"\x10lease_renewed_by\x18\x0e \x01(\tR\x0eleaseRenewedBy\x12\x1d\n" +
+	"\n" +
+	"witness_ok\x18\x0f \x01(\bR\twitnessOk\x12\x1f\n" +
+	"\vreason_code\x18\x10 \x01(\tR\n" +
+	"reasonCode\x12\x16\n" +
+	"\x06reason\x18\x11 \x01(\tR\x06reason\x12,\n" +
+	"\x12blocking_server_id\x18\x12 \x01(\tR\x10blockingServerId\x120\n" +
+	"\x14blocking_server_name\x18\x13 \x01(\tR\x12blockingServerName\x12,\n" +
+	"\x12blocking_change_id\x18\x14 \x01(\tR\x10blockingChangeId\x124\n" +
+	"\x16countdown_remaining_ms\x18\x15 \x01(\x03R\x14countdownRemainingMs\x12I\n" +
+	"\x12countdown_deadline\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\x11countdownDeadline\x12(\n" +
+	"\x10active_change_id\x18\x17 \x01(\tR\x0eactiveChangeId\x12K\n" +
+	"\flast_outcome\x18\x18 \x01(\v2(.dockwell.v1.DatabaseFailoverLastOutcomeR\vlastOutcome\x12\x1d\n" +
+	"\n" +
+	"can_enable\x18\x19 \x01(\bR\tcanEnable\x12\x1d\n" +
+	"\n" +
+	"can_cancel\x18\x1a \x01(\bR\tcanCancel\x12\x1f\n" +
+	"\vcan_rebuild\x18\x1b \x01(\bR\n" +
+	"canRebuild\x12*\n" +
+	"\x11rebuild_server_id\x18\x1c \x01(\tR\x0frebuildServerId\x12.\n" +
+	"\x13rebuild_server_name\x18\x1d \x01(\tR\x11rebuildServerName\"\xb8\x03\n" +
+	"\x1bDatabaseFailoverLastOutcome\x12*\n" +
+	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1b\n" +
+	"\tchange_id\x18\x02 \x01(\tR\bchangeId\x12$\n" +
+	"\x0efrom_server_id\x18\x03 \x01(\tR\ffromServerId\x12(\n" +
+	"\x10from_server_name\x18\x04 \x01(\tR\x0efromServerName\x12 \n" +
+	"\fto_server_id\x18\x05 \x01(\tR\n" +
+	"toServerId\x12$\n" +
+	"\x0eto_server_name\x18\x06 \x01(\tR\ftoServerName\x12$\n" +
+	"\vlag_seconds\x18\a \x01(\x03H\x00R\n" +
+	"lagSeconds\x88\x01\x01\x12 \n" +
+	"\tlag_bytes\x18\b \x01(\x03H\x01R\blagBytes\x88\x01\x01\x12 \n" +
+	"\vsynchronous\x18\t \x01(\bR\vsynchronous\x12\x18\n" +
+	"\aoutcome\x18\n" +
+	" \x01(\tR\aoutcome\x12\x16\n" +
+	"\x06reason\x18\v \x01(\tR\x06reasonB\x0e\n" +
+	"\f_lag_secondsB\f\n" +
+	"\n" +
+	"_lag_bytes*\xd9\x02\n" +
 	"\x0eDatabaseEngine\x12\x1f\n" +
 	"\x1bDATABASE_ENGINE_UNSPECIFIED\x10\x00\x12.\n" +
 	"\x1aDATABASE_ENGINE_POSTGRESQL\x10\x01\x1a\x0e\xa2\xbb\x18\n" +
@@ -4305,7 +4934,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x1cLINK_REACH_PROBLEM_TIMED_OUT\x10\x04\x12$\n" +
 	" LINK_REACH_PROBLEM_ADDRESS_TAKEN\x10\x05\x12%\n" +
 	"!LINK_REACH_PROBLEM_AGENT_OUTDATED\x10\x06\x12!\n" +
-	"\x1dLINK_REACH_PROBLEM_UNREADABLE\x10\a2\xb9\x1b\n" +
+	"\x1dLINK_REACH_PROBLEM_UNREADABLE\x10\a2\xfc\x1c\n" +
 	"\x0fDatabaseService\x12\x80\x01\n" +
 	"\rListDatabases\x12!.dockwell.v1.ListDatabasesRequest\x1a\".dockwell.v1.ListDatabasesResponse\"(\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/databases\x90\x02\x01\x12\x7f\n" +
 	"\vGetDatabase\x12\x1f.dockwell.v1.GetDatabaseRequest\x1a .dockwell.v1.GetDatabaseResponse\"-\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/databases/{id}\x90\x02\x01\x12\xae\x01\n" +
@@ -4314,7 +4943,9 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\rListLinkReach\x12!.dockwell.v1.ListLinkReachRequest\x1a\".dockwell.v1.ListLinkReachResponse\"P\xa0\xbb\x18\x01\xaa\xbb\x18\f\x12\n" +
 	"link-reach\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02'\x12%/v1/databases/{service_id}/link-reach\x90\x02\x01\x12\xcf\x01\n" +
 	"\x16PromoteDatabaseReplica\x12*.dockwell.v1.PromoteDatabaseReplicaRequest\x1a+.dockwell.v1.PromoteDatabaseReplicaResponse\"\\\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0freplica-promote\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x021:\x01*\",/v1/databases/{id}/replicas/{server}:promote\x12\xca\x01\n" +
-	"\x15RemoveDatabaseReplica\x12).dockwell.v1.RemoveDatabaseReplicaRequest\x1a*.dockwell.v1.RemoveDatabaseReplicaResponse\"Z\xa0\xbb\x18\x02\xaa\xbb\x18\x10\x12\x0ereplica-remove\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x020:\x01*\"+/v1/databases/{id}/replicas/{server}:remove\x12\xa8\x01\n" +
+	"\x15RemoveDatabaseReplica\x12).dockwell.v1.RemoveDatabaseReplicaRequest\x1a*.dockwell.v1.RemoveDatabaseReplicaResponse\"Z\xa0\xbb\x18\x02\xaa\xbb\x18\x10\x12\x0ereplica-remove\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x020:\x01*\"+/v1/databases/{id}/replicas/{server}:remove\x12\xc0\x01\n" +
+	"\x19ConfigureDatabaseFailover\x12-.dockwell.v1.ConfigureDatabaseFailoverRequest\x1a..dockwell.v1.ConfigureDatabaseFailoverResponse\"D\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
+	"\x12\bfailover\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/databases/{id}/failover\x12\xa8\x01\n" +
 	"\x12CreateDatabaseUser\x12&.dockwell.v1.CreateDatabaseUserRequest\x1a'.dockwell.v1.CreateDatabaseUserResponse\"A\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
 	"\x12\badd-user\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/databases/{id}/users\x12\xc4\x01\n" +
 	"\x16ChangeDatabasePassword\x12*.dockwell.v1.ChangeDatabasePasswordRequest\x1a+.dockwell.v1.ChangeDatabasePasswordResponse\"Q\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0fchange-password\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/databases/{id}:changePassword\x12\xb1\x01\n" +
@@ -4344,7 +4975,7 @@ func file_dockwell_v1_database_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_database_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
 var file_dockwell_v1_database_proto_goTypes = []any{
 	(DatabaseEngine)(0),                       // 0: dockwell.v1.DatabaseEngine
 	(LinkReachProblem)(0),                     // 1: dockwell.v1.LinkReachProblem
@@ -4394,93 +5025,107 @@ var file_dockwell_v1_database_proto_goTypes = []any{
 	(*PromoteDatabaseReplicaResponse)(nil),    // 45: dockwell.v1.PromoteDatabaseReplicaResponse
 	(*RemoveDatabaseReplicaRequest)(nil),      // 46: dockwell.v1.RemoveDatabaseReplicaRequest
 	(*RemoveDatabaseReplicaResponse)(nil),     // 47: dockwell.v1.RemoveDatabaseReplicaResponse
-	nil,                                       // 48: dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	nil,                                       // 49: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	(*ResourceRef)(nil),                       // 50: dockwell.v1.ResourceRef
-	(*Backup)(nil),                            // 51: dockwell.v1.Backup
-	(*timestamppb.Timestamp)(nil),             // 52: google.protobuf.Timestamp
-	(*Change)(nil),                            // 53: dockwell.v1.Change
-	(*httpbody.HttpBody)(nil),                 // 54: google.api.HttpBody
-	(v1alpha1.LinkPart)(0),                    // 55: dockwell.resource.v1alpha1.LinkPart
+	(*ConfigureDatabaseFailoverRequest)(nil),  // 48: dockwell.v1.ConfigureDatabaseFailoverRequest
+	(*ConfigureDatabaseFailoverResponse)(nil), // 49: dockwell.v1.ConfigureDatabaseFailoverResponse
+	(*DatabaseFailoverStatus)(nil),            // 50: dockwell.v1.DatabaseFailoverStatus
+	(*DatabaseFailoverLastOutcome)(nil),       // 51: dockwell.v1.DatabaseFailoverLastOutcome
+	nil,                                       // 52: dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	nil,                                       // 53: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	(*ResourceRef)(nil),                       // 54: dockwell.v1.ResourceRef
+	(*Backup)(nil),                            // 55: dockwell.v1.Backup
+	(*timestamppb.Timestamp)(nil),             // 56: google.protobuf.Timestamp
+	(*Change)(nil),                            // 57: dockwell.v1.Change
+	(*httpbody.HttpBody)(nil),                 // 58: google.api.HttpBody
+	(v1alpha1.DatabaseFailoverMode)(0),        // 59: dockwell.resource.v1alpha1.DatabaseFailoverMode
+	(v1alpha1.LinkPart)(0),                    // 60: dockwell.resource.v1alpha1.LinkPart
 }
 var file_dockwell_v1_database_proto_depIdxs = []int32{
-	50, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
+	54, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
 	0,  // 1: dockwell.v1.Database.engine:type_name -> dockwell.v1.DatabaseEngine
 	4,  // 2: dockwell.v1.Database.readings:type_name -> dockwell.v1.DatabaseReading
-	51, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
-	51, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
+	55, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
+	55, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
 	3,  // 5: dockwell.v1.Database.external_access:type_name -> dockwell.v1.DatabaseExternalAccess
-	52, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
+	56, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
 	5,  // 7: dockwell.v1.DatabaseReading.databases:type_name -> dockwell.v1.InnerDatabase
 	10, // 8: dockwell.v1.DatabaseReading.users:type_name -> dockwell.v1.DatabaseAccount
 	6,  // 9: dockwell.v1.InnerDatabase.linked:type_name -> dockwell.v1.DatabaseLinkedApp
 	7,  // 10: dockwell.v1.DatabaseLinkedApp.reach:type_name -> dockwell.v1.LinkReach
 	1,  // 11: dockwell.v1.LinkReach.problem:type_name -> dockwell.v1.LinkReachProblem
-	52, // 12: dockwell.v1.LinkReach.since:type_name -> google.protobuf.Timestamp
+	56, // 12: dockwell.v1.LinkReach.since:type_name -> google.protobuf.Timestamp
 	0,  // 13: dockwell.v1.LinkReach.engine:type_name -> dockwell.v1.DatabaseEngine
 	6,  // 14: dockwell.v1.ListLinkReachResponse.links:type_name -> dockwell.v1.DatabaseLinkedApp
 	2,  // 15: dockwell.v1.ListDatabasesResponse.databases:type_name -> dockwell.v1.Database
-	48, // 16: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	49, // 17: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	53, // 18: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
-	53, // 19: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
-	53, // 20: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
-	53, // 21: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
-	53, // 22: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
+	52, // 16: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	53, // 17: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	57, // 18: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
+	57, // 19: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
+	57, // 20: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
+	57, // 21: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
+	57, // 22: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
 	2,  // 23: dockwell.v1.GetDatabaseResponse.database:type_name -> dockwell.v1.Database
-	53, // 24: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	53, // 25: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	54, // 26: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
-	53, // 27: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
-	53, // 28: dockwell.v1.AddDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	57, // 24: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	57, // 25: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	58, // 26: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
+	57, // 27: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
+	57, // 28: dockwell.v1.AddDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
 	39, // 29: dockwell.v1.ListDatabaseReplicasResponse.replicas:type_name -> dockwell.v1.DatabaseReplica
 	39, // 30: dockwell.v1.ListDatabaseReplicasResponse.candidates:type_name -> dockwell.v1.DatabaseReplica
-	53, // 31: dockwell.v1.PromoteDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	53, // 32: dockwell.v1.RemoveDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	55, // 33: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	11, // 34: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
-	13, // 35: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
-	40, // 36: dockwell.v1.DatabaseService.AddDatabaseReplica:input_type -> dockwell.v1.AddDatabaseReplicaRequest
-	42, // 37: dockwell.v1.DatabaseService.ListDatabaseReplicas:input_type -> dockwell.v1.ListDatabaseReplicasRequest
-	8,  // 38: dockwell.v1.DatabaseService.ListLinkReach:input_type -> dockwell.v1.ListLinkReachRequest
-	44, // 39: dockwell.v1.DatabaseService.PromoteDatabaseReplica:input_type -> dockwell.v1.PromoteDatabaseReplicaRequest
-	46, // 40: dockwell.v1.DatabaseService.RemoveDatabaseReplica:input_type -> dockwell.v1.RemoveDatabaseReplicaRequest
-	18, // 41: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
-	20, // 42: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
-	22, // 43: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
-	24, // 44: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
-	14, // 45: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
-	16, // 46: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
-	27, // 47: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
-	29, // 48: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
-	31, // 49: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
-	33, // 50: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
-	35, // 51: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
-	37, // 52: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
-	12, // 53: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
-	26, // 54: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
-	41, // 55: dockwell.v1.DatabaseService.AddDatabaseReplica:output_type -> dockwell.v1.AddDatabaseReplicaResponse
-	43, // 56: dockwell.v1.DatabaseService.ListDatabaseReplicas:output_type -> dockwell.v1.ListDatabaseReplicasResponse
-	9,  // 57: dockwell.v1.DatabaseService.ListLinkReach:output_type -> dockwell.v1.ListLinkReachResponse
-	45, // 58: dockwell.v1.DatabaseService.PromoteDatabaseReplica:output_type -> dockwell.v1.PromoteDatabaseReplicaResponse
-	47, // 59: dockwell.v1.DatabaseService.RemoveDatabaseReplica:output_type -> dockwell.v1.RemoveDatabaseReplicaResponse
-	19, // 60: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
-	21, // 61: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
-	23, // 62: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
-	25, // 63: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
-	15, // 64: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
-	17, // 65: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
-	28, // 66: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
-	30, // 67: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
-	32, // 68: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
-	34, // 69: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
-	36, // 70: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
-	38, // 71: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
-	53, // [53:72] is the sub-list for method output_type
-	34, // [34:53] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	50, // 31: dockwell.v1.ListDatabaseReplicasResponse.failover:type_name -> dockwell.v1.DatabaseFailoverStatus
+	57, // 32: dockwell.v1.PromoteDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	57, // 33: dockwell.v1.RemoveDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	59, // 34: dockwell.v1.ConfigureDatabaseFailoverRequest.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
+	57, // 35: dockwell.v1.ConfigureDatabaseFailoverResponse.change:type_name -> dockwell.v1.Change
+	59, // 36: dockwell.v1.DatabaseFailoverStatus.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
+	56, // 37: dockwell.v1.DatabaseFailoverStatus.countdown_deadline:type_name -> google.protobuf.Timestamp
+	51, // 38: dockwell.v1.DatabaseFailoverStatus.last_outcome:type_name -> dockwell.v1.DatabaseFailoverLastOutcome
+	56, // 39: dockwell.v1.DatabaseFailoverLastOutcome.at:type_name -> google.protobuf.Timestamp
+	60, // 40: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	11, // 41: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
+	13, // 42: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
+	40, // 43: dockwell.v1.DatabaseService.AddDatabaseReplica:input_type -> dockwell.v1.AddDatabaseReplicaRequest
+	42, // 44: dockwell.v1.DatabaseService.ListDatabaseReplicas:input_type -> dockwell.v1.ListDatabaseReplicasRequest
+	8,  // 45: dockwell.v1.DatabaseService.ListLinkReach:input_type -> dockwell.v1.ListLinkReachRequest
+	44, // 46: dockwell.v1.DatabaseService.PromoteDatabaseReplica:input_type -> dockwell.v1.PromoteDatabaseReplicaRequest
+	46, // 47: dockwell.v1.DatabaseService.RemoveDatabaseReplica:input_type -> dockwell.v1.RemoveDatabaseReplicaRequest
+	48, // 48: dockwell.v1.DatabaseService.ConfigureDatabaseFailover:input_type -> dockwell.v1.ConfigureDatabaseFailoverRequest
+	18, // 49: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
+	20, // 50: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
+	22, // 51: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
+	24, // 52: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
+	14, // 53: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
+	16, // 54: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
+	27, // 55: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
+	29, // 56: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
+	31, // 57: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
+	33, // 58: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
+	35, // 59: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
+	37, // 60: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
+	12, // 61: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
+	26, // 62: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
+	41, // 63: dockwell.v1.DatabaseService.AddDatabaseReplica:output_type -> dockwell.v1.AddDatabaseReplicaResponse
+	43, // 64: dockwell.v1.DatabaseService.ListDatabaseReplicas:output_type -> dockwell.v1.ListDatabaseReplicasResponse
+	9,  // 65: dockwell.v1.DatabaseService.ListLinkReach:output_type -> dockwell.v1.ListLinkReachResponse
+	45, // 66: dockwell.v1.DatabaseService.PromoteDatabaseReplica:output_type -> dockwell.v1.PromoteDatabaseReplicaResponse
+	47, // 67: dockwell.v1.DatabaseService.RemoveDatabaseReplica:output_type -> dockwell.v1.RemoveDatabaseReplicaResponse
+	49, // 68: dockwell.v1.DatabaseService.ConfigureDatabaseFailover:output_type -> dockwell.v1.ConfigureDatabaseFailoverResponse
+	19, // 69: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
+	21, // 70: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
+	23, // 71: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
+	25, // 72: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
+	15, // 73: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
+	17, // 74: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
+	28, // 75: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
+	30, // 76: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
+	32, // 77: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
+	34, // 78: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
+	36, // 79: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
+	38, // 80: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
+	61, // [61:81] is the sub-list for method output_type
+	41, // [41:61] is the sub-list for method input_type
+	41, // [41:41] is the sub-list for extension type_name
+	41, // [41:41] is the sub-list for extension extendee
+	0,  // [0:41] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_database_proto_init() }
@@ -4494,13 +5139,14 @@ func file_dockwell_v1_database_proto_init() {
 	file_dockwell_v1_database_proto_msgTypes[2].OneofWrappers = []any{}
 	file_dockwell_v1_database_proto_msgTypes[37].OneofWrappers = []any{}
 	file_dockwell_v1_database_proto_msgTypes[41].OneofWrappers = []any{}
+	file_dockwell_v1_database_proto_msgTypes[49].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_database_proto_rawDesc), len(file_dockwell_v1_database_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   48,
+			NumMessages:   52,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

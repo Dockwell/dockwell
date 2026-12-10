@@ -2950,6 +2950,15 @@ msgstr "Send {domain} to {service}, and point {app} at it"
 msgid "Send {wanted} to {name}"
 msgstr "Send {wanted} to {name}"
 
+msgid "Turn off automatic failover for {database}"
+msgstr "Turn off automatic failover for {database}"
+
+msgid "Turn on automatic failover for {database}"
+msgstr "Turn on automatic failover for {database}"
+
+msgid "Update automatic failover for {database}"
+msgstr "Update automatic failover for {database}"
+
 msgid "Upgrade {project} from {from} to {version}"
 msgstr "Upgrade {project} from {from} to {version}"
 
@@ -19084,6 +19093,133 @@ msgstr "The newest {kept}"
 
 msgid "{dumpOf}'s own dump, while it runs"
 msgstr "{dumpOf}'s own dump, while it runs"
+
+msgid "Add a streaming standby on a separate server first."
+msgstr "Add a streaming standby on a separate server first."
+
+msgid "Armed"
+msgstr "Armed"
+
+msgid "Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly. Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover is turned off."
+msgstr "Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly. Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover is turned off."
+
+msgid "Automatic failover"
+msgstr "Automatic failover"
+
+msgid "Automatic failover currently supports one standby. Remove extra replicas first."
+msgstr "Automatic failover currently supports one standby. Remove extra replicas first."
+
+msgid "Automatic failover is degraded."
+msgstr "Automatic failover is degraded."
+
+msgid "Automatic failover is paused."
+msgstr "Automatic failover is paused."
+
+msgid "Automatic failover is unavailable."
+msgstr "Automatic failover is unavailable."
+
+msgid "Automatic failover settings"
+msgstr "Automatic failover settings"
+
+#. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_WAIT_SECONDS)
+msgid "Between {0} and {1} seconds."
+msgstr "Between {0} and {1} seconds."
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
+msgid "Enter a max lag between {0} and {1} seconds."
+msgstr "Enter a max lag between {0} and {1} seconds."
+
+#. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_WAIT_SECONDS)
+msgid "Enter a wait time between {0} and {1} seconds."
+msgstr "Enter a wait time between {0} and {1} seconds."
+
+msgid "Failed over"
+msgstr "Failed over"
+
+msgid "Failed over to {toName}. Rebuild a standby to arm failover again."
+msgstr "Failed over to {toName}. Rebuild a standby to arm failover again."
+
+msgid "Failing over"
+msgstr "Failing over"
+
+msgid "Failover is suspended because an agent reports a newer generation or local fence than this control server."
+msgstr "Failover is suspended because an agent reports a newer generation or local fence than this control server."
+
+msgid "Failover timing and lag limits"
+msgstr "Failover timing and lag limits"
+
+#. placeholder {0}: String(waitSec)
+#. placeholder {1}: String(maxLagSec)
+msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
+msgid "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
+msgstr "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
+
+msgid "Lease renewing"
+msgstr "Lease renewing"
+
+msgid "Lease valid"
+msgstr "Lease valid"
+
+msgid "Lease valid via standby"
+msgstr "Lease valid via standby"
+
+msgid "Max replication lag (seconds)"
+msgstr "Max replication lag (seconds)"
+
+msgid "Needs 3 servers: control server, primary and standby on separate servers."
+msgstr "Needs 3 servers: control server, primary and standby on separate servers."
+
+msgid "Open {standbyName}"
+msgstr "Open {standbyName}"
+
+msgid "Promote {standbyName} automatically if {primaryName} goes offline."
+msgstr "Promote {standbyName} automatically if {primaryName} goes offline."
+
+msgid "Promoting"
+msgstr "Promoting"
+
+msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
+msgstr "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
+
+msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
+msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
+
+msgid "Turn on automatic failover"
+msgstr "Turn on automatic failover"
+
+msgid "Turn on the private network before enabling automatic failover."
+msgstr "Turn on the private network before enabling automatic failover."
+
+msgid "Wait before failing over (seconds)"
+msgstr "Wait before failing over (seconds)"
+
+msgid "Wait for the standby to start streaming from the primary."
+msgstr "Wait for the standby to start streaming from the primary."
+
+msgid "Wait for {standbyName} to finish seeding and stream from the primary."
+msgstr "Wait for {standbyName} to finish seeding and stream from the primary."
+
+#. placeholder {0}: waitInput.trim() || String(waitSec)
+#. placeholder {1}: lagInput.trim() || String(maxLagSec)
+msgid "Wait {0} s · Max lag {1} s"
+msgstr "Wait {0} s · Max lag {1} s"
+
+#. placeholder {0}: db.resource?.name ?? db.id
+msgid "{0} to {standbyName}"
+msgstr "{0} to {standbyName}"
+
+msgid "{blockingName}'s agent needs an update to hold failover write leases."
+msgstr "{blockingName}'s agent needs an update to hold failover write leases."
+
+msgid "{name}'s agent needs an update before automatic failover can be armed"
+msgstr "{name}'s agent needs an update before automatic failover can be armed"
 
 msgid "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."
 msgstr "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."

@@ -88,6 +88,13 @@ func (d *Docker) HasSavedPause(id string) bool {
 	return err == nil && record.State == paused
 }
 
+// HasSavedStopOrPause reports whether this Engine ID has an explicit managed
+// stop or pause recorded on disk (used by ADR 0137 restart supervision).
+func (d *Docker) HasSavedStopOrPause(id string) bool {
+	record, err := d.runRecord(id)
+	return err == nil && (record.State == stopped || record.State == paused)
+}
+
 func (d *Docker) runRecord(id string) (runRecord, error) {
 	if !docker.IsFullID(id) {
 		return runRecord{}, nil
@@ -220,6 +227,11 @@ func (d *Docker) projectRun(c *docker.Container, out *resourcev1.Container) erro
 			out.DesiredRunState = paused
 		}
 	}
+	if record.State != stopped && out.GetRestart() == resourcev1.RestartPolicy_RESTART_POLICY_NO && d.FailoverRestartPolicy != nil {
+		if pol, retries, armed := d.FailoverRestartPolicy(c.Config.Labels[docker.LabelProject], c.Config.Labels[docker.LabelService]); armed {
+			out.Restart, out.RestartRetries = pol, retries
+		}
+	}
 	return nil
 }
 
@@ -264,8 +276,14 @@ func (d *Docker) updateRun(ctx context.Context, t Target, c *instance, spec *res
 			return err
 		}
 	}
+	restart := restartOf(spec)
+	if want != stopped && d.FailoverRestartPolicy != nil {
+		if _, _, armed := d.FailoverRestartPolicy(t.Project, t.Service); armed {
+			restart = docker.RestartPolicy{Name: "no"}
+		}
+	}
 	if err := d.Client.UpdateContainer(ctx, c.ID, docker.ContainerUpdate{
-		RestartPolicy:     restartOf(spec),
+		RestartPolicy:     restart,
 		NanoCPUs:          cpuNanos(spec.GetResources().GetCpus()),
 		Memory:            memoryBytes(spec.GetResources().GetMemory()),
 		MemoryReservation: memoryBytes(spec.GetResources().GetMemoryReservation()),

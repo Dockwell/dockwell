@@ -49,6 +49,9 @@ func English(message *v1.ChangeSummary) string {
 	if kind == GitHook {
 		return gitHookAction(parts["verb"], parts["name"])
 	}
+	if kind == DatabaseFailoverPolicy {
+		return databaseFailoverPolicyAction(parts["action"], parts["database"])
+	}
 	if kind == Undo || kind == RollBack {
 		if inner := English(message.GetInner()); inner != "" {
 			if kind == Undo {
@@ -159,6 +162,22 @@ func gitHookAction(verb, name string) string {
 		return "Forget the GitLab webhook for " + name
 	case "role":
 		return "Change deploy approval for " + name
+	default:
+		return ""
+	}
+}
+
+func databaseFailoverPolicyAction(action, database string) string {
+	if database == "" {
+		return ""
+	}
+	switch action {
+	case "enable":
+		return "Turn on automatic failover for " + database
+	case "disable":
+		return "Turn off automatic failover for " + database
+	case "update":
+		return "Update automatic failover for " + database
 	default:
 		return ""
 	}

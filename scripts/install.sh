@@ -1062,7 +1062,19 @@ uninstall_ssh_restore() {
 	fi
 }
 
+# check_armed_database_failover refuses uninstall while this server hosts any
+# primary database with automatic failover armed (ADR 0137 M4). Stopping the
+# agent stops renewing the write lease, so the kernel fences the database after
+# 30 seconds.
+check_armed_database_failover() {
+	armed_file=$DATA/agent/db-leases/armed-primaries
+	[ -s "$armed_file" ] || return 0
+	dbs=$(tr '\n' ',' <"$armed_file" | sed 's/,$//; s/,/, /g')
+	fail "Automatic database failover is armed for primary database(s) on this server ($dbs). Stopping or uninstalling Dockwell stops renewing their write leases, so those databases stop taking connections after 30 seconds. Turn off automatic failover in the panel or with dockwell before uninstalling."
+}
+
 uninstall() {
+	check_armed_database_failover
 	found=
 	ufw_access=$DATA/agent/access
 	if [ -e "${UNIT%/*}/dockwell-ufw-filter.service" ] ||

@@ -1589,6 +1589,8 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_ROLL_BACK = 26;
   // The app name and whether the hook is created, rotated or deleted.
   CHANGE_SUMMARY_KIND_GIT_HOOK = 27;
+  // database, action (enable, disable, update) for automatic failover policy (ADR 0137).
+  CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY = 691;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.
@@ -1883,6 +1885,9 @@ message Plan {
   // How the change runs over its servers, wave by wave, when it was asked to
   // roll out over several (ADR 0094). The fingerprint covers it.
   PlanRollout rollout = 150;
+  // True when applying this plan arms or loosens automatic database failover,
+  // requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
+  bool arms_database_failover = 690;
 }
 
 // PlanPlace is where a plan's resources land, naming only what offers a choice.

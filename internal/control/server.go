@@ -1280,6 +1280,13 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		})
 		if cfg.mesh != nil {
 			dbs.ReplicasWith(cfg.Changes, cfg.mesh.Status)
+			dbs.FailoverWith(func() string {
+				if cfg.Fleet != nil {
+					return cfg.Fleet.ControlServer().GetId()
+				}
+				return ""
+			}, cfg.mesh.Wake)
+			cfg.mesh.SetDatabaseLeases(dbs.DesiredDatabaseLeases)
 			dbs.ReachWith(cfg.mesh.ReachByLink)
 			dbs.PortPathsWith(databases.PortPathMesh{
 				RTT: cfg.mesh.RTT, Observed: cfg.mesh.Observed, Keeps: cfg.Agents.KeepsPortPaths,

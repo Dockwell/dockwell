@@ -215,6 +215,9 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 	}) {
 		return nil, replicaProblem("replica_exists", "That server already has a replica. Choose a different server")
 	}
+	if p.spec.GetDatabaseFailover().GetEnabled() && slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() }) {
+		return nil, replicaProblem("failover_single_standby", "Automatic failover currently supports one standby. Turn off automatic failover before adding another replica")
+	}
 	image := p.spec.GetApp().GetImage()
 	major := database.Major(image)
 	if m.GetMajor() != 0 && int(m.GetMajor()) != major {
@@ -460,6 +463,7 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 		out.CacheAppendonly = h.cachePersistence(ctx, p, engine)
 	}
 	out.Replicas = h.replicaStatuses(ctx, rows)
+	out.Failover = h.buildFailoverStatus(ctx, p, engine, rows, out.Replicas, enabled)
 	return connect.NewResponse(out), nil
 }
 
@@ -641,6 +645,25 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
+	if p.spec.GetDatabaseFailover().GetEnabled() && row.spec.GetAutomaticFailover() {
+		nextSvc := proto.CloneOf(p.spec)
+		nextSvc.Revisions = nil
+		nextPolicy := proto.CloneOf(p.spec.GetDatabaseFailover())
+		nextPolicy.Enabled = false
+		nextSvc.DatabaseFailover = nextPolicy
+		extra = append(extra, revision.Edit{
+			Ref:                  p.ref,
+			Spec:                 nextSvc,
+			Base:                 p.revision,
+			Servers:              []string{p.servers[0].ID},
+			SetsDatabaseFailover: true,
+		})
+		notes = append(notes, revision.Note{
+			Reason:  "database_failover_disarmed",
+			Ref:     p.ref,
+			Message: fmt.Sprintf("Removing this standby also turns off automatic failover for %s and removes its write leases.", p.ref.Name),
+		})
+	}
 	change, err := h.planReplica(ctx, ref, nil, row.row.Revision, "Remove the "+pgreplica.Name(row.spec.GetEngine())+" replica on "+h.replicaServerName(ctx, row.spec.GetServer()), notes, extra...)
 	if err != nil {
 		return nil, err
@@ -685,7 +708,11 @@ func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agen
 	if op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
 		ask.SourcePassword = ""
 	}
+	ask.FailoverLeaseKey = nil
 	call := &agentv1.PostgresReplicaCall{Scope: scope, Operation: op, Replica: ask, ReplicaAddress: address}
+	if op == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE || op == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+		call.Generation = p.GetFailoverGeneration()
+	}
 	if h.replicaRPC != nil {
 		return h.replicaRPC(ctx, server, call)
 	}
@@ -711,7 +738,9 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 	case was == nil && next != nil:
 		return h.addReplica(ctx, scope, next)
 	case was != nil && next != nil && next.GetPromoted():
-		return h.promoteReplica(ctx, scope, next)
+		return h.promoteReplicaFrom(ctx, scope, was, next)
+	case was != nil && next != nil && !was.GetPromoted() && !next.GetPromoted() && (was.GetAutomaticFailover() != next.GetAutomaticFailover() || was.GetFailoverGeneration() != next.GetFailoverGeneration()):
+		return h.applyFailoverLease(ctx, scope, was, next)
 	case was.GetPromoted() && next != nil:
 		return "Restored the standby placement after the primary's write gate reopened", nil
 	case was != nil && was.GetPromoted() && next == nil:
@@ -724,6 +753,11 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 		}
 		return "Cleared the retired database placement record", nil
 	case was != nil && next == nil:
+		if was.GetAutomaticFailover() {
+			if _, err := h.applyFailoverLease(ctx, scope, was, &spec.PostgresReplica{FailoverGeneration: was.GetFailoverGeneration()}); err != nil {
+				return "", err
+			}
+		}
 		if err := h.dropReplicaSlot(ctx, scope, was); err != nil {
 			if !errors.Is(err, resource.ErrNotConnected) && !errors.Is(err, resource.ErrLost) {
 				return "", err

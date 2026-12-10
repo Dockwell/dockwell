@@ -15,6 +15,19 @@ import (
 // PostgresReplicas reports whether the agent manages PostgreSQL replication.
 func (s *Session) PostgresReplicas() bool { return s.postgresReplicas }
 
+// DatabaseFailoverLease reports whether the agent supports automatic database
+// failover write leases and kernel fencing (ADR 0137).
+func (s *Session) DatabaseFailoverLease() bool { return s.databaseFailoverLease }
+
+// DatabaseFailoverLeaseProblem reports why the agent cannot hold failover leases, if any.
+func (s *Session) DatabaseFailoverLeaseProblem() string { return s.databaseFailoverLeaseProblem }
+
+// DatabaseFailoverStates returns the failover generation and fence states the
+// agent advertised on Hello (ADR 0137 M1).
+func (s *Session) DatabaseFailoverStates() []*agentv1.DatabaseFailoverAgentState {
+	return s.databaseFailoverStates
+}
+
 // PortPaths says the agent keeps the port paths of links across servers (ADR 0134).
 func (s *Session) PortPaths() bool { return s.portPaths }
 
@@ -37,6 +50,15 @@ func (s *Session) DatabaseReplicaEngines() bool { return s.databaseReplicaEngine
 func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 	if !s.PostgresReplicas() || ask.GetReplica().GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !s.DatabaseReplicaEngines() {
 		return nil, ErrOlderAgent
+	}
+	switch ask.GetOperation() {
+	case agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
+		agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+		if !s.DatabaseFailoverLease() {
+			return nil, ErrOlderAgent
+		}
+	default:
 	}
 	timeout := 30 * time.Second
 	switch ask.GetOperation() {

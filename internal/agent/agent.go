@@ -171,6 +171,12 @@ type Config struct {
 	PostgresReplicas interface {
 		Call(context.Context, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
 	}
+	DatabaseFailoverLeases interface {
+		Capability(context.Context) (bool, string)
+		HelloStates() []*agentv1.DatabaseFailoverAgentState
+		AttachStream(func(*agentv1.ConnectRequest) error) func()
+		HandleControlReply(context.Context, *agentv1.DatabaseLeaseReply)
+	}
 	// Builds cancels the builds under way on this server, and reads how a commit
 	// would build. Nil does neither.
 	Builds Builds
@@ -912,6 +918,12 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.DatabaseImports = hasImports
 	hello.PostgresReplicas = cfg.PostgresReplicas != nil
 	hello.DatabaseReplicaEngines = hello.PostgresReplicas
+	if cfg.DatabaseFailoverLeases != nil {
+		supported, problem := cfg.DatabaseFailoverLeases.Capability(ctx)
+		hello.DatabaseFailoverLease = supported
+		hello.DatabaseFailoverLeaseProblem = problem
+		hello.DatabaseFailoverStates = cfg.DatabaseFailoverLeases.HelloStates()
+	}
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.KeepsControlBackups = cfg.Dir != ""
 	hello.DownloadsBackups = cfg.Backups != nil && cfg.Files != nil
@@ -973,6 +985,10 @@ func session(ctx context.Context, cfg Config) (err error) {
 	// up. Sends take turns, and the request side closes between two.
 	out := newSender(stream)
 	send := out.send
+	if cfg.DatabaseFailoverLeases != nil {
+		detachLeases := cfg.DatabaseFailoverLeases.AttachStream(send)
+		defer detachLeases()
+	}
 	// The calls outlive the stream's context, which stops the receiver, so
 	// the stream ends in order: refuse new calls, stop receiving, then
 	// cancel what still runs and wait for it.
@@ -1050,6 +1066,8 @@ func session(ctx context.Context, cfg Config) (err error) {
 					cfg.Logger.Warn("can't drop what the control plane has of what the agent did on its own; it's sent again next time",
 						slog.String("error", err.Error()))
 				}
+			case msg.GetDatabaseLeaseReply() != nil && cfg.DatabaseFailoverLeases != nil:
+				cfg.DatabaseFailoverLeases.HandleControlReply(ctx, msg.GetDatabaseLeaseReply())
 			}
 		}
 	}()

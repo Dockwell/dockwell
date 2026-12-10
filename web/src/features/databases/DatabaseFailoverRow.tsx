@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { ConnectError, createClient } from "@connectrpc/connect";
+import { useTransport } from "@connectrpc/connect-query";
+import { type Database, DatabaseFailoverMode, type DatabaseFailoverStatus, DatabaseService } from "@dockwell/api";
+import { Advanced, Button, Sheet, StatusBadge, type StatusBadgeProps, TextField } from "@dockwell/ui";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useState } from "react";
+
+import { reasonOf } from "../../lib/errors";
+import { RouterButtonLink } from "../../lib/links";
+import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
+import { UpgradeAgentLink } from "../servers/AgentUpdate";
+
+const MIN_WAIT_SECONDS = 45;
+const MAX_WAIT_SECONDS = 600;
+const MIN_LAG_SECONDS = 5;
+const MAX_LAG_SECONDS = 900;
+
+export function DatabaseFailoverRow({
+  db,
+  failover,
+  refresh,
+}: {
+  db: Database;
+  failover: DatabaseFailoverStatus | undefined;
+  refresh: () => void;
+}) {
+  const { t } = useLingui();
+  const sheet = useChangeSheet();
+  const transport = useTransport();
+  const may = useMay();
+  const where = { environment: db.resource?.scope ?? "" };
+  const configure = may(DatabaseService.method.configureDatabaseFailover, where);
+  const client = createClient(DatabaseService, transport);
+
+  const [configOpen, setConfigOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [waitInput, setWaitInput] = useState(String(failover?.waitSeconds || 45));
+  const [lagInput, setLagInput] = useState(String(failover?.maxLagSeconds || 30));
+  const [waitError, setWaitError] = useState<string | undefined>(undefined);
+  const [lagError, setLagError] = useState<string | undefined>(undefined);
+
+  if (!failover || failover.reasonCode === "single_server") return null;
+  if (failover.reasonCode === "failover_engine_unsupported" && !failover.enabled) return null;
+
+  const standbyName = failover.standbyServerName || failover.standbyServerId;
+  const primaryName = failover.primaryServerName || failover.primaryServerId;
+  const blockingName = failover.blockingServerName || failover.blockingServerId;
+  const waitSec = failover.waitSeconds || 45;
+  const maxLagSec = failover.maxLagSeconds || 30;
+
+  const badgeMap: Record<string, { word: string; status: StatusBadgeProps["status"] }> = {
+    off: { word: t`Off`, status: "stopped" },
+    armed: { word: t`Armed`, status: "healthy" },
+    paused: { word: t`Paused`, status: "degraded" },
+    degraded: { word: t`Degraded`, status: "degraded" },
+    counting_down: { word: t`Failing over`, status: "deploying" },
+    promoting: { word: t`Promoting`, status: "deploying" },
+    failed_over: { word: t`Failed over`, status: "degraded" },
+  };
+  const badge = badgeMap[failover.state] ?? { word: t`Off`, status: "stopped" };
+
+  const openConfigSheet = () => {
+    setWaitInput(String(waitSec));
+    setLagInput(String(maxLagSec));
+    setWaitError(undefined);
+    setLagError(undefined);
+    setAdvancedOpen(false);
+    setConfigOpen(true);
+  };
+
+  const fixOutdated = (error: unknown, leave: () => void) => {
+    if (reasonOf(error) !== "failover_agent_outdated") return undefined;
+    const metadata = ConnectError.from(error).metadata;
+    const server = metadata.get("Dockwell-Server-Id");
+    if (!server) return undefined;
+    const name = metadata.get("Dockwell-Server-Name") || server;
+    return {
+      message: t`${name}'s agent needs an update before automatic failover can be armed`,
+      action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
+    };
+  };
+
+  const submitConfig = () => {
+    const parsedWait = Number.parseInt(waitInput.trim(), 10);
+    const parsedLag = Number.parseInt(lagInput.trim(), 10);
+    let bad = false;
+    if (!Number.isFinite(parsedWait) || parsedWait < MIN_WAIT_SECONDS || parsedWait > MAX_WAIT_SECONDS) {
+      setWaitError(t`Enter a wait time between ${String(MIN_WAIT_SECONDS)} and ${String(MAX_WAIT_SECONDS)} seconds.`);
+      bad = true;
+    } else {
+      setWaitError(undefined);
+    }
+    if (!Number.isFinite(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS) {
+      setLagError(t`Enter a max lag between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`);
+      bad = true;
+    } else {
+      setLagError(undefined);
+    }
+    if (bad) {
+      setAdvancedOpen(true);
+      return;
+    }
+    setConfigOpen(false);
+    sheet.open({
+      kind: "plan",
+      make: () =>
+        client.configureDatabaseFailover({
+          id: db.id,
+          enabled: true,
+          mode: DatabaseFailoverMode.ASYNC,
+          waitSeconds: parsedWait,
+          maxLagSeconds: parsedLag,
+        }),
+      fixRefusal: fixOutdated,
+      onDone: refresh,
+    });
+  };
+
+  const openDisablePlan = () => {
+    sheet.open({
+      kind: "plan",
+      make: () => client.configureDatabaseFailover({ id: db.id, enabled: false }),
+      onDone: refresh,
+    });
+  };
+
+  const leaseSummary = () => {
+    if (!failover.leaseValid) return t`Lease renewing`;
+    if (failover.leaseRenewedBy === "standby") return t`Lease valid via standby`;
+    return t`Lease valid`;
+  };
+
+  const detailLine = () => {
+    if (failover.state === "armed") {
+      const lease = leaseSummary();
+      return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s lag · ${lease}`;
+    }
+    if (failover.state === "paused") {
+      if (failover.reasonCode === "failover_restore_mismatch") {
+        return t`Failover is suspended because an agent reports a newer generation or local fence than this control server.`;
+      }
+      if (failover.reasonCode === "failover_agent_outdated" && blockingName) {
+        return t`${blockingName}'s agent needs an update to hold failover write leases.`;
+      }
+      return failover.reason || t`Automatic failover is paused.`;
+    }
+    if (failover.state === "degraded") {
+      if (failover.reasonCode === "failover_standby_offline" && standbyName) {
+        return t`Standby ${standbyName} is unreachable, so automatic failover cannot run until it reconnects.`;
+      }
+      return failover.reason || t`Automatic failover is degraded.`;
+    }
+    if (failover.state === "failed_over") {
+      const toName = failover.lastOutcome?.toServerName || primaryName;
+      return t`Failed over to ${toName}. Rebuild a standby to arm failover again.`;
+    }
+    if (failover.canEnable) {
+      return t`Promote ${standbyName} automatically if ${primaryName} goes offline.`;
+    }
+    switch (failover.reasonCode) {
+      case "failover_needs_three_servers":
+        return t`Needs 3 servers: control server, primary and standby on separate servers.`;
+      case "failover_needs_standby":
+        return t`Add a streaming standby on a separate server first.`;
+      case "failover_single_standby":
+        return t`Automatic failover currently supports one standby. Remove extra replicas first.`;
+      case "failover_agent_outdated":
+        return t`${blockingName}'s agent needs an update to hold failover write leases.`;
+      case "failover_not_streaming":
+        return standbyName
+          ? t`Wait for ${standbyName} to finish seeding and stream from the primary.`
+          : t`Wait for the standby to start streaming from the primary.`;
+      case "failover_relayed_through_control":
+        return t`The primary and standby tunnel runs through the control server. Give them a direct path on Servers.`;
+      case "mesh_off":
+        return t`Turn on the private network before enabling automatic failover.`;
+      default:
+        return failover.reason || t`Automatic failover is unavailable.`;
+    }
+  };
+
+  const renderActions = () => {
+    if (failover.reasonCode === "failover_agent_outdated" && failover.blockingServerId) {
+      return <UpgradeAgentLink serverIds={[failover.blockingServerId]} />;
+    }
+    if (
+      failover.state === "degraded" &&
+      failover.reasonCode === "failover_standby_offline" &&
+      failover.standbyServerId
+    ) {
+      return (
+        <div className="database-replica-actions">
+          <RouterButtonLink
+            to="/servers/$serverId"
+            params={{ serverId: failover.standbyServerId }}
+            size="sm"
+            variant="secondary"
+          >
+            {t`Open ${standbyName}`}
+          </RouterButtonLink>
+          {configure.allowed ? (
+            <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+              <Trans>Turn off</Trans>
+            </Button>
+          ) : null}
+        </div>
+      );
+    }
+    if (failover.enabled && configure.allowed) {
+      return (
+        <div className="database-replica-actions">
+          <Button size="sm" variant="secondary" onClick={openConfigSheet}>
+            <Trans>Settings</Trans>
+          </Button>
+          <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+            <Trans>Turn off</Trans>
+          </Button>
+        </div>
+      );
+    }
+    if (!failover.enabled) {
+      if (failover.canEnable && configure.allowed) {
+        return (
+          <Button size="sm" variant="secondary" onClick={openConfigSheet}>
+            <Trans>Turn on automatic failover</Trans>
+          </Button>
+        );
+      }
+      if (failover.reasonCode === "failover_needs_three_servers") {
+        return (
+          <RouterButtonLink to="/servers" size="sm" variant="secondary">
+            <Trans>Open servers</Trans>
+          </RouterButtonLink>
+        );
+      }
+      if (failover.reasonCode === "failover_relayed_through_control") {
+        return (
+          <RouterButtonLink to="/servers" size="sm" variant="secondary">
+            <Trans>Open private network</Trans>
+          </RouterButtonLink>
+        );
+      }
+    }
+    return null;
+  };
+
+  const defaultsSummary = t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagSec)} s`;
+
+  return (
+    <>
+      <div className="database-failover-row" data-failover-state={failover.state}>
+        <div className="database-failover-main">
+          <div className="database-failover-head">
+            <strong className="database-failover-title">
+              <Trans>Automatic failover</Trans>
+            </strong>
+            <StatusBadge status={badge.status} label={badge.word} labelIsState />
+          </div>
+          <p className="database-failover-detail">{detailLine()}</p>
+        </div>
+        <div className="database-failover-actions">{renderActions()}</div>
+      </div>
+
+      <Sheet
+        open={configOpen}
+        compact
+        title={failover.enabled ? t`Automatic failover settings` : t`Turn on automatic failover`}
+        subtitle={standbyName ? t`${db.resource?.name ?? db.id} to ${standbyName}` : undefined}
+        onClose={() => setConfigOpen(false)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfigOpen(false)}>
+              <Trans>Cancel</Trans>
+            </Button>
+            <Button onClick={submitConfig}>
+              <Trans>Review plan</Trans>
+            </Button>
+          </>
+        }
+      >
+        <div className="database-failover-sheet">
+          <p className="database-line">
+            <Trans>
+              Asynchronous failover can lose recent uncommitted or unshipped writes if {primaryName} stops suddenly.
+              Stopping the Dockwell agent on {primaryName} also stops this database after 30 s until automatic failover
+              is turned off.
+            </Trans>
+          </p>
+          <Advanced
+            label={t`Failover timing and lag limits`}
+            summary={defaultsSummary}
+            open={advancedOpen}
+            onOpenChange={setAdvancedOpen}
+          >
+            <div className="database-failover-fields">
+              <TextField
+                label={t`Wait before failing over (seconds)`}
+                hint={t`Between ${String(MIN_WAIT_SECONDS)} and ${String(MAX_WAIT_SECONDS)} seconds.`}
+                value={waitInput}
+                inputMode="numeric"
+                error={waitError}
+                onChange={(e) => setWaitInput(e.target.value)}
+              />
+              <TextField
+                label={t`Max replication lag (seconds)`}
+                hint={t`Hold back automatic failover if last reported lag exceeded this limit (${String(MIN_LAG_SECONDS)} to ${String(MAX_LAG_SECONDS)} seconds).`}
+                value={lagInput}
+                inputMode="numeric"
+                error={lagError}
+                onChange={(e) => setLagInput(e.target.value)}
+              />
+            </div>
+          </Advanced>
+        </div>
+      </Sheet>
+    </>
+  );
+}

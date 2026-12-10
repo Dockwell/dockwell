@@ -127,6 +127,7 @@ export function DatabaseOverview() {
           db={db}
           replicas={replicas.data?.replicas ?? []}
           candidates={replicas.data?.candidates ?? []}
+          failover={replicas.data?.failover}
           meshEnabled={hasFleet ? replicas.data?.meshEnabled : true}
           cacheAppendonly={replicas.data?.cacheAppendonly}
           canDisablePrimaryReplication={replicas.data?.canDisablePrimaryReplication ?? false}

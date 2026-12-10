@@ -73,6 +73,11 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	}
 	next := proto.CloneOf(r.spec)
 	next.Promoted, next.PrimaryAway, next.ReplicaAddress = true, !online, state.GetAddress()
+	if next.GetAutomaticFailover() {
+		next.AutomaticFailover = false
+		next.FailoverLeaseKey = nil
+		next.FailoverGeneration++
+	}
 	name := pgreplica.Name(next.GetEngine())
 	if online {
 		probe := proto.CloneOf(next)
@@ -240,9 +245,15 @@ func (h *Handler) promotionEdits(ctx context.Context, db *placed, selected repli
 		app.GetApp().Command = database.ReplicaPrimaryCommand(p, app.GetApp().GetCommand(), true)
 	}
 	app.GetApp().PostgresPrimaryAddress = endpoint
+	serviceEdit := revision.Edit{Ref: db.ref, Spec: app, Base: db.revision, Servers: []string{p.GetServer()}}
+	if app.GetDatabaseFailover().GetEnabled() {
+		app.DatabaseFailover = proto.CloneOf(app.GetDatabaseFailover())
+		app.DatabaseFailover.Enabled = false
+		serviceEdit.SetsDatabaseFailover = true
+	}
 	edits := []revision.Edit{
 		{Ref: resource.Ref{Kind: "volume", Scope: scope, Name: p.GetSlot()}, Spec: &spec.Volume{Driver: "local"}, MustCreate: true, Servers: []string{p.GetServer()}},
-		{Ref: db.ref, Spec: app, Base: db.revision, Servers: []string{p.GetServer()}},
+		serviceEdit,
 	}
 	var notes []revision.Note
 	if loopback {
@@ -376,7 +387,31 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 	return nil
 }
 
-func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.PostgresReplica) (string, error) {
+func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.PostgresReplica) (string, error) { //nolint:unparam // called with dynamic scope by tests and runtime helpers
+	return h.promoteReplicaFrom(ctx, scope, nil, p)
+}
+
+func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *spec.PostgresReplica) (string, error) {
+	if was.GetAutomaticFailover() && was.GetFailoverGeneration() > 0 {
+		gen := was.GetFailoverGeneration()
+		if h.failover != nil {
+			h.failover.mu.Lock()
+			st := h.failover.dbLocked(p.GetDatabaseId())
+			if gen > st.vetoedGen {
+				st.vetoedGen = gen
+			}
+			h.failover.mu.Unlock()
+		}
+		if err := h.failoverLeaseCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, was, "", gen, nil, ""); err != nil {
+			return "", fmt.Errorf("veto standby failover lease before promotion: %w", err)
+		}
+		if h.db != nil {
+			_ = h.db.Update(ctx, func(tx *store.Tx) error {
+				_, err := tx.AdoptDatabaseFailoverGeneration(ctx, p.GetDatabaseId(), max(gen+1, p.GetFailoverGeneration()), h.now())
+				return err
+			})
+		}
+	}
 	receipt := h.fenceReceipt(ctx, p)
 	if receipt == "" {
 		fenced := !p.GetPrimaryAway()
@@ -410,6 +445,10 @@ func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.Post
 	}
 	if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PROMOTE, p, ""); err != nil {
 		return "", err
+	}
+	if was.GetAutomaticFailover() {
+		_ = h.failoverLeaseCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was, "", max(was.GetFailoverGeneration()+1, p.GetFailoverGeneration()), nil, "")
+		h.wakeFailoverMesh()
 	}
 	if receipt == "" {
 		receipt = h.fenceReceipt(ctx, p)

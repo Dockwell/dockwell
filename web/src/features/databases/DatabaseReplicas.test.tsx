@@ -4,6 +4,8 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import type { HandlerContext } from "@connectrpc/connect";
 import {
   Connection,
+  DatabaseFailoverMode,
+  DatabaseFailoverStatusSchema,
   DatabaseReadingSchema,
   DatabaseReplicaSchema,
   DatabaseSchema,
@@ -215,5 +217,97 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     });
     expect(await screen.findByRole("combobox", { name: "Replica server" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Add a replica" })).toBeVisible();
+  });
+});
+
+describe("automatic database failover controls (ADR 0137)", () => {
+  it("hides the failover row on single-server installs", async () => {
+    renderReplicas({
+      failover: create(DatabaseFailoverStatusSchema, { state: "off", reasonCode: "single_server" }),
+    });
+    expect(await screen.findByText("Replicas follow the primary. Keep backups to recover earlier data.")).toBeVisible();
+    expect(screen.queryByText("Automatic failover")).toBeNull();
+  });
+
+  it("shows prerequisite update link when an agent is outdated", async () => {
+    renderReplicas({
+      failover: create(DatabaseFailoverStatusSchema, {
+        state: "off",
+        reasonCode: "failover_agent_outdated",
+        blockingServerId: "srv_2",
+        blockingServerName: "db-2",
+      }),
+    });
+    expect(await screen.findByText("db-2's agent needs an update to hold failover write leases.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
+  });
+
+  it("opens the turn-on sheet with collapsed defaults and reviews the failover plan", async () => {
+    const user = userEvent.setup();
+    const configureDatabaseFailover = vi.fn(() => ({ change: webPlanned() }));
+    renderReplicas(
+      {
+        failover: create(DatabaseFailoverStatusSchema, {
+          state: "off",
+          canEnable: true,
+          primaryServerId: "srv_1",
+          primaryServerName: "db-1",
+          standbyServerId: "srv_2",
+          standbyServerName: "db-2",
+          waitSeconds: 45,
+          maxLagSeconds: 30,
+        }),
+      },
+      { databases: { configureDatabaseFailover } },
+    );
+    await user.click(await screen.findByRole("button", { name: "Turn on automatic failover" }));
+    const sheet = await screen.findByRole("dialog", { name: "Turn on automatic failover" });
+    expect(sheet).toHaveTextContent("Wait 45 s · Max lag 30 s");
+    await user.click(within(sheet).getByRole("button", { name: "Review plan" }));
+    await waitFor(() =>
+      expect(configureDatabaseFailover).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "db_1",
+          enabled: true,
+          mode: DatabaseFailoverMode.ASYNC,
+          waitSeconds: 45,
+          maxLagSeconds: 30,
+        }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("shows live armed lease summary and lets admin turn failover off", async () => {
+    const user = userEvent.setup();
+    const configureDatabaseFailover = vi.fn(() => ({ change: webPlanned() }));
+    renderReplicas(
+      {
+        failover: create(DatabaseFailoverStatusSchema, {
+          enabled: true,
+          state: "armed",
+          primaryServerId: "srv_1",
+          primaryServerName: "db-1",
+          standbyServerId: "srv_2",
+          standbyServerName: "db-2",
+          waitSeconds: 45,
+          maxLagSeconds: 30,
+          leaseValid: true,
+          leaseRenewedBy: "both",
+        }),
+      },
+      { databases: { configureDatabaseFailover } },
+    );
+    expect(await screen.findByText("Fails over to db-2 after 45 s · Async, max 30 s lag · Lease valid")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Turn off" }));
+    await waitFor(() =>
+      expect(configureDatabaseFailover).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "db_1", enabled: false }),
+        expect.anything(),
+      ),
+    );
   });
 });

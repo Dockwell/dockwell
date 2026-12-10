@@ -2,7 +2,13 @@
 
 import { ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { ChangeService, type Database, type DatabaseReplica, DatabaseService } from "@dockwell/api";
+import {
+  ChangeService,
+  type Database,
+  type DatabaseFailoverStatus,
+  type DatabaseReplica,
+  DatabaseService,
+} from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -28,11 +34,13 @@ import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { When } from "../shell/When";
+import { DatabaseFailoverRow } from "./DatabaseFailoverRow";
 
 export function DatabaseReplicas({
   db,
   replicas,
   candidates,
+  failover,
   meshEnabled,
   cacheAppendonly,
   canDisablePrimaryReplication,
@@ -42,6 +50,7 @@ export function DatabaseReplicas({
   db: Database;
   replicas: DatabaseReplica[];
   candidates: DatabaseReplica[];
+  failover?: DatabaseFailoverStatus | undefined;
   meshEnabled: boolean | undefined;
   cacheAppendonly: boolean | undefined;
   canDisablePrimaryReplication: boolean;
@@ -446,6 +455,7 @@ export function DatabaseReplicas({
               </Button>
             </div>
           ) : null}
+          <DatabaseFailoverRow db={db} failover={failover} refresh={refresh} />
         </div>
       </Panel>
     </div>

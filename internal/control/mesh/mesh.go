@@ -43,13 +43,14 @@ const pathConfirmationsSetting = "mesh.path-confirmations.v1"
 
 // Manager plans membership and sends the reviewed mesh to authenticated agents.
 type Manager struct {
-	removed  map[string]bool
-	db       *store.DB
-	engine   *revision.Engine
-	fleet    *fleet.Hub
-	log      *slog.Logger
-	wake     chan struct{}
-	pathWake chan struct{}
+	removed        map[string]bool
+	db             *store.DB
+	engine         *revision.Engine
+	fleet          *fleet.Hub
+	log            *slog.Logger
+	databaseLeases func(context.Context, map[string]string) map[string][]*agentv1.DatabaseLeaseDesired
+	wake           chan struct{}
+	pathWake       chan struct{}
 	// Discovery wires health before Run starts.
 	health dnsHealth
 	drains sync.Map // store.MeshService -> *dnsDrain
@@ -113,6 +114,14 @@ func (m *Manager) SetIngress(fn func(server string) []*agentv1.MeshIngress) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ingress = fn
+}
+
+// SetDatabaseLeases supplies armed automatic-failover UDP 51827 lease peer rules
+// for each mesh member (ADR 0137).
+func (m *Manager) SetDatabaseLeases(fn func(context.Context, map[string]string) map[string][]*agentv1.DatabaseLeaseDesired) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.databaseLeases = fn
 }
 
 // Wake has the private network distributed again soon, as fleet ingress paths
@@ -732,12 +741,22 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 	// Fleet ingress takes its own lock to answer. Read its paths without m.mu (N25).
 	m.mu.Lock()
 	ingress := m.ingress
+	dbLeases := m.databaseLeases
 	m.mu.Unlock()
 	paths := map[string][]*agentv1.MeshIngress{}
 	if ingress != nil {
 		for id := range members {
 			paths[id] = ingress(id)
 		}
+	}
+	var leasesByServer map[string][]*agentv1.DatabaseLeaseDesired
+	if dbLeases != nil {
+		meshIPs := make(map[string]string, len(members))
+		for id, member := range members {
+			local, _ := addresses.Server(host, pool, member.GetSlot())
+			meshIPs[id] = local.Addr().String()
+		}
+		leasesByServer = dbLeases(context.Background(), meshIPs)
 	}
 	// Admission may have started while we were collecting networks.
 	admitting := m.admissions()
@@ -903,6 +922,7 @@ func (m *Manager) distribute(s snapshot) map[pathPair]*spec.FleetMeshPath {
 		} else {
 			d.Ingress = paths[id]
 			d.PortPaths = s.portPaths[id]
+			d.DatabaseLeases = leasesByServer[id]
 			if !admitting[id] {
 				d.DnsRecords = s.dnsRecords(id, d.GetPeers())
 			}

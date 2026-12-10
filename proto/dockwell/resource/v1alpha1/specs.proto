@@ -1179,6 +1179,37 @@ message Service {
   // never see it. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
   // Numbered in the scheduler's block, 420 to 429.
   Placement placement = 420;
+  // Automatic database failover policy for a single-primary database with a
+  // streaming standby (ADR 0137, block 690 to 699). Control-plane-only:
+  // OnServer strips it so changing failover settings never recreates the
+  // container.
+  DatabaseFailover database_failover = 690;
+}
+
+// DatabaseFailoverMode selects how replication balances commit latency and
+// potential write loss during automatic failover (ADR 0137).
+enum DatabaseFailoverMode {
+  DATABASE_FAILOVER_MODE_UNSPECIFIED = 0;
+  // Asynchronous replication bounded by max_lag_seconds or max_lag_bytes.
+  DATABASE_FAILOVER_MODE_ASYNC = 1;
+  // PostgreSQL synchronous streaming replication (zero committed write loss;
+  // writes wait when the standby is down).
+  DATABASE_FAILOVER_MODE_SYNC = 2;
+}
+
+// DatabaseFailover is the reviewed automatic failover policy for a database
+// service (ADR 0137).
+message DatabaseFailover {
+  // True while automatic failover is armed for this database.
+  bool enabled = 1;
+  // Asynchronous (default) or synchronous (PostgreSQL only).
+  DatabaseFailoverMode mode = 2;
+  // Corroborated outage wait before promoting, in seconds (default 45, 45 to 600).
+  uint32 wait_seconds = 3;
+  // Maximum last-reported replay lag for SQL async failover, in seconds (default 30, 5 to 900).
+  uint32 max_lag_seconds = 4;
+  // Maximum last-reported unacknowledged backlog for cache async failover, in bytes.
+  int64 max_lag_bytes = 5;
 }
 
 // Placement is how many replicas of a service run, and where they may.
@@ -3313,6 +3344,14 @@ message PostgresReplica {
   int64 binlog_size_limit = 26;
   // PostgreSQL's cluster-wide cap seen at review, in MiB. -1 means unlimited.
   optional int64 reviewed_wal_cap_mib = 27;
+  // Sealed 32-byte HMAC key shared only between primary and standby for peer
+  // write-lease renewals over WireGuard UDP 51827 (ADR 0137, block 690 to 699).
+  bytes failover_lease_key = 690 [(sensitive) = true];
+  // Committed fencing generation for this replica (ADR 0137). Bumped on arming
+  // and on every promotion; never decreases.
+  uint64 failover_generation = 691;
+  // True when this promotion was executed by automatic failover.
+  bool automatic_failover = 693;
 }
 
 // PostgresReplicaAccount is a management record for an account already in the copied WAL.

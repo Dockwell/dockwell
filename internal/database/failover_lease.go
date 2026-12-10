@@ -1,0 +1,1902 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package database
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/docker"
+	fleet "github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/seal"
+)
+
+// Default automatic failover write-lease timings (ADR 0137).
+const (
+	FailoverLeaseDuration       = 30 * time.Second
+	FailoverRenewInterval       = 5 * time.Second
+	FailoverUrgentRenewInterval = time.Second
+	FailoverUrgentRemaining     = 10 * time.Second
+	FailoverSelfFenceMargin     = 3 * time.Second
+	FailoverBarrierMargin       = 5 * time.Second
+	FailoverRenewTimeout        = 2 * time.Second
+	FailoverSuperviseInterval   = 5 * time.Second
+	FailoverWitnessStatusEvery  = 10 * time.Second
+	failoverLeaseSealPurpose    = "database failover lease state"
+	failoverArmedPrimariesFile  = "armed-primaries"
+)
+
+// ErrFailoverLeaseRequired is returned by Docker start guards when an armed
+// primary database container cannot start without an active write lease.
+var ErrFailoverLeaseRequired = errors.New("this primary database has automatic failover armed and no valid write lease. Wait for the agent to renew its lease or turn off automatic failover")
+
+// LeaseKernelGuard enforces the Layer 2 Linux kernel nftables expiring-set
+// backstop for armed primary databases (ADR 0137).
+type LeaseKernelGuard interface {
+	Probe(ctx context.Context) error
+	Guard(ctx context.Context, addr string, port uint32, ttl time.Duration) error
+	Refresh(ctx context.Context, addr string, port uint32, ttl time.Duration) error
+	DropActive(ctx context.Context, addr string, port uint32) error
+	Unguard(ctx context.Context, addr string, port uint32) error
+}
+
+// FailoverLeaseRecord is the sealed on-disk state for one database on an agent.
+type FailoverLeaseRecord struct {
+	DatabaseID           string             `json:"database_id"`
+	Scope                string             `json:"scope"`
+	Service              string             `json:"service"`
+	Slot                 string             `json:"slot"`
+	Role                 string             `json:"role"` // "primary", "standby", or ""
+	Generation           uint64             `json:"generation"`
+	HighestGeneration    uint64             `json:"highest_generation"`
+	VetoedGeneration     uint64             `json:"vetoed_generation"`
+	LeaseKey             []byte             `json:"lease_key,omitempty"`
+	PeerMeshIP           string             `json:"peer_mesh_ip,omitempty"`
+	ContainerID          string             `json:"container_id,omitempty"`
+	ContainerAddress     string             `json:"container_address,omitempty"`
+	ContainerPort        uint32             `json:"container_port,omitempty"`
+	PrimaryVolume        string             `json:"primary_volume,omitempty"`
+	PrimaryVolumeCreated string             `json:"primary_volume_created,omitempty"`
+	Engine               spec.ReplicaEngine `json:"engine"`
+	FirstUser            string             `json:"first_user,omitempty"`
+	SavedRestartPolicy   string             `json:"saved_restart_policy,omitempty"`
+	SavedRestartRetries  int                `json:"saved_restart_retries,omitempty"`
+	Armed                bool               `json:"armed"`
+	LeaseExpired         bool               `json:"lease_expired"`
+	LocallyFenced        bool               `json:"locally_fenced"`
+}
+
+type leaseRuntime struct {
+	// Primary monotonic state.
+	leaseDeadline       time.Duration
+	lastControlRenew    time.Duration
+	lastPeerRenew       time.Duration
+	lastRenewAttempt    time.Duration
+	selfFencing         bool
+	restartBackoff      time.Duration
+	nextRestartAttempt  time.Duration
+	runningObservedFrom time.Duration
+
+	// Standby monotonic state.
+	lastGrantAt       time.Duration
+	hasGranted        bool
+	lastStatusRead    time.Duration
+	lastStandbyStatus *agentv1.PostgresReplicaResult
+}
+
+type controlLeaseWaiter struct {
+	ch chan *agentv1.DatabaseLeaseReply
+}
+
+// FailoverLeaseManager owns the agent-side write lease, UDP 51827 peer
+// renewal, Layer 1 self-fencing, Layer 2 kernel guard coordination, Layer 3
+// start gating and M2 Docker restart supervision (ADR 0137).
+type FailoverLeaseManager struct {
+	Dir                       string
+	Runtime                   *ReplicaRuntime
+	Kernel                    LeaseKernelGuard
+	LocalMeshAddr             func() string
+	IsDesiredStopped          func(scope, service string) bool
+	IsDesiredStoppedContainer func(containerID string) bool
+	Logger                    *slog.Logger
+
+	// Timing overrides for deterministic tests; zero uses ADR 0137 defaults.
+	LeaseDuration       time.Duration
+	RenewInterval       time.Duration
+	UrgentRenewInterval time.Duration
+	UrgentRemaining     time.Duration
+	SelfFenceMargin     time.Duration
+	RenewTimeout        time.Duration
+	SuperviseInterval   time.Duration
+	WitnessStatusEvery  time.Duration
+	UDPPort             uint16
+	Clock               func() time.Duration
+
+	mu          sync.Mutex
+	sealer      *seal.Key
+	startedAt   time.Duration
+	records     map[string]*FailoverLeaseRecord
+	state       map[string]*leaseRuntime
+	probed      bool
+	supported   bool
+	problem     string
+	streamMu    sync.Mutex
+	streamSend  func(*agentv1.ConnectRequest) error
+	waiters     map[string]controlLeaseWaiter
+	udpMu       sync.Mutex
+	udpConn     *net.UDPConn
+	udpBound    string
+	udpStop     context.CancelFunc
+	udpDone     chan struct{}
+	wakeRenew   chan struct{}
+	wakeWitness chan struct{}
+	wakeUDP     chan struct{}
+}
+
+// NewFailoverLeaseManager constructs a manager backed by dir and loads any
+// persisted sealed lease, veto and generation records from disk.
+func NewFailoverLeaseManager(dir string, runtime *ReplicaRuntime) (*FailoverLeaseManager, error) {
+	m := &FailoverLeaseManager{
+		Dir:         dir,
+		Runtime:     runtime,
+		records:     make(map[string]*FailoverLeaseRecord),
+		state:       make(map[string]*leaseRuntime),
+		waiters:     make(map[string]controlLeaseWaiter),
+		wakeRenew:   make(chan struct{}, 1),
+		wakeWitness: make(chan struct{}, 1),
+		wakeUDP:     make(chan struct{}, 1),
+	}
+	m.startedAt = m.now()
+	if dir != "" {
+		if err := m.Load(); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
+}
+
+func (m *FailoverLeaseManager) now() time.Duration {
+	if m.Clock != nil {
+		return m.Clock()
+	}
+	return boottimeNow()
+}
+
+func (m *FailoverLeaseManager) leaseDuration() time.Duration {
+	if m.LeaseDuration > 0 {
+		return m.LeaseDuration
+	}
+	return FailoverLeaseDuration
+}
+
+func (m *FailoverLeaseManager) renewInterval() time.Duration {
+	if m.RenewInterval > 0 {
+		return m.RenewInterval
+	}
+	return FailoverRenewInterval
+}
+
+func (m *FailoverLeaseManager) urgentInterval() time.Duration {
+	if m.UrgentRenewInterval > 0 {
+		return m.UrgentRenewInterval
+	}
+	return FailoverUrgentRenewInterval
+}
+
+func (m *FailoverLeaseManager) urgentRemaining() time.Duration {
+	if m.UrgentRemaining > 0 {
+		return m.UrgentRemaining
+	}
+	return FailoverUrgentRemaining
+}
+
+func (m *FailoverLeaseManager) selfFenceMargin() time.Duration {
+	if m.SelfFenceMargin > 0 {
+		return m.SelfFenceMargin
+	}
+	return FailoverSelfFenceMargin
+}
+
+func (m *FailoverLeaseManager) renewTimeout() time.Duration {
+	if m.RenewTimeout > 0 {
+		return m.RenewTimeout
+	}
+	return FailoverRenewTimeout
+}
+
+func (m *FailoverLeaseManager) superviseInterval() time.Duration {
+	if m.SuperviseInterval > 0 {
+		return m.SuperviseInterval
+	}
+	return FailoverSuperviseInterval
+}
+
+func (m *FailoverLeaseManager) witnessStatusEvery() time.Duration {
+	if m.WitnessStatusEvery > 0 {
+		return m.WitnessStatusEvery
+	}
+	return FailoverWitnessStatusEvery
+}
+
+func (m *FailoverLeaseManager) udpPort() uint16 {
+	if m.UDPPort > 0 {
+		return m.UDPPort
+	}
+	return fleet.DatabaseLeasePort
+}
+
+func (m *FailoverLeaseManager) initLocked() {
+	if m.records == nil {
+		m.records = make(map[string]*FailoverLeaseRecord)
+	}
+	if m.state == nil {
+		m.state = make(map[string]*leaseRuntime)
+	}
+	if m.waiters == nil {
+		m.waiters = make(map[string]controlLeaseWaiter)
+	}
+	if m.startedAt == 0 {
+		m.startedAt = m.now()
+	}
+}
+
+func (m *FailoverLeaseManager) runtimeLocked(dbID string) *leaseRuntime {
+	rt := m.state[dbID]
+	if rt == nil {
+		rt = &leaseRuntime{}
+		m.state[dbID] = rt
+	}
+	return rt
+}
+
+func (m *FailoverLeaseManager) recordPath(dbID string) string {
+	sum := sha256.Sum256([]byte(dbID))
+	return filepath.Join(m.Dir, "db-"+hex.EncodeToString(sum[:16])+".sealed")
+}
+
+func (m *FailoverLeaseManager) ensureSealerLocked() (*seal.Key, error) {
+	if m.sealer != nil {
+		return m.sealer, nil
+	}
+	if m.Dir == "" {
+		return nil, errors.New("failover lease directory is not configured")
+	}
+	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	s, err := seal.LoadOrCreate(filepath.Join(m.Dir, "seal"))
+	if err != nil {
+		return nil, err
+	}
+	m.sealer = s
+	return s, nil
+}
+
+// Load reads every sealed lease, veto and generation record from Dir.
+func (m *FailoverLeaseManager) Load() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initLocked()
+	if m.Dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(m.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var sealer *seal.Key
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "db-") || !strings.HasSuffix(name, ".sealed") {
+			continue
+		}
+		if sealer == nil {
+			sealer, err = seal.Load(filepath.Join(m.Dir, "seal"))
+			if err != nil {
+				return fmt.Errorf("can't open failover lease seal key: %w", err)
+			}
+			m.sealer = sealer
+		}
+		raw, err := os.ReadFile(filepath.Join(m.Dir, name)) //nolint:gosec // agent-owned directory and filename prefix checked above.
+		if err != nil {
+			return err
+		}
+		plain, err := sealer.Open(failoverLeaseSealPurpose, raw)
+		if err != nil {
+			return fmt.Errorf("can't unseal failover lease record %s: %w", name, err)
+		}
+		var rec FailoverLeaseRecord
+		if err := json.Unmarshal(plain, &rec); err != nil {
+			return fmt.Errorf("can't decode failover lease record %s: %w", name, err)
+		}
+		if rec.DatabaseID == "" {
+			continue
+		}
+		m.records[rec.DatabaseID] = &rec
+		m.runtimeLocked(rec.DatabaseID)
+	}
+	return m.writeArmedPrimariesLocked()
+}
+
+func (m *FailoverLeaseManager) saveRecordLocked(rec *FailoverLeaseRecord) error {
+	if m.Dir == "" {
+		return nil
+	}
+	sealer, err := m.ensureSealerLocked()
+	if err != nil {
+		return err
+	}
+	plain, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	sealed := sealer.Seal(failoverLeaseSealPurpose, plain)
+	if err := writeFileSynced(m.Dir, m.recordPath(rec.DatabaseID), sealed); err != nil {
+		return err
+	}
+	return m.writeArmedPrimariesLocked()
+}
+
+// writeArmedPrimariesLocked keeps an unsealed sentinel listing armed primary
+// database service names so scripts/install.sh --uninstall can refuse stopping
+// the agent while a primary holds a write lease (ADR 0137 M4).
+func (m *FailoverLeaseManager) writeArmedPrimariesLocked() error {
+	if m.Dir == "" {
+		return nil
+	}
+	var names []string
+	for _, rec := range m.records {
+		if rec.Armed && rec.Role == "primary" && !rec.LocallyFenced {
+			names = append(names, rec.Service)
+		}
+	}
+	slices.Sort(names)
+	path := filepath.Join(m.Dir, failoverArmedPrimariesFile)
+	if len(names) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return syncDir(m.Dir)
+	}
+	return writeFileSynced(m.Dir, path, []byte(strings.Join(names, "\n")+"\n"))
+}
+
+func writeFileSynced(dir, path string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir) //nolint:gosec // agent-owned lease directory.
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
+// Capability probes kernel nftables lease support once and caches the result
+// for Hello.database_failover_lease and Hello.database_failover_lease_problem.
+func (m *FailoverLeaseManager) Capability(ctx context.Context) (bool, string) {
+	m.mu.Lock()
+	if m.probed {
+		ok, why := m.supported, m.problem
+		m.mu.Unlock()
+		return ok, why
+	}
+	kernel := m.Kernel
+	m.mu.Unlock()
+
+	if kernel == nil {
+		m.mu.Lock()
+		m.probed, m.supported, m.problem = true, true, ""
+		m.mu.Unlock()
+		return true, ""
+	}
+	err := kernel.Probe(ctx)
+	m.mu.Lock()
+	m.probed = true
+	if err != nil {
+		m.supported = false
+		m.problem = err.Error()
+	} else {
+		m.supported = true
+		m.problem = ""
+	}
+	ok, why := m.supported, m.problem
+	m.mu.Unlock()
+	return ok, why
+}
+
+// HelloStates returns persisted generation, veto and fence state for every
+// database seen on this server so a restored control plane adopts the maximum
+// generation and never regresses (ADR 0137 M1).
+func (m *FailoverLeaseManager) HelloStates() []*agentv1.DatabaseFailoverAgentState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initLocked()
+	ids := make([]string, 0, len(m.records))
+	for id := range m.records {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	out := make([]*agentv1.DatabaseFailoverAgentState, 0, len(ids))
+	for _, id := range ids {
+		rec := m.records[id]
+		out = append(out, &agentv1.DatabaseFailoverAgentState{
+			DatabaseId:        rec.DatabaseID,
+			HighestGeneration: rec.HighestGeneration,
+			VetoedGeneration:  rec.VetoedGeneration,
+			LocallyFenced:     rec.LocallyFenced,
+			LeaseArmed:        rec.Armed,
+			Role:              rec.Role,
+		})
+	}
+	return out
+}
+
+// ArmLease arms a primary or standby for automatic failover generation G.
+// call.ReplicaAddress carries "primary" or "standby".
+func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+	p := call.GetReplica()
+	scope := call.GetScope()
+	role := call.GetReplicaAddress()
+	gen := call.GetGeneration()
+	key := call.GetLeaseKey()
+	peerIP := stripPrefix(call.GetPeerMeshIp())
+
+	if p.GetDatabaseId() == "" || p.GetService() == "" || gen == 0 || len(key) != 32 {
+		return nil, errors.New("arming a failover write lease requires a database, generation and 32-byte lease key")
+	}
+	if role != "primary" && role != "standby" {
+		return nil, errors.New("arming a failover write lease requires role primary or standby")
+	}
+	if peerIP != "" {
+		if ip, err := netip.ParseAddr(peerIP); err != nil || !ip.Is4() {
+			return nil, errors.New("the failover peer private address must be an IPv4 address")
+		}
+	}
+
+	m.mu.Lock()
+	m.initLocked()
+	existing := m.records[p.GetDatabaseId()]
+	if existing != nil {
+		if gen <= existing.VetoedGeneration {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("generation %d was already vetoed on this server (vetoed %d). Review a new failover plan", gen, existing.VetoedGeneration)
+		}
+		if gen < existing.HighestGeneration {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("generation %d is older than this server's highest seen generation %d. Review a new failover plan", gen, existing.HighestGeneration)
+		}
+	}
+	m.mu.Unlock()
+
+	var cid, addr, savedPolicy string
+	var savedRetries int
+	var port uint32
+	if role == "primary" {
+		if m.Runtime == nil || m.Runtime.Client == nil {
+			return nil, errors.New("this agent cannot manage database containers for a failover lease")
+		}
+		c, err := m.Runtime.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
+		if err != nil {
+			return nil, err
+		}
+		if p.GetPrimaryVolume() != "" && !mountsPrimary(c, p) {
+			return nil, errors.New("the primary data volume changed. Review automatic failover again")
+		}
+		if m.Runtime.Address != nil {
+			addr, err = m.Runtime.Address(ctx, scope, c)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if addr == "" {
+			addr = p.GetPrimaryAddress()
+		}
+		cid = c.ID
+		port = p.GetPort()
+		if port == 0 {
+			port = 5432
+		}
+		savedPolicy = c.HostConfig.RestartPolicy.Name
+		savedRetries = c.HostConfig.RestartPolicy.MaximumRetryCount
+		if savedPolicy == "" || savedPolicy == "no" {
+			m.mu.Lock()
+			if prev := m.records[p.GetDatabaseId()]; prev != nil && prev.SavedRestartPolicy != "" {
+				savedPolicy = prev.SavedRestartPolicy
+				savedRetries = prev.SavedRestartRetries
+			}
+			m.mu.Unlock()
+		}
+		if savedPolicy == "" {
+			savedPolicy = "unless-stopped"
+		}
+		// Layer 3: live Docker restart policy "no" without restarting the container.
+		if err := m.Runtime.Client.UpdateRestartPolicy(ctx, c.ID, docker.RestartPolicy{Name: "no"}); err != nil {
+			return nil, fmt.Errorf("set primary container restart policy for failover lease: %w", err)
+		}
+		// Layer 2: install kernel nftables guard and initial active 30 s lease.
+		if m.Kernel != nil && addr != "" && port > 0 {
+			if err := m.Kernel.Guard(ctx, addr, port, m.leaseDuration()); err != nil {
+				_ = m.Runtime.Client.UpdateRestartPolicy(ctx, c.ID, docker.RestartPolicy{Name: savedPolicy, MaximumRetryCount: savedRetries})
+				return nil, fmt.Errorf("install kernel failover lease guard: %w", err)
+			}
+		}
+	} else if m.Runtime != nil && m.Runtime.Client != nil {
+		if _, err := m.Runtime.standby(ctx, scope, p); err != nil {
+			return nil, err
+		}
+	}
+
+	now := m.now()
+	m.mu.Lock()
+	m.initLocked()
+	rec := m.records[p.GetDatabaseId()]
+	if rec == nil {
+		rec = &FailoverLeaseRecord{DatabaseID: p.GetDatabaseId()}
+		m.records[p.GetDatabaseId()] = rec
+	}
+	rec.Scope = scope
+	rec.Service = p.GetService()
+	rec.Slot = p.GetSlot()
+	rec.Role = role
+	rec.Generation = gen
+	rec.HighestGeneration = max(rec.HighestGeneration, gen)
+	rec.LeaseKey = slices.Clone(key)
+	rec.PeerMeshIP = peerIP
+	rec.ContainerID = cid
+	rec.ContainerAddress = addr
+	rec.ContainerPort = port
+	rec.PrimaryVolume = p.GetPrimaryVolume()
+	rec.PrimaryVolumeCreated = p.GetPrimaryVolumeCreated()
+	rec.Engine = p.GetEngine()
+	rec.FirstUser = p.GetFirstUser()
+	if role == "primary" {
+		rec.SavedRestartPolicy = savedPolicy
+		rec.SavedRestartRetries = savedRetries
+	}
+	rec.Armed = true
+	rec.LeaseExpired = false
+	rec.LocallyFenced = false
+
+	rt := m.runtimeLocked(p.GetDatabaseId())
+	if role == "primary" {
+		rt.leaseDeadline = now + m.leaseDuration()
+		rt.lastControlRenew = now
+		rt.selfFencing = false
+		rt.restartBackoff = 0
+		rt.nextRestartAttempt = 0
+	} else {
+		rt.lastGrantAt = 0
+		rt.hasGranted = false
+		rt.lastStandbyStatus = nil
+	}
+	err := m.saveRecordLocked(rec)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	m.signal(m.wakeUDP)
+	m.signal(m.wakeRenew)
+	m.signal(m.wakeWitness)
+	return &agentv1.PostgresReplicaResult{
+		Container:     cid,
+		Address:       addr,
+		Port:          port,
+		AgentUptimeMs: m.uptimeMs(),
+	}, nil
+}
+
+// DisarmLease disarms a database on this agent while preserving its
+// HighestGeneration and VetoedGeneration high-water marks (ADR 0137 M1).
+func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+	p := call.GetReplica()
+	dbID := p.GetDatabaseId()
+	if dbID == "" {
+		return nil, errors.New("disarming a failover lease requires a database ID")
+	}
+	m.mu.Lock()
+	m.initLocked()
+	rec := m.records[dbID]
+	var wasPrimary bool
+	var cid, addr, savedPolicy string
+	var savedRetries int
+	var port uint32
+	if rec != nil {
+		wasPrimary = rec.Role == "primary" && !rec.LocallyFenced
+		cid, addr, port = rec.ContainerID, rec.ContainerAddress, rec.ContainerPort
+		savedPolicy, savedRetries = rec.SavedRestartPolicy, rec.SavedRestartRetries
+		if call.GetGeneration() > rec.HighestGeneration {
+			rec.HighestGeneration = call.GetGeneration()
+		}
+		rec.Armed = false
+		rec.Role = ""
+		rec.LeaseKey = nil
+		rec.LeaseExpired = false
+		rec.SavedRestartPolicy = ""
+		rec.SavedRestartRetries = 0
+		if err := m.saveRecordLocked(rec); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if rt := m.state[dbID]; rt != nil {
+			rt.leaseDeadline = 0
+			rt.selfFencing = false
+		}
+	}
+	m.mu.Unlock()
+
+	if wasPrimary {
+		if m.Kernel != nil && addr != "" && port > 0 {
+			_ = m.Kernel.Unguard(ctx, addr, port)
+		}
+		if m.Runtime != nil && m.Runtime.Client != nil {
+			targetID := cid
+			if targetID == "" && p.GetService() != "" && call.GetScope() != "" {
+				if c, err := m.Runtime.Client.ServiceContainer(ctx, docker.Project(call.GetScope()), p.GetService()); err == nil {
+					targetID = c.ID
+				}
+			}
+			if targetID != "" {
+				if savedPolicy == "" {
+					savedPolicy = "unless-stopped"
+				}
+				if err := m.Runtime.Client.UpdateRestartPolicy(ctx, targetID, docker.RestartPolicy{Name: savedPolicy, MaximumRetryCount: savedRetries}); err != nil && !docker.IsNotFound(err) {
+					return nil, fmt.Errorf("restore primary container restart policy: %w", err)
+				}
+			}
+		}
+	}
+	m.signal(m.wakeUDP)
+	return &agentv1.PostgresReplicaResult{AgentUptimeMs: m.uptimeMs()}, nil
+}
+
+// VetoLease durably persists vetoed_generation >= call.Generation on the
+// standby so it will never grant another lease renewal for <= generation, and
+// returns monotonic elapsed timing for the promotion barrier (ADR 0137).
+func (m *FailoverLeaseManager) VetoLease(_ context.Context, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+	p := call.GetReplica()
+	dbID := p.GetDatabaseId()
+	gen := call.GetGeneration()
+	if dbID == "" || gen == 0 {
+		return nil, errors.New("vetoing a failover lease requires a database ID and generation")
+	}
+	now := m.now()
+	m.mu.Lock()
+	m.initLocked()
+	rec := m.records[dbID]
+	if rec == nil {
+		rec = &FailoverLeaseRecord{DatabaseID: dbID, Scope: call.GetScope(), Service: p.GetService()}
+		m.records[dbID] = rec
+	}
+	rec.VetoedGeneration = max(rec.VetoedGeneration, gen)
+	rec.HighestGeneration = max(rec.HighestGeneration, gen)
+	if err := m.saveRecordLocked(rec); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	rt := m.runtimeLocked(dbID)
+	lastGrantAge := int64(-1)
+	if rt.hasGranted {
+		lastGrantAge = max(int64(0), (now - rt.lastGrantAt).Milliseconds())
+	}
+	vetoed := rec.VetoedGeneration
+	uptime := m.uptimeMsLocked(now)
+	m.mu.Unlock()
+	return &agentv1.PostgresReplicaResult{
+		VetoedGeneration: vetoed,
+		LastGrantAgeMs:   lastGrantAge,
+		AgentUptimeMs:    uptime,
+	}, nil
+}
+
+func (m *FailoverLeaseManager) uptimeMs() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.uptimeMsLocked(m.now())
+}
+
+func (m *FailoverLeaseManager) uptimeMsLocked(now time.Duration) int64 {
+	if now <= m.startedAt {
+		return 0
+	}
+	return (now - m.startedAt).Milliseconds()
+}
+
+// HasArmedPrimary reports whether this agent currently tracks at least one
+// armed primary database (used as an O(1) fast path in Docker start guards).
+func (m *FailoverLeaseManager) HasArmedPrimary() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.records {
+		if rec.Armed && rec.Role == "primary" {
+			return true
+		}
+	}
+	return false
+}
+
+// ArmedRestartPolicy reports the saved container restart policy for a service
+// currently armed as an automatic-failover primary on this server, so container
+// reconciliation keeps Docker's policy at "no" without reporting drift.
+func (m *FailoverLeaseManager) ArmedRestartPolicy(project, service string) (spec.RestartPolicy, uint32, bool) {
+	if m == nil || project == "" || service == "" {
+		return spec.RestartPolicy_RESTART_POLICY_UNSPECIFIED, 0, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.records {
+		if !rec.Armed || rec.Role != "primary" {
+			continue
+		}
+		if docker.Project(rec.Scope) == project && rec.Service == service {
+			pol := spec.RestartPolicy_RESTART_POLICY_UNLESS_STOPPED
+			switch rec.SavedRestartPolicy {
+			case "no":
+				pol = spec.RestartPolicy_RESTART_POLICY_NO
+			case "on-failure":
+				pol = spec.RestartPolicy_RESTART_POLICY_ON_FAILURE
+			case "always":
+				pol = spec.RestartPolicy_RESTART_POLICY_ALWAYS
+			case "unless-stopped", "":
+				pol = spec.RestartPolicy_RESTART_POLICY_UNLESS_STOPPED
+			}
+			//nolint:gosec // Docker restart retry counts are small non-negative integers.
+			return pol, uint32(max(rec.SavedRestartRetries, 0)), true
+		}
+	}
+	return spec.RestartPolicy_RESTART_POLICY_UNSPECIFIED, 0, false
+}
+
+// ReapplyKernelGuards re-installs the Layer 2 nftables table for every armed
+// primary after an external firewall reload.
+func (m *FailoverLeaseManager) ReapplyKernelGuards(ctx context.Context) error {
+	if m == nil || m.Kernel == nil {
+		return nil
+	}
+	now := m.now()
+	type entry struct {
+		addr string
+		port uint32
+		ttl  time.Duration
+	}
+	m.mu.Lock()
+	var list []entry
+	for id, rec := range m.records {
+		if !rec.Armed || rec.Role != "primary" || rec.ContainerAddress == "" || rec.ContainerPort == 0 {
+			continue
+		}
+		var ttl time.Duration
+		if !rec.LeaseExpired && !rec.LocallyFenced {
+			if rt := m.state[id]; rt != nil && rt.leaseDeadline > now {
+				ttl = rt.leaseDeadline - now
+			}
+		}
+		list = append(list, entry{addr: rec.ContainerAddress, port: rec.ContainerPort, ttl: ttl})
+	}
+	m.mu.Unlock()
+	var err error
+	for _, item := range list {
+		err = errors.Join(err, m.Kernel.Guard(ctx, item.addr, item.port, item.ttl))
+	}
+	return err
+}
+
+// CheckStart is invoked by ReplicaRuntime.guardStart before any container start
+// on this server (Layer 3 reboot and desired-state guard, ADR 0137).
+func (m *FailoverLeaseManager) CheckStart(_ context.Context, c *docker.Container) error {
+	if m == nil || c == nil {
+		return nil
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.records {
+		if !rec.Armed || rec.Role != "primary" {
+			continue
+		}
+		if !containerMatchesLease(c, rec) {
+			continue
+		}
+		if rec.LocallyFenced {
+			return errPrimaryFenced
+		}
+		rt := m.state[rec.DatabaseID]
+		if rec.LeaseExpired || rt == nil || rt.leaseDeadline <= now {
+			return ErrFailoverLeaseRequired
+		}
+	}
+	return nil
+}
+
+func containerMatchesLease(c *docker.Container, rec *FailoverLeaseRecord) bool {
+	if rec.ContainerID != "" && c.ID == rec.ContainerID {
+		return true
+	}
+	if rec.Scope != "" && rec.Service != "" &&
+		c.Config.Labels[docker.LabelProject] == docker.Project(rec.Scope) &&
+		c.Config.Labels[docker.LabelService] == rec.Service {
+		return true
+	}
+	if rec.PrimaryVolume != "" {
+		for _, mount := range c.Mounts {
+			if mount.Type == "volume" && mount.RW && mount.Name == rec.PrimaryVolume {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// LeaseValid reports whether databaseID currently holds an unexpired write
+// lease on this agent.
+func (m *FailoverLeaseManager) LeaseValid(databaseID string) (bool, time.Duration) {
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.records[databaseID]
+	rt := m.state[databaseID]
+	if rec == nil || !rec.Armed || rec.Role != "primary" || rec.LeaseExpired || rec.LocallyFenced || rt == nil || rt.leaseDeadline <= now {
+		return false, 0
+	}
+	return true, rt.leaseDeadline - now
+}
+
+// RecordSnapshot returns a copy of databaseID's persisted record for tests and diagnostics.
+func (m *FailoverLeaseManager) RecordSnapshot(databaseID string) (FailoverLeaseRecord, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.records[databaseID]
+	if rec == nil {
+		return FailoverLeaseRecord{}, false
+	}
+	cp := *rec
+	cp.LeaseKey = slices.Clone(rec.LeaseKey)
+	return cp, true
+}
+
+// AttachStream connects the current control-plane stream sender so primary
+// lease renewals and standby witness reports flow while the stream is up.
+// Returns a detach function to call when the stream ends.
+func (m *FailoverLeaseManager) AttachStream(send func(*agentv1.ConnectRequest) error) func() {
+	m.streamMu.Lock()
+	m.streamSend = send
+	m.streamMu.Unlock()
+	m.signal(m.wakeRenew)
+	m.signal(m.wakeWitness)
+	return func() {
+		m.streamMu.Lock()
+		m.streamSend = nil
+		waiters := m.waiters
+		m.waiters = make(map[string]controlLeaseWaiter)
+		m.streamMu.Unlock()
+		for _, w := range waiters {
+			close(w.ch)
+		}
+	}
+}
+
+// HandleControlReply delivers a DatabaseLeaseReply from the control plane
+// stream to a waiting primary renewal, or processes an unsolicited revocation.
+func (m *FailoverLeaseManager) HandleControlReply(ctx context.Context, reply *agentv1.DatabaseLeaseReply) {
+	if reply == nil {
+		return
+	}
+	nonceKey := hex.EncodeToString(reply.GetNonce())
+	m.streamMu.Lock()
+	w, ok := m.waiters[nonceKey]
+	if ok {
+		delete(m.waiters, nonceKey)
+	}
+	m.streamMu.Unlock()
+	if ok {
+		select {
+		case w.ch <- reply:
+		default:
+		}
+		return
+	}
+	if reply.GetRevoked() && reply.GetDatabaseId() != "" {
+		m.handleRevoked(ctx, reply.GetDatabaseId(), reply.GetCurrentGeneration())
+	}
+}
+
+// Run executes the agent's autonomous failover loops (primary lease renewal
+// and 27 s self-fence watchdog, standby UDP 51827 responder, witness reporter,
+// and M2 Docker restart supervision) until ctx is cancelled.
+func (m *FailoverLeaseManager) Run(ctx context.Context) {
+	m.reinstallGuardsOnStart(ctx)
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		m.runPrimaryLoop(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		m.runWitnessLoop(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		m.runUDPManager(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		m.SuperviseDocker(ctx)
+	}()
+	wg.Wait()
+	m.closeUDP()
+}
+
+// reinstallGuardsOnStart installs fail-closed kernel guards for any armed
+// primary loaded from disk on agent start (before a lease is renewed).
+func (m *FailoverLeaseManager) reinstallGuardsOnStart(ctx context.Context) {
+	if m.Kernel == nil {
+		return
+	}
+	m.mu.Lock()
+	var primaries []*FailoverLeaseRecord
+	for _, rec := range m.records {
+		if rec.Armed && rec.Role == "primary" && !rec.LocallyFenced && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
+			cp := *rec
+			primaries = append(primaries, &cp)
+		}
+	}
+	m.mu.Unlock()
+	for _, rec := range primaries {
+		// ttl = 0 puts the container in @guarded without @active (fail-closed
+		// until the first valid lease renewal succeeds).
+		if err := m.Kernel.Guard(ctx, rec.ContainerAddress, rec.ContainerPort, 0); err != nil && m.Logger != nil {
+			m.Logger.WarnContext(ctx, "can't restore failover kernel lease guard on startup", "database", rec.Service, "error", err)
+		}
+	}
+}
+
+func (m *FailoverLeaseManager) runPrimaryLoop(ctx context.Context) {
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		m.stepPrimaries(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-m.wakeRenew:
+		}
+	}
+}
+
+func (m *FailoverLeaseManager) stepPrimaries(ctx context.Context) {
+	now := m.now()
+	var toRenew []*FailoverLeaseRecord
+	var toSelfFence []*FailoverLeaseRecord
+
+	m.mu.Lock()
+	for _, rec := range m.records {
+		if !rec.Armed || rec.Role != "primary" || rec.LocallyFenced {
+			continue
+		}
+		rt := m.runtimeLocked(rec.DatabaseID)
+		remaining := rt.leaseDeadline - now
+		// Layer 1 self-fence at L - 3 s (27 s into a 30 s lease).
+		if !rec.LeaseExpired && rt.leaseDeadline > 0 && remaining <= m.selfFenceMargin() && !rt.selfFencing {
+			rt.selfFencing = true
+			cp := *rec
+			cp.LeaseKey = slices.Clone(rec.LeaseKey)
+			toSelfFence = append(toSelfFence, &cp)
+			continue
+		}
+		interval := m.renewInterval()
+		if rec.LeaseExpired || remaining <= m.urgentRemaining() {
+			interval = m.urgentInterval()
+		}
+		if rt.lastRenewAttempt == 0 || now-rt.lastRenewAttempt >= interval {
+			rt.lastRenewAttempt = now
+			cp := *rec
+			cp.LeaseKey = slices.Clone(rec.LeaseKey)
+			toRenew = append(toRenew, &cp)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, rec := range toSelfFence {
+		m.executeSelfFence(ctx, rec)
+	}
+	for _, rec := range toRenew {
+		m.renewPrimary(ctx, rec)
+	}
+}
+
+// renewPrimary sends a pre-send-anchored renewal concurrently to the control
+// plane (over mTLS stream) and to the standby (over WireGuard UDP 51827).
+func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLeaseRecord) {
+	tReqSent := m.now()
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return
+	}
+
+	m.mu.Lock()
+	rt := m.runtimeLocked(rec.DatabaseID)
+	remainingMs := max(int64(0), (rt.leaseDeadline - tReqSent).Milliseconds())
+	peerRecent := rt.lastPeerRenew > 0 && tReqSent-rt.lastPeerRenew <= m.leaseDuration()/2
+	m.mu.Unlock()
+
+	containerRunning := false
+	if m.Runtime != nil && m.Runtime.Client != nil {
+		if c, err := m.inspectPrimaryContainer(ctx, rec); err == nil && c != nil {
+			containerRunning = c.State.Running
+			m.syncPrimaryContainer(ctx, rec.DatabaseID, c)
+		}
+	}
+
+	type outcome struct {
+		source     string
+		granted    bool
+		revoked    bool
+		currentGen uint64
+	}
+	results := make(chan outcome, 2)
+	var wg sync.WaitGroup
+
+	// 1. Control plane renewal over mTLS stream.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		reply := m.renewControl(ctx, rec, nonce[:], remainingMs, peerRecent, containerRunning)
+		if reply == nil {
+			return
+		}
+		results <- outcome{
+			source:     "control",
+			granted:    reply.GetGranted(),
+			revoked:    reply.GetRevoked(),
+			currentGen: reply.GetCurrentGeneration(),
+		}
+	}()
+
+	// 2. Peer standby renewal over WireGuard UDP 51827.
+	if rec.PeerMeshIP != "" && len(rec.LeaseKey) == 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pkt, ok := m.renewPeerUDP(ctx, rec, nonce)
+			if !ok {
+				return
+			}
+			results <- outcome{
+				source:     "standby",
+				granted:    pkt.Granted,
+				revoked:    pkt.Revoked,
+				currentGen: pkt.Generation,
+			}
+		}()
+	}
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	var anyGranted bool
+	var controlGranted, peerGranted bool
+	for res := range results {
+		if res.revoked {
+			m.handleRevoked(ctx, rec.DatabaseID, res.currentGen)
+			return
+		}
+		if res.granted {
+			// Pre-send anchoring: reject replies whose RTT exceeded renewTimeout.
+			if m.now()-tReqSent <= m.renewTimeout() {
+				anyGranted = true
+				if res.source == "control" {
+					controlGranted = true
+				} else {
+					peerGranted = true
+				}
+			}
+		}
+	}
+
+	if !anyGranted {
+		return
+	}
+
+	newDeadline := tReqSent + m.leaseDuration()
+	var recovered bool
+	var addr string
+	var port uint32
+	m.mu.Lock()
+	cur := m.records[rec.DatabaseID]
+	if cur != nil && cur.Armed && cur.Role == "primary" && cur.Generation == rec.Generation && !cur.LocallyFenced {
+		rt := m.runtimeLocked(rec.DatabaseID)
+		if newDeadline > rt.leaseDeadline {
+			rt.leaseDeadline = newDeadline
+		}
+		if controlGranted {
+			rt.lastControlRenew = tReqSent
+		}
+		if peerGranted {
+			rt.lastPeerRenew = tReqSent
+		}
+		if cur.LeaseExpired {
+			cur.LeaseExpired = false
+			recovered = true
+			_ = m.saveRecordLocked(cur)
+		}
+		addr, port = cur.ContainerAddress, cur.ContainerPort
+	}
+	m.mu.Unlock()
+
+	if m.Kernel != nil && addr != "" && port > 0 {
+		remaining := max(time.Second, newDeadline-m.now())
+		if err := m.Kernel.Refresh(ctx, addr, port, remaining); err != nil {
+			_ = m.Kernel.Guard(ctx, addr, port, remaining)
+		}
+	}
+	if recovered {
+		m.ensurePrimaryRunning(ctx, rec.DatabaseID)
+	}
+}
+
+func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLeaseRecord, nonce []byte, remainingMs int64, peerRecent, running bool) *agentv1.DatabaseLeaseReply {
+	m.streamMu.Lock()
+	send := m.streamSend
+	if send == nil {
+		m.streamMu.Unlock()
+		return nil
+	}
+	nonceKey := hex.EncodeToString(nonce)
+	ch := make(chan *agentv1.DatabaseLeaseReply, 1)
+	m.waiters[nonceKey] = controlLeaseWaiter{ch: ch}
+	m.streamMu.Unlock()
+
+	defer func() {
+		m.streamMu.Lock()
+		delete(m.waiters, nonceKey)
+		m.streamMu.Unlock()
+	}()
+
+	err := send(&agentv1.ConnectRequest{
+		Message: &agentv1.ConnectRequest_DatabaseLeaseRenew{
+			DatabaseLeaseRenew: &agentv1.DatabaseLeaseRenew{
+				DatabaseId:          rec.DatabaseID,
+				Generation:          rec.Generation,
+				Nonce:               nonce,
+				LeaseRemainingMs:    remainingMs,
+				PeerRenewedRecently: peerRecent,
+				ContainerRunning:    running,
+			},
+		},
+	})
+	if err != nil {
+		return nil
+	}
+	timer := time.NewTimer(m.renewTimeout())
+	defer timer.Stop()
+	select {
+	case reply, ok := <-ch:
+		if !ok {
+			return nil
+		}
+		return reply
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+func (m *FailoverLeaseManager) renewPeerUDP(ctx context.Context, rec *FailoverLeaseRecord, nonce [16]byte) (leasePacket, bool) {
+	peerAddr, err := netip.ParseAddr(stripPrefix(rec.PeerMeshIP))
+	if err != nil || !peerAddr.Is4() {
+		return leasePacket{}, false
+	}
+	reqBytes, err := encodeLeasePacket(leasePacket{
+		Kind:       leaseKindRequest,
+		Generation: rec.Generation,
+		DurationMs: uint64(m.leaseDuration().Milliseconds()), //nolint:gosec // positive duration.
+		DBHash:     hashDatabaseID(rec.DatabaseID),
+		Nonce:      nonce,
+	}, rec.LeaseKey)
+	if err != nil {
+		return leasePacket{}, false
+	}
+	var localUDP *net.UDPAddr
+	if m.LocalMeshAddr != nil {
+		if raw := stripPrefix(m.LocalMeshAddr()); raw != "" {
+			if ip, err := netip.ParseAddr(raw); err == nil && ip.Is4() {
+				localUDP = net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, 0))
+			}
+		}
+	}
+	remoteUDP := net.UDPAddrFromAddrPort(netip.AddrPortFrom(peerAddr, m.udpPort()))
+	conn, err := net.DialUDP("udp4", localUDP, remoteUDP)
+	if err != nil {
+		return leasePacket{}, false
+	}
+	defer conn.Close()
+
+	deadline := time.Now().Add(m.renewTimeout())
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	_ = conn.SetDeadline(deadline)
+	if _, err := conn.Write(reqBytes); err != nil {
+		return leasePacket{}, false
+	}
+	var buf [leasePacketSize + 16]byte
+	n, err := conn.Read(buf[:])
+	if err != nil || n != leasePacketSize {
+		return leasePacket{}, false
+	}
+	raw := buf[:n]
+	if !verifyLeasePacketMAC(raw, rec.LeaseKey) {
+		return leasePacket{}, false
+	}
+	pkt, err := decodeLeasePacketHeader(raw)
+	if err != nil || pkt.Kind != leaseKindReply || pkt.Nonce != nonce || pkt.DBHash != hashDatabaseID(rec.DatabaseID) {
+		return leasePacket{}, false
+	}
+	return pkt, true
+}
+
+// executeSelfFence runs Layer 1 self-fencing at L - 3 s (27 s): persists
+// lease-expired, drops kernel active entry, runs quick engine write-stop, and
+// stops the primary container before the 30 s hard lease deadline.
+func (m *FailoverLeaseManager) executeSelfFence(ctx context.Context, rec *FailoverLeaseRecord) {
+	defer func() {
+		m.mu.Lock()
+		if rt := m.state[rec.DatabaseID]; rt != nil {
+			rt.selfFencing = false
+		}
+		m.mu.Unlock()
+	}()
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "failover write lease expired; self-fencing primary database", "database", rec.Service, "generation", rec.Generation)
+	}
+	m.mu.Lock()
+	if cur := m.records[rec.DatabaseID]; cur != nil && cur.Generation == rec.Generation {
+		cur.LeaseExpired = true
+		_ = m.saveRecordLocked(cur)
+	}
+	m.mu.Unlock()
+
+	fenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if m.Kernel != nil && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
+		_ = m.Kernel.DropActive(fenceCtx, rec.ContainerAddress, rec.ContainerPort)
+	}
+	m.stopPrimaryContainer(fenceCtx, rec)
+}
+
+// handleRevoked permanently fences a primary whose generation was superseded
+// by a promotion on the standby.
+func (m *FailoverLeaseManager) handleRevoked(ctx context.Context, dbID string, newerGen uint64) {
+	m.mu.Lock()
+	rec := m.records[dbID]
+	if rec == nil || rec.Role != "primary" {
+		m.mu.Unlock()
+		return
+	}
+	rec.HighestGeneration = max(rec.HighestGeneration, newerGen)
+	rec.LeaseExpired = true
+	rec.LocallyFenced = true
+	rec.Armed = false
+	rec.LeaseKey = nil
+	_ = m.saveRecordLocked(rec)
+	if rt := m.state[dbID]; rt != nil {
+		rt.leaseDeadline = 0
+	}
+	cp := *rec
+	m.mu.Unlock()
+
+	if m.Logger != nil {
+		m.Logger.WarnContext(ctx, "failover lease revoked; permanently fencing retired primary", "database", cp.Service, "newer_generation", newerGen)
+	}
+	fenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if m.Kernel != nil && cp.ContainerAddress != "" && cp.ContainerPort > 0 {
+		_ = m.Kernel.DropActive(fenceCtx, cp.ContainerAddress, cp.ContainerPort)
+	}
+	m.stopPrimaryContainer(fenceCtx, &cp)
+	if m.Runtime != nil {
+		_ = m.Runtime.markLocalLeaseFence(&cp)
+	}
+}
+
+func (m *FailoverLeaseManager) inspectPrimaryContainer(ctx context.Context, rec *FailoverLeaseRecord) (*docker.Container, error) {
+	if m.Runtime == nil || m.Runtime.Client == nil {
+		return nil, nil
+	}
+	if rec.ContainerID != "" {
+		c, err := m.Runtime.Client.InspectContainer(ctx, rec.ContainerID)
+		if err == nil {
+			return c, nil
+		}
+		if !docker.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	if rec.Scope != "" && rec.Service != "" {
+		return m.Runtime.Client.ServiceContainer(ctx, docker.Project(rec.Scope), rec.Service)
+	}
+	return nil, nil
+}
+
+func (m *FailoverLeaseManager) stopPrimaryContainer(ctx context.Context, rec *FailoverLeaseRecord) {
+	if m.Runtime == nil || m.Runtime.Client == nil {
+		return
+	}
+	c, err := m.inspectPrimaryContainer(ctx, rec)
+	if err != nil || c == nil {
+		return
+	}
+	_ = m.Runtime.Client.UpdateRestartPolicy(ctx, c.ID, docker.RestartPolicy{Name: "no"})
+	if !c.State.Running {
+		return
+	}
+	// Best-effort 1 s engine write-stop before stopping the container with a 2 s timeout.
+	m.quickEngineWriteStop(ctx, c, rec)
+	_ = m.Runtime.Client.StopContainer(ctx, c.ID, 2*time.Second)
+}
+
+func (m *FailoverLeaseManager) quickEngineWriteStop(ctx context.Context, c *docker.Container, rec *FailoverLeaseRecord) {
+	if m.Runtime == nil || rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return
+	}
+	if rec.FirstUser == "" {
+		return
+	}
+	qctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, _ = m.Runtime.psql(qctx, c.ID, rec.FirstUser, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`)
+}
+
+// runUDPManager lazily opens and keeps UDP 51827 bound whenever at least one
+// standby record exists on this server, and closes it when none does.
+func (m *FailoverLeaseManager) runUDPManager(ctx context.Context) {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		m.reconcileUDP(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-m.wakeUDP:
+		}
+	}
+}
+
+func (m *FailoverLeaseManager) needsUDPListener() (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	need := false
+	for _, rec := range m.records {
+		if rec.Role == "standby" && (rec.Armed || rec.VetoedGeneration > 0) && len(rec.LeaseKey) == 32 {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return "", false
+	}
+	host := ""
+	if m.LocalMeshAddr != nil {
+		host = stripPrefix(m.LocalMeshAddr())
+	}
+	if host == "" {
+		return "", false
+	}
+	return net.JoinHostPort(host, strconv.Itoa(int(m.udpPort()))), true
+}
+
+func (m *FailoverLeaseManager) reconcileUDP(ctx context.Context) {
+	want, ok := m.needsUDPListener()
+	m.udpMu.Lock()
+	if !ok {
+		m.udpMu.Unlock()
+		m.closeUDP()
+		return
+	}
+	if m.udpConn != nil && m.udpBound == want {
+		m.udpMu.Unlock()
+		return
+	}
+	m.udpMu.Unlock()
+	m.closeUDP()
+
+	addr, err := net.ResolveUDPAddr("udp4", want)
+	if err != nil {
+		return
+	}
+	conn, err := net.ListenUDP("udp4", addr)
+	if err != nil {
+		if m.Logger != nil {
+			m.Logger.WarnContext(ctx, "can't listen on failover UDP lease port", "address", want, "error", err)
+		}
+		return
+	}
+	lctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	m.udpMu.Lock()
+	m.udpConn = conn
+	m.udpBound = want
+	m.udpStop = cancel
+	m.udpDone = done
+	m.udpMu.Unlock()
+
+	go func() {
+		defer close(done)
+		m.serveUDP(lctx, conn)
+	}()
+}
+
+// BoundUDPAddr returns the actual local address bound by the standby UDP
+// listener (useful when tests bind port 0).
+func (m *FailoverLeaseManager) BoundUDPAddr() string {
+	m.udpMu.Lock()
+	defer m.udpMu.Unlock()
+	if m.udpConn == nil {
+		return ""
+	}
+	return m.udpConn.LocalAddr().String()
+}
+
+func (m *FailoverLeaseManager) closeUDP() {
+	m.udpMu.Lock()
+	conn := m.udpConn
+	stop := m.udpStop
+	done := m.udpDone
+	m.udpConn, m.udpBound, m.udpStop, m.udpDone = nil, "", nil, nil
+	m.udpMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+func (m *FailoverLeaseManager) serveUDP(ctx context.Context, conn *net.UDPConn) {
+	var buf [leasePacketSize + 16]byte
+	for {
+		n, remote, err := conn.ReadFromUDPAddrPort(buf[:])
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
+		}
+		if n != leasePacketSize {
+			continue
+		}
+		raw := buf[:n]
+		pkt, err := decodeLeasePacketHeader(raw)
+		if err != nil || pkt.Kind != leaseKindRequest {
+			continue
+		}
+		reply, ok := m.handlePeerRequest(raw, pkt, remote.Addr())
+		if !ok {
+			continue
+		}
+		_, _ = conn.WriteToUDPAddrPort(reply, remote)
+	}
+}
+
+func (m *FailoverLeaseManager) handlePeerRequest(raw []byte, req leasePacket, from netip.Addr) ([]byte, bool) {
+	now := m.now()
+	m.mu.Lock()
+	var matched *FailoverLeaseRecord
+	for _, rec := range m.records {
+		if rec.Role != "standby" || len(rec.LeaseKey) != 32 {
+			continue
+		}
+		if hashDatabaseID(rec.DatabaseID) != req.DBHash {
+			continue
+		}
+		if rec.PeerMeshIP != "" {
+			if expected, err := netip.ParseAddr(stripPrefix(rec.PeerMeshIP)); err == nil && expected != from {
+				continue
+			}
+		}
+		if !verifyLeasePacketMAC(raw, rec.LeaseKey) {
+			continue
+		}
+		matched = rec
+		break
+	}
+	if matched == nil {
+		m.mu.Unlock()
+		return nil, false
+	}
+
+	reply := leasePacket{
+		Kind:       leaseKindReply,
+		DBHash:     req.DBHash,
+		Nonce:      req.Nonce,
+		DurationMs: uint64(m.leaseDuration().Milliseconds()), //nolint:gosec // positive duration.
+	}
+	key := slices.Clone(matched.LeaseKey)
+	switch {
+	case req.Generation <= matched.VetoedGeneration || req.Generation < matched.HighestGeneration:
+		reply.Revoked = true
+		reply.Generation = max(matched.VetoedGeneration, matched.HighestGeneration)
+	case matched.Armed && req.Generation == matched.Generation:
+		// Record grant timestamp BEFORE transmitting reply so last_grant_age_ms
+		// never underestimates when P could have received a lease.
+		rt := m.runtimeLocked(matched.DatabaseID)
+		rt.lastGrantAt = now
+		rt.hasGranted = true
+		reply.Granted = true
+		reply.Generation = matched.Generation
+	default:
+		m.mu.Unlock()
+		return nil, false
+	}
+	m.mu.Unlock()
+
+	encoded, err := encodeLeasePacket(reply, key)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
+func (m *FailoverLeaseManager) runWitnessLoop(ctx context.Context) {
+	tick := time.NewTicker(m.renewInterval())
+	defer tick.Stop()
+	for {
+		m.sendWitnessReports(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-m.wakeWitness:
+		}
+	}
+}
+
+func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
+	m.streamMu.Lock()
+	send := m.streamSend
+	m.streamMu.Unlock()
+	if send == nil {
+		return
+	}
+
+	now := m.now()
+	type item struct {
+		rec        FailoverLeaseRecord
+		needStatus bool
+		lastGrant  int64
+		uptime     int64
+		cached     *agentv1.PostgresReplicaResult
+	}
+	var list []item
+	m.mu.Lock()
+	for _, rec := range m.records {
+		if !rec.Armed || rec.Role != "standby" {
+			continue
+		}
+		rt := m.runtimeLocked(rec.DatabaseID)
+		lastGrant := int64(-1)
+		if rt.hasGranted {
+			lastGrant = max(int64(0), (now - rt.lastGrantAt).Milliseconds())
+		}
+		needStatus := rt.lastStandbyStatus == nil || now-rt.lastStatusRead >= m.witnessStatusEvery()
+		cp := *rec
+		cp.LeaseKey = nil
+		list = append(list, item{
+			rec:        cp,
+			needStatus: needStatus,
+			lastGrant:  lastGrant,
+			uptime:     m.uptimeMsLocked(now),
+			cached:     rt.lastStandbyStatus,
+		})
+	}
+	m.mu.Unlock()
+
+	for i := range list {
+		it := &list[i]
+		st := it.cached
+		if it.needStatus && m.Runtime != nil && m.Runtime.Client != nil {
+			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			got, err := m.Runtime.status(sctx, it.rec.Scope, &spec.PostgresReplica{
+				DatabaseId: it.rec.DatabaseID,
+				Service:    it.rec.Service,
+				Slot:       it.rec.Slot,
+				Engine:     it.rec.Engine,
+				FirstUser:  it.rec.FirstUser,
+			})
+			cancel()
+			if err == nil && got != nil {
+				st = got
+				m.mu.Lock()
+				if rt := m.state[it.rec.DatabaseID]; rt != nil {
+					rt.lastStandbyStatus = got
+					rt.lastStatusRead = m.now()
+				}
+				m.mu.Unlock()
+			}
+		}
+		report := &agentv1.DatabaseWitnessReport{
+			DatabaseId:       it.rec.DatabaseID,
+			Generation:       it.rec.Generation,
+			LastGrantAgeMs:   it.lastGrant,
+			AgentUptimeMs:    it.uptime,
+			VetoedGeneration: it.rec.VetoedGeneration,
+		}
+		if st != nil {
+			report.InRecovery = st.GetInRecovery()
+			report.ReplicationState = st.GetState()
+			report.LagSeconds = st.LagSeconds
+			report.LagBytes = st.LagBytes
+			report.ReceivedLsn = st.GetReceivedLsn()
+			report.ReplayUnix = st.GetReplayUnix()
+		}
+		_ = send(&agentv1.ConnectRequest{
+			Message: &agentv1.ConnectRequest_DatabaseWitnessReport{
+				DatabaseWitnessReport: report,
+			},
+		})
+	}
+}
+
+// SuperviseDocker watches Docker lifecycle events and reconciles on Docker
+// daemon reconnects so an armed primary container with restart policy "no"
+// restarts automatically after a Docker daemon restart or crash while its
+// write lease is valid (ADR 0137 M2).
+func (m *FailoverLeaseManager) SuperviseDocker(ctx context.Context) {
+	if m.Runtime == nil || m.Runtime.Client == nil {
+		<-ctx.Done()
+		return
+	}
+	kick := make(chan struct{}, 1)
+	trigger := func() {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	}
+	// Watch Docker events in a background goroutine; reconnect with backoff if
+	// Docker restarts.
+	go func() {
+		backoff := 500 * time.Millisecond
+		for ctx.Err() == nil {
+			err := m.Runtime.Client.InventoryEvents(ctx, func() {
+				backoff = 500 * time.Millisecond
+				trigger()
+			}, func(e docker.Event) {
+				if e.Type == "container" && (e.Action == "die" || e.Action == "stop") {
+					trigger()
+				}
+			})
+			if ctx.Err() != nil {
+				return
+			}
+			_ = err
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			backoff = min(backoff*2, 5*time.Second)
+		}
+	}()
+
+	tick := time.NewTicker(m.superviseInterval())
+	defer tick.Stop()
+	for {
+		m.superviseOnce(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-kick:
+		}
+	}
+}
+
+func (m *FailoverLeaseManager) superviseOnce(ctx context.Context) {
+	m.mu.Lock()
+	var ids []string
+	for id, rec := range m.records {
+		if rec.Armed && rec.Role == "primary" && !rec.LeaseExpired && !rec.LocallyFenced {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.ensurePrimaryRunning(ctx, id)
+	}
+}
+
+func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID string) {
+	if m.Runtime == nil || m.Runtime.Client == nil {
+		return
+	}
+	now := m.now()
+	m.mu.Lock()
+	rec := m.records[dbID]
+	rt := m.state[dbID]
+	if rec == nil || !rec.Armed || rec.Role != "primary" || rec.LeaseExpired || rec.LocallyFenced || rt == nil || rt.leaseDeadline <= now {
+		m.mu.Unlock()
+		return
+	}
+	if rt.nextRestartAttempt > now {
+		m.mu.Unlock()
+		return
+	}
+	cp := *rec
+	m.mu.Unlock()
+
+	if m.IsDesiredStopped != nil && m.IsDesiredStopped(cp.Scope, cp.Service) {
+		return
+	}
+	c, err := m.inspectPrimaryContainer(ctx, &cp)
+	if err != nil || c == nil {
+		return
+	}
+	if m.IsDesiredStoppedContainer != nil && m.IsDesiredStoppedContainer(c.ID) {
+		return
+	}
+	m.syncPrimaryContainer(ctx, dbID, c)
+	if c.State.Running {
+		m.mu.Lock()
+		if rt := m.state[dbID]; rt != nil {
+			if rt.runningObservedFrom == 0 {
+				rt.runningObservedFrom = now
+			} else if now-rt.runningObservedFrom >= 10*time.Second {
+				rt.restartBackoff = 0
+				rt.nextRestartAttempt = 0
+			}
+		}
+		m.mu.Unlock()
+		return
+	}
+	if c.State.Paused {
+		return
+	}
+	// StartContainer goes through GuardStart, which re-verifies LeaseValid.
+	startCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err = m.Runtime.Client.StartContainer(startCtx, c.ID)
+	cancel()
+
+	m.mu.Lock()
+	if rt := m.state[dbID]; rt != nil {
+		rt.runningObservedFrom = 0
+		if err != nil {
+			if rt.restartBackoff == 0 {
+				rt.restartBackoff = time.Second
+			} else {
+				rt.restartBackoff = min(rt.restartBackoff*2, 15*time.Second)
+			}
+			rt.nextRestartAttempt = m.now() + rt.restartBackoff
+		} else {
+			rt.nextRestartAttempt = 0
+		}
+	}
+	m.mu.Unlock()
+	if err != nil && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "can't restart failover-armed primary container yet", "database", cp.Service, "error", err)
+	}
+}
+
+func (m *FailoverLeaseManager) syncPrimaryContainer(ctx context.Context, dbID string, c *docker.Container) {
+	if c == nil || m.Runtime == nil {
+		return
+	}
+	m.mu.Lock()
+	rec := m.records[dbID]
+	if rec == nil || !rec.Armed || rec.Role != "primary" || rec.LocallyFenced {
+		m.mu.Unlock()
+		return
+	}
+	oldID, oldAddr, port, scope := rec.ContainerID, rec.ContainerAddress, rec.ContainerPort, rec.Scope
+	m.mu.Unlock()
+
+	newAddr := oldAddr
+	if m.Runtime.Address != nil {
+		if a, err := m.Runtime.Address(ctx, scope, c); err == nil && a != "" {
+			newAddr = a
+		}
+	}
+	if c.ID == oldID && newAddr == oldAddr {
+		return
+	}
+	now := m.now()
+	var ttl time.Duration
+	m.mu.Lock()
+	rec = m.records[dbID]
+	if rec != nil && rec.Armed && rec.Role == "primary" && !rec.LocallyFenced {
+		rec.ContainerID = c.ID
+		rec.ContainerAddress = newAddr
+		_ = m.saveRecordLocked(rec)
+		if rt := m.state[dbID]; rt != nil && !rec.LeaseExpired && rt.leaseDeadline > now {
+			ttl = rt.leaseDeadline - now
+		}
+	}
+	m.mu.Unlock()
+	if m.Kernel != nil && port > 0 && newAddr != "" && newAddr != oldAddr {
+		if oldAddr != "" {
+			_ = m.Kernel.Unguard(ctx, oldAddr, port)
+		}
+		_ = m.Kernel.Guard(ctx, newAddr, port, ttl)
+	}
+}
+
+func (m *FailoverLeaseManager) signal(ch chan struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func stripPrefix(raw string) string {
+	if p, err := netip.ParsePrefix(raw); err == nil {
+		return p.Addr().String()
+	}
+	return strings.TrimSpace(raw)
+}

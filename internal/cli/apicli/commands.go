@@ -347,6 +347,7 @@ var proposers = map[string]bool{
 	"dockwell.v1.ImportService.PlanPanelDomains":            true,
 	"dockwell.v1.ImportService.PlanStartPanel":              true,
 	"dockwell.v1.DatabaseService.AddDatabaseReplica":        true,
+	"dockwell.v1.DatabaseService.ConfigureDatabaseFailover": true,
 	"dockwell.v1.DatabaseService.PromoteDatabaseReplica":    true,
 	"dockwell.v1.DatabaseService.RemoveDatabaseReplica":     true,
 	"dockwell.v1.DatabaseService.CreateDatabaseUser":        true,

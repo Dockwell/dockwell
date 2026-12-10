@@ -160,6 +160,7 @@ DatabaseService.BoundClickHouseLogs                  plan         developer  dev
 DatabaseService.CancelDatabaseImport                 destructive  admin      admin      project  session
 DatabaseService.ChangeDatabasePassword               plan         developer  developer  project
 DatabaseService.CheckDatabaseSignIn                  read         developer  admin      project
+DatabaseService.ConfigureDatabaseFailover            plan         admin      admin      project
 DatabaseService.ConnectDatabase                      plan         developer  developer  project
 DatabaseService.CreateDatabaseUser                   plan         developer  developer  project
 DatabaseService.CreateLogicalDatabase                plan         developer  developer  project

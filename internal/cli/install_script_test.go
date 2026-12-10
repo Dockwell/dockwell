@@ -652,3 +652,41 @@ func TestExplicitIngressUninstallRemovesAnEmptyProxyParent(t *testing.T) {
 		}
 	}
 }
+
+func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
+	steps := installSteps(t)
+	emptyData := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(emptyData, "agent", "db-leases", "armed-primaries"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installScript(t, steps, "/nonexistent", emptyData, "", `check_armed_database_failover; printf ok`)
+
+	armedData := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(armedData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\nbilling-db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "dockwell")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		BIN=$2; DATA=$3; UNIT=/nonexistent; INITD=/nonexistent; booted=1; init=systemd
+		systemctl() { printf 'UNEXPECTED_SYSTEMCTL %s\n' "$*"; exit 99; }
+		uninstall
+	`, "sh", steps, bin, armedData)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected uninstall to refuse while armed primaries exist, output:\n%s", out)
+	}
+	got := string(out)
+	if !strings.Contains(got, "orders-db, billing-db") || !strings.Contains(got, "30 seconds") {
+		t.Fatalf("refusal should name armed databases and 30s consequence:\n%s", got)
+	}
+	if strings.Contains(got, "UNEXPECTED_SYSTEMCTL") {
+		t.Fatalf("uninstall touched systemctl before checking armed primaries:\n%s", got)
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Fatalf("refused uninstall removed binary: %v", err)
+	}
+}

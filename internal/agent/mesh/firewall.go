@@ -85,6 +85,7 @@ func firewallWith(desired *agentv1.MeshDesired, local []network, reserved bool, 
 	}
 	writeBuildRules(&b, builds, sockets.agent, w, false)
 	writeVolumeRules(&b, w, sockets, false)
+	writeDatabaseLeaseRules(&b, desired, localAddress, w, sockets.agent, false)
 	paths := ingressPaths(desired, local)
 	if !sockets.noFleet {
 		writeFleetContinuations(&b, desired, local, "input")
@@ -128,6 +129,7 @@ func firewallWith(desired *agentv1.MeshDesired, local []network, reserved bool, 
 	}
 	writeBuildRules(&b, builds, sockets.agent, w, true)
 	writeVolumeRules(&b, w, sockets, true)
+	writeDatabaseLeaseRules(&b, desired, localAddress, w, sockets.agent, true)
 	if !sockets.noFleet {
 		writeFleetContinuations(&b, desired, local, "output")
 	}
@@ -290,6 +292,72 @@ func writeFleetContinuations(b *strings.Builder, desired *agentv1.MeshDesired, l
 					bridge, w, block, addr, nftables.FleetConnReplica, nftables.FleetConnReplica, nftables.MeshForwardMark)
 			}
 		}
+	}
+}
+
+func writeDatabaseLeaseRules(b *strings.Builder, desired *agentv1.MeshDesired, local netip.Prefix, iface string, agent cgroupRef, output bool) {
+	if len(desired.GetDatabaseLeases()) == 0 || !local.IsValid() || !local.Addr().Is4() || local.Bits() != 32 {
+		return
+	}
+	who := agent.match()
+	if output && who == "" {
+		return
+	}
+	peers := map[netip.Addr]bool{}
+	for _, peer := range desired.GetPeers() {
+		if p, err := netip.ParsePrefix(peer.GetAddress()); err == nil && p.Addr().Is4() && p.Bits() == 32 {
+			peers[p.Addr()] = true
+		}
+	}
+	var primaryPeers, standbyPeers []netip.Addr
+	for _, lease := range desired.GetDatabaseLeases() {
+		raw := strings.TrimSpace(lease.GetPeerMeshIp())
+		var addr netip.Addr
+		if p, err := netip.ParsePrefix(raw); err == nil && p.Addr().Is4() && p.Bits() == 32 {
+			addr = p.Addr()
+		} else if a, err := netip.ParseAddr(raw); err == nil && a.Is4() {
+			addr = a
+		}
+		if !addr.IsValid() || addr == local.Addr() || !peers[addr] {
+			continue
+		}
+		switch lease.GetRole() {
+		case "primary":
+			primaryPeers = append(primaryPeers, addr)
+		case "standby":
+			standbyPeers = append(standbyPeers, addr)
+		}
+	}
+	dedup := func(in []netip.Addr) []netip.Addr {
+		slices.SortFunc(in, func(a, b netip.Addr) int { return a.Compare(b) })
+		return slices.Compact(in)
+	}
+	primaryPeers = dedup(primaryPeers)
+	standbyPeers = dedup(standbyPeers)
+	localPrefix := netip.PrefixFrom(local.Addr(), 32)
+	const accept = "meta mark set meta mark | %#x accept\n"
+	if !output {
+		// Standby receives UDP lease renewal requests on port 51827 from primary.
+		for _, peer := range standbyPeers {
+			fmt.Fprintf(b, "iifname %s ip saddr %s ip daddr %s udp dport %d "+accept,
+				iface, netip.PrefixFrom(peer, 32), localPrefix, fleet.DatabaseLeasePort, nftables.MeshIngressMark)
+		}
+		// Primary receives UDP lease renewal replies from standby's port 51827.
+		for _, peer := range primaryPeers {
+			fmt.Fprintf(b, "iifname %s ip saddr %s udp sport %d ip daddr %s ct state established "+accept,
+				iface, netip.PrefixFrom(peer, 32), fleet.DatabaseLeasePort, localPrefix, nftables.MeshIngressMark)
+		}
+		return
+	}
+	// Primary's agent sends UDP lease renewal requests to standby's port 51827.
+	for _, peer := range primaryPeers {
+		fmt.Fprintf(b, "oifname %s ip saddr %s ip daddr %s udp dport %d %s "+accept,
+			iface, localPrefix, netip.PrefixFrom(peer, 32), fleet.DatabaseLeasePort, who, nftables.MeshIngressMark)
+	}
+	// Standby's agent sends UDP lease renewal replies from port 51827 to primary.
+	for _, peer := range standbyPeers {
+		fmt.Fprintf(b, "oifname %s ip saddr %s udp sport %d ip daddr %s %s "+accept,
+			iface, localPrefix, fleet.DatabaseLeasePort, netip.PrefixFrom(peer, 32), who, nftables.MeshIngressMark)
 	}
 }
 

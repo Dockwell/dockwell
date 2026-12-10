@@ -545,6 +545,9 @@ type Edit struct {
 	// clears it, as pinning a service to servers named does; any other edit that
 	// leaves it out keeps it (ADR 0118).
 	SetsPlacement bool
+	// SetsDatabaseFailover says the edit sets a service's automatic database
+	// failover policy; any other edit that leaves it out keeps it (ADR 0137).
+	SetsDatabaseFailover bool
 	// SetsArchitectures says the edit sets where its service runs, as a catalog
 	// install and upgrade do from their entry, so an empty list clears it; any other
 	// edit that leaves it out keeps it (resource.Holder, ADR 0102).
@@ -806,6 +809,7 @@ type ResourcePlan struct {
 	FleetIngress           string                        `json:",omitempty"`
 	StalePostgresPromotion bool                          `json:",omitempty"`
 	PromotesPostgres       bool                          `json:",omitempty"`
+	ArmsDatabaseFailover   bool                          `json:",omitempty"`
 	Toolbox                *resource.ToolboxPlan         `json:",omitempty"`
 	DockerStorageGuard     *resource.DockerStorageGuard  `json:",omitempty"`
 	DockerDaemon           *dockwellv1.DockerDaemonPlan  `json:",omitempty"`
@@ -2515,6 +2519,10 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 				// A service's placement stays as it is unless the edit sets it (ADR 0118).
 				if !ed.SetsPlacement && !ed.Observed && !ed.Reverses && !ed.Restores {
 					holdPlacement(it.current, it.spec)
+				}
+				// Automatic database failover stays as it is unless the edit sets it (ADR 0137).
+				if !ed.SetsDatabaseFailover && !ed.Observed && !ed.Reverses && !ed.Restores {
+					holdDatabaseFailover(it.current, it.spec)
 				}
 				if t, err := e.kinds.Type(ed.Ref.Kind); it.current == nil && err == nil && !ed.Reverses {
 					if d, ok := t.(resource.NewDefaulter); ok {
@@ -4261,6 +4269,12 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			was, _ := items[i].current.(*resourcev1.PostgresReplica)
 			rp.PromotesPostgres = !was.GetPromoted()
 			rp.StalePostgresPromotion = rp.PromotesPostgres && next.GetStaleConfirm()
+		}
+		if next, ok := items[i].spec.(*resourcev1.Service); ok {
+			was, _ := items[i].current.(*resourcev1.Service)
+			if armsDatabaseFailover(was.GetDatabaseFailover(), next.GetDatabaseFailover()) {
+				rp.ArmsDatabaseFailover = true
+			}
 		}
 		if rp.Ref.Kind == "updates.schedule" {
 			rp.Changes = nil

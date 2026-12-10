@@ -193,6 +193,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DatabaseService.cancelDatabaseImport": "may",
   "DatabaseService.changeDatabasePassword": "may",
   "DatabaseService.checkDatabaseSignIn": "may",
+  "DatabaseService.configureDatabaseFailover": "may",
   "DatabaseService.connectDatabase": "may",
   "DatabaseService.addDatabaseReplica": "may",
   "DatabaseService.listDatabaseReplicas": "read",

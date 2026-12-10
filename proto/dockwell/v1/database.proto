@@ -109,6 +109,20 @@ service DatabaseService {
     };
   }
 
+  // ConfigureDatabaseFailover plans turning automatic database failover on,
+  // updating its bounds, or turning it off (ADR 0137).
+  rpc ConfigureDatabaseFailover(ConfigureDatabaseFailoverRequest) returns (ConfigureDatabaseFailoverResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "failover"};
+    option (google.api.http) = {
+      post: "/v1/databases/{id}/failover"
+      body: "*"
+    };
+  }
+
   // CreateDatabaseUser plans a database inside a database server, with a user who
   // owns it, and a password for them that the control plane generates and keeps as a
   // secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -995,6 +1009,8 @@ message ListDatabaseReplicasResponse {
   bool mesh_enabled = 3;
   optional bool cache_appendonly = 4;
   bool can_disable_primary_replication = 5;
+  // Automatic database failover policy, lease state and prerequisites (ADR 0137).
+  DatabaseFailoverStatus failover = 690;
 }
 // PromoteDatabaseReplicaRequest selects a standby to make writable.
 message PromoteDatabaseReplicaRequest {
@@ -1019,4 +1035,80 @@ message RemoveDatabaseReplicaRequest {
 // RemoveDatabaseReplicaResponse returns the destructive removal plan.
 message RemoveDatabaseReplicaResponse {
   Change change = 1;
+}
+
+// ConfigureDatabaseFailoverRequest sets automatic failover policy for a database (ADR 0137).
+message ConfigureDatabaseFailoverRequest {
+  string id = 1;
+  string project = 2;
+  string environment = 3;
+  // True to turn automatic failover on (or update its bounds); false to turn it off.
+  bool enabled = 4;
+  // Replication durability mode (ASYNC by default; SYNC in Slice 2 for PostgreSQL).
+  dockwell.resource.v1alpha1.DatabaseFailoverMode mode = 5;
+  // Wait window before automatic promotion, in seconds (0 uses default 45; range 45 to 600).
+  uint32 wait_seconds = 6;
+  // Maximum last-reported replay lag for SQL async failover, in seconds (0 uses default 30; range 5 to 900).
+  uint32 max_lag_seconds = 7;
+  // Maximum last-reported unacknowledged backlog for cache async failover, in bytes.
+  int64 max_lag_bytes = 8;
+}
+
+// ConfigureDatabaseFailoverResponse returns the planned failover policy change.
+message ConfigureDatabaseFailoverResponse {
+  Change change = 1;
+}
+
+// DatabaseFailoverStatus describes a database's automatic failover policy,
+// live lease and witness status, and any prerequisite or pause reason (ADR 0137).
+message DatabaseFailoverStatus {
+  bool enabled = 1;
+  // One of "off", "armed", "paused", "counting_down", "promoting", "failed_over", "degraded".
+  string state = 2;
+  dockwell.resource.v1alpha1.DatabaseFailoverMode mode = 3;
+  uint32 wait_seconds = 4;
+  uint32 max_lag_seconds = 5;
+  int64 max_lag_bytes = 6;
+  uint64 generation = 7;
+  string primary_server_id = 8;
+  string primary_server_name = 9;
+  string standby_server_id = 10;
+  string standby_server_name = 11;
+  bool lease_valid = 12;
+  int64 lease_remaining_ms = 13;
+  // One of "control", "standby", "both", "".
+  string lease_renewed_by = 14;
+  bool witness_ok = 15;
+  // Stable code explaining why failover is unavailable, paused or degraded.
+  string reason_code = 16;
+  // Plain-English fact, consequence and fix summary.
+  string reason = 17;
+  string blocking_server_id = 18;
+  string blocking_server_name = 19;
+  string blocking_change_id = 20;
+  int64 countdown_remaining_ms = 21;
+  google.protobuf.Timestamp countdown_deadline = 22;
+  string active_change_id = 23;
+  DatabaseFailoverLastOutcome last_outcome = 24;
+  bool can_enable = 25;
+  bool can_cancel = 26;
+  bool can_rebuild = 27;
+  string rebuild_server_id = 28;
+  string rebuild_server_name = 29;
+}
+
+// DatabaseFailoverLastOutcome records the most recent automatic failover result.
+message DatabaseFailoverLastOutcome {
+  google.protobuf.Timestamp at = 1;
+  string change_id = 2;
+  string from_server_id = 3;
+  string from_server_name = 4;
+  string to_server_id = 5;
+  string to_server_name = 6;
+  optional int64 lag_seconds = 7;
+  optional int64 lag_bytes = 8;
+  bool synchronous = 9;
+  // One of "promoted", "held_back", "failed", "restore_mismatch".
+  string outcome = 10;
+  string reason = 11;
 }

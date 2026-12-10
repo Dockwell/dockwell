@@ -116,18 +116,72 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		if err != nil {
 			return err
 		}
+		online := false
+		if e.agents != nil {
+			_, online = e.agents.Agent(r.Server)
+		}
+		editedRefs := map[resource.Ref]bool{}
 		for i := range placed {
 			ref := resource.Ref{Kind: resource.Kind(placed[i].Kind), Scope: placed[i].Scope, Name: placed[i].Name}
 			it, err := e.load(ctx, tx, ref)
 			if err != nil {
 				return err
 			}
+			// ADR 0137 M4: removing a live primary server with armed failover
+			// stops lease renewal and fences the database after 30 s.
+			if svc, ok := it.current.(*resourcev1.Service); ok && svc.GetDatabaseFailover().GetEnabled() {
+				if !r.Compromised && online {
+					return fault.New(ErrInvalid, "automatic failover is armed for %s on %s. Removing this server stops renewing its write lease, so the database stops after 30 s. Turn off automatic failover on %s first", ref.Name, name, ref.Name)
+				}
+				ed := removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised)
+				if curSvc, ok := ed.Spec.(*resourcev1.Service); ok && curSvc != nil {
+					nextSvc := proto.CloneOf(curSvc)
+					nextSvc.DatabaseFailover = proto.CloneOf(curSvc.GetDatabaseFailover())
+					nextSvc.DatabaseFailover.Enabled = false
+					ed.Spec = nextSvc
+					ed.SetsDatabaseFailover = true
+				}
+				edits = append(edits, ed)
+				editedRefs[ref] = true
+				replicaNotes = append(replicaNotes, Note{
+					Reason: "database_failover_disarmed", Ref: ref,
+					Message: fmt.Sprintf("Automatic failover for %s turns off as %s is removed.", ref.Name, name),
+				})
+				continue
+			}
 			edits = append(edits, removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised))
+			editedRefs[ref] = true
 			if replica, ok := it.current.(*resourcev1.PostgresReplica); ok && !replica.GetPromoted() {
 				replicaNotes = append(replicaNotes, Note{
 					Reason: "postgres_replica_revoke", Ref: ref,
 					Message: "Drop the PostgreSQL replica's WAL slot on its primary. Repoint any app links that still read from the replica",
 				})
+				if replica.GetAutomaticFailover() {
+					primaryRef := resource.Ref{Kind: "service", Scope: ref.Scope, Name: replica.GetService()}
+					if !editedRefs[primaryRef] {
+						primaryIt, err := e.load(ctx, tx, primaryRef)
+						if err != nil {
+							return err
+						}
+						if primarySvc, ok := primaryIt.current.(*resourcev1.Service); ok && primarySvc.GetDatabaseFailover().GetEnabled() {
+							nextPrimary := proto.CloneOf(primarySvc)
+							nextPrimary.DatabaseFailover = proto.CloneOf(primarySvc.GetDatabaseFailover())
+							nextPrimary.DatabaseFailover.Enabled = false
+							edits = append(edits, Edit{
+								Ref:                  primaryRef,
+								Spec:                 nextPrimary,
+								Base:                 primaryIt.base,
+								Servers:              primaryIt.placed,
+								SetsDatabaseFailover: true,
+							})
+							editedRefs[primaryRef] = true
+							replicaNotes = append(replicaNotes, Note{
+								Reason: "database_failover_disarmed", Ref: primaryRef,
+								Message: fmt.Sprintf("Automatic failover for %s turns off because its standby server %s is being removed.", replica.GetService(), name),
+							})
+						}
+					}
+				}
 			}
 		}
 		// The links across servers the removal touches (ADR 0134).

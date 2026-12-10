@@ -24,6 +24,7 @@ import (
 type ReplicaRuntime struct {
 	Users    *UserDriver
 	Logicals *LogicalDriver
+	Leases   *FailoverLeaseManager
 	FenceDir string
 	fences   sync.Mutex
 	Client   *docker.Client
@@ -44,6 +45,21 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 	switch call.GetOperation() {
 	case agentv1.PostgresReplicaCall_OPERATION_FENCE:
 		return &agentv1.PostgresReplicaResult{}, r.fence(ctx, scope, p)
+	case agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE:
+		if r.Leases == nil {
+			return nil, errors.New("this agent does not support automatic failover leases. Update the agent")
+		}
+		return r.Leases.ArmLease(ctx, call)
+	case agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE:
+		if r.Leases == nil {
+			return nil, errors.New("this agent does not support automatic failover leases. Update the agent")
+		}
+		return r.Leases.DisarmLease(ctx, call)
+	case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+		if r.Leases == nil {
+			return nil, errors.New("this agent does not support automatic failover leases. Update the agent")
+		}
+		return r.Leases.VetoLease(ctx, call)
 	case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
 		return r.primaryStatus(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:

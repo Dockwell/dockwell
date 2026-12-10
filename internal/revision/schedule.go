@@ -226,6 +226,16 @@ func holdPlacement(current, desired proto.Message) {
 	}
 }
 
+// holdDatabaseFailover keeps a service's automatic failover settings across
+// unrelated edits that do not set it (ADR 0137).
+func holdDatabaseFailover(current, desired proto.Message) {
+	c, ok := current.(*resourcev1.Service)
+	d, isService := desired.(*resourcev1.Service)
+	if ok && isService && d.GetDatabaseFailover() == nil && c.GetDatabaseFailover() != nil {
+		d.DatabaseFailover = proto.CloneOf(c.GetDatabaseFailover())
+	}
+}
+
 // Stateful says why a service keeps to the server its data is on, or "" (PRD
 // principle 7). Its data is there when it mounts a volume or a server path, when its
 // image is a database's, or when its containers mount a Docker volume, as an image's

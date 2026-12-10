@@ -63,9 +63,18 @@ type meshControl interface {
 	Wake()
 }
 
+// DatabaseFailoverReceiver handles automatic database failover lease renewals,
+// standby witness reports, and Hello generation adoption (ADR 0137).
+type DatabaseFailoverReceiver interface {
+	AdoptAgentHello(ctx context.Context, serverID string, states []*agentv1.DatabaseFailoverAgentState)
+	HandleLeaseRenew(ctx context.Context, serverID string, renew *agentv1.DatabaseLeaseRenew) *agentv1.DatabaseLeaseReply
+	HandleWitnessReport(ctx context.Context, serverID string, report *agentv1.DatabaseWitnessReport)
+}
+
 // Handler implements AgentService.
 type Handler struct {
-	mesh meshControl
+	mesh     meshControl
+	failover DatabaseFailoverReceiver
 	// mover hands the control plane over for a move, and generations says the
 	// generation it leads under (ADR 0126). Either may be nil.
 	mover       Mover
@@ -120,6 +129,19 @@ func WithStreamTiming(silence, recheck time.Duration) Option {
 // WithMesh binds WireGuard and discovery updates to authenticated agent streams.
 func WithMesh(mesh meshControl) Option {
 	return func(h *Handler) { h.mesh = mesh }
+}
+
+// WithDatabaseFailover wires automatic database failover lease and witness
+// handling onto authenticated agent streams (ADR 0137).
+func WithDatabaseFailover(failover DatabaseFailoverReceiver) Option {
+	return func(h *Handler) { h.failover = failover }
+}
+
+func (h *Handler) failoverReceiver() DatabaseFailoverReceiver {
+	if h.failover != nil {
+		return h.failover
+	}
+	return h.agents.databaseFailover()
 }
 
 // WithAgents makes each stream's agent reachable through agents, for the
@@ -414,6 +436,9 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 		at, _ := netip.ParseAddrPort(stream.Peer().Addr)
 		session = h.agents.open(peer.ServerID, srv.Name, hello, stream.Send, sessionPeer{serial: peer.Serial, addr: at.Addr().WithZone("").Unmap()})
 		defer session.close()
+		if recv := h.failoverReceiver(); recv != nil {
+			recv.AdoptAgentHello(ctx, peer.ServerID, hello.GetDatabaseFailoverStates())
+		}
 		go h.tellPublicAddress(ctx, peer.ServerID, session)
 		if h.mesh != nil && hello.GetSupportsMesh() {
 			meshReport = h.mesh.Connect(ctx, peer.ServerID, func(d *agentv1.MeshDesired) error {
@@ -538,6 +563,17 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				if err := stream.Send(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_Drained{Drained: &agentv1.Drained{}}}); err != nil {
 					return err
 				}
+			case msg.GetDatabaseLeaseRenew() != nil && h.failoverReceiver() != nil && session != nil:
+				renew := msg.GetDatabaseLeaseRenew()
+				recv := h.failoverReceiver()
+				go func() {
+					reply := recv.HandleLeaseRenew(ctx, peer.ServerID, renew)
+					if reply != nil {
+						_ = session.write(&agentv1.ConnectResponse{Message: &agentv1.ConnectResponse_DatabaseLeaseReply{DatabaseLeaseReply: reply}})
+					}
+				}()
+			case msg.GetDatabaseWitnessReport() != nil && h.failoverReceiver() != nil:
+				h.failoverReceiver().HandleWitnessReport(ctx, peer.ServerID, msg.GetDatabaseWitnessReport())
 			}
 		case <-silence.C:
 			log.WarnContext(ctx, "closing a silent stream", slog.String("silent_for", human.Duration(h.silence)))
