@@ -368,7 +368,7 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 		if records[i].Type == store.CloudflarePendingType || records[i].State == store.CloudflareWithdrawn {
 			continue
 		}
-		kind := p.recordKindOf(ctx, records[i])
+		kind := recordKindOf(records[i])
 		k := zoneKey{kind: kind, provider: records[i].Provider, zoneID: records[i].ZoneID}
 		if provider == "" && kind == dnsprovider.Cloudflare && records[i].ZoneID != "" {
 			k.provider = ""
@@ -605,12 +605,16 @@ func (p *Publisher) drainPendingProbeCleanups(ctx context.Context, provider stri
 
 func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord) error {
 	first := &held[0]
+	expectedKind := recordKindOf(*first)
 	t, err := p.target(ctx, first.Provider, first.Name)
 	if errors.As(err, new(Unreadable)) {
-		return p.markRecords(ctx, held, nil, nil, true, "")
+		return p.markRecords(ctx, held, nil, nil, true, expectedKind)
 	}
 	if err != nil {
 		return err
+	}
+	if t.providerKind != expectedKind || (first.ZoneID != "" && t.zone.ID != "" && t.zone.ID != first.ZoneID) {
+		return p.markRecords(ctx, held, nil, nil, true, expectedKind)
 	}
 	var there []dnsproviders.Record
 	var liveAll []dnsproviders.Record

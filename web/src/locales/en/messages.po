@@ -13837,6 +13837,12 @@ msgstr "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts rem
 msgid "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
 msgstr "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
 
+msgid "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+msgstr "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+
+msgid "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+msgstr "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+
 msgid "{ing} failed"
 msgstr "{ing} failed"
 

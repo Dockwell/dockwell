@@ -320,11 +320,11 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 		}
 		serving[pp.Ref.Name] = pp.After
 	}
-	// Unified scope rule (E2, E3, E5, #1156): check every route's destination
-	// scope against all existing receipts for that domain (in any state) before
-	// any destination write planning or handover runs.
-	if len(routes) > 0 {
-		var allReceipts []store.CloudflareRecord
+	// Unified scope rule (E2, E3, E5, F2, F3, #1156): read all managed DNS
+	// records once and validate every route's destination scope and every
+	// provider removal/token change before any destination write planning runs.
+	var allReceipts []store.CloudflareRecord
+	if len(routes) > 0 || len(providers) > 0 {
 		if err := p.DB.View(ctx, func(tx *store.Tx) error {
 			var err error
 			allReceipts, err = tx.CloudflareRecordsAll(ctx)
@@ -332,6 +332,8 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 		}); err != nil {
 			return nil, err
 		}
+	}
+	if len(routes) > 0 {
 		receiptsByName := map[string][]store.CloudflareRecord{}
 		for i := range allReceipts {
 			k := strings.ToLower(allReceipts[i].Name)
@@ -349,7 +351,7 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 		out[routes[i].Ref] = steps
 	}
 	for _, pp := range providers {
-		steps, err := p.planProvider(ctx, pp)
+		steps, err := p.planProvider(ctx, pp, allReceipts, inChange)
 		if err != nil {
 			return nil, err
 		}
@@ -424,7 +426,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		if keep[w.ID] {
 			continue
 		}
-		wKind := p.providerKindOf(ctx, w.Provider)
+		wKind := recordKindOf(*w)
 		rec := &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment}
 		words := recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied})
 		if w.TakenOnAt != nil {
@@ -565,7 +567,7 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 		// Refuse cross-kind moves before destination zone or write-mode checks (E5).
 		for j := range existing {
 			w := existing[j]
-			wKind := p.recordKindOf(ctx, w)
+			wKind := recordKindOf(w)
 			if wKind != destKind {
 				return providerMoveRefusal(r.After.GetDomain(), w.Provider, wKind, provider, destKind)
 			}
@@ -583,8 +585,8 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 		}
 		for j := range existing {
 			w := existing[j]
-			if !p.sameRecordScope(ctx, w, t) {
-				return providerMoveRefusal(r.After.GetDomain(), w.Provider, p.recordKindOf(ctx, w), t.provider, t.providerKind)
+			if !sameRecordScope(w, t) {
+				return providerMoveRefusal(r.After.GetDomain(), w.Provider, recordKindOf(w), t.provider, t.providerKind)
 			}
 		}
 		if hasPrev && prev.provider != t.provider {
@@ -605,9 +607,25 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind string) error {
 	fromName := dnsprovider.DisplayName(fromKind)
 	toName := dnsprovider.DisplayName(toKind)
-	if fromName == toName && fromProvider != toProvider {
-		fromName = fmt.Sprintf("%s (%s)", fromName, fromProvider)
-		toName = fmt.Sprintf("%s (%s)", toName, toProvider)
+	if fromName == toName {
+		if fromProvider != toProvider {
+			fromName = fmt.Sprintf("%s (%s)", fromName, fromProvider)
+			toName = fmt.Sprintf("%s (%s)", toName, toProvider)
+		} else {
+			// Same connection name resolving to a different zone ID (F3):
+			// never produce the self-contradictory "at Hetzner. Moving them to Hetzner".
+			return &revision.LiveProviderMoveError{
+				Domain:       domain,
+				FromProvider: fromProvider,
+				FromKind:     fromKind,
+				ToProvider:   toProvider,
+				ToKind:       toKind,
+				Message: fmt.Sprintf(
+					"%s already has DNS records in another zone at %s (%s). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet",
+					domain, fromName, fromProvider,
+				),
+			}
+		}
 	}
 	return &revision.LiveProviderMoveError{
 		Domain:       domain,
@@ -705,7 +723,7 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 	keep := map[string]bool{}
 	ours := func(id string) *store.CloudflareRecord {
 		i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return w.ID == id && p.sameRecordScope(ctx, w, t)
+			return w.ID == id && sameRecordScope(w, t)
 		})
 		if i < 0 {
 			return nil
@@ -767,7 +785,7 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			// stands for: kept, so what it replaced is carried on, never put back beside
 			// it (the re-check's H1a; provider-scoped per H5, Cloudflare zone-ID parity per C5).
 			for i := range written {
-				if !p.sameRecordScope(ctx, written[i], t) {
+				if !sameRecordScope(written[i], t) {
 					continue
 				}
 				gone := !slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return x.ID == written[i].ID })
@@ -846,7 +864,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	}
 	ours := func(id string) *store.CloudflareRecord {
 		i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return w.ID == id && p.sameRecordScope(ctx, w, t)
+			return w.ID == id && sameRecordScope(w, t)
 		})
 		if i < 0 {
 			return nil
@@ -890,7 +908,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			continue
 		}
 		if i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return (w.State == store.CloudflareWithdrawn || w.State == store.CloudflareWithdrawing) && p.sameRecordScope(ctx, w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
+			return (w.State == store.CloudflareWithdrawn || w.State == store.CloudflareWithdrawing) && sameRecordScope(w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
 		}); i >= 0 {
 			w := written[i]
 			keep[w.ID] = true
@@ -1132,7 +1150,7 @@ func (p *Publisher) removalRouting(ctx context.Context, t *target, tunnel string
 		return Routing{}, err
 	}
 	own = slices.DeleteFunc(own, func(r store.CloudflareRecord) bool {
-		return !p.sameRecordScope(ctx, r, t)
+		return !sameRecordScope(r, t)
 	})
 	rt.Names = slices.DeleteFunc(rt.Names, func(n string) bool {
 		return strings.EqualFold(n, leaving) || slices.ContainsFunc(own, func(r store.CloudflareRecord) bool { return strings.EqualFold(r.Name, n) })

@@ -66,7 +66,7 @@ func pendingRow(row store.CloudflareRecord, replaced string, now time.Time) stor
 	var old dnsproviders.Record
 	_ = json.Unmarshal([]byte(replaced), &old)
 	return store.CloudflareRecord{
-		ID: pending(row.ID), Provider: row.Provider, ZoneID: row.ZoneID, Zone: row.Zone, Name: row.Name, Type: store.CloudflarePendingType,
+		ID: pending(row.ID), Provider: row.Provider, ProviderKind: recordKindOf(row), ZoneID: row.ZoneID, Zone: row.Zone, Name: row.Name, Type: store.CloudflarePendingType,
 		Content: old.Content, RouteID: row.RouteID, ChangeID: row.ChangeID, Replaced: replaced, State: "pending", CreatedAt: now,
 	}
 }
@@ -278,7 +278,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 			return err
 		}
 		for i := range kept {
-			if strings.EqualFold(kept[i].Name, got.Name) && p.sameRecordScope(ctx, kept[i], t) {
+			if strings.EqualFold(kept[i].Name, got.Name) && sameRecordScope(kept[i], t) {
 				if err := carry(kept[i], true); err != nil {
 					return err
 				}
@@ -295,7 +295,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 		// A fleet route has a record of each server at the name, so only one of the
 		// same server's address stands for this one (ADR 0120).
 		for i := range was {
-			if !p.sameRecordScope(ctx, was[i], t) {
+			if !sameRecordScope(was[i], t) {
 				continue
 			}
 			same := was[i].Type == got.Type || !atNow[was[i].ID]
@@ -309,7 +309,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 			}
 		}
 		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-			ID: got.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: got.Name, Type: got.Type, Content: got.Content,
+			ID: got.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: got.Name, Type: got.Type, Content: got.Content,
 			Proxied: got.Proxied, TTL: got.TTL, Comment: got.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced, CreatedAt: p.now(),
 			Fleet: fleet, ServerID: s.Record.Server,
 		})
@@ -439,7 +439,7 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 		if !ttlNeedsChange {
 			if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 				return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-					ID: old.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: old.Name, Type: old.Type, Content: old.Content,
+					ID: old.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: old.Name, Type: old.Type, Content: old.Content,
 					Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced,
 					TakenOnAt: existingRow.TakenOnAt, CreatedAt: p.now(), Fleet: fleet, ServerID: s.Record.Server,
 				})
@@ -457,7 +457,7 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 			}
 			return "", p.DB.Update(ctx, func(tx *store.Tx) error {
 				return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-					ID: got.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: got.Name, Type: got.Type, Content: got.Content,
+					ID: got.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: got.Name, Type: got.Type, Content: got.Content,
 					Proxied: got.Proxied, TTL: got.TTL, Comment: got.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced,
 					TakenOnAt: existingRow.TakenOnAt, CreatedAt: p.now(), Fleet: fleet, ServerID: s.Record.Server,
 				})
@@ -474,7 +474,7 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 		// Kept before it's deleted, so a crash between the two loses nothing.
 		if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 			return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-				ID: pending(old.ID), Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: old.Name, Type: store.CloudflarePendingType,
+				ID: pending(old.ID), Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: old.Name, Type: store.CloudflarePendingType,
 				Content: old.Content, RouteID: route.ID, ChangeID: changeID, Replaced: replaced, State: "pending", CreatedAt: p.now(),
 			})
 		}); err != nil {
@@ -529,6 +529,11 @@ func (p *Publisher) handOverRecord(ctx context.Context, changeID string, route r
 		if s.Provider != "" {
 			row.Provider = s.Provider
 		}
+		if s.ProviderKind != "" {
+			row.ProviderKind = s.ProviderKind
+		} else if row.ProviderKind == "" {
+			row.ProviderKind = recordKindOf(row)
+		}
 		if s.ZoneID != "" {
 			row.ZoneID = s.ZoneID
 		}
@@ -569,7 +574,7 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 	now := p.now()
 	return "", p.DB.Update(ctx, func(tx *store.Tx) error {
 		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-			ID: there.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: there.Name, Type: there.Type, Content: there.Content,
+			ID: there.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: there.Name, Type: there.Type, Content: there.Content,
 			Proxied: there.Proxied, TTL: there.TTL, Comment: there.Comment, RouteID: route.ID, ChangeID: changeID, TakenOnAt: &now, CreatedAt: now,
 		})
 	})

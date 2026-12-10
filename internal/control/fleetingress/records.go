@@ -46,13 +46,6 @@ type Recorder interface {
 	Readdress(ctx context.Context, id, content string) error
 }
 
-// providerKindReader is optionally implemented by Recorder (such as
-// publish.Publisher) so the keeper can apply Hetzner-only RRSet rules without
-// changing Cloudflare's main behavior (D4).
-type providerKindReader interface {
-	ProviderKind(ctx context.Context, provider string) string
-}
-
 // Records keeps each fleet route's DNS records to the servers that serve its
 // domain: one that fails three looks in a row for the domain has its records of it
 // taken out, and one that passes two in a row, past its hold-down, has them put back
@@ -533,7 +526,7 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			h.row.State = store.CloudflarePublished
 			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name))
 		}
-		hetznerGroup := len(list) > 0 && r.isHetznerRow(ctx, list[0].row)
+		hetznerGroup := len(list) > 0 && isHetznerRow(list[0].row)
 		live := 0
 		for _, h := range list {
 			healthy, known := standing(h)
@@ -583,17 +576,18 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 	return nil
 }
 
-func (r *Records) isHetznerRow(ctx context.Context, row *store.CloudflareRecord) bool {
+// isHetznerRow reports whether a fleet receipt belongs to Hetzner DNS from the
+// receipt itself (never by looking up a connection name, F2/F4), so Hetzner-only
+// RRSet safety rules stay on Hetzner while Cloudflare keeps main's exact keeper
+// behavior (D4).
+func isHetznerRow(row *store.CloudflareRecord) bool {
 	if row == nil {
 		return false
 	}
-	if strings.HasPrefix(row.ID, "hz:") {
-		return true
+	if row.ProviderKind != "" {
+		return row.ProviderKind == "hetzner"
 	}
-	if reader, ok := r.Recorder.(providerKindReader); ok && row.Provider != "" {
-		return reader.ProviderKind(ctx, row.Provider) == "hetzner"
-	}
-	return false
+	return strings.HasPrefix(row.ID, "hz:")
 }
 
 func isLastLiveRecord(err error) bool {

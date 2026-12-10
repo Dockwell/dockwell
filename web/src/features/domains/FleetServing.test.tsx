@@ -1223,4 +1223,51 @@ describe("Domains fleet serving view (E4)", () => {
       }
     },
   );
+
+  // F3: Same-connection cross-zone refusal never renders the self-contradictory
+  // "at Hetzner. Moving them to Hetzner" message.
+  it("renders distinct zone-change wording when fromProvider and toProvider match (F3)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const liveDomain = create(DomainSchema, {
+      name: "sameconn.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_sameconn", name: "sameconn", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [liveDomain],
+      {},
+      {
+        domains: {
+          listDnsProviders: () => ({ providers: [] }),
+          planFleetDomain: () => {
+            throw new ConnectError("raw", Code.FailedPrecondition, {
+              "dockwell-error": "dns_provider_move_unsupported",
+              "dockwell-domain": "sameconn.example.com",
+              "dockwell-from-provider": "hz",
+              "dockwell-from-provider-kind": "hetzner",
+              "dockwell-to-provider": "hz",
+              "dockwell-to-provider-kind": "hetzner",
+            });
+          },
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /sameconn\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for sameconn\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+
+    expect(
+      await screen.findByText(
+        "sameconn.example.com already has DNS records in another zone at Hetzner (hz). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/at Hetzner\. Moving them to Hetzner/)).toBeNull();
+  });
 });

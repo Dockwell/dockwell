@@ -97,12 +97,13 @@ func TestUpgradeFrom74ScopesRecordsByProvider(t *testing.T) {
 			Comment: "dockwell ins_1 rte_1", RouteID: "rte_1", ChangeID: "chg_1",
 			CreatedAt: at, Fleet: true, ServerID: "srv_1",
 		}
-		if err := old.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudflareRecord(ctx, cfFleet) }); err != nil {
-			t.Fatal(err)
-		}
 		if err := old.Close(); err != nil {
 			t.Fatal(err)
 		}
+		// Insert with 0074's columns alone (before 0075 adds provider_kind).
+		storetest.Exec(t, location, fmt.Sprintf(`INSERT INTO cloudflare_records (id, provider, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, replaced, state, created_at, fleet, server_id)
+			VALUES ('%s', '%s', '%s', '%s', '%s', '%s', '%s', 0, %d, '%s', '%s', '%s', '', 'published', %d, 1, '%s')`,
+			cfFleet.ID, cfFleet.Provider, cfFleet.ZoneID, cfFleet.Zone, cfFleet.Name, cfFleet.Type, cfFleet.Content, cfFleet.TTL, cfFleet.Comment, cfFleet.RouteID, cfFleet.ChangeID, at.UnixMilli(), cfFleet.ServerID))
 		db, err := store.Open(ctx, location)
 		if err != nil {
 			t.Fatal(err)
@@ -111,6 +112,7 @@ func TestUpgradeFrom74ScopesRecordsByProvider(t *testing.T) {
 		hzFleet := cfFleet
 		hzFleet.ID = "hz:42:app:A:MjAzLjAuMTEzLjEw"
 		hzFleet.Provider = "hetzner"
+		hzFleet.ProviderKind = "hetzner"
 		hzFleet.RouteID = "rte_2"
 		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudflareRecord(ctx, hzFleet) }); err != nil {
 			t.Fatalf("another provider with the same zone ID should not collide: %v", err)
@@ -123,11 +125,11 @@ func TestUpgradeFrom74ScopesRecordsByProvider(t *testing.T) {
 		}
 		if err := db.View(ctx, func(tx *store.Tx) error {
 			cfRows, err := tx.CloudflareRecordsInProvider(ctx, "cloudflare", "42")
-			if err != nil || len(cfRows) != 1 || cfRows[0].ID != cfFleet.ID {
+			if err != nil || len(cfRows) != 1 || cfRows[0].ID != cfFleet.ID || cfRows[0].ProviderKind != "" {
 				t.Errorf("cloudflare rows after upgrade: %+v %v", cfRows, err)
 			}
 			hzRows, err := tx.CloudflareRecordsInProvider(ctx, "hetzner", "42")
-			if err != nil || len(hzRows) != 1 || hzRows[0].ID != hzFleet.ID {
+			if err != nil || len(hzRows) != 1 || hzRows[0].ID != hzFleet.ID || hzRows[0].ProviderKind != "hetzner" {
 				t.Errorf("hetzner rows after upgrade: %+v %v", hzRows, err)
 			}
 			return nil

@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -47,8 +48,11 @@ func modeWords(mode string) string {
 
 // planProvider plans a DNS provider's steps: each zone it adds to its strict zones
 // set to Full (strict), each it takes off put back to the mode it had, and each kept
-// record it names put back where its name is free.
-func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvider) ([]resource.Step, error) {
+// record it names put back where its name is free. It also enforces provider-kind
+// immutability (E8), refuses removing a connection while records still name it
+// unless the same change removes or reassigns those routes (F2), and refuses a
+// token or zone edit that moves a zone with existing records to another zone ID (F3).
+func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvider, allReceipts []store.CloudflareRecord, inChange map[string]*resourcev1.Route) ([]resource.Step, error) {
 	if pp.Before != nil && pp.After != nil && pp.Before.GetProvider() != pp.After.GetProvider() {
 		return nil, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", dnsprovider.DisplayName(pp.Before.GetProvider()), dnsprovider.DisplayName(pp.After.GetProvider()))
 	}
@@ -58,6 +62,14 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 	add := func(action resource.Action, ps resource.ProviderStep, access ...resource.Access) {
 		steps = append(steps, resource.Step{Ref: pp.Ref, Decision: resource.Decision{Action: action, Provider: &ps, HostAccess: access}})
 	}
+	releasedByChange := func(routeID string) bool {
+		afterRoute, inThisChange := inChange[routeID]
+		if !inThisChange {
+			return false
+		}
+		pub := afterRoute.GetPublish()
+		return pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT || pub.GetProvider() != name
+	}
 	if pp.After == nil {
 		// A provider that goes can't put back what it set: its token goes with it.
 		for _, zone := range before {
@@ -65,7 +77,90 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 				return nil, errors.Join(err, fmt.Errorf("%s set %s to Full (strict) for Dockwell. Take it off the provider's strict zones first, so its mode goes back, then remove the provider", name, zone))
 			}
 		}
+		// F2: Refuse removing a DNS connection while any managed DNS record
+		// still names it, unless the same change removes or reassigns those routes.
+		var heldDomains []string
+		for i := range allReceipts {
+			w := &allReceipts[i]
+			if w.Provider != name || releasedByChange(w.RouteID) {
+				continue
+			}
+			if !slices.Contains(heldDomains, w.Name) {
+				heldDomains = append(heldDomains, w.Name)
+			}
+		}
+		if len(heldDomains) > 0 {
+			if len(heldDomains) == 1 {
+				return nil, fmt.Errorf("%s still holds DNS records for %s. Remove that domain first, then remove the provider", name, heldDomains[0])
+			}
+			return nil, fmt.Errorf("%s still holds DNS records for %s and %d other domains. Remove those domains first, then remove the provider", name, heldDomains[0], len(heldDomains)-1)
+		}
 		return nil, nil
+	}
+	if pp.Before == nil {
+		// F2: Refuse reconnecting a provider name as a different kind while
+		// orphaned records still name it under another kind.
+		for i := range allReceipts {
+			w := &allReceipts[i]
+			if w.Provider != name || releasedByChange(w.RouteID) {
+				continue
+			}
+			if wKind := recordKindOf(*w); wKind != pp.After.GetProvider() {
+				return nil, fmt.Errorf("%s still has DNS records from %s, so it can't be connected as %s. Pick another connection name", name, dnsprovider.DisplayName(wKind), dnsprovider.DisplayName(pp.After.GetProvider()))
+			}
+		}
+	}
+	// F3: A token or zone change on a connection must keep every zone that has
+	// managed DNS records at the same zone ID.
+	if pp.Before != nil && (pp.Before.GetApiToken() != pp.After.GetApiToken() ||
+		pp.Before.GetUseCloudProject() != pp.After.GetUseCloudProject() ||
+		!slices.Equal(pp.Before.GetZones(), pp.After.GetZones())) {
+		type pinnedZone struct {
+			zone   string
+			zoneID string
+			domain string
+			kind   string
+		}
+		var pinned []pinnedZone
+		seenZone := map[string]bool{}
+		for i := range allReceipts {
+			w := &allReceipts[i]
+			if w.Provider != name || w.ZoneID == "" || releasedByChange(w.RouteID) {
+				continue
+			}
+			zName := w.Zone
+			if zName == "" {
+				zName = w.Name
+			}
+			key := strings.ToLower(zName) + "\x00" + w.ZoneID
+			if seenZone[key] {
+				continue
+			}
+			seenZone[key] = true
+			pinned = append(pinned, pinnedZone{zone: zName, zoneID: w.ZoneID, domain: w.Name, kind: recordKindOf(*w)})
+		}
+		if len(pinned) > 0 {
+			proposed := dnsproviders.Saved{ID: pp.ID, Name: name, Spec: pp.After}
+			for _, pz := range pinned {
+				t, err := p.targetFrom(ctx, proposed, pz.domain)
+				if err != nil {
+					return nil, err
+				}
+				if t.zone.ID != pz.zoneID {
+					return nil, &revision.LiveProviderMoveError{
+						Domain:       pz.domain,
+						FromProvider: name,
+						FromKind:     pz.kind,
+						ToProvider:   name,
+						ToKind:       pp.After.GetProvider(),
+						Message: fmt.Sprintf(
+							"the updated token for %s resolves %s to a different zone (%s instead of %s) while it still holds DNS records. Keep the same zone or connect a new DNS provider instead",
+							name, pz.zone, t.zone.ID, pz.zoneID,
+						),
+					}
+				}
+			}
+		}
 	}
 	for _, zone := range after {
 		if slices.Contains(before, zone) {

@@ -13832,6 +13832,12 @@ msgstr "{cleanupRemoved, plural, other {已移除 # 个对象}}"
 msgid "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
 msgstr "{domain} 在 {fromName} 已有 DNS 记录。将其迁移到 {toName} 可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。"
 
+msgid "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+msgstr "{domain} 在 {fromName}（{conn}）的另一个区域已有 DNS 记录。将其迁移到不同区域可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 区域之间迁移域名。"
+
+msgid "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+msgstr "{domain} 在 {fromName} 的另一个区域已有 DNS 记录。将其迁移到不同区域可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 区域之间迁移域名。"
+
 msgid "{ing} failed"
 msgstr "{ing}失败"
 

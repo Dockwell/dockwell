@@ -351,7 +351,7 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 	}
 	var ours []store.CloudflareRecord
 	for i := range all {
-		if all[i].Name == name && p.sameRecordScope(ctx, all[i], t) {
+		if all[i].Name == name && sameRecordScope(all[i], t) {
 			ours = append(ours, all[i])
 		}
 	}

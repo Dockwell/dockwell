@@ -1100,6 +1100,13 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 			continue
 		}
 		entry.Zone, entry.Ttl = row.Zone, uint32(max(row.TTL, 0)) //nolint:gosec // a TTL
+		if entry.ProviderKind == "" {
+			if row.ProviderKind != "" {
+				entry.ProviderKind = row.ProviderKind
+			} else if strings.HasPrefix(row.ID, "hz:") {
+				entry.ProviderKind = dnsprovider.Hetzner
+			}
+		}
 		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
 		if rec.Withdrawn && row.CheckedAt != nil {
 			rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
@@ -1116,8 +1123,9 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 	}
 	if len(entry.Records) == 0 && !entry.Tunnel {
 		entry.Provider = ""
+		entry.ProviderKind = ""
 		entry.PointAt = pointAt
-	} else if entry.Provider != "" {
+	} else if entry.ProviderKind == "" && entry.Provider != "" {
 		entry.ProviderKind = providerKinds[entry.Provider]
 	}
 	entry.Ipv6Unchecked = h.Fleet.IPv6Unchecked() && slices.ContainsFunc(entry.GetRecords(), func(r *dockwellv1.TrafficRecord) bool { return r.GetType() == "AAAA" })

@@ -1667,9 +1667,16 @@ function PlanBody({
     if (domain && (fromKind || fromProvider) && (toKind || toProvider)) {
       let fromName = fromKind ? providerDisplayName(fromKind) : fromProvider;
       let toName = toKind ? providerDisplayName(toKind) : toProvider;
-      if (fromName === toName && fromProvider && toProvider && fromProvider !== toProvider) {
-        fromName = `${fromName} (${fromProvider})`;
-        toName = `${toName} (${toProvider})`;
+      if (fromName === toName) {
+        if (fromProvider && toProvider && fromProvider !== toProvider) {
+          fromName = `${fromName} (${fromProvider})`;
+          toName = `${toName} (${toProvider})`;
+        } else {
+          const conn = fromProvider || toProvider;
+          return conn
+            ? t`${domain} already has DNS records in another zone at ${fromName} (${conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet.`
+            : t`${domain} already has DNS records in another zone at ${fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet.`;
+        }
       }
       return t`${domain} already has DNS records at ${fromName}. Moving them to ${toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.`;
     }

@@ -37,6 +37,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/signinproviders"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/store"
@@ -391,7 +392,15 @@ func addPublished(ctx context.Context, tx *store.Tx, routeID string, rt *resourc
 		if rec.Proxied {
 			words += ", proxied"
 		}
-		p := &dockwellv1.DomainPublished{Name: rec.Name, Way: pub.GetWay(), Tunnel: pub.GetTunnel(), Record: words, State: dockwellv1.PublishedState_PUBLISHED_STATE_PUBLISHED, Provider: rec.Provider, ProviderKind: providerKinds[rec.Provider]}
+		kind := rec.ProviderKind
+		if kind == "" {
+			if strings.HasPrefix(rec.ID, "hz:") {
+				kind = dnsprovider.Hetzner
+			} else {
+				kind = providerKinds[rec.Provider]
+			}
+		}
+		p := &dockwellv1.DomainPublished{Name: rec.Name, Way: pub.GetWay(), Tunnel: pub.GetTunnel(), Record: words, State: dockwellv1.PublishedState_PUBLISHED_STATE_PUBLISHED, Provider: rec.Provider, ProviderKind: kind}
 		switch {
 		case ruleState == store.CloudflareTunnelDeleted:
 			p.State = dockwellv1.PublishedState_PUBLISHED_STATE_TUNNEL_DELETED

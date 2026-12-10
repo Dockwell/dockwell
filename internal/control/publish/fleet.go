@@ -43,26 +43,26 @@ func sameCanonicalValue(rrType, a, b string) bool {
 	}
 }
 
-// ProviderKind returns the provider kind ("cloudflare" or "hetzner") for a
-// saved DNS connection name so the fleet record keeper restricts Hetzner-only
-// RRSet safety rules to Hetzner rows (D4).
-func (p *Publisher) ProviderKind(ctx context.Context, provider string) string {
-	return p.providerKindOf(ctx, provider)
-}
-
-func (p *Publisher) recordKindOf(ctx context.Context, w store.CloudflareRecord) string {
+// recordKindOf returns a receipt's provider kind from the receipt itself (F2,
+// F4), never from looking up the connection by name, so removing and
+// reconnecting a name as another kind cannot misclassify old rows and drift
+// makes zero per-row database lookups.
+func recordKindOf(w store.CloudflareRecord) string {
+	if w.ProviderKind != "" {
+		return w.ProviderKind
+	}
 	if strings.HasPrefix(w.ID, "hz:") {
 		return dnsprovider.Hetzner
 	}
-	return p.providerKindOf(ctx, w.Provider)
+	return dnsprovider.Cloudflare
 }
 
 // sameRecordScope reports whether a saved receipt w belongs to the same
 // (providerKind, zoneID) scope as target t. Two Cloudflare connections for the
 // same zone ID share one scope (C5, E7); different provider kinds or different
 // zone IDs are distinct scopes.
-func (p *Publisher) sameRecordScope(ctx context.Context, w store.CloudflareRecord, t *target) bool {
-	if p.recordKindOf(ctx, w) != t.providerKind {
+func sameRecordScope(w store.CloudflareRecord, t *target) bool {
+	if recordKindOf(w) != t.providerKind {
 		return false
 	}
 	if w.ZoneID != "" && t.zone.ID != "" {
@@ -83,6 +83,18 @@ func (p *Publisher) sameRecordScope(ctx context.Context, w store.CloudflareRecor
 // Dockwell lets go cleanly, emits ActionLetGo, leaves the live value untouched,
 // and returns ErrOwnershipChanged so automated withdrawal stops retrying it (C4).
 func (p *Publisher) Withdraw(ctx context.Context, id string) error {
+	return p.withdrawRecord(ctx, id, false)
+}
+
+// WithdrawCompromised removes a compromised server's direct fleet record during
+// emergency fleet-entry fallback (F1), allowing removal even when it is the
+// last live record of its family on Hetzner so a compromised server is never
+// left in public DNS. Ordinary health withdrawals always call Withdraw.
+func (p *Publisher) WithdrawCompromised(ctx context.Context, id string) error {
+	return p.withdrawRecord(ctx, id, true)
+}
+
+func (p *Publisher) withdrawRecord(ctx context.Context, id string, compromised bool) error {
 	var row store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -97,6 +109,9 @@ func (p *Publisher) Withdraw(ctx context.Context, id string) error {
 	t, err := p.target(ctx, row.Provider, row.Name)
 	if err != nil {
 		return err
+	}
+	if t.providerKind != recordKindOf(row) {
+		return fmt.Errorf("%s's provider %s is now %s, not %s", row.Name, row.Provider, t.displayName, dnsprovider.DisplayName(recordKindOf(row)))
 	}
 	// Cloudflare keeps main's withdrawal path (C5).
 	if t.providerKind != dnsprovider.Hetzner {
@@ -126,8 +141,12 @@ func (p *Publisher) Withdraw(ctx context.Context, id string) error {
 		}
 	}
 	var delErr error
-	if guarded, ok := t.dns.(dnsproviders.GuardedDeleter); ok {
-		delErr = guarded.DeleteKeepingOne(ctx, t.zone, row.ID)
+	if !compromised {
+		if guarded, ok := t.dns.(dnsproviders.GuardedDeleter); ok {
+			delErr = guarded.DeleteKeepingOne(ctx, t.zone, row.ID)
+		} else {
+			delErr = t.dns.Delete(ctx, t.zone, row.ID)
+		}
 	} else {
 		delErr = t.dns.Delete(ctx, t.zone, row.ID)
 	}
@@ -225,7 +244,7 @@ func (p *Publisher) PutBack(ctx context.Context, id string) error {
 			}
 		}
 		next := row
-		next.ID, next.Content, next.TTL, next.State, next.CheckedAt, next.CreatedAt = got.ID, got.Content, got.TTL, store.CloudflarePublished, nil, p.now()
+		next.ID, next.ProviderKind, next.Content, next.TTL, next.State, next.CheckedAt, next.CreatedAt = got.ID, t.providerKind, got.Content, got.TTL, store.CloudflarePublished, nil, p.now()
 		return tx.PutCloudflareRecord(ctx, next)
 	}); err != nil {
 		return err
@@ -250,13 +269,13 @@ func (p *Publisher) holdRecord(ctx context.Context, changeID string, route revis
 			return err
 		}
 		if slices.ContainsFunc(rows, func(w store.CloudflareRecord) bool {
-			return p.sameRecordScope(ctx, w, t) && strings.EqualFold(w.Name, r.Name) && w.Type == r.Type && sameCanonicalValue(r.Type, w.Content, r.Content)
+			return sameRecordScope(w, t) && strings.EqualFold(w.Name, r.Name) && w.Type == r.Type && sameCanonicalValue(r.Type, w.Content, r.Content)
 		}) {
 			return nil
 		}
 		now := p.now()
 		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-			ID: heldID(route.ID, s.Provider, r), Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: r.Name, Type: r.Type, Content: r.Content,
+			ID: heldID(route.ID, s.Provider, r), Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: r.Name, Type: r.Type, Content: r.Content,
 			Proxied: r.Proxied, TTL: r.TTL, Comment: r.Comment, RouteID: route.ID, ChangeID: changeID, State: store.CloudflareWithdrawn,
 			CheckedAt: &now, CreatedAt: now, Fleet: true, ServerID: r.Server,
 		})
@@ -292,8 +311,33 @@ func (p *Publisher) Readdress(ctx context.Context, id, content string) error {
 		if err != nil {
 			return err
 		}
+		if t.providerKind != recordKindOf(row) {
+			return fmt.Errorf("%s's provider %s is now %s, not %s", row.Name, row.Provider, t.displayName, dnsprovider.DisplayName(recordKindOf(row)))
+		}
 		if t.providerKind == dnsprovider.Hetzner && row.ZoneID != "" && t.zone.ID != row.ZoneID {
 			return fmt.Errorf("%s is in another zone at %s than when the fleet record was created", row.Name, t.displayName)
+		}
+		// F6: If a Hetzner withdrawal timed out ambiguously (CloudflareWithdrawing)
+		// and the server's address changed, check whether the old record is already
+		// gone at the provider before writing the new address. If it is already
+		// gone, reconcile to withdrawn and update the store alone so an unhealthy
+		// server is never briefly re-published.
+		if row.State == store.CloudflareWithdrawing {
+			there, err := t.dns.RecordsAt(ctx, t.zone, row.Name)
+			if err != nil {
+				return fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, row.Name, err)
+			}
+			stillLive := slices.ContainsFunc(there, func(x dnsproviders.Record) bool {
+				return x.ID == row.ID || (x.Type == row.Type && sameCanonicalValue(row.Type, x.Content, row.Content) && x.Comment == row.Comment)
+			})
+			if !stillLive {
+				return p.DB.Update(ctx, func(tx *store.Tx) error {
+					if err := tx.MarkCloudflareRecord(ctx, id, store.CloudflareWithdrawn, p.now()); err != nil {
+						return err
+					}
+					return tx.ReaddressCloudflareRecord(ctx, id, id, content)
+				})
+			}
 		}
 		got, err := t.dns.CreateRecord(ctx, t.zone, dnsproviders.Record{Type: row.Type, Name: row.Name, Content: content, Proxied: row.Proxied, TTL: row.TTL, Comment: row.Comment})
 		if err != nil {

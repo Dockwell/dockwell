@@ -189,7 +189,13 @@ func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []sto
 		for i := range direct {
 			r := &direct[i]
 			if r.ServerID == options.Exclude || !restored {
-				if err := p.Withdraw(ctx, r.ID); err != nil {
+				var err error
+				if options.Emergency {
+					err = p.WithdrawCompromised(ctx, r.ID)
+				} else {
+					err = p.Withdraw(ctx, r.ID)
+				}
+				if err != nil {
 					return err
 				}
 			}

@@ -127,6 +127,31 @@ func (s *testStand) saveProvider(t *testing.T, _, name, kind, token string, zone
 	}
 }
 
+func (s *testStand) deleteProvider(t *testing.T, name string) {
+	t.Helper()
+	var orgID string
+	if err := s.db.View(t.Context(), func(tx *store.Tx) error {
+		org, err := tx.Organization(t.Context())
+		orgID = org.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.eng.Propose(t.Context(), revision.Proposal{
+		Summary: "Remove " + name,
+		Actor:   "usr_test",
+		Edits: []revision.Edit{{
+			Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: name},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.eng.Apply(t.Context(), p.Change); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHetznerPublishAndCloudflareOnlyWaysRefused(t *testing.T) {
 	t.Parallel()
 	s := newHetznerStand(t, map[string]publish.Facts{
@@ -952,6 +977,7 @@ func TestScopeRuleRefusesEveryReceiptStateAndChecksBeforeDestinationWrite(t *tes
 		store.CloudflareChanged,
 		store.CloudflareGone,
 		store.CloudflareWithdrawn,
+		store.CloudflareWithdrawing,
 	} {
 		if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
 			return tx.MarkCloudflareRecord(t.Context(), cfRows[0].ID, st, time.Now())
@@ -2200,5 +2226,553 @@ func TestHetznerWithdrawalTimeoutReconcilesOnDriftAndRecovery(t *testing.T) {
 	}
 	if got := findSrv2().State; got != store.CloudflarePublished {
 		t.Fatalf("Path C state after drift saw live record intact = %q, want published", got)
+	}
+}
+
+// F1: On Hetzner, ordinary Withdraw keeps the last-live-record guard, while
+// compromised-server emergency fallback (EntryFallback{Exclude, Emergency: true})
+// calls WithdrawCompromised and removes the compromised server's last direct
+// record and the entry record, leaving zero answers in DNS.
+func TestHetznerCompromisedServerEmergencyFallbackRemovesLastDirectRecord(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {
+			Name: "hz-1",
+			Public: []netip.Addr{
+				netip.MustParseAddr("203.0.113.10"),
+				netip.MustParseAddr("2001:db8::10"),
+			},
+		},
+	})
+	s.saveProvider(t, "dnp_hz", "hetzner", "hetzner", testHZToken, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "f1"}
+	rt := revision.PublishRoute{
+		ID: "rte_f1", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"},
+		After: &resourcev1.Route{
+			Domain:  "f1.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_f1", []revision.PublishRoute{rt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_f1", rt, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows []store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_f1")
+		return err
+	})
+	for _, r := range rows {
+		if err := s.pub.PutBack(t.Context(), r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Enable an IPv4-only Hetzner entry: A is withdrawn, AAAA stays live as the last AAAA record.
+	asset := store.CloudAsset{
+		Name:   "f1.example.com",
+		Marker: "entry-f1",
+		IPv4:   "198.51.100.200",
+	}
+	if err := s.pub.EntryDNS(t.Context(), asset, true, func(string) bool { return true }); err != nil {
+		t.Fatalf("EntryDNS: %v", err)
+	}
+	var aaaaID string
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_f1")
+		for _, r := range rows {
+			if r.Type == "AAAA" {
+				aaaaID = r.ID
+			}
+		}
+		return err
+	})
+	if aaaaID == "" {
+		t.Fatal("missing AAAA receipt")
+	}
+	// Ordinary Withdraw MUST still refuse to remove the last live AAAA record.
+	if err := s.pub.Withdraw(t.Context(), aaaaID); !errors.Is(err, dnsproviders.ErrLastLiveRecord) {
+		t.Fatalf("ordinary Withdraw on last live Hetzner AAAA = %v, want ErrLastLiveRecord", err)
+	}
+	// Compromised-server emergency fallback calls WithdrawCompromised and removes
+	// BOTH the compromised server's last live AAAA AND the entry's A record.
+	working, err := s.pub.FallbackEntryDNS(t.Context(), asset, publish.EntryFallback{
+		Exclude:   "srv_1",
+		Emergency: true,
+	}, func(store.CloudflareRecord) bool { return false })
+	if err != nil {
+		t.Fatalf("FallbackEntryDNS emergency on Hetzner = %v, want nil", err)
+	}
+	if working {
+		t.Fatal("expected working=false when no healthy server remains")
+	}
+	if rrs := s.hz.RRSets("example.com"); len(rrs) != 0 {
+		t.Fatalf("records remained at Hetzner after compromised-server emergency fallback: %+v", rrs)
+	}
+}
+
+// F2: Removing a DNS connection while records still name it is refused unless
+// the same change removes those routes, and each record's provider kind comes
+// from the row itself (never from looking up a connection name), so even if a
+// connection name were ever reused as another kind, drift never misclassifies
+// Cloudflare rows as Hetzner or marks them gone.
+func TestRemovingProviderWithRecordsRefusedAndReceiptKindIndependentOfConnectionName(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+	})
+	s.saveProvider(t, "dnp_dns", "dns", "cloudflare", testCFToken, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "f2"}
+	rt := revision.PublishRoute{
+		ID: "rte_f2", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		After: &resourcev1.Route{
+			Domain:  "f2.example.com",
+			Publish: &resourcev1.RoutePublish{Provider: "dns", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_f2_pub", []revision.PublishRoute{rt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pub.Apply(t.Context(), "chg_f2_pub", rt, *stepsByRef[ref][0].Provider); err != nil {
+		t.Fatal(err)
+	}
+	// Verify provider_kind was persisted directly on the row.
+	var savedRows []store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		savedRows, err = tx.CloudflareRecordsOf(t.Context(), "rte_f2")
+		return err
+	})
+	if len(savedRows) != 1 || savedRows[0].ProviderKind != "cloudflare" {
+		t.Fatalf("stored receipt = %+v, want ProviderKind=cloudflare", savedRows)
+	}
+
+	// Removing connection "dns" alone while f2.example.com still holds records must be refused.
+	delProv := revision.PublishProvider{
+		Ref:    resource.Ref{Kind: dnsprovider.Kind, Scope: "org_1", Name: "dns"},
+		ID:     "dnp_dns",
+		Before: &resourcev1.DnsProvider{Provider: "cloudflare", Zones: []string{"example.com"}, ApiToken: testCFToken},
+		After:  nil,
+	}
+	if _, err := s.pub.Plan(t.Context(), "chg_f2_del_prov", nil, []revision.PublishProvider{delProv}); err == nil || !strings.Contains(err.Error(), "f2.example.com") {
+		t.Fatalf("removing provider with active records = %v, want refusal naming f2.example.com", err)
+	}
+	// Removing connection "dns" in the SAME change that removes f2.example.com's route is allowed.
+	delRoute := revision.PublishRoute{
+		ID: "rte_f2", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		Before: rt.After, After: nil,
+	}
+	if _, err := s.pub.Plan(t.Context(), "chg_f2_del_both", []revision.PublishRoute{delRoute}, []revision.PublishProvider{delProv}); err != nil {
+		t.Fatalf("removing provider together with its route = %v, want nil", err)
+	}
+
+	// Even if connection "dns" is removed out-of-band and reconnected as Hetzner,
+	// first verify Plan refuses reconnecting "dns" as another kind while
+	// Cloudflare records still name it; then apply out-of-band to prove the
+	// stored Cloudflare receipt keeps ProviderKind="cloudflare":
+	// 1) Drift marks it unreadable with provider_kind="cloudflare" (NOT gone as hetzner).
+	// 2) Re-planning the route refuses Cloudflare -> Hetzner (never "Hetzner -> Hetzner").
+	s.deleteProvider(t, "dns")
+	recreateAsHZ := revision.PublishProvider{
+		Ref:    resource.Ref{Kind: dnsprovider.Kind, Scope: "org_1", Name: "dns"},
+		Before: nil,
+		After:  &resourcev1.DnsProvider{Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: testHZToken, EveryProject: true},
+	}
+	if _, err := s.pub.Plan(t.Context(), "chg_f2_recreate_hz", nil, []revision.PublishProvider{recreateAsHZ}); err == nil || !strings.Contains(err.Error(), "Cloudflare") {
+		t.Fatalf("reconnecting dns as Hetzner while Cloudflare records exist = %v, want refusal", err)
+	}
+	s.saveProvider(t, "dnp_dns", "dns", "hetzner", testHZToken, []string{"example.com"})
+	if err := s.pub.Drift(t.Context()); err != nil {
+		t.Fatalf("Drift after name reuse = %v", err)
+	}
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		savedRows, err = tx.CloudflareRecordsOf(t.Context(), "rte_f2")
+		return err
+	})
+	if len(savedRows) != 1 || savedRows[0].State != store.CloudflareUnreadable {
+		t.Fatalf("row state after drift with mismatched provider kind = %+v, want unreadable (not gone)", savedRows)
+	}
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		evs, err := tx.ListEvents(t.Context(), 50)
+		for i := range evs {
+			if evs[i].Action == publish.ActionGone && evs[i].Subject == "rte_f2" {
+				if ev, ok := publish.ReadEvent(&evs[i]); ok && ev.GetProviderKind() != "cloudflare" {
+					t.Fatalf("drift event misclassified Cloudflare row as %q", ev.GetProviderKind())
+				}
+			}
+		}
+		return err
+	})
+	replan := revision.PublishRoute{
+		ID: "rte_f2", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		Before: rt.After, After: rt.After,
+	}
+	_, err = s.pub.Plan(t.Context(), "chg_f2_replan", []revision.PublishRoute{replan}, nil)
+	var moveErr *revision.LiveProviderMoveError
+	if !errors.As(err, &moveErr) || moveErr.FromKind != "cloudflare" || moveErr.ToKind != "hetzner" {
+		t.Fatalf("re-plan after name reuse = %v (moveErr=%+v), want Cloudflare -> Hetzner refusal", err, moveErr)
+	}
+}
+
+// F3: Rotating a connection's token to a different Hetzner project whose zone
+// ID differs is refused naming the zone that moved, and a same-connection
+// cross-zone refusal never produces the self-contradictory "at Hetzner. Moving
+// them to Hetzner" wording.
+func TestTokenSwapMovingZoneIDRefusedAndSameConnectionRefusalWording(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+	})
+	const hzTok2 = "hz-project2-token-0123456789abcdefghijklm"
+	hz2 := hztest.New(hzTok2, "other.invalid")
+	hz2.AddZone("example.com", "primary", 3600) // different zone ID than s.hz's example.com
+	hz2Srv := httptest.NewServer(hz2)
+	t.Cleanup(hz2Srv.Close)
+
+	origFactory := s.provs.Hetzner
+	s.provs.Hetzner = func(token string) dnsproviders.API {
+		if token == hzTok2 {
+			return &dnsproviders.Hetzner{Token: token, Base: hz2Srv.URL + "/v1", Client: hz2Srv.Client(), PollInterval: time.Millisecond}
+		}
+		return origFactory(token)
+	}
+	s.saveProvider(t, "dnp_hz", "hz", "hetzner", testHZToken, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "f3"}
+	rt := revision.PublishRoute{
+		ID: "rte_f3", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"},
+		After: &resourcev1.Route{
+			Domain:  "f3.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "hz", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_f3_1", []revision.PublishRoute{rt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_f3_1", rt, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Token swap to project 2 (different zone ID for example.com) MUST be refused naming example.com.
+	swap := revision.PublishProvider{
+		Ref:    resource.Ref{Kind: dnsprovider.Kind, Scope: "org_1", Name: "hz"},
+		ID:     "dnp_hz",
+		Before: &resourcev1.DnsProvider{Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: testHZToken, EveryProject: true},
+		After:  &resourcev1.DnsProvider{Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hzTok2, EveryProject: true},
+	}
+	_, err = s.pub.Plan(t.Context(), "chg_f3_swap", nil, []revision.PublishProvider{swap})
+	if !errors.Is(err, revision.ErrLiveProviderMove) {
+		t.Fatalf("token swap moving zone ID = %v, want ErrLiveProviderMove", err)
+	}
+	if !strings.Contains(err.Error(), "example.com") {
+		t.Fatalf("token swap refusal should name the moved zone example.com, got: %q", err.Error())
+	}
+
+	// Also verify same-connection cross-zone refusal in checkScopeRule never says
+	// the self-contradictory "at Hetzner. Moving them to Hetzner".
+	s.saveProvider(t, "dnp_hz", "hz", "hetzner", hzTok2, []string{"example.com"})
+	replan := revision.PublishRoute{
+		ID: "rte_f3", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1"}, Before: rt.After, After: rt.After,
+	}
+	_, err = s.pub.Plan(t.Context(), "chg_f3_replan", []revision.PublishRoute{replan}, nil)
+	if !errors.Is(err, revision.ErrLiveProviderMove) {
+		t.Fatalf("replan after zone ID mismatch = %v, want ErrLiveProviderMove", err)
+	}
+	if strings.Contains(err.Error(), "at Hetzner. Moving them to Hetzner") {
+		t.Fatalf("self-contradictory refusal wording fired: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "another zone at Hetzner (hz)") {
+		t.Fatalf("same-connection zone-mismatch refusal = %q, want 'another zone at Hetzner (hz)'", err.Error())
+	}
+}
+
+// F5: Single-server Cloudflare route switching between two equivalent
+// connections for the same zone ID reassigns the receipt in place to cf-two
+// with zero DNS writes and zero Activity events, and revoking cf-one before
+// route removal proves cleanup works through cf-two.
+func TestSingleServerCloudflareEquivalentConnectionSwitchReassignsReceiptInPlace(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "cf-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+	})
+	const cfToken2 = "cf-single-switch-token-0123456789abcdefgh"
+	s.cf.SetToken(cfToken2, &cftest.Token{Reads: []string{"example.com"}, Writes: []string{"example.com"}})
+	s.saveProvider(t, "dnp_cf1", "cf-one", "cloudflare", testCFToken, []string{"example.com"})
+	s.saveProvider(t, "dnp_cf2", "cf-two", "cloudflare", cfToken2, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "single"}
+	onCF1 := revision.PublishRoute{
+		ID: "rte_single", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		After: &resourcev1.Route{
+			Domain:  "single.example.com",
+			Publish: &resourcev1.RoutePublish{Provider: "cf-one", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_s1", []revision.PublishRoute{onCF1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_s1", onCF1, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	onCF2 := revision.PublishRoute{
+		ID: "rte_single", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		Before: onCF1.After,
+		After: &resourcev1.Route{
+			Domain:  "single.example.com",
+			Publish: &resourcev1.RoutePublish{Provider: "cf-two", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_s2", []revision.PublishRoute{onCF2}, nil)
+	if err != nil {
+		t.Fatalf("Plan single-server cf-one -> cf-two = %v", err)
+	}
+	callsBefore := len(s.cf.Calls())
+	eventsBefore := 0
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		evs, err := tx.ListEvents(t.Context(), 100)
+		eventsBefore = len(evs)
+		return err
+	})
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_s2", onCF2, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, call := range s.cf.Calls()[callsBefore:] {
+		if strings.HasPrefix(call, "POST ") || strings.HasPrefix(call, "PUT ") || strings.HasPrefix(call, "DELETE ") {
+			t.Fatalf("single-server cf-one -> cf-two mutated Cloudflare DNS: %s", call)
+		}
+	}
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		evs, err := tx.ListEvents(t.Context(), 100)
+		if len(evs) != eventsBefore {
+			t.Fatalf("single-server reassignment emitted %d Activity events, want 0", len(evs)-eventsBefore)
+		}
+		return err
+	})
+	var rows []store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_single")
+		return err
+	})
+	if len(rows) != 1 || rows[0].Provider != "cf-two" {
+		t.Fatalf("single-server receipt after cf-one -> cf-two = %+v, want provider=cf-two", rows)
+	}
+
+	// Revoke cf-one and remove the route: removal must succeed via cf-two!
+	s.cf.SetToken(testCFToken, nil)
+	delRt := revision.PublishRoute{
+		ID: "rte_single", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		Before: onCF2.After, After: nil,
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_s3", []revision.PublishRoute{delRt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_s3", delRt, *st.Provider); err != nil {
+			t.Fatalf("delete single-server route via cf-two after revoking cf-one = %v", err)
+		}
+	}
+	if recs := s.cf.Records("example.com"); len(recs) != 0 {
+		t.Fatalf("Cloudflare records remaining after delete via cf-two: %+v", recs)
+	}
+}
+
+// F5: Zone-ID half of the scope rule: moving a domain between two Hetzner
+// connections with different zone IDs (two projects) is refused, while
+// switching between two Hetzner connections sharing the same zone ID reassigns
+// the receipt in place with zero provider writes.
+func TestHetznerCrossProjectZoneIDRefusedAndSameProjectReassigned(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+	})
+	const (
+		hzSameTok  = "hz-same-project-token-0123456789abcdefgh"
+		hzOtherTok = "hz-other-project-token-0123456789abcdefg"
+	)
+	hzOther := hztest.New(hzOtherTok, "other.invalid")
+	hzOther.AddZone("example.com", "primary", 3600) // distinct zone ID (2 vs 1)
+	hzOtherSrv := httptest.NewServer(hzOther)
+	t.Cleanup(hzOtherSrv.Close)
+
+	origFactory := s.provs.Hetzner
+	s.provs.Hetzner = func(token string) dnsproviders.API {
+		switch token {
+		case hzOtherTok:
+			return &dnsproviders.Hetzner{Token: token, Base: hzOtherSrv.URL + "/v1", Client: hzOtherSrv.Client(), PollInterval: time.Millisecond}
+		case hzSameTok:
+			return origFactory(testHZToken)
+		default:
+			return origFactory(token)
+		}
+	}
+	s.saveProvider(t, "dnp_hz1", "hz-one", "hetzner", testHZToken, []string{"example.com"})
+	s.saveProvider(t, "dnp_hz_same", "hz-same", "hetzner", hzSameTok, []string{"example.com"})
+	s.saveProvider(t, "dnp_hz2", "hz-two", "hetzner", hzOtherTok, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "zoneid"}
+	onHZ1 := revision.PublishRoute{
+		ID: "rte_zoneid", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		After: &resourcev1.Route{
+			Domain:  "zoneid.example.com",
+			Publish: &resourcev1.RoutePublish{Provider: "hz-one", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_z1", []revision.PublishRoute{onHZ1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_z1", onHZ1, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Cross-project Hetzner move (same kind "hetzner", DIFFERENT zone ID): REFUSED!
+	onHZ2 := revision.PublishRoute{
+		ID: "rte_zoneid", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		Before: onHZ1.After,
+		After: &resourcev1.Route{
+			Domain:  "zoneid.example.com",
+			Publish: &resourcev1.RoutePublish{Provider: "hz-two", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	_, err = s.pub.Plan(t.Context(), "chg_z_cross", []revision.PublishRoute{onHZ2}, nil)
+	if !errors.Is(err, revision.ErrLiveProviderMove) {
+		t.Fatalf("cross-project Hetzner move (different zone ID) = %v, want ErrLiveProviderMove", err)
+	}
+	if !strings.Contains(err.Error(), "Hetzner (hz-one)") || !strings.Contains(err.Error(), "Hetzner (hz-two)") {
+		t.Fatalf("cross-project refusal wording = %q, want disambiguated connection names", err.Error())
+	}
+
+	// Same-project Hetzner switch (same kind "hetzner", SAME zone ID): reassigned in place with ZERO writes!
+	onHZSame := revision.PublishRoute{
+		ID: "rte_zoneid", Ref: ref, Environment: "env_1", Project: "prj_1", Server: "srv_1",
+		Before: onHZ1.After,
+		After: &resourcev1.Route{
+			Domain:  "zoneid.example.com",
+			Publish: &resourcev1.RoutePublish{Provider: "hz-same", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err = s.pub.Plan(t.Context(), "chg_z_same", []revision.PublishRoute{onHZSame}, nil)
+	if err != nil {
+		t.Fatalf("same-project Hetzner switch = %v, want nil", err)
+	}
+	callsBefore := len(s.hz.Calls())
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_z_same", onHZSame, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, call := range s.hz.Calls()[callsBefore:] {
+		if strings.HasPrefix(call, "POST ") || strings.HasPrefix(call, "DELETE ") {
+			t.Fatalf("same-project Hetzner switch mutated DNS: %s", call)
+		}
+	}
+	var rows []store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_zoneid")
+		return err
+	})
+	if len(rows) != 1 || rows[0].Provider != "hz-same" {
+		t.Fatalf("receipt after same-project Hetzner switch = %+v, want provider=hz-same", rows)
+	}
+}
+
+// F6: Readdress on a Hetzner CloudflareWithdrawing row whose record is already
+// gone at Hetzner reconciles the row to withdrawn and updates only the store,
+// never briefly re-publishing an unhealthy server's new address.
+func TestReaddressOnWithdrawingRowAlreadyGoneAtHetznerDoesNotRepublish(t *testing.T) {
+	t.Parallel()
+	s := newHetznerStand(t, map[string]publish.Facts{
+		"srv_1": {Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+		"srv_2": {Name: "hz-2", Public: []netip.Addr{netip.MustParseAddr("198.51.100.20")}},
+	})
+	s.saveProvider(t, "dnp_hz", "hetzner", "hetzner", testHZToken, []string{"example.com"})
+
+	ref := resource.Ref{Kind: "route", Scope: "env_1", Name: "f6"}
+	rt := revision.PublishRoute{
+		ID: "rte_f6", Ref: ref, Environment: "env_1", Project: "prj_1",
+		Servers: []string{"srv_1", "srv_2"},
+		After: &resourcev1.Route{
+			Domain:  "f6.example.com",
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	stepsByRef, err := s.pub.Plan(t.Context(), "chg_f6", []revision.PublishRoute{rt}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range stepsByRef[ref] {
+		if _, err := s.pub.Apply(t.Context(), "chg_f6", rt, *st.Provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows []store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_f6")
+		return err
+	})
+	for _, r := range rows {
+		if err := s.pub.PutBack(t.Context(), r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var srv2Row store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err = tx.CloudflareRecordsOf(t.Context(), "rte_f6")
+		for _, r := range rows {
+			if r.ServerID == "srv_2" {
+				srv2Row = r
+			}
+		}
+		return err
+	})
+	// Simulate an ambiguous Hetzner withdrawal that deleted the record at Hetzner
+	// while leaving the receipt in CloudflareWithdrawing.
+	s.hz.RemoveRecordValue("example.com", "f6", "A", "198.51.100.20")
+	if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+		return tx.MarkCloudflareRecord(t.Context(), srv2Row.ID, store.CloudflareWithdrawing, s.now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	callsBefore := len(s.hz.Calls())
+	if err := s.pub.Readdress(t.Context(), srv2Row.ID, "198.51.100.88"); err != nil {
+		t.Fatalf("Readdress on withdrawing row already gone at Hetzner = %v", err)
+	}
+	for _, call := range s.hz.Calls()[callsBefore:] {
+		if strings.HasPrefix(call, "POST ") || strings.HasPrefix(call, "DELETE ") {
+			t.Fatalf("Readdress on already-gone withdrawing row wrote to Hetzner: %s", call)
+		}
+	}
+	var after store.CloudflareRecord
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		after, err = tx.CloudflareRecordByID(t.Context(), srv2Row.ID)
+		return err
+	})
+	if after.State != store.CloudflareWithdrawn || after.Content != "198.51.100.88" {
+		t.Fatalf("row after Readdress = state %q content %q, want withdrawn / 198.51.100.88", after.State, after.Content)
 	}
 }
