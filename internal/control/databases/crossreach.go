@@ -147,6 +147,7 @@ func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMesh
 			continue
 		}
 		if !sameEnvironment && !h.portMesh.Keeps(s) {
+			row.BlockingServerId = s
 			block(dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED, "agent_update_required",
 				name(s)+"'s agent can't keep this link's path")
 			continue
@@ -173,8 +174,13 @@ func (h *Handler) crossReach(ctx context.Context, mesh *dockwellv1.GetServerMesh
 	})
 	common, reason, why := h.acrossAll(ctx, c, db, app, readers, entryNetwork, name, sameEnvironment)
 	if common != dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_UNSPECIFIED {
+		blockingServer := ""
+		if common == dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_AGENT_UPDATE_REQUIRED ||
+			common == dockwellv1.CatalogDatabaseBlock_CATALOG_DATABASE_BLOCK_CACHE_AGENT_UPDATE_REQUIRED {
+			blockingServer = dbServer
+		}
 		for _, row := range out.reach {
-			row.Block, row.Why = common, why
+			row.Block, row.Why, row.BlockingServerId = common, why, blockingServer
 		}
 		out.block, out.reason, out.why = common, reason, why
 		return out

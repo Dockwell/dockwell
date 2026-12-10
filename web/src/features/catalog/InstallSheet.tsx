@@ -922,7 +922,9 @@ export function InstallSheet({
                       ownEngineEntry={ownEngineEntry}
                       hasOwnCatalog={hasOwnCatalog}
                       catalogEntries={catalogEntries}
-                      serverFor={(name) => servers?.find((server) => server.name === name)}
+                      serverFor={(nameOrId) =>
+                        servers?.find((server) => server.id === nameOrId || server.name === nameOrId)
+                      }
                       on={serverIds}
                       onRunOn={fleet ? (id) => setChosenServers([id]) : undefined}
                       onPick={(choice) => setNeedPicks((was) => ({ ...was, [need.name]: choice }))}
@@ -1345,7 +1347,7 @@ function NeedPicker({
   ownEngineEntry: (engine: Engine) => { id: string; catalog?: string } | undefined;
   hasOwnCatalog: boolean;
   catalogEntries: ReturnType<typeof entriesFor>;
-  serverFor: (name: string) => ServerSummary | undefined;
+  serverFor: (nameOrId: string) => ServerSummary | undefined;
   // While its plan is asked for, the pick stays as it is.
   disabled?: boolean;
 }) {
@@ -1456,8 +1458,10 @@ function NeedPicker({
         return t`${service} is moving to another server`;
       case CatalogDatabaseBlock.NOT_SERVING:
         return t`${service} isn't running, so its name has no address`;
-      case CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED:
-        return t`${from}'s agent can't keep this link's path`;
+      case CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED: {
+        const target = r.blockingServerId && r.blockingServerId === r.toServerId ? to : from;
+        return t`The agent on ${target} can't keep this link's path`;
+      }
       case CatalogDatabaseBlock.SERVER_NOT_CONNECTED:
         return t`Its server isn't connected`;
       default:
@@ -1600,14 +1604,25 @@ function NeedPicker({
               const chooseOwn = source && shareableOwnEngines.has(option.engine);
               const target = source ? installTargets.get(option.engine) : undefined;
               const serverName = option.servers[0];
-              const agentBlocked = option.databaseBlock === CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED;
-              const disconnected = option.databaseBlock === CatalogDatabaseBlock.SERVER_NOT_CONNECTED;
-              const server = (agentBlocked || disconnected) && serverName ? serverFor(serverName) : undefined;
+              const blocker = across?.block ?? option.databaseBlock;
+              const agentBlocked =
+                blocker === CatalogDatabaseBlock.AGENT_UPDATE_REQUIRED ||
+                blocker === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED;
+              const disconnected = blocker === CatalogDatabaseBlock.SERVER_NOT_CONNECTED;
+              const fixServer =
+                across?.blockingServerId ||
+                (across
+                  ? blocker === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED
+                    ? across.toServerId
+                    : [across.fromServerId, across.toServerId].find((sid) =>
+                        disconnected ? serverFor(sid)?.connection !== Connection.CONNECTED : agentBehind(sid),
+                      ) || across.fromServerId
+                  : serverFor(serverName ?? "")?.id);
+              const server = (agentBlocked || disconnected) && fixServer ? serverFor(fixServer) : undefined;
               const seen = server ? serverState(server) : undefined;
               const offline = seen && seen.kind !== "live" ? seen : undefined;
               const needsPassword =
                 option.engine === Engine.CLICKHOUSE && option.databaseBlock === CatalogDatabaseBlock.NO_ACCESS_CONTROL;
-              const updateServer = agentBlocked && server?.connection === Connection.CONNECTED ? server.id : undefined;
               const cache = option.engine === Engine.REDIS || option.engine === Engine.VALKEY;
               const cacheBeside =
                 across?.block === CatalogDatabaseBlock.CACHE_KEY_PREFIX ||
@@ -1621,7 +1636,14 @@ function NeedPicker({
               ) : across ? (
                 blockedAcross(option, across)
               ) : far ? (
-                t`${service} is ${farMs} ms from ${far.fromServer}, so each query waits that long`
+                <span className="catalog-need-latency">
+                  <Glyph shape={STATUS.degraded.shape} size={10} />
+                  <span>
+                    <Trans>
+                      {service} is {farMs} ms from {far.fromServer}, so each query waits that long
+                    </Trans>
+                  </span>
+                </span>
               ) : off ? (
                 (offline?.title ?? blocked(option))
               ) : option.endsApart.length > 0 ? (
@@ -1703,24 +1725,37 @@ function NeedPicker({
                     >
                       <Trans>Run on {across.toServer}</Trans>
                     </Button>
-                  ) : across?.block === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED &&
-                    mayUpgrade &&
-                    agentBehind(across.toServerId) ? (
-                    <UpgradeAgentLink
-                      className="catalog-need-action"
-                      serverIds={[across.toServerId]}
-                      disabled={disabled}
-                    />
-                  ) : across?.block === CatalogDatabaseBlock.CACHE_AGENT_UPDATE_REQUIRED && mayReadUpdates ? (
-                    <RouterButtonLink
-                      className="catalog-need-action"
-                      to="/servers/$serverId/updates"
-                      params={{ serverId: across.toServerId }}
-                      size="sm"
-                      disabled={disabled}
-                    >
-                      <Trans>Open server updates</Trans>
-                    </RouterButtonLink>
+                  ) : (agentBlocked || disconnected) && fixServer ? (
+                    offline?.fix ? (
+                      <ServerStateFixButton
+                        className="catalog-need-action"
+                        state={offline}
+                        size="sm"
+                        disabled={disabled}
+                      />
+                    ) : disconnected ? (
+                      <RouterButtonLink
+                        className="catalog-need-action"
+                        to="/servers/$serverId"
+                        params={{ serverId: fixServer }}
+                        size="sm"
+                        disabled={disabled}
+                      >
+                        <Trans>Open the server</Trans>
+                      </RouterButtonLink>
+                    ) : mayUpgrade && agentBehind(fixServer) ? (
+                      <UpgradeAgentLink className="catalog-need-action" serverIds={[fixServer]} disabled={disabled} />
+                    ) : mayReadUpdates ? (
+                      <RouterButtonLink
+                        className="catalog-need-action"
+                        to="/servers/$serverId/updates"
+                        params={{ serverId: fixServer }}
+                        size="sm"
+                        disabled={disabled}
+                      >
+                        <Trans>Server updates</Trans>
+                      </RouterButtonLink>
+                    ) : null
                   ) : across && option.serviceId ? (
                     <RouterButtonLink
                       className="catalog-need-action"
@@ -1778,25 +1813,6 @@ function NeedPicker({
                       disabled={disabled}
                     >
                       {hasOwnCatalog ? t`Check Dockwell's own catalog` : t`Add Dockwell's own catalog`}
-                    </RouterButtonLink>
-                  ) : offline?.fix ? (
-                    <ServerStateFixButton
-                      className="catalog-need-action"
-                      state={offline}
-                      size="sm"
-                      disabled={disabled}
-                    />
-                  ) : updateServer && mayUpgrade && agentBehind(updateServer) ? (
-                    <UpgradeAgentLink className="catalog-need-action" serverIds={[updateServer]} disabled={disabled} />
-                  ) : updateServer && mayReadUpdates ? (
-                    <RouterButtonLink
-                      className="catalog-need-action"
-                      to="/servers/$serverId/updates"
-                      params={{ serverId: updateServer }}
-                      size="sm"
-                      disabled={disabled}
-                    >
-                      <Trans>Server updates</Trans>
                     </RouterButtonLink>
                   ) : null}
                 </NeedOptionCard>

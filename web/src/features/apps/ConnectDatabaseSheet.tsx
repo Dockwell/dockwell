@@ -3,12 +3,24 @@
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { ChangeState, DatabaseEngine, DatabaseService, LinkPart, type ServiceInfo } from "@dockwell/api";
-import { Button, Callout, cx, Icon, PHONE_QUERY, SelectField, Sheet, useMediaQuery } from "@dockwell/ui";
+import {
+  Button,
+  Callout,
+  cx,
+  Icon,
+  Loading,
+  PHONE_QUERY,
+  SelectField,
+  Sheet,
+  SkeletonField,
+  useMediaQuery,
+} from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
+import { RouterButtonLink } from "../../lib/links";
 import { onApple } from "../../lib/platform";
 import { useMay } from "../auth/may";
 import { type Opening, PlanView } from "../changes/ChangeSheet";
@@ -22,12 +34,14 @@ import {
   useDatabases,
 } from "../databases/useDatabases";
 import { useFleetView } from "../servers/useFleet";
+import { ReadFailed } from "../shell/ReadFailed";
 import { RefLink } from "../shell/RefLink";
 import { useAllVariables } from "../variables/VariablesPage";
 import { environmentOf, nameOf } from "./app";
 import {
   appNames,
   candidates,
+  databaseHosts,
   databaseRunsBeside,
   holds,
   PARTS,
@@ -36,7 +50,7 @@ import {
   serversOf,
   suggested,
 } from "./connectDatabase";
-import { usePlaces } from "./useServices";
+import { usePlaces, useServices } from "./useServices";
 
 import "./Apps.css";
 
@@ -80,13 +94,15 @@ export function ConnectDatabaseSheet({
   const databases = useDatabases(true);
   const hasFleet = (useFleetView().servers?.length ?? 0) > 1;
   const store = useAllVariables(environment);
+  const services = useServices().data;
+  const placements = useMemo(() => new Map(services?.map((item) => [item.id, item])), [services]);
   // Only a server in a project where the person may make its user: a developer or more.
   const servers = useMemo(
     () =>
-      candidates(databases.data?.databases ?? [], service, hasFleet).filter(
+      candidates(databases.data?.databases ?? [], service, hasFleet, placements).filter(
         (db) => may(DatabaseService.method.connectDatabase, { environment: db.resource?.scope ?? "" }).allowed,
       ),
-    [databases.data, service, hasFleet, may],
+    [databases.data, service, hasFleet, placements, may],
   );
   const names = useMemo(() => appNames(service, store.data?.variables), [service, store.data]);
   const [picked, setServer] = useState<string | undefined>(preset?.server);
@@ -99,11 +115,12 @@ export function ConnectDatabaseSheet({
   const replicas = replicaRows.data?.replicas.filter((r) => r.state === "streaming") ?? [];
   const [readFrom, setReadFrom] = useState("");
   const cache = isCacheEngine(server?.engine);
-  const remote = server !== undefined && !databaseRunsBeside(server, serversOf(service));
+  const hosts = server ? databaseHosts(server, placements.get(server.id)) : [];
+  const remote = server !== undefined && !databaseRunsBeside(hosts, serversOf(service));
   const needsReplica = cache;
   const mongo = server?.engine === DatabaseEngine.MONGODB;
   const replicaSet = mongo && remote && server.readings.some((r) => r.replicaSet);
-  const remoteServer = remote && server && firstReading(server);
+  const remoteServer = remote && hosts.length === 1 ? hosts[0] : undefined;
   const readReplica = replicas.find((r) => r.serverId === readFrom) ?? (needsReplica ? replicas[0] : undefined);
   const has = holds(server);
   const clickHouse = server?.engine === DatabaseEngine.CLICKHOUSE;
@@ -175,18 +192,21 @@ export function ConnectDatabaseSheet({
     [LinkPart.KEY_PREFIX]: t`Key prefix`,
   };
   const setsAny = [...parts.values()].some((p) => p !== LinkPart.UNSPECIFIED);
+  const loading = databases.isPending || store.isPending;
+  const failed = [databases, store].find((query) => query.isError && !query.data);
+  const canReview =
+    !loading &&
+    !failed &&
+    !!server &&
+    setsAny &&
+    !replicaSet &&
+    !refused &&
+    (!needsReplica || !!readReplica) &&
+    (!clickHouse || (administrator ? !!database : hasAdminPassword));
 
   const ask = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (
-      busy ||
-      !server ||
-      !setsAny ||
-      replicaSet ||
-      (needsReplica && !readReplica) ||
-      (clickHouse && (administrator ? !database : !hasAdminPassword))
-    )
-      return;
+    if (busy || !server || !canReview) return;
     setBusy(true);
     setErrors({});
     setFailure(undefined);
@@ -237,7 +257,6 @@ export function ConnectDatabaseSheet({
     setBusy(false);
   };
 
-  const loading = databases.isPending || store.isPending;
   return (
     <Sheet
       open
@@ -260,13 +279,7 @@ export function ConnectDatabaseSheet({
             variant="primary"
             size={phone ? "lg" : "md"}
             loading={busy}
-            disabled={
-              !server ||
-              !setsAny ||
-              refused ||
-              Boolean(replicaSet) ||
-              (clickHouse && (administrator ? !database : !hasAdminPassword))
-            }
+            disabled={!canReview}
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void ask()}
           >
@@ -284,20 +297,36 @@ export function ConnectDatabaseSheet({
         }}
       >
         {failure ? <Callout tone="critical">{failure}</Callout> : null}
-        {!loading && servers.length === 0 ? (
+        {failed ? (
+          <ReadFailed
+            title={t`Can't load database choices`}
+            error={failed.error}
+            onRetry={() => void failed.refetch()}
+            retrying={failed.isFetching}
+          />
+        ) : loading ? (
+          <Loading label={t`Loading database choices`} className="app-connect-loading">
+            <SkeletonField />
+            <SkeletonField />
+            <SkeletonField />
+          </Loading>
+        ) : servers.length === 0 ? (
           <Callout
             tone="info"
-            title={t`No database on ${serversOf(service).length > 1 ? t`its servers` : (service.deployments[0]?.serverName ?? t`its server`)}`}
+            title={
+              hasFleet
+                ? t`No database in this fleet`
+                : t`No database on ${service.deployments[0]?.serverName ?? t`its server`}`
+            }
             actions={
-              <Link to="/databases" className="dw-link">
+              <RouterButtonLink to="/databases" size="sm" onClick={onClose}>
                 <Trans>Open Databases</Trans>
-              </Link>
+              </RouterButtonLink>
             }
           >
             <Trans>It connects to PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse managed by Dockwell.</Trans>
           </Callout>
-        ) : null}
-        {server ? (
+        ) : server ? (
           <>
             <SelectField
               ref={field}
@@ -309,6 +338,11 @@ export function ConnectDatabaseSheet({
                 label: [
                   db.resource?.name ?? "",
                   engineAndVersion(db),
+                  hasFleet
+                    ? databaseHosts(db, placements.get(db.id))
+                        .map((host) => host.serverName || host.serverId)
+                        .join(", ")
+                    : "",
                   db.resource?.scope === environment ? "" : place(db.resource?.scope),
                 ]
                   .filter(Boolean)
@@ -322,22 +356,26 @@ export function ConnectDatabaseSheet({
                 setErrors({});
               }}
             />
-            {remoteServer ? (
-              <p className="settings-meta">
-                <Trans>
-                  On{" "}
-                  <RefLink kind="server" id={remoteServer.serverId} look="plain">
-                    {remoteServer.serverName}
-                  </RefLink>
-                </Trans>
-                {" · "}
-                {clickHouse ? (
+            {remoteServer || server.port || server.httpPort ? (
+              <p className="app-connect-caption">
+                {remoteServer ? (
                   <Trans>
-                    HTTP port {server.httpPort} · Native port {server.port}
+                    On{" "}
+                    <RefLink kind="server" id={remoteServer.serverId} look="plain">
+                      {remoteServer.serverName || remoteServer.serverId}
+                    </RefLink>
                   </Trans>
-                ) : (
-                  <Trans>Port {server.port}</Trans>
-                )}
+                ) : null}
+                {remoteServer && (server.port || server.httpPort) ? " · " : null}
+                {clickHouse && server.httpPort && server.port ? (
+                  <Trans>
+                    HTTP port <code>{server.httpPort}</code> · Native port <code>{server.port}</code>
+                  </Trans>
+                ) : server.port || server.httpPort ? (
+                  <Trans>
+                    Port <code>{server.port || server.httpPort}</code>
+                  </Trans>
+                ) : null}
               </p>
             ) : null}
             {replicaSet ? (
@@ -345,6 +383,10 @@ export function ConnectDatabaseSheet({
                 <Trans>Choose a standalone MongoDB or a MongoDB router for a link across servers</Trans>
               </Callout>
             ) : null}
+          </>
+        ) : null}
+        {!loading && !failed && server && !replicaSet ? (
+          <>
             {replicas.length ? (
               <SelectField
                 label={t`Reads from`}
@@ -431,7 +473,7 @@ export function ConnectDatabaseSheet({
               </Callout>
             ) : null}
             {clickHouse && administrator ? (
-              <p className="settings-meta">
+              <p className="app-connect-caption">
                 <Trans>
                   Administrator <code>{firstUser(server, readOf(firstReading(server)))}</code> can read and change every
                   database. Only one app link can use this administrator.
@@ -533,7 +575,7 @@ export function ConnectDatabaseSheet({
                 />
               ))}
               {names.length === 0 && !loading ? (
-                <p className="settings-meta">
+                <p className="app-connect-caption">
                   <Trans>{name} reads no variable or secret of its environment.</Trans>{" "}
                   <Button size="sm" variant="secondary" onClick={onAddVariable}>
                     <Trans>Add a variable</Trans>

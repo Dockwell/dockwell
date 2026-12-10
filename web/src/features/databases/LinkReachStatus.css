@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+.link-reach-warning {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  color: var(--warning);
+}
+
+.link-reach-warning .dw-glyph {
+  margin-block-start: 4px;
+}
+
+.database-path-rows {
+  list-style-type: "";
+  margin: 0;
+  padding: 0;
+}
+
+.database-path-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.database-path-row + .database-path-row {
+  border-block-start: 1px solid var(--line);
+}
+
+.database-path-main {
+  flex: 1 1 18rem;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.database-path-names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+}
+
+.database-path-row .dw-btn {
+  max-width: 100%;
+}
+
+.database-path-row .dw-btn-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

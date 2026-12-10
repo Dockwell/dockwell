@@ -669,6 +669,8 @@ message CatalogNeedReach {
   // English words. Unspecified where it could.
   CatalogDatabaseBlock block = 8;
   string why = 9;
+  // The endpoint whose agent needs attention, where block identifies one.
+  string blocking_server_id = 681;
 }
 
 // CatalogConnectionBlock is what prevents using an S3 or SMTP connection.

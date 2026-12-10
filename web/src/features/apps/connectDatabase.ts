@@ -32,7 +32,12 @@ export function serversOf(service: ServiceInfo): string[] {
  * server for now (#573). One in the app's own environment comes first, as an
  * imported app reaches its database there by name.
  */
-export function candidates(databases: readonly Database[], service: ServiceInfo, hasFleet = false): Database[] {
+export function candidates(
+  databases: readonly Database[],
+  service: ServiceInfo,
+  hasFleet = false,
+  placements?: ReadonlyMap<string, ServiceInfo>,
+): Database[] {
   const on = serversOf(service);
   const fits = databases.filter((db) => {
     if (on.length === 0) return false;
@@ -42,18 +47,27 @@ export function candidates(databases: readonly Database[], service: ServiceInfo,
     if (db.engine === DatabaseEngine.CLICKHOUSE && !db.passwordSecret && db.resource?.scope !== environmentOf(service))
       return false;
     const sameEnvironment = db.resource?.scope === environmentOf(service);
+    const hosts = databaseHosts(db, placements?.get(db.id));
     return (
-      databaseRunsBeside(db, on) ||
-      (hasFleet && (db.readings.length === 1 || (sameEnvironment && supportsReplicas(db.engine))))
+      databaseRunsBeside(hosts, on) ||
+      (hasFleet && (hosts.length === 1 || (sameEnvironment && supportsReplicas(db.engine))))
     );
   });
   const here = environmentOf(service);
   return [...fits.filter((db) => db.resource?.scope === here), ...fits.filter((db) => db.resource?.scope !== here)];
 }
 
-export function databaseRunsBeside(db: Database, servers: readonly string[]): boolean {
-  const runs = db.readings.map((r) => r.serverId);
-  return servers.length > 0 && servers.every((server) => runs.includes(server));
+/** Readings include placement even when a database can't be read. Fall back to its deployments if absent. */
+export function databaseHosts(db: Database, service?: ServiceInfo): { serverId: string; serverName: string }[] {
+  const hosts =
+    db.readings.length > 0
+      ? db.readings
+      : (service?.deployments.filter((deployment) => deployment.state !== DeploymentState.SUPERSEDED) ?? []);
+  return [...new Map(hosts.filter((host) => host.serverId).map((host) => [host.serverId, host])).values()];
+}
+
+export function databaseRunsBeside(hosts: readonly { serverId: string }[], servers: readonly string[]): boolean {
+  return servers.length > 0 && servers.every((server) => hosts.some((host) => host.serverId === server));
 }
 
 /** What a server says it holds: the databases an app may use, their owners, and who may sign in but its administrators. */

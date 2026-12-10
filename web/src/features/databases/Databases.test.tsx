@@ -720,6 +720,40 @@ describe("the databases list", () => {
 });
 
 describe("a database's page", () => {
+  it("keeps a linked cache reader, its port and its repair on the overview beside private-access wording", async () => {
+    const db = aDatabase({ engine: DatabaseEngine.VALKEY, port: 6379, image: "valkey/valkey:8" });
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: SERVER, name: "hz-1" })),
+      changed(aServer({ id: "srv_db", name: "vps-2" })),
+      snapshotComplete,
+    );
+    const base = api([db]);
+    renderAt("/databases/svc_db", {
+      ...base,
+      servers: { watchServers: watch.stream },
+      services: { listServices: () => ({ services: [anApp("web", "nginx:alpine")] }) },
+      databases: {
+        ...base.databases,
+        listLinkReach: () => ({
+          links: [
+            {
+              app: "web",
+              environmentId: ENV,
+              link: "cache",
+              reach: [{ serverId: SERVER, server: "hz-1", problem: LinkReachProblem.REFUSED, problemPort: 6379 }],
+            },
+          ],
+        }),
+      },
+    });
+    const region = await screen.findByRole("region", { name: "Apps on other servers" });
+    expect(within(region).getByRole("link", { name: "web" })).toHaveAttribute("href", "/apps/svc_web");
+    expect(region.querySelector(".link-reach-warning code")).toHaveTextContent("6379");
+    expect(within(region).getByRole("link", { name: "Open db's logs" })).toHaveAttribute("href", "/apps/svc_db/logs");
+    expect(screen.getByText("Off. Private connections still work")).toBeVisible();
+  });
+
   it("offers an upgrade for the primary when its agent cannot enforce the reviewed WAL cap", async () => {
     const watch = feed<WatchServersResponse>();
     watch.push(
@@ -1707,6 +1741,7 @@ describe("a user's menu", () => {
   const menuApi = (asked: ChangeDatabasePasswordRequest[], proposals: ProposeChangeRequest[]) => {
     const db = withUsers();
     return api([db], {
+      variables: { listVariables: () => ({ variables: [] }) },
       databases: {
         listDatabases: () => ({ databases: [db] }),
         getDatabase: () => ({ database: db }),
@@ -1766,7 +1801,7 @@ describe("a user's menu", () => {
     ).toEqual(["web"]);
     await user.click(within(pick).getByRole("button", { name: "Continue" }));
     const connect = await screen.findByRole("dialog", { name: "Connect web to a database" });
-    expect(within(connect).getByLabelText("Database server")).toHaveValue("svc_db");
+    expect(await within(connect).findByLabelText("Database server")).toHaveValue("svc_db");
   });
 
   it("removes a user Dockwell made through a plan, and keeps Remove off, with why, for one it didn't", async () => {
@@ -2308,42 +2343,58 @@ describe("how a database is backed up (#793)", () => {
 
   // An app on another server says where it runs, as a link to that server, and how it reaches this
   // database (ADR 0134, the review's L6).
-  it("names each app server that reaches a database across servers as a link", async () => {
-    const db = aDatabase({
-      readings: [
-        {
-          serverId: SERVER,
-          serverName: "hz-1",
-          container: "default-db-1",
-          version: "17.2",
-          user: "postgres",
-          databases: [
-            {
-              name: "blog",
-              owner: "blog",
-              linkedBy: ["blog"],
-              linked: [
-                {
-                  app: "blog",
-                  environmentId: "env_shop",
-                  link: "db",
-                  reach: [
-                    { serverId: "srv_web1", server: "web-1", rttMicros: 800 },
-                    { serverId: "srv_web2", server: "web-2", problem: LinkReachProblem.NO_PATH },
-                  ],
-                },
-              ],
-            },
-          ],
+  it.each([false, true])(
+    "keeps each app's name, server and reach status in the schema list (phone: %s)",
+    async (phone) => {
+      if (phone) onPhone();
+      const db = aDatabase({
+        readings: [
+          {
+            serverId: SERVER,
+            serverName: "hz-1",
+            container: "default-db-1",
+            version: "17.2",
+            user: "postgres",
+            databases: [
+              {
+                name: "blog",
+                owner: "blog",
+                linkedBy: ["blog"],
+                linked: [
+                  {
+                    app: "blog",
+                    environmentId: "env_shop",
+                    link: "db",
+                    reach: [
+                      { serverId: "srv_web1", server: "web-1", rttMicros: 800 },
+                      { serverId: "srv_web2", server: "web-2", problem: LinkReachProblem.NO_PATH },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      renderAt("/databases/svc_db/databases", {
+        ...api([db]),
+        services: {
+          listServices: () => ({
+            services: [
+              anApp("blog", "nginx:alpine", {}, { resource: { kind: "service", name: "blog", scope: "env_shop" } }),
+            ],
+          }),
         },
-      ],
-    });
-    renderAt("/databases/svc_db/databases", api([db]));
-    const table = await screen.findByRole("table", { name: "Databases in db" });
-    expect(table).toHaveTextContent("blog · on web-1, 0.8 ms · on web-2, can't reach it");
-    expect(within(table).getByRole("link", { name: "web-1" })).toHaveAttribute("href", "/servers/srv_web1");
-    expect(within(table).getByRole("link", { name: "web-2" })).toHaveAttribute("href", "/servers/srv_web2");
-  });
+      });
+      expect(await screen.findByRole("link", { name: "blog" })).toHaveAttribute("href", "/apps/svc_blog");
+      expect(screen.getByText("0.8 ms")).toBeVisible();
+      expect(
+        screen.getByText("No working path").closest(".link-reach-warning")?.querySelector(".dw-glyph"),
+      ).not.toBeNull();
+      expect(screen.getByRole("link", { name: "web-1" })).toHaveAttribute("href", "/servers/srv_web1");
+      expect(screen.getByRole("link", { name: "web-2" })).toHaveAttribute("href", "/servers/srv_web2");
+    },
+  );
 
   it("shows the Databases tab with size, owner, connections, New database and Delete", async () => {
     const user = userEvent.setup();

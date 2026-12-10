@@ -1038,15 +1038,17 @@ describe("database paths", () => {
       "blog in reports / production on North reaches shared-db in data / production on South, port 5432",
     );
     expect(rows[0]).toHaveTextContent(
-      "blog in shop / production on North reaches shared-db in data / production on South, port 5432 · 0.8 ms",
+      "blog in shop / production on North reaches shared-db in data / production on South, port 5432",
     );
     expect(within(rows[0] as HTMLElement).getByRole("link", { name: "North" })).toHaveAttribute(
       "href",
       "/servers/srv_north",
     );
     expect(rows[1]).toHaveTextContent(
-      "blog in shop / production on Third reaches shared-db in data / production on South, port 5432 · No working path",
+      "blog in shop / production on Third reaches shared-db in data / production on South, port 5432",
     );
+    expect(within(rows[0] as HTMLElement).getByText("0.8 ms")).toBeVisible();
+    expect(within(rows[1] as HTMLElement).getByText("No working path")).toBeVisible();
     const row = await pairRow("North", "South");
     await userEvent.setup().click(within(row).getByRole("button", { name: "North and South" }));
     const facts = row.querySelector("dl") as HTMLElement;
@@ -1111,6 +1113,12 @@ describe("database paths", () => {
       within(paths)
         .getAllByRole("listitem")
         .find((r) => r.textContent?.includes(`on ${server} reaches`)) as HTMLElement;
+    expect(within(row("A")).getByRole("link", { name: "blog" })).toHaveAttribute("href", "/apps/svc_blog");
+    expect(within(row("A")).getByRole("link", { name: "shared-db" })).toHaveAttribute(
+      "href",
+      "/databases/svc_shared-db",
+    );
+    expect(row("B").querySelector(".link-reach-warning code")).toHaveTextContent("5432");
     expect(row("A")).toHaveTextContent("shared-db in data / staging on South");
     expect(await within(row("A")).findByRole("button", { name: "Start shared-db" })).toBeEnabled();
     expect(within(row("B")).getByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute(
@@ -1118,11 +1126,11 @@ describe("database paths", () => {
       "/apps/svc_shared-db/logs",
     );
     expect(within(row("C")).getByRole("button", { name: "Redeploy shared-db" })).toBeVisible();
-    expect(within(row("D")).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+    expect(within(row("D")).getByRole("link", { name: "Upgrade agents" })).toHaveAttribute(
       "href",
       expect.stringContaining("/fleet-actions"),
     );
-    expect(row("E")).toHaveTextContent("Dockwell can't read its link");
+    expect(row("E")).toHaveTextContent("Dockwell can't read its database connection");
     expect(within(row("E")).getByRole("link", { name: "Open blog" })).toHaveAttribute("href", "/apps/svc_blog");
     // Each action sits in a span of its own, which takes a line of its own on a phone (the re-check's R4).
     for (const server of ["A", "B", "C", "D", "E"]) {

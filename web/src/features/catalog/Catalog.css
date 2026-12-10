@@ -1749,3 +1749,19 @@
   align-self: flex-start;
   margin-left: 0;
 }
+
+.catalog-need-card p.catalog-need-server-state {
+  margin: 0;
+}
+
+.catalog-need-latency {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  color: var(--warning);
+}
+
+.catalog-need-latency .dw-glyph {
+  margin-block-start: 4px;
+}

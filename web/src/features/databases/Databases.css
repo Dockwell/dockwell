@@ -5,11 +5,6 @@
   color: var(--ink-muted);
 }
 
-/* An app on another server that can't reach the database (ADR 0134). */
-.databases-warning {
-  color: var(--warning);
-}
-
 .databases-name {
   font-family: var(--font-mono);
   font-size: 13px;
@@ -808,7 +803,26 @@ a.databases-engine:hover .databases-engine-plus {
   gap: var(--space-1) var(--space-2);
 }
 
-.databases-linked-apps {
-  margin: 0;
-  padding-inline-start: 1.25rem;
+.database-schema-apps,
+.database-schema-phone-apps {
+  font: 400 13px / 18px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.database-schema-apps > li + li {
+  border-block-start: 1px solid var(--line);
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+
+.database-schema-phone-apps {
+  margin-block-start: var(--space-2);
+}
+
+.database-schema-reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  color: var(--ink-muted);
 }

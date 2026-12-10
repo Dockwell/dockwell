@@ -187,34 +187,12 @@ details[open] > summary > .mesh-chevron,
   white-space: nowrap;
 }
 
-/* A path's action: in its line, and on a line of its own on a phone, where its label shortens rather than pass
-   the card's edge (the re-check's R4). */
+.mesh-more > .database-path-rows {
+  padding-inline-start: calc(14px + var(--space-3));
+}
+
 .mesh-port-action {
-  display: inline-flex;
-  max-width: 100%;
-  margin-left: var(--space-2);
-  vertical-align: middle;
-}
-.mesh-port-action > .dw-btn {
-  max-width: 100%;
-  justify-content: flex-start;
-}
-.mesh-port-action .dw-btn-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@media (max-width: 639px) {
-  .mesh-port-action {
-    display: flex;
-    margin: var(--space-2) 0 0;
-  }
-  /* A link alone on its line is a target of its own (the third check's C8). */
-  .mesh-port-action > a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
 }
 
 /* Something a pair is doing that a person may act on, beside the counts, as text with no state glyph of its own. */

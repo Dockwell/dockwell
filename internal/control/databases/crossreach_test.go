@@ -53,6 +53,20 @@ var sharedDB = catalog.Candidate{
 	Engine: catalogv1.Engine_ENGINE_POSTGRESQL, Servers: []string{"s2"}, ServerNames: []string{"vps-2"},
 }
 
+func TestCrossReachNamesTheAgentThatNeedsAnUpdate(t *testing.T) {
+	db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}}}
+	for _, target := range []string{"s1", "s2"} {
+		t.Run(target, func(t *testing.T) {
+			f := newCrossFixture()
+			f.keeps[target] = false
+			got := f.handler().crossReach(t.Context(), f.mesh, sharedDB, db, "blog", []string{"s1"}, nil, "", false)
+			if len(got.reach) != 1 || got.reach[0].GetBlockingServerId() != target {
+				t.Fatalf("expected the update action to target %s: %+v", target, got.reach)
+			}
+		})
+	}
+}
+
 func TestADatabaseOnAnotherServerIsCheckedBeforeThePlan(t *testing.T) {
 	db := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}}}
 	blog := []reader{{name: "blog", spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "blog:1"}}}}}

@@ -8,11 +8,10 @@ import {
   type DatabaseReading,
   DatabaseService,
   type InnerDatabase,
-  type LinkReach,
-  LinkReachProblem,
+  type ServiceInfo,
   TerminalService,
 } from "@dockwell/api";
-import { Button, Callout, Panel, PHONE_QUERY, Table, type TableColumn, Tag, useMediaQuery } from "@dockwell/ui";
+import { Button, Callout, Panel, PHONE_QUERY, Table, type TableColumn, useMediaQuery } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useNavigate } from "@tanstack/react-router";
@@ -21,6 +20,7 @@ import { type ReactNode, useState } from "react";
 import { formatBytes } from "../../lib/format";
 import { useHealth } from "../apps/health";
 import { useShownName } from "../apps/names";
+import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
@@ -28,6 +28,7 @@ import { RefLink } from "../shell/RefLink";
 import { useThisDatabase } from "./DatabaseLayout";
 import { backsUp } from "./DatabaseOverview";
 import { ImportDumpSheet } from "./ImportDumpSheet";
+import { LinkedAppNames, LinkReachStatus, linkReaders } from "./LinkReachStatus";
 import { NewDatabaseSheet } from "./NewDatabaseSheet";
 import { consoleTarget, engineName, firstReading, readOf } from "./useDatabases";
 
@@ -63,6 +64,7 @@ export function DatabaseSchemas() {
 function ClickHouseDatabases({ db, read }: { db: Database; read: DatabaseReading }) {
   const { t, i18n } = useLingui();
   const name = useShownName()(db, "database").title;
+  const services = useServices().data;
   return (
     <Table
       className="database-table"
@@ -78,6 +80,15 @@ function ClickHouseDatabases({ db, read }: { db: Database; read: DatabaseReading
           align: "right",
           render: (d) => formatBytes(d.sizeBytes, i18n.locale),
         },
+        ...(read.databases.some((d) => d.linked.length || d.linkedBy.length)
+          ? [
+              {
+                key: "linked",
+                header: t`Used by`,
+                render: (d: InnerDatabase) => <LinkedDatabaseApps database={d} services={services} />,
+              },
+            ]
+          : []),
       ]}
     />
   );
@@ -90,6 +101,7 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
   const transport = useTransport();
   const sheet = useChangeSheet();
   const health = useHealth().of({ id: db.id });
+  const services = useServices().data;
   const [creating, setCreating] = useState(false);
   const [importingFor, setImportingFor] = useState<string | null>(null);
 
@@ -170,36 +182,6 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
     return <ActionMenu label={t`Actions for ${d.name}`} actions={actions} />;
   };
 
-  // How one of an app's servers reaches this database on another (ADR 0134), the
-  // server a link of its own (the review's L6).
-  const reachWords = (r: LinkReach): ReactNode => {
-    const ms = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 }).format(r.rttMicros / 1000);
-    const server = (
-      <RefLink kind="server" id={r.serverId} look="plain">
-        {r.server}
-      </RefLink>
-    );
-    switch (r.problem) {
-      case LinkReachProblem.UNSPECIFIED:
-        return r.rttMicros ? (
-          <Trans>
-            on {server}, {ms} ms
-          </Trans>
-        ) : (
-          <Trans>on {server}</Trans>
-        );
-      case LinkReachProblem.NO_PATH:
-      case LinkReachProblem.TIMED_OUT:
-        return <Trans>on {server}, can't reach it</Trans>;
-      case LinkReachProblem.AGENT_OUTDATED:
-        return <Trans>on {server}, its agent is out of date</Trans>;
-      case LinkReachProblem.UNREADABLE:
-        return <Trans>on {server}, its link can't be read</Trans>;
-      default:
-        return <Trans>on {server}, no answer</Trans>;
-    }
-  };
-
   const columns: TableColumn<InnerDatabase & { id: string }>[] = [
     {
       key: "name",
@@ -237,31 +219,7 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
       key: "linked",
       header: t`Used by`,
       width: 200,
-      render: (d) =>
-        d.linked.some((app) => app.reach.length > 0) ? (
-          // An app on another server says where it runs and how it reaches this one (ADR 0134).
-          <span className="databases-tags">
-            {d.linked.map((app) => (
-              <Tag key={`${app.environmentId}/${app.link}`}>
-                {app.app}
-                {app.reach.map((r) => (
-                  <span key={r.serverId} className={r.problem ? "databases-warning" : "databases-muted"}>
-                    {" · "}
-                    {reachWords(r)}
-                  </span>
-                ))}
-              </Tag>
-            ))}
-          </span>
-        ) : d.linkedBy.length > 0 ? (
-          <span className="databases-tags">
-            {d.linkedBy.map((app) => (
-              <Tag key={app}>{app}</Tag>
-            ))}
-          </span>
-        ) : (
-          <span className="databases-muted">—</span>
-        ),
+      render: (d) => <LinkedDatabaseApps database={d} services={services} />,
     },
     {
       key: "actions",
@@ -306,11 +264,14 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
               d.owner,
               formatBytes(d.sizeBytes, i18n.locale),
               plural(Number(d.connections), { one: "# connection", other: "# connections" }),
-              d.linkedBy.length > 0 ? d.linkedBy.join(", ") : "",
               d.system ? t`Its own` : "",
             ]
               .filter(Boolean)
               .join(" · "),
+            linked:
+              d.linked.length > 0 || d.linkedBy.length > 0 ? (
+                <LinkedDatabaseApps database={d} services={services} />
+              ) : undefined,
             action: menu(d),
           }))}
         />
@@ -344,18 +305,71 @@ function LogicalDatabasesSection({ db, read }: { db: Database; read: DatabaseRea
   );
 }
 
-function PhoneRows({ rows }: { rows: readonly { id: string; name: string; sub: string; action?: ReactNode }[] }) {
+function PhoneRows({
+  rows,
+}: {
+  rows: readonly { id: string; name: string; sub: string; linked?: ReactNode; action?: ReactNode }[];
+}) {
   return (
     <Panel flush className="databases-phone">
       {rows.map((row) => (
         <div key={row.id} className="databases-phone-row is-static">
-          <span className="databases-phone-text">
+          <div className="databases-phone-text">
             <span className="databases-phone-name databases-name">{row.name}</span>
             {row.sub ? <span className="databases-phone-sub">{row.sub}</span> : null}
-          </span>
+            {row.linked ? (
+              <div className="database-schema-phone-apps">
+                <span className="databases-muted">
+                  <Trans>Used by</Trans>
+                </span>
+                {row.linked}
+              </div>
+            ) : null}
+          </div>
           {row.action}
         </div>
       ))}
     </Panel>
+  );
+}
+
+function LinkedDatabaseApps({
+  database,
+  services,
+}: {
+  database: InnerDatabase;
+  services: readonly ServiceInfo[] | undefined;
+}) {
+  if (database.linked.length === 0) {
+    return <span className="databases-muted">{database.linkedBy.join(", ") || "—"}</span>;
+  }
+
+  return (
+    <ul className="database-path-rows database-schema-apps">
+      {database.linked.map((app) => (
+        <li key={`${app.environmentId}/${app.link}`}>
+          <div className="database-path-names">
+            <LinkedAppNames readers={linkReaders(app, services)} />
+          </div>
+          {app.reach.map((r) => (
+            <div key={r.serverId} className="database-schema-reach">
+              {r.serverId ? (
+                <RefLink kind="server" id={r.serverId} look="plain">
+                  {r.server}
+                </RefLink>
+              ) : (
+                r.server
+              )}
+              <LinkReachStatus
+                problem={r.problem}
+                port={r.problemPort}
+                rttMicros={r.rttMicros}
+                idle={<Trans>Not checked yet</Trans>}
+              />
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
   );
 }

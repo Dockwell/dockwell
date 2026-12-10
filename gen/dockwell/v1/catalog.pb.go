@@ -1269,10 +1269,12 @@ type CatalogNeedReach struct {
 	// Why the app couldn't reach it from this server, where it couldn't: one of
 	// codes 17 to 24, or SERVER_NOT_CONNECTED and AGENT_UPDATE_REQUIRED, with its
 	// English words. Unspecified where it could.
-	Block         CatalogDatabaseBlock `protobuf:"varint,8,opt,name=block,proto3,enum=dockwell.v1.CatalogDatabaseBlock" json:"block,omitempty"`
-	Why           string               `protobuf:"bytes,9,opt,name=why,proto3" json:"why,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Block CatalogDatabaseBlock `protobuf:"varint,8,opt,name=block,proto3,enum=dockwell.v1.CatalogDatabaseBlock" json:"block,omitempty"`
+	Why   string               `protobuf:"bytes,9,opt,name=why,proto3" json:"why,omitempty"`
+	// The endpoint whose agent needs attention, where block identifies one.
+	BlockingServerId string `protobuf:"bytes,681,opt,name=blocking_server_id,json=blockingServerId,proto3" json:"blocking_server_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CatalogNeedReach) Reset() {
@@ -1364,6 +1366,13 @@ func (x *CatalogNeedReach) GetBlock() CatalogDatabaseBlock {
 func (x *CatalogNeedReach) GetWhy() string {
 	if x != nil {
 		return x.Why
+	}
+	return ""
+}
+
+func (x *CatalogNeedReach) GetBlockingServerId() string {
+	if x != nil {
+		return x.BlockingServerId
 	}
 	return ""
 }
@@ -5010,7 +5019,7 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\x11connection_sender\x18] \x01(\tR\x10connectionSender\x12N\n" +
 	"\x10connection_block\x18^ \x01(\x0e2#.dockwell.v1.CatalogConnectionBlockR\x0fconnectionBlock\x124\n" +
 	"\x05reach\x18\xa8\x05 \x03(\v2\x1d.dockwell.v1.CatalogNeedReachR\x05reach\x12&\n" +
-	"\x0edatabase_ports\x18\xa9\x05 \x03(\rR\rdatabasePorts\"\xb7\x02\n" +
+	"\x0edatabase_ports\x18\xa9\x05 \x03(\rR\rdatabasePorts\"\xe6\x02\n" +
 	"\x10CatalogNeedReach\x12$\n" +
 	"\x0efrom_server_id\x18\x01 \x01(\tR\ffromServerId\x12\x1f\n" +
 	"\vfrom_server\x18\x02 \x01(\tR\n" +
@@ -5023,7 +5032,8 @@ const file_dockwell_v1_catalog_proto_rawDesc = "" +
 	"\frelay_server\x18\x06 \x01(\tR\vrelayServer\x12\x10\n" +
 	"\x03far\x18\a \x01(\bR\x03far\x127\n" +
 	"\x05block\x18\b \x01(\x0e2!.dockwell.v1.CatalogDatabaseBlockR\x05block\x12\x10\n" +
-	"\x03why\x18\t \x01(\tR\x03why\"\xf9\x03\n" +
+	"\x03why\x18\t \x01(\tR\x03why\x12-\n" +
+	"\x12blocking_server_id\x18\xa9\x05 \x01(\tR\x10blockingServerId\"\xf9\x03\n" +
 	"\vCatalogPart\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12\x1a\n" +
