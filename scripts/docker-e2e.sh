@@ -440,6 +440,17 @@ service_container() {
 # named_container is service_container in the default environment's project.
 named_container() { service_container "$project" "$1"; }
 
+# The ingress's part needs ports 80 and 443 on every address, as Caddy binds
+# them. Say so now rather than after the steps before it: some CI hosts run
+# their own proxy on one of them (#1150), and a run there is better rerun at
+# once than twenty minutes in.
+held=$(ss -H -ltnp "( sport = :80 or sport = :443 )" 2>/dev/null || true)
+if [[ -n "$held" ]]; then
+  echo "docker-e2e: something on this machine already holds port 80 or 443, so the ingress's part can't run. Stop it and run this again; in CI, run the job again, which takes another host. Held by:" >&2
+  echo "$held" >&2
+  exit 1
+fi
+
 step "Package updates read with each distribution's own tool: apt on Ubuntu and Debian, dnf on AlmaLinux, apk on Alpine"
 # The agent's reader, built on its own, runs as root in a container of each, and
 # refreshes the lists itself (ADR 0043). On Ubuntu, Debian and AlmaLinux a package is
