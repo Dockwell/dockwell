@@ -2096,8 +2096,14 @@ msgstr "添加 {name}"
 msgid "Add {name} to {project}"
 msgstr "将 {name} 添加到 {project}"
 
+msgid "Allow addresses on {serverName}"
+msgstr "在 {serverName} 上允许这些地址"
+
 msgid "Allow pushes with {login}"
 msgstr "允许使用 {login} 推送"
+
+msgid "Allow {n}/{portProtocol} on {serverName}"
+msgstr "在 {serverName} 上允许 {n}/{portProtocol}"
 
 msgid "Back up {need}'s database daily"
 msgstr "每天备份 {need} 的数据库"
@@ -2218,6 +2224,15 @@ msgstr "删除 {count} 个网站"
 msgid "Delete {name}"
 msgstr "删除 {name}"
 
+msgid "Deny addresses on {serverName}"
+msgstr "在 {serverName} 上拒绝这些地址"
+
+msgid "Deny everything else on {name}"
+msgstr "在 {name} 上拒绝其他一切流量"
+
+msgid "Deny {n}/{portProtocol} on {serverName}"
+msgstr "在 {serverName} 上拒绝 {n}/{portProtocol}"
+
 msgid "Deploy {commit} to {name}, pushed to {ref}"
 msgstr "将 {commit} 部署到 {name}，推送至 {ref}"
 
@@ -2249,6 +2264,9 @@ msgstr "排空 {on}"
 msgid "Edit Compose stack {name}"
 msgstr "编辑 Compose 栈 {name}"
 
+msgid "Edit the rule {name} on {serverName}"
+msgstr "编辑 {serverName} 上的规则 {name}"
+
 msgid "Enable {unit} on {on}"
 msgstr "在 {on} 上启用 {unit}"
 
@@ -2256,7 +2274,7 @@ msgid "Export Docker image"
 msgstr "导出 Docker 镜像"
 
 msgid "Forget the GitLab webhook for {name}"
-msgstr "忘记 {name} 的 GitLab Webhook"
+msgstr "不再跟踪 {name} 的 GitLab Webhook"
 
 msgid "Forget {app}'s owner password"
 msgstr "忘掉 {app} 的所有者密码"
@@ -2304,6 +2322,9 @@ msgstr "保存 {project} 的新所有者密码"
 
 msgid "Label {on} {labels}"
 msgstr "为 {on} 设置标签 {labels}"
+
+msgid "Let in what no rule drops on {name}"
+msgstr "在 {name} 上放行没有规则丢弃的流量"
 
 msgid "Let {who} reach {name} on port {port}"
 msgstr "允许 {who} 通过端口 {port} 访问 {name}"
@@ -2543,6 +2564,9 @@ msgstr "由每台服务器提供 {domain}"
 msgid "Serve {domain} from one server"
 msgstr "由一台服务器提供 {domain}"
 
+msgid "Serve {first}, {second} and more from {servers} again"
+msgstr "{servers} 重新提供 {first}、{second} 等域名"
+
 msgid "Set Docker log rotation"
 msgstr "设置 Docker 日志轮转"
 
@@ -2633,6 +2657,9 @@ msgstr "在 {on} 上取消屏蔽 {unit}"
 msgid "Update SSH settings on {server}"
 msgstr "更新 {server} 上的 SSH 设置"
 
+msgid "Update kept-open ports for {ruleName} on {name}"
+msgstr "更新 {name} 上 {ruleName} 保持开放的端口"
+
 msgid "Update {name} from a Compose file"
 msgstr "从 Compose 文件更新 {name}"
 
@@ -2648,6 +2675,9 @@ msgstr "在维护窗口内自动将 {name} 更新到 {image} 的最新构建"
 msgid "Update {name} to {image}"
 msgstr "将 {name} 更新到 {image}"
 
+msgid "Update {name} to {image} on its own, in its window"
+msgstr "在维护窗口内自动将 {name} 更新到 {image}"
+
 msgid "Update {name} to {language} {release}"
 msgstr "把 {name} 更新到 {language} {release}"
 
@@ -2656,6 +2686,12 @@ msgstr "将 {name} 的 PHP 更新到 {release}"
 
 msgid "Update {what} on {on}"
 msgstr "更新 {on} 上的 {what}"
+
+msgid "Update {withRule} and allow addresses on {serverName}"
+msgstr "在 {serverName} 上更新 {withRule} 并允许这些地址"
+
+msgid "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
+msgstr "在 {serverName} 上更新 {withRule} 并允许 {n}/{portProtocol}"
 
 msgid "Upgrade the agent on {on} to {version}"
 msgstr "将 {on} 上的代理升级到 {version}"
@@ -3590,7 +3626,7 @@ msgid "The channel's mail connection is missing. Pick a mail connection for this
 msgstr "找不到此渠道的邮件连接。请为渠道选择邮件连接。"
 
 msgid "The connection can't send alert email with these settings. Check the mail server address. Enable <0>TLS</0> or <1>STARTTLS</1> if the connection signs in or sends outside this private network."
-msgstr "此连接的设置无法用于发送告警邮件。请检查邮件服务器地址。需要登录或使用专用网络之外的服务器时，请启用 <0>TLS</0> 或 <1>STARTTLS</1>。"
+msgstr "此连接的设置无法用于发送告警邮件。请检查邮件服务器地址。需要登录或使用私有网络之外的服务器时，请启用 <0>TLS</0> 或 <1>STARTTLS</1>。"
 
 msgid "The mail server accepted the message for some recipients. Check the refused addresses."
 msgstr "邮件服务器仅接受了发给部分收件人的消息。请检查被拒绝的地址。"
@@ -3629,10 +3665,10 @@ msgid "The receiver didn't answer in time. Check whether it's online."
 msgstr "接收方未及时响应。请确认接收方在线。"
 
 msgid "The receiver is on a private network this channel can't use. Use a reachable address."
-msgstr "接收方位于此渠道无法使用的专用网络。请使用可访问的地址。"
+msgstr "接收方位于此渠道无法使用的私有网络。请使用可访问的地址。"
 
 msgid "The receiver is on the fleet's private network. Use its domain or an address on this server's own network."
-msgstr "接收方位于服务器组的专用网络。请使用其域名或此服务器所在网络的地址。"
+msgstr "接收方位于服务器组的私有网络。请使用其域名或此服务器所在网络的地址。"
 
 msgid "The receiver is on the internet. Use <0>TLS</0> to send to it."
 msgstr "接收方位于互联网上。请使用 <0>TLS</0> 发送。"
@@ -6436,7 +6472,7 @@ msgstr "添加副本"
 
 #. placeholder {0}: firstUser(server, readOf(firstReading(server)))
 msgid "Administrator <0>{0}</0> can read and change every database. Only one app link can use this administrator."
-msgstr "管理员 <0>{0}</0> 可以读取和修改所有数据库。只有一个应用链接可以使用这个管理员账号。"
+msgstr "管理员 <0>{0}</0> 可以读取和修改所有数据库。只有一个数据库连接可以使用这个管理员账号。"
 
 msgid "Can't load database choices"
 msgstr "无法加载可选的数据库"
@@ -6496,7 +6532,7 @@ msgid "Its password is in"
 msgstr "其密码所在"
 
 msgid "Its values come from the link, and follow the database"
-msgstr "其值来自链接，并随数据库变化"
+msgstr "其值来自数据库连接，并随数据库变化"
 
 msgid "Key prefix"
 msgstr "键前缀"
@@ -6529,7 +6565,7 @@ msgstr "未设置"
 #. placeholder {0}: placement.names
 #. placeholder {0}: remoteServer.serverName || remoteServer.serverId
 msgid "On <0>{0}</0>"
-msgstr "位于 <0>{0}</0>"
+msgstr "在 <0>{0}</0> 上"
 
 msgid "Open Databases"
 msgstr "打开数据库"
@@ -8464,7 +8500,7 @@ msgstr "目标服务器"
 
 #. placeholder {0}: service.resource?.name ?? ""
 msgid "Dockwell can't move {0}'s data, which isn't in volumes it manages, so it can't move."
-msgstr "{0} 的数据不在 Dockwell 管理的卷中，Dockwell 无法移动它，因此无法移动。"
+msgstr "{0} 的数据不在 Dockwell 管理的卷中，因此无法移动。"
 
 msgid "Fewer replicas"
 msgstr "减少副本"
@@ -12395,7 +12431,7 @@ msgid "On {db}"
 msgstr "在 {db} 上"
 
 msgid "On {db} · Dockwell can't read this link, so its path is closed"
-msgstr "在 {db} 上 · Dockwell 无法读取此链接，因此其路径已关闭"
+msgstr "在 {db} 上 · Dockwell 无法读取此数据库连接，因此其路径已关闭"
 
 msgid "On {db} · it came back at another address"
 msgstr "在 {db} 上 · 它以另一个地址重新运行"
@@ -12417,7 +12453,7 @@ msgid "On {db} · {from} has no working path to it"
 msgstr "在 {db} 上 · {from} 到它没有可用的路径"
 
 msgid "On {db} · {from}'s agent can't keep this link's path"
-msgstr "在 {db} 上 · {from} 上的代理无法维持这条链接的路径"
+msgstr "在 {db} 上 · {from} 上的代理无法维持此数据库连接的路径"
 
 msgid "On {db} · {ms} ms"
 msgstr "在 {db} 上 · {ms} 毫秒"
@@ -13910,7 +13946,7 @@ msgid "GitLab refused token"
 msgstr "GitLab 拒绝了令牌"
 
 msgid "GitLab token needs api scope"
-msgstr "GitLab 令牌需要 api 权限范围"
+msgstr "GitLab 令牌需要 api 权限"
 
 msgid "Grant on GitHub"
 msgstr "前往 GitHub 授权"
@@ -15668,7 +15704,7 @@ msgid "Builds {repository} at {commit} on {0} first. If the build fails, what ru
 msgstr "先在 {0} 上构建 {repository} 的 {commit}。如果构建失败，正在运行的内容保持不变。"
 
 msgid "By the same private name its link holds."
-msgstr "沿用其链接持有的同一个私有名称。"
+msgstr "沿用其数据库连接使用的同一个私有名称。"
 
 msgid "By the {driver} driver, for {what}."
 msgstr "通过 {driver} 驱动，用于 {what}。"
@@ -15814,8 +15850,11 @@ msgstr "不要把机密写在变量名中。"
 msgid "Each keeps running as it is."
 msgstr "它们会照常运行。"
 
-msgid "Each query waits that long, so a page that makes 30 queries one after another takes {more} more."
-msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的页面会多花 {more}。"
+msgid "Each query waits that long, so a page that makes 30 queries one after another takes over a second more."
+msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的页面会多花超过一秒。"
+
+msgid "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
+msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的页面会多花 {total} 毫秒。"
 
 msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 msgstr "每台服务器用自己的证书提供 {domain} 后，才会写入它的 DNS 记录；停止提供后，30 秒内移除。"
@@ -15838,8 +15877,8 @@ msgstr "文件在读取时发生了变化，因此可能包含写到一半的内
 msgid "Fills {name} on {server} with the copy from {taken}"
 msgstr "用 {taken} 的副本填充 {server} 上的 {name}"
 
-msgid "Firewall edits on {server} that widen access run first to keep the server reachable."
-msgstr "为确保 {server} 始终可访问，放宽访问限制的防火墙变更会先执行。"
+msgid "Firewall edits on {server} that widen access run first to keep the server reachable"
+msgstr "为确保 {server} 始终可访问，放宽访问限制的防火墙变更会先执行"
 
 msgid "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 msgstr "跟随 {branch}：Dockwell 会随它移动目录，每次都是可以撤销的变更。"
@@ -15927,7 +15966,7 @@ msgid "It came from the Compose project {project}. Until Dockwell changes its im
 msgstr "它来自 Compose 项目 {project}。在 Dockwell 更换它的镜像之前，运行该项目的工具会作用于这个容器。更换之后，再次启动该项目会启动第二个副本，使用相同的目录和相同的名称。如果是面板或脚本在运行它，使用其移除功能之前，请先弄清楚这会对 {where} 做什么，因为它可能会删除此服务挂载的内容。如果是你自己运行的 docker compose，请不要再运行那个文件。"
 
 msgid "It can read and change every database. Only one app link can use this administrator."
-msgstr "它可以读取和修改所有数据库。只有一个应用链接可以使用这个管理员账号。"
+msgstr "它可以读取和修改所有数据库。只有一个数据库连接可以使用这个管理员账号。"
 
 msgid "It can read and write that path on the server."
 msgstr "它可以读写服务器上的该路径。"
@@ -16033,6 +16072,9 @@ msgstr "它的卷会先备份"
 
 msgid "Keep a rule that allows the tunnel's UDP port."
 msgstr "请保留一条允许隧道 UDP 端口的规则。"
+
+msgid "Keep {port} open"
+msgstr "保持 {port} 开放"
 
 msgid "Keeps its identity and files."
 msgstr "保留容器标识和文件。"
@@ -16176,10 +16218,10 @@ msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
 
 msgid "Removing {server} cuts the link of {apps} on it to {database}, whose path closes"
-msgstr "移除 {server} 会切断其上的 {apps} 到 {database} 的链接，其路径随之关闭"
+msgstr "移除 {server} 会切断其上的 {apps} 到 {database} 的数据库连接，其路径随之关闭"
 
 msgid "Removing {server} cuts the link of {apps} to {database}, which runs there"
-msgstr "移除 {server} 会切断 {apps} 到运行在其上的 {database} 的链接"
+msgstr "移除 {server} 会切断 {apps} 到运行在其上的 {database} 的数据库连接"
 
 msgid "Replace a replica of {name} from {source} on {destination}"
 msgstr "在 {destination} 上替换 {name} 原在 {source} 上的副本"
@@ -16300,8 +16342,8 @@ msgstr "{target} 上的代理在轮换缓存密码时无法断开已有会话"
 msgid "The app's cache password crosses each server's bridge in clear text"
 msgstr "应用的缓存密码在两台服务器的网桥上以明文传输"
 
-msgid "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
-msgstr "被屏蔽的地址将无法访问 {ports}。如需继续保持某个端口开放，请添加一条允许规则。"
+msgid "The blocked addresses can't reach {ports}."
+msgstr "被屏蔽的地址将无法访问 {ports}。"
 
 msgid "The catalog shows no apps from this commit."
 msgstr "应用目录不会显示这个提交中的任何应用。"
@@ -16484,7 +16526,7 @@ msgid "Unpauses on every placed server"
 msgstr "在每台已部署的服务器上取消暂停"
 
 msgid "Update links and restart {apps} after the service starts on its destination"
-msgstr "服务在目标服务器启动后，更新链接并重启 {apps}"
+msgstr "服务在目标服务器启动后，更新连接并重启 {apps}"
 
 msgid "Update the agent so it can disconnect sessions that used the old password."
 msgstr "请更新代理，使其能断开使用旧密码建立的会话。"
@@ -16593,9 +16635,6 @@ msgstr "https:// 地址将报错，已看到其 HSTS 的浏览器在 HSTS 过期
 msgid "no path"
 msgstr "无可用路径"
 
-msgid "over a second"
-msgstr "超过一秒"
-
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
 msgstr "分支 {0}"
@@ -16633,19 +16672,19 @@ msgid "{app} on {server} has no working path to {target}, so it loses {database}
 msgstr "{server} 上的 {app} 到 {target} 没有可用的路径，因此会失去 {database}"
 
 msgid "{app} runs on {on} beside {database}, so it reaches it there on the link network {network}"
-msgstr "{app} 运行在 {on} 上，与 {database} 在一起，所以它在那里通过链接网络 {network} 访问它"
+msgstr "{app} 运行在 {on} 上，与 {database} 在一起，所以它在那里通过连接网络 {network} 访问它"
 
 msgid "{app} runs on {on}, where {database} doesn't, so Dockwell prepares the private network for its link {link}"
-msgstr "{app} 在 {on} 上运行，{database} 不在这些服务器上。Dockwell 会为链接 {link} 准备私有网络"
+msgstr "{app} 在 {on} 上运行，{database} 不在这些服务器上。Dockwell 会为连接 {link} 准备私有网络"
 
 msgid "{app} runs on {on}, where {database} doesn't, so its link {link} takes {database}'s private name"
-msgstr "{app} 运行在 {on} 上，而 {database} 不在那里，所以它的链接 {link} 改用 {database} 的私有名称"
+msgstr "{app} 运行在 {on} 上，而 {database} 不在那里，所以它的连接 {link} 改用 {database} 的私有名称"
 
 msgid "{app} starts on {on} once DNS answers for its link {link} on the environment's private network"
-msgstr "环境的私有网络能为链接 {link} 提供 DNS 解析后，{app} 会在 {on} 上启动"
+msgstr "环境的私有网络能为连接 {link} 提供 DNS 解析后，{app} 会在 {on} 上启动"
 
 msgid "{app} starts on {on} once the private network holds the path of its link {links} at both ends"
-msgstr "等私有网络在两端都打通其链接 {links} 的路径后，{app} 才在 {on} 上启动"
+msgstr "等私有网络在两端都打通其连接 {links} 的路径后，{app} 才在 {on} 上启动"
 
 msgid "{app}'s data stays in {before}; {after} starts empty"
 msgstr "{app} 的数据留在 {before} 中；{after} 从空库开始"
@@ -17005,9 +17044,6 @@ msgstr "{server} 上的 {target} 将恢复到之前的状态"
 
 msgid "{tool} still manages {container}"
 msgstr "{tool} 仍在管理 {container}"
-
-msgid "{total} ms"
-msgstr "{total} 毫秒"
 
 msgid "{user} gets a new password on {database}, and every session it has open ends"
 msgstr "{user} 在 {database} 上获得新密码，其所有已打开的会话都会结束"
@@ -19756,7 +19792,7 @@ msgid "No app runs yet"
 msgstr "尚无运行中的应用"
 
 msgid "The app signs in as {name}, through a link that follows the database"
-msgstr "应用以 {name} 登录，通过一个跟随数据库的链接"
+msgstr "应用以 {name} 登录，通过跟随数据库的连接"
 
 msgid "Use {name} in an app"
 msgstr "在应用中使用 {name}"
@@ -26401,6 +26437,9 @@ msgstr "添加规则"
 msgid "Addresses or ranges, separated by commas."
 msgstr "用逗号分隔地址或地址范围。"
 
+msgid "Addresses or ranges, separated by commas. Empty denies everyone."
+msgstr "地址或网段，用逗号分隔。留空则拒绝所有人。"
+
 msgid "Addresses or ranges, separated by commas. Empty lets anyone in."
 msgstr "地址或网段，用逗号分隔。留空则允许任何人。"
 
@@ -26409,12 +26448,6 @@ msgstr "所有端口"
 
 msgid "All {protocol} ports"
 msgstr "所有 {protocol} 端口"
-
-msgid "Allow addresses on {serverName}"
-msgstr "在 {serverName} 上允许这些地址"
-
-msgid "Allow {n}/{portProtocol} on {serverName}"
-msgstr "在 {serverName} 上允许 {n}/{portProtocol}"
 
 msgid "As {name} starts, these are off until its agent is up, a few seconds in, and loads them again: for those seconds, everything they'd drop gets in. Nothing is lost, and nobody is locked out."
 msgstr "{name} 启动时，这些规则会关闭，直到几秒后它的代理启动并重新加载它们：在这几秒里，它们本会丢弃的一切流量都能进入。不会丢失任何内容，也不会有人被锁在外面。"
@@ -26425,20 +26458,11 @@ msgstr "{name} 启动时，这些规则会关闭，直到几秒后它的代理�
 msgid "Change waiting for Keep"
 msgstr "更改等待保留"
 
-msgid "Deny addresses on {serverName}"
-msgstr "在 {serverName} 上拒绝这些地址"
-
 msgid "Deny everything else"
 msgstr "拒绝其他一切流量"
 
-msgid "Deny everything else on {name}"
-msgstr "在 {name} 上拒绝其他一切流量"
-
 msgid "Deny everything else, waiting for Keep"
 msgstr "拒绝其他一切流量，等待保留"
-
-msgid "Deny {n}/{portProtocol} on {serverName}"
-msgstr "在 {serverName} 上拒绝 {n}/{portProtocol}"
 
 msgid "Dockwell has no rules for {name} yet. What comes in is as the server's own firewall leaves it."
 msgstr "Dockwell 还没有为 {name} 设置规则。入站流量取决于服务器自己的防火墙。"
@@ -26457,9 +26481,6 @@ msgstr "丢弃没有规则放行的流量。已建立的连接、来自当前登
 msgid "Edit the rule {0}"
 msgstr "编辑规则 {0}"
 
-msgid "Edit the rule {name} on {serverName}"
-msgstr "编辑 {serverName} 上的规则 {name}"
-
 msgid "Enter an address or range, or choose a port."
 msgstr "输入地址或地址范围，或选择一个端口。"
 
@@ -26467,19 +26488,16 @@ msgid "It stays only once you confirm you can still reach the server"
 msgstr "只有在你确认仍能访问服务器后才会保留"
 
 msgid "Kept-open ports out of date: <0>{now}</0> now, was <1>{was}</1>"
-msgstr "保持开放的端口已过时：现为 <0>{now}</0>，原为 <1>{was}</1>"
+msgstr "保持开放的端口已过时：目前为 <0>{now}</0>，原先为 <1>{was}</1>"
 
 msgid "Kept-open ports out of date: <0>{now}</0> now, was none"
-msgstr "保持开放的端口已过时：现为 <0>{now}</0>，原为无"
+msgstr "保持开放的端口已过时：目前为 <0>{now}</0>，原先无"
 
 msgid "Kept-open ports out of date: none now, was <0>{was}</0>"
-msgstr "保持开放的端口已过时：现为无，原为 <0>{was}</0>"
+msgstr "保持开放的端口已过时：目前无，原先为 <0>{was}</0>"
 
 msgid "Leave empty to cover every port from the addresses below."
 msgstr "留空时，规则覆盖下方地址访问的所有端口。"
-
-msgid "Let in what no rule drops on {name}"
-msgstr "在 {name} 上放行没有规则丢弃的流量"
 
 msgid "Name a port from 1 to 65535, such as 443."
 msgstr "请填写 1 到 65535 之间的端口，例如 443。"
@@ -26492,6 +26510,13 @@ msgstr "没有监听"
 
 msgid "Office VPN"
 msgstr "办公室 VPN"
+
+msgid "On the control server, the control plane and websites on its proxy ports stay reachable from these addresses."
+msgstr "在控制服务器上，来自这些地址的流量仍可访问控制平面及代理端口上的网站。"
+
+#. placeholder {0}: prefill.withRuleName
+msgid "Planned together with the update to {0}."
+msgstr "将与 {0} 的更新一起纳入同一计划。"
 
 msgid "Removal waiting for Keep"
 msgstr "移除等待保留"
@@ -26508,6 +26533,9 @@ msgstr "移除规则 {0}"
 msgid "Remove the rule {0} from {name}"
 msgstr "从 {name} 移除规则 {0}"
 
+msgid "Saving refreshes this rule's kept-open ports: none stay open now."
+msgstr "保存会刷新此规则保持开放的端口：目前不再保持任何端口开放。"
+
 msgid "Select rules"
 msgstr "选择规则"
 
@@ -26516,6 +26544,12 @@ msgstr "选择规则 {id}"
 
 msgid "The control plane and every website on <0>{ports}</0> stay reachable"
 msgstr "仍可通过 <0>{ports}</0> 访问控制平面及这些端口上的所有网站"
+
+msgid "The control plane and websites on <0>{currentProxyPorts}</0> stay reachable. Saving refreshes the kept-open ports."
+msgstr "仍可通过 <0>{currentProxyPorts}</0> 访问控制平面及这些端口上的网站。保存会刷新保持开放的端口。"
+
+msgid "The control plane and websites on <0>{keptProxyPorts}</0> stay reachable from these addresses."
+msgstr "来自这些地址的流量仍可通过 <0>{keptProxyPorts}</0> 访问控制平面及这些端口上的网站。"
 
 msgid "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 msgstr "拒绝规则 {rule} 涵盖你的当前地址。将你的地址排除在来源范围之外，然后重新导入。"
@@ -26540,9 +26574,6 @@ msgstr "此文件不是 Dockwell 防火墙导出文件。请选择不超过 256 
 
 msgid "This range covers your current address. Choose a source that leaves yours out."
 msgstr "此范围涵盖你的当前地址。请选择不含你的地址的来源。"
-
-msgid "Update kept-open ports for {ruleName} on {name}"
-msgstr "更新 {name} 上 {ruleName} 保持开放的端口"
 
 msgid "Update the rule"
 msgstr "更新规则"
@@ -28953,7 +28984,7 @@ msgid "No other server may take a replica of {service}"
 msgstr "没有其他服务器可以运行 {service} 的副本"
 
 msgid "away from {database}, a {engine} in another environment, which only its own server reaches"
-msgstr "远离 {database}：它是另一个环境中的 {engine}，只有它自己的服务器能访问"
+msgstr "与 {database} 不在同一台服务器上，它是另一个环境中的 {engine}，只有它自己的服务器能访问"
 
 msgid "away from {database}, a {engine} that needs a different connection across servers"
 msgstr "与 {database} 不在同一台服务器上，此 {engine} 需要更换连接方式才能跨服务器使用"
@@ -28962,13 +28993,13 @@ msgid "away from {database}, and the agent on {server} can't check whether the a
 msgstr "与 {database} 不在同一台服务器上，且 {server} 上的代理无法检查应用是否能连接此数据库"
 
 msgid "away from {database}, and the agent on {server} can't keep a port path"
-msgstr "远离 {database}：{server} 上的代理无法保持端口路径"
+msgstr "与 {database} 不在同一台服务器上，且 {server} 上的代理无法保持端口路径"
 
 msgid "away from {database}, whose address {server} hasn't reported yet"
-msgstr "远离 {database}：{server} 尚未报告它的地址"
+msgstr "与 {database} 不在同一台服务器上，且 {server} 尚未报告它的地址"
 
 msgid "away from {database}, whose cache link can't be placed here"
-msgstr "与 {database} 不在同一台服务器，且此处无法使用该缓存连接"
+msgstr "与 {database} 不在同一台服务器上，且此处无法使用该缓存连接"
 
 msgid "cordoned"
 msgstr "已隔离"
@@ -29868,7 +29899,7 @@ msgid "Could not reach {0}; check the URL and network access."
 msgstr "无法连接 {0}；请检查 URL 和网络访问。"
 
 msgid "Enter a token for the new GitLab URL. Needs read_repository or api scope."
-msgstr "请为新的 GitLab URL 输入令牌。需要 read_repository 或 api 权限范围。"
+msgstr "请为新的 GitLab URL 输入令牌。需要 read_repository 或 api 权限。"
 
 msgid "GitLab URL"
 msgstr "GitLab URL"
@@ -29974,6 +30005,9 @@ msgstr "1 份备份，{0}"
 
 msgid "1 bucket"
 msgstr "1 个存储桶"
+
+msgid "1 connected"
+msgstr "已连接 1 个"
 
 msgid "1 connected · the services Dockwell builds from, deploys with, routes through and backs up to"
 msgstr "已连接 1 个 · Dockwell 用来构建、部署、路由和备份的服务"
@@ -30129,6 +30163,9 @@ msgstr "应用使用的值保存在<0>变量</0>中"
 #. placeholder {0}: apps.length
 msgid "{0, plural, one {Used by # app} other {Used by # apps}}"
 msgstr "{0, plural, other {被 # 个应用使用}}"
+
+msgid "{all} connected"
+msgstr "已连接 {all} 个"
 
 msgid "{all} connected · the services Dockwell builds from, deploys with, routes through and backs up to"
 msgstr "已连接 {all} 个 · Dockwell 用来构建、部署、路由和备份的服务"
@@ -30669,7 +30706,7 @@ msgid "Dockwell tries again until about {retryUntil}."
 msgstr "Dockwell 会继续重试，预计在 {retryUntil} 左右结束。"
 
 msgid "Forget"
-msgstr "忘记"
+msgstr "不再跟踪"
 
 msgid "GitLab accepted the test request."
 msgstr "GitLab 已接受测试请求。"

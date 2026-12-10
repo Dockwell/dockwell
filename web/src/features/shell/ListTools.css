@@ -47,6 +47,17 @@
   right: auto;
 }
 
+@media (max-width: 639.98px), (pointer: coarse) {
+  .list-sort {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
+  .dw-table th.is-num .list-sort {
+    justify-content: flex-end;
+  }
+}
+
 @media (max-width: 639.98px) {
   .list-search {
     flex: 1 1 100%;

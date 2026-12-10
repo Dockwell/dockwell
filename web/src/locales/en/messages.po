@@ -2101,8 +2101,14 @@ msgstr "Add {name}"
 msgid "Add {name} to {project}"
 msgstr "Add {name} to {project}"
 
+msgid "Allow addresses on {serverName}"
+msgstr "Allow addresses on {serverName}"
+
 msgid "Allow pushes with {login}"
 msgstr "Allow pushes with {login}"
+
+msgid "Allow {n}/{portProtocol} on {serverName}"
+msgstr "Allow {n}/{portProtocol} on {serverName}"
 
 msgid "Back up {need}'s database daily"
 msgstr "Back up {need}'s database daily"
@@ -2223,6 +2229,15 @@ msgstr "Delete {count} websites"
 msgid "Delete {name}"
 msgstr "Delete {name}"
 
+msgid "Deny addresses on {serverName}"
+msgstr "Deny addresses on {serverName}"
+
+msgid "Deny everything else on {name}"
+msgstr "Deny everything else on {name}"
+
+msgid "Deny {n}/{portProtocol} on {serverName}"
+msgstr "Deny {n}/{portProtocol} on {serverName}"
+
 msgid "Deploy {commit} to {name}, pushed to {ref}"
 msgstr "Deploy {commit} to {name}, pushed to {ref}"
 
@@ -2253,6 +2268,9 @@ msgstr "Drain {on}"
 
 msgid "Edit Compose stack {name}"
 msgstr "Edit Compose stack {name}"
+
+msgid "Edit the rule {name} on {serverName}"
+msgstr "Edit the rule {name} on {serverName}"
 
 msgid "Enable {unit} on {on}"
 msgstr "Enable {unit} on {on}"
@@ -2309,6 +2327,9 @@ msgstr "Keep {project}'s new owner password"
 
 msgid "Label {on} {labels}"
 msgstr "Label {on} {labels}"
+
+msgid "Let in what no rule drops on {name}"
+msgstr "Let in what no rule drops on {name}"
 
 msgid "Let {who} reach {name} on port {port}"
 msgstr "Let {who} reach {name} on port {port}"
@@ -2548,6 +2569,9 @@ msgstr "Serve {domain} from every server"
 msgid "Serve {domain} from one server"
 msgstr "Serve {domain} from one server"
 
+msgid "Serve {first}, {second} and more from {servers} again"
+msgstr "Serve {first}, {second} and more from {servers} again"
+
 msgid "Set Docker log rotation"
 msgstr "Set Docker log rotation"
 
@@ -2638,6 +2662,9 @@ msgstr "Unmask {unit} on {on}"
 msgid "Update SSH settings on {server}"
 msgstr "Update SSH settings on {server}"
 
+msgid "Update kept-open ports for {ruleName} on {name}"
+msgstr "Update kept-open ports for {ruleName} on {name}"
+
 msgid "Update {name} from a Compose file"
 msgstr "Update {name} from a Compose file"
 
@@ -2653,6 +2680,9 @@ msgstr "Update {name} to the newest build of {image} on its own, in its window"
 msgid "Update {name} to {image}"
 msgstr "Update {name} to {image}"
 
+msgid "Update {name} to {image} on its own, in its window"
+msgstr "Update {name} to {image} on its own, in its window"
+
 msgid "Update {name} to {language} {release}"
 msgstr "Update {name} to {language} {release}"
 
@@ -2661,6 +2691,12 @@ msgstr "Update {name}'s PHP to {release}"
 
 msgid "Update {what} on {on}"
 msgstr "Update {what} on {on}"
+
+msgid "Update {withRule} and allow addresses on {serverName}"
+msgstr "Update {withRule} and allow addresses on {serverName}"
+
+msgid "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
+msgstr "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
 
 msgid "Upgrade the agent on {on} to {version}"
 msgstr "Upgrade the agent on {on} to {version}"
@@ -15819,8 +15855,11 @@ msgstr "Don't write a secret in a variable's name."
 msgid "Each keeps running as it is."
 msgstr "Each keeps running as it is."
 
-msgid "Each query waits that long, so a page that makes 30 queries one after another takes {more} more."
-msgstr "Each query waits that long, so a page that makes 30 queries one after another takes {more} more."
+msgid "Each query waits that long, so a page that makes 30 queries one after another takes over a second more."
+msgstr "Each query waits that long, so a page that makes 30 queries one after another takes over a second more."
+
+msgid "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
+msgstr "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
 
 msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 msgstr "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
@@ -15843,8 +15882,8 @@ msgstr "Files changed as they were read, so it can hold half a write, and the ap
 msgid "Fills {name} on {server} with the copy from {taken}"
 msgstr "Fills {name} on {server} with the copy from {taken}"
 
-msgid "Firewall edits on {server} that widen access run first to keep the server reachable."
-msgstr "Firewall edits on {server} that widen access run first to keep the server reachable."
+msgid "Firewall edits on {server} that widen access run first to keep the server reachable"
+msgstr "Firewall edits on {server} that widen access run first to keep the server reachable"
 
 msgid "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
 msgstr "Follows {branch}: Dockwell moves the catalog along it, by changes you can undo."
@@ -16038,6 +16077,9 @@ msgstr "Its volumes are backed up first"
 
 msgid "Keep a rule that allows the tunnel's UDP port."
 msgstr "Keep a rule that allows the tunnel's UDP port."
+
+msgid "Keep {port} open"
+msgstr "Keep {port} open"
 
 msgid "Keeps its identity and files."
 msgstr "Keeps its identity and files."
@@ -16305,8 +16347,8 @@ msgstr "The agent on {target} can't end sessions when it rotates a cache passwor
 msgid "The app's cache password crosses each server's bridge in clear text"
 msgstr "The app's cache password crosses each server's bridge in clear text"
 
-msgid "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
-msgstr "The blocked addresses can't reach {ports}. Add an allow rule for any port you want to keep open."
+msgid "The blocked addresses can't reach {ports}."
+msgstr "The blocked addresses can't reach {ports}."
 
 msgid "The catalog shows no apps from this commit."
 msgstr "The catalog shows no apps from this commit."
@@ -16597,9 +16639,6 @@ msgstr "https:// addresses get an error, and browsers that saw HSTS from it refu
 
 msgid "no path"
 msgstr "no path"
-
-msgid "over a second"
-msgstr "over a second"
 
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
@@ -17010,9 +17049,6 @@ msgstr "{target} on {server} goes back to what was there before"
 
 msgid "{tool} still manages {container}"
 msgstr "{tool} still manages {container}"
-
-msgid "{total} ms"
-msgstr "{total} ms"
 
 msgid "{user} gets a new password on {database}, and every session it has open ends"
 msgstr "{user} gets a new password on {database}, and every session it has open ends"
@@ -26406,6 +26442,9 @@ msgstr "Add a rule"
 msgid "Addresses or ranges, separated by commas."
 msgstr "Addresses or ranges, separated by commas."
 
+msgid "Addresses or ranges, separated by commas. Empty denies everyone."
+msgstr "Addresses or ranges, separated by commas. Empty denies everyone."
+
 msgid "Addresses or ranges, separated by commas. Empty lets anyone in."
 msgstr "Addresses or ranges, separated by commas. Empty lets anyone in."
 
@@ -26414,12 +26453,6 @@ msgstr "All ports"
 
 msgid "All {protocol} ports"
 msgstr "All {protocol} ports"
-
-msgid "Allow addresses on {serverName}"
-msgstr "Allow addresses on {serverName}"
-
-msgid "Allow {n}/{portProtocol} on {serverName}"
-msgstr "Allow {n}/{portProtocol} on {serverName}"
 
 msgid "As {name} starts, these are off until its agent is up, a few seconds in, and loads them again: for those seconds, everything they'd drop gets in. Nothing is lost, and nobody is locked out."
 msgstr "As {name} starts, these are off until its agent is up, a few seconds in, and loads them again: for those seconds, everything they'd drop gets in. Nothing is lost, and nobody is locked out."
@@ -26430,20 +26463,11 @@ msgstr "As {name} starts, these are off until its agent is up, a few seconds in,
 msgid "Change waiting for Keep"
 msgstr "Change waiting for Keep"
 
-msgid "Deny addresses on {serverName}"
-msgstr "Deny addresses on {serverName}"
-
 msgid "Deny everything else"
 msgstr "Deny everything else"
 
-msgid "Deny everything else on {name}"
-msgstr "Deny everything else on {name}"
-
 msgid "Deny everything else, waiting for Keep"
 msgstr "Deny everything else, waiting for Keep"
-
-msgid "Deny {n}/{portProtocol} on {serverName}"
-msgstr "Deny {n}/{portProtocol} on {serverName}"
 
 msgid "Dockwell has no rules for {name} yet. What comes in is as the server's own firewall leaves it."
 msgstr "Dockwell has no rules for {name} yet. What comes in is as the server's own firewall leaves it."
@@ -26461,9 +26485,6 @@ msgstr "Drops what no rule lets in. Connections already open, SSH from where peo
 #. placeholder {0}: row.id
 msgid "Edit the rule {0}"
 msgstr "Edit the rule {0}"
-
-msgid "Edit the rule {name} on {serverName}"
-msgstr "Edit the rule {name} on {serverName}"
 
 msgid "Enter an address or range, or choose a port."
 msgstr "Enter an address or range, or choose a port."
@@ -26483,9 +26504,6 @@ msgstr "Kept-open ports out of date: none now, was <0>{was}</0>"
 msgid "Leave empty to cover every port from the addresses below."
 msgstr "Leave empty to cover every port from the addresses below."
 
-msgid "Let in what no rule drops on {name}"
-msgstr "Let in what no rule drops on {name}"
-
 msgid "Name a port from 1 to 65535, such as 443."
 msgstr "Name a port from 1 to 65535, such as 443."
 
@@ -26497,6 +26515,13 @@ msgstr "Nothing listens"
 
 msgid "Office VPN"
 msgstr "Office VPN"
+
+msgid "On the control server, the control plane and websites on its proxy ports stay reachable from these addresses."
+msgstr "On the control server, the control plane and websites on its proxy ports stay reachable from these addresses."
+
+#. placeholder {0}: prefill.withRuleName
+msgid "Planned together with the update to {0}."
+msgstr "Planned together with the update to {0}."
 
 msgid "Removal waiting for Keep"
 msgstr "Removal waiting for Keep"
@@ -26513,6 +26538,9 @@ msgstr "Remove the rule {0}"
 msgid "Remove the rule {0} from {name}"
 msgstr "Remove the rule {0} from {name}"
 
+msgid "Saving refreshes this rule's kept-open ports: none stay open now."
+msgstr "Saving refreshes this rule's kept-open ports: none stay open now."
+
 msgid "Select rules"
 msgstr "Select rules"
 
@@ -26521,6 +26549,12 @@ msgstr "Select the rule {id}"
 
 msgid "The control plane and every website on <0>{ports}</0> stay reachable"
 msgstr "The control plane and every website on <0>{ports}</0> stay reachable"
+
+msgid "The control plane and websites on <0>{currentProxyPorts}</0> stay reachable. Saving refreshes the kept-open ports."
+msgstr "The control plane and websites on <0>{currentProxyPorts}</0> stay reachable. Saving refreshes the kept-open ports."
+
+msgid "The control plane and websites on <0>{keptProxyPorts}</0> stay reachable from these addresses."
+msgstr "The control plane and websites on <0>{keptProxyPorts}</0> stay reachable from these addresses."
 
 msgid "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
 msgstr "The deny rule {rule} covers your current address. Leave your address out of its sources and import again."
@@ -26545,9 +26579,6 @@ msgstr "This file isn't a Dockwell firewall export. Choose a JSON export under 2
 
 msgid "This range covers your current address. Choose a source that leaves yours out."
 msgstr "This range covers your current address. Choose a source that leaves yours out."
-
-msgid "Update kept-open ports for {ruleName} on {name}"
-msgstr "Update kept-open ports for {ruleName} on {name}"
 
 msgid "Update the rule"
 msgstr "Update the rule"
@@ -29980,6 +30011,9 @@ msgstr "1 backup, {0}"
 msgid "1 bucket"
 msgstr "1 bucket"
 
+msgid "1 connected"
+msgstr "1 connected"
+
 msgid "1 connected · the services Dockwell builds from, deploys with, routes through and backs up to"
 msgstr "1 connected · the services Dockwell builds from, deploys with, routes through and backs up to"
 
@@ -30134,6 +30168,9 @@ msgstr "Values your apps use live in <0>Variables</0>"
 #. placeholder {0}: apps.length
 msgid "{0, plural, one {Used by # app} other {Used by # apps}}"
 msgstr "{0, plural, one {Used by # app} other {Used by # apps}}"
+
+msgid "{all} connected"
+msgstr "{all} connected"
 
 msgid "{all} connected · the services Dockwell builds from, deploys with, routes through and backs up to"
 msgstr "{all} connected · the services Dockwell builds from, deploys with, routes through and backs up to"

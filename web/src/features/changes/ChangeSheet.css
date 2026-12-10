@@ -96,6 +96,13 @@
   margin: var(--space-2) 0 0;
 }
 
+.plan-risk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
 .plan-risk-more b {
   font-weight: 600;
 }
@@ -379,6 +386,11 @@ a.plan-reach-at:focus-visible {
   line-height: 18px;
   color: var(--ink-muted);
   overflow-wrap: anywhere;
+}
+
+/* An aside with an inline detail flows as one paragraph rather than two flex columns. */
+.plan-note:has(> .plan-note-detail) {
+  display: block;
 }
 
 /* A note's way out, as the page that opened the plan offers it (#798). */

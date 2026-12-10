@@ -184,12 +184,24 @@ function titles(): { where: string; template: string; sample: string }[] {
   return out;
 }
 
+/** Lowercase technical words from English templates that zh-CN legitimately keeps as written. */
+const ZH_KEPT_WORDS = new Set(["ufw", "jail"]);
+
+/** Fixed lowercase English words from a template that leaked verbatim into a zh-CN rendering. */
+function leakedEnglish(template: string, said: string): string[] {
+  const literal = template.replace(/\$\{[^}]*\}|%[sqvd]/g, " ");
+  const literalWords = new Set(literal.match(/\b[a-z][a-z'-]+\b/g) ?? []);
+  const saidWords = new Set(said.replaceAll(SAMPLE, " ").match(/\b[a-z][a-z'-]+\b/g) ?? []);
+  return [...literalWords].filter((w) => !ZH_KEPT_WORDS.has(w) && saidWords.has(w));
+}
+
 describe("every change title in the reader's language (#1049's review, M1)", () => {
   it("finds the titles it looks for", () => {
     const all = titles();
     expect(all.length).toBeGreaterThan(150);
     expect(all.some((t) => t.template === "Scale %s to %s")).toBe(true);
     expect(all.some((t) => t.template.startsWith("Create the project $"))).toBe(true);
+    expect(all.some((t) => t.template.startsWith("Update kept-open ports for $"))).toBe(true);
   });
 
   it("words each title the control plane, the CLI and the panel make", () => {
@@ -202,13 +214,20 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
   it("says each in zh-CN, with none of the English template left", async () => {
     await activateLocale("zh-CN");
     try {
-      const english = titles().filter((t) => {
+      const english = titles().flatMap((t) => {
         const said = summaryInWords(t.sample, i18n, ANY);
+        if (said === undefined) return [`${t.where}: "${t.template}" (unworded)`];
         // What's left of the template once its values are taken out: none of it should read as before.
         const words = t.sample.replaceAll(SAMPLE, "").replace(/\d+/g, "").trim();
-        return said === undefined || (words.length > 3 && said.includes(words));
+        if (words.length > 3 && said.includes(words)) return [`${t.where}: "${t.template}" => "${said}"`];
+        // Also catch partial matches by broad fallbacks (e.g. "Update … on …") leaving English template words behind.
+        if (t.where !== "internal/cli/apicli/commands.go") {
+          const leaked = leakedEnglish(t.template, said);
+          if (leaked.length > 0) return [`${t.where}: "${t.template}" => "${said}" (left: ${leaked.join(", ")})`];
+        }
+        return [];
       });
-      expect(english.map((t) => t.template)).toEqual([]);
+      expect(english).toEqual([]);
     } finally {
       await activateLocale("en");
     }
@@ -266,6 +285,37 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
       expect(summaryInWords("Move shop to web-1", i18n, knows)).toBe("将 shop 迁移到 web-1");
       // The same template naming what the panel doesn't know stays as it is.
       expect(summaryInWords("Cordon friday", i18n, knows)).toBeUndefined();
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
+  it("words firewall rule titles in zh-CN without falling through to the broad Update template", async () => {
+    const known = new Set(["hz-1"]);
+    const knows: KnownNames = { has: (name) => known.has(name) };
+    await activateLocale("zh-CN");
+    try {
+      expect(summaryInWords("Update kept-open ports for deny-outofdate on hz-1", i18n, knows)).toBe(
+        "更新 hz-1 上 deny-outofdate 保持开放的端口",
+      );
+      expect(summaryInWords("Update deny-outofdate and allow 8443/tcp on hz-1", i18n, knows)).toBe(
+        "在 hz-1 上更新 deny-outofdate 并允许 8443/tcp",
+      );
+      expect(summaryInWords("Update deny-outofdate and allow addresses on hz-1", i18n, knows)).toBe(
+        "在 hz-1 上更新 deny-outofdate 并允许这些地址",
+      );
+      expect(summaryInWords("Edit the rule deny-outofdate on hz-1", i18n, knows)).toBe(
+        "编辑 hz-1 上的规则 deny-outofdate",
+      );
+      expect(summaryInWords("Allow 8443/tcp on hz-1", i18n, knows)).toBe("在 hz-1 上允许 8443/tcp");
+      expect(summaryInWords("Deny 8443/udp on hz-1", i18n, knows)).toBe("在 hz-1 上拒绝 8443/udp");
+      expect(summaryInWords("Allow addresses on hz-1", i18n, knows)).toBe("在 hz-1 上允许这些地址");
+      expect(summaryInWords("Deny addresses on hz-1", i18n, knows)).toBe("在 hz-1 上拒绝这些地址");
+      expect(summaryInWords("Deny everything else on hz-1", i18n, knows)).toBe("在 hz-1 上拒绝其他一切流量");
+      expect(summaryInWords("Let in what no rule drops on hz-1", i18n, knows)).toBe("在 hz-1 上放行没有规则丢弃的流量");
+      // Unknown server names stay as typed.
+      expect(summaryInWords("Update kept-open ports for deny-outofdate on Friday", i18n, knows)).toBeUndefined();
+      expect(summaryInWords("Deny addresses on Friday", i18n, knows)).toBeUndefined();
     } finally {
       await activateLocale("en");
     }

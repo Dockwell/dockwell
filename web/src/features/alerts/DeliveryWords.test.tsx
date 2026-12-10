@@ -190,7 +190,7 @@ it("keeps distinct fixes for legacy shared mail and typed fleet addresses", asyn
     </I18nProvider>,
   );
   expect(container).toHaveTextContent("此邮件连接已开启共享。请添加专用于告警的邮件连接，或关闭此连接的共享。");
-  expect(container).toHaveTextContent("接收方位于服务器组的专用网络。请使用其域名或此服务器所在网络的地址。");
+  expect(container).toHaveTextContent("接收方位于服务器组的私有网络。请使用其域名或此服务器所在网络的地址。");
   expect(container.querySelector("q")).toBeNull();
 });
 

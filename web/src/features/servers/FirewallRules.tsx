@@ -32,7 +32,7 @@ import {
   useMediaQuery,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ownEntries } from "../apps/PrivateSheet";
 import { useMay } from "../auth/may";
 import { type Opening, useChangeSheet } from "../changes/ChangeSheet";
@@ -44,6 +44,38 @@ import { ServerSheetName } from "./ServerSheetName";
 import { sourceContainsAddress } from "./server";
 
 type Edit = MessageInitShape<typeof EditSchema>;
+
+function formatTcpPorts(ports: readonly number[]) {
+  return ports.map((port) => `${port}/tcp`).join(", ");
+}
+
+function recordedProxyPorts(r: DockwellFirewallRule) {
+  return r.exceptedProxyPorts.length ? r.exceptedProxyPorts : (r.rule?.exceptedProxyPorts ?? []);
+}
+
+function parsePortSpec(spec: string): { port: string; protocol: "tcp" | "udp" } | undefined {
+  const match = /^(\d+)(?:\/(tcp|udp))?$/i.exec(spec.trim());
+  if (!match?.[1]) return undefined;
+  const n = Number(match[1]);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) return undefined;
+  return { port: String(n), protocol: match[2]?.toLowerCase() === "udp" ? "udp" : "tcp" };
+}
+
+interface RulePrefill {
+  action: "allow" | "deny";
+  port: string;
+  protocol: "tcp" | "udp" | "all";
+  sources: readonly string[];
+  /** Existing edits carried into the same change (such as a deny-rule update). */
+  withEdits?: readonly Edit[];
+  /** The deny rule whose closing proxy port this allow rule keeps open. */
+  withRuleName?: string;
+}
+
+type EditingRule =
+  | { kind: "new" }
+  | { kind: "edit"; rule: DockwellFirewallRule }
+  | { kind: "prefill"; prefill: RulePrefill };
 
 /** A rule's resource on its server. */
 function ruleRef(server: Server, name: string) {
@@ -144,6 +176,8 @@ export function DockwellRules({
   yourAddress,
   onChanged,
   place,
+  keep,
+  onKeepConsumed,
 }: {
   server: Server;
   place: ListPlace;
@@ -152,6 +186,10 @@ export function DockwellRules({
   yourAddress: string;
   /** Reads the firewall again, once a change it opened is over. */
   onChanged?: () => void;
+  /** Opens RuleSheet prefilled to keep a closing proxy port open from a rule's addresses. */
+  keep?: { port: string; rule?: string };
+  /** Clears the keep query parameters once consumed. */
+  onKeepConsumed?: () => void;
 }) {
   const { t } = useLingui();
   const phone = useMediaQuery(PHONE_QUERY);
@@ -159,7 +197,7 @@ export function DockwellRules({
   // What the sheet changed shows here once it's on the server, not at the next read.
   const readAgain = useReadAgainOnceOver(() => onChanged?.());
   const sheet = { open: (opening: Opening) => changes.open({ ...opening, onClose: readAgain }) };
-  const [editing, setEditing] = useState<DockwellFirewallRule | "new">();
+  const [editing, setEditing] = useState<EditingRule>();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [fileError, setFileError] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -184,6 +222,22 @@ export function DockwellRules({
     });
   const context = useRowMenu<RuleRow>();
   const mayPlan = useMay()(ChangeService.method.proposeChange, { install: true });
+  useEffect(() => {
+    if (!keep?.port || !table) return;
+    const parsed = parsePortSpec(keep.port);
+    onKeepConsumed?.();
+    if (!parsed || !mayPlan.allowed || waiting) return;
+    const sources = keep.rule ? (table.rules.find((r) => r.name === keep.rule)?.rule?.sources ?? []) : [];
+    setEditing({
+      kind: "prefill",
+      prefill: {
+        action: "allow",
+        port: parsed.port,
+        protocol: parsed.protocol,
+        sources,
+      },
+    });
+  }, [keep?.port, keep?.rule, table, mayPlan.allowed, waiting, onKeepConsumed]);
   if (table?.unusable) {
     const why = table.unusable;
     return (
@@ -208,6 +262,46 @@ export function DockwellRules({
       summary: t`Remove the rule ${rule.name} from ${name}`,
       edits: [{ resource: ruleRef(server, rule.name), delete: true }],
     });
+  const openRulePlan = ({
+    summary,
+    edits,
+    denyRuleName,
+    denySources,
+  }: {
+    summary: string;
+    edits: Edit[];
+    denyRuleName?: string;
+    denySources?: readonly string[];
+  }) => {
+    sheet.open({
+      kind: "propose",
+      summary,
+      edits,
+      ...(denyRuleName
+        ? {
+            onKeepProxyPort: (portSpec: string, ruleName: string) => {
+              const parsed = parsePortSpec(portSpec);
+              if (!parsed) return;
+              const sources =
+                ruleName === denyRuleName
+                  ? (denySources ?? [])
+                  : (rows.find((r) => r.id === ruleName)?.rule.rule?.sources ?? []);
+              setEditing({
+                kind: "prefill",
+                prefill: {
+                  action: "allow",
+                  port: parsed.port,
+                  protocol: parsed.protocol,
+                  sources,
+                  withEdits: edits,
+                  withRuleName: ruleName,
+                },
+              });
+            },
+          }
+        : {}),
+    });
+  };
   const updateProxyPorts = (rule: DockwellFirewallRule) => {
     if (!rule.rule) return;
     const ruleName = rule.name;
@@ -227,10 +321,11 @@ export function DockwellRules({
         },
       },
     };
-    sheet.open({
-      kind: "propose",
+    openRulePlan({
       summary: t`Update kept-open ports for ${ruleName} on ${name}`,
       edits: [edit],
+      denyRuleName: ruleName,
+      denySources: rule.rule.sources,
     });
   };
   const removePicked = () => {
@@ -288,9 +383,6 @@ export function DockwellRules({
     if (r.rule?.port) return `${r.rule.port}/${protocol}`;
     return r.rule?.protocol ? t`All ${protocol} ports` : t`All ports`;
   };
-  const formatTcpPorts = (ports: readonly number[]) => ports.map((port) => `${port}/tcp`).join(", ");
-  const recordedProxyPorts = (r: DockwellFirewallRule) =>
-    r.exceptedProxyPorts.length ? r.exceptedProxyPorts : (r.rule?.exceptedProxyPorts ?? []);
   const proxyException = (r: DockwellFirewallRule) => {
     const recorded = recordedProxyPorts(r);
     if (!recorded.length) return null;
@@ -381,7 +473,7 @@ export function DockwellRules({
       ? [{ id: "update-proxy-ports", label: t`Update the rule`, onSelect: () => updateProxyPorts(row.rule) }]
       : []),
     ...(!reservedRule(row.id)
-      ? [{ id: "edit", label: t`Edit`, ...mayPlan.off, onSelect: () => setEditing(row.rule) }]
+      ? [{ id: "edit", label: t`Edit`, ...mayPlan.off, onSelect: () => setEditing({ kind: "edit", rule: row.rule }) }]
       : []),
     { id: "remove", label: t`Remove`, icon: "trash", danger: true, ...mayPlan.off, onSelect: () => remove(row.rule) },
   ];
@@ -401,7 +493,7 @@ export function DockwellRules({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setEditing(row.rule)}
+            onClick={() => setEditing({ kind: "edit", rule: row.rule })}
             aria-label={t`Edit the rule ${row.id}`}
             {...mayPlan.off}
           >
@@ -529,7 +621,7 @@ export function DockwellRules({
             variant="secondary"
             size="sm"
             icon="plus"
-            onClick={() => setEditing("new")}
+            onClick={() => setEditing({ kind: "new" })}
             {...mayPlan.off}
             disabled={locked || !mayPlan.allowed}
           >
@@ -649,9 +741,10 @@ export function DockwellRules({
           fw={fw}
           yourAddress={yourAddress}
           taken={rows.map((r) => r.id)}
-          existing={editing === "new" ? undefined : editing}
+          existing={editing.kind === "edit" ? editing.rule : undefined}
+          prefill={editing.kind === "prefill" ? editing.prefill : undefined}
           onClose={() => setEditing(undefined)}
-          open={sheet.open}
+          open={openRulePlan}
         />
       ) : null}
     </Panel>
@@ -777,6 +870,7 @@ function RuleSheet({
   yourAddress,
   taken,
   existing,
+  prefill,
   onClose,
   open,
 }: {
@@ -785,18 +879,22 @@ function RuleSheet({
   yourAddress: string;
   taken: readonly string[];
   existing: DockwellFirewallRule | undefined;
+  prefill: RulePrefill | undefined;
   onClose: () => void;
-  open: (opening: Opening) => void;
+  open: (plan: { summary: string; edits: Edit[]; denyRuleName?: string; denySources?: readonly string[] }) => void;
 }) {
   const { t } = useLingui();
   const field = useRef<HTMLInputElement>(null);
   const rule = existing?.rule;
-  const [action, setAction] = useState<"allow" | "deny">(rule?.action === FirewallAction.DENY ? "deny" : "allow");
-  const [protocol, setProtocol] = useState<"tcp" | "udp" | "all">(
-    rule?.protocol === Protocol.UDP ? "udp" : rule?.protocol === Protocol.TCP || rule?.port ? "tcp" : "all",
+  const [action, setAction] = useState<"allow" | "deny">(
+    prefill?.action ?? (rule?.action === FirewallAction.DENY ? "deny" : "allow"),
   );
-  const [port, setPort] = useState(rule?.port ? String(rule.port) : "");
-  const [from, setFrom] = useState(rule?.sources.join(", ") ?? "");
+  const [protocol, setProtocol] = useState<"tcp" | "udp" | "all">(
+    prefill?.protocol ??
+      (rule?.protocol === Protocol.UDP ? "udp" : rule?.protocol === Protocol.TCP || rule?.port ? "tcp" : "all"),
+  );
+  const [port, setPort] = useState(prefill?.port ?? (rule?.port ? String(rule.port) : ""));
+  const [from, setFrom] = useState((prefill?.sources ?? rule?.sources ?? []).join(", "));
   const [destination, setDestination] = useState(rule?.destination ?? "");
   const [note, setNote] = useState(rule?.comment ?? "");
   const [error, setError] = useState<string>();
@@ -833,7 +931,8 @@ function RuleSheet({
       setError(t`This range covers your current address. Choose a source that leaves yours out.`);
       return;
     }
-    const name = existing?.name ?? ruleName(action, n, protocol === "udp", taken);
+    const extraTaken = prefill?.withEdits?.map((e) => e.resource?.name ?? "").filter(Boolean) ?? [];
+    const name = existing?.name ?? ruleName(action, n, protocol === "udp", [...taken, ...extraTaken]);
     const portProtocol = protocol === "all" && n ? "tcp" : protocol;
     const edit: Edit = {
       resource: ruleRef(server, name),
@@ -854,21 +953,30 @@ function RuleSheet({
       },
     };
     const serverName = server.name;
-    onClose();
-    open({
-      kind: "propose",
-      summary: existing
-        ? t`Edit the rule ${name} on ${serverName}`
+    const allEdits = prefill?.withEdits ? [...prefill.withEdits, edit] : [edit];
+    const withRule = prefill?.withRuleName;
+    const summary = existing
+      ? t`Edit the rule ${name} on ${serverName}`
+      : withRule
+        ? n
+          ? t`Update ${withRule} and allow ${n}/${portProtocol} on ${serverName}`
+          : t`Update ${withRule} and allow addresses on ${serverName}`
         : n
           ? action === "deny"
             ? t`Deny ${n}/${portProtocol} on ${serverName}`
             : t`Allow ${n}/${portProtocol} on ${serverName}`
           : action === "deny"
             ? t`Deny addresses on ${serverName}`
-            : t`Allow addresses on ${serverName}`,
-      edits: [edit],
-    });
+            : t`Allow addresses on ${serverName}`;
+    const denyRuleName = withRule ?? (action === "deny" ? name : undefined);
+    const denySources = withRule ? prefill?.sources : action === "deny" ? sources : undefined;
+    onClose();
+    open({ summary, edits: allEdits, denyRuleName, denySources });
   };
+  const addressDeny = action === "deny" && !port.trim() && protocol !== "udp";
+  const staleProxyRefresh = Boolean(existing?.exceptedProxyPortsOutOfDate && addressDeny);
+  const currentProxyPorts = existing ? formatTcpPorts(existing.currentProxyPorts) : "";
+  const keptProxyPorts = existing ? formatTcpPorts(recordedProxyPorts(existing)) : "";
   return (
     <Sheet
       open
@@ -891,6 +999,11 @@ function RuleSheet({
     >
       <form onSubmit={submit} className="firewall-add">
         {error ? <Callout tone="critical">{error}</Callout> : null}
+        {prefill?.withRuleName ? (
+          <p className="firewall-note">
+            <Trans>Planned together with the update to {prefill.withRuleName}.</Trans>
+          </p>
+        ) : null}
         <SelectField
           label={t`Action`}
           value={action}
@@ -942,6 +1055,31 @@ function RuleSheet({
             ...(!port.trim() ? [{ value: "all", label: t`All protocols` }] : []),
           ]}
         />
+        {staleProxyRefresh ? (
+          <p className="firewall-note">
+            {currentProxyPorts ? (
+              <Trans>
+                The control plane and websites on <code>{currentProxyPorts}</code> stay reachable. Saving refreshes the
+                kept-open ports.
+              </Trans>
+            ) : (
+              <Trans>Saving refreshes this rule's kept-open ports: none stay open now.</Trans>
+            )}
+          </p>
+        ) : server.controlServer && addressDeny ? (
+          <p className="firewall-note">
+            {keptProxyPorts ? (
+              <Trans>
+                The control plane and websites on <code>{keptProxyPorts}</code> stay reachable from these addresses.
+              </Trans>
+            ) : (
+              <Trans>
+                On the control server, the control plane and websites on its proxy ports stay reachable from these
+                addresses.
+              </Trans>
+            )}
+          </p>
+        ) : null}
         <TextField
           label={t`From`}
           mono
@@ -952,7 +1090,9 @@ function RuleSheet({
           value={from}
           hint={
             port.trim()
-              ? t`Addresses or ranges, separated by commas. Empty lets anyone in.`
+              ? action === "deny"
+                ? t`Addresses or ranges, separated by commas. Empty denies everyone.`
+                : t`Addresses or ranges, separated by commas. Empty lets anyone in.`
               : t`Addresses or ranges, separated by commas.`
           }
           onChange={(e) => setFrom(e.target.value)}

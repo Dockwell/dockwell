@@ -5,6 +5,8 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code } from "@connectrpc/connect";
 import type { GetServerFirewallResponseSchema } from "@dockwell/api";
 import {
+  ChangeSchema,
+  ChangeState,
   Connection,
   DockwellFirewallRuleSchema,
   FirewallAction,
@@ -13,6 +15,8 @@ import {
   type GetServerFirewallResponse,
   ListenerReach,
   ListenerReachReason,
+  PlanAction,
+  PlanNoteSchema,
   type ProposeChangeRequest,
   Protocol,
   Role,
@@ -1027,7 +1031,7 @@ describe("a server's Firewall tab", () => {
     {
       locale: "zh-CN",
       phone: true,
-      wording: "保持开放的端口已过时：现为 443/tcp，原为 443/tcp, 8443/tcp",
+      wording: "保持开放的端口已过时：目前为 443/tcp，原先为 443/tcp, 8443/tcp",
       action: "更新规则 deny-address",
     },
   ] as const)(
@@ -1181,5 +1185,215 @@ describe("a server's Firewall tab", () => {
     expect(within(panel).getByRole("row", { name: /203\.0\.113\.9/ })).toHaveTextContent(
       "Kept-open ports out of date: 443/tcp now, was 443/tcp, 8443/tcp",
     );
+  });
+
+  it("explains kept-open proxy ports on control-server address denies and branches the From hint by action (F16)", async () => {
+    const user = userEvent.setup();
+    const control = aServer({ id: "srv_1", name: "hz-1", controlServer: true });
+    await renderFirewall(
+      {
+        dockwell: {
+          rules: [
+            {
+              name: "deny-stale",
+              rule: {
+                action: FirewallAction.DENY,
+                protocol: Protocol.UNSPECIFIED,
+                sources: ["198.51.100.23/32"],
+              },
+              exceptedProxyPorts: [443, 8443],
+              exceptedProxyPortsOutOfDate: true,
+              currentProxyPorts: [443],
+            },
+          ],
+        },
+      },
+      control,
+    );
+    const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+    await user.click(within(panel).getByRole("button", { name: "Add a rule" }));
+    const sheet = await screen.findByRole("dialog", { name: "Add a firewall rule" });
+    const actionSelect = within(sheet).getByRole("combobox", { name: "Action" });
+    const portInput = within(sheet).getByRole("textbox", { name: "Port" });
+    const protocolSelect = within(sheet).getByRole("combobox", { name: "Protocol" });
+
+    // Entering a port on Allow shows "Empty lets anyone in.", switching to Deny shows "Empty denies everyone."
+    await user.type(portInput, "8080");
+    expect(sheet).toHaveTextContent("Addresses or ranges, separated by commas. Empty lets anyone in.");
+    await user.selectOptions(actionSelect, "deny");
+    expect(sheet).toHaveTextContent("Addresses or ranges, separated by commas. Empty denies everyone.");
+    expect(sheet).not.toHaveTextContent("Empty lets anyone in.");
+    expect(sheet).not.toHaveTextContent("stay reachable from these addresses");
+
+    // Clearing the port on a control-server TCP/all-protocol Deny explains kept-open proxy ports.
+    await user.clear(portInput);
+    expect(sheet).toHaveTextContent(
+      "On the control server, the control plane and websites on its proxy ports stay reachable from these addresses.",
+    );
+    // UDP-only deny does not keep TCP proxy ports open.
+    await user.selectOptions(protocolSelect, "udp");
+    expect(sheet).not.toHaveTextContent("stay reachable from these addresses");
+    await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+
+    // Editing a stale address deny explains that saving refreshes kept-open ports.
+    await user.click(within(panel).getByRole("button", { name: "Edit the rule deny-stale" }));
+    const editSheet = await screen.findByRole("dialog", { name: "Edit the rule deny-stale" });
+    expect(editSheet).toHaveTextContent(
+      "The control plane and websites on 443/tcp stay reachable. Saving refreshes the kept-open ports.",
+    );
+  });
+
+  it("offers Keep <port> open beside a closing proxy port warning and prefills RuleSheet in the same change", async () => {
+    const user = userEvent.setup();
+    const control = aServer({ id: "srv_1", name: "hz-1", controlServer: true });
+    const proposed: ProposeChangeRequest[] = [];
+    const makeChange = (id: string) =>
+      create(ChangeSchema, {
+        id,
+        summary: "Update kept-open ports for deny-stale on hz-1",
+        state: ChangeState.PLANNED,
+        plan: {
+          fingerprint: "fp_fw_1",
+          resources: [
+            {
+              id: "res_deny",
+              resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-stale" },
+              action: PlanAction.UPDATE,
+            },
+          ],
+          servers: [
+            {
+              serverId: "srv_1",
+              serverName: "hz-1",
+              steps: [
+                {
+                  resourceId: "res_deny",
+                  resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-stale" },
+                  action: PlanAction.UPDATE,
+                },
+              ],
+            },
+          ],
+          notes: [
+            create(PlanNoteSchema, {
+              reason: "firewall_proxy_ports_closed",
+              resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-stale" },
+              names: ["8443/tcp", "9443/tcp"],
+            }),
+          ],
+        },
+      });
+    await renderFirewall(
+      {
+        dockwell: {
+          rules: [
+            {
+              name: "deny-stale",
+              rule: {
+                action: FirewallAction.DENY,
+                protocol: Protocol.UNSPECIFIED,
+                sources: ["198.51.100.23/32", "203.0.113.0/24"],
+              },
+              exceptedProxyPorts: [443, 8443, 9443],
+              exceptedProxyPortsOutOfDate: true,
+              currentProxyPorts: [443],
+            },
+          ],
+        },
+      },
+      control,
+      {
+        changes: {
+          proposeChange: (req) => {
+            proposed.push(req);
+            return { change: makeChange(`chg_${proposed.length}`) };
+          },
+          discardChange: () => ({}),
+          watchChange: quietWatch,
+        },
+      },
+    );
+
+    const panel = await screen.findByRole("region", { name: "Dockwell's rules" });
+    await user.click(within(panel).getByRole("button", { name: "Update the rule deny-stale" }));
+    const planSheet = await screen.findByRole("dialog", { name: "Review plan" });
+    const risk = planSheet.querySelector(".plan-risk");
+    expect(risk).toHaveTextContent("deny-stale no longer keeps 8443/tcp, 9443/tcp open");
+    expect(risk).toHaveTextContent("The blocked addresses can't reach 8443/tcp, 9443/tcp.");
+    expect(risk).not.toHaveTextContent("Add an allow rule");
+    expect(within(planSheet).getByRole("button", { name: "Keep 9443/tcp open" })).toBeVisible();
+
+    await user.click(within(planSheet).getByRole("button", { name: "Keep 8443/tcp open" }));
+    const ruleSheet = await screen.findByRole("dialog", { name: "Add a firewall rule" });
+    expect(ruleSheet).toHaveTextContent("Planned together with the update to deny-stale.");
+    expect(within(ruleSheet).getByRole("combobox", { name: "Action" })).toHaveValue("allow");
+    expect(within(ruleSheet).getByRole("textbox", { name: "Port" })).toHaveValue("8443");
+    expect(within(ruleSheet).getByRole("combobox", { name: "Protocol" })).toHaveValue("tcp");
+    expect(within(ruleSheet).getByRole("textbox", { name: "From" })).toHaveValue("198.51.100.23/32, 203.0.113.0/24");
+
+    await user.click(within(ruleSheet).getByRole("button", { name: "Review plan" }));
+    const combinedPlan = await screen.findByRole("dialog", { name: "Review plan" });
+    await waitFor(() => expect(proposed).toHaveLength(2));
+    expect(proposed[1]?.edits).toHaveLength(2);
+    expect(proposed[1]?.edits[0]?.resource?.name).toBe("deny-stale");
+    expect(proposed[1]?.edits[1]?.resource?.name).toBe("allow-8443");
+    expect(proposed[1]?.edits[1]?.spec?.kind).toEqual({
+      case: "firewallRule",
+      value: expect.objectContaining({
+        action: FirewallAction.ALLOW,
+        protocol: Protocol.TCP,
+        port: 8443,
+        sources: ["198.51.100.23/32", "203.0.113.0/24"],
+      }),
+    });
+    // 8443/tcp is already included in this combined plan, while 9443/tcp still offers its action.
+    expect(within(combinedPlan).queryByRole("button", { name: "Keep 8443/tcp open" })).toBeNull();
+    expect(within(combinedPlan).getByRole("button", { name: "Keep 9443/tcp open" })).toBeVisible();
+  });
+
+  it("opens prefilled RuleSheet as its own plan when arriving with keepPort and keepRule query params", async () => {
+    const user = userEvent.setup();
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_1", name: "hz-1", controlServer: true })), snapshotComplete);
+    const proposed: ProposeChangeRequest[] = [];
+    renderAt("/servers/srv_1/firewall?keepPort=8443%2Ftcp&keepRule=deny-stale", {
+      servers: { watchServers: watch.stream },
+      firewall: {
+        getServerFirewall: () => ({
+          firewall: {
+            time: timestampFromDate(new Date()),
+            dockwell: {
+              rules: [
+                {
+                  name: "deny-stale",
+                  rule: {
+                    action: FirewallAction.DENY,
+                    protocol: Protocol.UNSPECIFIED,
+                    sources: ["203.0.113.40/28"],
+                  },
+                },
+              ],
+            },
+          },
+        }),
+      },
+      changes: {
+        proposeChange: (req) => {
+          proposed.push(req);
+          return { change: webPlanned() };
+        },
+        discardChange: () => ({}),
+        watchChange: quietWatch,
+      },
+    });
+    const ruleSheet = await screen.findByRole("dialog", { name: "Add a firewall rule" });
+    expect(within(ruleSheet).getByRole("combobox", { name: "Action" })).toHaveValue("allow");
+    expect(within(ruleSheet).getByRole("textbox", { name: "Port" })).toHaveValue("8443");
+    expect(within(ruleSheet).getByRole("combobox", { name: "Protocol" })).toHaveValue("tcp");
+    expect(within(ruleSheet).getByRole("textbox", { name: "From" })).toHaveValue("203.0.113.40/28");
+    await user.click(within(ruleSheet).getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(proposed).toHaveLength(1));
+    expect(proposed[0]?.edits).toHaveLength(1);
+    expect(proposed[0]?.edits[0]?.resource?.name).toBe("allow-8443");
   });
 });

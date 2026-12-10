@@ -153,9 +153,9 @@ describe("the plan sheet", () => {
     try {
       sheet = await show();
       await within(sheet).findByText(
-        "blog 运行在 web-1 上，而 shared-db 不在那里，所以它的链接 db 改用 shared-db 的私有名称",
+        "blog 运行在 web-1 上，而 shared-db 不在那里，所以它的连接 db 改用 shared-db 的私有名称",
       );
-      expect(sheet).toHaveTextContent("等私有网络在两端都打通其链接 db 的路径后，blog 才在 web-1 上启动");
+      expect(sheet).toHaveTextContent("等私有网络在两端都打通其连接 db 的路径后，blog 才在 web-1 上启动");
     } finally {
       await activateLocale("en");
     }
@@ -4108,5 +4108,89 @@ describe("the plan sheet, once it runs", () => {
     expect(done).toHaveTextContent("1 已替换");
     await within(done).findByText(/添加端口/);
     await expectAccessible(document.body);
+  });
+
+  it("avoids double periods on firewall_access_order and uses Chinese punctuation for secondary notices (F15, F17)", async () => {
+    const show = async (notes: ReturnType<typeof create<typeof PlanNoteSchema>>[]) => {
+      const planned = webPlanned();
+      if (!planned.plan) throw new Error("webPlanned has no plan");
+      planned.plan.notes = notes;
+      renderSheet(
+        { ...proposeWeb, onKeepProxyPort: vi.fn() },
+        { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } },
+      );
+      return screen.findByRole("dialog", { name: /plan|计划/i });
+    };
+
+    const fwNotes = [
+      create(PlanNoteSchema, {
+        reason: "firewall_proxy_ports_closed",
+        resource: { kind: "firewall.rule", scope: "srv_1", name: "deny-outofdate" },
+        names: ["8443/tcp"],
+      }),
+      create(PlanNoteSchema, {
+        reason: "firewall_access_order",
+        names: ["hz-1"],
+      }),
+    ];
+    let sheet = await show(fwNotes);
+    let callout = sheet.querySelector(".plan-risk");
+    expect(callout).not.toBeNull();
+    expect(callout).toHaveTextContent("The blocked addresses can't reach 8443/tcp.");
+    expect(callout).not.toHaveTextContent("Add an allow rule");
+    expect(within(sheet).getByRole("button", { name: "Keep 8443/tcp open" })).toBeVisible();
+    expect(callout).toHaveTextContent(
+      "Firewall edits on hz-1 that widen access run first to keep the server reachable.",
+    );
+    expect(callout).not.toHaveTextContent("reachable..");
+    cleanup();
+
+    await activateLocale("zh-CN");
+    try {
+      sheet = await show(fwNotes);
+      callout = sheet.querySelector(".plan-risk");
+      expect(callout).toHaveTextContent("被屏蔽的地址将无法访问 8443/tcp。");
+      expect(within(sheet).getByRole("button", { name: "保持 8443/tcp 开放" })).toBeVisible();
+      expect(callout).toHaveTextContent("为确保 hz-1 始终可访问，放宽访问限制的防火墙变更会先执行。");
+      expect(callout).not.toHaveTextContent("。 .");
+      expect(callout).not.toHaveTextContent("。。");
+      cleanup();
+
+      const dbNotes = [
+        create(PlanNoteSchema, {
+          reason: "port_path",
+          names: ["shared-db", "5432", "vps-2", "web", "hz-1"],
+        }),
+        create(PlanNoteSchema, {
+          reason: "port_path_wait",
+          names: ["web", "hz-1", "database"],
+        }),
+        create(PlanNoteSchema, {
+          reason: "port_path_far",
+          names: ["shared-db", "42", "hz-1", "1260"],
+        }),
+        create(PlanNoteSchema, {
+          reason: "clickhouse_link_password",
+        }),
+      ];
+      sheet = await show(dbNotes);
+      callout = sheet.querySelector(".plan-risk");
+      expect(callout).not.toBeNull();
+      // Informational port_path and port_path_wait move out of the warning callout into quiet asides.
+      expect(callout).not.toHaveTextContent("5432 端口");
+      expect(callout).not.toHaveTextContent("打通其连接 database");
+      expect(callout).toHaveTextContent("shared-db 距 hz-1 42 毫秒");
+      expect(callout).toHaveTextContent("一个依次发出 30 次查询的页面会多花超过一秒。");
+      expect(callout).not.toHaveTextContent("会多花 超过一秒");
+      expect(callout).toHaveTextContent(
+        "ClickHouse 在服务器内部以明文传输应用密码。WireGuard 会加密服务器之间传输的密码。",
+      );
+      expect(callout).not.toHaveTextContent("应用密码.");
+      const asides = [...sheet.querySelectorAll(".plan-note")].map((el) => el.textContent ?? "").join("\n");
+      expect(asides).toContain("向 hz-1 上的 web 开放 vps-2 上 shared-db 的 5432 端口");
+      expect(asides).toContain("等私有网络在两端都打通其连接 database 的路径后，web 才在 hz-1 上启动");
+    } finally {
+      await activateLocale("en");
+    }
   });
 });

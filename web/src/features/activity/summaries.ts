@@ -110,6 +110,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
       i18n._(msg`Update ${name} to the newest build of ${image} on its own, in its window`),
   ],
   [
+    /^Update (\S+) to (\S+) on its own, in its window$/,
+    "kw",
+    ([, name = "", image = ""], i18n) => i18n._(msg`Update ${name} to ${image} on its own, in its window`),
+  ],
+  [
     /^Show the values installed apps set that aren't secrets$/,
     "",
     (_, i18n) => i18n._(msg`Show the values installed apps set that aren't secrets`),
@@ -447,9 +452,48 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, name = ""], i18n) => i18n._(msg`Remove the connection ${name}`),
   ],
   [
+    /^Update kept-open ports for ([A-Za-z0-9][\w.-]*) on (\S+)$/,
+    "wk",
+    ([, ruleName = "", name = ""], i18n) => i18n._(msg`Update kept-open ports for ${ruleName} on ${name}`),
+  ],
+  [
+    /^Update ([A-Za-z0-9][\w.-]*) and allow (\d+)\/(tcp|udp) on (\S+)$/,
+    "wwwk",
+    ([, withRule = "", n = "", portProtocol = "", serverName = ""], i18n) =>
+      i18n._(msg`Update ${withRule} and allow ${n}/${portProtocol} on ${serverName}`),
+  ],
+  [
+    /^Update ([A-Za-z0-9][\w.-]*) and allow addresses on (\S+)$/,
+    "wk",
+    ([, withRule = "", serverName = ""], i18n) => i18n._(msg`Update ${withRule} and allow addresses on ${serverName}`),
+  ],
+  [
     /^Remove the rule ([A-Za-z0-9][\w.-]*) from (\S+)$/,
     "wk",
     ([, rule = "", name = ""], i18n) => i18n._(msg`Remove the rule ${rule} from ${name}`),
+  ],
+  [
+    /^Edit the rule ([A-Za-z0-9][\w.-]*) on (\S+)$/,
+    "wk",
+    ([, name = "", serverName = ""], i18n) => i18n._(msg`Edit the rule ${name} on ${serverName}`),
+  ],
+  [
+    /^Deny (\d+)\/(tcp|udp) on (\S+)$/,
+    "wwk",
+    ([, n = "", portProtocol = "", serverName = ""], i18n) => i18n._(msg`Deny ${n}/${portProtocol} on ${serverName}`),
+  ],
+  [
+    /^Allow (\d+)\/(tcp|udp) on (\S+)$/,
+    "wwk",
+    ([, n = "", portProtocol = "", serverName = ""], i18n) => i18n._(msg`Allow ${n}/${portProtocol} on ${serverName}`),
+  ],
+  [/^Deny addresses on (\S+)$/, "k", ([, serverName = ""], i18n) => i18n._(msg`Deny addresses on ${serverName}`)],
+  [/^Allow addresses on (\S+)$/, "k", ([, serverName = ""], i18n) => i18n._(msg`Allow addresses on ${serverName}`)],
+  [/^Deny everything else on (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Deny everything else on ${name}`)],
+  [
+    /^Let in what no rule drops on (\S+)$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Let in what no rule drops on ${name}`),
   ],
   [/^Run (\S+) as a Dockwell app$/, "k", ([, app = ""], i18n) => i18n._(msg`Run ${app} as a Dockwell app`)],
   [
@@ -522,6 +566,12 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Delete the website (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Delete the website ${name}`)],
   [/^Create the project (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Create the project ${name}`)],
   [/^Change what (\S+) serves$/, "d", ([, domain = ""], i18n) => i18n._(msg`Change what ${domain} serves`)],
+  [
+    /^Serve (\S+), (\S+) and more from (.+?) again$/,
+    "ddl",
+    ([, first = "", second = "", servers = ""], i18n) =>
+      i18n._(msg`Serve ${first}, ${second} and more from ${servers} again`),
+  ],
   [
     /^Serve (.+?) from (.+?) again$/,
     "ll",
