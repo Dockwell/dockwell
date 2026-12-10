@@ -377,6 +377,12 @@ type Default struct {
 	Rule *resourcev1.AlertRule
 }
 
+// DatabaseUnreachableFor is how long an app's link to a database on another server
+// fails before the built-in rule "can't reach its database" opens its alert, and
+// before fleet ingress passes over the replica (ADR 0134). The rule's Duration
+// below says the same.
+const DatabaseUnreachableFor = 2 * time.Minute
+
 // Defaults are the rules an install starts with: one for each condition, each
 // sending to every channel, so a new install tells you of what matters as soon as
 // it has somewhere to send.

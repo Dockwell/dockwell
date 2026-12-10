@@ -152,3 +152,18 @@ func TestTheDefaults(t *testing.T) {
 		}
 	}
 }
+
+// Fleet ingress passes over a replica whose database link fails once the
+// built-in rule would open its alert, so the two wait as long (ADR 0134).
+func TestTheDatabaseRuleWaitsAsLongAsFleetIngress(t *testing.T) {
+	for _, d := range Defaults() {
+		if d.Rule.GetCondition() != resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE {
+			continue
+		}
+		if got, err := time.ParseDuration(d.Rule.GetDuration()); err != nil || got != DatabaseUnreachableFor {
+			t.Fatalf("the built-in rule waits %q, and fleet ingress %s", d.Rule.GetDuration(), DatabaseUnreachableFor)
+		}
+		return
+	}
+	t.Fatal("no built-in rule watches for a database link")
+}

@@ -73,6 +73,11 @@ type Inputs struct {
 	// Draining are the replicas leaving, in a rollout or a drain: no new request
 	// goes to them.
 	Draining map[Replica]bool
+	// LinkHeld are the replicas passed over as their link to a database on
+	// another server fails (ADR 0134): no new request goes to them, as to one that
+	// drains, but they're neither fenced nor waited on, and an ingress that would be
+	// left with nothing else to send to sends to them first.
+	LinkHeld map[Replica]bool
 	// Gone are containers that have left, by ID, which a stale report may still
 	// say, and nothing sends to.
 	Gone map[string]bool
@@ -88,6 +93,9 @@ type Inputs struct {
 	Given func(server, environment, name, address string) bool
 	// Legacy allows an exact, checkpointed path to remain in its handoff.
 	Legacy func(ingress string, route *Route, replica, dial, container string) bool
+
+	// holds are what LinkHeld was decided from, for the keeper to keep.
+	holds map[Replica]LinkHold
 }
 
 // Address is one container's address on the private network.
@@ -101,6 +109,9 @@ type Plan struct {
 	Calls   map[string]*agentv1.PutFleetCall
 	Paths   map[string][]*agentv1.MeshIngress
 	Members map[string]Member
+	// Kept are the replicas held for their link that an ingress sends to still, as
+	// it has nothing else to send to (ADR 0134).
+	Kept map[Replica]bool
 }
 
 // meshOn says whether the private network carries traffic from and to a server.
@@ -179,6 +190,8 @@ func Compute(in Inputs) Plan {
 				}
 			}
 			var listed []*agentv1.FleetUpstream
+			// The upstreams held for their link alone, each its replica's (ADR 0134).
+			held := map[*agentv1.FleetUpstream]Replica{}
 			if in.meshOn(at) {
 				for _, s := range r.Replicas {
 					if s == at || !in.meshOn(s) {
@@ -214,12 +227,38 @@ func Compute(in Inputs) Plan {
 							}
 						}
 						if up.GetAddress() != "" || up.GetFleetAddress() != "" {
+							if in.LinkHeld[replica] && !up.GetDraining() {
+								up.Draining, held[up] = true, replica
+							}
 							listed = append(listed, up)
 						}
 					}
 				}
 			}
-			fr.LocalDraining = local && in.Draining[Replica{Server: at, Environment: r.Environment, Service: r.Service}]
+			self := Replica{Server: at, Environment: r.Environment, Service: r.Service}
+			fr.LocalDraining = local && in.Draining[self]
+			selfHeld := local && !fr.LocalDraining && in.LinkHeld[self]
+			fr.LocalDraining = fr.LocalDraining || selfHeld
+			// A replica held for its link is passed over only where this ingress has
+			// another that serves: its own, where it's placed and reported serving, or
+			// one listed of the others. Where it hasn't, those held come back first,
+			// before any that drains, and the plan says it keeps them (ADR 0134).
+			if selfHeld || len(held) > 0 {
+				other := local && !fr.LocalDraining && (!in.meshOn(at) || len(in.Addresses(self)) > 0)
+				for _, f := range listed {
+					other = other || !f.GetDraining()
+				}
+				if !other {
+					if selfHeld {
+						fr.LocalDraining = false
+						keep(&out, self)
+					}
+					for f, replica := range held {
+						f.Draining = false
+						keep(&out, replica)
+					}
+				}
+			}
 			serving := local && !fr.LocalDraining
 			for _, f := range listed {
 				serving = serving || !f.GetDraining()
@@ -253,6 +292,14 @@ func Compute(in Inputs) Plan {
 		}
 	}
 	return out
+}
+
+// keep records a replica held for its link that an ingress sends to still.
+func keep(p *Plan, r Replica) {
+	if p.Kept == nil {
+		p.Kept = map[Replica]bool{}
+	}
+	p.Kept[r] = true
 }
 
 func (in Inputs) endpoint(server string, slot uint32) netip.Addr {

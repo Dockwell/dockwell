@@ -112,6 +112,9 @@ type Keeper struct {
 	Excluded func() map[string]bool
 	// Routes reads the fleet routes; nil reads them from DB with Decoder.
 	Routes func(ctx context.Context) ([]Route, error)
+	// Links reads which replicas' links to a database on another server fail
+	// their checks (ADR 0134); nil is none.
+	Links  Links
 	Logger *slog.Logger
 	Now    func() time.Time
 	// LingerFile keeps the paths that linger across a control-plane restart, so
@@ -132,10 +135,12 @@ type Keeper struct {
 	// mu guards what follows. Nothing outside the keeper is called while it's
 	// held, the mesh, agents, health and the disk included: they may ask the
 	// keeper under their own locks (N25).
-	mu       sync.Mutex
-	plan     Plan
-	routes   []Route
-	sent     map[string]*agentv1.PutFleetCall
+	mu     sync.Mutex
+	plan   Plan
+	routes []Route
+	sent   map[string]*agentv1.PutFleetCall
+	// holds are the replicas held for their links as last read (ADR 0134).
+	holds    map[Replica]LinkHold
 	draining map[Replica]int
 	fencing  map[Replica]bool
 	gone     map[string]time.Time // container ID → when it left
@@ -479,7 +484,7 @@ func mergePlans(now, was Plan, settled map[string]bool) Plan {
 		}
 	}
 	keep := func(u *agentv1.FleetUpstream) bool { return !settled[u.GetServerId()] }
-	out := Plan{Calls: map[string]*agentv1.PutFleetCall{}, Paths: map[string][]*agentv1.MeshIngress{}, Members: now.Members}
+	out := Plan{Calls: map[string]*agentv1.PutFleetCall{}, Paths: map[string][]*agentv1.MeshIngress{}, Members: now.Members, Kept: now.Kept}
 	for s, c := range now.Calls {
 		out.Calls[s] = proto.CloneOf(c)
 	}
@@ -783,6 +788,7 @@ func (k *Keeper) Refresh(ctx context.Context) error {
 	k.mu.Lock()
 	pathsChanged := !samePaths(k.plan.Paths, plan.Paths)
 	k.plan, k.routes, k.read = plan, in.Routes, true
+	k.holds = keptHolds(in.holds, plan.Kept)
 	k.mu.Unlock()
 	k.savePlan(plan)
 	if pathsChanged && k.Mesh != nil {
@@ -973,8 +979,46 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 	if k.DB != nil {
 		in.Legacy = k.legacyHandoff(ctx, previous)
 	}
+	if k.Links != nil {
+		in.holds = HoldsFor(routes, k.Links(), now)
+		in.LinkHeld = passOver(in.holds)
+	}
 	in.Routes = routes
 	return in, nil
+}
+
+// LinkHolds are the replicas held for their links as the keeper last read the
+// fleet, and whether ingress passes over each (ADR 0134).
+func (k *Keeper) LinkHolds() map[Replica]LinkHold {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return maps.Clone(k.holds)
+}
+
+// LinkHoldsNow decides again, from what each link's check says now and the routes
+// as last read, which replicas ingress holds for their links: what the next read
+// does, for an alert that opens at the same moment.
+func (k *Keeper) LinkHoldsNow() map[Replica]LinkHold {
+	if k.Links == nil {
+		return nil
+	}
+	failing := k.Links()
+	k.mu.Lock()
+	routes, kept := slices.Clone(k.routes), maps.Clone(k.plan.Kept)
+	k.mu.Unlock()
+	return keptHolds(HoldsFor(routes, failing, k.now()), kept)
+}
+
+// keptHolds are holds, with each replica an ingress keeps sending to, as it has
+// nothing else, said kept.
+func keptHolds(holds map[Replica]LinkHold, kept map[Replica]bool) map[Replica]LinkHold {
+	for r, h := range holds {
+		if kept[r] {
+			h.PassedOver = false
+			holds[r] = h
+		}
+	}
+	return holds
 }
 
 // Keep the last direct attachment through missing reports. An explicit
@@ -1477,11 +1521,28 @@ func (k *Keeper) checkDrainCoverage(ctx context.Context, replica Replica) error 
 				return server != replica.Server && u.GetEnvironment() == route.Environment && u.GetName() == route.Name &&
 					u.GetHealthy() && u.GetFleetAddressReady() && !u.GetDraining()
 			}) {
+				if held := k.heldOthers(replica); held != "" {
+					return fmt.Errorf("the fleet route %s has no verified alternate replica on ingress %s, as %s's other replicas can't reach %s. Fix their link to it and retry the change", route.Name, ingress, replica.Service, held)
+				}
 				return fmt.Errorf("the fleet route %s has no verified alternate replica on ingress %s. Bring up a healthy replica that this ingress can reach and retry the change", route.Name, ingress)
 			}
 		}
 	}
 	return nil
+}
+
+// heldOthers names the database that the service's other replicas, passed over
+// for their link, can't reach, or "" where none is held (ADR 0134).
+func (k *Keeper) heldOthers(replica Replica) string {
+	holds := k.LinkHolds()
+	var names []string
+	for r, h := range holds {
+		if r.Server != replica.Server && r.Environment == replica.Environment && r.Service == replica.Service && h.PassedOver && !slices.Contains(names, h.Database) {
+			names = append(names, h.Database)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, " and ")
 }
 
 // RollbackDrainFor is a rollback's bound on a drain: it puts back what ran, so it
