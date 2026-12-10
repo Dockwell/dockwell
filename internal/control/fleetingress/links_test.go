@@ -3,9 +3,12 @@
 package fleetingress
 
 import (
+	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -229,6 +232,8 @@ func TestAChangeGoesAheadWhileTheOtherReplicasAreHeld(t *testing.T) {
 	for _, a := range agents.agents {
 		a.answers = map[string]bool{"srv_1": true, "srv_2": true}
 	}
+	// Every server reaches every other through the private network.
+	k.Reaches = func(string, string) bool { return true }
 	k.Links = func() []LinkFailure { return []LinkFailure{failing("srv_2", time.Hour)} }
 	k.Now = func() time.Time { return linkNow }
 	if err := k.Refresh(t.Context()); err != nil {
@@ -413,5 +418,176 @@ func TestACutListStillKeepsAHeldReplica(t *testing.T) {
 	}
 	if p, _ := k.Plan(); !p.Kept[replicaAt("srv_2")] {
 		t.Fatalf("kept %v", p.Kept)
+	}
+}
+
+// web-2's replica is held because the path between web-1 and web-2 broke, so
+// web-1's ingress reaches no other replica: a change that drains web-1's replica
+// would leave web-1's ingress only web-2's, which it can't reach, so it's refused
+// with the path to fix (the check's C1). Where web-1 reaches web-2, it goes ahead.
+func TestADrainLeavesNoIngressOnlyAHeldReplicaItCantReach(t *testing.T) {
+	k, agents, _ := newKeeper(t)
+	// web-1's and web-2's proxies find only their own replicas; web-3's both.
+	agents.agents["srv_1"].answers = map[string]bool{"srv_1": true}
+	agents.agents["srv_2"].answers = map[string]bool{"srv_2": true}
+	agents.agents["srv_3"].answers = map[string]bool{"srv_1": true, "srv_2": true}
+	k.Links = func() []LinkFailure { return []LinkFailure{failing("srv_2", time.Hour)} }
+	k.Now = func() time.Time { return linkNow }
+	reach := map[[2]string]bool{{"srv_3", "srv_1"}: true, {"srv_3", "srv_2"}: true, {"srv_1", "srv_3"}: true, {"srv_2", "srv_3"}: true}
+	k.Reaches = func(from, to string) bool { return reach[[2]string{from, to}] }
+	for range 2 {
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, held := k.LinkHolds()[replicaAt("srv_2")]; !held {
+		t.Fatalf("web-2's replica isn't held: %v", k.LinkHolds())
+	}
+	const refused = "web-1's ingress reaches no other replica of web: web-2's is held out for its link, and web-1 has no working path to web-2. " +
+		"Draining web's replica on web-1 would leave web-1's ingress nothing it can reach. Fix the private network between web-1 and web-2, and retry the change"
+	if err := k.checkDrainCoverage(t.Context(), replicaAt("srv_1")); err == nil || err.Error() != refused {
+		t.Fatalf("draining web-1's replica while web-1 can't reach web-2's: %v", err)
+	}
+	// Nothing says whether web-1 reaches web-2: it doesn't.
+	k.Reaches = nil
+	if err := k.checkDrainCoverage(t.Context(), replicaAt("srv_1")); err == nil || err.Error() != refused {
+		t.Fatalf("draining web-1's replica with nothing to say web-1 reaches web-2: %v", err)
+	}
+	// Once web-1's agent finds web-2 again, web-2's stands in at every ingress.
+	reach[[2]string{"srv_1", "srv_2"}] = true
+	k.Reaches = func(from, to string) bool { return reach[[2]string{from, to}] }
+	if err := k.checkDrainCoverage(t.Context(), replicaAt("srv_1")); err != nil {
+		t.Fatalf("draining web-1's replica once web-1 reaches web-2: %v", err)
+	}
+}
+
+// The keeper asks each ingress what its proxy finds answering, and matches each
+// answer to its route and server: web-1's ingress finds no other replica, so it
+// keeps its own, held one, while web-2's and web-3's pass it over (the check's
+// C2).
+func TestTheKeeperAsksEachIngressWhatItReaches(t *testing.T) {
+	k, agents, _ := newKeeper(t)
+	agents.agents["srv_1"].answers = map[string]bool{"srv_1": true}
+	agents.agents["srv_2"].answers = map[string]bool{"srv_1": true, "srv_2": true}
+	agents.agents["srv_3"].answers = map[string]bool{"srv_2": true}
+	k.Links = func() []LinkFailure { return []LinkFailure{failing("srv_1", time.Hour)} }
+	k.Now = func() time.Time { return linkNow }
+	// The first gives each ingress its list, which the second's statuses answer for.
+	for range 2 {
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _ := k.Plan()
+	if r := p.Calls["srv_1"].GetRoutes()[0]; r.GetLocalDraining() || !p.Kept[replicaAt("srv_1")] {
+		t.Fatalf("web-1, which reaches no other replica, passes over its own %t, kept %v", r.GetLocalDraining(), p.Kept)
+	}
+	for _, s := range []string{"srv_2", "srv_3"} {
+		for _, u := range upstreams(p, s) {
+			if u.GetServerId() == "srv_1" && !u.GetDraining() {
+				t.Errorf("%s doesn't pass over web-1's held replica", s)
+			}
+		}
+	}
+	if h := k.LinkHolds()[replicaAt("srv_1")]; h.PassedOver || !h.KeptAlone {
+		t.Fatalf("the keeper says of web-1's replica %+v", h)
+	}
+}
+
+// gatedAgents are ingresses whose statuses each say nothing until all of them
+// have been asked, so a keeper that asks one after another hears from none in
+// time. failing ones say nothing at all.
+type gatedAgents struct {
+	mu      sync.Mutex
+	asked   int
+	all     chan struct{}
+	failing map[string]bool
+	// answers are the servers each ingress finds answering.
+	answers map[string][]string
+}
+
+func (g *gatedAgents) round() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.asked, g.all = 0, make(chan struct{})
+}
+
+func (g *gatedAgents) Connected() []string { return []string{"srv_1", "srv_2", "srv_3"} }
+
+func (g *gatedAgents) Balancer(server string) (Balancer, bool) {
+	return gatedAgent{g: g, ingress: server}, true
+}
+
+type gatedAgent struct {
+	g       *gatedAgents
+	ingress string
+}
+
+func (gatedAgent) BalancesFleet() bool { return true }
+
+func (gatedAgent) PutFleet(_ context.Context, call *agentv1.PutFleetCall) (uint64, error) {
+	return call.GetGeneration(), nil
+}
+
+func (a gatedAgent) FleetStatus(ctx context.Context) (*agentv1.FleetStatusResult, error) {
+	g := a.g
+	g.mu.Lock()
+	g.asked++
+	if g.asked == 3 {
+		close(g.all)
+	}
+	all, fail, answers := g.all, g.failing[a.ingress], g.answers[a.ingress]
+	g.mu.Unlock()
+	select {
+	case <-all:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if fail {
+		return nil, errors.New("the agent is busy")
+	}
+	out := &agentv1.FleetStatusResult{}
+	for _, s := range answers {
+		out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{Environment: "env_a", Name: "www", ServerId: s, Healthy: true})
+	}
+	return out, nil
+}
+
+// The keeper asks every ingress at once, and one that doesn't answer in time
+// keeps what it said last for a while rather than flip its list (the check's C3).
+func TestTheKeeperAsksTheIngressesAtOnceAndKeepsALateAnswerAWhile(t *testing.T) {
+	k, _, _ := newKeeper(t)
+	agents := &gatedAgents{failing: map[string]bool{}, answers: map[string][]string{"srv_1": {"srv_2"}, "srv_3": {"srv_2"}}}
+	k.Agents = agents
+	now := linkNow
+	k.Links = func() []LinkFailure { return []LinkFailure{failing("srv_1", time.Hour)} }
+	k.Now = func() time.Time { return now }
+	passedOver := func() bool {
+		t.Helper()
+		agents.round()
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := k.Plan()
+		return p.Calls["srv_1"].GetRoutes()[0].GetLocalDraining()
+	}
+	// Each status answers only once every ingress is asked: asked one after
+	// another, none would in time.
+	if !passedOver() {
+		t.Fatal("web-1, which finds web-2 answering, keeps its held replica")
+	}
+	// web-1's next read says nothing: its last answer stands.
+	agents.mu.Lock()
+	agents.failing["srv_1"] = true
+	agents.mu.Unlock()
+	now = now.Add(answerKeep)
+	if !passedOver() {
+		t.Fatal("one missed read flips web-1's list")
+	}
+	// Past answerKeep since it last said, web-1 has none answering, so it keeps
+	// its own.
+	now = now.Add(time.Second)
+	if passedOver() {
+		t.Fatal("web-1 still passes over its held replica long after it last said what it reaches")
 	}
 }

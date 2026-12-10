@@ -363,6 +363,21 @@ func (m *Manager) RTT(from, to string) (uint32, bool) {
 	return rtt, ok
 }
 
+// Reaches says whether from's agent, while it's connected, last found to
+// answering through the private network, by its own echo of it. Only from's
+// own echo counts, as a path can fail one way. Fleet ingress counts a replica
+// held for its link as a drain's alternate at an ingress only where this says
+// the ingress's server reaches it (ADR 0134).
+func (m *Manager) Reaches(from, to string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.streams[from] == nil || m.removed[from] {
+		return false
+	}
+	_, ok := m.rtts[from][to]
+	return ok
+}
+
 // Reach is how one of a link's app servers reaches its database now.
 type Reach struct {
 	Link                   linkpaths.Link

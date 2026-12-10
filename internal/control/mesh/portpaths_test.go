@@ -372,3 +372,44 @@ func TestAPostgreSQLLinkWithinAnEnvironmentIsChecked(t *testing.T) {
 		t.Fatalf("its reach: %+v", reach)
 	}
 }
+
+func TestAServerReachesAnotherOnlyByItsOwnEcho(t *testing.T) {
+	m := &Manager{streams: map[string]*stream{"web": {}, "vps": {}}, removed: map[string]bool{}}
+	echo := func(server, peer string, passed bool) {
+		t.Helper()
+		row := &agentv1.MeshHandshake{ServerId: peer, ProbePassed: passed}
+		if passed {
+			row.RttMicros = 900
+		}
+		m.mu.Lock()
+		m.rememberRTT(server, &agentv1.MeshReport{Peers: []*agentv1.MeshHandshake{row}})
+		m.mu.Unlock()
+	}
+	if m.Reaches("web", "vps") {
+		t.Fatal("web reaches vps before any echo")
+	}
+	echo("vps", "web", true)
+	if m.Reaches("web", "vps") {
+		t.Fatal("web reaches vps by vps's echo of web")
+	}
+	echo("web", "vps", true)
+	if !m.Reaches("web", "vps") {
+		t.Fatal("web doesn't reach vps after its echo passed")
+	}
+	// A report with no echo says nothing; one that fails takes it back.
+	m.mu.Lock()
+	m.rememberRTT("web", &agentv1.MeshReport{})
+	m.mu.Unlock()
+	if !m.Reaches("web", "vps") {
+		t.Fatal("a report with no echo took web's reach back")
+	}
+	echo("web", "vps", false)
+	if m.Reaches("web", "vps") {
+		t.Fatal("web still reaches vps after its echo failed")
+	}
+	echo("web", "vps", true)
+	m.removed["web"] = true
+	if m.Reaches("web", "vps") {
+		t.Fatal("a removed server reaches vps")
+	}
+}
