@@ -273,6 +273,10 @@ type Manager struct {
 	// Holders finds what holds a port. Nil means NewHolders' default, on this
 	// server's /proc and the Docker Engine.
 	Holders *Holders
+	// ListenFilter reports whether a socket at addr on port conflicts with the
+	// proxy's listeners. Nil means every address conflicts (the wildcard bind).
+	// Set only for test-only listen overrides.
+	ListenFilter func(Port, netip.Addr) bool
 	// DNS reads what a domain points at, and what this server's addresses
 	// are. Nil means this server's resolver and interfaces.
 	DNS *DNS
@@ -962,7 +966,15 @@ func (m *Manager) checkPorts(ctx context.Context, have []Route, want []Port, goi
 // othersOn says what holds these of the proxy's ports, but for the panel when it
 // gives them up as the proxy starts, and the proxy itself.
 func (m *Manager) othersOn(ctx context.Context, ports []Port) ([]Holder, error) {
-	held, err := m.holders().Of(ctx, ports)
+	var (
+		held []Holder
+		err  error
+	)
+	if m.ListenFilter != nil {
+		held, err = m.holders().OfFiltered(ctx, ports, m.ListenFilter)
+	} else {
+		held, err = m.holders().Of(ctx, ports)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -971,17 +983,31 @@ func (m *Manager) othersOn(ctx context.Context, ports []Port) ([]Holder, error) 
 	}), nil
 }
 
+// holderDesc formats a holder with its bound addresses so operators see both
+// who owns the socket and which address family or IP is bound.
+func holderDesc(h Holder) string {
+	addrs := h.AddrWords()
+	if addrs == "" {
+		return h.Words
+	}
+	if strings.Contains(h.Words, ",") {
+		return h.Words + ", on " + addrs
+	}
+	return h.Words + " on " + addrs
+}
+
 // holdersWords says who holds what, as the start of a sentence.
 func holdersWords(held []Holder) string {
 	parts := make([]string, 0, len(held))
 	for i, h := range held {
+		desc := holderDesc(h)
 		switch {
-		case i > 0 && h.Words == held[i-1].Words:
+		case i > 0 && desc == holderDesc(held[i-1]):
 			parts = append(parts, "port "+h.Port.Words()+" by the same")
 		case i == 0:
-			parts = append(parts, "Port "+h.Port.Words()+" is held by "+h.Words)
+			parts = append(parts, "Port "+h.Port.Words()+" is held by "+desc)
 		default:
-			parts = append(parts, "port "+h.Port.Words()+" by "+h.Words)
+			parts = append(parts, "port "+h.Port.Words()+" by "+desc)
 		}
 	}
 	return strings.Join(parts, ", and ")
@@ -1023,19 +1049,56 @@ func holderNames(held []Holder) []string {
 	return out
 }
 
+// protoPortHolders turns resolved holders into structured protobuf entries,
+// keeping each bound address paired with its owner identity.
+func protoPortHolders(held []Holder) []*dockwellv1.IngressPortHolder {
+	if len(held) == 0 {
+		return nil
+	}
+	out := make([]*dockwellv1.IngressPortHolder, 0, len(held))
+	for _, h := range held {
+		var portNum uint32
+		if h.Port.Number > 0 && h.Port.Number <= 65535 {
+			portNum = uint32(h.Port.Number)
+		}
+		if len(h.Addresses) == 0 {
+			out = append(out, &dockwellv1.IngressPortHolder{
+				Port:      portNum,
+				Udp:       h.Port.UDP,
+				Process:   h.Process,
+				Container: h.Container,
+				Unknown:   h.Unknown,
+			})
+			continue
+		}
+		for _, addr := range h.Addresses {
+			out = append(out, &dockwellv1.IngressPortHolder{
+				Port:      portNum,
+				Udp:       h.Port.UDP,
+				Address:   addr.String(),
+				Process:   h.Process,
+				Container: h.Container,
+				Unknown:   h.Unknown,
+			})
+		}
+	}
+	return out
+}
+
 // portsHeldNow says what holds the ports of a server that has routes, what that
 // costs, and how to keep it from happening again, as what comes back after a
 // reboot is the likely reason.
 func portsHeldNow(held []Holder, proxy, panelDomain string) error {
 	parts := make([]string, 0, len(held))
 	for i, h := range held {
+		desc := holderDesc(h)
 		switch {
-		case i > 0 && h.Words == held[i-1].Words:
+		case i > 0 && desc == holderDesc(held[i-1]):
 			parts = append(parts, "port "+h.Port.Words()+" by the same")
 		case i == 0:
-			parts = append(parts, "port "+h.Port.Words()+" is held by "+h.Words)
+			parts = append(parts, "port "+h.Port.Words()+" is held by "+desc)
 		default:
-			parts = append(parts, "port "+h.Port.Words()+" by "+h.Words)
+			parts = append(parts, "port "+h.Port.Words()+" by "+desc)
 		}
 	}
 	down := "this server's routes don't answer"
@@ -1392,21 +1455,56 @@ func (m *Manager) leaveAsItWas(ctx context.Context) {
 	}
 }
 
+// isBindFailure reports whether a proxy start or reload error could be caused
+// by another process holding a port. Unrelated failures such as Docker errors,
+// config damage, admin API refusals, or timeouts must not be blamed on a port.
+func isBindFailure(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || docker.IsUnavailable(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "address already in use") || strings.Contains(msg, "eaddrinuse") {
+		return true
+	}
+	var f *resource.Failure
+	if errors.As(err, &f) {
+		return f.Reason == resource.ReasonIngressStart && strings.Contains(msg, "it exited")
+	}
+	return strings.Contains(msg, "caddy didn't start")
+}
+
 // named says who holds the ports a proxy wanted, when it couldn't start: they can
 // be taken between the check and the start, and a port taken is refused by name,
 // whenever it is found out. What the proxy itself said goes with it, as the ports
 // may not be why, and one it didn't want says nothing of why.
 func (m *Manager) named(ctx context.Context, want []Port, startErr error) error {
-	held, err := m.holders().Of(context.WithoutCancel(ctx), want)
+	_, err := m.namedWithHolders(ctx, want, startErr)
+	return err
+}
+
+func (m *Manager) namedWithHolders(ctx context.Context, want []Port, startErr error) ([]Holder, error) {
+	if !isBindFailure(startErr) {
+		return nil, startErr
+	}
+	var (
+		held []Holder
+		err  error
+	)
+	bg := context.WithoutCancel(ctx)
+	if m.ListenFilter != nil {
+		held, err = m.holders().OfFiltered(bg, want, m.ListenFilter)
+	} else {
+		held, err = m.holders().Of(bg, want)
+	}
 	if err != nil {
-		return startErr
+		return nil, startErr
 	}
 	held = slices.DeleteFunc(held, func(h Holder) bool { return h.Self || h.Container == ContainerName })
 	if len(held) == 0 {
-		return startErr
+		return nil, startErr
 	}
 	taken := portsTaken(held, m.Proxy.Name())
-	return &resource.Failure{
+	return held, &resource.Failure{
 		Reason: resource.ReasonIngressPorts,
 		Plain:  taken.Error(),
 		Err:    fmt.Errorf("%w. %s said: %w", taken, m.Proxy.Name(), startErr),
@@ -1611,13 +1709,27 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 		}
 		if len(held) > 0 {
 			err := portsHeldNow(held, m.Proxy.Name(), m.panelDomain())
-			m.report(&problem{kind: dockwellv1.IngressProblem_INGRESS_PROBLEM_PORTS_TAKEN, message: err.Error(), holders: holderNames(held)})
+			m.report(&problem{
+				kind:        dockwellv1.IngressProblem_INGRESS_PROBLEM_PORTS_TAKEN,
+				message:     err.Error(),
+				holders:     holderNames(held),
+				portHolders: protoPortHolders(held),
+			})
 			return errors.Join(err, networkErr)
 		}
 		m.logger().InfoContext(ctx, "starting the ingress, which wasn't running", slog.String("proxy", m.Proxy.Name()))
 		if err := m.Proxy.Start(ctx, m.panelSite(ctx), m.plainOnly(want)); err != nil {
-			err = m.named(ctx, want, err)
-			m.report(&problem{kind: dockwellv1.IngressProblem_INGRESS_PROBLEM_NOT_RUNNING, message: err.Error()})
+			held, err := m.namedWithHolders(ctx, want, err)
+			if len(held) > 0 {
+				m.report(&problem{
+					kind:        dockwellv1.IngressProblem_INGRESS_PROBLEM_PORTS_TAKEN,
+					message:     err.Error(),
+					holders:     holderNames(held),
+					portHolders: protoPortHolders(held),
+				})
+			} else {
+				m.report(&problem{kind: dockwellv1.IngressProblem_INGRESS_PROBLEM_NOT_RUNNING, message: err.Error()})
+			}
 			return errors.Join(err, networkErr)
 		}
 	}
@@ -1650,7 +1762,16 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 		return errors.Join(err, networkErr)
 	}
 	if networkErr != nil {
-		m.report(&problem{kind: dockwellv1.IngressProblem_INGRESS_PROBLEM_SUBNET_TAKEN, message: networkErr.Error()})
+		var conflict *subnetConflictError
+		var netName string
+		if errors.As(networkErr, &conflict) {
+			netName = conflict.network
+		}
+		m.report(&problem{
+			kind:               dockwellv1.IngressProblem_INGRESS_PROBLEM_SUBNET_TAKEN,
+			message:            networkErr.Error(),
+			conflictingNetwork: netName,
+		})
 		// With nothing left that dials a container, the network is no reason for
 		// what's left to stay closed, whatever closed it while something did.
 		if !dialsContainers(routes) {

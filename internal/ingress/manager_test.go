@@ -2660,3 +2660,77 @@ func TestAStopFirstRolloutLeavesTheOldPortBehind(t *testing.T) {
 		t.Errorf("www dials %v, want the new port alone", got)
 	}
 }
+
+// isBindFailure limits port-clash diagnosis to bind and startup-exit errors so
+// unrelated Docker, config, timeout, or admin refusal failures are never blamed
+// on a port holder (M1).
+func TestBindFailureClassification(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"nil":            {err: nil, want: false},
+		"canceled":       {err: context.Canceled, want: false},
+		"deadline":       {err: context.DeadlineExceeded, want: false},
+		"docker run err": {err: resource.PlainlyBecause(resource.ReasonIngressStart, "caddy couldn't start", errors.New("caddy couldn't start: mount failed")), want: false},
+		"admin refused":  {err: resource.PlainlyBecause(resource.ReasonIngressRefused, "refused", errors.New("refused")), want: false},
+		"admin timeout":  {err: resource.PlainlyBecause(resource.ReasonIngressTimeout, "timeout", errors.New("timeout")), want: false},
+		"config corrupt": {err: resource.PlainlyBecause(resource.ReasonIngressConfig, "missing server", errors.New("missing server")), want: false},
+		"image pull":     {err: errors.New("pull access denied"), want: false},
+		"caddy exited":   {err: resource.PlainlyBecause(resource.ReasonIngressStart, "caddy didn't start: it exited", errors.New("caddy didn't start: it exited")), want: true},
+		"eaddrinuse":     {err: errors.New("loading new config: listen tcp :443: bind: address already in use"), want: true},
+	} {
+		if got := isBindFailure(tc.err); got != tc.want {
+			t.Errorf("%s: isBindFailure = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// Active reconciles do not scan /proc for port holders (M4); stopped reconciles
+// publish structured PortHolders, ConflictingNetwork, and HasLog accurately (M6).
+func TestReconcileSkipsActivePortScansAndPublishesStructuredProblems(t *testing.T) {
+	s := newSetup(t)
+	s.apply(t, "www", spec("www.example.com", "", "web", 8080))
+
+	// When Caddy is already running, Reconcile must not read /proc at all.
+	s.Holders = &Holders{Client: s.Client, Proc: filepath.Join(t.TempDir(), "unreadable-proc")}
+	if err := os.WriteFile(s.Holders.Proc, nil, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reconcile(t.Context()); err != nil {
+		t.Fatalf("active Reconcile scanned /proc unexpectedly: %v", err)
+	}
+
+	// Stopped with container not yet created (Exists: false) and a port holder:
+	// HasLog must be false and PortHolders must carry structured address+owner.
+	p := newProc(t)
+	p.listenAddr("tcp", netip.MustParseAddr("127.0.0.2"), 443, "0A", "77")
+	p.process(300, "outbound-proxy", "0::/system.slice/outbound-proxy.service", "77")
+	s.Holders = holdersOn(t, s.engine, p)
+	s.proxy.status = Status{Exists: false, Running: false}
+	if err := s.Reconcile(t.Context()); err == nil {
+		t.Fatal("Reconcile succeeded with port 443 held")
+	}
+	s.publishIngress(t.Context())
+	st := s.Ingress()
+	if st == nil || st.GetProblem() != dockwellv1.IngressProblem_INGRESS_PROBLEM_PORTS_TAKEN {
+		t.Fatalf("Ingress = %+v, want PORTS_TAKEN", st)
+	}
+	if st.GetHasLog() {
+		t.Errorf("HasLog = true when Caddy container never existed, want false")
+	}
+	if len(st.GetPortHolders()) != 1 {
+		t.Fatalf("PortHolders = %+v, want 1", st.GetPortHolders())
+	}
+	ph := st.GetPortHolders()[0]
+	if ph.GetPort() != 443 || ph.GetUdp() || ph.GetAddress() != "127.0.0.2" || ph.GetProcess() != "outbound-proxy" {
+		t.Errorf("PortHolder = %+v, want tcp/443 on 127.0.0.2 by outbound-proxy", ph)
+	}
+
+	// When Caddy exists (Exists: true), HasLog is true even if stopped.
+	s.proxy.status = Status{Exists: true, Running: false}
+	s.publishIngress(t.Context())
+	if st := s.Ingress(); st == nil || !st.GetHasLog() {
+		t.Errorf("HasLog = %v when Caddy container exists, want true", st.GetHasLog())
+	}
+}

@@ -27975,8 +27975,53 @@ msgstr "已使用 {memShare}"
 msgid "{rx} in · {tx} out"
 msgstr "接收 {rx} · 发送 {tx}"
 
+msgid "Another Docker network conflicts with Dockwell's ingress network, so this server's routes answer 503 until it is removed."
+msgstr "另一个 Docker 网络与 Dockwell 的入口网络冲突，在移除前此服务器的路由均会返回 503。"
+
+msgid "Another Docker network uses the ingress subnet"
+msgstr "另一个 Docker 网络占用了入口子网"
+
+msgid "Another process holds ports 80 or 443, so Caddy can't start and this server's routes don't answer."
+msgstr "其他进程占用了 80 或 443 端口，Caddy 无法启动，此服务器的路由无法响应。"
+
+msgid "Another process holds this server's public ports"
+msgstr "其他进程占用了此服务器的公网端口"
+
+msgid "Another process holds {portList}, so Caddy can't start and this server's routes don't answer."
+msgstr "其他进程占用了 {portList} 端口，Caddy 无法启动，此服务器的路由无法响应。"
+
 msgid "Caddy isn't running on this server"
 msgstr "此服务器上的 Caddy 未运行"
+
+msgid "Show networks"
+msgstr "查看网络"
+
+msgid "Show open ports"
+msgstr "查看已开放端口"
+
+msgid "Technical details"
+msgstr "技术详情"
+
+msgid "The network {network} conflicts with Dockwell's ingress network, so this server's routes answer 503 until it is removed."
+msgstr "网络 {network} 与 Dockwell 的入口网络冲突，在移除前此服务器的路由均会返回 503。"
+
+msgid "another process"
+msgstr "其他进程"
+
+msgid "unknown process"
+msgstr "未知进程"
+
+msgid "{legacyHolders} hold this server's public ports, so Caddy can't start and this server's routes don't answer."
+msgstr "{legacyHolders} 占用了此服务器的公网端口，Caddy 无法启动，此服务器的路由无法响应。"
+
+msgid "{legacyHolder} holds this server's public ports, so Caddy can't start and this server's routes don't answer."
+msgstr "{legacyHolder} 占用了此服务器的公网端口，Caddy 无法启动，此服务器的路由无法响应。"
+
+msgid "{ownerList} hold {portList}, so Caddy can't start and this server's routes don't answer."
+msgstr "{ownerList} 占用了 {portList} 端口，Caddy 无法启动，此服务器的路由无法响应。"
+
+msgid "{singleOwner} holds {portList}, so Caddy can't start and this server's routes don't answer."
+msgstr "{singleOwner} 占用了 {portList} 端口，Caddy 无法启动，此服务器的路由无法响应。"
 
 msgid "Can't read Docker"
 msgstr "无法读取 Docker"

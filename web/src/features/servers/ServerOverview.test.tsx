@@ -12,6 +12,7 @@ import {
   DiskSchema,
   DiskUsageSchema,
   HealthState,
+  IngressPortHolderSchema,
   IngressProblem,
   IngressStatusSchema,
   NetworkShape,
@@ -950,5 +951,148 @@ describe("ServerOverview", () => {
     expect(panel("网络")).toHaveTextContent("公网 IPv449.12.33.7");
     expect(panel("代理")).toHaveTextContent("已连接 3 小时");
     expect(panel("代理")).toHaveTextContent("最后心跳2 秒前");
+  });
+
+  it("renders structured port-clash facts, hides Caddy log when hasLog is false, and opens Connections view", async () => {
+    const user = userEvent.setup();
+    const { container } = await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.PORTS_TAKEN,
+          hasLog: false,
+          message:
+            "port 443 is held by outbound-proxy on 127.0.0.2, so Caddy can't start. Stop it, and keep it from starting again.",
+          portHolders: [
+            create(IngressPortHolderSchema, {
+              port: 443,
+              udp: false,
+              address: "127.0.0.2",
+              process: "outbound-proxy",
+            }),
+            create(IngressPortHolderSchema, {
+              port: 443,
+              udp: true,
+              address: "127.0.0.2",
+              unknown: true,
+            }),
+          ],
+        }),
+      }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Another process holds this server's public ports");
+    expect(alert).toHaveTextContent("outbound-proxy and another process hold 443 and 443/UDP");
+    // Technical command/raw agent text sits inside the collapsed disclosure, not the main body.
+    expect(within(alert).queryByRole("button", { name: "Show Caddy's log" })).toBeNull();
+    const openPorts = within(alert).getByRole("link", { name: "Show open ports" });
+    expect(openPorts).toHaveAttribute("href", "/servers/srv_1/processes?view=connections");
+
+    const summary = within(alert).getByText("Technical details");
+    await user.click(summary);
+    expect(within(alert).getByText("443/TCP · 127.0.0.2")).toBeVisible();
+    expect(within(alert).getByText("443/UDP · 127.0.0.2")).toBeVisible();
+    expect(within(alert).getByText("unknown process")).toBeVisible();
+
+    await expectAccessible(container);
+  });
+
+  it("shows Caddy's log on PORTS_TAKEN when hasLog is true and falls back to message for older agents", async () => {
+    const { unmount } = await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.PORTS_TAKEN,
+          hasLog: true,
+          portHolders: [
+            create(IngressPortHolderSchema, {
+              port: 80,
+              address: "0.0.0.0",
+              process: "nginx",
+            }),
+          ],
+        }),
+      }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("nginx holds 80, so Caddy can't start");
+    expect(within(alert).getByRole("button", { name: "Show Caddy's log" })).toBeVisible();
+    unmount();
+
+    await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.PORTS_TAKEN,
+          message: "Legacy agent unstructured port message.",
+        }),
+      }),
+    );
+    const legacyAlert = await screen.findByRole("alert");
+    expect(legacyAlert).toHaveTextContent("Legacy agent unstructured port message.");
+    expect(within(legacyAlert).queryByRole("button", { name: "Show Caddy's log" })).toBeNull();
+  });
+
+  it("uses singular and plural verbs for legacy holder lists from older agents", async () => {
+    const { unmount } = await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.PORTS_TAKEN,
+          holders: ["nginx"],
+        }),
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "nginx holds this server's public ports, so Caddy can't start",
+    );
+    unmount();
+
+    await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.PORTS_TAKEN,
+          holders: ["nginx", "envoy"],
+        }),
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "nginx and envoy hold this server's public ports, so Caddy can't start",
+    );
+  });
+
+  it("renders structured subnet conflict and localizes ingress callouts in zh-CN", async () => {
+    await activateLocale("zh-CN");
+    await renderServer(
+      "/servers/srv_1",
+      aServer({
+        ...hz1,
+        lastSeenTime: timestampFromDate(new Date()),
+        ingress: create(IngressStatusSchema, {
+          problem: IngressProblem.SUBNET_TAKEN,
+          hasLog: true,
+          conflictingNetwork: "legacy-net",
+          message: "the ingress network dockwell_ingress has gone, and the network legacy-net now has its subnet",
+        }),
+      }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("另一个 Docker 网络占用了入口子网");
+    expect(alert).toHaveTextContent("网络 legacy-net 与 Dockwell 的入口网络冲突");
+    const link = within(alert).getByRole("link", { name: "查看网络" });
+    expect(link).toHaveAttribute("href", "/servers/srv_1/docker/networks");
+    expect(within(alert).getByRole("button", { name: "查看 Caddy 日志" })).toBeVisible();
   });
 });

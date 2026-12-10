@@ -921,6 +921,33 @@ message IngressStatus {
   // True when the proxy isn't the version this server's Dockwell pins. It may
   // be missing security fixes, and moves on the server's next route change.
   bool outdated = 8;
+  // Structured per-socket port holders for PORTS_TAKEN, each keeping its bound
+  // address and owner together so clients can render localized summaries
+  // (ADR 0133).
+  repeated IngressPortHolder port_holders = 9;
+  // Name of the conflicting Docker network for SUBNET_TAKEN, when known.
+  string conflicting_network = 10;
+  // True when the proxy container exists on the server and has a log to read,
+  // false when it has not been created yet. Unset for older agents.
+  optional bool has_log = 11;
+}
+
+// IngressPortHolder is one process or container holding a port the ingress needs.
+message IngressPortHolder {
+  // The port number, such as 80 or 443.
+  uint32 port = 1;
+  // True for UDP (such as 443/udp for HTTP/3); false for TCP.
+  bool udp = 2;
+  // The local address bound on the port, including the family for wildcards
+  // ("0.0.0.0", "::", or a specific address such as "192.0.2.15").
+  string address = 3;
+  // The process name from the kernel (such as "nginx"), empty when unknown.
+  string process = 4;
+  // The Docker container name (such as "1Panel-openresty-abc12"), empty when
+  // not in a container.
+  string container = 5;
+  // True when the agent could not read which process owns the socket.
+  bool unknown = 6;
 }
 
 // IngressProblem is why a server's routes aren't being served.

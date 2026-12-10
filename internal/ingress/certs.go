@@ -329,9 +329,11 @@ type statusBoard struct {
 
 // problem is why a server's ingress isn't serving.
 type problem struct {
-	kind    dockwellv1.IngressProblem
-	message string
-	holders []string
+	kind               dockwellv1.IngressProblem
+	message            string
+	holders            []string
+	portHolders        []*dockwellv1.IngressPortHolder
+	conflictingNetwork string
 }
 
 // report keeps why the ingress isn't serving, or nil once it is.
@@ -359,6 +361,7 @@ func (m *Manager) publishIngress(ctx context.Context) {
 		}
 		out = &dockwellv1.IngressStatus{
 			Proxy: m.Proxy.Name(), Running: st.Running, Outdated: st.Outdated, Version: st.Version, PinnedVersion: st.Pinned,
+			HasLog: proto.Bool(st.Exists),
 		}
 		m.status.mu.Lock()
 		p := m.status.problem
@@ -366,6 +369,7 @@ func (m *Manager) publishIngress(ctx context.Context) {
 		switch {
 		case p != nil:
 			out.Problem, out.Message, out.Holders = p.kind, p.message, p.holders
+			out.PortHolders, out.ConflictingNetwork = p.portHolders, p.conflictingNetwork
 		case !st.Running:
 			out.Problem = dockwellv1.IngressProblem_INGRESS_PROBLEM_NOT_RUNNING
 			out.Message = StoppedMessage(m.Proxy.Name())

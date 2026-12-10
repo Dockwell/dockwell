@@ -51,6 +51,7 @@ import {
   sortProcesses,
   useProcesses,
 } from "./processes";
+import type { ProcessView } from "./processView";
 import { ServerFrame } from "./ServerFrame";
 import { useServerState } from "./serverState";
 import { useControlPlaneNow } from "./useFleet";
@@ -66,10 +67,13 @@ const GROUP_SORT_KEYS = ["name", "count", "cpu", "memory"] as const;
 /** How many units the Services panel names. */
 const UNITS = 7;
 
-type View = "processes" | "connections" | "services" | "containers";
+type ProcessListProps = {
+  search: ListRouteProps["search"] & { view?: ProcessView | undefined };
+  onSearch: (next: ListRouteProps["search"] & { view?: ProcessView | undefined }) => void;
+};
 
 /** A server's processes, as Server-Processes.dc.html has them: what runs, sorted and searchable, and ending one. */
-export function ProcessesPage({ serverId, search, onSearch }: { serverId: string } & ListRouteProps) {
+export function ProcessesPage({ serverId, search, onSearch }: { serverId: string } & ProcessListProps) {
   return (
     <ServerFrame id={serverId}>
       {(server) => <Processes server={server} search={search} onSearch={onSearch} />}
@@ -77,7 +81,7 @@ export function ProcessesPage({ serverId, search, onSearch }: { serverId: string
   );
 }
 
-function Processes({ server, search, onSearch }: { server: Server } & ListRouteProps) {
+function Processes({ server, search, onSearch }: { server: Server } & ProcessListProps) {
   const { t, i18n } = useLingui();
   // Down, or waiting for its agent, in the words every fleet screen has for it (#1049).
   const title = useServerState()(server).title;
@@ -85,7 +89,8 @@ function Processes({ server, search, onSearch }: { server: Server } & ListRouteP
   const connected = server.connection === Connection.CONNECTED;
   const { list, error } = useProcesses(server.id, connected);
   const services = useServices().data ?? [];
-  const [view, setView] = useState<View>("processes");
+  const [localView, setLocalView] = useState<ProcessView>(search.view ?? "processes");
+  const view = search.view ?? localView;
   const place = useListPlace(search, onSearch, view === "processes" ? SORT_KEYS : GROUP_SORT_KEYS);
   const filter = place.query;
   const sortKey = (place.sort?.key as SortKey) ?? "cpu";
@@ -215,8 +220,14 @@ function Processes({ server, search, onSearch }: { server: Server } & ListRouteP
             options={views}
             value={view}
             onChange={(v) => {
-              setView(v);
-              onSearch({ ...search, q: place.typed || undefined, sort: undefined, page: undefined });
+              setLocalView(v);
+              onSearch({
+                ...search,
+                view: v === "processes" ? undefined : v,
+                q: place.typed || undefined,
+                sort: undefined,
+                page: undefined,
+              });
             }}
             label={t`Show`}
             size="sm"

@@ -391,10 +391,16 @@ func (m *Manager) ensureNetwork(ctx context.Context) error {
 				return err
 			}
 			if m.table.Subnet != "" && dials {
-				return m.closeRoutes(ctx, fmt.Errorf("a network named %[1]s is on this server, and Dockwell didn't make it, so the ingress can't use it. This server's routes dial addresses on %[2]s, which what is on it could have, so every route on this server answers 503 until it goes. Remove it with docker network rm %[1]s, and the agent makes its own again within a minute",
-					docker.IngressNetwork, m.table.Subnet))
+				return m.closeRoutes(ctx, &subnetConflictError{
+					network: docker.IngressNetwork,
+					err: fmt.Errorf("a network named %[1]s is on this server, and Dockwell didn't make it, so the ingress can't use it. This server's routes dial addresses on %[2]s, which what is on it could have, so every route on this server answers 503 until it goes. Remove it with docker network rm %[1]s, and the agent makes its own again within a minute",
+						docker.IngressNetwork, m.table.Subnet),
+				})
 			}
-			return fmt.Errorf("a network named %[1]s is on this server, and Dockwell didn't make it, so the ingress can't use it. Remove it with docker network rm %[1]s", docker.IngressNetwork)
+			return &subnetConflictError{
+				network: docker.IngressNetwork,
+				err:     fmt.Errorf("a network named %[1]s is on this server, and Dockwell didn't make it, so the ingress can't use it. Remove it with docker network rm %[1]s", docker.IngressNetwork),
+			}
 		}
 		if len(n.IPAM.Config) == 0 || m.table.Subnet == n.IPAM.Config[0].Subnet {
 			return nil
@@ -402,8 +408,11 @@ func (m *Manager) ensureNetwork(ctx context.Context) error {
 		// A table with addresses on another subnet would have the proxy dial
 		// addresses this network doesn't have, and something else may.
 		if m.table.Subnet != "" {
-			return m.closeRoutes(ctx, fmt.Errorf("the network %s has the subnet %s, and this server's routes dial addresses on %s, which it may no longer reach, so every route on this server answers 503 until they agree. Remove the network with docker network rm %s, and the agent makes it again on its own subnet within a minute",
-				docker.IngressNetwork, n.IPAM.Config[0].Subnet, m.table.Subnet, docker.IngressNetwork))
+			return m.closeRoutes(ctx, &subnetConflictError{
+				network: docker.IngressNetwork,
+				err: fmt.Errorf("the network %s has the subnet %s, and this server's routes dial addresses on %s, which it may no longer reach, so every route on this server answers 503 until they agree. Remove the network with docker network rm %s, and the agent makes it again on its own subnet within a minute",
+					docker.IngressNetwork, n.IPAM.Config[0].Subnet, m.table.Subnet, docker.IngressNetwork),
+			})
 		}
 		m.table.Subnet = n.IPAM.Config[0].Subnet
 		return m.table.save(m.Dir)
@@ -500,9 +509,22 @@ func (m *Manager) restoreNetwork(ctx context.Context) error {
 		return m.closeRoutes(ctx, fmt.Errorf("the ingress network %s has gone, and docker can't make it again on its subnet %s: %w. The routes on this server could reach whatever now has those addresses, so each answers 503 until the network is back. Free that subnet, and the agent makes the network again within a minute; or delete this server's routes and add them again, which starts on another subnet",
 			docker.IngressNetwork, subnet, err))
 	}
-	return m.closeRoutes(ctx, fmt.Errorf("the ingress network %s has gone, and the network %s now has its subnet, %s. The routes on this server could reach that network's containers, so each answers 503 until the network is back. Remove it with docker network rm %s, and the agent makes the ingress network again within a minute; or delete this server's routes and add them again, which starts on another subnet",
-		docker.IngressNetwork, taker, subnet, taker))
+	return m.closeRoutes(ctx, &subnetConflictError{
+		network: taker,
+		err: fmt.Errorf("the ingress network %s has gone, and the network %s now has its subnet, %s. The routes on this server could reach that network's containers, so each answers 503 until the network is back. Remove it with docker network rm %s, and the agent makes the ingress network again within a minute; or delete this server's routes and add them again, which starts on another subnet",
+			docker.IngressNetwork, taker, subnet, taker),
+	})
 }
+
+// subnetConflictError carries the name of the Docker network blocking the
+// ingress network so the API can report it as structured data.
+type subnetConflictError struct {
+	network string
+	err     error
+}
+
+func (e *subnetConflictError) Error() string { return e.err.Error() }
+func (e *subnetConflictError) Unwrap() error { return e.err }
 
 // networkOn names a network that overlaps a subnet, or is empty.
 func (m *Manager) networkOn(ctx context.Context, subnet string) (string, error) {
