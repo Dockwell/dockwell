@@ -9,10 +9,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -384,6 +386,106 @@ func imageReads(stdio IO) agent.ImageReads {
 // need it, which starts a stopped proxy within this long.
 const ingressEvery = time.Minute
 
+// testListenOverride reads test-only ingress listen overrides from
+// DOCKWELL_TEST_HTTP_LISTEN and DOCKWELL_TEST_HTTPS_LISTEN, honored only when
+// DOCKWELL_TEST is set. Outside a test it always returns nil values so the
+// ingress binds the default wildcards (:80 and :443).
+func testListenOverride(stdio IO, logger *slog.Logger) (httpListen, httpsListen []string, filter func(ingress.Port, netip.Addr) bool) {
+	if !isSet(stdio.Getenv(envTest)) {
+		return nil, nil, nil
+	}
+	httpAddrs := parseTestListenHosts(stdio.Getenv(envTestHTTPListen), envTestHTTPListen, logger)
+	httpsAddrs := parseTestListenHosts(stdio.Getenv(envTestHTTPSListen), envTestHTTPSListen, logger)
+	if len(httpAddrs) == 0 && len(httpsAddrs) == 0 {
+		return nil, nil, nil
+	}
+	httpListen = caddyListenAddrs(httpAddrs, 80)
+	httpsListen = caddyListenAddrs(httpsAddrs, 443)
+	if logger != nil {
+		logger.Info("using test-only ingress listen override",
+			slog.Any("http", httpListen), slog.Any("https", httpsListen))
+	}
+	filter = func(port ingress.Port, sock netip.Addr) bool {
+		var targets []netip.Addr
+		switch port.Number {
+		case 80:
+			targets = httpAddrs
+		case 443:
+			targets = httpsAddrs
+		}
+		if len(targets) == 0 {
+			return true
+		}
+		return addrConflictsTargets(sock, targets)
+	}
+	return httpListen, httpsListen, filter
+}
+
+func parseTestListenHosts(raw, envName string, logger *slog.Logger) []netip.Addr {
+	var out []netip.Addr
+	for part := range strings.SplitSeq(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		ip, err := netip.ParseAddr(part)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("ignoring invalid IP in test listen override", slog.String("env", envName), slog.String("value", part))
+			}
+			continue
+		}
+		ip = ip.Unmap()
+		if !slices.Contains(out, ip) {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+func caddyListenAddrs(addrs []netip.Addr, port int) []string {
+	if len(addrs) == 0 {
+		return nil
+	}
+	portStr := strconv.Itoa(port)
+	out := make([]string, 0, len(addrs))
+	for _, ip := range addrs {
+		if ip.Is6() && ip.IsUnspecified() {
+			// Bind IPv6-only so tcp6/[::]:port (and udp6 for HTTP/3) coexists
+			// with IPv4 loopback aliases such as 127.0.0.2:443.
+			out = append(out, "tcp6/"+net.JoinHostPort(ip.String(), portStr))
+			continue
+		}
+		out = append(out, net.JoinHostPort(ip.String(), portStr))
+	}
+	return out
+}
+
+func addrConflictsTargets(sock netip.Addr, targets []netip.Addr) bool {
+	if !sock.IsValid() {
+		return true
+	}
+	sock = sock.Unmap()
+	for _, target := range targets {
+		switch {
+		case sock.IsUnspecified():
+			if sock.Is6() || target.Is4() {
+				return true
+			}
+		case target.IsUnspecified():
+			if target.Is6() && sock.Is6() {
+				return true
+			}
+			if target.Is4() && sock.Is4() {
+				return true
+			}
+		case sock == target:
+			return true
+		}
+	}
+	return false
+}
+
 // agentDrivers are the drivers this server's agent runs: containers,
 // services, volumes, networks and routes on the Docker Engine, at the socket
 // DOCKER_HOST names, as the docker CLI finds it. The agent offers them
@@ -416,8 +518,10 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// Keep Caddy's existing serving files until mesh restoration has checked the
 	// saved policy and the fleet loop has had a chance to probe its paths.
 	var meshOf atomic.Pointer[mesh.Manager]
+	httpListen, httpsListen, listenFilter := testListenOverride(stdio, logger)
 	routes := &ingress.Manager{
 		DNS:            &ingress.DNS{Lookup: resolverFor(stdio.Getenv)},
+		ListenFilter:   listenFilter,
 		PathsReady:     func() bool { return meshOf.Load().IngressReady() },
 		PathsInspected: func() bool { return meshOf.Load().IngressInspected() },
 		ProxyRestarted: func(ctx context.Context) error {
@@ -429,6 +533,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		Client: client, Dir: dir.Ingress(), Panel: panel, OwnPorts: ownPorts, Logger: logger, KeeperImage: proxy.Reference(), Certs: certs, SignIns: signIns,
 		Proxy: &caddy.Caddy{
 			Dir: dir.Ingress(), Runtime: proxy,
+			HTTPListen: httpListen, HTTPSListen: httpsListen,
 			ACMEDirectory: stdio.Getenv(envACMEDirectory), ACMERoots: stdio.Getenv(envACMERoots),
 			ACMEAccounts: acmeAccounts,
 		},

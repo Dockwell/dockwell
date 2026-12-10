@@ -2,7 +2,13 @@
 
 package cli
 
-import "testing"
+import (
+	"net/netip"
+	"slices"
+	"testing"
+
+	"github.com/dockwell/dockwell/internal/ingress"
+)
 
 // A test's builds keep their secrets and registry logins on disk only where both
 // DOCKWELL_TEST and a folder of their own say so: DOCKWELL_TEST alone, which a
@@ -59,6 +65,60 @@ func TestATestsBuildsReachItsOwnRegistry(t *testing.T) {
 	} {
 		if got := testPlainRegistry(func(k string) string { return c.env[k] }); got != c.want {
 			t.Errorf("%s: %q", what, got)
+		}
+	}
+}
+
+// DOCKWELL_TEST_HTTP_LISTEN and DOCKWELL_TEST_HTTPS_LISTEN are honored only
+// under DOCKWELL_TEST=1; outside a test the ingress keeps its wildcard binds.
+func TestIngressListenOverrideOnlyUnderDockwellTest(t *testing.T) {
+	ioFor := func(env map[string]string) IO {
+		return IO{Getenv: func(k string) string { return env[k] }}
+	}
+	for name, env := range map[string]map[string]string{
+		"unset":           {envTestHTTPSListen: "127.0.0.1,::"},
+		"DOCKWELL_TEST=0": {envTest: "0", envTestHTTPSListen: "127.0.0.1,::"},
+		"empty override":  {envTest: "1"},
+	} {
+		httpL, httpsL, filter := testListenOverride(ioFor(env), nil)
+		if len(httpL) != 0 || len(httpsL) != 0 || filter != nil {
+			t.Errorf("%s: got (%v, %v, %v), want all nil", name, httpL, httpsL, filter != nil)
+		}
+	}
+
+	httpL, httpsL, filter := testListenOverride(ioFor(map[string]string{
+		envTest:            "1",
+		envTestHTTPSListen: "127.0.0.1, ::, 192.0.2.10",
+	}), nil)
+	if len(httpL) != 0 {
+		t.Errorf("httpListen = %v, want empty", httpL)
+	}
+	wantHTTPS := []string{"127.0.0.1:443", "tcp6/[::]:443", "192.0.2.10:443"}
+	if !slices.Equal(httpsL, wantHTTPS) {
+		t.Errorf("httpsListen = %v, want %v", httpsL, wantHTTPS)
+	}
+	if filter == nil {
+		t.Fatal("filter = nil, want non-nil")
+	}
+	// Port 80 has no override -> every address conflicts.
+	if !filter(ingress.Port{Number: 80}, netip.MustParseAddr("127.0.0.2")) {
+		t.Error("port 80 without override should conflict with 127.0.0.2")
+	}
+	// Port 443 override ignores 127.0.0.2 (native and IPv4-mapped) while blocking targets & wildcards.
+	for addr, wantConflict := range map[string]bool{
+		"127.0.0.2":        false,
+		"::ffff:127.0.0.2": false,
+		"127.0.0.1":        true,
+		"192.0.2.10":       true,
+		"0.0.0.0":          true,
+		"::":               true,
+		"::1":              true,
+	} {
+		for _, udp := range []bool{false, true} {
+			got := filter(ingress.Port{Number: 443, UDP: udp}, netip.MustParseAddr(addr))
+			if got != wantConflict {
+				t.Errorf("filter(443/udp=%v, %s) = %v, want %v", udp, addr, got, wantConflict)
+			}
 		}
 	}
 }

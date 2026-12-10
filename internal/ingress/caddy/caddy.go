@@ -145,8 +145,11 @@ type Caddy struct {
 	ACMEAccounts ingress.ACMEAccountKeeper
 	// HTTPPort and HTTPSPort are the public ports. Zero means 80 and 443.
 	HTTPPort, HTTPSPort int
-	FleetHealthPort     int
-	fleetPort           atomic.Int32
+	// HTTPListen and HTTPSListen override the default wildcard listen addresses
+	// (:80 and :443). Empty means wildcard, as production always uses.
+	HTTPListen, HTTPSListen []string
+	FleetHealthPort         int
+	fleetPort               atomic.Int32
 
 	// AdminWait bounds one call of the admin API. Zero means adminWait.
 	AdminWait time.Duration
@@ -1496,14 +1499,18 @@ func (c *Caddy) bootstrap(panel *ingress.PanelSite, plainOnly bool) ([]byte, err
 	httpPort, httpsPort := c.ports()
 	routes := []route{}
 	servers := map[string]any{}
-	listen := []string{":" + strconv.Itoa(httpsPort)}
+	listen := c.httpsListenAddrs()
 	switch {
 	case panel != nil:
 		routes = append(routes, panelRoute(panel, filepath.Join(paths.Run, panelSocketName)))
-		servers[httpServerName] = map[string]any{"listen": []string{":" + strconv.Itoa(httpPort)}, "routes": plainHTTPRules(panel)}
+		servers[httpServerName] = map[string]any{"listen": c.httpListenAddrs(), "routes": plainHTTPRules(panel)}
 	case plainOnly:
 		listen = []string{}
-		servers[httpServerName] = map[string]any{"listen": []string{":" + strconv.Itoa(httpPort)}, "routes": []route{}}
+		servers[httpServerName] = map[string]any{"listen": c.httpListenAddrs(), "routes": []route{}}
+	case len(c.HTTPListen) > 0:
+		// Keep the plain HTTP server explicit when HTTP listen addresses are
+		// overridden so Caddy does not synthesize a wildcard :80 redirect server.
+		servers[httpServerName] = map[string]any{"listen": c.httpListenAddrs(), "routes": []route{}}
 	}
 	servers[serverName] = map[string]any{
 		"listen": listen, "strict_sni_host": true, "routes": routes,
@@ -1562,6 +1569,22 @@ func (c *Caddy) ports() (httpPort, httpsPort int) {
 		httpsPort = 443
 	}
 	return httpPort, httpsPort
+}
+
+func (c *Caddy) httpListenAddrs() []string {
+	if len(c.HTTPListen) > 0 {
+		return slices.Clone(c.HTTPListen)
+	}
+	httpPort, _ := c.ports()
+	return []string{":" + strconv.Itoa(httpPort)}
+}
+
+func (c *Caddy) httpsListenAddrs() []string {
+	if len(c.HTTPSListen) > 0 {
+		return slices.Clone(c.HTTPSListen)
+	}
+	_, httpsPort := c.ports()
+	return []string{":" + strconv.Itoa(httpsPort)}
 }
 
 // acmeRootsName is where the CA's roots are, in the boot directory.
@@ -2576,7 +2599,7 @@ func (c *Caddy) editServers(servers map[string]json.RawMessage, edit func([]json
 	if plain, err = withSpellings(plain, plainSpellingsID); err != nil {
 		return err
 	}
-	if len(plain) == 0 {
+	if len(plain) == 0 && len(c.HTTPListen) == 0 {
 		delete(servers, httpServerName)
 		return nil
 	}
@@ -2589,8 +2612,7 @@ func (c *Caddy) editServers(servers map[string]json.RawMessage, edit func([]json
 		return err
 	}
 	if len(plainServer["listen"]) == 0 {
-		httpPort, _ := c.ports()
-		if plainServer["listen"], err = json.Marshal([]string{":" + strconv.Itoa(httpPort)}); err != nil {
+		if plainServer["listen"], err = json.Marshal(c.httpListenAddrs()); err != nil {
 			return err
 		}
 	}
@@ -2681,7 +2703,6 @@ func withTrust(routes []json.RawMessage, serverTrusts bool) []json.RawMessage {
 // HTTP one, so with none it asks for no certificate and makes no ACME account. A
 // listen address changed by hand stays, while it listens at all.
 func (c *Caddy) setListen(server map[string]json.RawMessage, routes []json.RawMessage) error {
-	_, httpsPort := c.ports()
 	serves := slices.ContainsFunc(routes, namesAHost)
 	var listen []string
 	if err := unmarshalIf(server["listen"], &listen); err != nil {
@@ -2691,7 +2712,7 @@ func (c *Caddy) setListen(server map[string]json.RawMessage, routes []json.RawMe
 	case !serves:
 		listen = []string{}
 	case len(listen) == 0:
-		listen = []string{":" + strconv.Itoa(httpsPort)}
+		listen = c.httpsListenAddrs()
 	}
 	var err error
 	server["listen"], err = json.Marshal(listen)

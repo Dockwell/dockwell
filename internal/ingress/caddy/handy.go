@@ -765,7 +765,7 @@ func (c *Caddy) obtainForcedACMECert(ctx context.Context, domain string) (forced
 // Caddy's HTTP server without dropping any existing routes or servers. The returned
 // cleanup function removes only that challenge route.
 func (c *Caddy) installHTTP01ChallengeRoute(ctx context.Context, domain, token, keyAuth string) (func(), error) {
-	httpPort, httpsPort := c.ports()
+	_, httpsPort := c.ports()
 	servers, _, up, err := c.readServers(ctx)
 	if err != nil {
 		return nil, err
@@ -833,7 +833,7 @@ func (c *Caddy) installHTTP01ChallengeRoute(ctx context.Context, domain, token, 
 			},
 		}
 		srv := map[string]any{
-			"listen": []string{":" + strconv.Itoa(httpPort)},
+			"listen": c.httpListenAddrs(),
 			"routes": []any{challengeRoute, fallbackRedirect},
 		}
 		updated, err := json.Marshal(srv)

@@ -67,6 +67,9 @@ func portNames(ports []Port) []string {
 // Holder is what holds a port the proxy needs.
 type Holder struct {
 	Port Port
+	// Addresses are the local addresses bound on Port by this owner, sorted and
+	// deduplicated. Wildcards keep their family ("0.0.0.0" or "::").
+	Addresses []netip.Addr
 	// Words name it, such as "nginx, in the container 1Panel-openresty-abc".
 	Words string
 	// Self is this process: the panel, on the control server.
@@ -79,6 +82,19 @@ type Holder struct {
 	// Process is the name the kernel has for it, such as dockerd, when the agent
 	// can read it.
 	Process string
+}
+
+// AddrWords lists the bound addresses with their family ("0.0.0.0", "::", or a
+// specific address such as "192.0.2.15"), empty when no address was recorded.
+func (h Holder) AddrWords() string {
+	if len(h.Addresses) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(h.Addresses))
+	for _, a := range h.Addresses {
+		parts = append(parts, a.Unmap().String())
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Holders finds what holds a server's ports, from what the kernel says and
@@ -111,7 +127,13 @@ func (h *Holders) proc() string {
 // Of says what holds each port, in the order of ports. A socket on one address
 // holds the port for a proxy that listens on every one, so every address counts.
 func (h *Holders) Of(ctx context.Context, ports []Port) ([]Holder, error) {
-	return h.of(ctx, ports, func(netip.Addr) bool { return true })
+	return h.of(ctx, ports, func(Port, netip.Addr) bool { return true })
+}
+
+// OfFiltered says what holds each port on addresses matching on, keeping each
+// owner's bound addresses distinct.
+func (h *Holders) OfFiltered(ctx context.Context, ports []Port, on func(Port, netip.Addr) bool) ([]Holder, error) {
+	return h.of(ctx, ports, on)
 }
 
 // Dialled says what a proxy reaches on each port as it dials 127.0.0.1, as for a
@@ -119,7 +141,7 @@ func (h *Holders) Of(ctx context.Context, ports []Port) ([]Holder, error) {
 // one. What listens on another of the server's addresses alone, or on IPv6 alone,
 // isn't reached, and isn't named.
 func (h *Holders) Dialled(ctx context.Context, ports []Port) ([]Holder, error) {
-	return h.of(ctx, ports, func(a netip.Addr) bool {
+	return h.of(ctx, ports, func(_ Port, a netip.Addr) bool {
 		a = a.Unmap()
 		return a.IsUnspecified() || a == serverLoopback
 	})
@@ -128,55 +150,143 @@ func (h *Holders) Dialled(ctx context.Context, ports []Port) ([]Holder, error) {
 // serverLoopback is where a proxy dials a port on the server (ServerHost).
 var serverLoopback = netip.MustParseAddr(ServerHost)
 
-func (h *Holders) of(ctx context.Context, ports []Port, on func(netip.Addr) bool) ([]Holder, error) {
-	published, err := h.published(ctx, on)
+type publishedPort struct {
+	container string
+	addrs     []netip.Addr
+}
+
+type socketEntry struct {
+	inode string
+	addr  netip.Addr
+}
+
+func appendUniqueAddr(addrs []netip.Addr, a netip.Addr) []netip.Addr {
+	a = a.Unmap()
+	if !slices.Contains(addrs, a) {
+		addrs = append(addrs, a)
+	}
+	return addrs
+}
+
+func pubCoversAddr(pubs []publishedPort, addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, pub := range pubs {
+		for _, a := range pub.addrs {
+			a = a.Unmap()
+			if a == addr || (a.IsUnspecified() && a.Is4() == addr.Is4()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Holders) of(ctx context.Context, ports []Port, on func(Port, netip.Addr) bool) ([]Holder, error) {
+	if len(ports) == 0 {
+		return nil, nil
+	}
+	want := make(map[Port]bool, len(ports))
+	for _, p := range ports {
+		want[p] = true
+	}
+	published, err := h.published(ctx, want, on)
 	if err != nil {
 		return nil, err
 	}
-	sockets, err := h.sockets(on)
+	sockets, err := h.sockets(want, on)
 	if err != nil {
 		return nil, err
+	}
+	var allInodes []string
+	for _, p := range ports {
+		pubs := published[p]
+		for _, e := range sockets[p] {
+			if pubCoversAddr(pubs, e.addr) {
+				continue
+			}
+			if !slices.Contains(allInodes, e.inode) {
+				allInodes = append(allInodes, e.inode)
+			}
+		}
+	}
+	var owners map[string]int
+	if len(allInodes) > 0 {
+		owners = h.ownersOf(allInodes)
 	}
 	var out []Holder
-	var owners map[string]int
 	for _, p := range ports {
-		if name, ok := published[p]; ok {
-			out = append(out, Holder{Port: p, Words: "the container " + name + ", which publishes it", Container: name})
+		pubs := published[p]
+		for _, pub := range pubs {
+			addrs := slices.Clone(pub.addrs)
+			slices.SortFunc(addrs, netip.Addr.Compare)
+			out = append(out, Holder{
+				Port:      p,
+				Addresses: addrs,
+				Words:     "the container " + pub.container + ", which publishes it",
+				Container: pub.container,
+			})
+		}
+		var remaining []socketEntry
+		for _, e := range sockets[p] {
+			if !pubCoversAddr(pubs, e.addr) {
+				remaining = append(remaining, e)
+			}
+		}
+		if len(remaining) == 0 {
 			continue
 		}
-		inodes := sockets[p]
-		if len(inodes) == 0 {
-			continue
-		}
-		if owners == nil {
-			owners = h.ownersOf(inodes)
-		}
-		out = append(out, h.holder(ctx, p, inodes, owners))
+		out = append(out, h.holdersFor(ctx, p, remaining, owners)...)
 	}
 	return out, nil
 }
 
-// published are the ports containers publish on an address on takes, and who by.
-// Docker says "0.0.0.0" or "::" for every address.
-func (h *Holders) published(ctx context.Context, on func(netip.Addr) bool) (map[Port]string, error) {
+// published are the ports containers publish on an address on takes, filtered
+// to want, keeping each container and its bound addresses separate. Docker says
+// "0.0.0.0" or "::" for every address.
+func (h *Holders) published(ctx context.Context, want map[Port]bool, on func(Port, netip.Addr) bool) (map[Port][]publishedPort, error) {
+	if h.Client == nil {
+		return nil, nil
+	}
 	list, err := h.Client.ListContainers(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	out := map[Port]string{}
+	byPortContainer := map[Port]map[string][]netip.Addr{}
 	for i := range list {
 		c := &list[i]
 		for _, p := range c.Ports {
 			if p.PublicPort == 0 || len(c.Names) == 0 {
 				continue
 			}
-			if addr, err := netip.ParseAddr(p.IP); err == nil && !on(addr) {
+			port := Port{Number: int(p.PublicPort), UDP: p.Type == "udp"}
+			if !want[port] {
 				continue
 			}
-			port := Port{Number: int(p.PublicPort), UDP: p.Type == "udp"}
-			if _, ok := out[port]; !ok {
-				out[port] = strings.TrimPrefix(c.Names[0], "/")
+			addr := netip.IPv4Unspecified()
+			if p.IP != "" {
+				if parsed, err := netip.ParseAddr(p.IP); err == nil {
+					addr = parsed.Unmap()
+				}
 			}
+			if !on(port, addr) {
+				continue
+			}
+			name := strings.TrimPrefix(c.Names[0], "/")
+			if byPortContainer[port] == nil {
+				byPortContainer[port] = map[string][]netip.Addr{}
+			}
+			byPortContainer[port][name] = appendUniqueAddr(byPortContainer[port][name], addr)
+		}
+	}
+	out := make(map[Port][]publishedPort, len(byPortContainer))
+	for port, containers := range byPortContainer {
+		names := make([]string, 0, len(containers))
+		for name := range containers {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			out[port] = append(out[port], publishedPort{container: name, addrs: containers[name]})
 		}
 	}
 	return out, nil
@@ -198,14 +308,31 @@ func procAddress(hexAddr string) (netip.Addr, bool) {
 }
 
 // sockets reads the kernel's table of listening TCP sockets and bound UDP
-// ones, by port, on the addresses on takes.
-func (h *Holders) sockets(on func(netip.Addr) bool) (map[Port][]string, error) {
-	out := map[Port][]string{}
+// ones (both unconnected 07 and connected 01, which both hold the local port
+// binding for HTTP/3), filtered to want and the addresses on takes.
+func (h *Holders) sockets(want map[Port]bool, on func(Port, netip.Addr) bool) (map[Port][]socketEntry, error) {
+	out := map[Port][]socketEntry{}
 	for _, f := range []struct {
-		name  string
-		udp   bool
-		state string
-	}{{"tcp", false, "0A"}, {"tcp6", false, "0A"}, {"udp", true, "07"}, {"udp6", true, "07"}} {
+		name   string
+		udp    bool
+		states []string
+	}{
+		{"tcp", false, []string{"0A"}},
+		{"tcp6", false, []string{"0A"}},
+		{"udp", true, []string{"07", "01"}},
+		{"udp6", true, []string{"07", "01"}},
+	} {
+		// Skip tables for protocols not in want.
+		need := false
+		for p := range want {
+			if p.UDP == f.udp {
+				need = true
+				break
+			}
+		}
+		if !need {
+			continue
+		}
 		path := filepath.Join(h.proc(), "net", f.name)
 		file, err := os.Open(path) //nolint:gosec // the kernel's table, under /proc
 		if err != nil {
@@ -218,14 +345,11 @@ func (h *Holders) sockets(on func(netip.Addr) bool) (map[Port][]string, error) {
 		sc.Scan() // the header
 		for sc.Scan() {
 			fields := strings.Fields(sc.Text())
-			if len(fields) < 10 || fields[3] != f.state {
+			if len(fields) < 10 || !slices.Contains(f.states, fields[3]) {
 				continue
 			}
 			hexAddr, hexPort, ok := strings.Cut(fields[1], ":")
 			if !ok {
-				continue
-			}
-			if addr, ok := procAddress(hexAddr); !ok || !on(addr) {
 				continue
 			}
 			n, err := strconv.ParseUint(hexPort, 16, 16)
@@ -233,8 +357,16 @@ func (h *Holders) sockets(on func(netip.Addr) bool) (map[Port][]string, error) {
 				continue
 			}
 			p := Port{Number: int(n), UDP: f.udp}
-			if inode := fields[9]; !slices.Contains(out[p], inode) {
-				out[p] = append(out[p], inode)
+			if !want[p] {
+				continue
+			}
+			addr, ok := procAddress(hexAddr)
+			if !ok || !on(p, addr) {
+				continue
+			}
+			entry := socketEntry{inode: fields[9], addr: addr.Unmap()}
+			if !slices.Contains(out[p], entry) {
+				out[p] = append(out[p], entry)
 			}
 		}
 		_ = file.Close()
@@ -297,27 +429,57 @@ func (h *Holders) socketOwners() map[string]int {
 	return out
 }
 
-// holder names what holds a port.
-func (h *Holders) holder(ctx context.Context, p Port, inodes []string, owners map[string]int) Holder {
+type ownerKey struct {
+	self      bool
+	unknown   bool
+	container string
+	process   string
+}
+
+// holdersFor attributes each socket on port p to its owner and groups addresses
+// by owner, keeping disjoint processes (and unread owners) distinct so excluding
+// one never discards another's address.
+func (h *Holders) holdersFor(ctx context.Context, p Port, entries []socketEntry, owners map[string]int) []Holder {
 	self := h.PID
 	if self == 0 {
 		self = os.Getpid()
 	}
-	for _, inode := range inodes {
-		pid, ok := owners[inode]
+	var order []ownerKey
+	byOwner := map[ownerKey]*Holder{}
+	add := func(key ownerKey, base Holder, addr netip.Addr) {
+		cur, ok := byOwner[key]
 		if !ok {
+			copyH := base
+			byOwner[key] = &copyH
+			order = append(order, key)
+			cur = byOwner[key]
+		}
+		cur.Addresses = appendUniqueAddr(cur.Addresses, addr)
+	}
+	for _, e := range entries {
+		pid, ok := owners[e.inode]
+		if !ok {
+			add(ownerKey{unknown: true}, Holder{Port: p, Words: "a process the agent can't name", Unknown: true}, e.addr)
 			continue
 		}
 		if pid == self {
-			return Holder{Port: p, Words: "this Dockwell's panel", Self: true}
+			add(ownerKey{self: true}, Holder{Port: p, Words: "this Dockwell's panel", Self: true}, e.addr)
+			continue
 		}
 		name := h.processName(pid)
 		if c := h.containerOf(ctx, pid); c != "" {
-			return Holder{Port: p, Words: name + ", in the container " + c, Container: c, Process: name}
+			add(ownerKey{container: c, process: name}, Holder{Port: p, Words: name + ", in the container " + c, Container: c, Process: name}, e.addr)
+			continue
 		}
-		return Holder{Port: p, Words: name, Process: name}
+		add(ownerKey{process: name}, Holder{Port: p, Words: name, Process: name}, e.addr)
 	}
-	return Holder{Port: p, Words: "a process the agent can't name", Unknown: true}
+	out := make([]Holder, 0, len(order))
+	for _, key := range order {
+		holder := *byOwner[key]
+		slices.SortFunc(holder.Addresses, netip.Addr.Compare)
+		out = append(out, holder)
+	}
+	return out
 }
 
 func (h *Holders) processName(pid int) string {
@@ -334,6 +496,9 @@ var containerID = lazyre.Regexp(`(?:docker[-/]|/)([0-9a-f]{64})(?:\.scope)?\s*$`
 
 // containerOf is the name of the container a process is in, or empty.
 func (h *Holders) containerOf(ctx context.Context, pid int) string {
+	if h.Client == nil {
+		return ""
+	}
 	file, err := os.Open(filepath.Join(h.proc(), strconv.Itoa(pid), "cgroup"))
 	if err != nil {
 		return ""
@@ -367,6 +532,9 @@ func (h *Holders) containerOf(ctx context.Context, pid int) string {
 //
 // It only warns, so it says nothing when it can't find out.
 func (h *Holders) Returning(ctx context.Context, ports []Port) []string {
+	if h.Client == nil {
+		return nil
+	}
 	list, err := h.Client.ListContainers(ctx, nil)
 	if err != nil {
 		return nil

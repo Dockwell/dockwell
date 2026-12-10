@@ -30039,6 +30039,37 @@ components:
             description: |-
                 IngressEffect is what a step does to the proxy that holds a server's public
                  ports.
+        IngressPortHolder:
+            type: object
+            properties:
+                port:
+                    type: integer
+                    description: The port number, such as 80 or 443.
+                    format: uint32
+                udp:
+                    type: boolean
+                    description: True for UDP (such as 443/udp for HTTP/3); false
+                        for TCP.
+                address:
+                    type: string
+                    description: |-
+                        The local address bound on the port, including the family for wildcards
+                         ("0.0.0.0", "::", or a specific address such as "192.0.2.15").
+                process:
+                    type: string
+                    description: The process name from the kernel (such as "nginx"),
+                        empty when unknown.
+                container:
+                    type: string
+                    description: |-
+                        The Docker container name (such as "1Panel-openresty-abc12"), empty when
+                         not in a container.
+                unknown:
+                    type: boolean
+                    description: True when the agent could not read which process
+                        owns the socket.
+            description: IngressPortHolder is one process or container holding a port
+                the ingress needs.
         IngressStatus:
             type: object
             properties:
@@ -30083,6 +30114,23 @@ components:
                     description: |-
                         True when the proxy isn't the version this server's Dockwell pins. It may
                          be missing security fixes, and moves on the server's next route change.
+                portHolders:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IngressPortHolder'
+                    description: |-
+                        Structured per-socket port holders for PORTS_TAKEN, each keeping its bound
+                         address and owner together so clients can render localized summaries
+                         (ADR 0133).
+                conflictingNetwork:
+                    type: string
+                    description: Name of the conflicting Docker network for SUBNET_TAKEN,
+                        when known.
+                hasLog:
+                    type: boolean
+                    description: |-
+                        True when the proxy container exists on the server and has a log to read,
+                         false when it has not been created yet. Unset for older agents.
             description: IngressStatus is where a server's ingress stands, on a server
                 with routes.
         InnerDatabase:

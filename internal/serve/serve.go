@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"syscall"
 	"time"
@@ -172,12 +173,7 @@ func (l forkSafe) Close() error {
 // can tell a busy port (syscall.EADDRINUSE) from a privileged one
 // (syscall.EACCES) or a malformed address (*net.AddrError).
 func Listen(ctx context.Context, addr string) (net.Listener, error) {
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("can't listen on %s: %w", addr, err)
-	}
-	return ln, nil
+	return listenWithEnv(ctx, addr, os.Getenv)
 }
 
 // HandlerOptions are the Connect options every service uses: logging,
