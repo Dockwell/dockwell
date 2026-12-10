@@ -127,7 +127,7 @@ Once a second server is on the private network, a domain's row offers **Serve fr
 - Unhealthy replicas leave the list within seconds. Before a replica stops for a deploy, a drain or a scale-down, every server stops sending it new requests, the receiving server's kernel turns away new connections to it, and Dockwell waits until a live count shows no open sockets left for it. If that proof doesn't come by the deadline, the change fails and leaves the replica running, and the error says what to check or wait for.
 - A replica whose database link has failed its check for 2 minutes is held out: every server that can reach another replica stops sending it new requests, and it's listed again on the first check that passes. A server that can't reach any other replica keeps sending to it, and when every replica's link fails, all of them keep serving. **Traffic path** and the app's page show the replica as "Held out · can't reach" its database, with the reason and the fix. See [Use a database on another server](#use-a-database-on-another-server).
 - One certificate is issued for the domain and installed on every server.
-- For a domain in a connected Cloudflare zone, Dockwell keeps A and AAAA records for every server that can serve it, with a 60 s TTL. A failing server leaves the records within about 30 s, and the last record is never removed.
+- For a domain in a connected Cloudflare or Hetzner DNS zone, Dockwell keeps A and AAAA records for every server that can serve it, with a 60 s TTL. A failing server leaves the records within about 30 s, and the last record is never removed.
 - **Traffic path** shows the records, the servers with their health and share of requests, and the replicas, including any replica still on the old way of reaching it and what stops it moving over.
 - If the control server goes away, every server keeps serving with what it had.
 
@@ -256,14 +256,14 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 - On **Servers**, choose **Create on Hetzner**. Enter a **Server name**, check the **Location** and **Server type**, and compare the hourly and monthly prices. Choose **Review server** to see what Dockwell will create. After approval, the server installs the agent and joins the fleet automatically. If setup fails, Dockwell tries to delete the server. If it remains at Hetzner, **Review deletion** on **Servers** shows what to clean up. The server can still incur charges until deleted.
 - When removing a provisioned server, select **Delete at Hetzner too** to delete it after evacuation. This also deletes its local disks and backups stored only there.
-- For a domain using **Serve from every server** with direct records managed through Cloudflare, open **Traffic path** and choose **Choose Hetzner entry**. Pick **Load balancer** or **Floating IP**, select a pool of Hetzner ingress servers, and choose **Review entry**. TLS still terminates on the servers and they see visitors' original IP addresses. A floating IP goes to one server at a time in its location. IPv6 keeps using direct records with a floating IP.
+- For a domain using **Serve from every server** with direct records managed through Cloudflare or Hetzner DNS, open **Traffic path** and choose **Choose Hetzner entry**. Pick **Load balancer** or **Floating IP**, select a pool of Hetzner ingress servers, and choose **Review entry**. TLS still terminates on the servers and they see visitors' original IP addresses. A floating IP goes to one server at a time in its location. IPv6 keeps using direct records with a floating IP.
 - Dockwell keeps the last target during health checks. An ordinary removal of that server restores other healthy servers' direct DNS and waits for the DNS TTL before removing the entry. If no other server can serve the domain, add a server to the pool or remove the entry first. A compromised target is detached immediately. If it was the last target and no other server can serve the domain, Dockwell withdraws the entry's DNS and raises a critical alert.
 
 ## Not yet
 
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
-- DNS providers other than Cloudflare for fleet domains.
+- DNS providers other than Cloudflare and Hetzner for fleet domains.
 - Automatic database failover.
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
