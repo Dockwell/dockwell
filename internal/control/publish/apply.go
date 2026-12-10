@@ -172,6 +172,11 @@ func asRecord(r *resource.ProviderRecord) dnsproviders.Record {
 // createRecord writes a step's record, or finds it written by a step a crash cut
 // short, and keeps it as Dockwell's, with what it replaced, if anything.
 func (p *Publisher) createRecord(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep, replaced string) (string, error) {
+	_, err := p.createRecordWithID(ctx, changeID, route, s, replaced)
+	return "", err
+}
+
+func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep, replaced string) (string, error) {
 	t, err := p.zoneOf(ctx, s)
 	if err != nil {
 		return "", err
@@ -219,7 +224,7 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 	if restore && got.ID == "" && slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }) {
 		// The copy stays kept, and Activity says so: the provider's info lists it, with
 		// Put back for when its name is free (ADR 0104).
-		p.note(ctx, ActionKept, route.ID, told{Provider: s.Provider, Target: s.Target, Name: want.Name, Action: int(s.Action), ChangeID: changeID})
+		p.note(ctx, ActionKept, route.ID, told{Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: want.Name, Action: int(s.Action), ChangeID: changeID})
 		return "", theirs
 	}
 	if got.ID == "" {
@@ -227,7 +232,7 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 		if err != nil {
 			if conflict(err) {
 				if restore {
-					p.note(ctx, ActionKept, route.ID, told{Provider: s.Provider, Target: s.Target, Name: want.Name, Action: int(s.Action), ChangeID: changeID})
+					p.note(ctx, ActionKept, route.ID, told{Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: want.Name, Action: int(s.Action), ChangeID: changeID})
 					return "", theirs
 				}
 				return "", fmt.Errorf("%s was taken at %s after the change was planned. Plan it again", want.Name, t.displayName)
@@ -238,11 +243,11 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 	if restore {
 		// Put back as it was, it's someone else's again, and what kept it goes.
 		if s.Pending == "" {
-			return "", nil
+			return got.ID, nil
 		}
-		return "", p.DB.Update(ctx, func(tx *store.Tx) error { return tx.DeleteCloudflareRecord(ctx, s.Pending) })
+		return got.ID, p.DB.Update(ctx, func(tx *store.Tx) error { return tx.DeleteCloudflareRecord(ctx, s.Pending) })
 	}
-	return "", p.DB.Update(ctx, func(tx *store.Tx) error {
+	return got.ID, p.DB.Update(ctx, func(tx *store.Tx) error {
 		// What this one takes on of an older row: its backup, where this one holds none
 		// yet. A second, different backup stays kept apart, never dropped (the
 		// re-check's H1a).
@@ -273,15 +278,16 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 			return err
 		}
 		for i := range kept {
-			if strings.EqualFold(kept[i].Name, got.Name) {
+			if strings.EqualFold(kept[i].Name, got.Name) && kept[i].Provider == s.Provider && kept[i].ZoneID == t.zone.ID {
 				if err := carry(kept[i], true); err != nil {
 					return err
 				}
 			}
 		}
-		// A row of this route's at the name that this one stands for now goes, with what
-		// it replaced carried on: one of this type, or one of any type whose record is
-		// gone from Cloudflare, as a replace across types cut short leaves it.
+		// A row of this route's at the name in the same provider/zone that this one
+		// stands for now goes, with what it replaced carried on: one of this type, or
+		// one of any type whose record is gone from the provider, as a replace across
+		// types cut short leaves it.
 		was, err := tx.CloudflareRecordsOf(ctx, route.ID)
 		if err != nil {
 			return err
@@ -289,6 +295,9 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 		// A fleet route has a record of each server at the name, so only one of the
 		// same server's address stands for this one (ADR 0120).
 		for i := range was {
+			if was[i].Provider != s.Provider || was[i].ZoneID != t.zone.ID {
+				continue
+			}
 			same := was[i].Type == got.Type || !atNow[was[i].ID]
 			if fleet {
 				same = was[i].Type == got.Type && was[i].Content == got.Content
@@ -340,20 +349,31 @@ func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (
 		return "", forget()
 	case err != nil:
 		return "", fmt.Errorf("can't read the DNS record for %s: %w", s.Name, err)
-	case there.Type != s.Record.Type || there.Content != s.Record.Content || there.Proxied != s.Record.Proxied:
+	case there.Type != s.Record.Type || there.Content != s.Record.Content || there.Proxied != s.Record.Proxied || there.Comment != s.Record.Comment:
 		if err := forget(); err != nil {
 			return "", err
 		}
 		return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so it stays"}
 	}
-	if err := t.dns.Delete(ctx, t.zone, s.Record.ID); err != nil && !notFound(err) {
-		return "", fmt.Errorf("can't remove the DNS record for %s: %w", s.Name, err)
+	if err := t.dns.Delete(ctx, t.zone, s.Record.ID); err != nil {
+		if errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+			if err := forget(); err != nil {
+				return "", err
+			}
+			return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so it stays"}
+		}
+		if !notFound(err) {
+			return "", fmt.Errorf("can't remove the DNS record for %s: %w", s.Name, err)
+		}
 	}
 	return "", forget()
 }
 
 // replaceRecord replaces the record at a name with the step's. Someone else's is kept
 // whole first, so undo writes it back; Dockwell's own, written another way, isn't.
+// When only the TTL or fleet receipt metadata changes on a provider implementing
+// TTLUpdater (such as Hetzner), the TTL is changed in place without deleting the
+// live value or losing the receipt (H3).
 func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep) (string, error) {
 	t, err := p.zoneOf(ctx, s)
 	if err != nil {
@@ -372,18 +392,41 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	// its comment is this route's own: another record at the name, of the same type,
 	// is someone else's, and kept (the review's H1).
 	var mine bool
+	var existingRow store.CloudflareRecord
 	replaced := ""
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		row, err := tx.CloudflareRecordByID(ctx, old.ID)
-		mine = err == nil && row.RouteID == route.ID || old.Comment == p.Comment(route.ID)
-		if mine {
+		mine = err == nil && row.RouteID == route.ID && row.Comment == old.Comment || old.Comment == p.Comment(route.ID)
+		if mine && err == nil {
 			// Its own record, written another way: what that one replaced, the new one
 			// stands for now.
+			existingRow = row
 			replaced = row.Replaced
 		}
 		return nil
 	}); err != nil {
 		return "", err
+	}
+	want := asRecord(s.Record)
+	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
+	// H3: Change TTL in place without dropping the live value or losing the receipt.
+	if mine && old.Type == want.Type && old.Content == want.Content && old.Proxied == want.Proxied && old.Comment == want.Comment {
+		if ttlUp, ok := t.dns.(dnsproviders.TTLUpdater); ok {
+			got := old
+			if !want.Proxied && want.TTL > 0 && old.TTL != want.TTL {
+				got, err = ttlUp.ChangeTTL(ctx, t.zone, old, want.TTL)
+				if err != nil {
+					return "", fmt.Errorf("can't update the TTL for %s at %s: %w", s.Name, t.displayName, err)
+				}
+			}
+			return "", p.DB.Update(ctx, func(tx *store.Tx) error {
+				return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
+					ID: got.ID, Provider: s.Provider, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: got.Name, Type: got.Type, Content: got.Content,
+					Proxied: got.Proxied, TTL: got.TTL, Comment: got.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced,
+					TakenOnAt: existingRow.TakenOnAt, CreatedAt: p.now(), Fleet: fleet, ServerID: s.Record.Server,
+				})
+			})
+		}
 	}
 	if !mine {
 		// Its ID is kept too, as what the route's consent names (the review's H1).
@@ -405,15 +448,15 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	if err := t.dns.Delete(ctx, t.zone, old.ID); err != nil && !notFound(err) {
 		return "", fmt.Errorf("can't remove the record at %s to replace it: %w", s.Name, err)
 	}
-	said, err := p.createRecord(ctx, changeID, route, s, replaced)
+	createdID, err := p.createRecordWithID(ctx, changeID, route, s, replaced)
 	if err != nil {
 		return "", err
 	}
-	return said, p.DB.Update(ctx, func(tx *store.Tx) error {
+	return "", p.DB.Update(ctx, func(tx *store.Tx) error {
 		if err := tx.DeleteCloudflareRecord(ctx, pending(old.ID)); err != nil {
 			return err
 		}
-		if mine {
+		if mine && old.ID != createdID {
 			return tx.DeleteCloudflareRecord(ctx, old.ID)
 		}
 		return nil
@@ -598,7 +641,7 @@ func (p *Publisher) addRule(ctx context.Context, changeID, routeID, server strin
 	// Each write that changes the document adds one to its version (Verified, 1): more
 	// says another write landed between Dockwell's read and its own.
 	if wrote.Version > read.Version+1 {
-		p.note(ctx, ActionReplaced, routeID, told{Provider: s.Provider, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: wrote.Version, ReadVersion: read.Version, ChangeID: changeID})
+		p.note(ctx, ActionReplaced, routeID, told{Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: wrote.Version, ReadVersion: read.Version, ChangeID: changeID})
 		return replacedWords(), nil
 	}
 	return "", nil
@@ -729,7 +772,7 @@ func (p *Publisher) removeRule(ctx context.Context, changeID, routeID string, s 
 	// Cloudflare landed between the read and this write, which replaced it. Whoever
 	// made it isn't watching this change, so it's an alert too (the re-check's M5a).
 	if wrote.Version > read.Version+1 {
-		p.note(ctx, ActionReplaced, routeID, told{Provider: s.Provider, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: wrote.Version, ReadVersion: read.Version, ChangeID: changeID})
+		p.note(ctx, ActionReplaced, routeID, told{Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: wrote.Version, ReadVersion: read.Version, ChangeID: changeID})
 		return replacedWords(), nil
 	}
 	return "", nil

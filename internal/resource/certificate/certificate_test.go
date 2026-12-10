@@ -117,3 +117,30 @@ func TestANameOutsideTheZones(t *testing.T) {
 		t.Errorf("Outside = %q, want the name in no zone", n)
 	}
 }
+
+// H6: ProvingProvider honors the route's chosen publisher, picks a unique
+// covering project-scoped provider, and returns "" + tied names on a tie rather
+// than picking alphabetically.
+func TestProvingProviderHonorsChoiceAndRefusesAlphabeticalTie(t *testing.T) {
+	providers := map[string]*resourcev1.DnsProvider{
+		"cloudflare": {Provider: "cloudflare", Zones: []string{"example.com"}, Projects: []string{"prj_1"}},
+		"hetzner":    {Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_1"}},
+	}
+	// Chosen provider wins even when another provider sorts earlier alphabetically.
+	if got := ProvingProvider(providers, "app.example.com", "prj_1", "hetzner"); got != "hetzner" {
+		t.Fatalf("ProvingProvider(publisher=hetzner) = %q, want hetzner", got)
+	}
+	// On a tie with no chosen publisher, return "" and both tied names (never pick cloudflare alphabetically).
+	picked, tied := ProvingProviderChoice(providers, "app.example.com", "prj_1", "")
+	if picked != "" || len(tied) != 2 || tied[0] != "cloudflare" || tied[1] != "hetzner" {
+		t.Fatalf("ProvingProviderChoice(tie) = %q, %v; want empty picked and [cloudflare hetzner]", picked, tied)
+	}
+	if got := ProvingProvider(providers, "app.example.com", "prj_1", ""); got != "" {
+		t.Fatalf("ProvingProvider(tie) = %q, want empty", got)
+	}
+	// A more specific zone breaks the tie cleanly.
+	providers["hetzner"].Zones = []string{"sub.example.com"}
+	if got := ProvingProvider(providers, "app.sub.example.com", "prj_1", ""); got != "hetzner" {
+		t.Fatalf("ProvingProvider(more specific zone) = %q, want hetzner", got)
+	}
+}

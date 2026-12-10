@@ -13,6 +13,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -146,5 +147,82 @@ func TestHetznerDNS01UsesCloudProjectToken(t *testing.T) {
 	zones, err := api.Zones(t.Context())
 	if err != nil || len(zones) != 1 || zones[0].Name != "example.com" {
 		t.Fatalf("Zones via cloud project token = %v, %v", zones, err)
+	}
+}
+
+// H6: A newly held fleet route on an every-project Hetzner provider proves via
+// Hetzner using its committed held receipt (never falling through to an
+// overlapping Cloudflare provider), while an unapplied route with no committed
+// receipt cannot prove via every-project credentials or fall back to another provider.
+func TestDNS01FleetHeldReceiptUsesChosenProviderAndRefusesTie(t *testing.T) {
+	t.Parallel()
+	db, _ := storetest.Open(t, store.SQLite)
+	providers := map[string]*resourcev1.DnsProvider{
+		"cloudflare": {Provider: "cloudflare", Zones: []string{"example.com"}, Projects: []string{"prj_1"}},
+		"hetzner":    {Provider: "hetzner", Zones: []string{"example.com"}, EveryProject: true},
+	}
+	fleetRoute := &resourcev1.Route{
+		Domain:  "fleet.example.com",
+		Fleet:   &resourcev1.RouteFleet{},
+		Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+	}
+
+	// Before the publishing step commits its held receipt, publishedBy returns ""
+	// so every-project credentials cannot prove an unowned/uncommitted name.
+	var got string
+	if err := db.View(t.Context(), func(tx *store.Tx) error {
+		var err error
+		got, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("publishedBy before held receipt = %q, want empty", got)
+	}
+
+	// Commit the held fleet receipt written by publish.Apply (holdRecord).
+	now := time.Now()
+	if err := db.Update(t.Context(), func(tx *store.Tx) error {
+		return tx.PutCloudflareRecord(t.Context(), store.CloudflareRecord{
+			ID: "held:rte_fleet:hetzner:A:203.0.113.10", Provider: "hetzner", ZoneID: "1001", Zone: "example.com",
+			Name: "fleet.example.com", Type: "A", Content: "203.0.113.10", TTL: 60,
+			RouteID: "rte_fleet", State: store.CloudflareWithdrawn, Fleet: true, ServerID: "srv_1", CreatedAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Now publishedBy authorizes Hetzner (not Cloudflare!).
+	if err := db.View(t.Context(), func(tx *store.Tx) error {
+		var err error
+		got, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "hetzner" {
+		t.Fatalf("publishedBy with committed held fleet receipt = %q, want hetzner", got)
+	}
+
+	// And placeFleet places the fleet domain on Hetzner, not Cloudflare.
+	m := &Manager{}
+	out := map[Holder]*want{}
+	m.placeFleet(out, nil, providers, "fleet.example.com", "prj_1", "srv_1", nil, got)
+	w := out[certificate.FleetHolder("fleet.example.com")]
+	if w == nil || w.Provider["fleet.example.com"] != "hetzner" {
+		t.Fatalf("placeFleet chose %+v, want hetzner", w)
+	}
+
+	// On a manual/FRONT route with two project-scoped overlapping providers, place
+	// does NOT pick alphabetically.
+	tied := map[string]*resourcev1.DnsProvider{
+		"cloudflare": {Provider: "cloudflare", Zones: []string{"example.com"}, Projects: []string{"prj_1"}},
+		"hetzner":    {Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_1"}},
+	}
+	tiedOut := map[Holder]*want{}
+	m.place(tiedOut, nil, tied, "manual.example.com", "prj_1", "srv_1", nil, "")
+	if len(tiedOut) != 0 {
+		t.Fatalf("place on overlapping tie picked alphabetically: %+v", tiedOut)
 	}
 }

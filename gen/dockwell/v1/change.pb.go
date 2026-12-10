@@ -10399,8 +10399,8 @@ func (x *SshPortMove) GetFail2Ban() bool {
 	return false
 }
 
-// ProviderStep is one thing the control plane writes, or removes, at Cloudflare
-// for a route (ADR 0104, section 8).
+// ProviderStep is one thing the control plane writes, or removes, at a DNS or
+// cloud provider for a route or server (ADR 0104, section 8; ADR 0136).
 type ProviderStep struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The DNS provider whose token it writes with, by name.
@@ -10420,7 +10420,10 @@ type ProviderStep struct {
 	To string `protobuf:"bytes,6,opt,name=to,proto3" json:"to,omitempty"`
 	// For a tunnel's rule: what the routing check found of every other name, such as
 	// "Every other name in web-1, the panel's among them, goes where it went".
-	Routing       string `protobuf:"bytes,7,opt,name=routing,proto3" json:"routing,omitempty"`
+	Routing string `protobuf:"bytes,7,opt,name=routing,proto3" json:"routing,omitempty"`
+	// Which provider API the step acts on, such as "cloudflare" or "hetzner"
+	// (ADR 0136). Empty on plans recorded before this field existed.
+	ProviderKind  string `protobuf:"bytes,8,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10500,6 +10503,13 @@ func (x *ProviderStep) GetTo() string {
 func (x *ProviderStep) GetRouting() string {
 	if x != nil {
 		return x.Routing
+	}
+	return ""
+}
+
+func (x *ProviderStep) GetProviderKind() string {
+	if x != nil {
+		return x.ProviderKind
 	}
 	return ""
 }
@@ -18089,7 +18099,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\tfrom_port\x18\x01 \x01(\rR\bfromPort\x12\x17\n" +
 	"\ato_port\x18\x02 \x01(\rR\x06toPort\x12%\n" +
 	"\x0efirewall_rules\x18\x03 \x03(\tR\rfirewallRules\x12\x1a\n" +
-	"\bfail2ban\x18\x04 \x01(\bR\bfail2ban\"\xc7\x01\n" +
+	"\bfail2ban\x18\x04 \x01(\bR\bfail2ban\"\xec\x01\n" +
 	"\fProviderStep\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x123\n" +
 	"\x06action\x18\x02 \x01(\x0e2\x1b.dockwell.v1.ProviderActionR\x06action\x12\x16\n" +
@@ -18097,7 +18107,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x10\n" +
 	"\x03was\x18\x05 \x01(\tR\x03was\x12\x0e\n" +
 	"\x02to\x18\x06 \x01(\tR\x02to\x12\x18\n" +
-	"\arouting\x18\a \x01(\tR\arouting\"\x83\x01\n" +
+	"\arouting\x18\a \x01(\tR\arouting\x12#\n" +
+	"\rprovider_kind\x18\b \x01(\tR\fproviderKind\"\x83\x01\n" +
 	"\n" +
 	"VolumeMove\x12\x1f\n" +
 	"\vfrom_volume\x18\x01 \x01(\tR\n" +

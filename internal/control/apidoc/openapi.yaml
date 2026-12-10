@@ -37023,9 +37023,14 @@ components:
                     description: |-
                         For a tunnel's rule: what the routing check found of every other name, such as
                          "Every other name in web-1, the panel's among them, goes where it went".
+                providerKind:
+                    type: string
+                    description: |-
+                        Which provider API the step acts on, such as "cloudflare" or "hetzner"
+                         (ADR 0136). Empty on plans recorded before this field existed.
             description: |-
-                ProviderStep is one thing the control plane writes, or removes, at Cloudflare
-                 for a route (ADR 0104, section 8).
+                ProviderStep is one thing the control plane writes, or removes, at a DNS or
+                 cloud provider for a route or server (ADR 0104, section 8; ADR 0136).
         PublicAddress:
             type: object
             properties:

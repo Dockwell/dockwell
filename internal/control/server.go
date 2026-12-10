@@ -582,6 +582,22 @@ func New(cfg Config) (*Server, error) {
 			Removed: func(server string) { cfg.Fleet.Removed(server); cfg.Agents.Kick(server) },
 			Factory: cfg.HetznerAPI,
 		}
+		if cfg.dns != nil {
+			dnsProvs := cfg.dns
+			cloudManager.CheckDNS = func(ctx context.Context, token string, zones []string) error {
+				api, err := dnsProvs.APIFor(provision.Hetzner, token)
+				if err != nil {
+					return err
+				}
+				res := dnsproviders.Check(ctx, api, zones)
+				dnsProvs.DrainProbeCleanups(ctx, provision.Hetzner, api, res.Found)
+				dnsProvs.QueueProbeCleanups(provision.Hetzner, res.PendingCleanups)
+				if res.State != dnsproviders.Writes {
+					return fmt.Errorf("the replacement Hetzner token couldn't write to the DNS zones reusing this connection (%s): %s", strings.Join(zones, ", "), res.Detail)
+				}
+				return nil
+			}
+		}
 		cfg.Changes.SetCloudProvider(cloudManager)
 		if cfg.fleetIngress != nil && cfg.publisher != nil {
 			cloudManager.EntryRoutes = &cloudEntryRoutes{

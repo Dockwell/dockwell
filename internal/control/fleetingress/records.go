@@ -517,7 +517,9 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 		}
 		live := 0
 		for _, h := range list {
-			if healthy, known := standing(h); h.row.State != store.CloudflareWithdrawn && (healthy || !known) {
+			// Only rows currently known to be published count as surviving live
+			// addresses; drift-marked gone/changed/unreadable rows never count (H4).
+			if healthy, known := standing(h); h.row.State == store.CloudflarePublished && (healthy || !known) {
 				live++
 			}
 		}

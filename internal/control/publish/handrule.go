@@ -155,7 +155,7 @@ func (p *Publisher) planHandRule(ctx context.Context, r revision.PublishRoute, t
 	}
 	consent := consentsRule(r.After.GetPublish(), tunnel, name)
 	kept := readKept(held.Replaced)
-	base := resource.ProviderStep{Provider: t.provider, Target: tunnelName, Name: name, Account: account, Tunnel: tunnel, ZoneID: t.zone.ID}
+	base := resource.ProviderStep{Provider: t.provider, ProviderKind: t.providerKind, Target: tunnelName, Name: name, Account: account, Tunnel: tunnel, ZoneID: t.zone.ID}
 	takeover := resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: tunnelName}
 	moved := func() error {
 		return fmt.Errorf("%s's rule in %s, made in Cloudflare, was moved to Dockwell for this route. Keep the route's takeover of it, or stop publishing it through the tunnel, which puts the rule back", name, tunnelName)
@@ -283,7 +283,7 @@ func (p *Publisher) planHandRuleRemoval(ctx context.Context, r revision.PublishR
 	kept := readKept(held.Replaced)
 	rule := kept.original()
 	base := resource.ProviderStep{
-		Provider: held.Provider, Target: tunnelName, Name: name, Account: held.Account, Tunnel: tunnel, ZoneID: t.zone.ID,
+		Provider: held.Provider, ProviderKind: t.providerKind, Target: tunnelName, Name: name, Account: held.Account, Tunnel: tunnel, ZoneID: t.zone.ID,
 		Rule: &resource.ProviderRule{Hostname: held.Hostname, Path: held.Path, Service: held.Service},
 	}
 	access := resource.Access{Kind: resource.AccessTunnelRule, Path: name, Detail: tunnelName, Address: rule.Service}

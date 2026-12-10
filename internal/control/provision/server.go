@@ -95,7 +95,7 @@ func (m *Manager) PlanCloud(ctx context.Context, change string, edit revision.Cl
 	makeStep := func(action resource.Action, providerAction resource.ProviderAction, to string) resource.Step {
 		return resource.Step{Ref: edit.Ref, Decision: resource.Decision{
 			Action: action, Destroys: providerAction == resource.ProviderDeleteServer,
-			Provider: &resource.ProviderStep{Provider: Hetzner, Action: providerAction, Name: edit.Ref.Name, To: to},
+			Provider: &resource.ProviderStep{Provider: Hetzner, ProviderKind: Hetzner, Action: providerAction, Name: edit.Ref.Name, To: to},
 		}}
 	}
 	if edit.Before != nil && edit.After != nil {

@@ -39,18 +39,21 @@ const (
 
 // Manager plans cloud changes and keeps their provider operation receipts.
 type Manager struct {
-	DB              *store.DB
-	Secrets         *secrets.Keeper
-	Engine          *revision.Engine
-	Identity        *identity.Authority
-	Releases        string
-	Version         string
-	Factory         func(string) Provider
-	Fleet           func() []*api.Server
-	Joined          func(string) bool
-	Removed         func(string)
-	UpdateCloud     func(*api.CloudServer)
-	EntryRoutes     EntryRoutes
+	DB          *store.DB
+	Secrets     *secrets.Keeper
+	Engine      *revision.Engine
+	Identity    *identity.Authority
+	Releases    string
+	Version     string
+	Factory     func(string) Provider
+	Fleet       func() []*api.Server
+	Joined      func(string) bool
+	Removed     func(string)
+	UpdateCloud func(*api.CloudServer)
+	EntryRoutes EntryRoutes
+	// CheckDNS verifies that a replacement Hetzner Cloud project token can still
+	// reach and write the DNS zones of any Hetzner DNS provider reusing it (M3).
+	CheckDNS        func(ctx context.Context, token string, zones []string) error
 	Logger          *slog.Logger
 	entryOperations sync.Map
 	targetChecks    sync.Map
@@ -143,6 +146,9 @@ func (m *Manager) PlanProject(ctx context.Context, req *api.PlanHetznerProjectRe
 		if err := m.provider(s.GetApiToken()).Check(ctx); err != nil {
 			return nil, fault.New(revision.ErrInvalid, "%w", err)
 		}
+		if err := m.checkDNSZonesWithCloudToken(ctx, s.GetApiToken()); err != nil {
+			return nil, err
+		}
 		edit.Spec = s
 	}
 	return m.propose(ctx, by, summary, edit, note)
@@ -184,6 +190,52 @@ func (m *Manager) checkDNSNotUsingCloudToken(ctx context.Context) error {
 	}
 	if usedBy != "" {
 		return fault.New(revision.ErrInvalid, "Hetzner DNS (%s) uses this connection's token. Switch it to its own API token or remove it under Integrations first, then disconnect Hetzner Cloud", usedBy)
+	}
+	return nil
+}
+
+// checkDNSZonesWithCloudToken verifies that a replacement Hetzner Cloud token
+// can still reach and write every DNS zone managed by Hetzner DNS providers
+// that reuse the Cloud project token (M3).
+func (m *Manager) checkDNSZonesWithCloudToken(ctx context.Context, token string) error {
+	if m.CheckDNS == nil {
+		return nil
+	}
+	var zones []string
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			r := &rows[i]
+			if len(r.Spec) == 0 {
+				continue
+			}
+			raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			p, ok := raw.(*spec.DnsProvider)
+			if ok && p.GetProvider() == Hetzner && p.GetUseCloudProject() {
+				for _, z := range p.GetZones() {
+					if !slices.Contains(zones, z) {
+						zones = append(zones, z)
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(zones) == 0 {
+		return nil
+	}
+	slices.Sort(zones)
+	if err := m.CheckDNS(ctx, token, zones); err != nil {
+		return fault.New(revision.ErrInvalid, "%w", err)
 	}
 	return nil
 }

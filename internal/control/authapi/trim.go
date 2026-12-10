@@ -29,7 +29,7 @@ var byNameAndState = map[protoreflect.FullName]map[protoreflect.Name]bool{
 	"dockwell.v1.PublicAddress":         {"address": true},
 	"dockwell.v1.BackupDestinationInfo": {"id": true, "name": true, "connection": true, "last_upload": true, "last_failure": true},
 	"dockwell.v1.RegistryLoginInfo":     {"id": true, "name": true, "registry": true},
-	"dockwell.v1.DnsProviderInfo":       {"id": true, "name": true, "zones": true},
+	"dockwell.v1.DnsProviderInfo":       {"id": true, "name": true, "provider": true, "zones": true},
 	"dockwell.v1.CertificateInfo":       {"id": true, "name": true, "domains": true, "state": true, "expire_time": true},
 	"dockwell.v1.SigninProviderInfo":    {"id": true, "name": true, "display_name": true},
 	"dockwell.v1.GitHubAppInfo": {

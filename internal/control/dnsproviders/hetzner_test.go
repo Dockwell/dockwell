@@ -165,15 +165,15 @@ func TestHetznerRecordsTTLMultiValueAndAsync(t *testing.T) {
 		t.Fatalf("clamped TTL = %+v, %v", clamped, err)
 	}
 
-	// Protected RRSet refuses modification with Denied().
+	// Protected RRSet refuses modification with Protected() (423, not Denied()).
 	fake.AddRecord("example.com", "locked", "A", "198.51.100.1", "", 300)
 	fake.Protect("example.com", "locked", "A", true)
 	_, err = client.CreateRecord(t.Context(), z, dnsproviders.Record{
 		Type: "A", Name: "locked.example.com", Content: "203.0.113.20", TTL: 60,
 	})
 	var apiErr *dnsproviders.APIError
-	if !errors.As(err, &apiErr) || !apiErr.Denied() {
-		t.Fatalf("protected RRSet err = %v, want Denied APIError", err)
+	if !errors.As(err, &apiErr) || !apiErr.Protected() || apiErr.Denied() {
+		t.Fatalf("protected RRSet err = %v, want Protected (and not Denied) APIError", err)
 	}
 }
 
@@ -239,5 +239,260 @@ func TestHetznerCapabilities(t *testing.T) {
 	capsUnknown := client.CheckCapabilitiesForZones(t.Context(), []dnsproviders.Zone{{ID: "1", Name: "example.com"}}, false)
 	if capsUnknown.DNS != dnsproviders.Unknown || capsUnknown.DNSDetail == "" || capsUnknown.FixURL == "" {
 		t.Fatalf("CheckCapabilitiesForZones(writes=false) = %+v", capsUnknown)
+	}
+}
+
+// H2: An operator replacing a Dockwell-managed A record with the same IP under
+// another comment gets a distinct ID and Delete refuses to remove it.
+func TestHetznerOwnershipCommentAndExactWireTXT(t *testing.T) {
+	t.Parallel()
+	fake, client := newHetznerTest(t, "example.com")
+	zones, err := client.Zones(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zones[0]
+
+	ours, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "app.example.com", Content: "203.0.113.10", TTL: 60, Comment: "dockwell inst rte_1",
+	})
+	if err != nil {
+		t.Fatalf("CreateRecord: %v", err)
+	}
+	// Operator replaces our record with the exact same IP under a manual comment.
+	fake.ReplaceRecordComment("example.com", "app", "A", "203.0.113.10", "managed by hand")
+
+	live, err := client.RecordsAt(t.Context(), z, "app.example.com")
+	if err != nil || len(live) != 1 {
+		t.Fatalf("RecordsAt = %+v, %v", live, err)
+	}
+	if live[0].ID == ours.ID {
+		t.Fatalf("operator replacement collided with Dockwell record ID %q", ours.ID)
+	}
+	if err := client.Delete(t.Context(), z, ours.ID); !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		t.Fatalf("Delete on operator replacement = %v, want ErrOwnershipChanged", err)
+	}
+	// Operator's record must still be live at Hetzner.
+	if rrsets := fake.RRSets("example.com"); len(rrsets) != 1 || len(rrsets[0].Records) != 1 || rrsets[0].Records[0].Comment != "managed by hand" {
+		t.Fatalf("operator replacement was modified or deleted: %+v", rrsets)
+	}
+
+	// Exact TXT wire representation: multi-chunk `"foo" "bar"` and `"foobar"` get distinct IDs.
+	fake.AddRecord("example.com", "txt", "TXT", `"foo" "bar"`, "", 300)
+	fake.AddRecord("example.com", "txt", "TXT", `"foobar"`, "", 300)
+	txts, err := client.TXTAt(t.Context(), z, "txt.example.com")
+	if err != nil || len(txts) != 2 {
+		t.Fatalf("TXTAt = %+v, %v", txts, err)
+	}
+	if txts[0].ID == txts[1].ID {
+		t.Fatalf("distinct TXT wire forms collided on ID %q", txts[0].ID)
+	}
+	if err := client.Delete(t.Context(), z, txts[0].ID); err != nil {
+		t.Fatalf("Delete first TXT wire form: %v", err)
+	}
+	after, err := client.TXTAt(t.Context(), z, "txt.example.com")
+	if err != nil || len(after) != 1 || after[0].ID != txts[1].ID {
+		t.Fatalf("after deleting first TXT wire form, got %+v, %v", after, err)
+	}
+}
+
+// H3 + M1: Existing RRSet with different explicit TTL accepts AppendTXT (preserving
+// existing TTL) and CreateRecord (reconciling TTL in place via change_ttl), and
+// ChangeTTL updates TTL without deleting the record.
+func TestHetznerExistingRRSetTTLAndChangeTTL(t *testing.T) {
+	t.Parallel()
+	fake, client := newHetznerTest(t, "example.com")
+	zones, err := client.Zones(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zones[0]
+
+	// Pre-existing 3600 s _acme-challenge TXT RRSet (M1).
+	fake.AddRecord("example.com", "_acme-challenge", "TXT", `"existing-token"`, "", 3600)
+	id, err := client.AppendTXT(t.Context(), z, "_acme-challenge.example.com", "new-acme-token")
+	if err != nil {
+		t.Fatalf("AppendTXT on existing 3600 s RRSet failed: %v", err)
+	}
+	rrs := fake.RRSets("example.com")
+	if len(rrs) != 1 || rrs[0].TTL != 3600 || len(rrs[0].Records) != 2 {
+		t.Fatalf("existing TXT RRSet TTL not preserved: %+v", rrs)
+	}
+	if err := client.Delete(t.Context(), z, id); err != nil {
+		t.Fatalf("Delete new TXT: %v", err)
+	}
+
+	// Pre-existing 3600 s A RRSet: adding a fleet 60 s A record must not fail with
+	// invalid_input and must reconcile TTL to 60 s.
+	fake.AddRecord("example.com", "fleet", "A", "203.0.113.10", "dockwell inst rte_1", 3600)
+	r2, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "fleet.example.com", Content: "203.0.113.11", TTL: 60, Comment: "dockwell inst rte_1",
+	})
+	if err != nil {
+		t.Fatalf("CreateRecord on existing 3600 s A RRSet failed: %v", err)
+	}
+	if r2.TTL != 60 {
+		t.Fatalf("r2.TTL = %d, want 60", r2.TTL)
+	}
+
+	// ChangeTTL updates TTL in place without removing records (H3).
+	updated, err := client.ChangeTTL(t.Context(), z, r2, 120)
+	if err != nil {
+		t.Fatalf("ChangeTTL: %v", err)
+	}
+	if updated.ID != r2.ID || updated.TTL != 120 {
+		t.Fatalf("ChangeTTL = %+v, want same ID %q and TTL 120", updated, r2.ID)
+	}
+	for _, a := range fake.Asked {
+		if strings.Contains(a, "/rrsets/fleet/A/actions/remove_records") {
+			t.Fatalf("ChangeTTL called remove_records: %v", fake.Asked)
+		}
+	}
+}
+
+// H8: Hetzner distinguishes a missing RRSet in a reachable pinned zone from a
+// missing/deleted zone.
+func TestHetznerMissingRRSetVsMissingZone(t *testing.T) {
+	t.Parallel()
+	fake, client := newHetznerTest(t, "example.com")
+	zones, err := client.Zones(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zones[0]
+
+	rec, err := client.CreateRecord(t.Context(), z, dnsproviders.Record{
+		Type: "A", Name: "gone.example.com", Content: "203.0.113.10", TTL: 60, Comment: "dockwell inst rte_1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.RemoveRecordValue("example.com", "gone", "A", "203.0.113.10")
+
+	// Missing RRSet inside existing pinned zone -> NotFound() == true.
+	_, err = client.RecordByID(t.Context(), z, rec.ID)
+	var apiErr *dnsproviders.APIError
+	if !errors.As(err, &apiErr) || !apiErr.NotFound() {
+		t.Fatalf("missing RRSet in existing zone = %v, want NotFound() == true", err)
+	}
+
+	// Deleted/missing pinned zone -> NotFound() == false (must not look like record already gone).
+	fake.DeleteZone("example.com")
+	_, err = client.RecordByID(t.Context(), z, rec.ID)
+	if !errors.As(err, &apiErr) || apiErr.NotFound() {
+		t.Fatalf("missing pinned zone = %v, want APIError with NotFound() == false", err)
+	}
+	if err := client.Delete(t.Context(), z, rec.ID); !errors.As(err, &apiErr) || apiErr.NotFound() {
+		t.Fatalf("Delete on missing pinned zone = %v, want APIError with NotFound() == false", err)
+	}
+}
+
+// M6: Hetzner error codes (maintenance, quota, locked, protected, conflict,
+// secondary reads, RateLimit-Reset) each map to their own outcome and fix.
+func TestHetznerDocumentedErrorMappingAndRateLimitHeaders(t *testing.T) {
+	t.Parallel()
+	fake, client := newHetznerTest(t, "example.com")
+	fake.AddZone("sec.example.net", "secondary", 3600)
+	zones, err := client.Zones(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var primary, secondary dnsproviders.Zone
+	for _, z := range zones {
+		if z.Name == "example.com" {
+			primary = z
+		} else {
+			secondary = z
+		}
+	}
+
+	// Secondary zone RRSet read returns 422 incorrect_zone_mode.
+	_, err = client.RecordsAt(t.Context(), secondary, "app.sec.example.net")
+	var apiErr *dnsproviders.APIError
+	if !errors.As(err, &apiErr) || !apiErr.WrongZoneMode() || apiErr.Denied() {
+		t.Fatalf("secondary RecordsAt = %v, want WrongZoneMode (not Denied)", err)
+	}
+
+	// 403 maintenance maps to Maintenance(), not Denied().
+	fake.Maintenance = func(asked string) bool { return strings.Contains(asked, "add_records") }
+	res := dnsproviders.Check(t.Context(), client, []string{"example.com"})
+	if res.State != dnsproviders.CantWrite || res.DeniedWrite || !strings.Contains(res.Detail, "maintenance") {
+		t.Fatalf("maintenance Check = %+v", res)
+	}
+	fake.Maintenance = nil
+
+	// 403 resource_limit_exceeded maps to QuotaExceeded(), not Denied().
+	fake.QuotaExceeded = func(asked string) bool { return strings.Contains(asked, "add_records") }
+	res = dnsproviders.Check(t.Context(), client, []string{"example.com"})
+	if res.State != dnsproviders.CantWrite || res.DeniedWrite || !strings.Contains(res.Detail, "record limit") {
+		t.Fatalf("quota Check = %+v", res)
+	}
+	fake.QuotaExceeded = nil
+
+	// 423 locked retries transiently; sustained locked returns Locked(), not Denied().
+	fake.Locked = func(asked string) bool { return strings.Contains(asked, "add_records") }
+	res = dnsproviders.Check(t.Context(), client, []string{"example.com"})
+	if res.State != dnsproviders.CantWrite || res.DeniedWrite || !strings.Contains(res.Detail, "locked") {
+		t.Fatalf("locked Check = %+v", res)
+	}
+	fake.Locked = nil
+
+	// 409 conflict retries transiently; sustained conflict returns ConcurrentConflict(), not Denied().
+	fake.Conflict = func(asked string) bool { return strings.Contains(asked, "add_records") }
+	res = dnsproviders.Check(t.Context(), client, []string{"example.com"})
+	if res.State != dnsproviders.CantWrite || res.DeniedWrite || !strings.Contains(res.Detail, "same time") {
+		t.Fatalf("conflict Check = %+v", res)
+	}
+	fake.Conflict = nil
+
+	// RateLimit-Reset header is parsed onto APIError.
+	reset := time.Now().Add(45 * time.Second).Unix()
+	fake.RateLimitReset = reset
+	fake.TooMany = func(string) bool { return true }
+	_, err = client.RecordsAt(t.Context(), primary, "app.example.com")
+	if !errors.As(err, &apiErr) || !apiErr.RateLimited() || apiErr.ResetAt.Unix() != reset || apiErr.RetryAfter <= 0 {
+		t.Fatalf("429 with RateLimit-Reset = %+v, want ResetAt %d and RetryAfter > 0", apiErr, reset)
+	}
+}
+
+// H9: Probe cleanup failure retries automatically, never tells the person to
+// delete it by hand or uses Cloudflare's DNS:Edit wording for Hetzner, and
+// queues exact value-scoped cleanup for DrainProbeCleanups.
+func TestHetznerProbeCleanupRetryAndWording(t *testing.T) {
+	t.Parallel()
+	fake, client := newHetznerTest(t, "example.com")
+	// Fail remove_records with 429 so immediate retries exhaust and queue cleanup.
+	fake.TooMany = func(asked string) bool { return strings.Contains(asked, "remove_records") }
+
+	res := dnsproviders.Check(t.Context(), client, []string{"example.com"})
+	if res.State != dnsproviders.CantWrite {
+		t.Fatalf("Check with 429 on cleanup = %+v, want CantWrite", res)
+	}
+	if strings.Contains(res.Detail, "DNS:Edit") || strings.Contains(strings.ToLower(res.Detail), "delete it at the provider") {
+		t.Fatalf("probe cleanup detail leaked Cloudflare or manual-delete wording: %q", res.Detail)
+	}
+	if len(res.PendingCleanups) != 1 {
+		t.Fatalf("PendingCleanups = %+v, want 1 queued probe cleanup", res.PendingCleanups)
+	}
+	// Seed an unrelated TXT value at the exact same probe name to prove cleanup
+	// removes ONLY Dockwell's generated value.
+	probeRRName := strings.TrimSuffix(res.PendingCleanups[0].Name, ".example.com")
+	fake.AddRecord("example.com", probeRRName, "TXT", `"keep-unrelated-value"`, "", 60)
+
+	// Once rate limit clears, DrainProbeCleanups deletes ONLY our probe value.
+	fake.TooMany = nil
+	provs := &dnsproviders.Providers{}
+	provs.QueueProbeCleanups("hetzner", res.PendingCleanups)
+	zones, err := client.Zones(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	provs.DrainProbeCleanups(t.Context(), "hetzner", client, zones)
+	if left := provs.PendingProbeCleanups(); len(left) != 0 {
+		t.Fatalf("pending cleanups still queued after drain: %+v", left)
+	}
+	txts, err := client.TXTAt(t.Context(), zones[0], res.PendingCleanups[0].Name)
+	if err != nil || len(txts) != 1 || txts[0].Value != "keep-unrelated-value" {
+		t.Fatalf("after probe cleanup drain, TXT records = %+v, %v; want only keep-unrelated-value", txts, err)
 	}
 }

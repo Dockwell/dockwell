@@ -92,7 +92,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		// the panel's first, then the names Dockwell doesn't publish (the review's M3).
 		all, atRisk := p.zoneModeNames(ctx, proxied)
 		add(resource.ActionUpdate, resource.ProviderStep{
-			Provider: name, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(mode), To: modeWords(strict),
+			Provider: name, ProviderKind: t.providerKind, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(mode), To: modeWords(strict),
 			Routing: strictWords(zone, all, atRisk), ZoneID: t.zone.ID, Mode: strict,
 		}, resource.Access{Kind: resource.AccessZoneMode, Path: zone, Detail: listed(atRisk, len(atRisk))})
 	}
@@ -131,7 +131,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		}
 		all, _ := p.zoneModeNames(ctx, proxied)
 		add(resource.ActionUpdate, resource.ProviderStep{
-			Provider: name, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(strict), To: modeWords(held.Was),
+			Provider: name, ProviderKind: t.providerKind, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(strict), To: modeWords(held.Was),
 			Routing: putBackWords(zone, held.Was, all), ZoneID: t.zone.ID, Mode: held.Was,
 		})
 	}
@@ -149,7 +149,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		held := slices.DeleteFunc(rules, func(r store.CloudflareRule) bool { return r.Provider != name })
 		if len(held) > 0 {
 			add(resource.ActionNone, resource.ProviderStep{
-				Provider: name, Action: resource.ProviderKeepRule, Name: name, Skip: true,
+				Provider: name, ProviderKind: pp.After.GetProvider(), Action: resource.ProviderKeepRule, Name: name, Skip: true,
 				Routing: fmt.Sprintf("Dockwell holds %d rules in tunnels written with the tunnels' token, which the API token writes from now on. Check it under Integrations, or removing those routes fails", len(held)),
 			})
 		}
@@ -194,7 +194,7 @@ func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resou
 		return resource.ProviderStep{}, nil, fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, k.Name, err)
 	}
 	ps := resource.ProviderStep{
-		Provider: provider, Action: resource.ProviderRestoreRecord, Target: k.Zone, Name: k.Name, To: recordWords(old), ZoneID: k.ZoneID, Pending: k.ID,
+		Provider: provider, ProviderKind: t.providerKind, Action: resource.ProviderRestoreRecord, Target: k.Zone, Name: k.Name, To: recordWords(old), ZoneID: k.ZoneID, Pending: k.ID,
 		Record: &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
 	}
 	if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }); i >= 0 {

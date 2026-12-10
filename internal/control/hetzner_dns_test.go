@@ -5,6 +5,7 @@ package control
 import (
 	"context"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -16,9 +17,15 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+	"github.com/dockwell/dockwell/internal/control/domains"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/control/provision"
+	"github.com/dockwell/dockwell/internal/control/publish"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -157,6 +164,39 @@ func TestAnAdminConnectsHetznerDNSAndReusesCloudToken(t *testing.T) {
 		t.Fatalf("expected Hetzner Cloud disconnect to be refused while DNS uses its token, got %v", err)
 	}
 
+	// M3: Rotating Hetzner Cloud to a read-only token is refused before breaking
+	// dependent Hetzner DNS zones that reuse the Cloud connection.
+	_, err = c.PlanHetznerProject(t.Context(), connect.NewRequest(&dockwellv1.PlanHetznerProjectRequest{ApiToken: hetznerROToken}))
+	if err == nil || !strings.Contains(err.Error(), "example.com") {
+		t.Fatalf("expected Cloud rotation to read-only token to be refused for dependent DNS zones, got %v", err)
+	}
+
+	// M3: Turning off use_cloud_project with an empty standalone token is refused.
+	_, err = c.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "Turn off reuse without token",
+		Edits: []*dockwellv1.Edit{dnsEdit("hetzner", &resourcev1.DnsProvider{
+			Provider: "hetzner", Zones: []string{"example.com"}, UseCloudProject: false, EveryProject: true,
+		})},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "standalone API token") {
+		t.Fatalf("expected turning off use_cloud_project with empty token to be refused, got %v", err)
+	}
+
+	// M6: Hetzner maintenance/quota 403 does NOT falsely report CAPABILITY_DNS = LACKS.
+	hz.Maintenance = func(asked string) bool { return strings.Contains(asked, "add_records") }
+	maint, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Provider: "hetzner", ApiToken: hetznerDNSToken, Zones: []string{"example.com"},
+	}))
+	hz.Maintenance = nil
+	if err != nil {
+		t.Fatalf("CheckDnsProvider during maintenance: %v", err)
+	}
+	for _, cap := range maint.Msg.GetCapabilities() {
+		if cap.GetCapability() == dockwellv1.Capability_CAPABILITY_DNS && cap.GetState() == dockwellv1.CapabilityState_CAPABILITY_STATE_LACKS {
+			t.Fatalf("maintenance falsely marked CAPABILITY_DNS as LACKS: %+v", cap)
+		}
+	}
+
 	// Switch Hetzner DNS to its own standalone token, then disconnecting Hetzner Cloud succeeds.
 	apply(t, c, propose(t, c, "Give Hetzner DNS its own token", dnsEdit("hetzner", &resourcev1.DnsProvider{
 		Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, EveryProject: true,
@@ -173,5 +213,140 @@ func TestAnAdminConnectsHetznerDNSAndReusesCloudToken(t *testing.T) {
 	}))
 	if err != nil || after.Msg.GetState() != dockwellv1.DnsProviderState_DNS_PROVIDER_STATE_WRITES {
 		t.Fatalf("saved Hetzner DNS check after Cloud disconnect = %+v, %v", after, err)
+	}
+}
+
+// M2 + H5: PlanFleetDomain auto-selects a single eligible DNS provider on an
+// unpublished route, refuses on a tie between two overlapping providers when
+// dns_provider is omitted, and performs a deliberate provider cutover when an
+// explicit dns_provider differs from an already-published route's publisher.
+func TestPlanFleetDomainAutoPickTieAndProviderCutover(t *testing.T) {
+	t.Parallel()
+	hz := hztest.New(hetznerDNSToken, "example.com")
+	hzSrv := httptest.NewServer(hz)
+	t.Cleanup(hzSrv.Close)
+
+	s := newPublishStandOn(t, store.SQLite)
+	s.f.server.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
+		return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+	}
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	s.f.addServerNamed(t, "hz-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
+	var second string
+	deadline := time.Now().Add(10 * time.Second)
+	for second == "" && time.Now().Before(deadline) {
+		_ = s.f.store.View(t.Context(), func(tx *store.Tx) error {
+			servers, err := tx.ListServers(t.Context())
+			for _, srv := range servers {
+				if srv.Name == "hz-2" {
+					second = srv.ID
+				}
+			}
+			return err
+		})
+	}
+	if second == "" {
+		t.Fatal("hz-2 never joined")
+	}
+	addresses := map[string]netip.Addr{s.server: netip.MustParseAddr("203.0.113.10"), second: netip.MustParseAddr("198.51.100.20")}
+	pub := s.f.server.publisher
+	read := pub.Server
+	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
+		f, err := read(ctx, server)
+		f.Public = []netip.Addr{addresses[server]}
+		return f, err
+	}
+	ch := changes.New(s.f.engine, nil, s.f.store, nil)
+	dom := domains.New(s.f.engine.Kinds(), s.f.store, nil, nil, nil)
+	dom.DNS = s.f.server.publisher.Providers
+	dom.Cloudflare = s.f.server.publisher
+	dom.Changes = ch
+	dom.Fleet = s.f.server.fleetIngress.view
+	adminCtx := changes.AsDockwell(place.WithCaller(t.Context(), place.Caller{
+		UserID: "usr_admin",
+		Grants: []store.Grant{{ProjectID: store.Install, Role: store.RoleAdmin}},
+	}))
+
+	// Create an unpublished route for fleet.example.com.
+	routeEdit := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "fleet"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain: "fleet.example.com", Service: "web", Port: 8080,
+		}}},
+		Servers: []string{s.server},
+	}
+	apply(t, s.person, propose(t, s.person, "Add fleet.example.com", routeEdit))
+
+	// M2 (single provider): Only Cloudflare is connected right now -> PlanFleetDomain
+	// without dns_provider automatically picks Cloudflare (not manual DNS).
+	autoPlan, err := dom.PlanFleetDomain(adminCtx, connect.NewRequest(&dockwellv1.PlanFleetDomainRequest{
+		Domain: "fleet.example.com", Fleet: true,
+	}))
+	if err != nil {
+		t.Fatalf("PlanFleetDomain single provider auto-pick: %v", err)
+	}
+	var autoStep *dockwellv1.ProviderStep
+	for _, st := range providerSteps(autoPlan.Msg.GetChange()) {
+		if st.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_CREATE_RECORD {
+			autoStep = st
+		}
+	}
+	if autoStep == nil || autoStep.GetProvider() != "cloudflare" || autoStep.GetProviderKind() != "cloudflare" {
+		t.Fatalf("auto-pick PlanFleetDomain steps = %+v, want cloudflare create record", providerSteps(autoPlan.Msg.GetChange()))
+	}
+	_, _ = s.person.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: autoPlan.Msg.GetChange().GetId()}))
+
+	// Connect Hetzner DNS for the same example.com zone -> now two providers tie!
+	apply(t, s.person, propose(t, s.person, "Connect Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
+		Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, EveryProject: true,
+	})))
+
+	// M2 (tie): PlanFleetDomain without dns_provider MUST refuse asking for a choice.
+	_, err = dom.PlanFleetDomain(adminCtx, connect.NewRequest(&dockwellv1.PlanFleetDomainRequest{
+		Domain: "fleet.example.com", Fleet: true,
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "dns_provider") {
+		t.Fatalf("PlanFleetDomain on overlapping tie = %v, want InvalidArgument mentioning dns_provider", err)
+	}
+
+	// Publish the route on Cloudflare first so it is already managed by Cloudflare.
+	pubEdit := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "fleet"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain:  "fleet.example.com",
+			Service: "web",
+			Port:    8080,
+			Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		}}},
+		Servers: []string{s.server},
+	}
+	pubCh := propose(t, s.person, "Publish fleet.example.com on Cloudflare", pubEdit)
+	w := watch(t, s.person, pubCh.GetId())
+	if err := s.applyWithPasskey(t, pubCh); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitWatch(t, w).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("apply cloudflare route = %v (%s)", got.GetState(), got.GetError())
+	}
+
+	// H5: Now call PlanFleetDomain on the ALREADY-PUBLISHED route with dns_provider="hetzner".
+	// It MUST cut over to Hetzner (create Hetzner step + delete old Cloudflare step), never silently keep Cloudflare!
+	hzCutover, err := dom.PlanFleetDomain(adminCtx, connect.NewRequest(&dockwellv1.PlanFleetDomainRequest{
+		Domain: "fleet.example.com", Fleet: true, DnsProvider: "hetzner",
+	}))
+	if err != nil {
+		t.Fatalf("PlanFleetDomain cutover to hetzner: %v", err)
+	}
+	var createsHZ, deletesCF bool
+	for _, st := range providerSteps(hzCutover.Msg.GetChange()) {
+		if st.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_CREATE_RECORD && st.GetProvider() == "hetzner" && st.GetProviderKind() == "hetzner" {
+			createsHZ = true
+		}
+		if st.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_DELETE_RECORD && st.GetProvider() == "cloudflare" {
+			deletesCF = true
+		}
+	}
+	if !createsHZ || !deletesCF {
+		t.Fatalf("PlanFleetDomain cutover steps = %+v, want create on hetzner + delete on cloudflare", providerSteps(hzCutover.Msg.GetChange()))
 	}
 }

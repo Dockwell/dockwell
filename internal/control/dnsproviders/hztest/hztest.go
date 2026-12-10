@@ -41,11 +41,12 @@ type Record struct {
 
 // RRSet is one resource record set (name + type) inside a zone.
 type RRSet struct {
-	Name      string
-	Type      string
-	TTL       int
-	Protected bool
-	Records   []Record
+	Name        string
+	Type        string
+	TTL         int
+	ExplicitTTL bool
+	Protected   bool
+	Records     []Record
 }
 
 // API is an http.Handler simulating Hetzner Cloud DNS (/v1/zones, /v1/actions).
@@ -61,12 +62,30 @@ type API struct {
 	Asked []string
 	// TooMany returns true to answer a request with HTTP 429 rate_limit_exceeded.
 	TooMany func(asked string) bool
+	// RateLimitReset, when positive, is sent as the RateLimit-Reset header on 429 responses.
+	RateLimitReset int64
+	// Maintenance returns true to answer a request with HTTP 403 maintenance.
+	Maintenance func(asked string) bool
+	// QuotaExceeded returns true to answer a write with HTTP 403 resource_limit_exceeded.
+	QuotaExceeded func(asked string) bool
+	// Conflict returns true to answer a write with HTTP 409 conflict.
+	Conflict func(asked string) bool
+	// Locked returns true to answer a write with HTTP 423 locked.
+	Locked func(asked string) bool
+	// ActionErr, when returning a non-empty code, makes the next action finish with status "error".
+	ActionErr func(asked string) (code, msg string)
 	// AsyncActions makes mutating actions return status "running" once before
 	// /v1/actions/{id} returns "success", exercising action polling.
 	AsyncActions bool
 	// LoseWrites writes the record and then returns 502, simulating a lost response.
 	LoseWrites bool
-	actions    map[int64]int
+	actions    map[int64]actionState
+}
+
+type actionState struct {
+	remaining int
+	errCode   string
+	errMsg    string
 }
 
 // New returns a stand-in serving zones with one Read & Write token.
@@ -78,7 +97,7 @@ func New(token string, zones ...string) *API {
 		rrsets:  map[int64]map[string]*RRSet{},
 		nextID:  1000,
 		nextAct: 1,
-		actions: map[int64]int{},
+		actions: map[int64]actionState{},
 	}
 	for _, z := range zones {
 		a.AddZone(z, "primary", 3600)
@@ -117,16 +136,71 @@ func (a *API) AddRecord(zone, rrName, rrType, value, comment string, ttl int) {
 	key := rrName + "/" + rrType
 	rr := a.rrsets[id][key]
 	if rr == nil {
+		explicit := ttl > 0
 		if ttl <= 0 {
 			ttl = a.zones[id].TTL
 		}
-		rr = &RRSet{Name: rrName, Type: rrType, TTL: ttl}
+		rr = &RRSet{Name: rrName, Type: rrType, TTL: ttl, ExplicitTTL: explicit}
 		a.rrsets[id][key] = rr
 	}
 	rr.Records = append(rr.Records, Record{Value: value, Comment: comment})
 }
 
-// Protect marks an RRSet as change-protected so writes return 403 protected.
+// DeleteZone removes a zone from the stand-in (for testing missing/deleted zones).
+func (a *API) DeleteZone(name string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	if id, ok := a.byName[key]; ok {
+		delete(a.byName, key)
+		delete(a.zones, id)
+		delete(a.rrsets, id)
+	}
+}
+
+// RemoveRecordValue removes one value from an RRSet directly (simulating a manual
+// deletion in Hetzner Console).
+func (a *API) RemoveRecordValue(zone, rrName, rrType, value string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id, ok := a.byName[strings.ToLower(zone)]
+	if !ok {
+		return
+	}
+	key := rrName + "/" + strings.ToUpper(rrType)
+	rr := a.rrsets[id][key]
+	if rr == nil {
+		return
+	}
+	rr.Records = slices.DeleteFunc(rr.Records, func(r Record) bool { return r.Value == value })
+	if len(rr.Records) == 0 {
+		delete(a.rrsets[id], key)
+	}
+}
+
+// ReplaceRecordComment changes the comment of an existing record value directly
+// (simulating an operator replacing a managed record with the same value under a
+// different comment).
+func (a *API) ReplaceRecordComment(zone, rrName, rrType, value, newComment string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id, ok := a.byName[strings.ToLower(zone)]
+	if !ok {
+		return
+	}
+	key := rrName + "/" + strings.ToUpper(rrType)
+	rr := a.rrsets[id][key]
+	if rr == nil {
+		return
+	}
+	for i := range rr.Records {
+		if rr.Records[i].Value == value {
+			rr.Records[i].Comment = newComment
+		}
+	}
+}
+
+// Protect marks an RRSet as change-protected so writes return 423 protected.
 func (a *API) Protect(zone, rrName, rrType string, protected bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -169,9 +243,18 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer a.mu.Unlock()
 	asked := r.Method + " " + r.URL.Path
 	a.Asked = append(a.Asked, asked)
+	w.Header().Set("RateLimit-Limit", "3600")
 	if a.TooMany != nil && a.TooMany(asked) {
 		w.Header().Set("RateLimit-Remaining", "0")
+		if a.RateLimitReset > 0 {
+			w.Header().Set("RateLimit-Reset", strconv.FormatInt(a.RateLimitReset, 10))
+		}
 		writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "rate limit exceeded")
+		return
+	}
+	w.Header().Set("RateLimit-Remaining", "3599")
+	if a.Maintenance != nil && a.Maintenance(asked) {
+		writeErr(w, http.StatusForbidden, "maintenance", "service is currently under maintenance")
 		return
 	}
 	tok, ok := a.auth(r)
@@ -186,7 +269,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/actions/") && r.Method == http.MethodGet:
 		a.handleGetAction(w, strings.TrimPrefix(path, "/actions/"))
 	case strings.HasPrefix(path, "/zones/"):
-		a.handleZone(w, r, tok, strings.TrimPrefix(path, "/zones/"))
+		a.handleZone(w, r, tok, asked, strings.TrimPrefix(path, "/zones/"))
 	default:
 		writeErr(w, http.StatusNotFound, "not_found", "unknown endpoint")
 	}
@@ -232,22 +315,28 @@ func (a *API) handleGetAction(w http.ResponseWriter, rawID string) {
 		writeErr(w, http.StatusNotFound, "not_found", "action not found")
 		return
 	}
-	rem, ok := a.actions[id]
+	st, ok := a.actions[id]
 	if !ok {
 		writeErr(w, http.StatusNotFound, "not_found", "action not found")
 		return
 	}
 	status := "success"
-	if rem > 0 {
-		a.actions[id] = rem - 1
-		if a.actions[id] > 0 {
+	if st.remaining > 0 {
+		st.remaining--
+		a.actions[id] = st
+		if st.remaining > 0 {
 			status = "running"
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"action": map[string]any{"id": id, "status": status}})
+	act := map[string]any{"id": id, "status": status}
+	if status == "success" && st.errCode != "" {
+		act["status"] = "error"
+		act["error"] = map[string]any{"code": st.errCode, "message": st.errMsg}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"action": act})
 }
 
-func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, rest string) {
+func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, asked, rest string) {
 	zoneKey, sub, hasSub := strings.Cut(rest, "/")
 	zoneKey, _ = url.PathUnescape(zoneKey)
 	z := a.findZone(zoneKey)
@@ -260,6 +349,10 @@ func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, rest
 		return
 	}
 	if sub == "rrsets" && r.Method == http.MethodGet {
+		if z.Mode != "primary" {
+			writeErr(w, http.StatusUnprocessableEntity, "incorrect_zone_mode", "rrsets are only available for primary zones")
+			return
+		}
 		a.handleListRRSets(w, r, z)
 		return
 	}
@@ -277,6 +370,10 @@ func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, rest
 	key := rrName + "/" + rrType
 
 	if len(parts) == 2 && r.Method == http.MethodGet {
+		if z.Mode != "primary" {
+			writeErr(w, http.StatusUnprocessableEntity, "incorrect_zone_mode", "rrsets are only available for primary zones")
+			return
+		}
 		rr := a.rrsets[z.ID][key]
 		if rr == nil {
 			writeErr(w, http.StatusNotFound, "not_found", "rrset not found")
@@ -291,20 +388,32 @@ func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, rest
 			return
 		}
 		if z.Mode != "primary" {
-			writeErr(w, http.StatusUnprocessableEntity, "invalid_input", "cannot modify secondary zone")
+			writeErr(w, http.StatusUnprocessableEntity, "incorrect_zone_mode", "cannot modify secondary zone")
+			return
+		}
+		if a.QuotaExceeded != nil && a.QuotaExceeded(asked) {
+			writeErr(w, http.StatusForbidden, "resource_limit_exceeded", "zone record limit exceeded")
+			return
+		}
+		if a.Locked != nil && a.Locked(asked) {
+			writeErr(w, http.StatusLocked, "locked", "resource is locked by another action")
+			return
+		}
+		if a.Conflict != nil && a.Conflict(asked) {
+			writeErr(w, http.StatusConflict, "conflict", "resource changed concurrently")
 			return
 		}
 		if rr := a.rrsets[z.ID][key]; rr != nil && rr.Protected {
-			writeErr(w, http.StatusForbidden, "protected", "rrset is protected from changes")
+			writeErr(w, http.StatusLocked, "protected", "rrset is protected from changes")
 			return
 		}
 		switch parts[3] {
 		case "add_records":
-			a.handleAddRecords(w, r, z, rrName, rrType)
+			a.handleAddRecords(w, r, z, asked, rrName, rrType)
 		case "remove_records":
-			a.handleRemoveRecords(w, r, z, rrName, rrType)
+			a.handleRemoveRecords(w, r, z, asked, rrName, rrType)
 		case "change_ttl":
-			a.handleChangeTTL(w, r, z, rrName, rrType)
+			a.handleChangeTTL(w, r, z, asked, rrName, rrType)
 		default:
 			writeErr(w, http.StatusNotFound, "not_found", "unknown action")
 		}
@@ -344,7 +453,7 @@ func (a *API) handleListRRSets(w http.ResponseWriter, r *http.Request, z *Zone) 
 	})
 }
 
-func (a *API) handleAddRecords(w http.ResponseWriter, r *http.Request, z *Zone, rrName, rrType string) {
+func (a *API) handleAddRecords(w http.ResponseWriter, r *http.Request, z *Zone, asked, rrName, rrType string) {
 	var body struct {
 		TTL     *int     `json:"ttl"`
 		Records []Record `json:"records"`
@@ -359,12 +468,22 @@ func (a *API) handleAddRecords(w http.ResponseWriter, r *http.Request, z *Zone, 
 	}
 	key := rrName + "/" + rrType
 	rr := a.rrsets[z.ID][key]
+	if rr != nil && body.TTL != nil {
+		// Hetzner Cloud DNS requires a supplied add_records TTL to match an
+		// existing RRSet's explicit TTL (M1).
+		if !rr.ExplicitTTL || *body.TTL != rr.TTL {
+			writeErr(w, http.StatusUnprocessableEntity, "invalid_input", "ttl does not match existing rrset ttl")
+			return
+		}
+	}
 	if rr == nil {
 		ttl := z.TTL
+		explicit := false
 		if body.TTL != nil {
 			ttl = *body.TTL
+			explicit = true
 		}
-		rr = &RRSet{Name: rrName, Type: rrType, TTL: ttl}
+		rr = &RRSet{Name: rrName, Type: rrType, TTL: ttl, ExplicitTTL: explicit}
 		a.rrsets[z.ID][key] = rr
 	}
 	for _, rec := range body.Records {
@@ -378,10 +497,10 @@ func (a *API) handleAddRecords(w http.ResponseWriter, r *http.Request, z *Zone, 
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction()})
+	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction(asked)})
 }
 
-func (a *API) handleRemoveRecords(w http.ResponseWriter, r *http.Request, z *Zone, rrName, rrType string) {
+func (a *API) handleRemoveRecords(w http.ResponseWriter, r *http.Request, z *Zone, asked, rrName, rrType string) {
 	var body struct {
 		Records []Record `json:"records"`
 	}
@@ -410,10 +529,10 @@ func (a *API) handleRemoveRecords(w http.ResponseWriter, r *http.Request, z *Zon
 	if len(rr.Records) == 0 {
 		delete(a.rrsets[z.ID], key)
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction()})
+	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction(asked)})
 }
 
-func (a *API) handleChangeTTL(w http.ResponseWriter, r *http.Request, z *Zone, rrName, rrType string) {
+func (a *API) handleChangeTTL(w http.ResponseWriter, r *http.Request, z *Zone, asked, rrName, rrType string) {
 	var body struct {
 		TTL *int `json:"ttl"`
 	}
@@ -433,23 +552,30 @@ func (a *API) handleChangeTTL(w http.ResponseWriter, r *http.Request, z *Zone, r
 	}
 	if body.TTL == nil {
 		rr.TTL = z.TTL
+		rr.ExplicitTTL = false
 	} else {
 		rr.TTL = *body.TTL
+		rr.ExplicitTTL = true
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction()})
+	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction(asked)})
 }
 
-func (a *API) newAction() map[string]any {
+func (a *API) newAction(asked string) map[string]any {
 	id := a.nextAct
 	a.nextAct++
-	status := "success"
-	if a.AsyncActions {
-		status = "running"
-		a.actions[id] = 1
-	} else {
-		a.actions[id] = 0
+	var errCode, errMsg string
+	if a.ActionErr != nil {
+		errCode, errMsg = a.ActionErr(asked)
 	}
-	return map[string]any{"id": id, "status": status}
+	if a.AsyncActions {
+		a.actions[id] = actionState{remaining: 1, errCode: errCode, errMsg: errMsg}
+		return map[string]any{"id": id, "status": "running"}
+	}
+	a.actions[id] = actionState{remaining: 0, errCode: errCode, errMsg: errMsg}
+	if errCode != "" {
+		return map[string]any{"id": id, "status": "error", "error": map[string]any{"code": errCode, "message": errMsg}}
+	}
+	return map[string]any{"id": id, "status": "success"}
 }
 
 func (a *API) findZone(key string) *Zone {
@@ -463,11 +589,15 @@ func (a *API) findZone(key string) *Zone {
 }
 
 func wireRRSet(rr *RRSet) map[string]any {
+	var ttl any
+	if rr.ExplicitTTL {
+		ttl = rr.TTL
+	}
 	return map[string]any{
 		"id":      rr.Name + "/" + rr.Type,
 		"name":    rr.Name,
 		"type":    rr.Type,
-		"ttl":     rr.TTL,
+		"ttl":     ttl,
 		"records": rr.Records,
 	}
 }

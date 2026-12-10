@@ -87,6 +87,17 @@ func TestAProvidersTokenIsKept(t *testing.T) {
 	if _, err := (Type{}).Keep(was, given); err != nil || given.GetApiToken() != "new-token" {
 		t.Errorf("a new token was replaced: %q, %v", given.GetApiToken(), err)
 	}
+	// M3: Turning off use_cloud_project with an empty standalone token must be refused.
+	cloudWas := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true}
+	emptyOff := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: false}
+	if _, err := (Type{}).Keep(cloudWas, emptyOff); err == nil {
+		t.Error("turning off use_cloud_project with no standalone token was allowed")
+	}
+	// Turning off use_cloud_project WITH a non-empty standalone token succeeds.
+	tokenOff := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: false, ApiToken: "hz-standalone-tok"}
+	if _, err := (Type{}).Keep(cloudWas, tokenOff); err != nil || tokenOff.GetApiToken() != "hz-standalone-tok" {
+		t.Errorf("turning off use_cloud_project with standalone token = %v, token %q", err, tokenOff.GetApiToken())
+	}
 }
 
 // A second token comes off only when an edit says so; with a token beside the

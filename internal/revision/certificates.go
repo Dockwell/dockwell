@@ -167,6 +167,10 @@ func (k *keyContext) proven(rt *resourcev1.Route, project string) bool {
 	return certificate.ProvingProvider(k.providers, rt.GetDomain(), project, certificate.RoutePublisher(rt)) != ""
 }
 
+func (k *keyContext) provingChoice(rt *resourcev1.Route, project string) (picked string, tied []string) {
+	return certificate.ProvingProviderChoice(k.providers, rt.GetDomain(), project, certificate.RoutePublisher(rt))
+}
+
 // ownNames counts, for each server, the names its own certificate holds now: those
 // of its routes proven by DNS that a provider proves and no shared certificate
 // serves. It reads them once, as the first route that needs them asks.
@@ -256,13 +260,23 @@ func (e *Engine) keyFor(ctx context.Context, k *keyContext, rt *resourcev1.Route
 	} else if rt.GetFleet() != nil {
 		// Every server that serves a fleet route gets the one certificate the
 		// control plane gets for its domain (ADR 0120).
-		if !k.proven(rt, project) {
+		picked, tied := k.provingChoice(rt, project)
+		if picked == "" {
+			if len(tied) > 1 {
+				return nil, nil, fault.New(ErrInvalid, "both %s hold %s's zone, so Dockwell can't tell which DNS provider should prove its certificate. Pick one provider when publishing %s, or create a shared certificate naming one",
+					strings.Join(tied, " and "), domain, domain)
+			}
 			return nil, nil, fault.New(ErrInvalid, "%s is served from every server, so the control plane gets its certificate by DNS, once, for all of them, and no DNS provider proves it for its project. "+
 				"Have an admin connect its zone's DNS provider under Integrations, naming the project", domain)
 		}
 		holder = certificate.FleetHolder(domain)
 	} else {
-		if !k.proven(rt, project) {
+		picked, tied := k.provingChoice(rt, project)
+		if picked == "" {
+			if len(tied) > 1 {
+				return nil, nil, fault.New(ErrInvalid, "both %s hold %s's zone, so Dockwell can't tell which DNS provider should prove its certificate. Publish %s through one of them, create a shared certificate naming one, or prove it by HTTP",
+					strings.Join(tied, " and "), domain, domain)
+			}
 			return nil, nil, fault.New(ErrInvalid, "%s is proven by DNS, and no DNS provider proves it for its project, so it can't get a certificate. "+
 				"Have an admin connect one whose zones hold it and that names the project, or prove it by HTTP", domain)
 		}

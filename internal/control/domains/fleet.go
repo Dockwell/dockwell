@@ -221,6 +221,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	var slots []revision.Note
 	meshOff, published := false, false
 	explicitProvider := strings.TrimSpace(m.GetDnsProvider())
+	var explicitKind string
 	if explicitProvider != "" {
 		if h.DNS == nil {
 			return nil, authapi.Invalid(errors.New("this control plane keeps no DNS providers"))
@@ -234,6 +235,30 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		}
 		if !slices.ContainsFunc(saved.Spec.GetZones(), func(z string) bool { return dnsprovider.Covers(z, domain) }) {
 			return nil, authapi.Invalid(fmt.Errorf("%s is in none of %s's zones", domain, explicitProvider))
+		}
+		explicitKind = saved.Spec.GetProvider()
+	}
+	// M2: For routes with no publishing config (leaving explicit ROUTE_WAY_FRONT
+	// untouched), auto-pick when a single eligible DNS provider holds the most
+	// specific zone, and refuse asking for dns_provider on a tie.
+	var autoProvider string
+	if explicitProvider == "" && h.DNS != nil {
+		needsAuto := false
+		for iBr := range b.routes {
+			if b.routes[iBr].spec.GetPublish() == nil {
+				needsAuto = true
+				break
+			}
+		}
+		if needsAuto {
+			picked, tied, err := h.resolveFleetProvider(ctx, b.projectID, domain)
+			if err != nil {
+				return nil, err
+			}
+			if len(tied) > 1 {
+				return nil, authapi.Invalid(fmt.Errorf("both %s hold %s. Pick one with dns_provider to serve %s from every server", strings.Join(tied, " and "), domain, domain))
+			}
+			autoProvider = picked
 		}
 	}
 	for iBr := range b.routes {
@@ -257,9 +282,24 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 			return nil, authapi.Invalid(fmt.Errorf("no server can serve %s: none is on the private network or runs %s. Turn on the private network from Servers", route.Where(br.spec), br.spec.GetService()))
 		}
 		next := proto.CloneOf(br.spec)
-		if explicitProvider != "" && (next.GetPublish() == nil || next.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT) {
+		switch {
+		case explicitProvider != "":
+			// H5: An explicit dns_provider on an already-published route plans a
+			// deliberate cutover to the requested provider rather than keeping
+			// the old publisher.
+			cutoverWay := resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
+			if cur := next.GetPublish(); cur != nil && cur.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY && explicitKind == dnsprovider.Cloudflare {
+				cutoverWay = resourcev1.RouteWay_ROUTE_WAY_PROXY
+			}
+			if next.GetPublish() == nil || next.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT || next.GetPublish().GetProvider() != explicitProvider {
+				next.Publish = &resourcev1.RoutePublish{
+					Provider: explicitProvider,
+					Way:      cutoverWay,
+				}
+			}
+		case autoProvider != "" && next.GetPublish() == nil:
 			next.Publish = &resourcev1.RoutePublish{
-				Provider: explicitProvider,
+				Provider: autoProvider,
 				Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
 			}
 		}
@@ -1082,6 +1122,43 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 	}
 	entry.Ipv6Unchecked = h.Fleet.IPv6Unchecked() && slices.ContainsFunc(entry.GetRecords(), func(r *dockwellv1.TrafficRecord) bool { return r.GetType() == "AAAA" })
 	return entry
+}
+
+// resolveFleetProvider picks the single eligible connected DNS provider holding
+// the most-specific covering zone for domain in projectID, or returns tied
+// provider names when two or more providers tie for that zone (M2).
+func (h *Handler) resolveFleetProvider(ctx context.Context, projectID, domain string) (picked string, tied []string, err error) {
+	all, err := h.DNS.All(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	bestZone := ""
+	var best []string
+	for _, s := range all {
+		if !dnsprovider.Serves(s.Spec, projectID) {
+			continue
+		}
+		for _, z := range s.Spec.GetZones() {
+			if !dnsprovider.Covers(z, domain) {
+				continue
+			}
+			switch {
+			case len(z) > len(bestZone):
+				bestZone = z
+				best = []string{s.Name}
+			case z == bestZone:
+				best = append(best, s.Name)
+			}
+		}
+	}
+	slices.Sort(best)
+	if len(best) == 1 {
+		return best[0], nil, nil
+	}
+	if len(best) > 1 {
+		return "", best, nil
+	}
+	return "", nil, nil
 }
 
 // publicOf is a server's public addresses, as the fleet knows them.

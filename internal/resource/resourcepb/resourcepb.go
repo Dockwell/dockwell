@@ -875,7 +875,7 @@ func Provider(p *resource.ProviderStep) *dockwellv1.ProviderStep {
 	if p == nil {
 		return nil
 	}
-	return &dockwellv1.ProviderStep{Provider: p.Provider, Action: dockwellv1.ProviderAction(p.Action), Target: p.Target, //nolint:gosec // a small enum
+	return &dockwellv1.ProviderStep{Provider: p.Provider, ProviderKind: p.ProviderKind, Action: dockwellv1.ProviderAction(p.Action), Target: p.Target, //nolint:gosec // a small enum
 		Name: p.Name, Was: p.Was, To: p.To, Routing: p.Routing}
 }
 
@@ -885,5 +885,5 @@ func ProviderFrom(p *dockwellv1.ProviderStep) *resource.ProviderStep {
 	if p == nil {
 		return nil
 	}
-	return &resource.ProviderStep{Provider: p.GetProvider(), Action: resource.ProviderAction(p.GetAction()), Target: p.GetTarget(), Name: p.GetName(), Was: p.GetWas(), To: p.GetTo(), Routing: p.GetRouting()}
+	return &resource.ProviderStep{Provider: p.GetProvider(), ProviderKind: p.GetProviderKind(), Action: resource.ProviderAction(p.GetAction()), Target: p.GetTarget(), Name: p.GetName(), Was: p.GetWas(), To: p.GetTo(), Routing: p.GetRouting()}
 }

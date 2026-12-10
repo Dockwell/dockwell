@@ -5,6 +5,7 @@ package dnsproviders
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -20,13 +21,14 @@ import (
 )
 
 // HetznerAPI is the unified Hetzner Cloud API (v1), which manages DNS zones
-// and RRSets after the legacy dns.hetzner.com API was retired (ADR 0136).
+// and RRSets (GA 10 November 2025, ADR 0136).
 const HetznerAPI = "https://api.hetzner.cloud/v1"
 
 const (
 	hetznerName       = "Hetzner"
 	hetznerMinTTL     = 60
 	hetznerConsoleURL = "https://console.hetzner.cloud/"
+	hetznerMaxPolls   = 20
 )
 
 // Hetzner writes DNS records through the Hetzner Cloud API (api.hetzner.cloud/v1)
@@ -44,6 +46,7 @@ type Hetzner struct {
 
 var (
 	_ RecordAPI         = (*Hetzner)(nil)
+	_ TTLUpdater        = (*Hetzner)(nil)
 	_ CapabilityChecker = (*Hetzner)(nil)
 )
 
@@ -173,7 +176,14 @@ func (h *Hetzner) call(ctx context.Context, method, path string, body, into any)
 		return fmt.Errorf("can't read Hetzner's answer: %w", err)
 	}
 	if resp.StatusCode >= 300 {
-		e := &APIError{Provider: hetznerName, Status: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
+		retryAfter, resetAt := parseRateLimitHeaders(resp.Header, time.Now())
+		e := &APIError{
+			Provider:   hetznerName,
+			Status:     resp.StatusCode,
+			Message:    http.StatusText(resp.StatusCode),
+			RetryAfter: retryAfter,
+			ResetAt:    resetAt,
+		}
 		var wire hetznerErrorWire
 		if json.Unmarshal(raw, &wire) == nil && (wire.Error.Code != "" || wire.Error.Message != "") {
 			e.ErrorCode = oneLine(wire.Error.Code)
@@ -191,15 +201,75 @@ func (h *Hetzner) call(ctx context.Context, method, path string, body, into any)
 	return nil
 }
 
+// callMutate sends a mutating Hetzner action request, retrying transient 409
+// conflict and 423 locked responses with bounded backoff and requiring a
+// documented action object in the response (M6).
+func (h *Hetzner) callMutate(ctx context.Context, path string, body any) (hetznerAction, error) {
+	wait := h.pollInterval()
+	var lastErr error
+	for attempt := range 3 {
+		if attempt > 0 {
+			delay := wait
+			var apiErr *APIError
+			if errors.As(lastErr, &apiErr) && apiErr.RetryAfter > 0 {
+				if apiErr.RetryAfter > 3*time.Second {
+					return hetznerAction{}, lastErr
+				}
+				delay = apiErr.RetryAfter
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return hetznerAction{}, ctx.Err()
+			case <-timer.C:
+			}
+			wait = min(wait*2, 2*time.Second)
+		}
+		var got struct {
+			Action hetznerAction `json:"action"`
+		}
+		err := h.call(ctx, http.MethodPost, path, body, &got)
+		if err != nil {
+			lastErr = err
+			var apiErr *APIError
+			if errors.As(err, &apiErr) && (apiErr.ConcurrentConflict() || apiErr.Locked()) {
+				continue
+			}
+			return hetznerAction{}, err
+		}
+		if err := validateHetznerAction(got.Action); err != nil {
+			return hetznerAction{}, err
+		}
+		return got.Action, nil
+	}
+	return hetznerAction{}, lastErr
+}
+
+func validateHetznerAction(a hetznerAction) error {
+	if a.ID <= 0 {
+		return &APIError{Provider: hetznerName, Status: http.StatusBadGateway, Message: "returned a mutation response without a valid action ID"}
+	}
+	switch a.Status {
+	case "running", "success", "error":
+		return nil
+	default:
+		return &APIError{Provider: hetznerName, Status: http.StatusBadGateway, Message: fmt.Sprintf("returned action %d with unexpected status %q", a.ID, a.Status)}
+	}
+}
+
 func (h *Hetzner) waitAction(ctx context.Context, a hetznerAction) error {
-	if a.ID == 0 || a.Status == "" || a.Status == "success" {
+	if err := validateHetznerAction(a); err != nil {
+		return err
+	}
+	if a.Status == "success" {
 		return nil
 	}
 	if a.Status == "error" {
 		return actionError(a)
 	}
 	interval := h.pollInterval()
-	for range 40 {
+	for range hetznerMaxPolls {
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
@@ -211,6 +281,14 @@ func (h *Hetzner) waitAction(ctx context.Context, a hetznerAction) error {
 			Action hetznerAction `json:"action"`
 		}
 		if err := h.call(ctx, http.MethodGet, "/actions/"+strconv.FormatInt(a.ID, 10), nil, &got); err != nil {
+			var apiErr *APIError
+			if errors.As(err, &apiErr) && apiErr.RateLimited() && apiErr.RetryAfter > 0 && apiErr.RetryAfter <= 3*time.Second {
+				interval = apiErr.RetryAfter
+				continue
+			}
+			return err
+		}
+		if err := validateHetznerAction(got.Action); err != nil {
 			return err
 		}
 		switch got.Action.Status {
@@ -271,28 +349,69 @@ func (h *Hetzner) Zones(ctx context.Context) ([]Zone, error) {
 	return out, nil
 }
 
-// AppendTXT adds one TXT record for DNS-01 or token checks with a 60 s TTL and
-// returns its deterministic per-record ID.
+// AppendTXT adds one TXT record for DNS-01 or token checks and returns its
+// deterministic per-record ID. When a shared TXT RRSet already exists (for
+// example a long-lived _acme-challenge RRSet), its existing TTL is preserved
+// by omitting ttl from add_records so Hetzner does not reject a TTL mismatch (M1).
 func (h *Hetzner) AppendTXT(ctx context.Context, zone Zone, name, value string) (string, error) {
-	rec, err := h.CreateRecord(ctx, zone, Record{
-		Type:    "TXT",
-		Name:    name,
-		Content: value,
-		TTL:     hetznerMinTTL,
-	})
+	rrName := hetznerRRName(zone.Name, name)
+	clean := normalizeHetznerContent("TXT", value)
+	wireVal := formatHetznerValue("TXT", clean)
+
+	existing, getErr := h.getRRSet(ctx, zone, rrName, "TXT")
+	if getErr != nil && !isRecordMissing(getErr) {
+		return "", getErr
+	}
+	rrExists := getErr == nil
+	if rrExists {
+		// Check whether this exact wire value already exists.
+		for _, r := range existing.Records {
+			if r.Value == wireVal && r.Comment == "" {
+				return hetznerRecordID(zone.ID, rrName, "TXT", r.Value, r.Comment), nil
+			}
+		}
+	}
+
+	addBody := func(withTTL bool) map[string]any {
+		body := map[string]any{
+			"records": []hetznerRRSetRecord{{Value: wireVal}},
+		}
+		if withTTL {
+			body["ttl"] = hetznerMinTTL
+		}
+		return body
+	}
+
+	path := hetznerRRSetPath(zone.ID, rrName, "TXT") + "/actions/add_records"
+	sentTTL := !rrExists
+	act, err := h.callMutate(ctx, path, addBody(sentTTL))
+	if err != nil && sentTTL {
+		// If another writer created the TXT RRSet with a different TTL in the
+		// meantime, Hetzner rejects add_records with invalid_input; retry once
+		// without ttl to preserve the existing RRSet's TTL.
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.ErrorCode == "invalid_input" {
+			if _, checkErr := h.getRRSet(ctx, zone, rrName, "TXT"); checkErr == nil {
+				act, err = h.callMutate(ctx, path, addBody(false))
+			}
+		}
+	}
 	if err != nil {
 		return "", err
 	}
-	return rec.ID, nil
+	if err := h.waitAction(ctx, act); err != nil {
+		return "", err
+	}
+	return hetznerRecordID(zone.ID, rrName, "TXT", wireVal, ""), nil
 }
 
-// TXTAt lists the TXT records at name in zone.
+// TXTAt lists the TXT records at name in zone, preserving each record's exact
+// wire value and ownership digest in its ID.
 func (h *Hetzner) TXTAt(ctx context.Context, zone Zone, name string) ([]TXT, error) {
 	rrName := hetznerRRName(zone.Name, name)
 	rrset, err := h.getRRSet(ctx, zone, rrName, "TXT")
 	if err != nil {
-		var api *APIError
-		if errors.As(err, &api) && api.NotFound() {
+		if isRecordMissing(err) {
 			return nil, nil
 		}
 		return nil, err
@@ -301,7 +420,7 @@ func (h *Hetzner) TXTAt(ctx context.Context, zone Zone, name string) ([]TXT, err
 	for _, r := range rrset.Records {
 		clean := parseHetznerTXT(r.Value)
 		out = append(out, TXT{
-			ID:    hetznerRecordID(zone.ID, rrName, "TXT", clean),
+			ID:    hetznerRecordID(zone.ID, rrName, "TXT", r.Value, r.Comment),
 			Value: clean,
 		})
 	}
@@ -334,26 +453,28 @@ func (h *Hetzner) RecordsCommented(ctx context.Context, zone Zone, prefix string
 	return out, nil
 }
 
-// RecordByID reads one record by its deterministic Hetzner record ID.
+// RecordByID reads one record by its deterministic Hetzner record ID, matching
+// pinned zone ID, RRSet name/type, exact wire value, AND comment digest (H2).
 func (h *Hetzner) RecordByID(ctx context.Context, zone Zone, id string) (Record, error) {
-	zoneID, rrName, rrType, content, ok := parseHetznerRecordID(id)
-	if !ok || (zone.ID != "" && zoneID != zone.ID) {
+	key, ok := parseHetznerRecordID(id)
+	if !ok || (zone.ID != "" && key.zoneID != zone.ID) {
 		return Record{}, ErrNotARecordID
 	}
-	rrset, err := h.getRRSet(ctx, zone, rrName, rrType)
+	rrset, err := h.getRRSet(ctx, zone, key.rrName, key.rrType)
 	if err != nil {
 		return Record{}, err
 	}
-	for _, rec := range rrsetToRecords(zone, rrset) {
-		if rec.ID == id || rec.Content == content {
-			return rec, nil
+	for _, r := range rrset.Records {
+		if r.Value == key.wireValue && hetznerCommentDigest(r.Comment) == key.commentDigest {
+			return hetznerRecordFromWire(zone, rrset, r), nil
 		}
 	}
-	return Record{}, &APIError{Provider: hetznerName, Status: http.StatusNotFound, ErrorCode: "not_found", Message: "record not found"}
+	return Record{}, &APIError{Provider: hetznerName, Status: http.StatusNotFound, ErrorCode: "not_found", Message: "record not found", RecordMissing: true}
 }
 
 // CreateRecord adds r to its RRSet in zone, creating the RRSet if needed, and
-// applies its TTL when set (>= 60 s).
+// applies its explicit TTL when set (>= 60 s) without triggering Hetzner's
+// add_records TTL mismatch rule on pre-existing RRSets (M1).
 func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record, error) {
 	if r.Proxied {
 		return Record{}, &APIError{Provider: hetznerName, Status: http.StatusBadRequest, Message: "proxied records are only available on Cloudflare"}
@@ -362,44 +483,81 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 	rrName := hetznerRRName(zone.Name, r.Name)
 	clean := normalizeHetznerContent(rrType, r.Content)
 	wireVal := formatHetznerValue(rrType, clean)
+	wantTTL := effectiveHetznerTTL(r.TTL)
+
+	existing, getErr := h.getRRSet(ctx, zone, rrName, rrType)
+	if getErr != nil && !isRecordMissing(getErr) {
+		return Record{}, getErr
+	}
+	rrExists := getErr == nil
 
 	body := map[string]any{
 		"records": []hetznerRRSetRecord{{Value: wireVal, Comment: r.Comment}},
 	}
-	wantTTL := effectiveHetznerTTL(r.TTL)
-	if wantTTL > 0 {
+	// Hetzner requires any supplied add_records TTL to match an existing RRSet's
+	// explicit TTL. Supply ttl only when creating a new RRSet or when it matches
+	// the existing explicit TTL; otherwise omit ttl and change_ttl in place after.
+	sentTTL := false
+	if wantTTL > 0 && (!rrExists || (existing.TTL != nil && *existing.TTL == wantTTL)) {
 		body["ttl"] = wantTTL
-	}
-	var got struct {
-		Action hetznerAction `json:"action"`
+		sentTTL = true
 	}
 	path := hetznerRRSetPath(zone.ID, rrName, rrType) + "/actions/add_records"
-	if err := h.call(ctx, http.MethodPost, path, body, &got); err != nil {
-		return Record{}, err
-	}
-	if err := h.waitAction(ctx, got.Action); err != nil {
-		return Record{}, err
-	}
-	// Ensure an explicit TTL (such as FleetTTL = 60) takes effect even when
-	// adding to a pre-existing RRSet that held a longer TTL.
-	if wantTTL > 0 && rrType != "TXT" {
-		var ttlResp struct {
-			Action hetznerAction `json:"action"`
+	act, err := h.callMutate(ctx, path, body)
+	if err != nil && sentTTL {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.ErrorCode == "invalid_input" {
+			if cur, checkErr := h.getRRSet(ctx, zone, rrName, rrType); checkErr == nil {
+				existing = cur
+				rrExists = true
+				delete(body, "ttl")
+				act, err = h.callMutate(ctx, path, body)
+			}
 		}
-		ttlPath := hetznerRRSetPath(zone.ID, rrName, rrType) + "/actions/change_ttl"
-		if err := h.call(ctx, http.MethodPost, ttlPath, map[string]any{"ttl": wantTTL}, &ttlResp); err != nil {
+	}
+	if err == nil {
+		err = h.waitAction(ctx, act)
+	}
+	if err != nil {
+		// Reconcile an ambiguous add/action error by checking whether our exact
+		// record actually landed at Hetzner (M1).
+		if !refusedWrite(err) {
+			if cur, checkErr := h.getRRSet(ctx, zone, rrName, rrType); checkErr == nil {
+				if hasWireRecord(cur.Records, wireVal, r.Comment) {
+					existing = cur
+					rrExists = true
+					err = nil
+				}
+			}
+		}
+		if err != nil {
 			return Record{}, err
 		}
-		if err := h.waitAction(ctx, ttlResp.Action); err != nil {
-			return Record{}, err
-		}
 	}
+
 	outTTL := wantTTL
-	if outTTL == 0 {
-		outTTL = zone.DefaultTTL
+	switch {
+	case rrType == "TXT":
+		if rrExists && existing.TTL != nil && *existing.TTL > 0 {
+			outTTL = *existing.TTL
+		} else if outTTL == 0 {
+			outTTL = zone.DefaultTTL
+		}
+	case wantTTL > 0 && rrExists && (existing.TTL == nil || *existing.TTL != wantTTL):
+		// Reconcile the RRSet's TTL in place without dropping live values.
+		if err := h.changeRRSetTTL(ctx, zone, rrName, rrType, wantTTL); err != nil {
+			return Record{}, err
+		}
+	case outTTL == 0:
+		if rrExists && existing.TTL != nil && *existing.TTL > 0 {
+			outTTL = *existing.TTL
+		} else {
+			outTTL = zone.DefaultTTL
+		}
 	}
+
 	return Record{
-		ID:      hetznerRecordID(zone.ID, rrName, rrType, clean),
+		ID:      hetznerRecordID(zone.ID, rrName, rrType, wireVal, r.Comment),
 		Type:    rrType,
 		Name:    hetznerFQDN(zone.Name, rrName),
 		Content: clean,
@@ -409,25 +567,94 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 	}, nil
 }
 
+// ChangeTTL updates an existing RRSet's TTL in place via /actions/change_ttl
+// without deleting or recreating any live record value (H3, M1).
+func (h *Hetzner) ChangeTTL(ctx context.Context, zone Zone, r Record, ttl int) (Record, error) {
+	rrType := strings.ToUpper(strings.TrimSpace(r.Type))
+	rrName := hetznerRRName(zone.Name, r.Name)
+	wantTTL := effectiveHetznerTTL(ttl)
+	if err := h.changeRRSetTTL(ctx, zone, rrName, rrType, wantTTL); err != nil {
+		return Record{}, err
+	}
+	out := r
+	if wantTTL > 0 {
+		out.TTL = wantTTL
+	} else {
+		out.TTL = zone.DefaultTTL
+	}
+	return out, nil
+}
+
+func (h *Hetzner) changeRRSetTTL(ctx context.Context, zone Zone, rrName, rrType string, wantTTL int) error {
+	var ttlVal any
+	if wantTTL > 0 {
+		ttlVal = wantTTL
+	}
+	ttlPath := hetznerRRSetPath(zone.ID, rrName, rrType) + "/actions/change_ttl"
+	act, err := h.callMutate(ctx, ttlPath, map[string]any{"ttl": ttlVal})
+	if err == nil {
+		err = h.waitAction(ctx, act)
+	}
+	if err != nil {
+		// Reconcile an ambiguous TTL action by reading the RRSet back (M1).
+		if !refusedWrite(err) {
+			if cur, checkErr := h.getRRSet(ctx, zone, rrName, rrType); checkErr == nil {
+				if (wantTTL == 0 && cur.TTL == nil) || (wantTTL > 0 && cur.TTL != nil && *cur.TTL == wantTTL) {
+					return nil
+				}
+			}
+		}
+		return err
+	}
+	return nil
+}
+
 // Delete removes one record from its RRSet without disturbing sibling records.
-// When the last record in an RRSet is removed, Hetzner removes the empty RRSet.
+//
+// Deletion contract (H2, H8): Hetzner's remove_records matches by wire value
+// alone, so Delete reads the live RRSet in the pinned zone first and verifies
+// that a live entry matches BOTH the exact wire value AND the ownership comment
+// digest encoded in id. If a live entry has the same value under a different
+// comment (for example, an operator replaced it by hand), Delete refuses with
+// ErrOwnershipChanged and leaves it untouched. Because Hetzner does not offer
+// compare-and-delete on comment, this read-before-remove narrows the window
+// against concurrent external writers but cannot make it atomic.
 func (h *Hetzner) Delete(ctx context.Context, zone Zone, id string) error {
-	zoneID, rrName, rrType, content, ok := parseHetznerRecordID(id)
-	if !ok || (zone.ID != "" && zoneID != zone.ID) {
+	key, ok := parseHetznerRecordID(id)
+	if !ok || (zone.ID != "" && key.zoneID != zone.ID) {
 		return ErrNotARecordID
 	}
-	wireVal := formatHetznerValue(rrType, content)
+	rrset, err := h.getRRSet(ctx, zone, key.rrName, key.rrType)
+	if err != nil {
+		return err
+	}
+	matchedValue := false
+	matchedOwner := false
+	for _, r := range rrset.Records {
+		if r.Value == key.wireValue {
+			matchedValue = true
+			if hetznerCommentDigest(r.Comment) == key.commentDigest {
+				matchedOwner = true
+				break
+			}
+		}
+	}
+	if !matchedValue {
+		return &APIError{Provider: hetznerName, Status: http.StatusNotFound, ErrorCode: "not_found", Message: "record not found in rrset", RecordMissing: true}
+	}
+	if !matchedOwner {
+		return fmt.Errorf("%w: %s %s in zone %s", ErrOwnershipChanged, key.rrType, hetznerFQDN(zone.Name, key.rrName), zone.Name)
+	}
+	rrName, rrType, wireVal := key.rrName, key.rrType, key.wireValue
 	body := map[string]any{
 		"records": []hetznerRRSetRecord{{Value: wireVal}},
 	}
-	var got struct {
-		Action hetznerAction `json:"action"`
-	}
 	path := hetznerRRSetPath(zone.ID, rrName, rrType) + "/actions/remove_records"
-	if err := h.call(ctx, http.MethodPost, path, body, &got); err != nil {
-		return err
+	act, err := h.callMutate(ctx, path, body)
+	if err != nil {
+		return h.classifyRRSetNotFound(ctx, zone, err)
 	}
-	return h.waitAction(ctx, got.Action)
+	return h.waitAction(ctx, act)
 }
 
 // CheckCapabilitiesForZones reports what a Hetzner Cloud token can do without
@@ -458,9 +685,46 @@ func (h *Hetzner) getRRSet(ctx context.Context, zone Zone, rrName, rrType string
 		RRSet hetznerRRSetWire `json:"rrset"`
 	}
 	if err := h.call(ctx, http.MethodGet, hetznerRRSetPath(zone.ID, rrName, rrType), nil, &got); err != nil {
-		return hetznerRRSetWire{}, err
+		return hetznerRRSetWire{}, h.classifyRRSetNotFound(ctx, zone, err)
 	}
 	return got.RRSet, nil
+}
+
+// classifyRRSetNotFound distinguishes a missing RRSet inside a confirmed
+// reachable pinned zone (RecordMissing = true) from a deleted/missing zone or
+// broken endpoint (RecordMissing = false) (H8).
+func (h *Hetzner) classifyRRSetNotFound(ctx context.Context, zone Zone, err error) error {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound || apiErr.ErrorCode != "not_found" {
+		return err
+	}
+	var got struct {
+		Zone hetznerZoneWire `json:"zone"`
+	}
+	if zerr := h.call(ctx, http.MethodGet, "/zones/"+url.PathEscape(zone.ID), nil, &got); zerr != nil {
+		// Pinned zone itself is missing or unreachable: do not treat as record already gone.
+		return zerr
+	}
+	if zone.ID != "" && string(got.Zone.ID) != "" && string(got.Zone.ID) != zone.ID {
+		return &APIError{Provider: hetznerName, Status: http.StatusNotFound, ErrorCode: "not_found", Message: "pinned zone ID no longer matches"}
+	}
+	cp := *apiErr
+	cp.RecordMissing = true
+	return &cp
+}
+
+func isRecordMissing(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.NotFound()
+}
+
+func hasWireRecord(recs []hetznerRRSetRecord, wireVal, comment string) bool {
+	for _, r := range recs {
+		if r.Value == wireVal && r.Comment == comment {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Hetzner) listRRSets(ctx context.Context, zone Zone, q url.Values) ([]Record, error) {
@@ -485,25 +749,28 @@ func (h *Hetzner) listRRSets(ctx context.Context, zone Zone, q url.Values) ([]Re
 	return out, nil
 }
 
-func rrsetToRecords(zone Zone, rr hetznerRRSetWire) []Record {
+func hetznerRecordFromWire(zone Zone, rr hetznerRRSetWire, r hetznerRRSetRecord) Record {
 	ttl := zone.DefaultTTL
 	if rr.TTL != nil && *rr.TTL > 0 {
 		ttl = *rr.TTL
 	}
 	rrType := strings.ToUpper(rr.Type)
 	fqdn := hetznerFQDN(zone.Name, rr.Name)
+	return Record{
+		ID:      hetznerRecordID(zone.ID, rr.Name, rrType, r.Value, r.Comment),
+		Type:    rrType,
+		Name:    fqdn,
+		Content: parseHetznerValue(rrType, r.Value),
+		Proxied: false,
+		TTL:     ttl,
+		Comment: r.Comment,
+	}
+}
+
+func rrsetToRecords(zone Zone, rr hetznerRRSetWire) []Record {
 	out := make([]Record, 0, len(rr.Records))
 	for _, r := range rr.Records {
-		clean := parseHetznerValue(rrType, r.Value)
-		out = append(out, Record{
-			ID:      hetznerRecordID(zone.ID, rr.Name, rrType, clean),
-			Type:    rrType,
-			Name:    fqdn,
-			Content: clean,
-			Proxied: false,
-			TTL:     ttl,
-			Comment: r.Comment,
-		})
+		out = append(out, hetznerRecordFromWire(zone, rr, r))
 	}
 	return out
 }
@@ -538,21 +805,40 @@ func hetznerFQDN(zoneName, rrName string) string {
 	return n + "." + z
 }
 
-func hetznerRecordID(zoneID, rrName, rrType, content string) string {
-	encoded := base64.RawURLEncoding.EncodeToString([]byte(content))
-	return "hz:" + zoneID + ":" + rrName + ":" + strings.ToUpper(rrType) + ":" + encoded
+func hetznerCommentDigest(comment string) string {
+	sum := sha256.Sum256([]byte(comment))
+	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-func parseHetznerRecordID(id string) (zoneID, rrName, rrType, content string, ok bool) {
+func hetznerRecordID(zoneID, rrName, rrType, wireValue, comment string) string {
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(wireValue))
+	return "hz:" + zoneID + ":" + rrName + ":" + strings.ToUpper(rrType) + ":" + encoded + ":" + hetznerCommentDigest(comment)
+}
+
+type hetznerRecordKey struct {
+	zoneID        string
+	rrName        string
+	rrType        string
+	wireValue     string
+	commentDigest string
+}
+
+func parseHetznerRecordID(id string) (hetznerRecordKey, bool) {
 	parts := strings.Split(id, ":")
-	if len(parts) != 5 || parts[0] != "hz" || parts[1] == "" || parts[2] == "" || parts[3] == "" || parts[4] == "" {
-		return "", "", "", "", false
+	if len(parts) != 6 || parts[0] != "hz" || parts[1] == "" || parts[2] == "" || parts[3] == "" || parts[4] == "" || parts[5] == "" {
+		return hetznerRecordKey{}, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[4])
 	if err != nil {
-		return "", "", "", "", false
+		return hetznerRecordKey{}, false
 	}
-	return parts[1], parts[2], strings.ToUpper(parts[3]), string(raw), true
+	return hetznerRecordKey{
+		zoneID:        parts[1],
+		rrName:        parts[2],
+		rrType:        strings.ToUpper(parts[3]),
+		wireValue:     string(raw),
+		commentDigest: parts[5],
+	}, true
 }
 
 // effectiveHetznerTTL translates Dockwell's TTL to Hetzner's rules: 0 or 1

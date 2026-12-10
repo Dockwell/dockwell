@@ -356,6 +356,9 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	// is spent here: it's never stored.
 	clearing := is.GetClearTunnelApiToken()
 	is.ClearTunnelApiToken = false
+	if !is.GetUseCloudProject() && is.GetApiToken() == "" && was.GetApiToken() == "" {
+		return resource.Kept{}, errors.New("switching off cloud project token reuse requires a standalone API token")
+	}
 	keepMain := is.GetApiToken() == "" && !is.GetUseCloudProject() && was.GetApiToken() != ""
 	keepTunnel := is.GetTunnelApiToken() == "" && was.GetTunnelApiToken() != "" && !clearing
 	if !keepMain && !keepTunnel {

@@ -174,6 +174,11 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 		return nil, authapi.Invalid(err)
 	}
 	r := dnsproviders.Check(ctx, api, clean)
+	// H9: Drain any previously queued probe cleanups for this provider/zones now
+	// that we have a live API handle, and queue any new probe cleanup failures
+	// for automatic retry.
+	h.DNS.DrainProbeCleanups(ctx, provider, api, r.Found)
+	h.DNS.QueueProbeCleanups(provider, r.PendingCleanups)
 	// A saved provider's token, used again, is on Activity: who, which, and where it
 	// wrote. One as typed isn't saved anywhere yet, as a form's test of storage isn't.
 	if usingSaved {
@@ -212,7 +217,10 @@ func capabilities(ctx context.Context, api dnsproviders.API, checker, tunnels dn
 		caps.Tunnels, caps.TunnelCount = second.Tunnels, second.TunnelCount
 		caps.MakesTokens = caps.MakesTokens || second.MakesTokens
 	}
-	if !caps.SupportsOwnRights && r.State == dnsproviders.CantWrite && caps.DNS == dnsproviders.Unknown {
+	// M6: Only treat a write failure as missing token permissions when the API
+	// actually refused write rights (403 forbidden), never for maintenance,
+	// quota limits, locks, conflicts, or change protection.
+	if !caps.SupportsOwnRights && r.State == dnsproviders.CantWrite && r.DeniedWrite && caps.DNS == dnsproviders.Unknown {
 		caps.DNS = dnsproviders.Lacks
 	}
 	out.Tunnels, out.MakesTokens = int32(min(caps.TunnelCount, 1<<30)), caps.MakesTokens //nolint:gosec // bounded

@@ -210,9 +210,15 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 			if err != nil {
 				return err
 			}
+			chosen := certificate.RoutePublisher(rt)
 			published, err := publishedBy(ctx, tx, providers, r.ID, rt)
 			if err != nil {
 				return err
+			}
+			// If the route explicitly chose a DNS publisher whose receipt is not
+			// yet committed, never fall back to a different provider (H6).
+			if chosen != "" && published == "" {
+				continue
 			}
 			for _, server := range placed {
 				if _, ok := live[server]; !ok {
@@ -302,7 +308,11 @@ func (m *Manager) providerSpecs(ctx context.Context, tx *store.Tx) (map[string]*
 
 // publishedBy checks the receipt of the route's publishing step before
 // every-project reach can be used for an order. Revisions are committed before
-// that step runs, so the route's spec alone cannot authorize an order.
+// that step runs, so the route's spec alone cannot authorize an order. For a
+// fleet route whose records are intentionally held back until its servers hold
+// a certificate (ADR 0120), a committed held fleet receipt authorizes the
+// route's chosen provider while still requiring the publishing step to have
+// committed a receipt for that exact domain (H6).
 func publishedBy(ctx context.Context, tx *store.Tx, providers map[string]*resourcev1.DnsProvider, id string, rt *resourcev1.Route) (string, error) {
 	name := certificate.RoutePublisher(rt)
 	if name == "" || !providers[name].GetEveryProject() {
@@ -314,7 +324,12 @@ func publishedBy(ctx context.Context, tx *store.Tx, providers map[string]*resour
 	}
 	for i := range records {
 		r := &records[i]
-		if r.Provider != name || r.Name != rt.GetDomain() || r.State != store.CloudflarePublished {
+		if r.Provider != name || !strings.EqualFold(r.Name, rt.GetDomain()) {
+			continue
+		}
+		committed := r.State == store.CloudflarePublished ||
+			(rt.GetFleet() != nil && r.Fleet && r.State == store.CloudflareWithdrawn && strings.HasPrefix(r.ID, "held:"))
+		if !committed {
 			continue
 		}
 		p := rt.GetPublish()
