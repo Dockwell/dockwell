@@ -214,6 +214,11 @@ func fill(ctx context.Context, tx *store.Tx, decoder Decoder, link *Link, row *s
 			}
 		}
 	}
+	// A cache's move decides its address while it's staged, and a failed one
+	// withdraws it, so what its server reports doesn't stand in for a pin then.
+	if link.Staged {
+		link.Observed = false
+	}
 	ids = ids[1:]
 	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(readers[a], readers[b]) })
 	for _, id := range ids {

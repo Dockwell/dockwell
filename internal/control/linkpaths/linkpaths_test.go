@@ -359,7 +359,7 @@ func TestAnUnpinnedDatabaseWithinItsEnvironmentIsObserved(t *testing.T) {
 				{"replica", "env_APP", resourcev1.LinkEngine_LINK_ENGINE_MONGODB, false},
 			} {
 				link := Link{Engine: c.engine, AppEnvironment: c.env, DatabaseEnvironment: "env_APP", DatabaseService: c.name}
-				if err := fill(ctx, tx, rawDecoder{}, &link); err != nil {
+				if err := fill(ctx, tx, rawDecoder{}, &link, nil); err != nil {
 					return err
 				}
 				if link.Observed != c.want || link.Address != "" {
@@ -420,5 +420,87 @@ func TestAPostgreSQLLinkWithinAnEnvironmentIsRead(t *testing.T) {
 			}
 			return nil
 		})
+	})
+}
+
+// A cache within its readers' environment with no pin, as an install made one,
+// whose fleet move failed: the move withdraws its address, and what its server
+// reports doesn't bring it back, as the cache's move decides it while staged.
+func TestAFailedCacheMoveIsntObserved(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx, now := t.Context(), time.Now()
+		move := revision.FleetMove{
+			Source: "srv_from", Target: "srv_to",
+			CacheUsers: []resource.Ref{{Kind: "database.user", Scope: "env_APP", Name: "reader"}},
+		}
+		plan, err := json.Marshal(revision.Plan{FleetMove: &move})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "redis:8.2"}}}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			for _, server := range []string{"srv_reader", move.Source, move.Target} {
+				if err := tx.CreateServer(ctx, store.Server{ID: server, Name: server, CertSerial: server, CreatedAt: now, CertNotAfter: now}); err != nil {
+					return err
+				}
+			}
+			for _, c := range []store.Change{
+				{ID: "chg_link", Summary: "link", Actor: "test", State: store.ChangeApplied, Fingerprint: "1", Plan: []byte("{}"), CreatedAt: now},
+				{ID: "chg_move", Summary: "move", Actor: "test", State: store.ChangeFailed, Fingerprint: "2", Plan: plan, CreatedAt: now},
+			} {
+				if err := tx.CreateChange(ctx, c); err != nil {
+					return err
+				}
+			}
+			for _, fixture := range []struct {
+				row           store.NewRevision
+				spec          proto.Message
+				server, state string
+			}{
+				{store.NewRevision{ID: "svc_cache", Name: "cache", Scope: "env_APP", Kind: "service", Change: "chg_link"}, cache, move.Source, store.DeploymentSuperseded},
+				{store.NewRevision{ID: "svc_cache", Name: "cache", Scope: "env_APP", Kind: "service", Change: "chg_move"}, cache, move.Target, store.DeploymentFailed},
+				{store.NewRevision{ID: "svc_reader", Name: "reader", Scope: "env_APP", Kind: "service", Change: "chg_link"}, &resourcev1.Service{Variables: map[string]string{"CACHE": "HOST"}}, "srv_reader", store.DeploymentLive},
+				{store.NewRevision{ID: "lnk_cache", Name: "cache", Scope: "env_APP", Kind: "link", Change: "chg_link"}, &resourcev1.Link{
+					Service: "cache", Engine: resourcev1.LinkEngine_LINK_ENGINE_REDIS, PrivateName: "cache.production.dockwell.internal",
+					Sets: []*resourcev1.LinkSet{{Name: "HOST"}},
+				}, "", ""},
+			} {
+				row := fixture.row
+				row.At = now
+				var err error
+				if row.Spec, err = proto.Marshal(fixture.spec); err != nil {
+					return err
+				}
+				rev, err := tx.AddRevision(ctx, row)
+				if err != nil {
+					return err
+				}
+				if fixture.server == "" {
+					continue
+				}
+				if err := tx.PlaceRevision(ctx, row.ID, rev.Revision, []string{fixture.server}, now); err != nil {
+					return err
+				}
+				if err := tx.SetDeploymentState(ctx, store.Deployment{ResourceID: row.ID, Revision: rev.Revision, Server: fixture.server, State: fixture.state, UpdatedAt: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			got, skipped, err := Links(ctx, tx, rawDecoder{})
+			if err != nil {
+				return err
+			}
+			if len(skipped) != 0 || len(got) != 1 || !got[0].Staged || got[0].Address != "" || got[0].Observed {
+				t.Fatalf("the failed move's cache: %+v, skipped %v", got, skipped)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }
