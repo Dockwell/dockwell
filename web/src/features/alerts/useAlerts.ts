@@ -19,6 +19,7 @@ import { useMemo, useState } from "react";
 
 import { readListPages } from "../shell/list";
 import { deliveryFromError } from "./deliveryOutcome";
+import { deliveryState, deliveryStatus } from "./deliveryState";
 
 /** The channels, by name. */
 export function useChannels(enabled = true) {
@@ -63,7 +64,7 @@ export function useAlertHistory() {
 
 /** The newest messages to every channel. */
 export function useDeliveries() {
-  return useQuery(AlertService.method.listAlertDeliveries, { pageSize: 50 });
+  return useQuery(AlertService.method.listAlertDeliveries, { pageSize: 50 }, { retry: false });
 }
 
 /** The kinds of channel, as the API names them. */
@@ -91,7 +92,8 @@ export function isChannelType(type: string): type is ChannelType {
 /** How a channel's last message went, as a status. */
 export function channelStatus(c: AlertChannelInfo): { status: Status; word: MessageDescriptor } {
   if (!c.last) return { status: "unknown", word: msg`Nothing sent yet` };
-  return c.last.ok ? { status: "healthy", word: msg`Delivered` } : { status: "down", word: msg`Failing` };
+  const state = deliveryState(c.last);
+  return state === "failed" ? { status: "down", word: msg`Failing` } : deliveryStatus[state];
 }
 
 /** Whether an alert rule is on (not disabled). */

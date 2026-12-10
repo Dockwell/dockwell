@@ -8,6 +8,7 @@ import {
   type AlertChannelInfo,
   AlertChannelInfoSchema,
   AlertDeliveryOutcomeSchema,
+  AlertDeliverySchema,
   AlertRuleInfoSchema,
   AlertState,
   ChangeSchema,
@@ -153,7 +154,8 @@ describe("Alert channels", () => {
     // One message to two channels is one row, which says where it failed.
     const sent = screen.getByRole("table", { name: "Messages sent lately" });
     expect(within(sent).getAllByRole("row")).toHaveLength(2);
-    expect(within(sent).getByRole("row", { name: /web is down on hz-1/ })).toHaveTextContent("Failed to phones");
+    const delivery = within(sent).getByRole("row", { name: /web is down on hz-1/ });
+    expect(within(delivery).getByText("Failed").closest(".alerts-delivery-result")).toHaveTextContent("phones");
     // A rule that names no channel reaches every one; disk-full names one.
     const routing = screen.getByRole("region", { name: "Routing" });
     expect(routing).toHaveTextContent(/Critical1 ruleops-emailphones/);
@@ -167,6 +169,46 @@ describe("Alert channels", () => {
     const table = await screen.findByRole("table", { name: "Alert channels" });
     expect(within(table).getByText("web is down on hz-1")).toBeVisible();
     expect(within(table).queryByText(/The receiver accepted the message/)).toBeNull();
+  });
+
+  it.each(["en", "zh-CN"] as const)("counts only failed channels and messages in %s", async (locale) => {
+    if (locale === "zh-CN") onPhone();
+    await activateLocale(locale);
+    const outcomes = [
+      ["pager", { code: DeliveryCode.RESOLVED_BEFORE_SEND }],
+      ["removed", { code: DeliveryCode.CHANNEL_REMOVED }],
+      ["queue", { code: DeliveryCode.PENDING }],
+      ["retry", { code: DeliveryCode.PENDING, lastAttempt: { code: DeliveryCode.UNREACHABLE } }],
+      ["ntfy-oncall", { code: DeliveryCode.PENDING, reason: DeliveryReason.WAIT_RATE_LIMIT }],
+      ["mail", { code: DeliveryCode.SOME_RECIPIENTS_REFUSED }],
+      ["hook", { code: DeliveryCode.RECEIVER_REFUSED }],
+    ] as const;
+    const deliveries = outcomes.map(([channel, outcome]) => ({
+      channel,
+      outcome,
+      time: timestampFromDate(NOW),
+      about: "hz-1",
+      ok: channel === "mail",
+    }));
+    const channels = deliveries.map((last) =>
+      aChannel({ id: last.channel, name: last.channel, type: "webhook", last }),
+    );
+    renderAt("/alerts/channels", api(channels, { alerts: { listAlertDeliveries: () => ({ deliveries }) } }));
+
+    const zh = locale === "zh-CN";
+    expect(await screen.findByText(zh ? /7 个渠道 · 1 个发送失败/ : /1 channel failing/)).toBeVisible();
+    expect(screen.queryByText("Alerts aren't reaching anyone")).toBeNull();
+    const recent = screen.getByText(zh ? "最近的发送" : "Recent deliveries").parentElement;
+    expect(recent).toHaveTextContent(zh ? /1 个失败/ : "1 failed");
+    const failure = screen.getByText(zh ? "失败" : "Failed").closest(".alerts-delivery-result");
+    expect(failure).toHaveTextContent("hook");
+    for (const label of zh
+      ? ["已跳过", "待发送", "正在重试", "已限流", "部分送达"]
+      : ["Skipped", "Pending", "Retrying", "Rate limited", "Partially delivered"]) {
+      const badges = screen.getAllByText(label);
+      expect(badges.some((badge) => badge.closest(".alerts-delivery-result"))).toBe(true);
+      expect(badges.some((badge) => !badge.closest(".alerts-delivery-result"))).toBe(true);
+    }
   });
 
   it.each(["desktop", "phone"])("localizes Dockwell's recent delivery subjects on %s", async (layout) => {
@@ -187,6 +229,27 @@ describe("Alert channels", () => {
     );
     expect(await screen.findByText("测试消息")).toBeVisible();
     expect(screen.getByText("已恢复：hz-1")).toBeVisible();
+  });
+
+  it("gives the recent deliveries their own loading and retry states", async () => {
+    let fail: () => void = () => {};
+    const listAlertDeliveries = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = () => reject(new ConnectError("Deliveries are unavailable", Code.Unavailable));
+          }),
+      )
+      .mockResolvedValue({ deliveries: [] });
+    renderAt("/alerts/channels", api([ops], { alerts: { listAlertDeliveries } }));
+    const loading = await screen.findByText("Loading alert deliveries");
+    expect(loading.nextElementSibling?.querySelector(".dw-skeleton")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing sent yet")).toBeNull();
+    fail();
+    expect(await screen.findByText("Can't load alert deliveries")).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Nothing sent yet")).toBeVisible();
   });
 
   it("sends a test by name from the list, and says what the far end answered", async () => {
@@ -1298,6 +1361,35 @@ describe("Email alert channels through a mail connection (#833)", () => {
         },
       },
     },
+  });
+
+  it("shows the full last delivery and its action in the sheet", async () => {
+    const user = userEvent.setup();
+    const channel = {
+      ...connBacked,
+      last: create(AlertDeliverySchema, {
+        time: timestampFromDate(NOW),
+        outcome: {
+          code: DeliveryCode.SIGN_IN_REFUSED,
+          status: 535,
+          connection: "postmark-alerts",
+          receiverDetail: "Credentials rejected",
+        },
+      }),
+    };
+    renderAt("/alerts/channels", api([channel, ops]));
+    const row = await channelRow(/ops-mail/);
+    expect(row).toHaveTextContent("Check its user and password.");
+    expect(row).not.toHaveTextContent("Credentials rejected");
+    await user.click(row);
+    const sheet = await screen.findByRole("dialog", { name: "Change ops-mail" });
+    const last = within(sheet).getByText("Last sent").closest(".alerts-last-delivery");
+    expect(last).toHaveTextContent("Failed");
+    expect(last?.querySelector("time")).toHaveAttribute("datetime", NOW.toISOString());
+    expect(last?.querySelector("q")).toHaveTextContent("Credentials rejected");
+    const fix = within(sheet).getByRole("link", { name: "Open mail connection in a new tab" });
+    expect(fix).toHaveAttribute("href", "/connections/postmark-alerts");
+    expect(fix).toHaveAttribute("target", "_blank");
   });
 
   it("keeps draft recipients when opening the failed test's mail connection", async () => {

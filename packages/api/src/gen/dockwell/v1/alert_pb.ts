@@ -177,9 +177,8 @@ export type Alert = Message<"dockwell.v1.Alert"> & {
   acknowledgedBy?: Actor | undefined;
 
   /**
-   * Whether no channel took its newest message: each one it went to refused it,
-   * or couldn't be reached, at least once and never took it since. Unset while
-   * its first tries are still going, and where nothing went (sent_time unset).
+   * Whether every delivery of its newest message ended in failure. Pending,
+   * skipped and partial deliveries do not count as failed.
    *
    * @generated from field: bool undelivered = 23;
    */
@@ -1140,8 +1139,8 @@ export type AlertDeliveryOutcome = Message<"dockwell.v1.AlertDeliveryOutcome"> &
   reason: AlertDeliveryOutcome_Reason;
 
   /**
-   * The pending delivery's next scheduled attempt, when the time is still ahead
-   * and the outbox isn't waiting for the channel.
+   * The pending delivery's next scheduled attempt, when the time is still ahead.
+   * Includes any known wait for the receiver's rate limit.
    *
    * @generated from field: google.protobuf.Timestamp retry_at = 8;
    */

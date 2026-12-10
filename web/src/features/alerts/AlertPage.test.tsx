@@ -351,6 +351,62 @@ describe("an alert's page", () => {
     expect(sent).toHaveTextContent("The mail server refused sign-in for alerts-mail (535).");
   });
 
+  it("draws skipped, queued, retrying, rate-limited and partial messages with their state glyphs", async () => {
+    const deliveries = [
+      ["pager", "Skipped", "idle", { code: DeliveryCode.RESOLVED_BEFORE_SEND }],
+      ["removed", "Skipped", "idle", { code: DeliveryCode.CHANNEL_REMOVED }],
+      ["queue", "Pending", "cobalt", { code: DeliveryCode.PENDING }],
+      ["retry", "Retrying", "cobalt", { code: DeliveryCode.PENDING, lastAttempt: { code: DeliveryCode.UNREACHABLE } }],
+      [
+        "ntfy",
+        "Rate limited",
+        "warning",
+        { code: DeliveryCode.PENDING, lastAttempt: { code: DeliveryCode.RATE_LIMITED } },
+      ],
+      ["mail", "Partially delivered", "warning", { code: DeliveryCode.SOME_RECIPIENTS_REFUSED }],
+    ] as const;
+    renderAt(
+      "/alerts/alt_1",
+      api([down()], {
+        alerts: {
+          listAlertDeliveries: () => ({
+            deliveries: deliveries.map(([channel, , , outcome]) => ({ channel, outcome, ok: channel === "mail" })),
+          }),
+        },
+      }),
+    );
+    const sent = await screen.findByRole("region", { name: "Messages about it" });
+    for (const [channel, label, tone] of deliveries) {
+      const badge = (await within(sent).findByText(channel)).closest(".dw-status");
+      expect(badge).toHaveClass(`dw-tone-${tone}`);
+      expect(badge).toHaveTextContent(label);
+    }
+  });
+
+  it("loads messages in place, then offers a retry and only shows the empty state after success", async () => {
+    let fail: () => void = () => {};
+    const listAlertDeliveries = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = () => reject(new ConnectError("Deliveries are unavailable", Code.Unavailable));
+          }),
+      )
+      .mockResolvedValue({ deliveries: [] });
+    renderAt("/alerts/alt_1", api([down()], { alerts: { listAlertDeliveries } }));
+    const sent = await screen.findByRole("region", { name: "Messages about it" });
+    expect(await within(sent).findByText("Loading alert deliveries")).toBeInTheDocument();
+    expect(sent.querySelector("[aria-busy=true] .dw-skeleton")).toBeInTheDocument();
+    expect(within(sent).queryByText("Nothing was sent for it.")).toBeNull();
+    fail();
+    expect(await within(sent).findByText("Can't load alert deliveries")).toBeVisible();
+    expect(within(sent).queryByText("Nothing was sent for it.")).toBeNull();
+    await userEvent.setup().click(within(sent).getByRole("button", { name: "Try again" }));
+    expect(await within(sent).findByText("Nothing was sent for it.")).toBeVisible();
+    expect(listAlertDeliveries).toHaveBeenCalledTimes(2);
+  });
+
   it("says how it ended once it resolved, and how long it lasted", async () => {
     renderAt(
       "/alerts/alt_1",

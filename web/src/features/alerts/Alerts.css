@@ -26,7 +26,11 @@
 
 /* Give the channels table its columns' minimum width before placing Routing beside it. */
 .alerts-channels .alerts-main {
-  flex-basis: 780px;
+  flex-basis: 796px;
+}
+
+.alerts-channels-table {
+  --dw-table-primary-min: 210px;
 }
 
 .alerts-channels-table .dw-table {
@@ -36,6 +40,10 @@
 .alerts-channels-table .dw-cell-title {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.alerts-channels-table .dw-status {
+  white-space: normal;
 }
 
 /* At narrower desktop widths the actions scroll with their row. */
@@ -357,10 +365,7 @@
 }
 
 .alerts-channel-last {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+  overflow-wrap: break-word;
 }
 
 .alerts-channels-table .dw-table td {
@@ -376,8 +381,29 @@
   overflow-wrap: anywhere;
 }
 
+.alerts-last-delivery-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.alerts-last-delivery-head time {
+  margin-inline-start: auto;
+}
+
 .alerts-channel-sub code {
   font-size: 12px;
+}
+
+.alerts-channel .alerts-channel-sub {
+  overflow-wrap: break-word;
+}
+
+:where(.alerts-channel) .alerts-channel-sub code {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
 }
 
 .alerts-channel-link {
@@ -502,6 +528,11 @@
 }
 
 .alerts-phone-conn {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
   color: var(--ink-muted);
   font-size: 12px;
   line-height: 16px;
@@ -606,6 +637,10 @@
 
 .alerts-phone-row + .alerts-phone-row {
   border-top: 1px solid var(--line);
+}
+
+.alerts-phone-row > .dw-btn {
+  flex-shrink: 0;
 }
 
 .alerts-phone-open {
@@ -750,6 +785,11 @@ a.alerts-resolved-title:hover {
   gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.alert-sent li + :where(li) {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
 }
 
 /* The app and the server under the title are links as a breadcrumb's are: the line's own colour, darker under the pointer. */
@@ -1084,6 +1124,41 @@ a.alerts-resolved-title:hover {
 .alerts-delivery-fix {
   display: flex;
   margin-top: var(--space-1);
+}
+
+.alerts-delivery-fix .dw-btn {
+  margin-inline-start: -10px;
+  max-width: calc(100% + 10px);
+  white-space: normal;
+  text-align: start;
+  line-height: 1.25;
+}
+
+@media (max-width: 639.98px), (pointer: coarse) {
+  .alerts-delivery-fix .dw-btn {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
+.alerts-delivery-results {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.alerts-delivery-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  color: var(--ink-muted);
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dw-table td.alerts-delivery-about {
+  white-space: normal;
 }
 
 .alerts-receiver-reply {

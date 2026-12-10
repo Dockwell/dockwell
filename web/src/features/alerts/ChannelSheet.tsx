@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
+import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
 import {
@@ -24,6 +25,7 @@ import {
   SelectField,
   Sheet,
   SkeletonField,
+  StatusBadge,
   TextField,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -36,13 +38,49 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { ConnectionSheet } from "../connections/ConnectionSheet";
 import { useConnections } from "../connections/useConnections";
-import { DeliverySummary, DeliveryWords } from "./DeliveryWords";
+import { When } from "../shell/When";
+import { DeliveryWords } from "./DeliveryWords";
 import { deliveryFromError } from "./deliveryOutcome";
+import { deliveryCallout, deliveryState, deliveryStatus } from "./deliveryState";
 import { MailPicker } from "./MailPicker";
 import { channelConnection, firstAvailableMailConnection, mailConnectionSender } from "./mail";
 import { CHANNEL_KIND, CHANNEL_TYPES, type ChannelType, isChannelType, useChannels } from "./useAlerts";
 
 type Spec = MessageInitShape<typeof AlertChannelSchema>;
+
+function LastDelivery({ delivery }: { delivery: AlertDelivery }) {
+  const { i18n } = useLingui();
+  const { status, word } = deliveryStatus[deliveryState(delivery)];
+  return (
+    <div className="alerts-last-delivery">
+      <div className="alerts-last-delivery-head">
+        <strong>
+          <Trans>Last sent</Trans>
+        </strong>
+        <StatusBadge status={status} label={i18n._(word)} labelIsState />
+        {delivery.time ? <When at={timestampDate(delivery.time)} className="alerts-muted" precise /> : null}
+      </div>
+      <DeliveryWords delivery={delivery} actions inChannelSheet />
+    </div>
+  );
+}
+
+function SheetTestResult({ delivery, stopped }: { delivery: AlertDelivery; stopped: boolean }) {
+  const { t, i18n } = useLingui();
+  const state = deliveryState(delivery);
+  const title = stopped
+    ? t`Dockwell didn't send it`
+    : state === "delivered"
+      ? t`The test arrived`
+      : state === "failed"
+        ? t`The test didn't arrive`
+        : i18n._(deliveryStatus[state].word);
+  return (
+    <Callout {...deliveryCallout(state)} title={title}>
+      <DeliveryWords delivery={delivery} actions inChannelSheet />
+    </Callout>
+  );
+}
 
 /** What the form holds, for every type at once, so switching types keeps what was typed. */
 interface Form {
@@ -595,14 +633,7 @@ export function ChannelSheet({ channel, onClose }: { channel?: AlertChannelInfo;
             />
           )}
 
-          {channel?.last ? (
-            <div className="alerts-last-delivery">
-              <strong>
-                <Trans>Last sent</Trans>
-              </strong>
-              <DeliverySummary delivery={channel.last} />
-            </div>
-          ) : null}
+          {channel?.last ? <LastDelivery delivery={channel.last} /> : null}
 
           {form.type === "webhook" ? (
             <>
@@ -811,18 +842,7 @@ export function ChannelSheet({ channel, onClose }: { channel?: AlertChannelInfo;
           ) : null}
 
           {tested?.delivery ? (
-            <Callout
-              tone={tested.delivery.ok ? "healthy" : "critical"}
-              title={
-                tested.error
-                  ? t`Dockwell didn't send it`
-                  : tested.delivery.ok
-                    ? t`The test arrived`
-                    : t`The test didn't arrive`
-              }
-            >
-              <DeliveryWords delivery={tested.delivery} actions inChannelSheet />
-            </Callout>
+            <SheetTestResult delivery={tested.delivery} stopped={Boolean(tested.error)} />
           ) : tested?.error ? (
             <Callout tone="critical" title={t`Dockwell didn't send it`}>
               {sentence(tested.error)}

@@ -14,6 +14,7 @@ import { formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useControlPlaneNow } from "../servers/useFleet";
 import { deliveryOutcome } from "./deliveryOutcome";
+import { deliveryState } from "./deliveryState";
 
 function DeliveryReason({ reason }: { reason: Reason }) {
   const { t } = useLingui();
@@ -70,17 +71,24 @@ function DeliveryReason({ reason }: { reason: Reason }) {
   }
 }
 
-function RetrySentence({ retryAt }: { retryAt: NonNullable<AlertDeliveryOutcome["retryAt"]> }) {
+function PendingSentence({ outcome }: { outcome: AlertDeliveryOutcome }) {
   const { t, i18n } = useLingui();
   const now = useControlPlaneNow();
-  const date = timestampDate(retryAt);
-  const at = formatDateTime(date, i18n.locale);
-  return date.getTime() > now ? t`Dockwell will try again at ${at}.` : t`Dockwell will try again.`;
+  const retryAt = outcome.retryAt && timestampDate(outcome.retryAt);
+  if (retryAt && retryAt.getTime() > now) {
+    const at = formatDateTime(retryAt, i18n.locale);
+    return outcome.lastAttempt ? t`Dockwell will try again at ${at}.` : t`Dockwell will send at ${at}.`;
+  }
+  if (outcome.reason === Reason.WAIT_RATE_LIMIT || outcome.reason === Reason.WAIT_CHANNEL_BUSY) {
+    return <DeliveryReason reason={outcome.reason} />;
+  }
+  return outcome.lastAttempt ? t`Dockwell will try again.` : t`The message is waiting to be sent.`;
 }
 
 function DeliverySentence({ outcome }: { outcome: AlertDeliveryOutcome }) {
   const { t, i18n } = useLingui();
   const { attempts, connection } = outcome;
+  if (outcome.code === Code.PENDING) return <PendingSentence outcome={outcome} />;
   if (Reason[outcome.reason] !== undefined && outcome.reason !== Reason.UNSPECIFIED) {
     return <DeliveryReason reason={outcome.reason} />;
   }
@@ -88,9 +96,6 @@ function DeliverySentence({ outcome }: { outcome: AlertDeliveryOutcome }) {
   switch (outcome.code) {
     case Code.SENT:
       return t`The receiver accepted the message${status}.`;
-    case Code.PENDING:
-      if (!outcome.lastAttempt) return t`The message is waiting to be sent.`;
-      return outcome.retryAt ? <RetrySentence retryAt={outcome.retryAt} /> : t`Dockwell will try again.`;
     case Code.RESOLVED_BEFORE_SEND:
       return t`The alert resolved before this message could go out.`;
     case Code.CHANNEL_REMOVED:
@@ -196,13 +201,13 @@ export function useDeliverySubject() {
   };
 }
 
-/** A successful send's subject, or the account of a failed or partial send. */
+/** A successful send's subject, or its primary outcome for a list row. */
 export function DeliverySummary({ delivery }: { delivery: AlertDelivery }) {
   const subject = useDeliverySubject();
-  return delivery.ok && delivery.about && deliveryOutcome(delivery).code !== Code.SOME_RECIPIENTS_REFUSED ? (
+  return deliveryState(delivery) === "delivered" && delivery.about ? (
     subject(delivery.about)
   ) : (
-    <DeliveryWords delivery={delivery} />
+    <DeliveryWords delivery={delivery} compact />
   );
 }
 
@@ -270,10 +275,12 @@ export function DeliveryWords({
   delivery,
   actions = false,
   inChannelSheet = false,
+  compact = false,
 }: {
   delivery: AlertDelivery;
   actions?: boolean;
   inChannelSheet?: boolean;
+  compact?: boolean;
 }) {
   const { i18n } = useLingui();
   const outcome = deliveryOutcome(delivery);
@@ -281,21 +288,34 @@ export function DeliveryWords({
   const reply = attempt?.receiverDetail || outcome.receiverDetail;
   const recorded =
     attempt?.recordedDetail || outcome.recordedDetail || (Code[outcome.code] === undefined ? delivery.said : "");
+  const before = outcome.code === Code.PENDING ? attempt : undefined;
+  const after = outcome.code === Code.GAVE_UP && !compact ? attempt : undefined;
+  const space = i18n.locale === "zh-CN" ? "" : " ";
+  const primary =
+    compact && (outcome.code === Code.RECEIVER_REPLY || Code[outcome.code] === undefined)
+      ? { ...outcome, code: delivery.ok ? Code.SENT : Code.UNDELIVERED }
+      : outcome;
   return (
     <span className="alerts-delivery-words">
-      <DeliverySentence outcome={outcome} />
-      {attempt ? (
+      {before ? (
         <>
-          {i18n.locale === "zh-CN" ? "" : " "}
-          <DeliverySentence outcome={attempt} />
+          <DeliverySentence outcome={before} />
+          {space}
         </>
       ) : null}
-      {reply ? (
+      <DeliverySentence outcome={primary} />
+      {after ? (
+        <>
+          {space}
+          <DeliverySentence outcome={after} />
+        </>
+      ) : null}
+      {!compact && reply ? (
         <span className="alerts-receiver-reply">
           <Trans>The receiver said</Trans> <q translate="no">{reply}</q>
         </span>
       ) : null}
-      {recorded ? (
+      {!compact && recorded ? (
         <span className="alerts-receiver-reply">
           <Trans>Recorded as</Trans> <q>{recorded}</q>
         </span>

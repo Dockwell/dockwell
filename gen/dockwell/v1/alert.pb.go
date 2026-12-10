@@ -595,9 +595,8 @@ type Alert struct {
 	// what it had.
 	AcknowledgeTime *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=acknowledge_time,json=acknowledgeTime,proto3" json:"acknowledge_time,omitempty"`
 	AcknowledgedBy  *Actor                 `protobuf:"bytes,22,opt,name=acknowledged_by,json=acknowledgedBy,proto3" json:"acknowledged_by,omitempty"`
-	// Whether no channel took its newest message: each one it went to refused it,
-	// or couldn't be reached, at least once and never took it since. Unset while
-	// its first tries are still going, and where nothing went (sent_time unset).
+	// Whether every delivery of its newest message ended in failure. Pending,
+	// skipped and partial deliveries do not count as failed.
 	Undelivered bool `protobuf:"varint,23,opt,name=undelivered,proto3" json:"undelivered,omitempty"`
 	// The built-in rule's condition, or unset for a rule named by a person.
 	BuiltInRule v1alpha1.AlertRule_Condition `protobuf:"varint,40,opt,name=built_in_rule,json=builtInRule,proto3,enum=dockwell.resource.v1alpha1.AlertRule_Condition" json:"built_in_rule,omitempty"`
@@ -2392,8 +2391,8 @@ type AlertDeliveryOutcome struct {
 	// For a pending delivery or when Dockwell gave up, the outcome of its last attempt.
 	LastAttempt *AlertDeliveryOutcome       `protobuf:"bytes,6,opt,name=last_attempt,json=lastAttempt,proto3" json:"last_attempt,omitempty"`
 	Reason      AlertDeliveryOutcome_Reason `protobuf:"varint,7,opt,name=reason,proto3,enum=dockwell.v1.AlertDeliveryOutcome_Reason" json:"reason,omitempty"`
-	// The pending delivery's next scheduled attempt, when the time is still ahead
-	// and the outbox isn't waiting for the channel.
+	// The pending delivery's next scheduled attempt, when the time is still ahead.
+	// Includes any known wait for the receiver's rate limit.
 	RetryAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=retry_at,json=retryAt,proto3" json:"retry_at,omitempty"`
 	// An older line whose source can't reliably be determined.
 	RecordedDetail string `protobuf:"bytes,9,opt,name=recorded_detail,json=recordedDetail,proto3" json:"recorded_detail,omitempty"`
