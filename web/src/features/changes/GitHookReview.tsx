@@ -3,16 +3,18 @@
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { ChangeService, type GitHook, type GitHookPlan, GitHookService, Role, StepUpAction } from "@dockwell/api";
-import { Button, Callout, Sheet } from "@dockwell/ui";
+import { Button, Callout, cx, Icon, Sheet } from "@dockwell/ui";
 import type { I18n } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
-import { useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 import { sentence } from "../../lib/errors";
+import { gitHookSummaryText, summaryInWords } from "../activity/summaries";
 import { summaryMessageText } from "../activity/summaryMessage";
 import { useAuthError } from "../auth/messages";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { RefLink } from "../shell/RefLink";
+import "./GitHookReview.css";
 
 type HookEdit =
   | { action: "create" | "manual"; id: string; manual?: boolean }
@@ -42,6 +44,35 @@ export function gitHookResumeEffect(action: string, project: string, i18n: I18n)
         msg`Dockwell registers the webhook on ${project} in GitLab, or replaces the secret on the one already there. A control plane still using the old secret will stop accepting pushes.`,
       );
   }
+}
+
+function resumeActionMeta(
+  action: string,
+  i18n: I18n,
+): {
+  symbol: string;
+  tone: "add" | "change" | "remove" | "keep";
+  label: string;
+} {
+  switch (action) {
+    case "keep":
+      return { symbol: "·", tone: "keep", label: i18n._(msg`Keep`) };
+    case "remove":
+      return { symbol: "−", tone: "remove", label: i18n._(msg`Remove`) };
+    case "rotate":
+      return { symbol: "~", tone: "change", label: i18n._(msg`Rotate secret`) };
+    default:
+      return { symbol: "+", tone: "add", label: i18n._(msg`Register`) };
+  }
+}
+
+function gitHookPlanTitle(plan: GitHookPlan, action: HookEdit["action"], i18n: I18n): string {
+  const fromMessage = plan.summaryMessage ? summaryMessageText(plan.summaryMessage, "", i18n) : "";
+  if (fromMessage) return fromMessage;
+  const fromSummary = summaryInWords(plan.summary, i18n);
+  if (fromSummary) return fromSummary;
+  if (action === "resume_all") return gitHookSummaryText("resume_all", "", i18n) ?? plan.summary;
+  return plan.summary;
 }
 
 export function useGitHookReview() {
@@ -165,40 +196,62 @@ export function useGitHookReview() {
   const sheet = review ? (
     <Sheet
       open
-      title={
-        review.plan.summaryMessage
-          ? summaryMessageText(review.plan.summaryMessage, review.plan.summary, i18n)
-          : review.plan.summary
-      }
+      className="git-hook-review-sheet"
+      title={gitHookPlanTitle(review.plan, review.edit.action, i18n)}
       onClose={cancel}
       footer={
         <>
-          <Button variant="secondary" disabled={busy} onClick={cancel}>{t`Cancel`}</Button>
-          <Button loading={busy} onClick={() => void apply()}>{t`Apply plan`}</Button>
+          <span className="dw-sheet-note">
+            <Icon name="commit" size={14} />
+            <Trans>Nothing changes until you apply the plan</Trans>
+          </span>
+          <Button variant="ghost" disabled={busy} onClick={cancel}>{t`Cancel`}</Button>
+          <Button variant="primary" loading={busy} onClick={() => void apply()}>{t`Apply plan`}</Button>
         </>
       }
     >
-      <div className="app-hook-sheet">
-        {review.plan.connection && resumes.length === 0 ? <p>{t`Connection ${review.plan.connection}`}</p> : null}
+      <div className="git-hook-review-body">
+        {review.plan.connection && resumes.length === 0 ? (
+          <p className="git-hook-review-conn">
+            <Trans>
+              Connection <code>{review.plan.connection}</code>
+            </Trans>
+          </p>
+        ) : null}
         {detail && resumes.length === 0 ? <p>{detail}</p> : null}
         {resumes.length > 0 ? (
           <ul className="git-hook-resume-list">
-            {resumes.map((item) => (
-              <li key={item.hookId}>
-                <div className="git-hook-resume-project">
-                  <strong>{item.project}</strong>
-                  {item.serviceId && !item.serviceRemoved ? (
-                    <RefLink kind="app" id={item.serviceId}>
-                      {item.serviceName || item.serviceId}
-                    </RefLink>
-                  ) : item.serviceName ? (
-                    <span>{t`${item.serviceName}, removed`}</span>
-                  ) : null}
-                </div>
-                <span>{t`Connection ${item.connection}`}</span>
-                <p>{gitHookResumeEffect(item.action, item.project, i18n)}</p>
-              </li>
-            ))}
+            {resumes.map((item) => {
+              const meta = resumeActionMeta(item.action, i18n);
+              return (
+                <li key={item.hookId} className={cx("git-hook-resume-item", `is-${meta.tone}`)}>
+                  <div className="git-hook-resume-head">
+                    <span className={cx("git-hook-resume-sym", `is-${meta.tone}`)} aria-hidden="true">
+                      {meta.symbol}
+                    </span>
+                    <div className="git-hook-resume-project">
+                      <code className="git-hook-resume-path">{item.project}</code>
+                      {item.serviceId && !item.serviceRemoved ? (
+                        <RefLink kind="app" id={item.serviceId}>
+                          {item.serviceName || item.serviceId}
+                        </RefLink>
+                      ) : item.serviceName ? (
+                        <span className="git-hook-resume-removed">{t`${item.serviceName}, removed`}</span>
+                      ) : null}
+                    </div>
+                    <span className={cx("git-hook-resume-tag", `is-${meta.tone}`)}>{meta.label}</span>
+                  </div>
+                  <div className="git-hook-resume-body">
+                    <span className="git-hook-resume-conn">
+                      <Trans>
+                        Connection <code>{item.connection}</code>
+                      </Trans>
+                    </span>
+                    <p className="git-hook-resume-effect">{gitHookResumeEffect(item.action, item.project, i18n)}</p>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         ) : null}
         {managed && reviewedEdit?.action === "create" ? (

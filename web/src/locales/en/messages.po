@@ -8704,8 +8704,8 @@ msgstr "Just the push event"
 msgid "Last commit"
 msgstr "Last commit"
 
-msgid "Last delivery refused {ago}. The secret didn't match. Dockwell ignored the push. Rotate the secret."
-msgstr "Last delivery refused {ago}. The secret didn't match. Dockwell ignored the push. Rotate the secret."
+msgid "Last delivery refused {ago}. The secret didn't match, so Dockwell ignored the push."
+msgstr "Last delivery refused {ago}. The secret didn't match, so Dockwell ignored the push."
 
 msgid "Last push ignored {ago}."
 msgstr "Last push ignored {ago}."
@@ -8773,11 +8773,11 @@ msgstr "Review deploy key"
 msgid "Rotate secret"
 msgstr "Rotate secret"
 
-msgid "SSH push webhooks need an HTTPS panel address."
-msgstr "SSH push webhooks need an HTTPS panel address."
+msgid "SSH push webhooks need an HTTPS panel address"
+msgstr "SSH push webhooks need an HTTPS panel address"
 
-msgid "Save as hooks/post-receive on the Git server. Make it executable and readable only by Git's account."
-msgstr "Save as hooks/post-receive on the Git server. Make it executable and readable only by Git's account."
+msgid "Save as <0>hooks/post-receive</0> on the Git server. Make it executable and readable only by Git's account."
+msgstr "Save as <0>hooks/post-receive</0> on the Git server. Make it executable and readable only by Git's account."
 
 msgid "Secret copied"
 msgstr "Secret copied"
@@ -8803,8 +8803,8 @@ msgstr "The GitHub App was deleted on GitHub."
 msgid "The GitLab connection {connName} was removed."
 msgstr "The GitLab connection {connName} was removed."
 
-msgid "The GitLab token lacks api scope. Dockwell will prepare a manual webhook."
-msgstr "The GitLab token lacks api scope. Dockwell will prepare a manual webhook."
+msgid "The GitLab token lacks <0>api</0> scope. Dockwell will prepare a manual webhook."
+msgstr "The GitLab token lacks <0>api</0> scope. Dockwell will prepare a manual webhook."
 
 msgid "The SSH host key changed, so fetches are stopped."
 msgstr "The SSH host key changed, so fetches are stopped."
@@ -14174,11 +14174,10 @@ msgstr "Details"
 msgid "Dockwell made this change because of what failed"
 msgstr "Dockwell made this change because of what failed"
 
-#. placeholder {0}: editing.name
 #. placeholder {0}: item.connection
 #. placeholder {0}: review.plan.connection
-msgid "Connection {0}"
-msgstr "Connection {0}"
+msgid "Connection <0>{0}</0>"
+msgstr "Connection <0>{0}</0>"
 
 msgid "Dockwell couldn't read the webhook plan. Review it again."
 msgstr "Dockwell couldn't read the webhook plan. Review it again."
@@ -14219,6 +14218,9 @@ msgstr "Pushes to the app's branch can plan a deploy."
 msgid "Pushes wait for approval in protected environments."
 msgstr "Pushes wait for approval in protected environments."
 
+msgid "Register"
+msgstr "Register"
+
 msgid "Remove the webhook from GitLab."
 msgstr "Remove the webhook from GitLab."
 
@@ -14231,6 +14233,7 @@ msgstr "Set it up by hand"
 msgid "The old secret stops working. Copy the new secret to the repository webhook."
 msgstr "The old secret stops working. Copy the new secret to the repository webhook."
 
+#. placeholder {0}: hook.serviceName
 #. placeholder {0}: item.serviceName
 msgid "{0}, removed"
 msgstr "{0}, removed"
@@ -18049,6 +18052,10 @@ msgstr "Checked from"
 
 msgid "Connect to the bucket {bucket}"
 msgstr "Connect to the bucket {bucket}"
+
+#. placeholder {0}: editing.name
+msgid "Connection {0}"
+msgstr "Connection {0}"
 
 msgid "For stores that don't take the bucket in the host."
 msgstr "For stores that don't take the bucket in the host."
@@ -30646,11 +30653,8 @@ msgstr "{domain} stops answering through the tunnel until its record leads here 
 msgid "{leads}. This server's public address isn't known: set it, and Dockwell compares the two."
 msgstr "{leads}. This server's public address isn't known: set it, and Dockwell compares the two."
 
-msgid "Dockwell has stopped accepting pushes. The webhook may still be on GitLab."
-msgstr "Dockwell has stopped accepting pushes. The webhook may still be on GitLab."
-
-msgid "Dockwell ignored the push."
-msgstr "Dockwell ignored the push."
+msgid "Dockwell stopped accepting pushes, though the webhook may still be on GitLab."
+msgstr "Dockwell stopped accepting pushes, though the webhook may still be on GitLab."
 
 msgid "Dockwell stopped retrying."
 msgstr "Dockwell stopped retrying."
@@ -30670,17 +30674,14 @@ msgstr "GitLab accepted the test request."
 msgid "GitLab didn't answer."
 msgstr "GitLab didn't answer."
 
-msgid "GitLab didn't answer. Check the connection in Integrations."
-msgstr "GitLab didn't answer. Check the connection in Integrations."
-
 msgid "GitLab hasn't confirmed the new secret"
 msgstr "GitLab hasn't confirmed the new secret"
 
 msgid "GitLab limited webhook requests. Wait a moment and try again."
 msgstr "GitLab limited webhook requests. Wait a moment and try again."
 
-msgid "GitLab refused access to the project webhook. Give the connection token Maintainer access and api scope."
-msgstr "GitLab refused access to the project webhook. Give the connection token Maintainer access and api scope."
+msgid "GitLab refused access to the project webhook. The token needs <0>Maintainer</0> access and <1>api</1> scope."
+msgstr "GitLab refused access to the project webhook. The token needs <0>Maintainer</0> access and <1>api</1> scope."
 
 msgid "GitLab refused the webhook settings. Check that GitLab can reach the panel's HTTPS address."
 msgstr "GitLab refused the webhook settings. Check that GitLab can reach the panel's HTTPS address."
@@ -30706,17 +30707,26 @@ msgstr "Last delivery accepted {ago}"
 msgid "Last delivery ignored {ago}"
 msgstr "Last delivery ignored {ago}"
 
-msgid "Last delivery refused {refusedAgo}"
-msgstr "Last delivery refused {refusedAgo}"
+msgid "Last delivery refused {refusedAgo}. Dockwell ignored the push while the secret updates."
+msgstr "Last delivery refused {refusedAgo}. Dockwell ignored the push while the secret updates."
+
+msgid "Last delivery refused {refusedAgo}. The secret didn't match, so Dockwell ignored the push."
+msgstr "Last delivery refused {refusedAgo}. The secret didn't match, so Dockwell ignored the push."
 
 msgid "Last push deployed nothing {ago}"
 msgstr "Last push deployed nothing {ago}"
+
+msgid "Manage connection"
+msgstr "Manage connection"
 
 msgid "Pushes can still deploy with the confirmed secret."
 msgstr "Pushes can still deploy with the confirmed secret."
 
 msgid "Pushes can't deploy through GitLab until the webhook is registered."
 msgstr "Pushes can't deploy through GitLab until the webhook is registered."
+
+msgid "Registered"
+msgstr "Registered"
 
 msgid "Registering the GitLab webhook"
 msgstr "Registering the GitLab webhook"
@@ -30736,20 +30746,20 @@ msgstr "Send a test push"
 msgid "Send test push"
 msgstr "Send test push"
 
-msgid "The GitLab token lacks api scope. Update the connection in Integrations."
-msgstr "The GitLab token lacks api scope. Update the connection in Integrations."
+msgid "The GitLab connection no longer reaches this repository."
+msgstr "The GitLab connection no longer reaches this repository."
 
-msgid "The connection no longer reaches this repository. Restore access in Integrations."
-msgstr "The connection no longer reaches this repository. Restore access in Integrations."
+msgid "The GitLab token lacks <0>api</0> scope."
+msgstr "The GitLab token lacks <0>api</0> scope."
 
 msgid "The last confirmed secret stays active."
 msgstr "The last confirmed secret stays active."
 
-msgid "The rotation window ended before GitLab confirmed the secret. Retry the webhook change."
-msgstr "The rotation window ended before GitLab confirmed the secret. Retry the webhook change."
+msgid "The rotation window ended before GitLab confirmed the secret."
+msgstr "The rotation window ended before GitLab confirmed the secret."
 
-msgid "The secret didn't match. Dockwell ignored the push. Check the webhook settings."
-msgstr "The secret didn't match. Dockwell ignored the push. Check the webhook settings."
+msgid "This GitLab webhook is on hold. Resume it before sending a test."
+msgstr "This GitLab webhook is on hold. Resume it before sending a test."
 
 msgid "Updating the secret in GitLab"
 msgstr "Updating the secret in GitLab"

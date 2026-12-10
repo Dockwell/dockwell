@@ -4528,11 +4528,11 @@ describe("an app's overview", () => {
 describe("an app's deployments, for an app that builds from Git", () => {
   const commit = "8be41d2c3f4a9b0e1d2c3b4a5968778695a4b3c2";
   const image = `dockwell.invalid/svc_web:${commit.slice(0, 12)}-01kbzchg2`;
-  function builtApp() {
+  function builtApp(url = "https://github.com/acme/web") {
     const app = anApp("web", image);
     if (app.spec) {
       app.spec.build = create(ImageBuildSchema, {
-        source: { case: "git", value: { url: "https://github.com/acme/web", ref: "main", commit } },
+        source: { case: "git", value: { url, ref: "main", commit } },
       });
     }
     return app;
@@ -5511,7 +5511,7 @@ describe("an app's deployments, for an app that builds from Git", () => {
 
     await user.click(within(source).getByRole("button", { name: "Hook settings" }));
     const sheet = await screen.findByRole("dialog", { name: "Deploy web on push" });
-    await user.click(within(sheet).getByRole("button", { name: "New secret" }));
+    await user.click(within(sheet).getByRole("button", { name: "Rotate secret" }));
     const rotate = await screen.findByRole("dialog", { name: "Rotate the push secret" });
     await user.click(within(rotate).getByRole("button", { name: "Apply plan" }));
     await waitFor(() => expect(rotated).toEqual(["svc_web"]));
@@ -5539,6 +5539,142 @@ describe("an app's deployments, for an app that builds from Git", () => {
       "href",
       "/settings/general",
     );
+  });
+
+  it("offers both Try again and Set it up by hand with Open Integrations when GitLab webhook registration fails", async () => {
+    const app = builtApp("https://gitlab.example.com/acme/web");
+    renderAt(
+      "/apps/svc_web",
+      api([app], {
+        services: { listServices: () => ({ services: [app] }), listServiceRevisions: () => ({ revisions: [] }) },
+        hooks: {
+          getGitHook: () => ({
+            hook: {
+              id: "ghk_1",
+              serviceId: "svc_web",
+              url: "https://panel.example.com/hooks/git/ghk_1",
+              gitlab: {
+                hookId: "ghk_1",
+                serviceId: "svc_web",
+                projectPath: "acme/web",
+                failed: true,
+                reason: "gitlab_hook_scope",
+              },
+            },
+          }),
+        },
+      }),
+    );
+    const source = (await screen.findByRole("heading", { name: "Source" })).closest("section") as HTMLElement;
+    expect(await within(source).findByText("GitLab webhook registration failed")).toBeVisible();
+    expect(source.querySelector(".dw-status.dw-tone-critical")).not.toBeNull();
+    expect(within(source).getByText("api").tagName).toBe("CODE");
+    expect(within(source).getByRole("button", { name: "Try again" })).toHaveClass("dw-btn-secondary");
+    expect(within(source).getByRole("button", { name: "Set it up by hand" })).toHaveClass("dw-btn-ghost");
+    expect(within(source).getByRole("link", { name: "Open Integrations" })).toHaveAttribute(
+      "href",
+      "/settings/integrations",
+    );
+  });
+
+  it("hides Send a test and Rotate secret on a held GitLab webhook in Source", async () => {
+    const app = builtApp("https://gitlab.example.com/acme/web");
+    renderAt(
+      "/apps/svc_web",
+      api([app], {
+        services: { listServices: () => ({ services: [app] }), listServiceRevisions: () => ({ revisions: [] }) },
+        hooks: {
+          getGitHook: () => ({
+            hook: {
+              id: "ghk_1",
+              serviceId: "svc_web",
+              url: "https://panel.example.com/hooks/git/ghk_1",
+              gitlab: {
+                hookId: "ghk_1",
+                serviceId: "svc_web",
+                projectPath: "acme/web",
+                registered: true,
+                held: true,
+                inSync: true,
+              },
+            },
+          }),
+        },
+      }),
+    );
+    const source = (await screen.findByRole("heading", { name: "Source" })).closest("section") as HTMLElement;
+    expect(await within(source).findByRole("button", { name: "Resume webhook" })).toBeVisible();
+    expect(within(source).queryByRole("button", { name: "Send a test" })).toBeNull();
+    expect(within(source).queryByRole("button", { name: "Rotate secret" })).toBeNull();
+    expect(source.querySelector(".dw-status.dw-tone-warning")).not.toBeNull();
+  });
+
+  it("shows a critical refusal with Rotate secret beside it on a manual webhook, and puts SSH domain link in Callout actions", async () => {
+    const user = userEvent.setup();
+    const app = builtApp("ssh://git@git.example.com/acme/web.git");
+    const hook = {
+      id: "ghk_man",
+      serviceId: "svc_web",
+      url: "http://panel.example.com/hooks/git/ghk_man",
+      deliveries: [
+        {
+          deliveryId: ":refused",
+          time: timestampFromDate(new Date(Date.now() - 600_000)),
+          outcome: GitHookOutcome.REFUSED,
+        },
+      ],
+    };
+    renderAt(
+      "/apps/svc_web",
+      api([app], {
+        services: { listServices: () => ({ services: [app] }), listServiceRevisions: () => ({ revisions: [] }) },
+        hooks: {
+          getGitHook: () => ({ hook }),
+          rotateGitHookSecret: () => ({ hook, secret: "new-ssh-secret" }),
+        },
+      }),
+    );
+    const source = (await screen.findByRole("heading", { name: "Source" })).closest("section") as HTMLElement;
+    const refusal = await within(source).findByText(
+      /Last delivery refused 10 min ago\. The secret didn't match, so Dockwell ignored the push\./,
+    );
+    expect(refusal).toHaveClass("app-source-failed");
+    expect(refusal.closest(".app-source-line.is-critical")?.querySelector(".dw-glyph")).not.toBeNull();
+    const rotateBtn = within(source).getByRole("button", { name: "Rotate secret" });
+    await user.click(rotateBtn);
+    const plan = await screen.findByRole("dialog", { name: "Rotate the push secret" });
+    await user.click(within(plan).getByRole("button", { name: "Apply plan" }));
+    const sheet = await screen.findByRole("dialog", { name: "A new secret for web's hook" });
+    const callout = within(sheet).getByText("SSH push webhooks need an HTTPS panel address").closest(".dw-callout");
+    expect(callout?.querySelector(".dw-callout-actions a")).toHaveAttribute("href", "/settings/general");
+  });
+
+  it("formats hooks/post-receive in code on an HTTPS SSH manual webhook sheet", async () => {
+    const user = userEvent.setup();
+    const app = builtApp("ssh://git@git.example.com/acme/web.git");
+    const hook = {
+      id: "ghk_ssh",
+      serviceId: "svc_web",
+      url: "https://panel.example.com/hooks/git/ghk_ssh",
+    };
+    renderAt(
+      "/apps/svc_web",
+      api([app], {
+        services: { listServices: () => ({ services: [app] }), listServiceRevisions: () => ({ revisions: [] }) },
+        hooks: {
+          getGitHook: () => ({ hook }),
+          rotateGitHookSecret: () => ({ hook, secret: "ssh-secret-123" }),
+        },
+      }),
+    );
+    const source = (await screen.findByRole("heading", { name: "Source" })).closest("section") as HTMLElement;
+    await user.click(await within(source).findByRole("button", { name: "Set up" }));
+    const sheet = await screen.findByRole("dialog", { name: "Deploy web on push" });
+    await user.click(within(sheet).getByRole("button", { name: "Rotate secret" }));
+    const plan = await screen.findByRole("dialog", { name: "Rotate the push secret" });
+    await user.click(within(plan).getByRole("button", { name: "Apply plan" }));
+    const fresh = await screen.findByRole("dialog", { name: "A new secret for web's hook" });
+    expect(within(fresh).getByText("hooks/post-receive").tagName).toBe("CODE");
   });
 
   it("names a deploy a push started as a push, beside its commit", async () => {

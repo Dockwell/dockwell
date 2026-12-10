@@ -61,7 +61,7 @@ import { Page } from "../shell/Page";
 import { issuerHost, useSigninProviders } from "../signin/providers";
 import { SigninProviderSheet } from "../signin/SigninProviderSheet";
 import { CardsLoading } from "./CardsLoading";
-import { GitHubSection } from "./GitHub";
+import { GitHubSection, GitLabHeldCallout } from "./GitHub";
 import { useGitHubApps } from "./github";
 import { HetznerCard } from "./HetznerCard";
 import "../backups/Backups.css";
@@ -177,6 +177,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
   const zoneCount = dnsList.reduce((n, p) => n + p.zones.length, 0);
   return (
     <Page width="narrow" title={t`Integrations`} lead={lead} phoneSub={lead} back="/settings" actions={variables}>
+      <GitLabHeldCallout />
       {all || place.query ? <ListToolbar place={place} label={t`Filter integrations`} /> : null}
       <div className="integrations-sections">
         <div className="integrations-board">

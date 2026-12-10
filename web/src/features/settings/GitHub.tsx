@@ -28,6 +28,45 @@ import { installUrl, useDeliveryWords, useGitHubApps } from "./github";
 import "./GitHub.css";
 
 /**
+ * Page-level callout on Integrations when restored or moved GitLab webhooks are
+ * on hold: sits above the grid so every section keeps its row alignment.
+ */
+export function GitLabHeldCallout() {
+  const { t } = useLingui();
+  const may = useMay();
+  const apps = useGitHubApps();
+  const mayResume = may(GitHookService.method.resumeGitLabHooks);
+  const resume = useGitHookReview();
+  const gitlabList = apps.data?.gitlabConnections ?? [];
+  const disconnected = apps.data?.disconnectedPushHooks ?? [];
+  const held =
+    disconnected.some((hook) => hook.held) || gitlabList.some((conn) => conn.pushHooks.some((hook) => hook.held));
+  if (!held && !resume.problem && !resume.sheet) return null;
+  return (
+    <>
+      {held && mayResume.allowed ? (
+        <Callout
+          tone="warning"
+          title={t`GitLab webhooks are on hold`}
+          actions={
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={resume.busy}
+              onClick={() => void resume.open({ action: "resume_all" }, () => void apps.refetch())}
+            >{t`Review resume plan`}</Button>
+          }
+        >
+          {t`Dockwell makes no changes to these webhooks in GitLab until you resume them.`}
+        </Callout>
+      ) : null}
+      {resume.problem ? <Callout tone="critical" title={resume.problem} /> : null}
+      {resume.sheet}
+    </>
+  );
+}
+
+/**
  * Integrations' Git section (Settings-Integrations.dc.html): GitHub, connected as an
  * App Dockwell makes in one click, so apps build from private repositories and deploy
  * on push with nothing to paste (ADR 0098). Its state is one line, and its actions
@@ -39,8 +78,6 @@ export function GitHubSection({ query }: { query: string }) {
   const apps = useGitHubApps(true, true);
   const mayConnect = may(GitProviderService.method.startGitHubApp);
   const mayPlan = may(ChangeService.method.proposeChange, { install: true });
-  const mayResume = may(GitHookService.method.resumeGitLabHooks);
-  const resume = useGitHookReview();
   const [connecting, setConnecting] = useState(false);
   const [managing, setManaging] = useState<string>();
   const [gitlabSheet, setGitlabSheet] = useState<{ editing?: GitLabConnectionInfo }>();
@@ -50,8 +87,6 @@ export function GitHubSection({ query }: { query: string }) {
   const list = apps.data?.apps ?? [];
   const gitlabList = apps.data?.gitlabConnections ?? [];
   const disconnected = apps.data?.disconnectedPushHooks ?? [];
-  const held =
-    disconnected.some((hook) => hook.held) || gitlabList.some((conn) => conn.pushHooks.some((hook) => hook.held));
   const disconnectedTitle = t`Webhooks from removed GitLab connections`;
   const pagination = useListSection(
     list,
@@ -88,24 +123,6 @@ export function GitHubSection({ query }: { query: string }) {
           </Button>
         ) : null}
       </div>
-      {held && mayResume.allowed ? (
-        <Callout
-          tone="warning"
-          title={t`GitLab webhooks are on hold`}
-          actions={
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={resume.busy}
-              onClick={() => void resume.open({ action: "resume_all" }, () => void apps.refetch())}
-            >{t`Review resume plan`}</Button>
-          }
-        >
-          {t`Dockwell makes no changes to these webhooks in GitLab until you resume them.`}
-        </Callout>
-      ) : null}
-      {resume.problem ? <Callout tone="critical" title={resume.problem} /> : null}
-      {resume.sheet}
       {apps.error && !apps.data ? (
         <ReadFailed
           error={apps.error}

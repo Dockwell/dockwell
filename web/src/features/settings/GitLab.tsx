@@ -10,7 +10,7 @@ import {
   type GitLabHookStatus,
   GitProviderService,
 } from "@dockwell/api";
-import { BrandMark, Button, Callout, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
+import { BrandMark, Button, Callout, Glyph, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
@@ -125,10 +125,25 @@ export function GitLabCard({
         </p>
       </div>
       {connection.pushHooks.length > 0 ? (
-        <button type="button" className="app-panel-link integrations-push-summary" onClick={() => setShowHooks(true)}>
-          {apps === 0 ? t`Webhook removals` : apps === 1 ? t`1 app deploys on push` : t`${apps} apps deploy on push`}
-          {held > 0 ? <> · {t`${held} on hold`}</> : null}
-          {attention > 0 ? <> · {attention === 1 ? t`1 needs attention` : t`${attention} need attention`}</> : null}
+        <button type="button" className="integrations-push-summary" onClick={() => setShowHooks(true)}>
+          <span className="integrations-push-summary-main">
+            {apps === 0 ? t`Webhook removals` : apps === 1 ? t`1 app deploys on push` : t`${apps} apps deploy on push`}
+          </span>
+          {held > 0 ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{t`${held} on hold`}</span>
+            </>
+          ) : null}
+          {attention > 0 ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="integrations-push-attention">
+                <Glyph shape="triangle" size={10} />
+                <span>{attention === 1 ? t`1 needs attention` : t`${attention} need attention`}</span>
+              </span>
+            </>
+          ) : null}
         </button>
       ) : null}
       {showHooks ? (
@@ -138,6 +153,10 @@ export function GitLabCard({
           hooks={connection.pushHooks}
           onClose={() => setShowHooks(false)}
           onChanged={onChanged}
+          onManageConnection={() => {
+            setShowHooks(false);
+            onManage();
+          }}
         />
       ) : null}
       <div className="integrations-actions">
@@ -160,12 +179,14 @@ export function GitLabHooksSheet({
   hooks,
   onClose,
   onChanged,
+  onManageConnection,
 }: {
   title: string;
   connection?: string;
   hooks: GitLabHookStatus[];
   onClose: () => void;
   onChanged: () => void;
+  onManageConnection?: () => void;
 }) {
   const { t } = useLingui();
   const may = useMay();
@@ -181,15 +202,25 @@ export function GitLabHooksSheet({
       <div className="integrations-push-hooks">
         {hooks.map((hook) => (
           <div key={hook.hookId} className="integrations-push-hook">
-            {hook.removing ? (
-              <span>{hook.serviceName || hook.projectPath}</span>
-            ) : (
+            {hook.serviceId && !hook.serviceRemoved ? (
               <RefLink kind="app" id={hook.serviceId}>
                 {hook.serviceName || hook.projectPath}
               </RefLink>
+            ) : (
+              <span>
+                {hook.serviceName && hook.serviceRemoved
+                  ? t`${hook.serviceName}, removed`
+                  : hook.serviceName || hook.projectPath}
+              </span>
             )}
             <code className="integrations-push-hook-project">{hook.projectPath}</code>
-            <GitLabPushStatus hook={hook} canTest={canTest} onTest={onChanged} />
+            <GitLabPushStatus
+              hook={hook}
+              canTest={canTest}
+              onTest={onChanged}
+              onManageConnection={onManageConnection}
+              inIntegrations
+            />
           </div>
         ))}
       </div>

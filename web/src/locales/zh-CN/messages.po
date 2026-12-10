@@ -8699,8 +8699,8 @@ msgstr "仅推送事件"
 msgid "Last commit"
 msgstr "最新提交"
 
-msgid "Last delivery refused {ago}. The secret didn't match. Dockwell ignored the push. Rotate the secret."
-msgstr "{ago}收到推送，因密钥不匹配而拒绝。Dockwell 已忽略这次推送。请轮换密钥。"
+msgid "Last delivery refused {ago}. The secret didn't match, so Dockwell ignored the push."
+msgstr "{ago}的推送已被拒绝。密钥不匹配，Dockwell 已忽略该推送。"
 
 msgid "Last push ignored {ago}."
 msgstr "上次推送于 {ago} 被忽略。"
@@ -8768,11 +8768,11 @@ msgstr "查看部署密钥"
 msgid "Rotate secret"
 msgstr "轮换密钥"
 
-msgid "SSH push webhooks need an HTTPS panel address."
-msgstr "SSH 推送 Webhook 需要 HTTPS 面板地址。"
+msgid "SSH push webhooks need an HTTPS panel address"
+msgstr "SSH 推送 Webhook 需要 HTTPS 面板地址"
 
-msgid "Save as hooks/post-receive on the Git server. Make it executable and readable only by Git's account."
-msgstr "在 Git 服务器上保存为 hooks/post-receive，设为可执行，并仅允许 Git 账户读取。"
+msgid "Save as <0>hooks/post-receive</0> on the Git server. Make it executable and readable only by Git's account."
+msgstr "在 Git 服务器上保存为 <0>hooks/post-receive</0>，并设为可执行且仅 Git 账户可读。"
 
 msgid "Secret copied"
 msgstr "已复制密钥"
@@ -8798,8 +8798,8 @@ msgstr "GitHub 应用已在 GitHub 上删除。"
 msgid "The GitLab connection {connName} was removed."
 msgstr "GitLab 连接 {connName} 已被移除。"
 
-msgid "The GitLab token lacks api scope. Dockwell will prepare a manual webhook."
-msgstr "GitLab 令牌缺少 api 权限。Dockwell 将准备一个手动设置的 Webhook。"
+msgid "The GitLab token lacks <0>api</0> scope. Dockwell will prepare a manual webhook."
+msgstr "GitLab 令牌缺少 <0>api</0> 权限。Dockwell 将准备手动设置的 Webhook。"
 
 msgid "The SSH host key changed, so fetches are stopped."
 msgstr "SSH 主机密钥已变更，拉取已停止。"
@@ -14169,11 +14169,10 @@ msgstr "详细信息"
 msgid "Dockwell made this change because of what failed"
 msgstr "Dockwell 因为失败的内容做了这次变更"
 
-#. placeholder {0}: editing.name
 #. placeholder {0}: item.connection
 #. placeholder {0}: review.plan.connection
-msgid "Connection {0}"
-msgstr "连接 {0}"
+msgid "Connection <0>{0}</0>"
+msgstr "连接 <0>{0}</0>"
 
 msgid "Dockwell couldn't read the webhook plan. Review it again."
 msgstr "Dockwell 无法读取 Webhook 计划。请重新查看计划。"
@@ -14214,6 +14213,9 @@ msgstr "推送到应用分支可以生成部署计划。"
 msgid "Pushes wait for approval in protected environments."
 msgstr "推送到受保护环境时，部署需等待批准。"
 
+msgid "Register"
+msgstr "注册"
+
 msgid "Remove the webhook from GitLab."
 msgstr "从 GitLab 中移除 Webhook。"
 
@@ -14226,6 +14228,7 @@ msgstr "手动设置"
 msgid "The old secret stops working. Copy the new secret to the repository webhook."
 msgstr "旧密钥将失效。请将新密钥复制到仓库的 Webhook。"
 
+#. placeholder {0}: hook.serviceName
 #. placeholder {0}: item.serviceName
 msgid "{0}, removed"
 msgstr "{0}（已删除）"
@@ -18044,6 +18047,10 @@ msgstr "检查所用服务器"
 
 msgid "Connect to the bucket {bucket}"
 msgstr "连接到存储桶 {bucket}"
+
+#. placeholder {0}: editing.name
+msgid "Connection {0}"
+msgstr "连接 {0}"
 
 msgid "For stores that don't take the bucket in the host."
 msgstr "适用于不支持在主机名中放存储桶的存储。"
@@ -30641,11 +30648,8 @@ msgstr "在它的记录指向这里并获得证书之前，{domain} 不再通过
 msgid "{leads}. This server's public address isn't known: set it, and Dockwell compares the two."
 msgstr "{leads}。尚不知道此服务器的公网地址：设置后，Dockwell 会比较两者。"
 
-msgid "Dockwell has stopped accepting pushes. The webhook may still be on GitLab."
-msgstr "Dockwell 已停止接收推送。Webhook 可能仍在 GitLab 上。"
-
-msgid "Dockwell ignored the push."
-msgstr "Dockwell 已忽略这次推送。"
+msgid "Dockwell stopped accepting pushes, though the webhook may still be on GitLab."
+msgstr "Dockwell 已停止接受推送，但该 Webhook 可能仍留在 GitLab 上。"
 
 msgid "Dockwell stopped retrying."
 msgstr "Dockwell 已停止重试。"
@@ -30665,17 +30669,14 @@ msgstr "GitLab 已接受测试请求。"
 msgid "GitLab didn't answer."
 msgstr "GitLab 未响应。"
 
-msgid "GitLab didn't answer. Check the connection in Integrations."
-msgstr "GitLab 无响应。请在集成设置中检查连接。"
-
 msgid "GitLab hasn't confirmed the new secret"
 msgstr "GitLab 尚未确认新密钥"
 
 msgid "GitLab limited webhook requests. Wait a moment and try again."
 msgstr "GitLab 限制了 Webhook 请求。请稍后重试。"
 
-msgid "GitLab refused access to the project webhook. Give the connection token Maintainer access and api scope."
-msgstr "GitLab 拒绝访问项目的 Webhook。请授予连接令牌维护者权限和 api 范围。"
+msgid "GitLab refused access to the project webhook. The token needs <0>Maintainer</0> access and <1>api</1> scope."
+msgstr "GitLab 拒绝访问项目 Webhook。令牌需要 <0>Maintainer</0> 角色和 <1>api</1> 权限。"
 
 msgid "GitLab refused the webhook settings. Check that GitLab can reach the panel's HTTPS address."
 msgstr "GitLab 拒绝了 Webhook 设置。请确认 GitLab 可以访问面板的 HTTPS 地址。"
@@ -30701,17 +30702,26 @@ msgstr "{ago}收到推送，已接受"
 msgid "Last delivery ignored {ago}"
 msgstr "{ago}收到推送，已忽略"
 
-msgid "Last delivery refused {refusedAgo}"
-msgstr "{refusedAgo}收到推送，已拒绝"
+msgid "Last delivery refused {refusedAgo}. Dockwell ignored the push while the secret updates."
+msgstr "{refusedAgo}的推送已被拒绝。密钥更新期间，Dockwell 已忽略该推送。"
+
+msgid "Last delivery refused {refusedAgo}. The secret didn't match, so Dockwell ignored the push."
+msgstr "{refusedAgo}的推送已被拒绝。密钥不匹配，Dockwell 已忽略该推送。"
 
 msgid "Last push deployed nothing {ago}"
 msgstr "{ago}的推送未触发部署"
+
+msgid "Manage connection"
+msgstr "管理连接"
 
 msgid "Pushes can still deploy with the confirmed secret."
 msgstr "使用已确认密钥的推送仍可触发部署。"
 
 msgid "Pushes can't deploy through GitLab until the webhook is registered."
 msgstr "Webhook 注册成功后，GitLab 推送才能触发部署。"
+
+msgid "Registered"
+msgstr "已注册"
 
 msgid "Registering the GitLab webhook"
 msgstr "正在注册 GitLab Webhook"
@@ -30731,20 +30741,20 @@ msgstr "发送测试推送"
 msgid "Send test push"
 msgstr "发送测试推送"
 
-msgid "The GitLab token lacks api scope. Update the connection in Integrations."
-msgstr "GitLab 令牌缺少 api 权限。请在集成设置中更新连接。"
+msgid "The GitLab connection no longer reaches this repository."
+msgstr "该 GitLab 连接已无法访问此仓库。"
 
-msgid "The connection no longer reaches this repository. Restore access in Integrations."
-msgstr "此连接已无法访问仓库。请在集成设置中恢复访问权限。"
+msgid "The GitLab token lacks <0>api</0> scope."
+msgstr "GitLab 令牌缺少 <0>api</0> 权限。"
 
 msgid "The last confirmed secret stays active."
 msgstr "先前已确认的密钥仍然有效。"
 
-msgid "The rotation window ended before GitLab confirmed the secret. Retry the webhook change."
-msgstr "GitLab 未在轮换时限内确认密钥。请重试 Webhook 变更。"
+msgid "The rotation window ended before GitLab confirmed the secret."
+msgstr "GitLab 确认新密钥前，轮换窗口已结束。"
 
-msgid "The secret didn't match. Dockwell ignored the push. Check the webhook settings."
-msgstr "密钥不匹配。Dockwell 已忽略这次推送。请检查 Webhook 设置。"
+msgid "This GitLab webhook is on hold. Resume it before sending a test."
+msgstr "此 GitLab Webhook 已暂停。请先恢复，再发送测试。"
 
 msgid "Updating the secret in GitLab"
 msgstr "正在更新 GitLab 中的密钥"

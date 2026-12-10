@@ -150,7 +150,10 @@ func (e *Engine) PlanGitHook(ctx context.Context, actor string, app store.Resour
 					}
 					edit.Resumes, edit.Connection = []GitHookResume{resume}, resume.Connection
 				}
-				if edit.Action == "rotate" && (r.Held || r.Generation != r.SyncedGeneration) {
+				if edit.Action == "rotate" && r.Held {
+					return fault.New(ErrStale, "this GitLab webhook is on hold. Resume it before rotating its secret")
+				}
+				if edit.Action == "rotate" && r.Generation != r.SyncedGeneration {
 					return fault.New(ErrStale, "resolve the current GitLab webhook change before rotating")
 				}
 			} else if !errors.Is(err, store.ErrNotFound) {
