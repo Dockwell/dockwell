@@ -156,6 +156,8 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   const github = `127.0.0.1:${port + 1002}`;
   // And GitLab's API, for verifying connections and reporting commit statuses (ADR 0111).
   const gitlab = `127.0.0.1:${port + 1003}`;
+  // And Hetzner Cloud's DNS API, for writing DNS through Hetzner (ADR 0136).
+  const hetzner = `127.0.0.1:${port + 1004}`;
   docker = spawn(resolve(path), [join(data, "docker")], {
     stdio: ["ignore", "pipe", "inherit"],
     env: {
@@ -165,6 +167,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
       FAKEDOCKER_ROOT: dockerRoot,
       FAKEDOCKER_REGISTRY: registry,
       FAKEDOCKER_CLOUDFLARE: cloudflare,
+      FAKEDOCKER_HETZNER: hetzner,
       FAKEDOCKER_GITHUB: github,
       FAKEDOCKER_GITLAB: gitlab,
     },
@@ -189,6 +192,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   // Flows see it too, as one that reads images runs only where there's a registry to read.
   process.env["DOCKWELL_TEST_REGISTRY"] = `http://${registry}`;
   process.env["DOCKWELL_TEST_CLOUDFLARE"] = `http://${cloudflare}/client/v4`;
+  process.env["DOCKWELL_TEST_HETZNER"] = `http://${hetzner}/v1`;
   process.env["DOCKWELL_TEST_GITHUB"] = `http://${github}`;
   process.env["DOCKWELL_TEST_GITLAB"] = `http://${gitlab}`;
   // A folder standing in for /proc, where a flow puts a cloudflared run for the agent to
@@ -198,6 +202,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
     DOCKER_HOST: `unix://${socket}`,
     DOCKWELL_TEST_REGISTRY: `http://${registry}`,
     DOCKWELL_TEST_CLOUDFLARE: `http://${cloudflare}/client/v4`,
+    DOCKWELL_TEST_HETZNER: `http://${hetzner}/v1`,
     DOCKWELL_TEST_GITHUB: `http://${github}`,
     DOCKWELL_TEST_GITLAB: `http://${gitlab}`,
     DOCKWELL_TEST_PROC: join(data, "proc"),

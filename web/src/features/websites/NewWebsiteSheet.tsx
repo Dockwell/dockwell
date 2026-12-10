@@ -2,7 +2,7 @@
 
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { type Change, ChangeState, RouteWay, type Server, WebsiteService } from "@dockwell/api";
+import { type Change, ChangeState, CloudflareName, RouteWay, type Server, WebsiteService } from "@dockwell/api";
 import {
   Advanced,
   Button,
@@ -151,7 +151,12 @@ export function NewWebsiteSheet({
   const several = servers.length > 1;
   const connected = zone !== "" || zoneOfName(connectedZones, typed) !== "";
   const publishing = admin && connected;
-  const cf = useCloudflareCheck(server, typed, "", publishing);
+  const [providerPicked, setProviderPicked] = useState<{ zone: string; name: string }>({ zone: "", name: "" });
+  const activeZone = zone || zoneOfName(connectedZones, typed);
+  const pickedProvider = providerPicked.zone === activeZone ? providerPicked.name : "";
+  const zoneInfo = zones.find((z) => z.zone === activeZone);
+  const cf = useCloudflareCheck(server, typed, "", publishing, pickedProvider, zoneInfo?.providerKind ?? "");
+  const ambiguousProvider = cf.check?.state === CloudflareName.AMBIGUOUS_PROVIDER;
   const manual = !publishing;
   const [wayPicked, setWayPicked] = useState<{ way: RouteWay; tunnel: string }>();
   const way =
@@ -351,9 +356,10 @@ export function NewWebsiteSheet({
             variant="primary"
             size={phone ? "lg" : "md"}
             loading={busy || waiting}
+            disabled={ambiguousProvider || mayCreate.off.disabled}
+            off={mayCreate.off.off}
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void submit()}
-            {...mayCreate.off}
           >
             <Trans>Review plan</Trans>
           </Button>
@@ -434,6 +440,11 @@ export function NewWebsiteSheet({
             onAgain={cf.again}
             takesOver={takesOver}
             onTakesOver={(items) => setConsent({ domain: typed, items })}
+            providerKind={zoneInfo?.providerKind}
+            onPickProvider={(name) => {
+              setProviderPicked({ zone: activeZone, name });
+              setWayPicked(undefined);
+            }}
             onSub={(value) => {
               const next = zone || !cf.check?.zone ? value : nameIn(value, cf.check.zone);
               setDomain(next);

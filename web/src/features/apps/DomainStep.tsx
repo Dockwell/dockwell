@@ -8,6 +8,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode, Ref } from "react";
 
 import { formatClock } from "../../lib/format";
+import { providerCardName, providerDisplayName } from "../dns/dns";
 import { nextName, oneLabel, type TakeOverInit, wayOf, type Zone } from "./publish";
 
 import "./DomainStep.css";
@@ -37,16 +38,27 @@ function Act({ onClick, children }: { onClick: () => void; children: ReactNode }
 }
 
 /** A connected zone whose provider can't publish for this project yet. */
-export function ProviderReach({ admin, provider, onUse }: { admin: boolean; provider?: string; onUse?: () => void }) {
+export function ProviderReach({
+  admin,
+  provider,
+  providerKind,
+  onUse,
+}: {
+  admin: boolean;
+  provider?: string;
+  providerKind?: string;
+  onUse?: () => void;
+}) {
   const { t } = useLingui();
+  const displayName = providerDisplayName(providerKind);
   return (
     <StateLine
       status="degraded"
       action={admin && provider && onUse ? <Act onClick={onUse}>{t`Use ${provider} here`}</Act> : undefined}
     >
       {admin
-        ? t`Cloudflare doesn't serve this project`
-        : t`Cloudflare doesn't serve this project. An admin can give it access`}
+        ? t`${displayName} doesn't serve this project`
+        : t`${displayName} doesn't serve this project. An admin can give it access`}
     </StateLine>
   );
 }
@@ -134,6 +146,8 @@ function RecordState({
   takesOver,
   onTakesOver,
   onSub,
+  providerKind,
+  onPickProvider,
 }: {
   check: CloudflareCheck | undefined;
   checking: boolean;
@@ -148,18 +162,39 @@ function RecordState({
   takesOver: readonly TakeOverInit[];
   onTakesOver: (next: TakeOverInit[]) => void;
   onSub: (value: string) => void;
+  providerKind?: string;
+  /** Called when two connected providers hold the same zone and the user picks one. */
+  onPickProvider?: (providerName: string) => void;
 }) {
   const { t, i18n } = useLingui();
+  const providerName = providerDisplayName(check?.providerKind || providerKind);
   if (!check) {
     return checking && domain !== "" ? (
-      <StateLine status="deploying">
-        <Trans>Checking Dockwell and Cloudflare</Trans>
-      </StateLine>
+      <StateLine status="deploying">{t`Checking Dockwell and ${providerName}`}</StateLine>
     ) : null;
   }
   const consented = check.recordId !== "" && takesOver.some((o) => o.recordId === check.recordId);
   const record = check.record;
   switch (check.state) {
+    case CloudflareName.AMBIGUOUS_PROVIDER: {
+      const names = check.providers.map((p) => providerCardName(p.provider)).join(", ");
+      return (
+        <div className="domain-step-ambiguous">
+          <StateLine status="degraded">
+            {t`More than one DNS provider holds ${check.zone} (${names}). Pick which to use`}
+          </StateLine>
+          {onPickProvider ? (
+            <div className="domain-step-provider-picks" role="group" aria-label={t`DNS provider`}>
+              {check.providers.map((p) => (
+                <Act key={p.name} onClick={() => onPickProvider(p.name)}>
+                  {t`Use ${providerCardName(p.provider)} (${p.name})`}
+                </Act>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
     case CloudflareName.FREE:
       return (
         <StateLine
@@ -170,7 +205,7 @@ function RecordState({
             ? companionOn
               ? t`${domain}, with ${companion} beside it`
               : t`${domain} alone, without ${companion}`
-            : t`Free in Dockwell and at Cloudflare`}
+            : t`Free in Dockwell and at ${providerName}`}
         </StateLine>
       );
     case CloudflareName.OURS:
@@ -184,7 +219,7 @@ function RecordState({
         const next = nextName(sub || "www");
         return (
           <StateLine status="down" action={<Act onClick={() => onSub(next)}>{t`Use ${next}`}</Act>}>
-            <Trans>Taken at Cloudflare</Trans>
+            {t`Taken at ${providerName}`}
           </StateLine>
         );
       }
@@ -193,7 +228,7 @@ function RecordState({
           status="degraded"
           action={<Act onClick={() => onTakesOver(takesOver.filter((o) => !o.recordId))}>{t`Keep it`}</Act>}
         >
-          {t`Replaces ${record}, made in Cloudflare. Undo puts it back`}
+          {t`Replaces ${record}, made in ${providerName}. Undo puts it back`}
         </StateLine>
       ) : (
         <StateLine
@@ -204,7 +239,7 @@ function RecordState({
             >{t`Replace it`}</Act>
           }
         >
-          {t`A record exists: ${record}, made in Cloudflare`}
+          {t`A record exists: ${record}, made in ${providerName}`}
         </StateLine>
       );
     }
@@ -212,7 +247,7 @@ function RecordState({
       if (check.recordId === "") {
         return (
           <StateLine status="degraded">
-            <Trans>Made in Cloudflare and pointing here. An admin can take it on</Trans>
+            {t`Made in ${providerName} and pointing here. An admin can take it on`}
           </StateLine>
         );
       }
@@ -221,7 +256,7 @@ function RecordState({
           status="healthy"
           action={<Act onClick={() => onTakesOver(takesOver.filter((o) => !o.recordId))}>{t`Leave it`}</Act>}
         >
-          {t`Takes on ${record}, made in Cloudflare`}
+          {t`Takes on ${record}, made in ${providerName}`}
         </StateLine>
       ) : (
         <StateLine
@@ -232,7 +267,7 @@ function RecordState({
             >{t`Take it on`}</Act>
           }
         >
-          {t`Made in Cloudflare and pointing here: ${record}`}
+          {t`Made in ${providerName} and pointing here: ${record}`}
         </StateLine>
       );
     case CloudflareName.PAST_CERTIFICATE: {
@@ -247,7 +282,7 @@ function RecordState({
       const at = check.checksAgain ? formatClock(timestampDate(check.checksAgain), i18n.locale) : "";
       return (
         <StateLine status="unknown">
-          {at ? t`Cloudflare asked Dockwell to wait. It checks again at ${at}` : t`Cloudflare asked Dockwell to wait`}
+          {at ? t`${providerName} asked Dockwell to wait. It checks again at ${at}` : t`${providerName} asked Dockwell to wait`}
         </StateLine>
       );
     }
@@ -316,7 +351,7 @@ export function NameState(
 }
 
 /** What each way is called, and what it does, in a line each. */
-function useWayWords(server: string, address: string) {
+function useWayWords(server: string, address: string, providerName: string) {
   const { t } = useLingui();
   // A record points at the server's address, where it's known (the review's B-L4).
   const at = address || server;
@@ -356,7 +391,7 @@ function useWayWords(server: string, address: string) {
         case RouteWay.OWN_HTTPS:
           return t`A DNS-only record to ${at}, which gets its own certificate`;
         case RouteWay.FRONT:
-          return t`Dockwell writes nothing at Cloudflare. What's in front ends HTTPS`;
+          return t`Dockwell writes nothing at ${providerName}. What's in front ends HTTPS`;
       }
       return "";
     },
@@ -424,7 +459,8 @@ export function WayIn({
   onLeave: () => void;
 }) {
   const { t } = useLingui();
-  const words = useWayWords(server, address);
+  const providerName = providerDisplayName(check?.providerKind);
+  const words = useWayWords(server, address, providerName);
   if (!check || check.ways.length === 0) return null;
   const flexible = check.sslMode === "flexible";
   const picked = wayOf(check, way, tunnel);
@@ -448,7 +484,7 @@ export function WayIn({
           <span id="domain-step-way" className="dw-field-label">
             <Trans>Way in</Trans>
           </span>
-          <span className="domain-step-muted">{t`${check.zone} is on Cloudflare`}</span>
+          <span className="domain-step-muted">{t`${check.zone} is on ${providerName}`}</span>
         </div>
         {choices(check).map((w) => {
           const on = w.way === way && (w.tunnel === "" || w.tunnel === tunnel);

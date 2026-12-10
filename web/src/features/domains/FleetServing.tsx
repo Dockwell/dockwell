@@ -118,7 +118,11 @@ function useEntryWords(): (path: TrafficPath) => string {
     if (!entry) return "";
     if (entry.tunnel) return t`Through a tunnel`;
     if (entry.records.length > 0) {
-      const base = entry.proxied ? t`Cloudflare, proxied` : t`Direct DNS`;
+      const base = entry.proxied
+        ? t`Cloudflare, proxied`
+        : entry.providerKind === "hetzner"
+          ? t`Hetzner DNS`
+          : t`Direct DNS`;
       const withdrawn = entry.records.filter((r) => r.withdrawn).length;
       if (withdrawn > 0) {
         const out = plural(withdrawn, { one: "# record out", other: "# records out" });

@@ -81,7 +81,10 @@ export function useInstallDomain({
   const wanted = enabled && onServer !== true && zones.length > 0 && zone !== "";
   const name = sub ?? (zone !== "" ? suggest : "");
   const typed = nameIn(name, zone);
-  const cf = useCloudflareCheck(server?.id ?? "", typed, "", wanted);
+  const [providerPicked, setProviderPicked] = useState<{ zone: string; name: string }>({ zone: "", name: "" });
+  const pickedProvider = providerPicked.zone === zone ? providerPicked.name : "";
+  const zoneInfo = zones.find((z) => z.zone === zone);
+  const cf = useCloudflareCheck(server?.id ?? "", typed, "", wanted, pickedProvider, zoneInfo?.providerKind ?? "");
   const picked = pickedOf(cf.check);
   const noWay =
     wanted && !cf.checking && !cf.failed && cf.check !== undefined && !cf.check.ways.some((w) => w.off === "");
@@ -182,6 +185,11 @@ export function useInstallDomain({
             onAgain={cf.again}
             takesOver={takesOver}
             onTakesOver={(items) => setConsent({ domain: typed, items })}
+            providerKind={zoneInfo?.providerKind}
+            onPickProvider={(name) => {
+              setProviderPicked({ zone, name });
+              setWayPicked(undefined);
+            }}
             onSub={(value) => {
               setSub(value);
               setError(undefined);

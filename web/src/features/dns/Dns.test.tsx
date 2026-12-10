@@ -2,6 +2,8 @@
 
 import { create } from "@bufbuild/protobuf";
 import {
+  Capability,
+  CapabilityState,
   ChangeSchema,
   ChangeState,
   type CheckDnsProviderRequest,
@@ -263,6 +265,122 @@ describe("records kept at Cloudflare", () => {
           value: { zones: ["example.com"], projects: ["prj_1"], strictZones: ["example.com"], putBack: ["pending:1"] },
         },
       },
+    });
+  });
+});
+
+describe("Hetzner DNS", () => {
+  it("connects Hetzner DNS from the Hetzner Cloud card, shows a fix for a read-only token, and plans once writable", async () => {
+    const user = userEvent.setup();
+    const checks: CheckDnsProviderRequest[] = [];
+    const proposed = planned();
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      servers: { listHetznerOptions: () => ({ connected: false }) },
+      domains: {
+        listDnsProviders: () => ({ providers: [] }),
+        checkDnsProvider: (req) => {
+          checks.push(req);
+          if (req.apiToken === "ro-token") {
+            if (req.zones.length === 0) return { state: DnsProviderState.REACHES, reaches: ["example.com"] };
+            return {
+              state: DnsProviderState.CANT_WRITE,
+              reaches: ["example.com"],
+              zones: [
+                {
+                  zone: "example.com",
+                  writes: false,
+                  detail: "Hetzner refused DNS write. Create a Read & Write token in Hetzner Console",
+                },
+              ],
+              capabilities: [
+                {
+                  capability: Capability.DNS,
+                  state: CapabilityState.LACKS,
+                  detail: "The Hetzner token lacks write access for DNS.",
+                  fixUrl: "https://console.hetzner.cloud/",
+                },
+              ],
+            };
+          }
+          if (req.zones.length === 0) return { state: DnsProviderState.REACHES, reaches: ["example.com"] };
+          return {
+            state: DnsProviderState.WRITES,
+            reaches: ["example.com"],
+            zones: [{ zone: "example.com", writes: true }],
+          };
+        },
+      },
+      changes: { proposeChange: proposed, watchChange: feed<WatchChangeResponse>().stream },
+    });
+
+    const card = await screen.findByRole("article", { name: "Hetzner Cloud" });
+    await user.click(within(card).getByRole("button", { name: "Connect DNS" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Hetzner DNS" });
+    const review = within(sheet).getByRole("button", { name: "Review plan" });
+
+    // Read-only token is refused with a fix link to Hetzner Console.
+    await user.type(within(sheet).getByLabelText("API token"), "ro-token");
+    expect(await within(sheet).findByText("Can't write DNS", {}, { timeout: 5000 })).toBeVisible();
+    expect(within(sheet).getByRole("link", { name: "Fix token rights at Hetzner" })).toHaveAttribute(
+      "href",
+      "https://console.hetzner.cloud/",
+    );
+    expect(review).toBeDisabled();
+
+    // Replacing with a Read & Write token writes and enables Review plan.
+    await user.clear(within(sheet).getByLabelText("API token"));
+    await user.type(within(sheet).getByLabelText("API token"), "rw-token");
+    expect(await within(sheet).findByText("Can write DNS for example.com", {}, { timeout: 5000 })).toBeVisible();
+    await user.click(review);
+    await waitFor(() => expect(proposed).toHaveBeenCalled());
+    const edit = proposed.mock.calls[0]?.[0].edits[0];
+    expect(edit?.resource).toMatchObject({ kind: "dns.provider", name: "hetzner" });
+    expect(edit?.spec?.kind.value).toMatchObject({
+      provider: "hetzner",
+      zones: ["example.com"],
+      apiToken: "rw-token",
+      useCloudProject: false,
+      everyProject: true,
+    });
+  });
+
+  it("reuses the connected Hetzner Cloud token for DNS without retyping it", async () => {
+    const user = userEvent.setup();
+    const checks: CheckDnsProviderRequest[] = [];
+    const proposed = planned();
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      servers: { listHetznerOptions: () => ({ connected: true }) },
+      domains: {
+        listDnsProviders: () => ({ providers: [] }),
+        checkDnsProvider: (req) => {
+          checks.push(req);
+          if (req.zones.length === 0) return { state: DnsProviderState.REACHES, reaches: ["example.com"] };
+          return {
+            state: DnsProviderState.WRITES,
+            reaches: ["example.com"],
+            zones: [{ zone: "example.com", writes: true }],
+          };
+        },
+      },
+      changes: { proposeChange: proposed, watchChange: feed<WatchChangeResponse>().stream },
+    });
+
+    const card = await screen.findByRole("article", { name: "Hetzner Cloud" });
+    await user.click(await within(card).findByRole("button", { name: "Use for DNS" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Hetzner DNS" });
+    expect(within(sheet).getByRole("switch", { name: "Use connected Hetzner Cloud token" })).toBeChecked();
+    expect(within(sheet).queryByLabelText("API token")).toBeNull();
+    expect(await within(sheet).findByText("Can write DNS for example.com", {}, { timeout: 5000 })).toBeVisible();
+    expect(checks.every((c) => c.provider === "hetzner" && c.useCloudProject && c.apiToken === "")).toBe(true);
+    await user.click(within(sheet).getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(proposed).toHaveBeenCalled());
+    expect(proposed.mock.calls[0]?.[0].edits[0]?.spec?.kind.value).toMatchObject({
+      provider: "hetzner",
+      zones: ["example.com"],
+      apiToken: "",
+      useCloudProject: true,
     });
   });
 });

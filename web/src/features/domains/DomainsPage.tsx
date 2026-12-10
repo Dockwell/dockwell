@@ -1284,7 +1284,9 @@ function DomainsTable({
       ? [
           {
             key: "cloudflare",
-            header: t`At Cloudflare`,
+            header: rows.some((r) => r.domain.published.some((p) => p.providerKind !== "" && p.providerKind !== "cloudflare"))
+              ? t`Published DNS`
+              : t`At Cloudflare`,
             // Narrower beside a narrow list, where its words wrap, so the domain keeps its room.
             width: narrow ? 200 : 248,
             render: (row: Row) => (row.first ? <PublishedCell domain={row.domain} /> : null),

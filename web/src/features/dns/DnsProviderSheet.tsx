@@ -3,6 +3,8 @@
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
+  Capability,
+  CapabilityState,
   ChangeService,
   type CheckDnsProviderResponse,
   type DnsProviderInfo,
@@ -17,7 +19,13 @@ import { sentence } from "../../lib/errors";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useAllResources } from "../projects/useProjects";
-import { CLOUDFLARE_TOKENS, freeProviderName } from "./dns";
+import {
+  CLOUDFLARE_TOKENS,
+  type DnsProviderKind,
+  freeProviderName,
+  HETZNER_TOKENS,
+  providerDisplayName,
+} from "./dns";
 import "./Dns.css";
 
 /** How long typing pauses before a token is checked. */
@@ -35,10 +43,16 @@ const CHECK_AFTER_MS = 600;
 export function DnsProviderSheet({
   existing,
   editing,
+  initialProvider,
+  initialUseCloudProject,
+  hetznerCloudConnected = false,
   onClose,
 }: {
   existing: readonly DnsProviderInfo[];
   editing?: DnsProviderInfo;
+  initialProvider?: DnsProviderKind;
+  initialUseCloudProject?: boolean;
+  hetznerCloudConnected?: boolean;
   onClose: () => void;
 }) {
   const { t } = useLingui();
@@ -50,12 +64,20 @@ export function DnsProviderSheet({
   const client = useMemo(() => createClient(DomainService, transport), [transport]);
   const sheet = useChangeSheet();
 
+  const providerKind: DnsProviderKind = (editing?.provider || initialProvider || "cloudflare") as DnsProviderKind;
+  const isHetzner = providerKind === "hetzner";
+  const displayName = providerDisplayName(providerKind);
+  const tokenUrl = isHetzner ? HETZNER_TOKENS : CLOUDFLARE_TOKENS;
+
   const resources = useAllResources();
   const projects = (resources.data ?? [])
     .filter((r) => r.resource?.kind === "project")
     .map((r) => ({ id: r.id, label: r.displayName || r.resource?.name || r.id }));
   const [everyProject, setEveryProject] = useState(editing?.everyProject ?? true);
   const [selected, setSelected] = useState(editing?.projects ?? []);
+  const [useCloudProject, setUseCloudProject] = useState(
+    isHetzner ? (editing?.useCloudProject ?? initialUseCloudProject ?? false) : false,
+  );
   const [token, setToken] = useState("");
   // The zones picked, once the check has said which the token reaches: the only one
   // it reaches, or none of several, as a check writes in each one picked; until
@@ -67,10 +89,12 @@ export function DnsProviderSheet({
   const [failure, setFailure] = useState<string>();
   const asked = useRef(0);
 
-  const name = editing?.name ?? typedName ?? freeProviderName("cloudflare", existing);
-  const checkable = mayCheck.allowed && (token !== "" || editing !== undefined);
+  const name = editing?.name ?? typedName ?? freeProviderName(providerKind, existing);
+  const canReuseCloudToken = isHetzner && (hetznerCloudConnected || Boolean(editing?.useCloudProject) || Boolean(initialUseCloudProject));
+  const effectiveUseCloudProject = isHetzner && useCloudProject;
+  const checkable = mayCheck.allowed && (effectiveUseCloudProject || token !== "" || editing !== undefined);
   // No zone picked yet and none of several picked ask the same, so neither asks again.
-  const what = JSON.stringify([token, picked ?? []]);
+  const what = JSON.stringify([providerKind, effectiveUseCloudProject, effectiveUseCloudProject ? "" : token, picked ?? []]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: it checks again whenever the token or the zones change, which `what` holds
   useEffect(() => {
     const mine = ++asked.current;
@@ -83,10 +107,12 @@ export function DnsProviderSheet({
     setChecking(true);
     const timer = setTimeout(async () => {
       try {
+        const sendingNewToken = !effectiveUseCloudProject && token !== "";
         const said = await client.checkDnsProvider({
-          name: token ? "" : (editing?.name ?? ""),
-          provider: "cloudflare",
-          apiToken: token,
+          name: sendingNewToken || (effectiveUseCloudProject && !editing?.useCloudProject) ? "" : (editing?.name ?? ""),
+          provider: providerKind,
+          apiToken: effectiveUseCloudProject ? "" : token,
+          useCloudProject: effectiveUseCloudProject,
           zones: picked ?? [],
         });
         if (mine !== asked.current) return;
@@ -112,18 +138,26 @@ export function DnsProviderSheet({
   const reachChanged =
     editing !== undefined &&
     (everyProject !== editing.everyProject || namedProjects.join() !== [...new Set(editing.projects)].sort().join());
-  const providerChanged = !editing || token !== "" || zones.join() !== editing.zones.join();
+  const cloudLinkChanged = editing !== undefined && effectiveUseCloudProject !== editing.useCloudProject;
+  const providerChanged = !editing || token !== "" || cloudLinkChanged || zones.join() !== editing.zones.join();
   const reachReady = everyProject || namedProjects.length > 0;
   const ready = zones.length > 0 && reachReady && (providerChanged ? writes : reachChanged);
   const offered = [...new Set([...(answer?.reaches ?? []), ...(editing?.zones ?? [])])].sort();
   // The token reaches more than it's used for, whether or not it has written yet.
   const good = answer?.state === DnsProviderState.WRITES || answer?.state === DnsProviderState.REACHES;
   const wider = good && !checking && (answer?.reaches.length ?? 0) > zones.length;
+  const dnsLacks = answer?.capabilities.find(
+    (c) => c.capability === Capability.DNS && c.state === CapabilityState.LACKS,
+  );
 
   const review = () =>
     sheet.open({
       kind: "propose",
-      summary: editing ? t`Change the DNS provider ${name}` : t`Prove names by DNS through Cloudflare`,
+      summary: editing
+        ? t`Change the DNS provider ${name}`
+        : isHetzner
+          ? t`Prove names by DNS through Hetzner`
+          : t`Prove names by DNS through Cloudflare`,
       edits: [
         {
           resource: { kind: "dns.provider", name },
@@ -133,12 +167,13 @@ export function DnsProviderSheet({
             kind: {
               case: "dnsProvider",
               value: {
-                provider: "cloudflare",
+                provider: providerKind,
                 zones,
-                apiToken: token,
+                apiToken: effectiveUseCloudProject ? "" : token,
+                useCloudProject: effectiveUseCloudProject,
                 projects: namedProjects,
                 everyProject,
-                strictZones: (editing?.strictZones ?? []).filter((z) => zones.includes(z)),
+                strictZones: isHetzner ? [] : (editing?.strictZones ?? []).filter((z) => zones.includes(z)),
               },
             },
           },
@@ -169,7 +204,7 @@ export function DnsProviderSheet({
       case DnsProviderState.REACHES:
         return zones.length === 0 ? t`Token works · pick its zones` : t`Checking`;
     }
-    return t`Can't reach Cloudflare`;
+    return t`Can't reach ${displayName}`;
   };
   const stateStatus = (a: CheckDnsProviderResponse) =>
     a.state === DnsProviderState.WRITES
@@ -187,7 +222,7 @@ export function DnsProviderSheet({
     <Sheet
       open
       onClose={onClose}
-      title={editing ? t`DNS provider ${editing.name}` : t`Connect Cloudflare`}
+      title={editing ? t`DNS provider ${editing.name}` : isHetzner ? t`Connect Hetzner DNS` : t`Connect Cloudflare`}
       footer={
         <>
           {editing ? (
@@ -205,22 +240,41 @@ export function DnsProviderSheet({
       }
     >
       <div className="dns-sheet">
-        <TextField
-          label={t`API token`}
-          mono
-          type="password"
-          autoComplete="off"
-          value={token}
-          placeholder={editing ? t`Kept unless you paste one` : undefined}
-          hint={t`An API token with Zone:Read and DNS:Edit for your zones.`}
-          onChange={(event) => {
-            setToken(event.target.value.trim());
-            if (!editing) setPicked(undefined);
-          }}
-        />
-        <a href={CLOUDFLARE_TOKENS} target="_blank" rel="noreferrer" className="cp-link">
-          <Trans>Make a token at Cloudflare</Trans>
-        </a>
+        {canReuseCloudToken ? (
+          <Switch
+            checked={effectiveUseCloudProject}
+            onChange={(on) => {
+              setUseCloudProject(on);
+              if (on) setToken("");
+              if (!editing) setPicked(undefined);
+            }}
+            label={t`Use connected Hetzner Cloud token`}
+          />
+        ) : null}
+        {effectiveUseCloudProject ? null : (
+          <>
+            <TextField
+              label={t`API token`}
+              mono
+              type="password"
+              autoComplete="off"
+              value={token}
+              placeholder={editing ? t`Kept unless you paste one` : undefined}
+              hint={
+                isHetzner
+                  ? t`A Read & Write API token from your Hetzner Cloud project.`
+                  : t`An API token with Zone:Read and DNS:Edit for your zones.`
+              }
+              onChange={(event) => {
+                setToken(event.target.value.trim());
+                if (!editing) setPicked(undefined);
+              }}
+            />
+            <a href={tokenUrl} target="_blank" rel="noreferrer" className="cp-link">
+              {isHetzner ? <Trans>Make a token in Hetzner Console</Trans> : <Trans>Make a token at Cloudflare</Trans>}
+            </a>
+          </>
+        )}
         <div className="dns-sheet-check" aria-live="polite">
           {checking ? (
             <StatusBadge status="deploying" label={t`Checking`} labelIsState />
@@ -230,12 +284,29 @@ export function DnsProviderSheet({
           {answer && !checking && answer.state !== DnsProviderState.WRITES && answer.detail ? (
             <p className="dns-sheet-said">{answer.detail}</p>
           ) : null}
+          {!checking && dnsLacks?.fixUrl ? (
+            <p className="dns-sheet-said">
+              <a href={dnsLacks.fixUrl} target="_blank" rel="noreferrer" className="cp-link">
+                {t`Fix token rights at ${displayName}`}
+              </a>
+            </p>
+          ) : null}
+          {answer?.makesTokens && !checking ? (
+            <Callout tone="warning" title={t`Token can create API tokens`}>
+              <Trans>Create a scoped token that can edit DNS only, without API token permissions.</Trans>
+            </Callout>
+          ) : null}
           {wider ? (
             <p className="dns-sheet-said">
-              {t`The token reaches ${answer?.reaches.length ?? 0} zones.`}{" "}
-              <a href={CLOUDFLARE_TOKENS} target="_blank" rel="noreferrer" className="cp-link">
-                <Trans>Scope it to these zones</Trans>
-              </a>
+              {t`The token reaches ${answer?.reaches.length ?? 0} zones.`}
+              {isHetzner ? null : (
+                <>
+                  {" "}
+                  <a href={CLOUDFLARE_TOKENS} target="_blank" rel="noreferrer" className="cp-link">
+                    <Trans>Scope it to these zones</Trans>
+                  </a>
+                </>
+              )}
             </p>
           ) : null}
         </div>

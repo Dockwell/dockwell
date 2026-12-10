@@ -2380,11 +2380,11 @@ msgstr "推送 Docker 镜像"
 msgid "Put back the update time on {name}"
 msgstr "恢复 {name} 的更新时间"
 
-msgid "Put the record for {name} back at Cloudflare"
-msgstr "在 Cloudflare 恢复 {name} 的记录"
+msgid "Put the record for {name} back at {displayName}"
+msgstr "在 {displayName} 恢复 {name} 的记录"
 
-msgid "Put {name} back at Cloudflare"
-msgstr "在 Cloudflare 恢复 {name}"
+msgid "Put {name} back at {providerName}"
+msgstr "在 {providerName} 恢复 {name}"
 
 msgid "Rebalance {name}"
 msgstr "重新平衡 {name}"
@@ -7019,8 +7019,8 @@ msgstr "指向 {at} 的代理记录，证书通过 DNS 获取"
 msgid "A proxied record to {at}, which Cloudflare reaches over HTTP"
 msgstr "指向 {at} 的代理记录，Cloudflare 通过 HTTP 访问它"
 
-msgid "A record exists: {record}, made in Cloudflare"
-msgstr "已有记录：{record}，在 Cloudflare 中创建"
+msgid "A record exists: {record}, made in {providerName}"
+msgstr "已存在记录：{record}，在 {providerName} 创建"
 
 msgid "A rule made in Cloudflare in {tunnelName} sends it to the server's proxy"
 msgstr "{tunnelName} 中在 Cloudflare 创建的规则把它发送到服务器的代理"
@@ -7043,20 +7043,8 @@ msgstr "其他域名"
 msgid "Change the way in"
 msgstr "更改访问方式"
 
-msgid "Checking Dockwell and Cloudflare"
-msgstr "正在检查 Dockwell 和 Cloudflare"
-
-msgid "Cloudflare asked Dockwell to wait"
-msgstr "Cloudflare 要求 Dockwell 稍候"
-
-msgid "Cloudflare asked Dockwell to wait. It checks again at {at}"
-msgstr "Cloudflare 要求 Dockwell 稍候。将在 {at} 再次检查"
-
-msgid "Cloudflare doesn't serve this project"
-msgstr "Cloudflare 未向此项目开放"
-
-msgid "Cloudflare doesn't serve this project. An admin can give it access"
-msgstr "Cloudflare 未向此项目开放。管理员可以为此项目授权"
+msgid "Checking Dockwell and {providerName}"
+msgstr "正在检查 Dockwell 和 {providerName}"
 
 msgid "Cloudflare ends HTTPS, and the tunnel reaches the server at {reaches}"
 msgstr "Cloudflare 终止 HTTPS，隧道经 {reaches} 到达服务器"
@@ -7064,14 +7052,17 @@ msgstr "Cloudflare 终止 HTTPS，隧道经 {reaches} 到达服务器"
 msgid "Cloudflare ends HTTPS, and the tunnel reaches the server's proxy"
 msgstr "Cloudflare 终止 HTTPS，隧道到达服务器的代理"
 
-msgid "Dockwell writes nothing at Cloudflare. What's in front ends HTTPS"
-msgstr "Dockwell 不在 Cloudflare 写入任何内容。由前方的服务终止 HTTPS"
+msgid "DNS provider"
+msgstr "DNS 服务商"
+
+msgid "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
+msgstr "Dockwell 不会在 {providerName} 写入任何内容，前端负责终止 HTTPS"
 
 msgid "Dockwell's own tunnel on {server}"
 msgstr "{server} 上 Dockwell 自己的隧道"
 
-msgid "Free in Dockwell and at Cloudflare"
-msgstr "在 Dockwell 和 Cloudflare 中均未被占用"
+msgid "Free in Dockwell and at {providerName}"
+msgstr "在 Dockwell 和 {providerName} 中均可用"
 
 msgid "Keep it"
 msgstr "保留"
@@ -7079,11 +7070,15 @@ msgstr "保留"
 msgid "Leave it"
 msgstr "不处理"
 
-msgid "Made in Cloudflare and pointing here. An admin can take it on"
-msgstr "在 Cloudflare 中创建并指向这里。管理员可以接管它"
+msgid "Made in {providerName} and pointing here. An admin can take it on"
+msgstr "在 {providerName} 创建并指向这里，管理员可以接管它"
 
-msgid "Made in Cloudflare and pointing here: {record}"
-msgstr "在 Cloudflare 中创建并指向这里：{record}"
+msgid "Made in {providerName} and pointing here: {record}"
+msgstr "在 {providerName} 创建并指向这里：{record}"
+
+#. placeholder {0}: check.zone
+msgid "More than one DNS provider holds {0} ({names}). Pick which to use"
+msgstr "多个 DNS 服务商持有 {0}（{names}），请选择要使用的服务商"
 
 msgid "Move it to Dockwell"
 msgstr "移交给 Dockwell"
@@ -7100,8 +7095,8 @@ msgstr "已经发布"
 msgid "Replace it"
 msgstr "替换它"
 
-msgid "Replaces {record}, made in Cloudflare. Undo puts it back"
-msgstr "将替换在 Cloudflare 中创建的 {record}。撤销会把它恢复"
+msgid "Replaces {record}, made in {providerName}. Undo puts it back"
+msgstr "将替换在 {providerName} 创建的 {record}，撤销会将其恢复"
 
 msgid "Something else in front"
 msgstr "前方有其他服务"
@@ -7112,14 +7107,14 @@ msgstr "子域名"
 msgid "Take it on"
 msgstr "接管它"
 
-msgid "Taken at Cloudflare"
-msgstr "在 Cloudflare 中已被占用"
+msgid "Taken at {providerName}"
+msgstr "在 {providerName} 中已被占用"
 
 msgid "Takes on the rule made in Cloudflare in {tunnelName}. Undo puts it back"
 msgstr "将接管 {tunnelName} 中在 Cloudflare 创建的规则。撤销会把它恢复"
 
-msgid "Takes on {record}, made in Cloudflare"
-msgstr "将接管在 Cloudflare 中创建的 {record}"
+msgid "Takes on {record}, made in {providerName}"
+msgstr "将接管在 {providerName} 创建的 {record}"
 
 msgid "This server's own HTTPS"
 msgstr "这台服务器自己的 HTTPS"
@@ -7135,6 +7130,11 @@ msgstr "通过 {server} 的 Cloudflare 隧道"
 
 msgid "Use Full (strict)"
 msgstr "使用完全（严格）"
+
+#. placeholder {0}: providerCardName(p.provider)
+#. placeholder {1}: p.name
+msgid "Use {0} ({1})"
+msgstr "使用 {0}（{1}）"
 
 msgid "Use {next}"
 msgstr "使用 {next}"
@@ -7152,12 +7152,18 @@ msgid "Zone"
 msgstr "区域"
 
 #. placeholder {0}: check.zone
-msgid "{0} is on Cloudflare"
-msgstr "{0} 在 Cloudflare 上"
+msgid "{0} is on {providerName}"
+msgstr "{0} 位于 {providerName}"
 
 #. placeholder {0}: check.zone
 msgid "{0} is set to Flexible, so Cloudflare reaches {server} over HTTP"
 msgstr "{0} 设为灵活，因此 Cloudflare 通过 HTTP 访问 {server}"
+
+msgid "{displayName} doesn't serve this project"
+msgstr "{displayName} 不为此项目提供服务"
+
+msgid "{displayName} doesn't serve this project. An admin can give it access"
+msgstr "{displayName} 不为此项目提供服务，管理员可以授予其访问权限"
 
 msgid "{domain} alone, without {companion}"
 msgstr "仅 {domain}，不含 {companion}"
@@ -7167,6 +7173,12 @@ msgstr "{domain} 超出了 Cloudflare 免费证书的范围"
 
 msgid "{domain}, with {companion} beside it"
 msgstr "{domain}，并附带 {companion}"
+
+msgid "{providerName} asked Dockwell to wait"
+msgstr "{providerName} 要求 Dockwell 稍后再试"
+
+msgid "{providerName} asked Dockwell to wait. It checks again at {at}"
+msgstr "{providerName} 要求 Dockwell 稍后再试，将在 {at} 再次检查"
 
 msgid "A file <0>docker compose</0> runs without Dockwell, with no secrets in it"
 msgstr "<0>docker compose</0> 无需 Dockwell 即可运行的文件，其中不含机密信息"
@@ -9166,8 +9178,8 @@ msgstr "{plain, plural, other {# 个变量}}"
 msgid "{secrets, plural, one {# secret} other {# secrets}}"
 msgstr "{secrets, plural, other {# 个密钥}}"
 
-msgid "Couldn't read Cloudflare"
-msgstr "无法读取 Cloudflare"
+msgid "Couldn't read {providerName}"
+msgstr "无法读取 {providerName}"
 
 msgid "Changed {field}"
 msgstr "已更改 {field}"
@@ -14746,6 +14758,12 @@ msgstr "已在 Cloudflare 将 {name} 添加到隧道 {target}"
 msgid "At Cloudflare"
 msgstr "在 Cloudflare"
 
+msgid "At DNS provider"
+msgstr "在 DNS 服务商"
+
+msgid "At Hetzner DNS"
+msgstr "在 Hetzner DNS"
+
 msgid "Create the Hetzner entry for {name}"
 msgstr "为 {name} 创建 Hetzner 入口"
 
@@ -19909,6 +19927,9 @@ msgstr "超时"
 msgid "Too old to read"
 msgstr "版本过旧，无法读取"
 
+msgid "A Read & Write API token from your Hetzner Cloud project."
+msgstr "来自 Hetzner Cloud 项目的读写（Read & Write）API 令牌。"
+
 msgid "An API token with Zone:Read and DNS:Edit for your zones."
 msgstr "一个对你的区域具有 Zone:Read 和 DNS:Edit 权限的 API 令牌。"
 
@@ -19920,8 +19941,8 @@ msgstr "可以为 {0} 写入 DNS"
 msgid "Can write DNS for {0} zones"
 msgstr "可以为 {0} 个区域写入 DNS"
 
-msgid "Can't reach Cloudflare"
-msgstr "无法连接 Cloudflare"
+msgid "Can't reach {displayName}"
+msgstr "无法访问 {displayName}"
 
 msgid "Can't write DNS"
 msgstr "无法写入 DNS"
@@ -19929,9 +19950,18 @@ msgstr "无法写入 DNS"
 msgid "Change the DNS provider {name}"
 msgstr "更改 DNS 服务商 {name}"
 
+msgid "Connect Hetzner DNS"
+msgstr "连接 Hetzner DNS"
+
+msgid "Create a scoped token that can edit DNS only, without API token permissions."
+msgstr "请创建仅能编辑 DNS 且无 API 令牌管理权限的受限令牌。"
+
 #. placeholder {0}: editing.name
 msgid "DNS provider {0}"
 msgstr "DNS 服务商 {0}"
+
+msgid "Fix token rights at {displayName}"
+msgstr "在 {displayName} 修复令牌权限"
 
 msgid "Kept unless you paste one"
 msgstr "保留原值，除非你粘贴新的"
@@ -19939,11 +19969,17 @@ msgstr "保留原值，除非你粘贴新的"
 msgid "Make a token at Cloudflare"
 msgstr "在 Cloudflare 创建令牌"
 
+msgid "Make a token in Hetzner Console"
+msgstr "在 Hetzner Console 创建令牌"
+
 msgid "Pick a project, or serve every project."
 msgstr "请选择一个项目，或允许所有项目使用。"
 
 msgid "Prove names by DNS through Cloudflare"
 msgstr "通过 Cloudflare 用 DNS 证明域名"
+
+msgid "Prove names by DNS through Hetzner"
+msgstr "通过 Hetzner 用 DNS 证明域名"
 
 msgid "Scope it to these zones"
 msgstr "将其范围限定为这些区域"
@@ -19952,8 +19988,14 @@ msgstr "将其范围限定为这些区域"
 msgid "The token reaches {0} zones."
 msgstr "该令牌可访问 {0} 个区域。"
 
+msgid "Token can create API tokens"
+msgstr "该令牌可以创建 API 令牌"
+
 msgid "Token works · pick its zones"
 msgstr "令牌可用 · 选择其区域"
+
+msgid "Use connected Hetzner Cloud token"
+msgstr "使用已连接的 Hetzner Cloud 令牌"
 
 msgid "What a certificate names it by, in the CLI."
 msgstr "证书在 CLI 中用来指代它的名称。"
@@ -22358,12 +22400,6 @@ msgstr "部分连接无法列出"
 msgid "Can't edit DNS"
 msgstr "无法编辑 DNS"
 
-msgid "Cloudflare"
-msgstr "Cloudflare"
-
-msgid "Cloudflare · {name}"
-msgstr "Cloudflare · {name}"
-
 msgid "Connected"
 msgstr "已连接"
 
@@ -22396,6 +22432,9 @@ msgstr "{dns}，不含隧道"
 
 msgid "{dns}, publishes through tunnels"
 msgstr "{dns}，可通过隧道发布"
+
+msgid "{dns}, via Hetzner Cloud"
+msgstr "{dns}，通过 Hetzner Cloud"
 
 msgid "{records} managed by Dockwell"
 msgstr "{records} 条由 Dockwell 管理"
@@ -22470,6 +22509,9 @@ msgstr "正在规划在所有服务器上提供 {0}"
 msgid "Planning {0} on one server"
 msgstr "正在规划在一台服务器上提供 {0}"
 
+msgid "Published DNS"
+msgstr "已发布 DNS"
+
 msgid "Reading DNS"
 msgstr "正在读取 DNS"
 
@@ -22536,6 +22578,9 @@ msgstr "直接 DNS"
 
 msgid "Each server sends to its own replicas"
 msgstr "每台服务器只将流量发往自己的副本"
+
+msgid "Hetzner DNS"
+msgstr "Hetzner DNS"
 
 msgid "Hetzner floating IP"
 msgstr "Hetzner 浮动 IP"
@@ -22622,17 +22667,17 @@ msgstr "{database} 的端口 {0} 不接受连接"
 msgid "{database} isn't running, so its name has no address"
 msgstr "{database} 未在运行，因此其名称没有地址"
 
-msgid "Changed in Cloudflare, so removing it leaves it"
-msgstr "已在 Cloudflare 中更改，因此移除时会保留它"
+msgid "Changed in {providerName}, so removing it leaves it"
+msgstr "在 {providerName} 中已被修改，因此移除路由时会保留该记录"
 
 msgid "Dockwell can't prove its tunnel runs on this server"
 msgstr "Dockwell 无法证明它的隧道运行在这台服务器上"
 
-msgid "Dockwell can't read it at Cloudflare"
-msgstr "Dockwell 无法在 Cloudflare 读取它"
+msgid "Dockwell can't read it at {providerName}"
+msgstr "Dockwell 无法在 {providerName} 读取它"
 
-msgid "Its DNS record is gone at Cloudflare"
-msgstr "它在 Cloudflare 的 DNS 记录已不存在"
+msgid "Its DNS record is gone at {providerName}"
+msgstr "其在 {providerName} 的 DNS 记录已丢失"
 
 msgid "Its tunnel runs on another server too"
 msgstr "它的隧道也在另一台服务器上运行"
@@ -22643,8 +22688,8 @@ msgstr "它的隧道已在 Cloudflare 中删除"
 msgid "Its tunnel's rule points at the app's own port"
 msgstr "它的隧道规则指向应用自己的端口"
 
-msgid "Made in Cloudflare, pointing here"
-msgstr "在 Cloudflare 中创建，指向这里"
+msgid "Made in {providerName}, pointing here"
+msgstr "在 {providerName} 创建并指向这里"
 
 msgid "Manage in Dockwell"
 msgstr "在 Dockwell 中管理"
@@ -22655,11 +22700,11 @@ msgstr "已不在隧道中"
 msgid "Published"
 msgstr "已发布"
 
-msgid "Published at Cloudflare"
-msgstr "已在 Cloudflare 发布"
+msgid "Published at {providerName}"
+msgstr "已在 {providerName} 发布"
 
-msgid "Published at Cloudflare, {way}"
-msgstr "已在 Cloudflare 发布，{way}"
+msgid "Published at {providerName}, {way}"
+msgstr "已在 {providerName} 发布，{way}"
 
 msgid "Put it back"
 msgstr "恢复"
@@ -22708,10 +22753,6 @@ msgstr "选择 Hetzner 入口"
 
 msgid "Cloudflare's"
 msgstr "Cloudflare 的"
-
-#. placeholder {0}: entry.zone
-msgid "Cloudflare, zone {0}"
-msgstr "Cloudflare，区域 {0}"
 
 msgid "Connect the zone"
 msgstr "连接该区域"
@@ -22819,6 +22860,10 @@ msgstr "副本停止前 {0} 秒"
 
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, other {# 个需要关注}}"
+
+#. placeholder {0}: entry.zone
+msgid "{providerName}, zone {0}"
+msgstr "{providerName}，区域 {0}"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"
@@ -30142,17 +30187,26 @@ msgstr "{attention} 个需要处理"
 msgid "{held} on hold"
 msgstr "{held} 个已暂停"
 
+msgid "Connect DNS"
+msgstr "连接 DNS"
+
 msgid "Project API token"
 msgstr "项目 API 令牌"
 
-msgid "Provision servers and fleet entry"
-msgstr "创建服务器和集群入口"
+msgid "Provision servers, fleet entry, and DNS"
+msgstr "创建服务器、集群入口和 DNS"
 
 msgid "Read & Write, scoped to one Hetzner Cloud project"
 msgstr "仅限一个 Hetzner Cloud 项目的读写权限"
 
 msgid "Review connection"
 msgstr "查看连接计划"
+
+msgid "Token shared with Hetzner DNS"
+msgstr "与 Hetzner DNS 共用令牌"
+
+msgid "Use for DNS"
+msgstr "用于 DNS"
 
 #. placeholder {0}: formatBytes(d.usedBytes, i18n.locale)
 msgid "1 backup, {0}"
@@ -30311,6 +30365,9 @@ msgstr "使用此登录凭据发布已审核的镜像。"
 #. placeholder {0}: p.name
 msgid "Use {0} for every project"
 msgstr "为所有项目启用 {0}"
+
+msgid "Uses Hetzner Cloud token"
+msgstr "使用 Hetzner Cloud 令牌"
 
 msgid "Values your apps use live in <0>Variables</0>"
 msgstr "应用使用的值保存在<0>变量</0>中"

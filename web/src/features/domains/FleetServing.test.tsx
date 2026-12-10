@@ -711,4 +711,29 @@ describe("Domains fleet serving view (E4)", () => {
       await screen.findAllByText("Could not refresh fleet traffic. These states may be out of date."),
     ).toHaveLength(2);
   });
+
+  it("names Hetzner DNS on a fleet domain row when published through Hetzner", async () => {
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const path = create(TrafficPathSchema, {
+      domain: "fleet.example.com",
+      environmentId: ENV,
+      mesh: true,
+      entry: {
+        provider: "hetzner",
+        providerKind: "hetzner",
+        zone: "example.com",
+        ttl: 60,
+        records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+      },
+      ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true, share: 1 }],
+    });
+    renderDomains(
+      [hz1, hz2],
+      [aFleetDomain("fleet.example.com", [{ id: "srv_1", name: "hz-1" }])],
+      { "fleet.example.com": path },
+    );
+    const row = await screen.findByRole("row", { name: /fleet\.example\.com/ });
+    expect(await within(row).findByText("Hetzner DNS")).toBeVisible();
+  });
 });

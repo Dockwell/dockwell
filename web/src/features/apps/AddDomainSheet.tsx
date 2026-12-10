@@ -295,8 +295,20 @@ export function AddDomainSheet({
   // What the zone and the server's tunnels say of the name, and the way in it picks,
   // unless the person picked another that can still be taken.
   const connected = !start && (zone !== "" || zoneOfName(connectedZones, typed) !== "");
-  const cf = useCloudflareCheck(server, typed, project, !start && project !== "" && connected);
+  const [providerPicked, setProviderPicked] = useState<{ zone: string; name: string }>({ zone: "", name: "" });
+  const activeZone = zone || zoneOfName(connectedZones, typed);
+  const pickedProvider = providerPicked.zone === activeZone ? providerPicked.name : "";
+  const zoneInfo = zones.find((z) => z.zone === activeZone);
+  const cf = useCloudflareCheck(
+    server,
+    typed,
+    project,
+    !start && project !== "" && connected,
+    pickedProvider,
+    zoneInfo?.providerKind ?? "",
+  );
   const outsideProject = cf.check?.state === CloudflareName.OUTSIDE_PROJECT;
+  const ambiguousProvider = cf.check?.state === CloudflareName.AMBIGUOUS_PROVIDER;
   const publishing = connected && !outsideProject;
   const manual = !connected;
   const [wayPicked, setWayPicked] = useState<{ way: RouteWay; tunnel: string }>();
@@ -787,7 +799,7 @@ export function AddDomainSheet({
             disabled={
               testAddress
                 ? !addressKnown || !previewAddress || addressPreview.isFetching
-                : outsideProject || blockedByHolder
+                : outsideProject || ambiguousProvider || blockedByHolder
             }
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void submit()}
@@ -904,7 +916,12 @@ export function AddDomainSheet({
         )}
         {!testAddress &&
           (outsideProject ? (
-            <ProviderReach admin={admin} provider={providerInfo?.name} onUse={useHere} />
+            <ProviderReach
+              admin={admin}
+              provider={providerInfo?.name}
+              providerKind={cf.check?.providerKind || providerInfo?.provider}
+              onUse={useHere}
+            />
           ) : publishing || cf.checking || cf.failed ? (
             <NameState
               check={cf.check}
@@ -919,6 +936,11 @@ export function AddDomainSheet({
               onAgain={cf.again}
               takesOver={takesOver}
               onTakesOver={(items) => setConsent({ domain: typed, items })}
+              providerKind={zoneInfo?.providerKind}
+              onPickProvider={(name) => {
+                setProviderPicked({ zone: activeZone, name });
+                setWayPicked(undefined);
+              }}
               onSub={(value) => {
                 setDomain(zone || !cf.check?.zone ? value : nameIn(value, cf.check.zone));
                 setDomainError(undefined);

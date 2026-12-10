@@ -136,11 +136,13 @@ export function CloudflareSteps({ plan }: { plan: Plan | undefined }) {
   const line = useProviderLine();
   const steps = providerStepsOf(plan);
   if (steps.length === 0) return null;
+  const providers = [...new Set(steps.map(({ step }) => step.provider).filter(Boolean))];
+  const allHetzner = providers.length > 0 && providers.every((p) => p.startsWith("hetzner"));
+  const mixed = providers.some((p) => p.startsWith("hetzner")) && !allHetzner;
+  const heading = allHetzner ? t`At Hetzner DNS` : mixed ? t`At DNS provider` : t`At Cloudflare`;
   return (
-    <section className="plan-section" aria-label={t`At Cloudflare`}>
-      <h3 className="dw-text-label plan-heading">
-        <Trans>At Cloudflare</Trans>
-      </h3>
+    <section className="plan-section" aria-label={heading}>
+      <h3 className="dw-text-label plan-heading">{heading}</h3>
       <ol className="plan-steps">
         {steps.map(({ step, writes }, i) => (
           // Two steps can share an action and a name, as an A and an AAAA record do.

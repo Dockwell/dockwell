@@ -10,6 +10,39 @@ import type { Opening } from "../changes/ChangeSheet";
 /** Where a Cloudflare API token is made. */
 export const CLOUDFLARE_TOKENS = "https://dash.cloudflare.com/profile/api-tokens";
 
+/** Where a Hetzner Cloud project API token is made. */
+export const HETZNER_TOKENS = "https://console.hetzner.cloud/";
+
+export type DnsProviderKind = "cloudflare" | "hetzner";
+
+/** Human-facing DNS provider name for sentences ("at Hetzner", "at Cloudflare"). */
+export function providerDisplayName(kind?: string): string {
+  switch (kind) {
+    case "hetzner":
+      return "Hetzner";
+    case "":
+    case undefined:
+    case "cloudflare":
+      return "Cloudflare";
+    default:
+      return kind;
+  }
+}
+
+/** Card and panel heading for a DNS provider ("Hetzner DNS", "Cloudflare"). */
+export function providerCardName(kind?: string): string {
+  switch (kind) {
+    case "hetzner":
+      return "Hetzner DNS";
+    case "":
+    case undefined:
+    case "cloudflare":
+      return "Cloudflare";
+    default:
+      return kind;
+  }
+}
+
 /** The DNS providers an admin connected, by name and zones (ADR 0088). */
 export function useDnsProviders(enabled = true) {
   return useQuery(DomainService.method.listDnsProviders, {}, { enabled, staleTime: 30_000 });
@@ -25,7 +58,13 @@ export function freeProviderName(base: string, taken: readonly DnsProviderInfo[]
 /** Carries the whole public spec into a provider edit. The server keeps its tokens. */
 export function dnsProviderEdit(
   provider: DnsProviderInfo,
-  update: { everyProject?: boolean; projects?: string[]; strictZones?: string[]; putBack?: string[] },
+  update: {
+    everyProject?: boolean;
+    projects?: string[];
+    strictZones?: string[];
+    putBack?: string[];
+    useCloudProject?: boolean;
+  },
 ): MessageInitShape<typeof EditSchema> {
   return {
     resource: { kind: "dns.provider", name: provider.name },
@@ -39,6 +78,7 @@ export function dnsProviderEdit(
           projects: provider.projects,
           everyProject: provider.everyProject,
           strictZones: provider.strictZones,
+          useCloudProject: provider.useCloudProject,
           ...update,
         },
       },

@@ -19,22 +19,28 @@ import { sentence } from "../../lib/errors";
 import { useNow, useTimeWords } from "../../lib/time";
 import { StateLine } from "../apps/DomainStep";
 import { useMay } from "../auth/may";
+import { providerCardName } from "../dns/dns";
 import { DnsProviderSheet } from "../dns/DnsProviderSheet";
 
 /**
- * Each Cloudflare connection beside the list, as Domains-List draws it (#820): its
- * zones, how many records Dockwell keeps there and when it last read them, with Sync
- * now and Replace token. Below an admin, its name and zones alone, as the list is
- * trimmed to them.
+ * Each connected DNS provider beside the list, as Domains-List draws it (#820,
+ * ADR 0136): its zones, how many records Dockwell keeps there and when it last
+ * read them, with Sync now and Replace token. Below an admin, its name and zones
+ * alone, as the list is trimmed to them.
  */
 export function CloudflarePanels({ providers }: { providers: readonly DnsProviderInfo[] }) {
-  const cloudflare = providers.filter((p) => p.provider === "" || p.provider === "cloudflare");
-  if (cloudflare.length === 0) return null;
+  if (providers.length === 0) return null;
+  const counts = new Map<string, number>();
+  for (const p of providers) {
+    const kind = p.provider || "cloudflare";
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
   return (
     <>
-      {cloudflare.map((p) => (
-        <CloudflarePanel key={p.id} provider={p} all={providers} several={cloudflare.length > 1} />
-      ))}
+      {providers.map((p) => {
+        const kind = p.provider || "cloudflare";
+        return <CloudflarePanel key={p.id} provider={p} all={providers} several={(counts.get(kind) ?? 0) > 1} />;
+      })}
     </>
   );
 }
@@ -94,6 +100,7 @@ function CloudflarePanel({
 
   const zones = p.zones.join(", ");
   const name = p.name;
+  const cardTitle = providerCardName(p.provider);
   const facts: [string, ReactNode][] = [[p.zones.length > 1 ? t`Zones` : t`Zone`, <code key="zones">{zones}</code>]];
   if (admin) {
     const records = p.managedRecords;
@@ -105,7 +112,7 @@ function CloudflarePanel({
   return (
     <Panel
       className="domains-cloudflare"
-      title={several ? t`Cloudflare · ${name}` : t`Cloudflare`}
+      title={several ? `${cardTitle} · ${name}` : cardTitle}
       actions={<StatusBadge status="healthy" label={t`Connected`} />}
     >
       <dl className="domains-facts">
@@ -138,12 +145,15 @@ function CloudflarePanel({
  */
 function TokenWords({ provider, rights }: { provider: DnsProviderInfo; rights: CheckDnsProviderResponse | undefined }) {
   const { t } = useLingui();
+  const isHetzner = provider.provider === "hetzner";
   const zones = provider.zones.length;
   if (!rights) {
     const dns = zones === 1 ? t`Edits DNS in its zone` : t`Edits DNS in ${zones} zones`;
+    if (isHetzner && provider.useCloudProject) return <>{t`${dns}, via Hetzner Cloud`}</>;
     return <>{provider.tunnelApiTokenSet ? t`${dns}, a second token for tunnels` : dns}</>;
   }
   const has = (c: Capability) => rights.capabilities.find((x) => x.capability === c)?.state === CapabilityState.HAS;
   const dns = has(Capability.DNS) ? t`Edits DNS` : t`Can't edit DNS`;
+  if (isHetzner) return <>{provider.useCloudProject ? t`${dns}, via Hetzner Cloud` : dns}</>;
   return <>{has(Capability.TUNNELS) ? t`${dns}, publishes through tunnels` : t`${dns}, no tunnels`}</>;
 }

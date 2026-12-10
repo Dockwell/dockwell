@@ -39,7 +39,14 @@ import { useLastCheck } from "../connections/LastCheck";
 import { ConnectionMark, DestinationMark } from "../connections/ProviderMark";
 import { appsOf } from "../connections/storage";
 import { DnsProviderSheet } from "../dns/DnsProviderSheet";
-import { dnsProviderEdit, useDnsProviders } from "../dns/dns";
+import {
+  type DnsProviderKind,
+  dnsProviderEdit,
+  providerCardName,
+  providerDisplayName,
+  useDnsProviders,
+} from "../dns/dns";
+import { useHetznerOptions } from "../servers/ProvisionServer";
 import { RegistryLoginSheet } from "../registries/RegistryLoginSheet";
 import {
   REGISTRY_NAMES,
@@ -96,8 +103,16 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
   const signinCount = signinList.length;
   const dns = useDnsProviders();
   const dnsList = dns.data?.providers ?? [];
-  // A DNS provider to connect, or to change (ADR 0088).
-  const [provider, setProvider] = useState<{ editing?: DnsProviderInfo }>();
+  const hetznerOptions = useHetznerOptions();
+  const hasCloudflareDns = dnsList.some((p) => (p.provider || "cloudflare") === "cloudflare");
+  const hasHetznerDns = dnsList.some((p) => p.provider === "hetzner");
+  const hetznerDnsUsesCloudToken = dnsList.some((p) => p.provider === "hetzner" && p.useCloudProject);
+  // A DNS provider to connect, or to change (ADR 0088, ADR 0136).
+  const [provider, setProvider] = useState<{
+    editing?: DnsProviderInfo;
+    initialProvider?: DnsProviderKind;
+    initialUseCloudProject?: boolean;
+  }>();
   // Storage belongs to no project, so connecting one is an admin's: off, with why, otherwise (ADR 0059).
   const may = useMay();
   const mayPlan = may(ChangeService.method.proposeChange, { install: true });
@@ -173,7 +188,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
       (loginList.some((l) => l.registry === "docker.io") ? 0 : 1) +
       (loginList.some((l) => l.registry === "ghcr.io") ? 0 : 1)
     : 2;
-  const dnsCards = dns.data || dns.error ? dnsList.length + (dnsList.length > 0 ? 0 : 1) + 1 : 2;
+  const dnsCards = dns.data || dns.error ? dnsList.length + (hasCloudflareDns ? 0 : 1) + 1 : 2;
   const signinCards = Math.max(1, signinList.length);
   const zoneCount = dnsList.reduce((n, p) => n + p.zones.length, 0);
   return (
@@ -340,7 +355,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                 />
               ))}
               {/* Not connected only once the list says so, never while it loads. */}
-              {dnsList.length > 0 || (!dns.data && !dns.error) ? null : (
+              {hasCloudflareDns || (!dns.data && !dns.error) ? null : (
                 <Card
                   icon="globe"
                   brand="cloudflare"
@@ -349,7 +364,12 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                   text={t`Certificates by DNS, its proxy and tunnels`}
                   action={
                     <div className="integrations-actions">
-                      <Button size="sm" icon="plus" onClick={() => setProvider({})} {...mayPlan.off}>
+                      <Button
+                        size="sm"
+                        icon="plus"
+                        onClick={() => setProvider({ initialProvider: "cloudflare" })}
+                        {...mayPlan.off}
+                      >
                         <Trans>Connect</Trans>
                       </Button>
                       <a href={CLOUDFLARE} target="_blank" rel="noreferrer" className="dw-btn dw-btn-ghost dw-btn-sm">
@@ -362,7 +382,17 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                   }
                 />
               )}
-              {(!place.query || "hetzner cloud".includes(place.query)) && <HetznerCard card={Card} />}
+              {(!place.query || "hetzner cloud dns".includes(place.query)) && (
+                <HetznerCard
+                  card={Card}
+                  dnsConnected={hasHetznerDns}
+                  dnsUsingCloudToken={hetznerDnsUsesCloudToken}
+                  onConnectDns={(useCloudProject) =>
+                    setProvider({ initialProvider: "hetzner", initialUseCloudProject: useCloudProject })
+                  }
+                  mayPlanDns={mayPlan.off}
+                />
+              )}
               <Card
                 icon="link"
                 name={t`Domains`}
@@ -460,7 +490,14 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
         />
       ) : null}
       {provider ? (
-        <DnsProviderSheet existing={dnsList} editing={provider.editing} onClose={() => setProvider(undefined)} />
+        <DnsProviderSheet
+          existing={dnsList}
+          editing={provider.editing}
+          initialProvider={provider.initialProvider}
+          initialUseCloudProject={provider.initialUseCloudProject}
+          hetznerCloudConnected={Boolean(hetznerOptions.data?.connected)}
+          onClose={() => setProvider(undefined)}
+        />
       ) : null}
       {login ? (
         <RegistryLoginSheet
@@ -777,11 +814,14 @@ function ProviderCard({
   const [showKept, setShowKept] = useState(false);
   const keptCount = p.kept.length;
   const hidden = p.kept.length - KEPT_SHOWN;
+  const kind = p.provider || "cloudflare";
+  const isHetzner = kind === "hetzner";
+  const displayName = providerDisplayName(kind);
   // Putting a kept record back is the provider's own plan, which sends the rest of it as it is (ADR 0104).
   const putBack = (id: string, name: string) =>
     sheet.open({
       kind: "propose",
-      summary: t`Put the record for ${name} back at Cloudflare`,
+      summary: t`Put the record for ${name} back at ${displayName}`,
       edits: [dnsProviderEdit(p, { putBack: [id] })],
     });
   const useEverywhere = () =>
@@ -793,8 +833,8 @@ function ProviderCard({
   return (
     <Card
       icon="globe"
-      brand="cloudflare"
-      name="Cloudflare"
+      brand={isHetzner ? undefined : "cloudflare"}
+      name={providerCardName(kind)}
       state={<StatusBadge status="healthy" label={t`Connected`} />}
       text={
         <>
@@ -804,6 +844,7 @@ function ProviderCard({
           <span className="integrations-sub">
             <code>{p.zones.join(", ")}</code>
           </span>
+          {p.useCloudProject ? <span className="integrations-sub">{t`Uses Hetzner Cloud token`}</span> : null}
           {p.provider ? (
             p.everyProject || p.projects.length > 0 ? (
               <span className="integrations-sub">

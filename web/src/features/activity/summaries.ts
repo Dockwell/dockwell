@@ -155,9 +155,9 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, branch = ""], i18n) => i18n._(msg`Add Dockwell's own catalog, following ${branch}`),
   ],
   [
-    /^Put the record for (\S+) back at Cloudflare$/,
-    "d",
-    ([, name = ""], i18n) => i18n._(msg`Put the record for ${name} back at Cloudflare`),
+    /^Put the record for (\S+) back at (\S+)$/,
+    "dw",
+    ([, name = "", displayName = ""], i18n) => i18n._(msg`Put the record for ${name} back at ${displayName}`),
   ],
   [/^Select measured private network paths$/, "", (_, i18n) => i18n._(msg`Select measured private network paths`)],
   [
@@ -428,7 +428,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "w",
     ([, name = ""], i18n) => i18n._(msg`Add backup destination ${name}`),
   ],
-  [/^Put (\S+) back at Cloudflare$/, "d", ([, name = ""], i18n) => i18n._(msg`Put ${name} back at Cloudflare`)],
+  [
+    /^Put (\S+) back at (\S+)$/,
+    "dw",
+    ([, name = "", providerName = ""], i18n) => i18n._(msg`Put ${name} back at ${providerName}`),
+  ],
   [/^Add each server's host$/, "", (_, i18n) => i18n._(msg`Add each server's host`)],
   [/^Serve (\S+) from one server$/, "d", ([, domain = ""], i18n) => i18n._(msg`Serve ${domain} from one server`)],
   [
