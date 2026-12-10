@@ -14,7 +14,7 @@ If your GitLab repository is reached by a GitLab connection in **Settings → In
 
 - **Create, rotate and remove through reviewed plans.** Turning on **Deploy on push**, rotating the secret or turning it off opens a plan you review and apply. Removing the app, or changing the repository or branch it follows, retires the webhook in the same change.
 - **Overlap during rotation.** Rotating the secret keeps the last confirmed secret active while also accepting the new secret for up to 15 minutes until GitLab confirms the update.
-- **Retries.** If GitLab does not answer right away, Dockwell retries after 1 minute and again after 10 minutes (about an 11-minute window that survives control-plane restarts). While retrying, **Source** and **Settings → Integrations** say so and show when retries stop; **Failed** appears only after Dockwell gives up, with an action to retry.
+- **Retries and failed registration.** If GitLab does not answer right away, Dockwell retries after 1 minute and again after 10 minutes (about an 11-minute window that survives control-plane restarts). While retrying, **Source** and **Settings → Integrations** say so and show when retries stop; **Failed** appears only after Dockwell gives up, showing what happened, its consequence and actions to resolve it (**Try again**, **Set it up by hand**, **Open Integrations** or **Manage connection**).
 - **When GitLab refuses.** If the connection lacks the `api` scope or Maintainer access, Dockwell names the missing permission with its fix and offers a button to set up the webhook by hand instead.
 
 ## Gitea, Forgejo, Bitbucket Cloud and manual webhooks
@@ -38,7 +38,7 @@ For managed GitLab hooks, you can send a test push from the panel. The confirmat
 
 ## After a restore or control move
 
-Restoring the control plane from a backup or moving it to another machine holds all pending GitLab webhook creates, rotations and removals so a restored copy never changes live hooks on its own. Confirmed webhooks keep accepting pushes, and a hold during a rotation keeps accepting the confirmed secret.
+Restoring the control plane from a backup or moving it to another machine holds all pending GitLab webhook creates, rotations and removals so a restored copy never changes live hooks on its own. Confirmed webhooks keep accepting pushes, and a hold during a rotation keeps accepting the confirmed secret. While a webhook is held, sending a test push, rotating its secret, retrying or forgetting it is disabled in the panel and refused by the server until you review and apply the resume plan.
 
 Review the held work in one plan under **Settings → Integrations** (or per app on **Source**). Each row names the GitLab project, links the app it deploys (or notes if the app was removed), and states what happens on GitLab:
 
