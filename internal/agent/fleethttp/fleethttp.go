@@ -28,6 +28,9 @@ const (
 	headerLimit = 8 << 10
 	// readTimeout bounds how long a peer may take to send its request.
 	readTimeout = 5 * time.Second
+	// Bound how long and how much the server drains after a reply.
+	closeDrainTimeout = 100 * time.Millisecond
+	closeDrainLimit   = 8 << 10
 )
 
 // Options are what a transfer sets on its listener. Each transfer keeps its
@@ -89,7 +92,7 @@ func Listen(ctx context.Context, host string, port int, opts Options, handler ht
 			case gate <- struct{}{}:
 				active.Go(func() {
 					defer func() { <-gate }()
-					serve(ctx, conn, opts.WriteTimeout, handler)
+					serve(ctx, conn.(*net.TCPConn), opts.WriteTimeout, handler)
 				})
 			default:
 				_ = conn.Close()
@@ -99,7 +102,7 @@ func Listen(ctx context.Context, host string, port int, opts Options, handler ht
 	return s, l.Addr().(*net.TCPAddr).AddrPort(), nil
 }
 
-func serve(ctx context.Context, conn net.Conn, writeTimeout time.Duration, handler http.Handler) {
+func serve(ctx context.Context, conn *net.TCPConn, writeTimeout time.Duration, handler http.Handler) {
 	defer conn.Close()
 	// A handler's panic ends its connection, not the agent, as net/http's does.
 	defer func() {
@@ -126,6 +129,11 @@ func serve(ctx context.Context, conn net.Conn, writeTimeout time.Duration, handl
 	handler.ServeHTTP(w, r.WithContext(ctx))
 	if !w.sent {
 		w.WriteHeader(http.StatusOK)
+	}
+	// Closing with unread bytes in the socket can reset the connection. Send
+	// EOF first so the peer can finish reading the reply and close its side.
+	if conn.CloseWrite() == nil && conn.SetReadDeadline(time.Now().Add(closeDrainTimeout)) == nil {
+		_, _ = io.CopyN(io.Discard, conn, closeDrainLimit)
 	}
 }
 
