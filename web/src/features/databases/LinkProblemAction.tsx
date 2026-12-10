@@ -23,6 +23,7 @@ export function LinkProblemAction({
   appId,
   serverIds,
   privateNetwork = true,
+  seenOnly = true,
 }: {
   problem: LinkReachProblem;
   database: string;
@@ -33,6 +34,11 @@ export function LinkProblemAction({
   serverIds: readonly string[];
   /** Offer Open private network for a path that doesn't work. */
   privateNetwork?: boolean;
+  /**
+   * Offer the database's logs and Redeploy only where this person sees the database, as on an app's page, which
+   * a viewer of another project reads. The private network card, an install admin's, offers them by its ID.
+   */
+  seenOnly?: boolean;
 }) {
   const { t } = useLingui();
   const may = useMay();
@@ -40,6 +46,7 @@ export function LinkProblemAction({
   const { changeRun, restart } = useWorkloadControls();
   const db = services?.find((s) => s.id === databaseId);
   const where = db ? { environment: environmentOf(db) } : undefined;
+  const offered = databaseId !== "" && (db !== undefined || !seenOnly);
   switch (problem) {
     case LinkReachProblem.NOT_ANSWERED: {
       const resource = db?.resource;
@@ -61,14 +68,15 @@ export function LinkProblemAction({
           <Trans>Open private network</Trans>
         </RouterButtonLink>
       ) : null;
+    // Only where the database is one this person can see: its logs, or a redeploy, are its project's.
     case LinkReachProblem.REFUSED:
-      return databaseId ? (
+      return offered ? (
         <RouterButtonLink to="/apps/$serviceId/logs" params={{ serviceId: databaseId }} size="sm">
           <Trans>Open {database}'s logs</Trans>
         </RouterButtonLink>
       ) : null;
     case LinkReachProblem.ADDRESS_TAKEN:
-      return databaseId ? (
+      return offered ? (
         <Button
           size="sm"
           onClick={() => restart(databaseId, undefined, t`Redeploy ${database}`)}

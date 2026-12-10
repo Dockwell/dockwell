@@ -175,6 +175,11 @@ describe("the plan sheet", () => {
         names: ["cache", "vps-2", "Blog", "web-1", "picked"],
         message: "cache runs on vps-2 alone, as picked",
       }),
+      create(PlanNoteSchema, {
+        reason: "catalog_need_server",
+        names: ["queue", "web-1", "Blog", "vps-2", "unknown", "fewest"],
+        message: "queue runs on web-1 alone",
+      }),
     ];
     renderSheet(proposeWeb, { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } });
     const sheet = await screen.findByRole("dialog", { name: /plan/i });
@@ -182,6 +187,9 @@ describe("the plan sheet", () => {
       "db runs on web-1 alone: the most free memory of Blog's servers, 3 GB (41%), and 80% CPU free",
     );
     expect(sheet).toHaveTextContent("Blog on vps-2 reaches it by its private name.");
+    expect(sheet).toHaveTextContent(
+      "queue runs on web-1 alone: no server of Blog's has said its load yet, so it takes the one running the fewest services",
+    );
     expect(sheet).toHaveTextContent(
       "cache runs on vps-2 alone, as picked. Blog on web-1 reaches it by its private name.",
     );

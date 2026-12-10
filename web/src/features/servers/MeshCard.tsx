@@ -822,6 +822,7 @@ function PortPaths({ servers }: { servers: readonly ServerMesh[] }) {
         appId={p.appId}
         serverIds={[p.appServerId, p.databaseServerId]}
         privateNetwork={false}
+        seenOnly={false}
       />
     ) : null;
   return (

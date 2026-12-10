@@ -1911,14 +1911,18 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         };
       }
       case "catalog_need_server": {
-        // A database an install makes beside an app on several servers runs on one of them, and why (ADR 0134).
+        // A database an install makes beside an app on several servers runs on one of them, and why (ADR 0134). With
+        // no load known, the sixth name says whether the fewest services or the first name decided it.
         const [database = "", on = "", app = "", others = "", why = "", free = "", memory = "", cpu = ""] = note.names;
         const detail = t`${app} on ${others} reaches it by its private name.`;
         if (why === "picked") return { key, title: t`${database} runs on ${on} alone, as picked`, detail };
         if (why === "unknown")
           return {
             key,
-            title: t`${database} runs on ${on} alone: no server of ${app}'s has said its load yet, so it takes the first by name`,
+            title:
+              free === "fewest"
+                ? t`${database} runs on ${on} alone: no server of ${app}'s has said its load yet, so it takes the one running the fewest services`
+                : t`${database} runs on ${on} alone: no server of ${app}'s has said its load yet, so it takes the first by name`,
             detail,
           };
         const memoryFree = free ? `${formatBytes(BigInt(free), i18n.locale)} (${memory}%)` : `${memory}%`;

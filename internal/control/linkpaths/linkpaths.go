@@ -84,11 +84,12 @@ func (l Link) Across() bool {
 // SameEnvironment says the link uses the environment's own network.
 func (l Link) SameEnvironment() bool { return l.AppEnvironment == l.DatabaseEnvironment }
 
-// Carried says the agents hold port paths or reader checks for this link.
+// Carried says the agents hold port paths or reader checks for this link. Within
+// one environment that's a reader check alone, for every engine, PostgreSQL's
+// included since slice 4 (the review's M4), where the reader's agent can check.
 func (l Link) Carried() bool {
 	return !l.Unreadable && database.LinkCarriesAcross(l.Engine) && l.Across() && l.Address != "" && len(l.Readers) > 0 &&
-		(!database.CacheLink(l.Engine) || l.PrivateName != "" || l.Staged) &&
-		(!l.SameEnvironment() || database.LinkChecksInEnvironment(l.Engine))
+		(!database.CacheLink(l.Engine) || l.PrivateName != "" || l.Staged)
 }
 
 // Ports returns the database's distinct ports.
@@ -120,7 +121,7 @@ func Links(ctx context.Context, tx *store.Tx, decoder Decoder) (out []Link, skip
 		l, ok := msg.(*resourcev1.Link)
 		dbEnv := cmp.Or(l.GetMeetsEnvironment(), row.Scope)
 		if !ok || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" || l.GetService() == "" ||
-			dbEnv == row.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) ||
+			dbEnv == row.Scope && (!database.LinkCarriesAcross(l.GetEngine()) ||
 				l.GetPrivateName() == "" && !database.CacheLink(l.GetEngine()) ||
 				l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 			continue

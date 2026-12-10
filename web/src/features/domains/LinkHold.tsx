@@ -18,7 +18,8 @@ export function LinkHoldReason({ hold, server }: { hold: TrafficLinkHold; server
     case LinkReachProblem.NO_PATH:
       return (
         <Trans>
-          {server} has no working path to {to}
+          <span className="traffic-nowrap">{server}</span> has no working path to{" "}
+          <span className="traffic-nowrap">{to}</span>
         </Trans>
       );
     case LinkReachProblem.REFUSED:

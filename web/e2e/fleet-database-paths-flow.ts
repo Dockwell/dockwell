@@ -637,6 +637,16 @@ async function databaseSurfaces(
               bytes(3, reader),
               bytes(4, wire(bytes(1, appServerId), bytes(2, appServer), bytes(6, reader))),
               bytes(8, bytes(1, "cache_link_password")),
+              bytes(
+                8,
+                wire(
+                  bytes(1, "catalog_need_server"),
+                  bytes(2, "cache runs on vps-2 alone"),
+                  ...["cache", dbServer, "Path cache", appServer, "load", String(3_435_973_837), "40", "55"].map((n) =>
+                    bytes(4, n),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -866,7 +876,7 @@ async function databaseSurfaces(
       await place.getByRole("checkbox", { name: new RegExp(appServer) }).check();
       await place.getByRole("checkbox", { name: new RegExp(dbServer) }).check();
       await page.getByRole("button", { name: /^(Advanced|高级)/ }).click();
-      const where = page.getByRole("combobox", { name: /Where cache runs|cache的运行位置/ });
+      const where = page.getByRole("combobox", { name: /Where cache runs|cache 的运行位置/ });
       await where.waitFor();
       await where.selectOption(dbServerId);
       await where.scrollIntoViewIfNeeded();
@@ -877,6 +887,12 @@ async function databaseSurfaces(
       if (!planned?.includes(bytes(681, wire(bytes(1, "cache"), bytes(2, dbServerId))))) {
         throw new Error("the install didn't ask for the cache on vps-2");
       }
+      step(`database paths: the install plan says where the new cache runs, and why, in ${lang}`);
+      const note = onTop(page.getByRole("dialog")).getByText(
+        /cache runs on vps-2 alone: the most free memory|cache 只运行在 vps-2 上/,
+      );
+      await note.waitFor();
+      await shoot(page, `fleet-database-paths-s4-note-${lang}`, note);
     }
   } finally {
     await setLocale(page, null);
@@ -922,16 +938,29 @@ async function sliceFour(
   );
   // The reader on the app's server can't reach warehouse on vps-2 and is held out; the one beside it takes
   // every request.
-  const hold = wire(
-    bytes(1, "database"),
-    bytes(2, "warehouse"),
-    bytes(3, databaseId),
-    bytes(4, dbServerId),
-    bytes(5, dbServer),
-    number(6, 2),
-    number(7, 8123),
-    number(9, 1),
-  );
+  // Held out while the other replica reaches it; kept, where both fail, as the database refuses its port.
+  let allFail = false;
+  const hold = () =>
+    allFail
+      ? wire(
+          bytes(1, "database"),
+          bytes(2, "warehouse"),
+          bytes(3, databaseId),
+          bytes(4, dbServerId),
+          bytes(5, dbServer),
+          number(6, 3),
+          number(7, 8123),
+        )
+      : wire(
+          bytes(1, "database"),
+          bytes(2, "warehouse"),
+          bytes(3, databaseId),
+          bytes(4, dbServerId),
+          bytes(5, dbServer),
+          number(6, 2),
+          number(7, 8123),
+          number(9, 1),
+        );
   const replica = (serverId: string, serverName: string, share: number, held: boolean) =>
     bytes(
       5,
@@ -942,23 +971,24 @@ async function sliceFour(
         number(5, 4),
         ...(share ? [double(7, share)] : []),
         number(8, 1),
-        ...(held ? [bytes(681, hold)] : []),
+        ...(held ? [bytes(681, hold())] : []),
       ),
     );
   const ingress = (serverId: string, serverName: string) =>
     bytes(3, wire(bytes(1, serverId), bytes(2, serverName), number(4, 1), double(6, 0.5)));
-  const path = wire(
-    bytes(1, domain),
-    ingress(appServerId, appServer),
-    ingress(dbServerId, dbServer),
-    bytes(4, wire(bytes(2, name), bytes(3, app.id), bytes(4, "production"), bytes(5, "default"))),
-    replica(appServerId, appServer, 0, true),
-    replica(dbServerId, dbServer, 1, false),
-    number(6, 1),
-    number(7, 1),
-    number(8, 2),
-    number(9, 30),
-  );
+  const path = () =>
+    wire(
+      bytes(1, domain),
+      ingress(appServerId, appServer),
+      ingress(dbServerId, dbServer),
+      bytes(4, wire(bytes(2, name), bytes(3, app.id), bytes(4, "production"), bytes(5, "default"))),
+      replica(appServerId, appServer, allFail ? 0.5 : 0, true),
+      replica(dbServerId, dbServer, allFail ? 0.5 : 1, allFail),
+      number(6, 1),
+      number(7, 1),
+      number(8, 2),
+      number(9, 30),
+    );
   const answer = (body: Buffer) => (route: { fulfill: (r: object) => Promise<void> }) =>
     route.fulfill({ status: 200, contentType: "application/proto", body });
   const listDomains = /\/dockwell\.v1\.DomainService\/ListDomains(\?|$)/;
@@ -986,8 +1016,34 @@ async function sliceFour(
     }),
   );
   await page.route(listDomains, answer(bytes(1, fleetDomain)));
-  await page.route(traffic, answer(bytes(1, path)));
-  await page.route(listTraffic, answer(bytes(1, path)));
+  await page.route(traffic, (route) => answer(bytes(1, path()))(route));
+  await page.route(listTraffic, (route) => answer(bytes(1, path()))(route));
+  // The app runs on both servers.
+  const placement = /\/dockwell\.v1\.ServiceService\/GetServicePlacement(\?|$)/;
+  const placed = (serverId: string, serverName: string) =>
+    bytes(
+      4,
+      wire(
+        bytes(1, serverId),
+        bytes(2, serverName),
+        number(3, 1),
+        number(4, 1),
+        number(6, 1),
+        bytes(8, "runs_already"),
+      ),
+    );
+  await page.route(
+    placement,
+    answer(
+      wire(
+        bytes(1, app.id),
+        bytes(2, name),
+        placed(appServerId, appServer),
+        placed(dbServerId, dbServer),
+        number(8, 2),
+      ),
+    ),
+  );
   try {
     step(`database paths: the traffic path holds out a replica whose link fails, with why and its fix, in ${lang}`);
     await atWidth(page, { width: 1440, height: 900 });
@@ -1005,10 +1061,27 @@ async function sliceFour(
     await sheet.getByText(/1 of 2 taking traffic|2 个中有 1 个正在接收流量/).waitFor();
     await shoot(page, `fleet-database-paths-s4-held-${lang}`);
     await page.keyboard.press("Escape");
+
+    step(`database paths: the app page's replicas hold one out, and keep both where both fail, in ${lang}`);
+    await page.goto(`${origin}/apps/${app.id}`);
+    const replicas = page.getByRole("region", { name: /^(Replicas|副本)$/ });
+    await replicas.getByText(/Held out · can't reach warehouse|未接入流量 · 无法连接 warehouse/).waitFor();
+    await replicas.getByRole("link", { name: /Open private network|打开私有网络/ }).waitFor();
+    await replicas.scrollIntoViewIfNeeded();
+    await shoot(page, `fleet-database-paths-s4-app-${lang}`, replicas);
+    allFail = true;
+    await page.reload();
+    await replicas
+      .getByText(/Kept · no replica reaches warehouse|仍接入流量 · 没有副本能连接 warehouse/)
+      .first()
+      .waitFor();
+    await replicas.scrollIntoViewIfNeeded();
+    await shoot(page, `fleet-database-paths-s4-kept-${lang}`, replicas);
   } finally {
     await page.unroute(listDomains);
     await page.unroute(traffic);
     await page.unroute(listTraffic);
     await page.unroute(watch);
+    await page.unroute(placement);
   }
 }

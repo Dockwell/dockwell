@@ -784,6 +784,9 @@ func (k *Keeper) Refresh(ctx context.Context) error {
 		excluded = k.Excluded()
 	}
 	excludeAdmissions(plan, excluded)
+	// The lists as they stand now, after the start's hold and the admission cut,
+	// still give no ingress held replicas alone (ADR 0134).
+	settleHolds(&plan, in)
 	k.writeLingering(k.linger(plan, excluded))
 	k.mu.Lock()
 	pathsChanged := !samePaths(k.plan.Paths, plan.Paths)
@@ -982,9 +985,59 @@ func (k *Keeper) inputs(ctx context.Context) (Inputs, error) {
 	if k.Links != nil {
 		in.holds = HoldsFor(routes, k.Links(), now)
 		in.LinkHeld = passOver(in.holds)
+		if len(in.LinkHeld) > 0 {
+			in.Answers = k.answers(ctx, routes, in.LinkHeld)
+		}
 	}
 	in.Routes = routes
 	return in, nil
+}
+
+// answerFor bounds how long the keeper waits for an ingress's status while a
+// replica is held for its link.
+const answerFor = time.Second
+
+// answers is what each ingress of a service with a replica held for its link last
+// found answering, of that service's replicas on other servers, from its own
+// proxy's status (ADR 0134). An ingress that can't say has none answering, so it
+// keeps its held replicas: a link's failing path may cut it off from the others
+// too.
+func (k *Keeper) answers(ctx context.Context, routes []Route, held map[Replica]bool) func(string, *Route, string) bool {
+	type key struct{ ingress, environment, name, server string }
+	ok := map[key]bool{}
+	asked := map[string]bool{}
+	for i := range routes {
+		r := &routes[i]
+		if !slices.ContainsFunc(r.Replicas, func(s string) bool {
+			return held[Replica{Server: s, Environment: r.Environment, Service: r.Service}]
+		}) {
+			continue
+		}
+		for _, ingress := range r.Ingress {
+			if asked[ingress] || k.Agents == nil {
+				continue
+			}
+			asked[ingress] = true
+			b, found := k.Agents.Balancer(ingress)
+			if !found {
+				continue
+			}
+			sctx, cancel := context.WithTimeout(ctx, answerFor)
+			st, err := b.FleetStatus(sctx)
+			cancel()
+			if err != nil {
+				continue
+			}
+			for _, u := range st.GetUpstreams() {
+				if u.GetServerId() != "" && u.GetHealthy() {
+					ok[key{ingress, u.GetEnvironment(), u.GetName(), u.GetServerId()}] = true
+				}
+			}
+		}
+	}
+	return func(ingress string, r *Route, server string) bool {
+		return ok[key{ingress, r.Environment, r.Name, server}]
+	}
 }
 
 // LinkHolds are the replicas held for their links as the keeper last read the
@@ -995,18 +1048,10 @@ func (k *Keeper) LinkHolds() map[Replica]LinkHold {
 	return maps.Clone(k.holds)
 }
 
-// LinkHoldsNow decides again, from what each link's check says now and the routes
-// as last read, which replicas ingress holds for their links: what the next read
-// does, for an alert that opens at the same moment.
-func (k *Keeper) LinkHoldsNow() map[Replica]LinkHold {
-	if k.Links == nil {
-		return nil
-	}
-	failing := k.Links()
-	k.mu.Lock()
-	routes, kept := slices.Clone(k.routes), maps.Clone(k.plan.Kept)
-	k.mu.Unlock()
-	return keptHolds(HoldsFor(routes, failing, k.now()), kept)
+// Routed says whether a service has a fleet route, as the keeper last read
+// them, so its replicas are what fleet ingress holds for their links (ADR 0134).
+func (k *Keeper) Routed(environment, service string) bool {
+	return len(k.routesOf(environment, service)) > 0
 }
 
 // keptHolds are holds, with each replica an ingress keeps sending to, as it has
@@ -1507,6 +1552,13 @@ func (k *Keeper) Drain(ctx context.Context, ref resource.Ref, server string, rol
 
 func (k *Keeper) checkDrainCoverage(ctx context.Context, replica Replica) error {
 	routes := k.routesOf(replica.Environment, replica.Service)
+	// A replica held for its link that serves is an alternate: while this one
+	// drains, the hold's rule gives each ingress it back, so a person can still
+	// change, redeploy or repoint the app while its link fails (ADR 0134, the
+	// review's M2).
+	if k.heldServes(replica) {
+		return nil
+	}
 	for i := range routes {
 		route := &routes[i]
 		for _, ingress := range route.Ingress {
@@ -1521,9 +1573,6 @@ func (k *Keeper) checkDrainCoverage(ctx context.Context, replica Replica) error 
 				return server != replica.Server && u.GetEnvironment() == route.Environment && u.GetName() == route.Name &&
 					u.GetHealthy() && u.GetFleetAddressReady() && !u.GetDraining()
 			}) {
-				if held := k.heldOthers(replica); held != "" {
-					return fmt.Errorf("the fleet route %s has no verified alternate replica on ingress %s, as %s's other replicas can't reach %s. Fix their link to it and retry the change", route.Name, ingress, replica.Service, held)
-				}
 				return fmt.Errorf("the fleet route %s has no verified alternate replica on ingress %s. Bring up a healthy replica that this ingress can reach and retry the change", route.Name, ingress)
 			}
 		}
@@ -1531,18 +1580,19 @@ func (k *Keeper) checkDrainCoverage(ctx context.Context, replica Replica) error 
 	return nil
 }
 
-// heldOthers names the database that the service's other replicas, passed over
-// for their link, can't reach, or "" where none is held (ADR 0134).
-func (k *Keeper) heldOthers(replica Replica) string {
+// heldServes says another replica of the service is held for its link and its
+// server reports it serving (ADR 0134).
+func (k *Keeper) heldServes(replica Replica) bool {
 	holds := k.LinkHolds()
-	var names []string
 	for r := range holds {
-		if h := holds[r]; r.Server != replica.Server && r.Environment == replica.Environment && r.Service == replica.Service && h.PassedOver && !slices.Contains(names, h.Database) {
-			names = append(names, h.Database)
+		if r.Server == replica.Server || r.Environment != replica.Environment || r.Service != replica.Service {
+			continue
+		}
+		if k.Health != nil && len(k.Health.Addresses(resource.Ref{Kind: "service", Scope: r.Environment, Name: r.Service}, r.Server)) > 0 {
+			return true
 		}
 	}
-	slices.Sort(names)
-	return strings.Join(names, " and ")
+	return false
 }
 
 // RollbackDrainFor is a rollback's bound on a drain: it puts back what ran, so it

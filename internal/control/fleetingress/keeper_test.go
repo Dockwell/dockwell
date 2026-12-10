@@ -35,6 +35,9 @@ type fakeAgent struct {
 	targetFences []string
 	targetOpen   uint32
 	targetPolls  int
+	// answers are the servers whose replicas this ingress's proxy finds
+	// answering, for each upstream it was given that isn't draining.
+	answers map[string]bool
 }
 
 func (f *fakeAgent) BalancesFleet() bool { return true }
@@ -67,6 +70,12 @@ func (f *fakeAgent) FleetStatus(context.Context) (*agentv1.FleetStatusResult, er
 			}
 			for _, u := range r.GetUpstreams() {
 				draining[u.GetAddress()] = u.GetDraining()
+				if f.answers != nil {
+					out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
+						Environment: r.GetEnvironment(), Name: r.GetName(), ServerId: u.GetServerId(), Address: u.GetAddress(),
+						Healthy: !u.GetDraining() && f.answers[u.GetServerId()], Draining: u.GetDraining(),
+					})
+				}
 				if f.direct && u.GetFleetAddress() != "" {
 					out.Upstreams = append(out.Upstreams, &agentv1.FleetUpstreamStatus{
 						Environment: r.GetEnvironment(), Name: r.GetName(), ServerId: u.GetServerId(), FleetAddress: u.GetFleetAddress(),

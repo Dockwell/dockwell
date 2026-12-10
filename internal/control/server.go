@@ -1271,7 +1271,11 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			})
 			(*alertsOut).Replicas = dbs.ReplicaReadings
 			if cfg.Fleet != nil {
-				(*alertsOut).Unreached = unreachedLinks(cfg.mesh, cfg.Fleet, cfg.fleetIngress)
+				var routed func(environment, service string) bool
+				if cfg.fleetIngress != nil {
+					routed = cfg.fleetIngress.keeper.Routed
+				}
+				(*alertsOut).Unreached = unreachedLinks(cfg.mesh.LinkReach, cfg.Fleet.List, routed)
 			}
 			*replicaJobs = dbs.RunReplicaJobs
 		}

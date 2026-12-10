@@ -264,17 +264,10 @@ func TestAnAppThatCantReachItsDatabase(t *testing.T) {
 	if f := s.unreached(); len(f) != 1 || f[0].verdict != fine || f[0].thing != found[0].thing {
 		t.Fatalf("a link that answers again: %+v", f)
 	}
-	// What fleet ingress does meanwhile, where the app is spread (ADR 0134).
-	rows[0].OK, rows[0].PassedOver = false, true
-	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. Fleet ingress sends blog's requests to its other replicas until this one reaches shared-db again." {
-		t.Fatalf("a replica passed over: %q", f[0].detail)
-	}
-	rows[0].PassedOver, rows[0].KeptAlone = false, true
-	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. An ingress that reaches no other replica of blog keeps sending its requests to this one." {
-		t.Fatalf("kept by an ingress with nothing else: %q", f[0].detail)
-	}
-	rows[0].KeptAlone, rows[0].KeptServing = false, true
-	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. No replica of blog reaches shared-db, so fleet ingress keeps sending requests to all of them." {
-		t.Fatalf("every replica failing: %q", f[0].detail)
+	// Where the app is on a fleet route, what fleet ingress does, as its rule,
+	// which stays true while the alert is open (ADR 0134, the review's L3).
+	rows[0].OK, rows[0].Fleet = false, true
+	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. From 2 minutes in, fleet ingress sends blog's requests to its replicas that reach shared-db, and to all of them where none does." {
+		t.Fatalf("an app on a fleet route: %q", f[0].detail)
 	}
 }

@@ -5,12 +5,14 @@ package mesh
 import (
 	"context"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/linkpaths"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -264,9 +266,109 @@ func TestAnUnpinnedDatabaseIsCheckedWhereItServes(t *testing.T) {
 	if p := s.portPaths["web"]; len(p) != 1 || p[0].GetDatabaseAddress() != "10.112.16.7" || p[0].GetPort() != 3306 || len(s.portPaths["vps"]) != 0 {
 		t.Fatalf("once it serves: %v", s.portPaths)
 	}
+	// It stops: its readers are still checked at the address it served at, so
+	// they say it isn't running (the review's L5).
+	m.mu.Lock()
+	m.reports = map[string]*agentv1.MeshReport{"vps": {DnsObservations: []*agentv1.MeshDNSObservation{{Scope: "env_APP", Service: "db"}}}}
+	m.mu.Unlock()
+	if p := read().portPaths["web"]; len(p) != 1 || p[0].GetDatabaseAddress() != "10.112.16.7" {
+		t.Fatalf("once it stops: %v", p)
+	}
 	// A pinned database keeps its pin, whatever its server reports.
 	link.Observed, link.Address = false, "10.112.16.9"
 	if p := read().portPaths["web"]; len(p) != 1 || p[0].GetDatabaseAddress() != "10.112.16.9" {
 		t.Fatalf("a pinned database: %v", p)
+	}
+}
+
+// A link fails from when this control plane first saw its check fail, of any kind,
+// and starts again only once a check passes: a path that times out, then has no
+// path once the echo probes mark its peer down, has failed since the first, and
+// an agent's clock set wrong doesn't move it (the review's M1 and L4).
+func TestALinkFailsFromItsFirstFailedCheckUntilOnePasses(t *testing.T) {
+	link := linkpaths.Link{
+		Key: "env_APP/db", Name: "db", AppEnvironment: "env_APP", Readers: []string{"blog"}, ReaderIDs: []string{"svc_blog"}, AppServers: []string{"web"},
+		DatabaseEnvironment: "env_DATA", DatabaseService: "shared-db", DatabaseServers: []string{"vps"},
+		Address: "10.112.16.10", Port: 5432, Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+	}
+	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	m := &Manager{lastPortLinks: []linkpaths.Link{link}, reports: map[string]*agentv1.MeshReport{}}
+	check := func(at time.Time, problem agentv1.MeshPortPathProblem, agentSince time.Time) {
+		t.Helper()
+		st := &agentv1.MeshPortPathState{Key: link.Key, Problem: problem, Ok: problem == agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED, SinceUnix: agentSince.Unix()}
+		report := &agentv1.MeshReport{PortPaths: []*agentv1.MeshPortPathState{st}}
+		m.mu.Lock()
+		m.rememberPortFailures("web", report, at)
+		m.reports["web"] = report
+		m.mu.Unlock()
+	}
+	since := func() time.Time {
+		t.Helper()
+		reach := m.LinkReach()
+		if len(reach) != 1 {
+			t.Fatalf("reach: %+v", reach)
+		}
+		return reach[0].Since
+	}
+	// The agent's clock runs 3 minutes behind.
+	check(t0, agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_TIMED_OUT, t0.Add(-3*time.Minute))
+	if got := since(); !got.Equal(t0) {
+		t.Fatalf("failing since %s, want when the control plane first saw it, %s", got, t0)
+	}
+	check(t0.Add(90*time.Second), agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_NO_PATH, t0.Add(90*time.Second))
+	if got := since(); !got.Equal(t0) {
+		t.Fatalf("a failure that changed kind restarted at %s", got)
+	}
+	// So ingress holds the replica 2 minutes after the first failed check.
+	failures := []fleetingress.LinkFailure{{Replica: fleetingress.Replica{Server: "web", Environment: "env_APP", Service: "blog"}, Since: since()}}
+	routes := []fleetingress.Route{{Environment: "env_APP", Service: "blog", Replicas: []string{"web", "other"}}}
+	if len(fleetingress.HoldsFor(routes, failures, t0.Add(2*time.Minute))) != 1 {
+		t.Fatal("not held 2 minutes after the first failed check")
+	}
+	// A check that passes ends it; the next failure starts again.
+	check(t0.Add(150*time.Second), agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED, t0)
+	check(t0.Add(160*time.Second), agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_TIMED_OUT, t0.Add(160*time.Second))
+	if got := since(); !got.Equal(t0.Add(160 * time.Second)) {
+		t.Fatalf("after a pass, failing since %s", got)
+	}
+	// A path the report no longer carries is forgotten.
+	m.mu.Lock()
+	m.rememberPortFailures("web", &agentv1.MeshReport{}, t0.Add(170*time.Second))
+	left := len(m.failing)
+	m.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("a path gone from the report is still failing: %d", left)
+	}
+}
+
+// A PostgreSQL link within one environment is checked from a reader's server whose
+// agent can, and held, alerted on and shown as any other; from one whose agent
+// can't, it says nothing, as slice 1's readers reach it unchecked (the review's M4).
+func TestAPostgreSQLLinkWithinAnEnvironmentIsChecked(t *testing.T) {
+	link := linkpaths.Link{
+		Key: "env_APP/db", Name: "db", AppEnvironment: "env_APP", Readers: []string{"blog"}, ReaderIDs: []string{"svc_blog"},
+		AppServers: []string{"old", "vps", "web"}, DatabaseEnvironment: "env_APP", DatabaseService: "db", DatabaseServers: []string{"vps"},
+		Port: 5432, Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, PrivateName: "db.production.dockwell.internal", Observed: true,
+	}
+	m := &Manager{reports: map[string]*agentv1.MeshReport{
+		"vps": {DnsObservations: []*agentv1.MeshDNSObservation{{Scope: "env_APP", Service: "db", Address: "10.112.16.7", Serving: true}}},
+	}}
+	m.SetPortPaths(func(context.Context) ([]linkpaths.Link, []string, error) { return []linkpaths.Link{link}, nil, nil }, nil)
+	m.SetSameEnvironmentPortChecks(func(server string) bool { return server != "old" })
+	s := &snapshot{networks: map[string][]*agentv1.MeshNetwork{
+		"web": {{Scope: "env_APP", Subnet: "10.112.0.0/26"}}, "old": {{Scope: "env_APP", Subnet: "10.112.32.0/26"}},
+	}}
+	if err := m.collectPortPaths(t.Context(), s, m.readPortLinks(t.Context(), s)); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.portPaths["web"]; len(p) != 1 || p[0].GetDatabaseAddress() != "10.112.16.7" || p[0].GetAppScope() != p[0].GetDatabaseScope() {
+		t.Fatalf("web's check: %v", s.portPaths)
+	}
+	if len(s.portPaths["old"]) != 0 {
+		t.Fatalf("an agent that can't check was sent %v", s.portPaths["old"])
+	}
+	reach := m.LinkReach()
+	if len(reach) != 1 || reach[0].AppServer != "web" || reach[0].AgentOutdated {
+		t.Fatalf("its reach: %+v", reach)
 	}
 }

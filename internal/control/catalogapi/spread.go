@@ -25,12 +25,13 @@ import (
 // app placed on several servers (ADR 0134). Its names are the database's service,
 // its server, the app, the app's other servers, and why: "picked", or "load" with
 // the server's free memory in bytes ("" where unknown), free memory and free CPU
-// in percent, or "unknown" where no server's load is known yet.
+// in percent, or "unknown" where no server's load is known yet, with "fewest"
+// where the server runs the fewest services, or "name" where they run as many.
 const NeedServerNote = "catalog_need_server"
 
 // FirstOf is where the scheduler gives a new replica of a service first, among
 // the servers named, with why (revision.Engine.FirstOf).
-type FirstOf func(ctx context.Context, service string, architectures, among []string) (scheduler.Choice, error)
+type FirstOf func(ctx context.Context, service string, architectures, among []string) (revision.FirstChoice, error)
 
 // FirstOfWith has an install that meets a need new beside an app on several
 // servers run its database where first answers (ADR 0134). Nil runs it on the first
@@ -51,6 +52,24 @@ func (h *Handler) newNeedsOn(ctx context.Context, entry *catalogv1.Entry, needed
 			news[name] = l.GetService()
 		}
 	}
+	names := map[string]string{}
+	if len(picked) > 0 || len(servers) > 1 && len(news) > 0 {
+		if err := h.db.View(ctx, func(tx *store.Tx) error {
+			all, err := tx.ListServers(ctx)
+			for i := range all {
+				names[all[i].ID] = all[i].Name
+			}
+			return err
+		}); err != nil {
+			return nil, nil, h.internal(ctx, err)
+		}
+	}
+	name := func(id string) string {
+		if n := names[id]; n != "" {
+			return n
+		}
+		return id
+	}
 	for _, need := range slices.Sorted(maps.Keys(picked)) {
 		if _, ok := news[need]; !ok {
 			return nil, nil, authapi.ReasonError(connect.CodeInvalidArgument,
@@ -58,27 +77,11 @@ func (h *Handler) newNeedsOn(ctx context.Context, entry *catalogv1.Entry, needed
 		}
 		if !slices.Contains(servers, picked[need]) {
 			return nil, nil, authapi.ReasonError(connect.CodeInvalidArgument,
-				fmt.Errorf("%s's need %s is to run on %s, which %s isn't placed on. Pick one of the servers it runs on", entry.GetName(), need, picked[need], entry.GetName()), "invalid")
+				fmt.Errorf("%s's need %s is to run on %s, which %s isn't placed on. Pick one of the servers it runs on", entry.GetName(), need, name(picked[need]), entry.GetName()), "invalid")
 		}
 	}
 	if len(servers) < 2 || len(news) == 0 {
 		return nil, nil, nil
-	}
-	names := map[string]string{}
-	if err := h.db.View(ctx, func(tx *store.Tx) error {
-		all, err := tx.ListServers(ctx)
-		for i := range all {
-			names[all[i].ID] = all[i].Name
-		}
-		return err
-	}); err != nil {
-		return nil, nil, h.internal(ctx, err)
-	}
-	name := func(id string) string {
-		if n := names[id]; n != "" {
-			return n
-		}
-		return id
 	}
 	placed := map[string][]string{}
 	var notes []revision.Note
@@ -94,9 +97,12 @@ func (h *Handler) newNeedsOn(ctx context.Context, entry *catalogv1.Entry, needed
 				return nil, nil, err
 			}
 			on = c.Server
-			why, args = "unknown", nil
-			if len(c.Args) >= 6 && c.Args[2] == "known" {
+			why, args = "unknown", []string{"name"}
+			switch {
+			case len(c.Args) >= 6 && c.Args[2] == "known":
 				why, args = "load", c.Args[3:6]
+			case c.FewestServices:
+				args = []string{"fewest"}
 			}
 		}
 		placed[svc] = []string{on}
@@ -106,14 +112,7 @@ func (h *Handler) newNeedsOn(ctx context.Context, entry *catalogv1.Entry, needed
 			otherNames = append(otherNames, name(s))
 		}
 		app, where := entry.GetName(), human.List(otherNames)
-		message := fmt.Sprintf("%s runs on %s alone, as picked", svc, name(on))
-		switch why {
-		case "load":
-			message = fmt.Sprintf("%s runs on %s alone: the most free memory of %s's servers, %s", svc, name(on), app, loadWords(args))
-		case "unknown":
-			message = fmt.Sprintf("%s runs on %s alone: no server of %s's has said its load yet, so it takes the first by name", svc, name(on), app)
-		}
-		message += fmt.Sprintf(". %s on %s reaches it by its private name", app, where)
+		message := needServerWords(svc, name(on), app, where, why, args)
 		notes = append(notes, revision.Note{
 			Reason: NeedServerNote, Message: message,
 			Names: append([]string{svc, name(on), app, where, why}, args...),
@@ -124,9 +123,9 @@ func (h *Handler) newNeedsOn(ctx context.Context, entry *catalogv1.Entry, needed
 
 // rank is the server the scheduler gives a new replica of service first, among
 // servers, or the first of them where this control plane has no scheduler.
-func (h *Handler) rank(ctx context.Context, service string, architectures, servers []string) (scheduler.Choice, error) {
+func (h *Handler) rank(ctx context.Context, service string, architectures, servers []string) (revision.FirstChoice, error) {
 	if h.firstOf == nil {
-		return scheduler.Choice{Server: servers[0]}, nil
+		return revision.FirstChoice{Choice: scheduler.Choice{Server: servers[0]}}, nil
 	}
 	c, err := h.firstOf(ctx, service, architectures, servers)
 	if errors.Is(err, revision.ErrInvalid) {
@@ -146,4 +145,22 @@ func loadWords(args []string) string {
 		return fmt.Sprintf("%s (%s), and %s CPU free", human.Size(bytes), memory, cpu)
 	}
 	return fmt.Sprintf("%s, and %s CPU free", memory, cpu)
+}
+
+// needServerWords say where a need met new runs, and why, as NeedServerNote's
+// message: why is "picked", "load" with its args, or "unknown" with "fewest" or
+// "name".
+func needServerWords(svc, on, app, others, why string, args []string) string {
+	var message string
+	switch {
+	case why == "load":
+		message = fmt.Sprintf("%s runs on %s alone: the most free memory of %s's servers, %s", svc, on, app, loadWords(args))
+	case why == "unknown" && len(args) > 0 && args[0] == "fewest":
+		message = fmt.Sprintf("%s runs on %s alone: no server of %s's has said its load yet, so it takes the one running the fewest services", svc, on, app)
+	case why == "unknown":
+		message = fmt.Sprintf("%s runs on %s alone: no server of %s's has said its load yet, so it takes the first by name", svc, on, app)
+	default:
+		message = fmt.Sprintf("%s runs on %s alone, as picked", svc, on)
+	}
+	return message + fmt.Sprintf(". %s on %s reaches it by its private name", app, others)
 }

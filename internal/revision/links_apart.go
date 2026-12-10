@@ -635,7 +635,7 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 			dbEnv := cmp.Or(l.GetMeetsEnvironment(), it.ref.Scope)
 			if l.GetService() == "" || l.GetKind() != resourcev1.LinkKind_LINK_KIND_UNSPECIFIED || l.GetReplicaServer() != "" ||
 				!database.LinkCarriesAcross(l.GetEngine()) || !readsLink(svc, l) ||
-				dbEnv == it.ref.Scope && (!database.LinkChecksInEnvironment(l.GetEngine()) || l.GetPrivateName() == "" || l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
+				dbEnv == it.ref.Scope && (l.GetPrivateName() == "" || l.GetEngine() == resourcev1.LinkEngine_LINK_ENGINE_CLICKHOUSE && !l.GetDedicatedUser()) {
 				continue
 			}
 			db := resource.Ref{Kind: serviceKind, Scope: dbEnv, Name: l.GetService()}
@@ -651,7 +651,16 @@ func (e *Engine) portPathKeys(ctx context.Context, tx *store.Tx, items []item) (
 				return nil, err
 			}
 			dbSvc, ok := cmp.Or(dbItem.spec, dbItem.current).(*resourcev1.Service)
-			if !ok || dbSvc.GetApp().GetPostgresPrimaryAddress() == "" {
+			// A database the change makes within its readers' environment, as an
+			// install makes one beside an app on several servers, has no pin yet: its
+			// readers away from it wait for the environment's DNS to answer its name
+			// at the address its server reports, as the control plane derives their
+			// paths once it serves, so none starts to be told the name doesn't exist
+			// (the review's M3). This holds for PostgreSQL too; otherwise PostgreSQL
+			// within one environment keeps slice 1's readers, which don't wait.
+			made := ok && dbEnv == it.ref.Scope && dbItem.current == nil
+			if !ok || dbSvc.GetApp().GetPostgresPrimaryAddress() == "" && !made ||
+				dbEnv == it.ref.Scope && !database.LinkChecksInEnvironment(l.GetEngine()) && !made {
 				continue
 			}
 			for _, server := range it.servers {

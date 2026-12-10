@@ -3,6 +3,8 @@
 package control
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +29,7 @@ func TestALinksChecksAreItsReadersFailures(t *testing.T) {
 	replica := func(server, service string) fleetingress.Replica {
 		return fleetingress.Replica{Server: server, Environment: "env_app", Service: service}
 	}
-	got := failuresOf([]meshcontrol.Reach{
+	got := meshcontrol.Failures([]meshcontrol.Reach{
 		reach("srv_1", dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_NO_PATH),
 		reach("srv_2", dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_UNSPECIFIED),
 	})
@@ -38,15 +40,20 @@ func TestALinksChecksAreItsReadersFailures(t *testing.T) {
 	// An agent too old to keep the path, or a link Dockwell can't read, says
 	// nothing of whether the link works.
 	for _, p := range []dockwellv1.LinkReachProblem{dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_AGENT_OUTDATED, dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_UNREADABLE} {
-		if got := failuresOf([]meshcontrol.Reach{reach("srv_1", p)}); len(got) != 0 {
+		if got := meshcontrol.Failures([]meshcontrol.Reach{reach("srv_1", p)}); len(got) != 0 {
 			t.Errorf("%v counts as a failure: %+v", p, got)
 		}
 	}
-	// A database that doesn't serve fails its readers on its own server too, which
-	// have no check of their own: ingress then keeps every replica.
-	got = failuresOf([]meshcontrol.Reach{reach("srv_1", dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_NOT_ANSWERED)})
-	if len(got) != 4 || got[2].Replica != replica("srv_db", "web") || got[3].Replica != replica("srv_db", "worker") {
-		t.Fatalf("a database that isn't running: %+v", got)
+	// A database that doesn't serve fails every reader, wherever it runs: on its
+	// own server, which has no check of its own, and where a check hasn't run
+	// since (the review's L2). Ingress then keeps every replica.
+	got = meshcontrol.Failures([]meshcontrol.Reach{reach("srv_1", dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_NOT_ANSWERED)})
+	var servers []string
+	for _, f := range got {
+		servers = append(servers, f.Server+"/"+f.Service)
+	}
+	if !slices.Equal(servers, []string{"srv_1/web", "srv_1/worker", "srv_2/web", "srv_2/worker", "srv_db/web", "srv_db/worker"}) {
+		t.Fatalf("a database that isn't running: %v", servers)
 	}
 	routes := []fleetingress.Route{{Environment: "env_app", Service: "web", Replicas: []string{"srv_1", "srv_db"}}}
 	for r, h := range fleetingress.HoldsFor(routes, got, since.Add(fleetingress.LinkFailsAfter)) {
@@ -55,9 +62,38 @@ func TestALinksChecksAreItsReadersFailures(t *testing.T) {
 		}
 	}
 	// A path that fails says nothing of the reader beside the database.
-	got = failuresOf([]meshcontrol.Reach{reach("srv_1", dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_TIMED_OUT)})
+	got = meshcontrol.Failures([]meshcontrol.Reach{reach("srv_1", dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_TIMED_OUT)})
 	holds := fleetingress.HoldsFor(routes, got, since.Add(fleetingress.LinkFailsAfter))
 	if h := holds[replica("srv_1", "web")]; len(holds) != 1 || !h.PassedOver {
 		t.Fatalf("web-1's replica, whose path times out: %+v", holds)
+	}
+}
+
+// The built-in alert is fed each link's reach as the mesh reads it, names its
+// servers, and says fleet ingress's rule where the app is on a fleet route (the
+// review's L3 and L6).
+func TestTheLinkAlertSaysWhereFleetIngressPassesOver(t *testing.T) {
+	link := linkpaths.Link{
+		Key: "env_app/db", Name: "db", AppEnvironment: "env_app", Readers: []string{"blog"}, ReaderIDs: []string{"svc_blog"},
+		AppServers: []string{"srv_1"}, DatabaseService: "shared-db", DatabaseServers: []string{"srv_db"}, Port: 5432,
+	}
+	reach := func() []meshcontrol.Reach {
+		return []meshcontrol.Reach{{Link: link, AppServer: "srv_1", DBServer: "srv_db", Problem: dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_NO_PATH, Checked: true}}
+	}
+	servers := func() []*dockwellv1.Server {
+		return []*dockwellv1.Server{{Id: "srv_1", Name: "web-1"}, {Id: "srv_db", Name: "vps-2"}}
+	}
+	var asked []string
+	routed := func(environment, service string) bool {
+		asked = append(asked, environment+"/"+service)
+		return service == "blog"
+	}
+	rows := unreachedLinks(reach, servers, routed)()
+	if len(rows) != 1 || !rows[0].Fleet || rows[0].ServerName != "web-1" || rows[0].DatabaseServer != "vps-2" ||
+		!strings.Contains(rows[0].Problem, "web-1 has no working path to vps-2") || !slices.Equal(asked, []string{"env_app/blog"}) {
+		t.Fatalf("the alert's rows: %+v, asked %v", rows, asked)
+	}
+	if rows := unreachedLinks(reach, servers, func(string, string) bool { return false })(); rows[0].Fleet {
+		t.Fatalf("an app on no fleet route: %+v", rows)
 	}
 }

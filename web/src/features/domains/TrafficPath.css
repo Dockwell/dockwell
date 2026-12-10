@@ -330,3 +330,8 @@ a.traffic-name:hover {
     border-top: 1px solid var(--line);
   }
 }
+
+/* A server's name in a sentence breaks as a whole, never at its hyphen. */
+.traffic-nowrap {
+  white-space: nowrap;
+}

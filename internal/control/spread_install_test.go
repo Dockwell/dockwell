@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/catalogapi"
 	fleet "github.com/dockwell/dockwell/internal/mesh"
@@ -33,7 +34,9 @@ func TestANewDatabaseBesideASpreadAppRunsOnOneServer(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "wordpress.yaml"), []byte(wordpressWithNeeds(t, 5, "")), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		x := newAcrossServers(t, backend)
+		// Each agent checks its readers within an environment, which a reader away
+		// from a new database waits on (the review's M3).
+		x := newAcrossServersHello(t, backend, false, func(h *agentv1.Hello) { h.SameEnvironmentPortChecks = true })
 		cat := catalogClient(x.b)
 		both := []string{x.webID, x.vpsID}
 		placedOn := func(ch *dockwellv1.Change, kind, name string) []string {
@@ -90,6 +93,25 @@ func TestANewDatabaseBesideASpreadAppRunsOnOneServer(t *testing.T) {
 		if got := notesOf(planned, "link_apart"); len(got) != 1 || !strings.Contains(got[0], "takes db's private name, "+name) {
 			t.Errorf("the plan doesn't say the link takes the private name: %q", got)
 		}
+		// The app on the other server starts only once DNS there answers the new
+		// database's name, so it's never told the name doesn't exist (M3).
+		waits := func(ch *dockwellv1.Change, server string) bool {
+			for _, sp := range ch.GetPlan().GetServers() {
+				for _, st := range sp.GetSteps() {
+					if sp.GetServerId() == server && st.GetResource().GetKind() == "service" && st.GetResource().GetName() == "app" && len(st.GetPortPaths()) > 0 {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		otherID := x.webID
+		if on[0] == x.webID {
+			otherID = x.vpsID
+		}
+		if !waits(planned, otherID) || waits(planned, on[0]) || len(notesOf(planned, "environment_link_wait")) != 1 {
+			t.Errorf("the app away from its new database doesn't wait for its name: %q", notesOf(planned, "environment_link_wait"))
+		}
 
 		// Picked: web-1, where the readers on vps-2 reach it by its private name.
 		planned = installApp(t, cat, &dockwellv1.InstallCatalogEntryRequest{
@@ -108,7 +130,7 @@ func TestANewDatabaseBesideASpreadAppRunsOnOneServer(t *testing.T) {
 			{Id: "blog", Project: "blog-cache", Servers: both, NeedServers: map[string]string{"cache": x.webID}},
 		} {
 			_, err := cat.InstallCatalogEntry(t.Context(), connect.NewRequest(req))
-			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			if connect.CodeOf(err) != connect.CodeInvalidArgument || strings.Contains(err.Error(), "srv_") {
 				t.Errorf("%v: %v", req.GetNeedServers(), err)
 			}
 		}
@@ -124,6 +146,9 @@ func TestANewDatabaseBesideASpreadAppRunsOnOneServer(t *testing.T) {
 		}
 		if got := valueOf(planned, "DB_ADDRESS"); got != fleet.DNSName("db", "production")+":3306" {
 			t.Errorf("WordPress's DB_ADDRESS is %q, want the private name", got)
+		}
+		if len(notesOf(planned, "environment_link_wait")) != 1 {
+			t.Errorf("WordPress away from its new MariaDB doesn't wait for its name")
 		}
 
 		// On one server, nothing moves and nothing is said.

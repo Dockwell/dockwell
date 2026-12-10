@@ -216,6 +216,12 @@ func newAcrossServers(t *testing.T, backend store.Backend) *acrossServers {
 // newAcrossServersWith is newAcrossServers with the blog and the wiki beside
 // shared-db, on vps-2, where beside says.
 func newAcrossServersWith(t *testing.T, backend store.Backend, beside bool) *acrossServers {
+	return newAcrossServersHello(t, backend, beside, nil)
+}
+
+// newAcrossServersHello is newAcrossServersWith with each agent's Hello as hello
+// leaves it, as one that checks its readers within an environment.
+func newAcrossServersHello(t *testing.T, backend store.Backend, beside bool, hello func(*agentv1.Hello)) *acrossServers {
 	t.Helper()
 	ctx := t.Context()
 	x := &acrossServers{f: startFull(t, backend, nil)}
@@ -223,7 +229,12 @@ func newAcrossServersWith(t *testing.T, backend store.Backend, beside bool) *acr
 	x.b = signedIn(t, f)
 	x.pg = &pgState{roles: map[string]string{"postgres": ""}, databases: map[string]string{"postgres": "postgres"}}
 	// The test stands in for each agent's private network, which keeps port paths.
-	f.agentHello = func(h *agentv1.Hello) { h.PortPaths = true }
+	f.agentHello = func(h *agentv1.Hello) {
+		h.PortPaths = true
+		if hello != nil {
+			hello(h)
+		}
+	}
 	// Each environment's services run on its private network bridge, in the
 	// server's container block, as the agent's mesh makes it.
 	f.agentRuntime = func(e *dockertest.Engine, r *container.Docker) {

@@ -372,3 +372,53 @@ func TestAnUnpinnedDatabaseWithinItsEnvironmentIsObserved(t *testing.T) {
 		}
 	})
 }
+
+// A PostgreSQL link within one environment, by the private name, is read too, so
+// its readers on other servers are checked at the address its database serves at,
+// as every other engine's are (the review's M4). One by the need's name isn't.
+func TestAPostgreSQLLinkWithinAnEnvironmentIsRead(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx, now := t.Context(), time.Now()
+		spec := func(m proto.Message) []byte {
+			raw, err := proto.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		sets := []*resourcev1.LinkSet{{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_1", Summary: "links", Actor: "tests", State: store.ChangeApplied, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now}); err != nil {
+				return err
+			}
+			for _, r := range []store.NewRevision{
+				{Kind: "link", Scope: "env_APP", Name: "db", ID: "lnk_named", Spec: spec(&resourcev1.Link{
+					Service: "db", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, PrivateName: "db.production.dockwell.internal", Sets: sets,
+				})},
+				{Kind: "link", Scope: "env_APP", Name: "local", ID: "lnk_local", Spec: spec(&resourcev1.Link{
+					Service: "db", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL, Sets: sets,
+				})},
+				{Kind: "service", Scope: "env_APP", Name: "db", ID: "svc_db", Spec: spec(&resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}}})},
+			} {
+				r.Change, r.At = "chg_1", now
+				if _, err := tx.AddRevision(ctx, r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.View(ctx, func(tx *store.Tx) error {
+			links, _, err := Links(ctx, tx, rawDecoder{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(links) != 1 || links[0].Key != "env_APP/db" || !links[0].Observed || !links[0].SameEnvironment() || links[0].Port != 5432 {
+				t.Errorf("the links read: %+v", links)
+			}
+			return nil
+		})
+	})
+}

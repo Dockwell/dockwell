@@ -827,7 +827,7 @@ describe("an app's replicas' traffic state (E5)", () => {
             linkHold: {
               link: "db",
               database: "shared-db",
-              databaseId: "svc_shared",
+              databaseId: "svc_shared-db",
               databaseServerId: "srv_3",
               databaseServer: "hz-3",
               problem,
@@ -843,22 +843,38 @@ describe("an app's replicas' traffic state (E5)", () => {
     const replicas = await screen.findByRole("region", { name: "Replicas" });
     await within(replicas).findByText("1 of 2 taking traffic");
     expect(within(replicas).getByText("Held out · can't reach shared-db")).toBeVisible();
-    expect(within(replicas).getByText("hz-2 has no working path to hz-3")).toBeVisible();
+    expect(replicas).toHaveTextContent("hz-2 has no working path to hz-3");
+    // Each server's name breaks whole (the review's N1).
+    expect(within(replicas).getByText("hz-3", { selector: ".traffic-nowrap" })).toBeVisible();
     expect(within(replicas).getByRole("link", { name: "Open private network" })).toHaveAttribute("href", "/servers");
     expect(within(replicas).queryByText("No ingress server can reach it")).toBeNull();
     unmount();
 
-    // Every replica fails: ingress keeps sending to it, and says why.
-    renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], {
-      "shop.example.com": held(false, LinkReachProblem.REFUSED),
-    });
+    // Every replica fails: ingress keeps sending to it, and says why, with the database's logs a step away for
+    // someone who can see the database.
+    const sharedDB = anApp("shared-db", "postgres:17");
+    const { unmount: unmountKept } = renderApp(
+      [hz1, hz2, hz3],
+      [SERVER, "srv_2"],
+      [fleetDomain()],
+      { "shop.example.com": held(false, LinkReachProblem.REFUSED) },
+      { services: { listServices: () => ({ services: [web, sharedDB] }) } },
+    );
     const kept = await screen.findByRole("region", { name: "Replicas" });
     await within(kept).findByText("2 of 2 taking traffic");
     expect(within(kept).getByText("Kept · no replica reaches shared-db")).toBeVisible();
     expect(within(kept).getByText("shared-db doesn't take connections on port 5432")).toBeVisible();
-    expect(within(kept).getByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute(
+    expect(await within(kept).findByRole("link", { name: "Open shared-db's logs" })).toHaveAttribute(
       "href",
-      "/apps/svc_shared/logs",
+      "/apps/svc_shared-db/logs",
     );
+    unmountKept();
+    // Someone who can't see the database isn't offered its logs (the review's L8).
+    renderApp([hz1, hz2, hz3], [SERVER, "srv_2"], [fleetDomain()], {
+      "shop.example.com": held(false, LinkReachProblem.REFUSED),
+    });
+    const unseen = await screen.findByRole("region", { name: "Replicas" });
+    await within(unseen).findByText("Kept · no replica reaches shared-db");
+    expect(within(unseen).queryByRole("link", { name: "Open shared-db's logs" })).toBeNull();
   });
 });

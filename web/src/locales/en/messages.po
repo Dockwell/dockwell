@@ -16776,6 +16776,9 @@ msgstr "{database} runs on {on} alone, as picked"
 msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
 msgstr "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
 
+msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the one running the fewest services"
+msgstr "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the one running the fewest services"
+
 msgid "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
 msgstr "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
 
@@ -22572,6 +22575,9 @@ msgstr "{serving} of {0} serving"
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
 
+msgid "<0>{server}</0> has no working path to <1>{to}</1>"
+msgstr "<0>{server}</0> has no working path to <1>{to}</1>"
+
 msgid "Held out · can't reach {database}"
 msgstr "Held out · can't reach {database}"
 
@@ -22599,9 +22605,6 @@ msgstr "{database} doesn't take connections on port {0}"
 
 msgid "{database} isn't running, so its name has no address"
 msgstr "{database} isn't running, so its name has no address"
-
-msgid "{server} has no working path to {to}"
-msgstr "{server} has no working path to {to}"
 
 msgid "Changed in Cloudflare, so removing it leaves it"
 msgstr "Changed in Cloudflare, so removing it leaves it"

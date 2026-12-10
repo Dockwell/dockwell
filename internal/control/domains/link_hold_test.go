@@ -33,9 +33,14 @@ func TestAReplicaHeldForItsLinkSaysWhy(t *testing.T) {
 		Now:    func() time.Time { return now },
 		Mesh:   twoOnTheMesh{},
 		Health: replicasServe{},
+		Agents: answering{},
 	}
-	if err := keeper.Refresh(t.Context()); err != nil {
-		t.Fatal(err)
+	// The first read gives each ingress its lists; from the second each says
+	// which of the others it reaches.
+	for range 2 {
+		if err := keeper.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	view := &fleetingress.View{Keeper: keeper}
 	servers := map[string]*dockwellv1.Server{"srv_3": {Id: "srv_3", Name: "vps-2"}}
@@ -74,4 +79,27 @@ func (replicasServe) Addresses(ref resource.Ref, server string) []fleetingress.A
 
 func (replicasServe) Replica(resource.Ref, string) dockwellv1.HealthState {
 	return dockwellv1.HealthState_HEALTH_STATE_HEALTHY
+}
+
+// answering is two ingress agents, each of which reaches the other's replica.
+type answering struct{}
+
+func (answering) Connected() []string { return []string{"srv_1", "srv_2"} }
+func (answering) Balancer(server string) (fleetingress.Balancer, bool) {
+	return answers{server}, true
+}
+
+type answers struct{ server string }
+
+func (answers) BalancesFleet() bool { return true }
+func (answers) PutFleet(_ context.Context, call *agentv1.PutFleetCall) (uint64, error) {
+	return call.GetGeneration(), nil
+}
+
+func (a answers) FleetStatus(context.Context) (*agentv1.FleetStatusResult, error) {
+	other := "srv_2"
+	if a.server == "srv_2" {
+		other = "srv_1"
+	}
+	return &agentv1.FleetStatusResult{Upstreams: []*agentv1.FleetUpstreamStatus{{Environment: "env_a", Name: "www", ServerId: other, Healthy: true}}}, nil
 }

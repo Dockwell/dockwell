@@ -3,6 +3,7 @@
 package mesh
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,7 +16,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/linkpaths"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/store"
@@ -66,13 +69,23 @@ func (m *Manager) readPortLinks(ctx context.Context, s *snapshot) error {
 	// A database within its readers' environment that isn't pinned, as one an
 	// install made new beside an app on several servers, is checked at the address
 	// its server reports, once it serves (ADR 0134).
+	// One that stops keeps the address it served at, while it's placed, so its
+	// readers' checks say it isn't running rather than stop (the review's L5).
 	for i := range links {
 		l := &links[i]
-		if l.Observed && l.Address == "" && len(l.DatabaseServers) == 1 {
-			if seen := m.Observed(l.DatabaseServers[0], l.DatabaseEnvironment, l.DatabaseService); seen.GetServing() {
-				l.Address = seen.GetAddress()
-			}
+		if !l.Observed || l.Address != "" || len(l.DatabaseServers) != 1 {
+			continue
 		}
+		seen := m.Observed(l.DatabaseServers[0], l.DatabaseEnvironment, l.DatabaseService)
+		m.mu.Lock()
+		if seen.GetServing() && seen.GetAddress() != "" {
+			if m.served == nil {
+				m.served = map[string]string{}
+			}
+			m.served[l.Key] = seen.GetAddress()
+		}
+		l.Address = m.served[l.Key]
+		m.mu.Unlock()
 	}
 	// A link that can't be read opens no path, but keeps its reach row, from when
 	// it last read, so its card row and its alert say why its path closed (the
@@ -296,6 +309,48 @@ func (m *Manager) rememberRTT(server string, report *agentv1.MeshReport) {
 	}
 }
 
+// rememberPortFailures keeps when this control plane first saw each of a server's
+// port path checks fail, of any kind, and lets it go once one passes or the path
+// is gone. A link's failure is measured by it, not by the agent's own since, which
+// restarts when the kind of failure changes and runs on the agent's clock, so a
+// path that fails on and off, or a clock set wrong, still counts its 2 minutes as
+// the control plane sees them (ADR 0134). Under mu.
+func (m *Manager) rememberPortFailures(server string, report *agentv1.MeshReport, now time.Time) {
+	seen := map[string]bool{}
+	for _, st := range report.GetPortPaths() {
+		k := failKey(server, st.GetKey())
+		seen[k] = true
+		switch {
+		case st.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED:
+			if _, ok := m.failing[k]; !ok {
+				if m.failing == nil {
+					m.failing = map[string]time.Time{}
+				}
+				m.failing[k] = now
+			}
+		case st.GetOk():
+			delete(m.failing, k)
+		}
+	}
+	prefix := server + "\x00"
+	for k := range m.failing {
+		if strings.HasPrefix(k, prefix) && !seen[k] {
+			delete(m.failing, k)
+		}
+	}
+}
+
+func failKey(server, key string) string { return server + "\x00" + key }
+
+// failingSince is when a server's check of a path began to fail, as this control
+// plane first saw it, or the agent's own since where it hasn't seen it yet.
+func (m *Manager) failingSince(server string, state *agentv1.MeshPortPathState) time.Time {
+	if at, ok := m.failing[failKey(server, state.GetKey())]; ok {
+		return at
+	}
+	return time.Unix(state.GetSinceUnix(), 0)
+}
+
 // RTT is the round trip between two servers' agents, as the first last measured
 // it, in microseconds, and false before one is.
 func (m *Manager) RTT(from, to string) (uint32, bool) {
@@ -333,7 +388,7 @@ func (m *Manager) LinkReach() []Reach {
 		}
 		db := l.DatabaseServers[0]
 		for _, server := range l.AppServers {
-			if server == db {
+			if server == db || quietPostgres(l, m.sameEnvironmentPortChecks, server) {
 				continue
 			}
 			r := m.linkPortReach(*l, server, 0)
@@ -365,8 +420,17 @@ func (m *Manager) linkPortReach(l linkpaths.Link, server string, only uint32) Re
 			continue
 		}
 		state := portState(m.reports[server], key)
+		var since time.Time
+		if state.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED {
+			since = m.failingSince(server, state)
+		}
 		if !l.SameEnvironment() {
 			if bound := portState(m.reports[db], key); !bound.GetOk() && bound.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED {
+				// The database's end says first why, and the link has failed since either
+				// end first said it did.
+				if at := m.failingSince(db, bound); since.IsZero() || at.Before(since) {
+					since = at
+				}
 				state = bound
 			}
 		}
@@ -375,7 +439,7 @@ func (m *Manager) linkPortReach(l linkpaths.Link, server string, only uint32) Re
 		case state.GetProblem() != agentv1.MeshPortPathProblem_MESH_PORT_PATH_PROBLEM_UNSPECIFIED:
 			r.Problem = v1.LinkReachProblem(state.GetProblem())
 			r.ProblemPort, r.Checked, r.RTTMicros = ports[i], true, 0
-			r.Since = time.Unix(state.GetSinceUnix(), 0)
+			r.Since = since
 			return r
 		case state.GetOk():
 			r.RTTMicros = max(r.RTTMicros, state.GetRttMicros())
@@ -384,6 +448,14 @@ func (m *Manager) linkPortReach(l linkpaths.Link, server string, only uint32) Re
 		}
 	}
 	return r
+}
+
+// quietPostgres says a PostgreSQL link within one environment is read from a
+// server whose agent can't check it: it reaches its database by the private name
+// as slice 1's readers do, unchecked, rather than say its agent is out of date
+// (the review's M4).
+func quietPostgres(l *linkpaths.Link, checks PortSupport, server string) bool {
+	return l.SameEnvironment() && l.Engine == resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL && checks != nil && !checks(server)
 }
 
 func portState(report *agentv1.MeshReport, key string) *agentv1.MeshPortPathState {
@@ -499,4 +571,77 @@ func (m *Manager) Observed(server, env, service string) *agentv1.MeshDNSObservat
 		}
 	}
 	return nil
+}
+
+// Failures are, for fleet ingress, the replicas whose links to a database on
+// another server fail the check their server's agent last made (ADR 0134): each
+// reader of a failing link on that server. Only what a check measured counts: an
+// agent too old to keep the path, or a link Dockwell can't read, says nothing of
+// the link itself. Where the database itself doesn't serve, isn't running or
+// refuses its port, every reader can't reach it: the one on its own server, which
+// reaches it on the link network with no check of its own, and any whose check
+// hasn't run since. So ingress keeps every replica rather than send them all its
+// requests.
+func Failures(all []Reach) []fleetingress.LinkFailure {
+	var out []fleetingress.LinkFailure
+	add := func(r *Reach, server string) {
+		for _, reader := range r.Link.Readers {
+			f := fleetingress.LinkFailure{
+				Replica: fleetingress.Replica{Server: server, Environment: r.Link.AppEnvironment, Service: reader},
+				Link:    r.Link.Name, Database: r.Link.DatabaseService, DatabaseID: r.Link.DatabaseID, DatabaseServer: r.DBServer,
+				Problem: r.Problem, Port: cmp.Or(r.ProblemPort, r.Link.Port), Since: r.Since,
+			}
+			if i := slices.IndexFunc(out, func(o fleetingress.LinkFailure) bool { return o.Replica == f.Replica && o.Link == f.Link }); i >= 0 {
+				if f.Since.Before(out[i].Since) {
+					out[i] = f
+				}
+				continue
+			}
+			out = append(out, f)
+		}
+	}
+	for i := range all {
+		r := &all[i]
+		if !measured(r.Problem) || r.Since.IsZero() {
+			continue
+		}
+		add(r, r.AppServer)
+		// The database's own problem fails every reader, wherever it runs, those
+		// whose checks haven't run since or can't run among them (the review's L2).
+		if databaseDown(r.Problem) {
+			for _, server := range r.Link.AppServers {
+				add(r, server)
+			}
+		}
+	}
+	return out
+}
+
+// measured says a link's problem is what its check found.
+func measured(p v1.LinkReachProblem) bool {
+	switch p {
+	case v1.LinkReachProblem_LINK_REACH_PROBLEM_NOT_ANSWERED, v1.LinkReachProblem_LINK_REACH_PROBLEM_NO_PATH,
+		v1.LinkReachProblem_LINK_REACH_PROBLEM_REFUSED, v1.LinkReachProblem_LINK_REACH_PROBLEM_TIMED_OUT,
+		v1.LinkReachProblem_LINK_REACH_PROBLEM_ADDRESS_TAKEN:
+		return true
+	default:
+		return false
+	}
+}
+
+// databaseDown says a link's problem is the database's own, which a reader on any
+// server meets.
+func databaseDown(p v1.LinkReachProblem) bool {
+	return p == v1.LinkReachProblem_LINK_REACH_PROBLEM_NOT_ANSWERED || p == v1.LinkReachProblem_LINK_REACH_PROBLEM_REFUSED
+}
+
+// ReachOf is LinkReach for links and reports read outside the control plane's own
+// streams, each report as first seen at seen: what a test that runs real agents
+// reads of them, through the same rules (ADR 0134).
+func ReachOf(links []linkpaths.Link, reports map[string]*agentv1.MeshReport, seen map[string]time.Time) []Reach {
+	m := &Manager{lastPortLinks: links, reports: reports}
+	for server, report := range reports {
+		m.rememberPortFailures(server, report, seen[server])
+	}
+	return m.LinkReach()
 }

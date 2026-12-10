@@ -12220,7 +12220,7 @@ msgstr "安装内容"
 
 #. placeholder {0}: inSentence(need.label)
 msgid "Where {0} runs"
-msgstr "{0}的运行位置"
+msgstr "{0} 的运行位置"
 
 msgid "capability"
 msgstr "能力"
@@ -16770,6 +16770,9 @@ msgstr "按所选，{database} 只运行在 {on} 上"
 
 msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the first by name"
 msgstr "{database} 只运行在 {on} 上：{app} 的服务器都还没有报告负载，因此按名称取第一台"
+
+msgid "{database} runs on {on} alone: no server of {app}'s has said its load yet, so it takes the one running the fewest services"
+msgstr "{database} 只运行在 {on} 上：{app} 的服务器都还没有报告负载，因此选运行服务最少的一台"
 
 msgid "{database} runs on {on} alone: the most free memory of {app}'s servers, {memoryFree}, and {cpu}% CPU free"
 msgstr "{database} 只运行在 {on} 上：它是 {app} 的服务器中空闲内存最多的，内存空闲 {memoryFree}，CPU 空闲 {cpu}%"
@@ -22567,6 +22570,9 @@ msgstr "{0} 台中有 {serving} 台在提供服务"
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, other {# 条记录已移出}}"
 
+msgid "<0>{server}</0> has no working path to <1>{to}</1>"
+msgstr "<0>{server}</0> 到 <1>{to}</1> 没有可用的路径"
+
 msgid "Held out · can't reach {database}"
 msgstr "未接入流量 · 无法连接 {database}"
 
@@ -22594,9 +22600,6 @@ msgstr "{database} 的端口 {0} 不接受连接"
 
 msgid "{database} isn't running, so its name has no address"
 msgstr "{database} 未在运行，因此其名称没有地址"
-
-msgid "{server} has no working path to {to}"
-msgstr "{server} 到 {to} 没有可用的路径"
 
 msgid "Changed in Cloudflare, so removing it leaves it"
 msgstr "已在 Cloudflare 中更改，因此移除时会保留它"

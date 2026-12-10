@@ -4,10 +4,14 @@ package fleetingress
 
 import (
 	"net/netip"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/ingress"
 )
 
 var linkNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -156,6 +160,10 @@ func TestAHeldReplicaComesBackBeforeOneThatDrains(t *testing.T) {
 
 func TestTheKeeperHoldsAReplicaWhileItsLinkFailsAndListsItOnceItAnswers(t *testing.T) {
 	k, agents, _ := newKeeper(t)
+	// Each ingress finds every replica it's given answering.
+	for _, a := range agents.agents {
+		a.answers = map[string]bool{"srv_1": true, "srv_2": true}
+	}
 	var links []LinkFailure
 	now := linkNow
 	k.Links = func() []LinkFailure { return links }
@@ -191,8 +199,8 @@ func TestTheKeeperHoldsAReplicaWhileItsLinkFailsAndListsItOnceItAnswers(t *testi
 	if h := k.LinkHolds()[held]; !h.PassedOver || h.Problem != dockwellv1.LinkReachProblem_LINK_REACH_PROBLEM_NO_PATH {
 		t.Fatalf("the keeper holds %v", k.LinkHolds())
 	}
-	if again := k.LinkHoldsNow(); !again[held].PassedOver {
-		t.Fatalf("decided again: %v", again)
+	if !k.Routed("env_a", "web") || k.Routed("env_a", "worker") {
+		t.Fatal("the keeper doesn't say which services its routes reach")
 	}
 	// Its check passes: it's listed again at once.
 	links = nil
@@ -213,18 +221,197 @@ func TestTheKeeperHoldsAReplicaWhileItsLinkFailsAndListsItOnceItAnswers(t *testi
 	}
 }
 
-// A rollout that would leave the route with only replicas held for their link
-// says so, with its fix.
-func TestARolloutPastHeldReplicasNamesTheirLink(t *testing.T) {
-	k := &Keeper{}
-	k.init()
-	k.holds = map[Replica]LinkHold{
-		{Server: "srv_2", Environment: "env_a", Service: "web"}: {LinkFailure: failing("srv_2", time.Hour), PassedOver: true},
+// A change that replaces a replica goes ahead while the others are held for their
+// link and serve: the hold's rule gives each ingress them back while it drains.
+// Only one that would leave no replica serving is refused (the review's M2).
+func TestAChangeGoesAheadWhileTheOtherReplicasAreHeld(t *testing.T) {
+	k, agents, _ := newKeeper(t)
+	for _, a := range agents.agents {
+		a.answers = map[string]bool{"srv_1": true, "srv_2": true}
 	}
-	if got := k.heldOthers(Replica{Server: "srv_1", Environment: "env_a", Service: "web"}); got != "shared-db" {
-		t.Fatalf("held others: %q", got)
+	k.Links = func() []LinkFailure { return []LinkFailure{failing("srv_2", time.Hour)} }
+	k.Now = func() time.Time { return linkNow }
+	if err := k.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	if got := k.heldOthers(Replica{Server: "srv_2", Environment: "env_a", Service: "web"}); got != "" {
-		t.Fatalf("a replica counts its own hold: %q", got)
+	web1 := Replica{Server: "srv_1", Environment: "env_a", Service: "web"}
+	// web-2's replica is held, so no ingress lists it as an alternate that answers.
+	if err := k.checkDrainCoverage(t.Context(), web1); err != nil {
+		t.Fatalf("replacing web-1's replica while web-2's is held: %v", err)
+	}
+	// While web-1's drains, web-2's comes back at every ingress.
+	k.mu.Lock()
+	k.draining[web1] = 1
+	k.mu.Unlock()
+	if err := k.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := k.Plan()
+	for _, s := range []string{"srv_1", "srv_3"} {
+		for _, u := range upstreams(p, s) {
+			if u.GetServerId() == "srv_2" && u.GetDraining() {
+				t.Errorf("%s passes over web-2's replica while web-1's drains", s)
+			}
+		}
+	}
+	if !p.Kept[Replica{Server: "srv_2", Environment: "env_a", Service: "web"}] {
+		t.Errorf("the plan doesn't say it keeps web-2's: %v", p.Kept)
+	}
+	// web-2's replica stops serving: replacing web-1's would leave nothing.
+	k2, _, _ := newKeeper(t)
+	k2.Links, k2.Now = k.Links, k.Now
+	k2.Health = fakeHealth{func() Inputs {
+		in := threeServers()
+		served := in.Addresses
+		in.Addresses = func(r Replica) []Address {
+			if r.Server == "srv_2" {
+				return nil
+			}
+			return served(r)
+		}
+		return in
+	}()}
+	if err := k2.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := k2.checkDrainCoverage(t.Context(), web1); err == nil || !strings.Contains(err.Error(), "Bring up a healthy replica") {
+		t.Fatalf("replacing the last replica that serves: %v", err)
+	}
+}
+
+// replicaAt is web's replica on a server.
+func replicaAt(server string) Replica {
+	return Replica{Server: server, Environment: "env_a", Service: "web"}
+}
+
+// dials is what an ingress's proxy dials of a route, as its agent does: its own
+// replicas unless its list drains them, and what Remote picks of the others.
+func dials(fr *agentv1.FleetRoute, own []string, answers func(string) bool) []string {
+	r := ingress.FleetRoute{Environment: fr.GetEnvironment(), Name: fr.GetName(), Service: fr.GetService(), Port: fr.GetPort(), LocalDraining: fr.GetLocalDraining()}
+	for _, u := range fr.GetUpstreams() {
+		r.Upstreams = append(r.Upstreams, ingress.FleetUpstream{Server: u.GetServerId(), Address: u.GetAddress(), Draining: u.GetDraining()})
+	}
+	var local []string
+	if !r.LocalDraining {
+		local = own
+	}
+	health := func(a string) (bool, bool) { return answers(a), true }
+	return append(slices.Clone(local), ingress.Remote(r, "", local, health)...)
+}
+
+// The database runs beside web-1's replica, and the path between web-1 and web-2
+// breaks: web-2's replica is held for its link, and web-2's own proxy can't reach
+// web-1's over the same path. So web-2 keeps sending to its own replica, rather
+// than dial only what it can't reach (the review's H1).
+func TestAnIngressCutOffFromTheOthersKeepsItsHeldReplica(t *testing.T) {
+	in := heldInputs("srv_2")
+	in.Answers = func(ingress string, _ *Route, server string) bool { return ingress != "srv_2" || server != "srv_1" }
+	p := Compute(in)
+	r2 := p.Calls["srv_2"].GetRoutes()[0]
+	if r2.GetLocalDraining() || !p.Kept[replicaAt("srv_2")] {
+		t.Fatalf("web-2 passes over its own replica though it reaches no other: local draining %t, kept %v", r2.GetLocalDraining(), p.Kept)
+	}
+	got := dials(r2, []string{"10.112.16.5:8080"}, func(a string) bool { return a != "10.112.0.5:8080" })
+	if !slices.Contains(got, "10.112.16.5:8080") {
+		t.Fatalf("web-2's proxy dials %v, not its own replica", got)
+	}
+	// web-3 reaches web-1's, so it passes over web-2's.
+	for _, u := range upstreams(p, "srv_3") {
+		if u.GetDraining() != (u.GetServerId() == "srv_2") {
+			t.Errorf("web-3 lists %s draining %t", u.GetServerId(), u.GetDraining())
+		}
+	}
+}
+
+// A replica on the ingress itself is something else to send to only while its
+// server reports it serving (decision 3, the review's L6).
+func TestAnOwnReplicaThatDoesntServeIsNothingElse(t *testing.T) {
+	in := heldInputs("srv_2")
+	served := in.Addresses
+	in.Addresses = func(r Replica) []Address {
+		if r.Server == "srv_1" {
+			return nil
+		}
+		return served(r)
+	}
+	p := Compute(in)
+	for _, u := range upstreams(p, "srv_1") {
+		if u.GetServerId() == "srv_2" && u.GetDraining() {
+			t.Fatal("web-1, whose own replica doesn't serve, passes over web-2's")
+		}
+	}
+	if !p.Kept[replicaAt("srv_2")] {
+		t.Fatalf("kept %v", p.Kept)
+	}
+}
+
+// A replica a rollout drains stays drained where held replicas come back: the
+// drain wins over the hold (the review's L6).
+func TestADrainWinsOverAHold(t *testing.T) {
+	in := heldInputs("srv_1", "srv_2")
+	in.Draining[replicaAt("srv_2")] = true
+	p := Compute(in)
+	for _, u := range upstreams(p, "srv_3") {
+		if u.GetDraining() != (u.GetServerId() == "srv_2") {
+			t.Errorf("web-3 lists %s draining %t", u.GetServerId(), u.GetDraining())
+		}
+	}
+}
+
+// What the keeper says of a held replica an ingress keeps, as it has nothing
+// else: kept alone, not held out, so the panel says so (the review's L6).
+func TestTheKeeperSaysWhichHeldReplicasAnIngressKeeps(t *testing.T) {
+	k, agents, mesh := newKeeper(t)
+	for _, a := range agents.agents {
+		a.answers = map[string]bool{"srv_1": true, "srv_2": true}
+	}
+	// web-1 is off the private network, so it reaches its own replica alone.
+	mesh.in.Mesh["srv_1"] = Member{Address: netip.MustParseAddr("10.111.255.1")}
+	k.Links = func() []LinkFailure { return []LinkFailure{failing("srv_1", time.Hour)} }
+	k.Now = func() time.Time { return linkNow }
+	if err := k.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if h := k.LinkHolds()[replicaAt("srv_1")]; h.PassedOver || !h.KeptAlone {
+		t.Fatalf("web-1's replica, which web-1 keeps: %+v", h)
+	}
+}
+
+// A server held for admission leaves the lists after Compute counted its replica
+// as the one that answers: the lists as they finally stand still give no ingress
+// held replicas alone (the review's L1).
+func TestACutListStillKeepsAHeldReplica(t *testing.T) {
+	k, agents, _ := newKeeper(t)
+	for _, a := range agents.agents {
+		a.answers = map[string]bool{"srv_1": true, "srv_2": true}
+	}
+	k.Links = func() []LinkFailure { return []LinkFailure{failing("srv_2", time.Hour)} }
+	k.Now = func() time.Time { return linkNow }
+	// Each ingress is given its lists, and finds web-1's replica answering: until
+	// it says so, web-2's is kept.
+	for range 2 {
+		if err := k.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, u := range agents.agents["srv_3"].last().GetRoutes()[0].GetUpstreams() {
+		if u.GetDraining() != (u.GetServerId() == "srv_2") {
+			t.Fatalf("before the cut, web-3 lists %s draining %t", u.GetServerId(), u.GetDraining())
+		}
+	}
+	k.Excluded = func() map[string]bool { return map[string]bool{"srv_1": true} }
+	if err := k.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	given := agents.agents["srv_3"].last()
+	if given == nil || len(given.GetRoutes()) != 1 {
+		t.Fatalf("web-3 was given %v", given)
+	}
+	ups := given.GetRoutes()[0].GetUpstreams()
+	if len(ups) != 1 || ups[0].GetServerId() != "srv_2" || ups[0].GetDraining() {
+		t.Fatalf("web-3, with web-1 held for admission, lists %v", ups)
+	}
+	if p, _ := k.Plan(); !p.Kept[replicaAt("srv_2")] {
+		t.Fatalf("kept %v", p.Kept)
 	}
 }
