@@ -33,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/agent/signin"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -395,9 +396,8 @@ type upstream struct {
 }
 
 type loadBalancing struct {
-	// SelectionPolicy, Retries and RetryMatch are a fleet route's (ADR 0120): how a
-	// replica is picked, and one more try on another for a request that's safe to
-	// send twice.
+	// Fleet routes pick and retry replicas (ADR 0120). The visitor checks on the
+	// agent socket retry failed dials.
 	SelectionPolicy *selectionPolicy `json:"selection_policy,omitempty"`
 	Retries         int              `json:"retries,omitempty"`
 	TryDuration     string           `json:"try_duration,omitempty"`
@@ -472,16 +472,18 @@ func balancing(b *ingress.Balance) *loadBalancing {
 }
 
 type transport struct {
-	Protocol    string     `json:"protocol"`
-	Versions    []string   `json:"versions,omitempty"`
-	KeepAlive   *keepAlive `json:"keep_alive,omitempty"`
-	DialTimeout string     `json:"dial_timeout,omitempty"`
+	Protocol              string     `json:"protocol"`
+	Versions              []string   `json:"versions,omitempty"`
+	KeepAlive             *keepAlive `json:"keep_alive,omitempty"`
+	DialTimeout           string     `json:"dial_timeout,omitempty"`
+	ResponseHeaderTimeout string     `json:"response_header_timeout,omitempty"`
 }
 
 // keepAlive is how long Caddy keeps a connection to an upstream it isn't using.
 type keepAlive struct {
 	Enabled         *bool  `json:"enabled,omitempty"`
 	IdleConnTimeout string `json:"idle_timeout,omitempty"`
+	MaxIdlePerHost  int    `json:"max_idle_conns_per_host,omitempty"`
 }
 
 // upstreamIdle is how long Caddy keeps a connection to an upstream with no request
@@ -813,6 +815,10 @@ type route struct {
 // routeJSON is a route as Dockwell writes it. A path covers itself and what is
 // under it, and nothing that only starts the same: /api isn't /apis.
 func routeJSON(r ingress.Route) route {
+	return routeWithAgentRetries(r, true)
+}
+
+func routeWithAgentRetries(r ingress.Route, retry bool) route {
 	m := matcher{Host: []string{r.Domain}}
 	if r.Path != "" {
 		m.Path = []string{r.Path, r.Path + "/*"}
@@ -860,16 +866,16 @@ func routeJSON(r ingress.Route) route {
 		handle = append(handle, beliefOf(r.TrustedProxies, r.EdgeProxies))
 	}
 	if r.RateLimit != nil && r.RateLimit.Dial != "" && r.RateLimit.RequestsPerMinute > 0 {
-		handle = append(handle, rateLimitAsk(r))
+		handle = append(handle, rateLimitAsk(r, retry))
 	}
 	if len(r.Allow) > 0 {
 		handle = append(handle, gateOf(r))
 	}
 	switch {
 	case r.SignIn != "" && len(r.Users) > 0:
-		handle = append(handle, unclaimed(), passwordOrSignIn(r))
+		handle = append(handle, unclaimed(), passwordOrSignIn(r, retry))
 	case r.SignIn != "":
-		handle = append(handle, unclaimed(), signInAsk(r))
+		handle = append(handle, unclaimed(), signInGate(r, retry))
 	case len(r.Users) > 0:
 		handle = append(handle, nameCheckOf(r), signInOf(r))
 	}
@@ -894,7 +900,7 @@ func routeJSON(r ingress.Route) route {
 		// that came with its key (ADR 0105).
 		first := heldHandler()
 		if r.Setup != "" {
-			first = setupAsk(r)
+			first = setupAsk(r, retry)
 		}
 		handle = append([]handler{first}, handle...)
 	}
@@ -1060,6 +1066,31 @@ func signInCookiesOut() map[string][]replacement {
 // signInClientHeader tells the agent who the visitor is, as signin.ClientHeader.
 const signInClientHeader = "X-Dockwell-Client"
 
+// waitForAgent retries a failed Unix socket dial during a restart. An empty
+// method matcher rules out retrying an HTTP exchange that may have reached
+// the agent. In particular, a rate check may already have spent a token.
+func waitForAgent() *loadBalancing {
+	return &loadBalancing{
+		TryDuration: "10s",
+		TryInterval: "100ms",
+		RetryMatch:  []methodMatch{{Method: []string{}}},
+	}
+}
+
+func agentTransport() *transport {
+	// The agent closes idle sockets after one second, including old pools.
+	return &transport{Protocol: "http", DialTimeout: "250ms", KeepAlive: &keepAlive{
+		IdleConnTimeout: "750ms",
+		MaxIdlePerHost:  2,
+	}}
+}
+
+func agentCheckTransport() *transport {
+	t := agentTransport()
+	t.ResponseHeaderTimeout = "2s"
+	return t
+}
+
 // signInCookiesSet takes out what an app's answer sets of Dockwell's sign-in
 // cookies, by their prefix in any case, leaving an empty line a browser ignores.
 func signInCookiesSet() map[string][]replacement {
@@ -1107,13 +1138,44 @@ func signInAsk(r ingress.Route) handler {
 	}
 }
 
+// signInGate gives requests presenting this route's session cookie a chance to
+// wait for a restart. Starting a sign-in without that cookie, the callback and
+// signing out use the ordinary proxy. The agent still validates the cookie.
+func signInGate(r ingress.Route, retry bool) handler {
+	interactive := signInAsk(r)
+	if !retry {
+		return interactive
+	}
+	// Keep the old wire format when reading legacy configuration. Only the
+	// retrying check may carry the check-only header from Caddy.
+	interactive.Headers.Request.Delete = []string{signin.SessionCheckHeader}
+	interactive.Transport = agentTransport()
+	session := signInAsk(r)
+	session.Headers.Request.Set[signin.SessionCheckHeader] = []string{"1"}
+	session.LoadBalancing = waitForAgent()
+	session.Transport = agentCheckTransport()
+	session.HandleResponse = append(session.HandleResponse, responseHandler{
+		Match:  &responseMatch{StatusCode: []int{http.StatusUnauthorized}},
+		Routes: []beliefRoute{{Handle: []map[string]any{asMap(interactive)}}},
+	})
+	name, _ := signin.Names(r.ID)
+	check := matcher{
+		HeaderRegexp: map[string]pattern{"Cookie": {Pattern: `(?:^|;)\s*` + regexp.QuoteMeta(name) + `=`}},
+		Not:          []matcher{{Path: []string{strings.TrimSuffix(r.Path, "/") + signin.Prefix + "*"}}},
+	}
+	return handler{Handler: "subroute", Routes: []beliefRoute{
+		{Match: []matcher{check}, Handle: []map[string]any{asMap(session)}},
+		{Match: []matcher{{Not: []matcher{check}}}, Handle: []map[string]any{asMap(interactive)}},
+	}}
+}
+
 // passwordOrSignIn is a route with users and sign-in: a request that carries Basic
 // credentials is checked against its users, and any other goes to sign in, so a
 // script uses a password and people sign in.
-func passwordOrSignIn(r ingress.Route) handler {
+func passwordOrSignIn(r ingress.Route, retry bool) handler {
 	return handler{Handler: "subroute", Routes: []beliefRoute{
 		{Match: []matcher{basicCredentials}, Handle: []map[string]any{asMap(nameCheckOf(r)), asMap(signInOf(r))}},
-		{Match: []matcher{{Not: []matcher{basicCredentials}}}, Handle: []map[string]any{asMap(signInAsk(r))}},
+		{Match: []matcher{{Not: []matcher{basicCredentials}}}, Handle: []map[string]any{asMap(signInGate(r, retry))}},
 	}}
 }
 
@@ -1150,10 +1212,13 @@ func readPasswordOrSignIn(h handler) (users []ingress.User, dial string, ok bool
 
 // signInDial is where signInAsk's step asks, or "" for another step.
 func signInDial(h handler) string {
-	if h.Handler != "reverse_proxy" || h.Rewrite == nil || len(h.Upstreams) != 1 {
-		return ""
+	if h.Handler == "subroute" && len(h.Routes) == 2 && len(h.Routes[0].Handle) == 1 {
+		h, _ = asHandler(h.Routes[0].Handle[0])
 	}
-	return h.Upstreams[0].Dial
+	if h.Handler == "reverse_proxy" && h.Rewrite != nil && strings.HasPrefix(h.Rewrite.URI, "/route/") && len(h.Upstreams) == 1 {
+		return h.Upstreams[0].Dial
+	}
+	return ""
 }
 
 // guarded is what a route sends on and back. With users, it sends on what it would,
@@ -1198,8 +1263,8 @@ func pausedHandler() handler {
 // as forward_auth does: a 2xx answer goes on to the rest of the route, its own access
 // included, and any other goes back to the visitor as it is, the link's page and
 // cookie or "isn't open yet". An agent that doesn't answer is 502, never the app.
-func setupAsk(r ingress.Route) handler {
-	return handler{
+func setupAsk(r ingress.Route, pooled bool) handler {
+	ask := handler{
 		Handler:   "reverse_proxy",
 		Upstreams: []upstream{{Dial: r.Setup}},
 		Rewrite:   &rewrite{Method: http.MethodGet, URI: setupURI(r.ID)},
@@ -1211,6 +1276,10 @@ func setupAsk(r ingress.Route) handler {
 			{Handle: []map[string]any{{"handler": "vars"}}},
 		}}},
 	}
+	if pooled {
+		ask.Transport = agentTransport()
+	}
+	return ask
 }
 
 // setupURI is what a held route's step asks its agent, which names the route.
@@ -2146,9 +2215,18 @@ func beliefAndReachAreOurs(raw json.RawMessage, r route, read ingress.Route) boo
 			return false
 		}
 	}
-	for i := range len(want.Handle) - 1 {
-		step, err := json.Marshal(want.Handle[i])
-		if err != nil || !sameJSON(step, have.Handle[i]) {
+	if stepsMatch(want.Handle, have.Handle) {
+		return true
+	}
+	// Configs written before Caddy waited for the agent still read as managed.
+	return (read.SignIn != "" || read.RateLimit != nil) &&
+		stepsMatch(routeWithAgentRetries(read, false).Handle, have.Handle)
+}
+
+func stepsMatch(want []handler, have []json.RawMessage) bool {
+	for i := range len(want) - 1 {
+		step, err := json.Marshal(want[i])
+		if err != nil || !sameJSON(step, have[i]) {
 			return false
 		}
 	}

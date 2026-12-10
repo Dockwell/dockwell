@@ -638,6 +638,27 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 	defer local.Close()
 	go resume()
 	var wg sync.WaitGroup
+	reportSignInScan := func(server string, err error) {
+		if err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "can't check the server's sign-in policies yet",
+				slog.String("server", server), slog.String("error", err.Error()))
+		}
+	}
+	agents.OnConnect(func(server string) { reportSignInScan(server, engine.RestoreRouteSignIns(ctx, server)) })
+	wg.Go(func() {
+		tick := time.NewTicker(revision.SignInRepairEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				for _, server := range agents.Connected() {
+					reportSignInScan(server, engine.RetryRouteSignIns(ctx, server))
+				}
+			}
+		}
+	})
 	var controlErr, agentErr, localErr error
 	wg.Go(func() {
 		controlErr = srv.Run(ctx, ls)

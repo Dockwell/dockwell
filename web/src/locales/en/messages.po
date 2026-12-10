@@ -2475,6 +2475,12 @@ msgstr "Restart {name}"
 msgid "Restart {unit} on {on}"
 msgstr "Restart {unit} on {on}"
 
+msgid "Restore sign-in for {name} after the agent restarted"
+msgstr "Restore sign-in for {name} after the agent restarted"
+
+msgid "Restore sign-in for {name} on {server}"
+msgstr "Restore sign-in for {name} on {server}"
+
 msgid "Restore the catalog source for {name}"
 msgstr "Restore the catalog source for {name}"
 
@@ -17261,6 +17267,9 @@ msgstr "Docker's socket at {path}, which gives control of Docker on the server, 
 msgid "Dockwell can't read where {cantTell} really lands, so it can't say two containers wouldn't write to one place, and the old one stops first"
 msgstr "Dockwell can't read where {cantTell} really lands, so it can't say two containers wouldn't write to one place, and the old one stops first"
 
+msgid "Dockwell restores the route's approved sign-in policy"
+msgstr "Dockwell restores the route's approved sign-in policy"
+
 msgid "Frees {ports}"
 msgstr "Frees {ports}"
 
@@ -17438,6 +17447,9 @@ msgstr "Replacing"
 msgid "Restarts the proxy on {server}"
 msgstr "Restarts the proxy on {server}"
 
+msgid "Restores sign-in on {server}"
+msgstr "Restores sign-in on {server}"
+
 msgid "Roll back"
 msgstr "Roll back"
 
@@ -17482,6 +17494,9 @@ msgstr "The API"
 
 msgid "The CLI"
 msgstr "The CLI"
+
+msgid "The ingress lost the route's sign-in check"
+msgstr "The ingress lost the route's sign-in check"
 
 msgid "The old container stops first"
 msgstr "The old container stops first"

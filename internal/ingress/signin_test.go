@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // askingProxy is the fake proxy, able to ask an agent who signed in.
@@ -74,10 +75,11 @@ func (k *keptSignIns) Put(id, domain, path string, s *resourcev1.RouteSignIn) er
 	return nil
 }
 
-func (k *keptSignIns) Drop(id string) {
+func (k *keptSignIns) Drop(id string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	delete(k.kept, id)
+	return nil
 }
 
 func (k *keptSignIns) Get(id string) *resourcev1.RouteSignIn {
@@ -96,6 +98,55 @@ func signingIn() *resourcev1.Route {
 		Filled: &resourcev1.RouteSignInProvider{Issuer: "https://auth.example.com/", ClientId: "dockwell", ClientSecret: "s3cret", Revision: 3},
 	}}
 	return r
+}
+
+func TestRestoreSignInOnlyChangesTheMissingVerifier(t *testing.T) {
+	s := newSetup(t)
+	kept := &keptSignIns{}
+	s.Proxy, s.SignIns = askingProxy{s.proxy}, kept
+	spec, ref := signingIn(), routeRef("admin")
+	spec.RateLimit = &resourcev1.RouteRateLimit{RequestsPerMinute: 10}
+	s.apply(t, ref.Name, spec)
+	if err := kept.Drop(RouteID(ref)); err != nil {
+		t.Fatal(err)
+	}
+	s.proxy.log = nil
+	effect := &resource.IngressEffect{Change: resource.IngressRestoresSignIn}
+	for _, drift := range []struct {
+		name string
+		edit func(*Route)
+	}{
+		{"rate limit", func(r *Route) { r.RateLimit = &RateLimit{RequestsPerMinute: 5, Dial: askAt} }},
+		{"hand edit", func(r *Route) { r.Edited = true }},
+		{"sign-in socket", func(r *Route) { r.SignIn = "unix//run/elsewhere/signin.sock" }},
+		{"rate-limit socket", func(r *Route) {
+			r.RateLimit = &RateLimit{RequestsPerMinute: 10, Dial: "unix//run/elsewhere/signin.sock"}
+		}},
+	} {
+		t.Run(drift.name, func(t *testing.T) {
+			r := &s.proxy.routes[0]
+			original := *r
+			drift.edit(r)
+			defer func() { *r = original }()
+			if err := s.Apply(t.Context(), ref, spec, effect); err == nil {
+				t.Fatal("restored the verifier on a route with other drift")
+			}
+			if got := kept.Get(RouteID(ref)); got != nil {
+				t.Fatal("installed a verifier on a route with other drift")
+			}
+		})
+	}
+	for range 2 {
+		if err := s.Apply(t.Context(), ref, spec, effect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := kept.Get(RouteID(ref)); !proto.Equal(got, spec.GetAccess().GetSignIn()) {
+		t.Fatal("the approved verifier was not restored")
+	}
+	if len(s.proxy.log) != 0 {
+		t.Fatalf("restoring the verifier changed the proxy: %v", s.proxy.log)
+	}
 }
 
 // A route that signs people in has the proxy ask the agent, and the agent keeps who

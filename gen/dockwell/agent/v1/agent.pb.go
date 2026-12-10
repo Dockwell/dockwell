@@ -2424,6 +2424,9 @@ type Hello struct {
 	// Caddy's forward_auth asks it before each request (ADR 0087). The control plane
 	// plans no route with sign_in on an agent that doesn't say so.
 	SignsIn bool `protobuf:"varint,111,opt,name=signs_in,json=signsIn,proto3" json:"signs_in,omitempty"`
+	// True when the agent can restore a route's lost sign-in verifier without
+	// changing its proxy configuration.
+	RestoresRouteSignIn bool `protobuf:"varint,112,opt,name=restores_route_sign_in,json=restoresRouteSignIn,proto3" json:"restores_route_sign_in,omitempty"`
 	// True when the agent reads what 1Panel keeps on the server (ReadOnePanelCall).
 	// The importer takes 180 to 189 in agent messages.
 	ReadsOnepanel bool `protobuf:"varint,180,opt,name=reads_onepanel,json=readsOnepanel,proto3" json:"reads_onepanel,omitempty"`
@@ -2893,6 +2896,13 @@ func (x *Hello) GetKeepsRoutesPrivate() bool {
 func (x *Hello) GetSignsIn() bool {
 	if x != nil {
 		return x.SignsIn
+	}
+	return false
+}
+
+func (x *Hello) GetRestoresRouteSignIn() bool {
+	if x != nil {
+		return x.RestoresRouteSignIn
 	}
 	return false
 }
@@ -28622,7 +28632,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\xf3\x1e\n" +
+	"\bDraining\"\xa8\x1f\n" +
 	"\x05Hello\x12\x1e\n" +
 	"\n" +
 	"port_paths\x18\xa8\x05 \x01(\bR\tportPaths\x12@\n" +
@@ -28659,7 +28669,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x10database_console\x18\xd6\x03 \x01(\bR\x0fdatabaseConsole\x12*\n" +
 	"\x10database_imports\x18\xd8\x03 \x01(\bR\x0fdatabaseImports\x120\n" +
 	"\x14keeps_routes_private\x18n \x01(\bR\x12keepsRoutesPrivate\x12\x19\n" +
-	"\bsigns_in\x18o \x01(\bR\asignsIn\x12&\n" +
+	"\bsigns_in\x18o \x01(\bR\asignsIn\x123\n" +
+	"\x16restores_route_sign_in\x18p \x01(\bR\x13restoresRouteSignIn\x12&\n" +
 	"\x0ereads_onepanel\x18\xb4\x01 \x01(\bR\rreadsOnepanel\x12#\n" +
 	"\rmanages_files\x18x \x01(\bR\fmanagesFiles\x12'\n" +
 	"\x0ftransfers_files\x18y \x01(\bR\x0etransfersFiles\x12,\n" +

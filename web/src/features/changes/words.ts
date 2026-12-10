@@ -601,6 +601,13 @@ export function useChangeWords(): ChangeWords {
               more: t`No route on ${server} takes a certificate after this, so ${proxy} frees ports ${ports}. Its routes that take none go on answering`,
             });
             break;
+          case IngressChange.RESTORES_SIGN_IN:
+            out.push({
+              title: t`Restores sign-in on ${server}`,
+              detail: t`The ingress lost the route's sign-in check`,
+              more: t`Dockwell restores the route's approved sign-in policy`,
+            });
+            break;
         }
         return out;
       },

@@ -480,6 +480,33 @@ func (d *Driver) Observe(ctx context.Context, ref resource.Ref) (proto.Message, 
 	return r, nil
 }
 
+// ObserveBatch reads a set of routes from the same ingress snapshot.
+func (d *Driver) ObserveBatch(ctx context.Context, refs []resource.Ref) ([]proto.Message, error) {
+	out := make([]proto.Message, len(refs))
+	if batch, ok := d.Ingress.(interface {
+		ObserveRoutes(context.Context, []resource.Ref) ([]*resourcev1.Route, error)
+	}); ok {
+		routes, err := batch.ObserveRoutes(ctx, refs)
+		if err != nil {
+			return nil, err
+		}
+		for i, route := range routes {
+			if route != nil {
+				out[i] = route
+			}
+		}
+		return out, nil
+	}
+	for i, ref := range refs {
+		var err error
+		out[i], err = d.Observe(ctx, ref)
+		if err != nil {
+			return nil, fmt.Errorf("can't read %s: %w", ref, err)
+		}
+	}
+	return out, nil
+}
+
 // Plan is what a route's step is, from the specs alone, as the control plane
 // plans an offline server. A route changes in place, with nothing stopped,
 // whatever about it changes. It says when a route starts serving plain HTTP,

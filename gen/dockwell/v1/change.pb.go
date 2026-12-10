@@ -1702,6 +1702,8 @@ const (
 	// It keeps running and frees ports, as the last route that needs a certificate
 	// goes, or stops needing one. Its routes that take none go on answering.
 	IngressChange_INGRESS_CHANGE_FREES_PORTS IngressChange = 5
+	// Restores a route's applied sign-in policy after its agent restarted.
+	IngressChange_INGRESS_CHANGE_RESTORES_SIGN_IN IngressChange = 6
 )
 
 // Enum value maps for IngressChange.
@@ -1713,14 +1715,16 @@ var (
 		3: "INGRESS_CHANGE_RESTARTS",
 		4: "INGRESS_CHANGE_TAKES_PORTS",
 		5: "INGRESS_CHANGE_FREES_PORTS",
+		6: "INGRESS_CHANGE_RESTORES_SIGN_IN",
 	}
 	IngressChange_value = map[string]int32{
-		"INGRESS_CHANGE_UNSPECIFIED": 0,
-		"INGRESS_CHANGE_STARTS":      1,
-		"INGRESS_CHANGE_STOPS":       2,
-		"INGRESS_CHANGE_RESTARTS":    3,
-		"INGRESS_CHANGE_TAKES_PORTS": 4,
-		"INGRESS_CHANGE_FREES_PORTS": 5,
+		"INGRESS_CHANGE_UNSPECIFIED":      0,
+		"INGRESS_CHANGE_STARTS":           1,
+		"INGRESS_CHANGE_STOPS":            2,
+		"INGRESS_CHANGE_RESTARTS":         3,
+		"INGRESS_CHANGE_TAKES_PORTS":      4,
+		"INGRESS_CHANGE_FREES_PORTS":      5,
+		"INGRESS_CHANGE_RESTORES_SIGN_IN": 6,
 	}
 )
 
@@ -18934,14 +18938,15 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x17ROUTE_REACH_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17ROUTE_REACH_THIS_SERVER\x10\x01\x12\x17\n" +
 	"\x13ROUTE_REACH_PROXIES\x10\x02\x12\x16\n" +
-	"\x12ROUTE_REACH_ANYONE\x10\x03*\xc1\x01\n" +
+	"\x12ROUTE_REACH_ANYONE\x10\x03*\xe6\x01\n" +
 	"\rIngressChange\x12\x1e\n" +
 	"\x1aINGRESS_CHANGE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15INGRESS_CHANGE_STARTS\x10\x01\x12\x18\n" +
 	"\x14INGRESS_CHANGE_STOPS\x10\x02\x12\x1b\n" +
 	"\x17INGRESS_CHANGE_RESTARTS\x10\x03\x12\x1e\n" +
 	"\x1aINGRESS_CHANGE_TAKES_PORTS\x10\x04\x12\x1e\n" +
-	"\x1aINGRESS_CHANGE_FREES_PORTS\x10\x05*\xc0\x01\n" +
+	"\x1aINGRESS_CHANGE_FREES_PORTS\x10\x05\x12#\n" +
+	"\x1fINGRESS_CHANGE_RESTORES_SIGN_IN\x10\x06*\xc0\x01\n" +
 	"\x10DomainCheckState\x12\"\n" +
 	"\x1eDOMAIN_CHECK_STATE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDOMAIN_CHECK_STATE_POINTS_HERE\x10\x01\x12 \n" +

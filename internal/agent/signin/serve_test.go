@@ -81,6 +81,40 @@ func TestServeAnswersOnAConnectionKept(t *testing.T) {
 	}
 }
 
+func TestServeClosesAnIdleConnectionAfterOneSecond(t *testing.T) {
+	server, client := net.Pipe()
+	defer client.Close()
+	go serveConn(server, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), 10*time.Second, slog.New(slog.DiscardHandler))
+	if err := client.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://agent/route/private", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := req.Write(client); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(client)
+	response, err := http.ReadResponse(r, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("the check got %d", response.StatusCode)
+	}
+	idleSince := time.Now()
+	if _, err := r.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("the idle connection returned %v, want EOF", err)
+	}
+	if idle := time.Since(idleSince); idle < 750*time.Millisecond || idle > 2*time.Second {
+		t.Errorf("the agent closed the idle connection after %s, want about one second", idle)
+	}
+}
+
 // A handler that panics is logged, and its connection closed with no answer, so the
 // proxy answers 502 and the agent goes on answering; headers past net/http's bound
 // end the connection; and closing the listener closes the connections it kept

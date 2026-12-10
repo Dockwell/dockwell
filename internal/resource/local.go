@@ -930,6 +930,11 @@ func (l Local) Apply(ctx context.Context, step Step, desired proto.Message) erro
 	if len(step.DockerDaemon.GetFileChanges()) > 0 {
 		return d.Verify(ctx, step.Ref, desired)
 	}
+	if step.Ref.Kind == "route" && step.Ingress != nil && step.Ingress.Change == IngressRestoresSignIn {
+		// The ingress verifies the installed route under its lock before
+		// writing its verifier.
+		return nil
+	}
 	actual, err := Observe(ctx, d, step.Ref)
 	if err != nil {
 		return Plainly(fmt.Sprintf("%s changed, but Dockwell can't read it back: %s. Check it on this server, then try again.", step.Ref.Name, clause(err)),
@@ -1007,6 +1012,21 @@ func Besides(err error) string {
 
 // Observe reads each resource from its driver.
 func (l Local) Observe(ctx context.Context, refs []Ref) ([]proto.Message, error) {
+	if len(refs) > 1 && !slices.ContainsFunc(refs[1:], func(ref Ref) bool { return ref.Kind != refs[0].Kind }) {
+		d, err := l.Drivers.Driver(refs[0].Kind)
+		if err != nil {
+			return nil, err
+		}
+		if batch, ok := d.(interface {
+			ObserveBatch(context.Context, []Ref) ([]proto.Message, error)
+		}); ok {
+			out, err := batch.ObserveBatch(ctx, refs)
+			for i, actual := range out {
+				out[i] = normalizeObserved(d, actual)
+			}
+			return out, err
+		}
+	}
 	out := make([]proto.Message, len(refs))
 	for i, ref := range refs {
 		d, err := l.Drivers.Driver(ref.Kind)
@@ -1046,14 +1066,21 @@ func Observe(ctx context.Context, d Driver, ref Ref) (proto.Message, error) {
 	if err != nil || actual == nil {
 		return nil, err
 	}
+	return normalizeObserved(d, actual), nil
+}
+
+func normalizeObserved(d Driver, actual proto.Message) proto.Message {
+	if actual == nil {
+		return nil
+	}
 	normal := proto.Clone(actual)
 	if d.Validate(normal) == nil {
-		return normal, nil
+		return normal
 	}
 	if n, ok := d.(Normalizer); ok {
 		n.Normalize(actual)
 	}
-	return actual, nil
+	return actual
 }
 
 // pathsBack hears of server paths that answer again.

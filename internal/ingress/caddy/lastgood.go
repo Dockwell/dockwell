@@ -274,7 +274,7 @@ func (c *Caddy) Recover(ctx context.Context) (recovered bool, err error) {
 		return true, nil
 	}
 	if !damaged(b) {
-		return false, nil
+		return false, c.refreshAgentChecks(ctx, running)
 	}
 	// It may have been caught between Caddy's truncating and its writing.
 	select {
@@ -300,6 +300,11 @@ func (c *Caddy) Recover(ctx context.Context) (recovered bool, err error) {
 // none, so this is a Caddy that started from that rather than from what it last ran,
 // or a config loaded by hand.
 func startedBare(config []byte) bool {
+	servers, err := serversInConfig(config)
+	return err == nil && bareServers(servers)
+}
+
+func serversInConfig(config []byte) (map[string]json.RawMessage, error) {
 	var top struct {
 		Apps struct {
 			HTTP struct {
@@ -307,10 +312,10 @@ func startedBare(config []byte) bool {
 			} `json:"http"`
 		} `json:"apps"`
 	}
-	if json.Unmarshal(config, &top) != nil {
-		return false
+	if err := json.Unmarshal(config, &top); err != nil {
+		return nil, err
 	}
-	return bareServers(top.Apps.HTTP.Servers)
+	return top.Apps.HTTP.Servers, nil
 }
 
 // loadCopyFirst is for a change about to go in. On a Caddy running none of what the
