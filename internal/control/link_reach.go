@@ -50,6 +50,8 @@ func unreachedLinks(m *meshcontrol.Manager, hub *fleet.Hub, ingress *fleetIngres
 				case !held:
 				case h.PassedOver:
 					u.PassedOver = true
+				case h.KeptAlone:
+					u.KeptAlone = true
 				default:
 					u.KeptServing = true
 				}

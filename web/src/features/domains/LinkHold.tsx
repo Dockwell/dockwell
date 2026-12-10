@@ -41,8 +41,9 @@ export function LinkHoldReason({ hold, server }: { hold: TrafficLinkHold; server
 /** A held replica's state, in a line: held out, or kept as every replica fails (ADR 0134). */
 export function LinkHoldState({ hold }: { hold: TrafficLinkHold }): ReactNode {
   const { database } = hold;
-  return hold.passedOver ? (
-    <Trans>Held out · can't reach {database}</Trans>
+  if (hold.passedOver) return <Trans>Held out · can't reach {database}</Trans>;
+  return hold.keptAlone ? (
+    <Trans>Kept · an ingress reaches no other replica</Trans>
   ) : (
     <Trans>Kept · no replica reaches {database}</Trans>
   );

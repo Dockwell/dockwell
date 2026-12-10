@@ -120,6 +120,11 @@ func TestAnIngressWithNothingElseKeepsAHeldReplica(t *testing.T) {
 	if !p.Kept[self] {
 		t.Errorf("the plan doesn't say web-1 keeps its replica: %v", p.Kept)
 	}
+	// The keeper says why: web-1 has nothing else, though web-2's link answers.
+	holds := keptHolds(map[Replica]LinkHold{self: {PassedOver: true}}, p.Kept)
+	if h := holds[self]; h.PassedOver || !h.KeptAlone {
+		t.Errorf("kept alone: %+v", h)
+	}
 	// web-3 reaches web-2's alone now, which answers.
 	if got := addresses(upstreams(p, "srv_3")); len(got) != 1 || got[0] != "10.112.16.5:8080" {
 		t.Errorf("web-3 is given %v", got)

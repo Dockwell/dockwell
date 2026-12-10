@@ -455,7 +455,7 @@ export function InstallSheet({
   // The needs met new beside an app placed on several servers, whose database runs on one of them (ADR 0134).
   const spreadNeeds =
     fleet && chosenServers.length > 1
-      ? needs.filter((need) => !isConnected(need) && pickOf(need.name) !== undefined && !pickOf(need.name)?.service)
+      ? needs.filter((need) => !isConnected(need) && /^new(:|$)/.test(pickOf(need.name)?.choice ?? ""))
       : [];
   const needServersAsked = Object.fromEntries(
     spreadNeeds.flatMap((need) => {

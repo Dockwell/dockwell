@@ -5459,7 +5459,10 @@ type TrafficLinkHold struct {
 	Since *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=since,proto3" json:"since,omitempty"`
 	// Ingress sends it no new request, as another replica reaches its database.
 	// False keeps it, as every replica fails, or an ingress has nothing else.
-	PassedOver    bool `protobuf:"varint,9,opt,name=passed_over,json=passedOver,proto3" json:"passed_over,omitempty"`
+	PassedOver bool `protobuf:"varint,9,opt,name=passed_over,json=passedOver,proto3" json:"passed_over,omitempty"`
+	// An ingress keeps sending to it as it reaches no other replica, though other
+	// replicas reach the database. False with passed_over false: every replica fails.
+	KeptAlone     bool `protobuf:"varint,10,opt,name=kept_alone,json=keptAlone,proto3" json:"kept_alone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5553,6 +5556,13 @@ func (x *TrafficLinkHold) GetSince() *timestamppb.Timestamp {
 func (x *TrafficLinkHold) GetPassedOver() bool {
 	if x != nil {
 		return x.PassedOver
+	}
+	return false
+}
+
+func (x *TrafficLinkHold) GetKeptAlone() bool {
+	if x != nil {
+		return x.KeptAlone
 	}
 	return false
 }
@@ -6535,7 +6545,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x0erange_conflict\x18\f \x01(\v2\x1f.dockwell.v1.FleetRangeConflictR\rrangeConflict\x12K\n" +
 	"\x10replica_networks\x18\r \x03(\v2 .dockwell.v1.FleetReplicaNetworkR\x0freplicaNetworks\x12%\n" +
 	"\x0eenvironment_id\x18\x0e \x01(\tR\renvironmentId\x12:\n" +
-	"\tlink_hold\x18\xa9\x05 \x01(\v2\x1c.dockwell.v1.TrafficLinkHoldR\blinkHold\"\xe8\x02\n" +
+	"\tlink_hold\x18\xa9\x05 \x01(\v2\x1c.dockwell.v1.TrafficLinkHoldR\blinkHold\"\x87\x03\n" +
 	"\x0fTrafficLinkHold\x12\x12\n" +
 	"\x04link\x18\x01 \x01(\tR\x04link\x12\x1a\n" +
 	"\bdatabase\x18\x02 \x01(\tR\bdatabase\x12\x1f\n" +
@@ -6547,7 +6557,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\fproblem_port\x18\a \x01(\rR\vproblemPort\x120\n" +
 	"\x05since\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x1f\n" +
 	"\vpassed_over\x18\t \x01(\bR\n" +
-	"passedOver\"A\n" +
+	"passedOver\x12\x1d\n" +
+	"\n" +
+	"kept_alone\x18\n" +
+	" \x01(\bR\tkeptAlone\"A\n" +
 	"\x13FleetReplicaNetwork\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06driver\x18\x02 \x01(\tR\x06driver\"\xc4\x01\n" +

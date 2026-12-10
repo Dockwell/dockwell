@@ -44428,6 +44428,11 @@ components:
                     description: |-
                         Ingress sends it no new request, as another replica reaches its database.
                          False keeps it, as every replica fails, or an ingress has nothing else.
+                keptAlone:
+                    type: boolean
+                    description: |-
+                        An ingress keeps sending to it as it reaches no other replica, though other
+                         replicas reach the database. False with passed_over false: every replica fails.
             description: |-
                 TrafficLinkHold is why fleet ingress holds a replica for its link to a database
                  on another server (ADR 0134).

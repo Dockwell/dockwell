@@ -22578,6 +22578,9 @@ msgstr "Held out · can't reach {database}"
 msgid "It can't reach {database}"
 msgstr "It can't reach {database}"
 
+msgid "Kept · an ingress reaches no other replica"
+msgstr "Kept · an ingress reaches no other replica"
+
 msgid "Kept · no replica reaches {database}"
 msgstr "Kept · no replica reaches {database}"
 

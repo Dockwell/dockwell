@@ -68,6 +68,9 @@ What's missing: a link whose two ends run on different servers, a way through th
 - **An app on several servers gets the same values everywhere,** the name and the port. Each server it runs on gets its path, and that server's agent keeps its own readers.
   - `depends_on` on the database holds only where both run on one server. Elsewhere the change's order, with the database's steps first, and the check as it applies (below) stand in for it.
   - A need met new beside an app placed on several servers makes its database on one of them, the one the scheduler ranks first, and says why: "shared-db runs on web-1: most free memory". The row's Advanced picks another.
+    - **Built in slice 4.** The install runs the database, the volumes only it mounts and its users on that server, and the app's other services on every server it names. The scheduler ranks the app's servers as it ranks a new replica: most free memory, then CPU, then fewest services (`Engine.FirstOf`). The note says which, with the server's free memory and CPU, or that no load is known yet, or that it was picked (`catalog_need_server`). The install sheet's Advanced has "Where database runs", the server with the most free memory first, then each of the app's servers (`InstallCatalogEntryRequest.need_servers`).
+    - Every reader on another server takes the database's private name in the same plan, as a scale that parts a link does (`withLinksApart`). A new database is in the app's own environment, so the environment's own network carries it and no port path opens.
+    - A database the change makes has no address to pin yet. For the engines whose readers are checked within an environment (slice 2), the plan leaves it unpinned, and the control plane checks its readers at the address its server reports once it serves (`linkpaths.Link.Observed`). A later change that parts a link pins it, as before. PostgreSQL within one environment keeps slice 1's behavior: its readers on other servers reach it by the private name, unchecked.
 
 ### Checked before the plan
 
@@ -136,6 +139,10 @@ The picker and the plan check each server the app runs on, or will, against the 
 - **The control plane is away.** Both agents keep the path, the readers, the name and the pinned address, and the checks go on. Nothing in the link needs the control plane.
 - **What Dockwell doesn't do on its own:** start another database, promote a replica, point the app elsewhere, restart it, or drop its user. Promoting a replica stays a person's choice, with a passkey (ADR 0119). The app's page offers it where the database has one, beside Use another database.
 - **What it does on its own: route around.** Where an app runs on several servers and its link fails from some of them, fleet ingress passes over the replicas there while another replica's link answers, and lists them again once theirs answers. It never passes over all of them, as with any failing replica. This amends ADR 0120.
+  - **Built in slice 4, in ADR 0120's own rule.** A replica held for its link is marked draining in every ingress's list, as a drain marks it, but with no fence and no wait (`fleetingress.HoldsFor`, `Inputs.LinkHeld`). So every agent that balances fleet routes follows it, an older one included, and no agent protocol changes. Where an ingress would be left with nothing else to send to, the replicas held for their link come back first, before any that drains, and the plan says it keeps them (`Plan.Kept`). A replica on an ingress itself counts as something else to send to only while its server reports it serving.
+  - **When.** A link counts once its check has failed for as long as the built-in alert waits, 2 minutes from when the reader's agent says it began (`alert.DatabaseUnreachableFor`), so the alert and ingress act together. A person's edit of that rule's duration changes the alert alone. The replica is listed again on the first check that passes, at most a minute after its link is back.
+  - **What counts.** Only what the reader's check measured: the database not answering, no working path, refused, timed out, or its address taken. An agent too old to keep the path, or a link Dockwell can't read, says nothing of the link, so neither holds a replica. A database that isn't running, or refuses its port, fails its readers beside it too, which reach it on the link network with no check of their own. Then every replica fails, and ingress keeps them all rather than send every request to the one beside a database that doesn't serve.
+  - **Said.** The app's page and the traffic path show the replica "Held out · can't reach shared-db", with the problem in this record's words and its action, "Kept · no replica reaches shared-db" where all of them fail, or "Kept · an ingress reaches no other replica" where one ingress has nothing else (`TrafficReplica.link_hold`). The alert adds "Fleet ingress sends blog's requests to its other replicas until this one reaches shared-db again", or, where all fail, "No replica of blog reaches shared-db, so fleet ingress keeps sending requests to all of them". A rollout that keeps the app up refuses to drain the last replica that reaches the database while the others are held, and names the link to fix.
 
 ### Moves, backups, deletes and undo
 
@@ -201,7 +208,7 @@ ADR 0134. No migration: links and pins are revisions, and paths and reach follow
 - **Slice 2:** `Hello.same_environment_port_checks` 681, `CatalogNeedOption.database_ports` 681, `CatalogDatabaseBlock` 25 and 26 for MongoDB topology and SRV, and 27 for an unmanaged endpoint, `LinkReach.engine` 681, `LinkReach.ports` 682, `LinkReach.problem_port` 683, and `ServerMeshPortPath.engine` 681. No migration.
 - **Slice 3** adds `Hello.cache_session_revocation` 682 and `CatalogDatabaseBlock` 28 to 30 for cache topology, a required key prefix, and an agent that can't end cache sessions. No migration.
 - **Cache volume moves (#1138):** `Hello.fleet_cache_check` 683, the `CheckFleetCache` call and result 683, and `ApplyCall.fleet_cache_link_networks` 683 and `fleet_cache_users` 684. No migration.
-- **Slice 4** holds the remaining numbers from 681 to 689 in each message.
+- **Slice 4** holds the remaining numbers from 681 to 689 in each message, and takes `TrafficReplica.link_hold` 681 (`TrafficLinkHold`, numbered from 1) and `InstallCatalogEntryRequest.need_servers` 681. Nothing in the agent protocol changes. No migration.
 
 ## What we turned down
 
@@ -223,6 +230,8 @@ Beside what each decision above turns down:
 - An agent replaced by one that predates port paths loses its paths at both ends, as the control plane sends a path to neither end of an agent that can't keep it. But the older agent doesn't know the binding table, so it stays loaded, and a container Docker later gives a former reader's address on that bridge gets nothing through. Updating the agent again removes the table as it loads, and `nft delete table bridge dockwell_mesh_bind` removes it by hand.
 - Database traffic between servers is in the clear only inside the two servers, and there to root and an admin's host-network workloads alone.
 - Every pair of servers has a measured round trip, which the private network card shows the install admin.
+- Fleet ingress passes over a replica whose link fails, from its own agent's check, 2 minutes in, and keeps every replica where all of them fail. It moves no database and restarts nothing.
+- The end-to-end proof runs on two real Docker servers in CI's Docker job (`TestLinksThroughMovesAndPromotionOnRealDocker`): an app moved to another environment while it reads, the database moved to the app's server with its volume, a streaming replica promoted with readers in another environment, and an ingress replica passed over while its path fails and listed again once it passes.
 
 ## Order of work
 
@@ -236,4 +245,4 @@ Beside what each decision above turns down:
    - the panel's picker, Database card, database page and private network card.
 3. **Slice 2: MySQL, MariaDB, MongoDB and ClickHouse.** Connect a database and Use one you have, with two-server Docker cases in CI for each engine.
 4. **Slice 3: Redis and Valkey.** Use one you have with scoped ACL users, a clear-text password note, and two-server Docker cases for both engines.
-5. **Slice 4:** fleet ingress passing over a replica whose link fails, a new database beside an app placed on several servers, and the end-to-end tests of moves and promotions with links from other environments on real Docker.
+5. **Slice 4 (done):** fleet ingress passing over a replica whose link fails, a new database beside an app placed on several servers, and the end-to-end tests of moves and promotions with links from other environments on real Docker.

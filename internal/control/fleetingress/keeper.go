@@ -1014,7 +1014,7 @@ func (k *Keeper) LinkHoldsNow() map[Replica]LinkHold {
 func keptHolds(holds map[Replica]LinkHold, kept map[Replica]bool) map[Replica]LinkHold {
 	for r := range kept {
 		if h, ok := holds[r]; ok {
-			h.PassedOver = false
+			h.KeptAlone, h.PassedOver = h.PassedOver, false
 			holds[r] = h
 		}
 	}

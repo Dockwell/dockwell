@@ -287,7 +287,7 @@ async function shoot(page: Page, name: string, focus?: Locator) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       const storage = /^docker-slice[45]-/.test(name);
-      const databasePaths = /^fleet-database-paths-s[23]-/.test(name);
+      const databasePaths = /^fleet-database-paths-s[234]-/.test(name);
       const imageAction =
         name.startsWith("files-rest-") ||
         name.startsWith("docker-slice6a-") ||

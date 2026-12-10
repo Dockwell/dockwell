@@ -269,7 +269,11 @@ func TestAnAppThatCantReachItsDatabase(t *testing.T) {
 	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. Fleet ingress sends blog's requests to its other replicas until this one reaches shared-db again." {
 		t.Fatalf("a replica passed over: %q", f[0].detail)
 	}
-	rows[0].PassedOver, rows[0].KeptServing = false, true
+	rows[0].PassedOver, rows[0].KeptAlone = false, true
+	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. An ingress that reaches no other replica of blog keeps sending its requests to this one." {
+		t.Fatalf("kept by an ingress with nothing else: %q", f[0].detail)
+	}
+	rows[0].KeptAlone, rows[0].KeptServing = false, true
 	if f := s.unreached(); f[0].detail != "shared-db on vps-2: web-1 has no working path to vps-2. No replica of blog reaches shared-db, so fleet ingress keeps sending requests to all of them." {
 		t.Fatalf("every replica failing: %q", f[0].detail)
 	}

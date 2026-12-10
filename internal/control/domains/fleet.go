@@ -895,7 +895,7 @@ func trafficLinkHold(v *fleetingress.View, replica fleetingress.Replica, servers
 	out := &dockwellv1.TrafficLinkHold{
 		Link: h.Link, Database: h.Database, DatabaseId: h.DatabaseID,
 		DatabaseServerId: h.DatabaseServer, DatabaseServer: servers[h.DatabaseServer].GetName(),
-		Problem: h.Problem, ProblemPort: h.Port, PassedOver: h.PassedOver,
+		Problem: h.Problem, ProblemPort: h.Port, PassedOver: h.PassedOver, KeptAlone: h.KeptAlone,
 	}
 	if !h.Since.IsZero() {
 		out.Since = timestamppb.New(h.Since)

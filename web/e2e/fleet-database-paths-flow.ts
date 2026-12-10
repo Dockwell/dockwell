@@ -511,6 +511,18 @@ async function databaseSurfaces(
       await linked.getByText(/TCP 8123, 9000/).waitFor();
       await linked.getByRole("link", { name: /Open private network|打开私有网络/ }).waitFor();
       await shoot(page, `fleet-database-paths-s2-overview-${lang}`);
+
+      await sliceFour(
+        page,
+        { origin, step, shoot },
+        lang,
+        app,
+        appServerId,
+        dbServerId,
+        appServer,
+        dbServer,
+        clickHouse,
+      );
     }
 
     const caches = [
@@ -843,10 +855,160 @@ async function databaseSurfaces(
         await linked.getByRole("link", { name: appServer, exact: true }).waitFor();
         await shoot(page, `fleet-database-paths-s3-${c.label.toLowerCase()}-${lang}`);
       }
+      // ADR 0134's slice 4: a new cache beside an app placed on both servers, which the stream above has
+      // connected, runs on one of them, which the install sheet's Advanced picks.
+      step(`database paths: a new database beside an app on both servers runs where Advanced picks, in ${lang}`);
+      await page.goto(`${origin}/catalog/path-cache/install`);
+      const place = page.getByRole("group", { name: /Runs on|运行于/ });
+      const change = place.getByRole("button", { name: /Change where it runs|更改运行位置/ });
+      await change.or(place.getByRole("checkbox", { name: new RegExp(appServer) })).waitFor();
+      if (await change.isVisible()) await change.click();
+      await place.getByRole("checkbox", { name: new RegExp(appServer) }).check();
+      await place.getByRole("checkbox", { name: new RegExp(dbServer) }).check();
+      await page.getByRole("button", { name: /^(Advanced|高级)/ }).click();
+      const where = page.getByRole("combobox", { name: /Where cache runs|cache的运行位置/ });
+      await where.waitFor();
+      await where.selectOption(dbServerId);
+      await where.scrollIntoViewIfNeeded();
+      const asked = page.waitForRequest((r) => r.url().endsWith(".CatalogService/InstallCatalogEntry"));
+      await shoot(page, `fleet-database-paths-s4-where-${lang}`, where);
+      await page.getByRole("button", { name: /Review plan|审查计划/ }).click();
+      const planned = (await asked).postDataBuffer();
+      if (!planned?.includes(bytes(681, wire(bytes(1, "cache"), bytes(2, dbServerId))))) {
+        throw new Error("the install didn't ask for the cache on vps-2");
+      }
     }
   } finally {
     await setLocale(page, null);
     for (const path of routes) await page.unroute(path);
     cli("services", "delete", appName, "--project", "default", "--yes");
+  }
+}
+
+/** A field of a double. */
+function double(field: number, value: number): Buffer {
+  const b = Buffer.alloc(9);
+  b[0] = (field << 3) | 1;
+  b.writeDoubleLE(value, 1);
+  return b;
+}
+
+/**
+ * ADR 0134's slice 4: fleet ingress holds the reader's replica on the app's server out of traffic while its
+ * path to the database fails, which the traffic path says with the problem and its fix.
+ */
+async function sliceFour(
+  page: Page,
+  { origin, step, shoot }: Pick<FlowRun, "origin" | "step" | "shoot">,
+  lang: string,
+  app: { id: string; resource: { name: string; scope: string } },
+  appServerId: string,
+  dbServerId: string,
+  appServer: string,
+  dbServer: string,
+  databaseId: string,
+) {
+  const domain = "reader.example.com";
+  const wire = (...fields: Buffer[]) => Buffer.concat(fields);
+  const name = app.resource.name;
+  const fleetDomain = wire(
+    bytes(1, domain),
+    bytes(2, app.resource.scope),
+    bytes(3, `https://${domain}`),
+    bytes(4, wire(bytes(1, "rte_paths_reader"), bytes(2, "reader"), bytes(4, name), number(5, 80))),
+    bytes(5, wire(bytes(1, appServerId), bytes(2, appServer))),
+    bytes(5, wire(bytes(1, dbServerId), bytes(2, dbServer))),
+    number(560, 1),
+  );
+  // The reader on the app's server can't reach warehouse on vps-2 and is held out; the one beside it takes
+  // every request.
+  const hold = wire(
+    bytes(1, "database"),
+    bytes(2, "warehouse"),
+    bytes(3, databaseId),
+    bytes(4, dbServerId),
+    bytes(5, dbServer),
+    number(6, 2),
+    number(7, 8123),
+    number(9, 1),
+  );
+  const replica = (serverId: string, serverName: string, share: number, held: boolean) =>
+    bytes(
+      5,
+      wire(
+        bytes(1, name),
+        bytes(2, serverId),
+        bytes(3, serverName),
+        number(5, 4),
+        ...(share ? [double(7, share)] : []),
+        number(8, 1),
+        ...(held ? [bytes(681, hold)] : []),
+      ),
+    );
+  const ingress = (serverId: string, serverName: string) =>
+    bytes(3, wire(bytes(1, serverId), bytes(2, serverName), number(4, 1), double(6, 0.5)));
+  const path = wire(
+    bytes(1, domain),
+    ingress(appServerId, appServer),
+    ingress(dbServerId, dbServer),
+    bytes(4, wire(bytes(2, name), bytes(3, app.id), bytes(4, "production"), bytes(5, "default"))),
+    replica(appServerId, appServer, 0, true),
+    replica(dbServerId, dbServer, 1, false),
+    number(6, 1),
+    number(7, 1),
+    number(8, 2),
+    number(9, 30),
+  );
+  const answer = (body: Buffer) => (route: { fulfill: (r: object) => Promise<void> }) =>
+    route.fulfill({ status: 200, contentType: "application/proto", body });
+  const listDomains = /\/dockwell\.v1\.DomainService\/ListDomains(\?|$)/;
+  const traffic = /\/dockwell\.v1\.DomainService\/GetTrafficPath(\?|$)/;
+  const listTraffic = /\/dockwell\.v1\.DomainService\/ListTrafficPaths(\?|$)/;
+  // Both servers connected, as the fleet would have them: the replica beside the database takes the requests.
+  const watch = /\/dockwell\.v1\.ServerService\/WatchServers(\?|$)/;
+  const frame = (payload: Buffer, flag = 0) => {
+    const header = Buffer.alloc(5);
+    header[0] = flag;
+    header.writeUInt32BE(payload.length, 1);
+    return wire(header, payload);
+  };
+  const connected = (id: string, serverName: string) =>
+    frame(bytes(1, wire(bytes(1, id), bytes(2, serverName), number(4, 1))));
+  await page.route(watch, (route) =>
+    route.fulfill({
+      contentType: "application/connect+proto",
+      body: wire(
+        connected(appServerId, appServer),
+        connected(dbServerId, dbServer),
+        frame(number(3, 1)),
+        frame(Buffer.from("{}"), 2),
+      ),
+    }),
+  );
+  await page.route(listDomains, answer(bytes(1, fleetDomain)));
+  await page.route(traffic, answer(bytes(1, path)));
+  await page.route(listTraffic, answer(bytes(1, path)));
+  try {
+    step(`database paths: the traffic path holds out a replica whose link fails, with why and its fix, in ${lang}`);
+    await atWidth(page, { width: 1440, height: 900 });
+    await page.goto(`${origin}/domains`);
+    const row = page.getByRole("row", { name: new RegExp(domain.replaceAll(".", "\\.")) });
+    await row.getByRole("button", { name: /Traffic path|流量路径/ }).click();
+    const sheet = onTop(page.getByRole("dialog", { name: /Traffic path|流量路径/ }));
+    await sheet.getByText(/Held out · can't reach warehouse|未接入流量 · 无法连接 warehouse/).waitFor();
+    await sheet
+      .getByText(
+        new RegExp(`${appServer} has no working path to ${dbServer}|${appServer} 到 ${dbServer} 没有可用的路径`),
+      )
+      .waitFor();
+    await sheet.getByRole("link", { name: /Open private network|打开私有网络/ }).waitFor();
+    await sheet.getByText(/1 of 2 taking traffic|2 个中有 1 个正在接收流量/).waitFor();
+    await shoot(page, `fleet-database-paths-s4-held-${lang}`);
+    await page.keyboard.press("Escape");
+  } finally {
+    await page.unroute(listDomains);
+    await page.unroute(traffic);
+    await page.unroute(listTraffic);
+    await page.unroute(watch);
   }
 }

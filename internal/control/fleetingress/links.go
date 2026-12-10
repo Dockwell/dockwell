@@ -50,6 +50,9 @@ type LinkHold struct {
 	// service doesn't fail. False keeps it, as every replica fails, or an ingress
 	// would be left with nothing else to send to.
 	PassedOver bool
+	// KeptAlone says an ingress keeps sending to it, as it reaches no other
+	// replica, though another replica of its service reaches the database.
+	KeptAlone bool
 }
 
 // HoldsFor decides, for each replica of a fleet route whose link has failed for

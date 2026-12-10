@@ -259,12 +259,20 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 		}, append(resolvers(agents[server], network), labels(scope, "blog", number)...)...)
 		return on(*nodes[server], append(args, image, "86400")...)
 	}
+	// sql is what a query prints, quietly: since psql 15 a string of several
+	// statements prints each one's result, and its notices go to stderr, which
+	// only an error returns.
 	sql := func(server, container, host, query string) (string, error) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "docker", "--host=unix://"+nodes[server].socket, "exec", container,
-			"psql", "postgresql://blog:"+password+"@"+host+":5432/blog?connect_timeout=3", "-tAc", query).CombinedOutput()
-		return strings.TrimSpace(string(out)), err
+		var out, errs bytes.Buffer
+		cmd := exec.CommandContext(ctx, "docker", "--host=unix://"+nodes[server].socket, "exec", container,
+			"psql", "postgresql://blog:"+password+"@"+host+":5432/blog?connect_timeout=3", "-qtAc", query)
+		cmd.Stdout, cmd.Stderr = &out, &errs
+		if err := cmd.Run(); err != nil {
+			return strings.TrimSpace(out.String() + errs.String()), err
+		}
+		return strings.TrimSpace(out.String()), nil
 	}
 	// reads has a reader sign in by host and see want, within.
 	reads := func(server, container, host, query, want string, within time.Duration) {
@@ -308,7 +316,7 @@ func TestLinksThroughMovesAndPromotionOnRealDocker(t *testing.T) {
 	}
 	admins := func(server, container, query string) string {
 		cur.Helper()
-		return on(*nodes[server], "exec", "-e", "PGPASSWORD="+admin, container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-tAc", query)
+		return on(*nodes[server], "exec", "-e", "PGPASSWORD="+admin, container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-qtAc", query)
 	}
 	// joinLink has the database answer to its private name on a server's link
 	// network, and blog's replicas there join it (ADR 0134).
@@ -426,7 +434,7 @@ chmod 700 "$PGDATA"
 exec postgres`)...)
 		for until := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
 			if got, err := exec.CommandContext(t.Context(), "docker", "--host=unix://"+b.socket, "exec", "-u", "postgres", promoted,
-				"psql", "-tAc", "select count(*) from proof", "blog").CombinedOutput(); err == nil && strings.TrimSpace(string(got)) == "3" {
+				"psql", "-qtAc", "select count(*) from proof", "blog").Output(); err == nil && strings.TrimSpace(string(got)) == "3" {
 				break
 			}
 			if time.Now().After(until) {
@@ -437,7 +445,7 @@ exec postgres`)...)
 		reads("a", movedReader, name, "insert into proof values (4) on conflict do nothing; select count(*) from proof", "4", 10*time.Second)
 		for until := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
 			got, err := exec.CommandContext(t.Context(), "docker", "--host=unix://"+b.socket, "exec", "-u", "postgres", promoted,
-				"psql", "-tAc", "select count(*) from proof", "blog").CombinedOutput()
+				"psql", "-qtAc", "select count(*) from proof", "blog").Output()
 			if err == nil && strings.TrimSpace(string(got)) == "4" {
 				break
 			}
@@ -448,7 +456,9 @@ exec postgres`)...)
 		// The promotion: the old primary is fenced, the replica takes writes, and
 		// the database's address, pinned on its new bridge, is the replica's.
 		on(a, "stop", dbOnA)
-		on(b, "exec", "-u", "postgres", promoted, "psql", "-tAc", "select pg_promote()")
+		if got := on(b, "exec", "-u", "postgres", promoted, "psql", "-qtAc", "select pg_promote()"); got != "t" {
+			t.Fatalf("promoting the replica: %s", got)
+		}
 		// The readers follow it the other way round: beside it on B, the link
 		// network; from A, a port path, at the database's end first.
 		on(a, "network", "disconnect", linkNet, movedReader)

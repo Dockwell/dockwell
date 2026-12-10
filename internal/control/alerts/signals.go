@@ -1140,6 +1140,9 @@ type Unreached struct {
 	// meanwhile, and KeptServing that it keeps sending to this one, as every
 	// replica of the app fails too (ADR 0134).
 	PassedOver, KeptServing bool
+	// KeptAlone says an ingress keeps sending to this one as it reaches no other
+	// replica, though others reach the database.
+	KeptAlone bool
 }
 
 func (s *signals) unreached() []finding {
@@ -1162,6 +1165,8 @@ func (s *signals) unreached() []finding {
 			switch {
 			case u.PassedOver:
 				f.detail += fmt.Sprintf(" Fleet ingress sends %s's requests to its other replicas until this one reaches %s again.", u.App, u.Database)
+			case u.KeptAlone:
+				f.detail += fmt.Sprintf(" An ingress that reaches no other replica of %s keeps sending its requests to this one.", u.App)
 			case u.KeptServing:
 				f.detail += fmt.Sprintf(" No replica of %s reaches %s, so fleet ingress keeps sending requests to all of them.", u.App, u.Database)
 			}
