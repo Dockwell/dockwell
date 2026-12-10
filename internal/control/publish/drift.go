@@ -275,8 +275,7 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 	// token's rate to renewals and plans (the review's M6).
 	var errs []error
 	tooMany := func(err error) bool {
-		var api *dnsproviders.APIError
-		if errors.As(err, &api) && api.Status == http.StatusTooManyRequests {
+		if rateLimited(err) {
 			_ = p.cache.slowOn(err, p.now())
 			return true
 		}
@@ -294,12 +293,14 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 			errs = append(errs, err)
 		}
 	}
-	byZone := map[string][]store.CloudflareRecord{}
+	type zoneKey struct{ provider, zoneID string }
+	byZone := map[zoneKey][]store.CloudflareRecord{}
 	for i := range records {
 		// What fleet ingress took out for an unhealthy server is its to put back
 		// (ADR 0120), not drift.
 		if records[i].Type != store.CloudflarePendingType && records[i].State != store.CloudflareWithdrawn {
-			byZone[records[i].ZoneID] = append(byZone[records[i].ZoneID], records[i])
+			k := zoneKey{records[i].Provider, records[i].ZoneID}
+			byZone[k] = append(byZone[k], records[i])
 		}
 	}
 	for _, held := range byZone {
@@ -459,7 +460,7 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 	if err != nil {
 		return err
 	}
-	there, err := t.cf.RecordsCommented(ctx, t.zone, "dockwell "+p.Install)
+	there, err := t.dns.RecordsCommented(ctx, t.zone, "dockwell "+p.Install)
 	if refused(err) {
 		return p.markRecords(ctx, held, nil, true)
 	}
@@ -475,7 +476,7 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 		if held[i].TakenOnAt == nil {
 			continue
 		}
-		if r, err := t.cf.RecordByID(ctx, t.zone, held[i].ID); err == nil {
+		if r, err := t.dns.RecordByID(ctx, t.zone, held[i].ID); err == nil {
 			byID[r.ID] = r
 		}
 	}

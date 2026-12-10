@@ -784,7 +784,11 @@ func (m *Manager) apiOf(ctx context.Context, name string) (dnsproviders.API, err
 	if err != nil {
 		return nil, err
 	}
-	return m.DNS.APIFor(p.Spec.GetProvider(), p.Spec.GetApiToken())
+	tok, err := m.DNS.TokenFor(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return m.DNS.APIFor(p.Spec.GetProvider(), tok)
 }
 
 // orderFor reaches each provider names need, in the zones it was saved with alone,

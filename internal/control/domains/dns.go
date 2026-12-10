@@ -3,6 +3,7 @@
 package domains
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,7 +57,7 @@ func (h *Handler) ListDnsProviders(ctx context.Context, req *connect.Request[doc
 
 // providerInfo says what a provider is, and for an admin what Dockwell keeps at it.
 func (h *Handler) providerInfo(ctx context.Context, p *dnsproviders.Info, admin bool) *dockwellv1.DnsProviderInfo {
-	info := &dockwellv1.DnsProviderInfo{Id: p.ID, Name: p.Name, Revision: int64(p.Revision), Provider: p.Provider, Zones: p.Zones, TunnelApiTokenSet: p.TunnelTokenSet, Projects: p.Projects, EveryProject: p.EveryProject, StrictZones: p.StrictZones}
+	info := &dockwellv1.DnsProviderInfo{Id: p.ID, Name: p.Name, Revision: int64(p.Revision), Provider: p.Provider, Zones: p.Zones, TunnelApiTokenSet: p.TunnelTokenSet, Projects: p.Projects, EveryProject: p.EveryProject, StrictZones: p.StrictZones, UseCloudProject: p.UseCloudProject}
 	// What a provider keeps is an admin's alone, as the trim below an admin drops it,
 	// so nothing is read at Cloudflare for anyone else (the review's M5).
 	if h.Cloudflare == nil || !admin {
@@ -115,7 +116,7 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("this control plane keeps no DNS providers"))
 	}
 	m := req.Msg
-	provider, token, zones := m.GetProvider(), m.GetApiToken(), m.GetZones()
+	provider, token, zones, useCloudProject := m.GetProvider(), m.GetApiToken(), m.GetZones(), m.GetUseCloudProject()
 	var saved dnsproviders.Saved
 	if name := m.GetName(); name != "" {
 		var err error
@@ -126,18 +127,36 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 		if provider == "" {
 			provider = saved.Spec.GetProvider()
 		}
-		if token == "" {
+		if token == "" && !useCloudProject {
 			if provider != saved.Spec.GetProvider() {
 				return nil, authapi.Invalid(errors.New("the check moves the provider to another provider's API, so it needs a token for that one"))
 			}
-			token = saved.Spec.GetApiToken()
+			if saved.Spec.GetUseCloudProject() {
+				useCloudProject = true
+			} else {
+				token = saved.Spec.GetApiToken()
+			}
 		}
 	}
 	if provider == "" {
 		provider = dnsprovider.Cloudflare
 	}
-	if token == "" {
-		return nil, authapi.Invalid(errors.New("a check needs the provider's API token, or a saved provider's name"))
+	usingSaved := false
+	if useCloudProject {
+		if token != "" {
+			return nil, authapi.Invalid(errors.New("leave the API token blank when using the connected cloud project token"))
+		}
+		var err error
+		token, err = h.DNS.CloudToken(ctx, provider)
+		if err != nil {
+			return nil, authapi.Invalid(err)
+		}
+		usingSaved = saved.ID != "" && saved.Spec.GetUseCloudProject()
+	} else {
+		if token == "" {
+			return nil, authapi.Invalid(errors.New("a check needs the provider's API token, or a saved provider's name"))
+		}
+		usingSaved = saved.ID != "" && token == saved.Spec.GetApiToken()
 	}
 	clean := make([]string, 0, len(zones))
 	for _, z := range zones {
@@ -157,7 +176,7 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 	r := dnsproviders.Check(ctx, api, clean)
 	// A saved provider's token, used again, is on Activity: who, which, and where it
 	// wrote. One as typed isn't saved anywhere yet, as a form's test of storage isn't.
-	if saved.ID != "" && token == saved.Spec.GetApiToken() {
+	if usingSaved {
 		if err := h.recordCheck(ctx, saved, clean, r); err != nil {
 			return nil, err
 		}
@@ -166,35 +185,35 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 	for _, z := range r.Zones {
 		out.Zones = append(out.Zones, &dockwellv1.DnsZoneCheck{Zone: z.Zone, Writes: z.Writes, Detail: z.Detail})
 	}
-	if cf, ok := api.(*dnsproviders.Cloudflare); ok && (r.State == dnsproviders.Writes || r.State == dnsproviders.Reaches || r.State == dnsproviders.CantWrite) {
-		var tunnels *dnsproviders.Cloudflare
-		if second := saved.Spec.GetTunnelApiToken(); second != "" && token == saved.Spec.GetApiToken() {
+	if checker, ok := api.(dnsproviders.CapabilityChecker); ok && (r.State == dnsproviders.Writes || r.State == dnsproviders.Reaches || r.State == dnsproviders.CantWrite) {
+		var tunnels dnsproviders.CapabilityChecker
+		if second := saved.Spec.GetTunnelApiToken(); second != "" && usingSaved {
 			if t, err := h.DNS.APIFor(provider, second); err == nil {
-				tunnels, _ = t.(*dnsproviders.Cloudflare)
+				tunnels, _ = t.(dnsproviders.CapabilityChecker)
 			}
 		}
-		capabilities(ctx, cf, tunnels, r, out)
+		capabilities(ctx, api, checker, tunnels, r, out)
 	}
 	return connect.NewResponse(out), nil
 }
 
-// capabilities adds what a Cloudflare token can do for publishing, each right on its
-// own, from its own record, and each asked zone's SSL mode and account (ADR 0104,
-// section 6). tunnels is a second token for tunnels alone, which answers for them.
-func capabilities(ctx context.Context, cf, tunnels *dnsproviders.Cloudflare, r dnsproviders.Result, out *dockwellv1.CheckDnsProviderResponse) {
-	accounts := []string{}
+// capabilities adds what a provider token can do for publishing, each right on its
+// own, and for proxy-capable providers each asked zone's SSL mode and account
+// (ADR 0104, section 6; ADR 0136). tunnels is a second token for tunnels alone,
+// which answers for them on Cloudflare.
+func capabilities(ctx context.Context, api dnsproviders.API, checker, tunnels dnsproviders.CapabilityChecker, r dnsproviders.Result, out *dockwellv1.CheckDnsProviderResponse) {
 	accountOf := map[string]string{}
 	for _, z := range r.Found {
 		accountOf[z.Name] = z.Account
-		if z.Account != "" && !slices.Contains(accounts, z.Account) {
-			accounts = append(accounts, z.Account)
-		}
 	}
-	caps := cf.CheckCapabilities(ctx, accounts, r.State == dnsproviders.Writes)
+	caps := checker.CheckCapabilitiesForZones(ctx, r.Found, r.State == dnsproviders.Writes)
 	if tunnels != nil {
-		second := tunnels.CheckCapabilities(ctx, accounts, false)
+		second := tunnels.CheckCapabilitiesForZones(ctx, r.Found, false)
 		caps.Tunnels, caps.TunnelCount = second.Tunnels, second.TunnelCount
 		caps.MakesTokens = caps.MakesTokens || second.MakesTokens
+	}
+	if !caps.SupportsOwnRights && r.State == dnsproviders.CantWrite && caps.DNS == dnsproviders.Unknown {
+		caps.DNS = dnsproviders.Lacks
 	}
 	out.Tunnels, out.MakesTokens = int32(min(caps.TunnelCount, 1<<30)), caps.MakesTokens //nolint:gosec // bounded
 	add := func(c dockwellv1.Capability, h dnsproviders.Have, lacks string) {
@@ -208,18 +227,25 @@ func capabilities(ctx context.Context, cf, tunnels *dnsproviders.Cloudflare, r d
 		}
 		out.Capabilities = append(out.Capabilities, pc)
 	}
-	add(dockwellv1.Capability_CAPABILITY_OWN_RIGHTS, caps.OwnRights, "The token lacks API Tokens read, so its other rights can't be checked")
-	add(dockwellv1.Capability_CAPABILITY_DNS, caps.DNS, "The token lacks DNS edit")
-	add(dockwellv1.Capability_CAPABILITY_TUNNELS, caps.Tunnels, "The token lacks Cloudflare Tunnel edit")
-	add(dockwellv1.Capability_CAPABILITY_ZONE_SETTINGS, caps.ZoneSettings, "The token lacks Zone Settings read")
+	if caps.SupportsOwnRights {
+		add(dockwellv1.Capability_CAPABILITY_OWN_RIGHTS, caps.OwnRights, "The token lacks API Tokens read, so its other rights can't be checked")
+	}
+	add(dockwellv1.Capability_CAPABILITY_DNS, caps.DNS, cmp.Or(caps.DNSDetail, "The token lacks DNS edit"))
+	if caps.SupportsTunnels {
+		add(dockwellv1.Capability_CAPABILITY_TUNNELS, caps.Tunnels, "The token lacks Cloudflare Tunnel edit")
+	}
+	if caps.SupportsZoneSettings {
+		add(dockwellv1.Capability_CAPABILITY_ZONE_SETTINGS, caps.ZoneSettings, "The token lacks Zone Settings read")
+	}
+	proxy, _ := api.(dnsproviders.ProxyAPI)
 	for _, zc := range out.Zones {
 		zc.AccountId = accountOf[zc.GetZone()]
-		if caps.ZoneSettings == dnsproviders.Lacks {
+		if proxy == nil || caps.ZoneSettings == dnsproviders.Lacks {
 			continue
 		}
 		for _, z := range r.Found {
 			if z.Name == zc.GetZone() {
-				if mode, _, err := cf.SSLMode(ctx, z); err == nil {
+				if mode, _, err := proxy.SSLMode(ctx, z); err == nil {
 					zc.SslMode = mode
 				}
 			}

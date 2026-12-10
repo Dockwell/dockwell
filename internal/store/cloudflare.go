@@ -116,6 +116,11 @@ func (t *Tx) CloudflareRecordsIn(ctx context.Context, zoneID string) ([]Cloudfla
 	return t.cloudflareRecords(ctx, `WHERE zone_id = ? AND type <> 'pending' ORDER BY name, type`, zoneID)
 }
 
+// CloudflareRecordsInProvider lists the records Dockwell holds in a provider's zone.
+func (t *Tx) CloudflareRecordsInProvider(ctx context.Context, provider, zoneID string) ([]CloudflareRecord, error) {
+	return t.cloudflareRecords(ctx, `WHERE provider = ? AND zone_id = ? AND type <> 'pending' ORDER BY name, type`, provider, zoneID)
+}
+
 // CloudflareRecordsAll lists every record Dockwell holds, for the drift timer.
 func (t *Tx) CloudflareRecordsAll(ctx context.Context) ([]CloudflareRecord, error) {
 	return t.cloudflareRecords(ctx, `WHERE type <> 'pending' ORDER BY zone_id, name, type`)

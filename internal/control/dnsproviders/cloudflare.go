@@ -47,25 +47,56 @@ const cloudflareName = "Cloudflare"
 
 // APIError is what a provider's API said when it said no, in its own words.
 type APIError struct {
-	Provider string
-	Status   int
-	Code     int
-	Message  string
+	Provider  string
+	Status    int
+	Code      int
+	ErrorCode string
+	Message   string
 }
 
 func (e *APIError) Error() string {
 	if e.Code != 0 {
 		return fmt.Sprintf("%s: %s (%d)", e.Provider, e.Message, e.Code)
 	}
+	if e.ErrorCode != "" {
+		return fmt.Sprintf("%s: %s (%s)", e.Provider, e.Message, e.ErrorCode)
+	}
 	return fmt.Sprintf("%s: %s", e.Provider, e.Message)
 }
 
 // Refused says the provider refused the token itself, as opposed to one action
-// the token may not take: Cloudflare's "Invalid API Token" and "Invalid request
-// headers".
+// the token may not take.
 func (e *APIError) Refused() bool {
-	return e.Status == http.StatusUnauthorized || e.Code == 1000 || e.Code == 6003
+	return e.Status == http.StatusUnauthorized || e.Code == 1000 || e.Code == 6003 || e.ErrorCode == "unauthorized"
 }
+
+// Denied says the provider refused the request for want of a right (read-only
+// token, missing scope, or change protection).
+func (e *APIError) Denied() bool {
+	return e.Status == http.StatusForbidden || e.Code == 10000 || e.Code == 9109 || e.ErrorCode == "forbidden" || e.ErrorCode == "protected"
+}
+
+// NotFound says the provider answered that the record or resource is gone.
+func (e *APIError) NotFound() bool {
+	return e.Status == http.StatusNotFound || e.Code == 81044 || e.ErrorCode == "not_found"
+}
+
+// RateLimited says the provider asked Dockwell to slow down.
+func (e *APIError) RateLimited() bool {
+	return e.Status == http.StatusTooManyRequests || e.ErrorCode == "rate_limit_exceeded"
+}
+
+// Conflict says a record already exists at that name.
+func (e *APIError) Conflict() bool {
+	return e.Status == http.StatusConflict || e.Code == 81053 || e.ErrorCode == "uniqueness_error" || e.ErrorCode == "conflict"
+}
+
+var (
+	_ RecordAPI         = (*Cloudflare)(nil)
+	_ ProxyAPI          = (*Cloudflare)(nil)
+	_ TunnelAPI         = (*Cloudflare)(nil)
+	_ CapabilityChecker = (*Cloudflare)(nil)
+)
 
 // ErrGlobalKey is a Cloudflare Global API Key offered where an API token goes, which
 // is never sent.

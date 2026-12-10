@@ -4,7 +4,6 @@ package publish
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,9 +43,8 @@ func (p *Publisher) Withdraw(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	var api *dnsproviders.APIError
-	if err := t.cf.Delete(ctx, t.zone, row.ID); err != nil && (!errors.As(err, &api) || api.Code != 81044) {
-		return fmt.Errorf("can't take %s's record of an unhealthy server out at Cloudflare: %w", row.Name, err)
+	if err := t.dns.Delete(ctx, t.zone, row.ID); err != nil && !notFound(err) {
+		return fmt.Errorf("can't take %s's record of an unhealthy server out at %s: %w", row.Name, t.displayName, err)
 	}
 	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 		return tx.MarkCloudflareRecord(ctx, row.ID, store.CloudflareWithdrawn, p.now())
@@ -76,17 +74,17 @@ func (p *Publisher) PutBack(ctx context.Context, id string) error {
 		return err
 	}
 	want := dnsproviders.Record{Type: row.Type, Name: row.Name, Content: row.Content, Proxied: row.Proxied, TTL: row.TTL, Comment: row.Comment}
-	there, err := t.cf.RecordsAt(ctx, t.zone, row.Name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, row.Name)
 	if err != nil {
-		return fmt.Errorf("can't read what Cloudflare holds at %s: %w", row.Name, err)
+		return fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, row.Name, err)
 	}
 	var got dnsproviders.Record
 	if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
 		return x.Type == want.Type && x.Content == want.Content && x.Comment == want.Comment
 	}); i >= 0 {
 		got = there[i]
-	} else if got, err = t.cf.CreateRecord(ctx, t.zone, want); err != nil {
-		return fmt.Errorf("can't put %s's record of a server that's healthy again back at Cloudflare: %w", row.Name, err)
+	} else if got, err = t.dns.CreateRecord(ctx, t.zone, want); err != nil {
+		return fmt.Errorf("can't put %s's record of a server that's healthy again back at %s: %w", row.Name, t.displayName, err)
 	}
 	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 		if err := tx.DeleteCloudflareRecord(ctx, row.ID); err != nil {
@@ -152,13 +150,12 @@ func (p *Publisher) Readdress(ctx context.Context, id, content string) error {
 		if err != nil {
 			return err
 		}
-		got, err := t.cf.CreateRecord(ctx, t.zone, dnsproviders.Record{Type: row.Type, Name: row.Name, Content: content, Proxied: row.Proxied, TTL: row.TTL, Comment: row.Comment})
+		got, err := t.dns.CreateRecord(ctx, t.zone, dnsproviders.Record{Type: row.Type, Name: row.Name, Content: content, Proxied: row.Proxied, TTL: row.TTL, Comment: row.Comment})
 		if err != nil {
-			return fmt.Errorf("can't point %s's record at its server's new address at Cloudflare: %w", row.Name, err)
+			return fmt.Errorf("can't point %s's record at its server's new address at %s: %w", row.Name, t.displayName, err)
 		}
-		var api *dnsproviders.APIError
-		if err := t.cf.Delete(ctx, t.zone, row.ID); err != nil && (!errors.As(err, &api) || api.Code != 81044) {
-			return fmt.Errorf("can't take %s's record of the server's old address out at Cloudflare: %w", row.Name, err)
+		if err := t.dns.Delete(ctx, t.zone, row.ID); err != nil && !notFound(err) {
+			return fmt.Errorf("can't take %s's record of the server's old address out at %s: %w", row.Name, t.displayName, err)
 		}
 		newID = got.ID
 	} else if strings.HasPrefix(id, "held:") {

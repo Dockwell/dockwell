@@ -22,8 +22,24 @@ import (
 // Kind is the DNS provider kind.
 const Kind resource.Kind = "dns.provider"
 
-// Cloudflare is Cloudflare's API, the one provider for now.
-const Cloudflare = "cloudflare"
+// Supported DNS provider APIs.
+const (
+	// Cloudflare is Cloudflare's DNS API (with optional proxy and tunnel publishing).
+	Cloudflare = "cloudflare"
+	// Hetzner is Hetzner Cloud's DNS API (zones and RRsets at api.hetzner.cloud/v1).
+	Hetzner = "hetzner"
+)
+
+// DisplayName is the provider's name as shown to people.
+func DisplayName(provider string) string {
+	switch provider {
+	case "", Cloudflare:
+		return "Cloudflare"
+	case Hetzner:
+		return "Hetzner"
+	}
+	return provider
+}
 
 // maxZones is how many zones one provider writes in.
 const maxZones = 50
@@ -37,6 +53,7 @@ var (
 	_ resource.Keeper     = Type{}
 	_ resource.NewChecker = Type{}
 	_ resource.PartUndoer = Type{}
+	_ resource.Referrer   = Type{}
 )
 
 // Kind returns "dns.provider".
@@ -50,6 +67,19 @@ func (Type) IDPrefix() string { return "dnp" }
 
 // New returns an empty DnsProvider.
 func (Type) New() proto.Message { return &resourcev1.DnsProvider{} }
+
+// References names the connected cloud project when the provider reuses its
+// token, so the cloud project can't be disconnected while DNS uses it (ADR 0136).
+func (Type) References(spec proto.Message) []resource.Reference {
+	p := spec.(*resourcev1.DnsProvider)
+	if !p.GetUseCloudProject() {
+		return nil
+	}
+	return []resource.Reference{{Kind: "cloud.project", Name: p.GetProvider(), Verb: "reuse the API token from", Apart: true}}
+}
+
+// ReferenceKinds is cloud projects.
+func (Type) ReferenceKinds() []resource.Kind { return []resource.Kind{"cloud.project"} }
 
 // RotatesSensitive says setting the token always plans as a change, never
 // compared with what's there, so a plan can't confirm a guess at it (ADR 0022).
@@ -111,11 +141,11 @@ func Covers(zone, name string) bool {
 func (Type) Validate(spec proto.Message) error {
 	p := spec.(*resourcev1.DnsProvider) //nolint:forcetypeassert // the kind's own message
 	switch p.GetProvider() {
-	case Cloudflare:
+	case Cloudflare, Hetzner:
 	case "":
-		return errors.New("a DNS provider needs its provider's API, cloudflare")
+		return errors.New("a DNS provider needs its provider's API, cloudflare or hetzner")
 	default:
-		return fmt.Errorf("a DNS provider writes through Cloudflare's API for now, and %q isn't it. Use cloudflare", p.GetProvider())
+		return fmt.Errorf("a DNS provider writes through Cloudflare or Hetzner's API for now, and %q isn't one of them. Use cloudflare or hetzner", p.GetProvider())
 	}
 	if len(p.GetZones()) == 0 {
 		return errors.New("a DNS provider needs the zones it writes in, such as example.com. Check its token to list the zones it reaches")
@@ -141,14 +171,30 @@ func (Type) Validate(spec proto.Message) error {
 	if strings.ContainsAny(p.GetApiToken(), " \t\r\n") {
 		return errors.New("the API token has a space or a line break in it. Paste the token alone")
 	}
-	if IsGlobalKey(p.GetApiToken()) {
+	if p.GetProvider() == Cloudflare && IsGlobalKey(p.GetApiToken()) {
 		return ErrGlobalKey
 	}
+	if p.GetUseCloudProject() {
+		if p.GetProvider() != Hetzner {
+			return errors.New("only Hetzner DNS can reuse a connected cloud project's token. Provide an API token directly")
+		}
+		if p.GetApiToken() != "" {
+			return errors.New("this edit gives an API token and also reuses the connected Hetzner Cloud token. Leave out api_token, or turn off use_cloud_project")
+		}
+	}
 	// A second token, for tunnels alone, is held to the same (ADR 0104).
+	if p.GetProvider() != Cloudflare {
+		if p.GetTunnelApiToken() != "" || p.GetClearTunnelApiToken() {
+			return errors.New("tunnels are only available on Cloudflare. Leave out tunnel_api_token")
+		}
+		if len(p.GetStrictZones()) > 0 {
+			return errors.New("zone SSL mode is only available on Cloudflare. Leave out strict_zones")
+		}
+	}
 	if strings.ContainsAny(p.GetTunnelApiToken(), " \t\r\n") {
 		return errors.New("the tunnels' API token has a space or a line break in it. Paste the token alone")
 	}
-	if IsGlobalKey(p.GetTunnelApiToken()) {
+	if p.GetProvider() == Cloudflare && IsGlobalKey(p.GetTunnelApiToken()) {
 		return ErrGlobalKey
 	}
 	if p.GetClearTunnelApiToken() && p.GetTunnelApiToken() != "" {
@@ -258,7 +304,8 @@ func (Type) ChangesWhatsRead(current, spec proto.Message) bool {
 		return true
 	}
 	return was.GetProvider() != is.GetProvider() || !slices.Equal(was.GetZones(), is.GetZones()) ||
-		was.GetApiToken() != is.GetApiToken() || was.GetTunnelApiToken() != is.GetTunnelApiToken()
+		was.GetApiToken() != is.GetApiToken() || was.GetTunnelApiToken() != is.GetTunnelApiToken() ||
+		was.GetUseCloudProject() != is.GetUseCloudProject()
 }
 
 // DefaultNew spends a clear on a new provider, which has no second token to take
@@ -284,7 +331,10 @@ func (Type) StripTransient(spec proto.Message) proto.Message {
 // Keep fills in, so Validate can't.
 func (Type) CheckNew(spec proto.Message) error {
 	p := spec.(*resourcev1.DnsProvider) //nolint:forcetypeassert // Validate saw it
-	if p.GetApiToken() == "" {
+	if p.GetApiToken() == "" && !p.GetUseCloudProject() {
+		if p.GetProvider() == Hetzner {
+			return errors.New("a Hetzner DNS provider needs a Hetzner Cloud project API token with Read & Write access, or use_cloud_project to reuse the connected Hetzner Cloud token")
+		}
 		return errors.New("a DNS provider needs its API token: for Cloudflare, an API token with Zone:Read and DNS:Edit, scoped to its zones")
 	}
 	if len(p.GetPutBack()) > 0 {
@@ -306,7 +356,7 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	// is spent here: it's never stored.
 	clearing := is.GetClearTunnelApiToken()
 	is.ClearTunnelApiToken = false
-	keepMain := is.GetApiToken() == "" && was.GetApiToken() != ""
+	keepMain := is.GetApiToken() == "" && !is.GetUseCloudProject() && was.GetApiToken() != ""
 	keepTunnel := is.GetTunnelApiToken() == "" && was.GetTunnelApiToken() != "" && !clearing
 	if !keepMain && !keepTunnel {
 		return resource.Kept{}, nil

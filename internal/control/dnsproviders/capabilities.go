@@ -43,8 +43,17 @@ type Capabilities struct {
 	// Account is the account it was verified at, for a token an account owns; empty
 	// for a user's.
 	Account string
-	// FixURL is Cloudflare's page for the token, where a missing right is added.
+	// FixURL is the provider's page for the token, where a missing right is fixed.
 	FixURL string
+	// SupportsTunnels, SupportsZoneSettings and SupportsOwnRights say which
+	// optional capabilities apply to this provider (Cloudflare-only for tunnels
+	// and zone SSL mode, ADR 0136).
+	SupportsTunnels      bool
+	SupportsZoneSettings bool
+	SupportsOwnRights    bool
+	// DNSDetail overrides the default missing-DNS-permission wording for a
+	// provider (for example Hetzner's Read & Write token guidance).
+	DNSDetail string
 }
 
 // Rights by the IDs of their permission groups, as a token's record lists them, with
@@ -111,7 +120,10 @@ const (
 // account's address, tried for each account of its zones. dnsWrites is what the DNS
 // check found by writing, which stands for DNS where the record can't be read.
 func (c *Cloudflare) CheckCapabilities(ctx context.Context, accounts []string, dnsWrites bool) Capabilities {
-	out := Capabilities{DNS: Unknown, Tunnels: Unknown, ZoneSettings: Unknown, OwnRights: Unknown, FixURL: userTokensPage}
+	out := Capabilities{
+		DNS: Unknown, Tunnels: Unknown, ZoneSettings: Unknown, OwnRights: Unknown, FixURL: userTokensPage,
+		SupportsTunnels: true, SupportsZoneSettings: true, SupportsOwnRights: true,
+	}
 	if dnsWrites {
 		out.DNS = Has
 	}
@@ -188,6 +200,18 @@ func (c *Cloudflare) tunnelCount(ctx context.Context, accounts []string) (int, e
 		return 0, last
 	}
 	return n, nil
+}
+
+// CheckCapabilitiesForZones satisfies CapabilityChecker for Cloudflare by
+// deriving the unique accounts from found zones.
+func (c *Cloudflare) CheckCapabilitiesForZones(ctx context.Context, found []Zone, dnsWrites bool) Capabilities {
+	var accounts []string
+	for _, z := range found {
+		if z.Account != "" && !slices.Contains(accounts, z.Account) {
+			accounts = append(accounts, z.Account)
+		}
+	}
+	return c.CheckCapabilities(ctx, accounts, dnsWrites)
 }
 
 // TokenPage is Cloudflare's page where an account's tokens' rights are changed, or a

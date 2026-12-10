@@ -23,7 +23,11 @@ func TestAProvidersZones(t *testing.T) {
 		says string
 	}{
 		{&resourcev1.DnsProvider{Zones: []string{"example.com"}}, "cloudflare"},
-		{&resourcev1.DnsProvider{Provider: "route53", Zones: []string{"example.com"}}, "Cloudflare's API for now"},
+		{&resourcev1.DnsProvider{Provider: "route53", Zones: []string{"example.com"}}, "Use cloudflare or hetzner"},
+		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, TunnelApiToken: "t"}, "only available on Cloudflare"},
+		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, StrictZones: []string{"example.com"}}, "only available on Cloudflare"},
+		{&resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"example.com"}, UseCloudProject: true}, "only Hetzner DNS"},
+		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true, ApiToken: "t"}, "Leave out api_token"},
 		{&resourcev1.DnsProvider{Provider: Cloudflare}, "needs the zones"},
 		{&resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"*.example.com"}}, "wildcard"},
 		{&resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"com"}}, "isn't a zone"},
@@ -45,6 +49,21 @@ func TestAProvidersZones(t *testing.T) {
 	}
 	if err := (Type{}).Validate(&resourcev1.DnsProvider{Provider: Cloudflare, Zones: many}); err == nil {
 		t.Error("a provider with 51 zones was taken")
+	}
+	// Hetzner accepts both a standalone token and use_cloud_project without a token.
+	hzToken := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, ApiToken: "hz-token"}
+	if err := (Type{}).Validate(hzToken); err != nil {
+		t.Errorf("valid hetzner provider refused: %v", err)
+	}
+	if err := (Type{}).CheckNew(hzToken); err != nil {
+		t.Errorf("valid new hetzner provider refused: %v", err)
+	}
+	hzCloud := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true}
+	if err := (Type{}).Validate(hzCloud); err != nil {
+		t.Errorf("hetzner use_cloud_project refused: %v", err)
+	}
+	if err := (Type{}).CheckNew(hzCloud); err != nil {
+		t.Errorf("new hetzner use_cloud_project refused: %v", err)
 	}
 }
 

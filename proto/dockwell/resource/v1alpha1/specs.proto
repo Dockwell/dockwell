@@ -2266,14 +2266,16 @@ message DnsCertificate {
 // admin adds, changes or removes one. Its token stays on the control plane, and
 // goes to no server. See docs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.
 message DnsProvider {
-  // Which provider's API: "cloudflare".
+  // Which provider's API: "cloudflare" or "hetzner".
   string provider = 1;
   // The zones it writes in, such as "example.com", each checked before it's
   // saved.
   repeated string zones = 2;
   // The provider's API token: for Cloudflare, an API token with Zone:Read and
-  // DNS:Edit, scoped to its zones, not the Global API Key. Leave it out of an
-  // update to keep it.
+  // DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a
+  // Hetzner Cloud project API token with Read & Write access. Leave it out of an
+  // update to keep it, or set use_cloud_project for Hetzner to reuse the
+  // connected Hetzner Cloud project token.
   string api_token = 3 [(sensitive) = true];
   // The projects whose routes it proves and publishes names for, by ID. Empty
   // reaches none unless every_project is set.
@@ -2303,6 +2305,10 @@ message DnsProvider {
   // projects, DNS-01 proof is limited to names their own routes publish here;
   // the projects listed beside it may still prove any name in its zones.
   bool every_project = 9;
+  // Reuse the token from the connected cloud project of the same provider (for
+  // Hetzner, the Hetzner Cloud connection from ADR 0125) instead of storing a
+  // separate api_token (ADR 0136).
+  bool use_cloud_project = 10;
 }
 
 // ConnectionSpec is one set of values of one kind that something uses, kind

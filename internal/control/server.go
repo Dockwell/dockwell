@@ -279,10 +279,13 @@ type Config struct {
 	// it: each server's agent, from a network made for the check, unless a test
 	// passes one that stands in for a bucket on loopback, which no check reaches.
 	ConnectionChecks catalogapi.ConnectionChecks
-	// DNSAPI reaches a DNS provider's API with a token, for the DNS providers
+	// DNSAPI reaches Cloudflare's API with a token, for the DNS providers
 	// (ADR 0088): Cloudflare's own unless a test passes one that reaches its own
 	// server.
 	DNSAPI func(token string) dnsproviders.API
+	// HetznerDNSAPI reaches Hetzner Cloud's DNS API with a token (ADR 0136):
+	// Hetzner's own unless a test passes one that reaches its own stand-in.
+	HetznerDNSAPI func(token string) dnsproviders.API
 	// dns are the DNS providers, read with Secrets from Store.
 	dns *dnsproviders.Providers
 	// publisher publishes routes' domains at Cloudflare, for the engine and the
@@ -457,6 +460,9 @@ func New(cfg Config) (*Server, error) {
 		cfg.dns = dnsproviders.New(cfg.Store, cfg.Secrets)
 		if cfg.DNSAPI != nil {
 			cfg.dns.Cloudflare = cfg.DNSAPI
+		}
+		if cfg.HetznerDNSAPI != nil {
+			cfg.dns.Hetzner = cfg.HetznerDNSAPI
 		}
 		if !cfg.CertificatesOff {
 			cfg.certificates = &certificates.Manager{

@@ -37,13 +37,13 @@ func (p *Publisher) entryRows(ctx context.Context, domain string) (*target, []st
 		return nil, nil, err
 	}
 	if len(direct) == 0 {
-		return nil, nil, errors.New("publish the fleet domain's direct addresses through Cloudflare first")
+		return nil, nil, errors.New("publish the fleet domain's direct addresses through a DNS provider first")
 	}
 	for i := range direct {
 		r := &direct[i]
 		if !r.Fleet || r.Proxied || r.TakenOnAt != nil || r.Replaced != "" ||
 			r.Provider != direct[0].Provider || r.ZoneID != direct[0].ZoneID {
-			return nil, nil, errors.New("the entry needs unproxied records managed by Dockwell in one Cloudflare zone")
+			return nil, nil, errors.New("the entry needs unproxied records managed by Dockwell in one DNS zone")
 		}
 	}
 	t, err := p.target(ctx, direct[0].Provider, domain)
@@ -51,7 +51,7 @@ func (p *Publisher) entryRows(ctx context.Context, domain string) (*target, []st
 		return nil, nil, err
 	}
 	if direct[0].ZoneID != t.zone.ID {
-		return nil, nil, errors.New("the Cloudflare zone changed. Publish the fleet domain again")
+		return nil, nil, fmt.Errorf("the %s zone changed. Publish the fleet domain again", t.displayName)
 	}
 	return t, direct, nil
 }
@@ -62,11 +62,11 @@ func (p *Publisher) EntryDNSCheck(ctx context.Context, domain string) error {
 	if err != nil {
 		return err
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, domain)
-	return verifyEntryRecords(there, direct, "", err)
+	there, err := t.dns.RecordsAt(ctx, t.zone, domain)
+	return verifyEntryRecords(t.displayName, there, direct, "", err)
 }
 
-func verifyEntryRecords(live []dnsproviders.Record, direct []store.CloudflareRecord, comment string, err error) error {
+func verifyEntryRecords(provider string, live []dnsproviders.Record, direct []store.CloudflareRecord, comment string, err error) error {
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func verifyEntryRecords(live []dnsproviders.Record, direct []store.CloudflareRec
 			if !slices.ContainsFunc(direct, func(d store.CloudflareRecord) bool {
 				return d.ID == r.ID && d.Type == r.Type && d.Content == r.Content && d.Comment == r.Comment && !r.Proxied
 			}) {
-				return errors.New("an address in the Cloudflare zone is outside this fleet entry plan. Review the domain's DNS records")
+				return fmt.Errorf("an address in the %s zone is outside this fleet entry plan. Review the domain's DNS records", provider)
 			}
 		}
 	}
@@ -94,12 +94,12 @@ func (p *Publisher) EntryDNS(ctx context.Context, a store.CloudAsset, enable boo
 		return err
 	}
 	comment := "dockwell fleet entry " + a.Marker
-	there, err := t.cf.RecordsAt(ctx, t.zone, a.Name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, a.Name)
 	if err != nil {
 		return err
 	}
 	if enable {
-		if err := verifyEntryRecords(there, direct, comment, nil); err != nil {
+		if err := verifyEntryRecords(t.displayName, there, direct, comment, nil); err != nil {
 			return err
 		}
 		for _, raw := range []string{a.IPv4, a.IPv6} {
@@ -114,7 +114,7 @@ func (p *Publisher) EntryDNS(ctx context.Context, a store.CloudAsset, enable boo
 			if !slices.ContainsFunc(there, func(r dnsproviders.Record) bool {
 				return r.Type == typ && r.Content == raw && r.Comment == comment && !r.Proxied
 			}) {
-				if _, err := t.cf.CreateRecord(ctx, t.zone, dnsproviders.Record{
+				if _, err := t.dns.CreateRecord(ctx, t.zone, dnsproviders.Record{
 					Name: a.Name, Content: raw, Type: typ, TTL: 60, Comment: comment,
 				}); err != nil {
 					return err
@@ -163,7 +163,7 @@ func (p *Publisher) FallbackEntryDNS(ctx context.Context, a store.CloudAsset, op
 	if !working && !options.Emergency {
 		return false, nil
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, a.Name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, a.Name)
 	if err != nil {
 		return false, err
 	}
@@ -198,8 +198,7 @@ func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []sto
 	comment := "dockwell fleet entry " + a.Marker
 	for _, r := range there {
 		if (r.Type == "A" || r.Type == "AAAA") && strings.EqualFold(r.Name, a.Name) && r.Comment == comment {
-			var api *dnsproviders.APIError
-			if err := t.cf.Delete(ctx, t.zone, r.ID); err != nil && (!errors.As(err, &api) || api.Code != 81044) {
+			if err := t.dns.Delete(ctx, t.zone, r.ID); err != nil && !notFound(err) {
 				return err
 			}
 		}

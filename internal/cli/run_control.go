@@ -593,6 +593,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		// A test asks no host it doesn't run, so a source moves only when asked.
 		CatalogFollow: !isSet(stdio.Getenv(envTest)),
 		DNSAPI:        dnsAPI(stdio.Getenv, logger),
+		HetznerDNSAPI: hetznerDNSAPI(stdio.Getenv, logger),
 		GitHub:        gitHub(stdio.Getenv, logger),
 		GitLab:        gitLab(stdio.Getenv, logger),
 		// Certificates by DNS come from the panel's CA, and a test with none of its
@@ -1329,6 +1330,29 @@ func dnsAPI(getenv func(string) string, logger *slog.Logger) func(token string) 
 			return dnsproviders.Off("this is a test, so Dockwell reaches no DNS provider here. Set " + envTestCloudflare + " to a stand-in for Cloudflare's API")
 		}
 		return &dnsproviders.Cloudflare{Token: token, Base: base, Client: &http.Client{Timeout: 15 * time.Second}}
+	}
+}
+
+// envTestHetzner names, in a test, a stand-in for Hetzner Cloud's DNS API
+// (ADR 0136).
+const envTestHetzner = "DOCKWELL_TEST_HETZNER"
+
+// hetznerDNSAPI is how the control plane reaches Hetzner DNS: Hetzner's own
+// API, unless this is a test, which reaches only the stand-in DOCKWELL_TEST_HETZNER
+// names, and none without one.
+func hetznerDNSAPI(getenv func(string) string, logger *slog.Logger) func(token string) dnsproviders.API {
+	if !isSet(getenv(envTest)) {
+		return nil
+	}
+	base := getenv(envTestHetzner)
+	if base != "" {
+		logger.Info("this is a test, so the control plane writes Hetzner DNS through the stand-in that "+envTestHetzner+" names, and reaches no live DNS provider", "stand_in", base)
+	}
+	return func(token string) dnsproviders.API {
+		if base == "" {
+			return dnsproviders.Off("this is a test, so Dockwell reaches no Hetzner DNS API here. Set " + envTestHetzner + " to a stand-in for Hetzner's API")
+		}
+		return &dnsproviders.Hetzner{Token: token, Base: base, Client: &http.Client{Timeout: 15 * time.Second}}
 	}
 }
 

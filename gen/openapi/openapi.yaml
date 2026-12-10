@@ -18178,11 +18178,13 @@ components:
             properties:
                 provider:
                     type: string
-                    description: 'Which provider''s API: "cloudflare". Unset when
-                        name says which.'
+                    description: 'Which provider''s API: "cloudflare" or "hetzner".
+                        Unset when name says which.'
                 apiToken:
                     type: string
-                    description: The token, as typed. Unset to check a saved provider's.
+                    description: |-
+                        The token, as typed. Unset to check a saved provider's or the connected
+                         cloud project's token.
                 zones:
                     type: array
                     items:
@@ -18195,6 +18197,12 @@ components:
                     description: |-
                         A saved provider to check again, by name, with what it saved for anything
                          left unset here.
+                useCloudProject:
+                    type: boolean
+                    description: |-
+                        Check using the connected cloud project's token for this provider (for
+                         Hetzner, the Hetzner Cloud project token from ADR 0125) without resending
+                         the secret (ADR 0136).
             description: |-
                 CheckDnsProviderRequest is a token to check, or a saved provider to check
                  again.
@@ -18800,6 +18808,7 @@ components:
                         - CLOUDFLARE_NAME_TAKE_ON
                         - CLOUDFLARE_NAME_WAITING
                         - CLOUDFLARE_NAME_OUTSIDE_PROJECT
+                        - CLOUDFLARE_NAME_AMBIGUOUS_PROVIDER
                     type: string
                     description: What's at the name.
                     format: enum
@@ -18852,6 +18861,19 @@ components:
                         The tunnel's rule made by hand that serves the name now, when one does: an
                          admin's alone, so Take it on or Move it to Dockwell can name it in the route's
                          takes_over (ADR 0104, section 8). Unset below an admin.
+                providers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DnsProviderChoice'
+                    description: |-
+                        When more than one connected DNS provider holds the matching zone and no
+                         provider was named in the request, these are the choices to ask the person
+                         between (ADR 0136).
+                providerKind:
+                    type: string
+                    description: |-
+                        Which provider kind manages the matched zone, such as "cloudflare" or
+                         "hetzner" (ADR 0136).
             description: |-
                 CloudflareCheck is what a connected Cloudflare zone, and the server's tunnel, say
                  of a name, before any plan (ADR 0104, section 1). Below an admin it says only
@@ -22491,7 +22513,7 @@ components:
             properties:
                 provider:
                     type: string
-                    description: 'Which provider''s API: "cloudflare".'
+                    description: 'Which provider''s API: "cloudflare" or "hetzner".'
                 zones:
                     type: array
                     items:
@@ -22503,8 +22525,10 @@ components:
                     type: string
                     description: |-
                         The provider's API token: for Cloudflare, an API token with Zone:Read and
-                         DNS:Edit, scoped to its zones, not the Global API Key. Leave it out of an
-                         update to keep it.
+                         DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a
+                         Hetzner Cloud project API token with Read & Write access. Leave it out of an
+                         update to keep it, or set use_cloud_project for Hetzner to reuse the
+                         connected Hetzner Cloud project token.
                 projects:
                     type: array
                     items:
@@ -22551,12 +22575,31 @@ components:
                         Publishes for every project, including future projects. For unlisted
                          projects, DNS-01 proof is limited to names their own routes publish here;
                          the projects listed beside it may still prove any name in its zones.
+                useCloudProject:
+                    type: boolean
+                    description: |-
+                        Reuse the token from the connected cloud project of the same provider (for
+                         Hetzner, the Hetzner Cloud connection from ADR 0125) instead of storing a
+                         separate api_token (ADR 0136).
             description: |-
                 DnsProvider is what writes the records of one or more DNS zones through a DNS
                  provider's API, so the control plane can prove a name by DNS-01 and get its
                  certificate, kind "dns.provider". It lives in the organization, and only an
                  admin adds, changes or removes one. Its token stays on the control plane, and
                  goes to no server. See docs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.
+        DnsProviderChoice:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: The dns.provider resource name, such as "cloudflare"
+                        or "hetzner".
+                provider:
+                    type: string
+                    description: The provider API kind, such as "cloudflare" or "hetzner".
+            description: |-
+                DnsProviderChoice names one connected DNS provider that holds a zone when two
+                 or more providers overlap on the same zone (ADR 0136).
         DnsProviderInfo:
             type: object
             properties:
@@ -22621,6 +22664,11 @@ components:
                     type: string
                     description: 'The revision used for an edit based on this info:
                         an admin''s alone.'
+                useCloudProject:
+                    type: boolean
+                    description: |-
+                        Reuses the connected cloud project token of the same provider instead of
+                         storing a separate DNS API token (ADR 0136): an admin's alone.
             description: DnsProviderInfo is a DNS provider, without its token.
         DnsZoneCheck:
             type: object
@@ -24484,6 +24532,14 @@ components:
                     description: When it was taken on, for a record or rule made in
                         Cloudflare and taken on.
                     format: date-time
+                provider:
+                    type: string
+                    description: The DNS provider resource name that keeps this record
+                        (ADR 0136).
+                providerKind:
+                    type: string
+                    description: The DNS provider API kind, such as "cloudflare" or
+                        "hetzner" (ADR 0136).
             description: |-
                 DomainPublished is one name Dockwell published at Cloudflare, as the drift timer
                  last read it.
@@ -35029,6 +35085,11 @@ components:
                     description: |-
                         Replaces the key the servers sign the domain's sign-in cookies with, which
                          signs everyone out of it.
+                dnsProvider:
+                    type: string
+                    description: |-
+                        Which DNS provider to use when two or more connected providers hold the
+                         domain's zone and the domain isn't published through one yet (ADR 0136).
             description: PlanFleetDomainRequest names a domain and whether to serve
                 it from every server.
         PlanFleetDomainResponse:
@@ -44398,6 +44459,11 @@ components:
                     description: |-
                         The control server can't reach IPv6, so it checks no server's IPv6 address,
                          and AAAA records follow the IPv4 check.
+                providerKind:
+                    type: string
+                    description: |-
+                        The DNS provider API kind that keeps these records, such as "cloudflare" or
+                         "hetzner" (ADR 0136).
             description: TrafficEntry is how clients find an ingress server.
         TrafficIngress:
             type: object

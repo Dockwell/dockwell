@@ -25,9 +25,9 @@ import (
 func (p *Publisher) Apply(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep) (string, error) {
 	// A live check reads which names point at a tunnel again after any write here,
 	// whatever came of it.
-	defer p.cache.forgetUnder("pointing:" + s.ZoneID)
-	defer p.cache.forgetUnder("at:" + s.ZoneID)
-	defer p.cache.forget("zone:" + s.ZoneID)
+	defer p.cache.forgetUnder("pointing:" + s.Provider + ":" + s.ZoneID)
+	defer p.cache.forgetUnder("at:" + s.Provider + ":" + s.ZoneID)
+	defer p.cache.forget("zone:" + s.Provider + ":" + s.ZoneID)
 	said, err := p.apply(ctx, changeID, route, s)
 	var nothing letGo
 	if errors.As(err, &nothing) {
@@ -160,7 +160,7 @@ func (p *Publisher) zoneOf(ctx context.Context, s resource.ProviderStep) (*targe
 		return nil, err
 	}
 	if s.ZoneID != "" && t.zone.ID != s.ZoneID {
-		return nil, fmt.Errorf("%s is in another zone at Cloudflare than when the change was planned. Plan it again", s.Name)
+		return nil, fmt.Errorf("%s is in another zone at %s than when the change was planned. Plan it again", s.Name, t.displayName)
 	}
 	return t, nil
 }
@@ -181,9 +181,9 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 	if fleet && s.Action == resource.ProviderCreateRecord {
 		return "", p.holdRecord(ctx, changeID, route, s, t)
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, want.Name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, want.Name)
 	if err != nil {
-		return "", fmt.Errorf("can't read what Cloudflare holds at %s: %w", want.Name, err)
+		return "", fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, want.Name, err)
 	}
 	var got dnsproviders.Record
 	atNow := map[string]bool{}
@@ -215,7 +215,7 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 	// Something at the name now, as a record Dockwell let go as changed in Cloudflare,
 	// or one made since: the record kept isn't put back over it, nor beside it, and
 	// its copy stays kept (the re-check's H1b).
-	theirs := letGo{want.Name + " was changed in Cloudflare, so the record it had before Dockwell wasn't put back. Dockwell keeps a copy of it"}
+	theirs := letGo{want.Name + " was changed in " + t.displayName + ", so the record it had before Dockwell wasn't put back. Dockwell keeps a copy of it"}
 	if restore && got.ID == "" && slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }) {
 		// The copy stays kept, and Activity says so: the provider's info lists it, with
 		// Put back for when its name is free (ADR 0104).
@@ -223,15 +223,14 @@ func (p *Publisher) createRecord(ctx context.Context, changeID string, route rev
 		return "", theirs
 	}
 	if got.ID == "" {
-		got, err = t.cf.CreateRecord(ctx, t.zone, want)
+		got, err = t.dns.CreateRecord(ctx, t.zone, want)
 		if err != nil {
-			var api *dnsproviders.APIError
-			if errors.As(err, &api) && api.Code == 81053 {
+			if conflict(err) {
 				if restore {
 					p.note(ctx, ActionKept, route.ID, told{Provider: s.Provider, Target: s.Target, Name: want.Name, Action: int(s.Action), ChangeID: changeID})
 					return "", theirs
 				}
-				return "", fmt.Errorf("%s was taken at Cloudflare after the change was planned. Plan it again", want.Name)
+				return "", fmt.Errorf("%s was taken at %s after the change was planned. Plan it again", want.Name, t.displayName)
 			}
 			return "", fmt.Errorf("can't write the DNS record for %s: %w", want.Name, err)
 		}
@@ -335,10 +334,9 @@ func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (
 	if err != nil {
 		return "", err
 	}
-	there, err := t.cf.RecordByID(ctx, t.zone, s.Record.ID)
-	var api *dnsproviders.APIError
+	there, err := t.dns.RecordByID(ctx, t.zone, s.Record.ID)
 	switch {
-	case errors.As(err, &api) && api.Code == 81044:
+	case notFound(err):
 		return "", forget()
 	case err != nil:
 		return "", fmt.Errorf("can't read the DNS record for %s: %w", s.Name, err)
@@ -346,9 +344,9 @@ func (p *Publisher) deleteRecord(ctx context.Context, s resource.ProviderStep) (
 		if err := forget(); err != nil {
 			return "", err
 		}
-		return "", letGo{s.Name + "'s record was changed in Cloudflare, so it stays"}
+		return "", letGo{s.Name + "'s record was changed in " + t.displayName + ", so it stays"}
 	}
-	if err := t.cf.Delete(ctx, t.zone, s.Record.ID); err != nil && (!errors.As(err, &api) || api.Code != 81044) {
+	if err := t.dns.Delete(ctx, t.zone, s.Record.ID); err != nil && !notFound(err) {
 		return "", fmt.Errorf("can't remove the DNS record for %s: %w", s.Name, err)
 	}
 	return "", forget()
@@ -361,9 +359,8 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	if err != nil {
 		return "", err
 	}
-	var api *dnsproviders.APIError
-	old, err := t.cf.RecordByID(ctx, t.zone, s.Record.ID)
-	if errors.As(err, &api) && api.Code == 81044 {
+	old, err := t.dns.RecordByID(ctx, t.zone, s.Record.ID)
+	if notFound(err) {
 		// Gone already, as a step a crash cut short leaves it: what was kept of it stays,
 		// and the write takes it on (createRecord).
 		return p.createRecord(ctx, changeID, route, s, "")
@@ -405,7 +402,7 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 			return "", err
 		}
 	}
-	if err := t.cf.Delete(ctx, t.zone, old.ID); err != nil && (!errors.As(err, &api) || api.Code != 81044) {
+	if err := t.dns.Delete(ctx, t.zone, old.ID); err != nil && !notFound(err) {
 		return "", fmt.Errorf("can't remove the record at %s to replace it: %w", s.Name, err)
 	}
 	said, err := p.createRecord(ctx, changeID, route, s, replaced)
@@ -466,12 +463,12 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 	if err != nil {
 		return "", err
 	}
-	there, err := t.cf.RecordByID(ctx, t.zone, s.Record.ID)
+	there, err := t.dns.RecordByID(ctx, t.zone, s.Record.ID)
 	if err != nil {
 		return "", fmt.Errorf("can't read the record at %s to take it on: %w", s.Name, err)
 	}
 	if !strings.EqualFold(there.Name, s.Name) || there.Type != s.Record.Type || there.Content != s.Record.Content || there.Proxied != s.Record.Proxied {
-		return "", fmt.Errorf("%s changed at Cloudflare after this change was planned. Plan it again", s.Name)
+		return "", fmt.Errorf("%s changed at %s after this change was planned. Plan it again", s.Name, t.displayName)
 	}
 	now := p.now()
 	return "", p.DB.Update(ctx, func(tx *store.Tx) error {

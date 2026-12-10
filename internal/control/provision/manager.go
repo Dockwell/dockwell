@@ -25,6 +25,7 @@ import (
 	"github.com/dockwell/dockwell/internal/labels"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/store"
@@ -129,6 +130,9 @@ func (m *Manager) PlanProject(ctx context.Context, req *api.PlanHetznerProjectRe
 		if req.GetApiToken() != "" {
 			return nil, fault.New(revision.ErrInvalid, "leave the token blank when disconnecting Hetzner")
 		}
+		if err := m.checkDNSNotUsingCloudToken(ctx); err != nil {
+			return nil, err
+		}
 		summary = "Disconnect Hetzner Cloud"
 		note.Message = "Dockwell stops using the project token. Existing servers and entries keep running. Reconnect the same project to manage them again."
 	} else {
@@ -149,6 +153,39 @@ func (m *Manager) propose(ctx context.Context, by revision.By, summary string, e
 		Summary: summary, Actor: by.Actor, Via: by.Via,
 		Edits: []revision.Edit{edit}, Notes: notes, IfNothing: fault.New(revision.ErrInvalid, "this change would leave the Hetzner project as it is"),
 	})
+}
+
+func (m *Manager) checkDNSNotUsingCloudToken(ctx context.Context) error {
+	var usedBy string
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			r := &rows[i]
+			if len(r.Spec) == 0 {
+				continue
+			}
+			raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			p, ok := raw.(*spec.DnsProvider)
+			if ok && p.GetProvider() == Hetzner && p.GetUseCloudProject() {
+				usedBy = r.Name
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if usedBy != "" {
+		return fault.New(revision.ErrInvalid, "Hetzner DNS (%s) uses this connection's token. Switch it to its own API token or remove it under Integrations first, then disconnect Hetzner Cloud", usedBy)
+	}
+	return nil
 }
 
 // Options gives the current status and optionally reads the provider's catalog.

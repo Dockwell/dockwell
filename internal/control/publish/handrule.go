@@ -335,6 +335,9 @@ func (p *Publisher) readTunnel(ctx context.Context, s resource.ProviderStep) (*t
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	if t.tunnels == nil {
+		return nil, nil, 0, fmt.Errorf("%s doesn't manage tunnels", t.displayName)
+	}
 	read, err := t.tunnels.ReadTunnelConfig(ctx, s.Account, s.Tunnel)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("can't read %s's routes: %w", s.Target, err)

@@ -26,6 +26,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/scope"
@@ -219,6 +220,22 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	var all []string
 	var slots []revision.Note
 	meshOff, published := false, false
+	explicitProvider := strings.TrimSpace(m.GetDnsProvider())
+	if explicitProvider != "" {
+		if h.DNS == nil {
+			return nil, authapi.Invalid(errors.New("this control plane keeps no DNS providers"))
+		}
+		saved, err := h.DNS.Named(ctx, explicitProvider)
+		if err != nil {
+			return nil, authapi.Invalid(fmt.Errorf("the DNS provider %s isn't connected", explicitProvider))
+		}
+		if !dnsprovider.Serves(saved.Spec, b.projectID) {
+			return nil, authapi.Invalid(fmt.Errorf("the DNS provider %s doesn't serve this route's project", explicitProvider))
+		}
+		if !slices.ContainsFunc(saved.Spec.GetZones(), func(z string) bool { return dnsprovider.Covers(z, domain) }) {
+			return nil, authapi.Invalid(fmt.Errorf("%s is in none of %s's zones", domain, explicitProvider))
+		}
+	}
 	for iBr := range b.routes {
 		br := &b.routes[iBr]
 		var on []string
@@ -239,9 +256,15 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		if len(on) == 0 {
 			return nil, authapi.Invalid(fmt.Errorf("no server can serve %s: none is on the private network or runs %s. Turn on the private network from Servers", route.Where(br.spec), br.spec.GetService()))
 		}
-		way := br.spec.GetPublish().GetWay()
-		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		next := proto.CloneOf(br.spec)
+		if explicitProvider != "" && (next.GetPublish() == nil || next.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT) {
+			next.Publish = &resourcev1.RoutePublish{
+				Provider: explicitProvider,
+				Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+			}
+		}
+		way := next.GetPublish().GetWay()
+		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint, Awaiting: awaiting}
 		owner := addressOwner{br.res.Scope, br.spec.GetService()}
 		slot := predicted[owner]
@@ -597,7 +620,7 @@ func (h *Handler) buildTrafficPath(
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
-	path.Entry = h.trafficEntryFromRecords(plan, servers)
+	path.Entry = h.trafficEntryFromRecords(plan, servers, h.providerKinds(ctx))
 	if h.CloudTrafficEntry != nil {
 		entry, err := h.CloudTrafficEntry(ctx, plan.domain)
 		if err != nil {
@@ -1004,9 +1027,9 @@ type addressProblem struct {
 }
 
 // trafficEntryFromRecords is how clients find an ingress server: the records
-// Dockwell keeps at Cloudflare, each with its server, or the addresses to point
-// the domain at.
-func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[string]*dockwellv1.Server) *dockwellv1.TrafficEntry {
+// Dockwell keeps at its DNS provider, each with its server, or the addresses to
+// point the domain at.
+func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[string]*dockwellv1.Server, providerKinds map[string]string) *dockwellv1.TrafficEntry {
 	entry := &dockwellv1.TrafficEntry{}
 	byAddress := map[netip.Addr]string{}
 	var pointAt []string
@@ -1054,6 +1077,8 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 	if len(entry.Records) == 0 && !entry.Tunnel {
 		entry.Provider = ""
 		entry.PointAt = pointAt
+	} else if entry.Provider != "" {
+		entry.ProviderKind = providerKinds[entry.Provider]
 	}
 	entry.Ipv6Unchecked = h.Fleet.IPv6Unchecked() && slices.ContainsFunc(entry.GetRecords(), func(r *dockwellv1.TrafficRecord) bool { return r.GetType() == "AAAA" })
 	return entry

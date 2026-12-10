@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/store"
@@ -27,6 +29,11 @@ import (
 // holds it where the provider says.
 type Zone struct {
 	ID, Name, Account string
+	// ReadOnly marks a zone whose records cannot be edited through the API, such
+	// as a Hetzner secondary zone synced via AXFR (ADR 0136).
+	ReadOnly bool
+	// DefaultTTL is the zone's default TTL in seconds, when reported by the provider.
+	DefaultTTL int
 }
 
 // TXT is a TXT record, by its ID at the provider, with its value.
@@ -34,7 +41,8 @@ type TXT struct {
 	ID, Value string
 }
 
-// API is what Dockwell asks of a DNS provider's API.
+// API is the minimum Dockwell asks of a DNS provider's API (verify, list zones,
+// and DNS-01 TXT records).
 type API interface {
 	// Verify says whether the token is one the provider takes.
 	Verify(ctx context.Context) error
@@ -48,6 +56,45 @@ type API interface {
 	Delete(ctx context.Context, zone Zone, id string) error
 }
 
+// RecordAPI is a provider-neutral DNS API that manages A, AAAA, CNAME and TXT
+// records with TTLs for domain publishing and fleet ingress (ADR 0136). Every
+// shipped DNS provider implements RecordAPI.
+type RecordAPI interface {
+	API
+	RecordsAt(ctx context.Context, zone Zone, name string) ([]Record, error)
+	ZoneRecords(ctx context.Context, zone Zone) ([]Record, error)
+	RecordsCommented(ctx context.Context, zone Zone, prefix string) ([]Record, error)
+	RecordByID(ctx context.Context, zone Zone, id string) (Record, error)
+	CreateRecord(ctx context.Context, zone Zone, r Record) (Record, error)
+}
+
+// ProxyAPI is Cloudflare-only: proxied records and zone SSL/TLS mode (ADR 0104,
+// ADR 0136).
+type ProxyAPI interface {
+	SSLMode(ctx context.Context, zone Zone) (mode string, editable bool, err error)
+	SetSSLMode(ctx context.Context, zone Zone, mode string) error
+	RecordsProxied(ctx context.Context, zone Zone) ([]Record, error)
+}
+
+// TunnelAPI is Cloudflare-only: remotely managed tunnels and connectors (ADR 0104,
+// ADR 0136).
+type TunnelAPI interface {
+	RecordsPointingAt(ctx context.Context, zone Zone, target string) ([]Record, error)
+	TunnelByID(ctx context.Context, account, id string) (Tunnel, error)
+	Tunnels(ctx context.Context, account string) ([]Tunnel, error)
+	CreateTunnel(ctx context.Context, account, name, secret string) (Tunnel, error)
+	DeleteTunnel(ctx context.Context, account, id string) error
+	ReadTunnelConfig(ctx context.Context, account, id string) (TunnelConfig, error)
+	WriteTunnelConfig(ctx context.Context, account, id string, config json.RawMessage) (TunnelConfig, error)
+	TunnelConnectors(ctx context.Context, account, id string) ([]Connector, error)
+}
+
+// CapabilityChecker inspects a token's capabilities without writing DNS records
+// (ADR 0099, ADR 0104, ADR 0136).
+type CapabilityChecker interface {
+	CheckCapabilitiesForZones(ctx context.Context, found []Zone, dnsWrites bool) Capabilities
+}
+
 // Providers reads the DNS providers an admin connected, and reaches their APIs.
 type Providers struct {
 	db     *store.DB
@@ -55,11 +102,22 @@ type Providers struct {
 	// Cloudflare reaches Cloudflare's API with a token: its own, through
 	// netguard, unless a test's.
 	Cloudflare func(token string) API
+	// Hetzner reaches Hetzner Cloud's DNS API with a token: its own, through
+	// netguard, unless a test's.
+	Hetzner func(token string) API
+	// Factories maps additional provider kinds to constructors so a third
+	// provider is a small addition (ADR 0136).
+	Factories map[string]func(token string) API
 }
 
 // New reads providers from db, opened with keeper.
 func New(db *store.DB, keeper *secrets.Keeper) *Providers {
-	return &Providers{db: db, keeper: keeper, Cloudflare: func(token string) API { return NewCloudflare(token) }}
+	return &Providers{
+		db:         db,
+		keeper:     keeper,
+		Cloudflare: func(token string) API { return NewCloudflare(token) },
+		Hetzner:    func(token string) API { return NewHetzner(token) },
+	}
 }
 
 // Saved is a provider as saved, with its token: it goes no further than this
@@ -110,6 +168,8 @@ type Info struct {
 	EveryProject bool
 	// StrictZones are the zones it set to Full (strict).
 	StrictZones []string
+	// UseCloudProject says it reuses the connected cloud project's token (ADR 0136).
+	UseCloudProject bool
 }
 
 // Shown returns every provider without its token, sorted by name. The token is
@@ -120,7 +180,12 @@ func (p *Providers) Shown(ctx context.Context) ([]Info, error) {
 	out := make([]Info, 0, len(all))
 	for i := range all {
 		s := &all[i]
-		out = append(out, Info{ID: s.ID, Name: s.Name, Revision: s.Revision, Provider: s.Spec.GetProvider(), Zones: s.Spec.GetZones(), TunnelTokenSet: s.Spec.GetTunnelApiToken() != "", Projects: s.Spec.GetProjects(), EveryProject: s.Spec.GetEveryProject(), StrictZones: s.Spec.GetStrictZones()})
+		out = append(out, Info{
+			ID: s.ID, Name: s.Name, Revision: s.Revision, Provider: s.Spec.GetProvider(), Zones: s.Spec.GetZones(),
+			TunnelTokenSet: s.Spec.GetTunnelApiToken() != "", Projects: s.Spec.GetProjects(),
+			EveryProject: s.Spec.GetEveryProject(), StrictZones: s.Spec.GetStrictZones(),
+			UseCloudProject: s.Spec.GetUseCloudProject(),
+		})
 		s.Spec.ApiToken, s.Spec.TunnelApiToken = "", ""
 	}
 	return out, err
@@ -147,12 +212,65 @@ func (p *Providers) Named(ctx context.Context, name string) (Saved, error) {
 	return Saved{}, ErrNoProvider
 }
 
+// CloudToken reads the sealed API token of a connected cloud project (for example
+// "hetzner", ADR 0125) so a DNS provider with use_cloud_project can share the same
+// connection without duplicating the secret (ADR 0136).
+func (p *Providers) CloudToken(ctx context.Context, provider string) (string, error) {
+	if p == nil || p.db == nil || p.keeper == nil {
+		return "", fmt.Errorf("%s Cloud isn't connected. Connect it under Integrations, or paste a DNS API token", dnsprovider.DisplayName(provider))
+	}
+	var token string
+	err := p.db.View(ctx, func(tx *store.Tx) error {
+		org, err := tx.Organization(ctx)
+		if err != nil {
+			return err
+		}
+		row, err := tx.GetResource(ctx, string(cloud.ProjectKind), org.ID, provider)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && len(row.Spec) == 0) {
+			return fmt.Errorf("%s Cloud isn't connected. Connect it under Integrations, or paste a DNS API token", dnsprovider.DisplayName(provider))
+		}
+		if err != nil {
+			return err
+		}
+		raw, err := p.keeper.Decode(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+		if err != nil {
+			return fmt.Errorf("can't read the %s Cloud connection: %w", dnsprovider.DisplayName(provider), err)
+		}
+		proj, ok := raw.(*resourcev1.CloudProject)
+		if !ok || proj.GetApiToken() == "" {
+			return fmt.Errorf("%s Cloud isn't connected. Connect it under Integrations, or paste a DNS API token", dnsprovider.DisplayName(provider))
+		}
+		token = proj.GetApiToken()
+		return nil
+	})
+	return token, err
+}
+
+// TokenFor returns the API token to use for saved, resolving use_cloud_project
+// from the connected cloud project when set (ADR 0136).
+func (p *Providers) TokenFor(ctx context.Context, saved Saved) (string, error) {
+	if saved.Spec.GetUseCloudProject() {
+		return p.CloudToken(ctx, saved.Spec.GetProvider())
+	}
+	return saved.Spec.GetApiToken(), nil
+}
+
 // APIFor reaches the API of a provider's kind with its token.
 func (p *Providers) APIFor(provider, token string) (API, error) {
-	if provider != dnsprovider.Cloudflare {
-		return nil, fmt.Errorf("a DNS provider writes through Cloudflare's API for now, and %q isn't it", provider)
+	if fn := p.Factories[provider]; fn != nil {
+		return fn(token), nil
 	}
-	return p.Cloudflare(token), nil
+	switch provider {
+	case dnsprovider.Cloudflare:
+		return p.Cloudflare(token), nil
+	case dnsprovider.Hetzner:
+		if p.Hetzner != nil {
+			return p.Hetzner(token), nil
+		}
+		return NewHetzner(token), nil
+	default:
+		return nil, fmt.Errorf("a DNS provider writes through Cloudflare or Hetzner's API for now, and %q isn't one of them", provider)
+	}
 }
 
 // Off is an API that's never reached, saying why, as in a test with no stand-in.
@@ -235,7 +353,7 @@ func Check(ctx context.Context, api API, zones []string) Result {
 	slices.Sort(out.Reaches)
 	if len(zones) == 0 {
 		if len(reached) == 0 {
-			out.State, out.Detail = CantWrite, "The token reaches no zone. Give it Zone:Read and DNS:Edit for your zones"
+			out.State, out.Detail = CantWrite, noZonesHint(api)
 			return out
 		}
 		out.State = Reaches
@@ -250,7 +368,11 @@ func Check(ctx context.Context, api API, zones []string) Result {
 		out.Zones[i].Zone = name
 		z, ok := byName[name]
 		if !ok {
-			out.Zones[i].Detail = "The token doesn't reach " + name + ". Give it Zone:Read and DNS:Edit for it"
+			out.Zones[i].Detail = missingZoneHint(api, name)
+			continue
+		}
+		if z.ReadOnly {
+			out.Zones[i].Detail = name + " is a secondary zone, so Dockwell can't edit its records here. Make it a primary zone at the provider, or connect its primary DNS provider"
 			continue
 		}
 		wg.Go(func() {
@@ -294,7 +416,7 @@ func writeAndDelete(ctx context.Context, api API, zone Zone) (bool, string) {
 				return false, words(err) + ". It may have written " + name + ", and couldn't delete it: delete it at the provider"
 			}
 		}
-		return false, words(err)
+		return false, writeDeniedHint(api, err)
 	}
 	found, readErr := api.TXTAt(ctx, zone, name)
 	if err := api.Delete(cleanup, zone, id); err != nil {
@@ -338,6 +460,8 @@ func failed(err error) Result {
 		return Result{State: Refused, Detail: sentence(err.Error())}
 	case errors.As(err, &api) && api.Refused():
 		return Result{State: Refused, Detail: api.Error()}
+	case errors.As(err, &api) && api.RateLimited():
+		return Result{State: Unreachable, Detail: fmt.Sprintf("Too many requests at %s. Wait a minute and try again", api.Provider)}
 	case errors.As(err, &api):
 		return Result{State: CantWrite, Detail: api.Error()}
 	}
@@ -358,4 +482,33 @@ func sentence(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func noZonesHint(api API) string {
+	if _, ok := api.(*Hetzner); ok {
+		return "The token reaches no DNS zone in this Hetzner Cloud project. Create a primary DNS zone in Hetzner Console, or use the project that holds your zones"
+	}
+	return "The token reaches no zone. Give it Zone:Read and DNS:Edit for your zones"
+}
+
+func missingZoneHint(api API, name string) string {
+	if _, ok := api.(*Hetzner); ok {
+		return "The token doesn't reach " + name + " in this Hetzner Cloud project. Check that " + name + " is in this project in Hetzner Console"
+	}
+	return "The token doesn't reach " + name + ". Give it Zone:Read and DNS:Edit for it"
+}
+
+func writeDeniedHint(api API, err error) string {
+	var apiErr *APIError
+	if _, ok := api.(*Hetzner); ok && errors.As(err, &apiErr) {
+		switch {
+		case apiErr.Denied() && apiErr.ErrorCode == "protected":
+			return apiErr.Error() + ". Remove change protection on the RRSet in Hetzner Console, then try again"
+		case apiErr.Denied():
+			return apiErr.Error() + ". The token lacks write access for DNS. Create a Read & Write API token in Hetzner Console, then paste it here"
+		case apiErr.RateLimited():
+			return apiErr.Error() + ". Hetzner's API limit was reached; wait a minute and try again"
+		}
+	}
+	return words(err)
 }

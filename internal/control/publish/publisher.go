@@ -92,10 +92,14 @@ func (p *Publisher) Comment(routeID string) string {
 
 // target is where a route publishes: its provider, its token's API, and its zone.
 type target struct {
-	provider string
-	cf       *dnsproviders.Cloudflare
-	tunnels  *dnsproviders.Cloudflare
-	zone     dnsproviders.Zone
+	provider     string
+	providerKind string
+	displayName  string
+	dns          dnsproviders.RecordAPI
+	proxy        dnsproviders.ProxyAPI
+	tunnels      dnsproviders.TunnelAPI
+	tunnelCaps   *dnsproviders.Cloudflare
+	zone         dnsproviders.Zone
 	// cached says it's a live check's, whose reads may be up to 30 seconds old.
 	cached bool
 }
@@ -110,19 +114,31 @@ func (p *Publisher) target(ctx context.Context, provider, name string) (*target,
 
 func (p *Publisher) targetFrom(ctx context.Context, saved dnsproviders.Saved, name string) (*target, error) {
 	provider := saved.Name
-	api, err := p.Providers.APIFor(saved.Spec.GetProvider(), saved.Spec.GetApiToken())
+	kind := saved.Spec.GetProvider()
+	display := dnsprovider.DisplayName(kind)
+	tok, err := p.Providers.TokenFor(ctx, saved)
+	if err != nil {
+		return nil, Unreadable{err}
+	}
+	api, err := p.Providers.APIFor(kind, tok)
 	if err != nil {
 		return nil, err
 	}
-	cf, ok := api.(*dnsproviders.Cloudflare)
+	rec, ok := api.(dnsproviders.RecordAPI)
 	if !ok {
-		return nil, errors.New("only a Cloudflare provider publishes domains")
+		return nil, fmt.Errorf("%s doesn't support publishing domain records", display)
 	}
-	t := &target{provider: provider, cf: cf, tunnels: cf}
+	proxy, _ := api.(dnsproviders.ProxyAPI)
+	tunnels, _ := api.(dnsproviders.TunnelAPI)
+	tunnelCaps, _ := api.(*dnsproviders.Cloudflare)
+	t := &target{provider: provider, providerKind: kind, displayName: display, dns: rec, proxy: proxy, tunnels: tunnels, tunnelCaps: tunnelCaps}
 	if second := saved.Spec.GetTunnelApiToken(); second != "" {
-		if api, err := p.Providers.APIFor(saved.Spec.GetProvider(), second); err == nil {
-			if c, ok := api.(*dnsproviders.Cloudflare); ok {
+		if api, err := p.Providers.APIFor(kind, second); err == nil {
+			if c, ok := api.(dnsproviders.TunnelAPI); ok {
 				t.tunnels = c
+			}
+			if c, ok := api.(*dnsproviders.Cloudflare); ok {
+				t.tunnelCaps = c
 			}
 		}
 	}
@@ -136,10 +152,10 @@ func (p *Publisher) targetFrom(ctx context.Context, saved dnsproviders.Saved, na
 		return nil, fmt.Errorf("%s is in none of %s's zones, so Dockwell can't publish it there", name, provider)
 	}
 	// A token's zones change seldom; a new token reads them again.
-	sum := sha256.Sum256([]byte(saved.Spec.GetApiToken()))
-	zones, err := readFor(p, &target{cached: true}, "zones:"+provider+":"+hex.EncodeToString(sum[:8]), func() ([]dnsproviders.Zone, error) { return cf.Zones(ctx) })
+	sum := sha256.Sum256([]byte(tok))
+	zones, err := readFor(p, &target{cached: true}, "zones:"+provider+":"+hex.EncodeToString(sum[:8]), func() ([]dnsproviders.Zone, error) { return rec.Zones(ctx) })
 	if err != nil {
-		err = fmt.Errorf("can't read %s's zones at Cloudflare: %w", provider, err)
+		err = fmt.Errorf("can't read %s's zones at %s: %w", provider, display, err)
 		if refused(err) {
 			err = Unreadable{err}
 		}
@@ -151,7 +167,7 @@ func (p *Publisher) targetFrom(ctx context.Context, saved dnsproviders.Saved, na
 			return t, nil
 		}
 	}
-	return nil, Unreadable{fmt.Errorf("%s's token doesn't reach %s at Cloudflare any more. Check the provider again under Integrations", provider, zoneName)}
+	return nil, Unreadable{fmt.Errorf("%s's token doesn't reach %s at %s any more. Check the provider again under Integrations", provider, zoneName, display)}
 }
 
 // ErrShared is a tunnel connected from somewhere besides the server it's proved on,
@@ -253,10 +269,12 @@ func (p *Publisher) writesWords(ctx context.Context, t *target, r dnsproviders.R
 	}
 	id := strings.TrimSuffix(r.Content, ".cfargotunnel.com")
 	name := id
-	if info, err := readFor(p, t, "info:"+id, func() (dnsproviders.Tunnel, error) {
-		return t.tunnels.TunnelByID(ctx, t.zone.Account, id)
-	}); err == nil && info.Name != "" {
-		name = info.Name
+	if t.tunnels != nil {
+		if info, err := readFor(p, t, "info:"+id, func() (dnsproviders.Tunnel, error) {
+			return t.tunnels.TunnelByID(ctx, t.zone.Account, id)
+		}); err == nil && info.Name != "" {
+			name = info.Name
+		}
 	}
 	if r.Proxied {
 		return "CNAME to " + name + "'s tunnel, proxied"
@@ -476,7 +494,16 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 		return nil, nil, err
 	}
 	way := pub.GetWay()
-	if pastCertificate(t.zone.Name, name) && way != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS {
+	if t.zone.ReadOnly {
+		return nil, nil, fmt.Errorf("%s is a secondary zone at %s, so Dockwell can't write records there. Switch it to primary at %s or pick another zone", t.zone.Name, t.displayName, t.displayName)
+	}
+	if way == resourcev1.RouteWay_ROUTE_WAY_PROXY && t.proxy == nil {
+		return nil, nil, fmt.Errorf("%s doesn't proxy traffic. Publish %s with the server's own HTTPS or something else in front", t.displayName, name)
+	}
+	if (way == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL || way == resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL) && t.tunnels == nil {
+		return nil, nil, fmt.Errorf("%s doesn't run tunnels. Publish %s with the server's own HTTPS or something else in front", t.displayName, name)
+	}
+	if t.proxy != nil && pastCertificate(t.zone.Name, name) && way != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS {
 		return nil, nil, fmt.Errorf("%s is past Cloudflare's free certificate, which covers one level below %s. Pick a name one level down, such as %s", name, t.zone.Name,
 			strings.ReplaceAll(strings.TrimSuffix(name, "."+t.zone.Name), ".", "-")+"."+t.zone.Name)
 	}
@@ -496,6 +523,9 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 	comment := p.Comment(r.ID)
 	want, err := desired(name, pub.GetTunnel(), way, facts, comment)
 	if err != nil {
+		if t.tunnels == nil {
+			return nil, nil, fmt.Errorf("%s has no public address, so a record can't point at it. Give the server a public address or put something else in front of %s", facts.Name, name)
+		}
 		return nil, nil, err
 	}
 	var steps []resource.Step
@@ -506,9 +536,9 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 		}
 		steps = append(steps, rule...)
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("can't read what Cloudflare holds at %s: %w", name, err)
+		return nil, nil, fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, name, err)
 	}
 	keep := map[string]bool{}
 	ours := func(id string) *store.CloudflareRecord {
@@ -578,16 +608,16 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			// Made by hand, and pointing where Dockwell would: taken on, writing
 			// nothing, with consent.
 			if !consented(conflict.ID) {
-				return nil, nil, fmt.Errorf("%s has a record at Cloudflare made by hand that points here already. An admin can take it on, so Dockwell manages it", name)
+				return nil, nil, fmt.Errorf("%s has a record at %s made by hand that points here already. An admin can take it on, so Dockwell manages it", name, t.displayName)
 			}
 			base.Action, base.Was = resource.ProviderTakeOnRecord, recordWords(*conflict)
 			base.Record.ID = conflict.ID
 			steps = append(steps, step(r, resource.ActionCreate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict)}))
 		default:
 			if !consented(conflict.ID) {
-				return nil, nil, fmt.Errorf("%s is taken at Cloudflare by a record Dockwell didn't make. An admin can replace it, or pick another name", name)
+				return nil, nil, fmt.Errorf("%s is taken at %s by a record Dockwell didn't make. An admin can replace it, or pick another name", name, t.displayName)
 			}
-			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(*conflict)+", made in Cloudflare"
+			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(*conflict)+", made in "+t.displayName
 			base.Record.ID = conflict.ID
 			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict)}))
 		}
@@ -632,9 +662,9 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			}
 		}
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("can't read what Cloudflare holds at %s: %w", name, err)
+		return nil, nil, fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, name, err)
 	}
 	ours := func(id string) *store.CloudflareRecord {
 		i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool { return w.ID == id })
@@ -684,10 +714,10 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		if len(blocking) > 0 {
 			x := blocking[0]
 			if !consented(x.ID) {
-				return nil, nil, fmt.Errorf("%s is taken at Cloudflare by a record Dockwell didn't make. An admin can replace it, or pick another name", name)
+				return nil, nil, fmt.Errorf("%s is taken at %s by a record Dockwell didn't make. An admin can replace it, or pick another name", name, t.displayName)
 			}
 			blocking = blocking[1:]
-			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)+", made in Cloudflare"
+			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)+", made in "+t.displayName
 			base.Record.ID = x.ID
 			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x)}))
 			continue
@@ -699,7 +729,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		steps = append(steps, step(r, resource.ActionCreate, base))
 	}
 	if len(blocking) > 0 {
-		return nil, nil, fmt.Errorf("%s has a record at Cloudflare Dockwell didn't make, %s, beside the servers' own. An admin can take it over, or remove it in Cloudflare", name, recordWords(blocking[0]))
+		return nil, nil, fmt.Errorf("%s has a record at %s Dockwell didn't make, %s, beside the servers' own. An admin can take it over, or remove it in %s", name, t.displayName, recordWords(blocking[0]), t.displayName)
 	}
 	return steps, keep, nil
 }
@@ -784,15 +814,17 @@ func (p *Publisher) routing(ctx context.Context, t *target, tunnel string, doc *
 			rt.Names = append(rt.Names, r.Hostname)
 		}
 	}
-	pointing, err := readFor(p, t, "pointing:"+t.zone.ID+":"+tunnel, func() ([]dnsproviders.Record, error) {
-		return t.cf.RecordsPointingAt(ctx, t.zone, tunnel+".cfargotunnel.com")
-	})
-	if err != nil {
-		return Routing{}, fmt.Errorf("can't read which names point at the tunnel: %w", err)
-	}
-	for _, rec := range pointing {
-		if !strings.EqualFold(rec.Name, name) {
-			rt.Names = append(rt.Names, rec.Name)
+	if t.tunnels != nil {
+		pointing, err := readFor(p, t, "pointing:"+t.provider+":"+t.zone.ID+":"+tunnel, func() ([]dnsproviders.Record, error) {
+			return t.tunnels.RecordsPointingAt(ctx, t.zone, tunnel+".cfargotunnel.com")
+		})
+		if err != nil {
+			return Routing{}, fmt.Errorf("can't read which names point at the tunnel: %w", err)
+		}
+		for _, rec := range pointing {
+			if !strings.EqualFold(rec.Name, name) {
+				rt.Names = append(rt.Names, rec.Name)
+			}
 		}
 	}
 	return rt, nil
@@ -892,7 +924,7 @@ func (p *Publisher) removalRouting(ctx context.Context, t *target, tunnel string
 	var own []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
-		own, err = tx.CloudflareRecordsIn(ctx, t.zone.ID)
+		own, err = tx.CloudflareRecordsInProvider(ctx, t.provider, t.zone.ID)
 		return err
 	}); err != nil {
 		return Routing{}, err

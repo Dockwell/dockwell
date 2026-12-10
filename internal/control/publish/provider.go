@@ -74,14 +74,17 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		if err != nil {
 			return nil, err
 		}
-		mode, _, err := t.cf.SSLMode(ctx, t.zone)
+		if t.proxy == nil {
+			return nil, fmt.Errorf("%s doesn't manage zone SSL modes", t.displayName)
+		}
+		mode, _, err := t.proxy.SSLMode(ctx, t.zone)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s's SSL mode at Cloudflare: %w", zone, err)
 		}
 		if mode == strict {
 			continue
 		}
-		proxied, err := t.cf.RecordsProxied(ctx, t.zone)
+		proxied, err := t.proxy.RecordsProxied(ctx, t.zone)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s's proxied names at Cloudflare: %w", zone, err)
 		}
@@ -119,7 +122,10 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 			// to put back (the review's L2).
 			continue
 		}
-		proxied, err := t.cf.RecordsProxied(ctx, t.zone)
+		if t.proxy == nil {
+			return nil, fmt.Errorf("%s doesn't manage zone SSL modes", t.displayName)
+		}
+		proxied, err := t.proxy.RecordsProxied(ctx, t.zone)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s's proxied names at Cloudflare: %w", zone, err)
 		}
@@ -183,9 +189,9 @@ func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resou
 	if err != nil {
 		return resource.ProviderStep{}, nil, err
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, k.Name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, k.Name)
 	if err != nil {
-		return resource.ProviderStep{}, nil, fmt.Errorf("can't read what Cloudflare holds at %s: %w", k.Name, err)
+		return resource.ProviderStep{}, nil, fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, k.Name, err)
 	}
 	ps := resource.ProviderStep{
 		Provider: provider, Action: resource.ProviderRestoreRecord, Target: k.Zone, Name: k.Name, To: recordWords(old), ZoneID: k.ZoneID, Pending: k.ID,
@@ -303,11 +309,14 @@ func (p *Publisher) setZoneMode(ctx context.Context, changeID string, s resource
 	if err != nil {
 		return "", err
 	}
+	if t.proxy == nil {
+		return "", fmt.Errorf("%s doesn't manage zone SSL modes", t.displayName)
+	}
 	if s.ZoneID != "" && t.zone.ID != s.ZoneID {
 		return "", fmt.Errorf("%s is another zone at Cloudflare than when the change was planned. Plan it again", s.Name)
 	}
-	defer p.cache.forget("ssl:" + t.zone.ID)
-	mode, _, err := t.cf.SSLMode(ctx, t.zone)
+	defer p.cache.forget("ssl:" + t.provider + ":" + t.zone.ID)
+	mode, _, err := t.proxy.SSLMode(ctx, t.zone)
 	if err != nil {
 		return "", fmt.Errorf("can't read %s's SSL mode at Cloudflare: %w", s.Name, err)
 	}
@@ -325,7 +334,7 @@ func (p *Publisher) setZoneMode(ctx context.Context, changeID string, s resource
 		return "", err
 	}
 	write := func(to string) error {
-		if err := t.cf.SetSSLMode(ctx, t.zone, to); err != nil {
+		if err := t.proxy.SetSSLMode(ctx, t.zone, to); err != nil {
 			if denied(err) {
 				return fmt.Errorf("can't set %s's SSL mode: the token lacks Zone Settings edit. Add it to this token at %s, then apply again", s.Name, dnsproviders.TokenPage(t.zone.Account))
 			}
@@ -406,7 +415,7 @@ func (p *Publisher) Kept(ctx context.Context, provider string, admin bool) ([]*d
 		}
 		if t, err := p.target(ctx, provider, k.Name); err == nil {
 			t.cached = true
-			if there, err := readFor(p, t, "at:"+t.zone.ID+":"+k.Name, func() ([]dnsproviders.Record, error) { return t.cf.RecordsAt(ctx, t.zone, k.Name) }); err == nil {
+			if there, err := readFor(p, t, "at:"+provider+":"+t.zone.ID+":"+k.Name, func() ([]dnsproviders.Record, error) { return t.dns.RecordsAt(ctx, t.zone, k.Name) }); err == nil {
 				rec.NameFree = !slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) })
 			}
 		}
