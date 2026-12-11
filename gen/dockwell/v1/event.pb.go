@@ -784,9 +784,12 @@ type Event struct {
 	// When a server went down and how long it was, for "server.down" and
 	// "server.back". Its subject is the server. Numbered in the block the fleet
 	// screens hold, 170 to 179.
-	Outage        *EventServerOutage `protobuf:"bytes,170,opt,name=outage,proto3" json:"outage,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Outage *EventServerOutage `protobuf:"bytes,170,opt,name=outage,proto3" json:"outage,omitempty"`
+	// Structured details for "service.first_start_retried" events. Numbered in
+	// the first-start recovery block, 700 to 709.
+	FirstStartRetry *EventFirstStartRetry `protobuf:"bytes,700,opt,name=first_start_retry,json=firstStartRetry,proto3" json:"first_start_retry,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Event) Reset() {
@@ -994,6 +997,91 @@ func (x *Event) GetOutage() *EventServerOutage {
 	return nil
 }
 
+func (x *Event) GetFirstStartRetry() *EventFirstStartRetry {
+	if x != nil {
+		return x.FirstStartRetry
+	}
+	return nil
+}
+
+// EventFirstStartRetry records one automatic retry after a newly created
+// container's first start exited with a verified transient startup failure.
+type EventFirstStartRetry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChangeId      string                 `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	ServerId      string                 `protobuf:"bytes,2,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ServerName    string                 `protobuf:"bytes,3,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	ExitCode      int32                  `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	Attempt       int32                  `protobuf:"varint,5,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventFirstStartRetry) Reset() {
+	*x = EventFirstStartRetry{}
+	mi := &file_dockwell_v1_event_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventFirstStartRetry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventFirstStartRetry) ProtoMessage() {}
+
+func (x *EventFirstStartRetry) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_event_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventFirstStartRetry.ProtoReflect.Descriptor instead.
+func (*EventFirstStartRetry) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *EventFirstStartRetry) GetChangeId() string {
+	if x != nil {
+		return x.ChangeId
+	}
+	return ""
+}
+
+func (x *EventFirstStartRetry) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *EventFirstStartRetry) GetServerName() string {
+	if x != nil {
+		return x.ServerName
+	}
+	return ""
+}
+
+func (x *EventFirstStartRetry) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *EventFirstStartRetry) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
 // EventServerOutage is a server's agent going quiet for long enough to call the
 // server down, or coming back after that. One that's back within a minute isn't
 // told, and one that comes back only for a moment stays down, so an agent that
@@ -1013,7 +1101,7 @@ type EventServerOutage struct {
 
 func (x *EventServerOutage) Reset() {
 	*x = EventServerOutage{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[8]
+	mi := &file_dockwell_v1_event_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1025,7 +1113,7 @@ func (x *EventServerOutage) String() string {
 func (*EventServerOutage) ProtoMessage() {}
 
 func (x *EventServerOutage) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[8]
+	mi := &file_dockwell_v1_event_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1038,7 +1126,7 @@ func (x *EventServerOutage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventServerOutage.ProtoReflect.Descriptor instead.
 func (*EventServerOutage) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *EventServerOutage) GetServerName() string {
@@ -1077,7 +1165,7 @@ type EventFail2Ban struct {
 
 func (x *EventFail2Ban) Reset() {
 	*x = EventFail2Ban{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[9]
+	mi := &file_dockwell_v1_event_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1089,7 +1177,7 @@ func (x *EventFail2Ban) String() string {
 func (*EventFail2Ban) ProtoMessage() {}
 
 func (x *EventFail2Ban) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[9]
+	mi := &file_dockwell_v1_event_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1102,7 +1190,7 @@ func (x *EventFail2Ban) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventFail2Ban.ProtoReflect.Descriptor instead.
 func (*EventFail2Ban) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *EventFail2Ban) GetOperation() string {
@@ -1147,7 +1235,7 @@ type EventAppOwner struct {
 
 func (x *EventAppOwner) Reset() {
 	*x = EventAppOwner{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[10]
+	mi := &file_dockwell_v1_event_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1159,7 +1247,7 @@ func (x *EventAppOwner) String() string {
 func (*EventAppOwner) ProtoMessage() {}
 
 func (x *EventAppOwner) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[10]
+	mi := &file_dockwell_v1_event_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1172,7 +1260,7 @@ func (x *EventAppOwner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventAppOwner.ProtoReflect.Descriptor instead.
 func (*EventAppOwner) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *EventAppOwner) GetApp() string {
@@ -1246,7 +1334,7 @@ type EventCloudflare struct {
 
 func (x *EventCloudflare) Reset() {
 	*x = EventCloudflare{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[11]
+	mi := &file_dockwell_v1_event_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1258,7 +1346,7 @@ func (x *EventCloudflare) String() string {
 func (*EventCloudflare) ProtoMessage() {}
 
 func (x *EventCloudflare) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[11]
+	mi := &file_dockwell_v1_event_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1271,7 +1359,7 @@ func (x *EventCloudflare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventCloudflare.ProtoReflect.Descriptor instead.
 func (*EventCloudflare) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *EventCloudflare) GetProvider() string {
@@ -1357,7 +1445,7 @@ type EventReconciled struct {
 
 func (x *EventReconciled) Reset() {
 	*x = EventReconciled{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[12]
+	mi := &file_dockwell_v1_event_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1369,7 +1457,7 @@ func (x *EventReconciled) String() string {
 func (*EventReconciled) ProtoMessage() {}
 
 func (x *EventReconciled) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[12]
+	mi := &file_dockwell_v1_event_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1382,7 +1470,7 @@ func (x *EventReconciled) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventReconciled.ProtoReflect.Descriptor instead.
 func (*EventReconciled) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *EventReconciled) GetServerName() string {
@@ -1447,7 +1535,7 @@ type EventTaskRun struct {
 
 func (x *EventTaskRun) Reset() {
 	*x = EventTaskRun{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[13]
+	mi := &file_dockwell_v1_event_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1459,7 +1547,7 @@ func (x *EventTaskRun) String() string {
 func (*EventTaskRun) ProtoMessage() {}
 
 func (x *EventTaskRun) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[13]
+	mi := &file_dockwell_v1_event_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1472,7 +1560,7 @@ func (x *EventTaskRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventTaskRun.ProtoReflect.Descriptor instead.
 func (*EventTaskRun) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *EventTaskRun) GetId() string {
@@ -1568,7 +1656,7 @@ type EventDesiredSent struct {
 
 func (x *EventDesiredSent) Reset() {
 	*x = EventDesiredSent{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[14]
+	mi := &file_dockwell_v1_event_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1580,7 +1668,7 @@ func (x *EventDesiredSent) String() string {
 func (*EventDesiredSent) ProtoMessage() {}
 
 func (x *EventDesiredSent) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[14]
+	mi := &file_dockwell_v1_event_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1593,7 +1681,7 @@ func (x *EventDesiredSent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventDesiredSent.ProtoReflect.Descriptor instead.
 func (*EventDesiredSent) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *EventDesiredSent) GetResources() uint32 {
@@ -1661,7 +1749,7 @@ type EventProcess struct {
 
 func (x *EventProcess) Reset() {
 	*x = EventProcess{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[15]
+	mi := &file_dockwell_v1_event_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1673,7 +1761,7 @@ func (x *EventProcess) String() string {
 func (*EventProcess) ProtoMessage() {}
 
 func (x *EventProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[15]
+	mi := &file_dockwell_v1_event_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1686,7 +1774,7 @@ func (x *EventProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventProcess.ProtoReflect.Descriptor instead.
 func (*EventProcess) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EventProcess) GetPid() uint32 {
@@ -1753,7 +1841,7 @@ type EventSetting struct {
 
 func (x *EventSetting) Reset() {
 	*x = EventSetting{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[16]
+	mi := &file_dockwell_v1_event_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1765,7 +1853,7 @@ func (x *EventSetting) String() string {
 func (*EventSetting) ProtoMessage() {}
 
 func (x *EventSetting) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[16]
+	mi := &file_dockwell_v1_event_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1778,7 +1866,7 @@ func (x *EventSetting) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSetting.ProtoReflect.Descriptor instead.
 func (*EventSetting) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EventSetting) GetSetting() string {
@@ -1863,7 +1951,7 @@ type EventAlert struct {
 
 func (x *EventAlert) Reset() {
 	*x = EventAlert{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[17]
+	mi := &file_dockwell_v1_event_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1875,7 +1963,7 @@ func (x *EventAlert) String() string {
 func (*EventAlert) ProtoMessage() {}
 
 func (x *EventAlert) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[17]
+	mi := &file_dockwell_v1_event_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1888,7 +1976,7 @@ func (x *EventAlert) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventAlert.ProtoReflect.Descriptor instead.
 func (*EventAlert) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *EventAlert) GetId() string {
@@ -2047,7 +2135,7 @@ type EventTerminal struct {
 
 func (x *EventTerminal) Reset() {
 	*x = EventTerminal{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[18]
+	mi := &file_dockwell_v1_event_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2059,7 +2147,7 @@ func (x *EventTerminal) String() string {
 func (*EventTerminal) ProtoMessage() {}
 
 func (x *EventTerminal) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[18]
+	mi := &file_dockwell_v1_event_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2072,7 +2160,7 @@ func (x *EventTerminal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventTerminal.ProtoReflect.Descriptor instead.
 func (*EventTerminal) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{18}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EventTerminal) GetId() string {
@@ -2176,7 +2264,7 @@ type EventBackup struct {
 
 func (x *EventBackup) Reset() {
 	*x = EventBackup{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[19]
+	mi := &file_dockwell_v1_event_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2188,7 +2276,7 @@ func (x *EventBackup) String() string {
 func (*EventBackup) ProtoMessage() {}
 
 func (x *EventBackup) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[19]
+	mi := &file_dockwell_v1_event_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2201,7 +2289,7 @@ func (x *EventBackup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventBackup.ProtoReflect.Descriptor instead.
 func (*EventBackup) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{19}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EventBackup) GetId() string {
@@ -2287,7 +2375,7 @@ type EventPush struct {
 
 func (x *EventPush) Reset() {
 	*x = EventPush{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[20]
+	mi := &file_dockwell_v1_event_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2299,7 +2387,7 @@ func (x *EventPush) String() string {
 func (*EventPush) ProtoMessage() {}
 
 func (x *EventPush) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[20]
+	mi := &file_dockwell_v1_event_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2312,7 +2400,7 @@ func (x *EventPush) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventPush.ProtoReflect.Descriptor instead.
 func (*EventPush) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{20}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EventPush) GetHookId() string {
@@ -2342,7 +2430,7 @@ type EventPublicAddress struct {
 
 func (x *EventPublicAddress) Reset() {
 	*x = EventPublicAddress{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[21]
+	mi := &file_dockwell_v1_event_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2354,7 +2442,7 @@ func (x *EventPublicAddress) String() string {
 func (*EventPublicAddress) ProtoMessage() {}
 
 func (x *EventPublicAddress) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[21]
+	mi := &file_dockwell_v1_event_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2367,7 +2455,7 @@ func (x *EventPublicAddress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventPublicAddress.ProtoReflect.Descriptor instead.
 func (*EventPublicAddress) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{21}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *EventPublicAddress) GetAddress() string {
@@ -2416,7 +2504,7 @@ type EventHealth struct {
 
 func (x *EventHealth) Reset() {
 	*x = EventHealth{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[22]
+	mi := &file_dockwell_v1_event_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2428,7 +2516,7 @@ func (x *EventHealth) String() string {
 func (*EventHealth) ProtoMessage() {}
 
 func (x *EventHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[22]
+	mi := &file_dockwell_v1_event_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2441,7 +2529,7 @@ func (x *EventHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventHealth.ProtoReflect.Descriptor instead.
 func (*EventHealth) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *EventHealth) GetServerId() string {
@@ -2544,7 +2632,7 @@ type EventSubject struct {
 
 func (x *EventSubject) Reset() {
 	*x = EventSubject{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[23]
+	mi := &file_dockwell_v1_event_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2556,7 +2644,7 @@ func (x *EventSubject) String() string {
 func (*EventSubject) ProtoMessage() {}
 
 func (x *EventSubject) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[23]
+	mi := &file_dockwell_v1_event_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2569,7 +2657,7 @@ func (x *EventSubject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSubject.ProtoReflect.Descriptor instead.
 func (*EventSubject) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{23}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *EventSubject) GetId() string {
@@ -2721,7 +2809,7 @@ type EventMember struct {
 
 func (x *EventMember) Reset() {
 	*x = EventMember{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[24]
+	mi := &file_dockwell_v1_event_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2733,7 +2821,7 @@ func (x *EventMember) String() string {
 func (*EventMember) ProtoMessage() {}
 
 func (x *EventMember) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[24]
+	mi := &file_dockwell_v1_event_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2746,7 +2834,7 @@ func (x *EventMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventMember.ProtoReflect.Descriptor instead.
 func (*EventMember) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{24}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EventMember) GetEmail() string {
@@ -2845,7 +2933,7 @@ type EventControlBackup struct {
 
 func (x *EventControlBackup) Reset() {
 	*x = EventControlBackup{}
-	mi := &file_dockwell_v1_event_proto_msgTypes[25]
+	mi := &file_dockwell_v1_event_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2857,7 +2945,7 @@ func (x *EventControlBackup) String() string {
 func (*EventControlBackup) ProtoMessage() {}
 
 func (x *EventControlBackup) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_event_proto_msgTypes[25]
+	mi := &file_dockwell_v1_event_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2870,7 +2958,7 @@ func (x *EventControlBackup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventControlBackup.ProtoReflect.Descriptor instead.
 func (*EventControlBackup) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{25}
+	return file_dockwell_v1_event_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EventControlBackup) GetBundle() string {
@@ -2944,7 +3032,7 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x06events\x18\x01 \x03(\v2\x12.dockwell.v1.EventR\x06events\x12\x18\n" +
 	"\aremoved\x18\x02 \x03(\tR\aremoved\x12\x1a\n" +
 	"\bsnapshot\x18\x03 \x01(\bR\bsnapshot\x12&\n" +
-	"\x0fnext_page_token\x18\x04 \x01(\tR\rnextPageToken\"\x8f\n" +
+	"\x0fnext_page_token\x18\x04 \x01(\tR\rnextPageToken\"\xdf\n" +
 	"\n" +
 	"\x05Event\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
@@ -2976,7 +3064,15 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\tapp_owner\x18\x96\x01 \x01(\v2\x1a.dockwell.v1.EventAppOwnerR\bappOwner\x127\n" +
 	"\bfail2ban\x18\xa0\x01 \x01(\v2\x1a.dockwell.v1.EventFail2banR\bfail2ban\x12G\n" +
 	"\x0econtrol_backup\x18\xbe\x01 \x01(\v2\x1f.dockwell.v1.EventControlBackupR\rcontrolBackup\x127\n" +
-	"\x06outage\x18\xaa\x01 \x01(\v2\x1e.dockwell.v1.EventServerOutageR\x06outage\"\xa6\x01\n" +
+	"\x06outage\x18\xaa\x01 \x01(\v2\x1e.dockwell.v1.EventServerOutageR\x06outage\x12N\n" +
+	"\x11first_start_retry\x18\xbc\x05 \x01(\v2!.dockwell.v1.EventFirstStartRetryR\x0ffirstStartRetry\"\xa8\x01\n" +
+	"\x14EventFirstStartRetry\x12\x1b\n" +
+	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x1b\n" +
+	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x1f\n" +
+	"\vserver_name\x18\x03 \x01(\tR\n" +
+	"serverName\x12\x1b\n" +
+	"\texit_code\x18\x04 \x01(\x05R\bexitCode\x12\x18\n" +
+	"\aattempt\x18\x05 \x01(\x05R\aattempt\"\xa6\x01\n" +
 	"\x11EventServerOutage\x12\x1f\n" +
 	"\vserver_name\x18\x01 \x01(\tR\n" +
 	"serverName\x127\n" +
@@ -3186,7 +3282,7 @@ func file_dockwell_v1_event_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_event_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dockwell_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_dockwell_v1_event_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_dockwell_v1_event_proto_goTypes = []any{
 	(EventKind)(0),                    // 0: dockwell.v1.EventKind
 	(*ListEventsRequest)(nil),         // 1: dockwell.v1.ListEventsRequest
@@ -3197,118 +3293,120 @@ var file_dockwell_v1_event_proto_goTypes = []any{
 	(*WatchEventsRequest)(nil),        // 6: dockwell.v1.WatchEventsRequest
 	(*WatchEventsResponse)(nil),       // 7: dockwell.v1.WatchEventsResponse
 	(*Event)(nil),                     // 8: dockwell.v1.Event
-	(*EventServerOutage)(nil),         // 9: dockwell.v1.EventServerOutage
-	(*EventFail2Ban)(nil),             // 10: dockwell.v1.EventFail2ban
-	(*EventAppOwner)(nil),             // 11: dockwell.v1.EventAppOwner
-	(*EventCloudflare)(nil),           // 12: dockwell.v1.EventCloudflare
-	(*EventReconciled)(nil),           // 13: dockwell.v1.EventReconciled
-	(*EventTaskRun)(nil),              // 14: dockwell.v1.EventTaskRun
-	(*EventDesiredSent)(nil),          // 15: dockwell.v1.EventDesiredSent
-	(*EventProcess)(nil),              // 16: dockwell.v1.EventProcess
-	(*EventSetting)(nil),              // 17: dockwell.v1.EventSetting
-	(*EventAlert)(nil),                // 18: dockwell.v1.EventAlert
-	(*EventTerminal)(nil),             // 19: dockwell.v1.EventTerminal
-	(*EventBackup)(nil),               // 20: dockwell.v1.EventBackup
-	(*EventPush)(nil),                 // 21: dockwell.v1.EventPush
-	(*EventPublicAddress)(nil),        // 22: dockwell.v1.EventPublicAddress
-	(*EventHealth)(nil),               // 23: dockwell.v1.EventHealth
-	(*EventSubject)(nil),              // 24: dockwell.v1.EventSubject
-	(*EventMember)(nil),               // 25: dockwell.v1.EventMember
-	(*EventControlBackup)(nil),        // 26: dockwell.v1.EventControlBackup
-	(ActorKind)(0),                    // 27: dockwell.v1.ActorKind
-	(*timestamppb.Timestamp)(nil),     // 28: google.protobuf.Timestamp
-	(*Actor)(nil),                     // 29: dockwell.v1.Actor
-	(Surface)(0),                      // 30: dockwell.v1.Surface
-	(*Change)(nil),                    // 31: dockwell.v1.Change
-	(CatalogOwnerState)(0),            // 32: dockwell.v1.CatalogOwnerState
-	(ProviderAction)(0),               // 33: dockwell.v1.ProviderAction
-	(TaskRunState)(0),                 // 34: dockwell.v1.TaskRunState
-	(TaskRunReason)(0),                // 35: dockwell.v1.TaskRunReason
-	(v1alpha1.AlertRule_Severity)(0),  // 36: dockwell.resource.v1alpha1.AlertRule.Severity
-	(v1alpha1.AlertRule_Condition)(0), // 37: dockwell.resource.v1alpha1.AlertRule.Condition
-	(*ChangeSummary)(nil),             // 38: dockwell.v1.ChangeSummary
-	(*TerminalEnd)(nil),               // 39: dockwell.v1.TerminalEnd
-	(TerminalShareMode)(0),            // 40: dockwell.v1.TerminalShareMode
-	(BackupMethod)(0),                 // 41: dockwell.v1.BackupMethod
-	(DrillResult)(0),                  // 42: dockwell.v1.DrillResult
-	(*GitHookDelivery)(nil),           // 43: dockwell.v1.GitHookDelivery
-	(HealthState)(0),                  // 44: dockwell.v1.HealthState
-	(*LocalAccess)(nil),               // 45: dockwell.v1.LocalAccess
-	(Role)(0),                         // 46: dockwell.v1.Role
+	(*EventFirstStartRetry)(nil),      // 9: dockwell.v1.EventFirstStartRetry
+	(*EventServerOutage)(nil),         // 10: dockwell.v1.EventServerOutage
+	(*EventFail2Ban)(nil),             // 11: dockwell.v1.EventFail2ban
+	(*EventAppOwner)(nil),             // 12: dockwell.v1.EventAppOwner
+	(*EventCloudflare)(nil),           // 13: dockwell.v1.EventCloudflare
+	(*EventReconciled)(nil),           // 14: dockwell.v1.EventReconciled
+	(*EventTaskRun)(nil),              // 15: dockwell.v1.EventTaskRun
+	(*EventDesiredSent)(nil),          // 16: dockwell.v1.EventDesiredSent
+	(*EventProcess)(nil),              // 17: dockwell.v1.EventProcess
+	(*EventSetting)(nil),              // 18: dockwell.v1.EventSetting
+	(*EventAlert)(nil),                // 19: dockwell.v1.EventAlert
+	(*EventTerminal)(nil),             // 20: dockwell.v1.EventTerminal
+	(*EventBackup)(nil),               // 21: dockwell.v1.EventBackup
+	(*EventPush)(nil),                 // 22: dockwell.v1.EventPush
+	(*EventPublicAddress)(nil),        // 23: dockwell.v1.EventPublicAddress
+	(*EventHealth)(nil),               // 24: dockwell.v1.EventHealth
+	(*EventSubject)(nil),              // 25: dockwell.v1.EventSubject
+	(*EventMember)(nil),               // 26: dockwell.v1.EventMember
+	(*EventControlBackup)(nil),        // 27: dockwell.v1.EventControlBackup
+	(ActorKind)(0),                    // 28: dockwell.v1.ActorKind
+	(*timestamppb.Timestamp)(nil),     // 29: google.protobuf.Timestamp
+	(*Actor)(nil),                     // 30: dockwell.v1.Actor
+	(Surface)(0),                      // 31: dockwell.v1.Surface
+	(*Change)(nil),                    // 32: dockwell.v1.Change
+	(CatalogOwnerState)(0),            // 33: dockwell.v1.CatalogOwnerState
+	(ProviderAction)(0),               // 34: dockwell.v1.ProviderAction
+	(TaskRunState)(0),                 // 35: dockwell.v1.TaskRunState
+	(TaskRunReason)(0),                // 36: dockwell.v1.TaskRunReason
+	(v1alpha1.AlertRule_Severity)(0),  // 37: dockwell.resource.v1alpha1.AlertRule.Severity
+	(v1alpha1.AlertRule_Condition)(0), // 38: dockwell.resource.v1alpha1.AlertRule.Condition
+	(*ChangeSummary)(nil),             // 39: dockwell.v1.ChangeSummary
+	(*TerminalEnd)(nil),               // 40: dockwell.v1.TerminalEnd
+	(TerminalShareMode)(0),            // 41: dockwell.v1.TerminalShareMode
+	(BackupMethod)(0),                 // 42: dockwell.v1.BackupMethod
+	(DrillResult)(0),                  // 43: dockwell.v1.DrillResult
+	(*GitHookDelivery)(nil),           // 44: dockwell.v1.GitHookDelivery
+	(HealthState)(0),                  // 45: dockwell.v1.HealthState
+	(*LocalAccess)(nil),               // 46: dockwell.v1.LocalAccess
+	(Role)(0),                         // 47: dockwell.v1.Role
 }
 var file_dockwell_v1_event_proto_depIdxs = []int32{
 	0,  // 0: dockwell.v1.ListEventsRequest.kinds:type_name -> dockwell.v1.EventKind
-	27, // 1: dockwell.v1.ListEventsRequest.actor_kind:type_name -> dockwell.v1.ActorKind
-	28, // 2: dockwell.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
-	28, // 3: dockwell.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
+	28, // 1: dockwell.v1.ListEventsRequest.actor_kind:type_name -> dockwell.v1.ActorKind
+	29, // 2: dockwell.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
+	29, // 3: dockwell.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
 	8,  // 4: dockwell.v1.ListEventsResponse.events:type_name -> dockwell.v1.Event
-	27, // 5: dockwell.v1.CountEventsRequest.actor_kind:type_name -> dockwell.v1.ActorKind
-	28, // 6: dockwell.v1.CountEventsRequest.since:type_name -> google.protobuf.Timestamp
-	28, // 7: dockwell.v1.CountEventsRequest.until:type_name -> google.protobuf.Timestamp
+	28, // 5: dockwell.v1.CountEventsRequest.actor_kind:type_name -> dockwell.v1.ActorKind
+	29, // 6: dockwell.v1.CountEventsRequest.since:type_name -> google.protobuf.Timestamp
+	29, // 7: dockwell.v1.CountEventsRequest.until:type_name -> google.protobuf.Timestamp
 	5,  // 8: dockwell.v1.CountEventsResponse.counts:type_name -> dockwell.v1.EventKindCount
 	0,  // 9: dockwell.v1.EventKindCount.kind:type_name -> dockwell.v1.EventKind
 	0,  // 10: dockwell.v1.WatchEventsRequest.kinds:type_name -> dockwell.v1.EventKind
-	27, // 11: dockwell.v1.WatchEventsRequest.actor_kind:type_name -> dockwell.v1.ActorKind
+	28, // 11: dockwell.v1.WatchEventsRequest.actor_kind:type_name -> dockwell.v1.ActorKind
 	8,  // 12: dockwell.v1.WatchEventsResponse.events:type_name -> dockwell.v1.Event
 	0,  // 13: dockwell.v1.Event.kind:type_name -> dockwell.v1.EventKind
-	28, // 14: dockwell.v1.Event.time:type_name -> google.protobuf.Timestamp
-	29, // 15: dockwell.v1.Event.actor:type_name -> dockwell.v1.Actor
-	30, // 16: dockwell.v1.Event.surface:type_name -> dockwell.v1.Surface
-	31, // 17: dockwell.v1.Event.change:type_name -> dockwell.v1.Change
-	24, // 18: dockwell.v1.Event.subject:type_name -> dockwell.v1.EventSubject
-	23, // 19: dockwell.v1.Event.health:type_name -> dockwell.v1.EventHealth
-	20, // 20: dockwell.v1.Event.backup:type_name -> dockwell.v1.EventBackup
-	22, // 21: dockwell.v1.Event.public_address:type_name -> dockwell.v1.EventPublicAddress
-	16, // 22: dockwell.v1.Event.process:type_name -> dockwell.v1.EventProcess
-	19, // 23: dockwell.v1.Event.terminal:type_name -> dockwell.v1.EventTerminal
-	17, // 24: dockwell.v1.Event.setting:type_name -> dockwell.v1.EventSetting
-	21, // 25: dockwell.v1.Event.push:type_name -> dockwell.v1.EventPush
-	18, // 26: dockwell.v1.Event.alert:type_name -> dockwell.v1.EventAlert
-	14, // 27: dockwell.v1.Event.task_run:type_name -> dockwell.v1.EventTaskRun
-	25, // 28: dockwell.v1.Event.member:type_name -> dockwell.v1.EventMember
-	15, // 29: dockwell.v1.Event.desired_sent:type_name -> dockwell.v1.EventDesiredSent
-	13, // 30: dockwell.v1.Event.reconciled:type_name -> dockwell.v1.EventReconciled
-	12, // 31: dockwell.v1.Event.cloudflare:type_name -> dockwell.v1.EventCloudflare
-	11, // 32: dockwell.v1.Event.app_owner:type_name -> dockwell.v1.EventAppOwner
-	10, // 33: dockwell.v1.Event.fail2ban:type_name -> dockwell.v1.EventFail2ban
-	26, // 34: dockwell.v1.Event.control_backup:type_name -> dockwell.v1.EventControlBackup
-	9,  // 35: dockwell.v1.Event.outage:type_name -> dockwell.v1.EventServerOutage
-	28, // 36: dockwell.v1.EventServerOutage.down_time:type_name -> google.protobuf.Timestamp
-	28, // 37: dockwell.v1.EventServerOutage.back_time:type_name -> google.protobuf.Timestamp
-	32, // 38: dockwell.v1.EventAppOwner.state:type_name -> dockwell.v1.CatalogOwnerState
-	33, // 39: dockwell.v1.EventCloudflare.action:type_name -> dockwell.v1.ProviderAction
-	34, // 40: dockwell.v1.EventTaskRun.state:type_name -> dockwell.v1.TaskRunState
-	35, // 41: dockwell.v1.EventTaskRun.reason:type_name -> dockwell.v1.TaskRunReason
-	36, // 42: dockwell.v1.EventAlert.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
-	28, // 43: dockwell.v1.EventAlert.open_time:type_name -> google.protobuf.Timestamp
-	28, // 44: dockwell.v1.EventAlert.until:type_name -> google.protobuf.Timestamp
-	37, // 45: dockwell.v1.EventAlert.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
-	29, // 46: dockwell.v1.EventAlert.taken_from:type_name -> dockwell.v1.Actor
-	38, // 47: dockwell.v1.EventAlert.subject_summary_message:type_name -> dockwell.v1.ChangeSummary
-	28, // 48: dockwell.v1.EventTerminal.open_time:type_name -> google.protobuf.Timestamp
-	39, // 49: dockwell.v1.EventTerminal.end:type_name -> dockwell.v1.TerminalEnd
-	29, // 50: dockwell.v1.EventTerminal.participant:type_name -> dockwell.v1.Actor
-	40, // 51: dockwell.v1.EventTerminal.share_mode:type_name -> dockwell.v1.TerminalShareMode
-	41, // 52: dockwell.v1.EventBackup.method:type_name -> dockwell.v1.BackupMethod
-	42, // 53: dockwell.v1.EventBackup.drill:type_name -> dockwell.v1.DrillResult
-	43, // 54: dockwell.v1.EventPush.delivery:type_name -> dockwell.v1.GitHookDelivery
-	44, // 55: dockwell.v1.EventHealth.state:type_name -> dockwell.v1.HealthState
-	44, // 56: dockwell.v1.EventHealth.previous:type_name -> dockwell.v1.HealthState
-	28, // 57: dockwell.v1.EventHealth.since:type_name -> google.protobuf.Timestamp
-	45, // 58: dockwell.v1.EventSubject.local_access:type_name -> dockwell.v1.LocalAccess
-	46, // 59: dockwell.v1.EventMember.role:type_name -> dockwell.v1.Role
-	46, // 60: dockwell.v1.EventMember.previous_role:type_name -> dockwell.v1.Role
-	1,  // 61: dockwell.v1.EventService.ListEvents:input_type -> dockwell.v1.ListEventsRequest
-	3,  // 62: dockwell.v1.EventService.CountEvents:input_type -> dockwell.v1.CountEventsRequest
-	6,  // 63: dockwell.v1.EventService.WatchEvents:input_type -> dockwell.v1.WatchEventsRequest
-	2,  // 64: dockwell.v1.EventService.ListEvents:output_type -> dockwell.v1.ListEventsResponse
-	4,  // 65: dockwell.v1.EventService.CountEvents:output_type -> dockwell.v1.CountEventsResponse
-	7,  // 66: dockwell.v1.EventService.WatchEvents:output_type -> dockwell.v1.WatchEventsResponse
-	64, // [64:67] is the sub-list for method output_type
-	61, // [61:64] is the sub-list for method input_type
-	61, // [61:61] is the sub-list for extension type_name
-	61, // [61:61] is the sub-list for extension extendee
-	0,  // [0:61] is the sub-list for field type_name
+	29, // 14: dockwell.v1.Event.time:type_name -> google.protobuf.Timestamp
+	30, // 15: dockwell.v1.Event.actor:type_name -> dockwell.v1.Actor
+	31, // 16: dockwell.v1.Event.surface:type_name -> dockwell.v1.Surface
+	32, // 17: dockwell.v1.Event.change:type_name -> dockwell.v1.Change
+	25, // 18: dockwell.v1.Event.subject:type_name -> dockwell.v1.EventSubject
+	24, // 19: dockwell.v1.Event.health:type_name -> dockwell.v1.EventHealth
+	21, // 20: dockwell.v1.Event.backup:type_name -> dockwell.v1.EventBackup
+	23, // 21: dockwell.v1.Event.public_address:type_name -> dockwell.v1.EventPublicAddress
+	17, // 22: dockwell.v1.Event.process:type_name -> dockwell.v1.EventProcess
+	20, // 23: dockwell.v1.Event.terminal:type_name -> dockwell.v1.EventTerminal
+	18, // 24: dockwell.v1.Event.setting:type_name -> dockwell.v1.EventSetting
+	22, // 25: dockwell.v1.Event.push:type_name -> dockwell.v1.EventPush
+	19, // 26: dockwell.v1.Event.alert:type_name -> dockwell.v1.EventAlert
+	15, // 27: dockwell.v1.Event.task_run:type_name -> dockwell.v1.EventTaskRun
+	26, // 28: dockwell.v1.Event.member:type_name -> dockwell.v1.EventMember
+	16, // 29: dockwell.v1.Event.desired_sent:type_name -> dockwell.v1.EventDesiredSent
+	14, // 30: dockwell.v1.Event.reconciled:type_name -> dockwell.v1.EventReconciled
+	13, // 31: dockwell.v1.Event.cloudflare:type_name -> dockwell.v1.EventCloudflare
+	12, // 32: dockwell.v1.Event.app_owner:type_name -> dockwell.v1.EventAppOwner
+	11, // 33: dockwell.v1.Event.fail2ban:type_name -> dockwell.v1.EventFail2ban
+	27, // 34: dockwell.v1.Event.control_backup:type_name -> dockwell.v1.EventControlBackup
+	10, // 35: dockwell.v1.Event.outage:type_name -> dockwell.v1.EventServerOutage
+	9,  // 36: dockwell.v1.Event.first_start_retry:type_name -> dockwell.v1.EventFirstStartRetry
+	29, // 37: dockwell.v1.EventServerOutage.down_time:type_name -> google.protobuf.Timestamp
+	29, // 38: dockwell.v1.EventServerOutage.back_time:type_name -> google.protobuf.Timestamp
+	33, // 39: dockwell.v1.EventAppOwner.state:type_name -> dockwell.v1.CatalogOwnerState
+	34, // 40: dockwell.v1.EventCloudflare.action:type_name -> dockwell.v1.ProviderAction
+	35, // 41: dockwell.v1.EventTaskRun.state:type_name -> dockwell.v1.TaskRunState
+	36, // 42: dockwell.v1.EventTaskRun.reason:type_name -> dockwell.v1.TaskRunReason
+	37, // 43: dockwell.v1.EventAlert.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
+	29, // 44: dockwell.v1.EventAlert.open_time:type_name -> google.protobuf.Timestamp
+	29, // 45: dockwell.v1.EventAlert.until:type_name -> google.protobuf.Timestamp
+	38, // 46: dockwell.v1.EventAlert.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	30, // 47: dockwell.v1.EventAlert.taken_from:type_name -> dockwell.v1.Actor
+	39, // 48: dockwell.v1.EventAlert.subject_summary_message:type_name -> dockwell.v1.ChangeSummary
+	29, // 49: dockwell.v1.EventTerminal.open_time:type_name -> google.protobuf.Timestamp
+	40, // 50: dockwell.v1.EventTerminal.end:type_name -> dockwell.v1.TerminalEnd
+	30, // 51: dockwell.v1.EventTerminal.participant:type_name -> dockwell.v1.Actor
+	41, // 52: dockwell.v1.EventTerminal.share_mode:type_name -> dockwell.v1.TerminalShareMode
+	42, // 53: dockwell.v1.EventBackup.method:type_name -> dockwell.v1.BackupMethod
+	43, // 54: dockwell.v1.EventBackup.drill:type_name -> dockwell.v1.DrillResult
+	44, // 55: dockwell.v1.EventPush.delivery:type_name -> dockwell.v1.GitHookDelivery
+	45, // 56: dockwell.v1.EventHealth.state:type_name -> dockwell.v1.HealthState
+	45, // 57: dockwell.v1.EventHealth.previous:type_name -> dockwell.v1.HealthState
+	29, // 58: dockwell.v1.EventHealth.since:type_name -> google.protobuf.Timestamp
+	46, // 59: dockwell.v1.EventSubject.local_access:type_name -> dockwell.v1.LocalAccess
+	47, // 60: dockwell.v1.EventMember.role:type_name -> dockwell.v1.Role
+	47, // 61: dockwell.v1.EventMember.previous_role:type_name -> dockwell.v1.Role
+	1,  // 62: dockwell.v1.EventService.ListEvents:input_type -> dockwell.v1.ListEventsRequest
+	3,  // 63: dockwell.v1.EventService.CountEvents:input_type -> dockwell.v1.CountEventsRequest
+	6,  // 64: dockwell.v1.EventService.WatchEvents:input_type -> dockwell.v1.WatchEventsRequest
+	2,  // 65: dockwell.v1.EventService.ListEvents:output_type -> dockwell.v1.ListEventsResponse
+	4,  // 66: dockwell.v1.EventService.CountEvents:output_type -> dockwell.v1.CountEventsResponse
+	7,  // 67: dockwell.v1.EventService.WatchEvents:output_type -> dockwell.v1.WatchEventsResponse
+	65, // [65:68] is the sub-list for method output_type
+	62, // [62:65] is the sub-list for method input_type
+	62, // [62:62] is the sub-list for extension type_name
+	62, // [62:62] is the sub-list for extension extendee
+	0,  // [0:62] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_event_proto_init() }
@@ -3331,7 +3429,7 @@ func file_dockwell_v1_event_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_event_proto_rawDesc), len(file_dockwell_v1_event_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   26,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

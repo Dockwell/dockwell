@@ -32,13 +32,15 @@ func TestUserRunsAs(t *testing.T) {
 func TestRepository(t *testing.T) {
 	id := "sha256:" + strings.Repeat("a", 64)
 	for ref, want := range map[string]string{
-		"nginx":                             "nginx",
-		"nginx:1.27":                        "nginx",
-		"docker.io/library/nginx:1.27":      "nginx",
-		"ghcr.io/acme/web:1.4@" + id:        "ghcr.io/acme/web",
-		"localhost:5000/acme/web:1.4":       "localhost:5000/acme/web",
-		id:                                  id,
-		"sha256:" + strings.Repeat("b", 64): "sha256:" + strings.Repeat("b", 64),
+		"nginx":                                    "nginx",
+		"nginx:1.27":                               "nginx",
+		"docker.io/library/nginx:1.27":             "nginx",
+		"index.docker.io/library/mongo:8.0":        "mongo",
+		"registry-1.docker.io/library/mongo@" + id: "mongo",
+		"ghcr.io/acme/web:1.4@" + id:               "ghcr.io/acme/web",
+		"localhost:5000/acme/web:1.4":              "localhost:5000/acme/web",
+		id:                                         id,
+		"sha256:" + strings.Repeat("b", 64):        "sha256:" + strings.Repeat("b", 64),
 	} {
 		if got := Repository(ref); got != want {
 			t.Errorf("Repository(%q) = %q, want %q", ref, got, want)

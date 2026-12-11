@@ -348,15 +348,16 @@ func (e *Engine) publishLocalCacheNetworks(ctx context.Context, change string, m
 }
 
 func (e *Engine) stageFleetCache(ctx context.Context, change string, it *item, server string, p *Progress, image resource.Image) error {
+	now := e.now()
 	return e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if err := writeProgress(ctx, tx, change, p); err != nil {
+		if err := writeProgress(ctx, tx, change, p, now); err != nil {
 			return err
 		}
 		// Keep the placement pending so discovery cannot publish it. Keep the
 		// image with the placement so a resumed cutover can mark it live.
 		return tx.SetDeploymentState(ctx, store.Deployment{
 			ResourceID: it.id, Revision: it.rev, Server: server,
-			State: store.DeploymentPending, UpdatedAt: e.now(), Digest: image.Digest, LocalImageID: image.ID,
+			State: store.DeploymentPending, UpdatedAt: now, Digest: image.Digest, LocalImageID: image.ID,
 		})
 	})
 }

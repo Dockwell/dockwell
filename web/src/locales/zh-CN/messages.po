@@ -1504,6 +1504,24 @@ msgstr "已请求备份控制平面"
 msgid "Resolved: {title}"
 msgstr "已恢复：{title}"
 
+msgid "Restarted MongoDB after its setup left its port busy"
+msgstr "MongoDB 初始化后端口仍被占用，已重新启动"
+
+msgid "Restarted MongoDB after its setup left its port busy (attempt {attempt})"
+msgstr "MongoDB 初始化后端口仍被占用，已重新启动（第 {attempt} 次尝试）"
+
+msgid "Restarted {app} after MongoDB's setup left its port busy"
+msgstr "MongoDB 初始化后端口仍被占用，已重启 {app}"
+
+msgid "Restarted {app} after MongoDB's setup left its port busy (attempt {attempt})"
+msgstr "MongoDB 初始化后端口仍被占用，已重启 {app}（第 {attempt} 次尝试）"
+
+msgid "Restarted {app} on {server} after MongoDB's setup left its port busy"
+msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}"
+
+msgid "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
+msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}（第 {attempt} 次尝试）"
+
 msgid "Retried reporting deploy status"
 msgstr "已重试上报部署状态"
 
@@ -4800,6 +4818,15 @@ msgstr "会先打开计划供你审查"
 
 msgid "Queued"
 msgstr "排队中"
+
+#. placeholder {0}: item.attempt
+msgid "Restarted after MongoDB's setup left its port busy (attempt {0})"
+msgstr "MongoDB 初始化后端口仍被占用，已重新启动（第 {0} 次尝试）"
+
+#. placeholder {0}: item.serverName
+#. placeholder {1}: item.attempt
+msgid "Restarted on {0} after MongoDB's setup left its port busy (attempt {1})"
+msgstr "MongoDB 初始化后端口仍被占用，已在 {0} 上重新启动（第 {1} 次尝试）"
 
 msgid "Revision"
 msgstr "修订版本"

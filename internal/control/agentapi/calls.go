@@ -940,7 +940,7 @@ func (s *Session) progressed(p *agentv1.CallProgress) {
 	s.mu.Unlock()
 	if o := p.GetOutcome(); o != nil {
 		if told != nil {
-			told(resource.Outcome{DockerReceipts: o.GetDockerReceipt(), DockerImageReceipts: o.GetDockerImageReceipt(), LocalImageID: o.GetLocalImageId(), Digest: o.GetDigest(), Previous: o.GetPrevious(), Replacing: o.GetReplacing(), Note: o.GetNote(), Untouched: o.GetUntouched(), Did: resourcepb.DidFrom(o.GetDid()), Backup: backupTaken(o.GetBackup()), Waits: accessWait(o.GetWaits())})
+			told(resource.Outcome{DockerReceipts: o.GetDockerReceipt(), DockerImageReceipts: o.GetDockerImageReceipt(), LocalImageID: o.GetLocalImageId(), Digest: o.GetDigest(), Previous: o.GetPrevious(), Replacing: o.GetReplacing(), Note: o.GetNote(), Untouched: o.GetUntouched(), Did: resourcepb.DidFrom(o.GetDid()), Backup: backupTaken(o.GetBackup()), Waits: accessWait(o.GetWaits()), FirstStartRetry: firstStartRetry(o.GetFirstStartRetry())})
 		}
 		return
 	}
@@ -2810,6 +2810,16 @@ func accessWait(w *agentv1.AccessWait) *resource.AccessWait {
 		out.Deadline = time.Now().Add(out.Left)
 	}
 	return out
+}
+
+func firstStartRetry(r *agentv1.FirstStartRetry) *resource.FirstStartRetry {
+	if r == nil {
+		return nil
+	}
+	return &resource.FirstStartRetry{
+		ExitCode: int(r.GetExitCode()),
+		Attempt:  int(r.GetAttempt()),
+	}
 }
 
 // ConfirmAccess confirms a change to the server's firewall that waits for its

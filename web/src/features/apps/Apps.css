@@ -2072,6 +2072,24 @@
   font-size: 12px;
 }
 
+.deploy-retry-note {
+  display: block;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--warning);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.deploy-retry-note-detail {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  font-size: 13px;
+  line-height: 18px;
+}
+
 .deploy-field {
   flex: none;
 }

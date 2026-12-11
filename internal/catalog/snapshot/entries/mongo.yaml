@@ -16,7 +16,7 @@ features:
   - "Persistent database storage"
 category: databases
 version: "9.0.8"
-release: 4
+release: 5
 homepage: https://www.mongodb.com
 license: AGPL-3.0-only
 appLicense: SSPL-1.0
@@ -43,7 +43,9 @@ compose: |
         - data:/data/db
         - config:/data/configdb
       healthcheck:
-        test: ["CMD-SHELL", "HOME=/tmp exec mongosh --quiet --norc --eval \"quit(db.adminCommand('ping').ok ? 0 : 1)\""]
+        # Reach the final mongod on a non-loopback address (or hostname); the
+        # temporary first-start init server binds only 127.0.0.1:27017.
+        test: ["CMD-SHELL", "HOME=/tmp exec mongosh --quiet --norc --nodb --eval \"const os = require('os'); const addrs = Object.values(os.networkInterfaces()).flat().filter((a) => a && !a.internal); const v4 = addrs.find((a) => a.family === 'IPv4')?.address; const v6 = addrs.find((a) => a.family === 'IPv6' && !a.address.startsWith('fe80:'))?.address; const host = v4 || (v6 ? '[' + v6 + ']' : os.hostname()); quit(new Mongo('mongodb://' + host + ':27017/?directConnection=true').getDB('admin').adminCommand('ping').ok ? 0 : 1)\""]
         interval: 5s
         timeout: 5s
         retries: 30

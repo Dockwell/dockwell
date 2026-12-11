@@ -746,7 +746,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		ctx = resource.WithActivities(ctx, progress.say)
 		ctx = resource.WithOutcome(ctx, func(o resource.Outcome) {
 			_ = c.send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Progress{Progress: &agentv1.CallProgress{
-				Id: call.GetId(), Outcome: &agentv1.StepOutcome{DockerReceipt: o.DockerReceipts, LocalImageId: o.LocalImageID, Digest: o.Digest, Previous: o.Previous, Replacing: o.Replacing, Note: o.Note, Untouched: o.Untouched, Did: resourcepb.Did(o.Did), Backup: backupTaken(o.Backup), Waits: accessWait(o.Waits)},
+				Id: call.GetId(), Outcome: &agentv1.StepOutcome{DockerReceipt: o.DockerReceipts, LocalImageId: o.LocalImageID, Digest: o.Digest, Previous: o.Previous, Replacing: o.Replacing, Note: o.Note, Untouched: o.Untouched, Did: resourcepb.Did(o.Did), Backup: backupTaken(o.Backup), Waits: accessWait(o.Waits), FirstStartRetry: firstStartRetry(o.FirstStartRetry)},
 			}}})
 		})
 		if d := call.GetApply().GetDeploy(); d != nil {
@@ -2059,6 +2059,16 @@ func accessWait(w *resource.AccessWait) *agentv1.AccessWait {
 		return nil
 	}
 	return &agentv1.AccessWait{Deadline: timestamppb.New(w.Deadline), SshPorts: w.SSHPorts, SshAccount: w.SSHAccount, Left: durationpb.New(w.Left)}
+}
+
+func firstStartRetry(r *resource.FirstStartRetry) *agentv1.FirstStartRetry {
+	if r == nil {
+		return nil
+	}
+	return &agentv1.FirstStartRetry{
+		ExitCode: int32(r.ExitCode), //nolint:gosec // process exit code
+		Attempt:  int32(r.Attempt),  //nolint:gosec // small retry counter
+	}
 }
 
 // guardsAccess says whether a kind applies under the firewall's timer.

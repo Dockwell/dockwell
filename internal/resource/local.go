@@ -800,6 +800,7 @@ func judgeStep(ctx context.Context, j Judge, ref Ref, actual, desired proto.Mess
 // again first, as Plan does.
 func (l Local) Apply(ctx context.Context, step Step, desired proto.Message) error {
 	ctx = WithStep(ctx)
+	defer EndStep(ctx)
 	// A restore into a new database reads its backup from the volume the change
 	// names, as a call from the control plane carries it (ADR 0106).
 	if r, ok := RestoreOf(ctx); ok && step.Restore != nil && step.Restore.IntoNew && step.Restore.From == (Ref{}) {

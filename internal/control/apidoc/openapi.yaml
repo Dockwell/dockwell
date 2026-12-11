@@ -25805,6 +25805,12 @@ components:
                         When a server went down and how long it was, for "server.down" and
                          "server.back". Its subject is the server. Numbered in the block the fleet
                          screens hold, 170 to 179.
+                firstStartRetry:
+                    allOf:
+                        - $ref: '#/components/schemas/EventFirstStartRetry'
+                    description: |-
+                        Structured details for "service.first_start_retried" events. Numbered in
+                         the first-start recovery block, 700 to 709.
             description: Event is one thing that happened.
         EventAlert:
             type: object
@@ -26116,6 +26122,24 @@ components:
                     description: The IP address targeted by the operation.
             description: EventFail2ban identifies a manual ban or unban whose outcome
                 is unknown.
+        EventFirstStartRetry:
+            type: object
+            properties:
+                changeId:
+                    type: string
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                exitCode:
+                    type: integer
+                    format: int32
+                attempt:
+                    type: integer
+                    format: int32
+            description: |-
+                EventFirstStartRetry records one automatic retry after a newly created
+                 container's first start exited with a verified transient startup failure.
         EventHealth:
             type: object
             properties:
@@ -27344,6 +27368,18 @@ components:
                         What was verified for taking over an existing ufw ruleset. Unset on
                          agents that cannot check takeover.
             description: FirewallTool is one firewall on a server, and what it does.
+        FirstStartRetry:
+            type: object
+            properties:
+                exitCode:
+                    type: integer
+                    format: int32
+                attempt:
+                    type: integer
+                    format: int32
+            description: |-
+                FirstStartRetry records one automatic retry after a newly created container's
+                 first start exited with a verified transient startup failure.
         FleetRangeConflict:
             type: object
             properties:
@@ -43637,6 +43673,14 @@ components:
                         The wave its server is in, from 1, for a change that rolls out; 0 otherwise
                          (ADR 0094).
                     format: int32
+                firstStartRetries:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/FirstStartRetry'
+                    description: |-
+                        First-start retries performed on this step when a newly created container
+                         hit a verified transient startup race (such as MongoDB's setup leaving port
+                         27017 busy with exit code 48). Numbered in block 700 to 709.
             description: StepProgress is one step of an applying change, and how it
                 is going.
         StepUpChoice:

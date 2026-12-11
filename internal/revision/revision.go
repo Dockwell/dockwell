@@ -60,6 +60,12 @@ const UndoWindow = 7 * 24 * time.Hour
 // rollbacks.
 const SystemActor = "dockwell"
 
+// ActionFirstStartRetried is the timeline's word for a service whose first
+// start exited transiently (such as MongoDB's entrypoint race with code 48)
+// and was started again automatically. Its subject is the service and its
+// target is the server.
+const ActionFirstStartRetried = "service.first_start_retried"
+
 // Errors callers can act on.
 var (
 	// ErrStale means a resource changed after the plan was made; plan
@@ -6371,6 +6377,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			if o.Waits != nil {
 				e.awaits(c.ID, index, *o.Waits)
 			}
+			if o.FirstStartRetry != nil && e.firstStartRetry(c.ID, index, *o.FirstStartRetry) {
+				e.recordProgress(ctx, c.ID)
+			}
 			if o.Replacing {
 				// It comes during the call, with the run's lock let go, while another
 				// server's step may be finding the same image: the item's revision
@@ -7137,7 +7146,7 @@ func (e *Engine) deployed(ctx context.Context, changeID string, it *item, server
 func (e *Engine) deployedImage(ctx context.Context, changeID string, it *item, server string, failed error, progress *Progress, image resource.Image) bool {
 	now := e.now()
 	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if err := writeProgress(ctx, tx, changeID, progress); err != nil {
+		if err := writeProgress(ctx, tx, changeID, progress, now); err != nil {
 			return err
 		}
 		if it.signInRepairServer != "" {
@@ -7176,15 +7185,18 @@ func (e *Engine) recordProgress(ctx context.Context, changeID string) bool {
 	if p == nil {
 		return false
 	}
-	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error { return writeProgress(ctx, tx, changeID, p) })
+	now := e.now()
+	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error { return writeProgress(ctx, tx, changeID, p, now) })
 	if err != nil {
 		e.logger.WarnContext(ctx, "can't record a change's progress", slog.String("change", changeID), slog.String("error", err.Error()))
 	}
 	return err == nil
 }
 
-// writeProgress records a change's progress in tx; nil leaves it as it is.
-func writeProgress(ctx context.Context, tx *store.RevisionTx, changeID string, p *Progress) error {
+// writeProgress records a change's progress in tx and commits any step-level
+// first-start retry audit events idempotently inside the same revision
+// transaction; nil leaves it as it is.
+func writeProgress(ctx context.Context, tx *store.RevisionTx, changeID string, p *Progress, now time.Time) error {
 	if p == nil {
 		return nil
 	}
@@ -7192,7 +7204,43 @@ func writeProgress(ctx context.Context, tx *store.RevisionTx, changeID string, p
 	if err != nil {
 		return err
 	}
-	return tx.SetChangeProgress(ctx, changeID, b)
+	if err := tx.SetChangeProgress(ctx, changeID, b); err != nil {
+		return err
+	}
+	for i := range p.Steps {
+		s := &p.Steps[i]
+		if s.ResourceID == "" || len(s.FirstStartRetries) == 0 {
+			continue
+		}
+		for _, r := range s.FirstStartRetries {
+			if r.Attempt <= 0 {
+				continue
+			}
+			detail, err := json.Marshal(FirstStartRetryEvent{
+				ChangeID: changeID,
+				Step:     i,
+				ExitCode: r.ExitCode,
+				Attempt:  r.Attempt,
+			})
+			if err != nil {
+				return err
+			}
+			eventID := id.At(id.Event, time.Time{}, fmt.Sprintf("first_start_retry\x00%s\x00%d\x00%s\x00%d", changeID, i, s.Server, r.Attempt))
+			if _, err := tx.RecordEventOnce(ctx, store.Event{
+				ID:      eventID,
+				At:      now,
+				Actor:   SystemActor,
+				Action:  ActionFirstStartRetried,
+				Subject: s.ResourceID,
+				Target:  s.Server,
+				Surface: ViaAutomatic,
+				Detail:  string(detail),
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func serversOf(p *Plan) []string {
@@ -7851,7 +7899,7 @@ func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText,
 		if err := tx.SetChangeState(ctx, c.ID, state, errText, time.Time{}); err != nil {
 			return err
 		}
-		if err := writeProgress(ctx, tx, c.ID, progress); err != nil {
+		if err := writeProgress(ctx, tx, c.ID, progress, now); err != nil {
 			return err
 		}
 		switch {
@@ -9515,4 +9563,29 @@ func fleetIngressOf(ref resource.Ref, before, after proto.Message) string {
 		return "off"
 	}
 	return ""
+}
+
+// FirstStartRetryEvent is the structured JSON payload stored in an audit
+// event's Detail column for ActionFirstStartRetried.
+type FirstStartRetryEvent struct {
+	ChangeID string `json:"change_id"`
+	Step     int    `json:"step"`
+	ExitCode int    `json:"exit_code"`
+	Attempt  int    `json:"attempt"`
+}
+
+// ReadFirstStartRetry parses the structured Detail of an ActionFirstStartRetried
+// audit event. It returns false for legacy free-text rows or malformed JSON.
+func ReadFirstStartRetry(detail string) (FirstStartRetryEvent, bool) {
+	if !strings.HasPrefix(detail, "{") {
+		return FirstStartRetryEvent{}, false
+	}
+	var out FirstStartRetryEvent
+	if err := json.Unmarshal([]byte(detail), &out); err != nil {
+		return FirstStartRetryEvent{}, false
+	}
+	if out.Attempt <= 0 && out.ExitCode == 0 && out.ChangeID == "" {
+		return FirstStartRetryEvent{}, false
+	}
+	return out, true
 }

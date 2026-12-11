@@ -128,7 +128,7 @@ var (
 	// and a CI status delivery failure is on the timeline alongside it (ADR 0111).
 	// Every ingress reaching an app's replicas by their fleet addresses alone is a change
 	// to how it's served, which the app's own Activity shows too (ADR 0129).
-	changeActions = []string{publish.ActionWrite, cistatus.ActionFailed, cistatus.ActionRetried, fleetingress.ActionAddressOnlyRetired}
+	changeActions = []string{publish.ActionWrite, cistatus.ActionFailed, cistatus.ActionRetried, fleetingress.ActionAddressOnlyRetired, revision.ActionFirstStartRetried}
 	// A setting of the install isn't managed state, so it's an event, not a change (ADR 0042).
 	// Shared terminal commands live in settings too and are audited there (ADR 0108).
 	settingsActions = slices.Concat(settings.Actions, terminals.CommandActions, controlmove.Actions)
@@ -924,6 +924,22 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 	if a.Action == cistatus.ActionFailed || a.Action == cistatus.ActionRetried {
 		e.Kind = dockwellv1.EventKind_EVENT_KIND_CHANGE
 		e.Subject = &dockwellv1.EventSubject{Id: a.Target, Name: look.Name(a.Target), Scope: look.Scope(a.Target)}
+		return e
+	}
+	if a.Action == revision.ActionFirstStartRetried {
+		e.Kind = dockwellv1.EventKind_EVENT_KIND_CHANGE
+		if a.Subject != "" {
+			e.Subject = &dockwellv1.EventSubject{Id: a.Subject, Name: look.Name(a.Subject), Scope: look.Scope(a.Subject)}
+		}
+		e.FirstStartRetry = &dockwellv1.EventFirstStartRetry{
+			ServerId:   a.Target,
+			ServerName: look.Name(a.Target),
+		}
+		if d, ok := revision.ReadFirstStartRetry(a.Detail); ok {
+			e.FirstStartRetry.ChangeId = d.ChangeID
+			e.FirstStartRetry.ExitCode = int32(d.ExitCode) //nolint:gosec // process exit code
+			e.FirstStartRetry.Attempt = int32(d.Attempt)   //nolint:gosec // bounded retry attempt
+		}
 		return e
 	}
 	if cf, ok := publish.ReadEvent(a); ok {

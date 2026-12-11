@@ -62,9 +62,10 @@ func (i *Image) Digest(ref string) string {
 }
 
 // Repository is a reference's name, without its tag or digest, or the
-// docker.io/library/ that a name from Docker Hub can be written with. An image's
-// ID, sha256: and its digest, is the whole of it, as it names one image and
-// nothing else: read as a name and a tag, every ID would be one repository.
+// Docker Hub host (docker.io/, index.docker.io/, registry-1.docker.io/) and
+// library/ that an official image can be written with. An image's ID, sha256:
+// and its digest, is the whole of it, as it names one image and nothing else:
+// read as a name and a tag, every ID would be one repository.
 func Repository(ref string) string {
 	if strings.HasPrefix(ref, "sha256:") {
 		return ref
@@ -73,7 +74,10 @@ func Repository(ref string) string {
 	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 		name = name[:i]
 	}
-	return strings.TrimPrefix(strings.TrimPrefix(name, "docker.io/"), "library/")
+	for _, host := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/"} {
+		name = strings.TrimPrefix(name, host)
+	}
+	return strings.TrimPrefix(name, "library/")
 }
 
 // InspectImage returns an image by reference or ID; a missing one is an

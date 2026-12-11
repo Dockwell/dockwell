@@ -58,7 +58,14 @@ type LogOptions struct {
 	// Since and Until bound the lines by when they were written, each
 	// inclusive. Docker reads either side down to the nanosecond.
 	Since, Until time.Time
+	// MaxBytes caps raw response bytes read from the Docker log stream ahead of
+	// frame decoding. Zero means unlimited. When exceeded, LogReader.Next stops
+	// with ErrLogLimit.
+	MaxBytes int64
 }
+
+// ErrLogLimit reports that a bounded container log read exceeded LogOptions.MaxBytes.
+var ErrLogLimit = errors.New("container log exceeded byte limit")
 
 // LogStream says which of a container's outputs a line came from.
 type LogStream byte
@@ -152,7 +159,7 @@ func (c *Client) ContainerLogs(ctx context.Context, id string, tty bool, o LogOp
 	if err != nil {
 		return nil, err
 	}
-	return newLogReader(res.Body, tty), nil
+	return NewLogReader(res.Body, tty, o.MaxBytes), nil
 }
 
 // logTime is a time as the engine takes it in since and until: seconds and
@@ -162,6 +169,16 @@ func logTime(t time.Time) string {
 }
 
 func newLogReader(body io.ReadCloser, tty bool) *LogReader {
+	return NewLogReader(body, tty, 0)
+}
+
+// NewLogReader wraps a Docker container log stream for streaming line reads.
+// When maxBytes > 0, raw response bytes are capped ahead of frame decoding and
+// reads past the cap stop with ErrLogLimit.
+func NewLogReader(body io.ReadCloser, tty bool, maxBytes int64) *LogReader {
+	if maxBytes > 0 {
+		body = &limitReadCloser{rc: body, rem: maxBytes}
+	}
 	size := logFrameBytes
 	if tty {
 		// Keep the read window for unframed terminal lines.
@@ -169,6 +186,30 @@ func newLogReader(body io.ReadCloser, tty bool) *LogReader {
 	}
 	return &LogReader{body: body, br: bufio.NewReaderSize(body, size), tty: tty}
 }
+
+type limitReadCloser struct {
+	rc  io.ReadCloser
+	rem int64
+}
+
+func (l *limitReadCloser) Read(p []byte) (int, error) {
+	if l.rem <= 0 {
+		var one [1]byte
+		n, err := l.rc.Read(one[:])
+		if n > 0 {
+			return 0, ErrLogLimit
+		}
+		return 0, err
+	}
+	if int64(len(p)) > l.rem {
+		p = p[:l.rem]
+	}
+	n, err := l.rc.Read(p)
+	l.rem -= int64(n)
+	return n, err
+}
+
+func (l *limitReadCloser) Close() error { return l.rc.Close() }
 
 // Close stops reading.
 func (r *LogReader) Close() error { return r.body.Close() }
@@ -259,6 +300,9 @@ func (r *LogReader) nextRaw() (*LogEntry, error) {
 // io.EOF for a log that was read to its end, and io.ErrUnexpectedEOF for one
 // cut off, as when Docker goes away partway.
 func (r *LogReader) ended(err error) (*LogEntry, error) {
+	if errors.Is(err, ErrLogLimit) {
+		return nil, err
+	}
 	for s := range r.parts {
 		if p := &r.parts[s]; len(p.buf) > 0 || p.cut > 0 {
 			e := r.finish(LogStream(s), p)
