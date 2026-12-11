@@ -154,6 +154,29 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "w",
     ([, branch = ""], i18n) => i18n._(msg`Add Dockwell's own catalog, following ${branch}`),
   ],
+  // Live fleet domain DNS provider moves (ADR 0138).
+  [
+    /^Finish moving (\S+) DNS to (\S+) and release old records$/,
+    "dw",
+    ([, domain = "", toProvider = ""], i18n) =>
+      i18n._(msg`Finish moving ${domain} DNS to ${toProvider} and release old records`),
+  ],
+  [
+    /^Start moving (\S+) DNS from (\S+) to (\S+)$/,
+    "dww",
+    ([, domain = "", fromProvider = "", toProvider = ""], i18n) =>
+      i18n._(msg`Start moving ${domain} DNS from ${fromProvider} to ${toProvider}`),
+  ],
+  [
+    /^Cancel moving (\S+) DNS to (\S+)$/,
+    "dw",
+    ([, domain = "", toProvider = ""], i18n) => i18n._(msg`Cancel moving ${domain} DNS to ${toProvider}`),
+  ],
+  [
+    /^Finish moving (\S+) DNS to (\S+)$/,
+    "dw",
+    ([, domain = "", toProvider = ""], i18n) => i18n._(msg`Finish moving ${domain} DNS to ${toProvider}`),
+  ],
   [
     /^Put the record for (\S+) back at (\S+)$/,
     "dw",
