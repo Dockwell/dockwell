@@ -19221,14 +19221,14 @@ msgstr "Rebuild {rebuildName} as replica"
 msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
 msgstr "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
 
-msgid "The primary was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
-msgstr "The primary was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
+msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
+msgstr "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 
-msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
-msgstr "{blockingName} was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
+msgid "{blockingName} was stopped and locally disarmed, so promote the replica to restore the database."
+msgstr "{blockingName} was stopped and locally disarmed, so promote the replica to restore the database."
 
 msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
 msgstr "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
@@ -19335,6 +19335,12 @@ msgstr "Paused after a failed reboot on {primaryName}."
 msgid "Paused after backup restore."
 msgstr "Paused after backup restore."
 
+msgid "Paused after local disarm."
+msgstr "Paused after local disarm."
+
+msgid "Paused because {blockingName} was locally disarmed."
+msgstr "Paused because {blockingName} was locally disarmed."
+
 msgid "Paused during maintenance on {primaryName}."
 msgstr "Paused during maintenance on {primaryName}."
 
@@ -19371,9 +19377,6 @@ msgstr "The primary and standby tunnel runs through the control server. Give the
 
 msgid "The primary is stopped and fenced. Promote the replica to restore the database."
 msgstr "The primary is stopped and fenced. Promote the replica to restore the database."
-
-msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
-msgstr "The primary was stopped and locally disarmed, so automatic failover is paused."
 
 msgid "The primary's server was removed."
 msgstr "The primary's server was removed."
@@ -19416,9 +19419,6 @@ msgstr "{0} to {standbyName}"
 
 msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
 msgstr "{blockingName} is stopped and fenced. Promote the replica to restore the database."
-
-msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
-msgstr "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
 
 msgid "{blockingName}'s agent needs an update to hold failover write leases."
 msgstr "{blockingName}'s agent needs an update to hold failover write leases."

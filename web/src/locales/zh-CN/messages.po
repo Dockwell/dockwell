@@ -19216,14 +19216,14 @@ msgstr "将 {rebuildName} 重建为副本"
 msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
 msgstr "旧主库已停止接受写入。备用库尚未确认提升。请打开变更或检查该副本。"
 
-msgid "The primary was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
-msgstr "主库已在本地停止并解除租约，自动故障转移已暂停。请提升副本以恢复数据库，或关闭自动故障转移。"
+msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
+msgstr "主库已停止并在本地解除防备，请提升副本以恢复数据库。"
 
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} 已超出此备份时的状态，写租约和自动故障转移已暂停。"
 
-msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
-msgstr "{blockingName} 已在本地停止并解除租约，自动故障转移已暂停。请提升副本以恢复数据库，或关闭自动故障转移。"
+msgid "{blockingName} was stopped and locally disarmed, so promote the replica to restore the database."
+msgstr "{blockingName} 已停止并在本地解除防备，请提升副本以恢复数据库。"
 
 msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
 msgstr "{fromName} 已停止接受写入。{targetName} 尚未确认提升。请打开变更或检查 {targetName}。"
@@ -19330,6 +19330,12 @@ msgstr "{primaryName} 重启失败，已暂停。"
 msgid "Paused after backup restore."
 msgstr "备份恢复后已暂停。"
 
+msgid "Paused after local disarm."
+msgstr "本地解除防备后已暂停。"
+
+msgid "Paused because {blockingName} was locally disarmed."
+msgstr "因 {blockingName} 已在本地解除防备而暂停。"
+
 msgid "Paused during maintenance on {primaryName}."
 msgstr "{primaryName} 维护中，已暂停。"
 
@@ -19366,9 +19372,6 @@ msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在
 
 msgid "The primary is stopped and fenced. Promote the replica to restore the database."
 msgstr "主库已停止并被隔离。请提升副本以恢复数据库。"
-
-msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
-msgstr "主库已在本地停止并解除租约，自动故障转移已暂停。"
 
 msgid "The primary's server was removed."
 msgstr "主库所在服务器已被移除。"
@@ -19411,9 +19414,6 @@ msgstr "{0} 至 {standbyName}"
 
 msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
 msgstr "{blockingName} 已停止并被隔离。请提升副本以恢复数据库。"
-
-msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
-msgstr "{blockingName} 已在本地停止并解除租约，自动故障转移已暂停。"
 
 msgid "{blockingName}'s agent needs an update to hold failover write leases."
 msgstr "{blockingName} 的代理需要更新后才能持有故障转移写租约。"

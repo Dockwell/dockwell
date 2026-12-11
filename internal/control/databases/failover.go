@@ -47,6 +47,7 @@ const (
 	failoverStartupMinHold       = 60 * time.Second
 	failoverPostMaintGrace       = 60 * time.Second
 	failoverCoordinatorTick      = 1 * time.Second
+	failoverFailedProbeInterval  = 60 * time.Second
 )
 
 type failoverRuntime struct {
@@ -61,12 +62,13 @@ type failoverRuntime struct {
 	maintGraceUntil       map[string]time.Time
 
 	// Timing overrides for deterministic unit tests (zero uses ADR 0137 defaults).
-	corroborateAfter time.Duration
-	barrierDuration  time.Duration
-	startupMinHold   time.Duration
-	postMaintGrace   time.Duration
-	tickInterval     time.Duration
-	monoNow          func() time.Time
+	corroborateAfter    time.Duration
+	barrierDuration     time.Duration
+	startupMinHold      time.Duration
+	postMaintGrace      time.Duration
+	tickInterval        time.Duration
+	failedProbeInterval time.Duration
+	monoNow             func() time.Time
 }
 
 func (f *failoverRuntime) nowMono() time.Time {
@@ -108,28 +110,30 @@ type failoverDBState struct {
 	hasStreamingSample    bool
 
 	// Coordinator live state machine for this database.
-	primarySilentSince time.Time
-	countdownStartedAt time.Time
-	countdownDeadline  time.Time
-	countdownWallEnd   time.Time
-	vetoedForPromotion bool
-	promoting          bool
-	promotingGen       uint64
-	promotingSvcName   string
-	promotingPrimaryID string
-	promotingPrimary   string
-	promotingStandbyID string
-	promotingStandby   string
-	activeChangeID     string
-	activeLagSec       int64
-	activeLagBytes     int64
-	cancelledOutage    bool
-	heldBackOutage     bool
-	pauseReasonCode    string
-	pauseReason        string
-	blockingChangeID   string
-	blockingServerID   string
-	blockingServerName string
+	primarySilentSince      time.Time
+	countdownStartedAt      time.Time
+	countdownDeadline       time.Time
+	countdownWallEnd        time.Time
+	vetoedForPromotion      bool
+	promoting               bool
+	promotingGen            uint64
+	promotingSvcName        string
+	promotingPrimaryID      string
+	promotingPrimary        string
+	promotingStandbyID      string
+	promotingStandby        string
+	activeChangeID          string
+	activeLagSec            int64
+	activeLagBytes          int64
+	cancelledOutage         bool
+	heldBackOutage          bool
+	pauseReasonCode         string
+	pauseReason             string
+	blockingChangeID        string
+	blockingServerID        string
+	blockingServerName      string
+	lastFailedProbeAt       time.Time
+	lastFailedProbeChangeID string
 
 	// In-memory veto floor during promotion and M1 agent Hello states.
 	vetoedGen   uint64
@@ -177,6 +181,13 @@ func (f *failoverRuntime) tickDur() time.Duration {
 		return f.tickInterval
 	}
 	return failoverCoordinatorTick
+}
+
+func (f *failoverRuntime) failedProbeDur() time.Duration {
+	if f != nil && f.failedProbeInterval > 0 {
+		return f.failedProbeInterval
+	}
+	return failoverFailedProbeInterval
 }
 
 func (h *Handler) isFailoverVetoed(ctx context.Context, dbID string, gen uint64) bool {

@@ -42,6 +42,7 @@ type replicaOperation = agentv1.PostgresReplicaCall_Operation
 
 type replicaProposal struct {
 	revision.Proposal
+	store     *store.DB
 	mu        sync.Mutex
 	started   []string
 	discarded []string
@@ -78,6 +79,20 @@ func (p *replicaProposal) Change(ctx context.Context, changeID string) (*revisio
 	if p.onChange != nil {
 		return p.onChange(ctx, changeID)
 	}
+	if p.store != nil && changeID != "" {
+		var rec *revision.Record
+		err := p.store.View(ctx, func(tx *store.Tx) error {
+			ch, err := tx.GetChange(ctx, changeID)
+			if err != nil {
+				return err
+			}
+			rec = &revision.Record{ID: ch.ID, State: ch.State, Error: ch.Error}
+			return nil
+		})
+		if err == nil && rec != nil {
+			return rec, nil
+		}
+	}
 	return &revision.Record{ID: changeID, State: store.ChangeApplied}, nil
 }
 
@@ -112,7 +127,7 @@ func newReplicaFixture(t *testing.T, backend store.Backend) *replicaFixture {
 	db, _ := storetest.Open(t, backend)
 	kinds := resource.NewRegistry(pgreplica.Type{}, &service.Driver{}, variable.Type{}, variable.SecretType{})
 	f := &replicaFixture{
-		store: db, plans: &replicaProposal{},
+		store: db, plans: &replicaProposal{store: db},
 		up:      map[string]bool{"srv_primary": true, "srv_standby": true, "srv_other": true},
 		Handler: New(replicaChangeAPI{}, nil, nil, db, secretstest.Keeper(db, kinds), slog.New(slog.DiscardHandler)),
 	}

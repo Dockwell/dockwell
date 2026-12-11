@@ -166,9 +166,10 @@ func TestAutomaticDatabaseFailoverOnRealDocker(t *testing.T) {
 		return "", errors.New("no address on failover bridge")
 	}
 
-	// Distinct agent lease managers for primary P and standby R on real Docker.
+	// Distinct agent clients and lease managers for primary P and standby R on real Docker.
+	standbyClient := dockertest.Real(t)
 	primaryRT := &ReplicaRuntime{Client: client, FenceDir: t.TempDir(), Address: address, Bridge: func(context.Context, string) (string, error) { return bridge, nil }}
-	standbyRT := &ReplicaRuntime{Client: client, FenceDir: t.TempDir(), Address: address, Bridge: func(context.Context, string) (string, error) { return bridge, nil }}
+	standbyRT := &ReplicaRuntime{Client: standbyClient, FenceDir: t.TempDir(), Address: address, Bridge: func(context.Context, string) (string, error) { return bridge, nil }}
 
 	var pClock, rClock atomic.Int64
 	pClock.Store(int64(10 * time.Second))
@@ -201,9 +202,9 @@ func TestAutomaticDatabaseFailoverOnRealDocker(t *testing.T) {
 	standbyMgr.UDPPort = peerPort
 	standbyRT.Leases = standbyMgr
 
-	newContainer := func(service, volume string, envVars []string) string {
+	newContainer := func(dc *docker.Client, service, volume string, envVars []string) string {
 		t.Helper()
-		cid, err := client.CreateContainer(ctx, docker.ContainerName(project, service), &docker.CreateRequest{
+		cid, err := dc.CreateContainer(ctx, docker.ContainerName(project, service), &docker.CreateRequest{
 			Config: docker.Config{Image: image, Env: envVars, Labels: map[string]string{
 				docker.LabelProject: project, docker.LabelService: service, docker.LabelNumber: "1",
 			}},
@@ -216,8 +217,8 @@ func TestAutomaticDatabaseFailoverOnRealDocker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = client.RemoveContainer(context.Background(), cid, true) })
-		if err := client.StartContainer(ctx, cid); err != nil {
+		t.Cleanup(func() { _ = dc.RemoveContainer(context.Background(), cid, true) })
+		if err := dc.StartContainer(ctx, cid); err != nil {
 			t.Fatal(err)
 		}
 		return cid
@@ -236,7 +237,7 @@ func TestAutomaticDatabaseFailoverOnRealDocker(t *testing.T) {
 
 	oldVolume := docker.ScopedName(project, "primary-v1")
 	t.Cleanup(func() { _ = client.RemoveVolume(context.Background(), oldVolume) })
-	primaryCID := newContainer("db", oldVolume, []string{"POSTGRES_PASSWORD=fixture-postgres-password"})
+	primaryCID := newContainer(client, "db", oldVolume, []string{"POSTGRES_PASSWORD=fixture-postgres-password"})
 	waitFor("PostgreSQL primary ready", func() bool {
 		_, err := primaryRT.replicaExec(ctx, primaryCID, "postgres", []string{
 			"sh", "-ceu", `PGPASSWORD="${POSTGRES_PASSWORD:-}" PGCONNECT_TIMEOUT=2 exec psql -h 127.0.0.1 -XqAt -U postgres -d postgres -c 'SELECT 1'`,
@@ -337,22 +338,37 @@ func TestAutomaticDatabaseFailoverOnRealDocker(t *testing.T) {
 		t.Fatalf("OPERATION_PROMOTE failed: %v", err)
 	}
 
-	// Returning old primary gets permanently fenced by OPERATION_FENCE; old volume preserved.
+	// Returning old primary (already self-fenced/stopped during the outage) gets
+	// permanently fenced by OPERATION_FENCE with PrimaryAway=true; container is
+	// removed, old volume is sealed and preserved, and mounting oldVolume again
+	// is refused by Layer 3 fencing.
+	p.PrimaryAway = true
 	if _, err := primaryRT.Call(ctx, &agentv1.PostgresReplicaCall{Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_FENCE}); err != nil {
 		t.Fatalf("OPERATION_FENCE on returning primary failed: %v", err)
 	}
-	if err := client.StartContainer(ctx, primaryCID); !errors.Is(err, errPrimaryFenced) {
-		t.Fatalf("returning old primary must stay permanently fenced: %v", err)
-	}
-	if err := client.RemoveContainer(ctx, primaryCID, false); err != nil {
-		t.Fatal(err)
+	if _, err := client.InspectContainer(ctx, primaryCID); !docker.IsNotFound(err) {
+		t.Fatalf("OPERATION_FENCE with PrimaryAway=true must remove old primary container, inspect err=%v", err)
 	}
 	if _, err := client.InspectVolume(ctx, oldVolume); err != nil {
 		t.Fatalf("fenced old primary volume must be retained: %v", err)
 	}
+	if _, err := client.CreateContainer(ctx, docker.ScopedName(project, "old-primary-retry"), &docker.CreateRequest{
+		Config: docker.Config{Image: image, Env: []string{"POSTGRES_PASSWORD=fixture-postgres-password"}},
+		HostConfig: docker.HostConfig{
+			NetworkMode: bridge,
+			Mounts:      []docker.Mount{{Type: "volume", Source: oldVolume, Target: "/var/lib/postgresql/data"}},
+		},
+	}); !errors.Is(err, errPrimaryFenced) {
+		t.Fatalf("mounting fenced old primary volume must stay permanently refused, got %v", err)
+	}
+	if _, err := primaryRT.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, Generation: 2,
+	}); err != nil {
+		t.Fatalf("OPERATION_DISARM_LEASE on returning primary failed: %v", err)
+	}
 
-	// Managed primary container starts on promoted volume and serves writes.
-	newPrimaryCID := newContainer("db", standbyVol, []string{"PGDATA=/var/lib/postgresql/data/dockwell-data"})
+	// Managed primary container starts on promoted volume on standby's Docker client and serves writes.
+	newPrimaryCID := newContainer(standbyClient, "db", standbyVol, []string{"POSTGRES_PASSWORD=fixture-postgres-password", "PGDATA=/var/lib/postgresql/data/dockwell-data"})
 	waitFor("promoted primary accepts writes", func() bool {
 		_, err := standbyRT.psql(ctx, newPrimaryCID, "postgres", "INSERT INTO failover_rows VALUES (30)")
 		return err == nil

@@ -22,8 +22,10 @@ import (
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/store"
 )
 
 const realDockerPostgresImage = "postgres:17.11@sha256:748a18a54d3842d43bc156f0840d78029b8d349e0feca98c12b9c4ce3404a6b3"
@@ -36,10 +38,11 @@ const realDockerPostgresImage = "postgres:17.11@sha256:748a18a54d3842d43bc156f08
 // "broken" (dropped pg_stat_wal_receiver), proving H1 and H2 hold end-to-end.
 func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 	client := dockertest.Real(t)
+	standbyClient := dockertest.Real(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	env := replicaEnv
+	env := id.New(id.Environment)
 	project := docker.Project(env)
 	bridge := docker.ScopedName(project, "fo-coord")
 	dockertest.Cleanup(t, client, project)
@@ -133,7 +136,7 @@ func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 		Bridge:   func(context.Context, string) (string, error) { return bridge, nil },
 	}
 	standbyRT := &database.ReplicaRuntime{
-		Client:   client,
+		Client:   standbyClient,
 		FenceDir: t.TempDir(),
 		Address:  address,
 		Bridge:   func(context.Context, string) (string, error) { return bridge, nil },
@@ -236,8 +239,28 @@ func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 	repSpec.FailoverGeneration = 1
 	repSpec.FailoverLeaseKey = leaseKey
 
-	f := setupFailoverFixture(t, false)
-	f.failover.startedAt = time.Now().Add(-120 * time.Second)
+	f := newReplicaFixture(t, store.SQLite)
+	f.FailoverWith(func() string { return "srv_other" }, func() {})
+	f.replicaMesh = func(context.Context) (*v1.GetServerMeshResponse, error) {
+		return &v1.GetServerMeshResponse{
+			Servers: []*v1.ServerMesh{
+				{ServerId: "srv_other", Name: "ctrl-1", Address: "10.111.255.1/32"},
+				{
+					ServerId: "srv_primary", Name: "db-1", Address: "10.111.255.2/32",
+					Peers: []*v1.ServerMeshPeer{
+						{ServerId: "srv_standby", Name: "db-2", Running: true, Path: "direct"},
+					},
+				},
+				{
+					ServerId: "srv_standby", Name: "db-2", Address: "10.111.255.3/32",
+					Peers: []*v1.ServerMeshPeer{
+						{ServerId: "srv_primary", Name: "db-1", Running: true, Path: "direct"},
+					},
+				},
+			},
+		}, nil
+	}
+	f.failover.startedAt = f.failover.nowMono().Add(-120 * time.Second)
 
 	svc := fixturePrimary()
 	svc.GetApp().Image = realDockerPostgresImage
@@ -248,6 +271,8 @@ func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 		WaitSeconds:   45,
 		MaxLagSeconds: 30,
 	}
+	f.save(t, "project", "", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
+	f.save(t, "environment", "prj_shop", "production", env, &spec.Environment{DisplayName: "Production"}, "")
 	f.save(t, "service", env, "db", "svc_database", svc, "srv_primary")
 	f.save(t, string(pgreplica.Kind), env, "dbr_1", "dbr_1", repSpec, "srv_standby")
 
@@ -301,14 +326,10 @@ func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 
 	primaryCtx, cancelPrimary := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		primaryMgr.Run(primaryCtx)
-	}()
-	go func() {
-		defer wg.Done()
-		primaryMgr.SuperviseDocker(primaryCtx)
 	}()
 	go func() {
 		defer wg.Done()
@@ -362,9 +383,27 @@ func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 	}
 
 	// Wire Start to actually execute promoteReplicaFrom (calling real OPERATION_PROMOTE).
+	var startMu sync.Mutex
+	var startErr error
 	f.plans.onStart = func(ctx context.Context, _ string, _ revision.By) error {
-		nextRep := f.plans.Edits[0].Spec.(*spec.PostgresReplica)
+		var nextRep *spec.PostgresReplica
+		for _, ed := range f.plans.Edits {
+			if r, ok := ed.Spec.(*spec.PostgresReplica); ok {
+				nextRep = r
+				break
+			}
+		}
+		if nextRep == nil {
+			err := errors.New("automatic failover plan missing PostgresReplica edit")
+			startMu.Lock()
+			startErr = err
+			startMu.Unlock()
+			return err
+		}
 		_, err := f.promoteReplicaFrom(ctx, env, repSpec, nextRep)
+		startMu.Lock()
+		startErr = err
+		startMu.Unlock()
 		return err
 	}
 
@@ -385,22 +424,61 @@ func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 	})
 
 	// Step the real coordinator until automatic failover finishes countdown + 35 s barrier and promotes!
-	waitFor("real coordinator automatically promotes broken-walreceiver standby", 75*time.Second, func() bool {
+	waitFor("real coordinator automatically promotes broken-walreceiver standby", 90*time.Second, func() bool {
 		f.stepFailoverCoordinator(ctx)
 		return len(f.plans.started) > 0
 	})
+	startMu.Lock()
+	gotStartErr := startErr
+	startMu.Unlock()
+	if gotStartErr != nil {
+		t.Fatalf("promoteReplicaFrom failed during real automatic failover: %v", gotStartErr)
+	}
 
-	// Confirm the real PostgreSQL 17 standby exited recovery and accepts writes!
-	waitFor("promoted real PostgreSQL standby accepts writes", 20*time.Second, func() bool {
-		inRec, err := psql(standbyCID, "SELECT pg_is_in_recovery()")
+	// OPERATION_PROMOTE promotes PostgreSQL and stops/removes the standby container
+	// so the managed primary container can mount the promoted volume.
+	if _, err := standbyClient.InspectContainer(ctx, standbyCID); !docker.IsNotFound(err) {
+		t.Fatalf("expected standby container removed after OPERATION_PROMOTE, inspect err=%v", err)
+	}
+	promotedCID, err := standbyClient.CreateContainer(ctx, docker.ScopedName(project, "db-promoted"), &docker.CreateRequest{
+		Config: docker.Config{
+			Image: realDockerPostgresImage,
+			Env: []string{
+				"POSTGRES_PASSWORD=fixture-postgres-password",
+				"PGDATA=/var/lib/postgresql/data/dockwell-data",
+			},
+			Labels: map[string]string{
+				docker.LabelProject: project,
+				docker.LabelService: "db",
+				docker.LabelNumber:  "1",
+			},
+		},
+		HostConfig: docker.HostConfig{
+			NetworkMode:   bridge,
+			RestartPolicy: docker.RestartPolicy{Name: "unless-stopped"},
+			Mounts:        []docker.Mount{{Type: "volume", Source: standbyVol, Target: "/var/lib/postgresql/data"}},
+		},
+		NetworkingConfig: docker.NetworkingConfig{EndpointsConfig: map[string]*docker.EndpointSettings{bridge: {}}},
+	})
+	if err != nil {
+		t.Fatalf("create promoted primary container: %v", err)
+	}
+	t.Cleanup(func() { _ = standbyClient.RemoveContainer(context.Background(), promotedCID, true) })
+	if err := standbyClient.StartContainer(ctx, promotedCID); err != nil {
+		t.Fatalf("start promoted primary container: %v", err)
+	}
+
+	// Confirm the promoted real PostgreSQL 17 primary exited recovery and accepts writes!
+	waitFor("promoted real PostgreSQL primary accepts writes", 45*time.Second, func() bool {
+		inRec, err := psql(promotedCID, "SELECT pg_is_in_recovery()")
 		if err != nil || inRec != "f" {
 			return false
 		}
-		_, err = psql(standbyCID, "INSERT INTO failover_rows VALUES (30)")
+		_, err = psql(promotedCID, "INSERT INTO failover_rows VALUES (30)")
 		return err == nil
 	})
-	if sum, err := psql(standbyCID, "SELECT sum(n) FROM failover_rows"); err != nil || sum != "60" {
-		t.Fatalf("promoted real standby sum(n) = %q (err=%v), want 60", sum, err)
+	if sum, err := psql(promotedCID, "SELECT sum(n) FROM failover_rows"); err != nil || sum != "60" {
+		t.Fatalf("promoted real primary sum(n) = %q (err=%v), want 60", sum, err)
 	}
 
 	// Returning old primary trying to renew gen 1 must be explicitly revoked!

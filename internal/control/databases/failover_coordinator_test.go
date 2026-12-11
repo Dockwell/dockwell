@@ -2039,6 +2039,11 @@ func TestCheck2RunFailoverCoordinatorDiscardsOnlyAutoFailoverPlans(t *testing.T)
 	testAutoFailoverChange(t, f, "chg_stale_auto", store.ChangePlanned, "srv_primary", "srv_standby", now.Add(-5*time.Minute))
 	hostPlan, _ := json.Marshal(&revision.Plan{Change: "chg_hosts", Summary: "Record server host"})
 	pinPlan, _ := json.Marshal(&revision.Plan{Change: "chg_pin_repair", Summary: "Repair catalog pin"})
+	autoNoReplicaPlan, _ := json.Marshal(&revision.Plan{
+		Change:         "chg_auto_no_replica",
+		Summary:        "Fail over db from srv_primary to srv_standby",
+		SummaryMessage: changesummary.New(changesummary.AutomaticFailover, map[string]string{"database": "db", "from": "srv_primary", "to": "srv_standby"}),
+	})
 	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
 		for _, ch := range []store.Change{
 			{
@@ -2052,6 +2057,14 @@ func TestCheck2RunFailoverCoordinatorDiscardsOnlyAutoFailoverPlans(t *testing.T)
 				ProposedVia: revision.ViaAutomatic, State: store.ChangePlanned, Fingerprint: "fp-pin",
 				Plan: pinPlan, CreatedAt: now.Add(-2 * time.Minute),
 				Items: []store.ChangeItem{{Kind: "project", Scope: "org_1", Name: "shop", ResourceID: "prj_shop"}},
+			},
+			{
+				// D4 second guard (E10): an automatic-failover summary without a
+				// database.replica item must NOT be discarded by startup cleanup.
+				ID: "chg_auto_no_replica", Summary: "Fail over db from srv_primary to srv_standby", Actor: revision.SystemActor,
+				ProposedVia: revision.ViaAutomatic, State: store.ChangePlanned, Fingerprint: "fp-no-rep",
+				Plan: autoNoReplicaPlan, CreatedAt: now.Add(-time.Minute),
+				Items: []store.ChangeItem{{Kind: "service", Scope: replicaEnv, Name: "db", ResourceID: "svc_database"}},
 			},
 		} {
 			if err := tx.CreateChange(ctx, ch); err != nil {
@@ -2091,6 +2104,9 @@ func TestCheck2RunFailoverCoordinatorDiscardsOnlyAutoFailoverPlans(t *testing.T)
 	}
 	if slices.Contains(f.plans.discarded, "chg_pin_repair") {
 		t.Fatalf("D4: startup cleanup discarded catalog pin repair system change: %v", f.plans.discarded)
+	}
+	if slices.Contains(f.plans.discarded, "chg_auto_no_replica") {
+		t.Fatalf("D4 second guard (E10): startup cleanup discarded change without a database.replica item: %v", f.plans.discarded)
 	}
 }
 
@@ -2331,4 +2347,176 @@ func TestRebuildDatabaseReplicaOntoReplacementAfterPrimaryRemoved(t *testing.T) 
 	if res.Msg.GetChange().GetId() == "" {
 		t.Fatal("expected planned rebuild change")
 	}
+}
+
+// TestCheck3LatePromotionWithRealFailedChange verifies E1 and E10: when the
+// automatic failover change itself is stored as ChangeFailed (as the real
+// engine reports when pg_promote times out or a later step fails), the standby
+// exiting recovery at the expected generation moves stored outcome to
+// "promoted" once, resolves failover-held once, opens failover-completed once,
+// never flaps alerts across subsequent ticks, and backs off OPERATION_STATUS
+// polling while the standby is still in recovery.
+func TestCheck3LatePromotionWithRealFailedChange(t *testing.T) {
+	setup := func(t *testing.T) (*replicaFixture, *time.Time) {
+		t.Helper()
+		ctx := t.Context()
+		f := setupFailoverFixture(t, false)
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		f.now = func() time.Time { return now }
+		f.failover.monoNow = func() time.Time { return now }
+		f.failover.startedAt = now.Add(-10 * time.Minute)
+
+		svc := fixturePrimary()
+		f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_standby")
+		testAutoFailoverChange(t, f, "chg_auto_fail", store.ChangeFailed, "srv_primary", "srv_standby", now.Add(-time.Minute))
+		rep := fixtureReplica()
+		rep.Promoted, rep.PrimaryAway, rep.FailoverGeneration = true, true, 2
+		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", rep, "chg_auto_fail", now.Add(-time.Minute))
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			if err := recordReplicaFence(ctx, tx, rep, replicaFenceOutcome{State: "fenced", ServerName: "srv_primary"}); err != nil {
+				return err
+			}
+			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+				DatabaseID: "svc_database", LastFailoverAt: now.Add(-time.Minute), LastChangeID: "chg_auto_fail",
+				LastFromServer: "srv_primary", LastFromName: "db-1", LastToServer: "srv_standby", LastToName: "db-2",
+				LastLagSeconds: 2, LastLagBytes: 512, LastOutcome: "failed", LastReason: "pg_promote timed out", UpdatedAt: now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.openFailoverAlert(ctx, map[string]store.Alert{}, failoverAlertSpec{
+			thing: "failover-held:svc_database", variant: "failover_failed", severity: spec.AlertRule_SEVERITY_CRITICAL,
+			dbID: "svc_database", svcName: "db", serverID: "srv_primary", serverName: "db-1", where: "db-2",
+			changeID: "chg_auto_fail", title: "Automatic failover for db failed", detail: "pg_promote timed out",
+		})
+		return f, &now
+	}
+
+	countResolvedHeld := func(t *testing.T, f *replicaFixture) int {
+		t.Helper()
+		var resolved []store.Alert
+		if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+			var err error
+			resolved, err = tx.ResolvedAlerts(t.Context(), nil, "", 100)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, a := range resolved {
+			if a.Thing == "failover-held:svc_database" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("real failed change transitions once to promoted without alert flapping", func(t *testing.T) {
+		ctx := t.Context()
+		f, now := setup(t)
+		// Verify fake engine returns stored ChangeFailed without a custom onChange hook.
+		rec, err := f.plans.Change(ctx, "chg_auto_fail")
+		if err != nil || rec.State != store.ChangeFailed {
+			t.Fatalf("fake engine Change(chg_auto_fail) = %+v, err=%v; want ChangeFailed", rec, err)
+		}
+
+		var statusCalls int
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_STATUS {
+				statusCalls++
+				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: false, Address: "10.112.1.2"}, nil
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+
+		for range 10 {
+			*now = now.Add(time.Second)
+			f.stepFailoverCoordinator(ctx)
+		}
+
+		st, open := testFailoverStoredAndAlerts(t, f)
+		if st.LastOutcome != "promoted" || st.LastChangeID != "chg_auto_fail" {
+			t.Fatalf("E1: late promotion not recorded with failed change: %+v", st)
+		}
+		if statusCalls != 1 {
+			t.Fatalf("E1: expected 1 OPERATION_STATUS probe across 10 ticks, got %d", statusCalls)
+		}
+		if heldResolved := countResolvedHeld(t, f); heldResolved != 1 {
+			t.Fatalf("E1: failover-held should resolve exactly once on transition, got %d resolved rows", heldResolved)
+		}
+		var openHeld, openCompleted int
+		for _, a := range open {
+			switch a.Thing {
+			case "failover-held:svc_database":
+				openHeld++
+			case "failover-completed:svc_database":
+				openCompleted++
+			}
+		}
+		if openHeld != 0 || openCompleted != 1 {
+			t.Fatalf("E1: want openHeld=0 openCompleted=1, got held=%d completed=%d (%+v)", openHeld, openCompleted, open)
+		}
+
+		listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fo := listed.Msg.GetFailover()
+		if fo.GetState() != "failed_over" || !fo.GetCanRebuild() || fo.GetRebuildServerId() != "srv_primary" {
+			t.Fatalf("E1: expected failed_over with CanRebuild=true on srv_primary, got state=%q canRebuild=%v rebuild=%q", fo.GetState(), fo.GetCanRebuild(), fo.GetRebuildServerId())
+		}
+	})
+
+	t.Run("standby still in recovery backs off polling and transitions once writable", func(t *testing.T) {
+		ctx := t.Context()
+		f, now := setup(t)
+		inRecovery := true
+		var statusCalls int
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_STATUS {
+				statusCalls++
+				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: inRecovery, Address: "10.112.1.2"}, nil
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+
+		for range 5 {
+			*now = now.Add(time.Second)
+			f.stepFailoverCoordinator(ctx)
+		}
+		if statusCalls != 1 {
+			t.Fatalf("E1: expected 1 status poll during 5 s backoff while still in recovery, got %d", statusCalls)
+		}
+		st, open := testFailoverStoredAndAlerts(t, f)
+		if st.LastOutcome != "failed" {
+			t.Fatalf("expected outcome still failed while standby in recovery, got %q", st.LastOutcome)
+		}
+		if heldResolved := countResolvedHeld(t, f); heldResolved != 0 {
+			t.Fatalf("expected 0 resolved failover-held alerts while still in recovery, got %d", heldResolved)
+		}
+		if len(open) != 1 || open[0].Thing != "failover-held:svc_database" {
+			t.Fatalf("expected failover-held to stay open once, got %+v", open)
+		}
+
+		// After the 60 s backoff expires and PostgreSQL exits recovery, transition once.
+		inRecovery = false
+		*now = now.Add(61 * time.Second)
+		for range 3 {
+			f.stepFailoverCoordinator(ctx)
+			*now = now.Add(time.Second)
+		}
+		if statusCalls != 2 {
+			t.Fatalf("expected 2 total status probes (1 during recovery, 1 after backoff), got %d", statusCalls)
+		}
+		st, open = testFailoverStoredAndAlerts(t, f)
+		if st.LastOutcome != "promoted" {
+			t.Fatalf("expected outcome promoted after standby exited recovery, got %q", st.LastOutcome)
+		}
+		if heldResolved := countResolvedHeld(t, f); heldResolved != 1 {
+			t.Fatalf("expected failover-held resolved exactly once, got %d", heldResolved)
+		}
+		if len(open) != 1 || open[0].Thing != "failover-completed:svc_database" {
+			t.Fatalf("expected only failover-completed open, got %+v", open)
+		}
+	})
 }

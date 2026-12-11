@@ -140,6 +140,12 @@ export function DatabaseReplicas({
       removed: row.primaryServerId !== "" && servers !== undefined && !listed,
     };
   };
+  const bannerOwnsPromote = (row: DatabaseReplica) =>
+    ((failover?.state === "paused" &&
+      (failover.reasonCode === "failover_restore_mismatch" ||
+        failover.reasonCode === "failover_primary_locally_fenced")) ||
+      (failover?.state === "degraded" && failover.reasonCode === "failover_failed")) &&
+    (failover.standbyServerId === row.serverId || failover.blockingServerId === row.serverId);
   /**
    * Why a replica stopped streaming, with its one way on (#1049, D1 and the review's H1). The primary first: a down
    * primary leaves Promote as the way on, and an unhealthy one leaves nothing that deletes the replica, which may
@@ -163,7 +169,7 @@ export function DatabaseReplicas({
               ? t`${name} is down, so streaming stopped`
               : t`${primary.state.title}, so streaming stopped`}
           </span>
-          {promote.allowed && row.canPromote ? (
+          {bannerOwnsPromote(row) ? null : promote.allowed && row.canPromote ? (
             <Button size="sm" variant="secondary" onClick={() => promotePlan(row)}>
               <Trans>Promote replica</Trans>
             </Button>
@@ -332,13 +338,10 @@ export function DatabaseReplicas({
     // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
-    const bannerOwnsPromote =
-      ((failover?.state === "paused" && failover.reasonCode === "failover_restore_mismatch") ||
-        (failover?.state === "degraded" && failover.reasonCode === "failover_failed")) &&
-      (failover.standbyServerId === row.serverId || failover.blockingServerId === row.serverId);
+    const ownedByBanner = bannerOwnsPromote(row);
     return (
       <div className="database-replica-actions">
-        {promote.allowed && row.canPromote && !bannerOwnsPromote && !(wrong && stoppedState(row)) ? (
+        {promote.allowed && row.canPromote && !ownedByBanner && !(wrong && stoppedState(row)) ? (
           <Button
             size="sm"
             variant="ghost"

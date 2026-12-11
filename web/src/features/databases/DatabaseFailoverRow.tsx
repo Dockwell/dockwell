@@ -151,9 +151,7 @@ export function DatabaseFailoverRow({
     if (failover.state === "paused") {
       switch (failover.reasonCode) {
         case "failover_primary_locally_fenced":
-          return blockingName
-            ? t`${blockingName} was stopped and locally disarmed, so automatic failover is paused.`
-            : t`The primary was stopped and locally disarmed, so automatic failover is paused.`;
+          return blockingName ? t`Paused because ${blockingName} was locally disarmed.` : t`Paused after local disarm.`;
         case "failover_restore_mismatch":
           return blockingName
             ? t`Paused until desired state matches ${blockingName}.`

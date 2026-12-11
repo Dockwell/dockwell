@@ -552,7 +552,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(screen.getAllByRole("link", { name: "Open db-2" })).toHaveLength(1);
   });
 
-  it("explains local primary disarm and keeps Promote replica available", async () => {
+  it("explains local primary disarm with one Promote replica button across replica states and layouts (E6, E7, E10)", async () => {
     const onPromoteStandby = vi.fn();
     const fencedFailover = create(DatabaseFailoverStatusSchema, {
       enabled: true,
@@ -565,44 +565,69 @@ describe("automatic database failover controls (ADR 0137)", () => {
       blockingServerId: "srv_1",
       blockingServerName: "db-1",
     });
-    const root = createRootRoute({
-      component: () => (
-        <ChangeSheetProvider>
-          <DatabaseFailoverBanner
-            db={db}
-            failover={fencedFailover}
-            refresh={() => {}}
-            onPromoteStandby={onPromoteStandby}
-          />
-          <DatabaseReplicas
-            db={db}
-            replicas={[
-              create(DatabaseReplicaSchema, {
-                placementId: "dbr_1",
-                serverId: "srv_2",
-                serverName: "db-2",
-                primaryServerId: "srv_1",
-                state: "catching_up",
-                canPromote: true,
-              }),
-            ]}
-            candidates={[]}
-            failover={fencedFailover}
-            meshEnabled
-            cacheAppendonly={undefined}
-            canDisablePrimaryReplication={false}
-            error={undefined}
-            refresh={() => {}}
-          />
-        </ChangeSheetProvider>
-      ),
-    });
-    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
-    renderWithApi(<RouterProvider router={router} />, {});
-    expect(
-      await screen.findByText("db-1 was stopped and locally disarmed, so automatic failover is paused."),
-    ).toBeVisible();
-    expect(screen.getAllByRole("button", { name: "Promote replica" }).length).toBeGreaterThanOrEqual(1);
+    const originalMatchMedia = window.matchMedia;
+    try {
+      for (const phone of [false, true]) {
+        window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+          matches: phone && query.includes("max-width"),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }));
+        for (const state of ["catching_up", "broken", "streaming"]) {
+          const root = createRootRoute({
+            component: () => (
+              <ChangeSheetProvider>
+                <DatabaseFailoverBanner
+                  db={db}
+                  failover={fencedFailover}
+                  refresh={() => {}}
+                  onPromoteStandby={onPromoteStandby}
+                />
+                <DatabaseReplicas
+                  db={db}
+                  replicas={[
+                    create(DatabaseReplicaSchema, {
+                      placementId: "dbr_1",
+                      serverId: "srv_2",
+                      serverName: "db-2",
+                      primaryServerId: "srv_1",
+                      state,
+                      canPromote: true,
+                    }),
+                  ]}
+                  candidates={[]}
+                  failover={fencedFailover}
+                  meshEnabled
+                  cacheAppendonly={undefined}
+                  canDisablePrimaryReplication={false}
+                  error={undefined}
+                  refresh={() => {}}
+                />
+              </ChangeSheetProvider>
+            ),
+          });
+          const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+          const view = renderWithApi(<RouterProvider router={router} />, {});
+          expect(
+            await screen.findByText(
+              "db-1 was stopped and locally disarmed, so promote the replica to restore the database.",
+            ),
+          ).toBeVisible();
+          expect(screen.getByText("Paused because db-1 was locally disarmed.")).toBeVisible();
+          expect(screen.queryByText(/turn automatic failover off/i)).toBeNull();
+          expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
+          expect(screen.getAllByRole("link", { name: "Open db-1" })).toHaveLength(1);
+          view.unmount();
+        }
+      }
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 
   it("translates failover_primary_removed in English and zh-CN without suggesting standby removal (E4, E7)", async () => {

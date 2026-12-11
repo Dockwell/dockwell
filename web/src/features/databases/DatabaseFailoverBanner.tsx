@@ -292,14 +292,10 @@ export function DatabaseFailoverBanner({
         <p className="database-failover-banner-line">
           {blockingName ? (
             <Trans>
-              {blockingName} was stopped and locally disarmed, so automatic failover is paused. Promote the replica to
-              restore the database, or turn automatic failover off.
+              {blockingName} was stopped and locally disarmed, so promote the replica to restore the database.
             </Trans>
           ) : (
-            <Trans>
-              The primary was stopped and locally disarmed, so automatic failover is paused. Promote the replica to
-              restore the database, or turn automatic failover off.
-            </Trans>
+            <Trans>The primary was stopped and locally disarmed, so promote the replica to restore the database.</Trans>
           )}
         </p>
       </Callout>
