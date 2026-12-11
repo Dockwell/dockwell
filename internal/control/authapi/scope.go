@@ -87,6 +87,8 @@ var idNames = map[string]string{
 	dockwellv1connect.DatabaseServiceRemoveDatabaseReplicaProcedure:            "service",
 	dockwellv1connect.DatabaseServicePromoteDatabaseReplicaProcedure:           "service",
 	dockwellv1connect.DatabaseServiceConfigureDatabaseFailoverProcedure:        "service",
+	dockwellv1connect.DatabaseServiceCancelDatabaseFailoverProcedure:           "service",
+	dockwellv1connect.DatabaseServiceRebuildDatabaseReplicaProcedure:           "service",
 	dockwellv1connect.DatabaseServiceGetDatabaseProcedure:                      "service",
 	dockwellv1connect.DatabaseServiceCreateDatabaseUserProcedure:               "service",
 	dockwellv1connect.DatabaseServiceCreateLogicalDatabaseProcedure:            "service",

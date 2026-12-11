@@ -19119,7 +19119,7 @@ msgid "Between {0} and {1} seconds."
 msgstr "介于 {0} 到 {1} 秒之间。"
 
 msgid "Counting down"
-msgstr "正在倒计时"
+msgstr "倒计时中"
 
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
@@ -19181,7 +19181,7 @@ msgid "Promoting"
 msgstr "正在提升"
 
 msgid "Remove an extra replica above so one streaming standby remains."
-msgstr "请先在上方移除多余副本，仅保留一个流式备用副本。"
+msgstr "请先移除上方多余的副本，仅保留一个流复制备库。"
 
 msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
 msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无法执行自动故障转移。"
