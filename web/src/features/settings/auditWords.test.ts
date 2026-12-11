@@ -199,3 +199,38 @@ describe("certificate private key download", () => {
     ).toBe(bare);
   });
 });
+
+describe("MongoDB first-start retry", () => {
+  it.each([
+    [
+      "en",
+      "db exited with code 48 on its first start, so Dockwell started it again",
+      "Started MongoDB again after its first start exited with code 48",
+    ],
+    ["zh-CN", "db 首次启动以退出码 48 退出，Dockwell 已将其重新启动", "MongoDB 首次启动以退出码 48 退出后，已重新启动"],
+  ] as const)("names the app when known in %s", async (locale, named, bare) => {
+    await activateLocale(locale);
+    const say = renderHookWithApi(useAuditWords, {}).result.current;
+    expect(
+      say(
+        create(AuditEventSchema, {
+          action: "service.first_start_retried",
+          subject: "svc_1",
+          event: {
+            action: "service.first_start_retried",
+            kind: EventKind.CHANGE,
+            subject: { id: "svc_1", name: "db" },
+          },
+        }),
+      ),
+    ).toEqual({ title: named, tone: "warning" });
+    expect(
+      say(
+        create(AuditEventSchema, {
+          action: "service.first_start_retried",
+          event: { action: "service.first_start_retried", kind: EventKind.CHANGE },
+        }),
+      ),
+    ).toEqual({ title: bare, tone: "warning" });
+  });
+});

@@ -14,6 +14,7 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/container"
 )
 
 // On a real MongoDB's first start, the image's own server, which makes its root user
@@ -52,9 +53,22 @@ func TestAMongoDBsFirstStartIsSeenOnRealDocker(t *testing.T) {
 	skipped := map[string]int{}
 	began := time.Now()
 	ready := false
+	restarts := 0
 	for until := time.Now().Add(2 * time.Minute); time.Now().Before(until) && !ready; time.Sleep(200 * time.Millisecond) {
 		said, err := Reader{Client: client}.ask(t.Context(), id, e, cmd, mongoOpen)
 		if err != nil {
+			// If the image's entrypoint race hit exit code 48 (docker-library/mongo#730)
+			// on this bare container, start it again as Dockwell's container driver does (#1161).
+			if restarts < container.MongoFirstStartRetries {
+				if c, ierr := client.InspectContainer(t.Context(), id); ierr == nil && !c.State.Running && !c.State.Restarting && c.State.ExitCode == container.MongoFirstStartExitCode {
+					restarts++
+					saw = append(saw, fmt.Sprintf("%s: exited with code %d on first start; starting again (attempt %d)", time.Since(began).Round(time.Millisecond), c.State.ExitCode, restarts))
+					if serr := client.StartContainer(t.Context(), id); serr != nil {
+						t.Fatalf("starting container again after exit code %d: %v", c.State.ExitCode, serr)
+					}
+					continue
+				}
+			}
 			// As while mongosh can't run yet.
 			if skipped[err.Error()] == 0 {
 				saw = append(saw, fmt.Sprintf("%s: skipped %v", time.Since(began).Round(time.Millisecond), err))

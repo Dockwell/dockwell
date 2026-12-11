@@ -2441,6 +2441,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 	var nextProbe, lastCounted, nextReach time.Time
 	var passedAt, holdingSince time.Time // zero while it isn't passing, and while its routes' ports aren't answering
 	failures, passes := 0, 0
+	mongoRetry := newMongoFirstStart(i.Container)
 	for {
 		c, err := d.Client.InspectContainer(ctx, i.ID)
 		if err != nil {
@@ -2456,6 +2457,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 		s := c.State
 		if restarts < 0 {
 			restarts = c.RestartCount
+			mongoRetry.checkAlreadyRestarted(ctx, d, t, c)
 			if s.Health != nil {
 				resource.Stage(ctx, resource.PhaseChecking, "Waiting for "+t.Service+" to pass its health check")
 			} else {
@@ -2464,6 +2466,11 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 		}
 		switch {
 		case s.Restarting || c.RestartCount > restarts:
+			if mongoRetry.recoverRestarting(ctx, d, t, c, &restarts, passedAt) {
+				start = time.Now()
+				passes, failures, passedAt, holdingSince = 0, 0, time.Time{}, time.Time{}
+				break
+			}
 			restarting := fmt.Errorf("%s keeps restarting: it exited with code %d", name, s.ExitCode)
 			if d.binaryRefused(ctx, c) {
 				return wrongArchitectureFailure(t, restarting)
@@ -2475,6 +2482,16 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 			}
 			return resource.PlainlyBecause(resource.ReasonExits, fmt.Sprintf("%s keeps restarting: it exited with code %d. Check its command and variables, then try again.", t.Service, s.ExitCode), restarting)
 		case !s.Running:
+			if recovered, err := mongoRetry.recoverExited(ctx, d, t, c, passedAt); err != nil {
+				if ctx.Err() != nil {
+					break
+				}
+				return err
+			} else if recovered {
+				start = time.Now()
+				passes, failures, passedAt, holdingSince = 0, 0, time.Time{}, time.Time{}
+				break
+			}
 			stopped := fmt.Errorf("%s stopped right after it started, with exit code %d", name, s.ExitCode)
 			if s.ExitCode != 0 && d.binaryRefused(ctx, c) {
 				return wrongArchitectureFailure(t, stopped)

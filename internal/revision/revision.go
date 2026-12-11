@@ -43,6 +43,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/resource/network"
@@ -59,6 +60,12 @@ const UndoWindow = 7 * 24 * time.Hour
 // SystemActor makes the changes Dockwell makes on its own, such as
 // rollbacks.
 const SystemActor = "dockwell"
+
+// ActionFirstStartRetried is the timeline's word for a service whose first
+// start exited transiently (such as MongoDB's entrypoint race with code 48)
+// and was started again automatically. Its subject is the service and its
+// target is the server.
+const ActionFirstStartRetried = "service.first_start_retried"
 
 // Errors callers can act on.
 var (
@@ -6348,11 +6355,13 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 		}
 		index := q.index
+		resourceID, stepServer := it.id, q.server
 		callCtx = resource.WithActivities(callCtx, func(r resource.Activity) { e.progressed(c.ID, index, r) })
 		var told resource.Outcome
 		// Each backup the step takes, as it's taken: a step that dumps several
 		// databases alone reports each (ADR 0084).
 		var taken []resource.BackupTaken
+		var firstStartRetries int
 		callCtx = resource.WithOutcome(callCtx, func(o resource.Outcome) {
 			// The first note stands: that a pull failed says more than what came of it.
 			told.Digest, told.Note, told.Untouched = cmp.Or(o.Digest, told.Digest), cmp.Or(told.Note, o.Note), told.Untouched || o.Untouched
@@ -6370,6 +6379,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 			if o.Waits != nil {
 				e.awaits(c.ID, index, *o.Waits)
+			}
+			if o.FirstStartRetry != nil && firstStartRetries < container.MongoFirstStartRetries {
+				firstStartRetries++
+				e.recordFirstStartRetry(ctx, resourceID, stepServer, *o.FirstStartRetry)
 			}
 			if o.Replacing {
 				// It comes during the call, with the run's lock let go, while another
@@ -9515,4 +9528,40 @@ func fleetIngressOf(ref resource.Ref, before, after proto.Message) string {
 		return "off"
 	}
 	return ""
+}
+
+// recordFirstStartRetry records an automatic retry after a container's first
+// start exited transiently (such as MongoDB's exit code 48) in the app's
+// history, in plain words. It derives the wording from the exit code and
+// attempt number rather than trusting raw text from an agent.
+func (e *Engine) recordFirstStartRetry(ctx context.Context, resourceID, server string, r resource.FirstStartRetry) {
+	if resourceID == "" {
+		return
+	}
+	var detail string
+	switch {
+	case r.ExitCode == container.MongoFirstStartExitCode && r.Attempt > 1:
+		detail = fmt.Sprintf("MongoDB exited with code 48 on its first start (attempt %d), so Dockwell started it again", r.Attempt)
+	case r.ExitCode == container.MongoFirstStartExitCode:
+		detail = "MongoDB exited with code 48 on its first start because its port was still busy after setup, so Dockwell started it again"
+	case r.Attempt > 1:
+		detail = fmt.Sprintf("Exited with code %d on its first start (attempt %d), so Dockwell started it again", r.ExitCode, r.Attempt)
+	default:
+		detail = fmt.Sprintf("Exited with code %d on its first start, so Dockwell started it again", r.ExitCode)
+	}
+	err := e.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.RecordEvent(ctx, store.Event{
+			ID:      id.New(id.Event),
+			At:      e.now(),
+			Actor:   SystemActor,
+			Action:  ActionFirstStartRetried,
+			Subject: resourceID,
+			Target:  server,
+			Surface: ViaAutomatic,
+			Detail:  detail,
+		})
+	})
+	if err != nil {
+		e.logger.WarnContext(ctx, "can't record a first-start retry in the app's history", "resource", resourceID, "server", server, "error", err)
+	}
 }

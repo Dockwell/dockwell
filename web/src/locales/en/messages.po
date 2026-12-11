@@ -1669,6 +1669,9 @@ msgstr "Signed out other sessions"
 msgid "Something Dockwell published at {providerName} is gone"
 msgstr "Something Dockwell published at {providerName} is gone"
 
+msgid "Started MongoDB again after its first start exited with code 48"
+msgstr "Started MongoDB again after its first start exited with code 48"
+
 msgid "Started compressing {path} on {server}"
 msgstr "Started compressing {path} on {server}"
 
@@ -1892,6 +1895,9 @@ msgstr "{0} to restart"
 #. placeholder {0}: s.change
 msgid "{0} to update"
 msgstr "{0} to update"
+
+msgid "{app} exited with code 48 on its first start, so Dockwell started it again"
+msgstr "{app} exited with code 48 on its first start, so Dockwell started it again"
 
 msgid "{app} is now reached by its fleet addresses alone, from every server"
 msgstr "{app} is now reached by its fleet addresses alone, from every server"

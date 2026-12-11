@@ -193,6 +193,7 @@
   "server.renew",
   "server.renew_rejected",
   "server.revoke",
+  "service.first_start_retried",
   "service.health",
   "service.open",
   "service.take_on_guessable_password",

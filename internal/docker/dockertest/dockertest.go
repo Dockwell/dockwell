@@ -52,6 +52,9 @@ type Image struct {
 	// Exits makes a container of it stop right after it starts, with
 	// exit code 1.
 	Exits bool
+	// ExitCodes makes the i-th start of a container stop right after it starts
+	// with ExitCodes[i] when non-zero, leaving later starts running.
+	ExitCodes []int
 	// Unhealthy makes its health check fail, and Starting keeps it
 	// starting, neither passing nor failing yet.
 	Unhealthy, Starting bool
@@ -274,6 +277,8 @@ type container struct {
 	// mountinfo is what a kernel would list as its mounts, as they were when it
 	// started (Engine.Mountinfo).
 	mountinfo string
+	// starts counts how many times the container has been started.
+	starts int
 }
 
 // reported are what a real engine says of a container nobody asked anything of, key
@@ -1192,14 +1197,21 @@ func (e *Engine) serveContainers(w http.ResponseWriter, r *http.Request, parts [
 				ep.NetworkID = e.networks[name].ID
 			}
 		}
+		c.starts++
 		e.clock++
 		now := e.wall().Add(time.Duration(e.clock) * time.Nanosecond).UTC()
 		c.State = docker.State{Status: "running", Running: true, StartedAt: now}
 		c.log.start()
 		c.log.write(docker.Stdout, c.img.Prints...)
 		e.emit(c, "start")
-		if c.img.Exits {
-			c.State = docker.State{Status: "exited", ExitCode: 1, StartedAt: now, FinishedAt: now}
+		exitCode := 0
+		if c.starts-1 < len(c.img.ExitCodes) {
+			exitCode = c.img.ExitCodes[c.starts-1]
+		} else if c.img.Exits {
+			exitCode = 1
+		}
+		if exitCode != 0 {
+			c.State = docker.State{Status: "exited", ExitCode: exitCode, StartedAt: now, FinishedAt: now}
 			c.log.end()
 			e.emit(c, "die")
 		}
@@ -1213,7 +1225,7 @@ func (e *Engine) serveContainers(w http.ResponseWriter, r *http.Request, parts [
 			}
 		}
 		e.attach(c)
-		if c.started != nil {
+		if c.starts == 1 && c.started != nil {
 			close(c.started)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -2538,6 +2550,24 @@ func (e *Engine) restarting(c *container, exitCode int) {
 	c.RestartCount++
 	c.log.end()
 	e.emit(c, "die")
+}
+
+// ResumeRestart brings a restarting container back to running, clearing
+// ExitCode while keeping RestartCount, as Docker's restart policy does once its
+// backoff ends.
+func (e *Engine) ResumeRestart(name string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if c := e.byNameOrID(name); c != nil {
+		e.clock++
+		now := e.wall().Add(time.Duration(e.clock) * time.Nanosecond).UTC()
+		c.State = docker.State{Status: "running", Running: true, StartedAt: now, FinishedAt: c.State.FinishedAt}
+		c.log.start()
+		if hc := c.Config.Healthcheck; hc != nil && len(hc.Test) > 0 && hc.Test[0] != "NONE" {
+			c.State.Health = &docker.Health{Status: "healthy", Log: []docker.HealthRun{{End: now, Output: "ok\n"}}}
+		}
+		e.emit(c, "start")
+	}
 }
 
 // Stop stops a container behind Dockwell's back.

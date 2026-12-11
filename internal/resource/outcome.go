@@ -48,6 +48,18 @@ type Outcome struct {
 	// Waits is what the step waits for, once a change to the firewall has loaded
 	// and waits for its confirmation (ADR 0052).
 	Waits *AccessWait
+	// FirstStartRetry is set when a step started a container again after a
+	// transient first-start exit (such as MongoDB's entrypoint exiting with
+	// code 48), so the control plane records it in the app's history.
+	FirstStartRetry *FirstStartRetry
+}
+
+// FirstStartRetry describes one automatic restart after a container's first
+// start exited with a transient code, such as MongoDB's exit code 48.
+type FirstStartRetry struct {
+	ExitCode int
+	Attempt  int
+	Reason   string
 }
 
 // AccessVerdict is what came of a change to who reaches a server that waited for

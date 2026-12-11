@@ -76,6 +76,16 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             icon: "globe",
           };
         }
+        case "service.first_start_retried": {
+          const app = event.subject?.name;
+          return {
+            title: app
+              ? t`${app} exited with code 48 on its first start, so Dockwell started it again`
+              : t`Started MongoDB again after its first start exited with code 48`,
+            icon: "activity",
+            tone: "warning",
+          };
+        }
         case "control_backup.requested":
           return { title: t`Requested a control plane backup`, icon: "archive" };
         case "control_backup.taken":
