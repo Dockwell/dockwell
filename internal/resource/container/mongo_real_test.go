@@ -46,24 +46,25 @@ func TestMongoDBFirstStartExit48RecoversOnRealDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	// During first-start init only, bind 127.0.0.2:27017 in the background.
-	// That does not conflict with the temporary mongod on 127.0.0.1:27017, so
-	// root-user creation and WiredTiger shutdown finish cleanly, and then the
-	// real mongod (--bind_ip_all on 0.0.0.0:27017) deterministically fails to
-	// bind with EADDRINUSE (exit code 48). If the listener fails or misses its
-	// handshake, exit 1 immediately so a broken fixture fails the test loudly.
+	// Returning a pending Promise keeps noninteractive mongosh alive across the
+	// handoff until PID 1 exits and tears down the PID namespace (N2). After
+	// the marker is written, wait briefly and actively connect to 127.0.0.2:27017
+	// to prove the listener is still alive and owns the socket.
 	const holdPort = `rm -f /tmp/port-held /tmp/hold-port.log
 HOME=/tmp mongosh --quiet --norc --nodb --eval '
-  const fs = require("fs");
-  const net = require("net");
-  const s = net.createServer();
-  s.on("error", (err) => {
-    console.error("hold-port listen error:", err);
-    process.exit(1);
+  new Promise((_, reject) => {
+    const fs = require("fs");
+    const net = require("net");
+    const s = net.createServer();
+    s.on("error", (err) => {
+      console.error("hold-port listen error:", err);
+      reject(err);
+    });
+    s.listen(27017, "127.0.0.2", () => {
+      fs.writeFileSync("/tmp/port-held", "ok");
+    });
+    setTimeout(() => process.exit(0), 60000);
   });
-  s.listen(27017, "127.0.0.2", () => {
-    fs.writeFileSync("/tmp/port-held", "ok");
-  });
-  setTimeout(() => process.exit(0), 60000);
 ' </dev/null >/tmp/hold-port.log 2>&1 &
 _dw_pid=$!
 for _dw_i in $(seq 1 100); do
@@ -82,6 +83,25 @@ if [ ! -f /tmp/port-held ]; then
   echo "hold-port listener did not signal readiness" >&2
   exit 1
 fi
+sleep 0.5
+if ! kill -0 "$_dw_pid" 2>/dev/null; then
+  cat /tmp/hold-port.log >&2
+  echo "hold-port listener exited after signaling readiness" >&2
+  exit 1
+fi
+HOME=/tmp mongosh --quiet --norc --nodb --eval '
+  new Promise((resolve, reject) => {
+    const net = require("net");
+    const c = net.connect(27017, "127.0.0.2", () => {
+      c.destroy();
+      resolve();
+    });
+    c.on("error", (err) => {
+      console.error("hold-port socket probe failed:", err);
+      reject(err);
+    });
+  });
+' || exit 1
 `
 	if err := os.WriteFile(filepath.Join(initDir, "hold-port.sh"), []byte(holdPort), 0o644); err != nil {
 		t.Fatal(err)
@@ -105,8 +125,9 @@ quit(conn.getDB("admin").adminCommand({ ping: 1 }).ok ? 0 : 1);
 		observeOutcome bool
 	}{
 		{"restart-no", resourcev1.RestartPolicy_RESTART_POLICY_NO, true},
-		// Policy restarts are tested without attaching an outcome callback so
-		// verification relies on Docker's own events, logs, and container state.
+		// Policy restarts attach an active revision outcome sink (required for
+		// rollout arming) but assert recovery independently of what it reports,
+		// relying solely on Docker's container state and logs.
 		{"restart-unless-stopped", resourcev1.RestartPolicy_RESTART_POLICY_UNLESS_STOPPED, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,19 +160,15 @@ quit(conn.getDB("admin").adminCommand({ ping: 1 }).ok ? 0 : 1);
 				t.Fatal(err)
 			}
 
-			beforeApply := time.Now().Add(-time.Second)
 			var mu sync.Mutex
 			var retries []resource.FirstStartRetry
-			ctx := t.Context()
-			if tc.observeOutcome {
-				ctx = resource.WithOutcome(ctx, func(o resource.Outcome) {
-					if o.FirstStartRetry != nil {
-						mu.Lock()
-						retries = append(retries, *o.FirstStartRetry)
-						mu.Unlock()
-					}
-				})
-			}
+			ctx := resource.WithOutcome(t.Context(), func(o resource.Outcome) {
+				if tc.observeOutcome && o.FirstStartRetry != nil {
+					mu.Lock()
+					retries = append(retries, *o.FirstStartRetry)
+					mu.Unlock()
+				}
+			})
 			if err := l.Apply(ctx, plan[0], spec); err != nil {
 				t.Fatalf("Apply failed instead of recovering from exit code 48: %v", err)
 			}
@@ -159,8 +176,8 @@ quit(conn.getDB("admin").adminCommand({ ping: 1 }).ok ? 0 : 1);
 				mu.Lock()
 				got := append([]resource.FirstStartRetry(nil), retries...)
 				mu.Unlock()
-				if len(got) == 0 || got[0].ExitCode != 48 {
-					t.Fatalf("reported first-start retries = %+v, want at least one retry for exit code 48", got)
+				if len(got) != 1 || got[0].ExitCode != 48 || got[0].Attempt != 1 {
+					t.Fatalf("reported first-start retries = %+v, want one retry for exit code 48 attempt 1", got)
 				}
 			}
 
@@ -171,45 +188,20 @@ quit(conn.getDB("admin").adminCommand({ ping: 1 }).ok ? 0 : 1);
 			if !c.State.Running || c.State.Health == nil || c.State.Health.Status != "healthy" {
 				t.Fatalf("container after recovery: running=%t health=%+v", c.State.Running, c.State.Health)
 			}
-			if tc.restart == resourcev1.RestartPolicy_RESTART_POLICY_UNLESS_STOPPED && c.RestartCount < 1 {
-				t.Fatalf("restart-policy container RestartCount = %d, want >= 1", c.RestartCount)
+			if tc.restart == resourcev1.RestartPolicy_RESTART_POLICY_UNLESS_STOPPED && c.RestartCount != 1 {
+				t.Fatalf("restart-policy container RestartCount = %d, want 1", c.RestartCount)
 			}
 
-			// Assert from Docker's own events and bounded log that the first
-			// invocation exited with code 48 from the init-complete bind race,
-			// and that the exact same container returned on a second start.
-			events, err := client.ContainerEvents(t.Context(), c.ID, beforeApply, time.Now().Add(2*time.Second))
+			// Verify from the container's own whole log that the induced port
+			// collision actually happened on this same container before recovery.
+			logReader, err := client.ContainerLogs(t.Context(), c.ID, c.Config.Tty, docker.LogOptions{})
 			if err != nil {
-				t.Fatalf("ContainerEvents: %v", err)
-			}
-			var firstStart, firstDie, secondStart docker.ContainerEvent
-			for _, ev := range events {
-				switch {
-				case ev.Action == "start" && firstStart.At.IsZero():
-					firstStart = ev
-				case ev.Action == "die" && !firstStart.At.IsZero() && firstDie.At.IsZero():
-					firstDie = ev
-				case ev.Action == "start" && !firstDie.At.IsZero() && secondStart.At.IsZero():
-					secondStart = ev
-				}
-			}
-			if firstStart.At.IsZero() || firstDie.At.IsZero() {
-				t.Fatalf("expected initial start+die events for container %s, got %+v", c.ID, events)
-			}
-			if !firstDie.HasExitCode || firstDie.ExitCode != 48 {
-				t.Fatalf("first die event = %+v, want exit code 48", firstDie)
-			}
-			if secondStart.At.IsZero() {
-				t.Fatalf("expected same container %s to start again after first die, events=%+v", c.ID, events)
-			}
-			logReader, err := client.ContainerLogs(t.Context(), c.ID, c.Config.Tty, docker.LogOptions{Since: firstStart.At, Until: firstDie.At})
-			if err != nil {
-				t.Fatalf("ContainerLogs for first run: %v", err)
+				t.Fatalf("ContainerLogs: %v", err)
 			}
 			matched := container.MongoInitBindFailure(logReader)
 			_ = logReader.Close()
 			if !matched {
-				t.Fatalf("first run bounded log [%s..%s] did not match MongoDB init-complete + port 27017 bind failure", firstStart.At, firstDie.At)
+				t.Fatalf("container %s log did not match MongoDB init-complete + port 27017 bind failure", c.ID)
 			}
 
 			var out, errs bytes.Buffer

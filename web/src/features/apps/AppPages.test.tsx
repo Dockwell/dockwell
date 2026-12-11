@@ -237,6 +237,61 @@ describe("an app's history", () => {
     const multiRow = await screen.findByRole("row", { name: /r1/ });
     expect(multiRow).toHaveTextContent("Restarted on hz-2 after MongoDB's setup left its port busy (attempt 2)");
   });
+
+  it("shows the MongoDB first-start retry note on the phone row and inside the revision sheet", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const multiApp = anApp(
+      "web",
+      "mongo:8.0",
+      {},
+      {
+        deployments: [
+          { serverId: SERVER, serverName: "hz-1", state: DeploymentState.LIVE },
+          { serverId: "srv_2", serverName: "hz-2", state: DeploymentState.LIVE },
+        ],
+      },
+    );
+    const rev = aRevision(1n, "mongo:8.0", {
+      deployments: [
+        { serverId: SERVER, serverName: "hz-1", state: DeploymentState.LIVE },
+        { serverId: "srv_2", serverName: "hz-2", state: DeploymentState.LIVE },
+      ],
+      change: create(ChangeSchema, {
+        id: "chg_mongo_phone",
+        summary: "Create db",
+        state: ChangeState.APPLIED,
+        steps: [
+          create(StepProgressSchema, {
+            serverId: SERVER,
+            resourceId: "svc_web",
+            state: StepState.DONE,
+          }),
+          create(StepProgressSchema, {
+            serverId: "srv_2",
+            resourceId: "svc_web",
+            state: StepState.DONE,
+            firstStartRetries: [{ exitCode: 48, attempt: 1 }],
+          }),
+        ],
+      }),
+    });
+    renderAt(
+      "/apps/svc_web/deployments",
+      api([multiApp], {
+        services: {
+          listServices: () => ({ services: [multiApp] }),
+          listServiceRevisions: () => ({ revisions: [rev] }),
+        },
+      }),
+    );
+    const rowButton = await screen.findByRole("button", { name: /r1/ });
+    expect(rowButton).toHaveTextContent("Restarted on hz-2 after MongoDB's setup left its port busy (attempt 1)");
+
+    await user.click(rowButton);
+    const sheet = await screen.findByRole("dialog", { name: /r1/ });
+    expect(sheet).toHaveTextContent("Restarted on hz-2 after MongoDB's setup left its port busy (attempt 1)");
+  });
 });
 
 describe("an app's frame", () => {

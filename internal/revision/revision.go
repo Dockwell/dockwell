@@ -6377,8 +6377,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			if o.Waits != nil {
 				e.awaits(c.ID, index, *o.Waits)
 			}
-			if o.FirstStartRetry != nil {
-				e.firstStartRetry(c.ID, index, *o.FirstStartRetry)
+			if o.FirstStartRetry != nil && e.firstStartRetry(c.ID, index, *o.FirstStartRetry) {
+				e.recordProgress(ctx, c.ID)
 			}
 			if o.Replacing {
 				// It comes during the call, with the run's lock let go, while another

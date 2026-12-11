@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 )
 
@@ -110,72 +109,6 @@ func (c *Client) PastEvents(ctx context.Context, now time.Time) ([]Event, error)
 		out = append(out, Event{Type: e.Type, Action: e.Action, ID: e.Actor.ID, At: at})
 		if len(out) > 4*EventsHeld {
 			// More than Docker is known to hold: read no further than is useful.
-			return out, nil
-		}
-	}
-}
-
-// ContainerEvent is a start or die event for one container, with ExitCode set
-// on die events when Docker reports one.
-type ContainerEvent struct {
-	Action      string
-	At          time.Time
-	ExitCode    int
-	HasExitCode bool
-}
-
-// ContainerEvents returns start and die events for container id between from
-// and to, oldest first.
-func (c *Client) ContainerEvents(ctx context.Context, id string, from, to time.Time) ([]ContainerEvent, error) {
-	filters, err := json.Marshal(map[string][]string{
-		"type":      {"container"},
-		"container": {id},
-		"event":     {"start", "die"},
-	})
-	if err != nil {
-		return nil, err
-	}
-	path, err := c.versioned(ctx, "/events")
-	if err != nil {
-		return nil, err
-	}
-	query := url.Values{"since": {eventTime(from)}, "until": {eventTime(to)}, "filters": {string(filters)}}
-	res, err := c.send(ctx, http.MethodGet, path, query, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	defer discard(res.Body)
-	var out []ContainerEvent
-	dec := json.NewDecoder(res.Body)
-	for {
-		var e struct {
-			Action string `json:"Action"`
-			Actor  struct {
-				ID         string            `json:"ID"`
-				Attributes map[string]string `json:"Attributes"`
-			} `json:"Actor"`
-			Time     int64 `json:"time"`
-			TimeNano int64 `json:"timeNano"`
-		}
-		switch err := dec.Decode(&e); {
-		case errors.Is(err, io.EOF):
-			return out, nil
-		case err != nil:
-			return nil, fmt.Errorf("can't read Docker's events: %w", err)
-		}
-		at := time.Unix(0, e.TimeNano)
-		if e.TimeNano == 0 {
-			at = time.Unix(e.Time, 0)
-		}
-		ev := ContainerEvent{Action: e.Action, At: at}
-		if raw, ok := e.Actor.Attributes["exitCode"]; ok {
-			if code, err := strconv.Atoi(raw); err == nil {
-				ev.ExitCode, ev.HasExitCode = code, true
-			}
-		}
-		out = append(out, ev)
-		if len(out) > 4*EventsHeld {
 			return out, nil
 		}
 	}

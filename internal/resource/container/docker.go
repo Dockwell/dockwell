@@ -2445,7 +2445,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 	var nextProbe, lastCounted, nextReach time.Time
 	var passedAt, holdingSince time.Time // zero while it isn't passing, and while its routes' ports aren't answering
 	failures, passes := 0, 0
-	mongoRetry := d.firstStartOf(i.ID)
+	mongoRetry := d.firstStartOf(ctx, i.ID)
 	for {
 		c, err := d.Client.InspectContainer(ctx, i.ID)
 		if err != nil {

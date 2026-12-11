@@ -136,22 +136,24 @@ function firstStartRetriesOf(
   return out;
 }
 
-function FirstStartRetryNote({
-  rev,
-  serviceId,
-  serviceServerIds,
-  serverNames,
-}: {
-  rev: ServiceRevision;
-  serviceId: string;
-  serviceServerIds: readonly string[];
-  serverNames: ReadonlyMap<string, string>;
-}) {
+function FirstStartRetryNote({ rev, className }: { rev: ServiceRevision; className?: string }) {
   const { t } = useLingui();
-  const retries = firstStartRetriesOf(rev, serviceId, serverNames);
+  const { service } = useApp();
+  const sharedFleet = useSharedFleetView();
+  const serverNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sharedFleet?.servers ?? []) {
+      if (s.name) map.set(s.id, s.name);
+    }
+    for (const d of service.deployments) {
+      if (d.serverName) map.set(d.serverId, d.serverName);
+    }
+    return map;
+  }, [sharedFleet?.servers, service.deployments]);
+  const retries = firstStartRetriesOf(rev, service.id, serverNames);
   if (retries.length === 0) return null;
   const allServers = new Set<string>([
-    ...serviceServerIds,
+    ...service.deployments.map((d) => d.serverId),
     ...rev.deployments.map((d) => d.serverId),
     ...retries.map((r) => r.serverId),
   ]);
@@ -163,7 +165,7 @@ function FirstStartRetryNote({
           ? t`Restarted on ${item.serverName} after MongoDB's setup left its port busy (attempt ${item.attempt})`
           : t`Restarted after MongoDB's setup left its port busy (attempt ${item.attempt})`;
         return (
-          <span key={item.serverId} className="deploy-retry-note" title={text}>
+          <span key={item.serverId} className={cx("deploy-retry-note", className)}>
             {text}
           </span>
         );
@@ -194,18 +196,6 @@ function RevisionLook({ look, className }: { look: Look; className?: string }) {
 export function AppDeployments() {
   const { t, i18n } = useLingui();
   const { service, state } = useApp();
-  const sharedFleet = useSharedFleetView();
-  const serverNames = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const s of sharedFleet?.servers ?? []) {
-      if (s.name) map.set(s.id, s.name);
-    }
-    for (const d of service.deployments) {
-      if (d.serverName) map.set(d.serverId, d.serverName);
-    }
-    return map;
-  }, [sharedFleet?.servers, service.deployments]);
-  const serviceServerIds = useMemo(() => service.deployments.map((d) => d.serverId), [service.deployments]);
   const phone = useMediaQuery(PHONE_QUERY);
   const roomy = useMediaQuery(ROOMY_QUERY);
   const time = useTimeWords();
@@ -294,12 +284,7 @@ export function AppDeployments() {
                   <code>{shortCommit(built.commit)}</code>
                   {built.commitAuthor ? <span className="app-muted"> · {built.commitAuthor}</span> : null}
                 </span>
-                <FirstStartRetryNote
-                  rev={rev}
-                  serviceId={service.id}
-                  serviceServerIds={serviceServerIds}
-                  serverNames={serverNames}
-                />
+                <FirstStartRetryNote rev={rev} />
               </span>
             );
           }
@@ -321,12 +306,7 @@ export function AppDeployments() {
                   <ChangedLine rev={rev} />
                 )}
               </span>
-              <FirstStartRetryNote
-                rev={rev}
-                serviceId={service.id}
-                serviceServerIds={serviceServerIds}
-                serverNames={serverNames}
-              />
+              <FirstStartRetryNote rev={rev} />
             </span>
           );
         },
@@ -399,8 +379,6 @@ export function AppDeployments() {
     roomy,
     builds,
     service,
-    serviceServerIds,
-    serverNames,
     history.refetch,
   ]);
 
@@ -473,6 +451,7 @@ export function AppDeployments() {
                       <span className="deploy-phone-time">{time.ago(when, now)}</span>
                     </span>
                     <span className="deploy-phone-summary">{revisionTitle(rev, revisions).node}</span>
+                    <FirstStartRetryNote rev={rev} />
                     <span className="deploy-phone-by">{who.name(rev.change)}</span>
                   </button>
                   {rev.change?.deployOrigin ? (
@@ -908,6 +887,7 @@ function RevisionBody({ rev, onBuildEnded }: { rev: ServiceRevision; onBuildEnde
       !isBuildMemoryFailure(rev.build?.errorReason) ? (
         <FailureNotice message={failed?.error || change?.error || ""} detail={failedStep(change)?.detail} />
       ) : null}
+      <FirstStartRetryNote rev={rev} className="deploy-retry-note-detail" />
       {rev.deleted || wentOffline(change) ? null : (
         <DeployLogLink serviceId={service.id} change={change?.id} revision={rev.number} />
       )}

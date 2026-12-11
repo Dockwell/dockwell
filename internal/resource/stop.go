@@ -5,6 +5,7 @@ package resource
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -32,6 +33,36 @@ type step struct {
 	ctx context.Context
 	// called is when the step's context was cancelled, in Unix nanoseconds, or 0.
 	called atomic.Int64
+
+	mu       sync.Mutex
+	ended    bool
+	cleanups []func()
+}
+
+func (s *step) onEnd(fn func()) {
+	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		fn()
+		return
+	}
+	s.cleanups = append(s.cleanups, fn)
+	s.mu.Unlock()
+}
+
+func (s *step) end() {
+	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		return
+	}
+	s.ended = true
+	fns := s.cleanups
+	s.cleanups = nil
+	s.mu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		fns[i]()
+	}
 }
 
 // stepKey holds the context a step runs in (WithStep).
@@ -43,8 +74,38 @@ type stepKey struct{}
 // failed may be read only after a cleanup that outlasts it.
 func WithStep(ctx context.Context) context.Context {
 	s := &step{ctx: ctx}
-	context.AfterFunc(ctx, func() { s.called.Store(time.Now().UnixNano()) })
+	context.AfterFunc(ctx, func() {
+		s.called.Store(time.Now().UnixNano())
+		s.end()
+	})
 	return context.WithValue(ctx, stepKey{}, s)
+}
+
+// StepToken returns an opaque token identifying the active step marked by
+// WithStep, or nil if ctx is not inside a step.
+func StepToken(ctx context.Context) any {
+	s, _ := ctx.Value(stepKey{}).(*step)
+	if s == nil {
+		return nil
+	}
+	return s
+}
+
+// OnStepEnd registers fn to run once when the active step finishes or aborts.
+// If ctx has no active step, fn runs immediately.
+func OnStepEnd(ctx context.Context, fn func()) {
+	if s, _ := ctx.Value(stepKey{}).(*step); s != nil {
+		s.onEnd(fn)
+		return
+	}
+	fn()
+}
+
+// EndStep runs cleanups registered with OnStepEnd for ctx's active step.
+func EndStep(ctx context.Context) {
+	if s, _ := ctx.Value(stepKey{}).(*step); s != nil {
+		s.end()
+	}
 }
 
 // failedAt is an error with when it happened, for its cause to be read after a

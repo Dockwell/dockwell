@@ -43,7 +43,9 @@ compose: |
         - data:/data/db
         - config:/data/configdb
       healthcheck:
-        test: ["CMD-SHELL", "HOME=/tmp exec mongosh --quiet --norc --eval \"quit(db.adminCommand('ping').ok ? 0 : 1)\""]
+        # Reach the final mongod on the container's non-loopback address; the
+        # temporary first-start init server binds only 127.0.0.1:27017.
+        test: ["CMD-SHELL", "HOME=/tmp exec mongosh --quiet --norc --nodb --eval \"const ip = Object.values(require('os').networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal)?.address; quit(ip && new Mongo('mongodb://' + ip + ':27017/?directConnection=true').getDB('admin').adminCommand('ping').ok ? 0 : 1)\""]
         interval: 5s
         timeout: 5s
         retries: 30

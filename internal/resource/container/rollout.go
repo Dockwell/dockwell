@@ -853,7 +853,7 @@ func (d *Docker) startFirst(ctx context.Context, t Target, spec *resourcev1.Cont
 		}
 		resource.Stage(ctx, resource.PhaseStarting, "Starting "+t.Service)
 		if made && dec.Restart == "" {
-			d.armFirstStart(ctx, keep.Container)
+			d.armFirstStart(ctx, keep.Container, spec)
 		}
 		if err := d.Client.StartContainer(ctx, keep.ID); err != nil {
 			err = resource.FailedAt(fmt.Errorf("docker can't start %s: %w", keep.name(), hideIn(err, valuesInContainer(keep.Container))), time.Now())
@@ -1200,7 +1200,7 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 		resource.Stage(ctx, resource.PhaseStarting, "Starting "+t.Service)
 		if keep == nil && dec.Restart == "" {
 			if created, err := d.Client.InspectContainer(ctx, id); err == nil {
-				d.armFirstStart(ctx, created)
+				d.armFirstStart(ctx, created, spec)
 			}
 		}
 		if err := d.Client.StartContainer(ctx, id); err != nil {

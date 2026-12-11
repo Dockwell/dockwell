@@ -84,8 +84,8 @@ func TestIsOfficialMongoImageProvenance(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := d.isOfficialMongoImage(t.Context(), tc.container); got != tc.want {
-				t.Errorf("isOfficialMongoImage() = %t, want %t", got, tc.want)
+			if _, got := d.inspectOfficialMongoImage(t.Context(), tc.container); got != tc.want {
+				t.Errorf("inspectOfficialMongoImage() = %t, want %t", got, tc.want)
 			}
 		})
 	}

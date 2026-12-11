@@ -578,26 +578,25 @@ func (e *Engine) awaits(changeID string, i int, w resource.AccessWait) {
 }
 
 // firstStartRetry records a bounded first-start recovery attempt on a running
-// step so watchers see it immediately and the change's next revision
-// transaction persists both the step progress and its idempotent audit event.
-func (e *Engine) firstStartRetry(changeID string, index int, r resource.FirstStartRetry) {
+// step so watchers see it immediately and reports whether it was newly added.
+func (e *Engine) firstStartRetry(changeID string, index int, r resource.FirstStartRetry) bool {
 	if r.Attempt <= 0 {
-		return
+		return false
 	}
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
 	p, ok := e.live[changeID]
 	if !ok || index < 0 || index >= len(p.Steps) || p.Steps[index].State != StepRunning {
-		return
+		return false
 	}
 	s := &p.Steps[index]
 	if len(s.FirstStartRetries) >= container.MongoFirstStartRetries {
-		return
+		return false
 	}
 	if slices.ContainsFunc(s.FirstStartRetries, func(existing resource.FirstStartRetry) bool {
 		return existing.Attempt == r.Attempt
 	}) {
-		return
+		return false
 	}
 	saved := make([]resource.FirstStartRetry, len(s.FirstStartRetries)+1)
 	copy(saved, s.FirstStartRetries)
@@ -605,6 +604,7 @@ func (e *Engine) firstStartRetry(changeID string, index int, r resource.FirstSta
 	s.FirstStartRetries = saved
 	step := *s
 	e.publishLocked(changeID, Update{Index: index, Step: &step})
+	return true
 }
 
 // Awaiting is what a change waits for on a server, if it waits there for its
