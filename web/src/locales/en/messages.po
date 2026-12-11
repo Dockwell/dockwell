@@ -16482,6 +16482,9 @@ msgstr "Reconnect the app with its own prefixed cache user or run it beside the 
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "Recovery waits for the control plane to reach the same bound"
 
+msgid "Removes Dockwell's records for {domain} at {toProvider} and keeps {fromProvider} serving."
+msgstr "Removes Dockwell's records for {domain} at {toProvider} and keeps {fromProvider} serving."
+
 msgid "Removing {server} cuts the link of {apps} on it to {database}, whose path closes"
 msgstr "Removing {server} cuts the link of {apps} on it to {database}, whose path closes"
 
@@ -16570,6 +16573,12 @@ msgstr "Stops following its branch, and stays at this commit until you move it."
 
 msgid "Stops on every placed server"
 msgstr "Stops on every placed server"
+
+msgid "Switches {domain} to {toProvider} and releases Dockwell's old receipts at {fromProvider} without contacting it."
+msgstr "Switches {domain} to {toProvider} and releases Dockwell's old receipts at {fromProvider} without contacting it."
+
+msgid "Switches {domain} to {toProvider} and removes Dockwell's old records at {fromProvider}."
+msgstr "Switches {domain} to {toProvider} and removes Dockwell's old records at {fromProvider}."
 
 msgid "Synchronous failover for {dbName} is on."
 msgstr "Synchronous failover for {dbName} is on."
@@ -16814,6 +16823,10 @@ msgstr "Update links and restart {apps} after the service starts on its destinat
 msgid "Update the agent so it can disconnect sessions that used the old password."
 msgstr "Update the agent so it can disconnect sessions that used the old password."
 
+#. placeholder {0}: ns.join(", ")
+msgid "Update {zone}'s nameservers at your registrar to {0}, then finish the move once verified."
+msgstr "Update {zone}'s nameservers at your registrar to {0}, then finish the move once verified."
+
 msgid "Updates can run soon after applying"
 msgstr "Updates can run soon after applying"
 
@@ -16906,6 +16919,9 @@ msgstr "With its Dockerfile."
 #. placeholder {0}: list(items)
 msgid "Writes for {0} can be lost on failover."
 msgstr "Writes for {0} can be lost on failover."
+
+msgid "Writes matching records for {domain} at {toProvider} while keeping {fromProvider} live."
+msgstr "Writes matching records for {domain} at {toProvider} while keeping {fromProvider} live."
 
 msgid "Writes on {primary} wait until {standby} is back"
 msgstr "Writes on {primary} wait until {standby} is back"
@@ -23312,11 +23328,17 @@ msgstr "Manual DNS"
 msgid "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
 msgstr "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
 
+msgid "Moving {fromName} to {toName}"
+msgstr "Moving {fromName} to {toName}"
+
 msgid "No ingress server"
 msgstr "No ingress server"
 
 msgid "Private network off"
 msgstr "Private network off"
+
+msgid "Ready to switch to {toName}"
+msgstr "Ready to switch to {toName}"
 
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
@@ -23466,6 +23488,9 @@ msgstr "Balancing"
 msgid "Can't read the traffic path"
 msgstr "Can't read the traffic path"
 
+msgid "Cancel move"
+msgstr "Cancel move"
+
 msgid "Choose Hetzner entry"
 msgstr "Choose Hetzner entry"
 
@@ -23482,8 +23507,26 @@ msgstr "Connects every {0} s"
 msgid "Copy addresses"
 msgstr "Copy addresses"
 
+msgid "Copy nameservers"
+msgstr "Copy nameservers"
+
+msgid "Current · {fromLabel}, proxied"
+msgstr "Current · {fromLabel}, proxied"
+
+msgid "Current · {fromLabel}, zone {fromZone}"
+msgstr "Current · {fromLabel}, zone {fromZone}"
+
+msgid "Destination nameservers"
+msgstr "Destination nameservers"
+
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
+
+msgid "Finish and release old records"
+msgstr "Finish and release old records"
+
+msgid "Finish move"
+msgstr "Finish move"
 
 msgid "Hetzner entry is being removed"
 msgstr "Hetzner entry is being removed"
@@ -23502,6 +23545,39 @@ msgstr "Its agent is outdated, so it doesn't serve the domain"
 
 msgid "Method"
 msgstr "Method"
+
+msgid "Move DNS provider"
+msgstr "Move DNS provider"
+
+msgid "Move to {singleTargetLabel}"
+msgstr "Move to {singleTargetLabel}"
+
+msgid "Moving to {toLabel} · delegation updating"
+msgstr "Moving to {toLabel} · delegation updating"
+
+msgid "Moving to {toLabel} · syncing records"
+msgstr "Moving to {toLabel} · syncing records"
+
+msgid "Moving to {toLabel} · waiting for answers"
+msgstr "Moving to {toLabel} · waiting for answers"
+
+msgid "Moving to {toLabel} · waiting for delegation"
+msgstr "Moving to {toLabel} · waiting for delegation"
+
+msgid "Nameservers copied"
+msgstr "Nameservers copied"
+
+msgid "New · {toLabel}, proxied"
+msgstr "New · {toLabel}, proxied"
+
+msgid "New · {toLabel}, zone {toZone}"
+msgstr "New · {toLabel}, zone {toZone}"
+
+msgid "No live records yet"
+msgstr "No live records yet"
+
+msgid "No managed records"
+msgstr "No managed records"
 
 msgid "Not serving yet"
 msgstr "Not serving yet"
@@ -23524,6 +23600,9 @@ msgstr "Point {0} at"
 
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
+
+msgid "Ready to switch to {toLabel}"
+msgstr "Ready to switch to {toLabel}"
 
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
@@ -30203,9 +30282,6 @@ msgstr "Back"
 
 msgid "Can't start yet"
 msgstr "Can't start yet"
-
-msgid "Cancel move"
-msgstr "Cancel move"
 
 msgid "Confirm move"
 msgstr "Confirm move"

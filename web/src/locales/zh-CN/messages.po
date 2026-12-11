@@ -16477,6 +16477,9 @@ msgstr "请使用带专用键前缀的缓存账号重新连接应用，或将应
 msgid "Recovery waits for the control plane to reach the same bound"
 msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢复"
 
+msgid "Removes Dockwell's records for {domain} at {toProvider} and keeps {fromProvider} serving."
+msgstr "移除 Dockwell 在 {toProvider} 上为 {domain} 管理的记录，并保持由 {fromProvider} 提供解析服务。"
+
 msgid "Removing {server} cuts the link of {apps} on it to {database}, whose path closes"
 msgstr "移除 {server} 会切断其上的 {apps} 到 {database} 的数据库连接，其路径随之关闭"
 
@@ -16565,6 +16568,12 @@ msgstr "不再跟随分支，停留在此提交，直到你移动它。"
 
 msgid "Stops on every placed server"
 msgstr "在部署此工作负载的所有服务器上停止"
+
+msgid "Switches {domain} to {toProvider} and releases Dockwell's old receipts at {fromProvider} without contacting it."
+msgstr "将 {domain} 切换至 {toProvider}，并在不联系 {fromProvider} 的情况下释放 Dockwell 在其上的旧记录凭据。"
+
+msgid "Switches {domain} to {toProvider} and removes Dockwell's old records at {fromProvider}."
+msgstr "将 {domain} 切换至 {toProvider}，并移除 Dockwell 在 {fromProvider} 上的旧记录。"
 
 msgid "Synchronous failover for {dbName} is on."
 msgstr "{dbName} 的同步故障转移已开启。"
@@ -16809,6 +16818,10 @@ msgstr "服务在目标服务器启动后，更新连接并重启 {apps}"
 msgid "Update the agent so it can disconnect sessions that used the old password."
 msgstr "请更新代理，使其能断开使用旧密码建立的会话。"
 
+#. placeholder {0}: ns.join(", ")
+msgid "Update {zone}'s nameservers at your registrar to {0}, then finish the move once verified."
+msgstr "请在域名注册商处将 {zone} 的名称服务器更新为 {0}，验证通过后完成迁移。"
+
 msgid "Updates can run soon after applying"
 msgstr "应用后，更新可能很快运行"
 
@@ -16901,6 +16914,9 @@ msgstr "使用其 Dockerfile。"
 #. placeholder {0}: list(items)
 msgid "Writes for {0} can be lost on failover."
 msgstr "故障转移时可能会丢失 {0} 的写入。"
+
+msgid "Writes matching records for {domain} at {toProvider} while keeping {fromProvider} live."
+msgstr "在 {toProvider} 上为 {domain} 写入对应记录，同时保持 {fromProvider} 持续在线。"
 
 msgid "Writes on {primary} wait until {standby} is back"
 msgstr "{primary} 上的写入将等待 {standby} 恢复"
@@ -23307,11 +23323,17 @@ msgstr "手动 DNS"
 msgid "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
 msgstr "多个 DNS 提供商持有 {domain}。请选择由哪个提供商管理其集群 DNS 记录。"
 
+msgid "Moving {fromName} to {toName}"
+msgstr "正在从 {fromName} 迁移至 {toName}"
+
 msgid "No ingress server"
 msgstr "没有入口服务器"
 
 msgid "Private network off"
 msgstr "私有网络已关闭"
+
+msgid "Ready to switch to {toName}"
+msgstr "已就绪，可切换至 {toName}"
 
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
@@ -23461,6 +23483,9 @@ msgstr "负载均衡"
 msgid "Can't read the traffic path"
 msgstr "无法读取流量路径"
 
+msgid "Cancel move"
+msgstr "取消迁移"
+
 msgid "Choose Hetzner entry"
 msgstr "选择 Hetzner 入口"
 
@@ -23477,8 +23502,26 @@ msgstr "每 {0} 秒连接一次"
 msgid "Copy addresses"
 msgstr "复制地址"
 
+msgid "Copy nameservers"
+msgstr "复制名称服务器"
+
+msgid "Current · {fromLabel}, proxied"
+msgstr "当前 · {fromLabel}，已代理"
+
+msgid "Current · {fromLabel}, zone {fromZone}"
+msgstr "当前 · {fromLabel}，区域 {fromZone}"
+
+msgid "Destination nameservers"
+msgstr "目标名称服务器"
+
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
+
+msgid "Finish and release old records"
+msgstr "完成迁移并释放旧记录"
+
+msgid "Finish move"
+msgstr "完成迁移"
 
 msgid "Hetzner entry is being removed"
 msgstr "正在移除 Hetzner 入口"
@@ -23497,6 +23540,39 @@ msgstr "它的代理已过时，因此不提供这个域名"
 
 msgid "Method"
 msgstr "方法"
+
+msgid "Move DNS provider"
+msgstr "迁移 DNS 提供商"
+
+msgid "Move to {singleTargetLabel}"
+msgstr "迁移至 {singleTargetLabel}"
+
+msgid "Moving to {toLabel} · delegation updating"
+msgstr "正在迁移至 {toLabel} · 委派更新中"
+
+msgid "Moving to {toLabel} · syncing records"
+msgstr "正在迁移至 {toLabel} · 正在同步记录"
+
+msgid "Moving to {toLabel} · waiting for answers"
+msgstr "正在迁移至 {toLabel} · 等待权威应答"
+
+msgid "Moving to {toLabel} · waiting for delegation"
+msgstr "正在迁移至 {toLabel} · 等待委派生效"
+
+msgid "Nameservers copied"
+msgstr "已复制名称服务器"
+
+msgid "New · {toLabel}, proxied"
+msgstr "新提供商 · {toLabel}，已代理"
+
+msgid "New · {toLabel}, zone {toZone}"
+msgstr "新提供商 · {toLabel}，区域 {toZone}"
+
+msgid "No live records yet"
+msgstr "尚无生效记录"
+
+msgid "No managed records"
+msgstr "无托管记录"
 
 msgid "Not serving yet"
 msgstr "尚未提供服务"
@@ -23519,6 +23595,9 @@ msgstr "将 {0} 指向"
 
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
+
+msgid "Ready to switch to {toLabel}"
+msgstr "已就绪，可切换至 {toLabel}"
 
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
@@ -30198,9 +30277,6 @@ msgstr "已回来"
 
 msgid "Can't start yet"
 msgstr "暂时无法开始"
-
-msgid "Cancel move"
-msgstr "取消迁移"
 
 msgid "Confirm move"
 msgstr "确认迁移"

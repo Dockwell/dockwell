@@ -25,7 +25,7 @@ const (
 
 // serveCloudflare serves a stand-in for Cloudflare's API at addr, which the control
 // plane writes DNS through in place of Cloudflare's (DOCKWELL_TEST_CLOUDFLARE).
-func serveCloudflare(addr string) {
+func serveCloudflare(addr string) *cftest.API {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		log.Fatalf("can't serve Cloudflare's stand-in at the address FAKEDOCKER_CLOUDFLARE names: %v", err)
@@ -44,4 +44,5 @@ func serveCloudflare(addr string) {
 	})
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
+	return api
 }

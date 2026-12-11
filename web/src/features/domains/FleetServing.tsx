@@ -4,6 +4,7 @@ import { createClient, type Transport } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
+  DnsMovePhase,
   type DnsProviderInfo,
   DomainService,
   ResourceService,
@@ -24,7 +25,7 @@ import { sentence } from "../../lib/errors";
 import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { providerCardName } from "../dns/dns";
+import { providerCardName, providerDisplayName } from "../dns/dns";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { NEED } from "../servers/server";
 import { ServerStateFixButton } from "../servers/serverState";
@@ -118,6 +119,14 @@ export function FleetServingError({
 function useEntryWords(): (path: TrafficPath) => string {
   const { t } = useLingui();
   return (path) => {
+    if (path.dnsMove) {
+      const toName = providerDisplayName(path.dnsMove.toProviderKind);
+      if (path.dnsMove.phase === DnsMovePhase.VERIFIED) {
+        return t`Ready to switch to ${toName}`;
+      }
+      const fromName = providerDisplayName(path.dnsMove.fromProviderKind);
+      return t`Moving ${fromName} to ${toName}`;
+    }
     if (path.cloudEntry) {
       return path.cloudEntry.floatingIp ? t`Hetzner floating IP` : t`Hetzner load balancer`;
     }
@@ -225,7 +234,10 @@ export async function resolveFleetProviderCandidates(
   if (!projectId) {
     throw new FleetProjectScopeError();
   }
-  const listed = await createClient(DomainService, transport).listDnsProviders({ projectId });
+  const listed = await createClient(DomainService, transport).listDnsProviders({ projectId, domain });
+  if (listed.delegatedProvider) {
+    return [];
+  }
   return tiedFleetProviders(listed.providers, domain, projectId);
 }
 

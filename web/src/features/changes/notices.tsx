@@ -2444,6 +2444,10 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "fleet_address_slot",
     "fleet_ingress_away",
     "fleet_ingress_waiting",
+    "dns_move_start",
+    "dns_move_cancel",
+    "dns_move_finish",
+    "dns_move_finish_release",
     "ufw_takeover",
     "ufw_restore",
     "ufw_restore_traffic",
@@ -2591,6 +2595,50 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
       out.push({
         key: `${note.reason}-${i}`,
         title: t`Each server's DNS record is written once it serves ${domain} with its certificate, and taken out within 30 s while it doesn't.`,
+      });
+    }
+    if (note.reason === "dns_move_start") {
+      const [domain = "", fromProvider = "", toProvider = "", zone = "", ...ns] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Writes matching records for ${domain} at ${toProvider} while keeping ${fromProvider} live.`
+            : `${note.message}.`,
+        detail:
+          zone && ns.length > 0
+            ? t`Update ${zone}'s nameservers at your registrar to ${ns.join(", ")}, then finish the move once verified.`
+            : undefined,
+      });
+    }
+    if (note.reason === "dns_move_cancel") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Removes Dockwell's records for ${domain} at ${toProvider} and keeps ${fromProvider} serving.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_finish") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Switches ${domain} to ${toProvider} and removes Dockwell's old records at ${fromProvider}.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_finish_release") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Switches ${domain} to ${toProvider} and releases Dockwell's old receipts at ${fromProvider} without contacting it.`
+            : `${note.message}.`,
       });
     }
     if (note.reason === "fleet_address_slot") {

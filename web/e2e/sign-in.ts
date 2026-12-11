@@ -158,6 +158,8 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   const gitlab = `127.0.0.1:${port + 1003}`;
   // And Hetzner Cloud's DNS API, for writing DNS through Hetzner (ADR 0136).
   const hetzner = `127.0.0.1:${port + 1004}`;
+  // And the steerable delegation stand-in for public NS & authoritative answers (ADR 0138).
+  const delegation = `127.0.0.1:${port + 1005}`;
   docker = spawn(resolve(path), [join(data, "docker")], {
     stdio: ["ignore", "pipe", "inherit"],
     env: {
@@ -168,6 +170,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
       FAKEDOCKER_REGISTRY: registry,
       FAKEDOCKER_CLOUDFLARE: cloudflare,
       FAKEDOCKER_HETZNER: hetzner,
+      FAKEDOCKER_DELEGATION: delegation,
       FAKEDOCKER_GITHUB: github,
       FAKEDOCKER_GITLAB: gitlab,
     },
@@ -193,6 +196,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   process.env["DOCKWELL_TEST_REGISTRY"] = `http://${registry}`;
   process.env["DOCKWELL_TEST_CLOUDFLARE"] = `http://${cloudflare}/client/v4`;
   process.env["DOCKWELL_TEST_HETZNER"] = `http://${hetzner}/v1`;
+  process.env["DOCKWELL_TEST_DELEGATION"] = `http://${delegation}`;
   process.env["DOCKWELL_TEST_GITHUB"] = `http://${github}`;
   process.env["DOCKWELL_TEST_GITLAB"] = `http://${gitlab}`;
   // A folder standing in for /proc, where a flow puts a cloudflared run for the agent to
@@ -203,6 +207,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
     DOCKWELL_TEST_REGISTRY: `http://${registry}`,
     DOCKWELL_TEST_CLOUDFLARE: `http://${cloudflare}/client/v4`,
     DOCKWELL_TEST_HETZNER: `http://${hetzner}/v1`,
+    DOCKWELL_TEST_DELEGATION: `http://${delegation}`,
     DOCKWELL_TEST_GITHUB: `http://${github}`,
     DOCKWELL_TEST_GITLAB: `http://${gitlab}`,
     DOCKWELL_TEST_PROC: join(data, "proc"),
