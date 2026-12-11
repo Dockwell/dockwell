@@ -114,6 +114,12 @@ type failoverDBState struct {
 	countdownWallEnd   time.Time
 	vetoedForPromotion bool
 	promoting          bool
+	promotingGen       uint64
+	promotingSvcName   string
+	promotingPrimaryID string
+	promotingPrimary   string
+	promotingStandbyID string
+	promotingStandby   string
 	activeChangeID     string
 	activeLagSec       int64
 	activeLagBytes     int64
@@ -1205,6 +1211,30 @@ func (h *Handler) checkFailoverGenerationAgreement(dbID, primaryID, standbyID st
 func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, next *spec.PostgresReplica) (string, error) {
 	if next.GetAutomaticFailover() {
 		now := h.now()
+		if h.failover != nil {
+			h.failover.mu.Lock()
+			if st := h.failover.dbs[next.GetDatabaseId()]; st != nil {
+				st.promoting = false
+				st.promotingGen = 0
+				st.promotingSvcName = ""
+				st.promotingPrimaryID = ""
+				st.promotingPrimary = ""
+				st.promotingStandbyID = ""
+				st.promotingStandby = ""
+				st.activeChangeID = ""
+				st.activeLagSec = 0
+				st.activeLagBytes = 0
+				st.vetoedForPromotion = false
+				st.cancelledOutage = false
+				st.heldBackOutage = false
+				st.pauseReasonCode = ""
+				st.pauseReason = ""
+				st.blockingChangeID = ""
+				st.blockingServerID = ""
+				st.blockingServerName = ""
+			}
+			h.failover.mu.Unlock()
+		}
 		if h.db != nil {
 			_ = h.db.Update(ctx, func(tx *store.Tx) error {
 				_, err := tx.AdoptDatabaseFailoverGeneration(ctx, next.GetDatabaseId(), next.GetFailoverGeneration(), now)
@@ -1518,8 +1548,10 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		if !rows[i].spec.GetPromoted() {
 			activeStandbys = append(activeStandbys, rows[i])
 		} else if retiredRow == nil ||
-			(storedState.LastFromServer != "" && rows[i].spec.GetPrimaryServer() == storedState.LastFromServer) ||
-			rows[i].row.Revision > retiredRow.row.Revision {
+			rows[i].spec.GetFailoverGeneration() > retiredRow.spec.GetFailoverGeneration() ||
+			(rows[i].spec.GetFailoverGeneration() == retiredRow.spec.GetFailoverGeneration() &&
+				((storedState.LastChangeID != "" && rows[i].row.ChangeID == storedState.LastChangeID) ||
+					rows[i].row.Revision > retiredRow.row.Revision)) {
 			retiredRow = &rows[i]
 		}
 	}
@@ -1542,13 +1574,37 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		return out
 	}
 
-	// Check if recently failed over and awaiting rebuild.
-	if !policy.GetEnabled() && storedState.LastOutcome == "promoted" && len(activeStandbys) == 0 && retiredRow != nil {
-		out.State = "failed_over"
-		out.RebuildServerId = retiredRow.spec.GetPrimaryServer()
-		out.RebuildServerName = h.replicaServerName(ctx, out.RebuildServerId)
-		fence := h.fenceOutcome(ctx, retiredRow.spec)
-		out.CanRebuild = h.replicaOnline(out.RebuildServerId) && fence.State == "fenced"
+	// Check if recently failed over and awaiting rebuild, or if the last
+	// automatic promotion failed after Start while the old primary stays fenced (C3).
+	if !policy.GetEnabled() && len(activeStandbys) == 0 {
+		if storedState.LastOutcome == "failed" &&
+			(retiredRow == nil || retiredRow.row.ChangeID == "" || storedState.LastChangeID == "" || retiredRow.row.ChangeID == storedState.LastChangeID) {
+			out.State = "degraded"
+			out.ReasonCode = "failover_failed"
+			out.Reason = cmp.Or(storedState.LastReason, "Automatic failover did not complete while the old primary is fenced.")
+			out.ActiveChangeId = storedState.LastChangeID
+			out.BlockingChangeId = storedState.LastChangeID
+			targetID := storedState.LastToServer
+			if targetID == "" && retiredRow != nil {
+				targetID = retiredRow.spec.GetServer()
+			}
+			out.BlockingServerId = targetID
+			if targetID != "" {
+				out.BlockingServerName = cmp.Or(storedState.LastToName, h.replicaServerName(ctx, targetID))
+			}
+			if storedState.LastFromServer != "" {
+				out.PrimaryServerId = storedState.LastFromServer
+				out.PrimaryServerName = cmp.Or(storedState.LastFromName, h.replicaServerName(ctx, storedState.LastFromServer))
+			}
+			return out
+		}
+		if storedState.LastOutcome == "promoted" && retiredRow != nil {
+			out.State = "failed_over"
+			out.RebuildServerId = retiredRow.spec.GetPrimaryServer()
+			out.RebuildServerName = h.replicaServerName(ctx, out.RebuildServerId)
+			fence := h.fenceOutcome(ctx, retiredRow.spec)
+			out.CanRebuild = h.replicaOnline(out.RebuildServerId) && fence.State == "fenced"
+		}
 	}
 
 	// If currently off, evaluate prerequisites so the panel can display the exact
@@ -1736,9 +1792,11 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 					out.LeaseRenewedBy = "standby"
 				}
 			}
-			promoting = st.promoting
+			if st.promoting && (st.promotingGen == 0 || st.promotingGen == out.Generation) {
+				promoting = true
+				activeChangeID = st.activeChangeID
+			}
 			vetoedForPromotion = st.vetoedForPromotion
-			activeChangeID = st.activeChangeID
 			if !st.countdownStartedAt.IsZero() {
 				countingDown = true
 				countdownRemMs = max(0, st.countdownDeadline.Sub(now).Milliseconds())

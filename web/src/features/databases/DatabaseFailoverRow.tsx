@@ -185,6 +185,12 @@ export function DatabaseFailoverRow({
       }
     }
     if (failover.state === "degraded") {
+      if (failover.reasonCode === "failover_failed") {
+        const target = blockingName || failover.lastOutcome?.toServerName || standbyName;
+        return target
+          ? t`Automatic failover to ${target} failed while the old primary is fenced.`
+          : t`Automatic failover failed while the old primary is fenced.`;
+      }
       if (failover.reasonCode === "failover_standby_offline" && standbyName) {
         return t`Standby ${standbyName} is unreachable, so automatic failover cannot run until it reconnects.`;
       }
@@ -192,7 +198,7 @@ export function DatabaseFailoverRow({
     }
     if (failover.state === "failed_over") {
       const toName = failover.lastOutcome?.toServerName || primaryName;
-      return t`Failed over to ${toName}. Rebuild a standby to arm failover again.`;
+      return t`Failed over to ${toName}. Automatic failover is off.`;
     }
     if (failover.canEnable) {
       return t`Promote ${standbyName} automatically if ${primaryName} goes offline.`;
@@ -227,8 +233,13 @@ export function DatabaseFailoverRow({
 
   const renderActions = () => {
     // Banner above already owns the primary action for counting_down, promoting,
-    // and failed_over so actions are never duplicated on the page (M8).
-    if (failover.state === "counting_down" || failover.state === "promoting" || failover.state === "failed_over") {
+    // failed_over, and failed automatic failover so actions are never duplicated on the page (M8, C3).
+    if (
+      failover.state === "counting_down" ||
+      failover.state === "promoting" ||
+      failover.state === "failed_over" ||
+      (failover.state === "degraded" && failover.reasonCode === "failover_failed")
+    ) {
       return null;
     }
     if (failover.reasonCode === "failover_agent_outdated" && failover.blockingServerId) {

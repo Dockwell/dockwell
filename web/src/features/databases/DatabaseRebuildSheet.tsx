@@ -142,8 +142,8 @@ export function DatabaseRebuildSheet({
         <Switch
           checked={rearm}
           onChange={setRearm}
-          label={t`Turn automatic failover back on once streaming`}
-          description={t`Re-arming requires passkey confirmation in the review sheet.`}
+          label={t`Turn automatic failover back on in this plan`}
+          description={t`Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation.`}
         />
         {rearm ? (
           <Advanced

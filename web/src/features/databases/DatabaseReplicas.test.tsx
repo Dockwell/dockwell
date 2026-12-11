@@ -748,7 +748,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     if (!rebuildButton) throw new Error("expected Rebuild button");
     await user.click(rebuildButton);
     const dialog = await screen.findByRole("dialog", { name: "Rebuild db-1 as replica" });
-    expect(dialog).toHaveTextContent("Turn automatic failover back on once streaming");
+    expect(dialog).toHaveTextContent("Turn automatic failover back on in this plan");
     expect(dialog).toHaveTextContent("Wait 60 s · Max lag 20 s");
     await user.click(within(dialog).getByRole("button", { name: "Review plan" }));
     await waitFor(() =>
@@ -798,5 +798,54 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(await screen.findByText(/Last observed lag was 1 s \(up to ~16 s of recent committed writes/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Open db-1" })).toHaveAttribute("href", "/servers/srv_1");
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_1");
+  });
+
+  it("shows critical callout and truthful degraded row when automatic promotion failed after Start (C3)", async () => {
+    const failover = create(DatabaseFailoverStatusSchema, {
+      enabled: false,
+      state: "degraded",
+      reasonCode: "failover_failed",
+      reason: "PostgreSQL did not confirm promotion; check the replica",
+      activeChangeId: "chg_fo_fail",
+      blockingChangeId: "chg_fo_fail",
+      blockingServerId: "srv_2",
+      blockingServerName: "db-2",
+      primaryServerId: "srv_1",
+      primaryServerName: "db-1",
+      lastOutcome: create(DatabaseFailoverLastOutcomeSchema, {
+        changeId: "chg_fo_fail",
+        fromServerId: "srv_1",
+        fromServerName: "db-1",
+        toServerId: "srv_2",
+        toServerName: "db-2",
+        outcome: "failed",
+      }),
+    });
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
+          <DatabaseReplicas
+            db={db}
+            replicas={[]}
+            candidates={[]}
+            failover={failover}
+            meshEnabled
+            cacheAppendonly={undefined}
+            canDisablePrimaryReplication={false}
+            error={undefined}
+            refresh={() => {}}
+          />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, {});
+
+    expect(await screen.findByText("Automatic failover to db-2 did not finish")).toBeVisible();
+    expect(screen.getByText("Automatic failover to db-2 failed while the old primary is fenced.")).toBeVisible();
+    expect(screen.getAllByRole("link", { name: "Open change" })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_fail");
+    expect(screen.getAllByRole("link", { name: "Open db-2" })).toHaveLength(1);
   });
 });

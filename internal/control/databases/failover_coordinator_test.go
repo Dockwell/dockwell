@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1271,10 +1272,24 @@ func TestFailoverCoordinatorRestartPersistenceM4(t *testing.T) {
 		f.failover.startedAt = now.Add(-120 * time.Second)
 		f.failover.controlServerID = func() string { return "srv_ctrl" }
 
-		*now = now.Add(70 * time.Second)
+		// Advance past 10 s corroboration AND 45 s wait + 35 s barrier across multiple
+		// ticks after restart so removing persisted-cancel loading would promote (C5).
+		*now = now.Add(5 * time.Second)
 		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
 			DatabaseId: "svc_database", Generation: 1, InRecovery: true,
-			ReplicationState: "broken", ReceivedLsn: "0/3000148", LastGrantAgeMs: 85_000, AgentUptimeMs: 205_000,
+			ReplicationState: "broken", ReceivedLsn: "0/3000148", LastGrantAgeMs: 40_000, AgentUptimeMs: 140_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+		*now = now.Add(15 * time.Second)
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true,
+			ReplicationState: "broken", ReceivedLsn: "0/3000148", LastGrantAgeMs: 55_000, AgentUptimeMs: 155_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+		*now = now.Add(50 * time.Second)
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true,
+			ReplicationState: "broken", ReceivedLsn: "0/3000148", LastGrantAgeMs: 105_000, AgentUptimeMs: 205_000,
 		})
 		f.stepFailoverCoordinator(ctx)
 		if len(f.plans.started) != 0 {
@@ -1507,5 +1522,508 @@ func TestRebuildDatabaseReplicaAndRearm(t *testing.T) {
 	}
 	if !strings.Contains(reasons["database_failover_async"], "committed writes") || !strings.Contains(reasons["database_failover_async"], "35 s") {
 		t.Fatalf("expected H2 committed writes and 35 s bound in rebuild note, got %q", reasons["database_failover_async"])
+	}
+}
+
+func testAutoFailoverChange(t *testing.T, f *replicaFixture, changeID, state, from, to string, at time.Time) {
+	t.Helper()
+	msg := changesummary.New(changesummary.AutomaticFailover, map[string]string{"database": "db", "from": from, "to": to})
+	planJSON, err := json.Marshal(struct {
+		SummaryMessage *v1.ChangeSummary `json:"SummaryMessage,omitempty"`
+		Notes          []revision.Note   `json:"Notes,omitempty"`
+	}{SummaryMessage: msg, Notes: []revision.Note{{Reason: "automatic_failover_data_loss", Names: []string{from, to, "1", "100"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Revise(t.Context(), func(tx *store.RevisionTx) error {
+		return tx.CreateChange(t.Context(), store.Change{
+			ID: changeID, Summary: "Fail over db", Actor: revision.SystemActor, ProposedVia: revision.ViaAutomatic,
+			State: state, Fingerprint: "fp-" + changeID, Plan: planJSON, CreatedAt: at, AppliedAt: at,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testSaveRevisionWithChange(t *testing.T, f *replicaFixture, kind, name, resID string, msg proto.Message, changeID string, at time.Time) {
+	t.Helper()
+	plain, _ := proto.Marshal(msg)
+	if err := f.store.Revise(t.Context(), func(tx *store.RevisionTx) error {
+		number := 1
+		if old, err := tx.GetResourceByID(t.Context(), resID); err == nil {
+			number = old.Revision + 1
+		}
+		sealed, err := f.keeper.(*secrets.Keeper).Seal(t.Context(), tx.Tx, store.InRevision(resID, kind, number), plain)
+		if err != nil {
+			return err
+		}
+		_, err = tx.AddRevision(t.Context(), store.NewRevision{
+			ID: resID, Kind: kind, Scope: replicaEnv, Name: name, Spec: sealed, Change: changeID, At: at,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testFailoverStoredAndAlerts(t *testing.T, f *replicaFixture) (store.DatabaseFailoverState, []store.Alert) {
+	t.Helper()
+	var st store.DatabaseFailoverState
+	var open []store.Alert
+	_ = f.store.View(t.Context(), func(tx *store.Tx) error {
+		st, _ = tx.GetDatabaseFailoverState(t.Context(), "svc_database")
+		open, _ = tx.OpenAlerts(t.Context())
+		return nil
+	})
+	return st, open
+}
+
+// TestCheckTwoAutomaticFailoversFlipFlop verifies C1: two promoted replica rows
+// from two automatic failovers record only the newest outcome and never flip
+// between the two failovers across coordinator ticks.
+func TestCheckTwoAutomaticFailoversFlipFlop(t *testing.T) {
+	f := setupFailoverFixture(t, false)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	f.now = func() time.Time { return now }
+	f.failover.monoNow = func() time.Time { return now }
+	f.failover.startedAt = now.Add(-10 * time.Minute)
+
+	// First automatic failover: srv_primary -> srv_standby, row dbr_1 (gen 2).
+	testAutoFailoverChange(t, f, "chg_auto_1", store.ChangeApplied, "srv_primary", "srv_standby", now.Add(-2*time.Hour))
+	first := fixtureReplica()
+	first.Promoted, first.PrimaryAway, first.FailoverGeneration = true, true, 2
+	testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", first, "chg_auto_1", now.Add(-2*time.Hour))
+
+	// Second automatic failover after rebuild: srv_standby -> srv_primary, row dbr_2 (gen 4).
+	testAutoFailoverChange(t, f, "chg_auto_2", store.ChangeApplied, "srv_standby", "srv_primary", now.Add(-time.Hour))
+	second := fixtureReplica()
+	second.Server, second.PrimaryServer = "srv_primary", "srv_standby"
+	second.Slot = "dw_rep_abcdef1234567890abcdef12"
+	second.Promoted, second.PrimaryAway, second.FailoverGeneration = true, true, 4
+	testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_2", "dbr_2", second, "chg_auto_2", now.Add(-time.Hour))
+
+	// Coordinator already recorded the second failover.
+	if err := f.store.Update(t.Context(), func(tx *store.Tx) error {
+		return tx.SaveDatabaseFailoverOutcome(t.Context(), store.DatabaseFailoverState{
+			DatabaseID: "svc_database", LastFailoverAt: now.Add(-time.Hour), LastChangeID: "chg_auto_2",
+			LastFromServer: "srv_standby", LastToServer: "srv_primary", LastOutcome: "promoted", UpdatedAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	alertIDs := map[string]bool{}
+	for range 4 {
+		now = now.Add(time.Second)
+		f.stepFailoverCoordinator(t.Context())
+		st, open := testFailoverStoredAndAlerts(t, f)
+		if st.LastChangeID != "chg_auto_2" {
+			t.Fatalf("C1 flip-flop: LastChangeID = %q, want chg_auto_2", st.LastChangeID)
+		}
+		for _, a := range open {
+			alertIDs[a.ID] = true
+		}
+	}
+	if len(alertIDs) != 0 {
+		t.Fatalf("expected 0 new flipping alerts after already-recorded 2nd failover, got %d", len(alertIDs))
+	}
+}
+
+// TestCheckStalePromotingAfterRearm verifies C2: after a real automatic
+// failover commits and settles, in-memory promoting state is cleared so
+// rebuilding and re-arming cannot show "Promoting" or record a phantom failover.
+func TestCheckStalePromotingAfterRearm(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	applied := false
+	f.plans.onChange = func(_ context.Context, id string) (*revision.Record, error) {
+		if applied {
+			return &revision.Record{ID: id, State: store.ChangeApplied}, nil
+		}
+		return &revision.Record{ID: id, State: store.ChangeApplying}, nil
+	}
+	f.plans.onStart = func(context.Context, string, revision.By) error {
+		testAutoFailoverChange(t, f, "chg_replica", store.ChangeApplied, "srv_primary", "srv_standby", *now)
+		next := proto.CloneOf(f.plans.Edits[0].Spec.(*spec.PostgresReplica))
+		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", next, "chg_replica", *now)
+		for _, ed := range f.plans.Edits {
+			if svc, ok := ed.Spec.(*spec.Service); ok {
+				testSaveRevisionWithChange(t, f, "service", "db", "svc_database", svc, "chg_replica", *now)
+			}
+		}
+		return nil
+	}
+
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(35 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 47_000, AgentUptimeMs: 167_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	if len(f.plans.started) != 1 {
+		t.Fatalf("expected automatic promotion to start, got %v", f.plans.started)
+	}
+	applied = true
+	*now = now.Add(5 * time.Second)
+	f.stepFailoverCoordinator(ctx)
+
+	// Rebuild db-1 as standby and re-arm at generation 3.
+	*now = now.Add(time.Hour)
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC, WaitSeconds: 45, MaxLagSeconds: 30}
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_standby")
+	rebuilt := fixtureReplica()
+	rebuilt.Server, rebuilt.PrimaryServer = "srv_primary", "srv_standby"
+	rebuilt.Slot = "dw_rep_abcdef1234567890abcdef12"
+	rebuilt.AutomaticFailover, rebuilt.FailoverGeneration, rebuilt.FailoverLeaseKey = true, 3, make([]byte, 32)
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_2", "dbr_2", rebuilt, "srv_primary")
+	f.up["srv_primary"] = true
+	f.HandleLeaseRenew(ctx, "srv_standby", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 3, Nonce: []byte{3, 3, 3, 3},
+		PrimaryFlushLsn: "0/4000000", ReplicaFlushLsn: "0/4000000", FlushLagSeconds: proto.Int64(0), WalSampleAgeMs: 500,
+	})
+	listed, _ := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if listed.Msg.GetFailover().GetState() == "promoting" || listed.Msg.GetFailover().GetActiveChangeId() != "" {
+		t.Fatalf("C2 stale promoting state after re-arm: state=%q change=%q", listed.Msg.GetFailover().GetState(), listed.Msg.GetFailover().GetActiveChangeId())
+	}
+
+	*now = now.Add(time.Second)
+	f.stepFailoverCoordinator(ctx)
+	st, _ := testFailoverStoredAndAlerts(t, f)
+	if st.LastFromServer != "srv_primary" || st.LastToServer != "srv_standby" || st.LastChangeID != "chg_replica" {
+		t.Fatalf("C2 phantom failover after re-arm: from=%q to=%q change=%q", st.LastFromServer, st.LastToServer, st.LastChangeID)
+	}
+}
+
+// TestCheckFailedPromotionAfterStartIsSilent verifies C3: if automatic
+// promotion fails during apply after Start, the coordinator records "failed",
+// opens the critical failover_failed alert, shows state="degraded" /
+// reasonCode="failover_failed" truthfully in the panel, and NEVER releases the
+// standby's veto after Start.
+func TestCheckFailedPromotionAfterStartIsSilent(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	var releaseVetoCalls int
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			if call.GetReleaseVeto() {
+				releaseVetoCalls++
+			}
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	failed := false
+	f.plans.onChange = func(_ context.Context, id string) (*revision.Record, error) {
+		if failed {
+			return &revision.Record{ID: id, State: store.ChangeFailed, Error: "PostgreSQL did not confirm promotion; check the replica"}, nil
+		}
+		return &revision.Record{ID: id, State: store.ChangeApplying}, nil
+	}
+	f.plans.onStart = func(context.Context, string, revision.By) error {
+		if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.CreateChange(ctx, store.Change{
+				ID: "chg_replica", Summary: "Fail over db", Actor: revision.SystemActor,
+				ProposedVia: revision.ViaAutomatic, State: store.ChangeFailed, Fingerprint: "fp-c3",
+				Plan: []byte("{}"), CreatedAt: *now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		next := proto.CloneOf(f.plans.Edits[0].Spec.(*spec.PostgresReplica))
+		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", next, "chg_replica", *now)
+		for _, ed := range f.plans.Edits {
+			if svc, ok := ed.Spec.(*spec.Service); ok {
+				testSaveRevisionWithChange(t, f, "service", "db", "svc_database", svc, "chg_replica", *now)
+			}
+		}
+		return nil
+	}
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(35 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 47_000, AgentUptimeMs: 167_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	if len(f.plans.started) != 1 {
+		t.Fatalf("expected automatic promotion to start, got %v", f.plans.started)
+	}
+
+	failed = true
+	for range 5 {
+		*now = now.Add(time.Second)
+		f.stepFailoverCoordinator(ctx)
+	}
+	if releaseVetoCalls != 0 {
+		t.Fatalf("C3 safety violation: released standby veto %d time(s) after Start", releaseVetoCalls)
+	}
+	st, open := testFailoverStoredAndAlerts(t, f)
+	if st.LastOutcome != "failed" || st.LastChangeID != "chg_replica" || !strings.Contains(st.LastReason, "PostgreSQL did not confirm promotion") {
+		t.Fatalf("expected recorded failed outcome with error, got %+v", st)
+	}
+	if len(open) != 1 || open[0].Thing != "failover-held:svc_database" {
+		t.Fatalf("expected 1 critical failover_failed alert, got %+v", open)
+	}
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fo := listed.Msg.GetFailover()
+	if fo.GetState() != "degraded" || fo.GetReasonCode() != "failover_failed" || fo.GetActiveChangeId() != "chg_replica" {
+		t.Fatalf("expected panel state degraded/failover_failed, got state=%q reason=%q change=%q", fo.GetState(), fo.GetReasonCode(), fo.GetActiveChangeId())
+	}
+}
+
+// TestFailoverCoordinatorPostVetoBarrierReCheckAndRelease verifies C5: if R's
+// OPERATION_VETO_LEASE reply reveals P renewed via R less than 35 s ago, the
+// coordinator aborts before Start, releases BOTH C's and R's vetoes, and
+// extends the countdown instead of promoting.
+func TestFailoverCoordinatorPostVetoBarrierReCheckAndRelease(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	var vetoCalls, releaseCalls int
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			if call.GetReleaseVeto() {
+				releaseCalls++
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: 0, LastGrantAgeMs: 10_000, AgentUptimeMs: 600_000}, nil
+			}
+			vetoCalls++
+			// R granted a lease 10 s ago between the witness report and the veto!
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 10_000, AgentUptimeMs: 600_000}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 50_000, AgentUptimeMs: 600_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(40 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 90_000, AgentUptimeMs: 640_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+
+	if len(f.plans.started) != 0 {
+		t.Fatalf("must NOT promote when R's veto reply shows grant 10 s ago (< 35 s barrier), started=%v", f.plans.started)
+	}
+	if vetoCalls != 1 || releaseCalls != 1 {
+		t.Fatalf("expected 1 veto and 1 ReleaseVeto on R, got veto=%d release=%d", vetoCalls, releaseCalls)
+	}
+	// C's veto must also be released so P can take its lease back if it returns.
+	renew := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890abcdef"),
+	})
+	if !renew.GetGranted() || renew.GetRevoked() {
+		t.Fatalf("expected C veto released after post-veto barrier abort, got %+v", renew)
+	}
+}
+
+// TestFailoverCoordinatorStreamingStandbyWithNoGrantPausesPastBarrier verifies
+// C5: a restarted standby that is still actively streaming from P with
+// LastGrantAgeMs=-1 and AgentUptimeMs >= 35 s MUST pause (P is alive!) instead
+// of passing the pre-veto barrier and vetoing P.
+func TestFailoverCoordinatorStreamingStandbyWithNoGrantPausesPastBarrier(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	var vetoCalls int
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+			vetoCalls++
+		}
+		return &agentv1.PostgresReplicaResult{State: "streaming", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+	}
+
+	f.up["srv_primary"] = false
+	for _, step := range []time.Duration{12 * time.Second, 20 * time.Second, 45 * time.Second} {
+		*now = now.Add(step)
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "streaming",
+			ReceivedLsn: "0/3000148", LastGrantAgeMs: -1, AgentUptimeMs: 60_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+	}
+
+	if len(f.plans.started) != 0 || vetoCalls != 0 {
+		t.Fatalf("streaming standby with LastGrantAgeMs=-1 and uptime 60s must pause, not veto/promote: started=%v vetos=%d", f.plans.started, vetoCalls)
+	}
+	listed, _ := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if listed.Msg.GetFailover().GetReasonCode() != "failover_primary_renewing_via_standby" {
+		t.Fatalf("expected failover_primary_renewing_via_standby pause, got %+v", listed.Msg.GetFailover())
+	}
+}
+
+// TestFailoverCoordinatorApplyTimeH2LagReCheck verifies C5: even if the witness
+// report's LSN satisfied H2 before apply, when live OPERATION_STATUS at apply
+// time reports a ReceivedLsn behind PrimaryFlushLsn with FlushLagSeconds > maxLag,
+// the coordinator holds back WITHOUT vetoing.
+func TestFailoverCoordinatorApplyTimeH2LagReCheck(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	// P reports PrimaryFlushLsn=0/5000000 and FlushLagSeconds=45 (> 30 s limit).
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("fedcba9876543210"),
+		PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "0/3000148",
+		FlushLagSeconds: proto.Int64(45), FlushLagBytes: proto.Int64(8192), WalSampleAgeMs: 500,
+	})
+	var vetoCalls int
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			// Live status reports ReceivedLsn BEHIND PrimaryFlushLsn (0/3000148 < 0/5000000)!
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			vetoCalls++
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+
+	// Pre-veto witness claims ReceivedLsn=0/5000000 (matching P's flush LSN so pre-veto H2 passes!).
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/5000000", LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(40 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/5000000", LastGrantAgeMs: 52_000, AgentUptimeMs: 172_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+
+	if len(f.plans.started) != 0 || vetoCalls != 0 {
+		t.Fatalf("apply-time H2 lag re-check must hold back without vetoing: started=%v vetos=%d", f.plans.started, vetoCalls)
+	}
+	st, _ := testFailoverStoredAndAlerts(t, f)
+	if st.LastOutcome != "held_back" {
+		t.Fatalf("expected held_back outcome from apply-time H2 check, got %+v", st)
+	}
+}
+
+// TestFailoverCoordinatorErrBusyHoldingReplicaKeepsVeto verifies C7: when Start
+// returns ErrBusy because another applying change (such as manual Promote
+// replica) holds the replica resource, the coordinator does NOT release R's or
+// C's veto underneath it.
+func TestFailoverCoordinatorErrBusyHoldingReplicaKeepsVeto(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	var releaseCalls int
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			if call.GetReleaseVeto() {
+				releaseCalls++
+			}
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	f.plans.onStart = func(context.Context, string, revision.By) error {
+		// Simulate manual Promote replica holding dbr_1 in ChangeApplying.
+		if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.CreateChange(ctx, store.Change{
+				ID: "chg_manual_promote", Summary: "Promote db", Actor: "usr_admin",
+				State: store.ChangeApplying, Fingerprint: "fp-man", Plan: []byte("{}"), CreatedAt: *now,
+				Items: []store.ChangeItem{{ResourceID: "dbr_1", Kind: string(pgreplica.Kind), Scope: replicaEnv, Name: "dbr_1"}},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return revision.ErrBusy
+	}
+
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(40 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LastGrantAgeMs: 52_000, AgentUptimeMs: 172_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+
+	if releaseCalls != 0 {
+		t.Fatalf("C7 violation: released standby veto %d time(s) while manual change holds replica", releaseCalls)
+	}
+	// C's veto must also remain set so P cannot renew under the manual promotion.
+	renew := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("abcdef1234567890"),
+	})
+	if renew.GetGranted() || !renew.GetRevoked() {
+		t.Fatalf("C7 violation: expected C veto kept while manual change holds replica, got %+v", renew)
+	}
+}
+
+// TestFailoverCoordinatorDiscardsStalePlannedChangesOnStart verifies C8: stale
+// planned automatic failover changes left by a crash between Propose and Start
+// are discarded at coordinator startup while user-planned changes stay untouched.
+func TestFailoverCoordinatorDiscardsStalePlannedChangesOnStart(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	testAutoFailoverChange(t, f, "chg_stale_auto", store.ChangePlanned, "srv_primary", "srv_standby", now.Add(-5*time.Minute))
+	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+		return tx.CreateChange(ctx, store.Change{
+			ID: "chg_user_plan", Summary: "Deploy app", Actor: "usr_admin",
+			State: store.ChangePlanned, Fingerprint: "fp-usr", Plan: []byte("{}"), CreatedAt: now.Add(-2 * time.Minute),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.discardStaleAutoFailoverPlans(ctx)
+	if !slices.Contains(f.plans.discarded, "chg_stale_auto") {
+		t.Fatalf("expected stale automatic failover plan discarded, got %v", f.plans.discarded)
+	}
+	if slices.Contains(f.plans.discarded, "chg_user_plan") {
+		t.Fatalf("user-planned change must not be discarded, got %v", f.plans.discarded)
 	}
 }

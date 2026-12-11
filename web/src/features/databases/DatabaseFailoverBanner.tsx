@@ -190,10 +190,10 @@ export function DatabaseFailoverBanner({
             {lagSec !== undefined && boundSec !== undefined ? (
               <Trans>
                 Last observed lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent committed writes may
-                have been lost), and automatic failover is turned off until you rebuild a standby.
+                have been lost), and automatic failover is turned off until you rebuild a replica.
               </Trans>
             ) : (
-              <Trans>Automatic failover is turned off with no replica until you rebuild a standby.</Trans>
+              <Trans>Automatic failover is turned off until you rebuild a replica.</Trans>
             )}
           </p>
         </Callout>
@@ -209,6 +209,58 @@ export function DatabaseFailoverBanner({
           />
         ) : null}
       </>
+    );
+  }
+
+  if (failover.state === "degraded" && failover.reasonCode === "failover_failed") {
+    const targetId = failover.blockingServerId || failover.lastOutcome?.toServerId || failover.standbyServerId;
+    const targetName = failover.blockingServerName || failover.lastOutcome?.toServerName || standbyName || targetId;
+    const changeId = failover.blockingChangeId || failover.activeChangeId || failover.lastOutcome?.changeId || "";
+    const fromName = failover.lastOutcome?.fromServerName || primaryName;
+    return (
+      <Callout
+        tone="critical"
+        title={
+          targetName ? t`Automatic failover to ${targetName} did not finish` : t`Automatic failover did not finish`
+        }
+        actions={
+          <div className="database-replica-actions">
+            {onPromoteStandby ? (
+              <Button size="sm" variant="primary" onClick={onPromoteStandby}>
+                <Trans>Promote replica</Trans>
+              </Button>
+            ) : targetId ? (
+              <RouterButtonLink to="/servers/$serverId" params={{ serverId: targetId }} size="sm" variant="primary">
+                {t`Open ${targetName}`}
+              </RouterButtonLink>
+            ) : null}
+            {changeId ? (
+              <RouterButtonLink
+                to="/changes/$changeId"
+                params={{ changeId }}
+                size="sm"
+                variant={onPromoteStandby || targetId ? "secondary" : "primary"}
+              >
+                <Trans>Open change</Trans>
+              </RouterButtonLink>
+            ) : null}
+          </div>
+        }
+      >
+        <p className="database-failover-banner-line">
+          {fromName && targetName ? (
+            <Trans>
+              {fromName} is fenced while promotion to {targetName} did not finish. Open the change or inspect{" "}
+              {targetName} before taking writes.
+            </Trans>
+          ) : (
+            <Trans>
+              The old primary is fenced while automatic failover did not finish. Open the change or inspect the replica
+              before taking writes.
+            </Trans>
+          )}
+        </p>
+      </Callout>
     );
   }
 
@@ -244,13 +296,12 @@ export function DatabaseFailoverBanner({
         <p className="database-failover-banner-line">
           {blockingName ? (
             <Trans>
-              {blockingName} holds a newer failover generation or local fence than this restored control server, so
-              write leases and failover are suspended.
+              {blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended.
             </Trans>
           ) : (
             <Trans>
-              A database server holds a newer failover generation or local fence than this restored control server, so
-              write leases and failover are suspended.
+              A database server already moved ahead of this backup, so write leases and automatic failover are
+              suspended.
             </Trans>
           )}
         </p>

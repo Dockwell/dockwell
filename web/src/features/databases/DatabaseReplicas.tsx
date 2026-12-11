@@ -300,7 +300,7 @@ export function DatabaseReplicas({
   const lag = (row: DatabaseReplica) => (
     <div className="database-replica-details">
       {row.lagBytes === undefined && row.lagSeconds === undefined ? (
-        <span>{t`Unknown`}</span>
+        <span>{phone ? t`Lag unknown` : t`Unknown`}</span>
       ) : (
         <code>
           {row.lagBytes === undefined ? "" : formatBytes(row.lagBytes, i18n.locale)}
@@ -329,9 +329,9 @@ export function DatabaseReplicas({
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
     const bannerOwnsPromote =
-      failover?.state === "paused" &&
-      failover.reasonCode === "failover_restore_mismatch" &&
-      failover.standbyServerId === row.serverId;
+      ((failover?.state === "paused" && failover.reasonCode === "failover_restore_mismatch") ||
+        (failover?.state === "degraded" && failover.reasonCode === "failover_failed")) &&
+      (failover.standbyServerId === row.serverId || failover.blockingServerId === row.serverId);
     return (
       <div className="database-replica-actions">
         {promote.allowed && row.canPromote && !bannerOwnsPromote && !(wrong && stoppedState(row)) ? (

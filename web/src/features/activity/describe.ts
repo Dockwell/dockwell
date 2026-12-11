@@ -1530,7 +1530,7 @@ export function fleetAlertDetail(
       );
     case "failover_restore_mismatch":
       return i18n._(
-        msg`${source} holds a newer failover generation or local fence for ${service} than this restored control server, so leases and automatic failover are suspended.`,
+        msg`${source} already moved ahead of this backup for ${service}, so write leases and automatic failover are suspended.`,
       );
     case "failover_agent_downgraded":
       return i18n._(

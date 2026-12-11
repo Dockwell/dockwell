@@ -934,6 +934,21 @@ msgstr "Asked to run a scheduled task"
 msgid "Asked to run {task}"
 msgstr "Asked to run {task}"
 
+msgid "Automatic failover for {subject} failed"
+msgstr "Automatic failover for {subject} failed"
+
+msgid "Automatic failover for {subject} is suspended after a control-plane restore"
+msgstr "Automatic failover for {subject} is suspended after a control-plane restore"
+
+msgid "Automatic failover for {subject} paused after a failed reboot on {server}"
+msgstr "Automatic failover for {subject} paused after a failed reboot on {server}"
+
+msgid "Automatic failover for {subject} was held back"
+msgstr "Automatic failover for {subject} was held back"
+
+msgid "Automatic failover from {source} to {target} did not complete, so check {service} before taking writes or review Promote replica."
+msgstr "Automatic failover from {source} to {target} did not complete, so check {service} before taking writes or review Promote replica."
+
 msgid "Backed up the control plane"
 msgstr "Backed up the control plane"
 
@@ -948,6 +963,12 @@ msgstr "Banned an SSH address on {server}"
 
 msgid "Began handing the control plane over"
 msgstr "Began handing the control plane over"
+
+msgid "Cancelled automatic failover"
+msgstr "Cancelled automatic failover"
+
+msgid "Cancelled automatic failover for {name}"
+msgstr "Cancelled automatic failover for {name}"
 
 msgid "Cancelled download of {path} to {server}"
 msgstr "Cancelled download of {path} to {server}"
@@ -1257,6 +1278,11 @@ msgstr "Kept a copy of {0}'s record made in {providerName}, as the name holds an
 
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
+
+#. placeholder {0}: String(lag)
+#. placeholder {1}: String(bound)
+msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild {source}."
+msgstr "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild {source}."
 
 msgid "Left a shared terminal on {server}"
 msgstr "Left a shared terminal on {server}"
@@ -1718,6 +1744,9 @@ msgstr "The new control server stopped leading after the undo"
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "The newest checked backup of {subject} doesn't restore"
 
+msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
+msgstr "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
+
 #. placeholder {0}: cf.name
 msgid "Took a server's record of {0} out of DNS while it's unhealthy"
 msgstr "Took a server's record of {0} out of DNS while it's unhealthy"
@@ -1933,8 +1962,14 @@ msgstr "{pathCount, plural, one {Downloaded # item from {server}} other {Downloa
 msgid "{pathCount, plural, one {Started compressing # item into {path} on {server}} other {Started compressing # items into {path} on {server}}}"
 msgstr "{pathCount, plural, one {Started compressing # item into {path} on {server}} other {Started compressing # items into {path} on {server}}}"
 
+msgid "{server} and {where} are relayed through the control server"
+msgstr "{server} and {where} are relayed through the control server"
+
 msgid "{server} can't be reached"
 msgstr "{server} can't be reached"
+
+msgid "{server} cannot enforce failover write leases for {subject}"
+msgstr "{server} cannot enforce failover write leases for {subject}"
 
 msgid "{server} couldn't see or put back what it should run"
 msgstr "{server} couldn't see or put back what it should run"
@@ -1981,6 +2016,18 @@ msgstr "{service} is healthy on its destination. Cleanup failed on {source}: {ta
 msgid "{service} is healthy on its destination. Cleanup waits for {source} to reconnect."
 msgstr "{service} is healthy on its destination. Cleanup waits for {source} to reconnect."
 
+msgid "{source} already moved ahead of this backup for {service}, so write leases and automatic failover are suspended."
+msgstr "{source} already moved ahead of this backup for {service}, so write leases and automatic failover are suspended."
+
+msgid "{source} cannot enforce failover write leases for {service}, so automatic failover stays paused until its agent is updated."
+msgstr "{source} cannot enforce failover write leases for {service}, so automatic failover stays paused until its agent is updated."
+
+msgid "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
+msgstr "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
+
+msgid "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
+msgstr "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
+
 msgid "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
 msgstr "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
 
@@ -1989,6 +2036,9 @@ msgstr "{source} lost access to Dockwell. Its old primary may still accept write
 
 msgid "{source} was unreachable. A replica of {service} now runs on {target}."
 msgstr "{source} was unreachable. A replica of {service} now runs on {target}."
+
+msgid "{subject} failed over from {server} to {where}"
+msgstr "{subject} failed over from {server} to {where}"
 
 msgid "{subject} fails its health check on {server}"
 msgstr "{subject} fails its health check on {server}"
@@ -2926,8 +2976,14 @@ msgstr "Build {repository} as {name}"
 msgid "Deploy {wanted} to {name}"
 msgstr "Deploy {wanted} to {name}"
 
+msgid "Fail over {database} from {from} to {to}"
+msgstr "Fail over {database} from {from} to {to}"
+
 msgid "Move {name} to {destination}"
 msgstr "Move {name} to {destination}"
+
+msgid "Rebuild {database} replica on {server}"
+msgstr "Rebuild {database} replica on {server}"
 
 msgid "Redirect {wanted} to {goesTo}"
 msgstr "Redirect {wanted} to {goesTo}"
@@ -4313,6 +4369,9 @@ msgstr "Certificate renewal failed"
 
 msgid "Change failed"
 msgstr "Change failed"
+
+msgid "Database automatic failover"
+msgstr "Database automatic failover"
 
 msgid "Database replica unhealthy"
 msgstr "Database replica unhealthy"
@@ -19094,17 +19153,102 @@ msgstr "The newest {kept}"
 msgid "{dumpOf}'s own dump, while it runs"
 msgstr "{dumpOf}'s own dump, while it runs"
 
+msgid "A database server already moved ahead of this backup, so write leases and automatic failover are suspended."
+msgstr "A database server already moved ahead of this backup, so write leases and automatic failover are suspended."
+
+msgid "Automatic failover did not finish"
+msgstr "Automatic failover did not finish"
+
+msgid "Automatic failover is turned off until you rebuild a replica."
+msgstr "Automatic failover is turned off until you rebuild a replica."
+
+msgid "Automatic failover paused after failed reboot on {primaryName}"
+msgstr "Automatic failover paused after failed reboot on {primaryName}"
+
+msgid "Automatic failover suspended after restore"
+msgstr "Automatic failover suspended after restore"
+
+msgid "Automatic failover to {targetName} did not finish"
+msgstr "Automatic failover to {targetName} did not finish"
+
+msgid "Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the write lease expires."
+msgstr "Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the write lease expires."
+
+msgid "Cancel failover"
+msgstr "Cancel failover"
+
+msgid "Failed over to {toName}"
+msgstr "Failed over to {toName}"
+
+msgid "Failed over to {toName} {when}"
+msgstr "Failed over to {toName} {when}"
+
+msgid "Failing over to {standbyName}"
+msgstr "Failing over to {standbyName}"
+
+#. placeholder {0}: String(lagSec)
+#. placeholder {1}: String(boundSec)
+msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a replica."
+msgstr "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a replica."
+
+msgid "Open change"
+msgstr "Open change"
+
+msgid "Open {blockingName}"
+msgstr "Open {blockingName}"
+
+msgid "Open {primaryName}"
+msgstr "Open {primaryName}"
+
+msgid "Open {rebuildName}"
+msgstr "Open {rebuildName}"
+
+msgid "Open {targetName}"
+msgstr "Open {targetName}"
+
+msgid "Promote replica"
+msgstr "Promote replica"
+
+msgid "Promoting {standbyName} to primary and updating linked apps on the private network."
+msgstr "Promoting {standbyName} to primary and updating linked apps on the private network."
+
+msgid "Rebuild {rebuildName} as replica"
+msgstr "Rebuild {rebuildName} as replica"
+
+msgid "The old primary is fenced while automatic failover did not finish. Open the change or inspect the replica before taking writes."
+msgstr "The old primary is fenced while automatic failover did not finish. Open the change or inspect the replica before taking writes."
+
+msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
+msgstr "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
+
+msgid "{fromName} is fenced while promotion to {targetName} did not finish. Open the change or inspect {targetName} before taking writes."
+msgstr "{fromName} is fenced while promotion to {targetName} did not finish. Open the change or inspect {targetName} before taking writes."
+
+msgid "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
+msgstr "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
+
+#. placeholder {0}: String(countdownSeconds)
+#. placeholder {0}: String(seconds)
+msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
+msgstr "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
+
 msgid "A database server already moved ahead of this backup, so automatic failover is suspended."
 msgstr "A database server already moved ahead of this backup, so automatic failover is suspended."
 
 msgid "Add a streaming standby on a separate server first."
 msgstr "Add a streaming standby on a separate server first."
 
+msgid "An agent needs an update to hold failover write leases."
+msgstr "An agent needs an update to hold failover write leases."
+
 msgid "Armed"
 msgstr "Armed"
 
 msgid "Automatic failover"
 msgstr "Automatic failover"
+
+msgid "Automatic failover failed while the old primary is fenced."
+msgstr "Automatic failover failed while the old primary is fenced."
 
 msgid "Automatic failover is degraded."
 msgstr "Automatic failover is degraded."
@@ -19117,6 +19261,9 @@ msgstr "Automatic failover is unavailable."
 
 msgid "Automatic failover settings"
 msgstr "Automatic failover settings"
+
+msgid "Automatic failover to {target} failed while the old primary is fenced."
+msgstr "Automatic failover to {target} failed while the old primary is fenced."
 
 #. placeholder {0}: String(MIN_WAIT_SECONDS)
 #. placeholder {1}: String(MAX_WAIT_SECONDS)
@@ -19139,8 +19286,11 @@ msgstr "Enter a wait time between {0} and {1} seconds."
 msgid "Failed over"
 msgstr "Failed over"
 
-msgid "Failed over to {toName}. Rebuild a standby to arm failover again."
-msgstr "Failed over to {toName}. Rebuild a standby to arm failover again."
+msgid "Failed over to {toName}. Automatic failover is off."
+msgstr "Failed over to {toName}. Automatic failover is off."
+
+msgid "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
+msgstr "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
 
 msgid "Failover timing and lag limits"
 msgstr "Failover timing and lag limits"
@@ -19170,20 +19320,33 @@ msgstr "Max replication lag (seconds)"
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "Needs 3 servers: control server, primary and standby on separate servers."
 
-msgid "Open {blockingName}"
-msgstr "Open {blockingName}"
-
 msgid "Open {standbyName}"
 msgstr "Open {standbyName}"
 
-msgid "Promote replica"
-msgstr "Promote replica"
+msgid "Paused after a failed reboot on {primaryName}."
+msgstr "Paused after a failed reboot on {primaryName}."
+
+msgid "Paused during maintenance on {primaryName}."
+msgstr "Paused during maintenance on {primaryName}."
+
+msgid "Paused while another change is applying."
+msgstr "Paused while another change is applying."
+
+#. placeholder {0}: db.resource?.name ?? db.id
+msgid "Paused while {0} is intentionally stopped."
+msgstr "Paused while {0} is intentionally stopped."
+
+msgid "Paused while {primaryName} is cordoned."
+msgstr "Paused while {primaryName} is cordoned."
 
 msgid "Promote {standbyName} automatically if {primaryName} goes offline."
 msgstr "Promote {standbyName} automatically if {primaryName} goes offline."
 
 msgid "Promoting"
 msgstr "Promoting"
+
+msgid "Promoting {standbyName} and updating linked apps."
+msgstr "Promoting {standbyName} and updating linked apps."
 
 msgid "Remove an extra replica above so one streaming standby remains."
 msgstr "Remove an extra replica above so one streaming standby remains."
@@ -19218,10 +19381,18 @@ msgstr "Wait for the standby to start streaming from the primary."
 msgid "Wait for {standbyName} to finish seeding and stream from the primary."
 msgstr "Wait for {standbyName} to finish seeding and stream from the primary."
 
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
 #. placeholder {0}: waitInput.trim() || String(waitSec)
+#. placeholder {1}: lagInput.trim() || String(defaultLag)
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
 msgstr "Wait {0} s · Max lag {1} s"
+
+msgid "Waiting after maintenance on {primaryName} before resuming automatic failover."
+msgstr "Waiting after maintenance on {primaryName} before resuming automatic failover."
+
+msgid "Waiting for servers to reconnect after the control server started."
+msgstr "Waiting for servers to reconnect after the control server started."
 
 #. placeholder {0}: String(boundLossSec)
 msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
@@ -19245,6 +19416,9 @@ msgstr "{blockingName}'s agent needs an update to hold failover write leases."
 
 msgid "{name}'s agent needs an update before automatic failover can be armed"
 msgstr "{name}'s agent needs an update before automatic failover can be armed"
+
+msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
+msgstr "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 
 msgid "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."
 msgstr "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."
@@ -19523,6 +19697,21 @@ msgstr "{servers}, and sealed on {destination}"
 msgid "{servers}, unencrypted"
 msgstr "{servers}, unencrypted"
 
+msgid "Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation."
+msgstr "Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation."
+
+msgid "Rebuild {label} as replica"
+msgstr "Rebuild {label} as replica"
+
+msgid "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgstr "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
+
+msgid "Turn automatic failover back on in this plan"
+msgstr "Turn automatic failover back on in this plan"
+
+msgid "{name}'s agent needs an update before rebuilding and arming automatic failover"
+msgstr "{name}'s agent needs an update before rebuilding and arming automatic failover"
+
 #. placeholder {0}: label(target)
 msgid "Add a replica on {0}"
 msgstr "Add a replica on {0}"
@@ -19551,6 +19740,9 @@ msgstr "Fencing pending"
 msgid "Its slot lost the changes it needs"
 msgstr "Its slot lost the changes it needs"
 
+msgid "Lag unknown"
+msgstr "Lag unknown"
+
 #. placeholder {0}: row.receivedLsn
 msgid "Last position received: {0}"
 msgstr "Last position received: {0}"
@@ -19571,6 +19763,9 @@ msgstr "Private network is off"
 
 msgid "Promotion becomes available once the standby can apply changes."
 msgstr "Promotion becomes available once the standby can apply changes."
+
+msgid "Ready to promote once the write lease expires."
+msgstr "Ready to promote once the write lease expires."
 
 msgid "Remove replica"
 msgstr "Remove replica"
@@ -19602,6 +19797,9 @@ msgstr "Server removed before fencing"
 msgid "Server revoked before fencing"
 msgstr "Server revoked before fencing"
 
+msgid "Standing by"
+msgstr "Standing by"
+
 msgid "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
 msgstr "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
 
@@ -19613,6 +19811,9 @@ msgstr "Streaming"
 
 msgid "Streaming stopped"
 msgstr "Streaming stopped"
+
+msgid "Taking over as primary."
+msgstr "Taking over as primary."
 
 #. placeholder {0}: label(row)
 msgid "The old primary may still accept writes. Stop the old primary on {0}."
