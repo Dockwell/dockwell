@@ -4387,6 +4387,15 @@ paths:
                      must be able to read the project.
                   schema:
                     type: string
+                - name: domain
+                  in: query
+                  description: |-
+                    Optional domain name: when set with project_id and two or more listed
+                     providers hold its most specific zone, Dockwell reads public NS delegation
+                     and sets delegated_provider if delegation identifies a single provider
+                     (ADR 0138).
+                  schema:
+                    type: string
             responses:
                 "200":
                     description: OK
@@ -5334,6 +5343,13 @@ paths:
                   required: true
                   schema:
                     type: string
+                - name: checkDnsMove
+                  in: query
+                  description: |-
+                    Force an immediate fresh delegation and authoritative-nameserver check
+                     when a DNS provider move is active on this domain (ADR 0138).
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -5413,6 +5429,42 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/PlanFleetDomainResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/domains/{domain}:moveDns:
+        post:
+            tags:
+                - DomainService
+            description: |-
+                PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
+                 domain's move from one DNS provider to another, following public DNS
+                 delegation and verifying every destination authoritative nameserver before
+                 old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+            operationId: DomainService_PlanDnsProviderMove
+            parameters:
+                - name: domain
+                  in: path
+                  description: The domain, such as "app.example.com".
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanDnsProviderMoveRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanDnsProviderMoveResponse'
                 default:
                     description: Default error response
                     content:
@@ -31949,6 +32001,12 @@ components:
                     items:
                         $ref: '#/components/schemas/DnsProviderInfo'
                     description: Sorted by name.
+                delegatedProvider:
+                    type: string
+                    description: |-
+                        When ListDnsProvidersRequest.domain was supplied and public DNS delegation
+                         matched exactly one eligible provider for its zone, that provider's name.
+                         Empty when delegation could not tell or no domain was supplied.
             description: ListDnsProvidersResponse holds the DNS providers.
         ListDockerArtifactsResponse:
             type: object
@@ -35321,6 +35379,65 @@ components:
                     $ref: '#/components/schemas/Change'
             description: PlanDeleteCloudServerResponse carries the server deletion
                 plan for review.
+        PlanDnsProviderMoveRequest:
+            type: object
+            properties:
+                domain:
+                    type: string
+                    description: The domain, such as "app.example.com".
+                action:
+                    enum:
+                        - DNS_PROVIDER_MOVE_ACTION_UNSPECIFIED
+                        - DNS_PROVIDER_MOVE_ACTION_START
+                        - DNS_PROVIDER_MOVE_ACTION_CANCEL
+                        - DNS_PROVIDER_MOVE_ACTION_FINISH
+                    type: string
+                    description: 'What to do: start, cancel or finish.'
+                    format: enum
+                dnsProvider:
+                    type: string
+                    description: Destination DNS provider name, required for START.
+                way:
+                    enum:
+                        - ROUTE_WAY_UNSPECIFIED
+                        - ROUTE_WAY_SERVER_TUNNEL
+                        - ROUTE_WAY_OWN_TUNNEL
+                        - ROUTE_WAY_PROXY
+                        - ROUTE_WAY_OWN_HTTPS
+                        - ROUTE_WAY_FRONT
+                    type: string
+                    description: |-
+                        Destination publishing way for START: ROUTE_WAY_OWN_HTTPS or
+                         ROUTE_WAY_PROXY on Cloudflare. Unset defaults to ROUTE_WAY_OWN_HTTPS (or
+                         preserves ROUTE_WAY_PROXY when moving between Cloudflare providers).
+                    format: enum
+                takesOver:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TakeOver'
+                    description: |-
+                        Hand-made records at the destination provider to take over during START
+                         (requires admin passkey).
+                releaseWithoutDelete:
+                    type: boolean
+                    description: |-
+                        For FINISH only: release Dockwell's receipts at the old provider without
+                         deleting records there when the old provider is unreachable (requires admin
+                         passkey).
+                summary:
+                    type: string
+                    description: Optional summary for the timeline.
+            description: |-
+                PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
+                 fleet domain's move between DNS providers (ADR 0138).
+        PlanDnsProviderMoveResponse:
+            type: object
+            properties:
+                change:
+                    allOf:
+                        - $ref: '#/components/schemas/Change'
+                    description: The change, planned, with its plan.
+            description: PlanDnsProviderMoveResponse carries the planned change.
         PlanDockerContainerLoggingRequest:
             type: object
             properties:
@@ -39206,6 +39323,37 @@ components:
                         and returned by Observe in place of key_pem.
             description: RouteCustomCert is a user-uploaded TLS certificate chain
                 and private key in PEM.
+        RouteDnsMove:
+            type: object
+            properties:
+                provider:
+                    type: string
+                    description: |-
+                        The destination DNS provider, by name. Must differ from RoutePublish.provider
+                         and belong to a distinct provider scope with a distinct nameserver set.
+                way:
+                    enum:
+                        - ROUTE_WAY_UNSPECIFIED
+                        - ROUTE_WAY_SERVER_TUNNEL
+                        - ROUTE_WAY_OWN_TUNNEL
+                        - ROUTE_WAY_PROXY
+                        - ROUTE_WAY_OWN_HTTPS
+                        - ROUTE_WAY_FRONT
+                    type: string
+                    description: |-
+                        How the destination publishes the domain: ROUTE_WAY_OWN_HTTPS, or
+                         ROUTE_WAY_PROXY when the destination is Cloudflare.
+                    format: enum
+                takesOver:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TakeOver'
+                    description: |-
+                        Hand-made records at the destination provider that an admin with a passkey
+                         agreed to replace or take on when starting the move.
+            description: |-
+                RouteDnsMove is the destination of an in-progress DNS provider move for a
+                 fleet domain (ADR 0138).
         RouteFleet:
             type: object
             properties:
@@ -39308,16 +39456,32 @@ components:
                     type: string
                     description: |-
                         The DNS provider whose token writes it, by name. Its projects must hold the
-                         route's.
+                         route's. While a DNS provider move is active, this remains the current
+                         (source) provider until the reviewed Finish move switches it.
                 takesOver:
                     type: array
                     items:
                         $ref: '#/components/schemas/TakeOver'
                     description: |-
-                        What a person agreed to replace or take on, made by someone else at Cloudflare:
-                         an admin's, with a passkey (HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER). Anything
-                         there that isn't named here stops the plan.
-            description: How a route's domain is published at Cloudflare (ADR 0104).
+                        What a person agreed to replace or take on, made by someone else at the DNS
+                         provider: an admin's, with a passkey (HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER).
+                         Anything there that isn't named here stops the plan.
+                move:
+                    allOf:
+                        - $ref: '#/components/schemas/RouteDnsMove'
+                    description: |-
+                        An active move of a live fleet domain to another DNS provider (ADR 0138).
+                         While set, Dockwell maintains matching records at both provider and
+                         move.provider. Cleared by a reviewed Cancel or Finish move.
+                releasePrevious:
+                    type: boolean
+                    description: |-
+                        Transient per-change flag used when finishing a verified move whose
+                         previous provider is unreachable: lets go of Dockwell's receipts at the old
+                         provider without calling it to delete records (requires admin passkey).
+                         Stripped before storing the revision.
+            description: How a route's domain is published at a DNS provider (ADR
+                0104, ADR 0136, ADR 0138).
         RouteRateLimit:
             type: object
             properties:
@@ -44876,6 +45040,102 @@ components:
                     format: enum
             description: TrafficAwaited is a server a fleet domain waits for, and
                 why it isn't ingress yet.
+        TrafficDnsMove:
+            type: object
+            properties:
+                phase:
+                    enum:
+                        - DNS_MOVE_PHASE_UNSPECIFIED
+                        - DNS_MOVE_PHASE_PLANNED
+                        - DNS_MOVE_PHASE_DUAL_PUBLISHED
+                        - DNS_MOVE_PHASE_DELEGATED
+                        - DNS_MOVE_PHASE_VERIFIED
+                        - DNS_MOVE_PHASE_FINISHED
+                        - DNS_MOVE_PHASE_CANCELLED
+                    type: string
+                    description: Where the move stands.
+                    format: enum
+                fromProvider:
+                    type: string
+                    description: Current (source) provider name, API kind and zone.
+                fromProviderKind:
+                    type: string
+                fromZone:
+                    type: string
+                toProvider:
+                    type: string
+                    description: Destination provider name, API kind and zone.
+                toProviderKind:
+                    type: string
+                toZone:
+                    type: string
+                toWay:
+                    enum:
+                        - ROUTE_WAY_UNSPECIFIED
+                        - ROUTE_WAY_SERVER_TUNNEL
+                        - ROUTE_WAY_OWN_TUNNEL
+                        - ROUTE_WAY_PROXY
+                        - ROUTE_WAY_OWN_HTTPS
+                        - ROUTE_WAY_FRONT
+                    type: string
+                    description: Destination publishing way (ROUTE_WAY_OWN_HTTPS or
+                        ROUTE_WAY_PROXY).
+                    format: enum
+                destinationEntry:
+                    allOf:
+                        - $ref: '#/components/schemas/TrafficEntry'
+                    description: |-
+                        Records Dockwell keeps at the destination provider, shown separately from
+                         TrafficPath.entry (which holds the current provider's records).
+                expectedNameservers:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Nameservers assigned to the destination zone for the operator to copy into
+                         their registrar while waiting for delegation.
+                observedNameservers:
+                    type: array
+                    items:
+                        type: string
+                    description: Nameservers most recently observed from public resolvers.
+                delegationSplit:
+                    type: boolean
+                    description: True when independent public resolvers disagree on
+                        the zone's nameservers.
+                detail:
+                    type: string
+                    description: |-
+                        Short detail when waiting on a specific nameserver, record or unreadable
+                         provider.
+                canCancel:
+                    type: boolean
+                    description: Whether Cancel move is currently safe to plan.
+                canFinish:
+                    type: boolean
+                    description: Whether Finish move is currently safe to plan.
+                fromUnreadable:
+                    type: boolean
+                    description: |-
+                        True when the old provider is unreachable or its token is rejected, so
+                         Finish needs release_without_delete (admin passkey).
+                startedAt:
+                    type: string
+                    description: When the move started.
+                    format: date-time
+                delegatedAt:
+                    type: string
+                    description: When public delegation first agreed on the destination
+                        provider.
+                    format: date-time
+                checkedAt:
+                    type: string
+                    description: When delegation and authoritative answers were last
+                        checked.
+                    format: date-time
+            description: |-
+                TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
+                 provider to another (ADR 0138).
         TrafficEntry:
             type: object
             properties:
@@ -45071,6 +45331,12 @@ components:
                 environmentId:
                     type: string
                     description: The environment that holds the domain, by ID.
+                dnsMove:
+                    allOf:
+                        - $ref: '#/components/schemas/TrafficDnsMove'
+                    description: |-
+                        An active move of this fleet domain between DNS providers (ADR 0138).
+                         Numbered apart, as open work adds to this message.
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

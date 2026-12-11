@@ -68,6 +68,9 @@ const (
 	// DomainServicePlanFleetDomainProcedure is the fully-qualified name of the DomainService's
 	// PlanFleetDomain RPC.
 	DomainServicePlanFleetDomainProcedure = "/dockwell.v1.DomainService/PlanFleetDomain"
+	// DomainServicePlanDnsProviderMoveProcedure is the fully-qualified name of the DomainService's
+	// PlanDnsProviderMove RPC.
+	DomainServicePlanDnsProviderMoveProcedure = "/dockwell.v1.DomainService/PlanDnsProviderMove"
 	// DomainServiceGetTrafficPathProcedure is the fully-qualified name of the DomainService's
 	// GetTrafficPath RPC.
 	DomainServiceGetTrafficPathProcedure = "/dockwell.v1.DomainService/GetTrafficPath"
@@ -145,6 +148,11 @@ type DomainServiceClient interface {
 	// server it runs on, each DNS record Dockwell keeps for it at Cloudflare, and
 	// where its certificate goes. See docs/adr/0120-fleet-ingress.md.
 	PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error)
+	// PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
+	// domain's move from one DNS provider to another, following public DNS
+	// delegation and verifying every destination authoritative nameserver before
+	// old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+	PlanDnsProviderMove(context.Context, *connect.Request[v1.PlanDnsProviderMoveRequest]) (*connect.Response[v1.PlanDnsProviderMoveResponse], error)
 	// GetTrafficPath says how a request for a fleet domain travels: the DNS records
 	// Dockwell keeps for it, each ingress server with its health and share of
 	// requests, the routes, and the replicas behind them with their health and
@@ -253,6 +261,12 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(domainServiceMethods.ByName("PlanFleetDomain")),
 			connect.WithClientOptions(opts...),
 		),
+		planDnsProviderMove: connect.NewClient[v1.PlanDnsProviderMoveRequest, v1.PlanDnsProviderMoveResponse](
+			httpClient,
+			baseURL+DomainServicePlanDnsProviderMoveProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("PlanDnsProviderMove")),
+			connect.WithClientOptions(opts...),
+		),
 		getTrafficPath: connect.NewClient[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse](
 			httpClient,
 			baseURL+DomainServiceGetTrafficPathProcedure,
@@ -301,6 +315,7 @@ type domainServiceClient struct {
 	listSigninProviders  *connect.Client[v1.ListSigninProvidersRequest, v1.ListSigninProvidersResponse]
 	checkSigninProvider  *connect.Client[v1.CheckSigninProviderRequest, v1.CheckSigninProviderResponse]
 	planFleetDomain      *connect.Client[v1.PlanFleetDomainRequest, v1.PlanFleetDomainResponse]
+	planDnsProviderMove  *connect.Client[v1.PlanDnsProviderMoveRequest, v1.PlanDnsProviderMoveResponse]
 	getTrafficPath       *connect.Client[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse]
 	listTrafficPaths     *connect.Client[v1.ListTrafficPathsRequest, v1.ListTrafficPathsResponse]
 	renewCertificate     *connect.Client[v1.RenewCertificateRequest, v1.RenewCertificateResponse]
@@ -361,6 +376,11 @@ func (c *domainServiceClient) CheckSigninProvider(ctx context.Context, req *conn
 // PlanFleetDomain calls dockwell.v1.DomainService.PlanFleetDomain.
 func (c *domainServiceClient) PlanFleetDomain(ctx context.Context, req *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error) {
 	return c.planFleetDomain.CallUnary(ctx, req)
+}
+
+// PlanDnsProviderMove calls dockwell.v1.DomainService.PlanDnsProviderMove.
+func (c *domainServiceClient) PlanDnsProviderMove(ctx context.Context, req *connect.Request[v1.PlanDnsProviderMoveRequest]) (*connect.Response[v1.PlanDnsProviderMoveResponse], error) {
+	return c.planDnsProviderMove.CallUnary(ctx, req)
 }
 
 // GetTrafficPath calls dockwell.v1.DomainService.GetTrafficPath.
@@ -448,6 +468,11 @@ type DomainServiceHandler interface {
 	// server it runs on, each DNS record Dockwell keeps for it at Cloudflare, and
 	// where its certificate goes. See docs/adr/0120-fleet-ingress.md.
 	PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error)
+	// PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
+	// domain's move from one DNS provider to another, following public DNS
+	// delegation and verifying every destination authoritative nameserver before
+	// old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+	PlanDnsProviderMove(context.Context, *connect.Request[v1.PlanDnsProviderMoveRequest]) (*connect.Response[v1.PlanDnsProviderMoveResponse], error)
 	// GetTrafficPath says how a request for a fleet domain travels: the DNS records
 	// Dockwell keeps for it, each ingress server with its health and share of
 	// requests, the routes, and the replicas behind them with their health and
@@ -552,6 +577,12 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(domainServiceMethods.ByName("PlanFleetDomain")),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServicePlanDnsProviderMoveHandler := connect.NewUnaryHandler(
+		DomainServicePlanDnsProviderMoveProcedure,
+		svc.PlanDnsProviderMove,
+		connect.WithSchema(domainServiceMethods.ByName("PlanDnsProviderMove")),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceGetTrafficPathHandler := connect.NewUnaryHandler(
 		DomainServiceGetTrafficPathProcedure,
 		svc.GetTrafficPath,
@@ -608,6 +639,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceCheckSigninProviderHandler.ServeHTTP(w, r)
 		case DomainServicePlanFleetDomainProcedure:
 			domainServicePlanFleetDomainHandler.ServeHTTP(w, r)
+		case DomainServicePlanDnsProviderMoveProcedure:
+			domainServicePlanDnsProviderMoveHandler.ServeHTTP(w, r)
 		case DomainServiceGetTrafficPathProcedure:
 			domainServiceGetTrafficPathHandler.ServeHTTP(w, r)
 		case DomainServiceListTrafficPathsProcedure:
@@ -669,6 +702,10 @@ func (UnimplementedDomainServiceHandler) CheckSigninProvider(context.Context, *c
 
 func (UnimplementedDomainServiceHandler) PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.PlanFleetDomain is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) PlanDnsProviderMove(context.Context, *connect.Request[v1.PlanDnsProviderMoveRequest]) (*connect.Response[v1.PlanDnsProviderMoveResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.PlanDnsProviderMove is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error) {
