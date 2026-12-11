@@ -5,8 +5,10 @@ import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
 import {
   type Alert,
   AlertService,
+  AlertState,
   ChangeService,
   AlertRule_Condition as Condition,
+  DatabaseService,
   type Domain,
   type ServiceInfo,
 } from "@dockwell/api";
@@ -21,6 +23,7 @@ import { environmentOf, nameOf } from "../apps/app";
 import { useAllDomains } from "../apps/domains";
 import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
 import { serviceCommands } from "../servers/commands";
 import { useFleet } from "../servers/useFleet";
 import { CheckNow } from "./CheckNow";
@@ -208,26 +211,39 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
         </RouterButtonLink>,
       ];
       break;
-    case Condition.DATABASE_FAILOVER:
+    case Condition.DATABASE_FAILOVER: {
+      const stalled = alert.variant === "failover_sync_stalled" && alert.state !== AlertState.RESOLVED;
+      const dbService = alert.subjectId ? services.find((s) => s.id === alert.subjectId) : undefined;
       actions = [
+        stalled && alert.subjectId ? (
+          <ResumeSyncWrites
+            key="resume-writes"
+            databaseId={alert.subjectId}
+            environment={dbService ? environmentOf(dbService) : ""}
+            size={size}
+          />
+        ) : null,
         alert.subjectId ? (
           <RouterButtonLink
             key="database"
             to="/databases/$serviceId"
             params={{ serviceId: alert.subjectId }}
-            hash="replicas"
+            hash={stalled ? undefined : "replicas"}
             {...small}
           >
             <Trans>Open the database</Trans>
           </RouterButtonLink>
         ) : null,
         alert.variant === "failover_completed" ||
+        alert.variant === "failover_completed_sync" ||
+        alert.variant === "failover_sync_stalled" ||
         alert.variant === "failover_agent_downgraded" ||
         alert.variant === "failover_reboot_failed"
           ? server
           : null,
       ];
       break;
+    }
     case Condition.BACKUP_FAILED:
     case Condition.BACKUP_LATE:
     case Condition.RESTORE_DRILL_FAILED:
@@ -243,6 +259,49 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
   const shown = actions.filter((a) => a !== null && a !== undefined);
   if (shown.length === 0 && alert.condition !== Condition.SERVER_UNREACHABLE && server) shown.push(server);
   return shown.length > 0 ? <span className="alerts-actions">{shown}</span> : null;
+}
+
+function ResumeSyncWrites({
+  databaseId,
+  environment,
+  size,
+}: {
+  databaseId: string;
+  environment: string;
+  size: ButtonProps["size"];
+}) {
+  const sheet = useChangeSheet();
+  const transport = useTransport();
+  const query = useQueryClient();
+  const may = useMay()(
+    DatabaseService.method.configureDatabaseFailover,
+    environment ? { environment } : { install: true },
+  );
+  if (!may.allowed) return null;
+  return (
+    <Button
+      size={size}
+      variant="primary"
+      onClick={(event) => {
+        event.stopPropagation();
+        sheet.open({
+          kind: "plan",
+          make: () =>
+            createClient(DatabaseService, transport).configureDatabaseFailover({ id: databaseId, enabled: false }),
+          onDone: () => {
+            void query.invalidateQueries({
+              queryKey: createConnectQueryKey({ schema: AlertService, cardinality: undefined }),
+            });
+            void query.invalidateQueries({
+              queryKey: createConnectQueryKey({ schema: DatabaseService, cardinality: undefined }),
+            });
+          },
+        });
+      }}
+    >
+      <Trans>Resume writes without standby</Trans>
+    </Button>
+  );
 }
 
 function RetryFleetMoveCleanup({ change, size }: { change: string; size: ButtonProps["size"] }) {

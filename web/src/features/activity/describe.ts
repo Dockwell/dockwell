@@ -1491,7 +1491,10 @@ export function alertTitle(
     case AlertRule_Condition.DATABASE_FAILOVER:
       switch (a.variant) {
         case "failover_completed":
+        case "failover_completed_sync":
           return i18n._(msg`${subject} failed over from ${server} to ${where}`);
+        case "failover_sync_stalled":
+          return i18n._(msg`Writes on ${subject} are waiting on synchronous standby ${server}`);
         case "failover_held_back":
           return i18n._(msg`Automatic failover for ${subject} was held back`);
         case "failover_failed":
@@ -1541,6 +1544,12 @@ export function fleetAlertDetail(
         msg`Last observed lag was ${String(lag)} s (up to ~${String(bound)} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild ${source}.`,
       );
     }
+    case "failover_completed_sync":
+      return i18n._(
+        msg`Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild ${source}.`,
+      );
+    case "failover_sync_stalled":
+      return i18n._(msg`${source} has been away for 30 s, so writes on ${service} wait.`);
     case "failover_held_back":
       return i18n._(
         msg`${source} is unreachable and automatic failover to ${target} was held back, so writes fail until ${source} recovers or you review Promote replica.`,

@@ -566,3 +566,28 @@ func TestCustomConnectionFileIsNeverAnInlineJSONValue(t *testing.T) {
 		t.Error("the uploaded file did not keep its binary contents")
 	}
 }
+
+func TestDatabaseFailoverModeSyncFlag(t *testing.T) {
+	fields := []Field{
+		{Path: "id", Arg: true},
+		{Path: "enabled"},
+		{Path: "mode"},
+		{Path: "wait_seconds"},
+		{Path: "max_lag_seconds"},
+	}
+	var req dockwellv1.ConfigureDatabaseFailoverRequest
+	if err := parse(t, &Env{}, &req, fields, "svc_db", "--enabled", "--mode", "sync", "--wait-seconds", "60"); err != nil {
+		t.Fatalf("parse --mode sync: %v", err)
+	}
+	if req.GetId() != "svc_db" || !req.GetEnabled() || req.GetMode() != resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC || req.GetWaitSeconds() != 60 {
+		t.Fatalf("unexpected sync failover request: %+v", &req)
+	}
+
+	req.Reset()
+	if err := parse(t, &Env{}, &req, fields, "svc_db", "--enabled", "--mode", "async"); err != nil {
+		t.Fatalf("parse --mode async: %v", err)
+	}
+	if req.GetMode() != resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC {
+		t.Fatalf("unexpected async failover mode: %v", req.GetMode())
+	}
+}

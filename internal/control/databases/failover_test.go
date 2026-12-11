@@ -174,13 +174,14 @@ func TestConfigureDatabaseFailoverRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects sync mode in slice 1", func(t *testing.T) {
+	t.Run("rejects sync mode when primary or standby agent is offline", func(t *testing.T) {
 		f := setupFailoverFixture(t, false)
+		f.up["srv_standby"] = false
 		_, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
 			Id: "svc_database", Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
 		}))
-		if reasonCodeOf(err) != "failover_mode_unsupported" {
-			t.Fatalf("got reason %q (%v), want failover_mode_unsupported", reasonCodeOf(err), err)
+		if reasonCodeOf(err) != "failover_agent_offline" {
+			t.Fatalf("got reason %q (%v), want failover_agent_offline", reasonCodeOf(err), err)
 		}
 	})
 
@@ -1487,4 +1488,297 @@ func TestCheck4OrdinaryReplicaRemovalHasNoLastCopyNote(t *testing.T) {
 	if plan.HasLastCopyReplicaRemoval() {
 		t.Fatalf("F4/E4: ordinary replica removal on a healthy primary must not raise database_replica_remove_last_copy, notes=%+v", f.plans.Notes)
 	}
+}
+
+func TestConfigureDatabaseFailoverSyncModeRTTAndLiveToggle(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("plans sync mode with RTT >= 10 ms warning and omits warning under 10 ms", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		var rtt uint32 = 18_400 // 18.4 ms -> rounds to 18 ms
+		f.portMesh = &PortPathMesh{RTT: func(_, _ string) (uint32, bool) { return rtt, true }}
+
+		if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+			Id: "svc_database", Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		})); err != nil {
+			t.Fatalf("ConfigureDatabaseFailover sync failed: %v", err)
+		}
+		svcSpec := f.plans.Edits[0].Spec.(*spec.Service).GetDatabaseFailover()
+		repSpec := f.plans.Edits[1].Spec.(*spec.PostgresReplica)
+		if svcSpec.GetMode() != spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC || !repSpec.GetSynchronous() {
+			t.Fatalf("expected sync mode on service and replica, got svc=%v repSync=%v", svcSpec.GetMode(), repSpec.GetSynchronous())
+		}
+		var hasSyncNote, hasRTTNote bool
+		for _, n := range f.plans.Notes {
+			if n.Reason == "database_failover_sync" && strings.Contains(n.Message, "zero committed writes") {
+				hasSyncNote = true
+			}
+			if n.Reason == "database_failover_sync_rtt" && strings.Contains(n.Message, "18 ms") {
+				hasRTTNote = true
+			}
+		}
+		if !hasSyncNote || !hasRTTNote {
+			t.Fatalf("missing sync/RTT notes: sync=%v rtt=%v notes=%+v", hasSyncNote, hasRTTNote, f.plans.Notes)
+		}
+
+		// Under 10 ms -> no RTT warning note.
+		rtt = 4_200
+		if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+			Id: "svc_database", Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		})); err != nil {
+			t.Fatalf("ConfigureDatabaseFailover sync low RTT failed: %v", err)
+		}
+		for _, n := range f.plans.Notes {
+			if n.Reason == "database_failover_sync_rtt" {
+				t.Fatalf("unexpected RTT warning note below 10 ms: %+v", n)
+			}
+		}
+	})
+
+	t.Run("apply arms sync live, toggles async <-> sync, rolls back on SET_SYNC failure, and disarms before lease", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		type callRec struct {
+			server string
+			op     agentv1.PostgresReplicaCall_Operation
+			sync   bool
+		}
+		var calls []callRec
+		failSetSync := false
+		f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			calls = append(calls, callRec{server: server, op: call.GetOperation(), sync: call.GetSynchronous()})
+			if failSetSync && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SET_SYNC {
+				return nil, connect.NewError(connect.CodeInternal, nil)
+			}
+			return &agentv1.PostgresReplicaResult{State: "streaming", InRecovery: true}, nil
+		}
+
+		base := fixtureReplica()
+		syncArmed := proto.CloneOf(base)
+		syncArmed.AutomaticFailover = true
+		syncArmed.Synchronous = true
+		syncArmed.FailoverGeneration = 1
+		syncArmed.FailoverLeaseKey = make([]byte, 32)
+
+		// Arm in sync mode: ARM_LEASE standby -> ARM_LEASE primary -> SET_SYNC(true) on primary.
+		if _, err := f.applyFailoverLease(ctx, replicaEnv, base, syncArmed); err != nil {
+			t.Fatalf("applyFailoverLease sync arm: %v", err)
+		}
+		if len(calls) != 3 ||
+			calls[0].op != agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE || calls[0].server != "srv_standby" ||
+			calls[1].op != agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE || calls[1].server != "srv_primary" ||
+			calls[2].op != agentv1.PostgresReplicaCall_OPERATION_SET_SYNC || calls[2].server != "srv_primary" || !calls[2].sync {
+			t.Fatalf("unexpected sync arm RPC order: %+v", calls)
+		}
+
+		// Live toggle sync -> async at same generation: calls SET_SYNC(false) only.
+		asyncArmed := proto.CloneOf(syncArmed)
+		asyncArmed.Synchronous = false
+		calls = nil
+		if _, err := f.applyFailoverLease(ctx, replicaEnv, syncArmed, asyncArmed); err != nil {
+			t.Fatalf("applyFailoverLease sync->async: %v", err)
+		}
+		if len(calls) != 1 || calls[0].op != agentv1.PostgresReplicaCall_OPERATION_SET_SYNC || calls[0].sync {
+			t.Fatalf("expected single SET_SYNC(false) on sync->async toggle, got %+v", calls)
+		}
+
+		// Live toggle async -> sync at same generation: calls SET_SYNC(true) only.
+		calls = nil
+		if _, err := f.applyFailoverLease(ctx, replicaEnv, asyncArmed, syncArmed); err != nil {
+			t.Fatalf("applyFailoverLease async->sync: %v", err)
+		}
+		if len(calls) != 1 || calls[0].op != agentv1.PostgresReplicaCall_OPERATION_SET_SYNC || !calls[0].sync {
+			t.Fatalf("expected single SET_SYNC(true) on async->sync toggle, got %+v", calls)
+		}
+
+		// Disarm from sync mode: calls SET_SYNC(false) BEFORE DISARM_LEASE.
+		disarmed := proto.CloneOf(syncArmed)
+		disarmed.AutomaticFailover = false
+		disarmed.Synchronous = false
+		calls = nil
+		if _, err := f.applyFailoverLease(ctx, replicaEnv, syncArmed, disarmed); err != nil {
+			t.Fatalf("applyFailoverLease sync disarm: %v", err)
+		}
+		if len(calls) != 3 ||
+			calls[0].op != agentv1.PostgresReplicaCall_OPERATION_SET_SYNC || calls[0].sync || calls[0].server != "srv_primary" ||
+			calls[1].op != agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE || calls[1].server != "srv_primary" ||
+			calls[2].op != agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE || calls[2].server != "srv_standby" {
+			t.Fatalf("expected SET_SYNC(false) before DISARM_LEASE on sync disarm, got %+v", calls)
+		}
+
+		// Failure in SET_SYNC(true) during arm rolls back both leases.
+		failSetSync = true
+		calls = nil
+		if _, err := f.applyFailoverLease(ctx, replicaEnv, base, syncArmed); err == nil {
+			t.Fatal("expected error when SET_SYNC fails during arm")
+		}
+		var disarms int
+		for _, c := range calls {
+			if c.op == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE {
+				disarms++
+			}
+		}
+		if disarms != 2 {
+			t.Fatalf("expected rollback to disarm both primary and standby leases on SET_SYNC failure, got %+v", calls)
+		}
+	})
+
+	t.Run("rebuild preserves saved sync mode and includes RTT warning", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		f.portMesh = &PortPathMesh{RTT: func(_, _ string) (uint32, bool) { return 15_000, true }}
+		now := f.now()
+
+		// Simulate post-sync-failover state where db-2 is now primary and db-1 is retired + fenced.
+		svc := fixturePrimary()
+		svc.DatabaseFailover = &spec.DatabaseFailover{
+			Enabled:       false,
+			Mode:          spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+			WaitSeconds:   45,
+			MaxLagSeconds: 30,
+		}
+		f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_standby")
+		retired := fixtureReplica()
+		retired.Promoted = true
+		retired.PrimaryAway = true
+		retired.FailoverGeneration = 2
+		f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", retired, "srv_standby")
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutSetting(ctx, replicaFenceKey(retired), []byte("fenced")); err != nil {
+				return err
+			}
+			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+				DatabaseID: "svc_database", LastFailoverAt: now.Add(-time.Minute),
+				LastChangeID: "chg_prev", LastFromServer: "srv_primary", LastToServer: "srv_standby",
+				LastSyncMode: true, LastOutcome: "promoted", UpdatedAt: now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			switch call.GetOperation() {
+			case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
+				return &agentv1.PostgresReplicaResult{
+					Address: "10.112.0.3", Port: 5432, Major: 17, Image: replicaImage,
+					PrimaryVolume: "standby-vol", Container: "standby-primary",
+					WalLimitMib: 128, CurrentRetention: proto.Int64(128), ReviewsWalRetention: true,
+				}, nil
+			default:
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+		}
+
+		// Mode UNSPECIFIED defaults to saved SYNC mode when rearming.
+		if _, err := f.RebuildDatabaseReplica(ctx, connect.NewRequest(&v1.RebuildDatabaseReplicaRequest{
+			Id: "svc_database", Server: "srv_primary", RearmFailover: true,
+		})); err != nil {
+			t.Fatalf("RebuildDatabaseReplica sync failed: %v", err)
+		}
+		var gotSyncSvc, gotSyncRep, gotRTTNote bool
+		for _, ed := range f.plans.Edits {
+			if s, ok := ed.Spec.(*spec.Service); ok && s.GetDatabaseFailover().GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC {
+				gotSyncSvc = true
+			}
+			if r, ok := ed.Spec.(*spec.PostgresReplica); ok && !r.GetPromoted() && r.GetSynchronous() {
+				gotSyncRep = true
+			}
+		}
+		for _, n := range f.plans.Notes {
+			if n.Reason == "database_failover_sync_rtt" {
+				gotRTTNote = true
+			}
+		}
+		if !gotSyncSvc || !gotSyncRep || !gotRTTNote {
+			t.Fatalf("rebuild sync mismatch: svc=%v rep=%v rtt=%v notes=%+v", gotSyncSvc, gotSyncRep, gotRTTNote, f.plans.Notes)
+		}
+	})
+
+	t.Run("S5 sync arm flags pg_db_role_setting overrides and refuses user/password writes while stalled", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			switch call.GetOperation() {
+			case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+				return &agentv1.PostgresReplicaResult{State: "streaming", InRecovery: true, Address: "10.112.0.3"}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
+				if !call.GetSynchronous() {
+					t.Fatal("expected Synchronous=true on OPERATION_PRIMARY_STATUS when planning sync mode")
+				}
+				return &agentv1.PostgresReplicaResult{
+					LagBytes:            proto.Int64(0),
+					LagSeconds:          proto.Int64(0),
+					WalStatus:           "reserved",
+					SyncCommitOverrides: []string{"db|analytics|off", "role_db|reporting|shop|local"},
+				}, nil
+			default:
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+		}
+		if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+			Id: "svc_database", Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		})); err != nil {
+			t.Fatalf("ConfigureDatabaseFailover sync with override: %v", err)
+		}
+		var gotOverrideNote bool
+		for _, n := range f.plans.Notes {
+			if n.Reason == "database_failover_sync_commit_override" &&
+				strings.Contains(n.Message, "analytics (off)") &&
+				strings.Contains(n.Message, "reporting on shop (local)") {
+				gotOverrideNote = true
+			}
+		}
+		if !gotOverrideNote {
+			t.Fatalf("S5/T6: expected formatted database_failover_sync_commit_override plan note, got %+v", f.plans.Notes)
+		}
+
+		// While sync stall is open, refuse PostgreSQL user, logical DB, and password writes with fact, consequence, fix.
+		f.setFailoverPause("svc_database", "failover_sync_stalled", "db-2 disconnected", "", "srv_standby", "db-2")
+		if _, err := f.CreateDatabaseUser(ctx, connect.NewRequest(&v1.CreateDatabaseUserRequest{
+			Id: "svc_database", User: "appuser",
+		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), "so this change can't be planned. Resume writes without standby, or bring db-2 back.") {
+			t.Fatalf("S5/T4: CreateDatabaseUser during stall = %v, want failover_sync_stalled with fact/consequence/fix", err)
+		}
+		if _, err := f.CreateLogicalDatabase(ctx, connect.NewRequest(&v1.CreateLogicalDatabaseRequest{
+			Id: "svc_database", Database: "reporting",
+		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" {
+			t.Fatalf("S5/T4: CreateLogicalDatabase during stall = %v, want failover_sync_stalled", err)
+		}
+		if _, err := f.DeleteLogicalDatabase(ctx, connect.NewRequest(&v1.DeleteLogicalDatabaseRequest{
+			Id: "svc_database", Database: "reporting",
+		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" {
+			t.Fatalf("S5/T4: DeleteLogicalDatabase during stall = %v, want failover_sync_stalled", err)
+		}
+		if _, err := f.ChangeDatabasePassword(ctx, connect.NewRequest(&v1.ChangeDatabasePasswordRequest{
+			Id: "svc_database",
+		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), "Resume writes without standby, or bring db-2 back.") {
+			t.Fatalf("S5/T4: ChangeDatabasePassword during stall = %v, want failover_sync_stalled with fact/consequence/fix", err)
+		}
+	})
+
+	t.Run("S9 fenced primary removal refusal does not say bring primary back, S10 sync gate copy", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+				return &agentv1.PostgresReplicaResult{State: database.PrimaryFencedState}, nil
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+		_, err := f.RemoveDatabaseReplica(ctx, connect.NewRequest(&v1.RemoveDatabaseReplicaRequest{
+			Id: "svc_database", Server: "srv_standby",
+		}))
+		if err == nil || !strings.Contains(err.Error(), "is stopped and fenced. Promote the replica.") || strings.Contains(err.Error(), "bring the primary back") {
+			t.Fatalf("S9: RemoveDatabaseReplica on fenced primary = %v, want stopped-and-fenced refusal", err)
+		}
+
+		// S10: sync agent gate refusal says "before synchronous failover can be turned on".
+		f.failoverAgentCaps = func(serverID string) (bool, bool, bool) {
+			if !f.up[serverID] {
+				return false, false, false
+			}
+			return true, serverID != "srv_primary", true
+		}
+		_, err = f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+			Id: "svc_database", Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		}))
+		if err == nil || !strings.Contains(err.Error(), "before synchronous failover can be turned on") {
+			t.Fatalf("S10: sync agent gate refusal = %v, want 'before synchronous failover can be turned on'", err)
+		}
+	})
 }

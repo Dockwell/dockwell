@@ -19,6 +19,11 @@ func (s *Session) PostgresReplicas() bool { return s.postgresReplicas }
 // failover write leases and kernel fencing (ADR 0137).
 func (s *Session) DatabaseFailoverLease() bool { return s.databaseFailoverLease }
 
+// DatabaseFailoverSync reports whether the agent supports PostgreSQL
+// synchronous failover operations (OPERATION_SET_SYNC and sync reset on
+// promotion, deauthorization, and disarm; ADR 0137 Slice 2).
+func (s *Session) DatabaseFailoverSync() bool { return s.databaseFailoverSync }
+
 // DatabaseFailoverLeaseProblem reports why the agent cannot hold failover leases, if any.
 func (s *Session) DatabaseFailoverLeaseProblem() string { return s.databaseFailoverLeaseProblem }
 
@@ -56,6 +61,10 @@ func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresRepl
 		agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
 		agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
 		if !s.DatabaseFailoverLease() {
+			return nil, ErrOlderAgent
+		}
+	case agentv1.PostgresReplicaCall_OPERATION_SET_SYNC:
+		if !s.DatabaseFailoverSync() {
 			return nil, ErrOlderAgent
 		}
 	default:

@@ -2,8 +2,14 @@
 
 import { ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { type Database, DatabaseFailoverMode, type DatabaseFailoverStatus, DatabaseService } from "@dockwell/api";
-import { Advanced, Button, Sheet, StatusBadge, type StatusBadgeProps, TextField } from "@dockwell/ui";
+import {
+  type Database,
+  DatabaseEngine,
+  DatabaseFailoverMode,
+  type DatabaseFailoverStatus,
+  DatabaseService,
+} from "@dockwell/api";
+import { Advanced, Button, SegmentedControl, Sheet, StatusBadge, type StatusBadgeProps, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
@@ -40,6 +46,9 @@ export function DatabaseFailoverRow({
 
   const [configOpen, setConfigOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [modeInput, setModeInput] = useState<DatabaseFailoverMode>(
+    failover?.mode === DatabaseFailoverMode.SYNC ? DatabaseFailoverMode.SYNC : DatabaseFailoverMode.ASYNC,
+  );
   const [waitInput, setWaitInput] = useState(String(failover?.waitSeconds || 45));
   const [lagInput, setLagInput] = useState(String(failover?.maxLagSeconds || 30));
   const [waitError, setWaitError] = useState<string | undefined>(undefined);
@@ -66,7 +75,15 @@ export function DatabaseFailoverRow({
   };
   const badge = badgeMap[failover.state] ?? { word: t`Off`, status: "stopped" };
 
+  const supportsSync = db.engine === DatabaseEngine.POSTGRESQL || db.engine === DatabaseEngine.UNSPECIFIED;
+  const isSyncArmed = failover.mode === DatabaseFailoverMode.SYNC;
+
   const openConfigSheet = () => {
+    setModeInput(
+      supportsSync && failover.mode === DatabaseFailoverMode.SYNC
+        ? DatabaseFailoverMode.SYNC
+        : DatabaseFailoverMode.ASYNC,
+    );
     setWaitInput(String(waitSec));
     setLagInput(String(maxLagSec));
     setWaitError(undefined);
@@ -75,19 +92,23 @@ export function DatabaseFailoverRow({
     setConfigOpen(true);
   };
 
-  const fixOutdated = (error: unknown, leave: () => void) => {
+  const fixOutdated = (syncRequested: boolean) => (error: unknown, leave: () => void) => {
     if (reasonOf(error) !== "failover_agent_outdated") return undefined;
     const metadata = ConnectError.from(error).metadata;
     const server = metadata.get("Dockwell-Server-Id");
     if (!server) return undefined;
     const name = metadata.get("Dockwell-Server-Name") || server;
     return {
-      message: t`${name}'s agent needs an update before automatic failover can be armed`,
+      message: syncRequested
+        ? t`${name}'s agent needs an update before synchronous failover can be turned on`
+        : t`${name}'s agent needs an update before automatic failover can be armed`,
       action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
     };
   };
 
   const submitConfig = () => {
+    const chosenMode = supportsSync ? modeInput : DatabaseFailoverMode.ASYNC;
+    const choosingSync = chosenMode === DatabaseFailoverMode.SYNC;
     const parsedWait = Number.parseInt(waitInput.trim(), 10);
     const parsedLag = Number.parseInt(lagInput.trim(), 10);
     let bad = false;
@@ -97,9 +118,13 @@ export function DatabaseFailoverRow({
     } else {
       setWaitError(undefined);
     }
-    if (!Number.isFinite(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS) {
-      setLagError(t`Enter a max lag between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`);
-      bad = true;
+    if (!choosingSync) {
+      if (!Number.isFinite(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS) {
+        setLagError(t`Enter a max lag between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`);
+        bad = true;
+      } else {
+        setLagError(undefined);
+      }
     } else {
       setLagError(undefined);
     }
@@ -114,11 +139,11 @@ export function DatabaseFailoverRow({
         client.configureDatabaseFailover({
           id: db.id,
           enabled: true,
-          mode: DatabaseFailoverMode.ASYNC,
+          mode: chosenMode,
           waitSeconds: parsedWait,
-          maxLagSeconds: parsedLag,
+          maxLagSeconds: choosingSync ? maxLagSec : parsedLag,
         }),
-      fixRefusal: fixOutdated,
+      fixRefusal: fixOutdated(choosingSync),
       onDone: refresh,
     });
   };
@@ -146,6 +171,9 @@ export function DatabaseFailoverRow({
     }
     if (failover.state === "armed") {
       const lease = leaseSummary();
+      if (isSyncArmed) {
+        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Sync, zero write loss · ${lease}`;
+      }
       return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s lag · ${lease}`;
     }
     if (failover.state === "paused") {
@@ -157,6 +185,11 @@ export function DatabaseFailoverRow({
             ? t`Paused until desired state matches ${blockingName}.`
             : t`Paused after backup restore.`;
         case "failover_agent_outdated":
+          if (isSyncArmed) {
+            return blockingName
+              ? t`${blockingName}'s agent needs an update for synchronous failover.`
+              : t`An agent needs an update for synchronous failover.`;
+          }
           return blockingName
             ? t`${blockingName}'s agent needs an update to hold failover write leases.`
             : t`An agent needs an update to hold failover write leases.`;
@@ -183,6 +216,10 @@ export function DatabaseFailoverRow({
       }
     }
     if (failover.state === "degraded") {
+      if (failover.reasonCode === "failover_sync_stalled") {
+        const target = blockingName || standbyName;
+        return target ? t`${target} disconnected` : t`Standby disconnected`;
+      }
       if (failover.reasonCode === "failover_failed") {
         const target = blockingName || failover.lastOutcome?.toServerName || standbyName;
         return target
@@ -216,7 +253,7 @@ export function DatabaseFailoverRow({
       case "failover_needs_standby":
         return t`Add a streaming standby on a separate server first.`;
       case "failover_single_standby":
-        return t`Remove an extra replica above so one streaming standby remains.`;
+        return t`Remove an extra standby above so one streaming standby remains.`;
       case "failover_agent_outdated":
         return t`${blockingName}'s agent needs an update to hold failover write leases.`;
       case "failover_not_streaming":
@@ -234,12 +271,13 @@ export function DatabaseFailoverRow({
 
   const renderActions = () => {
     // Banner above already owns the primary action for counting_down, promoting,
-    // failed_over, and failed automatic failover so actions are never duplicated on the page (M8, C3).
+    // failed_over, failed automatic failover, and synchronous write stalls so actions are never duplicated on the page (M8, C3).
     if (
       failover.state === "counting_down" ||
       failover.state === "promoting" ||
       failover.state === "failed_over" ||
-      (failover.state === "degraded" && failover.reasonCode === "failover_failed")
+      (failover.state === "degraded" &&
+        (failover.reasonCode === "failover_failed" || failover.reasonCode === "failover_sync_stalled"))
     ) {
       return null;
     }
@@ -406,10 +444,13 @@ export function DatabaseFailoverRow({
     return null;
   };
 
+  const choosingSync = supportsSync && modeInput === DatabaseFailoverMode.SYNC;
   const parsedLagForCopy = Number.parseInt(lagInput.trim(), 10);
   const boundLossSec =
     (Number.isFinite(parsedLagForCopy) && parsedLagForCopy >= MIN_LAG_SECONDS ? parsedLagForCopy : maxLagSec) + 15;
-  const defaultsSummary = t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagSec)} s`;
+  const defaultsSummary = choosingSync
+    ? t`Wait ${waitInput.trim() || String(waitSec)} s`
+    : t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagSec)} s`;
 
   return (
     <>
@@ -444,13 +485,35 @@ export function DatabaseFailoverRow({
         }
       >
         <div className="database-failover-sheet">
+          {supportsSync ? (
+            <div className="database-failover-mode">
+              <SegmentedControl
+                label={t`Replication mode`}
+                value={choosingSync ? "sync" : "async"}
+                onChange={(next) => {
+                  setModeInput(next === "sync" ? DatabaseFailoverMode.SYNC : DatabaseFailoverMode.ASYNC);
+                  setLagError(undefined);
+                }}
+                options={[
+                  { value: "async", label: t`Asynchronous` },
+                  { value: "sync", label: t`Synchronous` },
+                ]}
+              />
+            </div>
+          ) : null}
           <p className="database-line">
-            <Trans>
-              Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
-            </Trans>
+            {choosingSync ? (
+              <Trans>
+                No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.
+              </Trans>
+            ) : (
+              <Trans>
+                Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
+              </Trans>
+            )}
           </p>
           <Advanced
-            label={t`Failover timing and lag limits`}
+            label={choosingSync ? t`Failover timing` : t`Failover timing and lag limits`}
             summary={defaultsSummary}
             open={advancedOpen}
             onOpenChange={setAdvancedOpen}
@@ -464,14 +527,16 @@ export function DatabaseFailoverRow({
                 error={waitError}
                 onChange={(e) => setWaitInput(e.target.value)}
               />
-              <TextField
-                label={t`Max replication lag (seconds)`}
-                hint={t`Hold back automatic failover if last reported lag exceeded this limit (${String(MIN_LAG_SECONDS)} to ${String(MAX_LAG_SECONDS)} seconds).`}
-                value={lagInput}
-                inputMode="numeric"
-                error={lagError}
-                onChange={(e) => setLagInput(e.target.value)}
-              />
+              {!choosingSync ? (
+                <TextField
+                  label={t`Max replication lag (seconds)`}
+                  hint={t`Hold back automatic failover if last reported lag exceeded this limit (${String(MIN_LAG_SECONDS)} to ${String(MAX_LAG_SECONDS)} seconds).`}
+                  value={lagInput}
+                  inputMode="numeric"
+                  error={lagError}
+                  onChange={(e) => setLagInput(e.target.value)}
+                />
+              ) : null}
             </div>
           </Advanced>
         </div>

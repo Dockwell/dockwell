@@ -125,7 +125,7 @@ type replicaFixture struct {
 func newReplicaFixture(t *testing.T, backend store.Backend) *replicaFixture {
 	t.Helper()
 	db, _ := storetest.Open(t, backend)
-	kinds := resource.NewRegistry(pgreplica.Type{}, &service.Driver{}, variable.Type{}, variable.SecretType{})
+	kinds := resource.NewRegistry(pgreplica.Type{}, &service.Driver{}, &database.UserDriver{}, &database.LogicalDriver{}, variable.Type{}, variable.SecretType{})
 	f := &replicaFixture{
 		store: db, plans: &replicaProposal{store: db},
 		up:      map[string]bool{"srv_primary": true, "srv_standby": true, "srv_other": true},
@@ -176,7 +176,7 @@ func (f *replicaFixture) save(t *testing.T, kind, environment, name, resourceID 
 		if err := tx.CreateChange(ctx, store.Change{ID: change, Summary: "Replica fixture", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: f.now()}); err != nil {
 			return err
 		}
-		if kind == "service" || kind == string(pgreplica.Kind) || kind == string(variable.SecretKind) {
+		if kind == "service" || kind == "volume" || kind == string(pgreplica.Kind) || kind == string(variable.SecretKind) {
 			number := 1
 			if old, err := tx.GetResourceByID(ctx, resourceID); err == nil {
 				number = old.Revision + 1

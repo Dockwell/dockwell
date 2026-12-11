@@ -1720,6 +1720,9 @@ msgstr "Stopped serving the panel on {previous}"
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "Stopped {what} (PID {pid}) on {server}"
 
+msgid "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
+msgstr "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
+
 msgid "Tested backup storage"
 msgstr "Tested backup storage"
 
@@ -1861,6 +1864,9 @@ msgstr "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "What Dockwell published in {subject} at Cloudflare is gone"
+
+msgid "Writes on {subject} are waiting on synchronous standby {server}"
+msgstr "Writes on {subject} are waiting on synchronous standby {server}"
 
 msgid "Wrote at {providerName} for a domain"
 msgstr "Wrote at {providerName} for a domain"
@@ -2039,6 +2045,9 @@ msgstr "{source} cannot enforce failover write leases for {service}, so automati
 
 msgid "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
 msgstr "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
+
+msgid "{source} has been away for 30 s, so writes on {service} wait."
+msgstr "{source} has been away for 30 s, so writes on {service} wait."
 
 msgid "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
 msgstr "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
@@ -3077,6 +3086,9 @@ msgstr "Remove the replica"
 
 msgid "Restart command copied"
 msgstr "Restart command copied"
+
+msgid "Resume writes without standby"
+msgstr "Resume writes without standby"
 
 msgid "Retry cleanup"
 msgstr "Retry cleanup"
@@ -16081,6 +16093,9 @@ msgstr "Each server's DNS record is written once it serves {domain} with its cer
 msgid "Estimated time while the service is stopped"
 msgstr "Estimated time while the service is stopped"
 
+msgid "Every write waits one {ms} ms round trip between {primary} and {standby}"
+msgstr "Every write waits one {ms} ms round trip between {primary} and {standby}"
+
 msgid "Everything in {name} on {server} goes back to what was there before the restore"
 msgstr "Everything in {name} on {server} goes back to what was there before the restore"
 
@@ -16415,6 +16430,9 @@ msgstr "Pauses on every placed server"
 msgid "Ports this plan would close on {0}"
 msgstr "Ports this plan would close on {0}"
 
+msgid "PostgreSQL overrides synchronous_commit"
+msgstr "PostgreSQL overrides synchronous_commit"
+
 msgid "Pulls {image} again, and replaces {name} only if that's a newer image."
 msgstr "Pulls {image} again, and replaces {name} only if that's a newer image."
 
@@ -16524,6 +16542,15 @@ msgstr "Stops following its branch, and stays at this commit until you move it."
 
 msgid "Stops on every placed server"
 msgstr "Stops on every placed server"
+
+msgid "Synchronous failover for {dbName} is on."
+msgstr "Synchronous failover for {dbName} is on."
+
+msgid "Synchronous failover is on."
+msgstr "Synchronous failover is on."
+
+msgid "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
+msgstr "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
 
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "Take out the range that covers everything for it to ban anyone."
@@ -16771,6 +16798,9 @@ msgstr "Upgrade each by running the install script on it once."
 msgid "Upgrade it by running the install script on it once."
 msgstr "Upgrade it by running the install script on it once."
 
+msgid "Upgrade the agent on {server} so Dockwell clears synchronous_standby_names automatically."
+msgstr "Upgrade the agent on {server} so Dockwell clears synchronous_standby_names automatically."
+
 msgid "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
 msgstr "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
 
@@ -16845,6 +16875,13 @@ msgstr "With its Dockerfile, from <0>{0}</0>."
 msgid "With its Dockerfile."
 msgstr "With its Dockerfile."
 
+#. placeholder {0}: list(items)
+msgid "Writes for {0} can be lost on failover."
+msgstr "Writes for {0} can be lost on failover."
+
+msgid "Writes on {primary} wait until {standby} is back"
+msgstr "Writes on {primary} wait until {standby} is back"
+
 msgid "You asked for none. Undoing this puts the old version back, but not what the new one changed in its data, such as a database it migrated."
 msgstr "You asked for none. Undoing this puts the old version back, but not what the new one changed in its data, such as a database it migrated."
 
@@ -16853,6 +16890,9 @@ msgstr "You confirm this change with your passkey."
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
+
+msgid "cluster ({value})"
+msgstr "cluster ({value})"
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban counts the failures from just before this applies, so a ban can land as it does."
@@ -17021,6 +17061,9 @@ msgstr "{names}'s kept logs can't be read from then on, and go in 7 days."
 
 msgid "{names}'s kept logs can't be read from then on, and go in 7 days. Undoing this brings them back."
 msgstr "{names}'s kept logs can't be read from then on, and go in 7 days. Undoing this brings them back."
+
+msgid "{name} ({value})"
+msgstr "{name} ({value})"
 
 msgid "{name} answers on port {path} on every address of {server}"
 msgstr "{name} answers on port {path} on every address of {server}"
@@ -17243,6 +17286,9 @@ msgstr "{project} already runs {names}"
 msgid "{project} already runs {names}, and this deletes {deleted}"
 msgstr "{project} already runs {names}, and this deletes {deleted}"
 
+msgid "{role} on {db} ({value})"
+msgstr "{role} on {db} ({value})"
+
 msgid "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 
@@ -17269,6 +17315,9 @@ msgstr "{server} may have held the administrator password for {database}"
 
 msgid "{server} won't serve {where}"
 msgstr "{server} won't serve {where}"
+
+msgid "{server}'s agent cannot clear PostgreSQL's synchronous setting"
+msgstr "{server}'s agent cannot clear PostgreSQL's synchronous setting"
 
 msgid "{server}'s agent is too old to check whether {app} reaches {database}"
 msgstr "{server}'s agent is too old to check whether {app} reaches {database}"
@@ -19186,8 +19235,8 @@ msgstr "A database server already moved ahead of this backup, so write leases an
 msgid "Automatic failover did not confirm"
 msgstr "Automatic failover did not confirm"
 
-msgid "Automatic failover is turned off until you rebuild a replica."
-msgstr "Automatic failover is turned off until you rebuild a replica."
+msgid "Automatic failover is turned off until you rebuild a standby."
+msgstr "Automatic failover is turned off until you rebuild a standby."
 
 msgid "Automatic failover paused after failed reboot on {primaryName}"
 msgstr "Automatic failover paused after failed reboot on {primaryName}"
@@ -19224,8 +19273,14 @@ msgstr "Failing over to {standbyName}"
 
 #. placeholder {0}: String(lagSec)
 #. placeholder {1}: String(boundSec)
-msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a replica."
-msgstr "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a replica."
+msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a standby."
+msgstr "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a standby."
+
+msgid "Linked apps may still point at the old primary."
+msgstr "Linked apps may still point at the old primary."
+
+msgid "Linked apps may still point at {rebuildName}."
+msgstr "Linked apps may still point at {rebuildName}."
 
 msgid "Open change"
 msgstr "Open change"
@@ -19251,11 +19306,23 @@ msgstr "Promoting {standbyName} to primary and updating linked apps on the priva
 msgid "Rebuild {rebuildName} as replica"
 msgstr "Rebuild {rebuildName} as replica"
 
-msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
-msgstr "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
+msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
+msgstr "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 
 msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 msgstr "The primary was stopped and locally disarmed, so promote the replica to restore the database."
+
+msgid "The standby disconnected while synchronous failover is on."
+msgstr "The standby disconnected while synchronous failover is on."
+
+msgid "Writes on {primaryName} are waiting on the standby"
+msgstr "Writes on {primaryName} are waiting on the standby"
+
+msgid "Writes on {primaryName} are waiting on {targetName}"
+msgstr "Writes on {primaryName} are waiting on {targetName}"
+
+msgid "Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby."
+msgstr "Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby."
 
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
@@ -19274,17 +19341,23 @@ msgstr "{primaryName} did not finish its planned reboot, so automatic failover s
 msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 msgstr "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 
-msgid "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
-msgstr "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
+msgid "{targetName} disconnected while synchronous failover is on."
+msgstr "{targetName} disconnected while synchronous failover is on."
 
 msgid "Add a streaming standby on a separate server first."
 msgstr "Add a streaming standby on a separate server first."
+
+msgid "An agent needs an update for synchronous failover."
+msgstr "An agent needs an update for synchronous failover."
 
 msgid "An agent needs an update to hold failover write leases."
 msgstr "An agent needs an update to hold failover write leases."
 
 msgid "Armed"
 msgstr "Armed"
+
+msgid "Asynchronous"
+msgstr "Asynchronous"
 
 msgid "Automatic failover"
 msgstr "Automatic failover"
@@ -19337,6 +19410,9 @@ msgstr "Failed over to {toName}. Automatic failover is off."
 msgid "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
 msgstr "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
 
+msgid "Failover timing"
+msgstr "Failover timing"
+
 msgid "Failover timing and lag limits"
 msgstr "Failover timing and lag limits"
 
@@ -19344,6 +19420,10 @@ msgstr "Failover timing and lag limits"
 #. placeholder {1}: String(maxLagSec)
 msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
 msgstr "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
+
+#. placeholder {0}: String(waitSec)
+msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
 
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
@@ -19364,6 +19444,9 @@ msgstr "Max replication lag (seconds)"
 
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "Needs 3 servers: control server, primary and standby on separate servers."
+
+msgid "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
+msgstr "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
 
 msgid "Open {standbyName}"
 msgstr "Open {standbyName}"
@@ -19405,11 +19488,20 @@ msgstr "Promoting"
 msgid "Promoting {standbyName} and updating linked apps."
 msgstr "Promoting {standbyName} and updating linked apps."
 
-msgid "Remove an extra replica above so one streaming standby remains."
-msgstr "Remove an extra replica above so one streaming standby remains."
+msgid "Remove an extra standby above so one streaming standby remains."
+msgstr "Remove an extra standby above so one streaming standby remains."
+
+msgid "Replication mode"
+msgstr "Replication mode"
+
+msgid "Standby disconnected"
+msgstr "Standby disconnected"
 
 msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
 msgstr "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
+
+msgid "Synchronous"
+msgstr "Synchronous"
 
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
@@ -19437,6 +19529,11 @@ msgstr "Wait for {standbyName} to finish seeding and stream from the primary."
 
 #. placeholder {0}: waitInput.trim() || String(defaultWait)
 #. placeholder {0}: waitInput.trim() || String(waitSec)
+msgid "Wait {0} s"
+msgstr "Wait {0} s"
+
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
+#. placeholder {0}: waitInput.trim() || String(waitSec)
 #. placeholder {1}: lagInput.trim() || String(defaultLag)
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
@@ -19459,14 +19556,23 @@ msgstr "{0} to {standbyName}"
 msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
 msgstr "{blockingName} is stopped and fenced. Promote the replica to restore the database."
 
+msgid "{blockingName}'s agent needs an update for synchronous failover."
+msgstr "{blockingName}'s agent needs an update for synchronous failover."
+
 msgid "{blockingName}'s agent needs an update to hold failover write leases."
 msgstr "{blockingName}'s agent needs an update to hold failover write leases."
 
 msgid "{name}'s agent needs an update before automatic failover can be armed"
 msgstr "{name}'s agent needs an update before automatic failover can be armed"
 
+msgid "{name}'s agent needs an update before synchronous failover can be turned on"
+msgstr "{name}'s agent needs an update before synchronous failover can be turned on"
+
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
+
+msgid "{target} disconnected"
+msgstr "{target} disconnected"
 
 msgid "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."
 msgstr "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."
@@ -19745,14 +19851,14 @@ msgstr "{servers}, and sealed on {destination}"
 msgid "{servers}, unencrypted"
 msgstr "{servers}, unencrypted"
 
-msgid "Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation."
-msgstr "Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation."
+msgid "Automatic failover holds back until the rebuilt standby is streaming. Re-arming requires passkey confirmation."
+msgstr "Automatic failover holds back until the rebuilt standby is streaming. Re-arming requires passkey confirmation."
 
 msgid "Rebuild {label} as replica"
 msgstr "Rebuild {label} as replica"
 
-msgid "Seed a fresh replica on {label} into a new volume while keeping the fenced old data volume for 7 days."
-msgstr "Seed a fresh replica on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgid "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgstr "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
 
 msgid "Turn automatic failover back on in this plan"
 msgstr "Turn automatic failover back on in this plan"

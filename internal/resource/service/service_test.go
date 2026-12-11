@@ -193,3 +193,24 @@ func TestAReplaceChangesTheFirstPasswordFirst(t *testing.T) {
 		t.Fatalf("a create asked %q, %v; a new container sets its own", seen.changed, err)
 	}
 }
+
+func TestValidateAcceptsAsyncAndSyncDatabaseFailover(t *testing.T) {
+	d := &service.Driver{}
+	base := func(mode resourcev1.DatabaseFailoverMode) *resourcev1.Service {
+		return &resourcev1.Service{
+			Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17.11"}},
+			DatabaseFailover: &resourcev1.DatabaseFailover{
+				Enabled: true, Mode: mode, WaitSeconds: 45, MaxLagSeconds: 30,
+			},
+		}
+	}
+	if err := d.Validate(base(resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC)); err != nil {
+		t.Fatalf("Validate(ASYNC) = %v, want nil", err)
+	}
+	if err := d.Validate(base(resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC)); err != nil {
+		t.Fatalf("Validate(SYNC) = %v, want nil", err)
+	}
+	if err := d.Validate(base(resourcev1.DatabaseFailoverMode(99))); err == nil {
+		t.Fatal("Validate(unknown mode) = nil, want error")
+	}
+}

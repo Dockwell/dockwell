@@ -157,16 +157,19 @@ func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), er
 	entries, err := os.ReadDir(r.FenceDir)
 	hasFences := err == nil && len(entries) > 0
 	hasArmed := r.Leases != nil && r.Leases.HasArmedPrimary()
+	hasPendingSync := r.Leases != nil && r.Leases.HasPendingSyncClear()
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}
-	if err == nil && !hasFences && !hasArmed {
+	if err == nil && !hasFences && !hasArmed && !hasPendingSync {
 		return r.fences.Unlock, nil
 	}
+	var startedCID string
 	if err == nil {
 		var c *docker.Container
 		c, err = r.Client.InspectContainer(ctx, cid)
 		if err == nil {
+			startedCID = c.ID
 			if hasFences {
 				var volumes []string
 				for _, mount := range c.Mounts {
@@ -184,6 +187,12 @@ func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), er
 	if err != nil {
 		r.fences.Unlock()
 		return nil, err
+	}
+	if hasPendingSync && startedCID != "" {
+		return func() {
+			r.fences.Unlock()
+			r.Leases.OnContainerStarted(startedCID)
+		}, nil
 	}
 	return r.fences.Unlock, nil
 }
@@ -598,6 +607,12 @@ func (r *ReplicaRuntime) promotePostgres(ctx context.Context, c *docker.Containe
 		}
 	} else if out != "f" {
 		return errors.New("PostgreSQL did not report a recovery state")
+	}
+	// Always reset synchronous_standby_names and synchronous_commit right after
+	// promotion and BEFORE any WAL-logged write (such as DROP ROLE) because
+	// pg_basebackup copied the old primary's postgresql.auto.conf (ADR 0137 Slice 2).
+	if err := r.resetSyncReplication(ctx, c.ID, p.GetFirstUser()); err != nil {
+		return err
 	}
 	// PostgreSQL has switched timelines. The normal shutdown of this container
 	// flushes its changes, so a separate checkpoint cannot block the handoff.

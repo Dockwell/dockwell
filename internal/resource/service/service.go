@@ -735,9 +735,10 @@ func tidyDatabaseFailover(svc *resourcev1.Service) error {
 	switch f.GetMode() {
 	case resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_UNSPECIFIED:
 		f.Mode = resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC
-	case resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC:
+	case resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+		resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC:
 	default:
-		return errors.New("only asynchronous automatic database failover is supported in this version")
+		return errors.New("automatic database failover mode must be asynchronous or synchronous")
 	}
 	return nil
 }

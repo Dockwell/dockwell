@@ -28,6 +28,8 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
   it("translates every database failover alert detail in English and zh-CN", async () => {
     const variants = [
       "failover_completed",
+      "failover_completed_sync",
+      "failover_sync_stalled",
       "failover_held_back",
       "failover_failed",
       "failover_restore_mismatch",
@@ -38,21 +40,34 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
     const base = { subjectName: "orders", serverId: "srv_1", serverName: "db-1", where: "db-2", value: 3 };
 
     await activateLocale("en");
+    const enTitles = variants.map((variant) =>
+      alertTitle({ ...base, condition: AlertRule_Condition.DATABASE_FAILOVER, variant, title: "" }, i18n),
+    );
     const enDetails = variants.map((variant) => fleetAlertDetail({ ...base, variant }, i18n));
     expect(enDetails[0]).toContain("committed writes");
     expect(enDetails[0]).toContain("~18 s");
+    expect(enDetails[1]).toContain("zero committed writes");
+    expect(enDetails[2]).toBe("db-1 has been away for 30 s, so writes on orders wait.");
+    expect(enTitles[2]).toContain("waiting on synchronous standby db-1");
     for (const detail of enDetails) {
       expect(detail.length).toBeGreaterThan(20);
     }
 
     await activateLocale("zh-CN");
+    const zhTitles = variants.map((variant) =>
+      alertTitle({ ...base, condition: AlertRule_Condition.DATABASE_FAILOVER, variant, title: "" }, i18n),
+    );
     const zhDetails = variants.map((variant) => fleetAlertDetail({ ...base, variant }, i18n));
     expect(zhDetails[0]).toContain("已提交写入");
     expect(zhDetails[0]).toContain("18");
+    expect(zhDetails[1]).toContain("同步复制");
+    expect(zhDetails[2]).toContain("30 秒");
+    expect(zhDetails[2]).toContain("orders");
     for (let i = 0; i < variants.length; i++) {
       const zh = zhDetails[i] ?? "";
       expect(zh).not.toBe(enDetails[i]);
       expect(zh.length).toBeGreaterThan(10);
+      expect(zhTitles[i]).not.toBe(enTitles[i]);
     }
 
     await activateLocale("en");

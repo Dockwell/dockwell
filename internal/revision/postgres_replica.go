@@ -3,13 +3,19 @@
 package revision
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -22,6 +28,118 @@ func (e *Engine) ManagePostgresReplicas(run func(context.Context, string, *spec.
 // PostgresFenceWith gates deferred app restarts on the durable fence receipt.
 func (e *Engine) PostgresFenceWith(ready func(context.Context, *spec.PostgresReplica) bool) {
 	e.postgresFenceReady = ready
+}
+
+// PostgresSyncStallWith refuses apply-time database user, logical database, and
+// password changes while synchronous failover writes on that PostgreSQL primary
+// are waiting on an absent standby (ADR 0137 Slice 2, T4).
+func (e *Engine) PostgresSyncStallWith(check func(context.Context, string, string) error) {
+	e.checkPostgresSyncStall = check
+}
+
+func (e *Engine) preflightPostgresSyncStall(ctx context.Context, plan *Plan, items []item, rollback bool) error {
+	if e.checkPostgresSyncStall == nil || rollback || plan.HasPostgresPromotion() {
+		return nil
+	}
+	changedValues := make(map[resource.Ref]bool)
+	for i := range items {
+		if items[i].ref.Kind == variable.SecretKind || items[i].ref.Kind == variable.VariableKind {
+			changedValues[items[i].ref] = true
+		}
+	}
+	type targetKey struct {
+		scope string
+		name  string
+	}
+	seen := make(map[targetKey]string)
+	add := func(scope, name, id string) {
+		if scope == "" || name == "" {
+			return
+		}
+		k := targetKey{scope: scope, name: name}
+		if cur, ok := seen[k]; !ok || (cur == "" && id != "") {
+			seen[k] = id
+		}
+	}
+	for i := range items {
+		it := &items[i]
+		switch it.ref.Kind {
+		case database.UserKind:
+			if u, ok := it.spec.(*spec.DatabaseUser); ok && u.GetService() != "" {
+				add(it.ref.Scope, u.GetService(), "")
+			} else if u, ok := it.current.(*spec.DatabaseUser); ok && u.GetService() != "" {
+				add(it.ref.Scope, u.GetService(), "")
+			}
+		case database.LogicalKind:
+			if l, ok := it.spec.(*spec.LogicalDatabase); ok && l.GetService() != "" {
+				add(it.ref.Scope, l.GetService(), "")
+			} else if l, ok := it.current.(*spec.LogicalDatabase); ok && l.GetService() != "" {
+				add(it.ref.Scope, l.GetService(), "")
+			}
+		case serviceKind:
+			nextSvc, ok := it.spec.(*spec.Service)
+			if !ok || nextSvc == nil {
+				continue
+			}
+			curSvc, _ := it.current.(*spec.Service)
+			if postgresServicePasswordChanged(it.ref.Scope, curSvc, nextSvc, changedValues) {
+				add(it.ref.Scope, it.ref.Name, it.id)
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	targets := make([]targetKey, 0, len(seen))
+	for k := range seen {
+		targets = append(targets, k)
+	}
+	slices.SortFunc(targets, func(a, b targetKey) int {
+		if c := cmp.Compare(a.scope, b.scope); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.name, b.name)
+	})
+	_ = e.db.View(ctx, func(tx *store.Tx) error {
+		for _, k := range targets {
+			if seen[k] != "" {
+				continue
+			}
+			if row, err := tx.GetResource(ctx, string(serviceKind), k.scope, k.name); err == nil && row.ID != "" {
+				seen[k] = row.ID
+			}
+		}
+		return nil
+	})
+	for _, k := range targets {
+		if id := seen[k]; id != "" {
+			if err := e.checkPostgresSyncStall(ctx, id, k.name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func postgresServicePasswordChanged(scope string, curSvc, nextSvc *spec.Service, changedValues map[resource.Ref]bool) bool {
+	if curSvc == nil || nextSvc == nil {
+		return false
+	}
+	for _, u := range binding.Uses(nextSvc) {
+		if u.As == "POSTGRES_PASSWORD" || u.As == "POSTGRES_PASSWORD_FILE" || binding.IsFileUse(u.As) {
+			if changedValues[resource.Ref{Kind: u.Kind, Scope: scope, Name: u.Name}] {
+				return true
+			}
+		}
+	}
+	for _, key := range []string{"POSTGRES_PASSWORD", "POSTGRES_PASSWORD_FILE"} {
+		if curSvc.GetSecrets()[key] != nextSvc.GetSecrets()[key] ||
+			curSvc.GetVariables()[key] != nextSvc.GetVariables()[key] ||
+			curSvc.GetRevisions()[key] != nextSvc.GetRevisions()[key] {
+			return true
+		}
+	}
+	return curSvc.GetApp().GetEnv()["POSTGRES_PASSWORD"] != nextSvc.GetApp().GetEnv()["POSTGRES_PASSWORD"]
 }
 
 // Check again while the primary and standby resources are held, before the
@@ -154,7 +272,21 @@ func armsDatabaseFailover(was, next *spec.DatabaseFailover) bool {
 	if nextLag == 0 {
 		nextLag = 30
 	}
-	return nextWait < wasWait || nextLag > wasLag || next.GetMode() != was.GetMode()
+	wasSync := was.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
+	nextSync := next.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
+	if wasSync && !nextSync {
+		// Switching from synchronous to asynchronous loosens durability and needs a passkey.
+		return true
+	}
+	if !wasSync && nextSync {
+		// Switching from asynchronous to synchronous tightens durability; ordinary plan unless wait is shortened.
+		return nextWait < wasWait
+	}
+	if nextSync {
+		// In synchronous mode the lag bound does not loosen durability; only shortening wait needs a passkey.
+		return nextWait < wasWait
+	}
+	return nextWait < wasWait || nextLag > wasLag
 }
 
 // HasStalePostgresPromotion reports whether apply also needs typed confirmation.
@@ -203,6 +335,118 @@ func restoresRemovedPostgresReplica(plan *planRead, edits []Edit) bool {
 		}
 	}
 	return false
+}
+
+// syncStandbyMaintenanceNotes adds a plan note whenever a plan reboots,
+// installs updates on, or upgrades the agent of a server hosting an armed
+// synchronous PostgreSQL standby, warning that primary writes wait until the
+// standby is back (ADR 0137 Slice 2, S3, T5).
+func (e *Engine) syncStandbyMaintenanceNotes(ctx context.Context, _ Proposal, items []item, notes []Note) ([]Note, error) {
+	affected := make(map[string]bool)
+	removingOrDisabling := make(map[resource.Ref]bool)
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind == pgreplica.Kind {
+			if it.spec == nil {
+				removingOrDisabling[it.ref] = true
+			} else if nextRep, ok := it.spec.(*spec.PostgresReplica); ok && (!nextRep.GetAutomaticFailover() || !nextRep.GetSynchronous()) {
+				removingOrDisabling[it.ref] = true
+			}
+			continue
+		}
+		if it.ref.Kind != host.Kind {
+			continue
+		}
+		if it.reboot != "" || it.install != nil || it.upgrade != nil {
+			affected[it.ref.Scope] = true
+		}
+	}
+	if len(affected) == 0 {
+		return notes, nil
+	}
+
+	type syncStandbyWarn struct {
+		ref         resource.Ref
+		service     string
+		primaryID   string
+		standbyID   string
+		primaryName string
+		standbyName string
+	}
+	var warns []syncStandbyWarn
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(pgreplica.Kind))
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		var names map[string]string
+		for _, row := range rows {
+			repRef := resource.Ref{Kind: pgreplica.Kind, Scope: row.Scope, Name: row.Name}
+			if removingOrDisabling[repRef] {
+				continue
+			}
+			plain, err := e.open(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+			if err != nil {
+				continue
+			}
+			dec, err := e.kinds.Decode(pgreplica.Kind, plain)
+			if err != nil {
+				continue
+			}
+			rep, ok := dec.(*spec.PostgresReplica)
+			if !ok || rep.GetPromoted() || rep.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED ||
+				!rep.GetAutomaticFailover() || !rep.GetSynchronous() || !affected[rep.GetServer()] {
+				continue
+			}
+			svcRow, err := tx.GetResource(ctx, string(serviceKind), row.Scope, rep.GetService())
+			if err != nil || len(svcRow.Spec) == 0 {
+				continue
+			}
+			svcPlain, err := e.open(ctx, tx, store.InRevision(svcRow.ID, svcRow.Kind, svcRow.Revision), svcRow.Spec)
+			if err != nil {
+				continue
+			}
+			svcDec, err := e.kinds.Decode(serviceKind, svcPlain)
+			if err != nil {
+				continue
+			}
+			svc, ok := svcDec.(*spec.Service)
+			if !ok || !svc.GetDatabaseFailover().GetEnabled() ||
+				svc.GetDatabaseFailover().GetMode() != spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC {
+				continue
+			}
+			if names == nil {
+				names = map[string]string{}
+				if srvs, serr := tx.ListServers(ctx); serr == nil {
+					for j := range srvs {
+						names[srvs[j].ID] = srvs[j].Name
+					}
+				}
+			}
+			warns = append(warns, syncStandbyWarn{
+				ref:         resource.Ref{Kind: serviceKind, Scope: row.Scope, Name: rep.GetService()},
+				service:     rep.GetService(),
+				primaryID:   rep.GetPrimaryServer(),
+				standbyID:   rep.GetServer(),
+				primaryName: cmp.Or(names[rep.GetPrimaryServer()], rep.GetPrimaryServer()),
+				standbyName: cmp.Or(names[rep.GetServer()], rep.GetServer()),
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range warns {
+		w := &warns[i]
+		notes = append(notes, Note{
+			Reason:  "database_failover_sync_standby_maintenance",
+			Ref:     w.ref,
+			Names:   []string{w.primaryName, w.standbyName, w.service},
+			Message: fmt.Sprintf("Writes on %s wait until %s is back, because synchronous failover for %s is on.", w.primaryName, w.standbyName, w.service),
+		})
+	}
+	return notes, nil
 }
 
 // An offline promotion leaves the old container in place for its reconnect

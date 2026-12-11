@@ -3353,6 +3353,9 @@ message PostgresReplica {
   // Committed fencing generation for this replica (ADR 0137). Bumped on arming
   // and on every promotion; never decreases.
   uint64 failover_generation = 691;
+  // True when PostgreSQL synchronous streaming replication is configured on
+  // the primary for this standby slot (ADR 0137, Slice 2).
+  bool synchronous = 692;
   // True when this promotion was executed by automatic failover.
   bool automatic_failover = 693;
 }

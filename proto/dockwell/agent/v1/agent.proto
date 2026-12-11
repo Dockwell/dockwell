@@ -499,6 +499,10 @@ message Hello {
   // Highest failover generations, vetoes and local fences held on this server's
   // disk so a restored control plane never moves a generation backwards (M1).
   repeated DatabaseFailoverAgentState database_failover_states = 692;
+  // Automatic database failover PostgreSQL synchronous mode support (ADR 0137, Slice 2):
+  // supports OPERATION_SET_SYNC and resetting synchronous_standby_names on
+  // promotion, deauthorization, and disarm.
+  bool database_failover_sync = 693;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -4499,6 +4503,7 @@ message PostgresReplicaCall {
     OPERATION_ARM_LEASE = 15;
     OPERATION_DISARM_LEASE = 16;
     OPERATION_VETO_LEASE = 17;
+    OPERATION_SET_SYNC = 18;
   }
   Operation operation = 1;
   string scope = 2;
@@ -4513,6 +4518,14 @@ message PostgresReplicaCall {
   bool release_veto = 692;
   // WireGuard inner /32 address of the peer server for UDP 51827 lease renewal.
   string peer_mesh_ip = 693;
+  // When true on OPERATION_PRIMARY_STATUS, the control plane understands
+  // PostgresReplicaResult.state = "primary_fenced" (#1164). Older control
+  // planes leave this false, so the agent returns an error instead.
+  bool report_primary_fenced = 694;
+  // When true on OPERATION_SET_SYNC, enables synchronous replication to this
+  // replica's slot; when false, resets synchronous_standby_names and
+  // synchronous_commit on the primary (ADR 0137, Slice 2).
+  bool synchronous = 695;
 }
 // PostgresReplicaResult reports the outcome or current PostgreSQL state.
 message PostgresReplicaResult {
@@ -4551,6 +4564,12 @@ message PostgresReplicaResult {
   int64 last_grant_age_ms = 691;
   // Monotonic milliseconds since this agent process started.
   int64 agent_uptime_ms = 692;
+  // Non-default synchronous_commit overrides read from pg_db_role_setting when
+  // synchronous mode is inspected on the primary (ADR 0137 Slice 2).
+  repeated string sync_commit_overrides = 693;
+  // Primary's flushed WAL position (pg_current_wal_flush_lsn()) read right after
+  // enabling synchronous replication so the coordinator can verify catch-up.
+  string primary_flush_lsn = 694;
 }
 
 // DatabaseFailoverAgentState summarizes persisted failover lease, veto and
@@ -4562,6 +4581,8 @@ message DatabaseFailoverAgentState {
   bool locally_fenced = 4;
   bool lease_armed = 5;
   string role = 6;
+  // Live synchronous_standby_names observed on this primary when available.
+  string live_sync_standby_names = 7;
 }
 
 // DatabaseLeaseRenew asks the control plane to renew a primary's write lease
@@ -4586,6 +4607,17 @@ message DatabaseLeaseRenew {
   // Monotonic milliseconds since the primary captured the WAL sample above, or -1
   // if no sample has succeeded yet.
   int64 wal_sample_age_ms = 11;
+  // Standby slot's pg_stat_replication.sync_state when application_name matches
+  // the slot (for example "sync", "async", "potential", or empty).
+  string sync_state = 12;
+  // Standby slot's pg_stat_replication.state (for example "streaming" or empty).
+  string replica_state = 13;
+  // Live SHOW synchronous_standby_names reading on the primary.
+  string live_sync_standby_names = 14;
+  // Number of primary sessions currently waiting on wait_event = 'SyncRep'.
+  int32 sync_waiters = 15;
+  // True when the WAL sample included synchronous replication fields above.
+  bool sync_sampled = 16;
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
@@ -4598,6 +4630,9 @@ message DatabaseLeaseReply {
   uint64 current_generation = 6;
   int64 duration_ms = 7;
   string reason = 8;
+  // True when desired state is not synchronous while the primary reported a
+  // Dockwell synchronous_standby_names setting that should be cleared live.
+  bool clear_synchronous = 9;
 }
 
 // DatabaseWitnessReport reports a standby agent's peer lease witness state and

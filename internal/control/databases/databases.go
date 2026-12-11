@@ -80,18 +80,19 @@ type Handler struct {
 	reachByLink func() map[string][]*dockwellv1.LinkReach
 	// portMesh is what checking a link across servers reads of the private
 	// network (ADR 0134); nil keeps links on one server.
-	portMesh         *PortPathMesh
-	replicaRPC       func(context.Context, string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
-	replicaConnected func(string) bool
-	replicaJobWake   chan struct{}
-	failover         *failoverRuntime
-	changes          Changes
-	agents           *agentapi.Agents
-	backups          Backups
-	db               *store.DB
-	keeper           Secrets
-	logger           *slog.Logger
-	now              func() time.Time
+	portMesh          *PortPathMesh
+	replicaRPC        func(context.Context, string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
+	replicaConnected  func(string) bool
+	failoverAgentCaps func(string) (lease, sync, connected bool)
+	replicaJobWake    chan struct{}
+	failover          *failoverRuntime
+	changes           Changes
+	agents            *agentapi.Agents
+	backups           Backups
+	db                *store.DB
+	keeper            Secrets
+	logger            *slog.Logger
+	now               func() time.Time
 
 	mu   sync.Mutex
 	kept map[string]keptReading
@@ -251,6 +252,11 @@ func (h *Handler) CreateDatabaseUser(ctx context.Context, req *connect.Request[d
 	if len(server.servers) == 0 {
 		return nil, authapi.Invalid(fmt.Errorf("%s runs on no server now, and a user is made where it runs. Deploy it first", server.ref.Name))
 	}
+	if engine.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL {
+		if err := h.refuseIfFailoverSyncStalled(ctx, server.db.GetId(), server.ref.Name); err != nil {
+			return nil, err
+		}
+	}
 	env := server.ref.Scope
 	err = h.db.View(ctx, func(tx *store.Tx) error {
 		for _, taken := range []struct {
@@ -341,6 +347,11 @@ func (h *Handler) CreateLogicalDatabase(ctx context.Context, req *connect.Reques
 	}
 	if len(server.servers) == 0 {
 		return nil, authapi.Invalid(fmt.Errorf("%s runs on no server now, and a database is made where it runs. Deploy it first", server.ref.Name))
+	}
+	if engine.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL {
+		if err := h.refuseIfFailoverSyncStalled(ctx, server.db.GetId(), server.ref.Name); err != nil {
+			return nil, err
+		}
 	}
 	env := server.ref.Scope
 	servers := make([]string, 0, len(server.servers))
@@ -494,6 +505,11 @@ func (h *Handler) DeleteLogicalDatabase(ctx context.Context, req *connect.Reques
 	if !engine.SQL() {
 		return nil, authapi.Invalid(fmt.Errorf("%s runs %s, which doesn't support logical databases here", server.ref.Name, engine.Name))
 	}
+	if engine.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL {
+		if err := h.refuseIfFailoverSyncStalled(ctx, server.db.GetId(), server.ref.Name); err != nil {
+			return nil, err
+		}
+	}
 	env := server.ref.Scope
 	var (
 		target      *dockwellv1.ResourceRef
@@ -606,6 +622,11 @@ func (h *Handler) ChangeDatabasePassword(ctx context.Context, req *connect.Reque
 		// Its root user's password is kept in its data from the first start on, so a
 		// new secret alone would no longer sign anyone in (ADR 0038).
 		return nil, authapi.Invalid(fmt.Errorf("%s runs MongoDB, and Dockwell can't change its password yet, as MongoDB keeps it in its data. Change it with db.changeUserPassword in mongosh, then set its secret to match", name))
+	}
+	if engine.Kind == dockwellv1.DatabaseEngine_DATABASE_ENGINE_POSTGRESQL {
+		if err := h.refuseIfFailoverSyncStalled(ctx, server.db.GetId(), name); err != nil {
+			return nil, err
+		}
 	}
 	whose, secret := m.GetUser(), server.db.GetPasswordSecret()
 	if whose == "" {

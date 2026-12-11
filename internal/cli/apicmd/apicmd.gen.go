@@ -6385,6 +6385,7 @@ func Kinds() []*apicli.Kind {
 				{Path: "reviewed_wal_cap_mib", Help: "PostgreSQL's cluster-wide cap seen at review, in MiB. -1 means unlimited."},
 				{Path: "failover_lease_key", Help: "Sealed 32-byte HMAC key shared only between primary and standby for peer write-lease renewals over WireGuard UDP 51827 (ADR 0137, block 690 to 699).", Sensitive: true},
 				{Path: "failover_generation", Help: "Committed fencing generation for this replica (ADR 0137). Bumped on arming and on every promotion; never decreases."},
+				{Path: "synchronous", Help: "True when PostgreSQL synchronous streaming replication is configured on the primary for this standby slot (ADR 0137, Slice 2)."},
 				{Path: "automatic_failover", Help: "True when this promotion was executed by automatic failover."},
 			},
 		},

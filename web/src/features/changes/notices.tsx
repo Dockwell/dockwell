@@ -1306,6 +1306,61 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`If a slot loses required WAL, remove its replica and add it again.`,
         };
       }
+      case "database_failover_sync_rtt": {
+        const [primary, standby, ms] = note.names;
+        if (!primary || !standby || !ms) break;
+        return {
+          key,
+          amber: true,
+          title: t`Every write waits one ${ms} ms round trip between ${primary} and ${standby}`,
+          detail: t`Synchronous mode waits for ${standby} to flush every commit before acknowledging it.`,
+        };
+      }
+      case "database_failover_sync_standby_maintenance": {
+        const [primary, standby, dbName] = note.names;
+        if (!primary || !standby) break;
+        return {
+          key,
+          amber: true,
+          title: t`Writes on ${primary} wait until ${standby} is back`,
+          detail: dbName ? t`Synchronous failover for ${dbName} is on.` : t`Synchronous failover is on.`,
+        };
+      }
+      case "database_failover_sync_commit_override": {
+        if (!note.names.length) break;
+        const items = note.names.map((raw) => {
+          const parts = raw.split("|");
+          if ((parts[0] === "db" || parts[0] === "role") && parts.length === 3) {
+            const [, name, value] = parts;
+            return t`${name} (${value})`;
+          }
+          if (parts[0] === "role_db" && parts.length === 4) {
+            const [, role, db, value] = parts;
+            return t`${role} on ${db} (${value})`;
+          }
+          if (parts[0] === "cluster" && parts.length === 3) {
+            const [, , value] = parts;
+            return t`cluster (${value})`;
+          }
+          return raw;
+        });
+        return {
+          key,
+          amber: true,
+          title: t`PostgreSQL overrides synchronous_commit`,
+          detail: t`Writes for ${list(items)} can be lost on failover.`,
+        };
+      }
+      case "database_failover_sync_needs_upgrade": {
+        const [server] = note.names;
+        if (!server) break;
+        return {
+          key,
+          amber: true,
+          title: t`${server}'s agent cannot clear PostgreSQL's synchronous setting`,
+          detail: t`Upgrade the agent on ${server} so Dockwell clears synchronous_standby_names automatically.`,
+        };
+      }
       case "mesh_paths_on_apply":
         return {
           key,

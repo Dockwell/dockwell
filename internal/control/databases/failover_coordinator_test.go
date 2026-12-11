@@ -19,8 +19,12 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/changesummary"
+	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/alerts"
+	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/store"
@@ -1579,6 +1583,15 @@ func testFailoverStoredAndAlerts(t *testing.T, f *replicaFixture) (store.Databas
 	return st, open
 }
 
+func findOpenAlert(open []store.Alert, thing string) (store.Alert, bool) {
+	for i := range open {
+		if open[i].Thing == thing {
+			return open[i], true
+		}
+	}
+	return store.Alert{}, false
+}
+
 // TestCheckTwoAutomaticFailoversFlipFlop verifies C1: two promoted replica rows
 // from two automatic failovers record only the newest outcome and never flip
 // between the two failovers across coordinator ticks.
@@ -2465,8 +2478,8 @@ func TestCheck3LatePromotionWithRealFailedChange(t *testing.T) {
 		if fo.GetState() != "failed_over" || !fo.GetCanRebuild() || fo.GetRebuildServerId() != "srv_primary" {
 			t.Fatalf("E1: expected failed_over with CanRebuild=true on srv_primary, got state=%q canRebuild=%v rebuild=%q", fo.GetState(), fo.GetCanRebuild(), fo.GetRebuildServerId())
 		}
-		if fo.GetReasonCode() != "failover_change_incomplete" || fo.GetActiveChangeId() != "chg_auto_fail" || !strings.Contains(fo.GetReason(), "did not finish") {
-			t.Fatalf("F3: expected failover_change_incomplete on late promotion from failed change, got code=%q activeChange=%q reason=%q", fo.GetReasonCode(), fo.GetActiveChangeId(), fo.GetReason())
+		if fo.GetReasonCode() != "failover_change_incomplete" || fo.GetActiveChangeId() != "chg_auto_fail" || !strings.Contains(fo.GetReason(), "Linked apps may still point at db-1.") {
+			t.Fatalf("F3/S8: expected failover_change_incomplete with consequence on late promotion from failed change, got code=%q activeChange=%q reason=%q", fo.GetReasonCode(), fo.GetActiveChangeId(), fo.GetReason())
 		}
 	})
 
@@ -2669,4 +2682,1117 @@ func TestCheck4E1GuardsPinnedIndependently(t *testing.T) {
 			t.Fatalf("F4/E1: reconcile probed zero-generation replica (statusCalls=%d)", statusCalls)
 		}
 	})
+}
+
+// TestAutomaticFailoverSyncModePromotesRegardlessOfLag verifies Slice 2:
+// in synchronous PostgreSQL mode, the coordinator promotes even when the last
+// reported lag exceeded max_lag_seconds or primary WAL telemetry is stale
+// (because every committed transaction was flushed to the standby), records
+// LastSyncMode=true, clears Synchronous on the promoted replica spec, opens the
+// failover_completed_sync alert, and still honors every other guard (such as
+// standby health).
+func TestAutomaticFailoverSyncModePromotesRegardlessOfLag(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+
+	// Switch the armed fixture into synchronous mode.
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled:       true,
+		Mode:          spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		WaitSeconds:   45,
+		MaxLagSeconds: 5,
+	}
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.Synchronous = true
+	rep.FailoverGeneration = 1
+	rep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+
+	// First confirm synchronous replication from PostgreSQL's own view (S1):
+	// sync_state = 'sync', state = 'streaming', live synchronous_standby_names
+	// naming the slot, and replica flush caught up to primary flush.
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/3000148", ReplicaFlushLsn: "0/3000148",
+		FlushLagSeconds: proto.Int64(0), FlushLagBytes: proto.Int64(0), WalSampleAgeMs: 500,
+		SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: rep.GetSlot(),
+		SyncSampled: true,
+	})
+	// Now simulate an in-flight write burst whose reported flush lag exceeds max_lag_seconds (120 s > 5 s):
+	// because synchronous replication was freshly and continuously confirmed right up to the outage,
+	// every acknowledged commit was flushed to the standby and failover promotes regardless of lag.
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123457"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/9000000", ReplicaFlushLsn: "0/3000148",
+		FlushLagSeconds: proto.Int64(120), FlushLagBytes: proto.Int64(100_000_000), WalSampleAgeMs: 500,
+		SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: rep.GetSlot(),
+		SyncSampled: true,
+	})
+
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	f.plans.onChange = func(_ context.Context, id string) (*revision.Record, error) {
+		return &revision.Record{ID: id, State: store.ChangeApplied}, nil
+	}
+	var promotedSpec *spec.PostgresReplica
+	f.plans.onStart = func(context.Context, string, revision.By) error {
+		// Verify executeAutomaticPromotion itself wrote the sync marker into the plan note.
+		var sawSyncNote bool
+		for _, n := range f.plans.Notes {
+			if n.Reason == "automatic_failover_data_loss" && len(n.Names) >= 5 && n.Names[4] == "sync" {
+				sawSyncNote = true
+			}
+		}
+		if !sawSyncNote {
+			t.Fatalf("expected automatic_failover_data_loss note with sync marker, got %+v", f.plans.Notes)
+		}
+		planJSON, err := json.Marshal(struct {
+			SummaryMessage *v1.ChangeSummary `json:"SummaryMessage,omitempty"`
+			Notes          []revision.Note   `json:"Notes,omitempty"`
+		}{
+			SummaryMessage: changesummary.New(changesummary.AutomaticFailover, map[string]string{"database": "db", "from": "srv_primary", "to": "srv_standby"}),
+			Notes:          f.plans.Notes,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.CreateChange(ctx, store.Change{
+				ID: "chg_replica", Summary: "Fail over db", Actor: revision.SystemActor, ProposedVia: revision.ViaAutomatic,
+				State: store.ChangeApplied, Fingerprint: "fp-chg_replica", Plan: planJSON, CreatedAt: *now, AppliedAt: *now,
+				Items: []store.ChangeItem{{Kind: string(pgreplica.Kind), Scope: replicaEnv, Name: "dbr_1", ResourceID: "dbr_1"}},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, ed := range f.plans.Edits {
+			if r, ok := ed.Spec.(*spec.PostgresReplica); ok {
+				promotedSpec = proto.CloneOf(r)
+				testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", promotedSpec, "chg_replica", *now)
+			}
+			if s, ok := ed.Spec.(*spec.Service); ok {
+				testSaveRevisionWithChange(t, f, "service", "db", "svc_database", s, "chg_replica", *now)
+			}
+		}
+		return nil
+	}
+
+	// Primary goes down; standby corroborates.
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LagSeconds: proto.Int64(120), LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(35 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LagSeconds: proto.Int64(120), LastGrantAgeMs: 47_000, AgentUptimeMs: 167_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	if len(f.plans.started) != 1 {
+		t.Fatalf("expected sync mode to promote regardless of lag, started=%v", f.plans.started)
+	}
+	if promotedSpec == nil || !promotedSpec.GetPromoted() || promotedSpec.GetSynchronous() {
+		t.Fatalf("expected promoted replica spec with Synchronous=false, got %+v", promotedSpec)
+	}
+
+	// Next tick settles the change, records LastSyncMode=true, and opens failover_completed_sync alert.
+	*now = now.Add(2 * time.Second)
+	f.stepFailoverCoordinator(ctx)
+	stored, openAlerts := testFailoverStoredAndAlerts(t, f)
+	if stored.LastOutcome != "promoted" || !stored.LastSyncMode {
+		t.Fatalf("expected stored outcome=promoted sync=true, got %+v", stored)
+	}
+	completed, ok := findOpenAlert(openAlerts, "failover-completed:svc_database")
+	if !ok || completed.Facts == "" || !strings.Contains(completed.Facts, `"variant":"failover_completed_sync"`) {
+		t.Fatalf("expected failover_completed_sync alert, got %+v", openAlerts)
+	}
+
+	// Other guards still hold in sync mode: if standby is not in recovery, promotion holds back.
+	f2, now2 := setupArmedCoordinatorFixture(t)
+	f2.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f2.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+	f2.up["srv_primary"] = false
+	*now2 = now2.Add(12 * time.Second)
+	f2.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: false, ReplicationState: "stopped",
+		LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f2.stepFailoverCoordinator(ctx)
+	*now2 = now2.Add(40 * time.Second)
+	f2.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: false, ReplicationState: "stopped",
+		LastGrantAgeMs: 52_000, AgentUptimeMs: 172_000,
+	})
+	f2.stepFailoverCoordinator(ctx)
+	if len(f2.plans.started) != 0 {
+		t.Fatalf("sync mode must still hold back when standby is not in recovery, started=%v", f2.plans.started)
+	}
+}
+
+// TestSyncStandbyDisconnectStallAlertAndRecovery verifies Slice 2:
+// disconnecting a synchronous standby for 30 s while the primary is healthy
+// raises critical alert failover_sync_stalled and sets degraded status,
+// resolves when the standby resumes streaming, and resolves immediately when
+// Resume writes without standby (ConfigureDatabaseFailover enabled=false) runs.
+func TestSyncStandbyDisconnectStallAlertAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled:       true,
+		Mode:          spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		WaitSeconds:   45,
+		MaxLagSeconds: 30,
+	}
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.Synchronous = true
+	rep.FailoverGeneration = 1
+	rep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+
+	// Standby stops streaming to primary (primary's WAL sample shows no active
+	// walsender and SyncRep waiter) while standby agent stays connected (S2).
+	primaryStalledRenew := func() {
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+			PrimaryFlushLsn: "0/4000000", ReplicaFlushLsn: "", WalSampleAgeMs: 500,
+			SyncState: "", ReplicaState: "", LiveSyncStandbyNames: rep.GetSlot(), SyncWaiters: 1, SyncSampled: true,
+		})
+	}
+	primaryStalledRenew()
+	f.stepFailoverCoordinator(ctx)
+	_, open := testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatal("stall alert must not open before 30 s")
+	}
+
+	// 25 s later: still under 30 s, no alert yet.
+	*now = now.Add(25 * time.Second)
+	primaryStalledRenew()
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatal("stall alert must not open at 25 s")
+	}
+
+	// 6 s more (31 s total): critical failover_sync_stalled alert opens and status is degraded,
+	// even though srv_standby's control link stayed up (S2).
+	*now = now.Add(6 * time.Second)
+	primaryStalledRenew()
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	stalled, exists := findOpenAlert(open, "failover-sync-stalled:svc_database")
+	if !exists || !strings.Contains(stalled.Facts, `"variant":"failover_sync_stalled"`) {
+		t.Fatalf("expected failover_sync_stalled alert after 30 s, got %+v", open)
+	}
+	if strings.Contains(stalled.Detail, "Resume writes") {
+		t.Fatalf("S10: stall alert detail must be one concise sentence without naming the button beside it, got %q", stalled.Detail)
+	}
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fo := listed.Msg.GetFailover()
+	if fo.GetState() != "degraded" || fo.GetReasonCode() != "failover_sync_stalled" {
+		t.Fatalf("expected degraded/failover_sync_stalled status, got state=%q code=%q", fo.GetState(), fo.GetReasonCode())
+	}
+
+	// Recovery path 1: standby reconnects and resumes streaming -> alert resolves and status returns to armed.
+	*now = now.Add(2 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/4000000", ReplicaFlushLsn: "0/4000000", WalSampleAgeMs: 500,
+		SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: rep.GetSlot(), SyncSampled: true,
+	})
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "streaming",
+		ReceivedLsn: "0/4000000", LastGrantAgeMs: 1000, AgentUptimeMs: 200_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatalf("expected stall alert resolved once standby resumed streaming, open=%+v", open)
+	}
+
+	// Recovery path 2: standby disconnects again for 31 s -> Resume writes without standby disarms and resolves alert.
+	f.up["srv_standby"] = false
+	*now = now.Add(2 * time.Second)
+	primaryStalledRenew()
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(31 * time.Second)
+	primaryStalledRenew()
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); !exists {
+		t.Fatalf("expected stall alert reopened on second disconnect, open=%+v", open)
+	}
+	var setSyncFalse bool
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SET_SYNC && !call.GetSynchronous() {
+			setSyncFalse = true
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	disarmed := proto.CloneOf(rep)
+	disarmed.AutomaticFailover = false
+	disarmed.Synchronous = false
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, rep, disarmed); err != nil {
+		t.Fatalf("applyFailoverLease disarm during stall: %v", err)
+	}
+	if !setSyncFalse {
+		t.Fatal("expected Resume writes without standby disarm to call OPERATION_SET_SYNC(false)")
+	}
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatalf("expected stall alert resolved immediately on Resume writes without standby, open=%+v", open)
+	}
+}
+
+func s2SyncArmedFixture(t *testing.T) (*replicaFixture, *time.Time, *spec.PostgresReplica) {
+	t.Helper()
+	f, now := setupArmedCoordinatorFixture(t)
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45, MaxLagSeconds: 30,
+	}
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.Synchronous = true
+	rep.FailoverGeneration = 1
+	rep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+	return f, now, rep
+}
+
+// TestS2ReviewNoStallAlertWhenOnlyStandbyControlLinkIsDown verifies S2:
+// when the primary still sees its synchronous standby streaming and only the
+// standby agent's control link is down, writes flow and no stall alert opens.
+func TestS2ReviewNoStallAlertWhenOnlyStandbyControlLinkIsDown(t *testing.T) {
+	ctx := t.Context()
+	f, now, _ := s2SyncArmedFixture(t)
+	renew := func() {
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+			PeerRenewedRecently: true,
+			PrimaryFlushLsn:     "0/5000000", ReplicaFlushLsn: "0/5000000",
+			FlushLagSeconds: proto.Int64(0), FlushLagBytes: proto.Int64(0), WalSampleAgeMs: 500,
+		})
+	}
+	f.up["srv_standby"] = false
+	renew()
+	f.stepFailoverCoordinator(ctx)
+	for range 4 {
+		*now = now.Add(9 * time.Second)
+		renew()
+		f.stepFailoverCoordinator(ctx)
+	}
+	_, open := testFailoverStoredAndAlerts(t, f)
+	if a, ok := findOpenAlert(open, "failover-sync-stalled:svc_database"); ok {
+		t.Fatalf("false stall alert while the primary sees its standby streaming: %s", a.Facts)
+	}
+}
+
+// TestS2ReviewNoStallAlertDuringPlannedStandbyReboot verifies S3:
+// the stall alert holds during an applying planned reboot on the standby's server
+// plus a 60 s grace window after it finishes, then fires if writes still wait.
+func TestS2ReviewNoStallAlertDuringPlannedStandbyReboot(t *testing.T) {
+	ctx := t.Context()
+	f, now, _ := s2SyncArmedFixture(t)
+	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+		return tx.CreateChange(ctx, store.Change{
+			ID: "chg_reboot_standby", Summary: "Reboot db-2", Actor: "usr_1", State: store.ChangeApplying,
+			Fleet: store.FleetReboot, Fingerprint: "fp", Plan: []byte("{}"), CreatedAt: *now,
+			Servers: []string{"srv_standby"},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	renew := func() {
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+			PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "", WalSampleAgeMs: 500,
+		})
+	}
+	f.up["srv_standby"] = false
+	renew()
+	f.stepFailoverCoordinator(ctx)
+	for range 4 {
+		*now = now.Add(9 * time.Second)
+		renew()
+		f.stepFailoverCoordinator(ctx)
+	}
+	_, open := testFailoverStoredAndAlerts(t, f)
+	if a, ok := findOpenAlert(open, "failover-sync-stalled:svc_database"); ok {
+		t.Fatalf("stall alert opened during a planned reboot of the standby's server: %s", a.Facts)
+	}
+
+	// Mark the standby reboot applied; stall alert stays suppressed during 60 s grace.
+	appliedAt := *now
+	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+		return tx.SetChangeState(ctx, "chg_reboot_standby", store.ChangeApplied, "", appliedAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(50 * time.Second)
+	renew()
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if a, ok := findOpenAlert(open, "failover-sync-stalled:svc_database"); ok {
+		t.Fatalf("stall alert opened inside the 60 s post-reboot grace window: %s", a.Facts)
+	}
+
+	// Past the 60 s grace window with writes still waiting -> alert fires.
+	*now = now.Add(15 * time.Second)
+	renew()
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, ok := findOpenAlert(open, "failover-sync-stalled:svc_database"); !ok {
+		t.Fatalf("expected stall alert once post-reboot grace elapsed with writes still waiting, got %+v", open)
+	}
+}
+
+// TestS2ReviewStallShownWhilePrimaryCordoned verifies S3:
+// a cordoned primary never hides a real synchronous write stall.
+func TestS2ReviewStallShownWhilePrimaryCordoned(t *testing.T) {
+	ctx := t.Context()
+	f, now, _ := s2SyncArmedFixture(t)
+	f.save(t, "server.host", "srv_primary", "host", "hst_primary", &spec.ServerHost{Cordoned: true}, "srv_primary")
+	renew := func() {
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+			PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "", WalSampleAgeMs: 500,
+		})
+	}
+	f.up["srv_standby"] = false
+	renew()
+	f.stepFailoverCoordinator(ctx)
+	for range 5 {
+		*now = now.Add(9 * time.Second)
+		renew()
+		f.stepFailoverCoordinator(ctx)
+	}
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fo := listed.Msg.GetFailover()
+	_, open := testFailoverStoredAndAlerts(t, f)
+	_, alerted := findOpenAlert(open, "failover-sync-stalled:svc_database")
+	if fo.GetReasonCode() != "failover_sync_stalled" || !alerted {
+		t.Fatalf("writes wait with the primary cordoned, want failover_sync_stalled + alert, got %q/%q alerted=%v", fo.GetState(), fo.GetReasonCode(), alerted)
+	}
+}
+
+// TestS2ReviewSyncHoldsBackWhenStandbyNeverConfirmed verifies S1:
+// an unconfirmed synchronous standby holds back under async rules (including H1
+// and H2) with a clear reason, while a freshly confirmed synchronous standby
+// promotes and reports zero committed writes lost.
+func TestS2ReviewSyncHoldsBackWhenStandbyNeverConfirmed(t *testing.T) {
+	ctx := t.Context()
+	t.Run("unconfirmed standby holds back with clear reason", func(t *testing.T) {
+		f, now, _ := s2SyncArmedFixture(t)
+		f.failover.mu.Lock()
+		st := f.failover.dbLocked("svc_database")
+		st.hasStreamingSample = false
+		f.failover.mu.Unlock()
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("abcdefghabcdefgh"), ContainerRunning: true,
+			PrimaryFlushLsn: "0/9000000", ReplicaFlushLsn: "0/1000000",
+			FlushLagSeconds: proto.Int64(120), FlushLagBytes: proto.Int64(134217728), WalSampleAgeMs: 500,
+		})
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			switch call.GetOperation() {
+			case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 90_000, AgentUptimeMs: 600_000}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/1000000"}, nil
+			default:
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+		}
+		f.up["srv_primary"] = false
+		for _, step := range []time.Duration{12 * time.Second, 40 * time.Second, 10 * time.Second} {
+			*now = now.Add(step)
+			f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+				DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "catching_up",
+				ReceivedLsn: "0/1000000", LastGrantAgeMs: 90_000, AgentUptimeMs: 600_000,
+			})
+			f.stepFailoverCoordinator(ctx)
+		}
+		if len(f.plans.started) != 0 {
+			t.Fatalf("promoted a standby never confirmed as the synchronous one (started=%v)", f.plans.started)
+		}
+		stored, _ := testFailoverStoredAndAlerts(t, f)
+		if stored.LastOutcome != "held_back" || !strings.Contains(stored.LastReason, "not yet the confirmed synchronous standby") {
+			t.Fatalf("expected held_back naming unconfirmed synchronous standby, got %+v", stored)
+		}
+	})
+
+	t.Run("async-to-sync catch-up holds back before catching switch LSN and promotes once confirmed", func(t *testing.T) {
+		f, now, rep := s2SyncArmedFixture(t)
+		f.failover.mu.Lock()
+		st := f.failover.dbLocked("svc_database")
+		st.syncConfirmedSince = time.Time{}
+		st.lastSyncConfirmedAt = time.Time{}
+		st.syncEnabledAt = *now
+		st.syncSwitchFlushLSN = "0/9000000"
+		f.failover.mu.Unlock()
+		*now = now.Add(2 * time.Second)
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+			PrimaryFlushLsn: "0/9000000", ReplicaFlushLsn: "0/5000000",
+			FlushLagSeconds: proto.Int64(60), FlushLagBytes: proto.Int64(67108864), WalSampleAgeMs: 500,
+			SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: rep.GetSlot(), SyncSampled: true,
+		})
+		f.failover.mu.Lock()
+		confirmedBefore := !f.failover.dbLocked("svc_database").syncConfirmedSince.IsZero()
+		f.failover.mu.Unlock()
+		if confirmedBefore {
+			t.Fatal("must not confirm synchronous before replica flush catches up to switch flush LSN")
+		}
+
+		*now = now.Add(2 * time.Second)
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123457"), ContainerRunning: true,
+			PrimaryFlushLsn: "0/9000100", ReplicaFlushLsn: "0/9000100",
+			FlushLagSeconds: proto.Int64(0), FlushLagBytes: proto.Int64(0), WalSampleAgeMs: 500,
+			SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: rep.GetSlot(), SyncSampled: true,
+		})
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			switch call.GetOperation() {
+			case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/9000100"}, nil
+			default:
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+		}
+		f.up["srv_primary"] = false
+		*now = now.Add(12 * time.Second)
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+			ReceivedLsn: "0/9000100", LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+		*now = now.Add(40 * time.Second)
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+			ReceivedLsn: "0/9000100", LastGrantAgeMs: 52_000, AgentUptimeMs: 172_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+		if len(f.plans.started) != 1 {
+			t.Fatalf("expected confirmed synchronous standby to promote, started=%v", f.plans.started)
+		}
+		var sawSyncZeroLoss bool
+		for _, n := range f.plans.Notes {
+			if n.Reason == "automatic_failover_data_loss" && len(n.Names) >= 5 && n.Names[4] == "sync" {
+				sawSyncZeroLoss = true
+			}
+		}
+		if !sawSyncZeroLoss {
+			t.Fatalf("expected sync zero-loss plan note on confirmed sync promotion, got %+v", f.plans.Notes)
+		}
+	})
+
+	t.Run("unconfirmed sync within async lag bound promotes with async bound note, not zero loss", func(t *testing.T) {
+		f, now, _ := s2SyncArmedFixture(t)
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+			PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "0/4000000",
+			FlushLagSeconds: proto.Int64(5), FlushLagBytes: proto.Int64(1024), WalSampleAgeMs: 500,
+			SyncState: "async", ReplicaState: "streaming", LiveSyncStandbyNames: "", SyncSampled: true,
+		})
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			switch call.GetOperation() {
+			case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/4000000"}, nil
+			default:
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+		}
+		f.up["srv_primary"] = false
+		*now = now.Add(12 * time.Second)
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+			ReceivedLsn: "0/4000000", LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+		*now = now.Add(40 * time.Second)
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+			ReceivedLsn: "0/4000000", LastGrantAgeMs: 52_000, AgentUptimeMs: 172_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+		if len(f.plans.started) != 1 {
+			t.Fatalf("expected promotion under async lag bound when unconfirmed sync has lag 5 s <= 30 s, started=%v", f.plans.started)
+		}
+		for _, n := range f.plans.Notes {
+			if n.Reason == "automatic_failover_data_loss" {
+				if strings.Contains(n.Message, "zero committed writes") || (len(n.Names) >= 5 && n.Names[4] == "sync") {
+					t.Fatalf("unconfirmed sync promotion must NOT claim zero committed writes lost: %+v", n)
+				}
+			}
+		}
+	})
+}
+
+// TestS4ControlPlaneRestoreClearsLeftoverLiveSync verifies S4:
+// when a control-plane backup predating synchronous mode is restored (desired
+// state is async or off) while the primary still carries a live Dockwell
+// synchronous_standby_names slot, HandleLeaseRenew instructs the agent to clear
+// it (ClearSynchronous=true) and the coordinator clears leftover live settings.
+func TestS4ControlPlaneRestoreClearsLeftoverLiveSync(t *testing.T) {
+	ctx := t.Context()
+	f, _ := setupArmedCoordinatorFixture(t)
+	slot := fixtureReplica().GetSlot()
+
+	// Case 1: restored backup says ASYNC (Synchronous=false), primary reports live dw_rep_* slot.
+	reply := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "0/5000000", WalSampleAgeMs: 500,
+		SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: slot, SyncSampled: true,
+	})
+	if !reply.GetGranted() || !reply.GetClearSynchronous() {
+		t.Fatalf("expected Granted=true and ClearSynchronous=true on restored async DB with live sync slot, got %+v", reply)
+	}
+	var setSyncFalseCalled bool
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SET_SYNC && !call.GetSynchronous() {
+			setSyncFalseCalled = true
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	f.stepFailoverCoordinator(ctx)
+	if !setSyncFalseCalled {
+		t.Fatal("expected coordinator to clear leftover live synchronous_standby_names on restored async DB")
+	}
+
+	// Case 2: restored backup says OFF (Enabled=false, AutomaticFailover=false), primary still reports live slot.
+	svcOff := fixturePrimary()
+	svcOff.DatabaseFailover = &spec.DatabaseFailover{Enabled: false}
+	repOff := fixtureReplica()
+	repOff.AutomaticFailover = false
+	repOff.Synchronous = false
+	f.save(t, "service", replicaEnv, "db", "svc_database", svcOff, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", repOff, "srv_standby")
+	replyOff := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123457"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "", WalSampleAgeMs: 500,
+		LiveSyncStandbyNames: slot, SyncSampled: true,
+	})
+	if replyOff.GetGranted() || !replyOff.GetClearSynchronous() {
+		t.Fatalf("expected Granted=false and ClearSynchronous=true on restored disabled DB with live sync slot, got %+v", replyOff)
+	}
+}
+
+// TestS7SyncAgentDowngradeAndTurnOffFallback verifies S7:
+// when an agent lacks Hello.database_failover_sync while sync is armed, the
+// coordinator pauses failover and opens the downgrade alert, status reports
+// paused/failover_agent_outdated, Turn off adds a plan note, and applyFailoverLease
+// falls back cleanly to DISARM_LEASE instead of failing on ErrOlderAgent.
+func TestS7SyncAgentDowngradeAndTurnOffFallback(t *testing.T) {
+	ctx := t.Context()
+	f, _, rep := s2SyncArmedFixture(t)
+
+	f.failoverAgentCaps = func(serverID string) (bool, bool, bool) {
+		if !f.up[serverID] {
+			return false, false, false
+		}
+		return true, serverID != "srv_primary", true
+	}
+
+	f.stepFailoverCoordinator(ctx)
+	_, open := testFailoverStoredAndAlerts(t, f)
+	alert, ok := findOpenAlert(open, "failover-downgraded:svc_database:srv_primary")
+	if !ok || !strings.Contains(alert.Facts, `"variant":"failover_agent_downgraded"`) {
+		t.Fatalf("S7: expected failover_agent_downgraded alert for missing sync capability, got %+v", open)
+	}
+
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fo := listed.Msg.GetFailover()
+	if fo.GetState() != "paused" || fo.GetReasonCode() != "failover_agent_outdated" || fo.GetBlockingServerId() != "srv_primary" {
+		t.Fatalf("S7: expected paused/failover_agent_outdated on srv_primary, got state=%q code=%q server=%q", fo.GetState(), fo.GetReasonCode(), fo.GetBlockingServerId())
+	}
+
+	if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+		Id: "svc_database", Enabled: false,
+	})); err != nil {
+		t.Fatalf("S7: ConfigureDatabaseFailover(enabled=false) against downgraded sync agent: %v", err)
+	}
+	var gotUpgradeNote bool
+	for _, n := range f.plans.Notes {
+		if n.Reason == "database_failover_sync_needs_upgrade" {
+			gotUpgradeNote = true
+		}
+	}
+	if !gotUpgradeNote {
+		t.Fatalf("S7: expected database_failover_sync_needs_upgrade plan note on Turn off, got %+v", f.plans.Notes)
+	}
+
+	var ops []string
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		ops = append(ops, server+":"+call.GetOperation().String())
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SET_SYNC {
+			return nil, agentapi.ErrOlderAgent
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	disarmed := proto.CloneOf(rep)
+	disarmed.AutomaticFailover = false
+	disarmed.Synchronous = false
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, rep, disarmed); err != nil {
+		t.Fatalf("S7: applyFailoverLease Turn off must fall back to DISARM_LEASE, got %v", err)
+	}
+	wantOps := []string{"srv_primary:OPERATION_DISARM_LEASE", "srv_standby:OPERATION_DISARM_LEASE"}
+	if !slices.Equal(ops, wantOps) {
+		t.Fatalf("S7: Turn off ops = %v, want %v", ops, wantOps)
+	}
+}
+
+// TestResumeWritesThroughRealRevisionEngine exercises the exact real
+// revision.Engine apply path used by TestSynchronousStallRecoveryAndRemovalResetOnRealDocker
+// so Resume writes without standby is verified locally without Docker too (S6).
+func TestResumeWritesThroughRealRevisionEngine(t *testing.T) {
+	ctx := t.Context()
+	f, _, _ := s2SyncArmedFixture(t)
+	eng := wireRealRevisionEngine(t, f)
+	f.save(t, "volume", replicaEnv, "data", "vol_primary", &spec.Volume{}, "srv_primary")
+	var ops []string
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		ops = append(ops, server+":"+call.GetOperation().String())
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "streaming", InRecovery: true, Address: "10.112.1.2"}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
+			return &agentv1.PostgresReplicaResult{LagBytes: proto.Int64(0), LagSeconds: proto.Int64(0)}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	resp, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+		Id: "svc_database", Enabled: false,
+	}))
+	if err != nil {
+		t.Fatalf("ConfigureDatabaseFailover(enabled=false): %v", err)
+	}
+	if err := eng.Apply(ctx, resp.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("eng.Apply Resume writes without standby: %v", err)
+	}
+	wantOps := []string{"srv_primary:OPERATION_SET_SYNC", "srv_primary:OPERATION_DISARM_LEASE", "srv_standby:OPERATION_DISARM_LEASE"}
+	if !slices.Equal(ops, wantOps) {
+		t.Fatalf("engine apply ops = %v, want %v", ops, wantOps)
+	}
+
+	// Also prove re-enabling synchronous mode passes real service.Driver validation
+	// and applies through revision.Engine (catches any validator rejecting MODE_SYNC).
+	ops = nil
+	reEnable, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+		Id: "svc_database", Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+	}))
+	if err != nil {
+		t.Fatalf("ConfigureDatabaseFailover(enabled=true, SYNC): %v", err)
+	}
+	if err := eng.Apply(ctx, reEnable.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("eng.Apply enable SYNC: %v", err)
+	}
+	if !slices.Contains(ops, "srv_primary:OPERATION_SET_SYNC") {
+		t.Fatalf("expected OPERATION_SET_SYNC during real engine sync enable, got %v", ops)
+	}
+}
+
+// TestS2CheckNoFalseStallFromNormalSyncRepWaiters brings in the Round 3
+// checker's T1 test: a healthy, busy synchronous database with 3 commits in
+// their normal SyncRep wait while the standby streams as sync must never open
+// the critical stall alert.
+func TestS2CheckNoFalseStallFromNormalSyncRepWaiters(t *testing.T) {
+	ctx := t.Context()
+	f, now, rep := s2SyncArmedFixture(t)
+	renew := func() {
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+			PeerRenewedRecently: true,
+			PrimaryFlushLsn:     "0/5000000", ReplicaFlushLsn: "0/5000000",
+			FlushLagSeconds: proto.Int64(0), FlushLagBytes: proto.Int64(0), WalSampleAgeMs: 500,
+			SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: rep.GetSlot(), SyncSampled: true,
+			SyncWaiters: 3,
+		})
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "streaming",
+			ReceivedLsn: "0/5000000", LastGrantAgeMs: 500, AgentUptimeMs: 600_000,
+		})
+	}
+	renew()
+	f.stepFailoverCoordinator(ctx)
+	for range 5 {
+		*now = now.Add(9 * time.Second)
+		renew()
+		f.stepFailoverCoordinator(ctx)
+	}
+	_, open := testFailoverStoredAndAlerts(t, f)
+	if a, ok := findOpenAlert(open, "failover-sync-stalled:svc_database"); ok {
+		t.Fatalf("false stall alert on a healthy busy sync database (standby streaming as sync, caught up, 3 commits in their normal SyncRep wait): %s", a.Facts)
+	}
+}
+
+// TestS2CheckNoLeftoverClearLoopOnFencedOldPrimary brings in the checker's
+// regression guard: after a sync failover promotes standby, the reconnected
+// fenced old primary must not be polled with SET_SYNC every tick.
+func TestS2CheckNoLeftoverClearLoopOnFencedOldPrimary(t *testing.T) {
+	ctx := t.Context()
+	f, now, rep := s2SyncArmedFixture(t)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "0/5000000", WalSampleAgeMs: 500,
+		SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: rep.GetSlot(), SyncSampled: true,
+	})
+	promoted := proto.CloneOf(rep)
+	promoted.Promoted = true
+	promoted.PrimaryAway = true
+	promoted.AutomaticFailover = false
+	promoted.Synchronous = false
+	promoted.FailoverLeaseKey = nil
+	promoted.FailoverGeneration = 2
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: false, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC}
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_standby")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", promoted, "srv_standby")
+
+	setSyncCalls := 0
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if server == "srv_primary" && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SET_SYNC {
+			setSyncCalls++
+			return nil, errors.New("the primary is not running PostgreSQL. Start the database before changing its replicas")
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	f.up["srv_primary"] = true
+	for range 5 {
+		*now = now.Add(time.Second)
+		f.stepFailoverCoordinator(ctx)
+	}
+	if setSyncCalls > 1 {
+		t.Fatalf("coordinator called SET_SYNC on the fenced old primary %d times in 5 ticks", setSyncCalls)
+	}
+}
+
+// TestS2CheckSwitchLSNFallbackDoesNotConfirmEarly brings in the Round 3
+// checker's T3 test: when SET_SYNC(true) returns an empty PrimaryFlushLsn
+// (flush LSN read failed), syncSwitchFlushLSN stays empty instead of falling
+// back to an older WAL sample's LSN, so an un-caught-up standby cannot confirm early.
+func TestS2CheckSwitchLSNFallbackDoesNotConfirmEarly(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.FailoverGeneration = 1
+	rep.FailoverLeaseKey = make([]byte, 32)
+	next := proto.CloneOf(rep)
+	next.Synchronous = true
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45}
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", next, "srv_standby")
+	f.failover.mu.Lock()
+	f.failover.dbLocked("svc_database").lastPrimaryFlushLSN = "0/1000000"
+	f.failover.mu.Unlock()
+	f.ask = func(_ string, _ *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		return &agentv1.PostgresReplicaResult{}, nil // SET_SYNC ok, flush LSN read failed
+	}
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, rep, next); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(2 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/9000000", ReplicaFlushLsn: "0/2000000", WalSampleAgeMs: 0,
+		FlushLagSeconds: proto.Int64(20), FlushLagBytes: proto.Int64(117440512),
+		SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: next.GetSlot(), SyncSampled: true,
+	})
+	f.failover.mu.Lock()
+	confirmed := !f.failover.dbLocked("svc_database").syncConfirmedSince.IsZero()
+	switchLSN := f.failover.dbLocked("svc_database").syncSwitchFlushLSN
+	f.failover.mu.Unlock()
+	if confirmed {
+		t.Fatal("T3: confirmed synchronous from a switch LSN older than the switch: standby flush 0/2000000, primary flush 0/9000000")
+	}
+	if switchLSN != "0/9000000" {
+		t.Fatalf("T3: expected post-switch primary flush 0/9000000 adopted as switch LSN, got %q", switchLSN)
+	}
+	// Once standby catches up to 0/9000000, confirmation succeeds.
+	*now = now.Add(2 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/9000000", ReplicaFlushLsn: "0/9000000", WalSampleAgeMs: 0,
+		FlushLagSeconds: proto.Int64(0), FlushLagBytes: proto.Int64(0),
+		SyncState: "sync", ReplicaState: "streaming", LiveSyncStandbyNames: next.GetSlot(), SyncSampled: true,
+	})
+	f.failover.mu.Lock()
+	confirmedNow := !f.failover.dbLocked("svc_database").syncConfirmedSince.IsZero()
+	f.failover.mu.Unlock()
+	if !confirmedNow {
+		t.Fatal("T3: expected confirmation once standby caught up to post-switch primary flush 0/9000000")
+	}
+}
+
+// TestT2DisarmedPrimaryLeftoverSyncAlertAndAutoClearOnUpgrade verifies T2 on
+// the control plane: when a disarmed primary still reports a live Dockwell
+// synchronous_standby_names setting in Hello (for example after S7 Turn off
+// against an older agent, or a failed clear) and the standby stays away for
+// 30 s, the coordinator raises failover_sync_stalled with Resume writes without
+// standby; once the primary agent upgrades and connects, the coordinator clears
+// the setting automatically and resolves the alert.
+func TestT2DisarmedPrimaryLeftoverSyncAlertAndAutoClearOnUpgrade(t *testing.T) {
+	ctx := t.Context()
+	f, now, rep := s2SyncArmedFixture(t)
+
+	// Disarm desired state (simulating Turn off fallback against an older db-1 agent).
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled: false, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45, MaxLagSeconds: 30,
+	}
+	disarmedRep := proto.CloneOf(rep)
+	disarmedRep.AutomaticFailover = false
+	disarmedRep.Synchronous = false
+	disarmedRep.FailoverLeaseKey = nil
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", disarmedRep, "srv_standby")
+
+	primaryHasSync := false
+	f.failoverAgentCaps = func(serverID string) (bool, bool, bool) {
+		if !f.up[serverID] {
+			return false, false, false
+		}
+		if serverID == "srv_primary" {
+			return true, primaryHasSync, true
+		}
+		return true, true, true
+	}
+
+	// Primary reports leftover live synchronous_standby_names while standby is away.
+	f.AdoptAgentHello(ctx, "srv_primary", []*agentv1.DatabaseFailoverAgentState{{
+		DatabaseId:           "svc_database",
+		HighestGeneration:    1,
+		LeaseArmed:           false,
+		LiveSyncStandbyNames: rep.GetSlot(),
+	}})
+	f.up["srv_standby"] = false
+
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(31 * time.Second)
+	f.stepFailoverCoordinator(ctx)
+
+	_, open := testFailoverStoredAndAlerts(t, f)
+	if stalled, ok := findOpenAlert(open, "failover-sync-stalled:svc_database"); !ok || !strings.Contains(stalled.Facts, `"variant":"failover_sync_stalled"`) {
+		t.Fatalf("T2: expected failover_sync_stalled alert for disarmed primary with leftover live sync, got %+v", open)
+	}
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fo := listed.Msg.GetFailover()
+	if fo.GetState() != "degraded" || fo.GetReasonCode() != "failover_sync_stalled" {
+		t.Fatalf("T2: expected degraded/failover_sync_stalled status on disarmed leftover stall, got state=%q code=%q", fo.GetState(), fo.GetReasonCode())
+	}
+
+	// Upgrade db-1's agent (now supports database_failover_sync) and reconnect ->
+	// coordinator automatically clears synchronous_standby_names via SET_SYNC(false)
+	// and resolves the stall alert (making the S7 upgrade note's promise true).
+	primaryHasSync = true
+	var cleared bool
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if server == "srv_primary" && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SET_SYNC && !call.GetSynchronous() {
+			cleared = true
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	f.AdoptAgentHello(ctx, "srv_primary", []*agentv1.DatabaseFailoverAgentState{{
+		DatabaseId:           "svc_database",
+		HighestGeneration:    1,
+		LeaseArmed:           false,
+		LiveSyncStandbyNames: rep.GetSlot(),
+	}})
+	f.stepFailoverCoordinator(ctx)
+	if !cleared {
+		t.Fatal("T2/S7: expected upgraded primary agent Hello to trigger automatic SET_SYNC(false)")
+	}
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, ok := findOpenAlert(open, "failover-sync-stalled:svc_database"); ok {
+		t.Fatalf("T2/S7: expected stall alert resolved after automatic leftover sync clear, got %+v", open)
+	}
+}
+
+// TestT4ApplyTimeSyncStallRefusals verifies T4: apply-time preflight in the
+// real revision.Engine refuses generic database.user edits, link-created app
+// users, database.logical edits, and secret-driven password changes (for both
+// database.user and PostgreSQL primary service) with fact/consequence/fix while
+// a sync stall is open, while still allowing Resume writes without standby.
+func TestT4ApplyTimeSyncStallRefusals(t *testing.T) {
+	ctx := t.Context()
+	f, _, _ := s2SyncArmedFixture(t)
+	eng := wireRealRevisionEngine(t, f)
+	f.save(t, "volume", replicaEnv, "data", "vol_primary", &spec.Volume{}, "srv_primary")
+	f.save(t, string(variable.SecretKind), replicaEnv, "DB_ROOT_PW", "sec_root", &spec.Secret{Value: "old-root-password"}, "")
+	f.save(t, string(variable.SecretKind), replicaEnv, "APP_DB_PW", "sec_app", &spec.Secret{Value: "old-app-password"}, "")
+
+	svc := fixturePrimary()
+	svc.Secrets = map[string]string{"POSTGRES_PASSWORD": "DB_ROOT_PW"}
+	svc.Revisions = map[string]int64{"POSTGRES_PASSWORD": 1}
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45, MaxLagSeconds: 30,
+	}
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary",
+		store.Use{As: "POSTGRES_PASSWORD", Kind: string(variable.SecretKind), Name: "DB_ROOT_PW", Revision: 1},
+	)
+	f.save(t, string(database.UserKind), replicaEnv, "app", "dbu_app", &spec.DatabaseUser{
+		Service: "db", Password: "APP_DB_PW", Revisions: map[string]int64{"password": 1},
+	}, "srv_primary",
+		store.Use{As: "password", Kind: string(variable.SecretKind), Name: "APP_DB_PW", Revision: 1},
+	)
+
+	// 1. Plan a generic database.user creation BEFORE the stall starts.
+	f.save(t, string(variable.SecretKind), replicaEnv, "LINK_APP_PW", "sec_link", &spec.Secret{Value: "link-pw"}, "")
+	prePlannedUser, err := eng.Propose(ctx, revision.Proposal{
+		Summary: "Add linked app user", Actor: "usr_test",
+		Edits: []revision.Edit{{
+			Ref: resource.Ref{Kind: database.UserKind, Scope: replicaEnv, Name: "web"},
+			Spec: &spec.DatabaseUser{
+				Service: "db", Password: "LINK_APP_PW",
+			},
+			Servers: []string{"srv_primary"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("propose database.user before stall: %v", err)
+	}
+
+	// Open a sync stall on svc_database.
+	f.setFailoverPause("svc_database", "failover_sync_stalled", "db-2 disconnected", "", "srv_standby", "db-2")
+
+	wantSubstr := "Writes on db are waiting on db-2, so this change can't be applied. Resume writes without standby, or bring db-2 back."
+
+	// Applying the pre-planned database.user edit during the stall must be refused.
+	if err := eng.Apply(ctx, prePlannedUser.Change); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("T4: apply pre-planned database.user during stall = %v, want %q", err, wantSubstr)
+	}
+	_ = eng.Discard(ctx, prePlannedUser.Change, revision.By{Actor: "usr_test"})
+
+	// 2. database.logical edit applied during stall must be refused.
+	logicalPlan, err := eng.Propose(ctx, revision.Proposal{
+		Summary: "Add logical DB", Actor: "usr_test",
+		Edits: []revision.Edit{{
+			Ref:     resource.Ref{Kind: database.LogicalKind, Scope: replicaEnv, Name: "reporting"},
+			Spec:    &spec.LogicalDatabase{Service: "db"},
+			Servers: []string{"srv_primary"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("propose database.logical: %v", err)
+	}
+	if err := eng.Apply(ctx, logicalPlan.Change); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("T4: apply database.logical during stall = %v, want %q", err, wantSubstr)
+	}
+	_ = eng.Discard(ctx, logicalPlan.Change, revision.By{Actor: "usr_test"})
+
+	// 3. Password change via database.user secret during stall must be refused at apply time.
+	userSecretPlan, err := eng.Propose(ctx, revision.Proposal{
+		Summary: "Rotate app DB password", Actor: "usr_test",
+		Edits: []revision.Edit{{
+			Ref:  resource.Ref{Kind: variable.SecretKind, Scope: replicaEnv, Name: "APP_DB_PW"},
+			Spec: &spec.Secret{Value: "new-app-password"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("propose user secret rotation: %v", err)
+	}
+	if err := eng.Apply(ctx, userSecretPlan.Change); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("T4: apply database.user secret rotation during stall = %v, want %q", err, wantSubstr)
+	}
+	_ = eng.Discard(ctx, userSecretPlan.Change, revision.By{Actor: "usr_test"})
+
+	// 4. First-user password change via primary service secret during stall must be refused at apply time.
+	rootSecretPlan, err := eng.Propose(ctx, revision.Proposal{
+		Summary: "Rotate root DB password", Actor: "usr_test",
+		Edits: []revision.Edit{{
+			Ref:  resource.Ref{Kind: variable.SecretKind, Scope: replicaEnv, Name: "DB_ROOT_PW"},
+			Spec: &spec.Secret{Value: "new-root-password"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("propose root secret rotation: %v", err)
+	}
+	if err := eng.Apply(ctx, rootSecretPlan.Change); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("T4: apply primary service secret rotation during stall = %v, want %q", err, wantSubstr)
+	}
+	_ = eng.Discard(ctx, rootSecretPlan.Change, revision.By{Actor: "usr_test"})
+
+	// 5. Resume writes without standby MUST still apply cleanly during the stall.
+	resumeResp, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+		Id: "svc_database", Enabled: false,
+	}))
+	if err != nil {
+		t.Fatalf("ConfigureDatabaseFailover(enabled=false) during stall: %v", err)
+	}
+	if err := eng.Apply(ctx, resumeResp.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("T4: Resume writes without standby must not be blocked by stall preflight: %v", err)
+	}
+}
+
+// TestT7TurnOffCallsSetSyncWhenLeftoverLiveSyncReported pins Turn off's own
+// leftover check in applyFailoverLease (failover.go): even when desired state
+// says Synchronous=false (for example after a control-plane restore predating
+// sync), Turn off calls OPERATION_SET_SYNC(false) before OPERATION_DISARM_LEASE
+// whenever the primary reported a live Dockwell synchronous_standby_names.
+func TestT7TurnOffCallsSetSyncWhenLeftoverLiveSyncReported(t *testing.T) {
+	ctx := t.Context()
+	f, _ := setupArmedCoordinatorFixture(t)
+	was := fixtureReplica()
+	was.AutomaticFailover = true
+	was.Synchronous = false
+	was.FailoverGeneration = 1
+	was.FailoverLeaseKey = make([]byte, 32)
+	next := proto.CloneOf(was)
+	next.AutomaticFailover = false
+	next.Synchronous = false
+	next.FailoverLeaseKey = nil
+
+	f.failover.mu.Lock()
+	f.failover.dbLocked("svc_database").lastPrimaryLiveSyncNames = was.GetSlot()
+	f.failover.mu.Unlock()
+
+	var ops []string
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		ops = append(ops, server+":"+call.GetOperation().String())
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, was, next); err != nil {
+		t.Fatalf("applyFailoverLease Turn off with leftover sync: %v", err)
+	}
+	want := []string{"srv_primary:OPERATION_SET_SYNC", "srv_primary:OPERATION_DISARM_LEASE", "srv_standby:OPERATION_DISARM_LEASE"}
+	if !slices.Equal(ops, want) {
+		t.Fatalf("T7: Turn off ops with leftover live sync = %v, want %v", ops, want)
+	}
 }
