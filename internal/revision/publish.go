@@ -68,6 +68,13 @@ type Publisher interface {
 	Apply(ctx context.Context, changeID string, route PublishRoute, step resource.ProviderStep) (said string, err error)
 }
 
+// PublishCommitter is an optional interface a Publisher may implement to update
+// operational state (such as live DNS provider move phases, ADR 0138) right
+// after a change commits its route revisions.
+type PublishCommitter interface {
+	Committed(ctx context.Context, changeID string, routes []PublishRoute)
+}
+
 // SetPublisher has the engine plan and take steps at Cloudflare. Nil, as tests that
 // publish nothing leave it, plans none, and a route that asks to publish refuses
 // its plan.
@@ -163,7 +170,11 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 func publishRouteOf(it *item, server string) PublishRoute {
 	before, _ := it.current.(*resourcev1.Route)
 	after, _ := it.spec.(*resourcev1.Route)
-	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Environment: it.ref.Scope, Before: before, After: after}
+	servers := slices.Clone(it.servers)
+	if len(servers) == 0 {
+		servers = slices.Clone(it.placed)
+	}
+	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Servers: servers, Environment: it.ref.Scope, Before: before, After: after}
 }
 
 // providerWords says what a provider step does, as a step's message.

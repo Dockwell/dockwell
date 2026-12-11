@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -67,14 +68,25 @@ type Publisher struct {
 	// LockWait is how long a step waits for another writer of a tunnel; zero waits
 	// a minute.
 	LockWait time.Duration
+	// Delegation reads public NS delegation and authoritative DNS answers
+	// (ADR 0138). Nil disables delegation auto-picking and move verification.
+	Delegation dnsproviders.DelegationReader
+	// Serving reports whether an ingress server is currently healthy for domain
+	// on family (4 or 6), as tracked by the fleet record keeper (ADR 0138).
+	Serving func(server, domain string, family int) (healthy, known bool)
 
 	// cache keeps what a live check reads that changes slowly.
 	cache cache
 	// drifting is the drift read under way, which another joins (#820).
 	drifting drifting
+	moveMu   sync.Mutex
+	moveWake chan struct{}
 }
 
-var _ revision.Publisher = (*Publisher)(nil)
+var (
+	_ revision.Publisher        = (*Publisher)(nil)
+	_ revision.PublishCommitter = (*Publisher)(nil)
+)
 
 func (p *Publisher) now() time.Time {
 	if p.Now != nil {
@@ -379,14 +391,51 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	}
 	var steps []resource.Step
 	keep := map[string]bool{} // written records this plan keeps, by ID
-	if pub := r.After.GetPublish(); pub != nil && pub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
-		pre, kept, _, err := p.planWrites(ctx, r, pub, written, rules, inChange, serving)
+	beforePub := r.Before.GetPublish()
+	afterPub := r.After.GetPublish()
+	finishingMove := beforePub.GetMove() != nil && afterPub != nil && afterPub.GetMove() == nil && afterPub.GetProvider() == beforePub.GetMove().GetProvider()
+	cancellingMove := beforePub.GetMove() != nil && afterPub != nil && afterPub.GetMove() == nil && afterPub.GetProvider() == beforePub.GetProvider()
+	var srcTarget, dstTarget *target
+	if afterPub != nil && afterPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
+		var pre []resource.Step
+		var kept map[string]bool
+		var err error
+		pre, kept, srcTarget, err = p.planWrites(ctx, r, afterPub, written, rules, inChange, serving, nil)
 		if err != nil {
 			return nil, err
 		}
 		steps = append(steps, pre...)
 		for id := range kept {
 			keep[id] = true
+		}
+		if mv := afterPub.GetMove(); mv != nil {
+			// Dual-provider live move (ADR 0138): also plan matching fleet
+			// records at the destination provider, writing live immediately for
+			// servers whose source receipt is already live.
+			liveSource := map[string]bool{}
+			for i := range written {
+				w := &written[i]
+				if w.State == store.CloudflarePublished && srcTarget != nil && sameRecordScope(*w, srcTarget) {
+					if w.ServerID != "" {
+						liveSource[w.ServerID+"|"+w.Type] = true
+					}
+					liveSource["addr:"+w.Content+"|"+w.Type] = true
+				}
+			}
+			dstPub := &resourcev1.RoutePublish{
+				Provider:  mv.GetProvider(),
+				Way:       mv.GetWay(),
+				TakesOver: mv.GetTakesOver(),
+			}
+			dstSteps, dstKept, dt, err := p.planWrites(ctx, r, dstPub, written, rules, inChange, serving, liveSource)
+			if err != nil {
+				return nil, err
+			}
+			dstTarget = dt
+			steps = append(steps, dstSteps...)
+			for id := range dstKept {
+				keep[id] = true
+			}
 		}
 	}
 	// A record made by hand stays replaced only while the route's publish consents to
@@ -398,7 +447,11 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		if !keep[w.ID] || w.Replaced == "" || json.Unmarshal([]byte(w.Replaced), &old) != nil || old.ID == "" {
 			continue
 		}
-		if !slices.ContainsFunc(r.After.GetPublish().GetTakesOver(), func(t *resourcev1.TakeOver) bool { return t.GetRecordId() == old.ID }) {
+		takesOver := afterPub.GetTakesOver()
+		if dstTarget != nil && sameRecordScope(*w, dstTarget) {
+			takesOver = afterPub.GetMove().GetTakesOver()
+		}
+		if !slices.ContainsFunc(takesOver, func(t *resourcev1.TakeOver) bool { return t.GetRecordId() == old.ID }) {
 			delete(keep, w.ID)
 		}
 	}
@@ -415,6 +468,21 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	for i := range steps {
 		if ps := steps[i].Provider; ps != nil && ps.Record != nil {
 			published[recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}] = true
+		}
+	}
+	// If finishing a move without release_previous, verify the old provider is
+	// reachable before proposing delete steps so the operator gets a crisp fix
+	// pointing at Finish and release old records instead of a mid-apply failure.
+	if finishingMove && !afterPub.GetReleasePrevious() {
+		oldProv := beforePub.GetProvider()
+		hasLiveOld := slices.ContainsFunc(written, func(w store.CloudflareRecord) bool {
+			return !keep[w.ID] && w.Provider == oldProv && w.State != store.CloudflareWithdrawn && w.TakenOnAt == nil
+		})
+		if hasLiveOld {
+			if _, err := p.target(ctx, oldProv, strings.ToLower(r.After.GetDomain())); err != nil {
+				return nil, fmt.Errorf("can't reach %s to remove old DNS records for %s (%w). Fix %s's token under Integrations, or finish the move and release old records instead",
+					oldProv, r.After.GetDomain(), err, oldProv)
+			}
 		}
 	}
 	// What Dockwell wrote that this route doesn't publish any more comes off, after
@@ -447,6 +515,16 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			}))
 			continue
 		}
+		// Finishing a verified move with release_previous: release old-provider
+		// receipts without calling the unreachable old provider (requires admin
+		// passkey, ADR 0138).
+		if finishingMove && afterPub.GetReleasePrevious() && w.Provider == beforePub.GetProvider() {
+			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
+				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
+				Mode: moveFinishRelease, Routing: "Dockwell lets go of the old record without contacting " + dnsprovider.DisplayName(wKind),
+			}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: w.Name, Detail: words}))
+			continue
+		}
 		// A name the route still serves keeps its record, let go as it is, unless this
 		// undoes the change that wrote it; one taken on is let go by that undo too, as
 		// it was there before (the review's H2).
@@ -463,14 +541,26 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			letGo = hand
 		}
 		if letGo {
+			mode := letGoRule
+			if finishingMove && w.Provider == beforePub.GetProvider() {
+				mode = moveFinishRelease
+			}
 			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
 				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
-				Mode: letGoRule, Routing: "Dockwell lets go of it, and it stays as it is",
+				Mode: mode, Routing: "Dockwell lets go of it, and it stays as it is",
 			}))
 			continue
 		}
+		delMode := ""
+		switch {
+		case cancellingMove && w.Provider == beforePub.GetMove().GetProvider():
+			delMode = moveCancelDelete
+		case finishingMove && w.Provider == beforePub.GetProvider():
+			delMode = moveFinishDelete
+		}
 		steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
 			Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
+			Mode: delMode,
 		}))
 		if w.Replaced != "" && !published[recordScope{w.Provider, w.ZoneID, strings.ToLower(w.Name)}] {
 			var old dnsproviders.Record
@@ -506,11 +596,12 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 }
 
 // checkScopeRule enforces the unified DNS scope rule across every route in a
-// change before destination write planning runs (E2, E3, E5, #1156):
-// a plan may not give a domain a different (providerKind, zoneID) scope while
-// any receipt for that domain exists in another scope (in any state: published,
-// unreadable, changed, gone, withdrawn, withdrawing, or held), nor split one
-// domain across two scopes in the same change.
+// change before destination write planning runs (E2, E3, E5, #1156, ADR 0138):
+// a plan may not directly overwrite a domain's (providerKind, zoneID) scope
+// while receipts exist in another scope, nor split one domain across two
+// unrelated scopes in the same change. Live fleet domain moves use staged
+// dual-publishing through RoutePublish.move, verified against public NS
+// delegation and destination authoritative nameservers before Cancel or Finish.
 func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.PublishRoute, receiptsByName map[string][]store.CloudflareRecord, serving map[string]*resourcev1.DnsProvider) error {
 	type plannedScope struct {
 		provider string
@@ -522,11 +613,122 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 	for i := range routes {
 		r := routes[i]
 		pub := r.After.GetPublish()
+		beforePub := r.Before.GetPublish()
 		if pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
 			continue
 		}
 		name := strings.ToLower(r.After.GetDomain())
 		existing := receiptsByName[name]
+		project := r.Project
+		resolveProject := func() error {
+			if project != "" {
+				return nil
+			}
+			var err error
+			project, err = p.ProjectOf(ctx, r.Environment)
+			return err
+		}
+
+		// Case 1: Active or starting staged move (RoutePublish.move set, ADR 0138).
+		if mv := pub.GetMove(); mv != nil {
+			if r.After.GetFleet() == nil {
+				return errors.New("moving a live domain between DNS providers is only supported for fleet domains served from every server")
+			}
+			if err := resolveProject(); err != nil {
+				return err
+			}
+			if err := p.checkNoActiveCloudEntry(ctx, name); err != nil {
+				return err
+			}
+			srcTarget, err := p.resolveProviderTarget(ctx, project, name, pub.GetProvider(), serving)
+			if err != nil {
+				return err
+			}
+			dstTarget, err := p.resolveProviderTarget(ctx, project, name, mv.GetProvider(), serving)
+			if err != nil {
+				return err
+			}
+			if err := validateMoveDestination(r.After.GetDomain(), srcTarget, dstTarget, mv.GetWay()); err != nil {
+				return err
+			}
+			if beforePub.GetMove() == nil {
+				// Starting a move: existing receipts must live in srcTarget alone
+				// (refuses e.g. undoing a Finish revision where receipts already
+				// live in the destination).
+				for j := range existing {
+					w := existing[j]
+					if !sameRecordScope(w, srcTarget) {
+						return providerMoveRefusal(r.After.GetDomain(), w.Provider, recordKindOf(w), srcTarget.provider, srcTarget.providerKind, true)
+					}
+				}
+			} else {
+				// Editing a fleet route while a move is already in progress: keep
+				// the same source and destination scopes and reject any third scope.
+				if beforePub.GetProvider() != pub.GetProvider() || beforePub.GetMove().GetProvider() != mv.GetProvider() {
+					return fmt.Errorf("%s already has a DNS provider move in progress from %s to %s. Finish or cancel that move before choosing another provider",
+						r.After.GetDomain(), beforePub.GetProvider(), beforePub.GetMove().GetProvider())
+				}
+				for j := range existing {
+					w := existing[j]
+					if !sameRecordScope(w, srcTarget) && !sameRecordScope(w, dstTarget) {
+						return providerMoveRefusal(r.After.GetDomain(), w.Provider, recordKindOf(w), dstTarget.provider, dstTarget.providerKind, true)
+					}
+				}
+			}
+			continue
+		}
+
+		// Case 2: Ending an active move (Cancel or Finish, ADR 0138).
+		if beforeMove := beforePub.GetMove(); beforeMove != nil {
+			if err := resolveProject(); err != nil {
+				return err
+			}
+			afterTarget, err := p.resolveProviderTarget(ctx, project, name, pub.GetProvider(), serving)
+			if err != nil {
+				return err
+			}
+			switch pub.GetProvider() {
+			case beforePub.GetProvider():
+				// Cancel move: ensure live public delegation has not moved to
+				// the destination before deleting destination records.
+				dstTarget, derr := p.resolveProviderTarget(ctx, project, name, beforeMove.GetProvider(), serving)
+				if derr == nil {
+					for j := range existing {
+						w := existing[j]
+						if !sameRecordScope(w, afterTarget) && !sameRecordScope(w, dstTarget) {
+							return providerMoveRefusal(r.After.GetDomain(), w.Provider, recordKindOf(w), afterTarget.provider, afterTarget.providerKind, r.After.GetFleet() != nil)
+						}
+					}
+					expectedNS := dnsproviders.NormalizeNameservers(dstTarget.zone.Nameservers)
+					if err := p.checkCancelSafe(ctx, r.After.GetDomain(), dstTarget.zone.Name, afterTarget.displayName, dstTarget.displayName, expectedNS); err != nil {
+						return err
+					}
+				}
+			case beforeMove.GetProvider():
+				// Finish move: every existing receipt must belong to the
+				// destination or old source provider, and live delegation +
+				// authoritative nameservers must verify right now.
+				oldProv := beforePub.GetProvider()
+				for j := range existing {
+					w := existing[j]
+					if !sameRecordScope(w, afterTarget) && w.Provider != oldProv {
+						return providerMoveRefusal(r.After.GetDomain(), w.Provider, recordKindOf(w), afterTarget.provider, afterTarget.providerKind, r.After.GetFleet() != nil)
+					}
+				}
+				servers := slices.Clone(r.Servers)
+				if len(servers) == 0 && r.Server != "" {
+					servers = []string{r.Server}
+				}
+				if err := p.verifyMoveReady(ctx, r.After.GetDomain(), servers, oldProv, afterTarget.provider, pub.GetWay(), existing, serving); err != nil {
+					return err
+				}
+			default:
+				return providerMoveRefusal(r.After.GetDomain(), beforePub.GetProvider(), p.providerKindOf(ctx, beforePub.GetProvider()), afterTarget.provider, afterTarget.providerKind, r.After.GetFleet() != nil)
+			}
+			continue
+		}
+
+		// Case 3: Ordinary non-move route edit (ADR 0136 unified scope rule).
 		prev, hasPrev := planned[name]
 		if len(existing) == 0 && !hasPrev {
 			// Remember this route's provider without making any network call
@@ -544,12 +746,8 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 			}
 			continue
 		}
-		project := r.Project
-		if project == "" {
-			var err error
-			if project, err = p.ProjectOf(ctx, r.Environment); err != nil {
-				return err
-			}
+		if err := resolveProject(); err != nil {
+			return err
 		}
 		provider := pub.GetProvider()
 		saved, err := p.Providers.Named(ctx, provider)
@@ -564,16 +762,17 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 			return outsideProject(provider, name)
 		}
 		destKind := spec.GetProvider()
+		isFleet := r.After.GetFleet() != nil && r.Before.GetFleet() != nil
 		// Refuse cross-kind moves before destination zone or write-mode checks (E5).
 		for j := range existing {
 			w := existing[j]
 			wKind := recordKindOf(w)
 			if wKind != destKind {
-				return providerMoveRefusal(r.After.GetDomain(), w.Provider, wKind, provider, destKind)
+				return providerMoveRefusal(r.After.GetDomain(), w.Provider, wKind, provider, destKind, isFleet)
 			}
 		}
 		if hasPrev && prev.kind != destKind {
-			return providerMoveRefusal(r.After.GetDomain(), prev.provider, prev.kind, provider, destKind)
+			return providerMoveRefusal(r.After.GetDomain(), prev.provider, prev.kind, provider, destKind, isFleet)
 		}
 		if len(existing) == 0 && hasPrev && prev.provider == provider {
 			continue
@@ -586,7 +785,7 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 		for j := range existing {
 			w := existing[j]
 			if !sameRecordScope(w, t) {
-				return providerMoveRefusal(r.After.GetDomain(), w.Provider, recordKindOf(w), t.provider, t.providerKind)
+				return providerMoveRefusal(r.After.GetDomain(), w.Provider, recordKindOf(w), t.provider, t.providerKind, isFleet)
 			}
 		}
 		if hasPrev && prev.provider != t.provider {
@@ -596,7 +795,7 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 				}
 			}
 			if prev.zoneID != "" && t.zone.ID != "" && prev.zoneID != t.zone.ID {
-				return providerMoveRefusal(r.After.GetDomain(), prev.provider, prev.kind, t.provider, t.providerKind)
+				return providerMoveRefusal(r.After.GetDomain(), prev.provider, prev.kind, t.provider, t.providerKind, isFleet)
 			}
 		}
 		planned[name] = plannedScope{provider: t.provider, kind: t.providerKind, zoneID: t.zone.ID, saved: saved}
@@ -604,7 +803,7 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 	return nil
 }
 
-func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind string) error {
+func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind string, isFleet bool) error {
 	fromName := dnsprovider.DisplayName(fromKind)
 	toName := dnsprovider.DisplayName(toKind)
 	if fromName == toName {
@@ -627,16 +826,23 @@ func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind stri
 			}
 		}
 	}
+	msg := fmt.Sprintf(
+		"%s already has DNS records at %s. Moving them to %s directly could leave the name with no answer, so Dockwell doesn't move single-server domains between DNS providers yet. Serve %s from every server first to move its DNS provider following public delegation",
+		domain, fromName, toName, domain,
+	)
+	if isFleet {
+		msg = fmt.Sprintf(
+			"%s already has DNS records at %s. Open Traffic path to move it to %s following public DNS delegation instead of replacing its provider directly",
+			domain, fromName, toName,
+		)
+	}
 	return &revision.LiveProviderMoveError{
 		Domain:       domain,
 		FromProvider: fromProvider,
 		FromKind:     fromKind,
 		ToProvider:   toProvider,
 		ToKind:       toKind,
-		Message: fmt.Sprintf(
-			"%s already has DNS records at %s. Moving them to %s could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet",
-			domain, fromName, toName,
-		),
+		Message:      msg,
 	}
 }
 
@@ -645,7 +851,10 @@ func outsideProject(provider, name string) error {
 }
 
 // planWrites plans what a route publishes: its records, and its tunnel's rule.
-func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub *resourcev1.RoutePublish, written []store.CloudflareRecord, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, map[string]bool, *target, error) {
+// When liveSource is non-nil, pub is the destination of a live DNS provider move
+// (ADR 0138) and servers already live at the source write immediately at the
+// destination instead of waiting held.
+func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub *resourcev1.RoutePublish, written []store.CloudflareRecord, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider, liveSource map[string]bool) ([]resource.Step, map[string]bool, *target, error) {
 	name := strings.ToLower(r.After.GetDomain())
 	project := r.Project
 	if project == "" {
@@ -689,7 +898,7 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 	if r.After.GetFleet() != nil {
 		switch way {
 		case resourcev1.RouteWay_ROUTE_WAY_PROXY, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS:
-			steps, keep, err := p.planFleetWrites(ctx, r, pub, t, written, name, way)
+			steps, keep, err := p.planFleetWrites(ctx, r, pub, t, written, name, way, liveSource)
 			return steps, keep, t, err
 		case resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL, resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL:
 			return nil, nil, nil, fmt.Errorf("%s is served from every server, and a tunnel reaches one of them. Publish it through Cloudflare's proxy or the servers' own HTTPS, or serve it from one server", name)
@@ -830,7 +1039,7 @@ const FleetTTL = 60
 // there of Dockwell's already stays, a record of a server taken out while it's
 // unhealthy is fleet ingress's to put back, and one of a server the route leaves
 // comes off as planRoute takes off what isn't kept.
-func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute, pub *resourcev1.RoutePublish, t *target, written []store.CloudflareRecord, name string, way resourcev1.RouteWay) ([]resource.Step, map[string]bool, error) {
+func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute, pub *resourcev1.RoutePublish, t *target, written []store.CloudflareRecord, name string, way resourcev1.RouteWay, liveSource map[string]bool) ([]resource.Step, map[string]bool, error) {
 	comment := p.Comment(r.ID)
 	servers := slices.Clone(r.Servers)
 	if len(servers) == 0 && r.Server != "" {
@@ -937,9 +1146,21 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			continue
 		}
 		// A server's record is written once it serves the domain, with its
-		// certificate, which the record keeper checks (ADR 0120).
+		// certificate, which the record keeper checks (ADR 0120). During a live
+		// DNS provider move (ADR 0138), servers already live at the current
+		// provider write immediately at the destination so both providers match
+		// as soon as Start applies.
 		base.Action = resource.ProviderCreateRecord
-		base.To += ", once " + cmp.Or(nameOf[server], server) + " serves " + name
+		if liveSource != nil {
+			if liveSource[server+"|"+d.Type] || liveSource["addr:"+d.Content+"|"+d.Type] {
+				base.Mode = moveWriteLive
+			} else {
+				base.Mode = moveWriteHeld
+				base.To += ", once " + cmp.Or(nameOf[server], server) + " serves " + name
+			}
+		} else {
+			base.To += ", once " + cmp.Or(nameOf[server], server) + " serves " + name
+		}
 		steps = append(steps, step(r, resource.ActionCreate, base))
 	}
 	if len(blocking) > 0 {

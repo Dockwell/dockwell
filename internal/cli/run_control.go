@@ -591,11 +591,12 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		Releases:       releasesURL(stdio),
 		CatalogSources: filepath.Join(dir.Control(), "catalog-sources"),
 		// A test asks no host it doesn't run, so a source moves only when asked.
-		CatalogFollow: !isSet(stdio.Getenv(envTest)),
-		DNSAPI:        dnsAPI(stdio.Getenv, logger),
-		HetznerDNSAPI: hetznerDNSAPI(stdio.Getenv, logger),
-		GitHub:        gitHub(stdio.Getenv, logger),
-		GitLab:        gitLab(stdio.Getenv, logger),
+		CatalogFollow:    !isSet(stdio.Getenv(envTest)),
+		DNSAPI:           dnsAPI(stdio.Getenv, logger),
+		HetznerDNSAPI:    hetznerDNSAPI(stdio.Getenv, logger),
+		DelegationReader: delegationReader(stdio.Getenv, logger),
+		GitHub:           gitHub(stdio.Getenv, logger),
+		GitLab:           gitLab(stdio.Getenv, logger),
 		// Certificates by DNS come from the panel's CA, and a test with none of its
 		// own gets none (ADR 0088).
 		CertificateCA:          f.acmeDirector,
@@ -1354,6 +1355,26 @@ func hetznerDNSAPI(getenv func(string) string, logger *slog.Logger) func(token s
 		}
 		return &dnsproviders.Hetzner{Token: token, Base: base, Client: &http.Client{Timeout: 15 * time.Second}}
 	}
+}
+
+// envTestDelegation names, in a test, a loopback HTTP stand-in for public NS
+// delegation and direct authoritative DNS lookups (ADR 0138).
+const envTestDelegation = "DOCKWELL_TEST_DELEGATION"
+
+// delegationReader returns how the control plane reads public NS delegation and
+// authoritative answers: independent public resolvers in production, or under
+// DOCKWELL_TEST=1 only the loopback stand-in named by DOCKWELL_TEST_DELEGATION
+// (and unavailable when unset, touching no external network).
+func delegationReader(getenv func(string) string, logger *slog.Logger) dnsproviders.DelegationReader {
+	if !isSet(getenv(envTest)) {
+		return &dnsproviders.PublicDelegationReader{}
+	}
+	base := getenv(envTestDelegation)
+	if base == "" {
+		return dnsproviders.OffDelegationReader{}
+	}
+	logger.Info("this is a test, so the control plane reads DNS delegation through the stand-in that "+envTestDelegation+" names, and queries no public resolvers", "stand_in", base)
+	return &dnsproviders.HTTPDelegationReader{Base: base, Client: &http.Client{Timeout: 5 * time.Second}}
 }
 
 // envTestGitHub names, in a test, a stand-in for GitHub, its API and its pages at

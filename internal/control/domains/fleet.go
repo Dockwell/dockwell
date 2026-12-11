@@ -132,6 +132,11 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	summary := strings.TrimSpace(m.GetSummary())
 	if !m.GetFleet() {
 		for iBr := range b.routes {
+			if mv := b.routes[iBr].spec.GetPublish().GetMove(); mv != nil {
+				return nil, authapi.Invalid(fmt.Errorf("finish or cancel the active DNS provider move for %s to %s before serving it from one server", domain, mv.GetProvider()))
+			}
+		}
+		for iBr := range b.routes {
 			br := &b.routes[iBr]
 			next := proto.CloneOf(br.spec)
 			next.Fleet = nil
@@ -599,6 +604,8 @@ func (h *Handler) buildTrafficPath(
 	mesh map[string]bool,
 	raw map[string]*rawFleetStatus,
 	mayOpenNetworks bool,
+	refreshMove bool,
+	forceMoveCheck bool,
 ) (*dockwellv1.TrafficPath, error) {
 	path := &dockwellv1.TrafficPath{
 		Domain:        plan.domain,
@@ -660,7 +667,29 @@ func (h *Handler) buildTrafficPath(
 		})
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
-	path.Entry = h.trafficEntryFromRecords(plan, servers, h.providerKinds(ctx))
+	kinds := h.providerKinds(ctx)
+	var moveView *publish.MoveView
+	if h.Cloudflare != nil {
+		if mv, err := h.Cloudflare.MoveStatus(ctx, plan.domain, refreshMove, forceMoveCheck); err == nil && mv != nil {
+			moveView = mv
+		}
+	}
+	if moveView != nil {
+		var fromRecs, toRecs []store.CloudflareRecord
+		for i := range plan.cfRecords {
+			row := plan.cfRecords[i]
+			if row.Provider == moveView.Move.ToProvider {
+				toRecs = append(toRecs, row)
+			} else {
+				fromRecs = append(fromRecs, row)
+			}
+		}
+		path.Entry = h.trafficEntryForProvider(plan, fromRecs, moveView.Move.FromProvider, moveView.Move.FromProviderKind, moveView.Move.FromZone, false, servers, kinds, true)
+		destEntry := h.trafficEntryForProvider(plan, toRecs, moveView.Move.ToProvider, moveView.Move.ToProviderKind, moveView.Move.ToZone, resourcev1.RouteWay(moveView.Move.ToWay) == resourcev1.RouteWay_ROUTE_WAY_PROXY, servers, kinds, true)
+		path.DnsMove = trafficDNSMoveProto(moveView, destEntry)
+	} else {
+		path.Entry = h.trafficEntryFromRecords(plan, servers, kinds)
+	}
 	if h.CloudTrafficEntry != nil {
 		entry, err := h.CloudTrafficEntry(ctx, plan.domain)
 		if err != nil {
@@ -739,7 +768,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		}
 	}
 	raw := h.fetchRawStatuses(ctx, reporters)
-	path, err := h.buildTrafficPath(ctx, plan, servers, h.Fleet.MeshRunning(), raw, callerIsInstallAdmin(ctx))
+	path, err := h.buildTrafficPath(ctx, plan, servers, h.Fleet.MeshRunning(), raw, callerIsInstallAdmin(ctx), true, req.Msg.GetCheckDnsMove())
 	if err != nil {
 		return nil, err
 	}
@@ -883,7 +912,7 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 	mayOpenNetworks := callerIsInstallAdmin(ctx)
 	res := &dockwellv1.ListTrafficPathsResponse{Paths: make([]*dockwellv1.TrafficPath, 0, len(plans))}
 	for _, plan := range plans {
-		path, err := h.buildTrafficPath(ctx, plan, servers, mesh, raw, mayOpenNetworks)
+		path, err := h.buildTrafficPath(ctx, plan, servers, mesh, raw, mayOpenNetworks, false, false)
 		if err != nil {
 			return nil, err
 		}
@@ -1132,9 +1161,78 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 	return entry
 }
 
+func (h *Handler) trafficEntryForProvider(
+	plan *trafficDomainPlan,
+	records []store.CloudflareRecord,
+	provider, providerKind, zone string,
+	proxied bool,
+	servers map[string]*dockwellv1.Server,
+	providerKinds map[string]string,
+	keepProviderWhenEmpty bool,
+) *dockwellv1.TrafficEntry {
+	entry := &dockwellv1.TrafficEntry{
+		Provider:     provider,
+		ProviderKind: providerKind,
+		Zone:         zone,
+		Proxied:      proxied,
+	}
+	byAddress := map[netip.Addr]string{}
+	for _, s := range plan.entries {
+		for _, a := range publicOf(servers[s]) {
+			byAddress[a] = s
+		}
+	}
+	for iBr := range plan.routes {
+		br := &plan.routes[iBr]
+		if br.spec.GetPublish().GetProvider() == provider && br.spec.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY {
+			entry.Proxied = true
+		}
+	}
+	for iRow := range records {
+		row := &records[iRow]
+		if row.Type != "A" && row.Type != "AAAA" {
+			continue
+		}
+		if row.Zone != "" {
+			entry.Zone = row.Zone
+		}
+		entry.Ttl = uint32(max(row.TTL, 0)) //nolint:gosec // a TTL
+		if entry.ProviderKind == "" {
+			if row.ProviderKind != "" {
+				entry.ProviderKind = row.ProviderKind
+			} else if strings.HasPrefix(row.ID, "hz:") {
+				entry.ProviderKind = dnsprovider.Hetzner
+			}
+		}
+		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
+		if rec.Withdrawn && row.CheckedAt != nil {
+			rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
+		}
+		if a, err := netip.ParseAddr(row.Content); err == nil {
+			if s, ok := byAddress[a.Unmap()]; ok {
+				rec.ServerId, rec.ServerName = s, servers[s].GetName()
+			}
+		}
+		entry.Records = append(entry.Records, rec)
+	}
+	if entry.Ttl == 0 && len(entry.Records) > 0 {
+		entry.Ttl = publish.FleetTTL
+	}
+	if entry.ProviderKind == "" && entry.Provider != "" {
+		entry.ProviderKind = providerKinds[entry.Provider]
+	}
+	if len(entry.Records) == 0 && !keepProviderWhenEmpty {
+		entry.Provider = ""
+		entry.ProviderKind = ""
+	}
+	entry.Ipv6Unchecked = h.Fleet.IPv6Unchecked() && slices.ContainsFunc(entry.GetRecords(), func(r *dockwellv1.TrafficRecord) bool { return r.GetType() == "AAAA" })
+	return entry
+}
+
 // resolveFleetProvider picks the single eligible connected DNS provider holding
-// the most-specific covering zone for domain in projectID, or returns tied
-// provider names when two or more providers tie for that zone (M2).
+// the most-specific covering zone for domain in projectID, using public NS
+// delegation to break ties when delegation tells (ADR 0138), or returns tied
+// provider names when delegation can't tell (M2).
 func (h *Handler) resolveFleetProvider(ctx context.Context, projectID, domain string) (picked string, tied []string, err error) {
 	all, err := h.DNS.All(ctx)
 	if err != nil {
@@ -1164,6 +1262,11 @@ func (h *Handler) resolveFleetProvider(ctx context.Context, projectID, domain st
 		return best[0], nil, nil
 	}
 	if len(best) > 1 {
+		if h.Cloudflare != nil {
+			if delegated, ok := h.Cloudflare.ResolveProviderByDelegation(ctx, projectID, domain, true); ok && slices.Contains(best, delegated) {
+				return delegated, nil, nil
+			}
+		}
 		return "", best, nil
 	}
 	return "", nil, nil
