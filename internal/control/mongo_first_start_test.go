@@ -3,22 +3,23 @@
 package control
 
 import (
-	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-// When a MongoDB service's first start exits with code 48 on an agent, the
-// agent starts it again, the change succeeds, and the retry is recorded as an
-// event in the app's history in plain words (#1161).
+// When a MongoDB service's first start exits with code 48 on an agent after
+// finishing initialization, the agent starts it again, the change succeeds,
+// the retry is persisted on both the change step (visible on app Deployments)
+// and the app's Activity history inside the revision transaction (#1161).
 func TestMongoDBFirstStartExit48RecordsEventInAppHistory(t *testing.T) {
 	t.Parallel()
 	f := startFull(t, store.SQLite, nil)
@@ -27,9 +28,15 @@ func TestMongoDBFirstStartExit48RecordsEventInAppHistory(t *testing.T) {
 	e.Registry["mongo:8.0"] = dockertest.Image{
 		Config:    docker.Config{Entrypoint: []string{"docker-entrypoint.sh"}, Cmd: []string{"mongod"}},
 		ExitCodes: []int{48},
+		PrintsByStart: [][]string{{
+			"MongoDB init process complete; ready for start up.",
+			`{"t":{"$date":"2026-12-10T23:03:26.007+00:00"},"s":"E","c":"CONTROL","id":20568,"ctx":"initandlisten","msg":"Error setting up listener","attr":{"error":{"code":9001,"codeName":"SocketException","errmsg":"0.0.0.0:27017 :: caused by :: setup bind :: caused by :: Address already in use"}}}`,
+			`{"t":{"$date":"2026-12-10T23:03:26.009+00:00"},"s":"I","c":"CONTROL","id":23138,"ctx":"initandlisten","msg":"Shutting down","attr":{"exitCode":48}}`,
+		}},
 	}
 	c := changeClient(b, b.origin)
 	ev := eventClient(b, b.origin)
+	svc := dockwellv1connect.NewServiceServiceClient(b, b.origin, connect.WithProtoJSON())
 
 	planned := propose(t, c, "Run MongoDB", &dockwellv1.Edit{
 		Resource: &dockwellv1.ResourceRef{Name: "db"},
@@ -55,28 +62,58 @@ func TestMongoDBFirstStartExit48RecordsEventInAppHistory(t *testing.T) {
 		t.Fatal("applied plan has no db service ID")
 	}
 
+	// Verify the step progress on the service's Deployments history carries
+	// the structured retry record.
+	revs, err := svc.ListServiceRevisions(t.Context(), connect.NewRequest(&dockwellv1.ListServiceRevisionsRequest{Id: dbID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stepRetries []*dockwellv1.FirstStartRetry
+	for _, rev := range revs.Msg.GetRevisions() {
+		for _, step := range rev.GetChange().GetSteps() {
+			if step.GetResourceId() == dbID {
+				stepRetries = append(stepRetries, step.GetFirstStartRetries()...)
+			}
+		}
+	}
+	if len(stepRetries) != 1 || stepRetries[0].GetExitCode() != 48 || stepRetries[0].GetAttempt() != 1 {
+		t.Fatalf("service revision step first_start_retries = %+v, want one retry with exit_code=48 attempt=1", stepRetries)
+	}
+
+	// Verify Activity history has exactly one structured retry event linked to
+	// the originating change and server.
 	got, err := ev.ListEvents(t.Context(), connect.NewRequest(&dockwellv1.ListEventsRequest{ResourceId: dbID}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var found *dockwellv1.Event
+	var matches []*dockwellv1.Event
 	for _, item := range got.Msg.GetEvents() {
 		if item.GetAction() == revision.ActionFirstStartRetried {
-			found = item
-			break
+			matches = append(matches, item)
 		}
 	}
-	if found == nil {
-		t.Fatalf("app history for %s has no %s event: %v", dbID, revision.ActionFirstStartRetried, got.Msg.GetEvents())
+	if len(matches) != 1 {
+		t.Fatalf("app history for %s has %d %s events, want 1: %v", dbID, len(matches), revision.ActionFirstStartRetried, got.Msg.GetEvents())
 	}
+	found := matches[0]
 	if found.GetKind() != dockwellv1.EventKind_EVENT_KIND_CHANGE {
 		t.Errorf("event kind = %v, want CHANGE", found.GetKind())
 	}
 	if s := found.GetSubject(); s == nil || s.GetId() != dbID || s.GetName() != "db" {
 		t.Errorf("event subject = %+v, want id=%s name=db", s, dbID)
 	}
+	retry := found.GetFirstStartRetry()
+	if retry == nil {
+		t.Fatal("event missing structured first_start_retry payload")
+	}
+	if retry.GetChangeId() != applied.GetId() || retry.GetExitCode() != 48 || retry.GetAttempt() != 1 {
+		t.Errorf("event first_start_retry = %+v, want change_id=%s exit_code=48 attempt=1", retry, applied.GetId())
+	}
+	if retry.GetServerId() == "" || retry.GetServerName() == "" {
+		t.Errorf("event first_start_retry missing server identity: %+v", retry)
+	}
 
-	var detail string
+	var stored store.Event
 	if err := f.store.View(t.Context(), func(tx *store.Tx) error {
 		rows, err := tx.ListEvents(t.Context(), 50)
 		if err != nil {
@@ -84,7 +121,7 @@ func TestMongoDBFirstStartExit48RecordsEventInAppHistory(t *testing.T) {
 		}
 		for _, row := range rows {
 			if row.ID == found.GetId() {
-				detail = row.Detail
+				stored = row
 				break
 			}
 		}
@@ -92,7 +129,11 @@ func TestMongoDBFirstStartExit48RecordsEventInAppHistory(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(detail, "code 48") || !strings.Contains(detail, "started it again") {
-		t.Errorf("audit detail = %q, want plain words explaining code 48 retry", detail)
+	parsed, ok := revision.ReadFirstStartRetry(stored.Detail)
+	if !ok {
+		t.Fatalf("stored audit detail %q did not parse as structured FirstStartRetryEvent", stored.Detail)
+	}
+	if parsed.ChangeID != applied.GetId() || parsed.ExitCode != 48 || parsed.Attempt != 1 {
+		t.Errorf("parsed audit detail = %+v, want change_id=%s exit_code=48 attempt=1", parsed, applied.GetId())
 	}
 }

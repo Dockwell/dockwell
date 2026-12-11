@@ -383,17 +383,17 @@ message StepOutcome {
   // What the step waits for, once a change to the firewall has loaded and
   // waits for its confirmation. Numbered in the server overview's block.
   AccessWait waits = 44;
-  // Set when a step started a container again after a transient first-start
-  // exit, such as MongoDB's entrypoint exiting with code 48.
-  FirstStartRetry first_start_retry = 403;
+  // Set when a step recovered from a container's verified transient first-start
+  // exit (such as MongoDB's setup leaving port 27017 busy with exit code 48).
+  // Numbered in the first-start recovery block, 700 to 709.
+  FirstStartRetry first_start_retry = 700;
 }
 
-// FirstStartRetry describes one automatic restart after a container's first
-// start exited with a transient code, such as MongoDB's exit code 48.
+// FirstStartRetry describes one automatic retry after a newly created
+// container's first start exited with a verified transient startup failure.
 message FirstStartRetry {
   int32 exit_code = 1;
   int32 attempt = 2;
-  string reason = 3;
 }
 
 // AccessWait is a change to the firewall that waits for its confirmation.

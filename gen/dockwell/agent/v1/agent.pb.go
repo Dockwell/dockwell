@@ -1829,9 +1829,10 @@ type StepOutcome struct {
 	// What the step waits for, once a change to the firewall has loaded and
 	// waits for its confirmation. Numbered in the server overview's block.
 	Waits *AccessWait `protobuf:"bytes,44,opt,name=waits,proto3" json:"waits,omitempty"`
-	// Set when a step started a container again after a transient first-start
-	// exit, such as MongoDB's entrypoint exiting with code 48.
-	FirstStartRetry *FirstStartRetry `protobuf:"bytes,403,opt,name=first_start_retry,json=firstStartRetry,proto3" json:"first_start_retry,omitempty"`
+	// Set when a step recovered from a container's verified transient first-start
+	// exit (such as MongoDB's setup leaving port 27017 busy with exit code 48).
+	// Numbered in the first-start recovery block, 700 to 709.
+	FirstStartRetry *FirstStartRetry `protobuf:"bytes,700,opt,name=first_start_retry,json=firstStartRetry,proto3" json:"first_start_retry,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1950,13 +1951,12 @@ func (x *StepOutcome) GetFirstStartRetry() *FirstStartRetry {
 	return nil
 }
 
-// FirstStartRetry describes one automatic restart after a container's first
-// start exited with a transient code, such as MongoDB's exit code 48.
+// FirstStartRetry describes one automatic retry after a newly created
+// container's first start exited with a verified transient startup failure.
 type FirstStartRetry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ExitCode      int32                  `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	Attempt       int32                  `protobuf:"varint,2,opt,name=attempt,proto3" json:"attempt,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2003,13 +2003,6 @@ func (x *FirstStartRetry) GetAttempt() int32 {
 		return x.Attempt
 	}
 	return 0
-}
-
-func (x *FirstStartRetry) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
 }
 
 // AccessWait is a change to the firewall that waits for its confirmation.
@@ -29402,11 +29395,10 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x03did\x18\x06 \x01(\x0e2\x17.dockwell.v1.PlanActionR\x03did\x127\n" +
 	"\x06backup\x18\a \x01(\v2\x1f.dockwell.agent.v1.BackupResultR\x06backup\x123\n" +
 	"\x05waits\x18, \x01(\v2\x1d.dockwell.agent.v1.AccessWaitR\x05waits\x12O\n" +
-	"\x11first_start_retry\x18\x93\x03 \x01(\v2\".dockwell.agent.v1.FirstStartRetryR\x0ffirstStartRetry\"`\n" +
+	"\x11first_start_retry\x18\xbc\x05 \x01(\v2\".dockwell.agent.v1.FirstStartRetryR\x0ffirstStartRetry\"H\n" +
 	"\x0fFirstStartRetry\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x18\n" +
-	"\aattempt\x18\x02 \x01(\x05R\aattempt\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xb1\x01\n" +
+	"\aattempt\x18\x02 \x01(\x05R\aattempt\"\xb1\x01\n" +
 	"\n" +
 	"AccessWait\x126\n" +
 	"\bdeadline\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\x12\x1b\n" +

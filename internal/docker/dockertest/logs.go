@@ -44,10 +44,14 @@ func (l *containerLog) wakeLocked() {
 }
 
 func (l *containerLog) write(s docker.LogStream, lines ...string) {
+	l.writeAt(time.Now().UTC(), s, lines...)
+}
+
+func (l *containerLog) writeAt(at time.Time, s docker.LogStream, lines ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, text := range lines {
-		l.lines = append(l.lines, loggedLine{at: time.Now().UTC(), stream: s, text: text})
+		l.lines = append(l.lines, loggedLine{at: at, stream: s, text: text})
 	}
 	if len(lines) > 0 {
 		l.ended = false

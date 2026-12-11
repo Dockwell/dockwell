@@ -1509,6 +1509,24 @@ msgstr "Requested a control plane backup"
 msgid "Resolved: {title}"
 msgstr "Resolved: {title}"
 
+msgid "Restarted MongoDB after its setup left its port busy"
+msgstr "Restarted MongoDB after its setup left its port busy"
+
+msgid "Restarted MongoDB after its setup left its port busy (attempt {attempt})"
+msgstr "Restarted MongoDB after its setup left its port busy (attempt {attempt})"
+
+msgid "Restarted {app} after MongoDB's setup left its port busy"
+msgstr "Restarted {app} after MongoDB's setup left its port busy"
+
+msgid "Restarted {app} after MongoDB's setup left its port busy (attempt {attempt})"
+msgstr "Restarted {app} after MongoDB's setup left its port busy (attempt {attempt})"
+
+msgid "Restarted {app} on {server} after MongoDB's setup left its port busy"
+msgstr "Restarted {app} on {server} after MongoDB's setup left its port busy"
+
+msgid "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
+msgstr "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
+
 msgid "Retried reporting deploy status"
 msgstr "Retried reporting deploy status"
 
@@ -1668,9 +1686,6 @@ msgstr "Signed out other sessions"
 
 msgid "Something Dockwell published at {providerName} is gone"
 msgstr "Something Dockwell published at {providerName} is gone"
-
-msgid "Started MongoDB again after its first start exited with code 48"
-msgstr "Started MongoDB again after its first start exited with code 48"
 
 msgid "Started compressing {path} on {server}"
 msgstr "Started compressing {path} on {server}"
@@ -1895,9 +1910,6 @@ msgstr "{0} to restart"
 #. placeholder {0}: s.change
 msgid "{0} to update"
 msgstr "{0} to update"
-
-msgid "{app} exited with code 48 on its first start, so Dockwell started it again"
-msgstr "{app} exited with code 48 on its first start, so Dockwell started it again"
 
 msgid "{app} is now reached by its fleet addresses alone, from every server"
 msgstr "{app} is now reached by its fleet addresses alone, from every server"
@@ -4811,6 +4823,15 @@ msgstr "Opens a plan to review first"
 
 msgid "Queued"
 msgstr "Queued"
+
+#. placeholder {0}: item.attempt
+msgid "Restarted after MongoDB's setup left its port busy (attempt {0})"
+msgstr "Restarted after MongoDB's setup left its port busy (attempt {0})"
+
+#. placeholder {0}: item.serverName
+#. placeholder {1}: item.attempt
+msgid "Restarted on {0} after MongoDB's setup left its port busy (attempt {1})"
+msgstr "Restarted on {0} after MongoDB's setup left its port busy (attempt {1})"
 
 msgid "Revision"
 msgstr "Revision"

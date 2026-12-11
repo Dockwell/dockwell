@@ -314,7 +314,7 @@ func TestFleetMoveCacheResumeBeforeCutover(t *testing.T) {
 						}
 					}
 					if err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-						return writeProgress(ctx, tx, move.Change, &p)
+						return writeProgress(ctx, tx, move.Change, &p, e.now())
 					}); err != nil {
 						t.Fatal(err)
 					}

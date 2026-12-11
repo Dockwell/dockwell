@@ -852,6 +852,9 @@ func (d *Docker) startFirst(ctx context.Context, t Target, spec *resourcev1.Cont
 			return err
 		}
 		resource.Stage(ctx, resource.PhaseStarting, "Starting "+t.Service)
+		if made && dec.Restart == "" {
+			d.armFirstStart(ctx, keep.Container)
+		}
 		if err := d.Client.StartContainer(ctx, keep.ID); err != nil {
 			err = resource.FailedAt(fmt.Errorf("docker can't start %s: %w", keep.name(), hideIn(err, valuesInContainer(keep.Container))), time.Now())
 			if made && dec.Restart != "" {
@@ -1195,6 +1198,11 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 			return err
 		}
 		resource.Stage(ctx, resource.PhaseStarting, "Starting "+t.Service)
+		if keep == nil && dec.Restart == "" {
+			if created, err := d.Client.InspectContainer(ctx, id); err == nil {
+				d.armFirstStart(ctx, created)
+			}
+		}
 		if err := d.Client.StartContainer(ctx, id); err != nil {
 			return fmt.Errorf("docker can't start %s: %w", t.Name, hideIn(err, valuesInSpec(spec)))
 		}
@@ -1374,6 +1382,7 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		err = resource.FailedAt(err, time.Now())
 		d.discard(ctx, id, name)
 		d.portChecks.Delete(id)
+		d.firstStarts.Delete(id)
 		undo()
 		return err
 	}

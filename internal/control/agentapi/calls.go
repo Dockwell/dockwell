@@ -2819,7 +2819,6 @@ func firstStartRetry(r *agentv1.FirstStartRetry) *resource.FirstStartRetry {
 	return &resource.FirstStartRetry{
 		ExitCode: int(r.GetExitCode()),
 		Attempt:  int(r.GetAttempt()),
-		Reason:   r.GetReason(),
 	}
 }
 

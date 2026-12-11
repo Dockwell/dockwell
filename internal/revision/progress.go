@@ -18,6 +18,7 @@ import (
 
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -95,6 +96,9 @@ type StepProgress struct {
 	// planned, and a pull finds out as it goes. Nil until then, for a step that
 	// failed, and for one a run that stopped partway had done already.
 	Did *resource.Action `json:"did,omitempty"`
+	// FirstStartRetries records bounded automatic retries after a container's
+	// first start hit a transient startup failure (such as MongoDB exit 48).
+	FirstStartRetries []resource.FirstStartRetry `json:"first_start_retries,omitempty"`
 }
 
 // Progress is how each step of an applying change is going: the plan's
@@ -107,6 +111,11 @@ type Progress struct {
 
 func (p *Progress) clone() Progress {
 	out := Progress{Steps: slices.Clone(p.Steps), FleetCacheCutover: p.FleetCacheCutover}
+	for i := range out.Steps {
+		if len(out.Steps[i].FirstStartRetries) > 0 {
+			out.Steps[i].FirstStartRetries = slices.Clone(out.Steps[i].FirstStartRetries)
+		}
+	}
 	if p.FleetTransfers != nil {
 		out.FleetTransfers = make(map[string][]resource.BuildTransfer, len(p.FleetTransfers))
 		for id, transfers := range p.FleetTransfers {
@@ -568,6 +577,36 @@ func (e *Engine) awaits(changeID string, i int, w resource.AccessWait) {
 	e.publishLocked(changeID, Update{Index: i, Step: &step})
 }
 
+// firstStartRetry records a bounded first-start recovery attempt on a running
+// step so watchers see it immediately and the change's next revision
+// transaction persists both the step progress and its idempotent audit event.
+func (e *Engine) firstStartRetry(changeID string, index int, r resource.FirstStartRetry) {
+	if r.Attempt <= 0 {
+		return
+	}
+	e.pmu.Lock()
+	defer e.pmu.Unlock()
+	p, ok := e.live[changeID]
+	if !ok || index < 0 || index >= len(p.Steps) || p.Steps[index].State != StepRunning {
+		return
+	}
+	s := &p.Steps[index]
+	if len(s.FirstStartRetries) >= container.MongoFirstStartRetries {
+		return
+	}
+	if slices.ContainsFunc(s.FirstStartRetries, func(existing resource.FirstStartRetry) bool {
+		return existing.Attempt == r.Attempt
+	}) {
+		return
+	}
+	saved := make([]resource.FirstStartRetry, len(s.FirstStartRetries)+1)
+	copy(saved, s.FirstStartRetries)
+	saved[len(s.FirstStartRetries)] = r
+	s.FirstStartRetries = saved
+	step := *s
+	e.publishLocked(changeID, Update{Index: index, Step: &step})
+}
+
 // Awaiting is what a change waits for on a server, if it waits there for its
 // confirmation now. Only a running step waits: step clears what one waited for
 // as it moves on.
@@ -647,6 +686,9 @@ func resumed(before Progress, plan *Plan, items []item, now time.Time) Progress 
 		} else {
 			was := p.Steps[i]
 			p.Steps[i] = *st
+			if len(was.FirstStartRetries) > 0 {
+				p.Steps[i].FirstStartRetries = slices.Clone(was.FirstStartRetries)
+			}
 			// A reboot's step waiting for its server keeps when it started and what it
 			// says, so its time is the reboot's once the server is back. So does an
 			// agent's upgrade.

@@ -931,6 +931,15 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		if a.Subject != "" {
 			e.Subject = &dockwellv1.EventSubject{Id: a.Subject, Name: look.Name(a.Subject), Scope: look.Scope(a.Subject)}
 		}
+		e.FirstStartRetry = &dockwellv1.EventFirstStartRetry{
+			ServerId:   a.Target,
+			ServerName: look.Name(a.Target),
+		}
+		if d, ok := revision.ReadFirstStartRetry(a.Detail); ok {
+			e.FirstStartRetry.ChangeId = d.ChangeID
+			e.FirstStartRetry.ExitCode = int32(d.ExitCode) //nolint:gosec // process exit code
+			e.FirstStartRetry.Attempt = int32(d.Attempt)   //nolint:gosec // bounded retry attempt
+		}
 		return e
 	}
 	if cf, ok := publish.ReadEvent(a); ok {

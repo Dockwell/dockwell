@@ -54,12 +54,11 @@ type Outcome struct {
 	FirstStartRetry *FirstStartRetry
 }
 
-// FirstStartRetry describes one automatic restart after a container's first
-// start exited with a transient code, such as MongoDB's exit code 48.
+// FirstStartRetry describes one automatic restart after a newly created
+// container's first start exited with a verified transient startup failure.
 type FirstStartRetry struct {
-	ExitCode int
-	Attempt  int
-	Reason   string
+	ExitCode int `json:"exit_code"`
+	Attempt  int `json:"attempt"`
 }
 
 // AccessVerdict is what came of a change to who reaches a server that waited for

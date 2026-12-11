@@ -2309,6 +2309,15 @@ func stepProto(s *revision.StepProgress) *dockwellv1.StepProgress {
 		p.FinishTime = timestamppb.New(s.Finished)
 	}
 	p.Did = resourcepb.Did(s.Did)
+	if len(s.FirstStartRetries) > 0 {
+		p.FirstStartRetries = make([]*dockwellv1.FirstStartRetry, len(s.FirstStartRetries))
+		for i, r := range s.FirstStartRetries {
+			p.FirstStartRetries[i] = &dockwellv1.FirstStartRetry{
+				ExitCode: int32(r.ExitCode), //nolint:gosec // process exit code
+				Attempt:  int32(r.Attempt),  //nolint:gosec // bounded retry attempt
+			}
+		}
+	}
 	if w := s.Confirm; w != nil {
 		p.Confirmation = &dockwellv1.ChangeConfirmation{ServerId: s.Server, Deadline: timestamppb.New(w.Deadline), SshPorts: w.SSHPorts, SshAccount: w.SSHAccount}
 	}

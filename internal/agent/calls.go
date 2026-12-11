@@ -2068,7 +2068,6 @@ func firstStartRetry(r *resource.FirstStartRetry) *agentv1.FirstStartRetry {
 	return &agentv1.FirstStartRetry{
 		ExitCode: int32(r.ExitCode), //nolint:gosec // process exit code
 		Attempt:  int32(r.Attempt),  //nolint:gosec // small retry counter
-		Reason:   r.Reason,
 	}
 }
 

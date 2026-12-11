@@ -43,7 +43,6 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
-	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/resource/network"
@@ -6355,13 +6354,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 		}
 		index := q.index
-		resourceID, stepServer := it.id, q.server
 		callCtx = resource.WithActivities(callCtx, func(r resource.Activity) { e.progressed(c.ID, index, r) })
 		var told resource.Outcome
 		// Each backup the step takes, as it's taken: a step that dumps several
 		// databases alone reports each (ADR 0084).
 		var taken []resource.BackupTaken
-		var firstStartRetries int
 		callCtx = resource.WithOutcome(callCtx, func(o resource.Outcome) {
 			// The first note stands: that a pull failed says more than what came of it.
 			told.Digest, told.Note, told.Untouched = cmp.Or(o.Digest, told.Digest), cmp.Or(told.Note, o.Note), told.Untouched || o.Untouched
@@ -6380,9 +6377,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			if o.Waits != nil {
 				e.awaits(c.ID, index, *o.Waits)
 			}
-			if o.FirstStartRetry != nil && firstStartRetries < container.MongoFirstStartRetries {
-				firstStartRetries++
-				e.recordFirstStartRetry(ctx, resourceID, stepServer, *o.FirstStartRetry)
+			if o.FirstStartRetry != nil {
+				e.firstStartRetry(c.ID, index, *o.FirstStartRetry)
 			}
 			if o.Replacing {
 				// It comes during the call, with the run's lock let go, while another
@@ -7150,7 +7146,7 @@ func (e *Engine) deployed(ctx context.Context, changeID string, it *item, server
 func (e *Engine) deployedImage(ctx context.Context, changeID string, it *item, server string, failed error, progress *Progress, image resource.Image) bool {
 	now := e.now()
 	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if err := writeProgress(ctx, tx, changeID, progress); err != nil {
+		if err := writeProgress(ctx, tx, changeID, progress, now); err != nil {
 			return err
 		}
 		if it.signInRepairServer != "" {
@@ -7189,15 +7185,18 @@ func (e *Engine) recordProgress(ctx context.Context, changeID string) bool {
 	if p == nil {
 		return false
 	}
-	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error { return writeProgress(ctx, tx, changeID, p) })
+	now := e.now()
+	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error { return writeProgress(ctx, tx, changeID, p, now) })
 	if err != nil {
 		e.logger.WarnContext(ctx, "can't record a change's progress", slog.String("change", changeID), slog.String("error", err.Error()))
 	}
 	return err == nil
 }
 
-// writeProgress records a change's progress in tx; nil leaves it as it is.
-func writeProgress(ctx context.Context, tx *store.RevisionTx, changeID string, p *Progress) error {
+// writeProgress records a change's progress in tx and commits any step-level
+// first-start retry audit events idempotently inside the same revision
+// transaction; nil leaves it as it is.
+func writeProgress(ctx context.Context, tx *store.RevisionTx, changeID string, p *Progress, now time.Time) error {
 	if p == nil {
 		return nil
 	}
@@ -7205,7 +7204,43 @@ func writeProgress(ctx context.Context, tx *store.RevisionTx, changeID string, p
 	if err != nil {
 		return err
 	}
-	return tx.SetChangeProgress(ctx, changeID, b)
+	if err := tx.SetChangeProgress(ctx, changeID, b); err != nil {
+		return err
+	}
+	for i := range p.Steps {
+		s := &p.Steps[i]
+		if s.ResourceID == "" || len(s.FirstStartRetries) == 0 {
+			continue
+		}
+		for _, r := range s.FirstStartRetries {
+			if r.Attempt <= 0 {
+				continue
+			}
+			detail, err := json.Marshal(FirstStartRetryEvent{
+				ChangeID: changeID,
+				Step:     i,
+				ExitCode: r.ExitCode,
+				Attempt:  r.Attempt,
+			})
+			if err != nil {
+				return err
+			}
+			eventID := id.At(id.Event, time.Time{}, fmt.Sprintf("first_start_retry\x00%s\x00%d\x00%s\x00%d", changeID, i, s.Server, r.Attempt))
+			if _, err := tx.RecordEventOnce(ctx, store.Event{
+				ID:      eventID,
+				At:      now,
+				Actor:   SystemActor,
+				Action:  ActionFirstStartRetried,
+				Subject: s.ResourceID,
+				Target:  s.Server,
+				Surface: ViaAutomatic,
+				Detail:  string(detail),
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func serversOf(p *Plan) []string {
@@ -7864,7 +7899,7 @@ func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText,
 		if err := tx.SetChangeState(ctx, c.ID, state, errText, time.Time{}); err != nil {
 			return err
 		}
-		if err := writeProgress(ctx, tx, c.ID, progress); err != nil {
+		if err := writeProgress(ctx, tx, c.ID, progress, now); err != nil {
 			return err
 		}
 		switch {
@@ -9530,38 +9565,27 @@ func fleetIngressOf(ref resource.Ref, before, after proto.Message) string {
 	return ""
 }
 
-// recordFirstStartRetry records an automatic retry after a container's first
-// start exited transiently (such as MongoDB's exit code 48) in the app's
-// history, in plain words. It derives the wording from the exit code and
-// attempt number rather than trusting raw text from an agent.
-func (e *Engine) recordFirstStartRetry(ctx context.Context, resourceID, server string, r resource.FirstStartRetry) {
-	if resourceID == "" {
-		return
+// FirstStartRetryEvent is the structured JSON payload stored in an audit
+// event's Detail column for ActionFirstStartRetried.
+type FirstStartRetryEvent struct {
+	ChangeID string `json:"change_id"`
+	Step     int    `json:"step"`
+	ExitCode int    `json:"exit_code"`
+	Attempt  int    `json:"attempt"`
+}
+
+// ReadFirstStartRetry parses the structured Detail of an ActionFirstStartRetried
+// audit event. It returns false for legacy free-text rows or malformed JSON.
+func ReadFirstStartRetry(detail string) (FirstStartRetryEvent, bool) {
+	if !strings.HasPrefix(detail, "{") {
+		return FirstStartRetryEvent{}, false
 	}
-	var detail string
-	switch {
-	case r.ExitCode == container.MongoFirstStartExitCode && r.Attempt > 1:
-		detail = fmt.Sprintf("MongoDB exited with code 48 on its first start (attempt %d), so Dockwell started it again", r.Attempt)
-	case r.ExitCode == container.MongoFirstStartExitCode:
-		detail = "MongoDB exited with code 48 on its first start because its port was still busy after setup, so Dockwell started it again"
-	case r.Attempt > 1:
-		detail = fmt.Sprintf("Exited with code %d on its first start (attempt %d), so Dockwell started it again", r.ExitCode, r.Attempt)
-	default:
-		detail = fmt.Sprintf("Exited with code %d on its first start, so Dockwell started it again", r.ExitCode)
+	var out FirstStartRetryEvent
+	if err := json.Unmarshal([]byte(detail), &out); err != nil {
+		return FirstStartRetryEvent{}, false
 	}
-	err := e.db.Update(ctx, func(tx *store.Tx) error {
-		return tx.RecordEvent(ctx, store.Event{
-			ID:      id.New(id.Event),
-			At:      e.now(),
-			Actor:   SystemActor,
-			Action:  ActionFirstStartRetried,
-			Subject: resourceID,
-			Target:  server,
-			Surface: ViaAutomatic,
-			Detail:  detail,
-		})
-	})
-	if err != nil {
-		e.logger.WarnContext(ctx, "can't record a first-start retry in the app's history", "resource", resourceID, "server", server, "error", err)
+	if out.Attempt <= 0 && out.ExitCode == 0 && out.ChangeID == "" {
+		return FirstStartRetryEvent{}, false
 	}
+	return out, true
 }

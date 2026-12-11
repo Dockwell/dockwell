@@ -78,13 +78,24 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
         }
         case "service.first_start_retried": {
           const app = event.subject?.name;
-          return {
-            title: app
-              ? t`${app} exited with code 48 on its first start, so Dockwell started it again`
-              : t`Started MongoDB again after its first start exited with code 48`,
-            icon: "activity",
-            tone: "warning",
-          };
+          const retry = event.firstStartRetry;
+          const attempt = retry?.attempt ?? 0;
+          const server = retry?.serverName;
+          let title: string;
+          if (app && server && attempt > 0) {
+            title = t`Restarted ${app} on ${server} after MongoDB's setup left its port busy (attempt ${attempt})`;
+          } else if (app && attempt > 0) {
+            title = t`Restarted ${app} after MongoDB's setup left its port busy (attempt ${attempt})`;
+          } else if (app && server) {
+            title = t`Restarted ${app} on ${server} after MongoDB's setup left its port busy`;
+          } else if (app) {
+            title = t`Restarted ${app} after MongoDB's setup left its port busy`;
+          } else if (attempt > 0) {
+            title = t`Restarted MongoDB after its setup left its port busy (attempt ${attempt})`;
+          } else {
+            title = t`Restarted MongoDB after its setup left its port busy`;
+          }
+          return { title, icon: "activity", tone: "warning" };
         }
         case "control_backup.requested":
           return { title: t`Requested a control plane backup`, icon: "archive" };

@@ -1504,6 +1504,24 @@ msgstr "已请求备份控制平面"
 msgid "Resolved: {title}"
 msgstr "已恢复：{title}"
 
+msgid "Restarted MongoDB after its setup left its port busy"
+msgstr "MongoDB 初始化后端口仍被占用，已重新启动"
+
+msgid "Restarted MongoDB after its setup left its port busy (attempt {attempt})"
+msgstr "MongoDB 初始化后端口仍被占用，已重新启动（第 {attempt} 次尝试）"
+
+msgid "Restarted {app} after MongoDB's setup left its port busy"
+msgstr "MongoDB 初始化后端口仍被占用，已重启 {app}"
+
+msgid "Restarted {app} after MongoDB's setup left its port busy (attempt {attempt})"
+msgstr "MongoDB 初始化后端口仍被占用，已重启 {app}（第 {attempt} 次尝试）"
+
+msgid "Restarted {app} on {server} after MongoDB's setup left its port busy"
+msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}"
+
+msgid "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
+msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}（第 {attempt} 次尝试）"
+
 msgid "Retried reporting deploy status"
 msgstr "已重试上报部署状态"
 
@@ -1663,9 +1681,6 @@ msgstr "退出了其他会话"
 
 msgid "Something Dockwell published at {providerName} is gone"
 msgstr "Dockwell 在 {providerName} 发布的一项内容已不存在"
-
-msgid "Started MongoDB again after its first start exited with code 48"
-msgstr "MongoDB 首次启动以退出码 48 退出后，已重新启动"
 
 msgid "Started compressing {path} on {server}"
 msgstr "开始在 {server} 上压缩 {path}"
@@ -1890,9 +1905,6 @@ msgstr "{0} 项待重启"
 #. placeholder {0}: s.change
 msgid "{0} to update"
 msgstr "{0} 项待更新"
-
-msgid "{app} exited with code 48 on its first start, so Dockwell started it again"
-msgstr "{app} 首次启动以退出码 48 退出，Dockwell 已将其重新启动"
 
 msgid "{app} is now reached by its fleet addresses alone, from every server"
 msgstr "现在每台服务器都只通过 {app} 的集群地址访问它"
@@ -4806,6 +4818,15 @@ msgstr "会先打开计划供你审查"
 
 msgid "Queued"
 msgstr "排队中"
+
+#. placeholder {0}: item.attempt
+msgid "Restarted after MongoDB's setup left its port busy (attempt {0})"
+msgstr "MongoDB 初始化后端口仍被占用，已重新启动（第 {0} 次尝试）"
+
+#. placeholder {0}: item.serverName
+#. placeholder {1}: item.attempt
+msgid "Restarted on {0} after MongoDB's setup left its port busy (attempt {1})"
+msgstr "MongoDB 初始化后端口仍被占用，已在 {0} 上重新启动（第 {1} 次尝试）"
 
 msgid "Revision"
 msgstr "修订版本"

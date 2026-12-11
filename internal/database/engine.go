@@ -18,6 +18,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/resource/binding"
 )
 
@@ -187,14 +188,7 @@ func (e *Engine) TooOld(image string) string {
 // digest, docker.io or library/: "postgres" for "docker.io/library/postgres:17@sha256:…".
 // An image from any other registry keeps its host, so it's no official image.
 func Repository(image string) string {
-	repo, _, _ := strings.Cut(image, "@")
-	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
-		repo = repo[:i]
-	}
-	for _, host := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/"} {
-		repo = strings.TrimPrefix(repo, host)
-	}
-	return strings.TrimPrefix(repo, "library/")
+	return docker.Repository(image)
 }
 
 // Tag is an image's tag, or "latest" where it names none.

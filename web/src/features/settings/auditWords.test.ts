@@ -204,33 +204,58 @@ describe("MongoDB first-start retry", () => {
   it.each([
     [
       "en",
-      "db exited with code 48 on its first start, so Dockwell started it again",
-      "Started MongoDB again after its first start exited with code 48",
+      "Restarted db on hz-1 after MongoDB's setup left its port busy (attempt 2)",
+      "Restarted db after MongoDB's setup left its port busy (attempt 1)",
+      "Restarted MongoDB after its setup left its port busy",
     ],
-    ["zh-CN", "db 首次启动以退出码 48 退出，Dockwell 已将其重新启动", "MongoDB 首次启动以退出码 48 退出后，已重新启动"],
-  ] as const)("names the app when known in %s", async (locale, named, bare) => {
-    await activateLocale(locale);
-    const say = renderHookWithApi(useAuditWords, {}).result.current;
-    expect(
-      say(
-        create(AuditEventSchema, {
-          action: "service.first_start_retried",
-          subject: "svc_1",
-          event: {
+    [
+      "zh-CN",
+      "MongoDB 初始化后端口仍被占用，已在 hz-1 上重启 db（第 2 次尝试）",
+      "MongoDB 初始化后端口仍被占用，已重启 db（第 1 次尝试）",
+      "MongoDB 初始化后端口仍被占用，已重新启动",
+    ],
+  ] as const)(
+    "describes structured fields without free-text detail in %s",
+    async (locale, withServer, withApp, bare) => {
+      await activateLocale(locale);
+      const say = renderHookWithApi(useAuditWords, {}).result.current;
+      expect(
+        say(
+          create(AuditEventSchema, {
             action: "service.first_start_retried",
-            kind: EventKind.CHANGE,
-            subject: { id: "svc_1", name: "db" },
-          },
-        }),
-      ),
-    ).toEqual({ title: named, tone: "warning" });
-    expect(
-      say(
-        create(AuditEventSchema, {
-          action: "service.first_start_retried",
-          event: { action: "service.first_start_retried", kind: EventKind.CHANGE },
-        }),
-      ),
-    ).toEqual({ title: bare, tone: "warning" });
-  });
+            subject: "svc_1",
+            detail: "raw free text that must not appear",
+            event: {
+              action: "service.first_start_retried",
+              kind: EventKind.CHANGE,
+              subject: { id: "svc_1", name: "db" },
+              firstStartRetry: { changeId: "chg_1", serverId: "srv_1", serverName: "hz-1", exitCode: 48, attempt: 2 },
+            },
+          }),
+        ),
+      ).toEqual({ title: withServer, tone: "warning" });
+      expect(
+        say(
+          create(AuditEventSchema, {
+            action: "service.first_start_retried",
+            subject: "svc_1",
+            event: {
+              action: "service.first_start_retried",
+              kind: EventKind.CHANGE,
+              subject: { id: "svc_1", name: "db" },
+              firstStartRetry: { changeId: "chg_1", exitCode: 48, attempt: 1 },
+            },
+          }),
+        ),
+      ).toEqual({ title: withApp, tone: "warning" });
+      expect(
+        say(
+          create(AuditEventSchema, {
+            action: "service.first_start_retried",
+            event: { action: "service.first_start_retried", kind: EventKind.CHANGE },
+          }),
+        ),
+      ).toEqual({ title: bare, tone: "warning" });
+    },
+  );
 });

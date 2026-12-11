@@ -3,11 +3,12 @@
 package container
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dockwell/dockwell/internal/docker"
@@ -22,241 +23,396 @@ import (
 const (
 	// MongoFirstStartExitCode is mongod's exit code when its listening address is in use.
 	MongoFirstStartExitCode = 48
-	// MongoFirstStartRetries is how many times Dockwell starts a MongoDB container again
-	// when its first start ends with exit code 48.
+	// MongoFirstStartRetries is how many times Dockwell recovers a MongoDB container
+	// when its first start ends with verified exit code 48 bind evidence.
 	MongoFirstStartRetries = 2
+	// Local streaming bounds when inspecting one failed run's log in O(1) memory.
+	// Sized above a stock MongoDB 8.0 fresh-volume startup (~200-400 lines) while
+	// capping CPU and I/O on noisy containers or drivers that ignore Docker bounds.
+	mongoMaxLogLines = 2000
+	mongoMaxLogBytes = 1 << 20
 )
 
-// mongoExitLogLines is how many lines from the end of a MongoDB container's
-// log mongoInitExited48 reads. The init banner is ~45 lines before exit code 48,
-// and a Docker restart policy may append another ~50 startup lines before the
-// next health poll.
-const mongoExitLogLines = 250
+var (
+	mongoInitBanner     = []byte("MongoDB init process complete; ready for start up.")
+	mongoListenerErr    = []byte("Error setting up listener")
+	mongoAddrInUse      = []byte("Address already in use")
+	mongoTempServerPort = []byte(":27017")
+)
 
-// IsMongoServer reports whether a container running image with entrypoint and cmd
-// runs the official MongoDB server (mongod) through the image's entrypoint.
-func IsMongoServer(image string, entrypoint, cmd []string) bool {
-	if mongoRepository(image) != "mongo" {
+// IsMongoInitEntrypoint reports whether the container's effective entrypoint
+// and command enter the official mongo image's docker-entrypoint.sh initdb
+// branch: entrypoint is docker-entrypoint.sh and the first command argument is
+// either empty, an option ("-..."), or "mongod".
+func IsMongoInitEntrypoint(entrypoint, cmd []string) bool {
+	if len(entrypoint) != 1 || path.Base(entrypoint[0]) != "docker-entrypoint.sh" {
 		return false
-	}
-	if len(entrypoint) > 0 {
-		name := path.Base(entrypoint[0])
-		if len(entrypoint) != 1 || (name != "docker-entrypoint.sh" && name != "docker-entrypoint") {
-			return false
-		}
 	}
 	if len(cmd) == 0 || strings.HasPrefix(cmd[0], "-") {
 		return true
 	}
-	if shell := path.Base(cmd[0]); (shell == "sh" || shell == "bash") && len(cmd) >= 3 && cmd[1] == "-c" {
-		words := strings.Fields(cmd[2])
-		if len(words) > 0 && words[0] == "exec" {
-			words = words[1:]
-		}
-		return len(words) > 0 && path.Base(words[0]) == "mongod"
-	}
-	return path.Base(cmd[0]) == "mongod"
+	return cmd[0] == "mongod"
 }
 
-// mongoRepository is an image's Docker Hub repository without tag, digest,
-// default registry host or library/ prefix.
-func mongoRepository(image string) string {
-	repo, _, _ := strings.Cut(image, "@")
-	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
-		repo = repo[:i]
+// isOfficialMongoImage checks that c's image has provenance from the official
+// Docker Hub mongo repository (including a pinned workload's kept reference
+// label and a matching registry RepoDigest). Custom local images tagged "mongo"
+// or renamed repositories without established provenance stay out.
+func (d *Docker) isOfficialMongoImage(ctx context.Context, c *docker.Container) bool {
+	ref := workloadImageRef(c)
+	if docker.Repository(ref) != "mongo" {
+		return false
 	}
-	for _, host := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/"} {
-		repo = strings.TrimPrefix(repo, host)
+	if d.Client == nil || c.Image == "" {
+		return false
 	}
-	return strings.TrimPrefix(repo, "library/")
-}
-
-// MongoInitExited48 reports whether a MongoDB container's log lines show the
-// first-start entrypoint race: the image's init script finished ("MongoDB init
-// process complete") and the real mongod then failed to bind its listener or
-// shut down with exit code 48.
-func MongoInitExited48(lines []string) bool {
-	sawInit := false
-	for _, line := range lines {
-		if strings.Contains(line, "MongoDB init process complete") {
-			sawInit = true
-			continue
-		}
-		if !sawInit {
-			continue
-		}
-		if strings.Contains(line, "Address already in use") && strings.Contains(line, "Error setting up listener") {
-			return true
-		}
-		if mongoLogExitCode(line) == MongoFirstStartExitCode {
+	img, err := d.Client.InspectImage(ctx, c.Image)
+	if err != nil {
+		return false
+	}
+	for _, known := range img.RepoDigests {
+		if repo, digest, ok := strings.Cut(known, "@"); ok && digest != "" && docker.Repository(repo) == "mongo" {
 			return true
 		}
 	}
 	return false
 }
 
-// mongoLogExitCode reads attr.exitCode from a MongoDB structured JSON log line,
-// or 0 when the line is not one or carries no exit code.
-func mongoLogExitCode(line string) int {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" || trimmed[0] != '{' {
-		return 0
-	}
-	var entry struct {
-		Attr struct {
-			ExitCode int `json:"exitCode"`
-		} `json:"attr"`
-	}
-	if json.Unmarshal([]byte(trimmed), &entry) != nil {
-		return 0
-	}
-	return entry.Attr.ExitCode
+// isSharedNetworkMode reports network modes that share ports outside the
+// container's own network namespace (host or another container's namespace).
+func isSharedNetworkMode(mode string) bool {
+	return mode == "host" || strings.HasPrefix(mode, "container:")
 }
 
-// mongoFirstStart tracks automatic recovery when an official MongoDB container's
-// first start hits the entrypoint race and exits with code 48
-// (docker-library/mongo#730).
-type mongoFirstStart struct {
-	eligible   bool
-	retries    int
-	reported   int
-	absorbedAt time.Time
-}
-
-func newMongoFirstStart(c *docker.Container) mongoFirstStart {
-	return mongoFirstStart{
-		eligible: IsMongoServer(c.Config.Image, c.Config.Entrypoint, c.Config.Cmd),
+// MongoInitBindFailure streams r (capped in lines and bytes) and reports
+// whether the official entrypoint's init-complete banner appeared, followed by
+// the final server's port-27017 "Address already in use" listener bind failure.
+func MongoInitBindFailure(r *docker.LogReader) bool {
+	sawInit := false
+	var lines, totalBytes int
+	for lines < mongoMaxLogLines && totalBytes < mongoMaxLogBytes {
+		entry, err := r.Next()
+		if err != nil {
+			break
+		}
+		lines++
+		totalBytes += len(entry.Text)
+		if !sawInit {
+			if bytes.Contains(entry.Text, mongoInitBanner) {
+				sawInit = true
+			}
+			continue
+		}
+		if isMongoPort27017BindFailure(entry.Text) {
+			return true
+		}
 	}
+	return false
 }
 
-// checkAlreadyRestarted notes when Docker's restart policy already restarted a
-// freshly created MongoDB container after a first-start exit 48 before
-// waitHealthy's first inspect.
-func (m *mongoFirstStart) checkAlreadyRestarted(ctx context.Context, d *Docker, t Target, c *docker.Container) {
-	s := c.State
-	if !m.eligible || s.Restarting || !s.Running || c.RestartCount <= 0 || c.RestartCount > MongoFirstStartRetries {
+// MongoInitBindFailureLines checks MongoInitBindFailure against an in-memory
+// slice of lines (used by unit tests).
+func MongoInitBindFailureLines(lines []string) bool {
+	sawInit := false
+	var count, totalBytes int
+	for _, line := range lines {
+		if count >= mongoMaxLogLines || totalBytes >= mongoMaxLogBytes {
+			break
+		}
+		b := []byte(line)
+		count++
+		totalBytes += len(b)
+		if !sawInit {
+			if bytes.Contains(b, mongoInitBanner) {
+				sawInit = true
+			}
+			continue
+		}
+		if isMongoPort27017BindFailure(b) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMongoPort27017BindFailure(line []byte) bool {
+	return bytes.Contains(line, mongoListenerErr) &&
+		bytes.Contains(line, mongoAddrInUse) &&
+		bytes.Contains(line, mongoTempServerPort)
+}
+
+type exitKey struct {
+	startNano int64
+	endNano   int64
+}
+
+// mongoFirstStartState holds per-container first-start recovery state across
+// repeated waits for the same rollout step (e.g. startFirst followed by Healthy).
+// Only containers newly created by a non-restart rollout are armed.
+type mongoFirstStartState struct {
+	mu           sync.Mutex
+	baseline     int
+	absorbed     int
+	retries      int
+	reported     int
+	policy       string
+	armedAt      time.Time
+	latchedReady bool
+	pendingExit  exitKey
+	checkedExits map[exitKey]bool
+}
+
+func (s *mongoFirstStartState) hasRestartPolicy() bool {
+	return s.policy != "" && s.policy != "no"
+}
+
+// armFirstStart registers a newly created container before its first start when
+// it meets all eligibility criteria: official MongoDB image with verified
+// provenance, official docker-entrypoint.sh init branch, and isolated network.
+func (d *Docker) armFirstStart(ctx context.Context, c *docker.Container) {
+	if c == nil || isSharedNetworkMode(c.HostConfig.NetworkMode) {
 		return
 	}
-	if !c.Created.IsZero() && time.Since(c.Created) >= settled {
+	if !IsMongoInitEntrypoint(c.Config.Entrypoint, c.Config.Cmd) {
 		return
 	}
-	if !d.mongoInitExited48(ctx, c) {
+	if !d.isOfficialMongoImage(ctx, c) {
 		return
 	}
-	m.retries = c.RestartCount
-	m.absorbedAt = s.FinishedAt
-	m.report(ctx, t.Service)
+	armedAt := c.Created
+	if armedAt.IsZero() {
+		armedAt = time.Now()
+	}
+	armedAt = armedAt.Add(-time.Second)
+	d.firstStarts.Store(c.ID, &mongoFirstStartState{
+		baseline:     c.RestartCount,
+		absorbed:     c.RestartCount,
+		policy:       c.HostConfig.RestartPolicy.Name,
+		armedAt:      armedAt,
+		checkedExits: map[exitKey]bool{},
+	})
 }
 
-// recoverRestarting absorbs up to MongoFirstStartRetries restarts caused by
-// MongoDB's first-start exit 48 when Docker's restart policy is restarting or
-// has already restarted the container.
-func (m *mongoFirstStart) recoverRestarting(ctx context.Context, d *Docker, t Target, c *docker.Container, restarts *int, passedAt time.Time) bool {
-	if !m.eligible || !passedAt.IsZero() {
+func (d *Docker) firstStartOf(id string) *mongoFirstStartState {
+	if v, ok := d.firstStarts.Load(id); ok {
+		return v.(*mongoFirstStartState)
+	}
+	return nil
+}
+
+// markReady permanently latches readiness so a later failure or verification
+// wait can never trigger first-start recovery.
+func (s *mongoFirstStartState) markReady() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.latchedReady = true
+	s.mu.Unlock()
+}
+
+// initialRestarts returns the restart baseline captured before the container's
+// first start (or the already-absorbed count on a repeated wait in the same
+// rollout), so an over-limit restart count before the first inspect fails
+// immediately instead of becoming the baseline.
+func (s *mongoFirstStartState) initialRestarts(observed int) int {
+	if s == nil {
+		return observed
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.absorbed
+}
+
+type containerRun struct {
+	start, end  time.Time
+	exitCode    int
+	hasExitCode bool
+}
+
+// pairContainerRuns matches container start events with their following die
+// events in chronological order, producing the bounded time window and exit
+// code for each completed run.
+func pairContainerRuns(events []docker.ContainerEvent) []containerRun {
+	var runs []containerRun
+	var currentStart time.Time
+	for _, ev := range events {
+		switch ev.Action {
+		case "start":
+			currentStart = ev.At
+		case "die":
+			runs = append(runs, containerRun{
+				start:       currentStart,
+				end:         ev.At,
+				exitCode:    ev.ExitCode,
+				hasExitCode: ev.HasExitCode,
+			})
+			currentStart = time.Time{}
+		}
+	}
+	return runs
+}
+
+// recoverRestarting absorbs up to MongoFirstStartRetries restarts under a
+// Docker restart policy, requiring exit code 48 and bounded run-log evidence
+// for every unobserved exit since the baseline.
+func (s *mongoFirstStartState) recoverRestarting(ctx context.Context, d *Docker, t Target, c *docker.Container, restarts *int) bool {
+	if s == nil {
 		return false
 	}
-	s := c.State
-	if s.Restarting {
-		if s.ExitCode != MongoFirstStartExitCode && (s.ExitCode != 0 || !d.mongoInitExited48(ctx, c)) {
-			return false
-		}
-		if c.RestartCount > *restarts {
-			delta := c.RestartCount - *restarts
-			if m.retries+delta > MongoFirstStartRetries {
-				return false
-			}
-			m.retries += delta
-			*restarts = c.RestartCount
-			m.absorbedAt = s.FinishedAt
-			m.report(ctx, t.Service)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.latchedReady || !s.hasRestartPolicy() {
+		return false
+	}
+	st := c.State
+	if c.RestartCount-s.baseline > MongoFirstStartRetries {
+		return false
+	}
+	if st.Restarting && c.RestartCount == s.absorbed {
+		// Already absorbed this restart and still waiting for Docker's backoff.
+		if s.absorbed > s.baseline {
 			return true
 		}
-		// Still in the same restart backoff we already counted.
-		if m.retries > 0 && (s.FinishedAt.IsZero() && m.absorbedAt.IsZero() || !s.FinishedAt.IsZero() && s.FinishedAt.Equal(m.absorbedAt)) {
-			return true
-		}
-		if m.retries >= MongoFirstStartRetries {
+		// Docker entered Restarting before incrementing RestartCount.
+		if st.ExitCode != MongoFirstStartExitCode || s.retries >= MongoFirstStartRetries {
 			return false
 		}
-		m.retries++
-		m.absorbedAt = s.FinishedAt
-		m.report(ctx, t.Service)
+		if st.StartedAt.IsZero() || st.FinishedAt.IsZero() || st.FinishedAt.Before(st.StartedAt) {
+			return false
+		}
+		key := exitKey{startNano: st.StartedAt.UnixNano(), endNano: st.FinishedAt.UnixNano()}
+		if s.pendingExit == key {
+			return true
+		}
+		if !s.verifyRunLogLocked(ctx, d, c, st.StartedAt, st.FinishedAt) {
+			return false
+		}
+		s.pendingExit = key
+		s.retries++
+		s.reportLocked(ctx, t.Service)
 		return true
 	}
-	// Docker already finished restarting the container between two polls.
-	delta := c.RestartCount - *restarts
+
+	delta := c.RestartCount - s.absorbed
 	if delta <= 0 {
 		return false
 	}
-	// Same exit already counted while s.Restarting was true, before RestartCount bumped.
-	if delta == 1 && m.retries > 0 && !s.FinishedAt.IsZero() && s.FinishedAt.Equal(m.absorbedAt) {
-		*restarts = c.RestartCount
+	// Same exit already verified while Restarting was true before RestartCount bumped.
+	if delta == 1 && s.pendingExit.endNano != 0 && !st.FinishedAt.IsZero() && st.FinishedAt.UnixNano() == s.pendingExit.endNano {
+		s.absorbed = c.RestartCount
+		*restarts = s.absorbed
+		s.pendingExit = exitKey{}
 		return true
 	}
-	if m.retries+delta > MongoFirstStartRetries {
+	if s.retries+delta > MongoFirstStartRetries {
 		return false
 	}
-	// Once Docker starts the container again it clears State.ExitCode to 0, so
-	// confirm from the container's log that the restart followed a first-start exit 48.
-	if s.ExitCode != MongoFirstStartExitCode && !d.mongoInitExited48(ctx, c) {
+	// Verify every unobserved exit between s.absorbed and c.RestartCount using
+	// Docker's start/die events and each exit's bounded log window.
+	until := time.Now()
+	if st.StartedAt.After(until) {
+		until = st.StartedAt
+	}
+	if st.FinishedAt.After(until) {
+		until = st.FinishedAt
+	}
+	events, err := d.Client.ContainerEvents(ctx, c.ID, s.armedAt, until.Add(2*time.Second))
+	if err != nil {
 		return false
 	}
-	m.retries += delta
-	*restarts = c.RestartCount
-	m.absorbedAt = s.FinishedAt
-	m.report(ctx, t.Service)
+	runs := pairContainerRuns(events)
+	prevIdx := s.absorbed - s.baseline
+	needTotal := c.RestartCount - s.baseline
+	if len(runs) < needTotal {
+		return false
+	}
+	for k := prevIdx; k < needTotal; k++ {
+		run := runs[k]
+		if !run.hasExitCode || run.exitCode != MongoFirstStartExitCode {
+			return false
+		}
+		if run.start.IsZero() || run.end.IsZero() || run.end.Before(run.start) {
+			return false
+		}
+		if !s.verifyRunLogLocked(ctx, d, c, run.start, run.end) {
+			return false
+		}
+	}
+	s.retries += delta
+	s.absorbed = c.RestartCount
+	*restarts = s.absorbed
+	s.pendingExit = exitKey{}
+	s.reportLocked(ctx, t.Service)
 	return true
 }
 
 // recoverExited starts a stopped MongoDB container again when its first start
-// exited with code 48 (for example with restart: no).
-func (m *mongoFirstStart) recoverExited(ctx context.Context, d *Docker, t Target, c *docker.Container, passedAt time.Time) (bool, error) {
-	if !m.eligible || !passedAt.IsZero() || c.State.ExitCode != MongoFirstStartExitCode || m.retries >= MongoFirstStartRetries {
+// exited with code 48 under restart: no, after verifying that exact failed
+// run's log shows the init-complete banner followed by the port-27017 bind
+// failure. Containers with a restart policy are never started manually here.
+func (s *mongoFirstStartState) recoverExited(ctx context.Context, d *Docker, t Target, c *docker.Container) (bool, error) {
+	if s == nil {
 		return false, nil
 	}
-	m.retries++
-	resource.Stage(ctx, resource.PhaseStarting, fmt.Sprintf("Starting %s again after MongoDB exited with code 48 on its first start", t.Service))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := c.State
+	if s.latchedReady || s.hasRestartPolicy() || st.ExitCode != MongoFirstStartExitCode || s.retries >= MongoFirstStartRetries {
+		return false, nil
+	}
+	if st.StartedAt.IsZero() || st.FinishedAt.IsZero() || st.FinishedAt.Before(st.StartedAt) {
+		return false, nil
+	}
+	if !s.verifyRunLogLocked(ctx, d, c, st.StartedAt, st.FinishedAt) {
+		return false, nil
+	}
+	attempt := s.retries + 1
+	resource.Stage(ctx, resource.PhaseStarting, fmt.Sprintf("Restarting %s after MongoDB's setup left its port busy (attempt %d)", t.Service, attempt))
 	if err := d.Client.StartContainer(ctx, c.ID); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		return false, fmt.Errorf("docker can't start %s again after MongoDB exited with code 48 on its first start: %w", t.Name, hideIn(err, valuesInContainer(c)))
+		return false, fmt.Errorf("docker can't start %s again after MongoDB's setup left its port busy: %w", t.Name, hideIn(err, valuesInContainer(c)))
 	}
-	m.report(ctx, t.Service)
+	s.retries = attempt
+	s.reportLocked(ctx, t.Service)
 	return true, nil
 }
 
-func (m *mongoFirstStart) report(ctx context.Context, service string) {
-	for m.reported < m.retries {
-		m.reported++
-		resource.Stage(ctx, resource.PhaseStarting, fmt.Sprintf("Starting %s again after MongoDB exited with code 48 on its first start", service))
+func (s *mongoFirstStartState) reportLocked(ctx context.Context, service string) {
+	for s.reported < s.retries {
+		s.reported++
+		resource.Stage(ctx, resource.PhaseStarting, fmt.Sprintf("Restarting %s after MongoDB's setup left its port busy (attempt %d)", service, s.reported))
 		resource.Report(ctx, resource.Outcome{
 			FirstStartRetry: &resource.FirstStartRetry{
 				ExitCode: MongoFirstStartExitCode,
-				Attempt:  m.reported,
-				Reason:   "MongoDB exited with code 48 on its first start because its port was still busy after setup, so Dockwell started it again",
+				Attempt:  s.reported,
 			},
 		})
 	}
 }
 
-// mongoInitExited48 reads the end of c's log to check whether MongoDB's
-// entrypoint finished its first-start init and then exited with code 48.
-func (d *Docker) mongoInitExited48(ctx context.Context, c *docker.Container) bool {
+// verifyRunLogLocked streams the container log bounded to [runStart, runEnd]
+// and caches the verdict per identified exit so backoff polls never reread it.
+func (s *mongoFirstStartState) verifyRunLogLocked(ctx context.Context, d *Docker, c *docker.Container, runStart, runEnd time.Time) bool {
+	key := exitKey{startNano: runStart.UnixNano(), endNano: runEnd.UnixNano()}
+	if matched, ok := s.checkedExits[key]; ok {
+		return matched
+	}
 	reading, cancel := context.WithTimeout(ctx, logRefusalWait)
 	defer cancel()
-	r, err := d.Client.ContainerLogs(reading, c.ID, c.Config.Tty, docker.LogOptions{Tail: mongoExitLogLines})
+	r, err := d.Client.ContainerLogs(reading, c.ID, c.Config.Tty, docker.LogOptions{Since: runStart, Until: runEnd})
 	if err != nil {
+		// Transient log read failure is not cached as a permanent negative when
+		// the parent context was canceled; otherwise cache for this exit.
+		if ctx.Err() == nil {
+			s.checkedExits[key] = false
+		}
 		return false
 	}
 	defer r.Close()
-	var lines []string
-	for {
-		line, err := r.Next()
-		if err != nil {
-			break
-		}
-		lines = append(lines, string(line.Text))
-	}
-	return MongoInitExited48(lines)
+	matched := MongoInitBindFailure(r)
+	s.checkedExits[key] = matched
+	return matched
 }

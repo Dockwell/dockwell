@@ -2072,6 +2072,17 @@
   font-size: 12px;
 }
 
+.deploy-retry-note {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--warning);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .deploy-field {
   flex: none;
 }

@@ -76,6 +76,8 @@ type Image struct {
 	PullTime time.Duration
 	// Prints is what a container of it writes to stdout as it starts.
 	Prints []string
+	// PrintsByStart overrides Prints per start attempt (0-indexed) when non-empty.
+	PrintsByStart [][]string
 	// Exec runs a command in a container of it, and says how it exited. Nil has
 	// no commands, as an image without a shell.
 	Exec func(Exec) int
@@ -435,15 +437,28 @@ func (e *Engine) wall() time.Time { return time.Now().Add(e.ahead) }
 type event struct {
 	action, id string
 	at         time.Time
+	attrs      map[string]string
+}
+
+func (e *Engine) nowLocked() time.Time {
+	e.clock++
+	return e.wall().Add(time.Duration(e.clock) * time.Nanosecond).UTC()
 }
 
 // emit records what happened to c, in order, as Docker's events do. The caller
 // holds the lock.
 func (e *Engine) emit(c *container, actions ...string) {
 	for _, a := range actions {
-		e.clock++
-		e.events = append(e.events, event{action: a, id: c.ID, at: e.wall().Add(time.Duration(e.clock) * time.Nanosecond)})
+		e.emitAt(c, e.nowLocked(), a)
 	}
+}
+
+func (e *Engine) emitAt(c *container, at time.Time, action string) {
+	var attrs map[string]string
+	if action == "die" {
+		attrs = map[string]string{"exitCode": strconv.Itoa(c.State.ExitCode)}
+	}
+	e.events = append(e.events, event{action: action, id: c.ID, at: at, attrs: attrs})
 	if over := len(e.events) - docker.EventsHeld; over > 0 {
 		e.events = append([]event(nil), e.events[over:]...)
 	}
@@ -1198,12 +1213,21 @@ func (e *Engine) serveContainers(w http.ResponseWriter, r *http.Request, parts [
 			}
 		}
 		c.starts++
-		e.clock++
-		now := e.wall().Add(time.Duration(e.clock) * time.Nanosecond).UTC()
-		c.State = docker.State{Status: "running", Running: true, StartedAt: now}
+		started := e.nowLocked()
+		c.State = docker.State{Status: "running", Running: true, StartedAt: started}
 		c.log.start()
-		c.log.write(docker.Stdout, c.img.Prints...)
-		e.emit(c, "start")
+		e.emitAt(c, started, "start")
+		prints := c.img.Prints
+		if len(c.img.PrintsByStart) > 0 {
+			if c.starts-1 < len(c.img.PrintsByStart) {
+				prints = c.img.PrintsByStart[c.starts-1]
+			} else {
+				prints = nil
+			}
+		}
+		if len(prints) > 0 {
+			c.log.writeAt(e.nowLocked(), docker.Stdout, prints...)
+		}
 		exitCode := 0
 		if c.starts-1 < len(c.img.ExitCodes) {
 			exitCode = c.img.ExitCodes[c.starts-1]
@@ -1211,9 +1235,10 @@ func (e *Engine) serveContainers(w http.ResponseWriter, r *http.Request, parts [
 			exitCode = 1
 		}
 		if exitCode != 0 {
-			c.State = docker.State{Status: "exited", ExitCode: exitCode, StartedAt: now, FinishedAt: now}
+			finished := e.nowLocked()
+			c.State = docker.State{Status: "exited", ExitCode: exitCode, StartedAt: started, FinishedAt: finished}
 			c.log.end()
-			e.emit(c, "die")
+			e.emitAt(c, finished, "die")
 		}
 		if hc := c.Config.Healthcheck; hc != nil && len(hc.Test) > 0 && hc.Test[0] != "NONE" && c.State.Running {
 			c.State.Health = &docker.Health{Status: "healthy", Log: []docker.HealthRun{{End: c.State.StartedAt, Output: "ok\n"}}}
@@ -2455,8 +2480,12 @@ func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
 		if ev.at.Before(since) || ev.at.After(until) || !wants("container", ev.id) || !wants("event", ev.action) || !wants("type", "container") {
 			continue
 		}
+		actor := map[string]any{"ID": ev.id}
+		if len(ev.attrs) > 0 {
+			actor["Attributes"] = ev.attrs
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"Type": "container", "Action": ev.action, "Actor": map[string]string{"ID": ev.id}, "id": ev.id,
+			"Type": "container", "Action": ev.action, "Actor": actor, "id": ev.id,
 			"time": ev.at.Unix(), "timeNano": ev.at.UnixNano(),
 		})
 	}
@@ -2546,27 +2575,34 @@ func (e *Engine) SetRestarting(name string, exitCode int) {
 }
 
 func (e *Engine) restarting(c *container, exitCode int) {
-	c.State = docker.State{Status: "restarting", Restarting: true, ExitCode: exitCode, StartedAt: c.State.StartedAt}
+	finished := e.nowLocked()
+	c.State = docker.State{Status: "restarting", Running: true, Restarting: true, ExitCode: exitCode, StartedAt: c.State.StartedAt, FinishedAt: finished}
 	c.RestartCount++
 	c.log.end()
-	e.emit(c, "die")
+	e.emitAt(c, finished, "die")
 }
 
 // ResumeRestart brings a restarting container back to running, clearing
 // ExitCode while keeping RestartCount, as Docker's restart policy does once its
-// backoff ends.
-func (e *Engine) ResumeRestart(name string) {
+// backoff ends. Prints (if any) are written to the new run's log window.
+func (e *Engine) ResumeRestart(name string, prints ...string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if c := e.byNameOrID(name); c != nil {
-		e.clock++
-		now := e.wall().Add(time.Duration(e.clock) * time.Nanosecond).UTC()
-		c.State = docker.State{Status: "running", Running: true, StartedAt: now, FinishedAt: c.State.FinishedAt}
+		started := e.nowLocked()
+		c.State = docker.State{Status: "running", Running: true, StartedAt: started, FinishedAt: c.State.FinishedAt}
 		c.log.start()
-		if hc := c.Config.Healthcheck; hc != nil && len(hc.Test) > 0 && hc.Test[0] != "NONE" {
-			c.State.Health = &docker.Health{Status: "healthy", Log: []docker.HealthRun{{End: now, Output: "ok\n"}}}
+		e.emitAt(c, started, "start")
+		if len(prints) > 0 {
+			c.log.writeAt(e.nowLocked(), docker.Stdout, prints...)
 		}
-		e.emit(c, "start")
+		if hc := c.Config.Healthcheck; hc != nil && len(hc.Test) > 0 && hc.Test[0] != "NONE" {
+			if c.img.Starting {
+				c.State.Health = &docker.Health{Status: "starting"}
+			} else {
+				c.State.Health = &docker.Health{Status: "healthy", Log: []docker.HealthRun{{End: started, Output: "ok\n"}}}
+			}
+		}
 	}
 }
 

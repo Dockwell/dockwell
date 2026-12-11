@@ -140,6 +140,9 @@ type Docker struct {
 	// soaked holds the containers a rollout has held to Soak, for Healthy, which
 	// then has no need to again.
 	soaked sync.Map
+	// firstStarts holds newly created MongoDB containers armed for first-start
+	// exit-48 recovery across the rollout step's health waits, by container ID.
+	firstStarts sync.Map
 	// portChecks holds the port paths each container made reads, by its ID, for
 	// the check once it passes its own (ADR 0134, step 5).
 	portChecks sync.Map
@@ -2364,6 +2367,7 @@ func (d *Docker) Healthy(ctx context.Context, t Target) error {
 	if err := d.waitHealthy(ctx, t, all[0], soak); err != nil {
 		return err
 	}
+	d.firstStarts.Delete(all[0].ID)
 	// What it ran goes on record once it passes, as a step does, however far it got
 	// before it was cut short.
 	d.reportRan(ctx, all[0].Container)
@@ -2441,7 +2445,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 	var nextProbe, lastCounted, nextReach time.Time
 	var passedAt, holdingSince time.Time // zero while it isn't passing, and while its routes' ports aren't answering
 	failures, passes := 0, 0
-	mongoRetry := newMongoFirstStart(i.Container)
+	mongoRetry := d.firstStartOf(i.ID)
 	for {
 		c, err := d.Client.InspectContainer(ctx, i.ID)
 		if err != nil {
@@ -2456,8 +2460,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 		}
 		s := c.State
 		if restarts < 0 {
-			restarts = c.RestartCount
-			mongoRetry.checkAlreadyRestarted(ctx, d, t, c)
+			restarts = mongoRetry.initialRestarts(c.RestartCount)
 			if s.Health != nil {
 				resource.Stage(ctx, resource.PhaseChecking, "Waiting for "+t.Service+" to pass its health check")
 			} else {
@@ -2466,7 +2469,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 		}
 		switch {
 		case s.Restarting || c.RestartCount > restarts:
-			if mongoRetry.recoverRestarting(ctx, d, t, c, &restarts, passedAt) {
+			if mongoRetry.recoverRestarting(ctx, d, t, c, &restarts) {
 				start = time.Now()
 				passes, failures, passedAt, holdingSince = 0, 0, time.Time{}, time.Time{}
 				break
@@ -2482,7 +2485,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 			}
 			return resource.PlainlyBecause(resource.ReasonExits, fmt.Sprintf("%s keeps restarting: it exited with code %d. Check its command and variables, then try again.", t.Service, s.ExitCode), restarting)
 		case !s.Running:
-			if recovered, err := mongoRetry.recoverExited(ctx, d, t, c, passedAt); err != nil {
+			if recovered, err := mongoRetry.recoverExited(ctx, d, t, c); err != nil {
 				if ctx.Err() != nil {
 					break
 				}
@@ -2558,6 +2561,9 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 				passedAt = time.Now()
 			}
 			passes = needPasses
+		}
+		if !passedAt.IsZero() {
+			mongoRetry.markReady()
 		}
 		if !passedAt.IsZero() && time.Now().After(nextReach) {
 			reach := error(nil)

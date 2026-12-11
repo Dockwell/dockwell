@@ -3391,6 +3391,17 @@ message StepProgress {
   // The wave its server is in, from 1, for a change that rolls out; 0 otherwise
   // (ADR 0094).
   int32 wave = 150;
+  // First-start retries performed on this step when a newly created container
+  // hit a verified transient startup race (such as MongoDB's setup leaving port
+  // 27017 busy with exit code 48). Numbered in block 700 to 709.
+  repeated FirstStartRetry first_start_retries = 700;
+}
+
+// FirstStartRetry records one automatic retry after a newly created container's
+// first start exited with a verified transient startup failure.
+message FirstStartRetry {
+  int32 exit_code = 1;
+  int32 attempt = 2;
 }
 
 // StepPhase is what a step is doing, of what a person follows an update by.

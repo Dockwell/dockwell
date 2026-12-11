@@ -166,6 +166,7 @@ func (d *Docker) rememberRun(id string, record runRecord) error {
 }
 
 func (d *Docker) forgetRun(id string) {
+	d.firstStarts.Delete(id)
 	if err := d.rememberRun(id, runRecord{}); err != nil {
 		d.logger().Warn("can't remove the run record of a removed container", "error", err)
 	}

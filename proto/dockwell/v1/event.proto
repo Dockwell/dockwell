@@ -266,6 +266,19 @@ message Event {
   // "server.back". Its subject is the server. Numbered in the block the fleet
   // screens hold, 170 to 179.
   EventServerOutage outage = 170;
+  // Structured details for "service.first_start_retried" events. Numbered in
+  // the first-start recovery block, 700 to 709.
+  EventFirstStartRetry first_start_retry = 700;
+}
+
+// EventFirstStartRetry records one automatic retry after a newly created
+// container's first start exited with a verified transient startup failure.
+message EventFirstStartRetry {
+  string change_id = 1;
+  string server_id = 2;
+  string server_name = 3;
+  int32 exit_code = 4;
+  int32 attempt = 5;
 }
 
 // EventServerOutage is a server's agent going quiet for long enough to call the
