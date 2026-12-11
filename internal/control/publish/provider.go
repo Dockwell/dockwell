@@ -14,9 +14,11 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -46,13 +48,27 @@ func modeWords(mode string) string {
 
 // planProvider plans a DNS provider's steps: each zone it adds to its strict zones
 // set to Full (strict), each it takes off put back to the mode it had, and each kept
-// record it names put back where its name is free.
-func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvider) ([]resource.Step, error) {
+// record it names put back where its name is free. It also enforces provider-kind
+// immutability (E8), refuses removing a connection while records still name it
+// unless the same change removes or reassigns those routes (F2), and refuses a
+// token or zone edit that moves a zone with existing records to another zone ID (F3).
+func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvider, allReceipts []store.CloudflareRecord, inChange map[string]*resourcev1.Route) ([]resource.Step, error) {
+	if pp.Before != nil && pp.After != nil && pp.Before.GetProvider() != pp.After.GetProvider() {
+		return nil, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", dnsprovider.DisplayName(pp.Before.GetProvider()), dnsprovider.DisplayName(pp.After.GetProvider()))
+	}
 	before, after := pp.Before.GetStrictZones(), pp.After.GetStrictZones()
 	name := pp.Ref.Name
 	var steps []resource.Step
 	add := func(action resource.Action, ps resource.ProviderStep, access ...resource.Access) {
 		steps = append(steps, resource.Step{Ref: pp.Ref, Decision: resource.Decision{Action: action, Provider: &ps, HostAccess: access}})
+	}
+	releasedByChange := func(routeID string) bool {
+		afterRoute, inThisChange := inChange[routeID]
+		if !inThisChange {
+			return false
+		}
+		pub := afterRoute.GetPublish()
+		return pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT || pub.GetProvider() != name
 	}
 	if pp.After == nil {
 		// A provider that goes can't put back what it set: its token goes with it.
@@ -61,7 +77,90 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 				return nil, errors.Join(err, fmt.Errorf("%s set %s to Full (strict) for Dockwell. Take it off the provider's strict zones first, so its mode goes back, then remove the provider", name, zone))
 			}
 		}
+		// F2: Refuse removing a DNS connection while any managed DNS record
+		// still names it, unless the same change removes or reassigns those routes.
+		var heldDomains []string
+		for i := range allReceipts {
+			w := &allReceipts[i]
+			if w.Provider != name || releasedByChange(w.RouteID) {
+				continue
+			}
+			if !slices.Contains(heldDomains, w.Name) {
+				heldDomains = append(heldDomains, w.Name)
+			}
+		}
+		if len(heldDomains) > 0 {
+			if len(heldDomains) == 1 {
+				return nil, fmt.Errorf("%s still holds DNS records for %s. Remove that domain first, then remove the provider", name, heldDomains[0])
+			}
+			return nil, fmt.Errorf("%s still holds DNS records for %s and %d other domains. Remove those domains first, then remove the provider", name, heldDomains[0], len(heldDomains)-1)
+		}
 		return nil, nil
+	}
+	if pp.Before == nil {
+		// F2: Refuse reconnecting a provider name as a different kind while
+		// orphaned records still name it under another kind.
+		for i := range allReceipts {
+			w := &allReceipts[i]
+			if w.Provider != name || releasedByChange(w.RouteID) {
+				continue
+			}
+			if wKind := recordKindOf(*w); wKind != pp.After.GetProvider() {
+				return nil, fmt.Errorf("%s still has DNS records from %s, so it can't be connected as %s. Pick another connection name", name, dnsprovider.DisplayName(wKind), dnsprovider.DisplayName(pp.After.GetProvider()))
+			}
+		}
+	}
+	// F3: A token or zone change on a connection must keep every zone that has
+	// managed DNS records at the same zone ID.
+	if pp.Before != nil && (pp.Before.GetApiToken() != pp.After.GetApiToken() ||
+		pp.Before.GetUseCloudProject() != pp.After.GetUseCloudProject() ||
+		!slices.Equal(pp.Before.GetZones(), pp.After.GetZones())) {
+		type pinnedZone struct {
+			zone   string
+			zoneID string
+			domain string
+			kind   string
+		}
+		var pinned []pinnedZone
+		seenZone := map[string]bool{}
+		for i := range allReceipts {
+			w := &allReceipts[i]
+			if w.Provider != name || w.ZoneID == "" || releasedByChange(w.RouteID) {
+				continue
+			}
+			zName := w.Zone
+			if zName == "" {
+				zName = w.Name
+			}
+			key := strings.ToLower(zName) + "\x00" + w.ZoneID
+			if seenZone[key] {
+				continue
+			}
+			seenZone[key] = true
+			pinned = append(pinned, pinnedZone{zone: zName, zoneID: w.ZoneID, domain: w.Name, kind: recordKindOf(*w)})
+		}
+		if len(pinned) > 0 {
+			proposed := dnsproviders.Saved{ID: pp.ID, Name: name, Spec: pp.After}
+			for _, pz := range pinned {
+				t, err := p.targetFrom(ctx, proposed, pz.domain)
+				if err != nil {
+					return nil, err
+				}
+				if t.zone.ID != pz.zoneID {
+					return nil, &revision.LiveProviderMoveError{
+						Domain:       pz.domain,
+						FromProvider: name,
+						FromKind:     pz.kind,
+						ToProvider:   name,
+						ToKind:       pp.After.GetProvider(),
+						Message: fmt.Sprintf(
+							"the updated token for %s resolves %s to a different zone (%s instead of %s) while it still holds DNS records. Keep the same zone or connect a new DNS provider instead",
+							name, pz.zone, t.zone.ID, pz.zoneID,
+						),
+					}
+				}
+			}
+		}
 	}
 	for _, zone := range after {
 		if slices.Contains(before, zone) {
@@ -74,14 +173,17 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		if err != nil {
 			return nil, err
 		}
-		mode, _, err := t.cf.SSLMode(ctx, t.zone)
+		if t.proxy == nil {
+			return nil, fmt.Errorf("%s doesn't manage zone SSL modes", t.displayName)
+		}
+		mode, _, err := t.proxy.SSLMode(ctx, t.zone)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s's SSL mode at Cloudflare: %w", zone, err)
 		}
 		if mode == strict {
 			continue
 		}
-		proxied, err := t.cf.RecordsProxied(ctx, t.zone)
+		proxied, err := t.proxy.RecordsProxied(ctx, t.zone)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s's proxied names at Cloudflare: %w", zone, err)
 		}
@@ -89,7 +191,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		// the panel's first, then the names Dockwell doesn't publish (the review's M3).
 		all, atRisk := p.zoneModeNames(ctx, proxied)
 		add(resource.ActionUpdate, resource.ProviderStep{
-			Provider: name, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(mode), To: modeWords(strict),
+			Provider: name, ProviderKind: t.providerKind, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(mode), To: modeWords(strict),
 			Routing: strictWords(zone, all, atRisk), ZoneID: t.zone.ID, Mode: strict,
 		}, resource.Access{Kind: resource.AccessZoneMode, Path: zone, Detail: listed(atRisk, len(atRisk))})
 	}
@@ -119,13 +221,16 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 			// to put back (the review's L2).
 			continue
 		}
-		proxied, err := t.cf.RecordsProxied(ctx, t.zone)
+		if t.proxy == nil {
+			return nil, fmt.Errorf("%s doesn't manage zone SSL modes", t.displayName)
+		}
+		proxied, err := t.proxy.RecordsProxied(ctx, t.zone)
 		if err != nil {
 			return nil, fmt.Errorf("can't read %s's proxied names at Cloudflare: %w", zone, err)
 		}
 		all, _ := p.zoneModeNames(ctx, proxied)
 		add(resource.ActionUpdate, resource.ProviderStep{
-			Provider: name, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(strict), To: modeWords(held.Was),
+			Provider: name, ProviderKind: t.providerKind, Action: resource.ProviderSetZoneMode, Target: zone, Name: zone, Was: modeWords(strict), To: modeWords(held.Was),
 			Routing: putBackWords(zone, held.Was, all), ZoneID: t.zone.ID, Mode: held.Was,
 		})
 	}
@@ -143,7 +248,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		held := slices.DeleteFunc(rules, func(r store.CloudflareRule) bool { return r.Provider != name })
 		if len(held) > 0 {
 			add(resource.ActionNone, resource.ProviderStep{
-				Provider: name, Action: resource.ProviderKeepRule, Name: name, Skip: true,
+				Provider: name, ProviderKind: pp.After.GetProvider(), Action: resource.ProviderKeepRule, Name: name, Skip: true,
 				Routing: fmt.Sprintf("Dockwell holds %d rules in tunnels written with the tunnels' token, which the API token writes from now on. Check it under Integrations, or removing those routes fails", len(held)),
 			})
 		}
@@ -183,12 +288,12 @@ func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resou
 	if err != nil {
 		return resource.ProviderStep{}, nil, err
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, k.Name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, k.Name)
 	if err != nil {
-		return resource.ProviderStep{}, nil, fmt.Errorf("can't read what Cloudflare holds at %s: %w", k.Name, err)
+		return resource.ProviderStep{}, nil, fmt.Errorf("can't read what %s holds at %s: %w", t.displayName, k.Name, err)
 	}
 	ps := resource.ProviderStep{
-		Provider: provider, Action: resource.ProviderRestoreRecord, Target: k.Zone, Name: k.Name, To: recordWords(old), ZoneID: k.ZoneID, Pending: k.ID,
+		Provider: provider, ProviderKind: t.providerKind, Action: resource.ProviderRestoreRecord, Target: k.Zone, Name: k.Name, To: recordWords(old), ZoneID: k.ZoneID, Pending: k.ID,
 		Record: &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
 	}
 	if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }); i >= 0 {
@@ -303,11 +408,14 @@ func (p *Publisher) setZoneMode(ctx context.Context, changeID string, s resource
 	if err != nil {
 		return "", err
 	}
+	if t.proxy == nil {
+		return "", fmt.Errorf("%s doesn't manage zone SSL modes", t.displayName)
+	}
 	if s.ZoneID != "" && t.zone.ID != s.ZoneID {
 		return "", fmt.Errorf("%s is another zone at Cloudflare than when the change was planned. Plan it again", s.Name)
 	}
-	defer p.cache.forget("ssl:" + t.zone.ID)
-	mode, _, err := t.cf.SSLMode(ctx, t.zone)
+	defer p.cache.forget("ssl:" + t.provider + ":" + t.zone.ID)
+	mode, _, err := t.proxy.SSLMode(ctx, t.zone)
 	if err != nil {
 		return "", fmt.Errorf("can't read %s's SSL mode at Cloudflare: %w", s.Name, err)
 	}
@@ -325,7 +433,7 @@ func (p *Publisher) setZoneMode(ctx context.Context, changeID string, s resource
 		return "", err
 	}
 	write := func(to string) error {
-		if err := t.cf.SetSSLMode(ctx, t.zone, to); err != nil {
+		if err := t.proxy.SetSSLMode(ctx, t.zone, to); err != nil {
 			if denied(err) {
 				return fmt.Errorf("can't set %s's SSL mode: the token lacks Zone Settings edit. Add it to this token at %s, then apply again", s.Name, dnsproviders.TokenPage(t.zone.Account))
 			}
@@ -406,7 +514,7 @@ func (p *Publisher) Kept(ctx context.Context, provider string, admin bool) ([]*d
 		}
 		if t, err := p.target(ctx, provider, k.Name); err == nil {
 			t.cached = true
-			if there, err := readFor(p, t, "at:"+t.zone.ID+":"+k.Name, func() ([]dnsproviders.Record, error) { return t.cf.RecordsAt(ctx, t.zone, k.Name) }); err == nil {
+			if there, err := readFor(p, t, "at:"+provider+":"+t.zone.ID+":"+k.Name, func() ([]dnsproviders.Record, error) { return t.dns.RecordsAt(ctx, t.zone, k.Name) }); err == nil {
 				rec.NameFree = !slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) })
 			}
 		}

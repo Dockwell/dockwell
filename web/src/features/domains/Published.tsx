@@ -9,6 +9,7 @@ import { StateLine } from "../apps/DomainStep";
 import { routeAsItIs } from "../apps/PrivateSheet";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { providerDisplayName } from "../dns/dns";
 
 /**
  * Opens Add a domain on a name, for an admin, where taking on or moving what was made
@@ -20,27 +21,27 @@ export const ManageNameContext = createContext<((domain: Domain) => void) | unde
 /** The zones the connected providers write in, to say which zone's rule publishes a name. */
 export const ZonesContext = createContext<readonly string[]>([]);
 
-/** What a name Dockwell published at Cloudflare has come to, in a few words. */
-function useStateWord(): (state: PublishedState) => string {
+/** What a name Dockwell published at its DNS provider has come to, in a few words. */
+function useStateWord(): (state: PublishedState, providerName: string) => string {
   const { t } = useLingui();
-  return (state) => {
+  return (state, providerName) => {
     switch (state) {
       case PublishedState.GONE_FROM_TUNNEL:
         return t`Not in the tunnel any more`;
       case PublishedState.RECORD_GONE:
-        return t`Its DNS record is gone at Cloudflare`;
+        return t`Its DNS record is gone at ${providerName}`;
       case PublishedState.CHANGED:
-        return t`Changed in Cloudflare, so removing it leaves it`;
+        return t`Changed in ${providerName}, so removing it leaves it`;
       case PublishedState.TUNNEL_SHARED:
         return t`Its tunnel runs on another server too`;
       case PublishedState.CAN_TAKE_ON:
-        return t`Made in Cloudflare, pointing here`;
+        return t`Made in ${providerName}, pointing here`;
       case PublishedState.CAN_MOVE:
         return t`Its tunnel's rule points at the app's own port`;
       case PublishedState.TUNNEL_DELETED:
         return t`Its tunnel was deleted in Cloudflare`;
       case PublishedState.UNREADABLE:
-        return t`Dockwell can't read it at Cloudflare`;
+        return t`Dockwell can't read it at ${providerName}`;
       case PublishedState.TUNNEL_UNPROVEN:
         return t`Dockwell can't prove its tunnel runs on this server`;
     }
@@ -68,6 +69,8 @@ function useHowWords(): (p: DomainPublished, zones: readonly string[]) => string
         return t`through Dockwell's tunnel`;
       case RouteWay.PROXY:
         return t`proxied`;
+      case RouteWay.OWN_HTTPS:
+        return p.providerKind === "hetzner" ? t`Hetzner DNS` : "";
     }
     return "";
   };
@@ -91,10 +94,10 @@ function usePublished(domain: Domain): {
   const sheet = useChangeSheet();
   const may = useMay()(ChangeService.method.proposeChange).allowed;
   const name = domain.name;
-  const putBack = () =>
+  const putBack = (providerName: string) =>
     sheet.open({
       kind: "propose",
-      summary: t`Put ${name} back at Cloudflare`,
+      summary: t`Put ${name} back at ${providerName}`,
       edits: domain.routes.map((r) => ({
         resource: { kind: "route", scope: domain.environmentId, name: r.name },
         spec: { kind: { case: "route" as const, value: routeAsItIs(domain.name, r) } },
@@ -104,6 +107,7 @@ function usePublished(domain: Domain): {
   const off = domain.published
     .filter((p) => p.state !== PublishedState.PUBLISHED && p.state !== PublishedState.UNSPECIFIED)
     .map((p) => {
+      const providerName = providerDisplayName(p.providerKind);
       const madeThere = p.state === PublishedState.CAN_TAKE_ON || p.state === PublishedState.CAN_MOVE;
       const action =
         madeThere && onManage ? (
@@ -128,10 +132,10 @@ function usePublished(domain: Domain): {
             key="put-back"
             type="button"
             className="domain-step-act"
-            aria-label={t`Put ${name} back at Cloudflare`}
+            aria-label={t`Put ${name} back at ${providerName}`}
             onClick={(event) => {
               event.stopPropagation();
-              putBack();
+              putBack(providerName);
             }}
           >
             <Trans>Put it back</Trans>
@@ -139,7 +143,7 @@ function usePublished(domain: Domain): {
         ) : null;
       return {
         p,
-        words: p.name !== name ? `${p.name}: ${word(p.state)}` : word(p.state),
+        words: p.name !== name ? `${p.name}: ${word(p.state, providerName)}` : word(p.state, providerName),
         status: madeThere ? ("unknown" as const) : ("degraded" as const),
         action,
       };
@@ -193,6 +197,7 @@ export function PublishedNote({ domain }: { domain: Domain }) {
   const { off, published } = usePublished(domain);
   if (off.length === 0 && !published) return null;
   const way = published ? how(published, zones) : "";
+  const providerName = providerDisplayName(published?.providerKind);
   return (
     <span className="domains-published">
       {off.length > 0 ? (
@@ -202,7 +207,11 @@ export function PublishedNote({ domain }: { domain: Domain }) {
           </StateLine>
         ))
       ) : published ? (
-        <StateLine status="healthy">{way ? t`Published at Cloudflare, ${way}` : t`Published at Cloudflare`}</StateLine>
+        <StateLine status="healthy">
+          {way && published.providerKind !== "hetzner"
+            ? t`Published at ${providerName}, ${way}`
+            : t`Published at ${providerName}`}
+        </StateLine>
       ) : null}
     </span>
   );

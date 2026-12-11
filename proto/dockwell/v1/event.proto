@@ -327,6 +327,9 @@ message EventCloudflare {
   int32 read_version = 7;
   // The change that wrote it, by its ID; empty for what the drift timer found.
   string change_id = 8;
+  // The DNS provider kind ("cloudflare" or "hetzner") for accurate UI copy;
+  // empty on older events written before provider-neutral DNS (ADR 0136).
+  string provider_kind = 9;
 }
 
 // EventReconciled is what a server's agent did, or couldn't do, on its own while

@@ -9,10 +9,13 @@ import {
   ChangeSchema,
   ChangeState,
   Connection,
+  DnsProviderInfoSchema,
   DomainSchema,
   DomainServerSchema,
   DomainStatusSchema,
   PlanAction,
+  ResourceSchema,
+  RouteWay,
   TrafficAwaitedReason,
   TrafficBalancing,
   TrafficPathSchema,
@@ -24,7 +27,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { anApp, ENV } from "../../test/apps";
+import { anApp, ENV, places } from "../../test/apps";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 
@@ -67,6 +70,7 @@ function renderDomains(
   watch.push(...fleet.map(changed), snapshotComplete);
   const rendered = renderAt("/domains", {
     ...extra,
+    resources: { ...places(), ...extra.resources },
     servers: { watchServers: watch.stream, ...extra.servers },
     services: { listServices: () => ({ services: [anApp("web", "nginx:1.27")] }), ...extra.services },
     domains: {
@@ -710,5 +714,560 @@ describe("Domains fleet serving view (E4)", () => {
     expect(
       await screen.findAllByText("Could not refresh fleet traffic. These states may be out of date."),
     ).toHaveLength(2);
+  });
+
+  it("names Hetzner DNS on a fleet domain row when published through Hetzner", async () => {
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const path = create(TrafficPathSchema, {
+      domain: "fleet.example.com",
+      environmentId: ENV,
+      mesh: true,
+      entry: {
+        provider: "hetzner",
+        providerKind: "hetzner",
+        zone: "example.com",
+        ttl: 60,
+        records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+      },
+      ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true, share: 1 }],
+    });
+    renderDomains([hz1, hz2], [aFleetDomain("fleet.example.com", [{ id: "srv_1", name: "hz-1" }])], {
+      "fleet.example.com": path,
+    });
+    const row = await screen.findByRole("row", { name: /fleet\.example\.com/ });
+    expect(await within(row).findByText("Hetzner DNS")).toBeVisible();
+  });
+
+  // M2: When two connected DNS providers hold the domain's zone, clicking
+  // "Serve from every server" opens a provider picker and passes dnsProvider.
+  it("opens a provider picker on Serve from every server when two providers hold the zone (M2)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_fleet",
+        summary: "Serve app.example.com from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const singleDomain = create(DomainSchema, {
+      name: "app.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ name: "app", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const cf = create(DnsProviderInfoSchema, {
+      id: "dnp_cf",
+      name: "cloudflare",
+      provider: "cloudflare",
+      zones: ["example.com"],
+    });
+    const hz = create(DnsProviderInfoSchema, {
+      id: "dnp_hz",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [singleDomain],
+      {},
+      {
+        domains: {
+          listDnsProviders: () => ({ providers: [cf, hz] }),
+          planFleetDomain: planned,
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /app\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for app\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+
+    const picker = await screen.findByRole("dialog", { name: "Choose DNS provider" });
+    await user.click(within(picker).getByRole("button", { name: /Use Hetzner DNS \(hetzner\)/ }));
+    await waitFor(() => expect(planned).toHaveBeenCalled());
+    expect(planned.mock.calls[0]?.[0]).toMatchObject({
+      domain: "app.example.com",
+      fleet: true,
+      dnsProvider: "hetzner",
+    });
+  });
+
+  // C10: Do not open the fleet provider picker when only one overlapping DNS
+  // connection serves the route's project, or when the route explicitly uses
+  // ROUTE_WAY_FRONT.
+  it("skips the fleet provider picker when out-of-project connections don't tie or route is explicit FRONT (C10)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_fleet",
+        summary: "Serve domain from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const scopedDomain = create(DomainSchema, {
+      name: "scoped.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_scoped", name: "scoped", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const frontDomain = create(DomainSchema, {
+      name: "front.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_front", name: "front", service: "web", port: 8080, publish: { way: RouteWay.FRONT } }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const noIngressDomain = create(DomainSchema, {
+      name: "noingress.example.com",
+      environmentId: ENV,
+      fleet: true,
+      routes: [{ id: "rte_noingress", name: "noingress", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const noIngressPath = create(TrafficPathSchema, {
+      domain: "noingress.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [],
+      awaiting: [],
+    });
+    const cfOther = create(DnsProviderInfoSchema, {
+      id: "dnp_cf",
+      name: "cloudflare",
+      provider: "cloudflare",
+      zones: ["example.com"],
+      projects: ["prj_other"],
+    });
+    const hzMine = create(DnsProviderInfoSchema, {
+      id: "dnp_hz",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_mine"],
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [scopedDomain, frontDomain, noIngressDomain],
+      { "noingress.example.com": noIngressPath },
+      {
+        resources: {
+          listResources: ({ kind }) => ({
+            resources:
+              kind === "environment"
+                ? [
+                    create(ResourceSchema, {
+                      id: ENV,
+                      resource: { kind: "environment", scope: "prj_mine", name: "production" },
+                    }),
+                  ]
+                : kind === "project"
+                  ? [
+                      create(ResourceSchema, {
+                        id: "prj_mine",
+                        resource: { kind: "project", scope: "org_1", name: "mine" },
+                      }),
+                    ]
+                  : [],
+          }),
+        },
+        domains: {
+          listDnsProviders: (req) => ({
+            providers: req.projectId
+              ? [cfOther, hzMine].filter((p) => p.projects.includes(req.projectId))
+              : [cfOther, hzMine],
+          }),
+          planFleetDomain: planned,
+        },
+      },
+    );
+
+    // 1. Out-of-project Cloudflare connection does not cause a tie for scoped.example.com.
+    const scopedRow = await screen.findByRole("row", { name: /scoped\.example\.com/ });
+    await user.click(within(scopedRow).getByRole("button", { name: /Actions for scoped\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+    expect(planned.mock.calls[0]?.[0]).toMatchObject({ domain: "scoped.example.com", fleet: true });
+    await user.keyboard("{Escape}");
+
+    // 2. Explicit ROUTE_WAY_FRONT skips the picker even when two connections exist.
+    const frontRow = await screen.findByRole("row", { name: /front\.example\.com/ });
+    await user.click(within(frontRow).getByRole("button", { name: /Actions for front\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+    expect(planned.mock.calls[1]?.[0]).toMatchObject({ domain: "front.example.com", fleet: true });
+    await user.keyboard("{Escape}");
+
+    // 3. FleetServingRow's inline Serve from every server button also uses project-scoped candidates.
+    const noIngressRow = await screen.findByRole("row", { name: /noingress\.example\.com/ });
+    await user.click(within(noIngressRow).getByRole("button", { name: "Serve from every server" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+    expect(planned.mock.calls[2]?.[0]).toMatchObject({ domain: "noingress.example.com", fleet: true });
+  });
+
+  // D9: Serve from every server waits for the project-scoped provider lookup
+  // instead of firing an unchosen plan, and offers Try again when the lookup fails.
+  it("waits for project-scoped provider lookup and offers retry on failure (D9)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_d9",
+        summary: "Serve d9.example.com from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const d9Domain = create(DomainSchema, {
+      name: "d9.example.com",
+      environmentId: ENV,
+      fleet: true,
+      routes: [{ id: "rte_d9", name: "d9", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const d9Path = create(TrafficPathSchema, {
+      domain: "d9.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [],
+      awaiting: [],
+    });
+    const cf = create(DnsProviderInfoSchema, {
+      id: "dnp_cf",
+      name: "cloudflare",
+      provider: "cloudflare",
+      zones: ["example.com"],
+      projects: ["prj_mine"],
+    });
+    const hz = create(DnsProviderInfoSchema, {
+      id: "dnp_hz",
+      name: "hetzner",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_mine"],
+    });
+
+    let call = 0;
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    renderDomains(
+      [hz1, hz2],
+      [d9Domain],
+      { "d9.example.com": d9Path },
+      {
+        resources: {
+          listResources: ({ kind }) => ({
+            resources:
+              kind === "environment"
+                ? [
+                    create(ResourceSchema, {
+                      id: ENV,
+                      resource: { kind: "environment", scope: "prj_mine", name: "production" },
+                    }),
+                  ]
+                : kind === "project"
+                  ? [
+                      create(ResourceSchema, {
+                        id: "prj_mine",
+                        resource: { kind: "project", scope: "org_1", name: "mine" },
+                      }),
+                    ]
+                  : [],
+          }),
+        },
+        domains: {
+          listDnsProviders: async (req) => {
+            if (!req.projectId) return { providers: [cf, hz] };
+            call++;
+            if (call === 1) {
+              throw new ConnectError("temporary network glitch", Code.Unavailable);
+            }
+            await secondGate;
+            return { providers: [cf, hz] };
+          },
+          planFleetDomain: planned,
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /d9\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: "Serve from every server" }));
+
+    // 1. Lookup failed: picker sheet shows error and Try again; planFleetDomain was NOT called.
+    const dialog = await screen.findByRole("dialog", { name: "Choose DNS provider" });
+    expect(within(dialog).getByText(/Couldn't check which DNS providers serve d9\.example\.com/)).toBeVisible();
+    expect(planned).not.toHaveBeenCalled();
+
+    // 2. Click Try again: lookup stays pending until secondGate resolves; planFleetDomain STILL not called.
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(planned).not.toHaveBeenCalled();
+    releaseSecond();
+
+    // 3. Once scoped providers arrive, the tie picker renders and picking Hetzner plans with dnsProvider.
+    const hzBtn = await within(dialog).findByRole("button", { name: /Use Hetzner DNS \(hetzner\)/ });
+    await user.click(hzBtn);
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+    expect(planned.mock.calls[0]?.[0]).toMatchObject({
+      domain: "d9.example.com",
+      fleet: true,
+      dnsProvider: "hetzner",
+    });
+  });
+
+  // D9: Paginate environments across nextPageToken when resolving project scope,
+  // and raise a retryable error rather than querying unscoped providers when
+  // the environment's scope is missing.
+  it("paginates environments for project-scoped lookup and rejects missing scope with retry (D9)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const planned = vi.fn((_req: unknown) => ({
+      change: create(ChangeSchema, {
+        id: "chg_paged",
+        summary: "Serve paged.example.com from every server",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+    const otherEnv = "env_on_page_2";
+    const pagedDomain = create(DomainSchema, {
+      name: "paged.example.com",
+      environmentId: otherEnv,
+      fleet: true,
+      routes: [{ id: "rte_paged", name: "paged", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const pagedPath = create(TrafficPathSchema, {
+      domain: "paged.example.com",
+      environmentId: otherEnv,
+      mesh: true,
+      ingress: [],
+    });
+    const outOfProjectCF = create(DnsProviderInfoSchema, {
+      id: "dnp_other_cf",
+      name: "other-cf",
+      provider: "cloudflare",
+      zones: ["example.com"],
+      projects: ["prj_other"],
+    });
+    const outOfProjectHZ = create(DnsProviderInfoSchema, {
+      id: "dnp_other_hz",
+      name: "other-hz",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_other"],
+    });
+    const inProjectHZ = create(DnsProviderInfoSchema, {
+      id: "dnp_mine_hz",
+      name: "mine-hz",
+      provider: "hetzner",
+      zones: ["example.com"],
+      projects: ["prj_page2"],
+    });
+
+    let includePage2 = false;
+    const listDnsProviders = vi.fn((req: { projectId?: string }) => {
+      if (!req.projectId) {
+        return { providers: [outOfProjectCF, outOfProjectHZ, inProjectHZ] };
+      }
+      if (req.projectId === "prj_page2") {
+        return { providers: [inProjectHZ] };
+      }
+      return { providers: [] };
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [pagedDomain],
+      { "paged.example.com": pagedPath },
+      {
+        resources: {
+          listResources: ({ kind, pageToken }) => {
+            if (kind === "environment") {
+              if (!pageToken) {
+                return {
+                  resources: [
+                    create(ResourceSchema, {
+                      id: "env_unrelated",
+                      resource: { kind: "environment", scope: "prj_other", name: "staging" },
+                    }),
+                  ],
+                  nextPageToken: includePage2 ? "tok_page_2" : "",
+                };
+              }
+              if (pageToken === "tok_page_2" && includePage2) {
+                return {
+                  resources: [
+                    create(ResourceSchema, {
+                      id: otherEnv,
+                      resource: { kind: "environment", scope: "prj_page2", name: "production" },
+                    }),
+                  ],
+                  nextPageToken: "",
+                };
+              }
+            }
+            return { resources: [] };
+          },
+        },
+        domains: {
+          listDnsProviders,
+          planFleetDomain: planned,
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /paged\.example\.com/ });
+    listDnsProviders.mockClear();
+    await user.click(within(row).getByRole("button", { name: "Serve from every server" }));
+
+    // 1. Missing environment scope raises a retryable error and NEVER queries unscoped providers.
+    const dialog = await screen.findByRole("dialog", { name: "Choose DNS provider" });
+    expect(
+      within(dialog).getByText("Couldn't determine which project owns paged.example.com. Try again."),
+    ).toBeVisible();
+    expect(listDnsProviders).not.toHaveBeenCalled();
+    expect(planned).not.toHaveBeenCalled();
+
+    // 2. Retry finds the environment on page 2 via nextPageToken, queries only
+    // projectId="prj_page2" (single match, no false tie from prj_other), and opens the plan.
+    includePage2 = true;
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+    expect(listDnsProviders).toHaveBeenCalledTimes(1);
+    expect(listDnsProviders.mock.calls[0]?.[0]).toMatchObject({ projectId: "prj_page2" });
+  });
+
+  // E5 & #1156: Live provider move refusal localizes from its stable code and
+  // structured domain/provider metadata in both English and zh-CN, with its docs link.
+  it.each([
+    {
+      locale: "en" as const,
+      actionLabel: "Serve from every server",
+      menuLabel: /Actions for live\.example\.com/,
+      wantBody:
+        "live.example.com already has DNS records at Cloudflare. Moving them to Hetzner could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.",
+      wantLink: "Read why",
+    },
+    {
+      locale: "zh-CN" as const,
+      actionLabel: "从所有服务器提供",
+      menuLabel: /live\.example\.com 的操作/,
+      wantBody:
+        "live.example.com 在 Cloudflare 已有 DNS 记录。将其迁移到 Hetzner 可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。",
+      wantLink: "了解原因",
+    },
+  ])(
+    "localizes the #1156 refusal from structured metadata in $locale (E5)",
+    async ({ locale, actionLabel, menuLabel, wantBody, wantLink }) => {
+      await activateLocale(locale);
+      try {
+        const user = userEvent.setup();
+        const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+        const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+        const liveDomain = create(DomainSchema, {
+          name: "live.example.com",
+          environmentId: ENV,
+          fleet: false,
+          routes: [{ id: "rte_live", name: "live", service: "web", port: 8080 }],
+          servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+        });
+
+        renderDomains(
+          [hz1, hz2],
+          [liveDomain],
+          {},
+          {
+            domains: {
+              listDnsProviders: () => ({ providers: [] }),
+              planFleetDomain: () => {
+                throw new ConnectError("RAW_ENGLISH_SERVER_MESSAGE_SHOULD_NOT_SHOW", Code.FailedPrecondition, {
+                  "dockwell-error": "dns_provider_move_unsupported",
+                  "dockwell-domain": "live.example.com",
+                  "dockwell-from-provider": "cloudflare",
+                  "dockwell-from-provider-kind": "cloudflare",
+                  "dockwell-to-provider": "hetzner",
+                  "dockwell-to-provider-kind": "hetzner",
+                });
+              },
+            },
+          },
+        );
+
+        const row = await screen.findByRole("row", { name: /live\.example\.com/ });
+        await user.click(within(row).getByRole("button", { name: menuLabel }));
+        await user.click(await screen.findByRole("menuitem", { name: actionLabel }));
+
+        const link = await screen.findByRole("link", { name: wantLink });
+        expect(link).toHaveAttribute(
+          "href",
+          "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers",
+        );
+        expect(screen.getByText(wantBody)).toBeVisible();
+        expect(screen.queryByText(/RAW_ENGLISH_SERVER_MESSAGE_SHOULD_NOT_SHOW/)).toBeNull();
+      } finally {
+        await activateLocale("en");
+      }
+    },
+  );
+
+  // F3: Same-connection cross-zone refusal never renders the self-contradictory
+  // "at Hetzner. Moving them to Hetzner" message.
+  it("renders distinct zone-change wording when fromProvider and toProvider match (F3)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const liveDomain = create(DomainSchema, {
+      name: "sameconn.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_sameconn", name: "sameconn", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [liveDomain],
+      {},
+      {
+        domains: {
+          listDnsProviders: () => ({ providers: [] }),
+          planFleetDomain: () => {
+            throw new ConnectError("raw", Code.FailedPrecondition, {
+              "dockwell-error": "dns_provider_move_unsupported",
+              "dockwell-domain": "sameconn.example.com",
+              "dockwell-from-provider": "hz",
+              "dockwell-from-provider-kind": "hetzner",
+              "dockwell-to-provider": "hz",
+              "dockwell-to-provider-kind": "hetzner",
+            });
+          },
+        },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /sameconn\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for sameconn\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+
+    expect(
+      await screen.findByText(
+        "sameconn.example.com already has DNS records in another zone at Hetzner (hz). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/at Hetzner\. Moving them to Hetzner/)).toBeNull();
   });
 });

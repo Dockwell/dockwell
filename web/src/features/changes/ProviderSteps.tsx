@@ -1,20 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { type Plan, PlanAction, type PlanStep, ProviderAction, type ProviderStep } from "@dockwell/api";
-import { Trans, useLingui } from "@lingui/react/macro";
+import { useLingui } from "@lingui/react/macro";
 
 /** Whether a step is done, or still to do, for how its line reads. */
 export type ProviderTense = "plan" | "done";
 
+function isCloudStep(step: ProviderStep): boolean {
+  switch (step.action) {
+    case ProviderAction.CREATE_SERVER:
+    case ProviderAction.WAIT_FOR_SERVER:
+    case ProviderAction.DELETE_SERVER:
+    case ProviderAction.CREATE_ENTRY:
+    case ProviderAction.DELETE_ENTRY:
+    case ProviderAction.DETACH_ENTRY_TARGET:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Explicit provider kind from the step, with a legacy Cloudflare fallback for older plans (M5). */
+export function providerKindOf(step: ProviderStep): string {
+  if (step.providerKind) return step.providerKind;
+  if (isCloudStep(step)) return "hetzner";
+  return "cloudflare";
+}
+
 /**
- * What a step at Cloudflare does, in a line that says where it runs (ADR 0104, section
- * 10): a DNS record, a tunnel's rule, or a zone's mode.
+ * What a step at a DNS or cloud provider does, in a line that says where it
+ * runs (ADR 0104, section 10; ADR 0136): a DNS record, a tunnel's rule, a
+ * zone's mode, or a cloud server/entry action.
  */
 export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, writes?: boolean) => string {
   const { t } = useLingui();
   return (p, tense, writes = true) => {
     const { name, target, to } = p;
     const done = tense === "done";
+    const providerName = providerKindOf(p) === "hetzner" ? t`Hetzner` : t`Cloudflare`;
     // A step that writes nothing lets go of what's there, or hands it over, as it is
     // (the review's B-M3).
     if (!writes) {
@@ -22,8 +45,8 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
         case ProviderAction.DELETE_RECORD:
         case ProviderAction.TAKE_ON_RECORD:
           return done
-            ? t`Left the DNS record for ${name} as it is at Cloudflare`
-            : t`Leave the DNS record for ${name} as it is at Cloudflare`;
+            ? t`Left the DNS record for ${name} as it is at ${providerName}`
+            : t`Leave the DNS record for ${name} as it is at ${providerName}`;
         case ProviderAction.REMOVE_RULE:
         case ProviderAction.KEEP_RULE:
           return done
@@ -48,24 +71,24 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
           : t`Remove the server from the Hetzner entry for ${name}`;
       case ProviderAction.CREATE_RECORD:
         return done
-          ? t`Wrote the DNS record for ${name} at Cloudflare`
-          : t`Write the DNS record for ${name} at Cloudflare`;
+          ? t`Wrote the DNS record for ${name} at ${providerName}`
+          : t`Write the DNS record for ${name} at ${providerName}`;
       case ProviderAction.DELETE_RECORD:
         return done
-          ? t`Removed the DNS record for ${name} at Cloudflare`
-          : t`Remove the DNS record for ${name} at Cloudflare`;
+          ? t`Removed the DNS record for ${name} at ${providerName}`
+          : t`Remove the DNS record for ${name} at ${providerName}`;
       case ProviderAction.REPLACE_RECORD:
         return done
-          ? t`Replaced the DNS record for ${name} at Cloudflare, keeping what was there`
-          : t`Replace the DNS record for ${name} at Cloudflare, keeping what was there`;
+          ? t`Replaced the DNS record for ${name} at ${providerName}, keeping what was there`
+          : t`Replace the DNS record for ${name} at ${providerName}, keeping what was there`;
       case ProviderAction.TAKE_ON_RECORD:
         return done
-          ? t`Took on the DNS record for ${name}, made in Cloudflare`
-          : t`Take on the DNS record for ${name}, made in Cloudflare`;
+          ? t`Took on the DNS record for ${name}, made in ${providerName}`
+          : t`Take on the DNS record for ${name}, made in ${providerName}`;
       case ProviderAction.RESTORE_RECORD:
         return done
-          ? t`Put back the DNS record for ${name} at Cloudflare`
-          : t`Put back the DNS record for ${name} at Cloudflare`;
+          ? t`Put back the DNS record for ${name} at ${providerName}`
+          : t`Put back the DNS record for ${name} at ${providerName}`;
       case ProviderAction.ADD_RULE:
         return done
           ? t`Added ${name} to the tunnel ${target} at Cloudflare`
@@ -89,16 +112,16 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
       case ProviderAction.RESTORE_RULE:
         return done ? t`Put back ${name} in the tunnel ${target}` : t`Put back ${name} in the tunnel ${target}`;
     }
-    return done ? t`Wrote ${name} at Cloudflare` : t`Write ${name} at Cloudflare`;
+    return done ? t`Wrote ${name} at ${providerName}` : t`Write ${name} at ${providerName}`;
   };
 }
 
-/** What a step at Cloudflare finds and leaves, under its line: what's there now, what it writes, and what else it moves. */
+/** What a step at a provider finds and leaves, under its line: what's there now, what it writes, and what else it moves. */
 export function ProviderMeta({ step }: { step: ProviderStep }) {
   const { t } = useLingui();
   const { was, to, routing } = step;
   const zoneMode = step.action === ProviderAction.SET_ZONE_MODE;
-  if (step.provider === "hetzner") {
+  if (isCloudStep(step)) {
     return <span className="plan-step-meta">{to}</span>;
   }
   return (
@@ -114,20 +137,20 @@ export function ProviderMeta({ step }: { step: ProviderStep }) {
   );
 }
 
-/** Every step a plan takes at Cloudflare, in the order they run. */
+/** Every step a plan takes at a provider, in the order they run. */
 export function providerStepsOf(plan: Plan | undefined): { step: ProviderStep; writes: boolean }[] {
   return (plan?.servers ?? []).flatMap((s) =>
     s.steps.flatMap((st) => (st.provider ? [{ step: st.provider, writes: writesAt(st) }] : [])),
   );
 }
 
-/** Whether a step at Cloudflare writes there: one planned as no action lets go, or hands over. */
+/** Whether a step at a provider writes there: one planned as no action lets go, or hands over. */
 export function writesAt(step: PlanStep): boolean {
   return step.action !== PlanAction.NONE;
 }
 
 /**
- * A plan's steps at Cloudflare, as its review shows them beside what changes: each with
+ * A plan's steps at DNS or cloud providers, as its review shows them beside what changes: each with
  * where it runs, what's there now and what it writes, as the plan for one server shows
  * no steps of its own.
  */
@@ -136,11 +159,21 @@ export function CloudflareSteps({ plan }: { plan: Plan | undefined }) {
   const line = useProviderLine();
   const steps = providerStepsOf(plan);
   if (steps.length === 0) return null;
+  // M5: Derive provider heading strictly from explicit providerKind (never name prefix).
+  const kinds = [...new Set(steps.map(({ step }) => providerKindOf(step)))];
+  const allHetzner = kinds.length === 1 && kinds[0] === "hetzner";
+  const allCloud = steps.every(({ step }) => isCloudStep(step));
+  const mixed = kinds.length > 1;
+  const heading = mixed
+    ? t`At DNS provider`
+    : allHetzner
+      ? allCloud
+        ? t`At Hetzner`
+        : t`At Hetzner DNS`
+      : t`At Cloudflare`;
   return (
-    <section className="plan-section" aria-label={t`At Cloudflare`}>
-      <h3 className="dw-text-label plan-heading">
-        <Trans>At Cloudflare</Trans>
-      </h3>
+    <section className="plan-section" aria-label={heading}>
+      <h3 className="dw-text-label plan-heading">{heading}</h3>
       <ol className="plan-steps">
         {steps.map(({ step, writes }, i) => (
           // Two steps can share an action and a name, as an A and an AAAA record do.

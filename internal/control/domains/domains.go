@@ -37,6 +37,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/signinproviders"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/store"
@@ -208,12 +209,12 @@ func (h *Handler) CheckDomain(ctx context.Context, req *connect.Request[dockwell
 	asked := req.Msg.GetProjectId() != "" || admin && req.Msg.GetPublish() != nil
 	if h.Cloudflare != nil && asked {
 		cf, err := h.Cloudflare.Check(ctx, publish.CheckAsk{
-			Server: srv.GetId(), Project: req.Msg.GetProjectId(), Name: domain, Admin: admin, Way: req.Msg.GetPublish().GetWay(),
+			Server: srv.GetId(), Project: req.Msg.GetProjectId(), Name: domain, Provider: req.Msg.GetPublish().GetProvider(), Admin: admin, Way: req.Msg.GetPublish().GetWay(),
 			// Check again reads the server's tunnels now (Cache-Control: no-cache).
 			Fresh: strings.Contains(req.Header().Get("Cache-Control"), "no-cache"),
 		})
 		if err != nil {
-			h.logger.WarnContext(ctx, "couldn't check a name at Cloudflare", slog.String("domain", domain), slog.String("error", err.Error()))
+			h.logger.WarnContext(ctx, "couldn't check a name at the DNS provider", slog.String("domain", domain), slog.String("error", err.Error()))
 		}
 		out.Cloudflare = cf
 	}
@@ -232,6 +233,7 @@ func (h *Handler) ListDomains(ctx context.Context, req *connect.Request[dockwell
 	if svc != "" && env == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a service's name is unique only in its environment, so name the environment too"))
 	}
+	providerKinds := h.providerKinds(ctx)
 	byName := map[string]*dockwellv1.Domain{}
 	err := h.db.View(ctx, func(tx *store.Tx) error {
 		stored, err := tx.ListKind(ctx, string(route.Kind))
@@ -239,7 +241,7 @@ func (h *Handler) ListDomains(ctx context.Context, req *connect.Request[dockwell
 			return err
 		}
 		for i := range stored {
-			if err := h.add(ctx, tx, &stored[i], byName); err != nil {
+			if err := h.add(ctx, tx, &stored[i], byName, providerKinds); err != nil {
 				return err
 			}
 		}
@@ -268,8 +270,25 @@ func (h *Handler) ListDomains(ctx context.Context, req *connect.Request[dockwell
 	return connect.NewResponse(res), nil
 }
 
+// providerKinds maps each connected DNS provider's resource name to its kind
+// ("cloudflare", "hetzner", etc.).
+func (h *Handler) providerKinds(ctx context.Context) map[string]string {
+	kinds := map[string]string{}
+	if h.DNS == nil {
+		return kinds
+	}
+	shown, err := h.DNS.Shown(ctx)
+	if err != nil {
+		return kinds
+	}
+	for i := range shown {
+		kinds[shown[i].Name] = shown[i].Provider
+	}
+	return kinds
+}
+
 // add puts one route in its domain.
-func (h *Handler) add(ctx context.Context, tx *store.Tx, r *store.Resource, byName map[string]*dockwellv1.Domain) error {
+func (h *Handler) add(ctx context.Context, tx *store.Tx, r *store.Resource, byName map[string]*dockwellv1.Domain, providerKinds map[string]string) error {
 	plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
 	if err != nil {
 		return err
@@ -291,7 +310,7 @@ func (h *Handler) add(ctx context.Context, tx *store.Tx, r *store.Resource, byNa
 		d = &dockwellv1.Domain{Name: name, EnvironmentId: r.Scope, Url: scheme + name}
 		byName[name] = d
 	}
-	if err := addPublished(ctx, tx, r.ID, rt, d); err != nil {
+	if err := addPublished(ctx, tx, r.ID, rt, d, providerKinds); err != nil {
 		return err
 	}
 	d.Fleet = d.GetFleet() || rt.GetFleet() != nil
@@ -334,10 +353,10 @@ func (h *Handler) add(ctx context.Context, tx *store.Tx, r *store.Resource, byNa
 	return nil
 }
 
-// addPublished says what Dockwell published at Cloudflare for a route, as the drift
-// timer last read it: each record, and whether the tunnel's rule that served it is
-// still there (ADR 0104).
-func addPublished(ctx context.Context, tx *store.Tx, routeID string, rt *resourcev1.Route, d *dockwellv1.Domain) error {
+// addPublished says what Dockwell published at a DNS provider for a route, as the
+// drift timer last read it: each record, and whether the tunnel's rule that served
+// it is still there (ADR 0104, ADR 0136).
+func addPublished(ctx context.Context, tx *store.Tx, routeID string, rt *resourcev1.Route, d *dockwellv1.Domain, providerKinds map[string]string) error {
 	// A proxied record's content is the origin address public DNS hides, so below an
 	// admin a row says only the record's type (ADR 0104, M12, and the review's M7).
 	admin, _ := callerProjects(ctx)
@@ -373,7 +392,15 @@ func addPublished(ctx context.Context, tx *store.Tx, routeID string, rt *resourc
 		if rec.Proxied {
 			words += ", proxied"
 		}
-		p := &dockwellv1.DomainPublished{Name: rec.Name, Way: pub.GetWay(), Tunnel: pub.GetTunnel(), Record: words, State: dockwellv1.PublishedState_PUBLISHED_STATE_PUBLISHED}
+		kind := rec.ProviderKind
+		if kind == "" {
+			if strings.HasPrefix(rec.ID, "hz:") {
+				kind = dnsprovider.Hetzner
+			} else {
+				kind = providerKinds[rec.Provider]
+			}
+		}
+		p := &dockwellv1.DomainPublished{Name: rec.Name, Way: pub.GetWay(), Tunnel: pub.GetTunnel(), Record: words, State: dockwellv1.PublishedState_PUBLISHED_STATE_PUBLISHED, Provider: rec.Provider, ProviderKind: kind}
 		switch {
 		case ruleState == store.CloudflareTunnelDeleted:
 			p.State = dockwellv1.PublishedState_PUBLISHED_STATE_TUNNEL_DELETED

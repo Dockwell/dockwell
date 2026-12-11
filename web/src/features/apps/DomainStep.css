@@ -235,3 +235,69 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.domain-step-ambiguous {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.domain-step-provider-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: 0 0 0 14px;
+  border: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.dns-sheet .domain-step-provider-picks {
+  padding-left: 0;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* H10 & D5: Keep valid 63-character provider names inside narrow 390 px and
+   1440 px sheets; override shared .dw-btn nowrap and fixed height so long
+   names wrap cleanly and grow in height. */
+.domain-step-provider-pick,
+.dw-btn.domain-step-provider-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 0 var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-md);
+  padding: var(--space-2) var(--space-3);
+  white-space: normal;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.domain-step-provider-name {
+  font-family: var(--font-mono);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 639.98px) {
+  .domain-step-provider-pick,
+  .dw-btn.domain-step-provider-pick {
+    align-items: center;
+    align-content: center;
+    min-height: var(--touch-target);
+  }
+}

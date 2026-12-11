@@ -2310,6 +2310,7 @@ var codes = []struct {
 	{revision.ErrOutOfReach, connect.CodeNotFound, "not_found"},
 	{revision.ErrNeedsRole, connect.CodePermissionDenied, "needs_role"},
 	{scope.ErrNotFound, connect.CodeNotFound, "not_found"},
+	{revision.ErrLiveProviderMove, connect.CodeFailedPrecondition, "dns_provider_move_unsupported"},
 	{revision.ErrInvalid, connect.CodeInvalidArgument, "invalid"},
 	{revision.ErrAlreadyExists, connect.CodeInvalidArgument, "already_exists"},
 	{revision.ErrStale, connect.CodeFailedPrecondition, "plan_stale"},
@@ -2368,6 +2369,26 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		// Where the server is, so a client can offer to delete it anyway (ADR 0084).
 		refusal := authapi.ReasonError(connect.CodeInvalidArgument, err, "in_use")
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
+		return refusal
+	}
+	var providerMove *revision.LiveProviderMoveError
+	if errors.As(err, &providerMove) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "dns_provider_move_unsupported")
+		if providerMove.Domain != "" {
+			refusal.Meta().Set("Dockwell-Domain", providerMove.Domain)
+		}
+		if providerMove.FromProvider != "" {
+			refusal.Meta().Set("Dockwell-From-Provider", providerMove.FromProvider)
+		}
+		if providerMove.FromKind != "" {
+			refusal.Meta().Set("Dockwell-From-Provider-Kind", providerMove.FromKind)
+		}
+		if providerMove.ToProvider != "" {
+			refusal.Meta().Set("Dockwell-To-Provider", providerMove.ToProvider)
+		}
+		if providerMove.ToKind != "" {
+			refusal.Meta().Set("Dockwell-To-Provider-Kind", providerMove.ToKind)
+		}
 		return refusal
 	}
 	var fleetReplica *revision.FleetMoveReplicaError

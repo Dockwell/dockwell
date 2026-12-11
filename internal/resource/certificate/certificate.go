@@ -161,21 +161,53 @@ func RoutePublisher(r *resourcev1.Route) string {
 
 // ProvingProvider picks the provider that can prove the route's name. A provider
 // may prove any name it covers for a project it names. Every-project reach alone
-// permits proof only through the provider publishing this route's name.
+// permits proof only through the provider publishing this route's name. When no
+// publisher is named and two or more project-scoped providers tie for the most
+// specific covering zone, it returns "" rather than picking alphabetically (H6).
 func ProvingProvider(providers map[string]*resourcev1.DnsProvider, domain, project, publisher string) string {
+	picked, _ := ProvingProviderChoice(providers, domain, project, publisher)
+	return picked
+}
+
+// ProvingProviderChoice resolves the DNS provider that proves domain for project,
+// returning tied provider names when no publisher was chosen and multiple
+// project-scoped providers hold the same most-specific zone (H6).
+func ProvingProviderChoice(providers map[string]*resourcev1.DnsProvider, domain, project, publisher string) (picked string, tied []string) {
 	if project == "" {
-		return ""
+		return "", nil
 	}
-	if p := providers[publisher]; publisher != "" && dnsprovider.Serves(p, project) && ZoneOf(p.GetZones(), domain) != "" {
-		return publisher
+	if publisher != "" {
+		if p := providers[publisher]; p != nil && dnsprovider.Serves(p, project) && ZoneOf(p.GetZones(), domain) != "" {
+			return publisher, nil
+		}
+		return "", nil
 	}
-	best := ""
+	bestZone := ""
+	var best []string
 	for name, p := range providers {
-		if (best == "" || name < best) && slices.Contains(p.GetProjects(), project) && ZoneOf(p.GetZones(), domain) != "" {
-			best = name
+		if !slices.Contains(p.GetProjects(), project) {
+			continue
+		}
+		z := ZoneOf(p.GetZones(), domain)
+		if z == "" {
+			continue
+		}
+		switch {
+		case len(z) > len(bestZone):
+			bestZone = z
+			best = []string{name}
+		case z == bestZone:
+			best = append(best, name)
 		}
 	}
-	return best
+	slices.Sort(best)
+	if len(best) == 1 {
+		return best[0], nil
+	}
+	if len(best) > 1 {
+		return "", best
+	}
+	return "", nil
 }
 
 // Serves says whether a certificate serves project's routes: one that names no

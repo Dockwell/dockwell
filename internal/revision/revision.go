@@ -95,7 +95,26 @@ var (
 	// plane stopped. The change stays applying, and Resume finishes it
 	// when the control plane starts again.
 	ErrInterrupted = errors.New("the control plane stopped partway through the change")
+	// ErrLiveProviderMove means a domain already has DNS receipts in one
+	// provider/zone scope and cannot be moved to a different scope yet
+	// (issue #1156).
+	ErrLiveProviderMove = errors.New("moving a domain between DNS providers is not supported yet")
 )
+
+// LiveProviderMoveError carries the structured domain and provider names when a
+// plan is refused because the domain already holds receipts in another scope,
+// so the panel can localize the refusal from its stable code (E5, #1156).
+type LiveProviderMoveError struct {
+	Domain       string
+	FromProvider string
+	FromKind     string
+	ToProvider   string
+	ToKind       string
+	Message      string
+}
+
+func (e *LiveProviderMoveError) Error() string { return e.Message }
+func (e *LiveProviderMoveError) Unwrap() error { return ErrLiveProviderMove }
 
 // Surfaces a change can come from, as the store and the audit log record
 // them.
@@ -151,6 +170,7 @@ type Engine struct {
 	postgresReplica        func(context.Context, string, *resourcev1.PostgresReplica, *resourcev1.PostgresReplica) (string, error)
 	checkPostgresPromotion func(context.Context, string, *resourcev1.PostgresReplica) error
 	postgresFenceReady     func(context.Context, *resourcev1.PostgresReplica) bool
+	checkCloudProject      func(context.Context, resource.Ref, *resourcev1.CloudProject) (func(*store.Tx) error, error)
 	// controlServer is the server the control plane runs on, whose reboot stops it.
 	controlServer string
 	// firewallProxyPorts are the configured TCP ports new firewall plans except on the control server.
@@ -5355,6 +5375,10 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	if err := e.preflightPostgresPromotion(ctx, plan, items); err != nil {
 		return nil, err
 	}
+	verifyCloud, err := e.preflightCloudProject(ctx, items)
+	if err != nil {
+		return nil, err
+	}
 	if err := e.holdServers(c.ID, plan, rollback, false); err != nil {
 		return nil, err
 	}
@@ -5413,6 +5437,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			}
 			if err := checkCloudDetach(ctx, tx.Tx, plan); err != nil {
 				return err
+			}
+			for _, verify := range verifyCloud {
+				if err := verify(tx.Tx); err != nil {
+					return err
+				}
 			}
 		}
 		// Nothing may have moved since the change was read, or for a

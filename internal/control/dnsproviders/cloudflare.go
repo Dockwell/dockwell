@@ -47,25 +47,146 @@ const cloudflareName = "Cloudflare"
 
 // APIError is what a provider's API said when it said no, in its own words.
 type APIError struct {
-	Provider string
-	Status   int
-	Code     int
-	Message  string
+	Provider  string
+	Status    int
+	Code      int
+	ErrorCode string
+	Message   string
+	// RecordMissing marks a confirmed record-level absence (Cloudflare 81044,
+	// or a Hetzner missing RRSet/value inside a confirmed reachable pinned zone).
+	RecordMissing bool
+	// RetryAfter is the wait asked for by Retry-After or RateLimit-Reset headers.
+	RetryAfter time.Duration
+	// ResetAt is the wall-clock time when a rate-limit window resets, if reported.
+	ResetAt time.Time
 }
+
+type ownershipChangedError struct{}
+
+func (ownershipChangedError) Error() string {
+	return "record ownership comment changed at the DNS provider"
+}
+
+func (ownershipChangedError) OwnershipChanged() bool { return true }
+
+// ErrOwnershipChanged is returned when a live record at the provider has the
+// expected address/value under a different ownership comment, so Dockwell
+// refuses to delete it (ADR 0136).
+var ErrOwnershipChanged error = ownershipChangedError{}
 
 func (e *APIError) Error() string {
 	if e.Code != 0 {
 		return fmt.Sprintf("%s: %s (%d)", e.Provider, e.Message, e.Code)
 	}
+	if e.ErrorCode != "" {
+		return fmt.Sprintf("%s: %s (%s)", e.Provider, e.Message, e.ErrorCode)
+	}
 	return fmt.Sprintf("%s: %s", e.Provider, e.Message)
 }
 
 // Refused says the provider refused the token itself, as opposed to one action
-// the token may not take: Cloudflare's "Invalid API Token" and "Invalid request
-// headers".
+// the token may not take.
 func (e *APIError) Refused() bool {
-	return e.Status == http.StatusUnauthorized || e.Code == 1000 || e.Code == 6003
+	return e.Status == http.StatusUnauthorized || e.Code == 1000 || e.Code == 6003 || e.ErrorCode == "unauthorized"
 }
+
+// Denied says the provider refused the request for want of a token right
+// (read-only token or missing scope). It excludes maintenance, quota limits,
+// locks, and change protection so those map to their own fixes.
+func (e *APIError) Denied() bool {
+	if e.ErrorCode != "" {
+		return e.ErrorCode == "forbidden"
+	}
+	return e.Status == http.StatusForbidden || e.Code == 10000 || e.Code == 9109
+}
+
+// Maintenance says the provider reported temporary service maintenance (Hetzner 403 maintenance).
+func (e *APIError) Maintenance() bool {
+	return e.ErrorCode == "maintenance"
+}
+
+// QuotaExceeded says the provider refused a write because a zone or project quota
+// was reached (Hetzner 403 resource_limit_exceeded).
+func (e *APIError) QuotaExceeded() bool {
+	return e.ErrorCode == "resource_limit_exceeded"
+}
+
+// Protected says the target RRSet or zone has change protection enabled (Hetzner 423 protected).
+func (e *APIError) Protected() bool {
+	return e.ErrorCode == "protected"
+}
+
+// Locked says another operation currently locks the resource (Hetzner 423 locked).
+func (e *APIError) Locked() bool {
+	return e.ErrorCode == "locked"
+}
+
+// WrongZoneMode says the operation requires a primary zone (Hetzner 422 incorrect_zone_mode).
+func (e *APIError) WrongZoneMode() bool {
+	return e.ErrorCode == "incorrect_zone_mode"
+}
+
+// NotFound says the provider gave a record-level confirmation that the record is
+// already gone (Cloudflare 81044, or a Hetzner missing RRSet/value inside a
+// confirmed reachable pinned zone). A generic 404 or missing zone/endpoint is
+// never treated as a deleted record.
+func (e *APIError) NotFound() bool {
+	if e.RecordMissing {
+		return true
+	}
+	return e.Code == 81044
+}
+
+// RateLimited says the provider asked Dockwell to slow down.
+func (e *APIError) RateLimited() bool {
+	return e.Status == http.StatusTooManyRequests || e.ErrorCode == "rate_limit_exceeded"
+}
+
+// Conflict says a record already exists at that name or collided with a concurrent write.
+func (e *APIError) Conflict() bool {
+	return e.Status == http.StatusConflict || e.Code == 81053 || e.ErrorCode == "uniqueness_error" || e.ErrorCode == "conflict"
+}
+
+// ConcurrentConflict says a concurrent update collided and can be retried (Hetzner 409 conflict).
+func (e *APIError) ConcurrentConflict() bool {
+	return e.ErrorCode == "conflict"
+}
+
+// parseRateLimitHeaders populates RetryAfter and ResetAt from standard
+// Retry-After and Hetzner's RateLimit-Reset headers.
+func parseRateLimitHeaders(h http.Header, now time.Time) (retryAfter time.Duration, resetAt time.Time) {
+	if raw := strings.TrimSpace(h.Get("Retry-After")); raw != "" {
+		if secs, err := strconv.ParseInt(raw, 10, 64); err == nil && secs > 0 {
+			d := time.Duration(secs) * time.Second
+			return d, now.Add(d)
+		}
+		if t, err := http.ParseTime(raw); err == nil && t.After(now) {
+			return t.Sub(now), t
+		}
+	}
+	if raw := strings.TrimSpace(h.Get("RateLimit-Reset")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			// Hetzner Cloud sends RateLimit-Reset as a Unix timestamp in seconds.
+			if n >= 1_000_000_000 {
+				t := time.Unix(n, 0)
+				if t.After(now) {
+					return t.Sub(now), t
+				}
+				return 0, t
+			}
+			d := time.Duration(n) * time.Second
+			return d, now.Add(d)
+		}
+	}
+	return 0, time.Time{}
+}
+
+var (
+	_ RecordAPI         = (*Cloudflare)(nil)
+	_ ProxyAPI          = (*Cloudflare)(nil)
+	_ TunnelAPI         = (*Cloudflare)(nil)
+	_ CapabilityChecker = (*Cloudflare)(nil)
+)
 
 // ErrGlobalKey is a Cloudflare Global API Key offered where an API token goes, which
 // is never sent.
@@ -119,9 +240,13 @@ func (c *Cloudflare) call(ctx context.Context, method, path string, body, into a
 		return nil, &APIError{Provider: cloudflareName, Status: resp.StatusCode, Message: fmt.Sprintf("answered %d with something that isn't its API's JSON", resp.StatusCode)}
 	}
 	if !env.Success || resp.StatusCode >= 300 {
-		e := &APIError{Provider: cloudflareName, Status: resp.StatusCode, Message: http.StatusText(resp.StatusCode)}
+		retryAfter, resetAt := parseRateLimitHeaders(resp.Header, time.Now())
+		e := &APIError{Provider: cloudflareName, Status: resp.StatusCode, Message: http.StatusText(resp.StatusCode), RetryAfter: retryAfter, ResetAt: resetAt}
 		if len(env.Errors) > 0 {
 			e.Code, e.Message = env.Errors[0].Code, oneLine(env.Errors[0].Message)
+		}
+		if e.Code == 81044 {
+			e.RecordMissing = true
 		}
 		return nil, e
 	}

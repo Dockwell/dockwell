@@ -4,6 +4,7 @@ package fleetingress
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -346,6 +347,8 @@ func (r *Records) Look(ctx context.Context) error {
 			return err
 		})
 		if err == nil {
+			// Provider calls keep their own client timeouts (15 s on Cloudflare as
+			// on main); only waiting on the Hetzner RRSet lock has the 10 s bound (E1).
 			err = r.ChangeDNS(func() error {
 				if r.External != nil {
 					ipv4, ipv6, err := r.External(ctx, rt.Domain)
@@ -503,21 +506,38 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name))
 		}
 		// Back first, so a name moving from one server to another keeps one.
+		// Also reconcile an ambiguous in-progress Hetzner withdrawal (E4) when
+		// its server is healthy again so it is never stranded as gone.
 		for _, h := range list {
 			healthy, known := standing(h)
-			if !known || !healthy || h.row.State != store.CloudflareWithdrawn || h.moved != "" || r.holding(h.server, rt.Domain, family, now) {
+			withdrawing := h.row.State == store.CloudflareWithdrawing
+			if !known || !healthy || (h.row.State != store.CloudflareWithdrawn && !withdrawing) || h.moved != "" {
+				continue
+			}
+			if !withdrawing && r.holding(h.server, rt.Domain, family, now) {
 				continue
 			}
 			if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
 				return err
 			}
-			r.back(h.server, rt.Domain, family, now)
+			if !withdrawing {
+				r.back(h.server, rt.Domain, family, now)
+			}
 			h.row.State = store.CloudflarePublished
 			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name))
 		}
+		hetznerGroup := len(list) > 0 && isHetznerRow(list[0].row)
 		live := 0
 		for _, h := range list {
-			if healthy, known := standing(h); h.row.State != store.CloudflareWithdrawn && (healthy || !known) {
+			healthy, known := standing(h)
+			// Hetzner counts only rows known to be published so drift-marked
+			// gone/changed/unreadable rows never count as a live sibling (H4).
+			// Cloudflare keeps main's exact rule (D4).
+			survives := h.row.State != store.CloudflareWithdrawn
+			if hetznerGroup {
+				survives = h.row.State == store.CloudflarePublished
+			}
+			if survives && (healthy || !known) {
 				live++
 			}
 		}
@@ -526,11 +546,25 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			if !known || healthy || h.row.State == store.CloudflareWithdrawn {
 				continue
 			}
+			// On Hetzner, never retry a row whose live record was already marked
+			// changed by an operator or drift (C4). Cloudflare keeps main's rule (D4).
+			if hetznerGroup && h.row.State == store.CloudflareChanged {
+				continue
+			}
 			if live == 0 && !excluded[h.server] {
 				r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
 				continue
 			}
 			if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
+				if isLastLiveRecord(err) {
+					r.logger().WarnContext(ctx, "the provider holds only one live record of this type, so it stays in DNS", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
+					continue
+				}
+				if isOwnershipChanged(err) {
+					// C4: Dockwell let go of this externally edited record; do
+					// not log "out of DNS", do not hold-down, and do not retry.
+					continue
+				}
 				return err
 			}
 			if h.server != "" {
@@ -540,6 +574,30 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 		}
 	}
 	return nil
+}
+
+// isHetznerRow reports whether a fleet receipt belongs to Hetzner DNS from the
+// receipt itself (never by looking up a connection name, F2/F4), so Hetzner-only
+// RRSet safety rules stay on Hetzner while Cloudflare keeps main's exact keeper
+// behavior (D4).
+func isHetznerRow(row *store.CloudflareRecord) bool {
+	if row == nil {
+		return false
+	}
+	if row.ProviderKind != "" {
+		return row.ProviderKind == "hetzner"
+	}
+	return strings.HasPrefix(row.ID, "hz:")
+}
+
+func isLastLiveRecord(err error) bool {
+	var target interface{ LastLiveRecord() bool }
+	return errors.As(err, &target) && target.LastLiveRecord()
+}
+
+func isOwnershipChanged(err error) bool {
+	var target interface{ OwnershipChanged() bool }
+	return errors.As(err, &target) && target.OwnershipChanged()
 }
 
 // holding says whether a server's records of a domain are still in their hold-down.

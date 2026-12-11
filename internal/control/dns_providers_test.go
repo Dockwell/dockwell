@@ -122,7 +122,9 @@ func TestAnAdminConnectsADNSProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := trimmed.Msg.GetProviders(); len(p) != 1 || p[0].GetName() != "cloudflare" || len(p[0].GetZones()) != 2 || p[0].GetProvider() != "" || len(p[0].GetProjects()) != 0 {
+	if p := trimmed.Msg.GetProviders(); len(p) != 1 || p[0].GetName() != "cloudflare" || p[0].GetProvider() != "cloudflare" || len(p[0].GetZones()) != 2 ||
+		len(p[0].GetProjects()) != 0 || p[0].GetEveryProject() || p[0].GetUseCloudProject() || len(p[0].GetStrictZones()) != 0 ||
+		p[0].GetRevision() != 0 || len(p[0].GetKept()) != 0 || p[0].GetManagedRecords() != 0 || p[0].GetReadAt() != nil || p[0].GetTunnelApiTokenSet() {
 		t.Errorf("a developer lists %v", p)
 	}
 	_, err = dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{Name: "cloudflare"}))

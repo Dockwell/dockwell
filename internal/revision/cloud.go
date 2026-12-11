@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
@@ -62,8 +63,8 @@ func checkCloudDetach(ctx context.Context, tx *store.Tx, plan *Plan) error {
 	return nil
 }
 
-func cloudEntryRemoved(kind resource.Kind, spec []byte) bool {
-	return kind == cloud.EntryKind && spec == nil
+func cloudEntryRemoved(kind resource.Kind, rawSpec []byte) bool {
+	return kind == cloud.EntryKind && rawSpec == nil
 }
 
 func cloudServerDeletionFailed(kind resource.Kind, cause error) bool {
@@ -120,6 +121,39 @@ func cloudWords(state StepState, step *resource.ProviderStep) string {
 	default:
 		return doing
 	}
+}
+
+// CheckCloudProject configures apply-time revalidation before committing any
+// cloud.project create, token rotation, or disconnect (C11, D7). The returned
+// verify closure, if non-nil, runs inside the store write transaction to reject
+// concurrent DNS dependency changes as ErrStale.
+func (e *Engine) CheckCloudProject(check func(context.Context, resource.Ref, *spec.CloudProject) (func(*store.Tx) error, error)) {
+	e.checkCloudProject = check
+}
+
+func (e *Engine) preflightCloudProject(ctx context.Context, items []item) ([]func(*store.Tx) error, error) {
+	if e.checkCloudProject == nil {
+		return nil, nil
+	}
+	var checks []func(*store.Tx) error
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind != cloud.ProjectKind {
+			continue
+		}
+		var proj *spec.CloudProject
+		if it.spec != nil {
+			proj, _ = it.spec.(*spec.CloudProject)
+		}
+		verify, err := e.checkCloudProject(ctx, it.ref, proj)
+		if err != nil {
+			return nil, err
+		}
+		if verify != nil {
+			checks = append(checks, verify)
+		}
+	}
+	return checks, nil
 }
 
 // CloudChange reports a plan that changes a cloud project, server, or entry.

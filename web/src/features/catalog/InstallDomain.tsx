@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { RouteSchema, Server } from "@dockwell/api";
+import { CloudflareName, type RouteSchema, type Server } from "@dockwell/api";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { type ReactNode, useId, useState } from "react";
 
@@ -81,10 +81,20 @@ export function useInstallDomain({
   const wanted = enabled && onServer !== true && zones.length > 0 && zone !== "";
   const name = sub ?? (zone !== "" ? suggest : "");
   const typed = nameIn(name, zone);
-  const cf = useCloudflareCheck(server?.id ?? "", typed, "", wanted);
+  const [providerPicked, setProviderPicked] = useState<{ zone: string; name: string }>({ zone: "", name: "" });
+  const pickedProvider = providerPicked.zone === zone ? providerPicked.name : "";
+  const zoneInfo = zones.find((z) => z.zone === zone);
+  const cf = useCloudflareCheck(server?.id ?? "", typed, "", wanted, pickedProvider, zoneInfo?.providerKind ?? "");
   const picked = pickedOf(cf.check);
+  // M2: Ambiguous overlapping providers need the user's pick, not a fallback to server-only install.
+  const ambiguous = cf.check?.state === CloudflareName.AMBIGUOUS_PROVIDER;
   const noWay =
-    wanted && !cf.checking && !cf.failed && cf.check !== undefined && !cf.check.ways.some((w) => w.off === "");
+    wanted &&
+    !cf.checking &&
+    !cf.failed &&
+    cf.check !== undefined &&
+    !ambiguous &&
+    !cf.check.ways.some((w) => w.off === "");
   // With no way in on the server, and no domain asked for yet, it stays on the server
   // and says why; Add a domain is still one step away.
   const fellBack = noWay && onServer === undefined;
@@ -119,6 +129,11 @@ export function useInstallDomain({
     }
     if (!publishing) return { kind: "route", route: { domain: typed.trim().toLowerCase() } };
     if (cf.checking) return { kind: "reading" };
+    if (ambiguous) {
+      const why = t`Pick which DNS provider to use for ${zone}.`;
+      setError(why);
+      return { kind: "fix", why };
+    }
     if (cf.failed || !cf.check || !wayTakeable) {
       // Said under the field, so Review plan never stops without a word (the review's M3).
       const why = cf.failed || wayOf(cf.check, way.way, way.tunnel)?.off || t`Choose a way in that the check can take.`;
@@ -182,6 +197,11 @@ export function useInstallDomain({
             onAgain={cf.again}
             takesOver={takesOver}
             onTakesOver={(items) => setConsent({ domain: typed, items })}
+            providerKind={zoneInfo?.providerKind}
+            onPickProvider={(name) => {
+              setProviderPicked({ zone, name });
+              setWayPicked(undefined);
+            }}
             onSub={(value) => {
               setSub(value);
               setError(undefined);

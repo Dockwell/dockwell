@@ -784,6 +784,9 @@ msgstr "Local access token, read-write, {id}, made by {account}"
 msgid "Someone"
 msgstr "Someone"
 
+msgid "A DNS record at {providerName} was edited outside Dockwell; it stays as edited"
+msgstr "A DNS record at {providerName} was edited outside Dockwell; it stays as edited"
+
 msgid "A backup of {volume} couldn't be fetched from {destination}"
 msgstr "A backup of {volume} couldn't be fetched from {destination}"
 
@@ -1245,12 +1248,12 @@ msgstr "Invited {0} as {1}"
 msgid "Invited {member} to a terminal on {server}"
 msgstr "Invited {member} to a terminal on {server}"
 
-msgid "Kept a copy of a record made in Cloudflare"
-msgstr "Kept a copy of a record made in Cloudflare"
+msgid "Kept a copy of a record made in {providerName}"
+msgstr "Kept a copy of a record made in {providerName}"
 
 #. placeholder {0}: cf.name
-msgid "Kept a copy of {0}'s record made in Cloudflare, as the name holds another now"
-msgstr "Kept a copy of {0}'s record made in Cloudflare, as the name holds another now"
+msgid "Kept a copy of {0}'s record made in {providerName}, as the name holds another now"
+msgstr "Kept a copy of {0}'s record made in {providerName}, as the name holds another now"
 
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
@@ -1260,6 +1263,14 @@ msgstr "Left a shared terminal on {server}"
 
 msgid "Let everyone choose how often their passkey is asked for"
 msgstr "Let everyone choose how often their passkey is asked for"
+
+msgid "Let go of a DNS record at {providerName}; the record stays as edited"
+msgstr "Let go of a DNS record at {providerName}; the record stays as edited"
+
+#. placeholder {0}: cf.name
+#. placeholder {1}: cf.target
+msgid "Let go of {0} in {1} at {providerName}; its record stays as edited"
+msgstr "Let go of {0} in {1} at {providerName}; its record stays as edited"
 
 msgid "Linked an account at a sign-in provider"
 msgstr "Linked an account at a sign-in provider"
@@ -1378,8 +1389,8 @@ msgstr "Opened an app through the panel"
 msgid "Opened {name} through the panel"
 msgstr "Opened {name} through the panel"
 
-msgid "Published {name} at Cloudflare, in {where}"
-msgstr "Published {name} at Cloudflare, in {where}"
+msgid "Published {name} at {providerName}, in {where}"
+msgstr "Published {name} at {providerName}, in {where}"
 
 msgid "Put a server's record back in DNS, as it's healthy again"
 msgstr "Put a server's record back in DNS, as it's healthy again"
@@ -1388,8 +1399,8 @@ msgstr "Put a server's record back in DNS, as it's healthy again"
 msgid "Put a server's record of {0} back in DNS, as it's healthy again"
 msgstr "Put a server's record of {0} back in DNS, as it's healthy again"
 
-msgid "Put back the DNS record for {name} at Cloudflare, in {where}"
-msgstr "Put back the DNS record for {name} at Cloudflare, in {where}"
+msgid "Put back the DNS record for {name} at {providerName}, in {where}"
+msgstr "Put back the DNS record for {name} at {providerName}, in {where}"
 
 msgid "Put back {name}'s rule made in Cloudflare, in the tunnel {where}"
 msgstr "Put back {name}'s rule made in Cloudflare, in the tunnel {where}"
@@ -1430,8 +1441,8 @@ msgstr "Removed the passkey {name}"
 msgid "Removed {name} from the tunnel {where}"
 msgstr "Removed {name} from the tunnel {where}"
 
-msgid "Removed {name}'s DNS record at Cloudflare, in {where}"
-msgstr "Removed {name}'s DNS record at Cloudflare, in {where}"
+msgid "Removed {name}'s DNS record at {providerName}, in {where}"
+msgstr "Removed {name}'s DNS record at {providerName}, in {where}"
 
 msgid "Removed {server} from the fleet"
 msgstr "Removed {server} from the fleet"
@@ -1466,8 +1477,8 @@ msgstr "Replaced an edit to {target} made in Cloudflare, adding {rule}"
 msgid "Replaced an edit to {target} made in Cloudflare, removing {rule}"
 msgstr "Replaced an edit to {target} made in Cloudflare, removing {rule}"
 
-msgid "Replaced the DNS record made in Cloudflare for {name}, in {where}"
-msgstr "Replaced the DNS record made in Cloudflare for {name}, in {where}"
+msgid "Replaced the DNS record made in {providerName} for {name}, in {where}"
+msgstr "Replaced the DNS record made in {providerName} for {name}, in {where}"
 
 msgid "Requested a control plane backup"
 msgstr "Requested a control plane backup"
@@ -1632,8 +1643,8 @@ msgstr "Signed in"
 msgid "Signed out other sessions"
 msgstr "Signed out other sessions"
 
-msgid "Something Dockwell published at Cloudflare is gone"
-msgstr "Something Dockwell published at Cloudflare is gone"
+msgid "Something Dockwell published at {providerName} is gone"
+msgstr "Something Dockwell published at {providerName} is gone"
 
 msgid "Started compressing {path} on {server}"
 msgstr "Started compressing {path} on {server}"
@@ -1732,8 +1743,8 @@ msgstr "Took back {who}'s role as {before}, which signed them out and revoked th
 msgid "Took back {who}'s role as {before}, which signed them out and revoked their tokens and invites"
 msgstr "Took back {who}'s role as {before}, which signed them out and revoked their tokens and invites"
 
-msgid "Took on the DNS record made in Cloudflare for {name}, in {where}"
-msgstr "Took on the DNS record made in Cloudflare for {name}, in {where}"
+msgid "Took on the DNS record made in {providerName} for {name}, in {where}"
+msgstr "Took on the DNS record made in {providerName} for {name}, in {where}"
 
 msgid "Took on {name} in the tunnel {where}"
 msgstr "Took on {name} in the tunnel {where}"
@@ -1807,11 +1818,11 @@ msgstr "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "What Dockwell published in {subject} at Cloudflare is gone"
 
-msgid "Wrote at Cloudflare for a domain"
-msgstr "Wrote at Cloudflare for a domain"
+msgid "Wrote at {providerName} for a domain"
+msgstr "Wrote at {providerName} for a domain"
 
-msgid "Wrote {name} at Cloudflare, in {where}"
-msgstr "Wrote {name} at Cloudflare, in {where}"
+msgid "Wrote {name} at {providerName}, in {where}"
+msgstr "Wrote {name} at {providerName}, in {where}"
 
 msgid "a server"
 msgstr "a server"
@@ -1828,8 +1839,13 @@ msgstr "{0, plural, one {Move # pair of servers to tested private network paths}
 
 #. placeholder {0}: cf.name
 #. placeholder {1}: cf.target
-msgid "{0} is gone from {1} at Cloudflare"
-msgstr "{0} is gone from {1} at Cloudflare"
+msgid "{0} in {1} at {providerName} was edited outside Dockwell; its record stays as edited"
+msgstr "{0} in {1} at {providerName} was edited outside Dockwell; its record stays as edited"
+
+#. placeholder {0}: cf.name
+#. placeholder {1}: cf.target
+msgid "{0} is gone from {1} at {providerName}"
+msgstr "{0} is gone from {1} at {providerName}"
 
 #. placeholder {0}: s.create
 msgid "{0} to create"
@@ -2125,6 +2141,9 @@ msgstr "Change automatic updates on {name}"
 msgid "Change deploy approval for {name}"
 msgstr "Change deploy approval for {name}"
 
+msgid "Change the DNS provider {name}"
+msgstr "Change the DNS provider {name}"
+
 msgid "Change the build registry for {label}"
 msgstr "Change the build registry for {label}"
 
@@ -2376,6 +2395,12 @@ msgstr "Point {app} at {address}"
 msgid "Promote the {engine} replica on {server}"
 msgstr "Promote the {engine} replica on {server}"
 
+msgid "Prove names by DNS through Cloudflare"
+msgstr "Prove names by DNS through Cloudflare"
+
+msgid "Prove names by DNS through Hetzner"
+msgstr "Prove names by DNS through Hetzner"
+
 msgid "Publish port {port} on {name}"
 msgstr "Publish port {port} on {name}"
 
@@ -2388,8 +2413,14 @@ msgstr "Put back the update time on {name}"
 msgid "Put the record for {name} back at Cloudflare"
 msgstr "Put the record for {name} back at Cloudflare"
 
-msgid "Put {name} back at Cloudflare"
-msgstr "Put {name} back at Cloudflare"
+msgid "Put the record for {name} back at Hetzner"
+msgstr "Put the record for {name} back at Hetzner"
+
+msgid "Put the record for {name} back at {displayName}"
+msgstr "Put the record for {name} back at {displayName}"
+
+msgid "Put {name} back at {providerName}"
+msgstr "Put {name} back at {providerName}"
 
 msgid "Rebalance {name}"
 msgstr "Rebalance {name}"
@@ -7024,8 +7055,8 @@ msgstr "A proxied record to {at}, and a certificate by DNS"
 msgid "A proxied record to {at}, which Cloudflare reaches over HTTP"
 msgstr "A proxied record to {at}, which Cloudflare reaches over HTTP"
 
-msgid "A record exists: {record}, made in Cloudflare"
-msgstr "A record exists: {record}, made in Cloudflare"
+msgid "A record exists: {record}, made in {providerName}"
+msgstr "A record exists: {record}, made in {providerName}"
 
 msgid "A rule made in Cloudflare in {tunnelName} sends it to the server's proxy"
 msgstr "A rule made in Cloudflare in {tunnelName} sends it to the server's proxy"
@@ -7048,20 +7079,8 @@ msgstr "Another domain"
 msgid "Change the way in"
 msgstr "Change the way in"
 
-msgid "Checking Dockwell and Cloudflare"
-msgstr "Checking Dockwell and Cloudflare"
-
-msgid "Cloudflare asked Dockwell to wait"
-msgstr "Cloudflare asked Dockwell to wait"
-
-msgid "Cloudflare asked Dockwell to wait. It checks again at {at}"
-msgstr "Cloudflare asked Dockwell to wait. It checks again at {at}"
-
-msgid "Cloudflare doesn't serve this project"
-msgstr "Cloudflare doesn't serve this project"
-
-msgid "Cloudflare doesn't serve this project. An admin can give it access"
-msgstr "Cloudflare doesn't serve this project. An admin can give it access"
+msgid "Checking Dockwell and {providerName}"
+msgstr "Checking Dockwell and {providerName}"
 
 msgid "Cloudflare ends HTTPS, and the tunnel reaches the server at {reaches}"
 msgstr "Cloudflare ends HTTPS, and the tunnel reaches the server at {reaches}"
@@ -7069,14 +7088,17 @@ msgstr "Cloudflare ends HTTPS, and the tunnel reaches the server at {reaches}"
 msgid "Cloudflare ends HTTPS, and the tunnel reaches the server's proxy"
 msgstr "Cloudflare ends HTTPS, and the tunnel reaches the server's proxy"
 
-msgid "Dockwell writes nothing at Cloudflare. What's in front ends HTTPS"
-msgstr "Dockwell writes nothing at Cloudflare. What's in front ends HTTPS"
+msgid "DNS provider"
+msgstr "DNS provider"
+
+msgid "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
+msgstr "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
 
 msgid "Dockwell's own tunnel on {server}"
 msgstr "Dockwell's own tunnel on {server}"
 
-msgid "Free in Dockwell and at Cloudflare"
-msgstr "Free in Dockwell and at Cloudflare"
+msgid "Free in Dockwell and at {providerName}"
+msgstr "Free in Dockwell and at {providerName}"
 
 msgid "Keep it"
 msgstr "Keep it"
@@ -7084,11 +7106,15 @@ msgstr "Keep it"
 msgid "Leave it"
 msgstr "Leave it"
 
-msgid "Made in Cloudflare and pointing here. An admin can take it on"
-msgstr "Made in Cloudflare and pointing here. An admin can take it on"
+msgid "Made in {providerName} and pointing here. An admin can take it on"
+msgstr "Made in {providerName} and pointing here. An admin can take it on"
 
-msgid "Made in Cloudflare and pointing here: {record}"
-msgstr "Made in Cloudflare and pointing here: {record}"
+msgid "Made in {providerName} and pointing here: {record}"
+msgstr "Made in {providerName} and pointing here: {record}"
+
+#. placeholder {0}: check.zone
+msgid "More than one DNS provider holds {0} ({names}). Pick which to use"
+msgstr "More than one DNS provider holds {0} ({names}). Pick which to use"
 
 msgid "Move it to Dockwell"
 msgstr "Move it to Dockwell"
@@ -7105,8 +7131,8 @@ msgstr "Published already"
 msgid "Replace it"
 msgstr "Replace it"
 
-msgid "Replaces {record}, made in Cloudflare. Undo puts it back"
-msgstr "Replaces {record}, made in Cloudflare. Undo puts it back"
+msgid "Replaces {record}, made in {providerName}. Undo puts it back"
+msgstr "Replaces {record}, made in {providerName}. Undo puts it back"
 
 msgid "Something else in front"
 msgstr "Something else in front"
@@ -7117,14 +7143,14 @@ msgstr "Subdomain"
 msgid "Take it on"
 msgstr "Take it on"
 
-msgid "Taken at Cloudflare"
-msgstr "Taken at Cloudflare"
+msgid "Taken at {providerName}"
+msgstr "Taken at {providerName}"
 
 msgid "Takes on the rule made in Cloudflare in {tunnelName}. Undo puts it back"
 msgstr "Takes on the rule made in Cloudflare in {tunnelName}. Undo puts it back"
 
-msgid "Takes on {record}, made in Cloudflare"
-msgstr "Takes on {record}, made in Cloudflare"
+msgid "Takes on {record}, made in {providerName}"
+msgstr "Takes on {record}, made in {providerName}"
 
 msgid "This server's own HTTPS"
 msgstr "This server's own HTTPS"
@@ -7140,6 +7166,11 @@ msgstr "Through {server}'s Cloudflare tunnel"
 
 msgid "Use Full (strict)"
 msgstr "Use Full (strict)"
+
+#. placeholder {0}: problem.next
+#. placeholder {0}: providerCardName(p.provider)
+msgid "Use {0}"
+msgstr "Use {0}"
 
 msgid "Use {next}"
 msgstr "Use {next}"
@@ -7157,12 +7188,18 @@ msgid "Zone"
 msgstr "Zone"
 
 #. placeholder {0}: check.zone
-msgid "{0} is on Cloudflare"
-msgstr "{0} is on Cloudflare"
+msgid "{0} is on {providerName}"
+msgstr "{0} is on {providerName}"
 
 #. placeholder {0}: check.zone
 msgid "{0} is set to Flexible, so Cloudflare reaches {server} over HTTP"
 msgstr "{0} is set to Flexible, so Cloudflare reaches {server} over HTTP"
+
+msgid "{displayName} doesn't serve this project"
+msgstr "{displayName} doesn't serve this project"
+
+msgid "{displayName} doesn't serve this project. An admin can give it access"
+msgstr "{displayName} doesn't serve this project. An admin can give it access"
 
 msgid "{domain} alone, without {companion}"
 msgstr "{domain} alone, without {companion}"
@@ -7172,6 +7209,12 @@ msgstr "{domain} is past Cloudflare's free certificate"
 
 msgid "{domain}, with {companion} beside it"
 msgstr "{domain}, with {companion} beside it"
+
+msgid "{providerName} asked Dockwell to wait"
+msgstr "{providerName} asked Dockwell to wait"
+
+msgid "{providerName} asked Dockwell to wait. It checks again at {at}"
+msgstr "{providerName} asked Dockwell to wait. It checks again at {at}"
 
 msgid "A file <0>docker compose</0> runs without Dockwell, with no secrets in it"
 msgstr "A file <0>docker compose</0> runs without Dockwell, with no secrets in it"
@@ -9171,8 +9214,8 @@ msgstr "{plain, plural, one {# variable} other {# variables}}"
 msgid "{secrets, plural, one {# secret} other {# secrets}}"
 msgstr "{secrets, plural, one {# secret} other {# secrets}}"
 
-msgid "Couldn't read Cloudflare"
-msgstr "Couldn't read Cloudflare"
+msgid "Couldn't read {providerName}"
+msgstr "Couldn't read {providerName}"
 
 msgid "Changed {field}"
 msgstr "Changed {field}"
@@ -11922,6 +11965,9 @@ msgstr "Only on the server instead"
 msgid "Only on the server, at its port"
 msgstr "Only on the server, at its port"
 
+msgid "Pick which DNS provider to use for {zone}."
+msgstr "Pick which DNS provider to use for {zone}."
+
 msgid "Type the app's domain, or install it on the server alone."
 msgstr "Type the app's domain, or install it on the server alone."
 
@@ -13517,6 +13563,9 @@ msgstr "Puts back"
 msgid "Re-enabling Docker cleanup"
 msgstr "Re-enabling Docker cleanup"
 
+msgid "Read why"
+msgstr "Read why"
+
 msgid "Rebooting {server}"
 msgstr "Rebooting {server}"
 
@@ -13609,6 +13658,9 @@ msgstr "The passkey prompt closed, so nothing was applied and the plan is still 
 
 msgid "The plan didn't work"
 msgstr "The plan didn't work"
+
+msgid "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgstr "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
 
 msgid "This private network plan is out of date"
 msgstr "This private network plan is out of date"
@@ -13781,6 +13833,15 @@ msgstr "{cleanupChanged} changed since you reviewed"
 
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
+
+msgid "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgstr "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+
+msgid "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+msgstr "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+
+msgid "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+msgstr "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
 
 msgid "{ing} failed"
 msgstr "{ing} failed"
@@ -14751,6 +14812,18 @@ msgstr "Added {name} to the tunnel {target} at Cloudflare"
 msgid "At Cloudflare"
 msgstr "At Cloudflare"
 
+msgid "At DNS provider"
+msgstr "At DNS provider"
+
+msgid "At Hetzner"
+msgstr "At Hetzner"
+
+msgid "At Hetzner DNS"
+msgstr "At Hetzner DNS"
+
+msgid "Cloudflare"
+msgstr "Cloudflare"
+
 msgid "Create the Hetzner entry for {name}"
 msgstr "Create the Hetzner entry for {name}"
 
@@ -14772,20 +14845,23 @@ msgstr "Deleted {name} at Hetzner"
 msgid "From {was}"
 msgstr "From {was}"
 
+msgid "Hetzner"
+msgstr "Hetzner"
+
 msgid "Keep {name} in the tunnel {target}"
 msgstr "Keep {name} in the tunnel {target}"
 
 msgid "Kept {name} in the tunnel {target}"
 msgstr "Kept {name} in the tunnel {target}"
 
-msgid "Leave the DNS record for {name} as it is at Cloudflare"
-msgstr "Leave the DNS record for {name} as it is at Cloudflare"
+msgid "Leave the DNS record for {name} as it is at {providerName}"
+msgstr "Leave the DNS record for {name} as it is at {providerName}"
 
 msgid "Leave {name} in the tunnel {target} as it is"
 msgstr "Leave {name} in the tunnel {target} as it is"
 
-msgid "Left the DNS record for {name} as it is at Cloudflare"
-msgstr "Left the DNS record for {name} as it is at Cloudflare"
+msgid "Left the DNS record for {name} as it is at {providerName}"
+msgstr "Left the DNS record for {name} as it is at {providerName}"
 
 msgid "Left {name} in the tunnel {target} as it is"
 msgstr "Left {name} in the tunnel {target} as it is"
@@ -14799,14 +14875,14 @@ msgstr "Moved {name} in the tunnel {target} to the server's proxy"
 msgid "Now {was}"
 msgstr "Now {was}"
 
-msgid "Put back the DNS record for {name} at Cloudflare"
-msgstr "Put back the DNS record for {name} at Cloudflare"
+msgid "Put back the DNS record for {name} at {providerName}"
+msgstr "Put back the DNS record for {name} at {providerName}"
 
 msgid "Put back {name} in the tunnel {target}"
 msgstr "Put back {name} in the tunnel {target}"
 
-msgid "Remove the DNS record for {name} at Cloudflare"
-msgstr "Remove the DNS record for {name} at Cloudflare"
+msgid "Remove the DNS record for {name} at {providerName}"
+msgstr "Remove the DNS record for {name} at {providerName}"
 
 msgid "Remove the Hetzner entry for {name}"
 msgstr "Remove the Hetzner entry for {name}"
@@ -14817,8 +14893,8 @@ msgstr "Remove the server from the Hetzner entry for {name}"
 msgid "Remove {name} from the tunnel {target} at Cloudflare"
 msgstr "Remove {name} from the tunnel {target} at Cloudflare"
 
-msgid "Removed the DNS record for {name} at Cloudflare"
-msgstr "Removed the DNS record for {name} at Cloudflare"
+msgid "Removed the DNS record for {name} at {providerName}"
+msgstr "Removed the DNS record for {name} at {providerName}"
 
 msgid "Removed the Hetzner entry for {name}"
 msgstr "Removed the Hetzner entry for {name}"
@@ -14829,23 +14905,23 @@ msgstr "Removed the server from the Hetzner entry for {name}"
 msgid "Removed {name} from the tunnel {target} at Cloudflare"
 msgstr "Removed {name} from the tunnel {target} at Cloudflare"
 
-msgid "Replace the DNS record for {name} at Cloudflare, keeping what was there"
-msgstr "Replace the DNS record for {name} at Cloudflare, keeping what was there"
+msgid "Replace the DNS record for {name} at {providerName}, keeping what was there"
+msgstr "Replace the DNS record for {name} at {providerName}, keeping what was there"
 
-msgid "Replaced the DNS record for {name} at Cloudflare, keeping what was there"
-msgstr "Replaced the DNS record for {name} at Cloudflare, keeping what was there"
+msgid "Replaced the DNS record for {name} at {providerName}, keeping what was there"
+msgstr "Replaced the DNS record for {name} at {providerName}, keeping what was there"
 
 msgid "Set {name} to {to} at Cloudflare"
 msgstr "Set {name} to {to} at Cloudflare"
 
-msgid "Take on the DNS record for {name}, made in Cloudflare"
-msgstr "Take on the DNS record for {name}, made in Cloudflare"
+msgid "Take on the DNS record for {name}, made in {providerName}"
+msgstr "Take on the DNS record for {name}, made in {providerName}"
 
 msgid "Take on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "Take on {name} in the tunnel {target}, made in Cloudflare"
 
-msgid "Took on the DNS record for {name}, made in Cloudflare"
-msgstr "Took on the DNS record for {name}, made in Cloudflare"
+msgid "Took on the DNS record for {name}, made in {providerName}"
+msgstr "Took on the DNS record for {name}, made in {providerName}"
 
 msgid "Took on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "Took on {name} in the tunnel {target}, made in Cloudflare"
@@ -14853,20 +14929,20 @@ msgstr "Took on {name} in the tunnel {target}, made in Cloudflare"
 msgid "Wait for {name} to join Dockwell"
 msgstr "Wait for {name} to join Dockwell"
 
-msgid "Write the DNS record for {name} at Cloudflare"
-msgstr "Write the DNS record for {name} at Cloudflare"
+msgid "Write the DNS record for {name} at {providerName}"
+msgstr "Write the DNS record for {name} at {providerName}"
 
-msgid "Write {name} at Cloudflare"
-msgstr "Write {name} at Cloudflare"
+msgid "Write {name} at {providerName}"
+msgstr "Write {name} at {providerName}"
 
 msgid "Writes {to}"
 msgstr "Writes {to}"
 
-msgid "Wrote the DNS record for {name} at Cloudflare"
-msgstr "Wrote the DNS record for {name} at Cloudflare"
+msgid "Wrote the DNS record for {name} at {providerName}"
+msgstr "Wrote the DNS record for {name} at {providerName}"
 
-msgid "Wrote {name} at Cloudflare"
-msgstr "Wrote {name} at Cloudflare"
+msgid "Wrote {name} at {providerName}"
+msgstr "Wrote {name} at {providerName}"
 
 msgid "{name} joined Dockwell"
 msgstr "{name} joined Dockwell"
@@ -19914,8 +19990,17 @@ msgstr "Timed out"
 msgid "Too old to read"
 msgstr "Too old to read"
 
+msgid "A Read & Write API token from your Hetzner Cloud project."
+msgstr "A Read & Write API token from your Hetzner Cloud project."
+
 msgid "An API token with Zone:Read and DNS:Edit for your zones."
 msgstr "An API token with Zone:Read and DNS:Edit for your zones."
+
+msgid "Another change updated this RRSet at the same time. Try again."
+msgstr "Another change updated this RRSet at the same time. Try again."
+
+msgid "Another operation is locking this resource at {displayName}. Wait a moment and try again."
+msgstr "Another operation is locking this resource at {displayName}. Wait a moment and try again."
 
 #. placeholder {0}: zones[0]
 msgid "Can write DNS for {0}"
@@ -19925,18 +20010,30 @@ msgstr "Can write DNS for {0}"
 msgid "Can write DNS for {0} zones"
 msgstr "Can write DNS for {0} zones"
 
-msgid "Can't reach Cloudflare"
-msgstr "Can't reach Cloudflare"
+msgid "Can't reach {displayName}"
+msgstr "Can't reach {displayName}"
 
 msgid "Can't write DNS"
 msgstr "Can't write DNS"
 
-msgid "Change the DNS provider {name}"
-msgstr "Change the DNS provider {name}"
+msgid "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
+msgstr "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
+
+msgid "Connect Hetzner DNS"
+msgstr "Connect Hetzner DNS"
+
+msgid "Create a scoped token that can edit DNS only, without API token permissions."
+msgstr "Create a scoped token that can edit DNS only, without API token permissions."
 
 #. placeholder {0}: editing.name
 msgid "DNS provider {0}"
 msgstr "DNS provider {0}"
+
+msgid "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
+msgstr "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
+
+msgid "Fix token rights at {displayName}"
+msgstr "Fix token rights at {displayName}"
 
 msgid "Kept unless you paste one"
 msgstr "Kept unless you paste one"
@@ -19944,11 +20041,14 @@ msgstr "Kept unless you paste one"
 msgid "Make a token at Cloudflare"
 msgstr "Make a token at Cloudflare"
 
+msgid "Make a token in Hetzner Console"
+msgstr "Make a token in Hetzner Console"
+
+msgid "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
+msgstr "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
+
 msgid "Pick a project, or serve every project."
 msgstr "Pick a project, or serve every project."
-
-msgid "Prove names by DNS through Cloudflare"
-msgstr "Prove names by DNS through Cloudflare"
 
 msgid "Scope it to these zones"
 msgstr "Scope it to these zones"
@@ -19957,8 +20057,29 @@ msgstr "Scope it to these zones"
 msgid "The token reaches {0} zones."
 msgstr "The token reaches {0} zones."
 
+msgid "This Cloudflare token lacks DNS:Edit permission for this zone."
+msgstr "This Cloudflare token lacks DNS:Edit permission for this zone."
+
+msgid "This Hetzner token lacks write access for DNS. Create a Read & Write API token in Hetzner Console, then paste it here."
+msgstr "This Hetzner token lacks write access for DNS. Create a Read & Write API token in Hetzner Console, then paste it here."
+
+msgid "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
+msgstr "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
+
+msgid "This {displayName} zone or project reached its DNS record limit. Remove unused records or raise the limit in {displayName} Console."
+msgstr "This {displayName} zone or project reached its DNS record limit. Remove unused records or raise the limit in {displayName} Console."
+
+msgid "Token can create API tokens"
+msgstr "Token can create API tokens"
+
 msgid "Token works · pick its zones"
 msgstr "Token works · pick its zones"
+
+msgid "Too many requests at {displayName}. Wait a minute and try again."
+msgstr "Too many requests at {displayName}. Wait a minute and try again."
+
+msgid "Use connected Hetzner Cloud token"
+msgstr "Use connected Hetzner Cloud token"
 
 msgid "What a certificate names it by, in the CLI."
 msgstr "What a certificate names it by, in the CLI."
@@ -19968,6 +20089,9 @@ msgstr "Wrong token"
 
 msgid "Zones"
 msgstr "Zones"
+
+msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
+msgstr "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 
 msgid "Both versions are below."
 msgstr "Both versions are below."
@@ -22363,12 +22487,6 @@ msgstr "Some attachments couldn't be listed"
 msgid "Can't edit DNS"
 msgstr "Can't edit DNS"
 
-msgid "Cloudflare"
-msgstr "Cloudflare"
-
-msgid "Cloudflare · {name}"
-msgstr "Cloudflare · {name}"
-
 msgid "Connected"
 msgstr "Connected"
 
@@ -22401,6 +22519,9 @@ msgstr "{dns}, no tunnels"
 
 msgid "{dns}, publishes through tunnels"
 msgstr "{dns}, publishes through tunnels"
+
+msgid "{dns}, via Hetzner Cloud"
+msgstr "{dns}, via Hetzner Cloud"
 
 msgid "{records} managed by Dockwell"
 msgstr "{records} managed by Dockwell"
@@ -22475,6 +22596,12 @@ msgstr "Planning {0} on every server"
 msgid "Planning {0} on one server"
 msgstr "Planning {0} on one server"
 
+msgid "Planning {domain} on every server"
+msgstr "Planning {domain} on every server"
+
+msgid "Published DNS"
+msgstr "Published DNS"
+
 msgid "Reading DNS"
 msgstr "Reading DNS"
 
@@ -22533,14 +22660,27 @@ msgstr "{days, plural, one {in # day} other {in # days}}"
 msgid "+{extraServing} more"
 msgstr "+{extraServing} more"
 
+msgid "Choose DNS provider"
+msgstr "Choose DNS provider"
+
 msgid "Cloudflare, proxied"
 msgstr "Cloudflare, proxied"
+
+#. placeholder {0}: sentence(error)
+msgid "Couldn't check which DNS providers serve {domain}: {0}"
+msgstr "Couldn't check which DNS providers serve {domain}: {0}"
+
+msgid "Couldn't determine which project owns {domain}. Try again."
+msgstr "Couldn't determine which project owns {domain}. Try again."
 
 msgid "Direct DNS"
 msgstr "Direct DNS"
 
 msgid "Each server sends to its own replicas"
 msgstr "Each server sends to its own replicas"
+
+msgid "Hetzner DNS"
+msgstr "Hetzner DNS"
 
 msgid "Hetzner floating IP"
 msgstr "Hetzner floating IP"
@@ -22553,6 +22693,9 @@ msgstr "Ingress"
 
 msgid "Manual DNS"
 msgstr "Manual DNS"
+
+msgid "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
+msgstr "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
 
 msgid "No ingress server"
 msgstr "No ingress server"
@@ -22627,17 +22770,17 @@ msgstr "{database} doesn't take connections on port {0}"
 msgid "{database} isn't running, so its name has no address"
 msgstr "{database} isn't running, so its name has no address"
 
-msgid "Changed in Cloudflare, so removing it leaves it"
-msgstr "Changed in Cloudflare, so removing it leaves it"
+msgid "Changed in {providerName}, so removing it leaves it"
+msgstr "Changed in {providerName}, so removing it leaves it"
 
 msgid "Dockwell can't prove its tunnel runs on this server"
 msgstr "Dockwell can't prove its tunnel runs on this server"
 
-msgid "Dockwell can't read it at Cloudflare"
-msgstr "Dockwell can't read it at Cloudflare"
+msgid "Dockwell can't read it at {providerName}"
+msgstr "Dockwell can't read it at {providerName}"
 
-msgid "Its DNS record is gone at Cloudflare"
-msgstr "Its DNS record is gone at Cloudflare"
+msgid "Its DNS record is gone at {providerName}"
+msgstr "Its DNS record is gone at {providerName}"
 
 msgid "Its tunnel runs on another server too"
 msgstr "Its tunnel runs on another server too"
@@ -22648,8 +22791,8 @@ msgstr "Its tunnel was deleted in Cloudflare"
 msgid "Its tunnel's rule points at the app's own port"
 msgstr "Its tunnel's rule points at the app's own port"
 
-msgid "Made in Cloudflare, pointing here"
-msgstr "Made in Cloudflare, pointing here"
+msgid "Made in {providerName}, pointing here"
+msgstr "Made in {providerName}, pointing here"
 
 msgid "Manage in Dockwell"
 msgstr "Manage in Dockwell"
@@ -22660,11 +22803,11 @@ msgstr "Not in the tunnel any more"
 msgid "Published"
 msgstr "Published"
 
-msgid "Published at Cloudflare"
-msgstr "Published at Cloudflare"
+msgid "Published at {providerName}"
+msgstr "Published at {providerName}"
 
-msgid "Published at Cloudflare, {way}"
-msgstr "Published at Cloudflare, {way}"
+msgid "Published at {providerName}, {way}"
+msgstr "Published at {providerName}, {way}"
 
 msgid "Put it back"
 msgstr "Put it back"
@@ -22713,10 +22856,6 @@ msgstr "Choose Hetzner entry"
 
 msgid "Cloudflare's"
 msgstr "Cloudflare's"
-
-#. placeholder {0}: entry.zone
-msgid "Cloudflare, zone {0}"
-msgstr "Cloudflare, zone {0}"
 
 msgid "Connect the zone"
 msgstr "Connect the zone"
@@ -22824,6 +22963,10 @@ msgstr "{0} s before a replica stops"
 
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
+
+#. placeholder {0}: entry.zone
+msgid "{providerName}, zone {0}"
+msgstr "{providerName}, zone {0}"
 
 msgid "Can't tell where it points"
 msgstr "Can't tell where it points"
@@ -27645,10 +27788,6 @@ msgstr "This is {0} characters, and a name has at most {LONGEST_SERVER_NAME}."
 msgid "Use one hyphen at a time."
 msgstr "Use one hyphen at a time."
 
-#. placeholder {0}: problem.next
-msgid "Use {0}"
-msgstr "Use {0}"
-
 msgid "Add one to reach an app at a name of yours"
 msgstr "Add one to reach an app at a name of yours"
 
@@ -30147,17 +30286,26 @@ msgstr "{attention} need attention"
 msgid "{held} on hold"
 msgstr "{held} on hold"
 
+msgid "Connect DNS"
+msgstr "Connect DNS"
+
 msgid "Project API token"
 msgstr "Project API token"
 
-msgid "Provision servers and fleet entry"
-msgstr "Provision servers and fleet entry"
+msgid "Provision servers, fleet entry, and DNS"
+msgstr "Provision servers, fleet entry, and DNS"
 
 msgid "Read & Write, scoped to one Hetzner Cloud project"
 msgstr "Read & Write, scoped to one Hetzner Cloud project"
 
 msgid "Review connection"
 msgstr "Review connection"
+
+msgid "Token shared with Hetzner DNS"
+msgstr "Token shared with Hetzner DNS"
+
+msgid "Use for DNS"
+msgstr "Use for DNS"
 
 #. placeholder {0}: formatBytes(d.usedBytes, i18n.locale)
 msgid "1 backup, {0}"
@@ -30316,6 +30464,9 @@ msgstr "Use this login to publish reviewed images."
 #. placeholder {0}: p.name
 msgid "Use {0} for every project"
 msgstr "Use {0} for every project"
+
+msgid "Uses Hetzner Cloud token"
+msgstr "Uses Hetzner Cloud token"
 
 msgid "Values your apps use live in <0>Variables</0>"
 msgstr "Values your apps use live in <0>Variables</0>"

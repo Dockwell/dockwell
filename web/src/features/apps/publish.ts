@@ -20,18 +20,20 @@ import { sentence } from "../../lib/errors";
 
 import { useMay } from "../auth/may";
 import { useSignedIn } from "../auth/useAuthState";
+import { providerDisplayName } from "../dns/dns";
 import { useSettled } from "./DomainRecord";
 
 /** A zone a connected DNS provider writes in, and the provider, by name. */
 export interface Zone {
   zone: string;
   provider: string;
+  providerKind: string;
 }
 
 /**
- * The zones a person picks a name from (ADR 0104, section 1): those of the providers that
- * serve the project, or, for an admin making a website in a project none serves yet, every
- * provider's, as the same change adds the project to the provider.
+ * The zones a person picks a name from (ADR 0104, section 1; ADR 0136): those of the
+ * providers that serve the project, or, for an admin making a website in a project none
+ * serves yet, every provider's, as the same change adds the project to the provider.
  */
 export function useZones(project: string, install = false): { zones: Zone[]; providers: DnsProviderInfo[] } {
   const may = useMay();
@@ -42,9 +44,9 @@ export function useZones(project: string, install = false): { zones: Zone[]; pro
     { enabled: allowed && (install || project !== ""), retry: false },
   );
   const providers = listed.data?.providers ?? [];
-  const zones = providers
-    .filter((p) => p.provider === "" || p.provider === "cloudflare")
-    .flatMap((p) => p.zones.map((zone) => ({ zone, provider: p.name })));
+  const zones = providers.flatMap((p) =>
+    p.zones.map((zone) => ({ zone, provider: p.name, providerKind: p.provider || "cloudflare" })),
+  );
   zones.sort((a, b) => a.zone.localeCompare(b.zone));
   return { zones: zones.filter((z, i) => zones.findIndex((o) => o.zone === z.zone) === i), providers };
 }
@@ -99,24 +101,33 @@ export interface CloudflareRead {
  * zone weren't Cloudflare's (the review's B-M1). No project, as for a new website, asks
  * for a way, which an admin's check reads in every zone.
  */
-export function useCloudflareCheck(server: string, domain: string, project: string, on: boolean): CloudflareRead {
+export function useCloudflareCheck(
+  server: string,
+  domain: string,
+  project: string,
+  on: boolean,
+  provider = "",
+  providerKind = "",
+): CloudflareRead {
   const { t } = useLingui();
   const asked = useSettled(domain);
   const transport = useTransport();
   const queryClient = useQueryClient();
   const allowed = useMay()(DomainService.method.checkDomain).allowed;
-  const input = { serverId: server, domain: asked, projectId: project, ...(project === "" ? { publish: {} } : {}) };
+  const publish = provider !== "" ? { provider } : project === "" ? {} : undefined;
+  const input = { serverId: server, domain: asked, projectId: project, ...(publish !== undefined ? { publish } : {}) };
   const canCheck = on && allowed && server !== "" && domain.includes(".") && !/\s/.test(domain);
   const enabled = canCheck && asked !== "";
   const read = useQuery(DomainService.method.checkDomain, input, { enabled, retry: false });
   const [reading, setReading] = useState(false);
   const fresh = enabled && asked === domain;
   const cf = fresh ? read.data?.cloudflare : undefined;
+  const providerName = providerDisplayName(cf?.providerKind || providerKind);
   let failed = "";
   if (fresh && !read.isFetching && !reading) {
     if (read.error) failed = sentence(read.error);
     else if (read.data && (!cf || (cf.state === CloudflareName.UNSPECIFIED && cf.ways.length === 0))) {
-      failed = t`Couldn't read Cloudflare`;
+      failed = t`Couldn't read ${providerName}`;
     }
   }
   return {

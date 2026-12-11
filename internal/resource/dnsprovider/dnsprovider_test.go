@@ -23,7 +23,11 @@ func TestAProvidersZones(t *testing.T) {
 		says string
 	}{
 		{&resourcev1.DnsProvider{Zones: []string{"example.com"}}, "cloudflare"},
-		{&resourcev1.DnsProvider{Provider: "route53", Zones: []string{"example.com"}}, "Cloudflare's API for now"},
+		{&resourcev1.DnsProvider{Provider: "route53", Zones: []string{"example.com"}}, "Use cloudflare or hetzner"},
+		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, TunnelApiToken: "t"}, "only available on Cloudflare"},
+		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, StrictZones: []string{"example.com"}}, "only available on Cloudflare"},
+		{&resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"example.com"}, UseCloudProject: true}, "only Hetzner DNS"},
+		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true, ApiToken: "t"}, "Leave out api_token"},
 		{&resourcev1.DnsProvider{Provider: Cloudflare}, "needs the zones"},
 		{&resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"*.example.com"}}, "wildcard"},
 		{&resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"com"}}, "isn't a zone"},
@@ -46,6 +50,21 @@ func TestAProvidersZones(t *testing.T) {
 	if err := (Type{}).Validate(&resourcev1.DnsProvider{Provider: Cloudflare, Zones: many}); err == nil {
 		t.Error("a provider with 51 zones was taken")
 	}
+	// Hetzner accepts both a standalone token and use_cloud_project without a token.
+	hzToken := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, ApiToken: "hz-token"}
+	if err := (Type{}).Validate(hzToken); err != nil {
+		t.Errorf("valid hetzner provider refused: %v", err)
+	}
+	if err := (Type{}).CheckNew(hzToken); err != nil {
+		t.Errorf("valid new hetzner provider refused: %v", err)
+	}
+	hzCloud := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true}
+	if err := (Type{}).Validate(hzCloud); err != nil {
+		t.Errorf("hetzner use_cloud_project refused: %v", err)
+	}
+	if err := (Type{}).CheckNew(hzCloud); err != nil {
+		t.Errorf("new hetzner use_cloud_project refused: %v", err)
+	}
 }
 
 // A new provider needs its token, and an update that leaves it out keeps it, unless
@@ -64,9 +83,29 @@ func TestAProvidersTokenIsKept(t *testing.T) {
 	if _, err := (Type{}).Keep(was, moved); err == nil || moved.GetApiToken() != "" {
 		t.Errorf("a move to another provider's API kept the token: %v", err)
 	}
+	// E8: Changing provider kind on an existing connection is refused even with a new token or use_cloud_project.
+	movedWithToken := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, ApiToken: "fresh-hz-token"}
+	if _, err := (Type{}).Keep(was, movedWithToken); err == nil {
+		t.Error("changing provider kind with a fresh token was allowed")
+	}
+	movedWithCloud := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true}
+	if _, err := (Type{}).Keep(was, movedWithCloud); err == nil {
+		t.Error("changing provider kind with use_cloud_project was allowed")
+	}
 	given := &resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"example.com"}, ApiToken: "new-token"}
 	if _, err := (Type{}).Keep(was, given); err != nil || given.GetApiToken() != "new-token" {
 		t.Errorf("a new token was replaced: %q, %v", given.GetApiToken(), err)
+	}
+	// M3: Turning off use_cloud_project with an empty standalone token must be refused.
+	cloudWas := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: true}
+	emptyOff := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: false}
+	if _, err := (Type{}).Keep(cloudWas, emptyOff); err == nil {
+		t.Error("turning off use_cloud_project with no standalone token was allowed")
+	}
+	// Turning off use_cloud_project WITH a non-empty standalone token succeeds.
+	tokenOff := &resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, UseCloudProject: false, ApiToken: "hz-standalone-tok"}
+	if _, err := (Type{}).Keep(cloudWas, tokenOff); err != nil || tokenOff.GetApiToken() != "hz-standalone-tok" {
+		t.Errorf("turning off use_cloud_project with standalone token = %v, token %q", err, tokenOff.GetApiToken())
 	}
 }
 

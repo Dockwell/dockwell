@@ -24,6 +24,10 @@ const (
 	// Cloudflare while that server is unhealthy, and put back once it's healthy (ADR
 	// 0120). Its ID is the record it was.
 	CloudflareWithdrawn = "withdrawn"
+	// CloudflareWithdrawing records that a Hetzner fleet withdrawal was started
+	// before the provider call so an ambiguous timeout or crash reconciles to
+	// withdrawn instead of gone on the next look (E4).
+	CloudflareWithdrawing = "withdrawing"
 	// CloudflareTunnelDeleted is a rule whose tunnel was deleted in Cloudflare.
 	CloudflareTunnelDeleted = "tunnel_deleted"
 	// CloudflareUnreadable is what Dockwell can't read: its provider isn't connected
@@ -47,10 +51,10 @@ const (
 
 // CloudflareRecord is a DNS record Dockwell wrote or took on, as it wrote it.
 type CloudflareRecord struct {
-	ID, Provider, ZoneID, Zone, Name, Type, Content string
-	Proxied                                         bool
-	TTL                                             int
-	Comment, RouteID, ChangeID                      string
+	ID, Provider, ProviderKind, ZoneID, Zone, Name, Type, Content string
+	Proxied                                                       bool
+	TTL                                                           int
+	Comment, RouteID, ChangeID                                    string
 	// TakenOnAt is when a record made by hand was taken on; nil for one written.
 	TakenOnAt *time.Time
 	// Replaced is the record a write replaced, whole, as JSON, for undo to write
@@ -65,14 +69,14 @@ type CloudflareRecord struct {
 	ServerID string
 }
 
-const cloudflareRecordColumns = `id, provider, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id`
+const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id`
 
 func scanCloudflareRecord(row interface{ Scan(...any) error }) (CloudflareRecord, error) {
 	var r CloudflareRecord
 	var proxied, fleet int
 	var taken, checked sql.NullInt64
 	var created int64
-	if err := row.Scan(&r.ID, &r.Provider, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID); err != nil {
+	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID); err != nil {
 		return CloudflareRecord{}, err
 	}
 	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt, r.Fleet = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created), fleet != 0
@@ -85,12 +89,12 @@ func (t *Tx) PutCloudflareRecord(ctx context.Context, r CloudflareRecord) error 
 	if r.State == "" {
 		r.State = CloudflarePublished
 	}
-	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET provider = excluded.provider, zone_id = excluded.zone_id, zone = excluded.zone, name = excluded.name,
+	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET provider = excluded.provider, provider_kind = excluded.provider_kind, zone_id = excluded.zone_id, zone = excluded.zone, name = excluded.name,
 		type = excluded.type, content = excluded.content, proxied = excluded.proxied, ttl = excluded.ttl, comment = excluded.comment,
 		route_id = excluded.route_id, change_id = excluded.change_id, taken_on_at = excluded.taken_on_at, replaced = excluded.replaced,
 		state = excluded.state, checked_at = excluded.checked_at, fleet = excluded.fleet, server_id = excluded.server_id`,
-		r.ID, r.Provider, r.ZoneID, r.Zone, strings.ToLower(r.Name), r.Type, r.Content, boolInt(r.Proxied), r.TTL, r.Comment, r.RouteID, r.ChangeID,
+		r.ID, r.Provider, r.ProviderKind, r.ZoneID, r.Zone, strings.ToLower(r.Name), r.Type, r.Content, boolInt(r.Proxied), r.TTL, r.Comment, r.RouteID, r.ChangeID,
 		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet), r.ServerID)
 	if t.unique(err) {
 		return fmt.Errorf("a %s record at %s is kept already under another ID, so this one can't be kept beside it, and the change stops here. Plan it again, and if it stops the same way, report it: %w", r.Type, r.Name, ErrConflict)
@@ -114,6 +118,11 @@ func (t *Tx) CloudflareRecordsOf(ctx context.Context, routeID string) ([]Cloudfl
 // CloudflareRecordsIn lists the records Dockwell holds in a zone.
 func (t *Tx) CloudflareRecordsIn(ctx context.Context, zoneID string) ([]CloudflareRecord, error) {
 	return t.cloudflareRecords(ctx, `WHERE zone_id = ? AND type <> 'pending' ORDER BY name, type`, zoneID)
+}
+
+// CloudflareRecordsInProvider lists the records Dockwell holds in a provider's zone.
+func (t *Tx) CloudflareRecordsInProvider(ctx context.Context, provider, zoneID string) ([]CloudflareRecord, error) {
+	return t.cloudflareRecords(ctx, `WHERE provider = ? AND zone_id = ? AND type <> 'pending' ORDER BY name, type`, provider, zoneID)
 }
 
 // CloudflareRecordsAll lists every record Dockwell holds, for the drift timer.

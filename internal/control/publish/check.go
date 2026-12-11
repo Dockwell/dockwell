@@ -6,9 +6,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -26,9 +26,12 @@ import (
 // project it's for, and the way picked, if one was.
 type CheckAsk struct {
 	Server, Project, Name string
-	// Admin says the caller may see what Cloudflare holds: a record's content is the
-	// origin address public DNS hides, so below an admin the check says only that a
-	// name is taken (ADR 0104, M12).
+	// Provider names the DNS provider to check when two or more providers hold
+	// the same zone (ADR 0136). Empty auto-picks when one provider holds the zone.
+	Provider string
+	// Admin says the caller may see what the provider holds: a proxied record's
+	// content is the origin address public DNS hides, so below an admin the check
+	// says only that a name is taken (ADR 0104, M12).
 	Admin bool
 	Way   resourcev1.RouteWay
 	// Fresh reads the server's tunnels now, past the 30 s they're kept, as a person
@@ -38,39 +41,100 @@ type CheckAsk struct {
 
 // cache keeps what a check reads that changes slowly, for about 30 seconds, so a
 // person typing reads only the name's records each time (ADR 0104, N12, and the
-// review's M3). Once Cloudflare says too many requests, checks read nothing for a
-// minute, leaving the token's rate to renewals and plans.
+// review's M3). Once a provider says too many requests, checks for that API quota
+// scope wait before reading again without delaying other providers (H7).
 type cache struct {
 	mu   sync.Mutex
 	data map[string]cached
-	slow time.Time
+	slow map[string]time.Time
 }
 
-// slowFor is how long checks wait once Cloudflare says too many requests.
+// slowFor is the default wait once a DNS provider says too many requests without
+// sending a Retry-After or RateLimit-Reset header.
 const slowFor = time.Minute
 
-// waiting is a check while Cloudflare asks Dockwell to wait, with when checks read
-// it again, or nil when they read it now (the re-check's L11).
-func (p *Publisher) waiting(provider string) *dockwellv1.CloudflareCheck {
+// maxSlowFor bounds a header-supplied backoff so a corrupt far-future header
+// cannot stall checks indefinitely.
+const maxSlowFor = 5 * time.Minute
+
+func (c *cache) slowUntil(scope string) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.slow == nil {
+		return time.Time{}
+	}
+	return c.slow[scope]
+}
+
+// quotaScope returns the API rate-limit bucket key for provider. Providers
+// sharing the same underlying token (for example, Hetzner DNS reusing the
+// connected Hetzner Cloud project token) share a quota scope, while distinct
+// providers and projects are isolated (H7).
+func (p *Publisher) quotaScope(ctx context.Context, provider string) string {
+	saved, err := p.Providers.Named(ctx, provider)
+	if err != nil {
+		return "provider:" + provider
+	}
+	return p.quotaScopeFrom(ctx, saved)
+}
+
+func (p *Publisher) quotaScopeFrom(ctx context.Context, saved dnsproviders.Saved) string {
+	kind := saved.Spec.GetProvider()
+	if tok, err := p.Providers.TokenFor(ctx, saved); err == nil && tok != "" {
+		sum := sha256.Sum256([]byte(tok))
+		return kind + ":" + hex.EncodeToString(sum[:8])
+	}
+	if saved.Spec.GetUseCloudProject() {
+		return kind + ":cloud-project"
+	}
+	return kind + ":" + saved.Name
+}
+
+// waiting is a check while the provider's quota scope asks Dockwell to wait,
+// with when checks read it again, or nil when they read it now (the re-check's L11, H7).
+func (p *Publisher) waiting(provider, scope string) *dockwellv1.CloudflareCheck {
 	now := p.now()
-	p.cache.mu.Lock()
-	until := p.cache.slow
-	p.cache.mu.Unlock()
+	until := p.cache.slowUntil(scope)
 	if !now.Before(until) {
 		return nil
 	}
 	return &dockwellv1.CloudflareCheck{Provider: provider, State: dockwellv1.CloudflareName_CLOUDFLARE_NAME_WAITING, ChecksAgain: timestamppb.New(until)}
 }
 
-// slowOn marks a 429 from Cloudflare, and gives err back.
-func (c *cache) slowOn(err error, now time.Time) error {
-	var api *dnsproviders.APIError
-	if errors.As(err, &api) && api.Status == http.StatusTooManyRequests {
+// slowOn marks a 429 from a DNS provider on its quota scope, respecting
+// RateLimit-Reset / Retry-After headers when present, and gives err back (H7).
+func (c *cache) slowOn(scope string, err error, now time.Time) error {
+	if rateLimited(err) {
+		until := now.Add(slowFor)
+		var api *dnsproviders.APIError
+		if errors.As(err, &api) {
+			switch {
+			case !api.ResetAt.IsZero() && api.ResetAt.After(now):
+				until = minTime(api.ResetAt, now.Add(maxSlowFor))
+			case api.RetryAfter > 0:
+				until = now.Add(min(api.RetryAfter, maxSlowFor))
+			}
+		}
+		if scope == "" {
+			scope = "default"
+		}
 		c.mu.Lock()
-		c.slow = now.Add(slowFor)
+		if c.slow == nil {
+			c.slow = map[string]time.Time{}
+		}
+		if until.After(c.slow[scope]) {
+			c.slow[scope] = until
+		}
 		c.mu.Unlock()
 	}
 	return err
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 type cached struct {
@@ -98,7 +162,7 @@ func (c *cache) forgetUnder(prefix string) {
 	c.mu.Unlock()
 }
 
-func (c *cache) get(key string, now time.Time, read func() (any, error)) (any, error) {
+func (c *cache) get(scope, key string, now time.Time, read func() (any, error)) (any, error) {
 	c.mu.Lock()
 	if c.data == nil {
 		c.data = map[string]cached{}
@@ -110,7 +174,7 @@ func (c *cache) get(key string, now time.Time, read func() (any, error)) (any, e
 	c.mu.Unlock()
 	v, err := read()
 	if err != nil {
-		return nil, c.slowOn(err, now)
+		return nil, c.slowOn(scope, err, now)
 	}
 	c.mu.Lock()
 	c.data[key] = cached{value: v, at: now}
@@ -126,9 +190,9 @@ func (c *cache) get(key string, now time.Time, read func() (any, error)) (any, e
 func readFor[T any](p *Publisher, t *target, key string, read func() (T, error)) (T, error) {
 	if !t.cached {
 		v, err := read()
-		return v, p.cache.slowOn(err, p.now())
+		return v, p.cache.slowOn(t.quotaScope, err, p.now())
 	}
-	v, err := p.cache.get(key, p.now(), func() (any, error) { return read() })
+	v, err := p.cache.get(t.quotaScope, key, p.now(), func() (any, error) { return read() })
 	if err != nil {
 		var zero T
 		return zero, err
@@ -136,88 +200,160 @@ func readFor[T any](p *Publisher, t *target, key string, read func() (T, error))
 	return v.(T), nil //nolint:forcetypeassert // only read puts a value under key
 }
 
-// providerFor finds the most specific connected zone that covers the name.
-// Providers that hold that same zone are ranked by whether they serve the project.
-// With no project, an admin's new website can use any provider's zone and add
-// its project in the website's plan.
-func (p *Publisher) providerFor(ctx context.Context, project, name string) (provider, zone string, outside bool, err error) {
+type zoneChoice struct {
+	provider string
+	kind     string
+	zone     string
+	outside  bool
+	choices  []*dockwellv1.DnsProviderChoice
+}
+
+// providerFor finds the most specific connected zone that covers name.
+// When askedProvider is set, only that provider is considered.
+// Otherwise, when two or more providers hold that same most-specific zone
+// (preferring those serving project), choices lists all of them so the caller
+// can ask the user which provider to use (ADR 0136).
+func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvider string) (zoneChoice, error) {
 	all, err := p.Providers.All(ctx)
 	if err != nil {
-		return "", "", false, err
+		return zoneChoice{}, err
 	}
+	type match struct {
+		name, kind, zone string
+		outside          bool
+	}
+	var zone string
+	var best []match
 	for _, saved := range all {
+		if askedProvider != "" && saved.Name != askedProvider {
+			continue
+		}
 		unreached := project != "" && !dnsprovider.Serves(saved.Spec, project)
 		for _, z := range saved.Spec.GetZones() {
-			if dnsprovider.Covers(z, name) && (len(z) > len(zone) || z == zone && outside && !unreached) {
-				provider, zone, outside = saved.Name, z, unreached
+			if !dnsprovider.Covers(z, name) {
+				continue
+			}
+			m := match{name: saved.Name, kind: saved.Spec.GetProvider(), zone: z, outside: unreached}
+			switch {
+			case len(z) > len(zone):
+				zone = z
+				best = []match{m}
+			case z == zone:
+				best = append(best, m)
 			}
 		}
 	}
-	return provider, zone, outside, nil
+	if len(best) == 0 {
+		return zoneChoice{}, nil
+	}
+	// If any provider holding the most-specific zone serves the project, rank
+	// those ahead of providers outside the project.
+	var serving []match
+	for _, m := range best {
+		if !m.outside {
+			serving = append(serving, m)
+		}
+	}
+	if len(serving) > 0 {
+		best = serving
+	}
+	if len(best) > 1 && !best[0].outside {
+		choices := make([]*dockwellv1.DnsProviderChoice, 0, len(best))
+		for _, m := range best {
+			choices = append(choices, &dockwellv1.DnsProviderChoice{Name: m.name, Provider: m.kind})
+		}
+		return zoneChoice{zone: zone, choices: choices}, nil
+	}
+	return zoneChoice{provider: best[0].name, kind: best[0].kind, zone: best[0].zone, outside: best[0].outside}, nil
 }
 
-// Check says what a connected Cloudflare zone and the server's tunnels say of a name,
-// and each way in, with the one the check would take. For zones outside the project
-// it reads nothing at Cloudflare and returns only the reach state below an admin.
+// Check says what a connected DNS zone (and for Cloudflare, the server's tunnels)
+// says of a name, and each way in, with the one the check would take. For zones
+// outside the project it reads nothing at the provider and returns only the reach
+// state below an admin. When two providers hold the same zone and none was named,
+// it asks the caller to pick between them without reading either provider (ADR 0136).
 func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.CloudflareCheck, err error) {
 	name := strings.ToLower(a.Name)
 	if a.Project == "" && !a.Admin {
 		return nil, nil
 	}
-	provider, zone, outside, err := p.providerFor(ctx, a.Project, name)
-	if err != nil || provider == "" {
+	picked, err := p.providerFor(ctx, a.Project, name, a.Provider)
+	if err != nil {
 		return nil, err
 	}
+	provider, kind, zone, outside, choices := picked.provider, picked.kind, picked.zone, picked.outside, picked.choices
+	if len(choices) > 1 {
+		return &dockwellv1.CloudflareCheck{
+			Zone:      zone,
+			State:     dockwellv1.CloudflareName_CLOUDFLARE_NAME_AMBIGUOUS_PROVIDER,
+			Providers: choices,
+		}, nil
+	}
+	if provider == "" {
+		return nil, nil
+	}
 	if outside {
-		out := &dockwellv1.CloudflareCheck{State: dockwellv1.CloudflareName_CLOUDFLARE_NAME_OUTSIDE_PROJECT}
+		out := &dockwellv1.CloudflareCheck{State: dockwellv1.CloudflareName_CLOUDFLARE_NAME_OUTSIDE_PROJECT, ProviderKind: kind}
 		if a.Admin {
 			out.Provider, out.Zone = provider, zone
 		}
 		return out, nil
 	}
-	if w := p.waiting(provider); w != nil {
+	scope := p.quotaScope(ctx, provider)
+	if w := p.waiting(provider, scope); w != nil {
+		w.ProviderKind = kind
 		return w, nil
 	}
 	// A 429 met on the way says so as a state, as the checks after it do. Any other
 	// failure says the provider that couldn't be read, with no state, so the panel
-	// says so with Check again rather than planning as if the zone weren't Cloudflare's
+	// says so with Check again rather than planning as if the zone weren't connected
 	// (the review's B-M1).
 	defer func() {
-		if w := p.waiting(provider); err != nil && w != nil {
+		if w := p.waiting(provider, scope); err != nil && w != nil {
+			w.ProviderKind = kind
 			out, err = w, nil
 		}
 		if err != nil && out == nil {
-			out = &dockwellv1.CloudflareCheck{Provider: provider}
+			out = &dockwellv1.CloudflareCheck{Provider: provider, ProviderKind: kind}
 		}
 	}()
 	t, err := p.target(ctx, provider, name)
 	if err != nil {
 		return nil, err
 	}
+	scope = t.quotaScope
 	t.cached = true
-	out = &dockwellv1.CloudflareCheck{Zone: t.zone.Name, Provider: provider, State: dockwellv1.CloudflareName_CLOUDFLARE_NAME_FREE}
+	out = &dockwellv1.CloudflareCheck{Zone: t.zone.Name, Provider: provider, ProviderKind: t.providerKind, State: dockwellv1.CloudflareName_CLOUDFLARE_NAME_FREE}
 	now := p.now()
-	if mode, err := p.cache.get("ssl:"+t.zone.ID, now, func() (any, error) {
-		m, _, err := t.cf.SSLMode(ctx, t.zone)
-		return m, err
-	}); err == nil {
-		out.SslMode, _ = mode.(string)
+	if t.proxy != nil {
+		if mode, err := p.cache.get(t.quotaScope, "ssl:"+t.provider+":"+t.zone.ID, now, func() (any, error) {
+			m, _, err := t.proxy.SSLMode(ctx, t.zone)
+			return m, err
+		}); err == nil {
+			out.SslMode, _ = mode.(string)
+		}
 	}
-	there, err := t.cf.RecordsAt(ctx, t.zone, name)
+	there, err := t.dns.RecordsAt(ctx, t.zone, name)
 	if err != nil {
-		return nil, p.cache.slowOn(err, now)
+		return nil, p.cache.slowOn(t.quotaScope, err, now)
 	}
-	var ours []store.CloudflareRecord
+	var all []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		all, err := tx.CloudflareRecordsIn(ctx, t.zone.ID)
-		for i := range all {
-			if all[i].Name == name {
-				ours = append(ours, all[i])
-			}
+		var err error
+		if t.providerKind == dnsprovider.Cloudflare {
+			all, err = tx.CloudflareRecordsIn(ctx, t.zone.ID)
+		} else {
+			all, err = tx.CloudflareRecordsInProvider(ctx, t.provider, t.zone.ID)
 		}
 		return err
 	}); err != nil {
 		return nil, err
+	}
+	var ours []store.CloudflareRecord
+	for i := range all {
+		if all[i].Name == name && sameRecordScope(all[i], t) {
+			ours = append(ours, all[i])
+		}
 	}
 	facts, err := p.Server(ctx, a.Server)
 	if err != nil {
@@ -249,7 +385,7 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 			out.Record, out.RecordId = recordWords(x), x.ID
 		}
 	}
-	past := pastCertificate(t.zone.Name, name)
+	past := t.proxy != nil && pastCertificate(t.zone.Name, name)
 	if past && out.State == dockwellv1.CloudflareName_CLOUDFLARE_NAME_FREE {
 		out.State = dockwellv1.CloudflareName_CLOUDFLARE_NAME_PAST_CERTIFICATE
 	}
@@ -277,14 +413,15 @@ func (p *Publisher) ZoneRecordsAt(ctx context.Context, name string) (recs []dnsp
 	if provider == "" {
 		return nil, false, nil
 	}
-	if w := p.waiting(provider); w != nil {
-		return nil, true, errors.New("cloudflare asked Dockwell to wait, so its zones are read again in a minute")
+	scope := p.quotaScope(ctx, provider)
+	if w := p.waiting(provider, scope); w != nil {
+		return nil, true, errors.New("the DNS provider asked Dockwell to wait, so its zones are read again in a minute")
 	}
 	t, err := p.target(ctx, provider, name)
 	if err != nil {
 		return nil, true, err
 	}
-	listed, err := p.cache.get("zone:"+t.zone.ID, p.now(), func() (any, error) { return t.cf.ZoneRecords(ctx, t.zone) })
+	listed, err := p.cache.get(t.quotaScope, "zone:"+t.provider+":"+t.zone.ID, p.now(), func() (any, error) { return t.dns.ZoneRecords(ctx, t.zone) })
 	if err != nil {
 		return nil, true, err
 	}
@@ -316,6 +453,26 @@ func pointsHere(r dnsproviders.Record, facts Facts) bool {
 // something else in front, never publishing the server's address; then Cloudflare's
 // proxy; then the server's own HTTPS (ADR 0104, section 2).
 func (p *Publisher) ways(ctx context.Context, a CheckAsk, t *target, name string, facts Facts, past bool) ([]*dockwellv1.WayOption, resourcev1.RouteWay, *dockwellv1.HandRule) {
+	// Non-Cloudflare DNS providers (such as Hetzner DNS) support direct DNS-only
+	// A/AAAA records and "Something else in front"; tunnels and proxy routing are
+	// Cloudflare-only (ADR 0136).
+	if t.tunnels == nil && t.proxy == nil {
+		public := len(facts.Public) > 0
+		own := &dockwellv1.WayOption{Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS}
+		if !public {
+			own.Off = facts.Name + " has no public address (tunnels are only available on Cloudflare)"
+		}
+		front := &dockwellv1.WayOption{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT}
+		out := []*dockwellv1.WayOption{own, front}
+		pick := resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
+		if !public {
+			pick = resourcev1.RouteWay_ROUTE_WAY_FRONT
+		}
+		if a.Way != resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED {
+			pick = a.Way
+		}
+		return out, pick, nil
+	}
 	var out []*dockwellv1.WayOption
 	var hand *dockwellv1.HandRule
 	if a.Fresh {
@@ -323,7 +480,7 @@ func (p *Publisher) ways(ctx context.Context, a CheckAsk, t *target, name string
 	}
 	pick := resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED
 	runsCloudflared := false
-	found, err := p.cache.get("tunnels:"+a.Server, p.now(), func() (any, error) {
+	found, err := p.cache.get(t.quotaScope, "tunnels:"+a.Server, p.now(), func() (any, error) {
 		if p.Tunnels == nil {
 			return []*dockwellv1.CloudflaredTunnel(nil), nil
 		}
@@ -379,7 +536,7 @@ func (p *Publisher) ways(ctx context.Context, a CheckAsk, t *target, name string
 			}
 			continue
 		}
-		doc, err := p.cache.get("doc:"+f.GetTunnelId(), p.now(), func() (any, error) {
+		doc, err := p.cache.get(t.quotaScope, "doc:"+f.GetTunnelId(), p.now(), func() (any, error) {
 			cfg, err := t.tunnels.ReadTunnelConfig(ctx, account, f.GetTunnelId())
 			if err != nil {
 				return nil, err
@@ -470,12 +627,15 @@ func (p *Publisher) ways(ctx context.Context, a CheckAsk, t *target, name string
 // tunnelCapabilities checks a write right only when a new rule needs it. A token
 // that can't read its own rights can still prove the tunnel and offer a plan.
 func (p *Publisher) tunnelCapabilities(ctx context.Context, t *target, account string, fresh bool) dnsproviders.Capabilities {
-	key := fmt.Sprintf("tunnel-rights:%s:%x", account, sha256.Sum256([]byte(t.tunnels.Token)))
+	if t.tunnelCaps == nil {
+		return dnsproviders.Capabilities{}
+	}
+	key := fmt.Sprintf("tunnel-rights:%s:%x", account, sha256.Sum256([]byte(t.tunnelCaps.Token)))
 	if fresh {
 		p.cache.forget(key)
 	}
 	caps, _ := readFor(p, t, key, func() (dnsproviders.Capabilities, error) {
-		return t.tunnels.CheckCapabilities(ctx, []string{account}, false), nil
+		return t.tunnelCaps.CheckCapabilities(ctx, []string{account}, false), nil
 	})
 	return caps
 }
@@ -522,8 +682,26 @@ func offWords(err error) string {
 	return strings.TrimSuffix(s, ".")
 }
 
-// denied says Cloudflare refused for want of a right.
+// denied says the DNS provider refused for want of a right.
 func denied(err error) bool {
 	var api *dnsproviders.APIError
-	return errors.As(err, &api) && (api.Status == 403 || api.Code == 10000 || api.Code == 9109)
+	return errors.As(err, &api) && api.Denied()
+}
+
+// notFound says the DNS provider answered that the record is gone.
+func notFound(err error) bool {
+	var api *dnsproviders.APIError
+	return errors.As(err, &api) && api.NotFound()
+}
+
+// conflict says the DNS provider refused because a record already exists.
+func conflict(err error) bool {
+	var api *dnsproviders.APIError
+	return errors.As(err, &api) && api.Conflict()
+}
+
+// rateLimited says the DNS provider asked Dockwell to slow down (429).
+func rateLimited(err error) bool {
+	var api *dnsproviders.APIError
+	return errors.As(err, &api) && api.RateLimited()
 }

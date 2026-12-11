@@ -32,7 +32,7 @@ func proving(t *testing.T, runs []*dockwellv1.CloudflaredTunnel, connectors ...c
 	t.Cleanup(srv.Close)
 	cf := &dnsproviders.Cloudflare{Token: proveToken, Base: srv.URL + "/client/v4", Client: srv.Client()}
 	p := &Publisher{Tunnels: func(context.Context, string) ([]*dockwellv1.CloudflaredTunnel, error) { return runs, nil }}
-	return p, &target{cf: cf, tunnels: cf, zone: dnsproviders.Zone{ID: "zone-example-com", Name: "example.com", Account: cftest.Account}}
+	return p, &target{providerKind: "cloudflare", displayName: "Cloudflare", dns: cf, proxy: cf, tunnels: cf, tunnelCaps: cf, zone: dnsproviders.Zone{ID: "zone-example-com", Name: "example.com", Account: cftest.Account}}
 }
 
 // The run whose connector Cloudflare lists is the one proved, whatever its PID: a

@@ -447,6 +447,9 @@ message DnsProviderInfo {
   bool every_project = 11;
   // The revision used for an edit based on this info: an admin's alone.
   int64 revision = 12;
+  // Reuses the connected cloud project token of the same provider instead of
+  // storing a separate DNS API token (ADR 0136): an admin's alone.
+  bool use_cloud_project = 13;
 }
 
 // KeptRecord is a copy of a record made by hand that Dockwell keeps (ADR 0104).
@@ -466,9 +469,10 @@ message KeptRecord {
 // CheckDnsProviderRequest is a token to check, or a saved provider to check
 // again.
 message CheckDnsProviderRequest {
-  // Which provider's API: "cloudflare". Unset when name says which.
+  // Which provider's API: "cloudflare" or "hetzner". Unset when name says which.
   string provider = 1;
-  // The token, as typed. Unset to check a saved provider's.
+  // The token, as typed. Unset to check a saved provider's or the connected
+  // cloud project's token.
   string api_token = 2 [(dockwell.resource.v1alpha1.sensitive) = true];
   // The zones to write a record in. Empty lists the zones the token reaches and
   // writes in none.
@@ -476,6 +480,10 @@ message CheckDnsProviderRequest {
   // A saved provider to check again, by name, with what it saved for anything
   // left unset here.
   string name = 4;
+  // Check using the connected cloud project's token for this provider (for
+  // Hetzner, the Hetzner Cloud project token from ADR 0125) without resending
+  // the secret (ADR 0136).
+  bool use_cloud_project = 5;
 }
 
 // CheckDnsProviderResponse says what the token may do.
@@ -632,6 +640,22 @@ message CloudflareCheck {
   // admin's alone, so Take it on or Move it to Dockwell can name it in the route's
   // takes_over (ADR 0104, section 8). Unset below an admin.
   HandRule hand_rule = 11;
+  // When more than one connected DNS provider holds the matching zone and no
+  // provider was named in the request, these are the choices to ask the person
+  // between (ADR 0136).
+  repeated DnsProviderChoice providers = 12;
+  // Which provider kind manages the matched zone, such as "cloudflare" or
+  // "hetzner" (ADR 0136).
+  string provider_kind = 13;
+}
+
+// DnsProviderChoice names one connected DNS provider that holds a zone when two
+// or more providers overlap on the same zone (ADR 0136).
+message DnsProviderChoice {
+  // The dns.provider resource name, such as "cloudflare" or "hetzner".
+  string name = 1;
+  // The provider API kind, such as "cloudflare" or "hetzner".
+  string provider = 2;
 }
 
 // HandRule is a tunnel's rule made in Cloudflare by hand that serves a name.
@@ -672,6 +696,9 @@ enum CloudflareName {
   CLOUDFLARE_NAME_WAITING = 6 [(dockwell.v1.word) = "Cloudflare asked Dockwell to wait"];
   // A connected zone holds the supplied name, but none of its providers serve this project.
   CLOUDFLARE_NAME_OUTSIDE_PROJECT = 7 [(dockwell.v1.word) = "Cloudflare doesn't serve this project"];
+  // Two or more connected DNS providers hold this zone, so the person must pick
+  // which one to check and publish through (ADR 0136).
+  CLOUDFLARE_NAME_AMBIGUOUS_PROVIDER = 8 [(dockwell.v1.word) = "Two providers hold this zone"];
 }
 
 // WayOption is one way in for a domain, and whether it can be taken now.
@@ -787,6 +814,10 @@ message DomainPublished {
   PublishedState state = 5;
   // When it was taken on, for a record or rule made in Cloudflare and taken on.
   google.protobuf.Timestamp taken_on = 6;
+  // The DNS provider resource name that keeps this record (ADR 0136).
+  string provider = 7;
+  // The DNS provider API kind, such as "cloudflare" or "hetzner" (ADR 0136).
+  string provider_kind = 8;
 }
 
 // PublishedState is where a name Dockwell published stands at Cloudflare.
@@ -1141,6 +1172,9 @@ message PlanFleetDomainRequest {
   // Replaces the key the servers sign the domain's sign-in cookies with, which
   // signs everyone out of it.
   bool rotate_sign_in_key = 6;
+  // Which DNS provider to use when two or more connected providers hold the
+  // domain's zone and the domain isn't published through one yet (ADR 0136).
+  string dns_provider = 7;
 }
 
 // PlanFleetDomainResponse carries the planned change.
@@ -1283,6 +1317,9 @@ message TrafficEntry {
   // The control server can't reach IPv6, so it checks no server's IPv6 address,
   // and AAAA records follow the IPv4 check.
   bool ipv6_unchecked = 8;
+  // The DNS provider API kind that keeps these records, such as "cloudflare" or
+  // "hetzner" (ADR 0136).
+  string provider_kind = 9;
 }
 
 // TrafficRecord is one A or AAAA record Dockwell keeps.

@@ -279,10 +279,13 @@ type Config struct {
 	// it: each server's agent, from a network made for the check, unless a test
 	// passes one that stands in for a bucket on loopback, which no check reaches.
 	ConnectionChecks catalogapi.ConnectionChecks
-	// DNSAPI reaches a DNS provider's API with a token, for the DNS providers
+	// DNSAPI reaches Cloudflare's API with a token, for the DNS providers
 	// (ADR 0088): Cloudflare's own unless a test passes one that reaches its own
 	// server.
 	DNSAPI func(token string) dnsproviders.API
+	// HetznerDNSAPI reaches Hetzner Cloud's DNS API with a token (ADR 0136):
+	// Hetzner's own unless a test passes one that reaches its own stand-in.
+	HetznerDNSAPI func(token string) dnsproviders.API
 	// dns are the DNS providers, read with Secrets from Store.
 	dns *dnsproviders.Providers
 	// publisher publishes routes' domains at Cloudflare, for the engine and the
@@ -458,6 +461,9 @@ func New(cfg Config) (*Server, error) {
 		if cfg.DNSAPI != nil {
 			cfg.dns.Cloudflare = cfg.DNSAPI
 		}
+		if cfg.HetznerDNSAPI != nil {
+			cfg.dns.Hetzner = cfg.HetznerDNSAPI
+		}
 		if !cfg.CertificatesOff {
 			cfg.certificates = &certificates.Manager{
 				DB: cfg.Store, Keeper: cfg.Secrets, DNS: cfg.dns, Directory: cfg.CertificateCA, HTTP: cfg.CertificateClient,
@@ -576,7 +582,24 @@ func New(cfg Config) (*Server, error) {
 			Removed: func(server string) { cfg.Fleet.Removed(server); cfg.Agents.Kick(server) },
 			Factory: cfg.HetznerAPI,
 		}
+		if cfg.dns != nil {
+			dnsProvs := cfg.dns
+			cloudManager.CheckDNS = func(ctx context.Context, token string, zones []string) error {
+				api, err := dnsProvs.APIFor(provision.Hetzner, token)
+				if err != nil {
+					return err
+				}
+				res := dnsproviders.Check(ctx, api, zones)
+				dnsProvs.DrainProbeCleanups(ctx, "", provision.Hetzner, api, res.Found)
+				dnsProvs.QueueProbeCleanups("", provision.Hetzner, res.PendingCleanups)
+				if res.State != dnsproviders.Writes {
+					return fmt.Errorf("the replacement Hetzner token couldn't write to the DNS zones reusing this connection (%s): %s", strings.Join(zones, ", "), res.Detail)
+				}
+				return nil
+			}
+		}
 		cfg.Changes.SetCloudProvider(cloudManager)
+		cfg.Changes.CheckCloudProject(cloudManager.CheckProjectCommit)
 		if cfg.fleetIngress != nil && cfg.publisher != nil {
 			cloudManager.EntryRoutes = &cloudEntryRoutes{
 				db: cfg.Store, secrets: cfg.Secrets, records: cfg.fleetIngress.records,

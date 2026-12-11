@@ -25,6 +25,7 @@ import (
 	"github.com/dockwell/dockwell/internal/labels"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/store"
@@ -38,18 +39,21 @@ const (
 
 // Manager plans cloud changes and keeps their provider operation receipts.
 type Manager struct {
-	DB              *store.DB
-	Secrets         *secrets.Keeper
-	Engine          *revision.Engine
-	Identity        *identity.Authority
-	Releases        string
-	Version         string
-	Factory         func(string) Provider
-	Fleet           func() []*api.Server
-	Joined          func(string) bool
-	Removed         func(string)
-	UpdateCloud     func(*api.CloudServer)
-	EntryRoutes     EntryRoutes
+	DB          *store.DB
+	Secrets     *secrets.Keeper
+	Engine      *revision.Engine
+	Identity    *identity.Authority
+	Releases    string
+	Version     string
+	Factory     func(string) Provider
+	Fleet       func() []*api.Server
+	Joined      func(string) bool
+	Removed     func(string)
+	UpdateCloud func(*api.CloudServer)
+	EntryRoutes EntryRoutes
+	// CheckDNS verifies that a replacement Hetzner Cloud project token can still
+	// reach and write the DNS zones of any Hetzner DNS provider reusing it (M3).
+	CheckDNS        func(ctx context.Context, token string, zones []string) error
 	Logger          *slog.Logger
 	entryOperations sync.Map
 	targetChecks    sync.Map
@@ -129,6 +133,9 @@ func (m *Manager) PlanProject(ctx context.Context, req *api.PlanHetznerProjectRe
 		if req.GetApiToken() != "" {
 			return nil, fault.New(revision.ErrInvalid, "leave the token blank when disconnecting Hetzner")
 		}
+		if err := m.checkDNSNotUsingCloudToken(ctx); err != nil {
+			return nil, err
+		}
 		summary = "Disconnect Hetzner Cloud"
 		note.Message = "Dockwell stops using the project token. Existing servers and entries keep running. Reconnect the same project to manage them again."
 	} else {
@@ -138,6 +145,9 @@ func (m *Manager) PlanProject(ctx context.Context, req *api.PlanHetznerProjectRe
 		}
 		if err := m.provider(s.GetApiToken()).Check(ctx); err != nil {
 			return nil, fault.New(revision.ErrInvalid, "%w", err)
+		}
+		if err := m.checkDNSZonesWithCloudToken(ctx, s.GetApiToken()); err != nil {
+			return nil, err
 		}
 		edit.Spec = s
 	}
@@ -149,6 +159,189 @@ func (m *Manager) propose(ctx context.Context, by revision.By, summary string, e
 		Summary: summary, Actor: by.Actor, Via: by.Via,
 		Edits: []revision.Edit{edit}, Notes: notes, IfNothing: fault.New(revision.ErrInvalid, "this change would leave the Hetzner project as it is"),
 	})
+}
+
+// CheckProjectCommit revalidates linked Hetzner DNS dependencies right before
+// committing a reviewed cloud.project rotation or disconnect so a stale plan
+// can never commit an inadequate token or strand a linked DNS provider (C11).
+// It snapshots all dns.provider IDs and revisions before network I/O and
+// returns a verifier that runs inside the revision store write transaction,
+// failing with revision.ErrStale if any DNS provider changed concurrently (D7).
+func (m *Manager) CheckProjectCommit(ctx context.Context, _ resource.Ref, s *spec.CloudProject) (func(*store.Tx) error, error) {
+	if s == nil {
+		snap, err := m.snapshotDNSProviders(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.checkDNSNotUsingCloudToken(ctx); err != nil {
+			return nil, err
+		}
+		return m.verifyDNSSnapshot(ctx, snap), nil
+	}
+	if s.GetProvider() != Hetzner {
+		return nil, nil
+	}
+	snap, zones, err := m.snapshotLinkedDNSZones(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(zones) > 0 && m.CheckDNS != nil {
+		if err := m.CheckDNS(ctx, s.GetApiToken(), zones); err != nil {
+			return nil, fault.New(revision.ErrInvalid, "%w", err)
+		}
+	}
+	return m.verifyDNSSnapshot(ctx, snap), nil
+}
+
+type dnsDepSnapshot map[string]int
+
+func (m *Manager) snapshotDNSProviders(ctx context.Context) (dnsDepSnapshot, error) {
+	snap := dnsDepSnapshot{}
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			snap[rows[i].ID] = rows[i].Revision
+		}
+		return nil
+	})
+	return snap, err
+}
+
+func (m *Manager) snapshotLinkedDNSZones(ctx context.Context) (dnsDepSnapshot, []string, error) {
+	snap := dnsDepSnapshot{}
+	var zones []string
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			r := &rows[i]
+			snap[r.ID] = r.Revision
+			if len(r.Spec) == 0 {
+				continue
+			}
+			raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			p, ok := raw.(*spec.DnsProvider)
+			if ok && p.GetProvider() == Hetzner && p.GetUseCloudProject() {
+				for _, z := range p.GetZones() {
+					if !slices.Contains(zones, z) {
+						zones = append(zones, z)
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(zones)
+	return snap, zones, nil
+}
+
+func (m *Manager) verifyDNSSnapshot(ctx context.Context, snap dnsDepSnapshot) func(*store.Tx) error {
+	return func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		if len(rows) != len(snap) {
+			return fault.New(revision.ErrStale, "DNS providers changed while checking this Hetzner Cloud change. Plan it again")
+		}
+		for i := range rows {
+			rev, ok := snap[rows[i].ID]
+			if !ok || rev != rows[i].Revision {
+				return fault.New(revision.ErrStale, "DNS providers changed while checking this Hetzner Cloud change. Plan it again")
+			}
+		}
+		return nil
+	}
+}
+
+func (m *Manager) checkDNSNotUsingCloudToken(ctx context.Context) error {
+	var usedBy string
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			r := &rows[i]
+			if len(r.Spec) == 0 {
+				continue
+			}
+			raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			p, ok := raw.(*spec.DnsProvider)
+			if ok && p.GetProvider() == Hetzner && p.GetUseCloudProject() {
+				usedBy = r.Name
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if usedBy != "" {
+		return fault.New(revision.ErrInvalid, "Hetzner DNS (%s) uses this connection's token. Switch it to its own API token or remove it under Integrations first, then disconnect Hetzner Cloud", usedBy)
+	}
+	return nil
+}
+
+// checkDNSZonesWithCloudToken verifies that a replacement Hetzner Cloud token
+// can still reach and write every DNS zone managed by Hetzner DNS providers
+// that reuse the Cloud project token (M3).
+func (m *Manager) checkDNSZonesWithCloudToken(ctx context.Context, token string) error {
+	if m.CheckDNS == nil {
+		return nil
+	}
+	var zones []string
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			r := &rows[i]
+			if len(r.Spec) == 0 {
+				continue
+			}
+			raw, err := m.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			p, ok := raw.(*spec.DnsProvider)
+			if ok && p.GetProvider() == Hetzner && p.GetUseCloudProject() {
+				for _, z := range p.GetZones() {
+					if !slices.Contains(zones, z) {
+						zones = append(zones, z)
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(zones) == 0 {
+		return nil
+	}
+	slices.Sort(zones)
+	if err := m.CheckDNS(ctx, token, zones); err != nil {
+		return fault.New(revision.ErrInvalid, "%w", err)
+	}
+	return nil
 }
 
 // Options gives the current status and optionally reads the provider's catalog.

@@ -111,4 +111,63 @@ describe("steps at Cloudflare", () => {
     expect(rows[0]).toHaveTextContent("Leave the DNS record for wiki.example.com as it is at Cloudflare");
     expect(rows[1]).toHaveTextContent("Remove the DNS record for old.example.com at Cloudflare");
   });
+
+  // M5: Provider heading and copy follow explicit providerKind, never provider name prefixes.
+  it("uses explicit providerKind instead of provider name prefix (M5)", () => {
+    const customHetzner = create(PlanSchema, {
+      servers: [
+        {
+          serverId: "srv_1",
+          serverName: "hz-1",
+          steps: [
+            {
+              resourceId: "rte_1:hz:1",
+              resource: { kind: "route", name: "app" },
+              action: PlanAction.CREATE,
+              provider: {
+                provider: "team-dns",
+                providerKind: "hetzner",
+                action: ProviderAction.CREATE_RECORD,
+                target: "example.com",
+                name: "app.example.com",
+                to: "A 203.0.113.10",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { unmount } = renderWithApi(<CloudflareSteps plan={customHetzner} />, {});
+    const hzSection = screen.getByRole("region", { name: "At Hetzner DNS" });
+    expect(hzSection).toHaveTextContent("Write the DNS record for app.example.com at Hetzner");
+    expect(hzSection).toHaveTextContent("Writes A 203.0.113.10");
+    unmount();
+
+    const cfPrefixedHetzner = create(PlanSchema, {
+      servers: [
+        {
+          serverId: "srv_1",
+          serverName: "hz-1",
+          steps: [
+            {
+              resourceId: "rte_1:cf:1",
+              resource: { kind: "route", name: "app" },
+              action: PlanAction.CREATE,
+              provider: {
+                provider: "hetzner-cf",
+                providerKind: "cloudflare",
+                action: ProviderAction.CREATE_RECORD,
+                target: "example.com",
+                name: "app.example.com",
+                to: "A 203.0.113.10",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    renderWithApi(<CloudflareSteps plan={cfPrefixedHetzner} />, {});
+    const cfSection = screen.getByRole("region", { name: "At Cloudflare" });
+    expect(cfSection).toHaveTextContent("Write the DNS record for app.example.com at Cloudflare");
+  });
 });

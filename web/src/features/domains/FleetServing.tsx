@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createClient } from "@connectrpc/connect";
+import { createClient, type Transport } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
+  type DnsProviderInfo,
   DomainService,
+  ResourceService,
+  type RoutePublish,
+  RouteWay,
   type TrafficAwaited,
   TrafficAwaitedReason,
   type TrafficIngress,
   type TrafficPath,
   TrafficProblem,
 } from "@dockwell/api";
-import { Button, Icon, Panel, type Status, StatusBadge } from "@dockwell/ui";
+import { Button, Callout, Icon, Panel, Sheet, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type MouseEvent, useId, useMemo, useState } from "react";
+import { type MouseEvent, useId, useMemo, useRef, useState } from "react";
 
+import { sentence } from "../../lib/errors";
+import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { providerCardName } from "../dns/dns";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { NEED } from "../servers/server";
 import { ServerStateFixButton } from "../servers/serverState";
@@ -118,7 +125,11 @@ function useEntryWords(): (path: TrafficPath) => string {
     if (!entry) return "";
     if (entry.tunnel) return t`Through a tunnel`;
     if (entry.records.length > 0) {
-      const base = entry.proxied ? t`Cloudflare, proxied` : t`Direct DNS`;
+      const base = entry.proxied
+        ? t`Cloudflare, proxied`
+        : entry.providerKind === "hetzner"
+          ? t`Hetzner DNS`
+          : t`Direct DNS`;
       const withdrawn = entry.records.filter((r) => r.withdrawn).length;
       if (withdrawn > 0) {
         const out = plural(withdrawn, { one: "# record out", other: "# records out" });
@@ -132,6 +143,163 @@ function useEntryWords(): (path: TrafficPath) => string {
 }
 
 /**
+ * Returns the connected DNS providers eligible for projectId that are tied for
+ * the most-specific zone covering domain, or an empty array when zero or one
+ * eligible provider covers it (M2, C10).
+ */
+export function tiedFleetProviders(
+  providers: readonly DnsProviderInfo[],
+  domain: string,
+  projectId?: string,
+): DnsProviderInfo[] {
+  const low = domain.trim().toLowerCase().replace(/\.$/, "");
+  if (!low) return [];
+  // When any provider carries project-reach metadata (admin unscoped list),
+  // filter to providers serving projectId so out-of-project providers never
+  // create a false tie or get offered to the user (C10).
+  const hasScope = Boolean(projectId) && providers.some((p) => p.everyProject || p.projects.length > 0);
+  const eligible =
+    hasScope && projectId ? providers.filter((p) => p.everyProject || p.projects.includes(projectId)) : providers;
+  let bestZone = "";
+  let best: DnsProviderInfo[] = [];
+  for (const p of eligible) {
+    for (const raw of p.zones) {
+      const z = raw.trim().toLowerCase().replace(/\.$/, "");
+      if (low !== z && !low.endsWith(`.${z}`)) continue;
+      if (z.length > bestZone.length) {
+        bestZone = z;
+        best = [p];
+      } else if (z === bestZone && !best.some((x) => x.name === p.name)) {
+        best.push(p);
+      }
+    }
+  }
+  return best.length > 1 ? best : [];
+}
+
+const ENVIRONMENT_PAGE_SIZE = 200;
+
+/** Raised when a route's project scope cannot be resolved before querying DNS providers (D9). */
+export class FleetProjectScopeError extends Error {
+  constructor() {
+    super("Couldn't find the route's project");
+    this.name = "FleetProjectScopeError";
+  }
+}
+
+/**
+ * Resolves the route's project-scoped DNS provider candidates before deciding
+ * whether to show the fleet provider picker or open the plan directly (C10, D9).
+ * Paginates environments to find the route's project scope if places hasn't
+ * loaded yet, and raises a retryable lookup failure when scope is missing
+ * instead of falling back to unscoped providers.
+ */
+export async function resolveFleetProviderCandidates(
+  transport: Transport,
+  domain: string,
+  envScope: string,
+  knownProjectId: string,
+): Promise<DnsProviderInfo[]> {
+  let projectId = knownProjectId;
+  if (!projectId && envScope) {
+    const client = createClient(ResourceService, transport);
+    let pageToken = "";
+    const seen = new Set<string>();
+    for (;;) {
+      const res = await client.listResources({
+        kind: "environment",
+        pageSize: ENVIRONMENT_PAGE_SIZE,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      const env = res.resources.find((r) => r.id === envScope);
+      if (env?.resource?.scope) {
+        projectId = env.resource.scope;
+        break;
+      }
+      const next = res.nextPageToken;
+      if (!next || seen.has(next)) break;
+      seen.add(next);
+      pageToken = next;
+    }
+  }
+  if (!projectId) {
+    throw new FleetProjectScopeError();
+  }
+  const listed = await createClient(DomainService, transport).listDnsProviders({ projectId });
+  return tiedFleetProviders(listed.providers, domain, projectId);
+}
+
+/**
+ * Picks which DNS provider should manage a fleet domain's records when two or
+ * more connected providers hold the same zone (M2), or offers retry if the
+ * project-scoped provider lookup failed (D9).
+ */
+export function FleetProviderPickerSheet({
+  domain,
+  providers,
+  error,
+  retrying,
+  onPick,
+  onRetry,
+  onClose,
+}: {
+  domain: string;
+  providers: readonly DnsProviderInfo[];
+  error?: unknown;
+  retrying?: boolean | undefined;
+  onPick: (providerName: string) => void;
+  onRetry?: (() => void) | undefined;
+  onClose: () => void;
+}) {
+  const { t } = useLingui();
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={t`Choose DNS provider`}
+      footer={
+        <Button variant="secondary" onClick={onClose}>
+          <Trans>Cancel</Trans>
+        </Button>
+      }
+    >
+      <div className="dns-sheet">
+        {error !== undefined ? (
+          <Callout
+            tone="critical"
+            actions={
+              onRetry ? (
+                <Button variant="secondary" size="sm" onClick={onRetry} disabled={retrying}>
+                  <Trans>Try again</Trans>
+                </Button>
+              ) : undefined
+            }
+          >
+            {error instanceof FleetProjectScopeError
+              ? t`Couldn't determine which project owns ${domain}. Try again.`
+              : t`Couldn't check which DNS providers serve ${domain}: ${sentence(error)}`}
+          </Callout>
+        ) : (
+          <>
+            <p className="dns-sheet-said">
+              {t`More than one DNS provider holds ${domain}. Pick which provider should manage its fleet DNS records.`}
+            </p>
+            <fieldset className="fleet-provider-picks" aria-label={t`DNS provider`}>
+              {providers.map((p) => (
+                <Button key={p.name} variant="secondary" className="fleet-provider-pick" onClick={() => onPick(p.name)}>
+                  <span>{t`Use ${providerCardName(p.provider)}`}</span>{" "}
+                  <span className="fleet-provider-name">({p.name})</span>
+                </Button>
+              ))}
+            </fieldset>
+          </>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/**
  * How one fleet domain is served, shown directly on its Domains row (#1049, E4):
  * which ingress servers are taking traffic, how traffic enters, any down, waiting,
  * awaited or local-fallback servers with their buttons, and a direct Traffic path trigger.
@@ -139,10 +307,13 @@ function useEntryWords(): (path: TrafficPath) => string {
 export function FleetServingRow({
   path,
   environmentId,
+  routePublish,
   onTraffic,
 }: {
   path: TrafficPath;
   environmentId?: string | undefined;
+  routePublish?: RoutePublish | undefined;
+  providers?: readonly DnsProviderInfo[];
   onTraffic: (domain: string) => void;
 }) {
   const { t } = useLingui();
@@ -152,24 +323,65 @@ export function FleetServingRow({
   const mayUpdate = useMayUpgradeAgents();
   const mayMesh = useMay()(ChangeService.method.planServerMesh, { install: true });
   const envScope = environmentId || path.environmentId;
+  const places = usePlaces();
+  const projectId = envScope ? (places.place(envScope)?.scope ?? "") : "";
   const mayFleet = useMay()(DomainService.method.planFleetDomain, envScope ? { environment: envScope } : undefined);
   const sheet = useChangeSheet();
   const transport = useTransport();
+  const [providerPick, setProviderPick] = useState<{ providers: DnsProviderInfo[]; error?: unknown }>();
+  const [checkingProviders, setCheckingProviders] = useState(false);
+  const checkSeq = useRef(0);
 
+  const ingress = path.ingress;
+  const awaiting = path.awaiting;
+  const noIngress = ingress.length === 0 && awaiting.length === 0;
+  const fixedIntent =
+    Boolean(path.entry?.provider) || Boolean(routePublish?.provider) || routePublish?.way === RouteWay.FRONT;
+  const openFleetPlan = (dnsProvider?: string) => {
+    sheet.open({
+      kind: "plan",
+      make: () =>
+        createClient(DomainService, transport).planFleetDomain({
+          domain: path.domain,
+          fleet: true,
+          ...(dnsProvider ? { dnsProvider } : {}),
+        }),
+    });
+  };
   const planMesh = (event: MouseEvent) => {
     event.stopPropagation();
     sheet.open({ kind: "plan", make: () => createClient(ChangeService, transport).planServerMesh({}) });
   };
+  const checkAndPlanFleet = () => {
+    if (fixedIntent) {
+      openFleetPlan();
+      return;
+    }
+    const seq = ++checkSeq.current;
+    setCheckingProviders(true);
+    void resolveFleetProviderCandidates(transport, path.domain, envScope, projectId)
+      .then((tied) => {
+        if (checkSeq.current !== seq) return;
+        setCheckingProviders(false);
+        if (tied.length > 1) {
+          setProviderPick({ providers: tied });
+          return;
+        }
+        setProviderPick(undefined);
+        openFleetPlan();
+      })
+      .catch((err: unknown) => {
+        if (checkSeq.current !== seq) return;
+        setCheckingProviders(false);
+        setProviderPick({ providers: [], error: err });
+      });
+  };
   const planFleet = (event: MouseEvent) => {
     event.stopPropagation();
-    sheet.open({
-      kind: "plan",
-      make: () => createClient(DomainService, transport).planFleetDomain({ domain: path.domain, fleet: true }),
-    });
+    if (checkingProviders) return;
+    checkAndPlanFleet();
   };
 
-  const ingress = path.ingress;
-  const awaiting = path.awaiting;
   const ingressLooks = ingress.map((i) => ({ ingress: i, look: lookOf(i) }));
   const serving = ingressLooks.filter(({ look }) => look.serving).map(({ ingress: i }) => i);
   const remotesClosed = ingressLooks.filter(
@@ -179,7 +391,6 @@ export function FleetServingRow({
   const awaitingLooks = awaiting.map((a) => ({ awaited: a, look: awaitedLookOf(a, path.domain) }));
   const meshOff = !path.mesh && ingress.length > 0;
   const entry = entryWords(path);
-  const noIngress = ingress.length === 0 && awaiting.length === 0;
 
   const summaryStatus: Status = noIngress
     ? "stopped"
@@ -216,9 +427,27 @@ export function FleetServingRow({
   return (
     <div className="domains-fleet">
       <div className="domains-fleet-line">
+        {providerPick ? (
+          <FleetProviderPickerSheet
+            domain={path.domain}
+            providers={providerPick.providers}
+            error={providerPick.error}
+            retrying={checkingProviders}
+            onPick={(providerName) => {
+              setProviderPick(undefined);
+              openFleetPlan(providerName);
+            }}
+            onRetry={checkAndPlanFleet}
+            onClose={() => {
+              checkSeq.current++;
+              setCheckingProviders(false);
+              setProviderPick(undefined);
+            }}
+          />
+        ) : null}
         <StatusBadge status={summaryStatus} label={summaryLabel} labelIsState />
         {noIngress && mayFleet.allowed ? (
-          <Button variant="secondary" size="sm" onClick={planFleet}>
+          <Button variant="secondary" size="sm" onClick={planFleet} disabled={checkingProviders}>
             <Trans>Serve from every server</Trans>
           </Button>
         ) : null}

@@ -20,6 +20,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -35,20 +36,25 @@ const (
 	// ActionKept is a record made by hand that Dockwell couldn't put back, as its name
 	// held another, and keeps a copy of: the DNS provider's info lists it.
 	ActionKept = "cloudflare.kept"
+	// ActionLetGo is a record Dockwell stopped managing because it was edited at the
+	// DNS provider (such as its ownership comment changing): Dockwell leaves the
+	// live record untouched (C4).
+	ActionLetGo = "cloudflare.let_go"
 )
 
 // Actions are the actions this package writes on Activity.
-var Actions = []string{ActionWrite, ActionGone, ActionReplaced, ActionKept, ActionWithdrawn, ActionRestored}
+var Actions = []string{ActionWrite, ActionGone, ActionReplaced, ActionKept, ActionLetGo, ActionWithdrawn, ActionRestored}
 
 // told is what an event of this package keeps: never a token, nor a record's
 // content.
 type told struct {
-	Provider string `json:"provider"`
-	Target   string `json:"target"`
-	Name     string `json:"name"`
-	Action   int    `json:"action"`
-	Drift    bool   `json:"drift,omitempty"`
-	Version  int    `json:"version,omitempty"`
+	Provider     string `json:"provider"`
+	ProviderKind string `json:"provider_kind,omitempty"`
+	Target       string `json:"target"`
+	Name         string `json:"name"`
+	Action       int    `json:"action"`
+	Drift        bool   `json:"drift,omitempty"`
+	Version      int    `json:"version,omitempty"`
 	// ReadVersion is the version read before a write that replaced an edit.
 	ReadVersion int `json:"read_version,omitempty"`
 	// ChangeID is the change that wrote it; empty for the drift timer's.
@@ -66,7 +72,7 @@ func ReadEvent(e *store.Event) (*dockwellv1.EventCloudflare, bool) {
 		return nil, false
 	}
 	return &dockwellv1.EventCloudflare{
-		Provider: t.Provider, Target: t.Target, Name: t.Name, Action: dockwellv1.ProviderAction(t.Action), //nolint:gosec // a small enum
+		Provider: t.Provider, ProviderKind: t.ProviderKind, Target: t.Target, Name: t.Name, Action: dockwellv1.ProviderAction(t.Action), //nolint:gosec // a small enum
 		Drift: t.Drift, Version: int32(min(t.Version, 1<<30)), ReadVersion: int32(min(t.ReadVersion, 1<<30)), //nolint:gosec // bounded
 		ChangeId: t.ChangeID,
 	}, true
@@ -98,7 +104,7 @@ func (p *Publisher) noteWrite(ctx context.Context, changeID, routeID string, s r
 	if s.Action == resource.ProviderKeepRule {
 		return
 	}
-	p.note(ctx, ActionWrite, routeID, told{Provider: s.Provider, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: version, ChangeID: changeID})
+	p.note(ctx, ActionWrite, routeID, told{Provider: s.Provider, ProviderKind: s.ProviderKind, Target: s.Target, Name: s.Name, Action: int(s.Action), Version: version, ChangeID: changeID})
 }
 
 // DriftEvery is how often the drift timer reads what Dockwell published.
@@ -132,28 +138,34 @@ func (p *Publisher) Drift(ctx context.Context) error {
 // whoever joined it waits for it too.
 const syncFor = 2 * time.Minute
 
-// SlowDownError is a Sync refused while Cloudflare asks Dockwell to wait.
+// SlowDownError is a Sync refused while a DNS provider asks Dockwell to wait.
 type SlowDownError struct {
-	// Until is when Dockwell reads Cloudflare again.
+	// Provider is the provider's display name (defaults to Cloudflare).
+	Provider string
+	// Until is when Dockwell reads the provider again.
 	Until time.Time
 	now   time.Time
 }
 
 func (e *SlowDownError) Error() string {
 	wait := max(e.Until.Sub(e.now).Round(time.Second), time.Second)
-	return fmt.Sprintf("Cloudflare said too many requests, so Dockwell waits before it reads again. Sync again in %s", wait)
+	name := cmp.Or(e.Provider, "Cloudflare")
+	return fmt.Sprintf("%s said too many requests, so Dockwell waits before it reads again. Sync again in %s", name, wait)
 }
 
 // Sync reads now what Dockwell keeps at one DNS provider, as the drift timer does for
 // all of them (#820). A read already running that covers the provider is joined, not
-// repeated; while Cloudflare asks Dockwell to wait, it refuses with when to try again.
+// repeated; while that provider's quota scope asks Dockwell to wait, it refuses with
+// when to try again without delaying unrelated providers (H7).
 func (p *Publisher) Sync(ctx context.Context, provider string) error {
 	now := p.now()
-	p.cache.mu.Lock()
-	until := p.cache.slow
-	p.cache.mu.Unlock()
-	if now.Before(until) {
-		return &SlowDownError{Until: until, now: now}
+	scope := p.quotaScope(ctx, provider)
+	if until := p.cache.slowUntil(scope); now.Before(until) {
+		display := "Cloudflare"
+		if saved, err := p.Providers.Named(ctx, provider); err == nil {
+			display = dnsprovider.DisplayName(saved.Spec.GetProvider())
+		}
+		return &SlowDownError{Provider: display, Until: until, now: now}
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncFor)
 	defer cancel()
@@ -186,11 +198,16 @@ type driftRun struct {
 	provider string
 	done     chan struct{}
 	err      error
+	topErr   error
+	errs     map[string]error
+	read     map[string]bool
+	skipped  map[string]bool
 }
 
 // readOnce reads provider, or every provider for empty, one read at a time: a read
 // that comes while another covers what it would read joins it, and one that doesn't
-// waits for it and then reads.
+// waits for it and then reads. A scoped Sync joins only its own provider's result,
+// and readAt moves only for providers whose read completed (C6).
 func (p *Publisher) readOnce(ctx context.Context, provider string) error {
 	for {
 		p.drifting.mu.Lock()
@@ -199,16 +216,32 @@ func (p *Publisher) readOnce(ctx context.Context, provider string) error {
 			run = &driftRun{provider: provider, done: make(chan struct{})}
 			p.drifting.run = run
 			p.drifting.mu.Unlock()
-			var read []string
-			read, run.err = p.drift(ctx, provider)
+			run.read, run.errs, run.skipped, run.topErr = p.drift(ctx, provider)
+			switch {
+			case run.topErr != nil:
+				run.err = run.topErr
+			case provider != "":
+				run.err = run.errs[provider]
+			default:
+				var allErrs []error
+				for _, name := range slices.Sorted(maps.Keys(run.errs)) {
+					if run.errs[name] != nil {
+						allErrs = append(allErrs, run.errs[name])
+					}
+				}
+				run.err = errors.Join(allErrs...)
+			}
 			p.drifting.mu.Lock()
 			p.drifting.run = nil
-			if run.err == nil {
+			if run.topErr == nil {
 				if p.drifting.readAt == nil {
 					p.drifting.readAt = map[string]time.Time{}
 				}
-				for _, name := range read {
-					p.drifting.readAt[name] = p.now()
+				now := p.now()
+				for name, ok := range run.read {
+					if ok {
+						p.drifting.readAt[name] = now
+					}
 				}
 			}
 			p.drifting.mu.Unlock()
@@ -224,8 +257,20 @@ func (p *Publisher) readOnce(ctx context.Context, provider string) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		if run.provider == "" || run.provider == provider {
+		if run.provider == provider {
 			return run.err
+		}
+		if run.provider == "" && provider != "" {
+			if run.topErr != nil {
+				return run.topErr
+			}
+			if run.skipped[provider] {
+				if run.errs[provider] != nil {
+					return run.errs[provider]
+				}
+				continue
+			}
+			return run.errs[provider]
 		}
 	}
 }
@@ -251,9 +296,13 @@ func (p *Publisher) Managed(ctx context.Context, provider string) (records int32
 	return records, readAt, err
 }
 
-// drift is one read of provider, or of every provider for empty, and says which
-// providers it read.
-func (p *Publisher) drift(ctx context.Context, provider string) (read []string, err error) {
+// drift is one read of provider, or of every provider for empty, tracking
+// completion and errors per provider so one provider's 429 never taints another
+// provider's Sync or advances a skipped provider's readAt (H7, C6).
+func (p *Publisher) drift(ctx context.Context, provider string) (completed map[string]bool, provErrs map[string]error, skipped map[string]bool, topErr error) {
+	completed = map[string]bool{}
+	provErrs = map[string]error{}
+	skipped = map[string]bool{}
 	var rules []store.CloudflareRule
 	var records []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
@@ -264,54 +313,103 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 		records, err = tx.CloudflareRecordsAll(ctx)
 		return err
 	}); err != nil {
-		return nil, err
+		return completed, provErrs, skipped, err
 	}
 	if provider != "" {
 		rules = slices.DeleteFunc(rules, func(r store.CloudflareRule) bool { return r.Provider != provider })
 		records = slices.DeleteFunc(records, func(r store.CloudflareRecord) bool { return r.Provider != provider })
 	}
 	// Each tunnel and zone is read on its own: one that fails says so and the rest
-	// are read. Once Cloudflare says too many requests, the tick ends, leaving the
-	// token's rate to renewals and plans (the review's M6).
-	var errs []error
-	tooMany := func(err error) bool {
-		var api *dnsproviders.APIError
-		if errors.As(err, &api) && api.Status == http.StatusTooManyRequests {
-			_ = p.cache.slowOn(err, p.now())
-			return true
+	// are read. A 429 throttles only that provider's API quota scope so other
+	// providers keep drifting normally (H7, C6).
+	errLists := map[string][]error{}
+	throttled := map[string]bool{}
+	isThrottled := func(prov string) bool {
+		scope := p.quotaScope(ctx, prov)
+		return throttled[scope] || p.now().Before(p.cache.slowUntil(scope))
+	}
+	noteTooMany := func(prov string, err error) {
+		if rateLimited(err) {
+			scope := p.quotaScope(ctx, prov)
+			_ = p.cache.slowOn(scope, err, p.now())
+			throttled[scope] = true
 		}
-		return false
 	}
 	byTunnel := map[string][]store.CloudflareRule{}
 	for i := range rules {
 		byTunnel[rules[i].TunnelID] = append(byTunnel[rules[i].TunnelID], rules[i])
 	}
 	for tunnel, held := range byTunnel {
+		prov := held[0].Provider
+		if isThrottled(prov) {
+			skipped[prov] = true
+			continue
+		}
 		if err := p.driftTunnel(ctx, tunnel, held); err != nil {
-			if tooMany(err) {
-				return nil, err
+			noteTooMany(prov, err)
+			errLists[prov] = append(errLists[prov], err)
+			if provider != "" && rateLimited(err) {
+				provErrs[prov] = errors.Join(errLists[prov]...)
+				return completed, provErrs, skipped, nil
 			}
-			errs = append(errs, err)
 		}
 	}
-	byZone := map[string][]store.CloudflareRecord{}
+	// C5: Global drift groups Cloudflare rows by zone ID alone (reading the
+	// zone once under its first receipt's connection, matching main). Scoped
+	// Sync (provider != "") and non-Cloudflare providers group by connection
+	// name and zone ID.
+	type zoneKey struct{ kind, provider, zoneID string }
+	byZone := map[zoneKey][]store.CloudflareRecord{}
+	var zoneOrder []zoneKey
 	for i := range records {
 		// What fleet ingress took out for an unhealthy server is its to put back
-		// (ADR 0120), not drift.
-		if records[i].Type != store.CloudflarePendingType && records[i].State != store.CloudflareWithdrawn {
-			byZone[records[i].ZoneID] = append(byZone[records[i].ZoneID], records[i])
+		// (ADR 0120), not drift. In-progress withdrawals (CloudflareWithdrawing)
+		// ARE checked so drift reconciles them to withdrawn or published (E4).
+		if records[i].Type == store.CloudflarePendingType || records[i].State == store.CloudflareWithdrawn {
+			continue
 		}
+		kind := recordKindOf(records[i])
+		k := zoneKey{kind: kind, provider: records[i].Provider, zoneID: records[i].ZoneID}
+		if provider == "" && kind == dnsprovider.Cloudflare && records[i].ZoneID != "" {
+			k.provider = ""
+		}
+		if _, ok := byZone[k]; !ok {
+			zoneOrder = append(zoneOrder, k)
+		}
+		byZone[k] = append(byZone[k], records[i])
 	}
-	for _, held := range byZone {
-		if err := p.driftZone(ctx, held); err != nil {
-			if tooMany(err) {
-				return nil, err
+	for _, zk := range zoneOrder {
+		held := byZone[zk]
+		readProv := held[0].Provider
+		if isThrottled(readProv) {
+			for i := range held {
+				skipped[held[i].Provider] = true
 			}
-			errs = append(errs, err)
+			continue
+		}
+		if err := p.driftZone(ctx, held); err != nil {
+			noteTooMany(readProv, err)
+			seenErrProv := map[string]bool{}
+			for i := range held {
+				hp := held[i].Provider
+				if !seenErrProv[hp] {
+					seenErrProv[hp] = true
+					errLists[hp] = append(errLists[hp], err)
+				}
+			}
+			if provider != "" && rateLimited(err) {
+				provErrs[readProv] = errors.Join(errLists[readProv]...)
+				return completed, provErrs, skipped, nil
+			}
 		}
 	}
+	// C9: Drain any queued temporary probe cleanups by pinned connection name
+	// and zone independently of managed record inventory so newly connected or
+	// custom-named providers with zero receipts still clean up stranded probes.
+	p.drainPendingProbeCleanups(ctx, provider, isThrottled)
 	// What it read is every provider a row names, and the one asked for, which may
-	// keep nothing yet.
+	// keep nothing yet. Only providers with no errors and no skipped reads advance
+	// their readAt timestamp (C6).
 	names := map[string]bool{}
 	if provider != "" {
 		names[provider] = true
@@ -322,7 +420,17 @@ func (p *Publisher) drift(ctx context.Context, provider string) (read []string, 
 	for i := range records {
 		names[records[i].Provider] = true
 	}
-	return slices.Sorted(maps.Keys(names)), errors.Join(errs...)
+	for name := range names {
+		if len(errLists[name]) > 0 {
+			provErrs[name] = errors.Join(errLists[name]...)
+			continue
+		}
+		if skipped[name] {
+			continue
+		}
+		completed[name] = true
+	}
+	return completed, provErrs, skipped, nil
 }
 
 func (p *Publisher) driftTunnel(ctx context.Context, tunnel string, held []store.CloudflareRule) error {
@@ -450,18 +558,77 @@ func (p *Publisher) markRules(ctx context.Context, tunnel string, held []store.C
 	})
 }
 
+func (p *Publisher) drainPendingProbeCleanups(ctx context.Context, provider string, isThrottled func(string) bool) {
+	if p.Providers == nil {
+		return
+	}
+	pending := p.Providers.PendingProbeCleanups()
+	if len(pending) == 0 {
+		return
+	}
+	saved, err := p.Providers.All(ctx)
+	if err != nil {
+		return
+	}
+	for i := range saved {
+		s := saved[i]
+		if provider != "" && s.Name != provider {
+			continue
+		}
+		if isThrottled(s.Name) {
+			continue
+		}
+		kind := s.Spec.GetProvider()
+		if !slices.ContainsFunc(pending, func(it dnsproviders.PendingProbeCleanup) bool {
+			if it.Provider != "" {
+				return it.Provider == s.Name
+			}
+			return it.ProviderKind == "" || it.ProviderKind == kind
+		}) {
+			continue
+		}
+		tok, err := p.Providers.TokenFor(ctx, s)
+		if err != nil {
+			continue
+		}
+		api, err := p.Providers.APIFor(kind, tok)
+		if err != nil {
+			continue
+		}
+		zones, err := api.Zones(ctx)
+		if err != nil {
+			continue
+		}
+		p.Providers.DrainProbeCleanups(ctx, s.Name, kind, api, zones)
+	}
+}
+
 func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord) error {
 	first := &held[0]
+	expectedKind := recordKindOf(*first)
 	t, err := p.target(ctx, first.Provider, first.Name)
 	if errors.As(err, new(Unreadable)) {
-		return p.markRecords(ctx, held, nil, true)
+		return p.markRecords(ctx, held, nil, nil, true, expectedKind)
 	}
 	if err != nil {
 		return err
 	}
-	there, err := t.cf.RecordsCommented(ctx, t.zone, "dockwell "+p.Install)
+	if t.providerKind != expectedKind || (first.ZoneID != "" && t.zone.ID != "" && t.zone.ID != first.ZoneID) {
+		return p.markRecords(ctx, held, nil, nil, true, expectedKind)
+	}
+	var there []dnsproviders.Record
+	var liveAll []dnsproviders.Record
+	if t.providerKind == dnsprovider.Hetzner {
+		// On Hetzner, ZoneRecords uses the same single paginated listing as
+		// RecordsCommented and also reveals records whose ownership comment was
+		// edited externally so drift marks them changed rather than gone (C4).
+		liveAll, err = t.dns.ZoneRecords(ctx, t.zone)
+		there = liveAll
+	} else {
+		there, err = t.dns.RecordsCommented(ctx, t.zone, "dockwell "+p.Install)
+	}
 	if refused(err) {
-		return p.markRecords(ctx, held, nil, true)
+		return p.markRecords(ctx, held, nil, nil, true, t.providerKind)
 	}
 	if err != nil {
 		return err
@@ -475,47 +642,107 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 		if held[i].TakenOnAt == nil {
 			continue
 		}
-		if r, err := t.cf.RecordByID(ctx, t.zone, held[i].ID); err == nil {
+		if r, err := t.dns.RecordByID(ctx, t.zone, held[i].ID); err == nil {
 			byID[r.ID] = r
 		}
 	}
-	return p.markRecords(ctx, held, byID, false)
+	return p.markRecords(ctx, held, byID, liveAll, false, t.providerKind)
 }
 
-// markRecords marks each of a zone's records with what Cloudflare holds by its ID,
-// or, for unreadable, as Dockwell can't read them, putting each one newly not
-// published on Activity.
-func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, unreadable bool) error {
+// markRecords marks each of a zone's records with what the provider holds by its
+// ID, or, for unreadable, as Dockwell can't read them, putting each one newly not
+// published on Activity. Cloudflare matches main's behavior without comparing
+// comments (C5); Hetzner distinguishes a live value whose comment changed
+// (changed, not gone) from a missing record (C4) and reconciles in-progress
+// withdrawals (CloudflareWithdrawing) to withdrawn or published (E4).
+func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, liveAll []dnsproviders.Record, unreadable bool, providerKind string) error {
 	now := p.now()
-	type goneRecord struct {
+	type driftKind int
+	const (
+		driftGone driftKind = iota
+		driftLetGo
+		driftWithdrawn
+	)
+	type driftEvent struct {
+		kind  driftKind
 		route string
 		t     told
 	}
-	var gone []goneRecord
+	var events []driftEvent
 	defer func() {
-		for _, g := range gone {
-			p.note(ctx, ActionGone, g.route, g.t)
+		for i := range events {
+			switch events[i].kind {
+			case driftLetGo:
+				p.note(ctx, ActionLetGo, events[i].route, events[i].t)
+			case driftWithdrawn:
+				p.note(ctx, ActionWithdrawn, events[i].route, events[i].t)
+			default:
+				p.note(ctx, ActionGone, events[i].route, events[i].t)
+			}
 		}
 	}()
+	hetzner := providerKind == dnsprovider.Hetzner
+	hasLiveValue := func(r *store.CloudflareRecord) bool {
+		if !hetzner {
+			return false
+		}
+		for i := range liveAll {
+			x := &liveAll[i]
+			if strings.EqualFold(x.Name, r.Name) && strings.EqualFold(x.Type, r.Type) && sameCanonicalValue(r.Type, x.Content, r.Content) {
+				return true
+			}
+		}
+		return false
+	}
 	return p.DB.Update(ctx, func(tx *store.Tx) error {
-		gone = nil
+		events = nil
 		for i := range held {
 			r := &held[i]
+			withdrawing := r.State == store.CloudflareWithdrawing
 			state := store.CloudflarePublished
 			got, ok := byID[r.ID]
 			switch {
 			case unreadable:
-				state = store.CloudflareUnreadable
+				if withdrawing {
+					// Preserve in-progress withdrawal intent until the zone is readable (E4).
+					state = store.CloudflareWithdrawing
+				} else {
+					state = store.CloudflareUnreadable
+				}
+			case !ok && hasLiveValue(r):
+				// Value is still live at Hetzner under an edited comment (C4).
+				state = store.CloudflareChanged
 			case !ok:
-				state = store.CloudflareGone
-			case got.Type != r.Type || got.Content != r.Content || got.Proxied != r.Proxied:
+				if withdrawing {
+					// Hetzner completed the withdrawal before the timeout: reconcile
+					// to withdrawn so the keeper restores it on recovery (E4).
+					state = store.CloudflareWithdrawn
+				} else {
+					state = store.CloudflareGone
+				}
+			case got.Type != r.Type || got.Content != r.Content || got.Proxied != r.Proxied || (hetzner && got.Comment != r.Comment):
 				state = store.CloudflareChanged
 			}
 			if state == r.State {
 				continue
 			}
-			if state != store.CloudflarePublished && r.State == store.CloudflarePublished {
-				gone = append(gone, goneRecord{route: r.RouteID, t: told{Provider: r.Provider, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderCreateRecord), Drift: true}})
+			switch {
+			case withdrawing && state == store.CloudflareWithdrawn:
+				events = append(events, driftEvent{
+					kind:  driftWithdrawn,
+					route: r.RouteID,
+					t:     told{Provider: r.Provider, ProviderKind: providerKind, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderDeleteRecord)},
+				})
+			case state != store.CloudflarePublished && (r.State == store.CloudflarePublished || withdrawing):
+				evKind := driftGone
+				if hetzner && state == store.CloudflareChanged {
+					evKind = driftLetGo
+				}
+				events = append(events, driftEvent{
+					kind:  evKind,
+					route: r.RouteID,
+					t:     told{Provider: r.Provider, ProviderKind: providerKind, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderCreateRecord), Drift: true},
+				})
 			}
 			if err := tx.MarkCloudflareRecord(ctx, r.ID, state, now); err != nil {
 				return err

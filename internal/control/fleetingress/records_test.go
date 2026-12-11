@@ -5,12 +5,18 @@ package fleetingress
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -462,5 +468,219 @@ func TestNoFleetRouteAsksNothingOfIPv6(t *testing.T) {
 	s.look(t, 2)
 	if asked != 0 || s.records.IPv6Unchecked() {
 		t.Errorf("with no IPv6 to look at, IPv6 was asked %d times, unchecked %v", asked, s.records.IPv6Unchecked())
+	}
+}
+
+type hetznerLockRecorder struct {
+	Recorder
+	db      *store.DB
+	hz      *dnsproviders.Hetzner
+	zone    dnsproviders.Zone
+	blockID string
+	hzID    string
+}
+
+func (r *hetznerLockRecorder) Withdraw(ctx context.Context, id string) error {
+	if id == r.blockID {
+		if err := r.hz.DeleteKeepingOne(ctx, r.zone, r.hzID); err != nil {
+			return err
+		}
+		return r.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.MarkCloudflareRecord(ctx, id, store.CloudflareWithdrawn, time.Now())
+		})
+	}
+	return r.Recorder.Withdraw(ctx, id)
+}
+
+// D10 & E1: Waiting to enter a held Hetzner RRSet lock is bounded by
+// LockWaitTimeout so the keeper moves on to reconcile other routes and retries
+// the blocked route on a later tick once the RRSet lock clears.
+func TestKeeperBoundsHetznerRRSetLockWaitAndMovesOnToNextRoute(t *testing.T) {
+	s := newRecordStand(t, store.SQLite)
+	s.routes = append(s.routes, Route{
+		ID: "rte_2", Environment: "env_a", Name: "other", Domain: "other.example.com", Ingress: []string{"srv_1", "srv_2"},
+	})
+	s.put(t, "rte_1", "app.example.com", "A", map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"}, store.CloudflarePublished)
+	s.put(t, "rte_2", "other.example.com", "A", map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"}, store.CloudflarePublished)
+
+	var rte1ID string
+	_ = s.db.View(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsOf(t.Context(), "rte_1")
+		for _, r := range rows {
+			if r.ServerID == "srv_1" {
+				rte1ID = r.ID
+			}
+		}
+		return err
+	})
+	if rte1ID == "" {
+		t.Fatal("missing rte_1 srv_1 receipt")
+	}
+
+	const hzTok = "hz-lock-test-token-0123456789abcdefghijkl"
+	hzAPI := hztest.New(hzTok, "example.com")
+	hzAPI.AddRecord("example.com", "app", "A", "192.0.2.1", "dockwell inst rte_1", 60)
+	hzAPI.AddRecord("example.com", "app", "A", "192.0.2.2", "dockwell inst rte_1", 60)
+
+	inFlight := make(chan struct{})
+	releaseHolder := make(chan struct{})
+	var holdOnce sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/actions/add_records") {
+			holdOnce.Do(func() {
+				close(inFlight)
+				<-releaseHolder
+			})
+		}
+		hzAPI.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	hzClient := &dnsproviders.Hetzner{
+		Token:           hzTok,
+		Base:            srv.URL + "/v1",
+		Client:          srv.Client(),
+		PollInterval:    time.Millisecond,
+		LockWaitTimeout: 80 * time.Millisecond,
+	}
+	zones, err := hzClient.Zones(t.Context())
+	if err != nil || len(zones) != 1 {
+		t.Fatalf("Zones = %+v, %v", zones, err)
+	}
+	recs, err := hzClient.RecordsAt(t.Context(), zones[0], "app.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hzRecID string
+	for _, rec := range recs {
+		if rec.Content == "192.0.2.1" {
+			hzRecID = rec.ID
+		}
+	}
+	if hzRecID == "" {
+		t.Fatalf("missing Hetzner record ID for 192.0.2.1 in %+v", recs)
+	}
+
+	// Hold the app.example.com/A RRSet lock in another goroutine.
+	holderDone := make(chan error, 1)
+	go func() {
+		_, err := hzClient.CreateRecord(t.Context(), zones[0], dnsproviders.Record{
+			Type: "A", Name: "app.example.com", Content: "192.0.2.99", TTL: 60, Comment: "dockwell inst rte_1",
+		})
+		holderDone <- err
+	}()
+	<-inFlight
+
+	s.records.Recorder = &hetznerLockRecorder{
+		Recorder: s.records.Recorder,
+		db:       s.db,
+		hz:       hzClient,
+		zone:     zones[0],
+		blockID:  rte1ID,
+		hzID:     hzRecID,
+	}
+
+	s.set("srv_1", false)
+	s.look(t, badLooks)
+
+	// rte_1 timed out waiting on the Hetzner RRSet lock, yet rte_2 was STILL reconciled!
+	got2 := s.states(t, "rte_2")
+	if got2["192.0.2.1"] != store.CloudflareWithdrawn {
+		close(releaseHolder)
+		if herr := <-holderDone; herr != nil {
+			t.Logf("holder CreateRecord = %v", herr)
+		}
+		t.Fatalf("second route was blocked behind Hetzner RRSet lock wait: rte_2 states = %v, want srv_1 withdrawn", got2)
+	}
+	if got1 := s.states(t, "rte_1"); got1["192.0.2.1"] != store.CloudflarePublished {
+		close(releaseHolder)
+		if herr := <-holderDone; herr != nil {
+			t.Logf("holder CreateRecord = %v", herr)
+		}
+		t.Fatalf("rte_1 unexpectedly changed while RRSet lock was held: %v", got1)
+	}
+
+	// Release the RRSet lock and let retry backoff elapse: rte_1 retries and succeeds.
+	close(releaseHolder)
+	if err := <-holderDone; err != nil {
+		t.Fatalf("holder CreateRecord = %v", err)
+	}
+	s.now = s.now.Add(2 * time.Minute)
+	s.look(t, 1)
+	got1 := s.states(t, "rte_1")
+	if got1["192.0.2.1"] != store.CloudflareWithdrawn {
+		t.Fatalf("first route did not recover after RRSet lock released: rte_1 states = %v, want srv_1 withdrawn", got1)
+	}
+}
+
+type cfSlowWithdrawRecorder struct {
+	Recorder
+	db   *store.DB
+	cf   *dnsproviders.Cloudflare
+	zone dnsproviders.Zone
+	cfID string
+}
+
+func (r *cfSlowWithdrawRecorder) Withdraw(ctx context.Context, id string) error {
+	if err := r.cf.Delete(ctx, r.zone, r.cfID); err != nil {
+		return err
+	}
+	return r.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.MarkCloudflareRecord(ctx, id, store.CloudflareWithdrawn, time.Now())
+	})
+}
+
+// E1: Provider calls keep their own client timeouts (15 s on Cloudflare as on
+// main); the keeper must not cancel a valid 11-second Cloudflare DELETE at 10 s.
+func TestKeeperAllowsElevenSecondCloudflareDeleteToComplete(t *testing.T) {
+	t.Parallel()
+	s := newRecordStand(t, store.SQLite)
+	s.put(t, "rte_1", "app.example.com", "A", map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"}, store.CloudflarePublished)
+
+	const cfTok = "cf-slow-delete-token-0123456789abcdefghij"
+	cfAPI := cftest.New(cfTok, "example.com")
+	cfID := cfAPI.Put("example.com", cftest.Record{
+		Type: "A", Name: "app.example.com", Content: "192.0.2.1", TTL: 60, Comment: "dockwell inst rte_1",
+	})
+	cfAPI.Put("example.com", cftest.Record{
+		Type: "A", Name: "app.example.com", Content: "192.0.2.2", TTL: 60, Comment: "dockwell inst rte_1",
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			select {
+			case <-time.After(11 * time.Second):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		cfAPI.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfClient := &dnsproviders.Cloudflare{
+		Token:  cfTok,
+		Base:   srv.URL + "/client/v4",
+		Client: &http.Client{Timeout: 15 * time.Second},
+	}
+	zones, err := cfClient.Zones(t.Context())
+	if err != nil || len(zones) != 1 {
+		t.Fatalf("Zones = %+v, %v", zones, err)
+	}
+	s.records.Recorder = &cfSlowWithdrawRecorder{
+		Recorder: s.records.Recorder,
+		db:       s.db,
+		cf:       cfClient,
+		zone:     zones[0],
+		cfID:     cfID,
+	}
+
+	s.set("srv_1", false)
+	s.look(t, badLooks)
+
+	if got := s.states(t, "rte_1")["192.0.2.1"]; got != store.CloudflareWithdrawn {
+		t.Fatalf("11-second Cloudflare DELETE failed in keeper: state = %q, want withdrawn", got)
+	}
+	if recs := cfAPI.Records("example.com"); len(recs) != 1 || recs[0].Content != "192.0.2.2" {
+		t.Fatalf("Cloudflare records after 11s DELETE = %+v, want only 192.0.2.2", recs)
 	}
 }

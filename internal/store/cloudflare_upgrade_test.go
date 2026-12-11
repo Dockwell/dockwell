@@ -78,3 +78,63 @@ func TestUpgradeFrom46KeepsRecordsAndTakesTwoCopiesAtOneName(t *testing.T) {
 		}
 	})
 }
+
+// Migration 0075 scopes record uniqueness by provider so two providers whose zone IDs
+// happen to overlap keep their own records without colliding, while existing
+// Cloudflare fleet and non-fleet rows stay intact.
+func TestUpgradeFrom74ScopesRecordsByProvider(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		location := storetest.New(t, backend)
+		old, err := store.OpenAt(ctx, location, 74)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Unix(1_795_000_000, 0)
+		cfFleet := store.CloudflareRecord{
+			ID: "cf-fleet-1", Provider: "cloudflare", ZoneID: "42", Zone: "example.com",
+			Name: "app.example.com", Type: "A", Content: "203.0.113.10", TTL: 60,
+			Comment: "dockwell ins_1 rte_1", RouteID: "rte_1", ChangeID: "chg_1",
+			CreatedAt: at, Fleet: true, ServerID: "srv_1",
+		}
+		if err := old.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Insert with 0074's columns alone (before 0075 adds provider_kind).
+		storetest.Exec(t, location, fmt.Sprintf(`INSERT INTO cloudflare_records (id, provider, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, replaced, state, created_at, fleet, server_id)
+			VALUES ('%s', '%s', '%s', '%s', '%s', '%s', '%s', 0, %d, '%s', '%s', '%s', '', 'published', %d, 1, '%s')`,
+			cfFleet.ID, cfFleet.Provider, cfFleet.ZoneID, cfFleet.Zone, cfFleet.Name, cfFleet.Type, cfFleet.Content, cfFleet.TTL, cfFleet.Comment, cfFleet.RouteID, cfFleet.ChangeID, at.UnixMilli(), cfFleet.ServerID))
+		db, err := store.Open(ctx, location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		hzFleet := cfFleet
+		hzFleet.ID = "hz:42:app:A:MjAzLjAuMTEzLjEw"
+		hzFleet.Provider = "hetzner"
+		hzFleet.ProviderKind = "hetzner"
+		hzFleet.RouteID = "rte_2"
+		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudflareRecord(ctx, hzFleet) }); err != nil {
+			t.Fatalf("another provider with the same zone ID should not collide: %v", err)
+		}
+		dup := hzFleet
+		dup.ID = "hz:42:app:A:duplicate"
+		err = db.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudflareRecord(ctx, dup) })
+		if !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("duplicate fleet record in same provider should conflict, got: %v", err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			cfRows, err := tx.CloudflareRecordsInProvider(ctx, "cloudflare", "42")
+			if err != nil || len(cfRows) != 1 || cfRows[0].ID != cfFleet.ID || cfRows[0].ProviderKind != "" {
+				t.Errorf("cloudflare rows after upgrade: %+v %v", cfRows, err)
+			}
+			hzRows, err := tx.CloudflareRecordsInProvider(ctx, "hetzner", "42")
+			if err != nil || len(hzRows) != 1 || hzRows[0].ID != hzFleet.ID || hzRows[0].ProviderKind != "hetzner" {
+				t.Errorf("hetzner rows after upgrade: %+v %v", hzRows, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

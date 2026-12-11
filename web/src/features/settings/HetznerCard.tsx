@@ -12,14 +12,22 @@ import { useHetznerOptions } from "../servers/ProvisionServer";
 
 export function HetznerCard({
   card: Card,
+  dnsConnected = false,
+  dnsUsingCloudToken = false,
+  onConnectDns,
+  mayPlanDns,
 }: {
   card: ComponentType<{
     icon: "server";
     name: string;
     state: ReactNode;
-    text: string;
+    text: ReactNode;
     action: ReactNode;
   }>;
+  dnsConnected?: boolean;
+  dnsUsingCloudToken?: boolean;
+  onConnectDns?: (useCloudProject: boolean) => void;
+  mayPlanDns?: { off?: string; disabled?: true };
 }) {
   const { t } = useLingui();
   const options = useHetznerOptions();
@@ -48,12 +56,27 @@ export function HetznerCard({
         icon="server"
         name="Hetzner Cloud"
         state={connected ? t`Connected` : options.data ? t`Not connected` : undefined}
-        text={t`Provision servers and fleet entry`}
+        text={
+          <>
+            {t`Provision servers, fleet entry, and DNS`}
+            {dnsUsingCloudToken ? <span className="integrations-sub">{t`Token shared with Hetzner DNS`}</span> : null}
+          </>
+        }
         action={
           <div className="integrations-actions">
             <Button size="sm" onClick={() => setEditing(true)} {...may.off}>
               {connected ? t`Replace token` : t`Connect`}
             </Button>
+            {!dnsConnected && onConnectDns ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onConnectDns(Boolean(connected))}
+                {...(mayPlanDns ?? {})}
+              >
+                {connected ? <Trans>Use for DNS</Trans> : <Trans>Connect DNS</Trans>}
+              </Button>
+            ) : null}
             {connected && (
               <Button size="sm" variant="ghost" onClick={() => plan(true)} {...may.off}>
                 <Trans>Disconnect</Trans>

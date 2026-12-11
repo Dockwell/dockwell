@@ -27,6 +27,7 @@ import { environmentOf } from "../apps/app";
 import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
+import { providerDisplayName } from "../dns/dns";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerState } from "../servers/serverState";
@@ -476,10 +477,17 @@ function Entry({ path }: { path: Path }) {
       </>
     );
   }
+  const providerName = providerDisplayName(entry.providerKind);
   return (
     <>
       <p className="traffic-step-sub">
-        {entry.proxied ? <Trans>Cloudflare, proxied</Trans> : <Trans>Cloudflare, zone {entry.zone}</Trans>}
+        {entry.proxied ? (
+          <Trans>Cloudflare, proxied</Trans>
+        ) : (
+          <Trans>
+            {providerName}, zone {entry.zone}
+          </Trans>
+        )}
       </p>
       <ul className="traffic-list">
         {entry.records.map((r) => (

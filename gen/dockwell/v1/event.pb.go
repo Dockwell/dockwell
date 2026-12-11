@@ -1236,7 +1236,10 @@ type EventCloudflare struct {
 	// between the two was replaced (cloudflare.replaced).
 	ReadVersion int32 `protobuf:"varint,7,opt,name=read_version,json=readVersion,proto3" json:"read_version,omitempty"`
 	// The change that wrote it, by its ID; empty for what the drift timer found.
-	ChangeId      string `protobuf:"bytes,8,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	ChangeId string `protobuf:"bytes,8,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	// The DNS provider kind ("cloudflare" or "hetzner") for accurate UI copy;
+	// empty on older events written before provider-neutral DNS (ADR 0136).
+	ProviderKind  string `protobuf:"bytes,9,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1323,6 +1326,13 @@ func (x *EventCloudflare) GetReadVersion() int32 {
 func (x *EventCloudflare) GetChangeId() string {
 	if x != nil {
 		return x.ChangeId
+	}
+	return ""
+}
+
+func (x *EventCloudflare) GetProviderKind() string {
+	if x != nil {
+		return x.ProviderKind
 	}
 	return ""
 }
@@ -2982,7 +2992,7 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x04user\x18\x03 \x01(\tR\x04user\x124\n" +
 	"\x05state\x18\x04 \x01(\x0e2\x1e.dockwell.v1.CatalogOwnerStateR\x05state\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x14\n" +
-	"\x05tries\x18\x06 \x01(\x05R\x05tries\"\xfe\x01\n" +
+	"\x05tries\x18\x06 \x01(\x05R\x05tries\"\xa3\x02\n" +
 	"\x0fEventCloudflare\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x12\n" +
@@ -2991,7 +3001,8 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x05drift\x18\x05 \x01(\bR\x05drift\x12\x18\n" +
 	"\aversion\x18\x06 \x01(\x05R\aversion\x12!\n" +
 	"\fread_version\x18\a \x01(\x05R\vreadVersion\x12\x1b\n" +
-	"\tchange_id\x18\b \x01(\tR\bchangeId\"\x8c\x01\n" +
+	"\tchange_id\x18\b \x01(\tR\bchangeId\x12#\n" +
+	"\rprovider_kind\x18\t \x01(\tR\fproviderKind\"\x8c\x01\n" +
 	"\x0fEventReconciled\x12\x1f\n" +
 	"\vserver_name\x18\x01 \x01(\tR\n" +
 	"serverName\x12\x12\n" +

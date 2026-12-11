@@ -28,6 +28,7 @@ import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useRolePhrase } from "../auth/user";
 import { useBackupName } from "../backups/useBackups";
+import { providerDisplayName } from "../dns/dns";
 import { localAccessName } from "./actor";
 import { useKnownNames } from "./knownNames";
 import { type KnownNames, NO_NAMES, summaryInWords } from "./summaries";
@@ -1173,29 +1174,30 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             icon: "key",
           };
         case "cloudflare.write": {
-          // A step a change took at Cloudflare, said for what it did: a DNS record, or a tunnel's rule (ADR 0104).
+          // A step a change took at a DNS provider, said for what it did: a DNS record, or a tunnel's rule (ADR 0104, ADR 0136).
           const cf = event.cloudflare;
           const name = cf?.name ?? "";
           const where = cf?.target ?? "";
-          let title = t`Wrote ${name} at Cloudflare, in ${where}`;
+          const providerName = providerDisplayName(cf?.providerKind);
+          let title = t`Wrote ${name} at ${providerName}, in ${where}`;
           switch (cf?.name ? cf.action : undefined) {
             case undefined:
-              title = t`Wrote at Cloudflare for a domain`;
+              title = t`Wrote at ${providerName} for a domain`;
               break;
             case ProviderAction.CREATE_RECORD:
-              title = t`Published ${name} at Cloudflare, in ${where}`;
+              title = t`Published ${name} at ${providerName}, in ${where}`;
               break;
             case ProviderAction.DELETE_RECORD:
-              title = t`Removed ${name}'s DNS record at Cloudflare, in ${where}`;
+              title = t`Removed ${name}'s DNS record at ${providerName}, in ${where}`;
               break;
             case ProviderAction.REPLACE_RECORD:
-              title = t`Replaced the DNS record made in Cloudflare for ${name}, in ${where}`;
+              title = t`Replaced the DNS record made in ${providerName} for ${name}, in ${where}`;
               break;
             case ProviderAction.TAKE_ON_RECORD:
-              title = t`Took on the DNS record made in Cloudflare for ${name}, in ${where}`;
+              title = t`Took on the DNS record made in ${providerName} for ${name}, in ${where}`;
               break;
             case ProviderAction.RESTORE_RECORD:
-              title = t`Put back the DNS record for ${name} at Cloudflare, in ${where}`;
+              title = t`Put back the DNS record for ${name} at ${providerName}, in ${where}`;
               break;
             case ProviderAction.ADD_RULE:
               title = t`Added ${name} to the tunnel ${where}`;
@@ -1219,12 +1221,13 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
           return { title, icon: "globe" };
         }
         case "cloudflare.gone": {
-          // What the drift timer found gone at Cloudflare, which nothing puts back on its own.
+          // What the drift timer found gone at the DNS provider, which nothing puts back on its own.
           const cf = event.cloudflare;
+          const providerName = providerDisplayName(cf?.providerKind);
           return {
             title: cf?.name
-              ? t`${cf.name} is gone from ${cf.target} at Cloudflare`
-              : t`Something Dockwell published at Cloudflare is gone`,
+              ? t`${cf.name} is gone from ${cf.target} at ${providerName}`
+              : t`Something Dockwell published at ${providerName} is gone`,
             icon: "globe",
             tone: "warning",
           };
@@ -1268,10 +1271,28 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
         case "cloudflare.kept": {
           // A record made by hand that couldn't go back, as its name held another: the DNS provider keeps a copy.
           const cf = event.cloudflare;
+          const providerName = providerDisplayName(cf?.providerKind);
           return {
             title: cf?.name
-              ? t`Kept a copy of ${cf.name}'s record made in Cloudflare, as the name holds another now`
-              : t`Kept a copy of a record made in Cloudflare`,
+              ? t`Kept a copy of ${cf.name}'s record made in ${providerName}, as the name holds another now`
+              : t`Kept a copy of a record made in ${providerName}`,
+            icon: "globe",
+            tone: "warning",
+          };
+        }
+        case "cloudflare.let_go": {
+          // A record edited at the DNS provider (such as a changed ownership comment):
+          // drift reports it as changed (not gone), and teardown/withdrawal lets go and leaves it untouched (C4, D8).
+          const cf = event.cloudflare;
+          const providerName = providerDisplayName(cf?.providerKind);
+          return {
+            title: cf?.drift
+              ? cf.name
+                ? t`${cf.name} in ${cf.target} at ${providerName} was edited outside Dockwell; its record stays as edited`
+                : t`A DNS record at ${providerName} was edited outside Dockwell; it stays as edited`
+              : cf?.name
+                ? t`Let go of ${cf.name} in ${cf.target} at ${providerName}; its record stays as edited`
+                : t`Let go of a DNS record at ${providerName}; the record stays as edited`,
             icon: "globe",
             tone: "warning",
           };

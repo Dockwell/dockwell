@@ -3112,7 +3112,9 @@ const (
 type ProviderStep struct {
 	// Provider is the DNS provider whose token writes it, by name.
 	Provider string `json:",omitempty"`
-	Action   ProviderAction
+	// ProviderKind is the provider API kind, such as "cloudflare" or "hetzner" (ADR 0136).
+	ProviderKind string `json:",omitempty"`
+	Action       ProviderAction
 	// Target is the zone for a record, or the tunnel's name for a rule; Name the
 	// name it's for, or a rule's hostname.
 	Target, Name string

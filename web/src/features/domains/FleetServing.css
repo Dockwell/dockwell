@@ -272,3 +272,52 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
+
+/* D5: Fleet provider picker buttons wrap 63-character connection names cleanly
+   and grow in height at both 390 px and 1440 px while keeping 44 px phone targets. */
+.fleet-provider-picks {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dw-btn.fleet-provider-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 0 var(--space-1);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-md);
+  padding: var(--space-2) var(--space-3);
+  white-space: normal;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.fleet-provider-name {
+  font-family: var(--font-mono);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 639.98px) {
+  .dw-btn.fleet-provider-pick {
+    align-items: center;
+    align-content: center;
+    min-height: var(--touch-target);
+  }
+}

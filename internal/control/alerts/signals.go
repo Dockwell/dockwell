@@ -189,8 +189,8 @@ func (s *signals) unpublished(ctx context.Context, r rule) ([]finding, error) {
 			continue
 		}
 		f := add("cloudflare-dns:"+r.ZoneID, finding{subjectID: r.ZoneID, subjectName: r.Zone})
-		// A fleet route's record taken out, or held, is the record keeper's (ADR 0120).
-		if r.State == store.CloudflarePublished || r.State == store.CloudflareWithdrawn || f.verdict != fine {
+		// A fleet route's record taken out, withdrawing, or held, is the record keeper's (ADR 0120, E4).
+		if r.State == store.CloudflarePublished || r.State == store.CloudflareWithdrawn || r.State == store.CloudflareWithdrawing || f.verdict != fine {
 			continue
 		}
 		f.verdict = holds

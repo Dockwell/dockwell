@@ -609,6 +609,11 @@ func main() {
 	if addr := os.Getenv("FAKEDOCKER_CLOUDFLARE"); addr != "" {
 		serveCloudflare(addr)
 	}
+	// Hetzner Cloud's DNS API, for the control plane to write DNS through, where
+	// a test names one (DOCKWELL_TEST_HETZNER, ADR 0136).
+	if addr := os.Getenv("FAKEDOCKER_HETZNER"); addr != "" {
+		serveHetzner(addr)
+	}
 	// GitHub's pages and API, for the control plane to connect as an App, where a
 	// test names one (DOCKWELL_TEST_GITHUB, ADR 0098).
 	if addr := os.Getenv("FAKEDOCKER_GITHUB"); addr != "" {

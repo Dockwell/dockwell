@@ -568,4 +568,94 @@ describe("adding a free test address", () => {
     expect(await within(sheet).findByRole("combobox", { name: "Zone" })).toBeVisible();
     expect(within(sheet).queryByText("Free test address")).toBeNull();
   });
+
+  it("asks which DNS provider to use only when two connected providers hold the same zone", async () => {
+    const edits: ProposeChangeRequest["edits"] = [];
+    const asked: (string | undefined)[] = [];
+    const api = publishApi((req) => {
+      asked.push(req.publish?.provider);
+      if (req.publish?.provider === "hetzner") {
+        return {
+          zone: "example.com",
+          provider: "hetzner",
+          providerKind: "hetzner",
+          state: CloudflareName.FREE,
+          way: RouteWay.OWN_HTTPS,
+          ways: [
+            {
+              way: RouteWay.OWN_HTTPS,
+              tunnel: "",
+              tunnelName: "",
+              reaches: "",
+              off: "",
+              action: "",
+              actionUrl: "",
+              addsRule: "",
+              caughtBy: "",
+            },
+            {
+              way: RouteWay.FRONT,
+              tunnel: "",
+              tunnelName: "",
+              reaches: "",
+              off: "",
+              action: "",
+              actionUrl: "",
+              addsRule: "",
+              caughtBy: "",
+            },
+          ],
+        };
+      }
+      return {
+        zone: "example.com",
+        state: CloudflareName.AMBIGUOUS_PROVIDER,
+        providers: [
+          { name: "cloudflare", provider: "cloudflare" },
+          { name: "hetzner", provider: "hetzner" },
+        ],
+      };
+    }, edits);
+    renderAt("/apps/svc_wordpress", api);
+    const { user, sheet } = await openSheet();
+    await user.type(within(sheet).getByRole("textbox", { name: "Subdomain" }), "app");
+    expect(
+      await within(sheet).findByText(/More than one DNS provider holds example.com/, {}, { timeout: 3000 }),
+    ).toBeVisible();
+    expect(within(sheet).getByRole("button", { name: /Review plan/ })).toBeDisabled();
+
+    await user.click(within(sheet).getByRole("button", { name: "Use Hetzner DNS (hetzner)" }));
+    expect(await within(sheet).findByText("Free in Dockwell and at Hetzner", {}, { timeout: 3000 })).toBeVisible();
+    expect(asked).toContain("hetzner");
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    await screen.findByRole("dialog", { name: "Review plan" });
+    expect(edits[0]?.spec?.kind.value).toMatchObject({
+      domain: "app.example.com",
+      publish: { provider: "hetzner", way: RouteWay.OWN_HTTPS },
+    });
+  });
+
+  // H10: A valid 63-character provider name renders with bounded wrapping classes
+  // so it never clips a 390 px sheet.
+  it("wraps valid 63-character provider names in the two-provider picker (H10)", async () => {
+    const longName = "hetzner-production-eu-central-primary-dns-zone-connection-01234";
+    expect(longName).toHaveLength(63);
+    const api = publishApi(
+      () => ({
+        zone: "example.com",
+        state: CloudflareName.AMBIGUOUS_PROVIDER,
+        providers: [
+          { name: "cloudflare", provider: "cloudflare" },
+          { name: longName, provider: "hetzner" },
+        ],
+      }),
+      [],
+    );
+    renderAt("/apps/svc_wordpress", api);
+    const { user, sheet } = await openSheet();
+    await user.type(within(sheet).getByRole("textbox", { name: "Subdomain" }), "long");
+    const btn = await within(sheet).findByRole("button", { name: `Use Hetzner DNS (${longName})` }, { timeout: 3000 });
+    expect(btn).toHaveClass("domain-step-provider-pick");
+    expect(within(btn).getByText(`(${longName})`)).toHaveClass("domain-step-provider-name");
+  });
 });

@@ -455,13 +455,24 @@ function DomainSheet({
   const field = useRef<HTMLInputElement>(null);
   const typed = nameIn(domain, "");
   const providers = useDnsProviders().data?.providers ?? [];
-  const connected =
-    zoneOfName(
-      providers.flatMap((p) => p.zones.map((zone) => ({ zone, provider: p.name }))),
-      typed,
-    ) !== "";
-  const cf = useCloudflareCheck(server?.id ?? "", typed, site.id, connected);
+  const allZones = providers.flatMap((p) =>
+    p.zones.map((zone) => ({ zone, provider: p.name, providerKind: p.provider || "cloudflare" })),
+  );
+  const activeZone = zoneOfName(allZones, typed);
+  const connected = activeZone !== "";
+  const [providerPicked, setProviderPicked] = useState<{ zone: string; name: string }>({ zone: "", name: "" });
+  const pickedProvider = providerPicked.zone === activeZone ? providerPicked.name : "";
+  const zoneInfo = allZones.find((z) => z.zone === activeZone);
+  const cf = useCloudflareCheck(
+    server?.id ?? "",
+    typed,
+    site.id,
+    connected,
+    pickedProvider,
+    zoneInfo?.providerKind ?? "",
+  );
   const outsideProject = cf.check?.state === CloudflareName.OUTSIDE_PROJECT;
+  const ambiguousProvider = cf.check?.state === CloudflareName.AMBIGUOUS_PROVIDER;
   const provider = providers.find((p) => p.name === cf.check?.provider && p.provider !== "");
   const admin = useInstallAdmin();
   const accessPlan = useProviderAccessPlan();
@@ -601,7 +612,7 @@ function DomainSheet({
             variant="primary"
             size={phone ? "lg" : "md"}
             loading={busy || waiting}
-            disabled={outsideProject}
+            disabled={outsideProject || ambiguousProvider}
             kbd={phone ? undefined : onApple() ? "⌘↵" : "Ctrl ↵"}
             onClick={() => void submit()}
           >
@@ -635,7 +646,12 @@ function DomainSheet({
           }}
         />
         {outsideProject ? (
-          <ProviderReach admin={admin} provider={provider?.name} onUse={useHere} />
+          <ProviderReach
+            admin={admin}
+            provider={provider?.name}
+            providerKind={cf.check?.providerKind || provider?.provider}
+            onUse={useHere}
+          />
         ) : connected ? (
           <>
             <NameState
@@ -649,6 +665,11 @@ function DomainSheet({
               onAgain={cf.again}
               takesOver={takesOver}
               onTakesOver={(items) => setConsent({ domain: typed, items })}
+              providerKind={zoneInfo?.providerKind}
+              onPickProvider={(name) => {
+                setProviderPicked({ zone: activeZone, name });
+                setWayPicked(undefined);
+              }}
               onSub={(sub) => setDomain(nameIn(sub, zone))}
             />
             <WayIn

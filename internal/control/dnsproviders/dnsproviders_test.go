@@ -4,6 +4,7 @@ package dnsproviders
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -162,5 +163,55 @@ func TestACheckWritesInManyZones(t *testing.T) {
 		if left := cf.Records(z.Zone); len(left) != 0 {
 			t.Errorf("%s holds %v", z.Zone, left)
 		}
+	}
+}
+
+// H8: Cloudflare 404/7003 ("Could not route") is NEVER treated as NotFound();
+// only Cloudflare 81044 ("Record does not exist") is.
+func TestCloudflareNotFoundRequiresCode81044(t *testing.T) {
+	cf := cftest.New(token, "example.com")
+	srv := httptest.NewServer(cf)
+	t.Cleanup(srv.Close)
+	client := &Cloudflare{Token: token, Base: srv.URL + "/client/v4", Client: srv.Client()}
+
+	// Missing record in an existing zone returns 404/81044 -> NotFound() == true.
+	err := client.Delete(t.Context(), Zone{ID: "zone-example-com", Name: "example.com"}, "missing_rec_id")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != 81044 || !apiErr.NotFound() {
+		t.Fatalf("missing record err = %v, want 81044 NotFound() == true", err)
+	}
+
+	// Missing zone / bad route returning 404/7003 -> NotFound() == false!
+	badRoute := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":7003,"message":"Could not route"}]}`))
+	}))
+	t.Cleanup(badRoute.Close)
+	badClient := &Cloudflare{Token: token, Base: badRoute.URL + "/client/v4", Client: badRoute.Client()}
+	err = badClient.Delete(t.Context(), Zone{ID: "zone-example-com", Name: "example.com"}, "missing_rec_id")
+	if !errors.As(err, &apiErr) || apiErr.Code != 7003 || apiErr.NotFound() {
+		t.Fatalf("Cloudflare 404/7003 err = %v, want 7003 NotFound() == false", err)
+	}
+}
+
+// H9: deleteAt removes ONLY records whose TXT value matches the generated probe
+// value, leaving unrelated TXT values at the same name untouched.
+func TestDeleteAtOnlyDeletesMatchingProbeValue(t *testing.T) {
+	cf := cftest.New(token, "example.com")
+	api := standIn(t, cf)
+	z := Zone{ID: "zone-example-com", Name: "example.com"}
+	if _, err := api.AppendTXT(t.Context(), z, "_dockwell-check-test.example.com", "keep-me"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.AppendTXT(t.Context(), z, "_dockwell-check-test.example.com", "probe-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteAt(t.Context(), api, z, "_dockwell-check-test.example.com", "probe-value"); err != nil {
+		t.Fatalf("deleteAt: %v", err)
+	}
+	txts, err := api.TXTAt(t.Context(), z, "_dockwell-check-test.example.com")
+	if err != nil || len(txts) != 1 || txts[0].Value != "keep-me" {
+		t.Fatalf("TXTAt after deleteAt = %+v, %v; want only keep-me", txts, err)
 	}
 }

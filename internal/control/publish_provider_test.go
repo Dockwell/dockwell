@@ -466,7 +466,9 @@ func TestDnsProvidersNarrowedToAProject(t *testing.T) {
 		}
 		hold := aMember(t, s.f)
 		hold(store.Grant{ProjectID: s.project, Role: store.RoleDeveloper})
-		if got, err := list(s.project); err != nil || len(got) != 1 || len(got[0].GetZones()) != 1 || got[0].GetProvider() != "" {
+		// M4: non-admins receive the provider kind (for accurate Cloudflare vs Hetzner UI copy)
+		// without admin-only fields such as project reach, strict zones, or token settings.
+		if got, err := list(s.project); err != nil || len(got) != 1 || len(got[0].GetZones()) != 1 || got[0].GetProvider() != "cloudflare" || len(got[0].GetProjects()) != 0 || got[0].GetEveryProject() || got[0].GetUseCloudProject() {
 			t.Fatalf("a developer in the project: %v, %v", got, err)
 		}
 		hold(store.Grant{ProjectID: "prj_other", Role: store.RoleDeveloper})

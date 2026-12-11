@@ -10981,14 +10981,16 @@ func (x *DnsCertificate) GetProjects() []string {
 // goes to no server. See docs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.
 type DnsProvider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Which provider's API: "cloudflare".
+	// Which provider's API: "cloudflare" or "hetzner".
 	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The zones it writes in, such as "example.com", each checked before it's
 	// saved.
 	Zones []string `protobuf:"bytes,2,rep,name=zones,proto3" json:"zones,omitempty"`
 	// The provider's API token: for Cloudflare, an API token with Zone:Read and
-	// DNS:Edit, scoped to its zones, not the Global API Key. Leave it out of an
-	// update to keep it.
+	// DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a
+	// Hetzner Cloud project API token with Read & Write access. Leave it out of an
+	// update to keep it, or set use_cloud_project for Hetzner to reuse the
+	// connected Hetzner Cloud project token.
 	ApiToken string `protobuf:"bytes,3,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`
 	// The projects whose routes it proves and publishes names for, by ID. Empty
 	// reaches none unless every_project is set.
@@ -11017,9 +11019,13 @@ type DnsProvider struct {
 	// Publishes for every project, including future projects. For unlisted
 	// projects, DNS-01 proof is limited to names their own routes publish here;
 	// the projects listed beside it may still prove any name in its zones.
-	EveryProject  bool `protobuf:"varint,9,opt,name=every_project,json=everyProject,proto3" json:"every_project,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EveryProject bool `protobuf:"varint,9,opt,name=every_project,json=everyProject,proto3" json:"every_project,omitempty"`
+	// Reuse the token from the connected cloud project of the same provider (for
+	// Hetzner, the Hetzner Cloud connection from ADR 0125) instead of storing a
+	// separate api_token (ADR 0136).
+	UseCloudProject bool `protobuf:"varint,10,opt,name=use_cloud_project,json=useCloudProject,proto3" json:"use_cloud_project,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DnsProvider) Reset() {
@@ -11111,6 +11117,13 @@ func (x *DnsProvider) GetPutBack() []string {
 func (x *DnsProvider) GetEveryProject() bool {
 	if x != nil {
 		return x.EveryProject
+	}
+	return false
+}
+
+func (x *DnsProvider) GetUseCloudProject() bool {
+	if x != nil {
+		return x.UseCloudProject
 	}
 	return false
 }
@@ -16725,7 +16738,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0eDnsCertificate\x12\x18\n" +
 	"\adomains\x18\x01 \x03(\tR\adomains\x12!\n" +
 	"\fdns_provider\x18\x02 \x01(\tR\vdnsProvider\x12\x1a\n" +
-	"\bprojects\x18\x03 \x03(\tR\bprojects\"\xc6\x02\n" +
+	"\bprojects\x18\x03 \x03(\tR\bprojects\"\xf2\x02\n" +
 	"\vDnsProvider\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05zones\x18\x02 \x03(\tR\x05zones\x12!\n" +
@@ -16735,7 +16748,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\fstrict_zones\x18\x06 \x03(\tR\vstrictZones\x123\n" +
 	"\x16clear_tunnel_api_token\x18\a \x01(\bR\x13clearTunnelApiToken\x12\x19\n" +
 	"\bput_back\x18\b \x03(\tR\aputBack\x12#\n" +
-	"\revery_project\x18\t \x01(\bR\feveryProject\"\xd6\x03\n" +
+	"\revery_project\x18\t \x01(\bR\feveryProject\x12*\n" +
+	"\x11use_cloud_project\x18\n" +
+	" \x01(\bR\x0fuseCloudProject\"\xd6\x03\n" +
 	"\x0eConnectionSpec\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x128\n" +
 	"\x04kind\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.LinkKindR\x04kind\x128\n" +

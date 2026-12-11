@@ -18,6 +18,7 @@ import {
   Role,
   TrafficAwaitedReason,
   TrafficBalancing,
+  TrafficPathSchema,
   TrafficProblem,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
@@ -1370,5 +1371,37 @@ describe("a fleet domain's traffic path", () => {
     const replicas = screen.getByRole("listitem", { name: "Replicas" });
     expect(within(replicas).getByRole("region", { name: "Website" })).toBeInTheDocument();
     expect(within(replicas).getByRole("heading", { name: "Website" })).toBeInTheDocument();
+  });
+
+  it("names Hetzner when a fleet domain's direct DNS records live in Hetzner DNS", async () => {
+    const hzPath = create(TrafficPathSchema, {
+      domain: "fleet.example.com",
+      mesh: true,
+      entry: {
+        provider: "hetzner",
+        providerKind: "hetzner",
+        zone: "example.com",
+        ttl: 60,
+        records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+      },
+      ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true, share: 1 }],
+      routes: [{ path: "/", service: "web" }],
+      replicas: [
+        {
+          service: "web",
+          serverId: "srv_1",
+          serverName: "hz-1",
+          health: HealthState.HEALTHY,
+          reachable: true,
+          share: 1,
+        },
+      ],
+    });
+    renderWithApi(<TrafficPathSheet domain="fleet.example.com" onClose={() => {}} />, {
+      domains: { getTrafficPath: () => ({ path: hzPath }) },
+    });
+    const dns = await screen.findByRole("listitem", { name: "DNS" });
+    expect(within(dns).getByText("Hetzner, zone example.com")).toBeVisible();
+    expect(within(dns).getByText("A 203.0.113.10")).toBeVisible();
   });
 });
