@@ -140,6 +140,7 @@ export function DatabaseReplicas({
       state: listed ? stateOf(listed) : undefined,
       // Healthy as the server judges it before it removes anything: its database answered (#1049's review, H1).
       healthy: !row.primaryUnanswered && !reading?.unread,
+      removed: row.primaryServerId !== "" && servers !== undefined && !listed,
     };
   };
   /**
@@ -149,15 +150,10 @@ export function DatabaseReplicas({
    */
   const stopped = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
-    if (servers !== undefined && !servers.some((s) => s.id === row.primaryServerId)) {
+    if (primary.removed) {
       return (
         <span className="database-replica-fix">
           <span>{t`The primary's server was removed`}</span>
-          {promote.allowed && row.canPromote ? (
-            <Button size="sm" variant="secondary" onClick={() => promotePlan(row)}>
-              <Trans>Promote replica</Trans>
-            </Button>
-          ) : null}
         </span>
       );
     }
@@ -237,6 +233,9 @@ export function DatabaseReplicas({
   /** The primary's state, for a replica that still runs: the fact alone, as Promote stays in the row's actions. */
   const primaryLine = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
+    if (primary.removed) {
+      return <span>{t`The primary's server was removed`}</span>;
+    }
     const name = primary.name;
     return (
       <span>
@@ -251,6 +250,7 @@ export function DatabaseReplicas({
   /** A primary down, or not healthy: nothing that deletes the replica is offered, and its line says why. */
   const primaryWrong = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
+    if (primary.removed) return false;
     return (primary.state !== undefined && primary.state.kind !== "live") || !primary.healthy;
   };
   const status = (row: DatabaseReplica) => {
@@ -269,9 +269,9 @@ export function DatabaseReplicas({
           <Trans>The old primary may still accept writes. Stop the old primary on {label(row)}.</Trans>
         ) : stoppedState(row) ? (
           stopped(row)
-        ) : primaryWrong(row) ? (
-          // Streaming, or catching up, while the primary is away or unhealthy: why its removal isn't offered, with
-          // Promote left in its place (#1049's re-check, N1).
+        ) : primaryWrong(row) || primaryOf(row).removed ? (
+          // Streaming, or catching up, while the primary is away, unhealthy, or removed: why its removal isn't
+          // offered (or that the primary's server left), with Promote left in its place (#1049's re-check, N1).
           primaryLine(row)
         ) : row.state === "catching_up" && !row.canPromote ? (
           <Trans>Promotion becomes available once the standby can apply changes.</Trans>

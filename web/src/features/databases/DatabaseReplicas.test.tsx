@@ -16,10 +16,10 @@ import {
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { webPlanned } from "../../test/changes";
-import { type Api, quietWatch, renderWithApi } from "../../test/render";
+import { type Api, onPhone, onScreen, quietWatch, renderWithApi } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { DatabaseReplicas } from "./DatabaseReplicas";
@@ -217,6 +217,159 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     });
     expect(await screen.findByRole("combobox", { name: "Replica server" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Add a replica" })).toBeVisible();
+  });
+
+  describe("never renders duplicate actions in any row state on desktop or phone", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const liveFleet = [primary, aServer({ id: "srv_2", name: "web-2" }), aServer({ id: "srv_3", name: "web-3" })];
+    const removedPrimaryFleet = [aServer({ id: "srv_2", name: "web-2" })];
+    const downPrimaryFleet = [
+      aServer({ id: "srv_1", name: "db-1", connection: Connection.UNREACHABLE }),
+      aServer({ id: "srv_2", name: "web-2" }),
+    ];
+    const downStandbyFleet = [primary, aServer({ id: "srv_2", name: "web-2", connection: Connection.UNREACHABLE })];
+
+    const cases = [
+      {
+        name: "streaming with live primary",
+        row: replica({ state: "streaming", canPromote: true }),
+        servers: liveFleet,
+        expectedButtons: ["Promote replica", "Remove replica"],
+      },
+      {
+        name: "catching_up with live primary and promotable",
+        row: replica({ state: "catching_up", canPromote: true }),
+        servers: liveFleet,
+        expectedButtons: ["Promote replica", "Remove replica"],
+      },
+      {
+        name: "catching_up with live primary and not promotable",
+        row: replica({ state: "catching_up", canPromote: false }),
+        servers: liveFleet,
+        expectedButtons: ["Remove replica"],
+      },
+      {
+        name: "broken with empty primaryServerId (e2e fixture shape)",
+        row: replica({
+          serverId: "srv_failover",
+          serverName: "failover example",
+          primaryServerId: "",
+          state: "broken",
+          canPromote: true,
+        }),
+        servers: liveFleet,
+        expectedButtons: ["Add it again", "Promote replica", "Remove replica"],
+      },
+      {
+        name: "broken with removed primary server",
+        row: replica({ state: "broken", canPromote: true }),
+        servers: removedPrimaryFleet,
+        expectedButtons: ["Promote replica", "Remove replica"],
+        expectedText: "The primary's server was removed",
+      },
+      {
+        name: "catching_up with removed primary server",
+        row: replica({ state: "catching_up", canPromote: true }),
+        servers: removedPrimaryFleet,
+        expectedButtons: ["Promote replica", "Remove replica"],
+        expectedText: "The primary's server was removed",
+      },
+      {
+        name: "stopped with live servers and promotable",
+        row: replica({ state: "stopped", canPromote: true }),
+        servers: liveFleet,
+        expectedButtons: ["Add it again", "Promote replica", "Remove replica"],
+      },
+      {
+        name: "broken with down primary server",
+        row: replica({ state: "broken", canPromote: true }),
+        servers: downPrimaryFleet,
+        expectedButtons: ["Promote replica"],
+      },
+      {
+        name: "streaming with down primary server",
+        row: replica({ state: "streaming", canPromote: true }),
+        servers: downPrimaryFleet,
+        expectedButtons: ["Promote replica"],
+      },
+      {
+        name: "broken with unanswered primary",
+        row: replica({ state: "broken", canPromote: true, primaryUnanswered: true }),
+        servers: liveFleet,
+        expectedButtons: [],
+        expectedLinks: ["Open db-1"],
+      },
+      {
+        name: "broken with down standby server",
+        row: replica({ state: "broken", canPromote: false }),
+        servers: downStandbyFleet,
+        expectedButtons: ["Remove replica"],
+        expectedLinks: ["Open web-2"],
+      },
+      {
+        name: "retired primary row",
+        row: replica({ state: "retired", canPromote: false }),
+        servers: liveFleet,
+        expectedButtons: [],
+      },
+      {
+        name: "fence_pending row",
+        row: replica({ state: "fence_pending", canPromote: false }),
+        servers: liveFleet,
+        expectedButtons: [],
+      },
+      {
+        name: "fence_revoked row",
+        row: replica({ state: "fence_revoked", canPromote: false }),
+        servers: liveFleet,
+        expectedButtons: [],
+        expectedLinks: ["Open web-2 to stop the old primary"],
+      },
+      {
+        name: "fence_removed row",
+        row: replica({ state: "fence_removed", canPromote: false }),
+        servers: liveFleet,
+        expectedButtons: [],
+      },
+    ];
+
+    for (const viewport of ["desktop", "phone"] as const) {
+      it.each(cases)(
+        `renders each action at most once on ${viewport}: $name`,
+        async ({ row, servers, expectedButtons, expectedLinks = [], expectedText }) => {
+          if (viewport === "phone") {
+            onPhone();
+          } else {
+            onScreen("");
+          }
+          renderReplicas({ replicas: [row] }, {}, servers);
+          const region = await screen.findByRole("region", { name: "Replicas" });
+          const tableRows = within(region).getAllByRole("row");
+          // Skip header row (index 0); single data row is index 1.
+          const dataRow = tableRows[1];
+          if (!dataRow) throw new Error("expected a replica row");
+          if (expectedText) {
+            expect(await within(dataRow).findByText(expectedText)).toBeVisible();
+          }
+          await waitFor(() => {
+            const buttons = within(dataRow)
+              .queryAllByRole("button")
+              .map((el) => el.textContent?.trim() ?? "");
+            expect(new Set(buttons).size).toBe(buttons.length);
+            expect([...buttons].sort()).toEqual([...expectedButtons].sort());
+
+            const links = within(dataRow)
+              .queryAllByRole("link")
+              .map((el) => el.textContent?.trim() ?? "");
+            expect(new Set(links).size).toBe(links.length);
+            expect([...links].sort()).toEqual([...expectedLinks].sort());
+          });
+        },
+      );
+    }
   });
 });
 
