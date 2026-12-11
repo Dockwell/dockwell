@@ -29,8 +29,8 @@ The picker maps each path to the jobs that read it, and its rules are written fr
 | --- | --- |
 | Docs, `assets/`, Markdown at the top but the README | Licenses and links only |
 | `LICENSE`, `README.md`, which the release archives carry | Release snapshot |
-| `web/`, `packages/` but the mock viewer, the panel's package files, the design system's fonts | API schema, Panel, Panel end to end, Panel end to end on Docker |
-| The rest of `design/`, `packages/mockview/` | API schema, Panel |
+| `web/`, `packages/` but the mock viewer, the panel's package files, the design system's fonts | API schema, Panel, Panel tests, Panel end to end, Panel end to end on Docker |
+| The rest of `design/`, `packages/mockview/` | API schema, Panel, Panel tests |
 | A catalog entry | Go, Go control plane, Service end to end on Docker, Catalog on Docker, Panel end to end |
 | A Go test, `*_test.go` | Go, Go control plane, Go on Docker, Go on Caddy |
 | Other Go code, anywhere, `proto/`, `gen/`, most of `scripts/` | Every CI job, the Memory budgets, and three install legs |

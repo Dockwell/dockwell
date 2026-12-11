@@ -39,7 +39,7 @@ shopt -s inherit_errexit
 # listed. Licenses and links and Install, every job always run, and Build of
 # main runs on every pull request, as it can't run this before it builds.
 # every-leg isn't a job: it runs every install leg, not only some.
-ci_jobs="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel small-host swarm-docker"
+ci_jobs="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel panel-tests small-host swarm-docker"
 install_jobs="snapshot budgets install systemd every-leg"
 every_job="$ci_jobs $install_jobs"
 
@@ -48,7 +48,7 @@ declare -A names=(
   [go]="Go" [control-go]="Go control plane" [docker-go]="Go on Docker" [caddy-go]="Go on Caddy" [docker-e2e]="Service end to end on Docker"
   [catalog-docker]="Catalog on Docker" [store-docker]="Other stores on Docker" [docker-panel]="Panel end to end on Docker" [logs-load]="Log load"
   [containers-load]="Hundreds of containers" [transfers-load]="Transfer load" [e2e]="Panel end to end" [schema]="API schema" [panel]="Panel"
-  [small-host]="Small host" [chaos]="Chaos on Docker" [swarm-docker]="Swarm import on Docker"
+  [panel-tests]="Panel tests" [small-host]="Small host" [chaos]="Chaos on Docker" [swarm-docker]="Swarm import on Docker"
   [snapshot]="Release snapshot" [budgets]="Memory budgets"
   [install]="Install on each image" [systemd]="Install with systemd" [every-leg]="every install leg"
 )
@@ -77,10 +77,10 @@ swarm="$go swarm-docker"
 # end-to-end jobs that drive the panel. Only the full build embeds the panel,
 # and it reads each file once at start, so the budgets don't run for it: the
 # Panel job holds the build to a size instead.
-web="schema panel e2e docker-panel"
+web="schema panel panel-tests e2e docker-panel"
 # The design system and the mock viewer: the tokens the panel is generated from
-# and the viewer's tests, in the Panel and API schema jobs.
-design="schema panel"
+# and the viewer's tests, in the Panel, Panel tests and API schema jobs.
+design="schema panel panel-tests"
 # A catalog entry: the catalog's Go tests, which hold every entry to its rules,
 # the apps tried on real Docker, and the panel's catalog flow. No agent links
 # the catalog.
@@ -196,7 +196,7 @@ reasons() {
   else
     # The last path counts even without a NUL after it.
     while IFS= read -r -d '' path || [[ -n $path ]]; do
-      for job in $(jobs_for "$path") $(small_host_for "$path") $(biome_checks "$path" && echo panel); do
+      for job in $(jobs_for "$path") $(small_host_for "$path") $(biome_checks "$path" && echo panel panel-tests); do
         [[ -n ${why[$job]:-} ]] || why[$job]="\`$path\` needs it"
       done
     done
