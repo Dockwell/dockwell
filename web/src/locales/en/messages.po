@@ -19186,6 +19186,12 @@ msgstr "Failed over to {toName}"
 msgid "Failed over to {toName} {when}"
 msgstr "Failed over to {toName} {when}"
 
+msgid "Failed over to {toName} {when}, change incomplete"
+msgstr "Failed over to {toName} {when}, change incomplete"
+
+msgid "Failed over to {toName}, change incomplete"
+msgstr "Failed over to {toName}, change incomplete"
+
 msgid "Failing over to {standbyName}"
 msgstr "Failing over to {standbyName}"
 
@@ -19241,6 +19247,9 @@ msgstr "{primaryName} did not finish its planned reboot, so automatic failover s
 msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 msgstr "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 
+msgid "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
+msgstr "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
+
 msgid "Add a streaming standby on a separate server first."
 msgstr "Add a streaming standby on a separate server first."
 
@@ -19291,6 +19300,9 @@ msgstr "Enter a wait time between {0} and {1} seconds."
 
 msgid "Failed over"
 msgstr "Failed over"
+
+msgid "Failed over to {toName}, but the failover change did not finish."
+msgstr "Failed over to {toName}, but the failover change did not finish."
 
 msgid "Failed over to {toName}. Automatic failover is off."
 msgstr "Failed over to {toName}. Automatic failover is off."

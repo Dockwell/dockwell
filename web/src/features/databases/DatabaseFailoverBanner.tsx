@@ -149,14 +149,23 @@ export function DatabaseFailoverBanner({
     const rebuildName = failover.rebuildServerName || outcome?.fromServerName || rebuildId;
     const lagSec = outcome?.lagSeconds;
     const boundSec = lagSec !== undefined ? Number(lagSec) + 15 : undefined;
-    const changeId = outcome?.changeId ?? "";
+    const changeId = failover.blockingChangeId || failover.activeChangeId || outcome?.changeId || "";
+    const changeIncomplete = failover.reasonCode === "failover_change_incomplete";
 
     return (
       <>
         <Callout
-          tone="warning"
+          tone={changeIncomplete ? "critical" : "warning"}
           title={
-            outcome?.at ? (
+            changeIncomplete ? (
+              outcome?.at ? (
+                <When at={timestampDate(outcome.at)}>
+                  {(when) => t`Failed over to ${toName} ${when}, change incomplete`}
+                </When>
+              ) : (
+                t`Failed over to ${toName}, change incomplete`
+              )
+            ) : outcome?.at ? (
               <When at={timestampDate(outcome.at)}>{(when) => t`Failed over to ${toName} ${when}`}</When>
             ) : (
               t`Failed over to ${toName}`
@@ -164,8 +173,17 @@ export function DatabaseFailoverBanner({
           }
           actions={
             <div className="database-replica-actions">
+              {changeIncomplete && changeId ? (
+                <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="primary">
+                  <Trans>Open change</Trans>
+                </RouterButtonLink>
+              ) : null}
               {failover.canRebuild && rebuildId && canRebuild.allowed ? (
-                <Button size="sm" variant="primary" onClick={() => setRebuildOpen(true)}>
+                <Button
+                  size="sm"
+                  variant={changeIncomplete ? "secondary" : "primary"}
+                  onClick={() => setRebuildOpen(true)}
+                >
                   {t`Rebuild ${rebuildName} as replica`}
                 </Button>
               ) : rebuildId ? (
@@ -178,7 +196,7 @@ export function DatabaseFailoverBanner({
                   {t`Open ${rebuildName}`}
                 </RouterButtonLink>
               ) : null}
-              {changeId ? (
+              {!changeIncomplete && changeId ? (
                 <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="ghost">
                   <Trans>Open change</Trans>
                 </RouterButtonLink>
@@ -187,7 +205,12 @@ export function DatabaseFailoverBanner({
           }
         >
           <p className="database-failover-banner-line">
-            {lagSec !== undefined && boundSec !== undefined ? (
+            {changeIncomplete ? (
+              <Trans>
+                {toName} is now primary, but the failover change did not finish so linked apps may still point at the
+                old server; open the change to inspect the remaining steps.
+              </Trans>
+            ) : lagSec !== undefined && boundSec !== undefined ? (
               <Trans>
                 Last observed lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent committed writes may
                 have been lost), and automatic failover is turned off until you rebuild a replica.

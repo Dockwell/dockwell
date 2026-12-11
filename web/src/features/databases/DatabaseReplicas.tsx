@@ -140,6 +140,7 @@ export function DatabaseReplicas({
       removed: row.primaryServerId !== "" && servers !== undefined && !listed,
     };
   };
+  const failoverSaysPrimaryRemoved = failover?.reasonCode === "failover_primary_removed";
   const bannerOwnsPromote = (row: DatabaseReplica) =>
     ((failover?.state === "paused" &&
       (failover.reasonCode === "failover_restore_mismatch" ||
@@ -154,6 +155,7 @@ export function DatabaseReplicas({
   const stopped = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
     if (primary.removed) {
+      if (failoverSaysPrimaryRemoved) return null;
       return (
         <span className="database-replica-fix">
           <span>{t`The primary's server was removed`}</span>
@@ -237,6 +239,7 @@ export function DatabaseReplicas({
   const primaryLine = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
     if (primary.removed) {
+      if (failoverSaysPrimaryRemoved) return null;
       return <span>{t`The primary's server was removed`}</span>;
     }
     const name = primary.name;

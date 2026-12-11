@@ -2465,6 +2465,9 @@ func TestCheck3LatePromotionWithRealFailedChange(t *testing.T) {
 		if fo.GetState() != "failed_over" || !fo.GetCanRebuild() || fo.GetRebuildServerId() != "srv_primary" {
 			t.Fatalf("E1: expected failed_over with CanRebuild=true on srv_primary, got state=%q canRebuild=%v rebuild=%q", fo.GetState(), fo.GetCanRebuild(), fo.GetRebuildServerId())
 		}
+		if fo.GetReasonCode() != "failover_change_incomplete" || fo.GetActiveChangeId() != "chg_auto_fail" || !strings.Contains(fo.GetReason(), "did not finish") {
+			t.Fatalf("F3: expected failover_change_incomplete on late promotion from failed change, got code=%q activeChange=%q reason=%q", fo.GetReasonCode(), fo.GetActiveChangeId(), fo.GetReason())
+		}
 	})
 
 	t.Run("standby still in recovery backs off polling and transitions once writable", func(t *testing.T) {
@@ -2517,6 +2520,153 @@ func TestCheck3LatePromotionWithRealFailedChange(t *testing.T) {
 		}
 		if len(open) != 1 || open[0].Thing != "failover-completed:svc_database" {
 			t.Fatalf("expected only failover-completed open, got %+v", open)
+		}
+	})
+}
+
+// TestCheck4E1GuardsPinnedIndependently pins every guard from E1 on its own
+// (F4): both "already recorded" guards in recordAutoFailoverOutcome, the
+// snapshot's generation filter in loadFailoverSnapshot, and the Promoted /
+// generation guard in reconcileFailedAutoPromotion.
+func TestCheck4E1GuardsPinnedIndependently(t *testing.T) {
+	t.Run("already recorded failed outcome skips duplicate save and alert", func(t *testing.T) {
+		ctx := t.Context()
+		f := setupFailoverFixture(t, false)
+		origTime := time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC)
+		laterTime := origTime.Add(5 * time.Minute)
+		f.now = func() time.Time { return laterTime }
+		testAutoFailoverChange(t, f, "chg_auto_fail", store.ChangeFailed, "srv_primary", "srv_standby", origTime)
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+				DatabaseID: "svc_database", LastFailoverAt: origTime, LastChangeID: "chg_auto_fail",
+				LastFromServer: "srv_primary", LastToServer: "srv_standby",
+				LastOutcome: "failed", LastReason: "pg_promote timed out", UpdatedAt: origTime,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		f.recordAutoFailoverOutcome(ctx, &unrecordedAutoFailover{
+			dbID: "svc_database", svcName: "db", primaryID: "srv_primary", primaryName: "db-1",
+			standbyID: "srv_standby", standbyName: "db-2", changeID: "chg_auto_fail",
+			appliedAt: laterTime, outcome: "failed", reason: "pg_promote timed out",
+		}, map[string]store.Alert{})
+
+		st, open := testFailoverStoredAndAlerts(t, f)
+		if !st.UpdatedAt.Equal(origTime) {
+			t.Fatalf("F4/E1: already-recorded failed outcome overwrote row UpdatedAt=%v, want %v", st.UpdatedAt, origTime)
+		}
+		if len(open) != 0 {
+			t.Fatalf("F4/E1: already-recorded failed outcome opened duplicate alert: %+v", open)
+		}
+	})
+
+	t.Run("already recorded promoted outcome skips duplicate save and alert transitions", func(t *testing.T) {
+		ctx := t.Context()
+		f := setupFailoverFixture(t, false)
+		origTime := time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC)
+		laterTime := origTime.Add(5 * time.Minute)
+		f.now = func() time.Time { return laterTime }
+		testAutoFailoverChange(t, f, "chg_auto_ok", store.ChangeApplied, "srv_primary", "srv_standby", origTime)
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+				DatabaseID: "svc_database", LastFailoverAt: origTime, LastChangeID: "chg_auto_ok",
+				LastFromServer: "srv_primary", LastToServer: "srv_standby",
+				LastOutcome: "promoted", LastReason: "promoted", UpdatedAt: origTime,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		openAlerts := map[string]store.Alert{}
+		f.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
+			thing: "failover-held:svc_database", variant: "failover_failed", severity: spec.AlertRule_SEVERITY_CRITICAL,
+			dbID: "svc_database", svcName: "db", serverID: "srv_primary", serverName: "db-1", where: "db-2",
+			changeID: "chg_auto_ok", title: "sentinel", detail: "sentinel",
+		})
+
+		f.recordAutoFailoverOutcome(ctx, &unrecordedAutoFailover{
+			dbID: "svc_database", svcName: "db", primaryID: "srv_primary", primaryName: "db-1",
+			standbyID: "srv_standby", standbyName: "db-2", changeID: "chg_auto_ok",
+			appliedAt: laterTime, outcome: "promoted", promotedConfirmed: true,
+		}, openAlerts)
+
+		st, open := testFailoverStoredAndAlerts(t, f)
+		if !st.UpdatedAt.Equal(origTime) {
+			t.Fatalf("F4/E1: already-recorded promoted outcome overwrote row UpdatedAt=%v, want %v", st.UpdatedAt, origTime)
+		}
+		if len(open) != 1 || open[0].Thing != "failover-held:svc_database" {
+			t.Fatalf("F4/E1: already-recorded promoted outcome mutated alerts: %+v", open)
+		}
+	})
+
+	t.Run("snapshot generation filter skips stale promoted row below stored generation", func(t *testing.T) {
+		ctx := t.Context()
+		f := setupFailoverFixture(t, false)
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		f.now = func() time.Time { return now }
+		f.failover.monoNow = func() time.Time { return now }
+
+		f.save(t, "service", replicaEnv, "db", "svc_database", fixturePrimary(), "srv_standby")
+		testAutoFailoverChange(t, f, "chg_auto_fail", store.ChangeFailed, "srv_primary", "srv_standby", now.Add(-time.Minute))
+		rep := fixtureReplica()
+		rep.Promoted, rep.PrimaryAway, rep.FailoverGeneration = true, true, 2
+		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", rep, "chg_auto_fail", now.Add(-time.Minute))
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			if _, err := tx.AdoptDatabaseFailoverGeneration(ctx, "svc_database", 5, now); err != nil {
+				return err
+			}
+			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+				DatabaseID: "svc_database", LastFailoverAt: now.Add(-time.Minute), LastChangeID: "chg_auto_fail",
+				LastFromServer: "srv_primary", LastToServer: "srv_standby",
+				LastOutcome: "failed", LastReason: "pg_promote timed out", UpdatedAt: now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		snap, err := f.loadFailoverSnapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.failedPromotions) != 0 {
+			t.Fatalf("F4/E1: snapshot included promoted row at gen 2 below stored gen 5: %+v", snap.failedPromotions)
+		}
+	})
+
+	t.Run("reconcile guards ignore unpromoted or zero-generation inputs", func(t *testing.T) {
+		ctx := t.Context()
+		f := setupFailoverFixture(t, false)
+		var statusCalls int
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_STATUS {
+				statusCalls++
+				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: false, Address: "10.112.1.2"}, nil
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+
+		unpromoted := fixtureReplica()
+		unpromoted.Promoted = false
+		unpromoted.FailoverGeneration = 2
+		f.reconcileFailedAutoPromotion(ctx, &failedAutoPromotion{
+			scope: replicaEnv, dbID: "svc_database", svcName: "db",
+			replica: unpromoted, generation: 2, changeID: "chg_auto_fail",
+			primaryID: "srv_primary", standbyID: "srv_standby",
+		}, map[string]store.Alert{})
+		if statusCalls != 0 {
+			t.Fatalf("F4/E1: reconcile probed unpromoted replica (statusCalls=%d)", statusCalls)
+		}
+
+		zeroGen := fixtureReplica()
+		zeroGen.Promoted = true
+		zeroGen.FailoverGeneration = 0
+		f.reconcileFailedAutoPromotion(ctx, &failedAutoPromotion{
+			scope: replicaEnv, dbID: "svc_database", svcName: "db",
+			replica: zeroGen, generation: 0, changeID: "chg_auto_fail",
+			primaryID: "srv_primary", standbyID: "srv_standby",
+		}, map[string]store.Alert{})
+		if statusCalls != 0 {
+			t.Fatalf("F4/E1: reconcile probed zero-generation replica (statusCalls=%d)", statusCalls)
 		}
 	})
 }

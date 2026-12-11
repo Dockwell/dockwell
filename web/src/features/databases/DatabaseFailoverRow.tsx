@@ -196,6 +196,9 @@ export function DatabaseFailoverRow({
     }
     if (failover.state === "failed_over") {
       const toName = failover.lastOutcome?.toServerName || primaryName;
+      if (failover.reasonCode === "failover_change_incomplete") {
+        return t`Failed over to ${toName}, but the failover change did not finish.`;
+      }
       return t`Failed over to ${toName}. Automatic failover is off.`;
     }
     if (failover.canEnable) {

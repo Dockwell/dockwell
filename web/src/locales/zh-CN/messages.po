@@ -19181,6 +19181,12 @@ msgstr "已故障转移到 {toName}"
 msgid "Failed over to {toName} {when}"
 msgstr "{when}已故障转移到 {toName}"
 
+msgid "Failed over to {toName} {when}, change incomplete"
+msgstr "{when}已故障转移到 {toName}，变更未完成"
+
+msgid "Failed over to {toName}, change incomplete"
+msgstr "已故障转移到 {toName}，变更未完成"
+
 msgid "Failing over to {standbyName}"
 msgstr "正在故障转移到 {standbyName}"
 
@@ -19236,6 +19242,9 @@ msgstr "{primaryName} 未能完成计划重启，恢复期间自动故障转移�
 msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 msgstr "{primaryName} 不可达 · {0} 秒后故障转移到 {standbyName}"
 
+msgid "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
+msgstr "{toName} 已成为主库，但故障转移变更未完成，关联应用可能仍指向旧服务器；请打开变更以检查剩余步骤。"
+
 msgid "Add a streaming standby on a separate server first."
 msgstr "请先在另一台服务器上添加流复制备用副本。"
 
@@ -19286,6 +19295,9 @@ msgstr "请输入 {0} 到 {1} 秒之间的等待时间。"
 
 msgid "Failed over"
 msgstr "已故障转移"
+
+msgid "Failed over to {toName}, but the failover change did not finish."
+msgstr "已故障转移到 {toName}，但故障转移变更未完成。"
 
 msgid "Failed over to {toName}. Automatic failover is off."
 msgstr "已故障转移至 {toName}。自动故障转移已关闭。"

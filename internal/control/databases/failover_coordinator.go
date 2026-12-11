@@ -1986,7 +1986,7 @@ func (h *Handler) CancelDatabaseFailover(ctx context.Context, req *connect.Reque
 	rows, _ := h.replicas(ctx, p)
 	_, meshEnabled, _ := h.replicaCandidates(ctx, p)
 	engine, _ := database.ReplicaEngine(p.db.GetEngine())
-	status := h.buildFailoverStatus(ctx, p, engine, rows, nil, meshEnabled)
+	status := h.buildFailoverStatus(ctx, p, engine, rows, nil, meshEnabled, false)
 	return connect.NewResponse(&v1.CancelDatabaseFailoverResponse{Failover: status}), nil
 }
 

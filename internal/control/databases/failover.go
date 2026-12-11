@@ -1615,6 +1615,28 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			out.RebuildServerName = h.replicaServerName(ctx, out.RebuildServerId)
 			fence := h.fenceOutcome(ctx, retiredRow.spec)
 			out.CanRebuild = h.replicaOnline(out.RebuildServerId) && fence.State == "fenced"
+			// F3: if the standby exited recovery late after the automatic
+			// failover change itself failed (for example a later link-cutover
+			// step did not run), surface that explicitly on the failed_over
+			// status so the panel warns the operator and points to the change.
+			if storedState.LastChangeID != "" && h.db != nil {
+				var chState string
+				_ = h.db.View(ctx, func(tx *store.Tx) error {
+					if ch, err := tx.GetChange(ctx, storedState.LastChangeID); err == nil {
+						chState = ch.State
+					}
+					return nil
+				})
+				if chState == store.ChangeFailed || chState == store.ChangeDiscarded {
+					toName := cmp.Or(storedState.LastToName, out.PrimaryServerName, retiredRow.spec.GetServer())
+					fromName := cmp.Or(storedState.LastFromName, out.RebuildServerName, retiredRow.spec.GetPrimaryServer())
+					out.ReasonCode = "failover_change_incomplete"
+					out.ActiveChangeId = storedState.LastChangeID
+					out.BlockingChangeId = storedState.LastChangeID
+					out.Reason = fmt.Sprintf("%s is now primary, but the failover change did not finish so linked apps may still point at %s; open the change to inspect the remaining steps.", toName, fromName)
+				}
+			}
+			return out
 		}
 	}
 
