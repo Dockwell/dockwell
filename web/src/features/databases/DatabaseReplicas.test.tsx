@@ -18,6 +18,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { activateLocale } from "../../app/i18n";
 import { webPlanned } from "../../test/changes";
 import { type Api, onPhone, onScreen, quietWatch, renderWithApi } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
@@ -550,5 +551,39 @@ describe("automatic database failover controls (ADR 0137)", () => {
       await screen.findByText("db-1 was stopped and locally disarmed, so automatic failover is paused."),
     ).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Promote replica" }).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("translates failover_primary_removed in English and zh-CN without suggesting standby removal (E4, E7)", async () => {
+    try {
+      const first = renderReplicas({
+        failover: create(DatabaseFailoverStatusSchema, {
+          enabled: false,
+          state: "off",
+          reasonCode: "failover_primary_removed",
+          reason: "The primary's server was removed. Promote the replica to restore the database.",
+          standbyServerId: "srv_2",
+          standbyServerName: "db-2",
+        }),
+      });
+      expect(await screen.findByText("The primary's server was removed.")).toBeVisible();
+      expect(screen.queryByText(/remove the standby/i)).toBeNull();
+      first.unmount();
+
+      await activateLocale("zh-CN");
+      renderReplicas({
+        failover: create(DatabaseFailoverStatusSchema, {
+          enabled: false,
+          state: "off",
+          reasonCode: "failover_primary_removed",
+          reason: "The primary's server was removed. Promote the replica to restore the database.",
+          standbyServerId: "srv_2",
+          standbyServerName: "db-2",
+        }),
+      });
+      expect(await screen.findByText("主库所在服务器已被移除。")).toBeVisible();
+      expect(screen.queryByText(/The primary's server was removed/)).toBeNull();
+    } finally {
+      await activateLocale("en");
+    }
   });
 });

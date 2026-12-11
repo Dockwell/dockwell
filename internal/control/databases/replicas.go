@@ -493,7 +493,7 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 	var primaryErr error
 	asked := false
 	online := !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer())
-	locallyFenced := online && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer())
+	locallyFenced := online && p.GetAutomaticFailover() && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration())
 	keyValue := p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY
 	if online && !locallyFenced && !keyValue {
 		var calls errgroup.Group
@@ -630,7 +630,9 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		}
 	}
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: p.ref.Scope, Name: row.row.Name}
-	message := "Stop the standby and delete its volume when its agent is available"
+	isLastStandby := !slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() && r.row.ID != row.row.ID })
+	standbyName := h.replicaServerName(ctx, row.spec.GetServer())
+	message := "Stop the replica and delete its volume when its agent is available"
 	if !primaryRevoked {
 		switch {
 		case row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
@@ -640,7 +642,15 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		}
 	}
 	notes := []revision.Note{{Reason: "database_replica_remove", Ref: ref, Message: message}}
-	if !slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() && r.row.ID != row.row.ID }) {
+	if primaryRevoked && isLastStandby {
+		notes = append(notes, revision.Note{
+			Reason:  "database_replica_remove_last_copy",
+			Ref:     p.ref,
+			Names:   []string{standbyName, p.ref.Name},
+			Message: fmt.Sprintf("%s holds the only reachable copy of %s's data. Removing this replica deletes that data permanently. Applying this takes a person and their passkey.", standbyName, p.ref.Name),
+		})
+	}
+	if isLastStandby && !primaryRevoked {
 		if database.ReplicaSQL(row.spec.GetEngine()) {
 			notes = append(notes, revision.Note{Reason: "database_replica_settings", Ref: p.ref, Message: "The primary keeps binary logging, GTID settings and its private address. You can turn off replication settings from Replicas"})
 		} else if cacheReplicaEngine(row.spec.GetEngine()) {

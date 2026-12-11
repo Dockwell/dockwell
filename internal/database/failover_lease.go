@@ -56,6 +56,8 @@ type localDisarmMarker struct {
 // primary database container cannot start without an active write lease.
 var ErrFailoverLeaseRequired = errors.New("this primary database has automatic failover armed and no valid write lease. Wait for the agent to renew its lease or turn off automatic failover")
 
+var errLocallyDisarmed = errors.New("database failover lease was locally disarmed")
+
 // LeaseKernelGuard enforces the Layer 2 Linux kernel nftables expiring-set
 // backstop for armed primary databases (ADR 0137).
 type LeaseKernelGuard interface {
@@ -151,46 +153,49 @@ type FailoverLeaseManager struct {
 	RenewTimeout        time.Duration
 	SuperviseInterval   time.Duration
 	WitnessStatusEvery  time.Duration
+	MarkerPollInterval  time.Duration
 	UDPPort             uint16
 	Clock               func() time.Duration
 	BootID              func() string
 	SamplePrimaryWAL    func(ctx context.Context, rec *FailoverLeaseRecord) (primaryFlushLSN, replicaFlushLSN string, flushLagSec, flushLagBytes *int64, err error)
 
-	mu          sync.Mutex
-	diskMu      sync.Mutex
-	runCtx      context.Context
-	sealer      *seal.Key
-	startedAt   time.Duration
-	records     map[string]*FailoverLeaseRecord
-	state       map[string]*leaseRuntime
-	probed      bool
-	supported   bool
-	problem     string
-	streamMu    sync.Mutex
-	streamSend  func(*agentv1.ConnectRequest) error
-	waiters     map[string]controlLeaseWaiter
-	udpMu       sync.Mutex
-	udpConn     *net.UDPConn
-	udpBound    string
-	udpStop     context.CancelFunc
-	udpDone     chan struct{}
-	wakeRenew   chan struct{}
-	wakeWitness chan struct{}
-	wakeUDP     chan struct{}
+	mu            sync.Mutex
+	diskMu        sync.Mutex
+	runCtx        context.Context
+	sealer        *seal.Key
+	startedAt     time.Duration
+	records       map[string]*FailoverLeaseRecord
+	state         map[string]*leaseRuntime
+	localDisarmed map[string]localDisarmMarker
+	probed        bool
+	supported     bool
+	problem       string
+	streamMu      sync.Mutex
+	streamSend    func(*agentv1.ConnectRequest) error
+	waiters       map[string]controlLeaseWaiter
+	udpMu         sync.Mutex
+	udpConn       *net.UDPConn
+	udpBound      string
+	udpStop       context.CancelFunc
+	udpDone       chan struct{}
+	wakeRenew     chan struct{}
+	wakeWitness   chan struct{}
+	wakeUDP       chan struct{}
 }
 
 // NewFailoverLeaseManager constructs a manager backed by dir and loads any
 // persisted sealed lease, veto and generation records from disk.
 func NewFailoverLeaseManager(dir string, runtime *ReplicaRuntime) (*FailoverLeaseManager, error) {
 	m := &FailoverLeaseManager{
-		Dir:         dir,
-		Runtime:     runtime,
-		records:     make(map[string]*FailoverLeaseRecord),
-		state:       make(map[string]*leaseRuntime),
-		waiters:     make(map[string]controlLeaseWaiter),
-		wakeRenew:   make(chan struct{}, 1),
-		wakeWitness: make(chan struct{}, 1),
-		wakeUDP:     make(chan struct{}, 1),
+		Dir:           dir,
+		Runtime:       runtime,
+		records:       make(map[string]*FailoverLeaseRecord),
+		state:         make(map[string]*leaseRuntime),
+		localDisarmed: make(map[string]localDisarmMarker),
+		waiters:       make(map[string]controlLeaseWaiter),
+		wakeRenew:     make(chan struct{}, 1),
+		wakeWitness:   make(chan struct{}, 1),
+		wakeUDP:       make(chan struct{}, 1),
 	}
 	m.startedAt = m.now()
 	if dir != "" {
@@ -355,6 +360,13 @@ func (m *FailoverLeaseManager) udpPort() uint16 {
 	return fleet.DatabaseLeasePort
 }
 
+func (m *FailoverLeaseManager) markerPollInterval() time.Duration {
+	if m.MarkerPollInterval > 0 {
+		return m.MarkerPollInterval
+	}
+	return 250 * time.Millisecond
+}
+
 func (m *FailoverLeaseManager) initLocked() {
 	if m.records == nil {
 		m.records = make(map[string]*FailoverLeaseRecord)
@@ -362,8 +374,8 @@ func (m *FailoverLeaseManager) initLocked() {
 	if m.state == nil {
 		m.state = make(map[string]*leaseRuntime)
 	}
-	if m.waiters == nil {
-		m.waiters = make(map[string]controlLeaseWaiter)
+	if m.localDisarmed == nil {
+		m.localDisarmed = make(map[string]localDisarmMarker)
 	}
 	if m.startedAt == 0 {
 		m.startedAt = m.now()
@@ -390,22 +402,32 @@ func (m *FailoverLeaseManager) localDisarmPath(dbID string) string {
 }
 
 func (m *FailoverLeaseManager) writeLocalDisarmMarker(dbID string, gen uint64, locallyFenced bool) error {
-	if m.Dir == "" || dbID == "" {
+	if dbID == "" {
 		return nil
 	}
-	data, err := json.Marshal(localDisarmMarker{
+	marker := localDisarmMarker{
 		DatabaseID:    dbID,
 		Generation:    gen,
 		LocallyFenced: locallyFenced,
-	})
-	if err != nil {
-		return err
 	}
-	dir := filepath.Join(m.Dir, failoverLocalDisarmDir)
-	return writeFileSynced(dir, m.localDisarmPath(dbID), data)
+	if m.Dir != "" {
+		data, err := json.Marshal(marker)
+		if err != nil {
+			return err
+		}
+		dir := filepath.Join(m.Dir, failoverLocalDisarmDir)
+		if err := writeFileSynced(dir, m.localDisarmPath(dbID), data); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	m.initLocked()
+	m.localDisarmed[dbID] = marker
+	m.mu.Unlock()
+	return nil
 }
 
-func (m *FailoverLeaseManager) readLocalDisarmMarker(dbID string) (*localDisarmMarker, bool) {
+func (m *FailoverLeaseManager) readLocalDisarmMarkerOnDisk(dbID string) (*localDisarmMarker, bool) {
 	if m.Dir == "" || dbID == "" {
 		return nil, false
 	}
@@ -420,16 +442,14 @@ func (m *FailoverLeaseManager) readLocalDisarmMarker(dbID string) (*localDisarmM
 	return &marker, true
 }
 
-func (m *FailoverLeaseManager) hasLocalDisarmMarker(dbID string, gen uint64) bool {
-	marker, ok := m.readLocalDisarmMarker(dbID)
-	if !ok {
-		return false
-	}
-	return marker.Generation >= gen
-}
-
 func (m *FailoverLeaseManager) clearLocalDisarmMarker(dbID string) error {
-	if m.Dir == "" || dbID == "" {
+	if dbID == "" {
+		return nil
+	}
+	m.mu.Lock()
+	delete(m.localDisarmed, dbID)
+	m.mu.Unlock()
+	if m.Dir == "" {
 		return nil
 	}
 	dir := filepath.Join(m.Dir, failoverLocalDisarmDir)
@@ -442,16 +462,84 @@ func (m *FailoverLeaseManager) clearLocalDisarmMarker(dbID string) error {
 	return nil
 }
 
+// SyncLocalDisarmMarkers polls the local-disarm marker folder off the hot lock
+// and updates the in-memory marker table so renewal, self-fence, and UDP peer
+// hot paths stay strictly memory-only (ADR 0137 E8).
+func (m *FailoverLeaseManager) SyncLocalDisarmMarkers() {
+	if m == nil || m.Dir == "" {
+		return
+	}
+	dir := filepath.Join(m.Dir, failoverLocalDisarmDir)
+	entries, err := os.ReadDir(dir)
+	found := make(map[string]localDisarmMarker)
+	if err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, "db-") || !strings.HasSuffix(name, ".json") {
+				continue
+			}
+			raw, rerr := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // agent-owned marker directory and filename checked above.
+			if rerr != nil {
+				continue
+			}
+			var marker localDisarmMarker
+			if json.Unmarshal(raw, &marker) == nil && marker.DatabaseID != "" {
+				found[marker.DatabaseID] = marker
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	type unguardTarget struct {
+		addr string
+		port uint32
+	}
+	var toUnguard []unguardTarget
+
+	m.mu.Lock()
+	m.initLocked()
+	m.localDisarmed = found
+	for id, rec := range m.records {
+		wasPrimaryArmed := rec.Armed && rec.Role == "primary"
+		addr, port := rec.ContainerAddress, rec.ContainerPort
+		if m.applyLocalDisarmMarkerLocked(id) && wasPrimaryArmed && addr != "" && port > 0 {
+			toUnguard = append(toUnguard, unguardTarget{addr: addr, port: port})
+		}
+	}
+	m.mu.Unlock()
+
+	if m.Kernel != nil {
+		for _, t := range toUnguard {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = m.Kernel.Unguard(ctx, t.addr, t.port)
+			cancel()
+		}
+	}
+}
+
+func (m *FailoverLeaseManager) runLocalDisarmWatcher(ctx context.Context) {
+	tick := time.NewTicker(m.markerPollInterval())
+	defer tick.Stop()
+	for {
+		m.SyncLocalDisarmMarkers()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 // applyLocalDisarmMarkerLocked reconciles a running agent's in-memory record
-// against any durable local-disarm marker written by `dockwell agent
-// disarm-failover` in another process (ADR 0137 D2). It returns true when the
-// database is locally disarmed at or above its current generation.
+// against the in-memory local-disarm marker cache populated from disk by
+// Load and runLocalDisarmWatcher (ADR 0137 D2, E8). Never performs disk I/O.
 func (m *FailoverLeaseManager) applyLocalDisarmMarkerLocked(dbID string) bool {
 	rec := m.records[dbID]
 	if rec == nil {
 		return false
 	}
-	marker, ok := m.readLocalDisarmMarker(dbID)
+	marker, ok := m.localDisarmed[dbID]
 	if !ok {
 		return false
 	}
@@ -503,6 +591,7 @@ func (m *FailoverLeaseManager) ensureSealerLocked() (*seal.Key, error) {
 
 // Load reads every sealed lease, veto and generation record from Dir.
 func (m *FailoverLeaseManager) Load() error {
+	m.SyncLocalDisarmMarkers()
 	now := m.now()
 	curBootID := m.bootID()
 	m.mu.Lock()
@@ -612,8 +701,15 @@ func (m *FailoverLeaseManager) flushPreparedSave(p *preparedSave) error {
 	}
 	m.diskMu.Lock()
 	defer m.diskMu.Unlock()
-	if p.armed && m.hasLocalDisarmMarker(p.databaseID, p.generation) {
-		return nil
+	if p.armed {
+		if marker, ok := m.readLocalDisarmMarkerOnDisk(p.databaseID); ok && marker.Generation >= p.generation {
+			m.mu.Lock()
+			m.initLocked()
+			m.localDisarmed[p.databaseID] = *marker
+			m.applyLocalDisarmMarkerLocked(p.databaseID)
+			m.mu.Unlock()
+			return errLocallyDisarmed
+		}
 	}
 	if err := writeFileSynced(p.dir, p.recordPath, p.sealed); err != nil {
 		return err
@@ -778,9 +874,10 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 		}
 	}
 
+	m.SyncLocalDisarmMarkers()
 	m.mu.Lock()
 	m.initLocked()
-	if marker, ok := m.readLocalDisarmMarker(p.GetDatabaseId()); ok && gen <= marker.Generation {
+	if marker, ok := m.localDisarmed[p.GetDatabaseId()]; ok && gen <= marker.Generation {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("generation %d was locally disarmed on this server (generation %d). Review a new failover plan", gen, marker.Generation)
 	}
@@ -945,19 +1042,29 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 
 // DisarmLease disarms a database on this agent while preserving its
 // HighestGeneration and VetoedGeneration high-water marks (ADR 0137 M1).
+// Clearing LocallyFenced and any local-disarm marker once the control plane
+// disarms failover prevents stale fence flags from outliving the failover
+// (ADR 0137 E2, E3, P1); Layer 3 container and volume markers continue to
+// block any already-fenced container or volume.
 func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 	p := call.GetReplica()
 	dbID := p.GetDatabaseId()
 	if dbID == "" {
 		return nil, errors.New("disarming a failover lease requires a database ID")
 	}
+	m.SyncLocalDisarmMarkers()
 	m.mu.Lock()
 	m.initLocked()
+	m.applyLocalDisarmMarkerLocked(dbID)
 	rec := m.records[dbID]
 	var wasPrimary bool
+	var clearMarker bool
 	var cid, addr, savedPolicy string
 	var savedRetries int
 	var port uint32
+	if marker, ok := m.localDisarmed[dbID]; ok && (call.GetGeneration() == 0 || call.GetGeneration() >= marker.Generation) {
+		clearMarker = true
+	}
 	if rec != nil {
 		wasPrimary = rec.Role == "primary" && !rec.LocallyFenced
 		cid, addr, port = rec.ContainerID, rec.ContainerAddress, rec.ContainerPort
@@ -969,6 +1076,10 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 		rec.Role = ""
 		rec.LeaseKey = nil
 		rec.LeaseExpired = false
+		if call.GetGeneration() == 0 || call.GetGeneration() >= rec.HighestGeneration || clearMarker {
+			rec.LocallyFenced = false
+			clearMarker = true
+		}
 		rec.BootID = ""
 		rec.PersistedDeadlineNs = 0
 		rec.SavedRestartPolicy = ""
@@ -982,6 +1093,9 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 		}
 		prep, err := m.prepareSaveLocked(rec)
 		m.mu.Unlock()
+		if err == nil && clearMarker {
+			err = m.clearLocalDisarmMarker(dbID)
+		}
 		if err == nil {
 			err = m.flushPreparedSave(prep)
 		}
@@ -990,6 +1104,11 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 		}
 	} else {
 		m.mu.Unlock()
+		if clearMarker {
+			if err := m.clearLocalDisarmMarker(dbID); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if wasPrimary {
@@ -1019,6 +1138,42 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 	}
 	m.signal(m.wakeUDP)
 	return &agentv1.PostgresReplicaResult{AgentUptimeMs: m.uptimeMs()}, nil
+}
+
+// ClearLocallyFenced clears a disarmed database record's LocallyFenced flag
+// and local-disarm marker once permanent Layer 3 fence markers are recorded
+// (OPERATION_FENCE) or the server is rebuilt as a fresh replica (OPERATION_PREPARE),
+// while preserving HighestGeneration and VetoedGeneration (ADR 0137 E2, E3, P1).
+func (m *FailoverLeaseManager) ClearLocallyFenced(dbID string) error {
+	if m == nil || dbID == "" {
+		return nil
+	}
+	m.SyncLocalDisarmMarkers()
+	m.mu.Lock()
+	m.initLocked()
+	rec := m.records[dbID]
+	if rec == nil || rec.Armed {
+		m.mu.Unlock()
+		return nil
+	}
+	changed := rec.LocallyFenced
+	rec.LocallyFenced = false
+	var prep *preparedSave
+	var err error
+	if changed {
+		prep, err = m.prepareSaveLocked(rec)
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := m.clearLocalDisarmMarker(dbID); err != nil {
+		return err
+	}
+	if prep != nil {
+		return m.flushPreparedSave(prep)
+	}
+	return nil
 }
 
 // LocalDisarmResult summarizes one local failover lease released by
@@ -1450,6 +1605,7 @@ func (m *FailoverLeaseManager) ReapplyKernelGuards(ctx context.Context) error {
 	if m == nil || m.Kernel == nil {
 		return nil
 	}
+	m.SyncLocalDisarmMarkers()
 	now := m.now()
 	type entry struct {
 		addr string
@@ -1492,14 +1648,20 @@ func (m *FailoverLeaseManager) CheckStart(_ context.Context, c *docker.Container
 	defer m.mu.Unlock()
 	for id, rec := range m.records {
 		m.applyLocalDisarmMarkerLocked(id)
+		if !rec.Armed || rec.Role != "primary" {
+			// A disarmed record that was locally fenced only blocks the specific
+			// fenced container ID or primary volume, never a newly created
+			// container/volume sharing the same service labels (ADR 0137 E2).
+			if rec.LocallyFenced && containerMatchesExactLease(c, rec) {
+				return errPrimaryFenced
+			}
+			continue
+		}
 		if !containerMatchesLease(c, rec) {
 			continue
 		}
 		if rec.LocallyFenced {
 			return errPrimaryFenced
-		}
-		if !rec.Armed || rec.Role != "primary" {
-			continue
 		}
 		rt := m.state[rec.DatabaseID]
 		if rec.LeaseExpired || rt == nil || rt.leaseDeadline <= now {
@@ -1509,13 +1671,8 @@ func (m *FailoverLeaseManager) CheckStart(_ context.Context, c *docker.Container
 	return nil
 }
 
-func containerMatchesLease(c *docker.Container, rec *FailoverLeaseRecord) bool {
+func containerMatchesExactLease(c *docker.Container, rec *FailoverLeaseRecord) bool {
 	if rec.ContainerID != "" && c.ID == rec.ContainerID {
-		return true
-	}
-	if rec.Scope != "" && rec.Service != "" &&
-		c.Config.Labels[docker.LabelProject] == docker.Project(rec.Scope) &&
-		c.Config.Labels[docker.LabelService] == rec.Service {
 		return true
 	}
 	if rec.PrimaryVolume != "" {
@@ -1524,6 +1681,18 @@ func containerMatchesLease(c *docker.Container, rec *FailoverLeaseRecord) bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+func containerMatchesLease(c *docker.Container, rec *FailoverLeaseRecord) bool {
+	if containerMatchesExactLease(c, rec) {
+		return true
+	}
+	if rec.Scope != "" && rec.Service != "" &&
+		c.Config.Labels[docker.LabelProject] == docker.Project(rec.Scope) &&
+		c.Config.Labels[docker.LabelService] == rec.Service {
+		return true
 	}
 	return false
 }
@@ -1612,7 +1781,7 @@ func (m *FailoverLeaseManager) Run(ctx context.Context) {
 
 	m.reinstallGuardsOnStart(ctx)
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
 		m.runPrimaryLoop(ctx)
@@ -1628,6 +1797,10 @@ func (m *FailoverLeaseManager) Run(ctx context.Context) {
 	go func() {
 		defer wg.Done()
 		m.SuperviseDocker(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		m.runLocalDisarmWatcher(ctx)
 	}()
 	wg.Wait()
 	m.closeUDP()
@@ -1797,14 +1970,8 @@ func (m *FailoverLeaseManager) dispatchPrimaries(ctx context.Context, wg *sync.W
 
 // renewPrimary sends a pre-send-anchored renewal concurrently to the control
 // plane (over mTLS stream) and to the standby (over WireGuard UDP 51827).
-// It never calls Docker or performs disk I/O before sending (ADR 0137 H5).
+// It never calls Docker or performs disk I/O before sending (ADR 0137 H5, E8).
 func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLeaseRecord) {
-	if m.hasLocalDisarmMarker(rec.DatabaseID, rec.Generation) {
-		m.mu.Lock()
-		m.applyLocalDisarmMarkerLocked(rec.DatabaseID)
-		m.mu.Unlock()
-		return
-	}
 	tReqSent := m.now()
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -1812,6 +1979,15 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	}
 
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(rec.DatabaseID) {
+		m.mu.Unlock()
+		return
+	}
+	curCheck := m.records[rec.DatabaseID]
+	if curCheck == nil || !curCheck.Armed || curCheck.Role != "primary" || curCheck.Generation != rec.Generation || curCheck.LocallyFenced {
+		m.mu.Unlock()
+		return
+	}
 	rt := m.runtimeLocked(rec.DatabaseID)
 	remainingMs := max(int64(0), (rt.leaseDeadline - tReqSent).Milliseconds())
 	peerRecent := rt.lastPeerRenew > 0 && tReqSent-rt.lastPeerRenew <= m.leaseDuration()/2
@@ -1935,9 +2111,6 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	}
 	m.mu.Unlock()
 
-	if m.hasLocalDisarmMarker(rec.DatabaseID, rec.Generation) {
-		return
-	}
 	if m.Kernel != nil && addr != "" && port > 0 {
 		remaining := max(time.Second, newDeadline-m.now())
 		if err := m.Kernel.Refresh(ctx, addr, port, remaining); err != nil {
@@ -1946,7 +2119,14 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	}
 	// Persist updated deadline (and cleared LeaseExpired) AFTER refreshing the
 	// kernel and without holding m.mu so slow disk never delays other renewals.
-	_ = m.flushPreparedSave(prep)
+	// If a local-disarm marker appeared on disk during this in-flight renewal,
+	// immediately remove any kernel guard we just refreshed and skip restart.
+	if err := m.flushPreparedSave(prep); errors.Is(err, errLocallyDisarmed) {
+		if m.Kernel != nil && addr != "" && port > 0 {
+			_ = m.Kernel.Unguard(ctx, addr, port)
+		}
+		return
+	}
 	if recovered {
 		m.ensurePrimaryRunning(ctx, rec.DatabaseID)
 	}

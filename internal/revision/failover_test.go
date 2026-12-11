@@ -193,8 +193,21 @@ func TestCheckRemovePrimaryDeletesStandby(t *testing.T) {
 				if err != nil {
 					t.Fatalf("RemoveServer(%s) failed: %v", tc.name, err)
 				}
-				if !hasNote(rem, "database_failover_disarmed", "standby replica and its data") {
-					t.Fatalf("expected plan note stating standby replica and data stay untouched, got %+v", rem.Notes)
+				if !hasNote(rem, "database_failover_disarmed", "replica and data on srv_B stay untouched") {
+					t.Fatalf("expected plan note stating replica and data stay untouched, got %+v", rem.Notes)
+				}
+				if hasNote(rem, "database_failover_disarmed", "or remove") {
+					t.Fatalf("E4: removal note must not suggest removing the replica: %+v", rem.Notes)
+				}
+				if tc.req.Apps == AppsMove {
+					if !hasNote(rem, "database_failover_disarmed", "instead of starting empty on srv_C") {
+						t.Fatalf("E5: move removal note should explain database stays unplaced instead of starting empty on srv_C, got %+v", rem.Notes)
+					}
+					for _, sp := range rem.Servers {
+						if sp.Server == "srv_C" && len(sp.Steps) > 0 {
+							t.Fatalf("E5: move removal must not start empty primary on srv_C, got steps %+v", sp.Steps)
+						}
+					}
 				}
 				var foundStandby bool
 				for _, r := range rem.Resources {

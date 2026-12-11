@@ -946,6 +946,9 @@ install_dockwell() {
 	if [ -z "$started" ]; then
 		say "$service is installed, with GOMEMLIMIT=$MEMORY_LIMIT."
 		say "$init isn't running here, as in a container, so Dockwell isn't started. It starts at the next boot; to start it now without $init, run: $BIN run"
+		if [ -n "${disarmed_failover_dbs:-}" ]; then
+			say "$disarmed_failover_dbs stays stopped on this server (data volume kept). If the control server can reach its replica, it promotes the replica within a minute or two."
+		fi
 		return 0
 	fi
 	say "$service is running, with GOMEMLIMIT=$MEMORY_LIMIT."
@@ -955,6 +958,9 @@ install_dockwell() {
 		control_summary "$(panel_url)"
 	else
 		say "Dockwell v$version is running on this server as an agent of ${current_role#agent }. It appears on the servers page of your panel."
+	fi
+	if [ -n "${disarmed_failover_dbs:-}" ]; then
+		say "$disarmed_failover_dbs stays stopped on this server (data volume kept). If the control server can reach its replica, it promotes the replica within a minute or two."
 	fi
 }
 

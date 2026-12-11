@@ -820,4 +820,42 @@ func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
 			t.Fatalf("uninstall --disarm-failover output missing %q:\n%s", want, gotUninstall)
 		}
 	}
+
+	// E9: downgrade --disarm-failover ends by saying the stopped database stays stopped.
+	downgradeData := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dgBinDir := t.TempDir()
+	dgBin := filepath.Join(dgBinDir, "dockwell")
+	if err := os.WriteFile(dgBin, []byte("#!/bin/sh\nif [ \"$1\" = agent ] && [ \"$2\" = disarm-failover ]; then rm -f \""+filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries")+"\"; fi\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dgCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		BIN=$2; DATA=$3; UNIT=$4/unit; INITD=$4/initd; MEMORY_LIMIT=512MiB
+		os_name=Linux; arch=amd64; family=debian; build=agent; installed_build=agent
+		installed_version=0.9.0; version=0.8.0; downgrade=1; disarm_failover=1; booted=; init=systemd; ticket=; latest=; releases=https://example.com
+		check_listen() { :; }
+		read_installed() { :; }
+		pick_build() { :; }
+		resolve() { :; }
+		verify() { cp "$BIN" "$tmp/dockwell"; }
+		join() { :; }
+		receive() { :; }
+		write_service() { :; }
+		start() { started=; }
+		has_control_plane() { return 1; }
+		install_dockwell
+	`, "sh", steps, dgBin, downgradeData, dgBinDir)
+	dgOut, dgErr := dgCmd.CombinedOutput()
+	if dgErr != nil {
+		t.Fatalf("downgrade --disarm-failover failed: err=%v out:\n%s", dgErr, dgOut)
+	}
+	gotDowngrade := string(dgOut)
+	for _, want := range []string{"orders-db stays stopped on this server", "promotes the replica within a minute or two"} {
+		if !strings.Contains(gotDowngrade, want) {
+			t.Fatalf("E9: downgrade --disarm-failover output missing %q:\n%s", want, gotDowngrade)
+		}
+	}
 }

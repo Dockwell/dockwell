@@ -172,6 +172,8 @@ export function DatabaseFailoverRow({
       return t`Promote ${standbyName} automatically if ${primaryName} goes offline.`;
     }
     switch (failover.reasonCode) {
+      case "failover_primary_removed":
+        return t`The primary's server was removed.`;
       case "failover_needs_three_servers":
         return t`Needs 3 servers: control server, primary and standby on separate servers.`;
       case "failover_needs_standby":

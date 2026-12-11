@@ -122,6 +122,15 @@ func (p *Plan) HasDatabaseFailoverArm() bool {
 	return false
 }
 
+// HasLastCopyReplicaRemoval reports whether apply deletes the last reachable
+// replica of a database whose primary server was removed, requiring a
+// fingerprint-bound passkey (ADR 0137 E4).
+func (p *Plan) HasLastCopyReplicaRemoval() bool {
+	return slices.ContainsFunc(p.Notes, func(n Note) bool {
+		return n.Reason == "database_replica_remove_last_copy"
+	})
+}
+
 func armsDatabaseFailover(was, next *spec.DatabaseFailover) bool {
 	if !next.GetEnabled() {
 		return false

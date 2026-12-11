@@ -397,6 +397,9 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 			return err
 		}
 	}
+	if r.Leases != nil {
+		_ = r.Leases.ClearLocallyFenced(p.GetDatabaseId())
+	}
 	return nil
 }
 

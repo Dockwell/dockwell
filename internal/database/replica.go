@@ -238,6 +238,9 @@ func (r *ReplicaRuntime) prepare(ctx context.Context, scope string, p *spec.Post
 		}
 	}
 	address, err := r.Address(ctx, scope, c)
+	if err == nil && r.Leases != nil {
+		_ = r.Leases.ClearLocallyFenced(p.GetDatabaseId())
+	}
 	return &agentv1.PostgresReplicaResult{Address: address, Container: c.ID}, err
 }
 

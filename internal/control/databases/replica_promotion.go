@@ -50,7 +50,7 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 		oldID, oldName = db.servers[0].ID, db.servers[0].Name
 	}
 	online := !primaryRevoked && h.replicaOnline(oldID)
-	locallyFenced := online && h.primaryLocallyFenced(db.db.GetId(), oldID)
+	locallyFenced := online && r.spec.GetAutomaticFailover() && h.primaryLocallyFenced(db.db.GetId(), oldID, r.spec.GetFailoverGeneration())
 	primaryUnavailable := !online || locallyFenced
 	state, err := h.replicaCall(ctx, r.spec.GetServer(), db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, r.spec, "")
 	if state.GetState() == "target_fenced" {
@@ -389,7 +389,8 @@ func (h *Handler) peerPath(ctx context.Context) func(from, to string) bool {
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {
-	primaryAvailable := !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer()) && !h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer())
+	locallyFenced := p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration()-1)
+	primaryAvailable := !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer()) && !locallyFenced
 	if p.GetPrimaryAway() == primaryAvailable {
 		return fault.New(revision.ErrPlanChanged, "the old primary's connection changed. Review a new plan so Dockwell can account for its writes")
 	}
@@ -405,7 +406,8 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 	} else if !p.GetStaleConfirm() && h.staleStandby(read) {
 		return fault.New(revision.ErrPlanChanged, "the standby's last replay is now more than five minutes old or unknown. Review a new plan to confirm the risk")
 	}
-	primaryAvailable = !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer()) && !h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer())
+	locallyFenced = p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration()-1)
+	primaryAvailable = !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer()) && !locallyFenced
 	if p.GetPrimaryAway() == primaryAvailable {
 		return fault.New(revision.ErrPlanChanged, "the old primary reconnected or went away during the checks. Review a new plan before promoting")
 	}

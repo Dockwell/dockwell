@@ -92,7 +92,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 	if r.Server != "" && r.Server == control {
 		return nil, fault.New(ErrInvalid, "the control plane runs on this server, so it can't be removed. Move the control plane to another server first")
 	}
-	var name string
+	var name, moveToName string
 	var edits []Edit
 	var replicaNotes, linkNotes []Note
 	var meshNote *Note
@@ -113,6 +113,7 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 			if err != nil {
 				return err
 			}
+			moveToName = cmp.Or(to.Name, r.MoveTo)
 		}
 		placed, err := tx.ListPlaced(ctx, r.Server)
 		if err != nil {
@@ -176,10 +177,14 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 				nextSvc.DatabaseFailover.Enabled = false
 				ed.Spec = nextSvc
 				ed.SetsDatabaseFailover = true
+				// E5: never start an empty primary on MoveTo while an armed
+				// replica holds the database's data. Keep the database unplaced
+				// in every removal mode (including move) so it stays visible on
+				// the panel and waits for Promote replica on the replica server.
+				if apps == AppsMove {
+					ed.Servers = slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return s == r.Server })
+				}
 				if len(ed.Servers) == 0 {
-					// Keep the database in desired state without placement in leave, stop,
-					// and compromised modes so it stays visible on the panel and its
-					// standby can be promoted or removed afterwards (ADR 0137 D1).
 					ed.keepUnplaced = true
 				}
 				edits = append(edits, ed)
@@ -207,9 +212,17 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 					}
 					standbyNames = append(standbyNames, standbyName)
 				}
-				noteMsg := fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data stay untouched so you can promote or remove it afterwards.", ref.Name, name)
-				if len(standbyNames) > 0 {
-					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data on %s stay untouched so you can promote or remove it afterwards.", ref.Name, name, human.List(standbyNames))
+				standbyList := human.List(standbyNames)
+				var noteMsg string
+				switch {
+				case apps == AppsMove && len(standbyNames) > 0:
+					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. %s stays unplaced instead of starting empty on %s, while its replica and data on %s stay untouched. Review Promote replica on %s afterwards to restore the database.", ref.Name, name, ref.Name, moveToName, standbyList, standbyList)
+				case apps == AppsMove:
+					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. %s stays unplaced instead of starting empty on %s, while its replica and data stay untouched. Review Promote replica afterwards to restore the database.", ref.Name, name, ref.Name, moveToName)
+				case len(standbyNames) > 0:
+					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. %s stays unplaced while its replica and data on %s stay untouched. Review Promote replica on %s afterwards to restore the database.", ref.Name, name, ref.Name, standbyList, standbyList)
+				default:
+					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. %s stays unplaced while its replica and data stay untouched. Review Promote replica afterwards to restore the database.", ref.Name, name, ref.Name)
 				}
 				replicaNotes = append(replicaNotes, Note{
 					Reason:  "database_failover_disarmed",
@@ -218,8 +231,11 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 				})
 				continue
 			}
-			if apps != AppsMove && keepUnplacedForArmedFailover(it, armedFailoverReplicas, armedFailoverVolumes) {
+			if keepUnplacedForArmedFailover(it, armedFailoverReplicas, armedFailoverVolumes) {
 				ed := removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised)
+				if apps == AppsMove {
+					ed.Servers = slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return s == r.Server })
+				}
 				if len(ed.Servers) == 0 {
 					ed.Spec = it.current
 					ed.keepUnplaced = true

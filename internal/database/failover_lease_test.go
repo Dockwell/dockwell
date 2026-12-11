@@ -1595,6 +1595,18 @@ func TestCheck2DisarmLocalBesideRunningAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// Start the background local-disarm marker watcher (as Run() does in
+		// production) so the running agent picks up CLI DisarmLocal without
+		// performing disk I/O on the renewal/self-fence hot paths (D2, E8).
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		watchDone := make(chan struct{})
+		agentMgr.MarkerPollInterval = 10 * time.Millisecond
+		go func() {
+			defer close(watchDone)
+			agentMgr.runLocalDisarmWatcher(watchCtx)
+		}()
+		t.Cleanup(func() { stopWatch(); <-watchDone })
+
 		// Separate CLI process manager pointing at the same lease directory runs DisarmLocal.
 		cliMgr, err := NewFailoverLeaseManager(dir, rt)
 		if err != nil {
@@ -1603,6 +1615,13 @@ func TestCheck2DisarmLocalBesideRunningAgent(t *testing.T) {
 		cliMgr.Kernel = kernel
 		if _, err := cliMgr.DisarmLocal(ctx, "", true); err != nil {
 			t.Fatalf("CLI DisarmLocal failed: %v", err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for agentMgr.HasArmedPrimary() {
+			if time.Now().After(deadline) {
+				t.Fatal("running agent marker watcher did not observe local disarm within 2 s")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 
 		// Advance clock and step the running agent across renewals and a firewall reapply.
@@ -1747,6 +1766,16 @@ func TestCheck2DisarmLocalBesideRunningAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// Start the background local-disarm marker watcher as Run() does.
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		watchDone := make(chan struct{})
+		standbyMgr.MarkerPollInterval = 10 * time.Millisecond
+		go func() {
+			defer close(watchDone)
+			standbyMgr.runLocalDisarmWatcher(watchCtx)
+		}()
+		t.Cleanup(func() { stopWatch(); <-watchDone })
+
 		// Separate CLI manager disarms the standby locally.
 		cliMgr, err := NewFailoverLeaseManager(dir, nil)
 		if err != nil {
@@ -1754,6 +1783,17 @@ func TestCheck2DisarmLocalBesideRunningAgent(t *testing.T) {
 		}
 		if _, err := cliMgr.DisarmLocal(ctx, "", false); err != nil {
 			t.Fatalf("standby DisarmLocal failed: %v", err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			snap, ok := standbyMgr.RecordSnapshot("svc_orders")
+			if ok && !snap.Armed {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("standby marker watcher did not observe local disarm within 2 s")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 
 		// Running standby manager must NOT grant a UDP renewal for generation 2.
@@ -1772,4 +1812,150 @@ func TestCheck2DisarmLocalBesideRunningAgent(t *testing.T) {
 			t.Fatal("running standby agent granted UDP renewal after local disarm")
 		}
 	})
+}
+
+// TestCheck3CheckStartIgnoresDisarmedFencedRecord verifies E2: a disarmed
+// locally-fenced record for an old database never blocks starting a new
+// container with a new container ID and volume that happens to share the same
+// project and service labels, while still blocking the exact fenced container
+// or volume.
+func TestCheck3CheckStartIgnoresDisarmedFencedRecord(t *testing.T) {
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.mu.Lock()
+	mgr.records["svc_old_orders"] = &FailoverLeaseRecord{
+		DatabaseID: "svc_old_orders", Scope: "env_1", Service: "orders-db",
+		ContainerID: "old-container", PrimaryVolume: "old-volume",
+		Armed: false, Role: "", LocallyFenced: true, LeaseExpired: true, HighestGeneration: 3,
+	}
+	mgr.records["svc_users"] = &FailoverLeaseRecord{
+		DatabaseID: "svc_users", Scope: "env_1", Service: "users-db",
+		ContainerID: "users-container", Armed: true, Role: "primary", HighestGeneration: 1, Generation: 1,
+	}
+	mgr.mu.Unlock()
+	if !mgr.HasArmedPrimary() {
+		t.Fatal("want another armed primary on this server")
+	}
+
+	// Brand-new container + volume with the same service labels MUST be allowed.
+	fresh := &docker.Container{ID: "new-container"}
+	fresh.Config.Labels = map[string]string{docker.LabelProject: docker.Project("env_1"), docker.LabelService: "orders-db"}
+	fresh.Mounts = []docker.MountPoint{{Type: "volume", Name: "new-volume", RW: true}}
+	if err := mgr.CheckStart(t.Context(), fresh); err != nil {
+		t.Fatalf("new orders-db container refused by a disarmed record: %v", err)
+	}
+
+	// The exact old fenced container or old fenced volume MUST still be blocked.
+	oldByID := &docker.Container{ID: "old-container"}
+	if err := mgr.CheckStart(t.Context(), oldByID); !errors.Is(err, errPrimaryFenced) {
+		t.Fatalf("old fenced container CheckStart = %v, want errPrimaryFenced", err)
+	}
+	oldByVol := &docker.Container{ID: "another-id"}
+	oldByVol.Mounts = []docker.MountPoint{{Type: "volume", Name: "old-volume", RW: true}}
+	if err := mgr.CheckStart(t.Context(), oldByVol); !errors.Is(err, errPrimaryFenced) {
+		t.Fatalf("container mounting old fenced volume CheckStart = %v, want errPrimaryFenced", err)
+	}
+}
+
+// TestCheck3DisarmAndClearLocallyFencedLifecycle verifies E2/E3/P1:
+// DisarmLease and ClearLocallyFenced clear LocallyFenced and the local-disarm
+// marker while preserving HighestGeneration so Hello stops reporting a stale
+// LocallyFenced flag after failover is turned off or rebuilt.
+func TestCheck3DisarmAndClearLocallyFencedLifecycle(t *testing.T) {
+	ctx := t.Context()
+	env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	dir := t.TempDir()
+	mgr, err := NewFailoverLeaseManager(dir, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+		PrimaryVolume: vol, Port: 5432,
+	}
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 2, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.DisarmLocal(ctx, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if states := mgr.HelloStates(); len(states) != 1 || !states[0].GetLocallyFenced() {
+		t.Fatalf("expected LocallyFenced=true right after DisarmLocal, got %+v", states)
+	}
+
+	// Turning failover off via DisarmLease clears LocallyFenced and removes the
+	// local-disarm marker while preserving HighestGeneration=2.
+	if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
+		Generation: 2,
+	}); err != nil {
+		t.Fatalf("DisarmLease failed: %v", err)
+	}
+	if states := mgr.HelloStates(); len(states) != 1 || states[0].GetLocallyFenced() || states[0].GetHighestGeneration() != 2 {
+		t.Fatalf("HelloStates after DisarmLease = %+v, want LocallyFenced=false HighestGeneration=2", states)
+	}
+	if _, err := os.Stat(mgr.localDisarmPath("svc_orders")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local-disarm marker should be removed on DisarmLease, err=%v", err)
+	}
+	reloaded, err := NewFailoverLeaseManager(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states := reloaded.HelloStates(); len(states) != 1 || states[0].GetLocallyFenced() {
+		t.Fatalf("reloaded HelloStates after DisarmLease = %+v, want LocallyFenced=false", states)
+	}
+
+	// ClearLocallyFenced (invoked by OPERATION_FENCE / OPERATION_PREPARE) also
+	// clears a disarmed LocallyFenced flag while preserving HighestGeneration.
+	mgr.mu.Lock()
+	mgr.records["svc_orders"].LocallyFenced = true
+	mgr.mu.Unlock()
+	if err := mgr.ClearLocallyFenced("svc_orders"); err != nil {
+		t.Fatalf("ClearLocallyFenced failed: %v", err)
+	}
+	if states := mgr.HelloStates(); len(states) != 1 || states[0].GetLocallyFenced() || states[0].GetHighestGeneration() != 2 {
+		t.Fatalf("HelloStates after ClearLocallyFenced = %+v, want LocallyFenced=false HighestGeneration=2", states)
+	}
+}
+
+// TestCheck3HotPathsUseMemoryOnlyMarkers verifies E8: hot paths
+// (HasArmedPrimary, dispatchPrimaries, fireSelfFenceTimer, handlePeerRequest)
+// read the in-memory marker cache rather than reading the disk.
+func TestCheck3HotPathsUseMemoryOnlyMarkers(t *testing.T) {
+	dir := t.TempDir()
+	key := testLeaseKey(t)
+	mgr, err := NewFailoverLeaseManager(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.mu.Lock()
+	mgr.records["svc_orders"] = &FailoverLeaseRecord{
+		DatabaseID: "svc_orders", Service: "orders-db", Role: "standby",
+		Generation: 2, HighestGeneration: 2, Armed: true, LeaseKey: key, PeerMeshIP: "127.0.0.1",
+	}
+	mgr.localDisarmed["svc_orders"] = localDisarmMarker{DatabaseID: "svc_orders", Generation: 2}
+	mgr.mu.Unlock()
+
+	// Even with Dir cleared so any disk read would be impossible, the in-memory
+	// marker stops handlePeerRequest from granting a renewal.
+	mgr.Dir = ""
+	var nonce [16]byte
+	raw, err := encodeLeasePacket(leasePacket{
+		Kind: leaseKindRequest, DBHash: hashDatabaseID("svc_orders"), Generation: 2, Nonce: nonce,
+	}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt, _ := decodeLeasePacketHeader(raw)
+	if _, granted := mgr.handlePeerRequest(raw, pkt, netip.MustParseAddr("127.0.0.1")); granted {
+		t.Fatal("in-memory marker should block handlePeerRequest without touching disk")
+	}
+	if mgr.HasArmedPrimary() {
+		t.Fatal("expected HasArmedPrimary=false")
+	}
 }

@@ -19192,6 +19192,9 @@ msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在
 msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
 msgstr "主库已在本地停止并解除租约，自动故障转移已暂停。"
 
+msgid "The primary's server was removed."
+msgstr "主库所在服务器已被移除。"
+
 msgid "Turn on automatic failover"
 msgstr "开启自动故障转移"
 

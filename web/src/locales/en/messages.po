@@ -19197,6 +19197,9 @@ msgstr "The primary and standby tunnel runs through the control server. Give the
 msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
 msgstr "The primary was stopped and locally disarmed, so automatic failover is paused."
 
+msgid "The primary's server was removed."
+msgstr "The primary's server was removed."
+
 msgid "Turn on automatic failover"
 msgstr "Turn on automatic failover"
 

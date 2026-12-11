@@ -255,3 +255,93 @@ func TestApplyRefusesAPITokenAndDemandsPasskeyToArmDatabaseFailover(t *testing.T
 		t.Fatalf("ApplyChange without passkey proof = %v, want %s", err, authapi.ReasonNeedsStepUp)
 	}
 }
+
+// TestLastCopyReplicaRemovalRequiresPasskey verifies E4: removing the last
+// reachable replica of a database whose primary server was removed requires a
+// browser session, plan fingerprint, and passkey step-up proof.
+func TestLastCopyReplicaRemovalRequiresPasskey(t *testing.T) {
+	h, e, fl, db := engineWith(t, store.SQLite, 1)
+	fl["srv_1"].agent = stubServiceAgent{}
+	ctx := t.Context()
+
+	key, err := seal.LoadOrCreate(filepath.Join(t.TempDir(), "key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSvc, err := auth.New(auth.Config{DB: db, Key: key, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.auth = authSvc
+
+	var envID string
+	if err := db.View(ctx, func(tx *store.Tx) error {
+		envs, err := tx.ListKind(ctx, "environment")
+		if err != nil {
+			return err
+		}
+		if len(envs) > 0 {
+			envID = envs[0].ID
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := e.Propose(ctx, revision.Proposal{
+		Summary: "Remove the PostgreSQL replica on db-2",
+		Actor:   "user:usr_admin",
+		Edits: []revision.Edit{{
+			Ref: resource.Ref{Kind: service.Kind, Scope: envID, Name: "db"},
+			Spec: &resourcev1.Service{
+				Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}},
+			},
+			Servers: []string{"srv_1"},
+		}},
+		Notes: []revision.Note{{
+			Reason:  "database_replica_remove_last_copy",
+			Ref:     resource.Ref{Kind: service.Kind, Scope: envID, Name: "db"},
+			Message: "db-2 holds the only reachable copy of db's data. Removing this replica deletes that data permanently. Applying this takes a person and their passkey.",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Propose last-copy plan: %v", err)
+	}
+	if !plan.HasLastCopyReplicaRemoval() {
+		t.Fatal("expected HasLastCopyReplicaRemoval on plan")
+	}
+
+	admin := store.User{ID: "usr_admin", Role: store.RoleOwner}
+
+	tokenCtx := authapi.As(ctx, auth.Client{}, auth.Principal{
+		User:  admin,
+		Token: &store.APIToken{ID: "tok_1", UserID: admin.ID},
+	})
+	_, err = h.ApplyChange(tokenCtx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+		Id:          plan.Change,
+		Fingerprint: plan.Fingerprint,
+	}))
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) || cerr.Code() != connect.CodePermissionDenied || cerr.Meta().Get(authapi.ReasonKey) != authapi.ReasonNeedsSession {
+		t.Fatalf("ApplyChange with API token = %v, want PermissionDenied/%s", err, authapi.ReasonNeedsSession)
+	}
+
+	sessionCtx := authapi.As(ctx, auth.Client{}, auth.Principal{
+		User:    admin,
+		Session: store.Session{ID: "ses_1", UserID: admin.ID},
+	})
+	_, err = h.ApplyChange(sessionCtx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+		Id: plan.Change,
+	}))
+	if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != "needs_confirmation" {
+		t.Fatalf("ApplyChange without fingerprint = %v, want needs_confirmation", err)
+	}
+
+	_, err = h.ApplyChange(sessionCtx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+		Id:          plan.Change,
+		Fingerprint: plan.Fingerprint,
+	}))
+	if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != authapi.ReasonNeedsStepUp {
+		t.Fatalf("ApplyChange without passkey proof = %v, want %s", err, authapi.ReasonNeedsStepUp)
+	}
+}

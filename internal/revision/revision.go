@@ -2818,7 +2818,11 @@ func (e *Engine) placeOn(ctx context.Context, tx *store.Tx, it item, want []stri
 		if len(kept) > 0 {
 			return kept, nil
 		}
-		removed = fmt.Sprintf("%s ran on %s, which %s removed from the fleet, and ", it.ref.Name, strings.Join(it.gone, ", "), wasOrWere(len(it.gone)))
+		if len(it.gone) > 0 {
+			removed = fmt.Sprintf("%s ran on %s, which %s removed from the fleet, and ", it.ref.Name, strings.Join(it.gone, ", "), wasOrWere(len(it.gone)))
+		} else {
+			removed = it.ref.Name + " has no server in the fleet, and "
+		}
 	}
 	active, err := tx.ListServers(ctx)
 	if err != nil {

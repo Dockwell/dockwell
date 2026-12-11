@@ -1006,17 +1006,26 @@ func (h *Handler) checkFailoverGenerationAgreement(dbID, primaryID, standbyID st
 	var maxGen uint64
 	mismatch := false
 	blockingServerID := ""
+	repGen := replica.GetFailoverGeneration()
 	noteServer := func(srvID string, gen uint64, fenced bool) {
 		if gen > maxGen {
 			maxGen = gen
-			if replica == nil || gen > replica.GetFailoverGeneration() {
+			if replica == nil || gen > repGen {
 				blockingServerID = srvID
 			}
 		}
 		if srvID == primaryID && fenced {
-			mismatch = true
-			if blockingServerID == "" {
-				blockingServerID = srvID
+			// A locally-fenced primary blocks only when the fence is from a
+			// newer generation than desired state (M1 restore mismatch) or
+			// when automatic failover is currently armed at or below that
+			// generation (D2 local disarm). A stale LocallyFenced flag from
+			// an older generation after disarm/rebuild/failback is ignored
+			// (ADR 0137 E3, P1).
+			if gen > repGen || (replica != nil && replica.GetAutomaticFailover() && gen >= repGen) {
+				mismatch = true
+				if blockingServerID == "" {
+					blockingServerID = srvID
+				}
 			}
 		}
 	}
@@ -1071,6 +1080,7 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 			_ = h.failoverLeaseCall(context.WithoutCancel(ctx), next.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, next, "", next.GetFailoverGeneration(), nil, "")
 			return "", fmt.Errorf("arm primary failover lease: %w", err)
 		}
+		h.clearCachedAgentLocallyFenced(next.GetDatabaseId(), next.GetPrimaryServer())
 		h.wakeFailoverMesh()
 		return "Armed automatic failover write lease on standby and primary", nil
 	}
@@ -1097,6 +1107,7 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 		if err := h.failoverLeaseCall(ctx, was.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
 			return "", fmt.Errorf("disarm primary failover lease: %w", err)
 		}
+		h.clearCachedAgentLocallyFenced(was.GetDatabaseId(), was.GetPrimaryServer())
 		if h.replicaOnline(was.GetServer()) {
 			if err := h.failoverLeaseCall(ctx, was.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
 				return "", fmt.Errorf("disarm standby failover lease: %w", err)
@@ -1140,14 +1151,33 @@ func (h *Handler) primaryServerRevoked(ctx context.Context, serverID string) boo
 	return revoked
 }
 
-func (h *Handler) primaryLocallyFenced(dbID, primaryID string) bool {
-	if dbID == "" || primaryID == "" {
+func (h *Handler) clearCachedAgentLocallyFenced(dbID, serverID string) {
+	if h.failover == nil || dbID == "" || serverID == "" {
+		return
+	}
+	h.failover.mu.Lock()
+	if st := h.failover.dbs[dbID]; st != nil {
+		if ag := st.agentStates[serverID]; ag != nil {
+			ag.LocallyFenced = false
+		}
+	}
+	h.failover.mu.Unlock()
+}
+
+// primaryLocallyFenced reports whether primaryID reported LocallyFenced=true
+// for dbID at a generation >= minGen. A stale flag from an older generation
+// after disarm, rebuild, or failback returns false (ADR 0137 E3, P1).
+func (h *Handler) primaryLocallyFenced(dbID, primaryID string, minGen uint64) bool {
+	if dbID == "" || primaryID == "" || minGen == 0 {
 		return false
+	}
+	matches := func(ag *agentv1.DatabaseFailoverAgentState) bool {
+		return ag != nil && ag.GetLocallyFenced() && ag.GetHighestGeneration() >= minGen
 	}
 	if h.failover != nil {
 		h.failover.mu.Lock()
 		if st := h.failover.dbs[dbID]; st != nil {
-			if ag := st.agentStates[primaryID]; ag != nil && ag.GetLocallyFenced() {
+			if matches(st.agentStates[primaryID]) {
 				h.failover.mu.Unlock()
 				return true
 			}
@@ -1157,7 +1187,7 @@ func (h *Handler) primaryLocallyFenced(dbID, primaryID string) bool {
 	if h.agents != nil {
 		if sess, ok := h.agents.Session(primaryID); ok {
 			for _, ag := range sess.DatabaseFailoverStates() {
-				if ag.GetDatabaseId() == dbID && ag.GetLocallyFenced() {
+				if ag.GetDatabaseId() == dbID && matches(ag) {
 					return true
 				}
 			}
@@ -1349,7 +1379,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	if !policy.GetEnabled() {
 		if len(p.servers) == 0 || (len(activeStandbys) == 1 && h.primaryServerRevoked(ctx, activeStandbys[0].spec.GetPrimaryServer())) {
 			out.ReasonCode = "failover_primary_removed"
-			out.Reason = "The primary's server was removed. Promote the standby to restore the database, or remove the standby."
+			out.Reason = "The primary's server was removed. Promote the replica to restore the database."
 			return out
 		}
 		if !meshEnabled {
@@ -1402,11 +1432,11 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			}
 			genBehind := activeStandbys[0].spec.GetAutomaticFailover() &&
 				(storedState.Generation > activeStandbys[0].spec.GetFailoverGeneration() || maxGen > activeStandbys[0].spec.GetFailoverGeneration())
-			if !genBehind && h.primaryLocallyFenced(p.db.GetId(), out.PrimaryServerId) {
+			if !genBehind && activeStandbys[0].spec.GetAutomaticFailover() && h.primaryLocallyFenced(p.db.GetId(), out.PrimaryServerId, activeStandbys[0].spec.GetFailoverGeneration()) {
 				out.ReasonCode = "failover_primary_locally_fenced"
 				out.BlockingServerId = out.PrimaryServerId
 				out.BlockingServerName = out.PrimaryServerName
-				out.Reason = out.PrimaryServerName + " was stopped and locally disarmed, so automatic failover is paused. Promote the standby or turn automatic failover off."
+				out.Reason = out.PrimaryServerName + " was stopped and locally disarmed. Promote the replica to restore writes."
 				return out
 			}
 			out.ReasonCode = "failover_restore_mismatch"
@@ -1457,11 +1487,11 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		}
 		genBehind := standbyRow.spec.GetAutomaticFailover() &&
 			(storedState.Generation > standbyRow.spec.GetFailoverGeneration() || maxGen > standbyRow.spec.GetFailoverGeneration())
-		if !genBehind && h.primaryLocallyFenced(p.db.GetId(), out.PrimaryServerId) {
+		if !genBehind && standbyRow.spec.GetAutomaticFailover() && h.primaryLocallyFenced(p.db.GetId(), out.PrimaryServerId, standbyRow.spec.GetFailoverGeneration()) {
 			out.ReasonCode = "failover_primary_locally_fenced"
 			out.BlockingServerId = out.PrimaryServerId
 			out.BlockingServerName = out.PrimaryServerName
-			out.Reason = out.PrimaryServerName + " was stopped and locally disarmed, so automatic failover is paused. Promote the standby or turn automatic failover off."
+			out.Reason = out.PrimaryServerName + " was stopped and locally disarmed. Promote the replica to restore writes."
 			return out
 		}
 		out.ReasonCode = "failover_restore_mismatch"

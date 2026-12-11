@@ -182,7 +182,14 @@ export function needsPasskey(plan: Plan | undefined): boolean {
       plan.armsDatabaseFailover === true ||
       // An Open whose owner isn't made: who reaches it first takes it, or anyone signs
       // in with a password everyone knows (ADR 0105).
-      plan.notes.some((n) => ["opens_to_everyone", "known_password", "postgres_replica_promote"].includes(n.reason)))
+      plan.notes.some((n) =>
+        [
+          "opens_to_everyone",
+          "known_password",
+          "postgres_replica_promote",
+          "database_replica_remove_last_copy",
+        ].includes(n.reason),
+      ))
   );
 }
 
