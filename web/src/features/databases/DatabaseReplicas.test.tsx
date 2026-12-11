@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
-import type { HandlerContext } from "@connectrpc/connect";
+import { Code, ConnectError, type HandlerContext } from "@connectrpc/connect";
 import {
   Connection,
   DatabaseEngine,
@@ -994,7 +994,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     renderWithApi(<RouterProvider router={router} />, {});
 
     expect(await screen.findByText("Failed over to db-2, change incomplete")).toBeVisible();
-    expect(screen.getByText("db-2 is primary, but some failover steps did not finish.")).toBeVisible();
+    expect(screen.getByText("Linked apps may still point at db-1.")).toBeVisible();
     expect(screen.getByText("Failed over to db-2, but the failover change did not finish.")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_incomplete");
     expect(await screen.findAllByRole("button", { name: "Rebuild db-1 as replica" })).toHaveLength(1);
@@ -1146,7 +1146,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     await user.click(within(sheet).getByRole("radio", { name: "Synchronous" }));
     expect(
       within(sheet).getByText(
-        "No committed writes are lost, but every write waits on the replica and stalls if the replica goes down.",
+        "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.",
       ),
     ).toBeVisible();
     await user.click(within(sheet).getByRole("button", { name: /Failover timing/ }));
@@ -1225,7 +1225,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
       databases: { configureDatabaseFailover },
     });
     expect(await screen.findByText("Writes on db-1 are waiting on db-2")).toBeVisible();
-    expect(screen.getByText("Writes on db-1 are waiting because db-2 disconnected.")).toBeVisible();
+    expect(screen.getByText("db-2 disconnected")).toBeVisible();
     const resumeButtons = await screen.findAllByRole("button", { name: "Resume writes without standby" });
     expect(resumeButtons).toHaveLength(1);
     await user.click(resumeButtons[0] as HTMLElement);
@@ -1268,7 +1268,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     renderWithApi(<RouterProvider router={foRouter} />, { databases: { rebuildDatabaseReplica } });
     expect(
       await screen.findByText(
-        "Zero committed writes were lost, and automatic failover is turned off until you rebuild a replica.",
+        "Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby.",
       ),
     ).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Rebuild db-1 as replica" }));
@@ -1284,6 +1284,66 @@ describe("automatic database failover controls (ADR 0137)", () => {
         mode: DatabaseFailoverMode.SYNC,
       }),
       expect.anything(),
+    );
+  });
+
+  it("shows sync agent update copy when sync is paused on an outdated agent or refused in sheet (S7, S10)", async () => {
+    const user = userEvent.setup();
+    const pausedView = renderReplicas({
+      failover: create(DatabaseFailoverStatusSchema, {
+        enabled: true,
+        state: "paused",
+        mode: DatabaseFailoverMode.SYNC,
+        reasonCode: "failover_agent_outdated",
+        blockingServerId: "srv_1",
+        blockingServerName: "db-1",
+        primaryServerId: "srv_1",
+        primaryServerName: "db-1",
+        standbyServerId: "srv_2",
+        standbyServerName: "db-2",
+      }),
+    });
+    expect(await screen.findByText("db-1's agent needs an update for synchronous failover.")).toBeVisible();
+    pausedView.unmount();
+
+    const configureDatabaseFailover = vi.fn(() => {
+      throw new ConnectError(
+        "db-1's agent needs an update before synchronous failover can be turned on",
+        Code.FailedPrecondition,
+        {
+          "Dockwell-Error": "failover_agent_outdated",
+          "Dockwell-Server-Id": "srv_1",
+          "Dockwell-Server-Name": "db-1",
+        },
+      );
+    });
+    renderReplicas(
+      {
+        failover: create(DatabaseFailoverStatusSchema, {
+          enabled: false,
+          state: "off",
+          canEnable: true,
+          mode: DatabaseFailoverMode.ASYNC,
+          waitSeconds: 45,
+          maxLagSeconds: 30,
+          primaryServerId: "srv_1",
+          primaryServerName: "db-1",
+          standbyServerId: "srv_2",
+          standbyServerName: "db-2",
+        }),
+      },
+      { databases: { configureDatabaseFailover } },
+    );
+    await user.click(await screen.findByRole("button", { name: "Turn on automatic failover" }));
+    const sheet = await screen.findByRole("dialog", { name: "Turn on automatic failover" });
+    await user.click(within(sheet).getByRole("radio", { name: "Synchronous" }));
+    await user.click(within(sheet).getByRole("button", { name: "Review plan" }));
+    expect(
+      await screen.findByText("db-1's agent needs an update before synchronous failover can be turned on"),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_1&action=upgrade",
     );
   });
 });

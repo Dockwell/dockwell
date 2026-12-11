@@ -176,7 +176,7 @@ func (f *replicaFixture) save(t *testing.T, kind, environment, name, resourceID 
 		if err := tx.CreateChange(ctx, store.Change{ID: change, Summary: "Replica fixture", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: f.now()}); err != nil {
 			return err
 		}
-		if kind == "service" || kind == string(pgreplica.Kind) || kind == string(variable.SecretKind) {
+		if kind == "service" || kind == "volume" || kind == string(pgreplica.Kind) || kind == string(variable.SecretKind) {
 			number := 1
 			if old, err := tx.GetResourceByID(ctx, resourceID); err == nil {
 				number = old.Revision + 1

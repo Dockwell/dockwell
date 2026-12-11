@@ -97,11 +97,16 @@ type FailoverLeaseRecord struct {
 }
 
 type primaryWALSample struct {
-	primaryFlushLSN string
-	replicaFlushLSN string
-	flushLagSeconds *int64
-	flushLagBytes   *int64
-	sampledAt       time.Duration
+	primaryFlushLSN      string
+	replicaFlushLSN      string
+	flushLagSeconds      *int64
+	flushLagBytes        *int64
+	syncState            string
+	replicaState         string
+	liveSyncStandbyNames string
+	syncWaiters          int32
+	syncSampled          bool
+	sampledAt            time.Duration
 }
 
 type leaseRuntime struct {
@@ -117,6 +122,8 @@ type leaseRuntime struct {
 	missedControlRenews    int
 	warnedOldControl       bool
 	walSample              primaryWALSample
+	syncConfirmedSince     time.Duration
+	clearingSync           bool
 	restartBackoff         time.Duration
 	nextRestartAttempt     time.Duration
 	runningObservedFrom    time.Duration
@@ -827,13 +834,18 @@ func (m *FailoverLeaseManager) HelloStates() []*agentv1.DatabaseFailoverAgentSta
 	for _, id := range ids {
 		m.applyLocalDisarmMarkerLocked(id)
 		rec := m.records[id]
+		var liveSync string
+		if rt := m.state[id]; rt != nil {
+			liveSync = rt.walSample.liveSyncStandbyNames
+		}
 		out = append(out, &agentv1.DatabaseFailoverAgentState{
-			DatabaseId:        rec.DatabaseID,
-			HighestGeneration: rec.HighestGeneration,
-			VetoedGeneration:  rec.VetoedGeneration,
-			LocallyFenced:     rec.LocallyFenced,
-			LeaseArmed:        rec.Armed,
-			Role:              rec.Role,
+			DatabaseId:           rec.DatabaseID,
+			HighestGeneration:    rec.HighestGeneration,
+			VetoedGeneration:     rec.VetoedGeneration,
+			LocallyFenced:        rec.LocallyFenced,
+			LeaseArmed:           rec.Armed,
+			Role:                 rec.Role,
+			LiveSyncStandbyNames: liveSync,
 		})
 	}
 	return out
@@ -933,6 +945,20 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 		if err != nil {
 			return nil, fmt.Errorf("set primary container restart policy for failover lease: %w", err)
 		}
+		// S4: when arming a PostgreSQL primary in asynchronous mode, clear any
+		// leftover Dockwell synchronous_standby_names setting on PostgreSQL so
+		// live state matches desired non-synchronous state.
+		if !p.GetSynchronous() && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && c.State.Running {
+			sctx, scancel := context.WithTimeout(ctx, failoverDockerTimeout)
+			serr := m.Runtime.resetDockwellSyncStandby(sctx, c.ID, p.GetFirstUser(), p.GetSlot())
+			scancel()
+			if serr != nil {
+				rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), failoverDockerTimeout)
+				_ = m.Runtime.Client.UpdateRestartPolicy(rctx, c.ID, docker.RestartPolicy{Name: savedPolicy, MaximumRetryCount: savedRetries})
+				rcancel()
+				return nil, fmt.Errorf("clear leftover primary synchronous replication: %w", serr)
+			}
+		}
 		// Layer 2: install kernel nftables guard and initial active 30 s lease.
 		if m.Kernel != nil && addr != "" && port > 0 {
 			if err := m.Kernel.Guard(ctx, addr, port, m.leaseDuration()); err != nil {
@@ -996,6 +1022,8 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 		rt.cachedContainerRunning = true
 		rt.missedControlRenews = 0
 		rt.warnedOldControl = false
+		rt.walSample = primaryWALSample{}
+		rt.syncConfirmedSince = 0
 		rt.restartBackoff = 0
 		rt.nextRestartAttempt = 0
 		m.rearmSelfFenceTimerLocked(p.GetDatabaseId())
@@ -1033,6 +1061,10 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 // disarms failover prevents stale fence flags from outliving the failover
 // (ADR 0137 E2, E3, P1); Layer 3 container and volume markers continue to
 // block any already-fenced container or volume.
+//
+// For a live PostgreSQL primary, any Dockwell synchronous_standby_names setting
+// is cleared BEFORE marking the record disarmed so a transient psql failure
+// returns an error and causes a queued disarm job to retry (ADR 0137 Slice 2).
 func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 	p := call.GetReplica()
 	dbID := p.GetDatabaseId()
@@ -1045,10 +1077,83 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 	m.applyLocalDisarmMarkerLocked(dbID)
 	rec := m.records[dbID]
 	var wasPrimary bool
-	var clearMarker bool
-	var cid, addr, savedPolicy string
+	var isStandby bool
+	var cid, addr, savedPolicy, slot, firstUser, scope, service string
 	var savedRetries int
 	var port uint32
+	engine := p.GetEngine()
+	if rec != nil {
+		isStandby = rec.Role == "standby"
+		wasPrimary = rec.Role == "primary" && !rec.LocallyFenced
+		cid, addr, port = rec.ContainerID, rec.ContainerAddress, rec.ContainerPort
+		savedPolicy, savedRetries = rec.SavedRestartPolicy, rec.SavedRestartRetries
+		slot = rec.Slot
+		firstUser = rec.FirstUser
+		scope = rec.Scope
+		service = rec.Service
+		if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+			engine = rec.Engine
+		}
+	}
+	m.mu.Unlock()
+	if slot == "" {
+		slot = p.GetSlot()
+	}
+	if firstUser == "" {
+		firstUser = p.GetFirstUser()
+	}
+	if firstUser == "" {
+		firstUser = "postgres"
+	}
+	if scope == "" {
+		scope = call.GetScope()
+	}
+	if service == "" {
+		service = p.GetService()
+	}
+
+	// S4: compare live synchronous_standby_names with what Dockwell set and
+	// clear it BEFORE persisting Armed=false, regardless of desired flags, so a
+	// failed reset retries cleanly on queued disarms and clears leftover settings
+	// after a control-plane restore.
+	var resolvedPrimaryCID string
+	if !isStandby && engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && m.Runtime != nil && m.Runtime.Client != nil {
+		dctx, dcancel := context.WithTimeout(ctx, failoverDockerTimeout)
+		targetID := cid
+		var container *docker.Container
+		if targetID != "" {
+			if c, err := m.Runtime.Client.InspectContainer(dctx, targetID); err == nil {
+				container = c
+			} else if !docker.IsNotFound(err) {
+				dcancel()
+				return nil, fmt.Errorf("inspect primary container before disarming synchronous replication: %w", err)
+			}
+		}
+		if container == nil && service != "" && scope != "" {
+			if c, err := m.Runtime.Client.ServiceContainer(dctx, docker.Project(scope), service); err == nil {
+				container = c
+			} else if !docker.IsNotFound(err) {
+				dcancel()
+				return nil, fmt.Errorf("locate primary container before disarming synchronous replication: %w", err)
+			}
+		}
+		if container != nil {
+			resolvedPrimaryCID = container.ID
+			if container.State.Running {
+				if err := m.Runtime.resetDockwellSyncStandby(dctx, container.ID, firstUser, slot); err != nil {
+					dcancel()
+					return nil, fmt.Errorf("clear primary synchronous replication during disarm: %w", err)
+				}
+			}
+		}
+		dcancel()
+	}
+
+	m.mu.Lock()
+	m.initLocked()
+	m.applyLocalDisarmMarkerLocked(dbID)
+	rec = m.records[dbID]
+	var clearMarker bool
 	if marker, ok := m.localDisarmed[dbID]; ok && (call.GetGeneration() == 0 || call.GetGeneration() >= marker.Generation) {
 		clearMarker = true
 	}
@@ -1077,6 +1182,8 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 			rt.selfFencing = false
 			rt.missedControlRenews = 0
 			rt.warnedOldControl = false
+			rt.walSample = primaryWALSample{}
+			rt.syncConfirmedSince = 0
 		}
 		prep, err := m.prepareSaveLocked(rec)
 		m.mu.Unlock()
@@ -1104,23 +1211,17 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 		}
 		if m.Runtime != nil && m.Runtime.Client != nil {
 			dctx, dcancel := context.WithTimeout(ctx, failoverDockerTimeout)
-			targetID := cid
-			if targetID == "" && p.GetService() != "" && call.GetScope() != "" {
-				if c, err := m.Runtime.Client.ServiceContainer(dctx, docker.Project(call.GetScope()), p.GetService()); err == nil {
+			targetID := resolvedPrimaryCID
+			if targetID == "" {
+				targetID = cid
+			}
+			if targetID == "" && service != "" && scope != "" {
+				if c, err := m.Runtime.Client.ServiceContainer(dctx, docker.Project(scope), service); err == nil {
 					targetID = c.ID
 				}
 			}
 			var uerr error
 			if targetID != "" {
-				if p.GetSynchronous() && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-					if c, err := m.Runtime.Client.InspectContainer(dctx, targetID); err == nil && c.State.Running {
-						user := p.GetFirstUser()
-						if user == "" {
-							user = "postgres"
-						}
-						_ = m.Runtime.resetSyncReplication(dctx, targetID, user)
-					}
-				}
 				if savedPolicy == "" {
 					savedPolicy = "unless-stopped"
 				}
@@ -1989,6 +2090,10 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	peerRecent := rt.lastPeerRenew > 0 && tReqSent-rt.lastPeerRenew <= m.leaseDuration()/2
 	containerRunning := rt.cachedContainerRunning
 	wal := rt.walSample
+	syncConfirmedForMs := int64(-1)
+	if rt.syncConfirmedSince > 0 && tReqSent >= rt.syncConfirmedSince {
+		syncConfirmedForMs = (tReqSent - rt.syncConfirmedSince).Milliseconds()
+	}
 	m.mu.Unlock()
 
 	walAgeMs := int64(-1)
@@ -2009,7 +2114,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		reply, sent := m.renewControl(ctx, rec, nonce[:], remainingMs, peerRecent, containerRunning, wal, walAgeMs)
+		reply, sent := m.renewControl(ctx, rec, nonce[:], remainingMs, peerRecent, containerRunning, wal, walAgeMs, syncConfirmedForMs)
 		if reply == nil {
 			if sent {
 				m.noteMissedControlRenew(ctx, rec.DatabaseID, rec.Service)
@@ -2017,6 +2122,9 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 			return
 		}
 		m.clearMissedControlRenew(rec.DatabaseID)
+		if reply.GetClearSynchronous() {
+			m.scheduleClearLiveSyncStandby(ctx, rec.DatabaseID)
+		}
 		results <- outcome{
 			source:     "control",
 			granted:    reply.GetGranted(),
@@ -2155,7 +2263,7 @@ func (m *FailoverLeaseManager) clearMissedControlRenew(dbID string) {
 	m.mu.Unlock()
 }
 
-func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLeaseRecord, nonce []byte, remainingMs int64, peerRecent, running bool, wal primaryWALSample, walAgeMs int64) (*agentv1.DatabaseLeaseReply, bool) {
+func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLeaseRecord, nonce []byte, remainingMs int64, peerRecent, running bool, wal primaryWALSample, walAgeMs, syncConfirmedForMs int64) (*agentv1.DatabaseLeaseReply, bool) {
 	m.streamMu.Lock()
 	send := m.streamSend
 	if send == nil {
@@ -2174,17 +2282,23 @@ func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLe
 	}()
 
 	req := &agentv1.DatabaseLeaseRenew{
-		DatabaseId:          rec.DatabaseID,
-		Generation:          rec.Generation,
-		Nonce:               nonce,
-		LeaseRemainingMs:    remainingMs,
-		PeerRenewedRecently: peerRecent,
-		ContainerRunning:    running,
-		PrimaryFlushLsn:     wal.primaryFlushLSN,
-		ReplicaFlushLsn:     wal.replicaFlushLSN,
-		FlushLagSeconds:     wal.flushLagSeconds,
-		FlushLagBytes:       wal.flushLagBytes,
-		WalSampleAgeMs:      walAgeMs,
+		DatabaseId:           rec.DatabaseID,
+		Generation:           rec.Generation,
+		Nonce:                nonce,
+		LeaseRemainingMs:     remainingMs,
+		PeerRenewedRecently:  peerRecent,
+		ContainerRunning:     running,
+		PrimaryFlushLsn:      wal.primaryFlushLSN,
+		ReplicaFlushLsn:      wal.replicaFlushLSN,
+		FlushLagSeconds:      wal.flushLagSeconds,
+		FlushLagBytes:        wal.flushLagBytes,
+		WalSampleAgeMs:       walAgeMs,
+		SyncState:            wal.syncState,
+		ReplicaState:         wal.replicaState,
+		LiveSyncStandbyNames: wal.liveSyncStandbyNames,
+		SyncWaiters:          wal.syncWaiters,
+		SyncConfirmedForMs:   syncConfirmedForMs,
+		SyncSampled:          wal.syncSampled,
 	}
 	err := send(&agentv1.ConnectRequest{
 		Message: &agentv1.ConnectRequest_DatabaseLeaseRenew{
@@ -2891,8 +3005,119 @@ func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID st
 	}
 }
 
-// refreshPrimaryWAL samples the primary's flushed WAL position and standby slot
-// flush lag every witnessStatusEvery off the renewal hot path (ADR 0137 H2).
+// InvalidateWALSample clears the cached primary WAL and synchronous replication
+// sample so the next supervisor/renewal cycle reads fresh PostgreSQL state.
+func (m *FailoverLeaseManager) InvalidateWALSample(dbID string) {
+	if m == nil || dbID == "" {
+		return
+	}
+	m.mu.Lock()
+	if rt := m.state[dbID]; rt != nil {
+		rt.walSample.sampledAt = 0
+		rt.syncConfirmedSince = 0
+	}
+	m.mu.Unlock()
+	m.signal(m.wakeRenew)
+}
+
+// scheduleClearLiveSyncStandby clears a leftover Dockwell synchronous_standby_names
+// setting asynchronously off the renewal hot path when the control plane reports
+// desired state is not synchronous (ADR 0137 Slice 2, S4).
+func (m *FailoverLeaseManager) scheduleClearLiveSyncStandby(ctx context.Context, dbID string) {
+	if m == nil || m.Runtime == nil || dbID == "" {
+		return
+	}
+	m.mu.Lock()
+	rec := m.records[dbID]
+	rt := m.state[dbID]
+	if rec == nil || rt == nil || rec.Role != "primary" || rec.LocallyFenced || rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || rt.clearingSync {
+		m.mu.Unlock()
+		return
+	}
+	rt.clearingSync = true
+	cp := *rec
+	runCtx := m.runCtx
+	m.mu.Unlock()
+	if runCtx == nil {
+		runCtx = ctx
+	}
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			if curRT := m.state[dbID]; curRT != nil {
+				curRT.clearingSync = false
+			}
+			m.mu.Unlock()
+		}()
+		cctx, cancel := context.WithTimeout(runCtx, failoverDockerTimeout)
+		defer cancel()
+		cid := cp.ContainerID
+		if cid == "" && m.Runtime.Client != nil {
+			if c, err := m.Runtime.Client.ServiceContainer(cctx, docker.Project(cp.Scope), cp.Service); err == nil && c.State.Running {
+				cid = c.ID
+			}
+		}
+		if cid == "" {
+			return
+		}
+		if err := m.Runtime.resetDockwellSyncStandby(cctx, cid, cp.FirstUser, cp.Slot); err != nil {
+			if m.Logger != nil {
+				m.Logger.WarnContext(cctx, "can't clear leftover primary synchronous replication setting", "database", cp.Service, "error", err)
+			}
+			return
+		}
+		m.InvalidateWALSample(dbID)
+		m.refreshPrimaryWAL(cctx, dbID)
+	}()
+}
+
+// SamplePrimaryWALNow forces a fresh primary WAL and synchronous replication
+// sample for dbID and returns the resulting DatabaseLeaseRenew payload.
+func (m *FailoverLeaseManager) SamplePrimaryWALNow(ctx context.Context, dbID string) (*agentv1.DatabaseLeaseRenew, error) {
+	m.mu.Lock()
+	if rt := m.state[dbID]; rt != nil {
+		rt.walSample.sampledAt = 0
+	}
+	m.mu.Unlock()
+	m.refreshPrimaryWAL(ctx, dbID)
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec := m.records[dbID]
+	rt := m.state[dbID]
+	if rec == nil || rt == nil {
+		return nil, errors.New("no primary failover lease record for database")
+	}
+	wal := rt.walSample
+	walAgeMs := int64(-1)
+	if wal.sampledAt > 0 && now >= wal.sampledAt {
+		walAgeMs = (now - wal.sampledAt).Milliseconds()
+	}
+	syncConfirmedForMs := int64(-1)
+	if rt.syncConfirmedSince > 0 && now >= rt.syncConfirmedSince {
+		syncConfirmedForMs = (now - rt.syncConfirmedSince).Milliseconds()
+	}
+	return &agentv1.DatabaseLeaseRenew{
+		DatabaseId:           rec.DatabaseID,
+		Generation:           rec.Generation,
+		ContainerRunning:     true,
+		PrimaryFlushLsn:      wal.primaryFlushLSN,
+		ReplicaFlushLsn:      wal.replicaFlushLSN,
+		FlushLagSeconds:      wal.flushLagSeconds,
+		FlushLagBytes:        wal.flushLagBytes,
+		WalSampleAgeMs:       walAgeMs,
+		SyncState:            wal.syncState,
+		ReplicaState:         wal.replicaState,
+		LiveSyncStandbyNames: wal.liveSyncStandbyNames,
+		SyncWaiters:          wal.syncWaiters,
+		SyncConfirmedForMs:   syncConfirmedForMs,
+		SyncSampled:          wal.syncSampled,
+	}, nil
+}
+
+// refreshPrimaryWAL samples the primary's flushed WAL position, standby slot
+// flush lag, and live synchronous replication status every witnessStatusEvery
+// off the renewal hot path (ADR 0137 H2, Slice 2).
 func (m *FailoverLeaseManager) refreshPrimaryWAL(ctx context.Context, dbID string) {
 	now := m.now()
 	m.mu.Lock()
@@ -2915,29 +3140,33 @@ func (m *FailoverLeaseManager) refreshPrimaryWAL(ctx context.Context, dbID strin
 
 	wctx, cancel := context.WithTimeout(ctx, failoverStatusTimeout)
 	defer cancel()
-	var pLSN, rLSN string
-	var lagSec, lagBytes *int64
+	var sample primaryWALSample
 	var err error
 	switch {
 	case m.SamplePrimaryWAL != nil:
-		pLSN, rLSN, lagSec, lagBytes, err = m.SamplePrimaryWAL(wctx, &cp)
+		sample.primaryFlushLSN, sample.replicaFlushLSN, sample.flushLagSeconds, sample.flushLagBytes, err = m.SamplePrimaryWAL(wctx, &cp)
 	case m.Runtime != nil:
-		pLSN, rLSN, lagSec, lagBytes, err = m.Runtime.primaryFailoverWAL(wctx, cp.Scope, &cp)
+		sample, err = m.Runtime.primaryFailoverWAL(wctx, cp.Scope, &cp)
 	default:
 		return
 	}
-	if err != nil || pLSN == "" {
+	if err != nil || sample.primaryFlushLSN == "" {
 		return
 	}
 	sampledAt := m.now()
+	sample.sampledAt = sampledAt
 	m.mu.Lock()
 	if curRT := m.state[dbID]; curRT != nil {
-		curRT.walSample = primaryWALSample{
-			primaryFlushLSN: pLSN,
-			replicaFlushLSN: rLSN,
-			flushLagSeconds: lagSec,
-			flushLagBytes:   lagBytes,
-			sampledAt:       sampledAt,
+		curRT.walSample = sample
+		if sample.syncSampled &&
+			sample.syncState == "sync" &&
+			sample.replicaState == "streaming" &&
+			syncStandbyMatchesSlot(sample.liveSyncStandbyNames, cp.Slot) {
+			if curRT.syncConfirmedSince == 0 {
+				curRT.syncConfirmedSince = sampledAt
+			}
+		} else {
+			curRT.syncConfirmedSince = 0
 		}
 	}
 	m.mu.Unlock()

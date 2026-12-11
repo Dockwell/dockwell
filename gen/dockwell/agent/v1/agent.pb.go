@@ -27593,8 +27593,14 @@ type PostgresReplicaResult struct {
 	LastGrantAgeMs int64 `protobuf:"varint,691,opt,name=last_grant_age_ms,json=lastGrantAgeMs,proto3" json:"last_grant_age_ms,omitempty"`
 	// Monotonic milliseconds since this agent process started.
 	AgentUptimeMs int64 `protobuf:"varint,692,opt,name=agent_uptime_ms,json=agentUptimeMs,proto3" json:"agent_uptime_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Non-default synchronous_commit overrides read from pg_db_role_setting when
+	// synchronous mode is inspected on the primary (ADR 0137 Slice 2).
+	SyncCommitOverrides []string `protobuf:"bytes,693,rep,name=sync_commit_overrides,json=syncCommitOverrides,proto3" json:"sync_commit_overrides,omitempty"`
+	// Primary's flushed WAL position (pg_current_wal_flush_lsn()) read right after
+	// enabling synchronous replication so the coordinator can verify catch-up.
+	PrimaryFlushLsn string `protobuf:"bytes,694,opt,name=primary_flush_lsn,json=primaryFlushLsn,proto3" json:"primary_flush_lsn,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PostgresReplicaResult) Reset() {
@@ -27830,6 +27836,20 @@ func (x *PostgresReplicaResult) GetAgentUptimeMs() int64 {
 	return 0
 }
 
+func (x *PostgresReplicaResult) GetSyncCommitOverrides() []string {
+	if x != nil {
+		return x.SyncCommitOverrides
+	}
+	return nil
+}
+
+func (x *PostgresReplicaResult) GetPrimaryFlushLsn() string {
+	if x != nil {
+		return x.PrimaryFlushLsn
+	}
+	return ""
+}
+
 // DatabaseFailoverAgentState summarizes persisted failover lease, veto and
 // fence generations held on disk by an agent for one database (ADR 0137 M1).
 type DatabaseFailoverAgentState struct {
@@ -27840,8 +27860,10 @@ type DatabaseFailoverAgentState struct {
 	LocallyFenced     bool                   `protobuf:"varint,4,opt,name=locally_fenced,json=locallyFenced,proto3" json:"locally_fenced,omitempty"`
 	LeaseArmed        bool                   `protobuf:"varint,5,opt,name=lease_armed,json=leaseArmed,proto3" json:"lease_armed,omitempty"`
 	Role              string                 `protobuf:"bytes,6,opt,name=role,proto3" json:"role,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Live synchronous_standby_names observed on this primary when available.
+	LiveSyncStandbyNames string `protobuf:"bytes,7,opt,name=live_sync_standby_names,json=liveSyncStandbyNames,proto3" json:"live_sync_standby_names,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *DatabaseFailoverAgentState) Reset() {
@@ -27916,6 +27938,13 @@ func (x *DatabaseFailoverAgentState) GetRole() string {
 	return ""
 }
 
+func (x *DatabaseFailoverAgentState) GetLiveSyncStandbyNames() string {
+	if x != nil {
+		return x.LiveSyncStandbyNames
+	}
+	return ""
+}
+
 // DatabaseLeaseRenew asks the control plane to renew a primary's write lease
 // and carries live lease and primary health status (ADR 0137).
 type DatabaseLeaseRenew struct {
@@ -27939,8 +27968,23 @@ type DatabaseLeaseRenew struct {
 	// Monotonic milliseconds since the primary captured the WAL sample above, or -1
 	// if no sample has succeeded yet.
 	WalSampleAgeMs int64 `protobuf:"varint,11,opt,name=wal_sample_age_ms,json=walSampleAgeMs,proto3" json:"wal_sample_age_ms,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Standby slot's pg_stat_replication.sync_state when application_name matches
+	// the slot (for example "sync", "async", "potential", or empty).
+	SyncState string `protobuf:"bytes,12,opt,name=sync_state,json=syncState,proto3" json:"sync_state,omitempty"`
+	// Standby slot's pg_stat_replication.state (for example "streaming" or empty).
+	ReplicaState string `protobuf:"bytes,13,opt,name=replica_state,json=replicaState,proto3" json:"replica_state,omitempty"`
+	// Live SHOW synchronous_standby_names reading on the primary.
+	LiveSyncStandbyNames string `protobuf:"bytes,14,opt,name=live_sync_standby_names,json=liveSyncStandbyNames,proto3" json:"live_sync_standby_names,omitempty"`
+	// Number of primary sessions currently waiting on wait_event = 'SyncRep'.
+	SyncWaiters int32 `protobuf:"varint,15,opt,name=sync_waiters,json=syncWaiters,proto3" json:"sync_waiters,omitempty"`
+	// Monotonic milliseconds the primary has continuously observed confirmed
+	// synchronous replication (sync_state='sync', state='streaming', live setting
+	// naming this slot), or -1 when not confirmed.
+	SyncConfirmedForMs int64 `protobuf:"varint,16,opt,name=sync_confirmed_for_ms,json=syncConfirmedForMs,proto3" json:"sync_confirmed_for_ms,omitempty"`
+	// True when the WAL sample included synchronous replication fields above.
+	SyncSampled   bool `protobuf:"varint,17,opt,name=sync_sampled,json=syncSampled,proto3" json:"sync_sampled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DatabaseLeaseRenew) Reset() {
@@ -28050,6 +28094,48 @@ func (x *DatabaseLeaseRenew) GetWalSampleAgeMs() int64 {
 	return 0
 }
 
+func (x *DatabaseLeaseRenew) GetSyncState() string {
+	if x != nil {
+		return x.SyncState
+	}
+	return ""
+}
+
+func (x *DatabaseLeaseRenew) GetReplicaState() string {
+	if x != nil {
+		return x.ReplicaState
+	}
+	return ""
+}
+
+func (x *DatabaseLeaseRenew) GetLiveSyncStandbyNames() string {
+	if x != nil {
+		return x.LiveSyncStandbyNames
+	}
+	return ""
+}
+
+func (x *DatabaseLeaseRenew) GetSyncWaiters() int32 {
+	if x != nil {
+		return x.SyncWaiters
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetSyncConfirmedForMs() int64 {
+	if x != nil {
+		return x.SyncConfirmedForMs
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetSyncSampled() bool {
+	if x != nil {
+		return x.SyncSampled
+	}
+	return false
+}
+
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
 type DatabaseLeaseReply struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -28061,8 +28147,11 @@ type DatabaseLeaseReply struct {
 	CurrentGeneration uint64                 `protobuf:"varint,6,opt,name=current_generation,json=currentGeneration,proto3" json:"current_generation,omitempty"`
 	DurationMs        int64                  `protobuf:"varint,7,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
 	Reason            string                 `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// True when desired state is not synchronous while the primary reported a
+	// Dockwell synchronous_standby_names setting that should be cleared live.
+	ClearSynchronous bool `protobuf:"varint,9,opt,name=clear_synchronous,json=clearSynchronous,proto3" json:"clear_synchronous,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DatabaseLeaseReply) Reset() {
@@ -28149,6 +28238,13 @@ func (x *DatabaseLeaseReply) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *DatabaseLeaseReply) GetClearSynchronous() bool {
+	if x != nil {
+		return x.ClearSynchronous
+	}
+	return false
 }
 
 // DatabaseWitnessReport reports a standby agent's peer lease witness state and
@@ -31356,7 +31452,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x13OPERATION_ARM_LEASE\x10\x0f\x12\x1a\n" +
 	"\x16OPERATION_DISARM_LEASE\x10\x10\x12\x18\n" +
 	"\x14OPERATION_VETO_LEASE\x10\x11\x12\x16\n" +
-	"\x12OPERATION_SET_SYNC\x10\x12\"\xe9\t\n" +
+	"\x12OPERATION_SET_SYNC\x10\x12\"\xcb\n" +
+	"\n" +
 	"\x15PostgresReplicaResult\x12%\n" +
 	"\x0eprimary_volume\x18\n" +
 	" \x01(\tR\rprimaryVolume\x12\x1f\n" +
@@ -31391,7 +31488,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x15reviews_wal_retention\x18\x1a \x01(\bR\x13reviewsWalRetention\x12,\n" +
 	"\x11vetoed_generation\x18\xb2\x05 \x01(\x04R\x10vetoedGeneration\x12*\n" +
 	"\x11last_grant_age_ms\x18\xb3\x05 \x01(\x03R\x0elastGrantAgeMs\x12'\n" +
-	"\x0fagent_uptime_ms\x18\xb4\x05 \x01(\x03R\ragentUptimeMsB\f\n" +
+	"\x0fagent_uptime_ms\x18\xb4\x05 \x01(\x03R\ragentUptimeMs\x123\n" +
+	"\x15sync_commit_overrides\x18\xb5\x05 \x03(\tR\x13syncCommitOverrides\x12+\n" +
+	"\x11primary_flush_lsn\x18\xb6\x05 \x01(\tR\x0fprimaryFlushLsnB\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +
@@ -31399,7 +31498,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0f_safe_wal_bytesB\x14\n" +
 	"\x12_current_retentionB\x13\n" +
 	"\x11_cache_appendonlyB\x13\n" +
-	"\x11_cache_persistent\"\xf5\x01\n" +
+	"\x11_cache_persistent\"\xac\x02\n" +
 	"\x1aDatabaseFailoverAgentState\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12-\n" +
@@ -31408,7 +31507,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0elocally_fenced\x18\x04 \x01(\bR\rlocallyFenced\x12\x1f\n" +
 	"\vlease_armed\x18\x05 \x01(\bR\n" +
 	"leaseArmed\x12\x12\n" +
-	"\x04role\x18\x06 \x01(\tR\x04role\"\x85\x04\n" +
+	"\x04role\x18\x06 \x01(\tR\x04role\x125\n" +
+	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xf9\x05\n" +
 	"\x12DatabaseLeaseRenew\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31424,9 +31524,16 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x11flush_lag_seconds\x18\t \x01(\x03H\x00R\x0fflushLagSeconds\x88\x01\x01\x12+\n" +
 	"\x0fflush_lag_bytes\x18\n" +
 	" \x01(\x03H\x01R\rflushLagBytes\x88\x01\x01\x12)\n" +
-	"\x11wal_sample_age_ms\x18\v \x01(\x03R\x0ewalSampleAgeMsB\x14\n" +
+	"\x11wal_sample_age_ms\x18\v \x01(\x03R\x0ewalSampleAgeMs\x12\x1d\n" +
+	"\n" +
+	"sync_state\x18\f \x01(\tR\tsyncState\x12#\n" +
+	"\rreplica_state\x18\r \x01(\tR\freplicaState\x125\n" +
+	"\x17live_sync_standby_names\x18\x0e \x01(\tR\x14liveSyncStandbyNames\x12!\n" +
+	"\fsync_waiters\x18\x0f \x01(\x05R\vsyncWaiters\x121\n" +
+	"\x15sync_confirmed_for_ms\x18\x10 \x01(\x03R\x12syncConfirmedForMs\x12!\n" +
+	"\fsync_sampled\x18\x11 \x01(\bR\vsyncSampledB\x14\n" +
 	"\x12_flush_lag_secondsB\x12\n" +
-	"\x10_flush_lag_bytes\"\x87\x02\n" +
+	"\x10_flush_lag_bytes\"\xb4\x02\n" +
 	"\x12DatabaseLeaseReply\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31439,7 +31546,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x12current_generation\x18\x06 \x01(\x04R\x11currentGeneration\x12\x1f\n" +
 	"\vduration_ms\x18\a \x01(\x03R\n" +
 	"durationMs\x12\x16\n" +
-	"\x06reason\x18\b \x01(\tR\x06reason\"\xd0\x03\n" +
+	"\x06reason\x18\b \x01(\tR\x06reason\x12+\n" +
+	"\x11clear_synchronous\x18\t \x01(\bR\x10clearSynchronous\"\xd0\x03\n" +
 	"\x15DatabaseWitnessReport\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +

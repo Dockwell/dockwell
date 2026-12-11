@@ -92,14 +92,16 @@ export function DatabaseFailoverRow({
     setConfigOpen(true);
   };
 
-  const fixOutdated = (error: unknown, leave: () => void) => {
+  const fixOutdated = (syncRequested: boolean) => (error: unknown, leave: () => void) => {
     if (reasonOf(error) !== "failover_agent_outdated") return undefined;
     const metadata = ConnectError.from(error).metadata;
     const server = metadata.get("Dockwell-Server-Id");
     if (!server) return undefined;
     const name = metadata.get("Dockwell-Server-Name") || server;
     return {
-      message: t`${name}'s agent needs an update before automatic failover can be armed`,
+      message: syncRequested
+        ? t`${name}'s agent needs an update before synchronous failover can be turned on`
+        : t`${name}'s agent needs an update before automatic failover can be armed`,
       action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
     };
   };
@@ -141,7 +143,7 @@ export function DatabaseFailoverRow({
           waitSeconds: parsedWait,
           maxLagSeconds: choosingSync ? maxLagSec : parsedLag,
         }),
-      fixRefusal: fixOutdated,
+      fixRefusal: fixOutdated(choosingSync),
       onDone: refresh,
     });
   };
@@ -183,6 +185,11 @@ export function DatabaseFailoverRow({
             ? t`Paused until desired state matches ${blockingName}.`
             : t`Paused after backup restore.`;
         case "failover_agent_outdated":
+          if (isSyncArmed) {
+            return blockingName
+              ? t`${blockingName}'s agent needs an update for synchronous failover.`
+              : t`An agent needs an update for synchronous failover.`;
+          }
           return blockingName
             ? t`${blockingName}'s agent needs an update to hold failover write leases.`
             : t`An agent needs an update to hold failover write leases.`;
@@ -211,9 +218,7 @@ export function DatabaseFailoverRow({
     if (failover.state === "degraded") {
       if (failover.reasonCode === "failover_sync_stalled") {
         const target = blockingName || standbyName;
-        return target
-          ? t`Writes on ${primaryName} are waiting because ${target} disconnected.`
-          : t`Writes on ${primaryName} are waiting because the standby disconnected.`;
+        return target ? t`${target} disconnected` : t`Standby disconnected`;
       }
       if (failover.reasonCode === "failover_failed") {
         const target = blockingName || failover.lastOutcome?.toServerName || standbyName;
@@ -248,7 +253,7 @@ export function DatabaseFailoverRow({
       case "failover_needs_standby":
         return t`Add a streaming standby on a separate server first.`;
       case "failover_single_standby":
-        return t`Remove an extra replica above so one streaming standby remains.`;
+        return t`Remove an extra standby above so one streaming standby remains.`;
       case "failover_agent_outdated":
         return t`${blockingName}'s agent needs an update to hold failover write leases.`;
       case "failover_not_streaming":
@@ -499,7 +504,7 @@ export function DatabaseFailoverRow({
           <p className="database-line">
             {choosingSync ? (
               <Trans>
-                No committed writes are lost, but every write waits on the replica and stalls if the replica goes down.
+                No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.
               </Trans>
             ) : (
               <Trans>

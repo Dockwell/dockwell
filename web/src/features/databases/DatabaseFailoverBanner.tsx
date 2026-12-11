@@ -217,18 +217,22 @@ export function DatabaseFailoverBanner({
         >
           <p className="database-failover-banner-line">
             {changeIncomplete ? (
-              <Trans>{toName} is primary, but some failover steps did not finish.</Trans>
+              rebuildName ? (
+                <Trans>Linked apps may still point at {rebuildName}.</Trans>
+              ) : (
+                <Trans>Linked apps may still point at the old primary.</Trans>
+              )
             ) : outcome?.synchronous ? (
               <Trans>
-                Zero committed writes were lost, and automatic failover is turned off until you rebuild a replica.
+                Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby.
               </Trans>
             ) : lagSec !== undefined && boundSec !== undefined ? (
               <Trans>
                 Last observed lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent committed writes may
-                have been lost), and automatic failover is turned off until you rebuild a replica.
+                have been lost), and automatic failover is turned off until you rebuild a standby.
               </Trans>
             ) : (
-              <Trans>Automatic failover is turned off until you rebuild a replica.</Trans>
+              <Trans>Automatic failover is turned off until you rebuild a standby.</Trans>
             )}
           </p>
         </Callout>
@@ -329,7 +333,7 @@ export function DatabaseFailoverBanner({
           ) : (
             <Trans>
               The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check
-              the replica.
+              the standby.
             </Trans>
           )}
         </p>

@@ -1316,6 +1316,35 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`Synchronous mode waits for ${standby} to flush every commit before acknowledging it.`,
         };
       }
+      case "database_failover_sync_standby_maintenance": {
+        const [primary, standby, dbName] = note.names;
+        if (!primary || !standby) break;
+        return {
+          key,
+          amber: true,
+          title: t`Writes on ${primary} wait until ${standby} is back`,
+          detail: dbName ? t`Synchronous failover for ${dbName} is on.` : t`Synchronous failover is on.`,
+        };
+      }
+      case "database_failover_sync_commit_override": {
+        if (!note.names.length) break;
+        return {
+          key,
+          amber: true,
+          title: t`PostgreSQL has synchronous_commit overrides`,
+          detail: t`Writes under ${list(note.names)} do not wait for the standby and can be lost on failover.`,
+        };
+      }
+      case "database_failover_sync_needs_upgrade": {
+        const [server] = note.names;
+        if (!server) break;
+        return {
+          key,
+          amber: true,
+          title: t`${server}'s agent cannot clear PostgreSQL's synchronous setting`,
+          detail: t`Upgrade the agent on ${server} to clear synchronous_standby_names.`,
+        };
+      }
       case "mesh_paths_on_apply":
         return {
           key,

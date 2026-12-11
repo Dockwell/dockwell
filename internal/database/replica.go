@@ -63,11 +63,11 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 	case agentv1.PostgresReplicaCall_OPERATION_SET_SYNC:
 		r.primary.Lock()
 		defer r.primary.Unlock()
-		return &agentv1.PostgresReplicaResult{}, r.setSync(ctx, scope, call)
+		return r.setSync(ctx, scope, call)
 	case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
 		return r.primaryStatus(ctx, scope, call)
 	case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
-		return r.inspectPrimary(ctx, scope, p)
+		return r.inspectPrimary(ctx, scope, call)
 	case agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED:
 		if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || p.ReviewedWalCapMib == nil {
 			return nil, errors.New("the PostgreSQL WAL cap was not recorded at review. Review a new replica plan")
@@ -124,7 +124,8 @@ func (r *ReplicaRuntime) source(ctx context.Context, scope string, p *spec.Postg
 	return c, nil
 }
 
-func (r *ReplicaRuntime) inspectPrimary(ctx context.Context, scope string, p *spec.PostgresReplica) (*agentv1.PostgresReplicaResult, error) {
+func (r *ReplicaRuntime) inspectPrimary(ctx context.Context, scope string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+	p := call.GetReplica()
 	c, err := r.source(ctx, scope, p)
 	if err != nil {
 		return nil, err
@@ -155,6 +156,11 @@ func (r *ReplicaRuntime) inspectPrimary(ctx context.Context, scope string, p *sp
 		}
 	}
 	res := &agentv1.PostgresReplicaResult{Address: address, Container: c.ID, Image: c.Config.Image, Major: uint32(major), Port: uint32(port), WalLimitMib: limit, CurrentRetention: &current, ReviewsWalRetention: true}
+	if call.GetSynchronous() {
+		if overrides, oerr := r.syncCommitOverrides(ctx, c.ID, p.GetFirstUser()); oerr == nil && len(overrides) > 0 {
+			res.SyncCommitOverrides = overrides
+		}
+	}
 	for _, m := range c.Mounts {
 		if m.Type != "volume" || !m.RW || m.Destination != postgresVolume(int(major)) {
 			continue
@@ -438,39 +444,62 @@ DROP ROLE IF EXISTS "%[1]s";`, slot)
 
 // setSync enables or resets PostgreSQL synchronous streaming replication live
 // via ALTER SYSTEM and pg_reload_conf(), without restarting PostgreSQL
-// (ADR 0137, Slice 2).
-func (r *ReplicaRuntime) setSync(ctx context.Context, scope string, call *agentv1.PostgresReplicaCall) error {
+// (ADR 0137, Slice 2). When enabling, it returns the primary's flushed WAL LSN
+// after reload so the coordinator can verify standby catch-up before confirming
+// zero-loss failover. When disabling, it inspects live synchronous_standby_names
+// and resets whenever it names this database's slot or any Dockwell slot.
+func (r *ReplicaRuntime) setSync(ctx context.Context, scope string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 	p := call.GetReplica()
 	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		return errors.New("synchronous replication is only supported for PostgreSQL")
+		return nil, errors.New("synchronous replication is only supported for PostgreSQL")
 	}
 	enable := call.GetSynchronous()
 	slot := p.GetSlot()
 	if enable && !pgreplica.ValidSlot(slot) {
-		return errors.New("the PostgreSQL replication slot name is invalid")
+		return nil, errors.New("the PostgreSQL replication slot name is invalid")
 	}
 	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if p.GetPrimaryVolume() != "" && !mountsPrimary(c, p) {
-		return errors.New("the primary data volume changed. Review failover settings before updating synchronous replication")
+		return nil, errors.New("the primary data volume changed. Review failover settings before updating synchronous replication")
+	}
+	user := p.GetFirstUser()
+	if user == "" {
+		user = "postgres"
 	}
 	if !enable {
-		return r.resetSyncReplication(ctx, c.ID, p.GetFirstUser())
+		if err := r.resetDockwellSyncStandby(ctx, c.ID, user, slot); err != nil {
+			return nil, err
+		}
+		if r.Leases != nil && p.GetDatabaseId() != "" {
+			r.Leases.InvalidateWALSample(p.GetDatabaseId())
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
 	}
 	// ALTER SYSTEM writes postgresql.auto.conf without generating WAL, and
 	// pg_reload_conf() applies synchronous_standby_names and synchronous_commit live.
-	out, err := r.psql(ctx, c.ID, p.GetFirstUser(), fmt.Sprintf(`ALTER SYSTEM SET synchronous_standby_names = '%s';
+	out, err := r.psql(ctx, c.ID, user, fmt.Sprintf(`ALTER SYSTEM SET synchronous_standby_names = '%s';
 ALTER SYSTEM SET synchronous_commit = 'on';
 SELECT pg_reload_conf();`, slot))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if out != "t" {
-		return errors.New("PostgreSQL could not reload its synchronous replication settings. Check its logs")
+		return nil, errors.New("PostgreSQL could not reload its synchronous replication settings. Check its logs")
 	}
-	return r.waitForSyncStandbyNames(ctx, c.ID, p.GetFirstUser(), slot)
+	if err := r.waitForSyncStandbyNames(ctx, c.ID, user, slot); err != nil {
+		return nil, err
+	}
+	res := &agentv1.PostgresReplicaResult{}
+	if lsn, lerr := r.psql(ctx, c.ID, user, "SELECT pg_current_wal_flush_lsn()::text"); lerr == nil {
+		res.PrimaryFlushLsn = strings.TrimSpace(lsn)
+	}
+	if r.Leases != nil && p.GetDatabaseId() != "" {
+		r.Leases.InvalidateWALSample(p.GetDatabaseId())
+	}
+	return res, nil
 }
 
 // resetSyncReplication clears synchronous_standby_names and synchronous_commit
@@ -522,18 +551,75 @@ func syncStandbyMatchesSlot(cur, slot string) bool {
 	return trimmed != "" && slot != "" && trimmed == slot
 }
 
-func (r *ReplicaRuntime) resetSyncIfMatchingSlot(ctx context.Context, cid, user, slot string, force bool) error {
-	if force {
-		return r.resetSyncReplication(ctx, cid, user)
+// IsDockwellSyncStandby reports whether a live synchronous_standby_names value
+// names slot or any Dockwell-managed physical replication slot (dw_rep_*).
+func IsDockwellSyncStandby(cur, slot string) bool {
+	trimmed := strings.Trim(strings.TrimSpace(cur), `'"`)
+	if trimmed == "" {
+		return false
+	}
+	if slot != "" && trimmed == slot {
+		return true
+	}
+	return strings.HasPrefix(trimmed, "dw_rep_") && pgreplica.ValidSlot(trimmed)
+}
+
+// resetDockwellSyncStandby inspects PostgreSQL's live synchronous_standby_names
+// and resets it whenever it names slot or any Dockwell-managed dw_rep_* slot,
+// regardless of desired flags (ADR 0137 Slice 2).
+func (r *ReplicaRuntime) resetDockwellSyncStandby(ctx context.Context, cid, user, slot string) error {
+	if user == "" {
+		user = "postgres"
 	}
 	cur, err := r.psql(ctx, cid, user, "SHOW synchronous_standby_names")
 	if err != nil {
 		return err
 	}
-	if syncStandbyMatchesSlot(cur, slot) {
+	if !IsDockwellSyncStandby(cur, slot) {
+		return nil
+	}
+	return r.resetSyncReplication(ctx, cid, user)
+}
+
+func (r *ReplicaRuntime) resetSyncIfMatchingSlot(ctx context.Context, cid, user, slot string, force bool) error {
+	if force {
 		return r.resetSyncReplication(ctx, cid, user)
 	}
-	return nil
+	return r.resetDockwellSyncStandby(ctx, cid, user, slot)
+}
+
+// syncCommitOverrides reads per-database and per-role synchronous_commit
+// settings in pg_db_role_setting that weaken synchronous durability below "on".
+func (r *ReplicaRuntime) syncCommitOverrides(ctx context.Context, cid, user string) ([]string, error) {
+	if user == "" {
+		user = "postgres"
+	}
+	out, err := r.psql(ctx, cid, user, `SELECT CASE
+       WHEN s.setdatabase <> 0 AND s.setrole <> 0 THEN 'role ' || COALESCE(r.rolname, s.setrole::text) || ' on database ' || COALESCE(d.datname, s.setdatabase::text)
+       WHEN s.setrole <> 0 THEN 'role ' || COALESCE(r.rolname, s.setrole::text)
+       WHEN s.setdatabase <> 0 THEN 'database ' || COALESCE(d.datname, s.setdatabase::text)
+       ELSE 'cluster'
+     END || ': ' || cfg
+FROM pg_db_role_setting s
+CROSS JOIN LATERAL unnest(s.setconfig) AS cfg
+LEFT JOIN pg_database d ON d.oid = s.setdatabase
+LEFT JOIN pg_roles r ON r.oid = s.setrole
+WHERE cfg ILIKE 'synchronous_commit=%'
+  AND lower(btrim(split_part(cfg, '=', 2), ' ''"')) NOT IN ('on', 'remote_apply')
+ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(out) == "" {
+		return nil, nil
+	}
+	var overrides []string
+	for _, line := range strings.Split(out, "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			overrides = append(overrides, s)
+		}
+	}
+	return overrides, nil
 }
 
 // clearDanglingSyncStandby resets synchronous_standby_names if it still points
@@ -764,10 +850,13 @@ func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, call *
 	slot := p.GetSlot()
 	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
 	if err != nil {
-		// Report PrimaryFencedState only when the control plane explicitly
-		// understands it (#1164 mixed versions) and Layer 3 confirms the primary
-		// is stopped or absent with a fence marker.
-		if call.GetReportPrimaryFenced() && r.primaryLayer3Fenced(ctx, scope, p) {
+		// Report PrimaryFencedState when the control plane explicitly opts in
+		// (#1164 mixed versions) or when the replica carries failover state
+		// (preserving Slice 1 v0.15.0 F2 recovery while keeping v0.14.0's
+		// last-copy guard intact), and Layer 3 confirms the primary is stopped
+		// or absent with a fence marker.
+		reportFenced := call.GetReportPrimaryFenced() || p.GetFailoverGeneration() > 0 || p.GetAutomaticFailover()
+		if reportFenced && r.primaryLayer3Fenced(ctx, scope, p) {
 			return &agentv1.PostgresReplicaResult{State: PrimaryFencedState}, nil
 		}
 		return nil, err
@@ -797,52 +886,72 @@ LEFT JOIN pg_stat_replication ON pid = active_pid`, slot))
 			res.CurrentRetention = &retention
 		}
 	}
+	if call.GetSynchronous() {
+		if overrides, oerr := r.syncCommitOverrides(ctx, c.ID, p.GetFirstUser()); oerr == nil && len(overrides) > 0 {
+			res.SyncCommitOverrides = overrides
+		}
+	}
 	return res, nil
 }
 
-// primaryFailoverWAL samples the primary's flushed WAL position and the standby
-// slot's confirmed flush/sent position and flush lag so the failover coordinator
-// can bound unshipped committed writes even when the primary-to-standby link is
-// the bottleneck (ADR 0137 H2).
-func (r *ReplicaRuntime) primaryFailoverWAL(ctx context.Context, scope string, rec *FailoverLeaseRecord) (primaryFlushLSN, replicaFlushLSN string, flushLagSec, flushLagBytes *int64, err error) {
+// primaryFailoverWAL samples the primary's flushed WAL position, the standby
+// slot's confirmed flush/sent position and flush lag, plus PostgreSQL's live
+// synchronous replication status (sync_state, state, synchronous_standby_names,
+// and active SyncRep waiters) off the renewal hot path (ADR 0137 H2, Slice 2).
+func (r *ReplicaRuntime) primaryFailoverWAL(ctx context.Context, scope string, rec *FailoverLeaseRecord) (primaryWALSample, error) {
 	if rec == nil || rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED || !pgreplica.ValidSlot(rec.Slot) || rec.FirstUser == "" {
-		return "", "", nil, nil, errors.New("primary failover WAL sampling unavailable")
+		return primaryWALSample{}, errors.New("primary failover WAL sampling unavailable")
 	}
 	cid := rec.ContainerID
 	if cid == "" {
 		c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: rec.Service, Engine: rec.Engine})
 		if err != nil {
-			return "", "", nil, nil, err
+			return primaryWALSample{}, err
 		}
 		cid = c.ID
 	}
 	out, err := r.psql(ctx, cid, rec.FirstUser, fmt.Sprintf(`
 SELECT pg_current_wal_flush_lsn()::text,
-       COALESCE(flush_lsn::text, sent_lsn::text, ''),
-       CASE WHEN pg_current_wal_flush_lsn() = COALESCE(flush_lsn, sent_lsn) THEN 0
-            WHEN COALESCE(flush_lsn, sent_lsn) IS NULL THEN -1
+       COALESCE(r.flush_lsn::text, r.sent_lsn::text, ''),
+       CASE WHEN pg_current_wal_flush_lsn() = COALESCE(r.flush_lsn, r.sent_lsn) THEN 0
+            WHEN COALESCE(r.flush_lsn, r.sent_lsn) IS NULL THEN -1
             ELSE GREATEST(
-                COALESCE(EXTRACT(EPOCH FROM COALESCE(flush_lag, write_lag))::bigint, 0),
-                COALESCE(EXTRACT(EPOCH FROM (now() - reply_time))::bigint, 0)
+                COALESCE(EXTRACT(EPOCH FROM COALESCE(r.flush_lag, r.write_lag))::bigint, 0),
+                COALESCE(EXTRACT(EPOCH FROM (now() - r.reply_time))::bigint, 0)
             ) END,
-       pg_wal_lsn_diff(pg_current_wal_flush_lsn(), COALESCE(flush_lsn, sent_lsn))::bigint
+       pg_wal_lsn_diff(pg_current_wal_flush_lsn(), COALESCE(r.flush_lsn, r.sent_lsn))::bigint,
+       COALESCE(r.sync_state, ''),
+       COALESCE(r.state, ''),
+       btrim(current_setting('synchronous_standby_names'), ' ''"'),
+       (SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep')
 FROM (SELECT 1) one
-LEFT JOIN pg_replication_slots ON slot_name = '%s' AND slot_type = 'physical'
-LEFT JOIN pg_stat_replication ON pid = active_pid`, rec.Slot))
+LEFT JOIN pg_replication_slots s ON s.slot_name = '%s' AND s.slot_type = 'physical'
+LEFT JOIN pg_stat_replication r ON r.pid = s.active_pid AND r.application_name = s.slot_name`, rec.Slot))
 	if err != nil {
-		return "", "", nil, nil, err
+		return primaryWALSample{}, err
 	}
 	fields := strings.Split(strings.TrimSpace(out), "|")
-	if len(fields) != 4 {
-		return "", "", nil, nil, errors.New("unexpected primary WAL sample output")
+	if len(fields) != 8 && len(fields) != 4 {
+		return primaryWALSample{}, errors.New("unexpected primary WAL sample output")
 	}
-	primaryFlushLSN = strings.TrimSpace(fields[0])
-	replicaFlushLSN = strings.TrimSpace(fields[1])
+	sample := primaryWALSample{
+		primaryFlushLSN: strings.TrimSpace(fields[0]),
+		replicaFlushLSN: strings.TrimSpace(fields[1]),
+		flushLagBytes:   nonnegativeReading(strings.TrimSpace(fields[3])),
+	}
 	if v, perr := strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64); perr == nil && v >= 0 {
-		flushLagSec = &v
+		sample.flushLagSeconds = &v
 	}
-	flushLagBytes = nonnegativeReading(strings.TrimSpace(fields[3]))
-	return primaryFlushLSN, replicaFlushLSN, flushLagSec, flushLagBytes, nil
+	if len(fields) == 8 {
+		sample.syncState = strings.TrimSpace(fields[4])
+		sample.replicaState = strings.TrimSpace(fields[5])
+		sample.liveSyncStandbyNames = strings.Trim(strings.TrimSpace(fields[6]), `'"`)
+		if waiters, werr := strconv.ParseInt(strings.TrimSpace(fields[7]), 10, 32); werr == nil && waiters > 0 {
+			sample.syncWaiters = int32(waiters)
+		}
+		sample.syncSampled = true
+	}
+	return sample, nil
 }
 
 func nonnegativeReading(value string) *int64 {

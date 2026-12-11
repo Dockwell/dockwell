@@ -24,6 +24,7 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/changesummary"
+	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -93,12 +94,21 @@ type failoverDBState struct {
 	lastPeerRecent       bool
 	lastContainerRunning bool
 
-	// Primary-reported WAL flush telemetry for H2 committed-write lag bounding.
+	// Primary-reported WAL flush telemetry for H2 lag bounding and Slice 2 sync confirmation.
 	lastPrimaryFlushLSN      string
 	lastReplicaFlushLSN      string
 	lastPrimaryFlushLagSec   *int64
 	lastPrimaryFlushLagBytes *int64
 	lastPrimaryWALAt         time.Time
+	lastPrimarySyncState     string
+	lastPrimaryReplicaState  string
+	lastPrimaryLiveSyncNames string
+	lastPrimarySyncWaiters   int32
+	lastPrimarySyncSampled   bool
+	syncConfirmedSince       time.Time
+	lastSyncConfirmedAt      time.Time
+	syncEnabledAt            time.Time
+	syncSwitchFlushLSN       string
 
 	// Monotonic standby witness tracking.
 	lastWitnessAt     time.Time
@@ -318,6 +328,11 @@ func (h *Handler) AdoptAgentHello(ctx context.Context, serverID string, states [
 		if st.GetVetoedGeneration() > db.vetoedGen {
 			db.vetoedGen = st.GetVetoedGeneration()
 		}
+		// S1: clear confirmed synchronous state on agent reconnect / generation adoption
+		// until a fresh primary sample reconfirms sync_state = 'sync'.
+		db.syncConfirmedSince = time.Time{}
+		db.lastSyncConfirmedAt = time.Time{}
+		db.syncSwitchFlushLSN = ""
 	}
 	h.failover.mu.Unlock()
 
@@ -501,6 +516,23 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 	currentGen := max(highWater, activeGen)
 	reply.CurrentGeneration = currentGen
 
+	desiredSync := active != nil &&
+		!active.GetPromoted() &&
+		active.GetAutomaticFailover() &&
+		svcFailover.GetEnabled() &&
+		svcFailover.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC &&
+		active.GetSynchronous()
+	activeSlot := ""
+	if active != nil {
+		activeSlot = active.GetSlot()
+	}
+	// S4: whenever desired state is not synchronous (off, async, disarmed, or
+	// restored from before sync was enabled), tell the primary agent to clear a
+	// live Dockwell synchronous_standby_names setting.
+	if !desiredSync && database.IsDockwellSyncStandby(renew.GetLiveSyncStandbyNames(), activeSlot) {
+		reply.ClearSynchronous = true
+	}
+
 	// Superseded generation or locally fenced / promoted primary -> explicit revoke.
 	if renew.GetGeneration() == 0 ||
 		renew.GetGeneration() < currentGen ||
@@ -541,11 +573,17 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		st.lastRemainingMs = renew.GetLeaseRemainingMs()
 		st.lastPeerRecent = renew.GetPeerRenewedRecently()
 		st.lastContainerRunning = renew.GetContainerRunning()
-		// Capture primary-reported flushed WAL telemetry for H2 lag bounding.
+		// Capture primary-reported flushed WAL and synchronous replication telemetry.
 		if renew.GetPrimaryFlushLsn() != "" && renew.GetWalSampleAgeMs() >= 0 {
+			sampleAt := now.Add(-time.Duration(renew.GetWalSampleAgeMs()) * time.Millisecond)
 			st.lastPrimaryFlushLSN = renew.GetPrimaryFlushLsn()
 			st.lastReplicaFlushLSN = renew.GetReplicaFlushLsn()
-			st.lastPrimaryWALAt = now.Add(-time.Duration(renew.GetWalSampleAgeMs()) * time.Millisecond)
+			st.lastPrimaryWALAt = sampleAt
+			st.lastPrimarySyncState = renew.GetSyncState()
+			st.lastPrimaryReplicaState = renew.GetReplicaState()
+			st.lastPrimaryLiveSyncNames = renew.GetLiveSyncStandbyNames()
+			st.lastPrimarySyncWaiters = renew.GetSyncWaiters()
+			st.lastPrimarySyncSampled = renew.GetSyncSampled()
 			if renew.FlushLagSeconds != nil {
 				v := renew.GetFlushLagSeconds()
 				st.lastPrimaryFlushLagSec = &v
@@ -557,6 +595,49 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 				st.lastPrimaryFlushLagBytes = &v
 			} else {
 				st.lastPrimaryFlushLagBytes = nil
+			}
+			// S1: confirm synchronous durability only from a fresh primary sample
+			// taken after the mode change showing pg_stat_replication.sync_state = 'sync',
+			// state = 'streaming', live synchronous_standby_names naming the slot,
+			// and replica flush LSN at or past the switch flush LSN.
+			if !desiredSync {
+				st.syncConfirmedSince = time.Time{}
+				st.lastSyncConfirmedAt = time.Time{}
+				st.syncSwitchFlushLSN = ""
+			} else {
+				liveSyncOK := renew.GetSyncState() == "sync" &&
+					renew.GetReplicaState() == "streaming" &&
+					syncStandbyNamesSlot(renew.GetLiveSyncStandbyNames(), activeSlot)
+				if !liveSyncOK {
+					st.syncConfirmedSince = time.Time{}
+					st.lastSyncConfirmedAt = time.Time{}
+					st.syncSwitchFlushLSN = ""
+				} else if st.syncEnabledAt.IsZero() || !sampleAt.Before(st.syncEnabledAt) {
+					pLSN, pOK := parsePostgresLSN(renew.GetPrimaryFlushLsn())
+					rLSN, rOK := parsePostgresLSN(renew.GetReplicaFlushLsn())
+					if st.syncConfirmedSince.IsZero() {
+						switch {
+						case st.syncSwitchFlushLSN != "":
+							if swLSN, swOK := parsePostgresLSN(st.syncSwitchFlushLSN); rOK && swOK && rLSN >= swLSN {
+								st.syncConfirmedSince = sampleAt
+								st.lastSyncConfirmedAt = sampleAt
+							}
+						case pOK && rOK && rLSN >= pLSN:
+							st.syncConfirmedSince = sampleAt
+							st.lastSyncConfirmedAt = sampleAt
+						case pOK:
+							st.syncSwitchFlushLSN = renew.GetPrimaryFlushLsn()
+						}
+					} else {
+						st.lastSyncConfirmedAt = sampleAt
+					}
+					if !st.syncConfirmedSince.IsZero() {
+						st.hasStreamingSample = true
+						if sampleAt.After(st.lastStreamingAt) {
+							st.lastStreamingAt = sampleAt
+						}
+					}
+				}
 			}
 		}
 		if !st.promoting {
@@ -769,6 +850,33 @@ func failoverAgentOutdated(serverID, name string) *connect.Error {
 	return err
 }
 
+func failoverSyncAgentOutdated(serverID, name string) *connect.Error {
+	name = cmp.Or(name, serverID)
+	err := authapi.ReasonError(connect.CodeFailedPrecondition,
+		fmt.Errorf("%s's agent needs an update before synchronous failover can be turned on", name), "failover_agent_outdated")
+	err.Meta().Set("Dockwell-Server-Id", serverID)
+	err.Meta().Set("Dockwell-Server-Name", name)
+	return err
+}
+
+func syncStandbyNamesSlot(live, slot string) bool {
+	trimmed := strings.Trim(strings.TrimSpace(live), `'"`)
+	return trimmed != "" && slot != "" && trimmed == slot
+}
+
+func failoverSyncCommitOverrideNote(ref resource.Ref, overrides []string) *revision.Note {
+	if len(overrides) == 0 {
+		return nil
+	}
+	return &revision.Note{
+		Reason: "database_failover_sync_commit_override",
+		Ref:    ref,
+		Names:  slices.Clone(overrides),
+		Message: fmt.Sprintf("PostgreSQL has synchronous_commit overrides (%s). Writes under those overrides do not wait for the standby and can be lost on failover.",
+			strings.Join(overrides, "; ")),
+	}
+}
+
 // ConfigureDatabaseFailover plans turning automatic failover on, changing its
 // bounds, or turning it off (ADR 0137).
 func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Request[v1.ConfigureDatabaseFailoverRequest]) (*connect.Response[v1.ConfigureDatabaseFailoverResponse], error) {
@@ -861,6 +969,15 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			Ref:     p.ref,
 			Message: disableMsg,
 		}}
+		if wasSync && h.replicaOnline(p.servers[0].ID) && !h.primaryHasSyncCapability(p.servers[0].ID) {
+			notes = append(notes, revision.Note{
+				Reason: "database_failover_sync_needs_upgrade",
+				Ref:    p.ref,
+				Names:  []string{p.servers[0].Name, p.ref.Name},
+				Message: fmt.Sprintf("%s's agent is too old to clear PostgreSQL's synchronous replication setting automatically. Upgrade the agent on %s to clear synchronous_standby_names.",
+					p.servers[0].Name, p.servers[0].Name),
+			})
+		}
 		change, err := planner.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
 			return h.replicaEngine.Propose(ctx, revision.Proposal{
 				Summary:        summary,
@@ -949,6 +1066,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	}
 	probe := proto.CloneOf(standbyRow.spec)
 	probe.ReplicaAddress = standbyState.GetAddress()
+	probe.Synchronous = wantSync
 	primaryState, err := h.replicaCall(ctx, primaryID, p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
 	if err == nil && primaryReportedFenced(primaryState) {
 		return nil, replicaProblem("failover_primary_locally_fenced", fmt.Sprintf("%s is stopped and fenced. Promote %s to restore the database before turning on automatic failover", primaryName, standbyName))
@@ -1059,6 +1177,9 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 		if rttNote := h.failoverSyncRTTNote(p.ref, primaryID, primaryName, standbyID, standbyName); rttNote != nil {
 			notes = append(notes, *rttNote)
 		}
+		if ovNote := failoverSyncCommitOverrideNote(p.ref, primaryState.GetSyncCommitOverrides()); ovNote != nil {
+			notes = append(notes, *ovNote)
+		}
 	} else {
 		notes = append(notes, revision.Note{
 			Reason: "database_failover_async",
@@ -1166,6 +1287,16 @@ func (h *Handler) checkFailoverMesh(ctx context.Context, primaryID, standbyID, c
 }
 
 func (h *Handler) checkFailoverAgent(serverID, serverName string) error {
+	if h.failoverAgentCaps != nil {
+		lease, _, connected := h.failoverAgentCaps(serverID)
+		if !connected {
+			return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
+		}
+		if !lease {
+			return failoverAgentOutdated(serverID, serverName)
+		}
+		return nil
+	}
 	if h.replicaConnected != nil {
 		if !h.replicaConnected(serverID) {
 			return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
@@ -1186,6 +1317,16 @@ func (h *Handler) checkFailoverAgent(serverID, serverName string) error {
 }
 
 func (h *Handler) checkFailoverSyncAgent(serverID, serverName string) error {
+	if h.failoverAgentCaps != nil {
+		_, syncCap, connected := h.failoverAgentCaps(serverID)
+		if !connected {
+			return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
+		}
+		if !syncCap {
+			return failoverSyncAgentOutdated(serverID, serverName)
+		}
+		return nil
+	}
 	if h.replicaConnected != nil {
 		if !h.replicaConnected(serverID) {
 			return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
@@ -1197,9 +1338,24 @@ func (h *Handler) checkFailoverSyncAgent(serverID, serverName string) error {
 		return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
 	}
 	if !s.DatabaseFailoverSync() {
-		return failoverAgentOutdated(serverID, serverName)
+		return failoverSyncAgentOutdated(serverID, serverName)
 	}
 	return nil
+}
+
+func (h *Handler) primaryHasSyncCapability(serverID string) bool {
+	if h.failoverAgentCaps != nil {
+		_, syncCap, connected := h.failoverAgentCaps(serverID)
+		return connected && syncCap
+	}
+	if h.replicaConnected != nil {
+		return h.replicaConnected(serverID)
+	}
+	if h.agents == nil {
+		return true
+	}
+	s, ok := h.agents.Session(serverID)
+	return ok && s.DatabaseFailoverSync()
 }
 
 func (h *Handler) failoverPairRTT(primaryID, standbyID string) (uint32, bool) {
@@ -1230,7 +1386,7 @@ func (h *Handler) failoverSyncRTTNote(ref resource.Ref, primaryID, primaryName, 
 	}
 }
 
-func (h *Handler) failoverSetSyncCall(ctx context.Context, server, scope string, p *spec.PostgresReplica, synchronous bool) error {
+func (h *Handler) failoverSetSyncCall(ctx context.Context, server, scope string, p *spec.PostgresReplica, synchronous bool) (*agentv1.PostgresReplicaResult, error) {
 	ask := proto.CloneOf(p)
 	ask.Accounts = nil
 	ask.Password = ""
@@ -1244,15 +1400,13 @@ func (h *Handler) failoverSetSyncCall(ctx context.Context, server, scope string,
 		Synchronous: synchronous,
 	}
 	if h.replicaRPC != nil {
-		_, err := h.replicaRPC(ctx, server, call)
-		return err
+		return h.replicaRPC(ctx, server, call)
 	}
 	s, ok := h.agents.Session(server)
 	if !ok {
-		return fmt.Errorf("%w: reconnect the server's agent", resource.ErrNotConnected)
+		return nil, fmt.Errorf("%w: reconnect the server's agent", resource.ErrNotConnected)
 	}
-	_, err := s.PostgresReplica(ctx, call)
-	return err
+	return s.PostgresReplica(ctx, call)
 }
 
 func (h *Handler) clearFailoverSyncStallState(ctx context.Context, dbID string) {
@@ -1273,6 +1427,52 @@ func (h *Handler) clearFailoverSyncStallState(ctx context.Context, dbID string) 
 	if dbID != "" {
 		h.resolveFailoverAlert(ctx, nil, "failover-sync-stalled:"+dbID)
 	}
+}
+
+// refuseIfFailoverSyncStalled refuses Dockwell-managed PostgreSQL user,
+// logical database, and password changes while a synchronous write stall is
+// open so a cancelled 10 s psql wait never commits locally on the primary alone
+// (ADR 0137 Slice 2, S5).
+func (h *Handler) refuseIfFailoverSyncStalled(ctx context.Context, dbID, dbName string) error {
+	if dbID == "" {
+		return nil
+	}
+	var stalled bool
+	var standbyName string
+	if h.failover != nil {
+		h.failover.mu.Lock()
+		if st := h.failover.dbs[dbID]; st != nil && (st.syncStalled || st.pauseReasonCode == "failover_sync_stalled") {
+			stalled = true
+			standbyName = st.blockingServerName
+		}
+		h.failover.mu.Unlock()
+	}
+	if !stalled && h.db != nil {
+		_ = h.db.View(ctx, func(tx *store.Tx) error {
+			a, err := tx.OpenAlertFor(ctx, store.DatabaseFailoverAlertRule, "failover-sync-stalled:"+dbID)
+			if err == nil {
+				stalled = true
+				var facts struct {
+					Server string `json:"server"`
+				}
+				if json.Unmarshal([]byte(a.Facts), &facts) == nil && facts.Server != "" {
+					standbyName = facts.Server
+				} else if a.ServerID != "" {
+					standbyName = a.ServerID
+				}
+			}
+			return nil
+		})
+	}
+	if !stalled {
+		return nil
+	}
+	if standbyName != "" {
+		return replicaProblem("failover_sync_stalled",
+			fmt.Sprintf("Writes on %s are waiting on synchronous standby %s. Restore %s or choose Resume writes without standby before changing users or passwords", dbName, standbyName, standbyName))
+	}
+	return replicaProblem("failover_sync_stalled",
+		fmt.Sprintf("Writes on %s are waiting on its synchronous standby. Restore the standby or choose Resume writes without standby before changing users or passwords", dbName))
 }
 
 func (h *Handler) failoverPreflightDB(ctx context.Context, dbID, primaryID, standbyID string) (store.DatabaseFailoverState, bool, bool, error) {
@@ -1367,8 +1567,24 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 		// Mode toggle on an already-armed replica at the same generation: update
 		// PostgreSQL synchronous replication live without touching leases.
 		if was != nil && was.GetAutomaticFailover() && was.GetFailoverGeneration() == next.GetFailoverGeneration() && was.GetSynchronous() != next.GetSynchronous() {
-			if err := h.failoverSetSyncCall(ctx, next.GetPrimaryServer(), scope, next, next.GetSynchronous()); err != nil {
+			syncRes, err := h.failoverSetSyncCall(ctx, next.GetPrimaryServer(), scope, next, next.GetSynchronous())
+			if err != nil {
 				return "", fmt.Errorf("update primary synchronous replication: %w", err)
+			}
+			if h.failover != nil {
+				monoNow := h.failover.nowMono()
+				h.failover.mu.Lock()
+				st := h.failover.dbLocked(next.GetDatabaseId())
+				st.syncConfirmedSince = time.Time{}
+				st.lastSyncConfirmedAt = time.Time{}
+				if next.GetSynchronous() {
+					st.syncEnabledAt = monoNow
+					st.syncSwitchFlushLSN = cmp.Or(syncRes.GetPrimaryFlushLsn(), st.lastPrimaryFlushLSN)
+				} else {
+					st.syncEnabledAt = time.Time{}
+					st.syncSwitchFlushLSN = ""
+				}
+				h.failover.mu.Unlock()
 			}
 			if !next.GetSynchronous() {
 				h.clearFailoverSyncStallState(ctx, next.GetDatabaseId())
@@ -1422,8 +1638,11 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 			_ = h.failoverLeaseCall(context.WithoutCancel(ctx), next.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, next, "", next.GetFailoverGeneration(), nil, "")
 			return "", fmt.Errorf("arm primary failover lease: %w", err)
 		}
+		var syncRes *agentv1.PostgresReplicaResult
 		if next.GetSynchronous() {
-			if err := h.failoverSetSyncCall(ctx, next.GetPrimaryServer(), scope, next, true); err != nil {
+			var err error
+			syncRes, err = h.failoverSetSyncCall(ctx, next.GetPrimaryServer(), scope, next, true)
+			if err != nil {
 				bg := context.WithoutCancel(ctx)
 				_ = h.failoverLeaseCall(bg, next.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, next, "", next.GetFailoverGeneration(), nil, "")
 				_ = h.failoverLeaseCall(bg, next.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, next, "", next.GetFailoverGeneration(), nil, "")
@@ -1441,6 +1660,15 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 			st.lastStreamingLagBytes = 0
 			st.lastGrantAt = monoNow
 			st.lastGrantGen = next.GetFailoverGeneration()
+			st.syncConfirmedSince = time.Time{}
+			st.lastSyncConfirmedAt = time.Time{}
+			if next.GetSynchronous() {
+				st.syncEnabledAt = monoNow
+				st.syncSwitchFlushLSN = cmp.Or(syncRes.GetPrimaryFlushLsn(), st.lastPrimaryFlushLSN)
+			} else {
+				st.syncEnabledAt = time.Time{}
+				st.syncSwitchFlushLSN = ""
+			}
 			st.syncStandbyDisconnectedSince = time.Time{}
 			st.syncStalled = false
 			st.cancelledOutage = false
@@ -1481,15 +1709,36 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 		return "Turned off automatic failover and removed standby write leases", nil
 	}
 	if h.replicaOnline(was.GetPrimaryServer()) {
-		if was.GetSynchronous() {
-			if err := h.failoverSetSyncCall(ctx, was.GetPrimaryServer(), scope, was, false); err != nil {
-				return "", fmt.Errorf("clear primary synchronous replication: %w", err)
+		// S4 & S7: clear live PostgreSQL synchronous_standby_names via SET_SYNC
+		// when desired state or live telemetry reports sync (and DisarmLease on
+		// the agent also always clears any live Dockwell dw_rep_* setting). If
+		// the primary agent lacks database_failover_sync, fall back cleanly to
+		// DISARM_LEASE instead of failing and rolling back.
+		clearedSync := false
+		needSetSync := was.GetSynchronous() || h.primaryHasLeftoverLiveSync(was.GetDatabaseId(), was.GetPrimaryServer(), was.GetSlot())
+		if needSetSync && was.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && h.primaryHasSyncCapability(was.GetPrimaryServer()) {
+			if _, err := h.failoverSetSyncCall(ctx, was.GetPrimaryServer(), scope, was, false); err != nil {
+				if !errors.Is(err, agentapi.ErrOlderAgent) {
+					return "", fmt.Errorf("clear primary synchronous replication: %w", err)
+				}
+			} else {
+				clearedSync = true
 			}
 		}
 		if err := h.failoverLeaseCall(ctx, was.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
 			return "", fmt.Errorf("disarm primary failover lease: %w", err)
 		}
 		h.clearCachedAgentLocallyFenced(was.GetDatabaseId(), was.GetPrimaryServer())
+		if h.failover != nil {
+			h.failover.mu.Lock()
+			if st := h.failover.dbs[was.GetDatabaseId()]; st != nil {
+				st.syncConfirmedSince = time.Time{}
+				st.lastSyncConfirmedAt = time.Time{}
+				st.syncEnabledAt = time.Time{}
+				st.syncSwitchFlushLSN = ""
+			}
+			h.failover.mu.Unlock()
+		}
 		h.clearFailoverSyncStallState(ctx, was.GetDatabaseId())
 		if h.replicaOnline(was.GetServer()) {
 			if err := h.failoverLeaseCall(ctx, was.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
@@ -1502,8 +1751,11 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 			h.wakeReplicaJobs()
 		}
 		h.wakeFailoverMesh()
-		if was.GetSynchronous() {
+		if was.GetSynchronous() && clearedSync {
 			return "Cleared synchronous replication, turned off automatic failover and removed write leases", nil
+		}
+		if was.GetSynchronous() && !clearedSync {
+			return "Turned off automatic failover and removed write leases; upgrade the primary agent to clear PostgreSQL synchronous_standby_names", nil
 		}
 		return "Turned off automatic failover and removed write leases", nil
 	}
@@ -1813,11 +2065,15 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 					return nil
 				})
 				if chState == store.ChangeFailed || chState == store.ChangeDiscarded {
-					toName := cmp.Or(storedState.LastToName, out.PrimaryServerName, retiredRow.spec.GetServer())
+					fromName := cmp.Or(storedState.LastFromName, out.RebuildServerName, retiredRow.spec.GetPrimaryServer())
 					out.ReasonCode = "failover_change_incomplete"
 					out.ActiveChangeId = storedState.LastChangeID
 					out.BlockingChangeId = storedState.LastChangeID
-					out.Reason = toName + " is primary, but some failover steps did not finish."
+					if fromName != "" {
+						out.Reason = fmt.Sprintf("Linked apps may still point at %s.", fromName)
+					} else {
+						out.Reason = "Linked apps may still point at the old primary."
+					}
 				}
 			}
 			return out
@@ -2053,9 +2309,13 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		blockingServerName = out.PrimaryServerName
 	}
 
-	// Check degraded / paused conditions.
+	// Check degraded / paused conditions (including S7 sync capability downgrade).
+	isSyncStatus := out.Mode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC || standbyRow.spec.GetSynchronous()
 	for _, pair := range [][2]string{{out.PrimaryServerId, out.PrimaryServerName}, {out.StandbyServerId, out.StandbyServerName}} {
 		err := h.checkFailoverAgent(pair[0], pair[1])
+		if err == nil && isSyncStatus {
+			err = h.checkFailoverSyncAgent(pair[0], pair[1])
+		}
 		if err == nil {
 			continue
 		}

@@ -2230,13 +2230,25 @@ func TestCheck4ControlDisarmAfterLocalDisarm(t *testing.T) {
 	if c.State.Running || c.HostConfig.RestartPolicy.Name != "no" {
 		t.Fatalf("expected stopped container with restart=no, got running=%v restart=%q", c.State.Running, c.HostConfig.RestartPolicy.Name)
 	}
-	// #1164 mixed-version safety: an older control server (ReportPrimaryFenced=false)
-	// gets the normal stopped-primary error instead of PrimaryFencedState so it
-	// preserves its last-copy removal guard.
+	// #1164 mixed-version safety: a v0.14.0 control server (ReportPrimaryFenced=false,
+	// FailoverGeneration=0, AutomaticFailover=false) gets the normal stopped-primary
+	// error instead of PrimaryFencedState so it preserves its last-copy removal guard.
 	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
 		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
 	}); err == nil || ps != nil {
 		t.Fatalf("#1164: OPERATION_PRIMARY_STATUS without ReportPrimaryFenced = (%+v, %v), want error", ps, err)
+	}
+	// S7 Scenario B: a Slice 1 (v0.15.0) control server leaves ReportPrimaryFenced
+	// unset but sends FailoverGeneration > 0 on a failover-managed database, so
+	// Slice 1 F2 recovery (Promote after local disarm) keeps working.
+	pSlice1 := &spec.PostgresReplica{
+		DatabaseId: p.GetDatabaseId(), Service: p.GetService(), Slot: p.GetSlot(),
+		PrimaryVolume: p.GetPrimaryVolume(), Port: p.GetPort(), FailoverGeneration: 2,
+	}
+	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: pSlice1, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
+	}); err != nil || ps.GetState() != PrimaryFencedState {
+		t.Fatalf("S7: OPERATION_PRIMARY_STATUS from Slice 1 (gen=2, ReportPrimaryFenced=false) = (%+v, %v), want %q", ps, err, PrimaryFencedState)
 	}
 	// A Slice 2+ control server opts in via ReportPrimaryFenced=true and sees
 	// PrimaryFencedState because Layer 3 holds for this stopped container/volume
@@ -2709,4 +2721,217 @@ func TestSetSyncAndResetsOnPromoteDeauthorizeDisarm(t *testing.T) {
 	if pResetIdx < 0 || pDropIdx < 0 || pResetIdx > pDropIdx {
 		t.Fatalf("expected promotePostgres to reset sync before DROP ROLE: resetIdx=%d dropIdx=%d log=%v", pResetIdx, pDropIdx, promoLog)
 	}
+}
+
+// TestS4DisarmLeaseClearsLiveSyncAndRetriesOnError verifies S4 on the agent:
+// DisarmLease inspects PostgreSQL's live synchronous_standby_names (ignoring
+// p.Synchronous=false), returns any reset error BEFORE persisting Armed=false
+// so queued disarms retry cleanly, and succeeds once psql recovers.
+func TestS4DisarmLeaseClearsLiveSyncAndRetriesOnError(t *testing.T) {
+	ctx := t.Context()
+	env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	slot := "dw_rep_abcdefabcdefabcdefabcdef"
+	pArmed := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		PrimaryVolume: vol, FirstUser: "postgres", Port: 5432,
+		Synchronous: true,
+	}
+
+	var mu sync.Mutex
+	syncSetting := slot
+	failReset := true
+	rt.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+		if len(cmd) < 4 || cmd[3] != "psql" {
+			return 0, nil
+		}
+		raw, err := io.ReadAll(streams.Stdin)
+		if err != nil {
+			return 0, err
+		}
+		sql := strings.TrimSpace(string(raw))
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case sql == "SHOW synchronous_standby_names":
+			_, err = io.WriteString(streams.Stdout, syncSetting)
+			return 0, err
+		case strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names"):
+			if failReset {
+				return 1, nil
+			}
+			syncSetting = ""
+			_, err = io.WriteString(streams.Stdout, "t")
+			return 0, err
+		}
+		return 0, nil
+	}
+
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Kernel = newFakeLeaseKernel()
+	rt.Leases = mgr
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: pArmed, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disarm with p.Synchronous=false (e.g. post-restore desired state):
+	// first attempt hits psql failure -> returns error and keeps Armed=true so retry runs!
+	pDesiredAsync := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		PrimaryVolume: vol, FirstUser: "postgres", Port: 5432,
+		Synchronous: false,
+	}
+	if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: pDesiredAsync, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, Generation: 1,
+	}); err == nil {
+		t.Fatal("expected DisarmLease to return error when live sync reset fails")
+	}
+	rec, ok := mgr.RecordSnapshot("svc_orders")
+	if !ok || !rec.Armed || rec.Role != "primary" {
+		t.Fatalf("expected failed DisarmLease to leave record armed as primary for retry, got ok=%v rec=%+v", ok, rec)
+	}
+
+	// Second attempt succeeds -> clears live synchronous_standby_names and marks disarmed.
+	mu.Lock()
+	failReset = false
+	mu.Unlock()
+	if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: pDesiredAsync, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, Generation: 1,
+	}); err != nil {
+		t.Fatalf("retry DisarmLease: %v", err)
+	}
+	mu.Lock()
+	gotSync := syncSetting
+	mu.Unlock()
+	if gotSync != "" {
+		t.Fatalf("expected live synchronous_standby_names cleared even with p.Synchronous=false, got %q", gotSync)
+	}
+	rec, _ = mgr.RecordSnapshot("svc_orders")
+	if rec.Armed {
+		t.Fatalf("expected record disarmed after retry succeeded, got %+v", rec)
+	}
+}
+
+// TestS1S2S4S5PrimarySyncTelemetryAndOverrides verifies S1/S2 primary WAL sync
+// telemetry (sync_state, state, live synchronous_standby_names, SyncRep waiters,
+// sync_confirmed_for_ms), S4 ClearSynchronous reply clearing even when Granted=false,
+// and S5 pg_db_role_setting synchronous_commit overrides on PRIMARY_STATUS.
+func TestS1S2S4S5PrimarySyncTelemetryAndOverrides(t *testing.T) {
+	ctx := t.Context()
+	env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	slot := "dw_rep_555555555555555555555555"
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		PrimaryVolume: vol, FirstUser: "postgres", Port: 5432,
+		Synchronous: true,
+	}
+
+	var mu sync.Mutex
+	liveSync := slot
+	syncState := "sync"
+	replicaState := "streaming"
+	waiters := "0"
+	rt.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+		if len(cmd) < 4 || cmd[3] != "psql" {
+			return 0, nil
+		}
+		raw, err := io.ReadAll(streams.Stdin)
+		if err != nil {
+			return 0, err
+		}
+		sql := strings.TrimSpace(string(raw))
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.Contains(sql, "pg_current_wal_flush_lsn()"):
+			line := fmt.Sprintf("0/5000000|0/5000000|0|0|%s|%s|%s|%s", syncState, replicaState, liveSync, waiters)
+			_, err = io.WriteString(streams.Stdout, line)
+		case strings.Contains(sql, "pg_db_role_setting"):
+			_, err = io.WriteString(streams.Stdout, "database analytics: synchronous_commit=off\nrole worker: synchronous_commit=local")
+		case strings.Contains(sql, "max_slot_wal_keep_size"):
+			_, err = io.WriteString(streams.Stdout, "0|0|0|1048576|reserved|256")
+		case sql == "SHOW synchronous_standby_names":
+			_, err = io.WriteString(streams.Stdout, liveSync)
+		case strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names"):
+			liveSync = ""
+			_, err = io.WriteString(streams.Stdout, "t")
+		}
+		return 0, err
+	}
+
+	// S5: OPERATION_PRIMARY_STATUS with Synchronous=true returns pg_db_role_setting overrides.
+	ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, Synchronous: true,
+	})
+	if err != nil {
+		t.Fatalf("OPERATION_PRIMARY_STATUS: %v", err)
+	}
+	if len(ps.GetSyncCommitOverrides()) != 2 || !strings.Contains(ps.GetSyncCommitOverrides()[0], "analytics") {
+		t.Fatalf("expected 2 synchronous_commit overrides, got %v", ps.GetSyncCommitOverrides())
+	}
+
+	// S1/S2: SamplePrimaryWALNow reads sync_state, replica_state, live_sync_standby_names, sync_waiters, sync_confirmed_for_ms.
+	clock := time.Minute
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Clock = func() time.Duration { return clock }
+	mgr.Kernel = newFakeLeaseKernel()
+	rt.Leases = mgr
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	renew1, err := mgr.SamplePrimaryWALNow(ctx, "svc_orders")
+	if err != nil {
+		t.Fatalf("SamplePrimaryWALNow: %v", err)
+	}
+	if !renew1.GetSyncSampled() || renew1.GetSyncState() != "sync" || renew1.GetReplicaState() != "streaming" || renew1.GetLiveSyncStandbyNames() != slot || renew1.GetSyncConfirmedForMs() < 0 {
+		t.Fatalf("unexpected sync WAL sample: %+v", renew1)
+	}
+	clock += 15 * time.Second
+	mu.Lock()
+	syncState = ""
+	replicaState = ""
+	waiters = "2"
+	mu.Unlock()
+	renew2, err := mgr.SamplePrimaryWALNow(ctx, "svc_orders")
+	if err != nil {
+		t.Fatalf("SamplePrimaryWALNow stalled: %v", err)
+	}
+	if renew2.GetSyncWaiters() != 2 || renew2.GetSyncConfirmedForMs() != -1 {
+		t.Fatalf("expected SyncWaiters=2 and SyncConfirmedForMs=-1 when standby dropped, got %+v", renew2)
+	}
+
+	// S4: DatabaseLeaseReply with ClearSynchronous=true (even when Granted=false) clears live sync setting.
+	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		if r := req.GetDatabaseLeaseRenew(); r != nil {
+			mgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+				DatabaseId: r.GetDatabaseId(), Generation: r.GetGeneration(), Nonce: r.GetNonce(),
+				Granted: false, ClearSynchronous: true,
+			})
+		}
+		return nil
+	})
+	defer detach()
+	mgr.stepPrimaries(ctx)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		cur := liveSync
+		mu.Unlock()
+		if cur == "" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("expected ClearSynchronous=true reply to clear live synchronous_standby_names")
 }

@@ -4243,4 +4243,41 @@ describe("the plan sheet, once it runs", () => {
       await activateLocale("en");
     }
   });
+
+  it("renders synchronous failover standby maintenance, commit override, and upgrade plan notices (S3, S5, S7)", async () => {
+    const show = async (notes: ReturnType<typeof create<typeof PlanNoteSchema>>[]) => {
+      const planned = webPlanned();
+      if (!planned.plan) throw new Error("webPlanned has no plan");
+      planned.plan.notes = notes;
+      renderSheet(
+        { ...proposeWeb },
+        { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } },
+      );
+      return screen.findByRole("dialog", { name: /plan|计划/i });
+    };
+
+    const syncNotes = [
+      create(PlanNoteSchema, {
+        reason: "database_failover_sync_standby_maintenance",
+        names: ["db-1", "db-2", "shop-data"],
+      }),
+      create(PlanNoteSchema, {
+        reason: "database_failover_sync_commit_override",
+        names: ["database analytics: synchronous_commit=off"],
+      }),
+      create(PlanNoteSchema, {
+        reason: "database_failover_sync_needs_upgrade",
+        names: ["db-1"],
+      }),
+    ];
+
+    const sheet = await show(syncNotes);
+    const callout = sheet.querySelector(".plan-risk");
+    expect(callout).not.toBeNull();
+    expect(callout).toHaveTextContent("Writes on db-1 wait until db-2 is back");
+    expect(callout).toHaveTextContent("Synchronous failover for shop-data is on.");
+    expect(callout).toHaveTextContent("PostgreSQL has synchronous_commit overrides");
+    expect(callout).toHaveTextContent("database analytics: synchronous_commit=off");
+    expect(callout).toHaveTextContent("db-1's agent cannot clear PostgreSQL's synchronous setting");
+  });
 });

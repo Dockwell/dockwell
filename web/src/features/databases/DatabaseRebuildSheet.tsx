@@ -70,7 +70,7 @@ export function DatabaseRebuildSheet({
     setLagError(undefined);
   }, [open, defaultMode, defaultWait, defaultLag]);
 
-  const fixOutdated = (error: unknown, leave: () => void) => {
+  const fixOutdated = (syncRequested: boolean) => (error: unknown, leave: () => void) => {
     if (reasonOf(error) !== "failover_agent_outdated" && reasonOf(error) !== "replica_agent_outdated") {
       return undefined;
     }
@@ -79,7 +79,9 @@ export function DatabaseRebuildSheet({
     if (!server) return undefined;
     const name = metadata.get("Dockwell-Server-Name") || server;
     return {
-      message: t`${name}'s agent needs an update before rebuilding and arming automatic failover`,
+      message: syncRequested
+        ? t`${name}'s agent needs an update before synchronous failover can be turned on`
+        : t`${name}'s agent needs an update before rebuilding and arming automatic failover`,
       action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
     };
   };
@@ -126,7 +128,7 @@ export function DatabaseRebuildSheet({
           waitSeconds: rearm ? parsedWait : 0,
           maxLagSeconds: rearm ? (choosingSync ? defaultLag : parsedLag) : 0,
         }),
-      fixRefusal: fixOutdated,
+      fixRefusal: fixOutdated(rearm && choosingSync),
       onDone: refresh,
     });
   };
@@ -161,14 +163,14 @@ export function DatabaseRebuildSheet({
       <div className="database-failover-sheet">
         <p className="database-line">
           <Trans>
-            Seed a fresh replica on {label} into a new volume while keeping the fenced old data volume for 7 days.
+            Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days.
           </Trans>
         </p>
         <Switch
           checked={rearm}
           onChange={setRearm}
           label={t`Turn automatic failover back on in this plan`}
-          description={t`Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation.`}
+          description={t`Automatic failover holds back until the rebuilt standby is streaming. Re-arming requires passkey confirmation.`}
         />
         {rearm ? (
           <>
@@ -191,7 +193,7 @@ export function DatabaseRebuildSheet({
             <p className="database-line">
               {choosingSync ? (
                 <Trans>
-                  No committed writes are lost, but every write waits on the replica and stalls if the replica goes
+                  No committed writes are lost, but every write waits on the standby and stalls if the standby goes
                   down.
                 </Trans>
               ) : (

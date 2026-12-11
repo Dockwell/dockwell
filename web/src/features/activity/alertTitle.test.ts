@@ -47,7 +47,7 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
     expect(enDetails[0]).toContain("committed writes");
     expect(enDetails[0]).toContain("~18 s");
     expect(enDetails[1]).toContain("zero committed writes");
-    expect(enDetails[2]).toContain("Resume writes without standby");
+    expect(enDetails[2]).toBe("db-1 has been away for 30 s, so writes on orders wait.");
     expect(enTitles[2]).toContain("waiting on synchronous standby db-1");
     for (const detail of enDetails) {
       expect(detail.length).toBeGreaterThan(20);
@@ -61,7 +61,8 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
     expect(zhDetails[0]).toContain("已提交写入");
     expect(zhDetails[0]).toContain("18");
     expect(zhDetails[1]).toContain("同步复制");
-    expect(zhDetails[2]).toContain("无备库恢复写入");
+    expect(zhDetails[2]).toContain("30 秒");
+    expect(zhDetails[2]).toContain("orders");
     for (let i = 0; i < variants.length; i++) {
       const zh = zhDetails[i] ?? "";
       expect(zh).not.toBe(enDetails[i]);

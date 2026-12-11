@@ -1549,9 +1549,7 @@ export function fleetAlertDetail(
         msg`Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild ${source}.`,
       );
     case "failover_sync_stalled":
-      return i18n._(
-        msg`Synchronous standby ${source} has been disconnected for more than 30 s while ${target} is healthy, so writes on ${service} are waiting. Restore ${source} or choose Resume writes without standby.`,
-      );
+      return i18n._(msg`${source} has been away for 30 s, so writes on ${service} wait.`);
     case "failover_held_back":
       return i18n._(
         msg`${source} is unreachable and automatic failover to ${target} was held back, so writes fail until ${source} recovers or you review Promote replica.`,

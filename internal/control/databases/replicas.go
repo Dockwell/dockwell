@@ -21,6 +21,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/alerts"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/database"
@@ -643,7 +644,11 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		}
 		// A primary whose database doesn't answer or is Layer-3 fenced may have left the replica the only good copy,
 		// and removing the replica deletes its volume, so it waits for a healthy primary (#1049's review, H1; ADR 0137 F2).
-		if primary, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil || primaryReportedFenced(primary) {
+		primary, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, "")
+		if err == nil && primaryReportedFenced(primary) {
+			return nil, replicaProblem("replica_primary_unhealthy", h.replicaServerName(ctx, row.spec.GetPrimaryServer())+" is stopped and fenced. Promote the replica.")
+		}
+		if err != nil {
 			return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
 				" isn't answering, so this replica may hold the only good copy, and removing it deletes its volume. Promote the replica, or bring the primary back and review the plan again")
 		}
@@ -755,6 +760,9 @@ func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agen
 	if op == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
 		call.ReportPrimaryFenced = true
 	}
+	if (op == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS || op == agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY) && p.GetSynchronous() {
+		call.Synchronous = true
+	}
 	if op == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE || op == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
 		call.Generation = p.GetFailoverGeneration()
 	}
@@ -802,8 +810,12 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 			if _, err := h.applyFailoverLease(ctx, scope, was, &spec.PostgresReplica{FailoverGeneration: was.GetFailoverGeneration()}); err != nil {
 				return "", err
 			}
-		} else if was.GetSynchronous() && !h.primaryServerRevoked(ctx, was.GetPrimaryServer()) && h.replicaOnline(was.GetPrimaryServer()) {
-			if err := h.failoverSetSyncCall(ctx, was.GetPrimaryServer(), scope, was, false); err != nil {
+		} else if (was.GetSynchronous() || h.primaryHasLeftoverLiveSync(was.GetDatabaseId(), was.GetPrimaryServer(), was.GetSlot())) &&
+			was.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED &&
+			!h.primaryServerRevoked(ctx, was.GetPrimaryServer()) &&
+			h.replicaOnline(was.GetPrimaryServer()) &&
+			h.primaryHasSyncCapability(was.GetPrimaryServer()) {
+			if _, err := h.failoverSetSyncCall(ctx, was.GetPrimaryServer(), scope, was, false); err != nil && !errors.Is(err, agentapi.ErrOlderAgent) {
 				return "", err
 			}
 			h.clearFailoverSyncStallState(ctx, was.GetDatabaseId())
@@ -920,7 +932,7 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 		// Reset any previous synchronous_standby_names before authorizing and
 		// seeding a rebuilt standby; synchronous mode is enabled for the new
 		// slot only after streaming is confirmed (ADR 0137 Slice 2).
-		if err := h.failoverSetSyncCall(ctx, p.GetPrimaryServer(), scope, p, false); err != nil {
+		if _, err := h.failoverSetSyncCall(ctx, p.GetPrimaryServer(), scope, p, false); err != nil {
 			return "", err
 		}
 	}

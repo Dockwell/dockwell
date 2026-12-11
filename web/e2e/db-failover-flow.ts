@@ -255,7 +255,7 @@ export const flow: Flow = {
       await sheet.getByRole("radio", { name: "Synchronous", exact: true }).click();
       await sheet
         .getByText(
-          "No committed writes are lost, but every write waits on the replica and stalls if the replica goes down.",
+          "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.",
         )
         .waitFor();
       await sheet.getByRole("button", { name: "Review plan" }).click();

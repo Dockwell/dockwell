@@ -17,6 +17,7 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/secrets"
@@ -665,5 +666,131 @@ func TestAPrimaryWithAReplicaDoesntMove(t *testing.T) {
 		}) {
 			t.Fatalf("moving db with its replica: %d edits, %+v", len(edits), report.Blocks)
 		}
+	})
+}
+
+type fakeSyncHostBackend struct{}
+
+func (fakeSyncHostBackend) Plan(context.Context, bool, []string) (*resource.Install, error) {
+	return &resource.Install{Packages: []resource.InstallPackage{{Name: "openssl"}}}, nil
+}
+
+func (fakeSyncHostBackend) Left(context.Context, string, []resource.InstallPackage) ([]resource.InstallPackage, bool, error) {
+	return nil, false, nil
+}
+
+func (fakeSyncHostBackend) Install(context.Context, string, []resource.InstallPackage, func(string)) error {
+	return nil
+}
+
+func (fakeSyncHostBackend) Rebooted(context.Context, string) (host.RebootState, error) {
+	return host.RebootNone, nil
+}
+func (fakeSyncHostBackend) Reboot(context.Context, string) error { return nil }
+
+// TestSyncStandbyMaintenanceNotes verifies S3: plans that reboot, install updates
+// on, upgrade the agent of, cordon, or drain a server hosting an armed synchronous
+// PostgreSQL standby include a plan note warning that primary writes wait until
+// the standby is back, while plans on the primary alone or async replicas do not.
+func TestSyncStandbyMaintenanceNotes(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		ctx := t.Context()
+		e, fl, db := setup(t, backend, "srv_A", "srv_B")
+		kinds := e.kinds.With(pgreplica.Type{}, &host.Driver{})
+		e.kinds, e.sealer = kinds, secretstest.Keeper(db, kinds)
+		for id, s := range fl {
+			local := s.agent.(resource.Local)
+			local.Drivers = local.Drivers.With(pgreplica.Type{}, &host.Driver{
+				Backend:  fakeSyncHostBackend{},
+				Upgrader: fakeUpgrader{server: id, do: &hostsDo{}},
+			})
+			s.agent = asServer{Agent: local, kinds: kinds}
+		}
+		env := production(t, db)
+
+		dbEdit := app(env, "postgres:17.11@sha256:"+strings.Repeat("a", 64), "srv_A")
+		dbEdit.Ref.Name = "db"
+		dbEdit.SetsDatabaseFailover = true
+		svc := dbEdit.Spec.(*spec.Service)
+		svc.GetApp().PostgresPrimaryAddress = "10.112.0.2"
+		svc.DatabaseFailover = &spec.DatabaseFailover{
+			Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45, MaxLagSeconds: 30,
+		}
+		initial := propose(t, e, "Primary", dbEdit)
+		apply(t, e, initial)
+
+		e.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
+			return "Replica configured", nil
+		}, nil)
+		repSpec := &spec.PostgresReplica{
+			Service: "db", DatabaseId: initial.Resources[0].ID, PrimaryServer: "srv_A", Server: "srv_B",
+			Image: svc.GetApp().GetImage(), Major: 17, Port: 5432, FirstUser: "postgres",
+			PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2", PrimaryVolume: "primary-data",
+			Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+			AutomaticFailover: true, Synchronous: true, FailoverGeneration: 1, FailoverLeaseKey: make([]byte, 32),
+		}
+		apply(t, e, propose(t, e, "Add sync standby", Edit{
+			Ref: resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}, Spec: repSpec, Servers: []string{"srv_B"},
+		}))
+
+		hasNote := func(plan *Plan) bool {
+			return slices.ContainsFunc(plan.Notes, func(n Note) bool {
+				return n.Reason == "database_failover_sync_standby_maintenance" &&
+					strings.Contains(n.Message, "wait until") &&
+					strings.Contains(n.Message, "synchronous failover")
+			})
+		}
+
+		// 1. Reboot on standby srv_B -> note present.
+		rebootPlan := propose(t, e, "Reboot srv_B", Edit{Ref: resource.Ref{Kind: "server.host", Scope: "srv_B", Name: "host"}, Reboot: true})
+		if !hasNote(rebootPlan) {
+			t.Fatalf("expected sync standby note on standby reboot, got %+v", rebootPlan.Notes)
+		}
+		_ = e.Discard(ctx, rebootPlan.Change, By{Actor: "test"})
+
+		// 2. InstallUpdates on standby srv_B -> note present.
+		installPlan := propose(t, e, "Updates srv_B", Edit{
+			Ref: resource.Ref{Kind: "server.host", Scope: "srv_B", Name: "host"}, Install: &resource.InstallAsked{All: true},
+		})
+		if !hasNote(installPlan) {
+			t.Fatalf("expected sync standby note on standby InstallUpdates, got %+v", installPlan.Notes)
+		}
+		_ = e.Discard(ctx, installPlan.Change, By{Actor: "test"})
+
+		// 3. AgentUpgrade on standby srv_B -> note present.
+		upgradePlan := propose(t, e, "Upgrade srv_B", Edit{
+			Ref: resource.Ref{Kind: "server.host", Scope: "srv_B", Name: "host"}, UpgradeAgent: &resource.AgentUpgradeAsked{Version: "v0.16.0", ScriptSHA256: strings.Repeat("a", 64)},
+		})
+		if !hasNote(upgradePlan) {
+			t.Fatalf("expected sync standby note on standby AgentUpgrade, got %+v", upgradePlan.Notes)
+		}
+		_ = e.Discard(ctx, upgradePlan.Change, By{Actor: "test"})
+
+		// 4. Cordon on standby srv_B -> note present.
+		cordonPlan, err := e.Cordon(ctx, []string{"srv_B"}, true, "Cordon srv_B", By{Actor: "test"})
+		if err != nil {
+			t.Fatalf("Cordon srv_B: %v", err)
+		}
+		if !hasNote(cordonPlan) {
+			t.Fatalf("expected sync standby note on standby Cordon, got %+v", cordonPlan.Notes)
+		}
+		_ = e.Discard(ctx, cordonPlan.Change, By{Actor: "test"})
+
+		// 5. Drain on standby srv_B -> note present.
+		drainPlan, err := e.Drain(ctx, []string{"srv_B"}, "Drain srv_B", By{Actor: "test"})
+		if err != nil {
+			t.Fatalf("Drain srv_B: %v", err)
+		}
+		if !hasNote(drainPlan) {
+			t.Fatalf("expected sync standby note on standby Drain, got %+v", drainPlan.Notes)
+		}
+		_ = e.Discard(ctx, drainPlan.Change, By{Actor: "test"})
+
+		// 6. Reboot on primary srv_A alone -> NO standby maintenance note.
+		primaryReboot := propose(t, e, "Reboot srv_A", Edit{Ref: resource.Ref{Kind: "server.host", Scope: "srv_A", Name: "host"}, Reboot: true})
+		if hasNote(primaryReboot) {
+			t.Fatalf("did not expect sync standby note when only primary srv_A reboots, got %+v", primaryReboot.Notes)
+		}
+		_ = e.Discard(ctx, primaryReboot.Change, By{Actor: "test"})
 	})
 }

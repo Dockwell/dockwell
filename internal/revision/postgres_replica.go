@@ -3,12 +3,15 @@
 package revision
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -217,6 +220,129 @@ func restoresRemovedPostgresReplica(plan *planRead, edits []Edit) bool {
 		}
 	}
 	return false
+}
+
+// syncStandbyMaintenanceNotes adds a plan note whenever a plan reboots,
+// installs updates on, upgrades the agent of, cordons, or drains a server
+// hosting an armed synchronous PostgreSQL standby, warning that primary writes
+// wait until the standby is back (ADR 0137 Slice 2, S3).
+func (e *Engine) syncStandbyMaintenanceNotes(ctx context.Context, p Proposal, items []item, notes []Note) ([]Note, error) {
+	affected := make(map[string]bool)
+	for _, srv := range p.Drains {
+		if srv != "" {
+			affected[srv] = true
+		}
+	}
+	removingOrDisabling := make(map[resource.Ref]bool)
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind == pgreplica.Kind {
+			if it.spec == nil {
+				removingOrDisabling[it.ref] = true
+			} else if nextRep, ok := it.spec.(*spec.PostgresReplica); ok && (!nextRep.GetAutomaticFailover() || !nextRep.GetSynchronous()) {
+				removingOrDisabling[it.ref] = true
+			}
+			continue
+		}
+		if it.ref.Kind != host.Kind {
+			continue
+		}
+		if it.reboot != "" || it.install != nil || it.upgrade != nil {
+			affected[it.ref.Scope] = true
+			continue
+		}
+		nextHost, _ := it.spec.(*spec.ServerHost)
+		curHost, _ := it.current.(*spec.ServerHost)
+		if nextHost != nil && nextHost.GetCordoned() && !curHost.GetCordoned() {
+			affected[it.ref.Scope] = true
+		}
+	}
+	if len(affected) == 0 {
+		return notes, nil
+	}
+
+	type syncStandbyWarn struct {
+		ref         resource.Ref
+		service     string
+		primaryID   string
+		standbyID   string
+		primaryName string
+		standbyName string
+	}
+	var warns []syncStandbyWarn
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(pgreplica.Kind))
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		var names map[string]string
+		for _, row := range rows {
+			repRef := resource.Ref{Kind: pgreplica.Kind, Scope: row.Scope, Name: row.Name}
+			if removingOrDisabling[repRef] {
+				continue
+			}
+			plain, err := e.open(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+			if err != nil {
+				continue
+			}
+			dec, err := e.kinds.Decode(pgreplica.Kind, plain)
+			if err != nil {
+				continue
+			}
+			rep, ok := dec.(*spec.PostgresReplica)
+			if !ok || rep.GetPromoted() || rep.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED ||
+				!rep.GetAutomaticFailover() || !rep.GetSynchronous() || !affected[rep.GetServer()] {
+				continue
+			}
+			svcRow, err := tx.GetResource(ctx, string(serviceKind), row.Scope, rep.GetService())
+			if err != nil || len(svcRow.Spec) == 0 {
+				continue
+			}
+			svcPlain, err := e.open(ctx, tx, store.InRevision(svcRow.ID, svcRow.Kind, svcRow.Revision), svcRow.Spec)
+			if err != nil {
+				continue
+			}
+			svcDec, err := e.kinds.Decode(serviceKind, svcPlain)
+			if err != nil {
+				continue
+			}
+			svc, ok := svcDec.(*spec.Service)
+			if !ok || !svc.GetDatabaseFailover().GetEnabled() ||
+				svc.GetDatabaseFailover().GetMode() != spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC {
+				continue
+			}
+			if names == nil {
+				names = map[string]string{}
+				if srvs, serr := tx.ListServers(ctx); serr == nil {
+					for j := range srvs {
+						names[srvs[j].ID] = srvs[j].Name
+					}
+				}
+			}
+			warns = append(warns, syncStandbyWarn{
+				ref:         resource.Ref{Kind: serviceKind, Scope: row.Scope, Name: rep.GetService()},
+				service:     rep.GetService(),
+				primaryID:   rep.GetPrimaryServer(),
+				standbyID:   rep.GetServer(),
+				primaryName: cmp.Or(names[rep.GetPrimaryServer()], rep.GetPrimaryServer()),
+				standbyName: cmp.Or(names[rep.GetServer()], rep.GetServer()),
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range warns {
+		w := &warns[i]
+		notes = append(notes, Note{
+			Reason:  "database_failover_sync_standby_maintenance",
+			Ref:     w.ref,
+			Names:   []string{w.primaryName, w.standbyName, w.service},
+			Message: fmt.Sprintf("Writes on %s wait until %s is back, because synchronous failover for %s is on.", w.primaryName, w.standbyName, w.service),
+		})
+	}
+	return notes, nil
 }
 
 // An offline promotion leaves the old container in place for its reconnect

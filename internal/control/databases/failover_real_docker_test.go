@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -25,10 +26,62 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/variable"
+	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/store"
 )
+
+type realDockerNoopAgent struct{}
+
+func (realDockerNoopAgent) Plan(_ context.Context, desired []resource.Desired) ([]resource.Step, error) {
+	steps := make([]resource.Step, len(desired))
+	for i := range desired {
+		steps[i] = resource.Step{Ref: desired[i].Ref, Action: resource.ActionNone}
+	}
+	return steps, nil
+}
+
+func (realDockerNoopAgent) Apply(_ context.Context, _ resource.Step, _ proto.Message) error {
+	return nil
+}
+
+func (realDockerNoopAgent) Observe(_ context.Context, refs []resource.Ref) ([]proto.Message, error) {
+	return make([]proto.Message, len(refs)), nil
+}
+
+type realDockerAgents struct {
+	up map[string]bool
+}
+
+func (a realDockerAgents) Agent(server string) (resource.Agent, bool) {
+	if !a.up[server] {
+		return nil, false
+	}
+	return realDockerNoopAgent{}, true
+}
+
+func wireRealRevisionEngine(t *testing.T, f *replicaFixture) *revision.Engine {
+	t.Helper()
+	if err := f.store.Revise(t.Context(), func(tx *store.RevisionTx) error {
+		if _, err := tx.Organization(t.Context()); err == nil {
+			return nil
+		}
+		return tx.CreateOrganization(t.Context(), store.Organization{ID: "org_1", Name: "default", CreatedAt: f.now()})
+	}); err != nil {
+		t.Fatalf("create organization for real revision engine: %v", err)
+	}
+	kinds := resource.NewRegistry(scope.ProjectType{}, scope.EnvironmentType{}, pgreplica.Type{}, &service.Driver{}, &volume.Driver{}, variable.Type{}, variable.SecretType{})
+	eng := revision.New(f.store, kinds, realDockerAgents{up: f.up}, f.keeper.(*secrets.Keeper), slog.New(slog.DiscardHandler))
+	eng.ManagePostgresReplicas(f.applyReplica, f.checkPromotion)
+	f.replicaEngine = eng
+	return eng
+}
 
 const realDockerPostgresImage = "postgres:17.11@sha256:748a18a54d3842d43bc156f0840d78029b8d349e0feca98c12b9c4ce3404a6b3"
 
@@ -273,8 +326,9 @@ func TestCoordinatorAutomaticFailoverOnRealDocker(t *testing.T) {
 		WaitSeconds:   45,
 		MaxLagSeconds: 30,
 	}
-	f.save(t, "project", "", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
+	f.save(t, "project", "org_1", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
 	f.save(t, "environment", "prj_shop", "production", env, &spec.Environment{DisplayName: "Production"}, "")
+	f.save(t, "volume", env, oldVolume, "vol_primary", &spec.Volume{}, "srv_primary")
 	f.save(t, "service", env, "db", "svc_database", svc, "srv_primary")
 	f.save(t, string(pgreplica.Kind), env, "dbr_1", "dbr_1", repSpec, "srv_standby")
 
@@ -610,6 +664,7 @@ func TestSynchronousAutomaticFailoverZeroLossOnRealDocker(t *testing.T) {
 	primaryMgr.UDPPort = peerPort
 	primaryMgr.RenewInterval = 1 * time.Second
 	primaryMgr.SuperviseInterval = 1 * time.Second
+	primaryMgr.WitnessStatusEvery = 1 * time.Second
 	primaryRT.Leases = primaryMgr
 	primaryRT.InstallFence()
 
@@ -664,6 +719,14 @@ func TestSynchronousAutomaticFailoverZeroLossOnRealDocker(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// S6: enable synchronous_standby_names on db-1 BEFORE seeding db-2 via
+	// pg_basebackup so db-2's postgresql.auto.conf actually inherits the setting
+	// and post-promotion reset genuinely proves it clears synchronous_standby_names.
+	if _, err := primaryRT.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: repSpec, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: true,
+	}); err != nil {
+		t.Fatalf("OPERATION_SET_SYNC(true) before seed: %v", err)
+	}
 	if _, err := standbyRT.Call(ctx, &agentv1.PostgresReplicaCall{
 		Scope: env, Replica: repSpec, Operation: agentv1.PostgresReplicaCall_OPERATION_SEED,
 	}); err != nil {
@@ -675,6 +738,73 @@ func TestSynchronousAutomaticFailoverZeroLossOnRealDocker(t *testing.T) {
 		})
 		return err == nil && st.GetState() == "streaming" && st.GetInRecovery() && st.GetReceivedLsn() != ""
 	})
+	// Confirm db-2's postgresql.auto.conf actually carries synchronous_standby_names
+	// copied by pg_basebackup so the promotion reset assertion below cannot be vacuous.
+	var autoConf bytes.Buffer
+	if code, err := standbyClient.Exec(ctx, standbyCID, []string{
+		"sh", "-ceu", `grep -F synchronous_standby_names /var/lib/postgresql/data/dockwell-data/postgresql.auto.conf`,
+	}, docker.Streams{Stdout: &autoConf}); err != nil || code != 0 || !strings.Contains(autoConf.String(), repSpec.GetSlot()) {
+		t.Fatalf("S6: expected seeded standby postgresql.auto.conf to contain %q, got code=%d err=%v out=%q", repSpec.GetSlot(), code, err, autoConf.String())
+	}
+	waitFor("primary pg_stat_replication confirms sync_state=sync", 30*time.Second, func() bool {
+		got, err := psql(primaryCID, fmt.Sprintf("SELECT sync_state FROM pg_stat_replication WHERE application_name = '%s'", repSpec.GetSlot()))
+		return err == nil && got == "sync"
+	})
+
+	// S6: prove commits truly wait for db-2 in synchronous mode (pausing db-2
+	// blocks INSERT on SyncRep, unpausing releases it), and do NOT block in async mode.
+	if err := standbyClient.PauseContainer(ctx, standbyCID); err != nil {
+		t.Fatalf("pause standby container in sync mode: %v", err)
+	}
+	syncInsertDone := make(chan error, 1)
+	go func() {
+		_, err := psql(primaryCID, "INSERT INTO sync_rows VALUES (1)")
+		syncInsertDone <- err
+	}()
+	waitFor("sync commit blocks on SyncRep while standby is paused", 15*time.Second, func() bool {
+		got, err := psql(primaryCID, "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep'")
+		return err == nil && got != "" && got != "0"
+	})
+	select {
+	case err := <-syncInsertDone:
+		t.Fatalf("S6: sync INSERT returned early while standby was paused: %v", err)
+	default:
+	}
+	if err := standbyClient.UnpauseContainer(ctx, standbyCID); err != nil {
+		t.Fatalf("unpause standby container in sync mode: %v", err)
+	}
+	select {
+	case err := <-syncInsertDone:
+		if err != nil {
+			t.Fatalf("S6: sync INSERT failed after unpausing standby: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("S6: sync INSERT did not finish after unpausing standby")
+	}
+
+	// Async control check: disabling sync lets commits return immediately while standby is paused.
+	if _, err := primaryRT.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: repSpec, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: false,
+	}); err != nil {
+		t.Fatalf("OPERATION_SET_SYNC(false) for async control check: %v", err)
+	}
+	if err := standbyClient.PauseContainer(ctx, standbyCID); err != nil {
+		t.Fatalf("pause standby container in async mode: %v", err)
+	}
+	asyncCtx, asyncCancel := context.WithTimeout(ctx, 5*time.Second)
+	var asyncOut, asyncErr bytes.Buffer
+	asyncCode, err := client.Exec(asyncCtx, primaryCID, []string{
+		"sh", "-ceu",
+		`PGPASSWORD="${POSTGRES_PASSWORD:-}" PGCONNECT_TIMEOUT=3 exec psql -h 127.0.0.1 -XqAt -U postgres -d postgres -c "INSERT INTO sync_rows VALUES (2)"`,
+	}, docker.Streams{Stdout: &asyncOut, Stderr: &asyncErr})
+	asyncCancel()
+	if err != nil || asyncCode != 0 {
+		_ = standbyClient.UnpauseContainer(context.Background(), standbyCID)
+		t.Fatalf("S6: async INSERT must not block while standby is paused: code=%d err=%v out=%q stderr=%q", asyncCode, err, asyncOut.String(), asyncErr.String())
+	}
+	if err := standbyClient.UnpauseContainer(ctx, standbyCID); err != nil {
+		t.Fatalf("unpause standby container after async check: %v", err)
+	}
 
 	leaseKey := make([]byte, 32)
 	if _, err := rand.Read(leaseKey); err != nil {
@@ -713,8 +843,9 @@ func TestSynchronousAutomaticFailoverZeroLossOnRealDocker(t *testing.T) {
 		WaitSeconds:   45,
 		MaxLagSeconds: 5,
 	}
-	f.save(t, "project", "", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
+	f.save(t, "project", "org_1", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
 	f.save(t, "environment", "prj_shop", "production", env, &spec.Environment{DisplayName: "Production"}, "")
+	f.save(t, "volume", env, oldVolume, "vol_primary", &spec.Volume{}, "srv_primary")
 	f.save(t, "service", env, "db", "svc_database", svc, "srv_primary")
 	f.save(t, string(pgreplica.Kind), env, "dbr_1", "dbr_1", repSpec, "srv_standby")
 	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
@@ -741,7 +872,7 @@ func TestSynchronousAutomaticFailoverZeroLossOnRealDocker(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("arm primary lease: %v", err)
 	}
-	if err := f.failoverSetSyncCall(ctx, "srv_primary", env, repSpec, true); err != nil {
+	if _, err := f.failoverSetSyncCall(ctx, "srv_primary", env, repSpec, true); err != nil {
 		t.Fatalf("failoverSetSyncCall(true): %v", err)
 	}
 	if got, err := psql(primaryCID, "SHOW synchronous_standby_names"); err != nil || got != repSpec.GetSlot() {
@@ -790,27 +921,24 @@ func TestSynchronousAutomaticFailoverZeroLossOnRealDocker(t *testing.T) {
 		wg.Wait()
 	})
 
-	waitFor("C observes sync primary grant and streaming witness", 20*time.Second, func() bool {
+	waitFor("C observes confirmed sync primary grant and streaming witness", 30*time.Second, func() bool {
 		f.failover.mu.Lock()
 		defer f.failover.mu.Unlock()
 		st := f.failover.dbs["svc_database"]
-		return st != nil && !st.lastGrantAt.IsZero() && st.hasStreamingSample && st.lastReceivedLSN != ""
+		return st != nil && !st.lastGrantAt.IsZero() && !st.syncConfirmedSince.IsZero() && st.hasStreamingSample && st.lastReceivedLSN != ""
 	})
 
-	// Commit 20 acknowledged rows against the synchronous primary.
-	for i := 1; i <= 20; i++ {
+	// Commit rows 3..20 synchronously against the confirmed synchronous primary (rows 1 and 2 committed above).
+	for i := 3; i <= 20; i++ {
 		if _, err := psql(primaryCID, fmt.Sprintf("INSERT INTO sync_rows VALUES (%d)", i)); err != nil {
 			t.Fatalf("sync commit row %d: %v", i, err)
 		}
 	}
-
-	// Inject stale/high lag to prove sync mode promotes regardless of last reported lag.
-	f.failover.mu.Lock()
-	st := f.failover.dbLocked("svc_database")
-	highLag := int64(180)
-	st.lastPrimaryFlushLagSec = &highLag
-	st.lastPrimaryWALAt = f.failover.nowMono().Add(-10 * time.Minute)
-	f.failover.mu.Unlock()
+	// Capture one fresh primary WAL sample right before killing db-1 so sync confirmation is current.
+	if freshRenew, serr := primaryMgr.SamplePrimaryWALNow(ctx, "svc_database"); serr == nil {
+		freshRenew.Nonce = []byte("final-sync-renew")
+		f.HandleLeaseRenew(ctx, "srv_primary", freshRenew)
+	}
 
 	var startMu sync.Mutex
 	var startErr error
@@ -853,6 +981,15 @@ func TestSynchronousAutomaticFailoverZeroLossOnRealDocker(t *testing.T) {
 	startMu.Unlock()
 	if gotStartErr != nil {
 		t.Fatalf("promoteReplicaFrom failed during real sync automatic failover: %v", gotStartErr)
+	}
+	var sawSyncNote bool
+	for _, n := range f.plans.Notes {
+		if n.Reason == "automatic_failover_data_loss" && len(n.Names) >= 5 && n.Names[4] == "sync" {
+			sawSyncNote = true
+		}
+	}
+	if !sawSyncNote {
+		t.Fatalf("expected confirmed synchronous zero-loss plan note, got %+v", f.plans.Notes)
 	}
 	if _, err := standbyClient.InspectContainer(ctx, standbyCID); !docker.IsNotFound(err) {
 		t.Fatalf("expected standby container removed after OPERATION_PROMOTE, inspect err=%v", err)
@@ -1086,6 +1223,7 @@ func TestSynchronousStallRecoveryAndRemovalResetOnRealDocker(t *testing.T) {
 	repSpec.FailoverLeaseKey = leaseKey
 
 	f := newReplicaFixture(t, store.SQLite)
+	eng := wireRealRevisionEngine(t, f)
 	var clockMu sync.Mutex
 	curNow := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	getNow := func() time.Time {
@@ -1126,8 +1264,9 @@ func TestSynchronousStallRecoveryAndRemovalResetOnRealDocker(t *testing.T) {
 		WaitSeconds:   45,
 		MaxLagSeconds: 30,
 	}
-	f.save(t, "project", "", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
+	f.save(t, "project", "org_1", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
 	f.save(t, "environment", "prj_shop", "production", env, &spec.Environment{DisplayName: "Production"}, "")
+	f.save(t, "volume", env, oldVolume, "vol_primary", &spec.Volume{}, "srv_primary")
 	f.save(t, "service", env, "db", "svc_database", svc, "srv_primary")
 	f.save(t, string(pgreplica.Kind), env, "dbr_1", "dbr_1", repSpec, "srv_standby")
 	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
@@ -1168,35 +1307,42 @@ func TestSynchronousStallRecoveryAndRemovalResetOnRealDocker(t *testing.T) {
 	default:
 	}
 
-	// 2. Coordinator observes standby disconnected for 31 s while primary is healthy -> stall alert opens.
-	f.up["srv_standby"] = false
-	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
-		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
-	})
+	// 2. S2 & S6: keep db-2's agent CONNECTED and drive the stall purely from
+	//    db-1's real PostgreSQL WAL/sync sample (pg_stat_replication + SyncRep waiters).
+	f.up["srv_standby"] = true
+	renewFromPrimary := func() {
+		renew, rerr := primaryMgr.SamplePrimaryWALNow(ctx, "svc_database")
+		if rerr != nil {
+			t.Fatalf("SamplePrimaryWALNow: %v", rerr)
+		}
+		if !renew.GetSyncSampled() || renew.GetSyncWaiters() < 1 || renew.GetReplicaFlushLsn() != "" {
+			t.Fatalf("S6: expected primary sample to report stalled sync (waiters>=1, empty replica flush), got %+v", renew)
+		}
+		renew.Nonce = []byte("1234567890123456")
+		f.HandleLeaseRenew(ctx, "srv_primary", renew)
+	}
+	renewFromPrimary()
 	f.stepFailoverCoordinator(ctx)
 	advance(31 * time.Second)
-	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
-		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
-	})
+	renewFromPrimary()
 	f.stepFailoverCoordinator(ctx)
 
 	_, openAlerts := testFailoverStoredAndAlerts(t, f)
 	if stalled, ok := findOpenAlert(openAlerts, "failover-sync-stalled:svc_database"); !ok || !strings.Contains(stalled.Facts, `"variant":"failover_sync_stalled"`) {
-		t.Fatalf("expected failover_sync_stalled alert after 30 s, got %+v", openAlerts)
+		t.Fatalf("expected failover_sync_stalled alert after 30 s with standby agent still connected, got %+v", openAlerts)
 	}
 
-	// 3. Resume writes without standby: plan & apply disarm -> clears synchronous_standby_names,
-	//    unblocks the stalled INSERT immediately, and resolves the alert.
-	if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+	// 3. S6: Resume writes without standby applied THROUGH the real revision
+	//    engine (not calling applyFailoverLease directly) -> clears
+	//    synchronous_standby_names, unblocks the stalled INSERT, and resolves alert.
+	cfgResp, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
 		Id: "svc_database", Enabled: false,
-	})); err != nil {
+	}))
+	if err != nil {
 		t.Fatalf("ConfigureDatabaseFailover(enabled=false) during stall: %v", err)
 	}
-	disarmed := proto.CloneOf(repSpec)
-	disarmed.AutomaticFailover = false
-	disarmed.Synchronous = false
-	if _, err := f.applyFailoverLease(ctx, env, repSpec, disarmed); err != nil {
-		t.Fatalf("applyFailoverLease Resume writes without standby: %v", err)
+	if err := eng.Apply(ctx, cfgResp.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("apply Resume writes without standby through revision engine: %v", err)
 	}
 	if got, err := psql(ctx, primaryCID, "SHOW synchronous_standby_names"); err != nil || got != "" {
 		t.Fatalf("SHOW synchronous_standby_names after Resume writes = (%q, %v), want empty", got, err)
