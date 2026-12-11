@@ -125,6 +125,7 @@ type leaseRuntime struct {
 	warnedOldControl       bool
 	walSample              primaryWALSample
 	clearingSync           bool
+	warnedPendingSync      bool
 	restartBackoff         time.Duration
 	nextRestartAttempt     time.Duration
 	runningObservedFrom    time.Duration
@@ -971,6 +972,7 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 	var cid, addr, savedPolicy string
 	var savedRetries int
 	var port uint32
+	var clearSyncPending bool
 	if role == "primary" {
 		if m.Runtime == nil || m.Runtime.Client == nil {
 			return nil, errors.New("this agent cannot manage database containers for a failover lease")
@@ -1020,18 +1022,25 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 		if err != nil {
 			return nil, fmt.Errorf("set primary container restart policy for failover lease: %w", err)
 		}
-		// S4: when arming a PostgreSQL primary in asynchronous mode, clear any
+		// S4 & U1: when arming a PostgreSQL primary in asynchronous mode, clear any
 		// leftover Dockwell synchronous_standby_names setting on PostgreSQL so
-		// live state matches desired non-synchronous state.
-		if !p.GetSynchronous() && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && c.State.Running {
-			sctx, scancel := context.WithTimeout(ctx, failoverDockerTimeout)
-			serr := m.Runtime.resetDockwellSyncStandby(sctx, c.ID, p.GetFirstUser(), p.GetSlot())
-			scancel()
-			if serr != nil {
-				rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), failoverDockerTimeout)
-				_ = m.Runtime.Client.UpdateRestartPolicy(rctx, c.ID, docker.RestartPolicy{Name: savedPolicy, MaximumRetryCount: savedRetries})
-				rcancel()
-				return nil, fmt.Errorf("clear leftover primary synchronous replication: %w", serr)
+		// live state matches desired non-synchronous state. If PostgreSQL is still
+		// starting or temporarily unreachable, do not fail the arm: persist
+		// ClearSyncPending so the supervisor, container-start hook, or next Hello
+		// clears it once PostgreSQL accepts connections.
+		if !p.GetSynchronous() && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+			if c.State.Running {
+				sctx, scancel := context.WithTimeout(ctx, failoverDockerTimeout)
+				serr := m.Runtime.resetDockwellSyncStandby(sctx, c.ID, p.GetFirstUser(), p.GetSlot())
+				scancel()
+				if serr != nil {
+					clearSyncPending = true
+					if m.Logger != nil {
+						m.Logger.WarnContext(ctx, "deferring leftover primary synchronous replication clear until PostgreSQL accepts connections", "database", p.GetService(), "error", serr)
+					}
+				}
+			} else {
+				clearSyncPending = true
 			}
 		}
 		// Layer 2: install kernel nftables guard and initial active 30 s lease.
@@ -1089,7 +1098,7 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 	rec.Armed = true
 	rec.LeaseExpired = false
 	rec.LocallyFenced = false
-	rec.ClearSyncPending = false
+	rec.ClearSyncPending = clearSyncPending
 
 	rt := m.runtimeLocked(p.GetDatabaseId())
 	if role == "primary" {
@@ -1099,6 +1108,7 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 		rt.cachedContainerRunning = true
 		rt.missedControlRenews = 0
 		rt.warnedOldControl = false
+		rt.warnedPendingSync = clearSyncPending
 		rt.walSample = primaryWALSample{}
 		rt.restartBackoff = 0
 		rt.nextRestartAttempt = 0
@@ -1197,6 +1207,7 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 	// ClearSyncPending=true so the setting is cleared as soon as PostgreSQL runs.
 	var resolvedPrimaryCID string
 	var clearedLiveSync bool
+	var deferredPendingSync bool
 	if !isStandby && !wasLocallyFenced && engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && m.Runtime != nil && m.Runtime.Client != nil {
 		dctx, dcancel := context.WithTimeout(ctx, failoverDockerTimeout)
 		targetID := cid
@@ -1221,10 +1232,17 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 			resolvedPrimaryCID = container.ID
 			if container.State.Running {
 				if err := m.Runtime.resetDockwellSyncStandby(dctx, container.ID, firstUser, slot); err != nil {
-					dcancel()
-					return nil, fmt.Errorf("clear primary synchronous replication during disarm: %w", err)
+					if !errors.Is(err, errPostgresStarting) {
+						dcancel()
+						return nil, fmt.Errorf("clear primary synchronous replication during disarm: %w", err)
+					}
+					deferredPendingSync = true
+					if m.Logger != nil {
+						m.Logger.WarnContext(ctx, "deferring primary synchronous replication clear during disarm until PostgreSQL accepts connections", "database", service, "error", err)
+					}
+				} else {
+					clearedLiveSync = true
 				}
-				clearedLiveSync = true
 			}
 		}
 		dcancel()
@@ -1286,6 +1304,11 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 		rec.LeaseKey = nil
 		rec.LeaseExpired = false
 		rec.ClearSyncPending = clearSyncPending
+		if deferredPendingSync {
+			m.runtimeLocked(dbID).warnedPendingSync = true
+		} else if rt := m.state[dbID]; rt != nil {
+			rt.warnedPendingSync = false
+		}
 		if call.GetGeneration() == 0 || call.GetGeneration() >= rec.HighestGeneration || clearMarker {
 			rec.LocallyFenced = false
 			clearMarker = true
@@ -3003,8 +3026,7 @@ func (m *FailoverLeaseManager) superviseOnce(ctx context.Context) {
 		}
 		if rec.Armed && rec.Role == "primary" && !rec.LeaseExpired && !rec.LocallyFenced {
 			ids = append(ids, id)
-		}
-		if pendingSyncClearEligible(rec) {
+		} else if !rec.Armed && pendingSyncClearEligible(rec) {
 			pendingSyncIDs = append(pendingSyncIDs, id)
 		}
 	}
@@ -3080,6 +3102,9 @@ func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID st
 			}
 		}
 		m.mu.Unlock()
+		if cp.ClearSyncPending {
+			m.clearPendingSync(ctx, dbID)
+		}
 		m.refreshPrimaryWAL(ctx, dbID)
 		return
 	}
@@ -3126,6 +3151,9 @@ func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID st
 	m.mu.Unlock()
 	if err != nil && m.Logger != nil {
 		m.Logger.WarnContext(ctx, "can't restart failover-armed primary container yet", "database", cp.Service, "error", err)
+	}
+	if err == nil && cp.ClearSyncPending {
+		m.clearPendingSync(ctx, dbID)
 	}
 }
 
@@ -3288,6 +3316,23 @@ func (m *FailoverLeaseManager) MarkPendingSyncClear(dbID, scope, service, slot, 
 	return m.flushPreparedSave(prep)
 }
 
+// LogDeferredPendingSyncOnce logs a deferred pending sync clear warning at
+// most once per pending cycle so supervisor ticks do not spam while PostgreSQL
+// finishes starting up (ADR 0137 Slice 2, U1).
+func (m *FailoverLeaseManager) LogDeferredPendingSyncOnce(ctx context.Context, dbID, service string, err error) {
+	if m == nil || dbID == "" {
+		return
+	}
+	m.mu.Lock()
+	rt := m.runtimeLocked(dbID)
+	shouldLog := !rt.warnedPendingSync
+	rt.warnedPendingSync = true
+	m.mu.Unlock()
+	if shouldLog && m.Logger != nil {
+		m.Logger.WarnContext(ctx, "deferring primary synchronous replication clear until PostgreSQL accepts connections", "database", service, "error", err)
+	}
+}
+
 // ClearPendingSyncFlag clears a persisted ClearSyncPending flag once an
 // explicit OPERATION_SET_SYNC has applied desired state live on PostgreSQL.
 func (m *FailoverLeaseManager) ClearPendingSyncFlag(dbID string) {
@@ -3295,6 +3340,9 @@ func (m *FailoverLeaseManager) ClearPendingSyncFlag(dbID string) {
 		return
 	}
 	m.mu.Lock()
+	if rt := m.state[dbID]; rt != nil {
+		rt.warnedPendingSync = false
+	}
 	rec := m.records[dbID]
 	if rec == nil || !rec.ClearSyncPending {
 		m.mu.Unlock()
@@ -3465,9 +3513,7 @@ func (m *FailoverLeaseManager) clearPendingSync(ctx context.Context, dbID string
 	}
 	if err := m.Runtime.resetDockwellSyncStandby(cctx, c.ID, cp.FirstUser, cp.Slot); err != nil {
 		live, _ := m.Runtime.showSyncStandbyNames(cctx, c.ID, cp.FirstUser)
-		if m.Logger != nil {
-			m.Logger.WarnContext(cctx, "can't clear pending primary synchronous replication setting yet", "database", cp.Service, "error", err)
-		}
+		m.LogDeferredPendingSyncOnce(cctx, dbID, cp.Service, err)
 		return false, live
 	}
 
@@ -3479,7 +3525,11 @@ func (m *FailoverLeaseManager) clearPendingSync(ctx context.Context, dbID string
 			curRec.ContainerID = c.ID
 		}
 		if curRT := m.state[dbID]; curRT != nil {
+			curRT.warnedPendingSync = false
 			curRT.walSample.liveSyncStandbyNames = ""
+			if curRec.Armed {
+				curRT.walSample.sampledAt = 0
+			}
 		}
 		prep, err := m.prepareSaveLocked(curRec)
 		m.mu.Unlock()

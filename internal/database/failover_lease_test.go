@@ -3232,3 +3232,223 @@ func TestT2ClearSyncPendingOnStartContainerSupervisorAgentStartAndHello(t *testi
 		}
 	})
 }
+
+// TestU1StartupPsqlFailureDefersAsyncClearAndExplainsSyncFailure verifies U1:
+//   - Async ArmLease while psql fails to connect succeeds, persists
+//     ClearSyncPending, logs once (not per supervisor tick), and clears
+//     synchronous_standby_names once psql accepts connections.
+//   - DisarmLease and OPERATION_SET_SYNC(false) while PostgreSQL is still
+//     starting up also defer via ClearSyncPending instead of failing.
+//   - Synchronous OPERATION_SET_SYNC(true) still fails clearly with a startup
+//     retry message (not "private network" and without leaking stderr).
+func TestU1StartupPsqlFailureDefersAsyncClearAndExplainsSyncFailure(t *testing.T) {
+	ctx := t.Context()
+	slot := "dw_rep_11223344556677889900aabb"
+
+	newFixture := func(t *testing.T) (string, *ReplicaRuntime, *FailoverLeaseManager, *spec.PostgresReplica, *string, *bool, *string, *bytes.Buffer, *sync.Mutex) {
+		t.Helper()
+		env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		var mu sync.Mutex
+		live := slot
+		starting := true
+		stderrMsg := `psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: No such file or directory`
+		rt.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+			if len(cmd) < 4 || cmd[3] != "psql" {
+				return 0, nil
+			}
+			raw, _ := io.ReadAll(streams.Stdin)
+			sql := strings.TrimSpace(string(raw))
+			mu.Lock()
+			defer mu.Unlock()
+			if starting {
+				if streams.Stderr != nil {
+					_, _ = io.WriteString(streams.Stderr, stderrMsg)
+				}
+				return 2, nil
+			}
+			switch {
+			case sql == "SHOW synchronous_standby_names":
+				_, err := io.WriteString(streams.Stdout, live)
+				return 0, err
+			case strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names"):
+				live = ""
+				_, err := io.WriteString(streams.Stdout, "t")
+				return 0, err
+			case strings.Contains(sql, "ALTER SYSTEM SET synchronous_standby_names"):
+				live = slot
+				_, err := io.WriteString(streams.Stdout, "t")
+				return 0, err
+			}
+			return 0, nil
+		}
+		var logBuf bytes.Buffer
+		mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr.Kernel = newFakeLeaseKernel()
+		mgr.Logger = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		rt.Leases = mgr
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+			PrimaryVolume: vol, FirstUser: "postgres", Port: 5432, Synchronous: false,
+		}
+		return env, rt, mgr, p, &live, &starting, &stderrMsg, &logBuf, &mu
+	}
+
+	t.Run("async ArmLease defers leftover clear, logs once, clears via supervisor once psql connects", func(t *testing.T) {
+		env, _, mgr, p, live, starting, _, logBuf, mu := newFixture(t)
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatalf("async ArmLease must succeed while PostgreSQL is still starting: %v", err)
+		}
+		rec, ok := mgr.RecordSnapshot("svc_orders")
+		if !ok || !rec.Armed || !rec.ClearSyncPending {
+			t.Fatalf("expected Armed=true and ClearSyncPending=true after deferred async arm, got %+v", rec)
+		}
+		// Multiple supervisor ticks while PostgreSQL is still starting must not spam logs.
+		mgr.superviseOnce(ctx)
+		mgr.superviseOnce(ctx)
+		mgr.superviseOnce(ctx)
+		logLines := strings.Count(strings.TrimSpace(logBuf.String()), "\n") + 1
+		if logBuf.Len() == 0 || logLines != 1 {
+			t.Fatalf("expected exactly 1 deferred-clear log line across arm + 3 ticks, got %d:\n%s", logLines, logBuf.String())
+		}
+		// Once PostgreSQL accepts connections, supervisor clears synchronous_standby_names.
+		mu.Lock()
+		*starting = false
+		mu.Unlock()
+		mgr.superviseOnce(ctx)
+		mu.Lock()
+		gotLive := *live
+		mu.Unlock()
+		recAfter, _ := mgr.RecordSnapshot("svc_orders")
+		if gotLive != "" || recAfter.ClearSyncPending {
+			t.Fatalf("expected supervisor to clear pending sync once psql works: live=%q pending=%v", gotLive, recAfter.ClearSyncPending)
+		}
+	})
+
+	t.Run("async ArmLease defers clear on Hello once psql works", func(t *testing.T) {
+		env, _, mgr, p, live, starting, stderrMsg, _, mu := newFixture(t)
+		mu.Lock()
+		*stderrMsg = "FATAL: the database system is starting up"
+		mu.Unlock()
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatalf("async ArmLease: %v", err)
+		}
+		mu.Lock()
+		*starting = false
+		mu.Unlock()
+		for _, st := range mgr.HelloStates() {
+			if st.GetDatabaseId() == "svc_orders" && st.GetLiveSyncStandbyNames() != "" {
+				t.Fatalf("expected HelloStates to clear pending sync, got %q", st.GetLiveSyncStandbyNames())
+			}
+		}
+		mu.Lock()
+		gotLive := *live
+		mu.Unlock()
+		recAfter, _ := mgr.RecordSnapshot("svc_orders")
+		if gotLive != "" || recAfter.ClearSyncPending {
+			t.Fatalf("expected HelloStates to clear pending sync: live=%q pending=%v", gotLive, recAfter.ClearSyncPending)
+		}
+	})
+
+	t.Run("DisarmLease and OPERATION_SET_SYNC(false) defer on startup psql error", func(t *testing.T) {
+		env, rt, mgr, p, live, starting, stderrMsg, _, mu := newFixture(t)
+		pSync := &spec.PostgresReplica{
+			DatabaseId: p.GetDatabaseId(), Service: p.GetService(), Slot: slot,
+			PrimaryVolume: p.GetPrimaryVolume(), FirstUser: "postgres", Port: 5432, Synchronous: true,
+		}
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: pSync, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatalf("ArmLease: %v", err)
+		}
+		mu.Lock()
+		*stderrMsg = "psql: error: connection to server at \"127.0.0.1\", port 5432 failed: Connection refused"
+		mu.Unlock()
+		if _, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: pSync, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: false,
+		}); err != nil {
+			t.Fatalf("OPERATION_SET_SYNC(false) while PostgreSQL starting must defer, got %v", err)
+		}
+		if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: pSync, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, Generation: 1,
+		}); err != nil {
+			t.Fatalf("DisarmLease while PostgreSQL starting must defer, got %v", err)
+		}
+		rec, ok := mgr.RecordSnapshot("svc_orders")
+		if !ok || rec.Armed || !rec.ClearSyncPending {
+			t.Fatalf("expected disarmed record with ClearSyncPending=true, got %+v", rec)
+		}
+		mu.Lock()
+		*starting = false
+		mu.Unlock()
+		mgr.superviseOnce(ctx)
+		mu.Lock()
+		gotLive := *live
+		mu.Unlock()
+		recAfter, _ := mgr.RecordSnapshot("svc_orders")
+		if gotLive != "" || recAfter.ClearSyncPending {
+			t.Fatalf("expected supervisor to clear disarmed pending sync: live=%q pending=%v", gotLive, recAfter.ClearSyncPending)
+		}
+	})
+
+	t.Run("OPERATION_SET_SYNC(true) still fails with startup message instead of private network", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			stderr      string
+			wantStartup bool
+		}{
+			{
+				name:        "starting up",
+				stderr:      "psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: FATAL:  the database system is starting up",
+				wantStartup: true,
+			},
+			{
+				name:        "connection refused",
+				stderr:      "psql: error: connection to server at \"127.0.0.1\", port 5432 failed: Connection refused",
+				wantStartup: true,
+			},
+			{
+				name:        "socket not created yet",
+				stderr:      "psql: error: connection to server on socket \"/var/run/postgresql/.s.PGSQL.5432\" failed: No such file or directory",
+				wantStartup: true,
+			},
+			{
+				name:        "auth error does not misclassify or leak stderr",
+				stderr:      "psql: error: FATAL: password authentication failed for user \"postgres\" secret-token",
+				wantStartup: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				env, rt, _, p, _, _, stderrMsg, _, mu := newFixture(t)
+				mu.Lock()
+				*stderrMsg = tc.stderr
+				mu.Unlock()
+				_, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+					Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: true,
+				})
+				if err == nil {
+					t.Fatal("OPERATION_SET_SYNC(true) must fail when PostgreSQL cannot apply sync")
+				}
+				if strings.Contains(err.Error(), "secret-token") || strings.Contains(err.Error(), "/var/run/postgresql") {
+					t.Fatalf("error leaked raw stderr: %v", err)
+				}
+				if tc.wantStartup {
+					if !strings.Contains(err.Error(), "still starting up") || strings.Contains(err.Error(), "private network") {
+						t.Fatalf("expected startup retry message without private network, got: %v", err)
+					}
+				} else if strings.Contains(err.Error(), "still starting up") {
+					t.Fatalf("non-startup exit 2 misclassified as starting up: %v", err)
+				}
+			})
+		}
+	})
+}

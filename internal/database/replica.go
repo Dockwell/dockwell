@@ -316,12 +316,65 @@ func (r *ReplicaRuntime) removeReplicaPasswords(ctx context.Context, c *docker.C
 	return err
 }
 
+var errPostgresStarting = errors.New("PostgreSQL is still starting up. Wait a moment and try again")
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if rem := l.limit - l.buf.Len(); rem > 0 {
+		if len(p) <= rem {
+			_, _ = l.buf.Write(p)
+		} else {
+			_, _ = l.buf.Write(p[:rem])
+		}
+	}
+	return len(p), nil
+}
+
+func isPostgresStartingStderr(raw string) bool {
+	s := strings.ToLower(raw)
+	return strings.Contains(s, "the database system is starting up") ||
+		strings.Contains(s, "the database system is not yet accepting connections") ||
+		strings.Contains(s, "the database system is in recovery mode") ||
+		strings.Contains(s, "connection refused") ||
+		(strings.Contains(s, "no such file or directory") &&
+			(strings.Contains(s, "socket") || strings.Contains(s, ".s.pgsql.")))
+}
+
+// Credentials travel on stdin. Errors deliberately omit the process's output,
+// which PostgreSQL can include alongside a failing statement; stderr is only
+// inspected locally against fixed startup phrases so startup refusals give an
+// actionable retry message without leaking query text.
 func (r *ReplicaRuntime) psql(ctx context.Context, cid, user, sql string) (string, error) {
 	if !pgreplica.ValidRole(user) {
 		return "", errors.New("the PostgreSQL administrator name is not supported for replication")
 	}
-	return r.replicaExec(ctx, cid, "postgres", []string{"sh", "-ceu", `export PGPASSWORD="${POSTGRES_PASSWORD:-}" PGCONNECT_TIMEOUT=5 PGOPTIONS="-c statement_timeout=10000"
-exec psql -XqAt -v ON_ERROR_STOP=1 -U "$1" -d postgres -f -`, "psql", user}, sql)
+	cmd := []string{"sh", "-ceu", `export PGPASSWORD="${POSTGRES_PASSWORD:-}" PGCONNECT_TIMEOUT=5 PGOPTIONS="-c statement_timeout=10000"
+exec psql -XqAt -v ON_ERROR_STOP=1 -U "$1" -d postgres -f -`, "psql", user}
+	var out bytes.Buffer
+	stderr := &limitedBuffer{limit: 4096}
+	exec := r.exec
+	if exec == nil {
+		exec = r.Client.ExecWith
+	}
+	code, err := exec(ctx, cid, cmd, docker.ExecOptions{User: "postgres"}, docker.Streams{
+		Stdin:  strings.NewReader(sql),
+		Stdout: &out,
+		Stderr: stderr,
+	})
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		if code == 2 && isPostgresStartingStderr(stderr.buf.String()) {
+			return "", errPostgresStarting
+		}
+		return "", fmt.Errorf("the database replica command failed (exit %d). Check the database and its private network", code)
+	}
+	return strings.TrimSpace(out.String()), nil
 }
 
 // Credentials travel on stdin. Errors deliberately omit the process's output,
@@ -485,7 +538,13 @@ func (r *ReplicaRuntime) setSync(ctx context.Context, scope string, call *agentv
 		}
 		if err := r.resetDockwellSyncStandby(ctx, c.ID, user, slot); err != nil {
 			if r.Leases != nil && p.GetDatabaseId() != "" {
-				_ = r.Leases.MarkPendingSyncClear(p.GetDatabaseId(), scope, p.GetService(), slot, user, c.ID)
+				if merr := r.Leases.MarkPendingSyncClear(p.GetDatabaseId(), scope, p.GetService(), slot, user, c.ID); merr != nil {
+					return nil, merr
+				}
+				if errors.Is(err, errPostgresStarting) {
+					r.Leases.LogDeferredPendingSyncOnce(ctx, p.GetDatabaseId(), p.GetService(), err)
+					return &agentv1.PostgresReplicaResult{}, nil
+				}
 			}
 			return nil, err
 		}
