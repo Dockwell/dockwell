@@ -329,6 +329,88 @@ a.traffic-name:hover {
     padding-top: var(--space-3);
     border-top: 1px solid var(--line);
   }
+
+  .traffic-actions button,
+  .traffic-actions a {
+    min-height: var(--touch-target);
+  }
+}
+
+/* Live DNS provider move status, destination nameservers, and separated provider record groups (ADR 0138). */
+.traffic-dns-move {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.traffic-dns-move-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.traffic-dns-move-status > .dw-status {
+  align-items: flex-start;
+  min-width: 0;
+  white-space: normal;
+}
+
+.traffic-dns-move-status > .dw-status .dw-status-label {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.traffic-dns-ns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.traffic-ns-list {
+  gap: var(--space-1);
+}
+
+.traffic-dns-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.traffic-dns-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.traffic-dns-group-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.traffic-move-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.traffic-move-option {
+  justify-content: space-between;
+  width: 100%;
+  min-height: var(--touch-target);
+}
+
+.traffic-move-option-name {
+  font-weight: 500;
 }
 
 /* A server's name in a sentence breaks as a whole, never at its hyphen. */

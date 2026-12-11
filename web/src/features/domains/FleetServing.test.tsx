@@ -9,6 +9,7 @@ import {
   ChangeSchema,
   ChangeState,
   Connection,
+  DnsMovePhase,
   DnsProviderInfoSchema,
   DomainSchema,
   DomainServerSchema,
@@ -1269,5 +1270,105 @@ describe("Domains fleet serving view (E4)", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByText(/at Hetzner\. Moving them to Hetzner/)).toBeNull();
+  });
+
+  // ADR 0138: When public delegation identifies a single overlapping provider,
+  // ListDnsProviders returns delegatedProvider and the fleet picker is skipped.
+  it("skips the provider picker when public delegation identifies the provider (ADR 0138)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const unpublished = create(DomainSchema, {
+      name: "delegated.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_del", name: "del", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const listDnsProviders = vi.fn(() => ({
+      providers: [
+        create(DnsProviderInfoSchema, {
+          id: "dnp_cf",
+          name: "cloudflare",
+          provider: "cloudflare",
+          zones: ["example.com"],
+          everyProject: true,
+        }),
+        create(DnsProviderInfoSchema, {
+          id: "dnp_hz",
+          name: "hetzner",
+          provider: "hetzner",
+          zones: ["example.com"],
+          everyProject: true,
+        }),
+      ],
+      delegatedProvider: "hetzner",
+    }));
+    const planFleetDomain = vi.fn(() => ({
+      change: create(ChangeSchema, {
+        id: "chg_del_auto",
+        summary: "Serve delegated.example.com from every server",
+        state: ChangeState.PLANNED,
+        plan: { fingerprint: "fp_del" },
+      }),
+    }));
+    renderDomains(
+      [hz1, hz2],
+      [unpublished],
+      {},
+      {
+        domains: { listDnsProviders, planFleetDomain },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /delegated\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for delegated\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+
+    await waitFor(() => {
+      expect(listDnsProviders).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: "delegated.example.com" }),
+        expect.anything(),
+      );
+      expect(planFleetDomain).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: "delegated.example.com", fleet: true }),
+        expect.anything(),
+      );
+    });
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+  });
+
+  it("shows a compact move summary in the Domains list while a DNS provider move is active", async () => {
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const moving = aFleetDomain("moving.example.com", [
+      { id: "srv_1", name: "hz-1" },
+      { id: "srv_2", name: "hz-2" },
+    ]);
+    const path = create(TrafficPathSchema, {
+      domain: "moving.example.com",
+      mesh: true,
+      balancing: TrafficBalancing.LEAST_CONNECTIONS,
+      entry: {
+        provider: "cloudflare",
+        providerKind: "cloudflare",
+        zone: "example.com",
+        records: [{ type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "hz-1" }],
+      },
+      dnsMove: {
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+      },
+      ingress: [
+        { serverId: "srv_1", serverName: "hz-1", healthy: true },
+        { serverId: "srv_2", serverName: "hz-2", healthy: true },
+      ],
+    });
+    renderDomains([hz1, hz2], [moving], { "moving.example.com": path });
+    const row = await screen.findByRole("row", { name: /moving\.example\.com/ });
+    expect(await within(row).findByText("Moving Cloudflare to Hetzner")).toBeVisible();
   });
 });

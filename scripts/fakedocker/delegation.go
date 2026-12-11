@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+)
+
+type delegationServer struct {
+	mu          sync.Mutex
+	delegations map[string]dnsproviders.DelegationResult
+	auth        map[string]dnsproviders.AuthoritativeAnswer
+	cf          *cftest.API
+	hz          *hztest.API
+}
+
+func authOverrideKey(ns, name, rrType string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(ns)), ".") + "|" +
+		strings.TrimRight(strings.ToLower(strings.TrimSpace(name)), ".") + "|" +
+		strings.ToUpper(strings.TrimSpace(rrType))
+}
+
+// serveDelegation serves a steerable loopback HTTP stand-in for public NS
+// delegation and authoritative DNS lookups (DOCKWELL_TEST_DELEGATION, ADR 0138).
+// By default every zone reports "unavailable" so existing e2e flows that do not
+// steer delegation keep exact two-provider disambiguation behavior.
+func serveDelegation(addr string, cf *cftest.API, hz *hztest.API) {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		log.Fatalf("can't serve delegation stand-in at the address FAKEDOCKER_DELEGATION names: %v", err)
+	}
+	ds := &delegationServer{
+		delegations: map[string]dnsproviders.DelegationResult{},
+		auth:        map[string]dnsproviders.AuthoritativeAnswer{},
+		cf:          cf,
+		hz:          hz,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/delegation", ds.handleDelegation)
+	mux.HandleFunc("/authoritative", ds.handleAuthoritative)
+	mux.HandleFunc("/reset", ds.handleReset)
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+}
+
+func (d *delegationServer) handleDelegation(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		zone := strings.TrimRight(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("zone"))), ".")
+		d.mu.Lock()
+		res, ok := d.delegations[zone]
+		d.mu.Unlock()
+		if !ok {
+			res = dnsproviders.DelegationResult{Zone: zone, State: dnsproviders.DelegationUnavailable}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
+	case http.MethodPost:
+		var body struct {
+			Zone        string                       `json:"zone"`
+			State       dnsproviders.DelegationState `json:"state"`
+			Nameservers []string                     `json:"nameservers"`
+			Detail      string                       `json:"detail"`
+			Clear       bool                         `json:"clear"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		zone := strings.TrimRight(strings.ToLower(strings.TrimSpace(body.Zone)), ".")
+		d.mu.Lock()
+		if body.Clear {
+			delete(d.delegations, zone)
+		} else {
+			d.delegations[zone] = dnsproviders.DelegationResult{
+				Zone:        zone,
+				State:       body.State,
+				Nameservers: dnsproviders.NormalizeNameservers(body.Nameservers),
+				Detail:      body.Detail,
+			}
+		}
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (d *delegationServer) handleAuthoritative(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		ns := strings.TrimRight(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("ns"))), ".")
+		name := strings.TrimRight(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("name"))), ".")
+		rrType := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("type")))
+		d.mu.Lock()
+		ans, ok := d.auth[authOverrideKey(ns, name, rrType)]
+		d.mu.Unlock()
+		if !ok {
+			ans = d.liveFromStandIns(ns, name, rrType)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ans)
+	case http.MethodPost:
+		var body struct {
+			Nameserver    string   `json:"nameserver"`
+			Name          string   `json:"name"`
+			Type          string   `json:"type"`
+			Authoritative bool     `json:"authoritative"`
+			RCode         int      `json:"rcode"`
+			Addresses     []string `json:"addresses"`
+			Clear         bool     `json:"clear"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		key := authOverrideKey(body.Nameserver, body.Name, body.Type)
+		d.mu.Lock()
+		if body.Clear {
+			delete(d.auth, key)
+		} else {
+			d.auth[key] = dnsproviders.AuthoritativeAnswer{
+				Nameserver:    strings.TrimRight(strings.ToLower(strings.TrimSpace(body.Nameserver)), "."),
+				Name:          strings.TrimRight(strings.ToLower(strings.TrimSpace(body.Name)), "."),
+				Type:          strings.ToUpper(strings.TrimSpace(body.Type)),
+				Authoritative: body.Authoritative,
+				RCode:         body.RCode,
+				Addresses:     body.Addresses,
+			}
+		}
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (d *delegationServer) handleReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	d.mu.Lock()
+	clear(d.delegations)
+	clear(d.auth)
+	d.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (d *delegationServer) liveFromStandIns(ns, name, rrType string) dnsproviders.AuthoritativeAnswer {
+	out := dnsproviders.AuthoritativeAnswer{
+		Nameserver:    ns,
+		Name:          name,
+		Type:          rrType,
+		Authoritative: true,
+		RCode:         0,
+	}
+	hzNS := dnsproviders.NormalizeNameservers(hztest.DefaultNameservers)
+	if d.hz != nil && slices.Contains(hzNS, ns) {
+		for _, zone := range []string{"example.com", "example.org"} {
+			if name != zone && !strings.HasSuffix(name, "."+zone) {
+				continue
+			}
+			rel := "@"
+			if name != zone {
+				rel = strings.TrimSuffix(name, "."+zone)
+			}
+			for _, rr := range d.hz.RRSets(zone) {
+				if strings.EqualFold(rr.Name, rel) && strings.EqualFold(rr.Type, rrType) {
+					for _, rec := range rr.Records {
+						out.Addresses = append(out.Addresses, rec.Value)
+					}
+				}
+			}
+		}
+		return out
+	}
+	cfNS := dnsproviders.NormalizeNameservers(cftest.DefaultNameservers)
+	if d.cf != nil && slices.Contains(cfNS, ns) {
+		for _, zone := range []string{"example.com", "example.org"} {
+			if name != zone && !strings.HasSuffix(name, "."+zone) {
+				continue
+			}
+			for _, rec := range d.cf.Records(zone) {
+				if strings.EqualFold(rec.Name, name) && strings.EqualFold(rec.Type, rrType) {
+					out.Addresses = append(out.Addresses, rec.Content)
+				}
+			}
+		}
+		return out
+	}
+	return out
+}
