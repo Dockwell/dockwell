@@ -1328,11 +1328,27 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       }
       case "database_failover_sync_commit_override": {
         if (!note.names.length) break;
+        const items = note.names.map((raw) => {
+          const parts = raw.split("|");
+          if ((parts[0] === "db" || parts[0] === "role") && parts.length === 3) {
+            const [, name, value] = parts;
+            return t`${name} (${value})`;
+          }
+          if (parts[0] === "role_db" && parts.length === 4) {
+            const [, role, db, value] = parts;
+            return t`${role} on ${db} (${value})`;
+          }
+          if (parts[0] === "cluster" && parts.length === 3) {
+            const [, , value] = parts;
+            return t`cluster (${value})`;
+          }
+          return raw;
+        });
         return {
           key,
           amber: true,
-          title: t`PostgreSQL has synchronous_commit overrides`,
-          detail: t`Writes under ${list(note.names)} do not wait for the standby and can be lost on failover.`,
+          title: t`PostgreSQL overrides synchronous_commit`,
+          detail: t`Writes for ${list(items)} can be lost on failover.`,
         };
       }
       case "database_failover_sync_needs_upgrade": {
@@ -1342,7 +1358,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           key,
           amber: true,
           title: t`${server}'s agent cannot clear PostgreSQL's synchronous setting`,
-          detail: t`Upgrade the agent on ${server} to clear synchronous_standby_names.`,
+          detail: t`Upgrade the agent on ${server} so Dockwell clears synchronous_standby_names automatically.`,
         };
       }
       case "mesh_paths_on_apply":

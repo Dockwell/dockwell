@@ -458,25 +458,49 @@ func (r *ReplicaRuntime) setSync(ctx context.Context, scope string, call *agentv
 	if enable && !pgreplica.ValidSlot(slot) {
 		return nil, errors.New("the PostgreSQL replication slot name is invalid")
 	}
+	user := p.GetFirstUser()
+	if user == "" {
+		user = "postgres"
+	}
+	if !enable {
+		c, err := r.Client.ServiceContainer(ctx, docker.Project(scope), p.GetService())
+		if err != nil && !docker.IsNotFound(err) {
+			return nil, err
+		}
+		if c != nil && p.GetPrimaryVolume() != "" && !mountsPrimary(c, p) {
+			return nil, errors.New("the primary data volume changed. Review failover settings before updating synchronous replication")
+		}
+		if c == nil || !c.State.Running {
+			if r.Leases != nil && p.GetDatabaseId() != "" {
+				cid := ""
+				if c != nil {
+					cid = c.ID
+				}
+				if merr := r.Leases.MarkPendingSyncClear(p.GetDatabaseId(), scope, p.GetService(), slot, user, cid); merr != nil {
+					return nil, merr
+				}
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+			return nil, fmt.Errorf("%s is not running on this server. Start it before updating synchronous replication", p.GetService())
+		}
+		if err := r.resetDockwellSyncStandby(ctx, c.ID, user, slot); err != nil {
+			if r.Leases != nil && p.GetDatabaseId() != "" {
+				_ = r.Leases.MarkPendingSyncClear(p.GetDatabaseId(), scope, p.GetService(), slot, user, c.ID)
+			}
+			return nil, err
+		}
+		if r.Leases != nil && p.GetDatabaseId() != "" {
+			r.Leases.ClearPendingSyncFlag(p.GetDatabaseId())
+			r.Leases.InvalidateWALSample(p.GetDatabaseId())
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
 	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
 	if err != nil {
 		return nil, err
 	}
 	if p.GetPrimaryVolume() != "" && !mountsPrimary(c, p) {
 		return nil, errors.New("the primary data volume changed. Review failover settings before updating synchronous replication")
-	}
-	user := p.GetFirstUser()
-	if user == "" {
-		user = "postgres"
-	}
-	if !enable {
-		if err := r.resetDockwellSyncStandby(ctx, c.ID, user, slot); err != nil {
-			return nil, err
-		}
-		if r.Leases != nil && p.GetDatabaseId() != "" {
-			r.Leases.InvalidateWALSample(p.GetDatabaseId())
-		}
-		return &agentv1.PostgresReplicaResult{}, nil
 	}
 	// ALTER SYSTEM writes postgresql.auto.conf without generating WAL, and
 	// pg_reload_conf() applies synchronous_standby_names and synchronous_commit live.
@@ -497,6 +521,7 @@ SELECT pg_reload_conf();`, slot))
 		res.PrimaryFlushLsn = strings.TrimSpace(lsn)
 	}
 	if r.Leases != nil && p.GetDatabaseId() != "" {
+		r.Leases.ClearPendingSyncFlag(p.GetDatabaseId())
 		r.Leases.InvalidateWALSample(p.GetDatabaseId())
 	}
 	return res, nil
@@ -564,6 +589,18 @@ func IsDockwellSyncStandby(cur, slot string) bool {
 	return strings.HasPrefix(trimmed, "dw_rep_") && pgreplica.ValidSlot(trimmed)
 }
 
+// showSyncStandbyNames reads PostgreSQL's live synchronous_standby_names value.
+func (r *ReplicaRuntime) showSyncStandbyNames(ctx context.Context, cid, user string) (string, error) {
+	if user == "" {
+		user = "postgres"
+	}
+	cur, err := r.psql(ctx, cid, user, "SHOW synchronous_standby_names")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(cur), nil
+}
+
 // resetDockwellSyncStandby inspects PostgreSQL's live synchronous_standby_names
 // and resets it whenever it names slot or any Dockwell-managed dw_rep_* slot,
 // regardless of desired flags (ADR 0137 Slice 2).
@@ -571,7 +608,7 @@ func (r *ReplicaRuntime) resetDockwellSyncStandby(ctx context.Context, cid, user
 	if user == "" {
 		user = "postgres"
 	}
-	cur, err := r.psql(ctx, cid, user, "SHOW synchronous_standby_names")
+	cur, err := r.showSyncStandbyNames(ctx, cid, user)
 	if err != nil {
 		return err
 	}
@@ -588,18 +625,47 @@ func (r *ReplicaRuntime) resetSyncIfMatchingSlot(ctx context.Context, cid, user,
 	return r.resetDockwellSyncStandby(ctx, cid, user, slot)
 }
 
+// FormatSyncCommitOverride formats a structured override token (returned by
+// syncCommitOverrides) into concise English, e.g. "analytics (off)" or
+// "reporting on shop (local)". Plain legacy strings pass through unchanged.
+func FormatSyncCommitOverride(raw string) string {
+	parts := strings.Split(raw, "|")
+	switch parts[0] {
+	case "db":
+		if len(parts) == 3 {
+			return fmt.Sprintf("%s (%s)", parts[1], parts[2])
+		}
+	case "role":
+		if len(parts) == 3 {
+			return fmt.Sprintf("%s (%s)", parts[1], parts[2])
+		}
+	case "role_db":
+		if len(parts) == 4 {
+			return fmt.Sprintf("%s on %s (%s)", parts[1], parts[2], parts[3])
+		}
+	case "cluster":
+		if len(parts) == 3 {
+			return fmt.Sprintf("cluster (%s)", parts[2])
+		}
+	}
+	return raw
+}
+
 // syncCommitOverrides reads per-database and per-role synchronous_commit
-// settings in pg_db_role_setting that weaken synchronous durability below "on".
+// settings in pg_db_role_setting that weaken synchronous durability below "on",
+// encoded as structured tokens ("db|name|val", "role|name|val",
+// "role_db|role|db|val", "cluster||val") so both Go and panel locales format
+// them cleanly (ADR 0137 Slice 2, T6).
 func (r *ReplicaRuntime) syncCommitOverrides(ctx context.Context, cid, user string) ([]string, error) {
 	if user == "" {
 		user = "postgres"
 	}
 	out, err := r.psql(ctx, cid, user, `SELECT CASE
-       WHEN s.setdatabase <> 0 AND s.setrole <> 0 THEN 'role ' || COALESCE(r.rolname, s.setrole::text) || ' on database ' || COALESCE(d.datname, s.setdatabase::text)
-       WHEN s.setrole <> 0 THEN 'role ' || COALESCE(r.rolname, s.setrole::text)
-       WHEN s.setdatabase <> 0 THEN 'database ' || COALESCE(d.datname, s.setdatabase::text)
-       ELSE 'cluster'
-     END || ': ' || cfg
+       WHEN s.setdatabase <> 0 AND s.setrole <> 0 THEN 'role_db|' || COALESCE(r.rolname, s.setrole::text) || '|' || COALESCE(d.datname, s.setdatabase::text)
+       WHEN s.setrole <> 0 THEN 'role|' || COALESCE(r.rolname, s.setrole::text)
+       WHEN s.setdatabase <> 0 THEN 'db|' || COALESCE(d.datname, s.setdatabase::text)
+       ELSE 'cluster|'
+     END || '|' || lower(btrim(split_part(cfg, '=', 2), ' ''"'))
 FROM pg_db_role_setting s
 CROSS JOIN LATERAL unnest(s.setconfig) AS cfg
 LEFT JOIN pg_database d ON d.oid = s.setdatabase

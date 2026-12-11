@@ -2852,7 +2852,7 @@ func TestS1S2S4S5PrimarySyncTelemetryAndOverrides(t *testing.T) {
 			line := fmt.Sprintf("0/5000000|0/5000000|0|0|%s|%s|%s|%s", syncState, replicaState, liveSync, waiters)
 			_, err = io.WriteString(streams.Stdout, line)
 		case strings.Contains(sql, "pg_db_role_setting"):
-			_, err = io.WriteString(streams.Stdout, "database analytics: synchronous_commit=off\nrole worker: synchronous_commit=local")
+			_, err = io.WriteString(streams.Stdout, "db|analytics|off\nrole_db|worker|shop|local")
 		case strings.Contains(sql, "max_slot_wal_keep_size"):
 			_, err = io.WriteString(streams.Stdout, "0|0|0|1048576|reserved|256")
 		case sql == "SHOW synchronous_standby_names":
@@ -2864,18 +2864,19 @@ func TestS1S2S4S5PrimarySyncTelemetryAndOverrides(t *testing.T) {
 		return 0, err
 	}
 
-	// S5: OPERATION_PRIMARY_STATUS with Synchronous=true returns pg_db_role_setting overrides.
+	// S5 & T6: OPERATION_PRIMARY_STATUS with Synchronous=true returns structured pg_db_role_setting overrides.
 	ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
 		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, Synchronous: true,
 	})
 	if err != nil {
 		t.Fatalf("OPERATION_PRIMARY_STATUS: %v", err)
 	}
-	if len(ps.GetSyncCommitOverrides()) != 2 || !strings.Contains(ps.GetSyncCommitOverrides()[0], "analytics") {
-		t.Fatalf("expected 2 synchronous_commit overrides, got %v", ps.GetSyncCommitOverrides())
+	if len(ps.GetSyncCommitOverrides()) != 2 || FormatSyncCommitOverride(ps.GetSyncCommitOverrides()[0]) != "analytics (off)" ||
+		FormatSyncCommitOverride(ps.GetSyncCommitOverrides()[1]) != "worker on shop (local)" {
+		t.Fatalf("expected 2 structured synchronous_commit overrides, got %v", ps.GetSyncCommitOverrides())
 	}
 
-	// S1/S2: SamplePrimaryWALNow reads sync_state, replica_state, live_sync_standby_names, sync_waiters, sync_confirmed_for_ms.
+	// S1/S2: SamplePrimaryWALNow reads sync_state, replica_state, live_sync_standby_names, sync_waiters.
 	clock := time.Minute
 	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
 	if err != nil {
@@ -2894,7 +2895,7 @@ func TestS1S2S4S5PrimarySyncTelemetryAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SamplePrimaryWALNow: %v", err)
 	}
-	if !renew1.GetSyncSampled() || renew1.GetSyncState() != "sync" || renew1.GetReplicaState() != "streaming" || renew1.GetLiveSyncStandbyNames() != slot || renew1.GetSyncConfirmedForMs() < 0 {
+	if !renew1.GetSyncSampled() || renew1.GetSyncState() != "sync" || renew1.GetReplicaState() != "streaming" || renew1.GetLiveSyncStandbyNames() != slot {
 		t.Fatalf("unexpected sync WAL sample: %+v", renew1)
 	}
 	clock += 15 * time.Second
@@ -2907,8 +2908,8 @@ func TestS1S2S4S5PrimarySyncTelemetryAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SamplePrimaryWALNow stalled: %v", err)
 	}
-	if renew2.GetSyncWaiters() != 2 || renew2.GetSyncConfirmedForMs() != -1 {
-		t.Fatalf("expected SyncWaiters=2 and SyncConfirmedForMs=-1 when standby dropped, got %+v", renew2)
+	if renew2.GetSyncWaiters() != 2 || renew2.GetSyncState() != "" || renew2.GetReplicaState() != "" {
+		t.Fatalf("expected SyncWaiters=2 and empty sync/replica state when standby dropped, got %+v", renew2)
 	}
 
 	// S4: DatabaseLeaseReply with ClearSynchronous=true (even when Granted=false) clears live sync setting.
@@ -2934,4 +2935,300 @@ func TestS1S2S4S5PrimarySyncTelemetryAndOverrides(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("expected ClearSynchronous=true reply to clear live synchronous_standby_names")
+}
+
+// TestS2CheckQueuedDisarmWithStoppedPrimaryLeavesSyncUnseen brings in the
+// Round 3 checker's T2 test: when a queued DISARM_LEASE runs while PostgreSQL
+// is stopped, ClearSyncPending is persisted so starting PostgreSQL clears
+// synchronous_standby_names and/or Hello reports it rather than leaving it unseen.
+func TestS2CheckQueuedDisarmWithStoppedPrimaryLeavesSyncUnseen(t *testing.T) {
+	ctx := t.Context()
+	env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	slot := "dw_rep_abcdefabcdefabcdefabcdef"
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		PrimaryVolume: vol, FirstUser: "postgres", Port: 5432, Synchronous: true,
+	}
+	var mu sync.Mutex
+	syncSetting := slot // persisted in postgresql.auto.conf
+	rt.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+		if len(cmd) < 4 || cmd[3] != "psql" {
+			return 0, nil
+		}
+		raw, err := io.ReadAll(streams.Stdin)
+		if err != nil {
+			return 0, err
+		}
+		sql := strings.TrimSpace(string(raw))
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case sql == "SHOW synchronous_standby_names":
+			_, err = io.WriteString(streams.Stdout, syncSetting)
+			return 0, err
+		case strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names"):
+			syncSetting = ""
+			_, err = io.WriteString(streams.Stdout, "t")
+			return 0, err
+		}
+		return 0, nil
+	}
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Kernel = newFakeLeaseKernel()
+	rt.Leases = mgr
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.StopContainer(ctx, cid, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	off := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		PrimaryVolume: vol, FirstUser: "postgres", Port: 5432, Synchronous: true,
+	}
+	_, derr := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: off, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, Generation: 1,
+	})
+	recAfterDisarm, ok := mgr.RecordSnapshot("svc_orders")
+	if !ok || !recAfterDisarm.ClearSyncPending {
+		t.Fatalf("T2: expected ClearSyncPending=true after disarming stopped primary, got %+v", recAfterDisarm)
+	}
+	// PostgreSQL starts again with the setting from postgresql.auto.conf.
+	if err := client.StartContainer(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+	var reported string
+	for _, st := range mgr.HelloStates() {
+		if st.GetDatabaseId() == "svc_orders" {
+			reported = st.GetLiveSyncStandbyNames()
+		}
+	}
+	mu.Lock()
+	left := syncSetting
+	mu.Unlock()
+	rec, _ := mgr.RecordSnapshot("svc_orders")
+	if derr == nil && left != "" && reported == "" {
+		t.Fatalf("disarm succeeded with PostgreSQL stopped (armed=%v); synchronous_standby_names still %q once it runs, and Hello reports %q", rec.Armed, left, reported)
+	}
+	if left != "" || rec.ClearSyncPending {
+		t.Fatalf("T2: expected pending sync setting cleared once PostgreSQL ran, got left=%q clearPending=%v", left, rec.ClearSyncPending)
+	}
+}
+
+// TestT2ClearSyncPendingOnStartContainerSupervisorAgentStartAndHello verifies
+// all four T2 paths: container start (InstallFence), supervisor tick, agent
+// startup after reload from disk, and Hello reporting live sync on a disarmed
+// record that predates ClearSyncPending (S7 upgrade from v0.15.0).
+func TestT2ClearSyncPendingOnStartContainerSupervisorAgentStartAndHello(t *testing.T) {
+	ctx := t.Context()
+	slot := "dw_rep_11223344556677889900aabb"
+
+	setup := func(t *testing.T) (string, *docker.Client, *ReplicaRuntime, string, string, *string, *sync.Mutex, string) {
+		t.Helper()
+		env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		var mu sync.Mutex
+		live := slot
+		rt.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+			if len(cmd) < 4 || cmd[3] != "psql" {
+				return 0, nil
+			}
+			raw, _ := io.ReadAll(streams.Stdin)
+			sql := strings.TrimSpace(string(raw))
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case sql == "SHOW synchronous_standby_names":
+				_, err := io.WriteString(streams.Stdout, live)
+				return 0, err
+			case strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names"):
+				live = ""
+				_, err := io.WriteString(streams.Stdout, "t")
+				return 0, err
+			}
+			return 0, nil
+		}
+		dir := t.TempDir()
+		mgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr.Kernel = newFakeLeaseKernel()
+		rt.Leases = mgr
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+			PrimaryVolume: vol, FirstUser: "postgres", Port: 5432, Synchronous: true,
+		}
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.StopContainer(ctx, cid, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, Generation: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return env, client, rt, cid, vol, &live, &mu, dir
+	}
+
+	t.Run("container start clears via InstallFence", func(t *testing.T) {
+		_, client, rt, cid, _, live, mu, _ := setup(t)
+		rt.InstallFence()
+		if err := client.StartContainer(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		got := *live
+		mu.Unlock()
+		rec, _ := rt.Leases.RecordSnapshot("svc_orders")
+		if got != "" || rec.ClearSyncPending {
+			t.Fatalf("container start did not clear pending sync: live=%q pending=%v", got, rec.ClearSyncPending)
+		}
+	})
+
+	t.Run("supervisor clears once PostgreSQL runs", func(t *testing.T) {
+		_, client, rt, cid, _, live, mu, _ := setup(t)
+		if err := client.StartContainer(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		rt.Leases.superviseOnce(ctx)
+		mu.Lock()
+		got := *live
+		mu.Unlock()
+		rec, _ := rt.Leases.RecordSnapshot("svc_orders")
+		if got != "" || rec.ClearSyncPending {
+			t.Fatalf("superviseOnce did not clear pending sync: live=%q pending=%v", got, rec.ClearSyncPending)
+		}
+	})
+
+	t.Run("agent restart reloads ClearSyncPending from disk and clears on start", func(t *testing.T) {
+		_, client, rt, cid, _, live, mu, dir := setup(t)
+		if err := client.StartContainer(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		reloaded, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reloaded.Kernel = newFakeLeaseKernel()
+		recBefore, ok := reloaded.RecordSnapshot("svc_orders")
+		if !ok || !recBefore.ClearSyncPending {
+			t.Fatalf("ClearSyncPending did not survive agent restart: %+v", recBefore)
+		}
+		reloaded.reinstallGuardsOnStart(ctx)
+		mu.Lock()
+		got := *live
+		mu.Unlock()
+		recAfter, _ := reloaded.RecordSnapshot("svc_orders")
+		if got != "" || recAfter.ClearSyncPending {
+			t.Fatalf("agent startup did not clear pending sync: live=%q pending=%v", got, recAfter.ClearSyncPending)
+		}
+	})
+
+	t.Run("Hello reports live setting on disarmed v0.15 record without ClearSyncPending (S7 upgrade)", func(t *testing.T) {
+		_, client, rt, cid, _, _, _, dir := setup(t)
+		if err := client.StartContainer(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate a v0.15.0 disarmed record on disk (no ClearSyncPending, no LastRole).
+		rt.Leases.mu.Lock()
+		rec := rt.Leases.records["svc_orders"]
+		rec.ClearSyncPending = false
+		rec.LastRole = ""
+		prep, err := rt.Leases.prepareSaveLocked(rec)
+		rt.Leases.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.Leases.flushPreparedSave(prep); err != nil {
+			t.Fatal(err)
+		}
+		upgraded, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reported string
+		for _, st := range upgraded.HelloStates() {
+			if st.GetDatabaseId() == "svc_orders" {
+				reported = st.GetLiveSyncStandbyNames()
+			}
+		}
+		if reported != slot {
+			t.Fatalf("upgraded agent HelloStates LiveSyncStandbyNames = %q, want %q", reported, slot)
+		}
+	})
+
+	t.Run("OPERATION_SET_SYNC(false) while stopped persists ClearSyncPending and clears on start", func(t *testing.T) {
+		env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		var mu sync.Mutex
+		live := slot
+		rt.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+			if len(cmd) < 4 || cmd[3] != "psql" {
+				return 0, nil
+			}
+			raw, _ := io.ReadAll(streams.Stdin)
+			sql := strings.TrimSpace(string(raw))
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case sql == "SHOW synchronous_standby_names":
+				_, err := io.WriteString(streams.Stdout, live)
+				return 0, err
+			case strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names"):
+				live = ""
+				_, err := io.WriteString(streams.Stdout, "t")
+				return 0, err
+			}
+			return 0, nil
+		}
+		mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr.Kernel = newFakeLeaseKernel()
+		rt.Leases = mgr
+		rt.InstallFence()
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+			PrimaryVolume: vol, FirstUser: "postgres", Port: 5432, Synchronous: true,
+		}
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.StopContainer(ctx, cid, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: false,
+		}); err != nil {
+			t.Fatalf("OPERATION_SET_SYNC(false) on stopped primary must persist pending clear, got %v", err)
+		}
+		rec, ok := mgr.RecordSnapshot("svc_orders")
+		if !ok || !rec.ClearSyncPending {
+			t.Fatalf("expected ClearSyncPending=true after OPERATION_SET_SYNC(false) on stopped primary, got %+v", rec)
+		}
+		if err := client.StartContainer(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		got := live
+		mu.Unlock()
+		recAfter, _ := mgr.RecordSnapshot("svc_orders")
+		if got != "" || recAfter.ClearSyncPending {
+			t.Fatalf("expected StartContainer to clear pending sync after OPERATION_SET_SYNC(false): live=%q pending=%v", got, recAfter.ClearSyncPending)
+		}
+	})
 }

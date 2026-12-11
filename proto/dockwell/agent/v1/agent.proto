@@ -4616,12 +4616,8 @@ message DatabaseLeaseRenew {
   string live_sync_standby_names = 14;
   // Number of primary sessions currently waiting on wait_event = 'SyncRep'.
   int32 sync_waiters = 15;
-  // Monotonic milliseconds the primary has continuously observed confirmed
-  // synchronous replication (sync_state='sync', state='streaming', live setting
-  // naming this slot), or -1 when not confirmed.
-  int64 sync_confirmed_for_ms = 16;
   // True when the WAL sample included synchronous replication fields above.
-  bool sync_sampled = 17;
+  bool sync_sampled = 16;
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).

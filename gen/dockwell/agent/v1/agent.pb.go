@@ -27977,12 +27977,8 @@ type DatabaseLeaseRenew struct {
 	LiveSyncStandbyNames string `protobuf:"bytes,14,opt,name=live_sync_standby_names,json=liveSyncStandbyNames,proto3" json:"live_sync_standby_names,omitempty"`
 	// Number of primary sessions currently waiting on wait_event = 'SyncRep'.
 	SyncWaiters int32 `protobuf:"varint,15,opt,name=sync_waiters,json=syncWaiters,proto3" json:"sync_waiters,omitempty"`
-	// Monotonic milliseconds the primary has continuously observed confirmed
-	// synchronous replication (sync_state='sync', state='streaming', live setting
-	// naming this slot), or -1 when not confirmed.
-	SyncConfirmedForMs int64 `protobuf:"varint,16,opt,name=sync_confirmed_for_ms,json=syncConfirmedForMs,proto3" json:"sync_confirmed_for_ms,omitempty"`
 	// True when the WAL sample included synchronous replication fields above.
-	SyncSampled   bool `protobuf:"varint,17,opt,name=sync_sampled,json=syncSampled,proto3" json:"sync_sampled,omitempty"`
+	SyncSampled   bool `protobuf:"varint,16,opt,name=sync_sampled,json=syncSampled,proto3" json:"sync_sampled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -28118,13 +28114,6 @@ func (x *DatabaseLeaseRenew) GetLiveSyncStandbyNames() string {
 func (x *DatabaseLeaseRenew) GetSyncWaiters() int32 {
 	if x != nil {
 		return x.SyncWaiters
-	}
-	return 0
-}
-
-func (x *DatabaseLeaseRenew) GetSyncConfirmedForMs() int64 {
-	if x != nil {
-		return x.SyncConfirmedForMs
 	}
 	return 0
 }
@@ -31508,7 +31497,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlease_armed\x18\x05 \x01(\bR\n" +
 	"leaseArmed\x12\x12\n" +
 	"\x04role\x18\x06 \x01(\tR\x04role\x125\n" +
-	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xf9\x05\n" +
+	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xc6\x05\n" +
 	"\x12DatabaseLeaseRenew\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31529,9 +31518,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"sync_state\x18\f \x01(\tR\tsyncState\x12#\n" +
 	"\rreplica_state\x18\r \x01(\tR\freplicaState\x125\n" +
 	"\x17live_sync_standby_names\x18\x0e \x01(\tR\x14liveSyncStandbyNames\x12!\n" +
-	"\fsync_waiters\x18\x0f \x01(\x05R\vsyncWaiters\x121\n" +
-	"\x15sync_confirmed_for_ms\x18\x10 \x01(\x03R\x12syncConfirmedForMs\x12!\n" +
-	"\fsync_sampled\x18\x11 \x01(\bR\vsyncSampledB\x14\n" +
+	"\fsync_waiters\x18\x0f \x01(\x05R\vsyncWaiters\x12!\n" +
+	"\fsync_sampled\x18\x10 \x01(\bR\vsyncSampledB\x14\n" +
 	"\x12_flush_lag_secondsB\x12\n" +
 	"\x10_flush_lag_bytes\"\xb4\x02\n" +
 	"\x12DatabaseLeaseReply\x12\x1f\n" +

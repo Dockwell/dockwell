@@ -1705,7 +1705,7 @@ func TestConfigureDatabaseFailoverSyncModeRTTAndLiveToggle(t *testing.T) {
 					LagBytes:            proto.Int64(0),
 					LagSeconds:          proto.Int64(0),
 					WalStatus:           "reserved",
-					SyncCommitOverrides: []string{"database analytics: synchronous_commit=off"},
+					SyncCommitOverrides: []string{"db|analytics|off", "role_db|reporting|shop|local"},
 				}, nil
 			default:
 				return &agentv1.PostgresReplicaResult{}, nil
@@ -1718,35 +1718,37 @@ func TestConfigureDatabaseFailoverSyncModeRTTAndLiveToggle(t *testing.T) {
 		}
 		var gotOverrideNote bool
 		for _, n := range f.plans.Notes {
-			if n.Reason == "database_failover_sync_commit_override" && strings.Contains(n.Message, "analytics") {
+			if n.Reason == "database_failover_sync_commit_override" &&
+				strings.Contains(n.Message, "analytics (off)") &&
+				strings.Contains(n.Message, "reporting on shop (local)") {
 				gotOverrideNote = true
 			}
 		}
 		if !gotOverrideNote {
-			t.Fatalf("S5: expected database_failover_sync_commit_override plan note, got %+v", f.plans.Notes)
+			t.Fatalf("S5/T6: expected formatted database_failover_sync_commit_override plan note, got %+v", f.plans.Notes)
 		}
 
-		// While sync stall is open, refuse PostgreSQL user, logical DB, and password writes with the stall fix.
+		// While sync stall is open, refuse PostgreSQL user, logical DB, and password writes with fact, consequence, fix.
 		f.setFailoverPause("svc_database", "failover_sync_stalled", "db-2 disconnected", "", "srv_standby", "db-2")
 		if _, err := f.CreateDatabaseUser(ctx, connect.NewRequest(&v1.CreateDatabaseUserRequest{
 			Id: "svc_database", User: "appuser",
-		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), "Resume writes without standby") {
-			t.Fatalf("S5: CreateDatabaseUser during stall = %v, want failover_sync_stalled with fix", err)
+		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), "so this change can't be planned. Resume writes without standby, or bring db-2 back.") {
+			t.Fatalf("S5/T4: CreateDatabaseUser during stall = %v, want failover_sync_stalled with fact/consequence/fix", err)
 		}
 		if _, err := f.CreateLogicalDatabase(ctx, connect.NewRequest(&v1.CreateLogicalDatabaseRequest{
 			Id: "svc_database", Database: "reporting",
 		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" {
-			t.Fatalf("S5: CreateLogicalDatabase during stall = %v, want failover_sync_stalled", err)
+			t.Fatalf("S5/T4: CreateLogicalDatabase during stall = %v, want failover_sync_stalled", err)
 		}
 		if _, err := f.DeleteLogicalDatabase(ctx, connect.NewRequest(&v1.DeleteLogicalDatabaseRequest{
 			Id: "svc_database", Database: "reporting",
 		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" {
-			t.Fatalf("S5: DeleteLogicalDatabase during stall = %v, want failover_sync_stalled", err)
+			t.Fatalf("S5/T4: DeleteLogicalDatabase during stall = %v, want failover_sync_stalled", err)
 		}
 		if _, err := f.ChangeDatabasePassword(ctx, connect.NewRequest(&v1.ChangeDatabasePasswordRequest{
 			Id: "svc_database",
-		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), "Resume writes without standby") {
-			t.Fatalf("S5: ChangeDatabasePassword during stall = %v, want failover_sync_stalled with fix", err)
+		})); err == nil || reasonCodeOf(err) != "failover_sync_stalled" || !strings.Contains(err.Error(), "Resume writes without standby, or bring db-2 back.") {
+			t.Fatalf("S5/T4: ChangeDatabasePassword during stall = %v, want failover_sync_stalled with fact/consequence/fix", err)
 		}
 	})
 

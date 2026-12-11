@@ -766,23 +766,23 @@ func TestSyncStandbyMaintenanceNotes(t *testing.T) {
 		}
 		_ = e.Discard(ctx, upgradePlan.Change, By{Actor: "test"})
 
-		// 4. Cordon on standby srv_B -> note present.
+		// 4. T5: Cordon on standby srv_B stops nothing -> NO standby maintenance note.
 		cordonPlan, err := e.Cordon(ctx, []string{"srv_B"}, true, "Cordon srv_B", By{Actor: "test"})
 		if err != nil {
 			t.Fatalf("Cordon srv_B: %v", err)
 		}
-		if !hasNote(cordonPlan) {
-			t.Fatalf("expected sync standby note on standby Cordon, got %+v", cordonPlan.Notes)
+		if hasNote(cordonPlan) {
+			t.Fatalf("T5: did not expect sync standby note on standby Cordon, got %+v", cordonPlan.Notes)
 		}
 		_ = e.Discard(ctx, cordonPlan.Change, By{Actor: "test"})
 
-		// 5. Drain on standby srv_B -> note present.
+		// 5. T5: Drain on standby srv_B -> NO standby maintenance note.
 		drainPlan, err := e.Drain(ctx, []string{"srv_B"}, "Drain srv_B", By{Actor: "test"})
 		if err != nil {
 			t.Fatalf("Drain srv_B: %v", err)
 		}
-		if !hasNote(drainPlan) {
-			t.Fatalf("expected sync standby note on standby Drain, got %+v", drainPlan.Notes)
+		if hasNote(drainPlan) {
+			t.Fatalf("T5: did not expect sync standby note on standby Drain, got %+v", drainPlan.Notes)
 		}
 		_ = e.Discard(ctx, drainPlan.Change, By{Actor: "test"})
 

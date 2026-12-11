@@ -16425,8 +16425,8 @@ msgstr "在每台已部署的服务器上暂停"
 msgid "Ports this plan would close on {0}"
 msgstr "此计划将关闭 {0} 上的以下端口"
 
-msgid "PostgreSQL has synchronous_commit overrides"
-msgstr "PostgreSQL 存在 synchronous_commit 覆盖项"
+msgid "PostgreSQL overrides synchronous_commit"
+msgstr "PostgreSQL 覆盖了 synchronous_commit"
 
 msgid "Pulls {image} again, and replaces {name} only if that's a newer image."
 msgstr "将重新拉取 {image}，只有镜像更新时才会替换 {name}。"
@@ -16793,8 +16793,8 @@ msgstr "请在每台服务器上运行一次安装脚本来升级。"
 msgid "Upgrade it by running the install script on it once."
 msgstr "请在其上运行一次安装脚本来升级。"
 
-msgid "Upgrade the agent on {server} to clear synchronous_standby_names."
-msgstr "请升级 {server} 上的代理以清除 synchronous_standby_names。"
+msgid "Upgrade the agent on {server} so Dockwell clears synchronous_standby_names automatically."
+msgstr "请升级 {server} 上的代理，以便 Dockwell 自动清除 synchronous_standby_names。"
 
 msgid "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
 msgstr "为 Tailscale 将已更新的私有网络接口和新建自动网桥的 MTU 设为 {mtu}"
@@ -16870,12 +16870,12 @@ msgstr "使用其 Dockerfile，基于 <0>{0}</0>。"
 msgid "With its Dockerfile."
 msgstr "使用其 Dockerfile。"
 
+#. placeholder {0}: list(items)
+msgid "Writes for {0} can be lost on failover."
+msgstr "故障转移时可能会丢失 {0} 的写入。"
+
 msgid "Writes on {primary} wait until {standby} is back"
 msgstr "{primary} 上的写入将等待 {standby} 恢复"
-
-#. placeholder {0}: list(note.names)
-msgid "Writes under {0} do not wait for the standby and can be lost on failover."
-msgstr "{0} 下的写入不会等待备库确认，故障转移时可能丢失。"
 
 msgid "You asked for none. Undoing this puts the old version back, but not what the new one changed in its data, such as a database it migrated."
 msgstr "你选择了不备份。撤销会恢复旧版本，但不会恢复新版本对数据的改动，例如已迁移的数据库。"
@@ -16885,6 +16885,9 @@ msgstr "请使用通行密钥确认此更改。"
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "原有的 ufw 规则仍保存在磁盘上，可通过撤销恢复。接管后再安装 Podman、LXD 或 libvirt，其转发流量仍会被阻止。"
+
+msgid "cluster ({value})"
+msgstr "集群（{value}）"
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban 会计入本次变更应用前不久的失败，所以变更一应用就可能封禁。"
@@ -17053,6 +17056,9 @@ msgstr "{names} 的保留日志从此无法读取，并在 7 天后删除。"
 
 msgid "{names}'s kept logs can't be read from then on, and go in 7 days. Undoing this brings them back."
 msgstr "{names} 的保留日志从此无法读取，并在 7 天后删除。撤销更改可恢复读取。"
+
+msgid "{name} ({value})"
+msgstr "{name}（{value}）"
 
 msgid "{name} answers on port {path} on every address of {server}"
 msgstr "{name} 在 {server} 的每个地址上通过端口 {path} 应答"
@@ -17274,6 +17280,9 @@ msgstr "{project} 已在运行 {names}"
 
 msgid "{project} already runs {names}, and this deletes {deleted}"
 msgstr "{project} 已在运行 {names}，此计划会删除 {deleted}"
+
+msgid "{role} on {db} ({value})"
+msgstr "{db} 上的 {role}（{value}）"
 
 msgid "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgstr "{serverShown} 会将 {name} 的数据保留 7 天，之后再删除"

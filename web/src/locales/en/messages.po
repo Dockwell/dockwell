@@ -16430,8 +16430,8 @@ msgstr "Pauses on every placed server"
 msgid "Ports this plan would close on {0}"
 msgstr "Ports this plan would close on {0}"
 
-msgid "PostgreSQL has synchronous_commit overrides"
-msgstr "PostgreSQL has synchronous_commit overrides"
+msgid "PostgreSQL overrides synchronous_commit"
+msgstr "PostgreSQL overrides synchronous_commit"
 
 msgid "Pulls {image} again, and replaces {name} only if that's a newer image."
 msgstr "Pulls {image} again, and replaces {name} only if that's a newer image."
@@ -16798,8 +16798,8 @@ msgstr "Upgrade each by running the install script on it once."
 msgid "Upgrade it by running the install script on it once."
 msgstr "Upgrade it by running the install script on it once."
 
-msgid "Upgrade the agent on {server} to clear synchronous_standby_names."
-msgstr "Upgrade the agent on {server} to clear synchronous_standby_names."
+msgid "Upgrade the agent on {server} so Dockwell clears synchronous_standby_names automatically."
+msgstr "Upgrade the agent on {server} so Dockwell clears synchronous_standby_names automatically."
 
 msgid "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
 msgstr "Use MTU {mtu} on updated mesh interfaces and new automatic bridges for Tailscale"
@@ -16875,12 +16875,12 @@ msgstr "With its Dockerfile, from <0>{0}</0>."
 msgid "With its Dockerfile."
 msgstr "With its Dockerfile."
 
+#. placeholder {0}: list(items)
+msgid "Writes for {0} can be lost on failover."
+msgstr "Writes for {0} can be lost on failover."
+
 msgid "Writes on {primary} wait until {standby} is back"
 msgstr "Writes on {primary} wait until {standby} is back"
-
-#. placeholder {0}: list(note.names)
-msgid "Writes under {0} do not wait for the standby and can be lost on failover."
-msgstr "Writes under {0} do not wait for the standby and can be lost on failover."
 
 msgid "You asked for none. Undoing this puts the old version back, but not what the new one changed in its data, such as a database it migrated."
 msgstr "You asked for none. Undoing this puts the old version back, but not what the new one changed in its data, such as a database it migrated."
@@ -16890,6 +16890,9 @@ msgstr "You confirm this change with your passkey."
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
+
+msgid "cluster ({value})"
+msgstr "cluster ({value})"
 
 msgid "fail2ban counts the failures from just before this applies, so a ban can land as it does."
 msgstr "fail2ban counts the failures from just before this applies, so a ban can land as it does."
@@ -17058,6 +17061,9 @@ msgstr "{names}'s kept logs can't be read from then on, and go in 7 days."
 
 msgid "{names}'s kept logs can't be read from then on, and go in 7 days. Undoing this brings them back."
 msgstr "{names}'s kept logs can't be read from then on, and go in 7 days. Undoing this brings them back."
+
+msgid "{name} ({value})"
+msgstr "{name} ({value})"
 
 msgid "{name} answers on port {path} on every address of {server}"
 msgstr "{name} answers on port {path} on every address of {server}"
@@ -17279,6 +17285,9 @@ msgstr "{project} already runs {names}"
 
 msgid "{project} already runs {names}, and this deletes {deleted}"
 msgstr "{project} already runs {names}, and this deletes {deleted}"
+
+msgid "{role} on {db} ({value})"
+msgstr "{role} on {db} ({value})"
 
 msgid "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"

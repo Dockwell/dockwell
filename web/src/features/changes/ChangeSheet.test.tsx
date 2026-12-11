@@ -4244,7 +4244,7 @@ describe("the plan sheet, once it runs", () => {
     }
   });
 
-  it("renders synchronous failover standby maintenance, commit override, and upgrade plan notices (S3, S5, S7)", async () => {
+  it("renders synchronous failover standby maintenance, commit override, and upgrade plan notices in EN and zh-CN (S3, S5, S7, T6)", async () => {
     const show = async (notes: ReturnType<typeof create<typeof PlanNoteSchema>>[]) => {
       const planned = webPlanned();
       if (!planned.plan) throw new Error("webPlanned has no plan");
@@ -4263,7 +4263,7 @@ describe("the plan sheet, once it runs", () => {
       }),
       create(PlanNoteSchema, {
         reason: "database_failover_sync_commit_override",
-        names: ["database analytics: synchronous_commit=off"],
+        names: ["db|analytics|off", "role_db|reporting|shop|local", "cluster||remote_write"],
       }),
       create(PlanNoteSchema, {
         reason: "database_failover_sync_needs_upgrade",
@@ -4271,13 +4271,34 @@ describe("the plan sheet, once it runs", () => {
       }),
     ];
 
-    const sheet = await show(syncNotes);
-    const callout = sheet.querySelector(".plan-risk");
+    let sheet = await show(syncNotes);
+    let callout = sheet.querySelector(".plan-risk");
     expect(callout).not.toBeNull();
     expect(callout).toHaveTextContent("Writes on db-1 wait until db-2 is back");
     expect(callout).toHaveTextContent("Synchronous failover for shop-data is on.");
-    expect(callout).toHaveTextContent("PostgreSQL has synchronous_commit overrides");
-    expect(callout).toHaveTextContent("database analytics: synchronous_commit=off");
+    expect(callout).toHaveTextContent("PostgreSQL overrides synchronous_commit");
+    expect(callout).toHaveTextContent(
+      "Writes for analytics (off), reporting on shop (local), and cluster (remote_write) can be lost on failover.",
+    );
     expect(callout).toHaveTextContent("db-1's agent cannot clear PostgreSQL's synchronous setting");
+    expect(callout).toHaveTextContent(
+      "Upgrade the agent on db-1 so Dockwell clears synchronous_standby_names automatically.",
+    );
+
+    cleanup();
+    await activateLocale("zh-CN");
+    try {
+      sheet = await show(syncNotes);
+      callout = sheet.querySelector(".plan-risk");
+      expect(callout).not.toBeNull();
+      expect(callout).toHaveTextContent("PostgreSQL 覆盖了 synchronous_commit");
+      expect(callout).toHaveTextContent("analytics（off）");
+      expect(callout).toHaveTextContent("shop 上的 reporting（local）");
+      expect(callout).toHaveTextContent("集群（remote_write）");
+      expect(callout).not.toHaveTextContent(/reporting on shop|cluster \(/);
+      expect(callout).toHaveTextContent("请升级 db-1 上的代理，以便 Dockwell 自动清除 synchronous_standby_names。");
+    } finally {
+      await activateLocale("en");
+    }
   });
 });

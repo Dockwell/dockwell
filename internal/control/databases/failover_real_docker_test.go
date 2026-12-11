@@ -76,9 +76,10 @@ func wireRealRevisionEngine(t *testing.T, f *replicaFixture) *revision.Engine {
 	}); err != nil {
 		t.Fatalf("create organization for real revision engine: %v", err)
 	}
-	kinds := resource.NewRegistry(scope.ProjectType{}, scope.EnvironmentType{}, pgreplica.Type{}, &service.Driver{}, &volume.Driver{}, variable.Type{}, variable.SecretType{})
+	kinds := resource.NewRegistry(scope.ProjectType{}, scope.EnvironmentType{}, pgreplica.Type{}, &service.Driver{}, &volume.Driver{}, &database.UserDriver{}, &database.LogicalDriver{}, variable.Type{}, variable.SecretType{})
 	eng := revision.New(f.store, kinds, realDockerAgents{up: f.up}, f.keeper.(*secrets.Keeper), slog.New(slog.DiscardHandler))
 	eng.ManagePostgresReplicas(f.applyReplica, f.checkPromotion)
+	eng.PostgresSyncStallWith(f.checkPostgresSyncStall)
 	f.replicaEngine = eng
 	return eng
 }

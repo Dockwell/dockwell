@@ -150,6 +150,8 @@ type failoverDBState struct {
 	blockingServerName           string
 	lastFailedProbeAt            time.Time
 	lastFailedProbeChangeID      string
+	lastLeftoverProbeAt          time.Time
+	lastLeftoverStandbyOK        bool
 
 	// In-memory veto floor during promotion and M1 agent Hello states.
 	vetoedGen   uint64
@@ -868,12 +870,16 @@ func failoverSyncCommitOverrideNote(ref resource.Ref, overrides []string) *revis
 	if len(overrides) == 0 {
 		return nil
 	}
+	formatted := make([]string, len(overrides))
+	for i, ov := range overrides {
+		formatted[i] = database.FormatSyncCommitOverride(ov)
+	}
 	return &revision.Note{
 		Reason: "database_failover_sync_commit_override",
 		Ref:    ref,
 		Names:  slices.Clone(overrides),
-		Message: fmt.Sprintf("PostgreSQL has synchronous_commit overrides (%s). Writes under those overrides do not wait for the standby and can be lost on failover.",
-			strings.Join(overrides, "; ")),
+		Message: fmt.Sprintf("PostgreSQL overrides synchronous_commit for %s, so those writes can be lost on failover.",
+			strings.Join(formatted, ", ")),
 	}
 }
 
@@ -914,8 +920,18 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 
 	currentPolicy := p.spec.GetDatabaseFailover()
 	if !m.GetEnabled() {
-		if !currentPolicy.GetEnabled() {
+		var hasLeftoverSync bool
+		for _, r := range activeStandbys {
+			if h.primaryReportsLeftoverLiveSync(p.db.GetId(), r.spec.GetPrimaryServer(), r.spec.GetSlot()) {
+				hasLeftoverSync = true
+				break
+			}
+		}
+		if !currentPolicy.GetEnabled() && !hasLeftoverSync {
 			return nil, replicaProblem("failover_already_off", "Automatic failover is already turned off for "+p.ref.Name)
+		}
+		if !currentPolicy.GetEnabled() && hasLeftoverSync && h.replicaOnline(p.servers[0].ID) && !h.primaryHasSyncCapability(p.servers[0].ID) {
+			return nil, failoverSyncAgentOutdated(p.servers[0].ID, p.servers[0].Name)
 		}
 		nextSvc := proto.CloneOf(p.spec)
 		nextSvc.Revisions = nil
@@ -924,6 +940,9 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			nextPolicy = &spec.DatabaseFailover{}
 		}
 		nextPolicy.Enabled = false
+		if !currentPolicy.GetEnabled() && hasLeftoverSync && nextPolicy.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC {
+			nextPolicy.Mode = spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC
+		}
 		nextSvc.DatabaseFailover = nextPolicy
 
 		edits := []revision.Edit{{
@@ -933,9 +952,9 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			Servers:              []string{p.servers[0].ID},
 			SetsDatabaseFailover: true,
 		}}
-		wasSync := currentPolicy.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
+		wasSync := currentPolicy.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC || hasLeftoverSync
 		for _, r := range activeStandbys {
-			if !r.spec.GetAutomaticFailover() && !r.spec.GetSynchronous() {
+			if !r.spec.GetAutomaticFailover() && !r.spec.GetSynchronous() && !hasLeftoverSync {
 				continue
 			}
 			if r.spec.GetSynchronous() {
@@ -974,7 +993,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 				Reason: "database_failover_sync_needs_upgrade",
 				Ref:    p.ref,
 				Names:  []string{p.servers[0].Name, p.ref.Name},
-				Message: fmt.Sprintf("%s's agent is too old to clear PostgreSQL's synchronous replication setting automatically. Upgrade the agent on %s to clear synchronous_standby_names.",
+				Message: fmt.Sprintf("%s's agent cannot clear PostgreSQL's synchronous setting. Upgrade the agent on %s so Dockwell clears synchronous_standby_names automatically.",
 					p.servers[0].Name, p.servers[0].Name),
 			})
 		}
@@ -1429,21 +1448,31 @@ func (h *Handler) clearFailoverSyncStallState(ctx context.Context, dbID string) 
 	}
 }
 
-// refuseIfFailoverSyncStalled refuses Dockwell-managed PostgreSQL user,
-// logical database, and password changes while a synchronous write stall is
-// open so a cancelled 10 s psql wait never commits locally on the primary alone
-// (ADR 0137 Slice 2, S5).
-func (h *Handler) refuseIfFailoverSyncStalled(ctx context.Context, dbID, dbName string) error {
+// failoverSyncStallStandby reports whether PostgreSQL writes on dbID are
+// stalled waiting on a synchronous standby (either via an open stall state or
+// alert, or via fresh primary WAL telemetry showing SyncRep waiters with the
+// standby missing/not streaming as sync) and returns the standby name if known.
+func (h *Handler) failoverSyncStallStandby(ctx context.Context, dbID string) (bool, string) {
 	if dbID == "" {
-		return nil
+		return false, ""
 	}
 	var stalled bool
 	var standbyName string
 	if h.failover != nil {
+		monoNow := h.failover.nowMono()
 		h.failover.mu.Lock()
-		if st := h.failover.dbs[dbID]; st != nil && (st.syncStalled || st.pauseReasonCode == "failover_sync_stalled") {
-			stalled = true
-			standbyName = st.blockingServerName
+		if st := h.failover.dbs[dbID]; st != nil {
+			if st.syncStalled || st.pauseReasonCode == "failover_sync_stalled" {
+				stalled = true
+				standbyName = st.blockingServerName
+			} else if !st.lastPrimaryWALAt.IsZero() &&
+				monoNow.Sub(st.lastPrimaryWALAt) <= failoverWALSampleStaleWindow &&
+				database.IsDockwellSyncStandby(st.lastPrimaryLiveSyncNames, "") &&
+				st.lastPrimarySyncWaiters > 0 &&
+				(st.lastReplicaFlushLSN == "" || (st.lastPrimarySyncSampled && (st.lastPrimarySyncState != "sync" || st.lastPrimaryReplicaState != "streaming"))) {
+				stalled = true
+				standbyName = st.blockingServerName
+			}
 		}
 		h.failover.mu.Unlock()
 	}
@@ -1464,15 +1493,39 @@ func (h *Handler) refuseIfFailoverSyncStalled(ctx context.Context, dbID, dbName 
 			return nil
 		})
 	}
+	return stalled, standbyName
+}
+
+func formatSyncStallWriteRefusal(dbName, standbyName, verb string) error {
+	target := standbyName
+	if target == "" {
+		target = "the standby"
+	}
+	return replicaProblem("failover_sync_stalled",
+		fmt.Sprintf("Writes on %s are waiting on %s, so this change can't be %s. Resume writes without standby, or bring %s back.", dbName, target, verb, target))
+}
+
+// refuseIfFailoverSyncStalled refuses Dockwell-managed PostgreSQL user,
+// logical database, and password proposals while a synchronous write stall is
+// open so a cancelled psql wait never commits locally on the primary alone
+// (ADR 0137 Slice 2, S5, T4).
+func (h *Handler) refuseIfFailoverSyncStalled(ctx context.Context, dbID, dbName string) error {
+	stalled, standbyName := h.failoverSyncStallStandby(ctx, dbID)
 	if !stalled {
 		return nil
 	}
-	if standbyName != "" {
-		return replicaProblem("failover_sync_stalled",
-			fmt.Sprintf("Writes on %s are waiting on synchronous standby %s. Restore %s or choose Resume writes without standby before changing users or passwords", dbName, standbyName, standbyName))
+	return formatSyncStallWriteRefusal(dbName, standbyName, "planned")
+}
+
+// checkPostgresSyncStall refuses applying any revision step that writes
+// PostgreSQL users, logical databases, or passwords on a primary whose writes
+// are waiting on an absent synchronous standby (ADR 0137 Slice 2, T4).
+func (h *Handler) checkPostgresSyncStall(ctx context.Context, dbID, dbName string) error {
+	stalled, standbyName := h.failoverSyncStallStandby(ctx, dbID)
+	if !stalled {
+		return nil
 	}
-	return replicaProblem("failover_sync_stalled",
-		fmt.Sprintf("Writes on %s are waiting on its synchronous standby. Restore the standby or choose Resume writes without standby before changing users or passwords", dbName))
+	return formatSyncStallWriteRefusal(dbName, standbyName, "applied")
 }
 
 func (h *Handler) failoverPreflightDB(ctx context.Context, dbID, primaryID, standbyID string) (store.DatabaseFailoverState, bool, bool, error) {
@@ -1579,7 +1632,7 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 				st.lastSyncConfirmedAt = time.Time{}
 				if next.GetSynchronous() {
 					st.syncEnabledAt = monoNow
-					st.syncSwitchFlushLSN = cmp.Or(syncRes.GetPrimaryFlushLsn(), st.lastPrimaryFlushLSN)
+					st.syncSwitchFlushLSN = syncRes.GetPrimaryFlushLsn()
 				} else {
 					st.syncEnabledAt = time.Time{}
 					st.syncSwitchFlushLSN = ""
@@ -1664,7 +1717,7 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 			st.lastSyncConfirmedAt = time.Time{}
 			if next.GetSynchronous() {
 				st.syncEnabledAt = monoNow
-				st.syncSwitchFlushLSN = cmp.Or(syncRes.GetPrimaryFlushLsn(), st.lastPrimaryFlushLSN)
+				st.syncSwitchFlushLSN = syncRes.GetPrimaryFlushLsn()
 			} else {
 				st.syncEnabledAt = time.Time{}
 				st.syncSwitchFlushLSN = ""
@@ -2080,9 +2133,30 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		}
 	}
 
-	// If currently off, evaluate prerequisites so the panel can display the exact
-	// action (Add server, Open private network, Update agent, Add standby, or Turn on).
+	// If currently off, check whether a leftover live synchronous setting on a
+	// disarmed primary is currently stalling writes (T2), then evaluate
+	// prerequisites so the panel can display the exact action.
 	if !policy.GetEnabled() {
+		if len(activeStandbys) == 1 && h.failover != nil {
+			h.failover.mu.Lock()
+			st := h.failover.dbs[p.db.GetId()]
+			leftoverStalled := st != nil && (st.syncStalled || st.pauseReasonCode == "failover_sync_stalled")
+			blockingID := ""
+			blockingName := ""
+			if st != nil {
+				blockingID = st.blockingServerID
+				blockingName = st.blockingServerName
+			}
+			h.failover.mu.Unlock()
+			if leftoverStalled {
+				out.State = "degraded"
+				out.ReasonCode = "failover_sync_stalled"
+				out.BlockingServerId = cmp.Or(blockingID, out.StandbyServerId)
+				out.BlockingServerName = cmp.Or(blockingName, out.StandbyServerName)
+				out.Reason = cmp.Or(out.BlockingServerName, "Standby") + " disconnected"
+				return out
+			}
+		}
 		if len(p.servers) == 0 || (len(activeStandbys) == 1 && h.primaryServerRevoked(ctx, activeStandbys[0].spec.GetPrimaryServer())) {
 			out.ReasonCode = "failover_primary_removed"
 			out.Reason = "The primary's server was removed. Promote the replica to restore the database."

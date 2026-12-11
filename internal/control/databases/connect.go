@@ -178,6 +178,13 @@ func (h *Handler) ConnectDatabase(ctx context.Context, req *connect.Request[dock
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
+	if eng == catalogv1.Engine_ENGINE_POSTGRESQL && slices.ContainsFunc(plan.edits, func(e *dockwellv1.Edit) bool {
+		return e.GetResource().GetKind() == string(database.UserKind)
+	}) {
+		if err := h.refuseIfFailoverSyncStalled(ctx, server.db.GetId(), server.ref.Name); err != nil {
+			return nil, err
+		}
+	}
 	summary := fmt.Sprintf("Connect %s to %s, as %s on %s", m.GetApp(), c.Service, plan.user, plan.database)
 	if plan.takenOn && eng != catalogv1.Engine_ENGINE_CLICKHOUSE {
 		summary = fmt.Sprintf("Connect %s to %s, taking on %s on %s", m.GetApp(), c.Service, plan.user, plan.database)

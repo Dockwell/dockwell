@@ -157,16 +157,19 @@ func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), er
 	entries, err := os.ReadDir(r.FenceDir)
 	hasFences := err == nil && len(entries) > 0
 	hasArmed := r.Leases != nil && r.Leases.HasArmedPrimary()
+	hasPendingSync := r.Leases != nil && r.Leases.HasPendingSyncClear()
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}
-	if err == nil && !hasFences && !hasArmed {
+	if err == nil && !hasFences && !hasArmed && !hasPendingSync {
 		return r.fences.Unlock, nil
 	}
+	var startedCID string
 	if err == nil {
 		var c *docker.Container
 		c, err = r.Client.InspectContainer(ctx, cid)
 		if err == nil {
+			startedCID = c.ID
 			if hasFences {
 				var volumes []string
 				for _, mount := range c.Mounts {
@@ -184,6 +187,12 @@ func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), er
 	if err != nil {
 		r.fences.Unlock()
 		return nil, err
+	}
+	if hasPendingSync && startedCID != "" {
+		return func() {
+			r.fences.Unlock()
+			r.Leases.OnContainerStarted(startedCID)
+		}, nil
 	}
 	return r.fences.Unlock, nil
 }

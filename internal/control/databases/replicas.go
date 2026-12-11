@@ -55,6 +55,7 @@ func (h *Handler) ReplicasWith(engine *revision.Engine, mesh func(context.Contex
 	h.replicaEngine, h.replicaMesh = engine, mesh
 	engine.ManagePostgresReplicas(h.applyReplica, h.checkPromotion)
 	engine.PostgresFenceWith(h.fenceRecorded)
+	engine.PostgresSyncStallWith(h.checkPostgresSyncStall)
 	if h.agents != nil {
 		h.agents.OnConnect(func(string) { h.wakeReplicaJobs() })
 	}

@@ -167,18 +167,31 @@ type leftoverSyncPrimary struct {
 	replica *spec.PostgresReplica
 }
 
+type leftoverSyncTarget struct {
+	scope       string
+	dbID        string
+	svcName     string
+	replicaRow  store.Resource
+	replica     *spec.PostgresReplica
+	primaryID   string
+	primaryName string
+	standbyID   string
+	standbyName string
+}
+
 type failoverSnapshot struct {
-	targets          []armedFailoverTarget
-	targetGens       map[string]uint64
-	syncArmedDBs     map[string]bool
-	recordedChanges  map[string]string
-	recentChanges    []recentChangeInfo
-	streamingDBs     map[string]bool
-	allDBIDs         map[string]bool
-	openAlerts       map[string]store.Alert
-	unrecordedFails  []unrecordedAutoFailover
-	failedPromotions []failedAutoPromotion
-	leftoverSyncs    []leftoverSyncPrimary
+	targets             []armedFailoverTarget
+	targetGens          map[string]uint64
+	syncArmedDBs        map[string]bool
+	recordedChanges     map[string]string
+	recentChanges       []recentChangeInfo
+	streamingDBs        map[string]bool
+	allDBIDs            map[string]bool
+	openAlerts          map[string]store.Alert
+	unrecordedFails     []unrecordedAutoFailover
+	failedPromotions    []failedAutoPromotion
+	leftoverSyncs       []leftoverSyncPrimary
+	leftoverSyncTargets []leftoverSyncTarget
 }
 
 func (h *Handler) hasPromotingFailover() bool {
@@ -211,7 +224,7 @@ func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 	// no promotion is in flight, no failover alerts are open, no failover needs
 	// recording, no leftover sync setting needs clearing, and no failed promotion
 	// is awaiting late confirmation.
-	if len(snap.targets) == 0 && len(snap.openAlerts) == 0 && len(snap.unrecordedFails) == 0 && len(snap.failedPromotions) == 0 && len(snap.leftoverSyncs) == 0 && !promoting {
+	if len(snap.targets) == 0 && len(snap.openAlerts) == 0 && len(snap.unrecordedFails) == 0 && len(snap.failedPromotions) == 0 && len(snap.leftoverSyncs) == 0 && len(snap.leftoverSyncTargets) == 0 && !promoting {
 		return
 	}
 	for i := range snap.leftoverSyncs {
@@ -219,6 +232,19 @@ func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 			return
 		}
 		h.clearLeftoverPrimarySync(ctx, &snap.leftoverSyncs[i])
+	}
+	monoNow := h.failover.nowMono()
+	for i := range snap.leftoverSyncTargets {
+		if ctx.Err() != nil {
+			return
+		}
+		lt := &snap.leftoverSyncTargets[i]
+		if h.primaryReportsLeftoverLiveSync(lt.dbID, lt.primaryID, lt.replica.GetSlot()) {
+			snap.syncArmedDBs[lt.dbID] = true
+			h.evaluateLeftoverSyncStall(ctx, lt, snap.recentChanges, snap.openAlerts, monoNow)
+		} else {
+			h.clearFailoverSyncStallState(ctx, lt.dbID)
+		}
 	}
 	if promoting {
 		h.settleInMemoryPromotions(ctx, &snap)
@@ -345,13 +371,29 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 					svc.GetDatabaseFailover().GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC &&
 					rep.GetAutomaticFailover() &&
 					rep.GetSynchronous()
-				if !desiredSync && h.primaryHasLeftoverLiveSync(dbID, rep.GetPrimaryServer(), rep.GetSlot()) {
-					snap.leftoverSyncs = append(snap.leftoverSyncs, leftoverSyncPrimary{
-						scope:   row.Scope,
-						dbID:    dbID,
-						server:  rep.GetPrimaryServer(),
-						replica: rep,
-					})
+				if !desiredSync && h.primaryReportsLeftoverLiveSync(dbID, rep.GetPrimaryServer(), rep.GetSlot()) {
+					if h.replicaOnline(rep.GetPrimaryServer()) && h.primaryHasSyncCapability(rep.GetPrimaryServer()) {
+						snap.leftoverSyncs = append(snap.leftoverSyncs, leftoverSyncPrimary{
+							scope:   row.Scope,
+							dbID:    dbID,
+							server:  rep.GetPrimaryServer(),
+							replica: rep,
+						})
+					}
+					if !svc.GetDatabaseFailover().GetEnabled() || !rep.GetAutomaticFailover() {
+						noteMaintServer(rep.GetServer())
+						snap.leftoverSyncTargets = append(snap.leftoverSyncTargets, leftoverSyncTarget{
+							scope:       row.Scope,
+							dbID:        dbID,
+							svcName:     rep.GetService(),
+							replicaRow:  row,
+							replica:     rep,
+							primaryID:   rep.GetPrimaryServer(),
+							primaryName: cmp.Or(serverNames[rep.GetPrimaryServer()], rep.GetPrimaryServer()),
+							standbyID:   rep.GetServer(),
+							standbyName: cmp.Or(serverNames[rep.GetServer()], rep.GetServer()),
+						})
+					}
 				}
 				if !svc.GetDatabaseFailover().GetEnabled() || !rep.GetAutomaticFailover() {
 					continue
@@ -450,7 +492,7 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 		// M10 & S3: query all applying changes (no 50-change cap) plus recent
 		// maintenance fleet changes on armed primary AND standby servers directly
 		// from the store so standby maintenance grace works after completion too.
-		if len(snap.targets) == 0 {
+		if len(snap.targets) == 0 && len(snap.leftoverSyncTargets) == 0 {
 			return nil
 		}
 		cutoff := h.now().Add(-24 * time.Hour)
@@ -1489,7 +1531,6 @@ func (h *Handler) evaluateSyncStall(
 	primarySyncState := st.lastPrimarySyncState
 	primaryReplicaState := st.lastPrimaryReplicaState
 	primaryLiveSyncNames := st.lastPrimaryLiveSyncNames
-	primarySyncWaiters := st.lastPrimarySyncWaiters
 	primarySyncSampled := st.lastPrimarySyncSampled
 	lastWitness := proto.CloneOf(st.lastWitness)
 	lastWitnessAt := st.lastWitnessAt
@@ -1498,21 +1539,17 @@ func (h *Handler) evaluateSyncStall(
 	var standbySyncMissing bool
 	primaryWALFresh := !primaryWALAt.IsZero() && monoNow.Sub(primaryWALAt) <= failoverWALSampleStaleWindow
 	if primaryWALFresh {
+		// T1: decide stall from the standby being absent from pg_stat_replication,
+		// not streaming, or not sync. Normal SyncRep waiters on a busy healthy
+		// synchronous database never trigger a stall alert alone.
 		switch {
-		case primarySyncWaiters > 0:
-			standbySyncMissing = true
 		case primarySyncSampled:
-			// Primary sampled live PostgreSQL sync state: writes wait only when
-			// synchronous_standby_names is configured and the standby is absent
-			// or not streaming in sync_state = 'sync'.
 			if database.IsDockwellSyncStandby(primaryLiveSyncNames, t.replica.GetSlot()) {
 				standbySyncMissing = primaryReplicaState != "streaming" || primarySyncState != "sync" || replicaFlushLSN == ""
 			}
 		case primarySyncState != "" || primaryReplicaState != "" || primaryLiveSyncNames != "":
 			standbySyncMissing = primaryReplicaState != "streaming" || primarySyncState != "sync" || replicaFlushLSN == ""
 		default:
-			// Primary WAL sample without explicit sync columns: trust primary's
-			// slot flush observation directly regardless of standby control link.
 			standbySyncMissing = replicaFlushLSN == ""
 		}
 	} else {
@@ -1565,26 +1602,163 @@ func (h *Handler) evaluateSyncStall(
 	return false
 }
 
-func (h *Handler) primaryHasLeftoverLiveSync(dbID, primaryID, slot string) bool {
-	if h.failover == nil || dbID == "" || primaryID == "" {
+func (h *Handler) primaryReportsLeftoverLiveSync(dbID, primaryID, slot string) bool {
+	if dbID == "" || primaryID == "" {
 		return false
 	}
+	var hasAdoptedState bool
+	if h.failover != nil {
+		h.failover.mu.Lock()
+		st := h.failover.dbs[dbID]
+		if st != nil {
+			if database.IsDockwellSyncStandby(st.lastPrimaryLiveSyncNames, slot) {
+				h.failover.mu.Unlock()
+				return true
+			}
+			if ag, seen := st.agentStates[primaryID]; seen {
+				hasAdoptedState = true
+				if ag != nil && database.IsDockwellSyncStandby(ag.GetLiveSyncStandbyNames(), slot) {
+					h.failover.mu.Unlock()
+					return true
+				}
+			}
+		}
+		h.failover.mu.Unlock()
+	}
+	if !hasAdoptedState && h.agents != nil {
+		if sess, ok := h.agents.Session(primaryID); ok {
+			for _, ag := range sess.DatabaseFailoverStates() {
+				if ag.GetDatabaseId() == dbID && database.IsDockwellSyncStandby(ag.GetLiveSyncStandbyNames(), slot) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (h *Handler) primaryHasLeftoverLiveSync(dbID, primaryID, slot string) bool {
 	if !h.replicaOnline(primaryID) || !h.primaryHasSyncCapability(primaryID) {
 		return false
 	}
+	return h.primaryReportsLeftoverLiveSync(dbID, primaryID, slot)
+}
+
+// evaluateLeftoverSyncStall monitors a disarmed PostgreSQL primary that still
+// reports a live Dockwell synchronous_standby_names setting (for example after
+// a Turn off fallback against an older agent, or when an automatic clear failed)
+// and raises the critical stall alert with Resume writes without standby if the
+// standby stays absent for 30 s (ADR 0137 Slice 2, T2).
+func (h *Handler) evaluateLeftoverSyncStall(
+	ctx context.Context,
+	lt *leftoverSyncTarget,
+	recent []recentChangeInfo,
+	openAlerts map[string]store.Alert,
+	monoNow time.Time,
+) {
+	if lt == nil || !h.replicaOnline(lt.primaryID) {
+		return
+	}
+	targetView := &armedFailoverTarget{
+		scope:       lt.scope,
+		replicaRow:  lt.replicaRow,
+		replica:     lt.replica,
+		primaryID:   lt.primaryID,
+		primaryName: lt.primaryName,
+		standbyID:   lt.standbyID,
+		standbyName: lt.standbyName,
+	}
+	standbyMaintHeld := h.checkStandbyMaintenanceSuppression(targetView, recent, monoNow)
+	rOnline := h.replicaOnline(lt.standbyID)
+
 	h.failover.mu.Lock()
-	defer h.failover.mu.Unlock()
-	st := h.failover.dbs[dbID]
-	if st == nil {
-		return false
+	st := h.failover.dbLocked(lt.dbID)
+	primaryWALAt := st.lastPrimaryWALAt
+	replicaFlushLSN := st.lastReplicaFlushLSN
+	primarySyncState := st.lastPrimarySyncState
+	primaryReplicaState := st.lastPrimaryReplicaState
+	primarySyncSampled := st.lastPrimarySyncSampled
+	lastWitness := proto.CloneOf(st.lastWitness)
+	lastWitnessAt := st.lastWitnessAt
+	lastWitnessServer := st.lastWitnessServer
+	lastLeftoverProbeAt := st.lastLeftoverProbeAt
+	lastLeftoverStandbyOK := st.lastLeftoverStandbyOK
+	h.failover.mu.Unlock()
+
+	var standbySyncMissing bool
+	if !rOnline {
+		// On a disarmed database, neither primary nor standby sends periodic
+		// lease or witness traffic. If the standby server is offline, do not
+		// trust a stale pre-disarm WAL sample; treat the standby as missing
+		// immediately so the 30 s stall timer starts right away (T2).
+		standbySyncMissing = true
+	} else {
+		primaryWALFresh := !primaryWALAt.IsZero() && monoNow.Sub(primaryWALAt) <= failoverWALSampleStaleWindow
+		witnessFresh := lastWitness != nil && lastWitnessServer == lt.standbyID &&
+			monoNow.Sub(lastWitnessAt) <= failoverWitnessFreshWindow
+		switch {
+		case primaryWALFresh && primarySyncSampled:
+			standbySyncMissing = primaryReplicaState != "streaming" || primarySyncState != "sync" || replicaFlushLSN == ""
+		case primaryWALFresh:
+			standbySyncMissing = replicaFlushLSN == ""
+		case witnessFresh:
+			standbySyncMissing = !lastWitness.GetInRecovery() || lastWitness.GetReplicationState() != "streaming"
+		default:
+			standbyOK := lastLeftoverStandbyOK
+			if lastLeftoverProbeAt.IsZero() || monoNow.Sub(lastLeftoverProbeAt) >= time.Duration(failoverReportingIntervalSec)*time.Second {
+				res, err := h.replicaCall(ctx, lt.standbyID, lt.scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, lt.replica, "")
+				standbyOK = err == nil && res != nil && res.GetInRecovery() && res.GetState() == "streaming"
+				h.failover.mu.Lock()
+				st = h.failover.dbLocked(lt.dbID)
+				st.lastLeftoverProbeAt = monoNow
+				st.lastLeftoverStandbyOK = standbyOK
+				h.failover.mu.Unlock()
+			}
+			standbySyncMissing = !standbyOK
+		}
 	}
-	if database.IsDockwellSyncStandby(st.lastPrimaryLiveSyncNames, slot) {
-		return true
+
+	h.failover.mu.Lock()
+	st = h.failover.dbLocked(lt.dbID)
+	var syncStalledNow bool
+	if standbySyncMissing {
+		if st.syncStandbyDisconnectedSince.IsZero() {
+			st.syncStandbyDisconnectedSince = monoNow
+		}
+		if !standbyMaintHeld && monoNow.Sub(st.syncStandbyDisconnectedSince) >= h.failover.syncStallDur() {
+			st.syncStalled = true
+			syncStalledNow = true
+		} else if standbyMaintHeld {
+			st.syncStalled = false
+		}
+	} else {
+		st.syncStandbyDisconnectedSince = time.Time{}
+		st.syncStalled = false
 	}
-	if ag := st.agentStates[primaryID]; ag != nil && database.IsDockwellSyncStandby(ag.GetLiveSyncStandbyNames(), slot) {
-		return true
+	wasStallPause := st.pauseReasonCode == "failover_sync_stalled"
+	h.failover.mu.Unlock()
+
+	if syncStalledNow {
+		msg := lt.standbyName + " disconnected"
+		h.setFailoverPause(lt.dbID, "failover_sync_stalled", msg, "", lt.standbyID, lt.standbyName)
+		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
+			thing:      "failover-sync-stalled:" + lt.dbID,
+			variant:    "failover_sync_stalled",
+			severity:   spec.AlertRule_SEVERITY_CRITICAL,
+			dbID:       lt.dbID,
+			svcName:    lt.svcName,
+			serverID:   lt.standbyID,
+			serverName: lt.standbyName,
+			where:      lt.primaryName,
+			title:      fmt.Sprintf("Writes on %s are waiting on synchronous standby %s", lt.svcName, lt.standbyName),
+			detail:     fmt.Sprintf("%s has been away for 30 s, so writes on %s wait.", lt.standbyName, lt.svcName),
+		})
+		return
 	}
-	return false
+	h.resolveFailoverAlert(ctx, openAlerts, "failover-sync-stalled:"+lt.dbID)
+	if wasStallPause {
+		h.clearFailoverPause(lt.dbID)
+	}
 }
 
 func (h *Handler) clearLeftoverPrimarySync(ctx context.Context, item *leftoverSyncPrimary) {
@@ -1601,6 +1775,8 @@ func (h *Handler) clearLeftoverPrimarySync(ctx context.Context, item *leftoverSy
 		h.failover.mu.Lock()
 		if st := h.failover.dbs[item.dbID]; st != nil {
 			st.lastPrimaryLiveSyncNames = ""
+			st.lastLeftoverProbeAt = time.Time{}
+			st.lastLeftoverStandbyOK = false
 			if ag := st.agentStates[item.server]; ag != nil {
 				ag.LiveSyncStandbyNames = ""
 			}

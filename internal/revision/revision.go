@@ -175,6 +175,7 @@ type Engine struct {
 	fleetJoining           map[string]int
 	postgresReplica        func(context.Context, string, *resourcev1.PostgresReplica, *resourcev1.PostgresReplica) (string, error)
 	checkPostgresPromotion func(context.Context, string, *resourcev1.PostgresReplica) error
+	checkPostgresSyncStall func(context.Context, string, string) error
 	postgresFenceReady     func(context.Context, *resourcev1.PostgresReplica) bool
 	checkCloudProject      func(context.Context, resource.Ref, *resourcev1.CloudProject) (func(*store.Tx) error, error)
 	// controlServer is the server the control plane runs on, whose reboot stops it.
@@ -5432,6 +5433,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 	}
 	if err := e.preflightPostgresPromotion(ctx, plan, items); err != nil {
+		return nil, err
+	}
+	if err := e.preflightPostgresSyncStall(ctx, plan, items, rollback); err != nil {
 		return nil, err
 	}
 	verifyCloud, err := e.preflightCloudProject(ctx, items)
