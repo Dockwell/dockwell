@@ -301,7 +301,8 @@ func TestReplicaPromotionVerifiesReachabilityAndRetriesTheFence(t *testing.T) {
 		if err := f.checkPromotion(ctx, replicaEnv, p); !errors.Is(err, revision.ErrPlanChanged) {
 			t.Fatalf("applying an away plan after reconnect = %v", err)
 		}
-		f.operations(t)
+		// The reconnected primary is asked whether it is fenced, which it isn't.
+		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS)
 		f.up[p.GetPrimaryServer()] = false
 		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 			switch call.GetOperation() {

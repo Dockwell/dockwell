@@ -406,7 +406,7 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration()-1) {
 			return false
 		}
-		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLayer3Fenced(ctx, scope, p) {
+		if p.GetPrimaryAway() && h.primaryLayer3Fenced(ctx, scope, p) {
 			return false
 		}
 		return true

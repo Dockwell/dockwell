@@ -1752,7 +1752,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		return out
 	}
 
-	if primaryFenced {
+	if primaryFenced && !h.failoverInFlight(p.db.GetId()) {
 		out.State = "paused"
 		out.ReasonCode = "failover_primary_locally_fenced"
 		out.BlockingServerId = out.PrimaryServerId
@@ -1919,4 +1919,17 @@ func reasonCodeOf(err error) string {
 		}
 	}
 	return "failover_unavailable"
+}
+
+// failoverInFlight reports whether the coordinator is counting down or
+// promoting this database. While it is, the live state describes the database
+// better than the old primary's fence, which the automatic change itself sets.
+func (h *Handler) failoverInFlight(dbID string) bool {
+	if h.failover == nil {
+		return false
+	}
+	h.failover.mu.Lock()
+	defer h.failover.mu.Unlock()
+	st := h.failover.dbs[dbID]
+	return st != nil && (st.promoting || !st.countdownStartedAt.IsZero())
 }
