@@ -4,10 +4,15 @@ package container_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1019,23 +1024,91 @@ func TestMongoInitBindFailure(t *testing.T) {
 		}
 	})
 
-	// Also verify end-to-end through ContainerLogs / Apply that an oversized
-	// fragmented log response from Docker fails closed and does not retry.
-	t.Run("oversized fragmented log in Apply fails closed without retry", func(t *testing.T) {
+	// P2: verify end-to-end through Apply / ContainerLogs that MaxBytes on the
+	// production ContainerLogs call bounds raw bytes served for a single
+	// unterminated fragmented line (removing MaxBytes causes LogReader.Next to
+	// drain the entire 8 MiB line instead of stopping around 1 MiB).
+	t.Run("oversized fragmented log in Apply fails closed and stops stream at MaxBytes", func(t *testing.T) {
 		e := dockertest.New(t)
 		const image = "mongo:8.0"
-		oversized := make([]string, 0, 80)
-		oversized = append(oversized, mongoExit48Log...)
-		bigLine := strings.Repeat("z", 20<<10)
-		for range 60 {
-			oversized = append(oversized, bigLine)
-		}
 		e.Registry[image] = dockertest.Image{
-			Config:        docker.Config{Entrypoint: []string{"docker-entrypoint.sh"}, Cmd: []string{"mongod"}},
-			ExitCodes:     []int{48},
-			PrintsByStart: [][]string{oversized},
+			Config:    docker.Config{Entrypoint: []string{"docker-entrypoint.sh"}, Cmd: []string{"mongod"}},
+			ExitCodes: []int{48},
 		}
-		rt := &container.Docker{Client: e.Client(), Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1}
+
+		// Reverse proxy over a local Unix socket forwarding everything except
+		// /logs to dockertest; /logs streams valid mongoExit48Log followed by
+		// one 8 MiB unterminated fragmented line in 16 KiB frames while
+		// counting raw bytes written until the client closes the connection.
+		proxySock := filepath.Join(t.TempDir(), "docker-proxy.sock")
+		ln, err := net.Listen("unix", proxySock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		targetURL, _ := url.Parse("http://docker")
+		rp := httputil.NewSingleHostReverseProxy(targetURL)
+		rp.Transport = &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", e.Socket)
+			},
+		}
+		var logBytesServed atomic.Int64
+		var logRequests atomic.Int32
+		srv := &http.Server{
+			ReadHeaderTimeout: 5 * time.Second,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/logs") && r.URL.Query().Get("tail") == "all" {
+					logRequests.Add(1)
+					w.Header().Set("Content-Type", "application/vnd.docker.multiplexed-stream")
+					w.WriteHeader(http.StatusOK)
+					flusher, _ := w.(http.Flusher)
+					head := encodeDockerLogFrames(mongoExit48Log)
+					if n, err := w.Write(head); err == nil {
+						logBytesServed.Add(int64(n))
+						if flusher != nil {
+							flusher.Flush()
+						}
+					} else {
+						return
+					}
+					part := "2026-12-10T23:03:26.000000000Z " + strings.Repeat("z", 16<<10)
+					var hdr [8]byte
+					hdr[0] = byte(docker.Stdout)
+					// 512 x 16 KiB = 8 MiB single unterminated line; only the
+					// final chunk ends with a newline.
+					for i := range 512 {
+						if r.Context().Err() != nil {
+							return
+						}
+						payload := part
+						if i == 511 {
+							payload += "\n"
+						}
+						binary.BigEndian.PutUint32(hdr[4:], uint32(len(payload)))
+						n1, err := w.Write(hdr[:])
+						logBytesServed.Add(int64(n1))
+						if err != nil {
+							return
+						}
+						n2, err := io.WriteString(w, payload)
+						logBytesServed.Add(int64(n2))
+						if err != nil {
+							return
+						}
+						if flusher != nil {
+							flusher.Flush()
+						}
+					}
+					return
+				}
+				rp.ServeHTTP(w, r)
+			}),
+		}
+		go func() { _ = srv.Serve(ln) }()
+		t.Cleanup(func() { _ = srv.Close() })
+
+		rt := &container.Docker{Client: docker.New(proxySock), Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1}
 		l := resource.Local{Drivers: resource.NewRegistry(&service.Driver{Containers: container.Driver{Runtime: rt}})}
 		ref := resource.Ref{Kind: service.Kind, Scope: "env_mongo_oversized", Name: "db"}
 		spec := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
@@ -1057,6 +1130,16 @@ func TestMongoInitBindFailure(t *testing.T) {
 		}
 		if retries != 0 {
 			t.Fatalf("reported %d retries on oversized log, want 0", retries)
+		}
+		if logRequests.Load() != 1 {
+			t.Fatalf("expected 1 /logs request, got %d", logRequests.Load())
+		}
+		// With MaxBytes = 1 MiB wired on ContainerLogs, the client closes at
+		// 1 MiB + 1 bytes; allow generous headroom for Unix socket buffering
+		// while still failing decisively if MaxBytes is removed (which drains
+		// all 8 MiB before returning a single line).
+		if served := logBytesServed.Load(); served >= 3<<20 {
+			t.Fatalf("/logs served %d bytes for an 8 MiB fragmented line, want < 3 MiB (MaxBytes not wired on ContainerLogs)", served)
 		}
 	})
 }
