@@ -35,7 +35,6 @@ import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { When } from "../shell/When";
 import { DatabaseFailoverRow } from "./DatabaseFailoverRow";
-import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
 
 export function DatabaseReplicas({
   db,
@@ -65,13 +64,11 @@ export function DatabaseReplicas({
   const where = { environment: db.resource?.scope ?? "" };
   const add = may(DatabaseService.method.addDatabaseReplica, where);
   const promote = may(DatabaseService.method.promoteDatabaseReplica, where);
-  const rebuild = may(DatabaseService.method.rebuildDatabaseReplica, where);
   const remove = may(DatabaseService.method.removeDatabaseReplica, where);
   const mayMesh = may(ChangeService.method.planServerMesh, { install: true });
   const { servers } = useFleetView();
   const stateOf = useServerState();
   const [selected, select] = useState("");
-  const [rebuildTarget, setRebuildTarget] = useState<{ id: string; name: string } | undefined>(undefined);
   const target = candidates.find((c) => c.serverId === selected) ?? candidates[0];
   const label = (r: DatabaseReplica) => r.serverName || r.serverId;
   const client = createClient(DatabaseService, transport);
@@ -131,9 +128,6 @@ export function DatabaseReplicas({
       },
       onDone: refresh,
     });
-  const standbyReplicaRow = failover?.standbyServerId
-    ? replicas.find((r) => r.serverId === failover.standbyServerId)
-    : undefined;
   /** The primary of a replica, as the fleet says its server is and as its database last read. */
   const primaryOf = (row: DatabaseReplica) => {
     const listed = servers?.find((s) => s.id === row.primaryServerId);
@@ -256,7 +250,28 @@ export function DatabaseReplicas({
     if (primary.removed) return false;
     return (primary.state !== undefined && primary.state.kind !== "live") || !primary.healthy;
   };
+  const isActiveFailoverStandby = (row: DatabaseReplica) =>
+    (failover?.state === "counting_down" || failover?.state === "promoting") &&
+    failover.standbyServerId === row.serverId &&
+    row.state !== "target_fenced" &&
+    row.state !== "stopped";
   const status = (row: DatabaseReplica) => {
+    if (isActiveFailoverStandby(row)) {
+      return (
+        <div className="database-replica-details">
+          <StatusBadge
+            status="deploying"
+            label={failover?.state === "promoting" ? t`Promoting` : t`Standing by`}
+            labelIsState
+          />
+          {failover?.state === "promoting" ? (
+            <Trans>Taking over as primary.</Trans>
+          ) : (
+            <Trans>Ready to promote once the write lease expires.</Trans>
+          )}
+        </div>
+      );
+    }
     const state = states[row.state];
     return (
       <div className="database-replica-details">
@@ -285,7 +300,7 @@ export function DatabaseReplicas({
   const lag = (row: DatabaseReplica) => (
     <div className="database-replica-details">
       {row.lagBytes === undefined && row.lagSeconds === undefined ? (
-        t`Unknown`
+        <span>{t`Unknown`}</span>
       ) : (
         <code>
           {row.lagBytes === undefined ? "" : formatBytes(row.lagBytes, i18n.locale)}
@@ -293,36 +308,33 @@ export function DatabaseReplicas({
           {row.lagSeconds === undefined ? "" : t`${String(row.lagSeconds)} s`}
         </code>
       )}
-      {row.receivedLsn ? <Trans>Last position received: {row.receivedLsn}</Trans> : null}
+      {row.receivedLsn ? (
+        <span>
+          <Trans>Last position received: {row.receivedLsn}</Trans>
+        </span>
+      ) : null}
       {row.replayUnix > 0n ? (
         <When at={new Date(Number(row.replayUnix) * 1000)}>{(when) => t`Last replayed write: ${when}`}</When>
       ) : null}
     </div>
   );
   const actions = (row: DatabaseReplica) => {
+    if (isActiveFailoverStandby(row)) return null;
     if (row.state === "retired") {
-      if (rebuild.allowed && failover?.canRebuild && failover.rebuildServerId === row.serverId) {
-        return (
-          <div className="database-replica-actions">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setRebuildTarget({ id: row.serverId, name: label(row) })}
-            >
-              <Trans>Rebuild as replica</Trans>
-            </Button>
-          </div>
-        );
-      }
+      // Rebuild lives in the top DatabaseFailoverBanner when failed_over so it is never duplicated.
       return null;
     }
     if (["fence_pending", "fence_revoked", "fence_removed", "promotion_unconfirmed"].includes(row.state)) return null;
     // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
+    const bannerOwnsPromote =
+      failover?.state === "paused" &&
+      failover.reasonCode === "failover_restore_mismatch" &&
+      failover.standbyServerId === row.serverId;
     return (
       <div className="database-replica-actions">
-        {promote.allowed && row.canPromote && !(wrong && stoppedState(row)) ? (
+        {promote.allowed && row.canPromote && !bannerOwnsPromote && !(wrong && stoppedState(row)) ? (
           <Button
             size="sm"
             variant="ghost"
@@ -490,24 +502,9 @@ export function DatabaseReplicas({
             failover={failover}
             refresh={refresh}
             onAddReplica={add.allowed && target ? () => addReplicaPlan(target.serverId) : undefined}
-            onPromoteStandby={
-              promote.allowed && standbyReplicaRow?.canPromote ? () => promotePlan(standbyReplicaRow) : undefined
-            }
-            onRebuild={(id, name) => setRebuildTarget({ id, name })}
           />
         </div>
       </Panel>
-      {rebuildTarget ? (
-        <DatabaseRebuildSheet
-          open
-          onClose={() => setRebuildTarget(undefined)}
-          db={db}
-          serverId={rebuildTarget.id}
-          serverName={rebuildTarget.name}
-          failover={failover}
-          refresh={refresh}
-        />
-      ) : null}
     </div>
   );
 }

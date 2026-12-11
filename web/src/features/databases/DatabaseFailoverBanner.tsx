@@ -51,10 +51,12 @@ export function DatabaseFailoverBanner({
   db,
   failover,
   refresh,
+  onPromoteStandby,
 }: {
   db: Database;
   failover: DatabaseFailoverStatus | undefined;
   refresh: () => void;
+  onPromoteStandby?: () => void;
 }) {
   const { t } = useLingui();
   const transport = useTransport();
@@ -102,8 +104,8 @@ export function DatabaseFailoverBanner({
       >
         <p className="database-failover-banner-line">
           <Trans>
-            Both the control server and {standbyName} lost contact with {primaryName}. Promotion runs automatically once
-            the write lease expires.
+            Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the write
+            lease expires.
           </Trans>
         </p>
         {cancelError ? (
@@ -146,7 +148,7 @@ export function DatabaseFailoverBanner({
     const rebuildId = failover.rebuildServerId || outcome?.fromServerId || "";
     const rebuildName = failover.rebuildServerName || outcome?.fromServerName || rebuildId;
     const lagSec = outcome?.lagSeconds;
-    const boundSec = lagSec !== undefined ? Number(lagSec) + 10 : undefined;
+    const boundSec = lagSec !== undefined ? Number(lagSec) + 15 : undefined;
     const changeId = outcome?.changeId ?? "";
 
     return (
@@ -187,8 +189,8 @@ export function DatabaseFailoverBanner({
           <p className="database-failover-banner-line">
             {lagSec !== undefined && boundSec !== undefined ? (
               <Trans>
-                Last observed replication lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent writes may
-                have been lost). Automatic failover is turned off with no replica.
+                Last observed lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent committed writes may
+                have been lost), and automatic failover is turned off until you rebuild a standby.
               </Trans>
             ) : (
               <Trans>Automatic failover is turned off with no replica until you rebuild a standby.</Trans>
@@ -211,13 +213,46 @@ export function DatabaseFailoverBanner({
   }
 
   if (failover.state === "paused" && failover.reasonCode === "failover_restore_mismatch") {
+    const blockingId = failover.blockingServerId || failover.standbyServerId;
+    const blockingName = failover.blockingServerName || failover.standbyServerName || blockingId;
     return (
-      <Callout tone="warning" title={t`Automatic failover suspended after restore`}>
+      <Callout
+        tone="warning"
+        title={t`Automatic failover suspended after restore`}
+        actions={
+          onPromoteStandby || blockingId ? (
+            <div className="database-replica-actions">
+              {onPromoteStandby ? (
+                <Button size="sm" variant="primary" onClick={onPromoteStandby}>
+                  <Trans>Promote replica</Trans>
+                </Button>
+              ) : null}
+              {blockingId ? (
+                <RouterButtonLink
+                  to="/servers/$serverId"
+                  params={{ serverId: blockingId }}
+                  size="sm"
+                  variant={onPromoteStandby ? "secondary" : "primary"}
+                >
+                  {t`Open ${blockingName}`}
+                </RouterButtonLink>
+              ) : null}
+            </div>
+          ) : undefined
+        }
+      >
         <p className="database-failover-banner-line">
-          <Trans>
-            A database server holds a newer failover generation or local fence than this restored control server. No
-            write leases or automatic failovers will run until desired state matches the surviving primary.
-          </Trans>
+          {blockingName ? (
+            <Trans>
+              {blockingName} holds a newer failover generation or local fence than this restored control server, so
+              write leases and failover are suspended.
+            </Trans>
+          ) : (
+            <Trans>
+              A database server holds a newer failover generation or local fence than this restored control server, so
+              write leases and failover are suspended.
+            </Trans>
+          )}
         </p>
       </Callout>
     );
@@ -255,8 +290,7 @@ export function DatabaseFailoverBanner({
       >
         <p className="database-failover-banner-line">
           <Trans>
-            {primaryName} did not finish its planned reboot. Automatic failover stays paused so it does not fire during
-            recovery.
+            {primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery.
           </Trans>
         </p>
       </Callout>

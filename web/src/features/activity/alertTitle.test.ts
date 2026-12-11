@@ -5,7 +5,7 @@ import { i18n } from "@lingui/core";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
-import { alertTitle } from "./describe";
+import { alertTitle, fleetAlertDetail } from "./describe";
 
 describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
   beforeAll(() => activateLocale("en"));
@@ -23,5 +23,38 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
     expect(alertTitle({ ...base, condition: AlertRule_Condition.BACKUP_LATE, variant: "" }, i18n)).toBe(
       "The backup of shop-data · data is late",
     );
+  });
+
+  it("translates every database failover alert detail in English and zh-CN", async () => {
+    const variants = [
+      "failover_completed",
+      "failover_held_back",
+      "failover_failed",
+      "failover_restore_mismatch",
+      "failover_agent_downgraded",
+      "failover_reboot_failed",
+      "failover_relayed_through_control",
+    ];
+    const base = { subjectName: "orders", serverId: "srv_1", serverName: "db-1", where: "db-2", value: 3 };
+
+    await activateLocale("en");
+    const enDetails = variants.map((variant) => fleetAlertDetail({ ...base, variant }, i18n));
+    expect(enDetails[0]).toContain("committed writes");
+    expect(enDetails[0]).toContain("~18 s");
+    for (const detail of enDetails) {
+      expect(detail.length).toBeGreaterThan(20);
+    }
+
+    await activateLocale("zh-CN");
+    const zhDetails = variants.map((variant) => fleetAlertDetail({ ...base, variant }, i18n));
+    expect(zhDetails[0]).toContain("已提交写入");
+    expect(zhDetails[0]).toContain("18");
+    for (let i = 0; i < variants.length; i++) {
+      const zh = zhDetails[i] ?? "";
+      expect(zh).not.toBe(enDetails[i]);
+      expect(zh.length).toBeGreaterThan(10);
+    }
+
+    await activateLocale("en");
   });
 });

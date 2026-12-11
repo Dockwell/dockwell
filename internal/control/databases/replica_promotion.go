@@ -398,7 +398,7 @@ func (h *Handler) peerPath(ctx context.Context) func(from, to string) bool {
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {
-	vetoedAuto := p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.isFailoverVetoed(p.GetDatabaseId(), p.GetFailoverGeneration()-1)
+	vetoedAuto := p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.isFailoverVetoed(ctx, p.GetDatabaseId(), p.GetFailoverGeneration()-1)
 	primaryAvailable := func() bool {
 		if h.primaryServerRevoked(ctx, p.GetPrimaryServer()) || !h.replicaOnline(p.GetPrimaryServer()) {
 			return false

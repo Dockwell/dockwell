@@ -483,6 +483,7 @@ jobs:
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDatabaseFailoverLeaseAndRestartOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestAutomaticDatabaseFailoverOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestCoordinatorAutomaticFailoverOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestABridgeMovesOutOfTheFleetRangeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for test in TestSQLReplicasStreamAndFenceOnRealDocker TestKeyValueReplicasStreamAndFenceOnRealDocker; do
             grep -q "^--- PASS: ${test} " "$RUNNER_TEMP/docker.out"

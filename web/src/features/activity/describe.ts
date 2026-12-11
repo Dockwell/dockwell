@@ -1490,7 +1490,9 @@ export function alertTitle(
 }
 
 export function fleetAlertDetail(
-  a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverId" | "serverName" | "variant" | "where">,
+  a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverId" | "serverName" | "variant" | "where"> & {
+    value?: number;
+  },
   i18n: I18n,
 ): string {
   const service = a.subjectName;
@@ -1510,6 +1512,37 @@ export function fleetAlertDetail(
     case "replica_fence_retired":
       return i18n._(
         msg`${source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on ${source}.`,
+      );
+    case "failover_completed": {
+      const lag = a.value ?? 0;
+      const bound = lag + 15;
+      return i18n._(
+        msg`Last observed lag was ${String(lag)} s (up to ~${String(bound)} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild ${source}.`,
+      );
+    }
+    case "failover_held_back":
+      return i18n._(
+        msg`${source} is unreachable and automatic failover to ${target} was held back, so writes fail until ${source} recovers or you review Promote replica.`,
+      );
+    case "failover_failed":
+      return i18n._(
+        msg`Automatic failover from ${source} to ${target} did not complete, so check ${service} before taking writes or review Promote replica.`,
+      );
+    case "failover_restore_mismatch":
+      return i18n._(
+        msg`${source} holds a newer failover generation or local fence for ${service} than this restored control server, so leases and automatic failover are suspended.`,
+      );
+    case "failover_agent_downgraded":
+      return i18n._(
+        msg`${source} cannot enforce failover write leases for ${service}, so automatic failover stays paused until its agent is updated.`,
+      );
+    case "failover_reboot_failed":
+      return i18n._(
+        msg`${source} did not finish its planned reboot, so automatic failover stays paused until ${source} recovers or you review Promote replica on ${target}.`,
+      );
+    case "failover_relayed_through_control":
+      return i18n._(
+        msg`The private network path between ${source} and ${target} relays through the control server, so a control-server outage could break peer lease renewal for ${service}.`,
       );
     default:
       return "";

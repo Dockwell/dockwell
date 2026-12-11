@@ -90,6 +90,9 @@ import {
  */
 export function DatabaseOverview() {
   const db = useThisDatabase();
+  const transport = useTransport();
+  const sheet = useChangeSheet();
+  const may = useMay();
   const { servers } = useFleetView();
   const hasFleet = (servers?.length ?? 0) > 1;
   const sqlReplication = db.engine === DatabaseEngine.MYSQL || db.engine === DatabaseEngine.MARIADB;
@@ -105,6 +108,24 @@ export function DatabaseOverview() {
       retry: false,
     },
   );
+  const failover = replicas.data?.failover;
+  const promotePerm = may(DatabaseService.method.promoteDatabaseReplica, { environment: db.resource?.scope ?? "" });
+  const standbyReplica = failover?.standbyServerId
+    ? replicas.data?.replicas.find((r) => r.serverId === failover.standbyServerId)
+    : undefined;
+  const onPromoteStandby =
+    promotePerm.allowed && standbyReplica?.canPromote
+      ? () =>
+          sheet.open({
+            kind: "plan",
+            make: () =>
+              createClient(DatabaseService, transport).promoteDatabaseReplica({
+                id: db.id,
+                server: standbyReplica.serverId,
+              }),
+            onDone: () => void replicas.refetch(),
+          })
+      : undefined;
   const reading = firstReading(db);
   const read = readOf(reading);
   const install = useOwnInstall(db);
@@ -116,7 +137,12 @@ export function DatabaseOverview() {
   const unboundedLogs = db.readings.some((r) => r.clickhouseUnboundedLogs);
   return (
     <div className="database-overview">
-      <DatabaseFailoverBanner db={db} failover={replicas.data?.failover} refresh={() => void replicas.refetch()} />
+      <DatabaseFailoverBanner
+        db={db}
+        failover={failover}
+        refresh={() => void replicas.refetch()}
+        onPromoteStandby={onPromoteStandby}
+      />
       {reading && !read ? <UnreadNote db={db} reading={reading} /> : null}
       {clickHouse && (unprotected || plaintext) ? <ClickHousePasswordStatus db={db} unprotected={unprotected} /> : null}
       {clickHouse && unboundedLogs ? <ClickHouseLogsStatus db={db} /> : null}

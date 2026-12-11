@@ -7,7 +7,7 @@ import { Advanced, Button, Sheet, StatusBadge, type StatusBadgeProps, TextField 
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
-import { reasonOf, sentence } from "../../lib/errors";
+import { reasonOf } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
@@ -24,15 +24,11 @@ export function DatabaseFailoverRow({
   failover,
   refresh,
   onAddReplica,
-  onPromoteStandby,
-  onRebuild,
 }: {
   db: Database;
   failover: DatabaseFailoverStatus | undefined;
   refresh: () => void;
   onAddReplica?: () => void;
-  onPromoteStandby?: () => void;
-  onRebuild?: (serverId: string, serverName: string) => void;
 }) {
   const { t } = useLingui();
   const sheet = useChangeSheet();
@@ -40,8 +36,6 @@ export function DatabaseFailoverRow({
   const may = useMay();
   const where = { environment: db.resource?.scope ?? "" };
   const configure = may(DatabaseService.method.configureDatabaseFailover, where);
-  const cancelPerm = may(DatabaseService.method.cancelDatabaseFailover, where);
-  const rebuildPerm = may(DatabaseService.method.rebuildDatabaseReplica, where);
   const client = createClient(DatabaseService, transport);
 
   const [configOpen, setConfigOpen] = useState(false);
@@ -50,8 +44,6 @@ export function DatabaseFailoverRow({
   const [lagInput, setLagInput] = useState(String(failover?.maxLagSeconds || 30));
   const [waitError, setWaitError] = useState<string | undefined>(undefined);
   const [lagError, setLagError] = useState<string | undefined>(undefined);
-  const [cancelling, setCancelling] = useState(false);
-  const [cancelError, setCancelError] = useState("");
   const countdownSeconds = useFailoverCountdownSeconds(failover);
 
   if (!failover || failover.reasonCode === "single_server") return null;
@@ -137,19 +129,6 @@ export function DatabaseFailoverRow({
       make: () => client.configureDatabaseFailover({ id: db.id, enabled: false }),
       onDone: refresh,
     });
-  };
-
-  const cancelFailover = async () => {
-    setCancelling(true);
-    setCancelError("");
-    try {
-      await client.cancelDatabaseFailover({ id: db.id });
-      refresh();
-    } catch (error) {
-      setCancelError(sentence(error));
-    } finally {
-      setCancelling(false);
-    }
   };
 
   const leaseSummary = () => {
@@ -247,47 +226,10 @@ export function DatabaseFailoverRow({
   };
 
   const renderActions = () => {
-    if (failover.state === "counting_down") {
-      return failover.canCancel && cancelPerm.allowed ? (
-        <Button size="sm" variant="secondary" loading={cancelling} onClick={() => void cancelFailover()}>
-          <Trans>Cancel failover</Trans>
-        </Button>
-      ) : null;
-    }
-    if (failover.state === "promoting") {
-      return failover.activeChangeId ? (
-        <RouterButtonLink
-          to="/changes/$changeId"
-          params={{ changeId: failover.activeChangeId }}
-          size="sm"
-          variant="secondary"
-        >
-          <Trans>Open change</Trans>
-        </RouterButtonLink>
-      ) : null;
-    }
-    if (failover.state === "failed_over") {
-      const rebuildId = failover.rebuildServerId || failover.lastOutcome?.fromServerId || "";
-      const rebuildName = failover.rebuildServerName || failover.lastOutcome?.fromServerName || rebuildId;
-      const changeId = failover.lastOutcome?.changeId || "";
-      return (
-        <div className="database-replica-actions">
-          {failover.canRebuild && rebuildId && rebuildPerm.allowed && onRebuild ? (
-            <Button size="sm" variant="secondary" onClick={() => onRebuild(rebuildId, rebuildName)}>
-              {t`Rebuild ${rebuildName} as replica`}
-            </Button>
-          ) : rebuildId ? (
-            <RouterButtonLink to="/servers/$serverId" params={{ serverId: rebuildId }} size="sm" variant="secondary">
-              {t`Open ${rebuildName}`}
-            </RouterButtonLink>
-          ) : null}
-          {changeId ? (
-            <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="ghost">
-              <Trans>Open change</Trans>
-            </RouterButtonLink>
-          ) : null}
-        </div>
-      );
+    // Banner above already owns the primary action for counting_down, promoting,
+    // and failed_over so actions are never duplicated on the page (M8).
+    if (failover.state === "counting_down" || failover.state === "promoting" || failover.state === "failed_over") {
+      return null;
     }
     if (failover.reasonCode === "failover_agent_outdated" && failover.blockingServerId) {
       return (
@@ -320,10 +262,7 @@ export function DatabaseFailoverRow({
         </div>
       );
     }
-    if (
-      failover.reasonCode === "failover_restore_mismatch" ||
-      failover.reasonCode === "failover_primary_locally_fenced"
-    ) {
+    if (failover.reasonCode === "failover_primary_locally_fenced") {
       return (
         <div className="database-replica-actions">
           {onPromoteStandby ? (
@@ -348,6 +287,15 @@ export function DatabaseFailoverRow({
           ) : null}
         </div>
       );
+    }
+    // Banner owns Promote replica and Open {blockingName} for restore mismatch,
+    // and Open change / Open {primaryName} for failed reboot; keep only Turn off here.
+    if (failover.reasonCode === "failover_restore_mismatch" || failover.reasonCode === "failover_reboot_failed") {
+      return failover.enabled && configure.allowed ? (
+        <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+          <Trans>Turn off</Trans>
+        </Button>
+      ) : null;
     }
     if (failover.state === "paused" && failover.blockingChangeId) {
       return (
@@ -483,11 +431,6 @@ export function DatabaseFailoverRow({
             <StatusBadge status={badge.status} label={badge.word} labelIsState />
           </div>
           <p className="database-failover-detail">{detailLine()}</p>
-          {cancelError ? (
-            <p role="alert" className="database-failover-banner-error">
-              {cancelError}
-            </p>
-          ) : null}
         </div>
         <div className="database-failover-actions">{renderActions()}</div>
       </div>

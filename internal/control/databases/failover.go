@@ -99,6 +99,7 @@ type failoverDBState struct {
 	lastWitnessAt     time.Time
 	lastWitnessServer string
 	lastWitness       *agentv1.DatabaseWitnessReport
+	lastReceivedLSN   string
 
 	// Last confirmed healthy streaming lag observed before an outage.
 	lastStreamingAt       time.Time
@@ -111,8 +112,11 @@ type failoverDBState struct {
 	countdownStartedAt time.Time
 	countdownDeadline  time.Time
 	countdownWallEnd   time.Time
+	vetoedForPromotion bool
 	promoting          bool
 	activeChangeID     string
+	activeLagSec       int64
+	activeLagBytes     int64
 	cancelledOutage    bool
 	heldBackOutage     bool
 	pauseReasonCode    string
@@ -132,13 +136,6 @@ func newFailoverRuntime() *failoverRuntime {
 		dbs:             make(map[string]*failoverDBState),
 		maintGraceUntil: make(map[string]time.Time),
 	}
-}
-
-func (f *failoverRuntime) nowMono() time.Time {
-	if f != nil && f.monoNow != nil {
-		return f.monoNow()
-	}
-	return time.Now()
 }
 
 func (f *failoverRuntime) corroborateDur() time.Duration {
@@ -176,14 +173,32 @@ func (f *failoverRuntime) tickDur() time.Duration {
 	return failoverCoordinatorTick
 }
 
-func (h *Handler) isFailoverVetoed(dbID string, gen uint64) bool {
-	if h.failover == nil || dbID == "" || gen == 0 {
+func (h *Handler) isFailoverVetoed(ctx context.Context, dbID string, gen uint64) bool {
+	if dbID == "" || gen == 0 {
 		return false
 	}
-	h.failover.mu.Lock()
-	defer h.failover.mu.Unlock()
-	if st := h.failover.dbs[dbID]; st != nil && st.vetoedGen >= gen {
-		return true
+	if h.failover != nil {
+		h.failover.mu.Lock()
+		st := h.failover.dbs[dbID]
+		vetoed := st != nil && st.vetoedGen >= gen
+		h.failover.mu.Unlock()
+		if vetoed {
+			return true
+		}
+	}
+	// Judgment #2: also check durable generation so a control-plane restart
+	// mid-promotion still recognizes a vetoed/committed failover generation.
+	if h.db != nil {
+		var storedGen uint64
+		_ = h.db.View(ctx, func(tx *store.Tx) error {
+			if st, err := tx.GetDatabaseFailoverState(ctx, dbID); err == nil {
+				storedGen = st.Generation
+			}
+			return nil
+		})
+		if storedGen > gen {
+			return true
+		}
 	}
 	return false
 }
@@ -368,6 +383,9 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 	db.lastWitness = proto.CloneOf(report)
 	db.lastWitnessAt = now
 	db.lastWitnessServer = serverID
+	if report.GetReceivedLsn() != "" {
+		db.lastReceivedLSN = report.GetReceivedLsn()
+	}
 	if report.GetInRecovery() && report.GetReplicationState() == "streaming" {
 		db.lastStreamingAt = now
 		db.lastStreamingLagSec = report.GetLagSeconds()
@@ -433,9 +451,9 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		activeGen = active.GetFailoverGeneration()
 	}
 
+	var clearPersistedCancel bool
 	if h.failover != nil {
 		h.failover.mu.Lock()
-		defer h.failover.mu.Unlock()
 	}
 
 	var inMemVeto uint64
@@ -459,6 +477,9 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		renew.GetGeneration() <= inMemVeto ||
 		mismatch ||
 		(active != nil && active.GetPromoted() && active.GetPrimaryServer() == serverID) {
+		if h.failover != nil {
+			h.failover.mu.Unlock()
+		}
 		reply.Revoked = true
 		return reply
 	}
@@ -472,6 +493,9 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		active.GetPrimaryServer() != serverID ||
 		activeGen != renew.GetGeneration() ||
 		activeGen < highWater {
+		if h.failover != nil {
+			h.failover.mu.Unlock()
+		}
 		return reply
 	}
 
@@ -506,6 +530,9 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 			}
 		}
 		if !st.promoting {
+			if st.cancelledOutage || !storedState.CancelledOutageAt.IsZero() {
+				clearPersistedCancel = true
+			}
 			st.primarySilentSince = time.Time{}
 			st.countdownStartedAt = time.Time{}
 			st.countdownDeadline = time.Time{}
@@ -513,6 +540,13 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 			st.cancelledOutage = false
 			st.heldBackOutage = false
 		}
+		h.failover.mu.Unlock()
+	}
+
+	if clearPersistedCancel && h.db != nil {
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.ClearDatabaseFailoverCancelled(ctx, dbID, h.now())
+		})
 	}
 
 	reply.Granted = true
@@ -1666,6 +1700,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	now := h.failover.nowMono()
 	var (
 		promoting          bool
+		vetoedForPromotion bool
 		activeChangeID     string
 		countingDown       bool
 		countdownRemMs     int64
@@ -1693,7 +1728,8 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			}
 			if st.lastWitness != nil && st.lastWitnessServer == out.StandbyServerId && now.Sub(st.lastWitnessAt) <= failoverWitnessFreshWindow {
 				repState := st.lastWitness.GetReplicationState()
-				out.WitnessOk = st.lastWitness.GetInRecovery() && repState != "stopped" && repState != "broken" && repState != "target_fenced"
+				inOutage := !st.countdownStartedAt.IsZero() || st.promoting
+				out.WitnessOk = st.lastWitness.GetInRecovery() && repState != "stopped" && repState != "target_fenced" && (repState != "broken" || inOutage)
 				if !out.LeaseValid && st.lastWitness.GetLastGrantAgeMs() >= 0 && time.Duration(st.lastWitness.GetLastGrantAgeMs())*time.Millisecond < failoverLeaseWindow {
 					out.LeaseValid = true
 					out.LeaseRemainingMs = (failoverLeaseWindow - time.Duration(st.lastWitness.GetLastGrantAgeMs())*time.Millisecond).Milliseconds()
@@ -1701,6 +1737,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 				}
 			}
 			promoting = st.promoting
+			vetoedForPromotion = st.vetoedForPromotion
 			activeChangeID = st.activeChangeID
 			if !st.countdownStartedAt.IsZero() {
 				countingDown = true
@@ -1729,10 +1766,16 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		if !countdownWallEnd.IsZero() {
 			out.CountdownDeadline = timestamppb.New(countdownWallEnd)
 		}
-		out.CanCancel = true
+		out.CanCancel = !vetoedForPromotion
 		out.ReasonCode = "failover_counting_down"
 		out.Reason = fmt.Sprintf("%s is unreachable to both the control server and %s.", out.PrimaryServerName, out.StandbyServerName)
 		return out
+	}
+	if pauseCode == "" && !storedState.CancelledOutageAt.IsZero() && storedState.CancelledPrimaryServer == out.PrimaryServerId && !out.LeaseValid {
+		pauseCode = "failover_cancelled"
+		pauseMsg = fmt.Sprintf("Failover cancelled for this outage on %s. Failover resumes automatically once %s reconnects.", out.PrimaryServerName, out.PrimaryServerName)
+		blockingServerID = out.PrimaryServerId
+		blockingServerName = out.PrimaryServerName
 	}
 
 	// Check degraded / paused conditions.

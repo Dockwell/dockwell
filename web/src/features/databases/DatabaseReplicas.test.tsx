@@ -497,32 +497,56 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(await screen.findByRole("link", { name: "Open private network" })).toBeVisible();
     first.unmount();
 
-    renderReplicas({
-      replicas: [
-        create(DatabaseReplicaSchema, {
-          placementId: "dbr_1",
-          serverId: "srv_2",
-          serverName: "db-2",
-          primaryServerId: "srv_1",
-          state: "streaming",
-          canPromote: true,
-        }),
-      ],
-      failover: create(DatabaseFailoverStatusSchema, {
-        enabled: true,
-        state: "paused",
-        reasonCode: "failover_restore_mismatch",
-        standbyServerId: "srv_2",
-        standbyServerName: "db-2",
-        blockingServerId: "srv_2",
-        blockingServerName: "db-2",
-      }),
+    const onPromoteStandby = vi.fn();
+    const restoreFailover = create(DatabaseFailoverStatusSchema, {
+      enabled: true,
+      state: "paused",
+      reasonCode: "failover_restore_mismatch",
+      standbyServerId: "srv_2",
+      standbyServerName: "db-2",
+      blockingServerId: "srv_2",
+      blockingServerName: "db-2",
     });
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <DatabaseFailoverBanner
+            db={db}
+            failover={restoreFailover}
+            refresh={() => {}}
+            onPromoteStandby={onPromoteStandby}
+          />
+          <DatabaseReplicas
+            db={db}
+            replicas={[
+              create(DatabaseReplicaSchema, {
+                placementId: "dbr_1",
+                serverId: "srv_2",
+                serverName: "db-2",
+                primaryServerId: "srv_1",
+                state: "streaming",
+                canPromote: true,
+              }),
+            ]}
+            candidates={[]}
+            failover={restoreFailover}
+            meshEnabled
+            cacheAppendonly={undefined}
+            canDisablePrimaryReplication={false}
+            error={undefined}
+            refresh={() => {}}
+          />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, {});
     expect(
       await screen.findByText("db-2 already moved ahead of this backup, so automatic failover is suspended."),
     ).toBeVisible();
-    expect(screen.getAllByRole("button", { name: "Promote replica" }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("link", { name: "Open db-2" })).toBeVisible();
+    // Promote replica and Open db-2 appear exactly once (owned by the top banner).
+    expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Open db-2" })).toHaveLength(1);
   });
 
   it("explains local primary disarm and keeps Promote replica available", async () => {
@@ -589,7 +613,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     }
   });
 
-  it("shows top countdown banner and lets admin cancel an active automatic failover", async () => {
+  it("shows Standing by in Replicas table and single Cancel failover in banner during countdown", async () => {
     const user = userEvent.setup();
     const cancelDatabaseFailover = vi.fn(() => ({}));
     const failover = create(DatabaseFailoverStatusSchema, {
@@ -606,14 +630,43 @@ describe("automatic database failover controls (ADR 0137)", () => {
       component: () => (
         <ChangeSheetProvider>
           <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
+          <DatabaseReplicas
+            db={db}
+            replicas={[
+              replica({
+                serverId: "srv_2",
+                serverName: "db-2",
+                primaryServerId: "srv_1",
+                state: "broken",
+                primaryUnanswered: true,
+                canPromote: true,
+              }),
+            ]}
+            candidates={[]}
+            failover={failover}
+            meshEnabled
+            cacheAppendonly={undefined}
+            canDisablePrimaryReplication={false}
+            error={undefined}
+            refresh={() => {}}
+          />
         </ChangeSheetProvider>
       ),
     });
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
     renderWithApi(<RouterProvider router={router} />, { databases: { cancelDatabaseFailover } });
 
-    expect(await screen.findByText("db-1 is unreachable · Failing over to db-2 in 23 s")).toBeVisible();
-    await user.click(await screen.findByRole("button", { name: "Cancel failover" }));
+    expect(await screen.findAllByText("db-1 is unreachable · Failing over to db-2 in 23 s")).toHaveLength(2);
+    expect(screen.getByText("Counting down")).toBeVisible();
+    expect(screen.getByText("Standing by")).toBeVisible();
+    expect(screen.getByText("Ready to promote once the write lease expires.")).toBeVisible();
+    expect(screen.queryByText(/The primary isn't healthy/)).toBeNull();
+    // Cancel failover appears once (banner only, not duplicated in failover row).
+    const cancelButtons = await screen.findAllByRole("button", { name: "Cancel failover" });
+    expect(cancelButtons).toHaveLength(1);
+    const [cancelButton] = cancelButtons;
+    if (!cancelButton) throw new Error("expected Cancel failover button");
+    await user.click(cancelButton);
     await waitFor(() =>
       expect(cancelDatabaseFailover).toHaveBeenCalledWith(expect.objectContaining({ id: "db_1" }), expect.anything()),
     );
@@ -643,7 +696,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_99");
   });
 
-  it("shows post-failover banner and retired row Rebuild as replica sheet with re-arm switch", async () => {
+  it("shows single post-failover Rebuild action in banner and opens Rebuild sheet with re-arm switch", async () => {
     const user = userEvent.setup();
     const rebuildDatabaseReplica = vi.fn(() => ({ change: webPlanned() }));
     const failover = create(DatabaseFailoverStatusSchema, {
@@ -666,15 +719,34 @@ describe("automatic database failover controls (ADR 0137)", () => {
         outcome: "promoted",
       }),
     });
-    renderReplicas(
-      {
-        failover,
-        replicas: [replica({ serverId: "srv_1", serverName: "db-1", primaryServerId: "srv_2", state: "retired" })],
-      },
-      { databases: { rebuildDatabaseReplica } },
-    );
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
+          <DatabaseReplicas
+            db={db}
+            replicas={[replica({ serverId: "srv_1", serverName: "db-1", primaryServerId: "srv_2", state: "retired" })]}
+            candidates={[]}
+            failover={failover}
+            meshEnabled
+            cacheAppendonly={undefined}
+            canDisablePrimaryReplication={false}
+            error={undefined}
+            refresh={() => {}}
+          />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, { databases: { rebuildDatabaseReplica } });
 
-    await user.click(await screen.findByRole("button", { name: "Rebuild as replica" }));
+    // Rebuild appears exactly once (banner only) and wording names committed writes + lag+15 s.
+    expect(await screen.findByText(/up to ~17 s of recent committed writes/)).toBeVisible();
+    const rebuildButtons = await screen.findAllByRole("button", { name: /Rebuild/ });
+    expect(rebuildButtons).toHaveLength(1);
+    const [rebuildButton] = rebuildButtons;
+    if (!rebuildButton) throw new Error("expected Rebuild button");
+    await user.click(rebuildButton);
     const dialog = await screen.findByRole("dialog", { name: "Rebuild db-1 as replica" });
     expect(dialog).toHaveTextContent("Turn automatic failover back on once streaming");
     expect(dialog).toHaveTextContent("Wait 60 s · Max lag 20 s");
@@ -723,7 +795,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
     renderWithApi(<RouterProvider router={router} />, {});
 
-    expect(await screen.findByText(/Last observed replication lag was 1 s/)).toBeVisible();
+    expect(await screen.findByText(/Last observed lag was 1 s \(up to ~16 s of recent committed writes/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Open db-1" })).toHaveAttribute("href", "/servers/srv_1");
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_1");
   });

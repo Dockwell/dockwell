@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +35,10 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-const failoverAlertRuleName = "Database automatic failover"
+const (
+	failoverAlertRuleName        = "Database automatic failover"
+	failoverWALSampleStaleWindow = 20 * time.Second
+)
 
 // RunFailoverCoordinator runs the automatic database failover loop until ctx is
 // cancelled (ADR 0137).
@@ -75,37 +79,83 @@ type recentChangeInfo struct {
 	items   []store.ChangeItem
 }
 
+type unrecordedAutoFailover struct {
+	dbID        string
+	svcName     string
+	primaryID   string
+	primaryName string
+	standbyID   string
+	standbyName string
+	changeID    string
+	appliedAt   time.Time
+	lagSec      int64
+	lagBytes    int64
+}
+
+type failoverSnapshot struct {
+	targets         []armedFailoverTarget
+	recentChanges   []recentChangeInfo
+	streamingDBs    map[string]bool
+	allDBIDs        map[string]bool
+	openAlerts      map[string]store.Alert
+	unrecordedFails []unrecordedAutoFailover
+}
+
 func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 	if h.db == nil || h.keeper == nil || h.failover == nil || h.replicaEngine == nil {
 		return
 	}
-	targets, recentChanges, streamingDBs, allDBIDs, err := h.loadFailoverSnapshot(ctx)
+	snap, err := h.loadFailoverSnapshot(ctx)
 	if err != nil {
 		if h.logger != nil {
 			h.logger.WarnContext(ctx, "database failover coordinator could not read store", slog.String("error", err.Error()))
 		}
 		return
 	}
-	h.resolveRecoveredFailoverAlerts(ctx, streamingDBs, allDBIDs)
-	for i := range targets {
+	// L1: execute zero write transactions on idle ticks when nothing is armed,
+	// no failover alerts are open, and no interrupted failover needs recording.
+	if len(snap.targets) == 0 && len(snap.openAlerts) == 0 && len(snap.unrecordedFails) == 0 {
+		return
+	}
+	for i := range snap.unrecordedFails {
 		if ctx.Err() != nil {
 			return
 		}
-		h.evaluateFailoverTarget(ctx, &targets[i], recentChanges)
+		h.recordRecoveredAutoFailover(ctx, &snap.unrecordedFails[i], snap.openAlerts)
+	}
+	h.resolveRecoveredFailoverAlerts(ctx, snap.openAlerts, snap.streamingDBs, snap.allDBIDs)
+	for i := range snap.targets {
+		if ctx.Err() != nil {
+			return
+		}
+		h.evaluateFailoverTarget(ctx, &snap.targets[i], snap.recentChanges, snap.openAlerts)
 	}
 }
 
-func (h *Handler) loadFailoverSnapshot(ctx context.Context) ([]armedFailoverTarget, []recentChangeInfo, map[string]bool, map[string]bool, error) {
-	var targets []armedFailoverTarget
-	var recent []recentChangeInfo
-	streamingDBs := make(map[string]bool)
-	allDBIDs := make(map[string]bool)
+func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, error) {
+	snap := failoverSnapshot{
+		streamingDBs: make(map[string]bool),
+		allDBIDs:     make(map[string]bool),
+		openAlerts:   make(map[string]store.Alert),
+	}
 
 	err := h.db.View(ctx, func(tx *store.Tx) error {
+		// L1: read currently open failover alerts inside the single read transaction
+		// so alert resolution and deduplication avoid needless write transactions.
+		if open, err := tx.OpenAlerts(ctx); err == nil {
+			for i := range open {
+				if open[i].RuleID == store.DatabaseFailoverAlertRule {
+					snap.openAlerts[open[i].Thing] = open[i]
+				}
+			}
+		}
+
 		rows, err := tx.ListKind(ctx, string(pgreplica.Kind))
 		if err != nil {
 			return err
 		}
+		var primaryServerIDs []string
+		primarySeen := make(map[string]bool)
 		if len(rows) > 0 {
 			specs := make([]store.StoredSpec, len(rows))
 			for i, row := range rows {
@@ -129,16 +179,29 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) ([]armedFailoverTarg
 				if !ok || rep.GetDatabaseId() == "" {
 					continue
 				}
-				allDBIDs[rep.GetDatabaseId()] = true
+				dbID := rep.GetDatabaseId()
+				snap.allDBIDs[dbID] = true
 				if rep.GetPromoted() {
+					// M4: if C restarted while Engine.Resume finished an automatic
+					// failover change, derive and persist the missing outcome + alert.
+					if row.ChangeID != "" {
+						storedState, stErr := tx.GetDatabaseFailoverState(ctx, dbID)
+						if (stErr == nil || errors.Is(stErr, store.ErrNotFound)) && storedState.LastChangeID != row.ChangeID {
+							if ch, chErr := tx.GetChange(ctx, row.ChangeID); chErr == nil && ch.State == store.ChangeApplied {
+								if rec, ok := extractUnrecordedAutoFailover(rep, ch, serverNames); ok {
+									snap.unrecordedFails = append(snap.unrecordedFails, rec)
+								}
+							}
+						}
+					}
 					continue
 				}
 				if rep.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 					continue
 				}
 				// Track databases that have a healthy non-promoted replica for alert resolution.
-				if h.failoverStandbyStreaming(rep.GetDatabaseId(), rep.GetServer()) {
-					streamingDBs[rep.GetDatabaseId()] = true
+				if h.failoverStandbyStreaming(dbID, rep.GetServer()) {
+					snap.streamingDBs[dbID] = true
 				}
 
 				svcRow, err := tx.GetResource(ctx, "service", row.Scope, rep.GetService())
@@ -156,7 +219,7 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) ([]armedFailoverTarg
 				if !svc.GetDatabaseFailover().GetEnabled() || !rep.GetAutomaticFailover() {
 					continue
 				}
-				storedState, err := tx.GetDatabaseFailoverState(ctx, rep.GetDatabaseId())
+				storedState, err := tx.GetDatabaseFailoverState(ctx, dbID)
 				if err != nil && !errors.Is(err, store.ErrNotFound) {
 					return err
 				}
@@ -167,15 +230,20 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) ([]armedFailoverTarg
 						cordoned = host.GetCordoned()
 					}
 				}
-				targets = append(targets, armedFailoverTarget{
+				primaryID := rep.GetPrimaryServer()
+				if primaryID != "" && !primarySeen[primaryID] {
+					primarySeen[primaryID] = true
+					primaryServerIDs = append(primaryServerIDs, primaryID)
+				}
+				snap.targets = append(snap.targets, armedFailoverTarget{
 					scope:       row.Scope,
 					replicaRow:  row,
 					replica:     rep,
 					serviceRow:  svcRow,
 					service:     svc,
 					storedState: storedState,
-					primaryID:   rep.GetPrimaryServer(),
-					primaryName: cmp.Or(serverNames[rep.GetPrimaryServer()], rep.GetPrimaryServer()),
+					primaryID:   primaryID,
+					primaryName: cmp.Or(serverNames[primaryID], primaryID),
 					standbyID:   rep.GetServer(),
 					standbyName: cmp.Or(serverNames[rep.GetServer()], rep.GetServer()),
 					cordoned:    cordoned,
@@ -183,17 +251,23 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) ([]armedFailoverTarg
 			}
 		}
 
-		// Load recent changes to detect applying or recently finished maintenance on P.
-		changes, err := tx.ListChanges(ctx, store.ChangePage{}, 50)
+		// M10: query all applying changes (no 50-change cap) plus recent maintenance
+		// fleet changes on armed primary servers directly from the store.
+		if len(snap.targets) == 0 {
+			return nil
+		}
+		cutoff := h.now().Add(-24 * time.Hour)
+		changes, err := tx.ListApplyingAndRecentFleetChanges(
+			ctx,
+			primaryServerIDs,
+			[]string{store.FleetReboot, store.FleetInstallUpdates, store.FleetAgentUpgrade},
+			cutoff,
+		)
 		if err != nil {
 			return err
 		}
-		cutoff := h.now().Add(-24 * time.Hour)
 		for i := range changes {
 			ch := changes[i]
-			if ch.State != store.ChangeApplying && ch.CreatedAt.Before(cutoff) && (ch.AppliedAt.IsZero() || ch.AppliedAt.Before(cutoff)) {
-				continue
-			}
 			info := recentChangeInfo{change: ch}
 			if srvs, err := tx.ChangeServers(ctx, ch.ID); err == nil {
 				info.servers = srvs
@@ -203,11 +277,89 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) ([]armedFailoverTarg
 					info.items = full.Items
 				}
 			}
-			recent = append(recent, info)
+			snap.recentChanges = append(snap.recentChanges, info)
 		}
 		return nil
 	})
-	return targets, recent, streamingDBs, allDBIDs, err
+	return snap, err
+}
+
+func extractUnrecordedAutoFailover(rep *spec.PostgresReplica, ch store.Change, serverNames map[string]string) (unrecordedAutoFailover, bool) {
+	plan, _ := revision.DecodePlan(ch.Plan)
+	isAuto := (plan != nil && plan.SummaryMessage.GetKind() == v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER) ||
+		(ch.Actor == revision.SystemActor && ch.ProposedVia == revision.ViaAutomatic)
+	if !isAuto {
+		return unrecordedAutoFailover{}, false
+	}
+	var lagSec, lagBytes int64
+	if plan != nil {
+		for i := range plan.Notes {
+			n := &plan.Notes[i]
+			if n.Reason == "automatic_failover_data_loss" && len(n.Names) >= 4 {
+				if v, err := strconv.ParseInt(n.Names[2], 10, 64); err == nil && v >= 0 {
+					lagSec = v
+				}
+				if v, err := strconv.ParseInt(n.Names[3], 10, 64); err == nil && v >= 0 {
+					lagBytes = v
+				}
+			}
+		}
+	}
+	appliedAt := ch.AppliedAt
+	if appliedAt.IsZero() {
+		appliedAt = ch.CreatedAt
+	}
+	return unrecordedAutoFailover{
+		dbID:        rep.GetDatabaseId(),
+		svcName:     rep.GetService(),
+		primaryID:   rep.GetPrimaryServer(),
+		primaryName: cmp.Or(serverNames[rep.GetPrimaryServer()], rep.GetPrimaryServer()),
+		standbyID:   rep.GetServer(),
+		standbyName: cmp.Or(serverNames[rep.GetServer()], rep.GetServer()),
+		changeID:    ch.ID,
+		appliedAt:   appliedAt,
+		lagSec:      lagSec,
+		lagBytes:    lagBytes,
+	}, true
+}
+
+func (h *Handler) recordRecoveredAutoFailover(ctx context.Context, rec *unrecordedAutoFailover, openAlerts map[string]store.Alert) {
+	now := rec.appliedAt
+	if now.IsZero() {
+		now = h.now()
+	}
+	_ = h.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+			DatabaseID:     rec.dbID,
+			LastFailoverAt: now,
+			LastChangeID:   rec.changeID,
+			LastFromServer: rec.primaryID,
+			LastFromName:   rec.primaryName,
+			LastToServer:   rec.standbyID,
+			LastToName:     rec.standbyName,
+			LastLagSeconds: rec.lagSec,
+			LastLagBytes:   rec.lagBytes,
+			LastOutcome:    "promoted",
+			LastReason:     fmt.Sprintf("%s was unreachable to the control server and %s.", rec.primaryName, rec.standbyName),
+			UpdatedAt:      h.now(),
+		})
+	})
+	h.wakeFailoverMesh()
+	boundSec := rec.lagSec + failoverReportingIntervalSec
+	h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
+		thing:       "failover-completed:" + rec.dbID,
+		variant:     "failover_completed",
+		severity:    spec.AlertRule_SEVERITY_CRITICAL,
+		dbID:        rec.dbID,
+		svcName:     rec.svcName,
+		serverID:    rec.primaryID,
+		serverName:  rec.primaryName,
+		where:       rec.standbyName,
+		changeID:    rec.changeID,
+		lagSecValue: clampNonNegativeInt32(rec.lagSec),
+		title:       fmt.Sprintf("%s failed over from %s to %s", rec.svcName, rec.primaryName, rec.standbyName),
+		detail:      fmt.Sprintf("Last observed lag was %d s, so up to ~%d s of recent committed writes may have been lost. Automatic failover is now turned off with no replica. Rebuild %s as a replica once it returns.", rec.lagSec, boundSec, rec.primaryName),
+	})
 }
 
 func (h *Handler) failoverStandbyStreaming(dbID, standbyID string) bool {
@@ -258,7 +410,104 @@ func (h *Handler) clearFailoverPause(dbID string) {
 	h.failover.mu.Unlock()
 }
 
-func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTarget, recentChanges []recentChangeInfo) {
+func parsePostgresLSN(raw string) (uint64, bool) {
+	hiStr, loStr, ok := strings.Cut(strings.TrimSpace(raw), "/")
+	if !ok || hiStr == "" || loStr == "" {
+		return 0, false
+	}
+	hi, err1 := strconv.ParseUint(hiStr, 16, 32)
+	lo, err2 := strconv.ParseUint(loStr, 16, 32)
+	if err1 != nil || err2 != nil {
+		return 0, false
+	}
+	return (hi << 32) | lo, true
+}
+
+type committedLagInput struct {
+	primaryName        string
+	standbyName        string
+	maxLagSec          uint32
+	lastGrantAt        time.Time
+	lastAliveAt        time.Time
+	hasStreaming       bool
+	lastStreamingAt    time.Time
+	primaryFlushLSN    string
+	primaryWALAt       time.Time
+	primaryFlushLagSec *int64
+	standbyReceivedLSN string
+}
+
+// evaluateCommittedLagBound verifies H1 (standby confirmed streaming before P
+// went silent) and H2 (P's committed flush LSN against R's received LSN, with
+// sample freshness relative to P's last grant and last alive time).
+func evaluateCommittedLagBound(in committedLagInput) (lagSec, lagBytes int64, failCode, failReason string, ok bool) {
+	if !in.hasStreaming {
+		return 0, 0, "failover_held_back",
+			fmt.Sprintf("Standby %s had not confirmed streaming before %s went away.", in.standbyName, in.primaryName), false
+	}
+	streamStaleLimit := max(time.Duration(in.maxLagSec)*time.Second, failoverWALSampleStaleWindow)
+	if !in.lastAliveAt.IsZero() && !in.lastStreamingAt.IsZero() && in.lastAliveAt.Sub(in.lastStreamingAt) > streamStaleLimit {
+		stoppedAgo := int64(in.lastAliveAt.Sub(in.lastStreamingAt).Seconds())
+		return stoppedAgo, 0, "failover_standby_unhealthy",
+			fmt.Sprintf("Standby %s stopped streaming %d s before %s went away.", in.standbyName, stoppedAgo, in.primaryName), false
+	}
+
+	if in.primaryFlushLSN == "" || in.primaryWALAt.IsZero() {
+		return 0, 0, "failover_lag_unknown",
+			fmt.Sprintf("Primary %s had not reported its committed WAL position before the outage.", in.primaryName), false
+	}
+	if !in.lastGrantAt.IsZero() && in.lastGrantAt.Sub(in.primaryWALAt) > failoverWALSampleStaleWindow {
+		ageSec := int64(in.lastGrantAt.Sub(in.primaryWALAt).Seconds())
+		return ageSec, 0, "failover_lag_unknown",
+			fmt.Sprintf("Primary %s's committed WAL report was %d s old at its last renewal.", in.primaryName, ageSec), false
+	}
+	maxLagDur := time.Duration(in.maxLagSec) * time.Second
+	reportWindow := time.Duration(failoverReportingIntervalSec) * time.Second
+	if !in.lastAliveAt.IsZero() {
+		walAge := in.lastAliveAt.Sub(in.primaryWALAt)
+		if walAge > maxLagDur && walAge > reportWindow {
+			ageSec := int64(walAge.Seconds())
+			return ageSec, 0, "failover_lag_exceeded",
+				fmt.Sprintf("Primary %s's last committed WAL report was %d s old before the outage, above the %d s limit.", in.primaryName, ageSec, in.maxLagSec), false
+		}
+	}
+
+	pLSN, pOK := parsePostgresLSN(in.primaryFlushLSN)
+	if !pOK {
+		return 0, 0, "failover_lag_unknown",
+			fmt.Sprintf("Primary %s reported an unreadable committed WAL position.", in.primaryName), false
+	}
+	rLSN, rOK := parsePostgresLSN(in.standbyReceivedLSN)
+	if !rOK {
+		return 0, 0, "failover_lag_unknown",
+			fmt.Sprintf("Standby %s had not reported its received WAL position.", in.standbyName), false
+	}
+	if rLSN >= pLSN {
+		return 0, 0, "", "", true
+	}
+
+	unshipped := int64(pLSN - rLSN) //nolint:gosec // WAL delta fits in int64.
+	if in.primaryFlushLagSec == nil {
+		return 0, unshipped, "failover_lag_exceeded",
+			fmt.Sprintf("Primary %s had %d bytes of committed writes not yet received by %s with unknown lag.", in.primaryName, unshipped, in.standbyName), false
+	}
+	lag := max(int64(0), *in.primaryFlushLagSec)
+	if lag > int64(in.maxLagSec) {
+		return lag, unshipped, "failover_lag_exceeded",
+			fmt.Sprintf("%s was %d s behind %s's committed writes, above the %d s limit.", in.standbyName, lag, in.primaryName, in.maxLagSec), false
+	}
+	return lag, unshipped, "", "", true
+}
+
+func cloneInt64Ptr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTarget, recentChanges []recentChangeInfo, openAlerts map[string]store.Alert) {
 	dbID := t.replica.GetDatabaseId()
 	svcName := t.replica.GetService()
 	policy := t.service.GetDatabaseFailover()
@@ -276,42 +525,47 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	// 1. Track an in-flight automatic promotion change until it settles.
 	var promoting bool
 	var activeChangeID string
-	var savedLagSec, savedLagBytes int64
+	var activeLagSec, activeLagBytes int64
 	h.failover.mu.Lock()
 	st := h.failover.dbLocked(dbID)
 	promoting = st.promoting
 	activeChangeID = st.activeChangeID
-	savedLagSec = st.lastStreamingLagSec
-	savedLagBytes = st.lastStreamingLagBytes
+	activeLagSec = st.activeLagSec
+	activeLagBytes = st.activeLagBytes
 	h.failover.mu.Unlock()
 
 	if promoting && activeChangeID != "" {
-		h.pollActiveFailoverChange(ctx, t, activeChangeID, savedLagSec, savedLagBytes)
+		h.pollActiveFailoverChange(ctx, t, activeChangeID, activeLagSec, activeLagBytes, openAlerts)
 		return
 	}
 
 	// 2. M1 restore generation-mismatch check: suspend and alert if an agent holds
-	// a newer generation or local fence than desired state.
-	if _, mismatch := h.checkFailoverGenerationAgreement(dbID, t.primaryID, t.standbyID, t.replica, t.storedState); mismatch {
-		msg := fmt.Sprintf("Restored control server holds an older failover generation for %s than its database servers. Automatic failover is suspended until desired state matches the surviving primary.", svcName)
-		h.setFailoverPause(dbID, "failover_restore_mismatch", msg, "", t.standbyID, t.standbyName)
-		h.openFailoverAlert(ctx, failoverAlertSpec{
-			thing:       "failover-mismatch:" + dbID,
-			variant:     "failover_restore_mismatch",
-			severity:    spec.AlertRule_SEVERITY_CRITICAL,
-			dbID:        dbID,
-			svcName:     svcName,
-			serverID:    t.standbyID,
-			serverName:  t.standbyName,
-			title:       fmt.Sprintf("Automatic failover for %s is suspended after a control-plane restore", svcName),
-			detail:      msg + " Open the database to inspect the surviving primary.",
-			where:       t.primaryName,
-			changeID:    "",
-			lagSecValue: 0,
+	// a newer generation or local fence than desired state (M7 names blocking server).
+	if _, mismatch, blockingID := h.checkFailoverGenerationAgreement(dbID, t.primaryID, t.standbyID, t.replica, t.storedState); mismatch {
+		blockingID = cmp.Or(blockingID, t.standbyID)
+		blockingName := t.standbyName
+		if blockingID == t.primaryID {
+			blockingName = t.primaryName
+		} else if blockingID != t.standbyID {
+			blockingName = h.replicaServerName(ctx, blockingID)
+		}
+		msg := fmt.Sprintf("%s holds a newer failover generation or local fence for %s than this restored control server. Automatic failover is suspended until desired state matches the surviving primary.", blockingName, svcName)
+		h.setFailoverPause(dbID, "failover_restore_mismatch", msg, "", blockingID, blockingName)
+		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
+			thing:      "failover-mismatch:" + dbID,
+			variant:    "failover_restore_mismatch",
+			severity:   spec.AlertRule_SEVERITY_CRITICAL,
+			dbID:       dbID,
+			svcName:    svcName,
+			serverID:   blockingID,
+			serverName: blockingName,
+			title:      fmt.Sprintf("Automatic failover for %s is suspended after a control-plane restore", svcName),
+			detail:     msg,
+			where:      t.primaryName,
 		})
 		return
 	}
-	h.resolveFailoverAlert(ctx, "failover-mismatch:"+dbID)
+	h.resolveFailoverAlert(ctx, openAlerts, "failover-mismatch:"+dbID)
 
 	// 3. Agent downgrade / unsupported kernel check.
 	for _, pair := range [][2]string{{t.primaryID, t.primaryName}, {t.standbyID, t.standbyName}} {
@@ -322,7 +576,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 			code := reasonCodeOf(err)
 			if code == "failover_agent_outdated" || code == "failover_kernel_unsupported" {
 				h.setFailoverPause(dbID, code, err.Error(), "", pair[0], pair[1])
-				h.openFailoverAlert(ctx, failoverAlertSpec{
+				h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
 					thing:      "failover-downgraded:" + dbID + ":" + pair[0],
 					variant:    "failover_agent_downgraded",
 					severity:   spec.AlertRule_SEVERITY_CRITICAL,
@@ -336,13 +590,13 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 				return
 			}
 		} else {
-			h.resolveFailoverAlert(ctx, "failover-downgraded:"+dbID+":"+pair[0])
+			h.resolveFailoverAlert(ctx, openAlerts, "failover-downgraded:"+dbID+":"+pair[0])
 		}
 	}
 
 	// 4. Warn (do not block) if the private network tunnel between P and R fell back onto C as relay.
 	if err := h.checkFailoverMesh(ctx, t.primaryID, t.standbyID, h.controlServerID()); err != nil && reasonCodeOf(err) == "failover_relayed_through_control" {
-		h.openFailoverAlert(ctx, failoverAlertSpec{
+		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
 			thing:      "failover-relay:" + dbID,
 			variant:    "failover_relayed_through_control",
 			severity:   spec.AlertRule_SEVERITY_WARNING,
@@ -355,7 +609,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 			detail:     fmt.Sprintf("The private network path between %s and %s currently relays through the control server, so a control-server outage could break peer lease renewal for %s. Restore a direct private network path on Servers.", t.primaryName, t.standbyName, svcName),
 		})
 	} else {
-		h.resolveFailoverAlert(ctx, "failover-relay:"+dbID)
+		h.resolveFailoverAlert(ctx, openAlerts, "failover-relay:"+dbID)
 	}
 
 	// 5. Startup hold: max(D, 60 s) after control server start.
@@ -382,7 +636,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	if pause := h.checkFailoverMaintenanceSuppression(t, recentChanges, monoNow); pause != nil {
 		h.setFailoverPause(dbID, pause.code, pause.message, pause.changeID, pause.serverID, pause.serverName)
 		if pause.code == "failover_reboot_failed" {
-			h.openFailoverAlert(ctx, failoverAlertSpec{
+			h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
 				thing:      "failover-reboot-failed:" + dbID,
 				variant:    "failover_reboot_failed",
 				severity:   spec.AlertRule_SEVERITY_CRITICAL,
@@ -399,7 +653,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		return
 	}
 
-	// 9. Read live lease and witness telemetry under mutex.
+	// 9. Read live lease, WAL telemetry, and witness state under mutex.
 	pOnline := h.replicaOnline(t.primaryID)
 	rOnline := h.replicaOnline(t.standbyID)
 	corroborateAfter := h.failover.corroborateDur()
@@ -412,9 +666,12 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	lastWitnessAt := st.lastWitnessAt
 	lastWitnessServer := st.lastWitnessServer
 	hasStreaming := st.hasStreamingSample
-	lastLagSec := st.lastStreamingLagSec
-	lastLagBytes := st.lastStreamingLagBytes
-	cancelled := st.cancelledOutage
+	lastStreamingAt := st.lastStreamingAt
+	primaryFlushLSN := st.lastPrimaryFlushLSN
+	primaryWALAt := st.lastPrimaryWALAt
+	primaryFlushLagSec := cloneInt64Ptr(st.lastPrimaryFlushLagSec)
+	cachedReceivedLSN := st.lastReceivedLSN
+	cancelled := st.cancelledOutage || (!t.storedState.CancelledOutageAt.IsZero() && t.storedState.CancelledPrimaryServer == t.primaryID)
 	heldBack := st.heldBackOutage
 
 	cHealthy := pOnline && !lastGrantAt.IsZero() && lastGrantGen == gen && monoNow.Sub(lastGrantAt) < corroborateAfter
@@ -423,13 +680,26 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		st.countdownStartedAt = time.Time{}
 		st.countdownDeadline = time.Time{}
 		st.countdownWallEnd = time.Time{}
+		st.vetoedForPromotion = false
 		st.cancelledOutage = false
 		st.heldBackOutage = false
 		h.failover.mu.Unlock()
-		h.resolveFailoverAlert(ctx, "failover-held:"+dbID)
-		h.resolveFailoverAlert(ctx, "failover-reboot-failed:"+dbID)
+		if !t.storedState.CancelledOutageAt.IsZero() {
+			_ = h.db.Update(ctx, func(tx *store.Tx) error {
+				return tx.ClearDatabaseFailoverCancelled(ctx, dbID, h.now())
+			})
+		}
+		h.resolveFailoverAlert(ctx, openAlerts, "failover-held:"+dbID)
+		h.resolveFailoverAlert(ctx, openAlerts, "failover-reboot-failed:"+dbID)
 
-		// While P is healthy, surface standby lag exceeding max_lag_seconds as paused.
+		// While P is healthy, surface standby lag exceeding max_lag_seconds as paused
+		// (checking P's committed flush lag first, then standby replay lag).
+		if primaryFlushLagSec != nil && *primaryFlushLagSec > int64(maxLagSec) {
+			h.setFailoverPause(dbID, "failover_lag_exceeded",
+				fmt.Sprintf("Paused: %s is %d s behind %s's committed writes (limit %d s).", t.standbyName, *primaryFlushLagSec, t.primaryName, maxLagSec),
+				"", t.standbyID, t.standbyName)
+			return
+		}
 		if rOnline && lastWitness != nil && lastWitnessServer == t.standbyID && monoNow.Sub(lastWitnessAt) <= failoverWitnessFreshWindow &&
 			lastWitness.GetInRecovery() && lastWitness.GetReplicationState() == "streaming" && lastWitness.GetLagSeconds() > int64(maxLagSec) {
 			h.setFailoverPause(dbID, "failover_lag_exceeded",
@@ -474,10 +744,14 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		return
 	}
 
+	// H1: once P goes silent, R's walreceiver dropping turns its state into
+	// "broken" (or "catching_up" on a newly started standby). That is the normal
+	// outage path, not an unhealthy standby; only stopped, target_fenced, or
+	// not-in-recovery are unhealthy here (pre-outage health is checked below).
 	repState := lastWitness.GetReplicationState()
-	if !lastWitness.GetInRecovery() || repState == "stopped" || repState == "broken" || repState == "target_fenced" {
+	if !lastWitness.GetInRecovery() || repState == "stopped" || repState == "target_fenced" {
 		reason := fmt.Sprintf("Standby %s is not healthy in recovery (%s).", t.standbyName, cmp.Or(repState, "unknown"))
-		h.holdBackFailover(ctx, t, heldBack, "failover_standby_unhealthy", reason, lastLagSec, lastLagBytes)
+		h.holdBackFailover(ctx, t, heldBack, "failover_standby_unhealthy", reason, 0, 0, openAlerts)
 		return
 	}
 
@@ -498,24 +772,17 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		return
 	}
 
-	// If R is still actively streaming WAL from P before the 30 s lease window expires, P is still sending WAL.
-	if repState == "streaming" && rGrantAgeMs >= 0 && rGrantAgeMs < failoverLeaseWindow.Milliseconds() {
+	// H3: if R is still actively streaming WAL from P before the 30 s lease window
+	// expires, OR if R restarted (rGrantAgeMs < 0) while still streaming from P,
+	// P is alive and sending WAL; never start a countdown or veto a live primary.
+	if repState == "streaming" && (rGrantAgeMs < 0 || rGrantAgeMs < failoverLeaseWindow.Milliseconds()) {
+		h.setFailoverPause(dbID, "failover_primary_renewing_via_standby",
+			fmt.Sprintf("%s is unreachable from the control server but %s is still streaming from it.", t.primaryName, t.standbyName),
+			"", t.primaryID, t.primaryName)
 		return
 	}
 
-	// 11. Enforce lag bound against last confirmed streaming reading before outage.
-	if !hasStreaming {
-		reason := fmt.Sprintf("Standby %s had not confirmed streaming before %s went away.", t.standbyName, t.primaryName)
-		h.holdBackFailover(ctx, t, heldBack, "failover_held_back", reason, lastLagSec, lastLagBytes)
-		return
-	}
-	if lastLagSec > int64(maxLagSec) {
-		reason := fmt.Sprintf("%s lagged by %d s before the outage, above the %d s limit.", t.standbyName, lastLagSec, maxLagSec)
-		h.holdBackFailover(ctx, t, heldBack, "failover_lag_exceeded", reason, lastLagSec, lastLagBytes)
-		return
-	}
-
-	// 12. Start or advance the live countdown.
+	// Compute the latest instant P was confirmed alive on either C or R.
 	lastLeaseGrant := time.Time{}
 	if !lastGrantAt.IsZero() && lastGrantGen == gen {
 		lastLeaseGrant = lastGrantAt
@@ -526,10 +793,32 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 			lastLeaseGrant = rGrantAt
 		}
 	}
+	lastAliveAt := lastLeaseGrant
 	if lastLeaseGrant.IsZero() {
 		lastLeaseGrant = primarySilentSince
 	}
 
+	// 11. Enforce H1 pre-outage streaming confirmation and H2 committed-write lag bound.
+	receivedLSN := cmp.Or(lastWitness.GetReceivedLsn(), cachedReceivedLSN)
+	lagSec, lagBytes, lagCode, lagReason, lagOK := evaluateCommittedLagBound(committedLagInput{
+		primaryName:        t.primaryName,
+		standbyName:        t.standbyName,
+		maxLagSec:          maxLagSec,
+		lastGrantAt:        lastGrantAt,
+		lastAliveAt:        lastAliveAt,
+		hasStreaming:       hasStreaming,
+		lastStreamingAt:    lastStreamingAt,
+		primaryFlushLSN:    primaryFlushLSN,
+		primaryWALAt:       primaryWALAt,
+		primaryFlushLagSec: primaryFlushLagSec,
+		standbyReceivedLSN: receivedLSN,
+	})
+	if !lagOK {
+		h.holdBackFailover(ctx, t, heldBack, lagCode, lagReason, lagSec, lagBytes, openAlerts)
+		return
+	}
+
+	// 12. Start or advance the live countdown.
 	waitDur := time.Duration(waitSec) * time.Second
 	h.failover.mu.Lock()
 	st = h.failover.dbLocked(dbID)
@@ -551,8 +840,8 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	}
 	h.failover.mu.Unlock()
 
-	// 13. Countdown elapsed: execute durable veto, 35 s monotonic barrier, and automatic promotion.
-	h.executeAutomaticPromotion(ctx, t, gen, lastLagSec, lastLagBytes)
+	// 13. Countdown elapsed: run all pre-veto checks, then veto, verify barrier, and promote.
+	h.executeAutomaticPromotion(ctx, t, gen, maxLagSec, lastAliveAt, lastWitness, openAlerts)
 }
 
 type maintenancePause struct {
@@ -659,7 +948,7 @@ func (h *Handler) checkFailoverMaintenanceSuppression(t *armedFailoverTarget, re
 	return nil
 }
 
-func (h *Handler) holdBackFailover(ctx context.Context, t *armedFailoverTarget, alreadyHeld bool, code, reason string, lagSec, lagBytes int64) {
+func (h *Handler) holdBackFailover(ctx context.Context, t *armedFailoverTarget, alreadyHeld bool, code, reason string, lagSec, lagBytes int64, openAlerts map[string]store.Alert) {
 	dbID := t.replica.GetDatabaseId()
 	svcName := t.replica.GetService()
 	h.setFailoverPause(dbID, code, reason, "", t.standbyID, t.standbyName)
@@ -686,7 +975,7 @@ func (h *Handler) holdBackFailover(ctx context.Context, t *armedFailoverTarget, 
 		})
 	}
 
-	h.openFailoverAlert(ctx, failoverAlertSpec{
+	h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
 		thing:       "failover-held:" + dbID,
 		variant:     "failover_held_back",
 		severity:    spec.AlertRule_SEVERITY_CRITICAL,
@@ -701,32 +990,7 @@ func (h *Handler) holdBackFailover(ctx context.Context, t *armedFailoverTarget, 
 	})
 }
 
-func (h *Handler) executeAutomaticPromotion(ctx context.Context, t *armedFailoverTarget, gen uint64, lagSec, lagBytes int64) {
-	dbID := t.replica.GetDatabaseId()
-	svcName := t.replica.GetService()
-	monoNow := h.failover.nowMono()
-	barrier := h.failover.barrierDur()
-
-	// Step 1: refuse any further C lease renewals for generation <= gen immediately.
-	h.failover.mu.Lock()
-	st := h.failover.dbLocked(dbID)
-	if gen > st.vetoedGen {
-		st.vetoedGen = gen
-	}
-	lastCGrantAt := st.lastGrantAt
-	lastCGrantGen := st.lastGrantGen
-	h.failover.mu.Unlock()
-
-	// Step 2: durable veto (fsync) on standby R.
-	vetoRes, err := h.failoverLeaseCallResult(ctx, t.standbyID, t.scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, t.replica, "", gen, nil, "")
-	if err != nil {
-		if h.logger != nil {
-			h.logger.WarnContext(ctx, "database failover veto call failed", slog.String("database", svcName), slog.String("error", err.Error()))
-		}
-		return
-	}
-
-	// Step 3: enforce 35 s monotonic safety barrier on both C and R.
+func (h *Handler) barrierRemaining(monoNow, lastCGrantAt time.Time, lastCGrantGen, gen uint64, rUptimeMs, rGrantAgeMs int64, barrier time.Duration) time.Duration {
 	var needWait time.Duration
 	if cUp := monoNow.Sub(h.failover.startedAt); cUp < barrier {
 		needWait = max(needWait, barrier-cUp)
@@ -736,34 +1000,64 @@ func (h *Handler) executeAutomaticPromotion(ctx context.Context, t *armedFailove
 			needWait = max(needWait, barrier-cAge)
 		}
 	}
-	if rUp := time.Duration(vetoRes.GetAgentUptimeMs()) * time.Millisecond; rUp < barrier {
+	if rUp := time.Duration(rUptimeMs) * time.Millisecond; rUp < barrier {
 		needWait = max(needWait, barrier-rUp)
 	}
-	if rAgeMs := vetoRes.GetLastGrantAgeMs(); rAgeMs >= 0 {
-		if rAge := time.Duration(rAgeMs) * time.Millisecond; rAge < barrier {
+	if rGrantAgeMs >= 0 {
+		if rAge := time.Duration(rGrantAgeMs) * time.Millisecond; rAge < barrier {
 			needWait = max(needWait, barrier-rAge)
 		}
 	}
-	if needWait > 0 {
+	return needWait
+}
+
+func (h *Handler) executeAutomaticPromotion(
+	ctx context.Context,
+	t *armedFailoverTarget,
+	gen uint64,
+	maxLagSec uint32,
+	lastAliveAt time.Time,
+	lastWitness *agentv1.DatabaseWitnessReport,
+	openAlerts map[string]store.Alert,
+) {
+	dbID := t.replica.GetDatabaseId()
+	svcName := t.replica.GetService()
+	monoNow := h.failover.nowMono()
+	barrier := h.failover.barrierDur()
+
+	// Phase 1 (H3): pre-veto 35 s barrier check on both C and R's witness before
+	// issuing any veto so a barrier wait never fences a returning primary.
+	h.failover.mu.Lock()
+	st := h.failover.dbLocked(dbID)
+	preCGrantAt := st.lastGrantAt
+	preCGrantGen := st.lastGrantGen
+	hasStreaming := st.hasStreamingSample
+	lastStreamingAt := st.lastStreamingAt
+	primaryFlushLSN := st.lastPrimaryFlushLSN
+	primaryWALAt := st.lastPrimaryWALAt
+	primaryFlushLagSec := cloneInt64Ptr(st.lastPrimaryFlushLagSec)
+	cachedReceivedLSN := st.lastReceivedLSN
+	h.failover.mu.Unlock()
+
+	if preWait := h.barrierRemaining(
+		monoNow, preCGrantAt, preCGrantGen, gen,
+		lastWitness.GetAgentUptimeMs(), lastWitness.GetLastGrantAgeMs(), barrier,
+	); preWait > 0 {
 		h.failover.mu.Lock()
 		st = h.failover.dbLocked(dbID)
-		st.countdownDeadline = monoNow.Add(needWait)
-		st.countdownWallEnd = h.now().Add(needWait)
+		st.countdownDeadline = monoNow.Add(preWait)
+		st.countdownWallEnd = h.now().Add(preWait)
 		h.failover.mu.Unlock()
 		return
 	}
 
-	// Step 4: record bumped high-water mark gen+1 before committing promotion.
-	nextGen := max(t.storedState.Generation, gen) + 1
-	_ = h.db.Update(ctx, func(tx *store.Tx) error {
-		_, err := tx.AdoptDatabaseFailoverGeneration(ctx, dbID, nextGen, h.now())
-		return err
-	})
-
-	// Step 5: re-read fresh DB placement and standby live status, then propose and start via internal/revision.
+	// Phase 2 (H3): run every check that can fail BEFORE the veto: read DB and
+	// replica state, query live standby OPERATION_STATUS, re-check H2 lag bound
+	// against live ReceivedLsn, build promotionEdits (including link cutover),
+	// and Propose the change.
 	db, err := h.replicaDatabase(ctx, dbID, "", "")
 	if err != nil {
-		h.holdBackFailover(ctx, t, false, "failover_failed", "Could not read database state for automatic failover.", lagSec, lagBytes)
+		h.holdBackFailover(ctx, t, false, "failover_failed", "Could not read database state for automatic failover.", 0, 0, openAlerts)
 		return
 	}
 	repRow, err := h.findReplica(ctx, db, t.standbyID)
@@ -771,11 +1065,38 @@ func (h *Handler) executeAutomaticPromotion(ctx context.Context, t *armedFailove
 		return
 	}
 	state, err := h.replicaCall(ctx, t.standbyID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, repRow.spec, "")
-	if err != nil || !state.GetInRecovery() || state.GetAddress() == "" {
-		h.holdBackFailover(ctx, t, false, "failover_standby_unhealthy", fmt.Sprintf("Standby %s did not confirm it is ready in recovery.", t.standbyName), lagSec, lagBytes)
+	if err != nil || !state.GetInRecovery() || state.GetAddress() == "" || state.GetState() == "stopped" || state.GetState() == "target_fenced" {
+		h.holdBackFailover(ctx, t, false, "failover_standby_unhealthy", fmt.Sprintf("Standby %s did not confirm it is ready in recovery.", t.standbyName), 0, 0, openAlerts)
+		return
+	}
+	if state.GetReceivedLsn() != "" {
+		h.failover.mu.Lock()
+		h.failover.dbLocked(dbID).lastReceivedLSN = state.GetReceivedLsn()
+		h.failover.mu.Unlock()
+	}
+	effectiveReceivedLSN := cmp.Or(state.GetReceivedLsn(), lastWitness.GetReceivedLsn(), cachedReceivedLSN)
+	lagSec, lagBytes, lagCode, lagReason, lagOK := evaluateCommittedLagBound(committedLagInput{
+		primaryName:        t.primaryName,
+		standbyName:        t.standbyName,
+		maxLagSec:          maxLagSec,
+		lastGrantAt:        preCGrantAt,
+		lastAliveAt:        lastAliveAt,
+		hasStreaming:       hasStreaming,
+		lastStreamingAt:    lastStreamingAt,
+		primaryFlushLSN:    primaryFlushLSN,
+		primaryWALAt:       primaryWALAt,
+		primaryFlushLagSec: primaryFlushLagSec,
+		standbyReceivedLSN: effectiveReceivedLSN,
+	})
+	if !lagOK {
+		h.holdBackFailover(ctx, t, false, lagCode, lagReason, lagSec, lagBytes, openAlerts)
 		return
 	}
 
+	// H4: compute nextGen for the promoted replica spec without pre-bumping
+	// database_failover_state. Engine.commit writes nextGen atomically with the
+	// revision commit so any pre-commit failure leaves stored generation untouched.
+	nextGen := max(t.storedState.Generation, gen) + 1
 	next := proto.CloneOf(repRow.spec)
 	next.Promoted = true
 	next.PrimaryAway = true
@@ -787,12 +1108,13 @@ func (h *Handler) executeAutomaticPromotion(ctx context.Context, t *armedFailove
 
 	edits, notes, err := h.promotionEdits(ctx, db, repRow, next, state.GetAddress())
 	if err != nil {
-		h.holdBackFailover(ctx, t, false, "failover_failed", err.Error(), lagSec, lagBytes)
+		h.holdBackFailover(ctx, t, false, "failover_failed", err.Error(), lagSec, lagBytes, openAlerts)
 		return
 	}
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: db.ref.Scope, Name: repRow.row.Name}
 	edits = append([]revision.Edit{{Ref: ref, Spec: next, Base: repRow.row.Revision, Servers: []string{next.GetServer()}}}, edits...)
 
+	boundSec := lagSec + failoverReportingIntervalSec
 	notes = append([]revision.Note{
 		{
 			Reason:  "automatic_failover_trigger",
@@ -803,8 +1125,8 @@ func (h *Handler) executeAutomaticPromotion(ctx context.Context, t *armedFailove
 		{
 			Reason:  "automatic_failover_data_loss",
 			Ref:     db.ref,
-			Names:   []string{t.primaryName, t.standbyName},
-			Message: fmt.Sprintf("Asynchronous failover: last observed replication lag was %d s. Writes not yet shipped to %s before %s stopped may have been lost. Automatic failover is now turned off until you rebuild %s as a replica.", lagSec, t.standbyName, t.primaryName, t.primaryName),
+			Names:   []string{t.primaryName, t.standbyName, strconv.FormatInt(lagSec, 10), strconv.FormatInt(lagBytes, 10)},
+			Message: fmt.Sprintf("Asynchronous failover: last observed lag was %d s, so up to ~%d s of recent committed writes not yet shipped to %s before %s stopped may have been lost. Automatic failover is now turned off until you rebuild %s as a replica.", lagSec, boundSec, t.standbyName, t.primaryName, t.primaryName),
 		},
 	}, notes...)
 
@@ -827,15 +1149,115 @@ func (h *Handler) executeAutomaticPromotion(ctx context.Context, t *armedFailove
 	})
 	if err != nil {
 		if errors.Is(err, revision.ErrBusy) {
-			return // Another change holds the lock; retry on next tick.
+			return // Another change holds the lock; retry on next tick without vetoing.
 		}
-		h.holdBackFailover(ctx, t, false, "failover_failed", fmt.Sprintf("Could not plan automatic failover: %v", err), lagSec, lagBytes)
+		h.holdBackFailover(ctx, t, false, "failover_failed", fmt.Sprintf("Could not plan automatic failover: %v", err), lagSec, lagBytes, openAlerts)
 		return
 	}
 
+	// Phase 3 (H3 + H6): atomically verify neither cancel nor a fresh C grant
+	// arrived during planning, then lock in C's in-memory veto and hide Cancel.
+	h.failover.mu.Lock()
+	st = h.failover.dbLocked(dbID)
+	monoNowVeto := h.failover.nowMono()
+	if st.cancelledOutage {
+		h.failover.mu.Unlock()
+		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
+		return
+	}
+	if !st.lastGrantAt.IsZero() && st.lastGrantGen == gen && monoNowVeto.Sub(st.lastGrantAt) < barrier {
+		rem := barrier - monoNowVeto.Sub(st.lastGrantAt)
+		st.countdownDeadline = monoNowVeto.Add(rem)
+		st.countdownWallEnd = h.now().Add(rem)
+		h.failover.mu.Unlock()
+		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
+		return
+	}
+	if gen > st.vetoedGen {
+		st.vetoedGen = gen
+	}
+	st.vetoedForPromotion = true
+	lastCGrantAt := st.lastGrantAt
+	lastCGrantGen := st.lastGrantGen
+	h.failover.mu.Unlock()
+
+	releaseVetoes := func(releaseStandby bool) bool {
+		h.releaseLocalFailoverVeto(dbID, gen)
+		h.failover.mu.Lock()
+		if s := h.failover.dbs[dbID]; s != nil {
+			s.vetoedForPromotion = false
+		}
+		h.failover.mu.Unlock()
+		if !releaseStandby {
+			return true
+		}
+		_, relErr := h.failoverLeaseCallResult(ctx, t.standbyID, t.scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, t.replica, "", gen, nil, "", true)
+		if relErr != nil && h.logger != nil {
+			h.logger.WarnContext(ctx, "database failover standby veto release failed", slog.String("database", svcName), slog.String("error", relErr.Error()))
+		}
+		return relErr == nil
+	}
+
+	// Durable veto (fsync) on standby R.
+	vetoRes, err := h.failoverLeaseCallResult(ctx, t.standbyID, t.scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, t.replica, "", gen, nil, "", false)
+	if err != nil {
+		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
+		releaseVetoes(false)
+		if h.logger != nil {
+			h.logger.WarnContext(ctx, "database failover veto call failed", slog.String("database", svcName), slog.String("error", err.Error()))
+		}
+		return
+	}
+
+	// Post-veto barrier re-check against both C's atomic snapshot and R's veto reply.
+	monoNowPost := h.failover.nowMono()
+	if postWait := h.barrierRemaining(
+		monoNowPost, lastCGrantAt, lastCGrantGen, gen,
+		vetoRes.GetAgentUptimeMs(), vetoRes.GetLastGrantAgeMs(), barrier,
+	); postWait > 0 {
+		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
+		if releaseVetoes(true) {
+			h.failover.mu.Lock()
+			st = h.failover.dbLocked(dbID)
+			st.countdownDeadline = monoNowPost.Add(postWait)
+			st.countdownWallEnd = h.now().Add(postWait)
+			h.failover.mu.Unlock()
+			return
+		}
+		h.holdBackFailover(ctx, t, false, "failover_failed",
+			fmt.Sprintf("Primary %s is fenced after standby %s reported an active lease barrier and veto release failed. Review Promote replica on %s.", t.primaryName, t.standbyName, t.standbyName),
+			lagSec, lagBytes, openAlerts)
+		return
+	}
+
+	// Phase 4: Start the proposed change. If Start fails (including ErrBusy),
+	// discard the plan and release the veto on C and R so P can resume or the
+	// next tick can retry cleanly without triggering a restore mismatch (H3 + H4).
 	if err := h.replicaEngine.Start(ctx, plan.Change, by); err != nil && !errors.Is(err, revision.ErrPending) {
 		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
-		h.holdBackFailover(ctx, t, false, "failover_failed", fmt.Sprintf("Could not start automatic failover change %s: %v", plan.Change, err), lagSec, lagBytes)
+		released := releaseVetoes(true)
+		if errors.Is(err, revision.ErrBusy) {
+			if !released {
+				h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
+					thing:      "failover-held:" + dbID,
+					variant:    "failover_failed",
+					severity:   spec.AlertRule_SEVERITY_CRITICAL,
+					dbID:       dbID,
+					svcName:    svcName,
+					serverID:   t.primaryID,
+					serverName: t.primaryName,
+					where:      t.standbyName,
+					title:      fmt.Sprintf("Automatic failover for %s failed", svcName),
+					detail:     fmt.Sprintf("Primary %s is fenced while automatic failover waits for another change to finish. Review Promote replica on %s if it does not proceed.", t.primaryName, t.standbyName),
+				})
+			}
+			return // Retry on next tick without bumping stored generation or holding back.
+		}
+		msg := fmt.Sprintf("Could not start automatic failover change %s: %v", plan.Change, err)
+		if !released {
+			msg = fmt.Sprintf("Primary %s is fenced, and automatic failover could not start change %s: %v Review Promote replica on %s.", t.primaryName, plan.Change, err, t.standbyName)
+		}
+		h.holdBackFailover(ctx, t, false, "failover_failed", msg, lagSec, lagBytes, openAlerts)
 		return
 	}
 
@@ -843,17 +1265,19 @@ func (h *Handler) executeAutomaticPromotion(ctx context.Context, t *armedFailove
 	st = h.failover.dbLocked(dbID)
 	st.promoting = true
 	st.activeChangeID = plan.Change
+	st.activeLagSec = lagSec
+	st.activeLagBytes = lagBytes
 	st.countdownStartedAt = time.Time{}
 	st.countdownDeadline = time.Time{}
 	st.countdownWallEnd = time.Time{}
 	h.failover.mu.Unlock()
-	h.resolveFailoverAlert(ctx, "failover-held:"+dbID)
+	h.resolveFailoverAlert(ctx, openAlerts, "failover-held:"+dbID)
 
 	// Check immediately in case the engine applied synchronously in a test.
-	h.pollActiveFailoverChange(ctx, t, plan.Change, lagSec, lagBytes)
+	h.pollActiveFailoverChange(ctx, t, plan.Change, lagSec, lagBytes, openAlerts)
 }
 
-func (h *Handler) pollActiveFailoverChange(ctx context.Context, t *armedFailoverTarget, changeID string, lagSec, lagBytes int64) {
+func (h *Handler) pollActiveFailoverChange(ctx context.Context, t *armedFailoverTarget, changeID string, lagSec, lagBytes int64, openAlerts map[string]store.Alert) {
 	dbID := t.replica.GetDatabaseId()
 	svcName := t.replica.GetService()
 	rec, err := h.replicaEngine.Change(ctx, changeID)
@@ -867,7 +1291,10 @@ func (h *Handler) pollActiveFailoverChange(ctx context.Context, t *armedFailover
 		h.failover.mu.Lock()
 		st := h.failover.dbLocked(dbID)
 		st.promoting = false
+		st.vetoedForPromotion = false
 		st.activeChangeID = ""
+		st.activeLagSec = 0
+		st.activeLagBytes = 0
 		st.primarySilentSince = time.Time{}
 		st.countdownStartedAt = time.Time{}
 		st.countdownDeadline = time.Time{}
@@ -896,7 +1323,8 @@ func (h *Handler) pollActiveFailoverChange(ctx context.Context, t *armedFailover
 			})
 		})
 		h.wakeFailoverMesh()
-		h.openFailoverAlert(ctx, failoverAlertSpec{
+		boundSec := lagSec + failoverReportingIntervalSec
+		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
 			thing:       "failover-completed:" + dbID,
 			variant:     "failover_completed",
 			severity:    spec.AlertRule_SEVERITY_CRITICAL,
@@ -908,14 +1336,24 @@ func (h *Handler) pollActiveFailoverChange(ctx context.Context, t *armedFailover
 			changeID:    changeID,
 			lagSecValue: clampNonNegativeInt32(lagSec),
 			title:       fmt.Sprintf("%s failed over from %s to %s", svcName, t.primaryName, t.standbyName),
-			detail:      fmt.Sprintf("Last observed replication lag was %d s, so up to ~%d s of recent writes may have been lost. Automatic failover is now turned off with no replica. Rebuild %s as a replica once it returns.", lagSec, lagSec+10, t.primaryName),
+			detail:      fmt.Sprintf("Last observed lag was %d s, so up to ~%d s of recent committed writes may have been lost. Automatic failover is now turned off with no replica. Rebuild %s as a replica once it returns.", lagSec, boundSec, t.primaryName),
 		})
 	default:
-		// Failed or discarded.
+		// Failed or discarded after Start. Attempt to release the veto on R if R
+		// is still in recovery (VetoLease with ReleaseVeto refuses if R already
+		// left recovery, keeping P fenced safely).
+		gen := t.replica.GetFailoverGeneration()
+		_, relErr := h.failoverLeaseCallResult(ctx, t.standbyID, t.scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, t.replica, "", gen, nil, "", true)
+		if relErr == nil {
+			h.releaseLocalFailoverVeto(dbID, gen)
+		}
 		h.failover.mu.Lock()
 		st := h.failover.dbLocked(dbID)
 		st.promoting = false
+		st.vetoedForPromotion = false
 		st.activeChangeID = ""
+		st.activeLagSec = 0
+		st.activeLagBytes = 0
 		st.heldBackOutage = true
 		h.failover.mu.Unlock()
 
@@ -937,8 +1375,12 @@ func (h *Handler) pollActiveFailoverChange(ctx context.Context, t *armedFailover
 				UpdatedAt:      now,
 			})
 		})
+		detail := fmt.Sprintf("Automatic failover from %s to %s failed: %s Writes are failing until %s recovers or you review Promote replica.", t.primaryName, t.standbyName, reason, t.primaryName)
+		if relErr != nil {
+			detail = fmt.Sprintf("Primary %s is fenced and automatic failover to %s failed: %s Review Promote replica on %s.", t.primaryName, t.standbyName, reason, t.standbyName)
+		}
 		h.setFailoverPause(dbID, "failover_failed", reason, changeID, t.standbyID, t.standbyName)
-		h.openFailoverAlert(ctx, failoverAlertSpec{
+		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
 			thing:      "failover-held:" + dbID,
 			variant:    "failover_failed",
 			severity:   spec.AlertRule_SEVERITY_CRITICAL,
@@ -949,7 +1391,7 @@ func (h *Handler) pollActiveFailoverChange(ctx context.Context, t *armedFailover
 			where:      t.standbyName,
 			changeID:   changeID,
 			title:      fmt.Sprintf("Automatic failover for %s failed", svcName),
-			detail:     fmt.Sprintf("Automatic failover from %s to %s failed: %s Writes are failing until %s recovers or you review Promote replica.", t.primaryName, t.standbyName, reason, t.primaryName),
+			detail:     detail,
 		})
 	}
 }
@@ -969,8 +1411,12 @@ type failoverAlertSpec struct {
 	detail      string
 }
 
-func (h *Handler) openFailoverAlert(ctx context.Context, a failoverAlertSpec) {
+func (h *Handler) openFailoverAlert(ctx context.Context, openAlerts map[string]store.Alert, a failoverAlertSpec) {
 	if h.db == nil {
+		return
+	}
+	// L1: avoid opening a write transaction when an identical alert is already open.
+	if existing, ok := openAlerts[a.thing]; ok && existing.Title == a.title && existing.Detail == a.detail {
 		return
 	}
 	factsJSON, err := json.Marshal(alerts.Facts{
@@ -984,7 +1430,23 @@ func (h *Handler) openFailoverAlert(ctx context.Context, a failoverAlertSpec) {
 		return
 	}
 	now := h.now()
-	_ = h.db.Update(ctx, func(tx *store.Tx) error {
+	created := store.Alert{
+		ID:          id.New(id.Alert),
+		RuleID:      store.DatabaseFailoverAlertRule,
+		RuleName:    failoverAlertRuleName,
+		Thing:       a.thing,
+		Condition:   int32(spec.AlertRule_CONDITION_DATABASE_FAILOVER),
+		Severity:    int32(a.severity),
+		ServerID:    a.serverID,
+		SubjectID:   a.dbID,
+		SubjectName: a.svcName,
+		Title:       a.title,
+		Detail:      a.detail,
+		Path:        "/databases/" + a.dbID + "#replicas",
+		Facts:       string(factsJSON),
+		OpenedAt:    now,
+	}
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		existing, err := tx.OpenAlertFor(ctx, store.DatabaseFailoverAlertRule, a.thing)
 		if err == nil {
 			if existing.Title == a.title && existing.Detail == a.detail {
@@ -996,23 +1458,10 @@ func (h *Handler) openFailoverAlert(ctx context.Context, a failoverAlertSpec) {
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		return tx.OpenAlert(ctx, store.Alert{
-			ID:          id.New(id.Alert),
-			RuleID:      store.DatabaseFailoverAlertRule,
-			RuleName:    failoverAlertRuleName,
-			Thing:       a.thing,
-			Condition:   int32(spec.AlertRule_CONDITION_DATABASE_FAILOVER),
-			Severity:    int32(a.severity),
-			ServerID:    a.serverID,
-			SubjectID:   a.dbID,
-			SubjectName: a.svcName,
-			Title:       a.title,
-			Detail:      a.detail,
-			Path:        "/databases/" + a.dbID + "#replicas",
-			Facts:       string(factsJSON),
-			OpenedAt:    now,
-		})
-	})
+		return tx.OpenAlert(ctx, created)
+	}); err == nil && openAlerts != nil {
+		openAlerts[a.thing] = created
+	}
 }
 
 func clampNonNegativeInt32(v int64) int32 {
@@ -1025,12 +1474,18 @@ func clampNonNegativeInt32(v int64) int32 {
 	return int32(v)
 }
 
-func (h *Handler) resolveFailoverAlert(ctx context.Context, thing string) {
+func (h *Handler) resolveFailoverAlert(ctx context.Context, openAlerts map[string]store.Alert, thing string) {
 	if h.db == nil {
 		return
 	}
+	// L1: skip write transaction completely when this alert is not currently open.
+	if openAlerts != nil {
+		if _, open := openAlerts[thing]; !open {
+			return
+		}
+	}
 	now := h.now()
-	_ = h.db.Update(ctx, func(tx *store.Tx) error {
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		existing, err := tx.OpenAlertFor(ctx, store.DatabaseFailoverAlertRule, thing)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
@@ -1039,34 +1494,40 @@ func (h *Handler) resolveFailoverAlert(ctx context.Context, thing string) {
 			return err
 		}
 		return tx.ResolveAlert(ctx, existing.ID, now, "recovered", false)
-	})
+	}); err == nil && openAlerts != nil {
+		delete(openAlerts, thing)
+	}
 }
 
-func (h *Handler) resolveRecoveredFailoverAlerts(ctx context.Context, streamingDBs, allDBIDs map[string]bool) {
-	if h.db == nil {
+func (h *Handler) resolveRecoveredFailoverAlerts(ctx context.Context, openAlerts map[string]store.Alert, streamingDBs, allDBIDs map[string]bool) {
+	if h.db == nil || len(openAlerts) == 0 {
+		return
+	}
+	var toResolve []store.Alert
+	for thing := range openAlerts {
+		if dbID, ok := strings.CutPrefix(thing, "failover-completed:"); ok {
+			if streamingDBs[dbID] || !allDBIDs[dbID] {
+				toResolve = append(toResolve, openAlerts[thing])
+			}
+		}
+	}
+	// L1: open a write transaction only when at least one alert actually resolves.
+	if len(toResolve) == 0 {
 		return
 	}
 	now := h.now()
-	_ = h.db.Update(ctx, func(tx *store.Tx) error {
-		open, err := tx.OpenAlerts(ctx)
-		if err != nil {
-			return err
-		}
-		for i := range open {
-			a := &open[i]
-			if a.RuleID != store.DatabaseFailoverAlertRule {
-				continue
-			}
-			if dbID, ok := strings.CutPrefix(a.Thing, "failover-completed:"); ok {
-				if streamingDBs[dbID] || !allDBIDs[dbID] {
-					if err := tx.ResolveAlert(ctx, a.ID, now, "recovered", false); err != nil {
-						return err
-					}
-				}
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		for i := range toResolve {
+			if err := tx.ResolveAlert(ctx, toResolve[i].ID, now, "recovered", false); err != nil {
+				return err
 			}
 		}
 		return nil
-	})
+	}); err == nil {
+		for i := range toResolve {
+			delete(openAlerts, toResolve[i].Thing)
+		}
+	}
 }
 
 // CancelDatabaseFailover aborts an active automatic failover countdown and
@@ -1090,7 +1551,7 @@ func (h *Handler) CancelDatabaseFailover(ctx context.Context, req *connect.Reque
 
 	h.failover.mu.Lock()
 	st := h.failover.dbs[p.db.GetId()]
-	if st != nil && st.promoting {
+	if st != nil && (st.promoting || st.vetoedForPromotion) {
 		h.failover.mu.Unlock()
 		return nil, replicaProblem("failover_already_promoting", "Automatic failover has already started promoting the standby and cannot be cancelled")
 	}
@@ -1117,10 +1578,16 @@ func (h *Handler) CancelDatabaseFailover(ctx context.Context, req *connect.Reque
 		}
 	}
 	if h.db != nil {
+		now := h.now()
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			// M4: persist the outage cancellation so a control-plane restart
+			// during the same outage does not re-trigger automatic failover.
+			if err := tx.SetDatabaseFailoverCancelled(ctx, p.db.GetId(), primaryID, now); err != nil {
+				return err
+			}
 			return tx.RecordEvent(ctx, store.Event{
 				ID:      id.New(id.Event),
-				At:      h.now(),
+				At:      now,
 				Actor:   actor,
 				Action:  "database_failover.cancel",
 				Subject: p.db.GetId(),
@@ -1315,9 +1782,68 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		if err != nil {
 			return nil, h.fail(ctx, err)
 		}
-		maxAgentGen, mismatch := h.checkFailoverGenerationAgreement(p.db.GetId(), primaryID, targetID, nil, storedState)
+		maxAgentGen, mismatch, blockingID := h.checkFailoverGenerationAgreement(p.db.GetId(), primaryID, targetID, nil, storedState)
 		if mismatch {
-			return nil, replicaProblem("failover_restore_mismatch", "An agent holds a newer failover generation or local fence for this database than this control server's record")
+			who := "An agent"
+			if blockingID != "" {
+				who = h.replicaServerName(ctx, blockingID)
+			}
+			return nil, replicaProblem("failover_restore_mismatch", who+" holds a newer failover generation or local fence for this database than this control server's record")
+		}
+
+		// M11: dry-run link cutover, upgrade legacy links to private names, and
+		// surface reach/placement notes before re-arming.
+		var linkUpgradeEdits []revision.Edit
+		var linkArmNotes []revision.Note
+		if h.db != nil && h.keeper != nil {
+			decode := func(ctx context.Context, tx *store.Tx, at store.SpecAt, stored []byte) (proto.Message, error) {
+				values, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: at, Spec: stored}})
+				if err != nil {
+					return nil, err
+				}
+				return values[0], rejected[0]
+			}
+			var appsOnlyOnPrimary []string
+			err = h.db.View(ctx, func(tx *store.Tx) error {
+				_, dryNotes, derr := h.repointReplicaLinks(ctx, tx, p, replica, "10.112.0.2")
+				if derr != nil {
+					return derr
+				}
+				for i := range dryNotes {
+					if dryNotes[i].Reason != "postgres_replica_apps" {
+						linkArmNotes = append(linkArmNotes, dryNotes[i])
+					}
+				}
+				upEdits, upNotes, primaryOnly, uerr := revision.UpgradeServiceLinksToPrivateName(
+					ctx, tx, p.ref, p.spec.GetApp().GetPostgresPrimaryAddress(), primaryID, decode,
+				)
+				if errors.Is(uerr, revision.ErrInvalid) {
+					return replicaProblem("replica_link_cutover", uerr.Error())
+				}
+				if uerr != nil {
+					return uerr
+				}
+				linkUpgradeEdits = upEdits
+				linkArmNotes = append(linkArmNotes, upNotes...)
+				appsOnlyOnPrimary = primaryOnly
+				return nil
+			})
+			if err != nil {
+				var cerr *connect.Error
+				if errors.As(err, &cerr) {
+					return nil, err
+				}
+				return nil, h.fail(ctx, err)
+			}
+			if len(appsOnlyOnPrimary) > 0 {
+				linkArmNotes = append(linkArmNotes, revision.Note{
+					Reason: "database_failover_app_on_primary",
+					Ref:    p.ref,
+					Names:  appsOnlyOnPrimary,
+					Message: fmt.Sprintf("Linked app(s) %s run only on %s and will stay down if %s fails until that server returns. Place a replica on another server from Placement if they must stay up during failover.",
+						strings.Join(appsOnlyOnPrimary, ", "), primaryName, primaryName),
+				})
+			}
 		}
 
 		savedPolicy := p.spec.GetDatabaseFailover()
@@ -1376,12 +1902,15 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			Servers:              []string{primaryID},
 			SetsDatabaseFailover: true,
 		})
+		extra = append(extra, linkUpgradeEdits...)
 
+		boundLossSec := maxLagSec + failoverReportingIntervalSec
 		notes = append(notes,
 			revision.Note{
-				Reason:  "database_failover_async",
-				Ref:     p.ref,
-				Message: fmt.Sprintf("Asynchronous failover can lose up to %d s of uncommitted or unshipped writes if %s stops suddenly. Failing over does not re-arm automatically.", maxLagSec, primaryName),
+				Reason: "database_failover_async",
+				Ref:    p.ref,
+				Message: fmt.Sprintf("Asynchronous failover can lose up to %d s of recent committed writes (%d s max lag plus ~%d s reporting interval) if %s stops suddenly. Failing over does not re-arm automatically.",
+					boundLossSec, maxLagSec, failoverReportingIntervalSec, primaryName),
 			},
 			revision.Note{
 				Reason:  "database_failover_agent_stop",
@@ -1389,6 +1918,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 				Message: fmt.Sprintf("Stopping or uninstalling the Dockwell agent on %s stops renewing the write lease, so %s stops taking connections after 30 s. Turn off automatic failover before stopping the agent.", primaryName, p.ref.Name),
 			},
 		)
+		notes = append(notes, linkArmNotes...)
 		if recentOutage {
 			notes = append(notes, revision.Note{
 				Reason:  "database_failover_recent_outage",
