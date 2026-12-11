@@ -526,7 +526,10 @@ func (m *FailoverLeaseManager) writeArmedPrimariesLocked() error {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		return syncDir(m.Dir)
+		if err := syncDir(m.Dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
 	return writeFileSynced(m.Dir, path, []byte(strings.Join(names, "\n")+"\n"))
 }
@@ -888,6 +891,256 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 	}
 	m.signal(m.wakeUDP)
 	return &agentv1.PostgresReplicaResult{AgentUptimeMs: m.uptimeMs()}, nil
+}
+
+// LocalDisarmResult summarizes one local failover lease released by
+// `dockwell agent disarm-failover` when the control server cannot be reached (ADR 0137 C6).
+type LocalDisarmResult struct {
+	DatabaseID string
+	Service    string
+	Role       string
+	Action     string // "disarmed_standby", "released_fenced_primary", "stopped_and_released_primary"
+}
+
+// DisarmLocal safely releases armed automatic-failover leases stored on this
+// server without contacting the control plane (ADR 0137 C6):
+//   - Standbys are always safe to disarm immediately while keeping HighestGeneration
+//     and VetoedGeneration intact.
+//   - Primaries that are already locally fenced or whose container is already stopped
+//     are safe to release while keeping restart=no and the Layer 3 fence marker.
+//   - Live running primaries are refused unless stopPrimary is true; with stopPrimary,
+//     the primary container is stopped first (preserving its data volume and restart=no
+//     plus the Layer 3 fence marker) before releasing its kernel lease guard so two
+//     writable primaries can never result.
+func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, stopPrimary bool) ([]LocalDisarmResult, error) {
+	filter = strings.TrimSpace(filter)
+	m.mu.Lock()
+	m.initLocked()
+	var targets []*FailoverLeaseRecord
+	for _, rec := range m.records {
+		if !rec.Armed {
+			continue
+		}
+		if filter != "" && rec.DatabaseID != filter && rec.Service != filter {
+			continue
+		}
+		cp := *rec
+		cp.LeaseKey = slices.Clone(rec.LeaseKey)
+		targets = append(targets, &cp)
+	}
+	m.mu.Unlock()
+
+	slices.SortFunc(targets, func(a, b *FailoverLeaseRecord) int {
+		if a.Service != b.Service {
+			return strings.Compare(a.Service, b.Service)
+		}
+		return strings.Compare(a.DatabaseID, b.DatabaseID)
+	})
+
+	if len(targets) == 0 {
+		if filter != "" {
+			return nil, fmt.Errorf("no armed automatic-failover lease matching %q was found on this server", filter)
+		}
+		// Clean up any stale sentinel file or leftover lease tables when nothing is armed.
+		m.mu.Lock()
+		err := m.writeArmedPrimariesLocked()
+		m.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if m.Kernel != nil {
+			if td, ok := m.Kernel.(interface{ Teardown(context.Context) error }); ok {
+				if err := td.Teardown(ctx); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return nil, nil
+	}
+
+	type primaryCheck struct {
+		rec            *FailoverLeaseRecord
+		container      *docker.Container
+		alreadyStopped bool
+	}
+	checks := make(map[string]primaryCheck, len(targets))
+
+	// Preflight every matching primary BEFORE mutating any state so a refusal on
+	// a running primary leaves this server cleanly untouched.
+	for _, rec := range targets {
+		if rec.Role != "primary" {
+			continue
+		}
+		svcName := rec.Service
+		if svcName == "" {
+			svcName = rec.DatabaseID
+		}
+		if rec.LocallyFenced {
+			var c *docker.Container
+			if m.Runtime != nil && m.Runtime.Client != nil {
+				c, _ = m.inspectPrimaryContainer(ctx, rec)
+			}
+			checks[rec.DatabaseID] = primaryCheck{rec: rec, container: c, alreadyStopped: true}
+			continue
+		}
+		if m.Runtime == nil || m.Runtime.Client == nil {
+			return nil, fmt.Errorf("cannot verify whether failover-armed primary %s is stopped because Docker is unreachable. Turn off automatic failover from the control server (`dockwell databases failover %s --enabled=false`) or start Docker before running `dockwell agent disarm-failover`", svcName, svcName)
+		}
+		c, err := m.inspectPrimaryContainer(ctx, rec)
+		if err != nil && !docker.IsNotFound(err) {
+			return nil, fmt.Errorf("cannot inspect failover-armed primary %s: %w", svcName, err)
+		}
+		running := c != nil && c.State.Running
+		if running && !stopPrimary {
+			return nil, fmt.Errorf("%s is still running as a failover-armed primary on this server. Releasing its write lease while it keeps running could allow two writable primaries if the standby is promoted. Turn off automatic failover in the panel or with `dockwell databases failover %s --enabled=false` while the control server is reachable; if the control server cannot be reached, run `dockwell agent disarm-failover --stop-primary` to stop %s safely first (keeping its data volume)", svcName, svcName, svcName)
+		}
+		checks[rec.DatabaseID] = primaryCheck{rec: rec, container: c, alreadyStopped: !running}
+	}
+
+	// Register any OTHER primaries that will remain armed on this server so
+	// Kernel.Unguard removes only the released tuples without tearing down tables
+	// still guarding another armed primary.
+	if seeder, ok := m.Kernel.(interface{ TrackGuarded(string, uint32) }); ok {
+		disarming := make(map[string]bool, len(targets))
+		for _, t := range targets {
+			disarming[t.DatabaseID] = true
+		}
+		m.mu.Lock()
+		for _, rec := range m.records {
+			if rec.Armed && rec.Role == "primary" && !rec.LocallyFenced && !disarming[rec.DatabaseID] && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
+				seeder.TrackGuarded(rec.ContainerAddress, rec.ContainerPort)
+			}
+		}
+		m.mu.Unlock()
+	}
+
+	results := make([]LocalDisarmResult, 0, len(targets))
+	for _, rec := range targets {
+		svcName := rec.Service
+		if svcName == "" {
+			svcName = rec.DatabaseID
+		}
+		if rec.Role != "primary" {
+			m.mu.Lock()
+			cur := m.records[rec.DatabaseID]
+			var prep *preparedSave
+			var err error
+			if cur != nil {
+				cur.Armed = false
+				cur.Role = ""
+				cur.LeaseKey = nil
+				cur.LeaseExpired = false
+				cur.BootID = ""
+				cur.PersistedDeadlineNs = 0
+				if rt := m.state[rec.DatabaseID]; rt != nil {
+					m.stopFenceTimerLocked(rt)
+				}
+				prep, err = m.prepareSaveLocked(cur)
+			}
+			m.mu.Unlock()
+			if err == nil {
+				err = m.flushPreparedSave(prep)
+			}
+			if err != nil {
+				return results, err
+			}
+			results = append(results, LocalDisarmResult{
+				DatabaseID: rec.DatabaseID,
+				Service:    svcName,
+				Role:       rec.Role,
+				Action:     "disarmed_standby",
+			})
+			continue
+		}
+
+		chk := checks[rec.DatabaseID]
+		action := "released_fenced_primary"
+		if !chk.alreadyStopped {
+			// Fence the live primary first: drop active nftables entry, enforce
+			// restart=no, and stop the container (preserving its volume) before
+			// clearing the lease guard so no overlapping writes are possible.
+			if m.Kernel != nil && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
+				_ = m.Kernel.DropActive(ctx, rec.ContainerAddress, rec.ContainerPort)
+			}
+			if chk.container != nil {
+				dctx, dcancel := context.WithTimeout(ctx, 15*time.Second)
+				uerr := m.Runtime.Client.UpdateRestartPolicy(dctx, chk.container.ID, docker.RestartPolicy{Name: "no"})
+				if uerr != nil && !docker.IsNotFound(uerr) {
+					dcancel()
+					return results, fmt.Errorf("keep %s stopped on restart: %w", svcName, uerr)
+				}
+				m.quickEngineWriteStop(dctx, chk.container, rec)
+				serr := m.Runtime.Client.StopContainer(dctx, chk.container.ID, 5*time.Second)
+				dcancel()
+				if serr != nil && !docker.IsNotFound(serr) {
+					return results, fmt.Errorf("stop primary container %s before releasing lease: %w", svcName, serr)
+				}
+			}
+			action = "stopped_and_released_primary"
+		} else if chk.container != nil && m.Runtime != nil && m.Runtime.Client != nil {
+			dctx, dcancel := context.WithTimeout(ctx, failoverDockerTimeout)
+			_ = m.Runtime.Client.UpdateRestartPolicy(dctx, chk.container.ID, docker.RestartPolicy{Name: "no"})
+			dcancel()
+		}
+
+		if m.Runtime != nil {
+			_ = m.Runtime.markLocalLeaseFence(rec)
+		}
+
+		m.mu.Lock()
+		cur := m.records[rec.DatabaseID]
+		var prep *preparedSave
+		var err error
+		if cur != nil {
+			cur.Armed = false
+			cur.Role = ""
+			cur.LeaseKey = nil
+			cur.LeaseExpired = true
+			cur.LocallyFenced = true
+			cur.BootID = ""
+			cur.PersistedDeadlineNs = 0
+			cur.SavedRestartPolicy = ""
+			cur.SavedRestartRetries = 0
+			if rt := m.state[rec.DatabaseID]; rt != nil {
+				m.stopFenceTimerLocked(rt)
+				rt.leaseDeadline = 0
+				rt.selfFencing = false
+				rt.cachedContainerRunning = false
+			}
+			prep, err = m.prepareSaveLocked(cur)
+		}
+		m.mu.Unlock()
+		if err == nil {
+			err = m.flushPreparedSave(prep)
+		}
+		if err != nil {
+			return results, err
+		}
+
+		if m.Kernel != nil && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
+			if err := m.Kernel.Unguard(ctx, rec.ContainerAddress, rec.ContainerPort); err != nil {
+				return results, fmt.Errorf("remove kernel lease guard for %s: %w", svcName, err)
+			}
+		}
+		results = append(results, LocalDisarmResult{
+			DatabaseID: rec.DatabaseID,
+			Service:    svcName,
+			Role:       "primary",
+			Action:     action,
+		})
+	}
+
+	// If no armed primaries remain on this server, tear down any remaining lease
+	// nftables tables even if a record lacked a stored IP:port tuple.
+	if m.Kernel != nil && !m.HasArmedPrimary() {
+		if td, ok := m.Kernel.(interface{ Teardown(context.Context) error }); ok {
+			if err := td.Teardown(ctx); err != nil {
+				return results, err
+			}
+		}
+	}
+	m.signal(m.wakeUDP)
+	return results, nil
 }
 
 // VetoLease durably persists vetoed_generation >= call.Generation on the

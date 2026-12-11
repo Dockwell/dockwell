@@ -24,7 +24,10 @@ func newAgentCmd(stdio IO, g *globalFlags) *cobra.Command {
 		Args:  noArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(newAgentRepointCmd(stdio, g))
+	cmd.AddCommand(
+		newAgentRepointCmd(stdio, g),
+		newAgentDisarmFailoverCmd(stdio, g),
+	)
 	return cmd
 }
 

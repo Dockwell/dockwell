@@ -28,14 +28,16 @@ import (
 )
 
 type fakeLeaseKernel struct {
-	mu         sync.Mutex
-	probeErr   error
-	guarded    map[string]time.Duration
-	active     map[string]time.Duration
-	guardCalls int
-	refreshCnt int
-	dropCalls  int
-	unguardCnt int
+	mu           sync.Mutex
+	probeErr     error
+	guarded      map[string]time.Duration
+	active       map[string]time.Duration
+	guardCalls   int
+	refreshCnt   int
+	dropCalls    int
+	unguardCnt   int
+	teardownCnt  int
+	onDropActive func()
 }
 
 func newFakeLeaseKernel() *fakeLeaseKernel {
@@ -74,9 +76,28 @@ func (k *fakeLeaseKernel) Refresh(_ context.Context, addr string, port uint32, t
 
 func (k *fakeLeaseKernel) DropActive(_ context.Context, addr string, port uint32) error {
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	k.dropCalls++
 	delete(k.active, k.key(addr, port))
+	cb := k.onDropActive
+	k.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return nil
+}
+
+func (k *fakeLeaseKernel) TrackGuarded(addr string, port uint32) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.guarded[k.key(addr, port)] = time.Second
+}
+
+func (k *fakeLeaseKernel) Teardown(context.Context) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.teardownCnt++
+	clear(k.guarded)
+	clear(k.active)
 	return nil
 }
 
@@ -1160,4 +1181,349 @@ func TestFailoverRenewUnaffectedByHungDockerDaemon(t *testing.T) {
 	if !valid || rem < 25*time.Second {
 		t.Fatalf("lease was not renewed while Docker was hung: valid=%v rem=%v", valid, rem)
 	}
+}
+
+// TestFailoverSelfFenceDropsKernelBeforeFsync verifies C5: Layer 1 self-fencing
+// drops the kernel active entry BEFORE flushing the sealed lease-expired record
+// to disk so slow disk fsync never delays cutting primary TCP writes.
+func TestFailoverSelfFenceDropsKernelBeforeFsync(t *testing.T) {
+	ctx := t.Context()
+	env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	dir := t.TempDir()
+	mgr, err := NewFailoverLeaseManager(dir, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clock atomic.Int64
+	clock.Store(int64(100 * time.Second))
+	mgr.Clock = func() time.Duration { return time.Duration(clock.Load()) }
+	kernel := newFakeLeaseKernel()
+	mgr.Kernel = kernel
+	rt.Leases = mgr
+
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+		PrimaryVolume: vol, Port: 5432,
+	}
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawDiskUnflushed atomic.Bool
+	kernel.onDropActive = func() {
+		// Reload sealed file directly from disk during DropActive: LeaseExpired
+		// MUST still be false on disk because flushPreparedSave runs AFTER DropActive.
+		probe, err := NewFailoverLeaseManager(dir, nil)
+		if err != nil {
+			t.Errorf("reload during DropActive: %v", err)
+			return
+		}
+		diskRec, ok := probe.RecordSnapshot("svc_orders")
+		if ok && !diskRec.LeaseExpired {
+			sawDiskUnflushed.Store(true)
+		}
+	}
+
+	rec, _ := mgr.RecordSnapshot("svc_orders")
+	mgr.executeSelfFence(ctx, &rec)
+
+	if !sawDiskUnflushed.Load() {
+		t.Fatal("expected DropActive to run BEFORE flushPreparedSave wrote LeaseExpired=true to disk")
+	}
+	reloaded, err := NewFailoverLeaseManager(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, ok := reloaded.RecordSnapshot("svc_orders")
+	if !ok || !after.LeaseExpired {
+		t.Fatalf("expected LeaseExpired=true persisted after executeSelfFence, got %+v", after)
+	}
+}
+
+// TestFailoverVetoReleaseGuards verifies C5: VetoLease(ReleaseVeto: true) on a
+// real ReplicaRuntime refuses once the standby has left recovery (pg_is_in_recovery
+// == false), refuses when a newer generation is vetoed, and succeeds only while
+// the standby is still in recovery at the exact vetoed generation.
+func TestFailoverVetoReleaseGuards(t *testing.T) {
+	ctx := t.Context()
+	env := id.New(id.Environment)
+	slot := "dw_rep_1234567890abcdef12345678"
+	engine := dockertest.New(t)
+	engine.AddLocalImage(strings.Replace(replicaFixtureImage, ":17.11@", "@", 1), dockertest.Image{})
+	client := engine.Client()
+	t.Cleanup(client.Close)
+
+	cid, err := client.CreateContainer(ctx, slot, &docker.CreateRequest{
+		Config: docker.Config{
+			Image: replicaFixtureImage,
+			Labels: map[string]string{
+				replicaLabel: env + "/svc_orders",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.StartContainer(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+
+	var recoveryOut atomic.Value
+	recoveryOut.Store("f||0|0|0/5000000|1796904000")
+	rt := &ReplicaRuntime{
+		Client:   client,
+		FenceDir: t.TempDir(),
+		Address: func(context.Context, string, *docker.Container) (string, error) {
+			return "10.112.1.20", nil
+		},
+		exec: func(_ context.Context, _ string, _ []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+			if streams.Stdout != nil {
+				_, _ = streams.Stdout.Write([]byte(recoveryOut.Load().(string)))
+			}
+			return 0, nil
+		},
+	}
+
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		Image: replicaFixtureImage, FirstUser: "postgres", Port: 5432,
+	}
+
+	// Arm gen 2 and veto gen 2.
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "standby", Generation: 2, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, Generation: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Standby is out of recovery (f|...) -> MUST refuse ReleaseVeto and keep vetoed_generation=2.
+	if _, err := mgr.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE,
+		Generation: 2, ReleaseVeto: true,
+	}); err == nil || !strings.Contains(err.Error(), "no longer in recovery") {
+		t.Fatalf("expected refusal when standby left recovery, got %v", err)
+	}
+	if snap, _ := mgr.RecordSnapshot("svc_orders"); snap.VetoedGeneration != 2 {
+		t.Fatalf("VetoedGeneration changed after out-of-recovery refusal: %d", snap.VetoedGeneration)
+	}
+
+	// 2. Standby is in recovery (t|...), but a newer generation (3) is vetoed -> MUST refuse releasing gen 2.
+	recoveryOut.Store("t|streaming|0|0|0/5000000|1796904000")
+	if _, err := mgr.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, Generation: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE,
+		Generation: 2, ReleaseVeto: true,
+	}); err == nil || !strings.Contains(err.Error(), "newer generation 3 is vetoed") {
+		t.Fatalf("expected refusal when newer generation is vetoed, got %v", err)
+	}
+	if snap, _ := mgr.RecordSnapshot("svc_orders"); snap.VetoedGeneration != 3 {
+		t.Fatalf("VetoedGeneration changed after newer-gen refusal: %d", snap.VetoedGeneration)
+	}
+
+	// 3. Standby is in recovery AND generation matches veto (3) -> succeeds and lowers to 2.
+	res, err := mgr.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE,
+		Generation: 3, ReleaseVeto: true,
+	})
+	if err != nil {
+		t.Fatalf("expected ReleaseVeto for gen 3 while in recovery to succeed: %v", err)
+	}
+	if res.GetVetoedGeneration() != 2 {
+		t.Fatalf("VetoedGeneration after release = %d, want 2", res.GetVetoedGeneration())
+	}
+}
+
+// TestFailoverDisarmLocalSafety verifies C6: DisarmLocal safely releases
+// standbys and already-fenced/stopped primaries, refuses live running primaries
+// without stopPrimary, stops and fences live primaries with stopPrimary while
+// keeping their volumes intact, and preserves other armed primaries' kernel
+// guards during single-database disarm.
+func TestFailoverDisarmLocalSafety(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("standby disarms immediately preserving generation and veto", func(t *testing.T) {
+		dir := t.TempDir()
+		mgr, err := NewFailoverLeaseManager(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &spec.PostgresReplica{DatabaseId: "svc_orders", Service: "orders-db", Port: 5432}
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: "env_1", Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "standby", Generation: 4, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mgr.VetoLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: "env_1", Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, Generation: 4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := mgr.DisarmLocal(ctx, "", false)
+		if err != nil {
+			t.Fatalf("DisarmLocal on standby failed: %v", err)
+		}
+		if len(res) != 1 || res[0].Action != "disarmed_standby" {
+			t.Fatalf("DisarmLocal standby results = %+v", res)
+		}
+		snap, _ := mgr.RecordSnapshot("svc_orders")
+		if snap.Armed || snap.HighestGeneration != 4 || snap.VetoedGeneration != 4 {
+			t.Fatalf("standby record after local disarm = %+v, want disarmed with gen/veto=4", snap)
+		}
+	})
+
+	t.Run("running primary refused without stopPrimary and fenced safely with stopPrimary", func(t *testing.T) {
+		env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		dir := t.TempDir()
+		mgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kernel := newFakeLeaseKernel()
+		mgr.Kernel = kernel
+		rt.Leases = mgr
+
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+			PrimaryVolume: vol, Port: 5432,
+		}
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 2, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Without stopPrimary: MUST refuse, naming both CLI paths, and keep container running & armed-primaries intact.
+		_, err = mgr.DisarmLocal(ctx, "", false)
+		if err == nil ||
+			!strings.Contains(err.Error(), "dockwell databases failover orders-db --enabled=false") ||
+			!strings.Contains(err.Error(), "dockwell agent disarm-failover --stop-primary") {
+			t.Fatalf("expected refusal naming both CLI commands, got %v", err)
+		}
+		if c, ierr := client.InspectContainer(ctx, cid); ierr != nil || !c.State.Running {
+			t.Fatalf("refused DisarmLocal stopped container: err=%v running=%v", ierr, c != nil && c.State.Running)
+		}
+		if _, serr := os.Stat(filepath.Join(dir, failoverArmedPrimariesFile)); serr != nil {
+			t.Fatalf("refused DisarmLocal removed armed-primaries: %v", serr)
+		}
+
+		// With stopPrimary: stops container (restart=no, volume kept), marks LocallyFenced + Layer 3 fence,
+		// removes kernel guard, and clears armed-primaries.
+		res, err := mgr.DisarmLocal(ctx, "", true)
+		if err != nil {
+			t.Fatalf("DisarmLocal(stopPrimary=true) failed: %v", err)
+		}
+		if len(res) != 1 || res[0].Action != "stopped_and_released_primary" {
+			t.Fatalf("results = %+v", res)
+		}
+		c, err := client.InspectContainer(ctx, cid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.State.Running || c.HostConfig.RestartPolicy.Name != "no" {
+			t.Fatalf("expected container stopped with restart=no, got running=%v policy=%q", c.State.Running, c.HostConfig.RestartPolicy.Name)
+		}
+		if _, err := client.InspectVolume(ctx, vol); err != nil {
+			t.Fatalf("data volume must stay intact: %v", err)
+		}
+		snap, _ := mgr.RecordSnapshot("svc_orders")
+		if snap.Armed || !snap.LocallyFenced || snap.HighestGeneration != 2 {
+			t.Fatalf("primary record after local disarm = %+v", snap)
+		}
+		if err := rt.checkFenced(cid, []string{vol}); !errors.Is(err, errPrimaryFenced) {
+			t.Fatalf("expected Layer 3 fence marker preserved, got %v", err)
+		}
+		if kernel.isGuarded("10.112.1.10", 5432) || kernel.teardownCnt == 0 {
+			t.Fatalf("expected kernel guard unguarded and torn down: guarded=%v teardown=%d", kernel.isGuarded("10.112.1.10", 5432), kernel.teardownCnt)
+		}
+		if _, serr := os.Stat(filepath.Join(dir, failoverArmedPrimariesFile)); !errors.Is(serr, os.ErrNotExist) {
+			t.Fatalf("expected armed-primaries removed, stat err = %v", serr)
+		}
+	})
+
+	t.Run("already-stopped primary releases without stopPrimary keeping restart=no and fence", func(t *testing.T) {
+		env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		dir := t.TempDir()
+		mgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kernel := newFakeLeaseKernel()
+		mgr.Kernel = kernel
+		rt.Leases = mgr
+
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+			PrimaryVolume: vol, Port: 5432,
+		}
+		if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 3, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.StopContainer(ctx, cid, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		res, err := mgr.DisarmLocal(ctx, "orders-db", false)
+		if err != nil {
+			t.Fatalf("DisarmLocal on already-stopped primary failed: %v", err)
+		}
+		if len(res) != 1 || res[0].Action != "released_fenced_primary" {
+			t.Fatalf("results = %+v", res)
+		}
+		if c, err := client.InspectContainer(ctx, cid); err != nil || c.HostConfig.RestartPolicy.Name != "no" {
+			t.Fatalf("expected restart=no kept on stopped primary: err=%v policy=%q", err, c.HostConfig.RestartPolicy.Name)
+		}
+	})
+
+	t.Run("disarming one primary keeps another armed primary kernel guard intact", func(t *testing.T) {
+		dir := t.TempDir()
+		mgr, err := NewFailoverLeaseManager(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kernel := newFakeLeaseKernel()
+		mgr.Kernel = kernel
+		mgr.mu.Lock()
+		mgr.records["svc_one"] = &FailoverLeaseRecord{
+			DatabaseID: "svc_one", Service: "one-db", Role: "primary", Armed: true,
+			LocallyFenced: true, ContainerAddress: "10.112.1.10", ContainerPort: 5432, HighestGeneration: 1,
+		}
+		mgr.records["svc_two"] = &FailoverLeaseRecord{
+			DatabaseID: "svc_two", Service: "two-db", Role: "primary", Armed: true,
+			ContainerAddress: "10.112.1.11", ContainerPort: 5433, HighestGeneration: 1,
+		}
+		mgr.mu.Unlock()
+		_ = kernel.Guard(ctx, "10.112.1.10", 5432, 30*time.Second)
+		_ = kernel.Guard(ctx, "10.112.1.11", 5433, 30*time.Second)
+
+		if _, err := mgr.DisarmLocal(ctx, "one-db", false); err != nil {
+			t.Fatalf("DisarmLocal(one-db) failed: %v", err)
+		}
+		if kernel.isGuarded("10.112.1.10", 5432) {
+			t.Fatal("expected one-db to be unguarded")
+		}
+		if !kernel.isGuarded("10.112.1.11", 5433) || kernel.teardownCnt != 0 {
+			t.Fatalf("expected two-db guard preserved without full teardown: guarded=%v teardown=%d", kernel.isGuarded("10.112.1.11", 5433), kernel.teardownCnt)
+		}
+	})
 }

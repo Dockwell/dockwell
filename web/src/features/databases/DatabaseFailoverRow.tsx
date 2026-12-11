@@ -145,8 +145,8 @@ export function DatabaseFailoverRow({
     if (failover.state === "paused") {
       if (failover.reasonCode === "failover_restore_mismatch") {
         return blockingName
-          ? t`Failover is suspended because ${blockingName} reports a newer generation or local fence than this control server.`
-          : t`Failover is suspended because an agent reports a newer generation or local fence than this control server.`;
+          ? t`${blockingName} already moved ahead of this backup, so automatic failover is suspended.`
+          : t`A database server already moved ahead of this backup, so automatic failover is suspended.`;
       }
       if (failover.reasonCode === "failover_agent_outdated" && blockingName) {
         return t`${blockingName}'s agent needs an update to hold failover write leases.`;
@@ -190,7 +190,35 @@ export function DatabaseFailoverRow({
 
   const renderActions = () => {
     if (failover.reasonCode === "failover_agent_outdated" && failover.blockingServerId) {
-      return <UpgradeAgentLink serverIds={[failover.blockingServerId]} />;
+      return (
+        <div className="database-replica-actions">
+          <UpgradeAgentLink serverIds={[failover.blockingServerId]} />
+          {failover.enabled && configure.allowed ? (
+            <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+              <Trans>Turn off</Trans>
+            </Button>
+          ) : null}
+        </div>
+      );
+    }
+    if (failover.reasonCode === "failover_kernel_unsupported" && failover.enabled && configure.allowed) {
+      return (
+        <div className="database-replica-actions">
+          {failover.blockingServerId ? (
+            <RouterButtonLink
+              to="/servers/$serverId"
+              params={{ serverId: failover.blockingServerId }}
+              size="sm"
+              variant="secondary"
+            >
+              {t`Open ${blockingName}`}
+            </RouterButtonLink>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+            <Trans>Turn off</Trans>
+          </Button>
+        </div>
+      );
     }
     if (failover.reasonCode === "failover_restore_mismatch") {
       return (

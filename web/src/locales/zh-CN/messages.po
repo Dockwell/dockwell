@@ -19089,6 +19089,9 @@ msgstr "最新的 {kept} 个"
 msgid "{dumpOf}'s own dump, while it runs"
 msgstr "{dumpOf} 自带的转储，运行中进行"
 
+msgid "A database server already moved ahead of this backup, so automatic failover is suspended."
+msgstr "有数据库服务器已超出此备份时的状态，因此自动故障转移已暂停。"
+
 msgid "Add a streaming standby on a separate server first."
 msgstr "请先在另一台服务器上添加流复制备用副本。"
 
@@ -19133,12 +19136,6 @@ msgstr "已故障转移"
 
 msgid "Failed over to {toName}. Rebuild a standby to arm failover again."
 msgstr "已故障转移至 {toName}。重新构建备用副本后可再次启用自动故障转移。"
-
-msgid "Failover is suspended because an agent reports a newer generation or local fence than this control server."
-msgstr "由于某台代理报告了比当前控制服务器更新的代数或本地隔离标记，自动故障转移已暂停。"
-
-msgid "Failover is suspended because {blockingName} reports a newer generation or local fence than this control server."
-msgstr "由于 {blockingName} 上报的代数较新或已启用本地隔离，自动故障转移已暂停。"
 
 msgid "Failover timing and lag limits"
 msgstr "故障转移等待时间与延迟上限"
@@ -19219,6 +19216,9 @@ msgstr "写入保持高速，故障转移最多可能丢失最近 {0} 秒的已�
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
 msgstr "{0} 至 {standbyName}"
+
+msgid "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
+msgstr "{blockingName} 已超出此备份时的状态，因此自动故障转移已暂停。"
 
 msgid "{blockingName}'s agent needs an update to hold failover write leases."
 msgstr "{blockingName} 的代理需要更新后才能持有故障转移写租约。"

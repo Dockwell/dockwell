@@ -680,8 +680,17 @@ func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
 		t.Fatalf("expected uninstall to refuse while armed primaries exist, output:\n%s", out)
 	}
 	got := string(out)
-	if !strings.Contains(got, "orders-db, billing-db") || !strings.Contains(got, "30 seconds") {
-		t.Fatalf("refusal should name armed databases and 30s consequence:\n%s", got)
+	for _, want := range []string{
+		"orders-db, billing-db",
+		"30 seconds",
+		"dockwell databases failover orders-db --enabled=false",
+		"dockwell agent disarm-failover",
+		"dockwell agent disarm-failover --stop-primary",
+		"--disarm-failover",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("refusal missing %q:\n%s", want, got)
+		}
 	}
 	if strings.Contains(got, "UNEXPECTED_SYSTEMCTL") {
 		t.Fatalf("uninstall touched systemctl before checking armed primaries:\n%s", got)
@@ -701,7 +710,43 @@ func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
 	if downErr == nil {
 		t.Fatalf("expected downgrade to refuse while armed primaries exist, output:\n%s", downOut)
 	}
-	if !strings.Contains(string(downOut), "orders-db, billing-db") || !strings.Contains(string(downOut), "downgrading") {
-		t.Fatalf("downgrade refusal should name armed databases and downgrading:\n%s", downOut)
+	for _, want := range []string{"orders-db, billing-db", "downgrading", "--disarm-failover", "dockwell agent disarm-failover"} {
+		if !strings.Contains(string(downOut), want) {
+			t.Fatalf("downgrade refusal missing %q:\n%s", want, downOut)
+		}
+	}
+
+	// C6: --disarm-failover with --uninstall or --downgrade stops dockwell, calls
+	// `dockwell agent disarm-failover --stop-primary --data-dir "$DATA"`, and proceeds.
+	callsFile := filepath.Join(t.TempDir(), "calls.log")
+	disarmBin := filepath.Join(t.TempDir(), "dockwell")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + callsFile + "\nrm -f \"" + filepath.Join(armedData, "agent", "db-leases", "armed-primaries") + "\"\nexit 0\n"
+	if err := os.WriteFile(disarmBin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	disarmCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		BIN=$2; DATA=$3; disarm_failover=1; booted=; init=
+		check_armed_database_failover downgrading
+		printf 'PASSED\n'
+	`, "sh", steps, disarmBin, armedData)
+	disarmOut, err := disarmCmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(disarmOut), "PASSED") {
+		t.Fatalf("--disarm-failover should succeed: err=%v out:\n%s", err, disarmOut)
+	}
+	logged, err := os.ReadFile(callsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCall := "agent disarm-failover --stop-primary --data-dir " + armedData
+	if !strings.Contains(string(logged), wantCall) {
+		t.Fatalf("disarm-failover binary call = %q, want %q", string(logged), wantCall)
+	}
+
+	// --disarm-failover without --uninstall or --downgrade must be rejected.
+	badFlagCmd := exec.CommandContext(t.Context(), "sh", filepath.Join("..", "..", "scripts", "install.sh"), "--disarm-failover")
+	badFlagOut, badFlagErr := badFlagCmd.CombinedOutput()
+	if badFlagErr == nil || !strings.Contains(string(badFlagOut), "--disarm-failover goes with --uninstall or --downgrade") {
+		t.Fatalf("expected --disarm-failover alone to fail, err=%v out:\n%s", badFlagErr, badFlagOut)
 	}
 }

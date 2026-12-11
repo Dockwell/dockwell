@@ -107,17 +107,133 @@ func TestRemoveLiveArmedPrimaryDisarmsInPlan(t *testing.T) {
 			t.Fatalf("stored generation after commit = %d, want 2", stored.Generation)
 		}
 
-		// H7: removing live server srv_A (moving workloads to srv_C) MUST NOT refuse;
-		// it puts disarming failover (both service policy and standby replica) into the plan.
+		// H7 / C4: removing live server srv_A (moving workloads to srv_C) MUST NOT refuse,
+		// puts disarming failover into the plan, and NEVER deletes the standby or its volume.
 		rem, err := e.RemoveServer(ctx, RemoveServer{Server: "srv_A", Apps: AppsMove, MoveTo: "srv_C"}, By{Actor: "usr_test"})
 		if err != nil {
 			t.Fatalf("RemoveServer on live armed primary refused instead of disarming in plan: %v", err)
 		}
-		if !hasNote(rem, "database_failover_disarmed", "Turn off automatic failover") {
-			t.Fatalf("expected database_failover_disarmed note, got %+v", rem.Notes)
+		if !hasNote(rem, "database_failover_disarmed", "Automatic failover for") || !hasNote(rem, "database_failover_disarmed", "stay untouched") {
+			t.Fatalf("expected plan-voice database_failover_disarmed note stating standby stays untouched, got %+v", rem.Notes)
 		}
-		if !slices.ContainsFunc(rem.Resources, func(r ResourcePlan) bool { return r.Ref == repRef }) {
+		repIdx := slices.IndexFunc(rem.Resources, func(r ResourcePlan) bool { return r.Ref == repRef })
+		if repIdx < 0 {
 			t.Fatalf("expected removal plan to disarm standby replica %v, got %+v", repRef, rem.Resources)
 		}
+		if rem.Resources[repIdx].Action != resource.ActionUpdate {
+			t.Fatalf("standby replica action = %v, want update (must never delete standby)", rem.Resources[repIdx].Action)
+		}
 	})
+}
+
+// TestCheckRemovePrimaryDeletesStandby verifies C4: removing the primary's
+// server (move, leave, stop, or compromised) disarms automatic failover in the
+// plan without EVER deleting database.replica, the standby container, or its
+// volume.
+func TestCheckRemovePrimaryDeletesStandby(t *testing.T) {
+	cases := []struct {
+		name string
+		req  RemoveServer
+	}{
+		{name: "move", req: RemoveServer{Server: "srv_A", Apps: AppsMove, MoveTo: "srv_C"}},
+		{name: "leave", req: RemoveServer{Server: "srv_A", Apps: AppsLeave}},
+		{name: "stop", req: RemoveServer{Server: "srv_A", Apps: AppsStop}},
+		{name: "compromised_leave", req: RemoveServer{Server: "srv_A", Apps: AppsLeave, Compromised: true}},
+		{name: "compromised_move", req: RemoveServer{Server: "srv_A", Apps: AppsMove, MoveTo: "srv_C", Compromised: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			storetest.Each(t, func(t *testing.T, b store.Backend) {
+				e, fl, db := setup(t, b, "srv_A", "srv_B", "srv_C")
+				e.kinds = e.kinds.With(pgreplica.Type{})
+				e.sealer = secretstest.Keeper(db, e.kinds)
+				for _, s := range fl {
+					s.agent = asServer{Agent: s.agent, kinds: e.kinds}
+				}
+				ctx := t.Context()
+				env := production(t, db)
+
+				image := "postgres:17.4@sha256:" + strings.Repeat("a", 64)
+				source := app(env, image, "srv_A")
+				svcSpec := proto.CloneOf(source.Spec.(*spec.Service))
+				svcSpec.DatabaseFailover = &spec.DatabaseFailover{
+					Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+					WaitSeconds: 45, MaxLagSeconds: 30,
+				}
+				source.Spec = svcSpec
+				source.SetsDatabaseFailover = true
+				p1 := propose(t, e, "Primary", source)
+				apply(t, e, p1)
+
+				repRef := resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}
+				repSpec := &spec.PostgresReplica{
+					Service: source.Ref.Name, DatabaseId: p1.Resources[0].ID,
+					PrimaryServer: "srv_A", Server: "srv_B",
+					Image: image, Major: 17, Port: 5432, FirstUser: "postgres",
+					PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2",
+					Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+					AutomaticFailover: true, FailoverGeneration: 2, FailoverLeaseKey: make([]byte, 32),
+				}
+				var sawDelete, sawDisarm bool
+				e.ManagePostgresReplicas(func(_ context.Context, _ string, was, next *spec.PostgresReplica) (string, error) {
+					if was != nil && next == nil {
+						sawDelete = true
+					}
+					if was != nil && next != nil && was.GetAutomaticFailover() && !next.GetAutomaticFailover() {
+						sawDisarm = true
+					}
+					return "ok", nil
+				}, nil)
+				apply(t, e, propose(t, e, "Standby", Edit{Ref: repRef, Spec: repSpec, Servers: []string{"srv_B"}}))
+
+				if tc.req.Compromised {
+					fl["srv_A"].online.Store(false)
+				}
+				rem, err := e.RemoveServer(ctx, tc.req, By{Actor: "usr_test"})
+				if err != nil {
+					t.Fatalf("RemoveServer(%s) failed: %v", tc.name, err)
+				}
+				if !hasNote(rem, "database_failover_disarmed", "standby replica and its data") {
+					t.Fatalf("expected plan note stating standby replica and data stay untouched, got %+v", rem.Notes)
+				}
+				var foundStandby bool
+				for _, r := range rem.Resources {
+					if r.Ref == repRef {
+						foundStandby = true
+						if r.Action == resource.ActionDelete {
+							t.Fatalf("%s: RemoveServer deletes standby replica %v (would destroy its volume)", tc.name, repRef)
+						}
+						if r.Action != resource.ActionUpdate {
+							t.Fatalf("%s: standby replica action = %v, want update", tc.name, r.Action)
+						}
+					}
+					if r.Ref.Kind == "volume" && r.Action == resource.ActionDelete {
+						t.Fatalf("%s: RemoveServer deletes volume %v", tc.name, r.Ref)
+					}
+				}
+				if !foundStandby {
+					t.Fatalf("%s: expected standby replica %v disarm edit in plan, got %+v", tc.name, repRef, rem.Resources)
+				}
+
+				apply(t, e, rem)
+				if sawDelete {
+					t.Fatalf("%s: apply called delete on standby replica", tc.name)
+				}
+				if !sawDisarm {
+					t.Fatalf("%s: apply did not disarm failover on standby replica", tc.name)
+				}
+				var after store.Resource
+				if err := db.View(ctx, func(tx *store.Tx) error {
+					var gerr error
+					after, gerr = tx.GetResource(ctx, string(pgreplica.Kind), env, "standby")
+					return gerr
+				}); err != nil {
+					t.Fatalf("%s: standby database.replica disappeared from store after apply: %v", tc.name, err)
+				}
+				if len(after.Spec) == 0 {
+					t.Fatalf("%s: standby database.replica was deleted from store", tc.name)
+				}
+			})
+		})
+	}
 }

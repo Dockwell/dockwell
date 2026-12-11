@@ -37,6 +37,12 @@ func (g *KernelLeaseGuard) DropActive(context.Context, string, uint32) error {
 	return g.Probe(context.Background())
 }
 
+func (g *KernelLeaseGuard) TrackGuarded(string, uint32) {}
+
+func (g *KernelLeaseGuard) Teardown(context.Context) error {
+	return nil
+}
+
 func (g *KernelLeaseGuard) Unguard(context.Context, string, uint32) error {
 	return nil
 }

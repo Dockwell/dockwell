@@ -1422,7 +1422,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err := e.db.View(ctx, func(tx *store.Tx) error { return e.reachFirst(ctx, tx, p.Actor, p.Edits) }); err != nil {
 		return nil, err
 	}
-	items, err := e.items(ctx, p.Edits, rotate)
+	items, err := e.itemsWithRemoval(ctx, p.Edits, rotate, p.Removes)
 	if err != nil {
 		return nil, err
 	}
@@ -1482,7 +1482,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		}
 	}
 	if len(backUp) > 0 || len(dumped) > 0 || len(p.BackUpOne) > 0 {
-		if items, err = e.items(ctx, p.Edits, rotate); err != nil {
+		if items, err = e.itemsWithRemoval(ctx, p.Edits, rotate, p.Removes); err != nil {
 			return nil, err
 		}
 	}
@@ -2402,23 +2402,27 @@ func othersThan(edits []Edit, i int) []resource.Ref {
 // it, gives new resources their IDs, and checks the edits as a whole. With
 // rotate, an edit that sets a secret's value rotates it.
 func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
+	return e.itemsWithRemoval(ctx, edits, rotate, nil)
+}
+
+func (e *Engine) itemsWithRemoval(ctx context.Context, edits []Edit, rotate bool, removes *Removal) ([]item, error) {
 	ctx = withProposedLinks(ctx, edits)
 	// Where the scheduler needs to know what a service keeps on its servers and
 	// nobody has read it, it's read here, outside the transaction, through those
 	// servers, and the items are read again (ADR 0118).
 	for range 3 {
-		items, err := e.itemsOnce(ctx, edits, rotate)
+		items, err := e.itemsOnce(ctx, edits, rotate, removes)
 		var unread *volumesUnread
 		if !errors.As(err, &unread) {
 			return items, err
 		}
 		e.volumesOf(ctx, unread.ref, unread.servers, unread.image, true)
 	}
-	return e.itemsOnce(ctx, edits, rotate)
+	return e.itemsOnce(ctx, edits, rotate, removes)
 }
 
 // itemsOnce is items, with what the scheduler hasn't read said as a *volumesUnread.
-func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
+func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, removes *Removal) ([]item, error) {
 	items := make([]item, 0, len(edits))
 	seen := map[resource.Ref]bool{}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
@@ -2621,6 +2625,11 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 		items = e.orderByReference(items)
 		if err := e.networksPlaced(ctx, tx, items); err != nil {
 			return err
+		}
+		if removes != nil {
+			for i := range items {
+				items[i].removal = removes
+			}
 		}
 		return e.check(ctx, tx, items)
 	})

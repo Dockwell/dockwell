@@ -285,6 +285,8 @@ func TestApplyFailoverLeaseOrder(t *testing.T) {
 // TestHandleLeaseRenewAndVetoAtomicInterleaving verifies H6: under concurrent
 // HandleLeaseRenew and vetoLocalFailoverLease calls, a lease renewal can NEVER
 // return Granted without vetoLocalFailoverLease observing its new grant time.
+// Uses a hook right between the veto check and the grant write so splitting the
+// lock into two critical sections fails deterministically (C5).
 func TestHandleLeaseRenewAndVetoAtomicInterleaving(t *testing.T) {
 	ctx := t.Context()
 	f := setupFailoverFixture(t, false)
@@ -297,38 +299,87 @@ func TestHandleLeaseRenewAndVetoAtomicInterleaving(t *testing.T) {
 	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
 	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
 
-	for i := range 80 {
-		base := time.Date(2026, 12, 10, 12, 0, i, 0, time.UTC)
-		oldGrant := base.Add(-40 * time.Second)
+	// Deterministic lock-split detector: launch vetoLocalFailoverLease while
+	// HandleLeaseRenew is parked between checking inMemVeto and writing
+	// lastGrantAt. While one lock covers both halves, vetoLocalFailoverLease
+	// blocks until HandleLeaseRenew finishes writing lastGrantAt and unlocks.
+	// If the lock is split, vetoLocalFailoverLease slips in immediately, reads
+	// oldGrant, and HandleLeaseRenew still returns Granted.
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	oldGrant := base.Add(-40 * time.Second)
+	var vetoSawGrant time.Time
+	vetoDone := make(chan struct{})
+	f.failover.mu.Lock()
+	f.failover.nowFn = func() time.Time { return base }
+	st := f.failover.dbLocked("svc_database")
+	st.vetoedGen = 0
+	st.lastGrantAt = oldGrant
+	st.lastGrantGen = 2
+	f.failover.onRenewAfterVetoCheck = func() {
+		started := make(chan struct{})
+		go func() {
+			close(started)
+			vetoSawGrant, _ = f.vetoLocalFailoverLease("svc_database", 2)
+			close(vetoDone)
+		}()
+		<-started
+		select {
+		case <-vetoDone:
+			// Lock was NOT held across check and write!
+		case <-time.After(40 * time.Millisecond):
+			// Expected: vetoLocalFailoverLease is blocked on h.failover.mu.
+		}
+	}
+	f.failover.mu.Unlock()
+
+	reply := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 2, Nonce: []byte("0123456789abcdef"),
+	})
+	<-vetoDone
+	f.failover.mu.Lock()
+	f.failover.onRenewAfterVetoCheck = nil
+	f.failover.mu.Unlock()
+
+	if !reply.GetGranted() {
+		t.Fatalf("expected renewal to succeed before blocked veto, got %+v", reply)
+	}
+	if !vetoSawGrant.Equal(base) {
+		t.Fatalf("H6 lock-split race violated! renew granted at %v while veto saw %v (want %v)", base, vetoSawGrant, base)
+	}
+
+	// Also stress concurrent unhooked interleavings.
+	for i := range 40 {
+		tNow := base.Add(time.Duration(i+1) * time.Second)
+		tOld := tNow.Add(-40 * time.Second)
 		f.failover.mu.Lock()
-		f.failover.nowFn = func() time.Time { return base }
-		st := f.failover.dbLocked("svc_database")
-		st.vetoedGen = 0
-		st.lastGrantAt = oldGrant
-		st.lastGrantGen = 2
+		f.failover.nowFn = func() time.Time { return tNow }
+		cur := f.failover.dbLocked("svc_database")
+		cur.vetoedGen = 0
+		cur.lastGrantAt = tOld
+		cur.lastGrantGen = 2
 		f.failover.mu.Unlock()
 
 		var wg sync.WaitGroup
-		var reply *agentv1.DatabaseLeaseReply
-		var vetoSawGrant time.Time
+		var r *agentv1.DatabaseLeaseReply
+		var saw time.Time
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			reply = f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			r = f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 				DatabaseId: "svc_database", Generation: 2, Nonce: []byte("0123456789abcdef"),
 			})
 		}()
 		go func() {
 			defer wg.Done()
-			vetoSawGrant, _ = f.vetoLocalFailoverLease("svc_database", 2)
+			saw, _ = f.vetoLocalFailoverLease("svc_database", 2)
 		}()
 		wg.Wait()
 
-		if reply.GetGranted() && vetoSawGrant.Equal(oldGrant) {
-			t.Fatalf("iteration %d: H6 race violated! renew granted at %v while veto saw stale grant %v", i, base, vetoSawGrant)
+		if r.GetGranted() && saw.Equal(tOld) {
+			t.Fatalf("iteration %d: H6 race violated! renew granted at %v while veto saw stale grant %v", i, tNow, saw)
 		}
-		if !reply.GetGranted() && !reply.GetRevoked() {
-			t.Fatalf("iteration %d: expected either Granted or Revoked, got %+v", i, reply)
+		if !r.GetGranted() && !r.GetRevoked() {
+			t.Fatalf("iteration %d: expected either Granted or Revoked, got %+v", i, r)
 		}
 	}
 }
@@ -475,6 +526,29 @@ func TestConfigureDatabaseFailoverChecksAndUpgradesLinks(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses un-repointable standby read link at arming time", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		// Read-only link pointing at srv_standby (so UpgradeServiceLinksToPrivateName
+		// leaves it alone), whose URL variable has no managed template so
+		// repointReplicaLinks (failover.go dry-run) MUST refuse it (C5).
+		f.save(t, "variable", replicaEnv, "REPLICA_DATABASE_URL", "var_bad_rep", &spec.Variable{Value: "postgres://static-host/app"}, "")
+		f.save(t, "link", replicaEnv, "reader-db", "lnk_bad_rep", &spec.Link{
+			Service:       "db",
+			ReplicaServer: "srv_standby",
+			Engine:        spec.LinkEngine_LINK_ENGINE_POSTGRESQL,
+			Sets: []*spec.LinkSet{{
+				Name: "REPLICA_DATABASE_URL",
+				Part: spec.LinkPart_LINK_PART_URL,
+			}},
+		}, "")
+		_, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+			Id: "svc_database", Enabled: true,
+		}))
+		if reasonCodeOf(err) != "replica_link_cutover" || !strings.Contains(err.Error(), "reader-db") {
+			t.Fatalf("expected replica_link_cutover naming reader-db, got reason=%q err=%v", reasonCodeOf(err), err)
+		}
+	})
+
 	t.Run("upgrades legacy link to private_name and notes missing reach to standby", func(t *testing.T) {
 		f := setupFailoverFixture(t, false)
 		// Add a 4th app server srv_app with no mesh peer path to srv_standby, running app "web" using short name "db".
@@ -522,46 +596,132 @@ func TestConfigureDatabaseFailoverChecksAndUpgradesLinks(t *testing.T) {
 	})
 }
 
-// TestManualPromoteArmedPrimaryAwayWaits35sBarrier verifies M12: manual Promote
-// replica on an armed database when P is away waits until 35 s have passed
-// since R's last lease grant before calling OPERATION_PROMOTE.
+// TestManualPromoteArmedPrimaryAwayWaits35sBarrier verifies M12 & C7: manual
+// Promote replica on an armed database when P is away waits until 35 s have
+// passed since R's last lease grant, then re-vetoes on C and R and verifies
+// their grant ages before calling OPERATION_PROMOTE.
 func TestManualPromoteArmedPrimaryAwayWaits35sBarrier(t *testing.T) {
 	ctx := t.Context()
-	f := setupFailoverFixture(t, false)
-	was := fixtureReplica()
-	was.AutomaticFailover = true
-	was.FailoverGeneration = 1
-	next := proto.CloneOf(was)
-	next.Promoted = true
-	next.PrimaryAway = true
-	next.AutomaticFailover = false
-	next.FailoverGeneration = 2
 
-	f.up["srv_primary"] = false
-	var waited time.Duration
-	var order []string
-	f.failover.barrierWait = func(_ context.Context, d time.Duration) error {
-		waited = d
-		order = append(order, "WAIT")
-		return nil
-	}
-	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
-		order = append(order, call.GetOperation().String())
-		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
-			// R granted a lease 10 s ago, so 25 s remain until the 35 s barrier.
-			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 10_000, AgentUptimeMs: 600_000}, nil
+	t.Run("waits 35s barrier and re-vetoes before promote", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		was := fixtureReplica()
+		was.AutomaticFailover = true
+		was.FailoverGeneration = 1
+		next := proto.CloneOf(was)
+		next.Promoted = true
+		next.PrimaryAway = true
+		next.AutomaticFailover = false
+		next.FailoverGeneration = 2
+
+		f.up["srv_primary"] = false
+		var waits []time.Duration
+		var order []string
+		vetoCalls := 0
+		f.failover.barrierWait = func(_ context.Context, d time.Duration) error {
+			waits = append(waits, d)
+			order = append(order, "WAIT")
+			return nil
 		}
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			order = append(order, call.GetOperation().String())
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+				vetoCalls++
+				if vetoCalls == 1 {
+					// R granted a lease 10 s ago, so 25 s remain until the 35 s barrier.
+					return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 10_000, AgentUptimeMs: 600_000}, nil
+				}
+				// After waiting 25 s, re-veto confirms 35 s have elapsed.
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 36_000, AgentUptimeMs: 625_000}, nil
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+
+		if _, err := f.promoteReplicaFrom(ctx, replicaEnv, was, next); err != nil {
+			t.Fatalf("promoteReplicaFrom failed: %v", err)
+		}
+		if len(waits) != 1 || waits[0] != 25*time.Second {
+			t.Fatalf("manual promote waits = %v, want [25s]", waits)
+		}
+		wantOrder := "OPERATION_VETO_LEASE,WAIT,OPERATION_VETO_LEASE,OPERATION_PROMOTE,OPERATION_DISARM_LEASE"
+		if strings.Join(order, ",") != wantOrder {
+			t.Fatalf("manual promote order = %v, want %s", order, wantOrder)
+		}
+	})
+
+	t.Run("re-waits if primary sneaked in a grant during barrier wait (C7)", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		was := fixtureReplica()
+		was.AutomaticFailover = true
+		was.FailoverGeneration = 1
+		next := proto.CloneOf(was)
+		next.Promoted = true
+		next.PrimaryAway = true
+		next.AutomaticFailover = false
+		next.FailoverGeneration = 2
+
+		f.up["srv_primary"] = false
+		var waits []time.Duration
+		vetoCalls := 0
+		f.failover.barrierWait = func(_ context.Context, d time.Duration) error {
+			waits = append(waits, d)
+			return nil
+		}
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+				vetoCalls++
+				switch vetoCalls {
+				case 1:
+					return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 15_000, AgentUptimeMs: 600_000}, nil
+				case 2:
+					// Simulate C7 race: a renewal slipped in during the first wait (5 s ago).
+					return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 5_000, AgentUptimeMs: 620_000}, nil
+				default:
+					return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 36_000, AgentUptimeMs: 650_000}, nil
+				}
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+
+		if _, err := f.promoteReplicaFrom(ctx, replicaEnv, was, next); err != nil {
+			t.Fatalf("promoteReplicaFrom failed: %v", err)
+		}
+		if len(waits) != 2 || waits[0] != 20*time.Second || waits[1] != 30*time.Second {
+			t.Fatalf("expected second wait after sneaky grant, got waits=%v", waits)
+		}
+		if vetoCalls != 3 {
+			t.Fatalf("vetoCalls = %d, want 3", vetoCalls)
+		}
+	})
+}
+
+// TestApplyFailoverLeaseDisarmsStandbyDirectlyWhenPrimaryRevoked verifies C4:
+// if a compromised/revoked primary server is removed, applyFailoverLease does
+// not contact the revoked primary and disarms the standby directly.
+func TestApplyFailoverLeaseDisarmsStandbyDirectlyWhenPrimaryRevoked(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	if err := f.store.Update(ctx, func(tx *store.Tx) error {
+		return tx.RevokeServer(ctx, "srv_primary", f.now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	armed := fixtureReplica()
+	armed.AutomaticFailover = true
+	armed.FailoverGeneration = 2
+	armed.FailoverLeaseKey = make([]byte, 32)
+	disarmed := fixtureReplica()
+	disarmed.FailoverGeneration = 2
+
+	var calls []string
+	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		calls = append(calls, server+":"+call.GetOperation().String())
 		return &agentv1.PostgresReplicaResult{}, nil
 	}
-
-	if _, err := f.promoteReplicaFrom(ctx, replicaEnv, was, next); err != nil {
-		t.Fatalf("promoteReplicaFrom failed: %v", err)
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, armed, disarmed); err != nil {
+		t.Fatalf("applyFailoverLease failed: %v", err)
 	}
-	if waited != 25*time.Second {
-		t.Fatalf("manual promote waited %v, want 25s (35s barrier - 10s last grant age)", waited)
-	}
-	wantOrder := "OPERATION_VETO_LEASE,WAIT,OPERATION_PROMOTE,OPERATION_DISARM_LEASE"
-	if strings.Join(order, ",") != wantOrder {
-		t.Fatalf("manual promote order = %v, want %s", order, wantOrder)
+	if strings.Join(calls, ",") != "srv_standby:OPERATION_DISARM_LEASE" {
+		t.Fatalf("calls = %v, want only standby disarm", calls)
 	}
 }

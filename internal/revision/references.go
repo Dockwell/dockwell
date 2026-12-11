@@ -223,6 +223,10 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 				}
 				t, ok := byRef[target]
 				switch {
+				case !ok && touched && ti.spec == nil && ti.removal != nil && r.ref.Kind == pgreplica.Kind:
+					// Removing a primary's server disarms automatic failover while leaving
+					// the standby replica, its container and its data volume untouched (ADR 0137 C4).
+					continue
 				case !ok && touched && ti.spec == nil && changed:
 					return fault.New(ErrInvalid, "this change deletes %s %s, but %s %s %ss it. Keep %s, or change %s so it doesn't %s it",
 						use.Kind, use.Name, r.ref.Kind, r.ref.Name, use.Verb, use.Name, r.ref.Name, use.Verb)
@@ -259,6 +263,11 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					server := replica.GetPrimaryServer()
 					if replica.GetPromoted() {
 						server = replica.GetServer()
+					}
+					// Removing a primary's server disarms automatic failover while
+					// leaving the standby replica and its volume untouched (ADR 0137 C4).
+					if touched && ti.removal != nil && ti.removal.Server == server && !replica.GetPromoted() {
+						continue
 					}
 					servers = []string{server}
 				}

@@ -20,6 +20,7 @@ import (
 	"github.com/dockwell/dockwell/internal/mesh"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -123,8 +124,10 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 			if err != nil {
 				return err
 			}
-			// ADR 0137 M4 / H7: removing a primary server with armed failover turns
-			// automatic failover off and disarms leases as part of the removal plan.
+			// ADR 0137 M4 / H7 / C4: removing a primary server with armed failover
+			// turns automatic failover off and disarms write leases as part of the
+			// removal plan while leaving database.replica, the standby container and
+			// its data volume untouched.
 			if svc, ok := it.current.(*resourcev1.Service); ok && svc.GetDatabaseFailover().GetEnabled() {
 				ed := removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised)
 				if curSvc, ok := ed.Spec.(*resourcev1.Service); ok && curSvc != nil {
@@ -136,12 +139,10 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 				}
 				edits = append(edits, ed)
 				editedRefs[ref] = true
-				// Also remove/disarm any active failover standby record replicating this
-				// primary so apply removes the write leases before the primary server leaves
-				// and the removal plan passes reference checks without manual steps (H7).
-				if repRows, err := tx.ListResources(ctx, ref.Scope, "database.replica"); err == nil {
+				var standbyNames []string
+				if repRows, err := tx.ListResources(ctx, ref.Scope, string(pgreplica.Kind)); err == nil {
 					for _, rr := range repRows {
-						repRef := resource.Ref{Kind: "database.replica", Scope: rr.Scope, Name: rr.Name}
+						repRef := resource.Ref{Kind: pgreplica.Kind, Scope: rr.Scope, Name: rr.Name}
 						if editedRefs[repRef] {
 							continue
 						}
@@ -153,16 +154,31 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 						if !ok || rep.GetPromoted() || !rep.GetAutomaticFailover() || rep.GetService() != ref.Name || rep.GetPrimaryServer() != r.Server {
 							continue
 						}
+						nextRep := proto.CloneOf(rep)
+						nextRep.AutomaticFailover = false
+						nextRep.FailoverLeaseKey = nil
 						edits = append(edits, Edit{
-							Ref:  repRef,
-							Base: repIt.base,
+							Ref:     repRef,
+							Spec:    nextRep,
+							Base:    repIt.base,
+							Servers: repIt.placed,
 						})
 						editedRefs[repRef] = true
+						standbyName := rep.GetServer()
+						if ss, serr := tx.GetServer(ctx, rep.GetServer()); serr == nil && ss.Name != "" {
+							standbyName = ss.Name
+						}
+						standbyNames = append(standbyNames, standbyName)
 					}
 				}
+				noteMsg := fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data stay untouched.", ref.Name, name)
+				if len(standbyNames) > 0 {
+					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data on %s stay untouched.", ref.Name, name, human.List(standbyNames))
+				}
 				replicaNotes = append(replicaNotes, Note{
-					Reason: "database_failover_disarmed", Ref: ref,
-					Message: fmt.Sprintf("Turn off automatic failover for %s and remove its write leases before removing %s.", ref.Name, name),
+					Reason:  "database_failover_disarmed",
+					Ref:     ref,
+					Message: noteMsg,
 				})
 				continue
 			}

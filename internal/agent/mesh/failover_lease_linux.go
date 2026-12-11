@@ -164,6 +164,40 @@ func (g *KernelLeaseGuard) DropActive(ctx context.Context, addr string, port uin
 	return nil
 }
 
+// TrackGuarded registers an existing guarded tuple in memory (used by one-shot
+// local CLI disarm commands so removing one database never tears down the lease
+// tables while another primary on the same server stays armed).
+func (g *KernelLeaseGuard) TrackGuarded(addr string, port uint32) {
+	tuple, err := parseLeaseTuple(addr, port)
+	if err != nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.guarded == nil {
+		g.guarded = make(map[leaseTuple]struct{})
+	}
+	g.guarded[tuple] = struct{}{}
+	g.installed = true
+}
+
+// Teardown removes both database lease nftables tables unconditionally when no
+// armed primaries remain on this server.
+func (g *KernelLeaseGuard) Teardown(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.guarded = nil
+	if g.Fake {
+		g.installed = false
+		return nil
+	}
+	if err := g.runNft(ctx, databaseLeaseTeardownScript(), false); err != nil {
+		return err
+	}
+	g.installed = false
+	return nil
+}
+
 // Unguard removes addr:port from @guarded and @active, and deletes the lease
 // tables once no databases remain guarded on this server.
 func (g *KernelLeaseGuard) Unguard(ctx context.Context, addr string, port uint32) error {

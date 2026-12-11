@@ -245,6 +245,24 @@ describe("automatic database failover controls (ADR 0137)", () => {
     );
   });
 
+  it("shows Turn off beside Upgrade agent when armed failover is paused on an outdated agent (C6)", async () => {
+    renderReplicas({
+      failover: create(DatabaseFailoverStatusSchema, {
+        enabled: true,
+        state: "paused",
+        reasonCode: "failover_agent_outdated",
+        blockingServerId: "srv_2",
+        blockingServerName: "db-2",
+      }),
+    });
+    expect(await screen.findByText("db-2's agent needs an update to hold failover write leases.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      "/fleet-actions?servers=srv_2&action=upgrade",
+    );
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeVisible();
+  });
+
   it("opens the turn-on sheet with collapsed defaults and reviews the failover plan", async () => {
     const user = userEvent.setup();
     const configureDatabaseFailover = vi.fn(() => ({ change: webPlanned() }));
@@ -345,9 +363,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
       }),
     });
     expect(
-      await screen.findByText(
-        "Failover is suspended because db-2 reports a newer generation or local fence than this control server.",
-      ),
+      await screen.findByText("db-2 already moved ahead of this backup, so automatic failover is suspended."),
     ).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Promote replica" }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("link", { name: "Open db-2" })).toBeVisible();

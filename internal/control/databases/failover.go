@@ -46,13 +46,14 @@ const (
 )
 
 type failoverRuntime struct {
-	mu              sync.Mutex
-	startedAt       time.Time
-	nowFn           func() time.Time
-	barrierWait     func(context.Context, time.Duration) error
-	controlServerID func() string
-	meshWake        func()
-	dbs             map[string]*failoverDBState
+	mu                    sync.Mutex
+	startedAt             time.Time
+	nowFn                 func() time.Time
+	barrierWait           func(context.Context, time.Duration) error
+	onRenewAfterVetoCheck func()
+	controlServerID       func() string
+	meshWake              func()
+	dbs                   map[string]*failoverDBState
 }
 
 func (f *failoverRuntime) nowMono() time.Time {
@@ -377,6 +378,9 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 	}
 
 	if h.failover != nil {
+		if h.failover.onRenewAfterVetoCheck != nil {
+			h.failover.onRenewAfterVetoCheck()
+		}
 		now := h.failover.nowMono()
 		st := h.failover.dbLocked(dbID)
 		st.lastGrantAt = now
@@ -770,7 +774,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	}
 	maxAgentGen, mismatch, _ := h.checkFailoverGenerationAgreement(p.db.GetId(), primaryID, standbyID, standbyRow.spec, storedState)
 	if mismatch {
-		return nil, replicaProblem("failover_restore_mismatch", "An agent holds a newer failover generation or local fence for this database than this control server's record. Resolve the control-plane restore state before arming failover")
+		return nil, replicaProblem("failover_restore_mismatch", "A database server already moved ahead of this restored backup. Reconcile the surviving primary before turning on automatic failover")
 	}
 
 	// M11 / ADR section 4: dry-run promotion link cutover against R so any
@@ -824,7 +828,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 				Reason: "database_failover_app_on_primary",
 				Ref:    p.ref,
 				Names:  appsOnlyOnPrimary,
-				Message: fmt.Sprintf("Linked app(s) %s run only on %s and will stay down if %s fails until that server returns. Place a replica on another server from Placement if they must stay up during failover.",
+				Message: fmt.Sprintf("Linked app(s) %s run only on %s and stay unavailable during failover until %s returns unless also placed on another server.",
 					strings.Join(appsOnlyOnPrimary, ", "), primaryName, primaryName),
 			})
 		}
@@ -1071,10 +1075,24 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 		return "Armed automatic failover write lease on standby and primary", nil
 	}
 
-	// Disarm primary first (if online), then standby.
+	// Disarm primary first (if online and not revoked/compromised), then standby.
 	gen := max(was.GetFailoverGeneration(), next.GetFailoverGeneration())
 	disarmSpec := proto.CloneOf(was)
 	disarmSpec.FailoverGeneration = gen
+	if h.primaryServerRevoked(ctx, was.GetPrimaryServer()) {
+		if h.replicaOnline(was.GetServer()) {
+			if err := h.failoverLeaseCall(ctx, was.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
+				return "", fmt.Errorf("disarm standby failover lease: %w", err)
+			}
+		} else {
+			if err := h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was.GetServer(), scope, disarmSpec); err != nil {
+				return "", err
+			}
+			h.wakeReplicaJobs()
+		}
+		h.wakeFailoverMesh()
+		return "Turned off automatic failover and removed standby write leases", nil
+	}
 	if h.replicaOnline(was.GetPrimaryServer()) {
 		if err := h.failoverLeaseCall(ctx, was.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, disarmSpec, "", gen, nil, ""); err != nil {
 			return "", fmt.Errorf("disarm primary failover lease: %w", err)
@@ -1101,6 +1119,25 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 	h.wakeReplicaJobs()
 	h.wakeFailoverMesh()
 	return "Queued primary lease removal for when the primary reconnects; standby keeps renewing the primary's write lease until then", nil
+}
+
+func (h *Handler) primaryServerRevoked(ctx context.Context, serverID string) bool {
+	if h.db == nil || serverID == "" {
+		return false
+	}
+	var revoked bool
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		srv, err := tx.GetServer(ctx, serverID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && srv.RevokedAt != nil) {
+			revoked = true
+			return nil
+		}
+		if _, err := tx.GetSetting(ctx, store.SettingCompromised(serverID)); err == nil {
+			revoked = true
+		}
+		return nil
+	})
+	return revoked
 }
 
 func (h *Handler) meshServerIPs(ctx context.Context, primaryID, standbyID string) (string, string) {
@@ -1332,9 +1369,9 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			out.BlockingServerId = blockingID
 			if blockingID != "" {
 				out.BlockingServerName = h.replicaServerName(ctx, blockingID)
-				out.Reason = out.BlockingServerName + " holds a newer failover generation or local fence than this control server."
+				out.Reason = out.BlockingServerName + " already moved ahead of this backup, so automatic failover is suspended."
 			} else {
-				out.Reason = "An agent holds a newer failover generation or local fence than this control server."
+				out.Reason = "A database server already moved ahead of this backup, so automatic failover is suspended."
 			}
 			return out
 		}
@@ -1376,9 +1413,9 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		out.BlockingServerId = blockingID
 		if blockingID != "" {
 			out.BlockingServerName = h.replicaServerName(ctx, blockingID)
-			out.Reason = fmt.Sprintf("Failover is suspended because %s reports a newer generation or local fence than this control server.", out.BlockingServerName)
+			out.Reason = out.BlockingServerName + " already moved ahead of this backup, so automatic failover is suspended."
 		} else {
-			out.Reason = "Failover is suspended because an agent reports a newer generation or local fence than this control server."
+			out.Reason = "A database server already moved ahead of this backup, so automatic failover is suspended."
 		}
 		return out
 	}

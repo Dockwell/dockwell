@@ -412,31 +412,48 @@ func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *
 		if err != nil {
 			return "", fmt.Errorf("veto standby failover lease before promotion: %w", err)
 		}
-		// M12: when promoting an armed database with an unreachable primary, wait
-		// until the 35 s monotonic lease barrier has elapsed on both C and R
-		// before making the standby writable so an isolated-from-C primary cannot
-		// overlap writes with the newly promoted standby.
+		// M12 / C7: when promoting an armed database with an unreachable primary,
+		// wait until the 35 s monotonic lease barrier has elapsed on both C and R,
+		// and whenever we waited, re-veto on both C and R and re-verify their grant
+		// ages before making the standby writable so no race can slip a renewal in.
 		if p.GetPrimaryAway() {
-			var wait time.Duration
-			if cLastGrantGen == was.GetFailoverGeneration() && !cLastGrantAt.IsZero() && h.failover != nil {
-				if rem := failoverBarrierDuration - h.failover.nowMono().Sub(cLastGrantAt); rem > wait {
-					wait = rem
-				}
-			}
-			if vetoRes != nil && (vetoRes.GetVetoedGeneration() > 0 || vetoRes.GetAgentUptimeMs() > 0 || vetoRes.GetLastGrantAgeMs() != 0) {
-				if ageMs := vetoRes.GetLastGrantAgeMs(); ageMs >= 0 {
-					if rem := failoverBarrierDuration - time.Duration(ageMs)*time.Millisecond; rem > wait {
-						wait = rem
+			barrierRemaining := func(cGrantAt time.Time, cGrantGen uint64, vr *agentv1.PostgresReplicaResult) time.Duration {
+				var rem time.Duration
+				if cGrantGen == was.GetFailoverGeneration() && !cGrantAt.IsZero() && h.failover != nil {
+					if r := failoverBarrierDuration - h.failover.nowMono().Sub(cGrantAt); r > rem {
+						rem = r
 					}
 				}
-				if uptimeMs := vetoRes.GetAgentUptimeMs(); uptimeMs >= 0 {
-					if rem := failoverBarrierDuration - time.Duration(uptimeMs)*time.Millisecond; rem > wait {
-						wait = rem
+				if vr != nil && (vr.GetVetoedGeneration() > 0 || vr.GetAgentUptimeMs() > 0 || vr.GetLastGrantAgeMs() != 0) {
+					if ageMs := vr.GetLastGrantAgeMs(); ageMs >= 0 {
+						if r := failoverBarrierDuration - time.Duration(ageMs)*time.Millisecond; r > rem {
+							rem = r
+						}
+					}
+					if uptimeMs := vr.GetAgentUptimeMs(); uptimeMs >= 0 {
+						if r := failoverBarrierDuration - time.Duration(uptimeMs)*time.Millisecond; r > rem {
+							rem = r
+						}
 					}
 				}
+				return rem
 			}
-			if err := h.waitFailoverBarrier(ctx, wait); err != nil {
-				return "", fmt.Errorf("wait for failover lease barrier before promotion: %w", err)
+			for attempt := range 3 {
+				wait := barrierRemaining(cLastGrantAt, cLastGrantGen, vetoRes)
+				if wait <= 0 {
+					break
+				}
+				if attempt == 2 {
+					return "", errors.New("primary renewed its failover write lease while waiting for the 35 s lease barrier; retry promotion once the primary stops renewing")
+				}
+				if err := h.waitFailoverBarrier(ctx, wait); err != nil {
+					return "", fmt.Errorf("wait for failover lease barrier before promotion: %w", err)
+				}
+				cLastGrantAt, cLastGrantGen = h.vetoLocalFailoverLease(p.GetDatabaseId(), gen)
+				vetoRes, err = h.failoverLeaseCallResult(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, was, "", gen, nil, "", false)
+				if err != nil {
+					return "", fmt.Errorf("re-veto standby failover lease after barrier wait: %w", err)
+				}
 			}
 		}
 		if h.db != nil {

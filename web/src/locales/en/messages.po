@@ -19094,6 +19094,9 @@ msgstr "The newest {kept}"
 msgid "{dumpOf}'s own dump, while it runs"
 msgstr "{dumpOf}'s own dump, while it runs"
 
+msgid "A database server already moved ahead of this backup, so automatic failover is suspended."
+msgstr "A database server already moved ahead of this backup, so automatic failover is suspended."
+
 msgid "Add a streaming standby on a separate server first."
 msgstr "Add a streaming standby on a separate server first."
 
@@ -19138,12 +19141,6 @@ msgstr "Failed over"
 
 msgid "Failed over to {toName}. Rebuild a standby to arm failover again."
 msgstr "Failed over to {toName}. Rebuild a standby to arm failover again."
-
-msgid "Failover is suspended because an agent reports a newer generation or local fence than this control server."
-msgstr "Failover is suspended because an agent reports a newer generation or local fence than this control server."
-
-msgid "Failover is suspended because {blockingName} reports a newer generation or local fence than this control server."
-msgstr "Failover is suspended because {blockingName} reports a newer generation or local fence than this control server."
 
 msgid "Failover timing and lag limits"
 msgstr "Failover timing and lag limits"
@@ -19224,6 +19221,9 @@ msgstr "Writes stay fast, and failover can lose up to {0} s of recent committed 
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
 msgstr "{0} to {standbyName}"
+
+msgid "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
+msgstr "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
 
 msgid "{blockingName}'s agent needs an update to hold failover write leases."
 msgstr "{blockingName}'s agent needs an update to hold failover write leases."
