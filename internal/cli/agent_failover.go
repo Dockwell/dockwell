@@ -59,9 +59,9 @@ func newAgentDisarmFailoverCmd(stdio IO, g *globalFlags) *cobra.Command {
 				case "disarmed_standby":
 					fmt.Fprintf(out, "Released standby automatic-failover lease for %s (generation and veto records kept).\n", res.Service)
 				case "released_fenced_primary":
-					fmt.Fprintf(out, "Released local failover lease guard for already-stopped primary %s (kept stopped with its data volume intact; promote its replica or turn failover off when the control server is back).\n", res.Service)
+					fmt.Fprintf(out, "Released local failover lease guard for already-stopped primary %s (kept stopped with its data volume intact; if the control server can reach its replica, automatic failover promotes the replica within a minute or two, otherwise promote the replica or turn failover off when the control server is back).\n", res.Service)
 				case "stopped_and_released_primary":
-					fmt.Fprintf(out, "Stopped primary %s and released its local failover lease guard (data volume kept, restart policy set to no; promote its replica or turn failover off when the control server is back).\n", res.Service)
+					fmt.Fprintf(out, "Stopped primary %s and released its local failover lease guard (data volume kept, restart policy set to no; if the control server can reach its replica, automatic failover promotes the replica within a minute or two, otherwise promote the replica or turn failover off when the control server is back).\n", res.Service)
 				}
 			}
 			return nil

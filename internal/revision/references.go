@@ -223,10 +223,6 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 				}
 				t, ok := byRef[target]
 				switch {
-				case !ok && touched && ti.spec == nil && ti.removal != nil && r.ref.Kind == pgreplica.Kind:
-					// Removing a primary's server disarms automatic failover while leaving
-					// the standby replica, its container and its data volume untouched (ADR 0137 C4).
-					continue
 				case !ok && touched && ti.spec == nil && changed:
 					return fault.New(ErrInvalid, "this change deletes %s %s, but %s %s %ss it. Keep %s, or change %s so it doesn't %s it",
 						use.Kind, use.Name, r.ref.Kind, r.ref.Name, use.Verb, use.Name, r.ref.Name, use.Verb)
@@ -264,9 +260,10 @@ func (e *Engine) checkReferences(ctx context.Context, tx *store.Tx, items []item
 					if replica.GetPromoted() {
 						server = replica.GetServer()
 					}
-					// Removing a primary's server disarms automatic failover while
-					// leaving the standby replica and its volume untouched (ADR 0137 C4).
-					if touched && ti.removal != nil && ti.removal.Server == server && !replica.GetPromoted() {
+					// Only the armed failover standby explicitly disarmed by RemoveServer
+					// stays behind while its primary server leaves; every non-failover
+					// replica keeps main's refusal behavior (ADR 0137 C4 / D1).
+					if !replica.GetPromoted() && isRemovalFailoverDisarm(inChange[r.ref], server) {
 						continue
 					}
 					servers = []string{server}
@@ -570,4 +567,19 @@ func onlyHolds(it *item) (*resourcev1.Route, bool) {
 	open := proto.CloneOf(now)
 	open.Held = false
 	return now, proto.Equal(open, was)
+}
+
+// isRemovalFailoverDisarm reports whether it is the explicit armed-failover
+// standby disarm edit added by RemoveServer for the primary server leaving.
+// Non-failover replicas are never edited by RemoveServer, so they return false
+// and keep main's refusal behavior (ADR 0137 C4 / D1).
+func isRemovalFailoverDisarm(it *item, server string) bool {
+	if it == nil || it.removal == nil || it.removal.Server != server {
+		return false
+	}
+	was, okWas := it.current.(*resourcev1.PostgresReplica)
+	next, okNext := it.spec.(*resourcev1.PostgresReplica)
+	return okWas && okNext && !was.GetPromoted() && !next.GetPromoted() &&
+		was.GetAutomaticFailover() && !next.GetAutomaticFailover() &&
+		was.GetPrimaryServer() == server
 }

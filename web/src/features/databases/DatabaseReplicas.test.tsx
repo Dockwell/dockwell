@@ -368,4 +368,34 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(screen.getAllByRole("button", { name: "Promote replica" }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("link", { name: "Open db-2" })).toBeVisible();
   });
+
+  it("explains local primary disarm and keeps Promote replica available", async () => {
+    renderReplicas({
+      replicas: [
+        create(DatabaseReplicaSchema, {
+          placementId: "dbr_1",
+          serverId: "srv_2",
+          serverName: "db-2",
+          primaryServerId: "srv_1",
+          state: "catching_up",
+          canPromote: true,
+        }),
+      ],
+      failover: create(DatabaseFailoverStatusSchema, {
+        enabled: true,
+        state: "paused",
+        reasonCode: "failover_primary_locally_fenced",
+        primaryServerId: "srv_1",
+        primaryServerName: "db-1",
+        standbyServerId: "srv_2",
+        standbyServerName: "db-2",
+        blockingServerId: "srv_1",
+        blockingServerName: "db-1",
+      }),
+    });
+    expect(
+      await screen.findByText("db-1 was stopped and locally disarmed, so automatic failover is paused."),
+    ).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Promote replica" }).length).toBeGreaterThanOrEqual(1);
+  });
 });

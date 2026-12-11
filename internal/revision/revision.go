@@ -449,6 +449,10 @@ type Edit struct {
 	// what it left there stays as it is, and the control plane lets go of it
 	// (ADR 0090).
 	Forget bool
+	// keepUnplaced keeps a resource in desired state with empty placement when
+	// removing an armed failover primary's server in leave/stop/compromised mode,
+	// so the database stays on the panel and its standby can be promoted (ADR 0137 D1).
+	keepUnplaced bool
 	// Unit acts on one of its server's system services, for a server's host: a step
 	// that makes no revision (ADR 0082). Its Change is filled in as it's proposed.
 	Unit *resource.UnitAsked
@@ -833,6 +837,10 @@ type ResourcePlan struct {
 	// Forget says the change takes no step for it on the server it removes: what
 	// it left there stays (ADR 0090).
 	Forget bool `json:",omitempty"`
+	// KeepUnplaced keeps the resource in desired state with no placed servers,
+	// used when removing an armed failover primary's server so the database stays
+	// on the panel for standby promotion (ADR 0137 D1).
+	KeepUnplaced bool `json:",omitempty"`
 	// Unit says what the change does to one of its server's system services, for
 	// a server's host, which makes no revision (ADR 0082). Undoing it plans the
 	// action that puts back how the unit stood.
@@ -1190,10 +1198,12 @@ type item struct {
 	reboot string
 	// upgrade is the upgrade of its agent the change asks of a server's host.
 	upgrade *resource.AgentUpgradeAsked
-	// removal is the server the change takes out of the fleet, and forget says
-	// the item takes no step there (ADR 0090).
-	removal *Removal
-	forget  bool
+	// removal is the server the change takes out of the fleet, forget says
+	// the item takes no step there (ADR 0090), and keepUnplaced keeps its spec
+	// in desired state with no placed servers (ADR 0137 D1).
+	removal      *Removal
+	forget       bool
+	keepUnplaced bool
 	// unit is the action the change asks of one of a server's system services.
 	unit *resource.UnitAsked
 	// panel is stopping or starting the panel an import came from, on a server's
@@ -1304,6 +1314,9 @@ func (it item) targets() []string {
 	}
 	if was := it.replicaRemoval(); was != nil {
 		if slices.Contains(it.gone, was.GetPrimaryServer()) {
+			if was.GetServer() != "" && !slices.Contains(it.gone, was.GetServer()) {
+				return []string{was.GetServer()}
+			}
 			return nil
 		}
 		return []string{was.GetPrimaryServer()}
@@ -1566,6 +1579,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		}
 		items[i].removal = p.Removes
 		items[i].forget = slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Forget && ed.Ref == items[i].ref })
+		items[i].keepUnplaced = slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.keepUnplaced && ed.Ref == items[i].ref })
 		if j := slices.IndexFunc(p.Edits, func(ed Edit) bool { return ed.Unit != nil && ed.Ref == items[i].ref }); j >= 0 {
 			items[i].unit = &resource.UnitAsked{Change: changeID, Name: p.Edits[j].Unit.Name, Action: p.Edits[j].Unit.Action}
 		}
@@ -2565,6 +2579,7 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 					return err
 				}
 			}
+			it.keepUnplaced = ed.keepUnplaced
 			want, err := e.schedule(ctx, tx, &it, ed)
 			if err != nil {
 				return err
@@ -2725,7 +2740,11 @@ func (e *Engine) load(ctx context.Context, tx *store.Tx, ref resource.Ref) (item
 // there.
 func markGone(ctx context.Context, tx *store.Tx, it *item) error {
 	it.gone = nil
-	for _, s := range it.targets() {
+	candidates := it.targets()
+	if was := it.replicaRemoval(); was != nil && was.GetServer() != "" && !slices.Contains(candidates, was.GetServer()) {
+		candidates = append(candidates, was.GetServer())
+	}
+	for _, s := range candidates {
 		gone, err := serverGone(ctx, tx, s)
 		if err != nil {
 			return err
@@ -2786,7 +2805,7 @@ func (e *Engine) place(ctx context.Context, tx *store.Tx, it item, want []string
 // placeOn is where place puts the item, before its architectures are checked.
 func (e *Engine) placeOn(ctx context.Context, tx *store.Tx, it item, want []string) ([]string, error) {
 	switch {
-	case it.spec == nil || !it.runs:
+	case it.spec == nil || !it.runs || it.keepUnplaced:
 		return nil, nil
 	case it.level == resource.LevelServer:
 		return []string{it.ref.Scope}, nil
@@ -3678,6 +3697,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			if items[i].forget {
 				fmt.Fprintf(fp, "forget %s\n", ref(items[i].ref))
 			}
+			if items[i].keepUnplaced {
+				fmt.Fprintf(fp, "keep_unplaced %s\n", ref(items[i].ref))
+			}
 		}
 	}
 	for i := range items {
@@ -4274,6 +4296,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			}
 		}
 		rp.Forget = items[i].forget
+		rp.KeepUnplaced = items[i].keepUnplaced
 		if next, ok := items[i].spec.(*resourcev1.PostgresReplica); ok && next.GetPromoted() {
 			was, _ := items[i].current.(*resourcev1.PostgresReplica)
 			rp.PromotesPostgres = !was.GetPromoted()
@@ -7368,7 +7391,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			it.unit = unitIn(planned, ref)
 			it.moveFrom = moveFromIn(planned, ref)
 			it.deleteShared = deletesSharedIn(planned, ref)
-			it.removal, it.forget = removalIn(planned), forgetIn(planned, ref)
+			it.removal, it.forget, it.keepUnplaced = removalIn(planned), forgetIn(planned, ref), keepUnplacedIn(planned, ref)
 			it.panel = panelIn(planned, ref)
 			it.toolbox = toolboxIn(planned, ref)
 			it.dockerMaintenance = dockerMaintenanceIn(planned, ref)
@@ -7674,7 +7697,7 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.unit = unitIn(asked, ref)
 		it.moveFrom = moveFromIn(asked, ref)
 		it.deleteShared = deletesSharedIn(asked, ref)
-		it.removal, it.forget = removalIn(asked), forgetIn(asked, ref)
+		it.removal, it.forget, it.keepUnplaced = removalIn(asked), forgetIn(asked, ref), keepUnplacedIn(asked, ref)
 		it.panel = panelIn(asked, ref)
 		it.toolbox = toolboxIn(asked, ref)
 		it.dockerMaintenance = dockerMaintenanceIn(asked, ref)

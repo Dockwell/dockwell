@@ -749,4 +749,75 @@ func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
 	if badFlagErr == nil || !strings.Contains(string(badFlagOut), "--disarm-failover goes with --uninstall or --downgrade") {
 		t.Fatalf("expected --disarm-failover alone to fail, err=%v out:\n%s", badFlagErr, badFlagOut)
 	}
+
+	// D5: --downgrade --disarm-failover defers stopping/disarming until AFTER
+	// verify succeeds (going_back alone must NOT stop dockwell or disarm).
+	armedDowngrade := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(armedDowngrade, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	untouchedLog := filepath.Join(t.TempDir(), "untouched.log")
+	untouchedBin := filepath.Join(t.TempDir(), "dockwell")
+	if err := os.WriteFile(untouchedBin, []byte("#!/bin/sh\nprintf 'DISARMED\\n' >> "+untouchedLog+"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deferCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		BIN=$2; DATA=$3; installed_version=0.9.0; version=0.8.0; downgrade=1; disarm_failover=1; latest=; releases=https://example.com; booted=1; init=systemd
+		has_control_plane() { return 1; }
+		systemctl() { printf 'UNEXPECTED_SYSTEMCTL %s\n' "$*"; exit 99; }
+		going_back
+		printf 'PENDING=%s\n' "$pending_downgrade_disarm"
+	`, "sh", steps, untouchedBin, armedDowngrade)
+	deferOut, deferErr := deferCmd.CombinedOutput()
+	if deferErr != nil || !strings.Contains(string(deferOut), "PENDING=1") {
+		t.Fatalf("going_back with --downgrade --disarm-failover should defer disarm until after verify: err=%v out:\n%s", deferErr, deferOut)
+	}
+	if _, err := os.Stat(untouchedLog); !os.IsNotExist(err) {
+		t.Fatalf("going_back disarmed primary before download/verify: stat err=%v", err)
+	}
+
+	// D2 / D5: OpenRC service is stopped before calling agent disarm-failover.
+	openrcData := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(openrcData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openrcLog := filepath.Join(t.TempDir(), "openrc.log")
+	openrcBinDir := t.TempDir()
+	openrcBin := filepath.Join(openrcBinDir, "dockwell")
+	if err := os.WriteFile(openrcBin, []byte("#!/bin/sh\nprintf 'BIN %s\\n' \"$*\" >> "+openrcLog+"\nrm -f \""+filepath.Join(openrcData, "agent", "db-leases", "armed-primaries")+"\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(openrcBinDir, "rc-service"), []byte("#!/bin/sh\nprintf 'RC %s\\n' \"$*\" >> "+openrcLog+"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	openrcCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		PATH="$4:$PATH"; export PATH
+		BIN=$2; DATA=$3; UNIT=/nonexistent; INITD=/nonexistent; disarm_failover=1; booted=1; init=openrc
+		uninstall
+	`, "sh", steps, openrcBin, openrcData, openrcBinDir)
+	openrcOut, openrcErr := openrcCmd.CombinedOutput()
+	if openrcErr != nil {
+		t.Fatalf("openrc uninstall --disarm-failover failed: err=%v out:\n%s", openrcErr, openrcOut)
+	}
+	openrcLogged, err := os.ReadFile(openrcLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openrcText := string(openrcLogged)
+	if !strings.Contains(openrcText, "RC dockwell stop") ||
+		strings.Index(openrcText, "RC dockwell stop") > strings.Index(openrcText, "BIN agent disarm-failover") {
+		t.Fatalf("expected rc-service dockwell stop before disarm-failover, got:\n%s", openrcText)
+	}
+	// D5: uninstall final line after --disarm-failover must NOT claim "Your workloads keep running."
+	gotUninstall := string(openrcOut)
+	if strings.Contains(gotUninstall, "Your workloads keep running.") {
+		t.Fatalf("uninstall --disarm-failover still claimed all workloads keep running:\n%s", gotUninstall)
+	}
+	for _, want := range []string{"orders-db stays stopped on this server", "promotes the replica within a minute or two"} {
+		if !strings.Contains(gotUninstall, want) {
+			t.Fatalf("uninstall --disarm-failover output missing %q:\n%s", want, gotUninstall)
+		}
+	}
 }

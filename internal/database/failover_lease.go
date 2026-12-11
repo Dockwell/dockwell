@@ -43,7 +43,14 @@ const (
 	failoverStatusTimeout       = 3 * time.Second
 	failoverLeaseSealPurpose    = "database failover lease state"
 	failoverArmedPrimariesFile  = "armed-primaries"
+	failoverLocalDisarmDir      = "local-disarmed"
 )
+
+type localDisarmMarker struct {
+	DatabaseID    string `json:"database_id"`
+	Generation    uint64 `json:"generation"`
+	LocallyFenced bool   `json:"locally_fenced"`
+}
 
 // ErrFailoverLeaseRequired is returned by Docker start guards when an armed
 // primary database container cannot start without an active write lease.
@@ -250,6 +257,10 @@ func (m *FailoverLeaseManager) rearmSelfFenceTimerLocked(dbID string) {
 func (m *FailoverLeaseManager) fireSelfFenceTimer(dbID string, gen uint64) {
 	now := m.now()
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(dbID) {
+		m.mu.Unlock()
+		return
+	}
 	rec := m.records[dbID]
 	rt := m.state[dbID]
 	if rec == nil || rt == nil || !rec.Armed || rec.Role != "primary" || rec.Generation != gen || rec.LeaseExpired || rec.LocallyFenced || rt.selfFencing {
@@ -373,6 +384,105 @@ func (m *FailoverLeaseManager) recordPath(dbID string) string {
 	return filepath.Join(m.Dir, "db-"+hex.EncodeToString(sum[:16])+".sealed")
 }
 
+func (m *FailoverLeaseManager) localDisarmPath(dbID string) string {
+	sum := sha256.Sum256([]byte(dbID))
+	return filepath.Join(m.Dir, failoverLocalDisarmDir, "db-"+hex.EncodeToString(sum[:16])+".json")
+}
+
+func (m *FailoverLeaseManager) writeLocalDisarmMarker(dbID string, gen uint64, locallyFenced bool) error {
+	if m.Dir == "" || dbID == "" {
+		return nil
+	}
+	data, err := json.Marshal(localDisarmMarker{
+		DatabaseID:    dbID,
+		Generation:    gen,
+		LocallyFenced: locallyFenced,
+	})
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(m.Dir, failoverLocalDisarmDir)
+	return writeFileSynced(dir, m.localDisarmPath(dbID), data)
+}
+
+func (m *FailoverLeaseManager) readLocalDisarmMarker(dbID string) (*localDisarmMarker, bool) {
+	if m.Dir == "" || dbID == "" {
+		return nil, false
+	}
+	raw, err := os.ReadFile(m.localDisarmPath(dbID))
+	if err != nil {
+		return nil, false
+	}
+	var marker localDisarmMarker
+	if err := json.Unmarshal(raw, &marker); err != nil || marker.DatabaseID != dbID {
+		return nil, false
+	}
+	return &marker, true
+}
+
+func (m *FailoverLeaseManager) hasLocalDisarmMarker(dbID string, gen uint64) bool {
+	marker, ok := m.readLocalDisarmMarker(dbID)
+	if !ok {
+		return false
+	}
+	return marker.Generation >= gen
+}
+
+func (m *FailoverLeaseManager) clearLocalDisarmMarker(dbID string) error {
+	if m.Dir == "" || dbID == "" {
+		return nil
+	}
+	dir := filepath.Join(m.Dir, failoverLocalDisarmDir)
+	if err := os.Remove(m.localDisarmPath(dbID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := syncDir(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// applyLocalDisarmMarkerLocked reconciles a running agent's in-memory record
+// against any durable local-disarm marker written by `dockwell agent
+// disarm-failover` in another process (ADR 0137 D2). It returns true when the
+// database is locally disarmed at or above its current generation.
+func (m *FailoverLeaseManager) applyLocalDisarmMarkerLocked(dbID string) bool {
+	rec := m.records[dbID]
+	if rec == nil {
+		return false
+	}
+	marker, ok := m.readLocalDisarmMarker(dbID)
+	if !ok {
+		return false
+	}
+	if marker.Generation < rec.Generation {
+		return false
+	}
+	if marker.Generation > rec.HighestGeneration {
+		rec.HighestGeneration = marker.Generation
+	}
+	if rec.Armed {
+		rec.Armed = false
+		rec.Role = ""
+		rec.LeaseKey = nil
+		rec.BootID = ""
+		rec.PersistedDeadlineNs = 0
+		if rt := m.state[dbID]; rt != nil {
+			m.stopFenceTimerLocked(rt)
+			rt.leaseDeadline = 0
+			rt.selfFencing = false
+			rt.cachedContainerRunning = false
+		}
+	}
+	if marker.LocallyFenced {
+		rec.LocallyFenced = true
+		rec.LeaseExpired = true
+		rec.SavedRestartPolicy = ""
+		rec.SavedRestartRetries = 0
+	}
+	return true
+}
+
 func (m *FailoverLeaseManager) ensureSealerLocked() (*seal.Key, error) {
 	if m.sealer != nil {
 		return m.sealer, nil
@@ -437,6 +547,7 @@ func (m *FailoverLeaseManager) Load() error {
 			continue
 		}
 		m.records[rec.DatabaseID] = &rec
+		m.applyLocalDisarmMarkerLocked(rec.DatabaseID)
 		rt := m.runtimeLocked(rec.DatabaseID)
 		// Same-boot agent restart: preserve unexpired lease deadline so traffic
 		// and Layer 1 self-fencing continue seamlessly across restarts (ADR 0137 M3).
@@ -458,6 +569,9 @@ type preparedSave struct {
 	sealed     []byte
 	armedPath  string
 	armedNames []string
+	databaseID string
+	generation uint64
+	armed      bool
 }
 
 func (m *FailoverLeaseManager) prepareSaveLocked(rec *FailoverLeaseRecord) (*preparedSave, error) {
@@ -486,6 +600,9 @@ func (m *FailoverLeaseManager) prepareSaveLocked(rec *FailoverLeaseRecord) (*pre
 		sealed:     sealed,
 		armedPath:  filepath.Join(m.Dir, failoverArmedPrimariesFile),
 		armedNames: names,
+		databaseID: rec.DatabaseID,
+		generation: rec.Generation,
+		armed:      rec.Armed,
 	}, nil
 }
 
@@ -495,6 +612,9 @@ func (m *FailoverLeaseManager) flushPreparedSave(p *preparedSave) error {
 	}
 	m.diskMu.Lock()
 	defer m.diskMu.Unlock()
+	if p.armed && m.hasLocalDisarmMarker(p.databaseID, p.generation) {
+		return nil
+	}
 	if err := writeFileSynced(p.dir, p.recordPath, p.sealed); err != nil {
 		return err
 	}
@@ -622,6 +742,7 @@ func (m *FailoverLeaseManager) HelloStates() []*agentv1.DatabaseFailoverAgentSta
 	slices.Sort(ids)
 	out := make([]*agentv1.DatabaseFailoverAgentState, 0, len(ids))
 	for _, id := range ids {
+		m.applyLocalDisarmMarkerLocked(id)
 		rec := m.records[id]
 		out = append(out, &agentv1.DatabaseFailoverAgentState{
 			DatabaseId:        rec.DatabaseID,
@@ -659,6 +780,10 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 
 	m.mu.Lock()
 	m.initLocked()
+	if marker, ok := m.readLocalDisarmMarker(p.GetDatabaseId()); ok && gen <= marker.Generation {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("generation %d was locally disarmed on this server (generation %d). Review a new failover plan", gen, marker.Generation)
+	}
 	existing := m.records[p.GetDatabaseId()]
 	if existing != nil {
 		if gen <= existing.VetoedGeneration {
@@ -798,6 +923,9 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 	}
 	prep, err := m.prepareSaveLocked(rec)
 	m.mu.Unlock()
+	if err == nil {
+		err = m.clearLocalDisarmMarker(p.GetDatabaseId())
+	}
 	if err == nil {
 		err = m.flushPreparedSave(prep)
 	}
@@ -1021,6 +1149,12 @@ func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, s
 			svcName = rec.DatabaseID
 		}
 		if rec.Role != "primary" {
+			// Write the durable local-disarm marker FIRST so any running agent
+			// immediately stops granting UDP renewals before we rewrite the
+			// sealed lease record (ADR 0137 D2).
+			if err := m.writeLocalDisarmMarker(rec.DatabaseID, max(rec.Generation, rec.HighestGeneration), false); err != nil {
+				return results, err
+			}
 			m.mu.Lock()
 			cur := m.records[rec.DatabaseID]
 			var prep *preparedSave
@@ -1055,6 +1189,13 @@ func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, s
 
 		chk := checks[rec.DatabaseID]
 		action := "released_fenced_primary"
+		// Write the durable local-disarm marker BEFORE stopping the container
+		// or unguarding the kernel so a running agent on the same host cannot
+		// commit an in-flight renewal back to disk or re-install the kernel
+		// guard (ADR 0137 D2).
+		if err := m.writeLocalDisarmMarker(rec.DatabaseID, max(rec.Generation, rec.HighestGeneration), true); err != nil {
+			return results, err
+		}
 		if !chk.alreadyStopped {
 			// Fence the live primary first: drop active nftables entry, enforce
 			// restart=no, and stop the container (preserving its volume) before
@@ -1260,7 +1401,10 @@ func (m *FailoverLeaseManager) HasArmedPrimary() bool {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, rec := range m.records {
+	for id, rec := range m.records {
+		if m.applyLocalDisarmMarkerLocked(id) {
+			continue
+		}
 		if rec.Armed && rec.Role == "primary" {
 			return true
 		}
@@ -1315,6 +1459,9 @@ func (m *FailoverLeaseManager) ReapplyKernelGuards(ctx context.Context) error {
 	m.mu.Lock()
 	var list []entry
 	for id, rec := range m.records {
+		if m.applyLocalDisarmMarkerLocked(id) {
+			continue
+		}
 		if !rec.Armed || rec.Role != "primary" || rec.ContainerAddress == "" || rec.ContainerPort == 0 {
 			continue
 		}
@@ -1343,15 +1490,16 @@ func (m *FailoverLeaseManager) CheckStart(_ context.Context, c *docker.Container
 	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, rec := range m.records {
-		if !rec.Armed || rec.Role != "primary" {
-			continue
-		}
+	for id, rec := range m.records {
+		m.applyLocalDisarmMarkerLocked(id)
 		if !containerMatchesLease(c, rec) {
 			continue
 		}
 		if rec.LocallyFenced {
 			return errPrimaryFenced
+		}
+		if !rec.Armed || rec.Role != "primary" {
+			continue
 		}
 		rt := m.state[rec.DatabaseID]
 		if rec.LeaseExpired || rt == nil || rt.leaseDeadline <= now {
@@ -1581,7 +1729,10 @@ func (m *FailoverLeaseManager) dispatchPrimaries(ctx context.Context, wg *sync.W
 	var toSelfFence []*FailoverLeaseRecord
 
 	m.mu.Lock()
-	for _, rec := range m.records {
+	for id, rec := range m.records {
+		if m.applyLocalDisarmMarkerLocked(id) {
+			continue
+		}
 		if !rec.Armed || rec.Role != "primary" || rec.LocallyFenced {
 			continue
 		}
@@ -1648,6 +1799,12 @@ func (m *FailoverLeaseManager) dispatchPrimaries(ctx context.Context, wg *sync.W
 // plane (over mTLS stream) and to the standby (over WireGuard UDP 51827).
 // It never calls Docker or performs disk I/O before sending (ADR 0137 H5).
 func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLeaseRecord) {
+	if m.hasLocalDisarmMarker(rec.DatabaseID, rec.Generation) {
+		m.mu.Lock()
+		m.applyLocalDisarmMarkerLocked(rec.DatabaseID)
+		m.mu.Unlock()
+		return
+	}
 	tReqSent := m.now()
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -1750,6 +1907,10 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	var port uint32
 	var prep *preparedSave
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(rec.DatabaseID) {
+		m.mu.Unlock()
+		return
+	}
 	cur := m.records[rec.DatabaseID]
 	if cur != nil && cur.Armed && cur.Role == "primary" && cur.Generation == rec.Generation && !cur.LocallyFenced {
 		rt := m.runtimeLocked(rec.DatabaseID)
@@ -1774,6 +1935,9 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	}
 	m.mu.Unlock()
 
+	if m.hasLocalDisarmMarker(rec.DatabaseID, rec.Generation) {
+		return
+	}
 	if m.Kernel != nil && addr != "" && port > 0 {
 		remaining := max(time.Second, newDeadline-m.now())
 		if err := m.Kernel.Refresh(ctx, addr, port, remaining); err != nil {
@@ -1938,6 +2102,10 @@ func (m *FailoverLeaseManager) executeSelfFence(ctx context.Context, rec *Failov
 	}
 	var prep *preparedSave
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(rec.DatabaseID) {
+		m.mu.Unlock()
+		return
+	}
 	if cur := m.records[rec.DatabaseID]; cur != nil && cur.Generation == rec.Generation {
 		cur.LeaseExpired = true
 		cur.PersistedDeadlineNs = 0
@@ -2209,6 +2377,10 @@ func (m *FailoverLeaseManager) handlePeerRequest(raw []byte, req leasePacket, fr
 		m.mu.Unlock()
 		return nil, false
 	}
+	if m.applyLocalDisarmMarkerLocked(matched.DatabaseID) {
+		m.mu.Unlock()
+		return nil, false
+	}
 
 	reply := leasePacket{
 		Kind:       leaseKindReply,
@@ -2428,6 +2600,10 @@ func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID st
 	}
 	now := m.now()
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(dbID) {
+		m.mu.Unlock()
+		return
+	}
 	rec := m.records[dbID]
 	rt := m.state[dbID]
 	if rec == nil || !rec.Armed || rec.Role != "primary" || rec.LeaseExpired || rec.LocallyFenced || rt == nil || rt.leaseDeadline <= now {
@@ -2505,6 +2681,10 @@ func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID st
 func (m *FailoverLeaseManager) refreshPrimaryWAL(ctx context.Context, dbID string) {
 	now := m.now()
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(dbID) {
+		m.mu.Unlock()
+		return
+	}
 	rec := m.records[dbID]
 	rt := m.state[dbID]
 	if rec == nil || rt == nil || !rec.Armed || rec.Role != "primary" || rec.LocallyFenced {

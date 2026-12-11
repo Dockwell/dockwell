@@ -1527,3 +1527,249 @@ func TestFailoverDisarmLocalSafety(t *testing.T) {
 		}
 	})
 }
+
+// TestCheck2DisarmLocalBesideRunningAgent verifies D2: when `dockwell agent
+// disarm-failover` runs in a separate process sharing the agent's lease
+// directory while the agent process keeps running and renewing via the control
+// plane or standby, the running agent honors the durable local-disarm marker,
+// never re-arms on disk, never recreates armed-primaries, never re-installs the
+// kernel guard, reports LocallyFenced=true in HelloStates, and (on a standby)
+// stops granting UDP renewals.
+func TestCheck2DisarmLocalBesideRunningAgent(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("running primary agent honors local disarm across renewals and kernel reapply", func(t *testing.T) {
+		env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		dir := t.TempDir()
+		var clockMu sync.Mutex
+		nowVal := 100 * time.Second
+		clockFn := func() time.Duration {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return nowVal
+		}
+		advance := func(d time.Duration) {
+			clockMu.Lock()
+			nowVal += d
+			clockMu.Unlock()
+		}
+		kernel := newFakeLeaseKernel()
+
+		// Live running agent manager on P.
+		agentMgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentMgr.Clock = clockFn
+		agentMgr.Kernel = kernel
+		agentMgr.RenewInterval = time.Second
+		rt.Leases = agentMgr
+
+		// Mock control-plane renewal sender that would gladly grant generation 2.
+		var renewSent atomic.Int32
+		detach := agentMgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+			lr := req.GetDatabaseLeaseRenew()
+			if lr == nil {
+				return nil
+			}
+			renewSent.Add(1)
+			go agentMgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+				DatabaseId:        lr.GetDatabaseId(),
+				Generation:        lr.GetGeneration(),
+				Nonce:             lr.GetNonce(),
+				Granted:           true,
+				CurrentGeneration: lr.GetGeneration(),
+			})
+			return nil
+		})
+		defer detach()
+
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+			PrimaryVolume: vol, Port: 5432,
+		}
+		if _, err := agentMgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 2, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Separate CLI process manager pointing at the same lease directory runs DisarmLocal.
+		cliMgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliMgr.Kernel = kernel
+		if _, err := cliMgr.DisarmLocal(ctx, "", true); err != nil {
+			t.Fatalf("CLI DisarmLocal failed: %v", err)
+		}
+
+		// Advance clock and step the running agent across renewals and a firewall reapply.
+		for range 3 {
+			advance(2 * time.Second)
+			agentMgr.stepPrimaries(ctx)
+		}
+		if err := agentMgr.ReapplyKernelGuards(ctx); err != nil {
+			t.Fatalf("ReapplyKernelGuards failed: %v", err)
+		}
+
+		if got := renewSent.Load(); got != 0 {
+			t.Fatalf("running agent sent %d renewal(s) after local disarm, want 0", got)
+		}
+		if kernel.isGuarded("10.112.1.10", 5432) {
+			t.Fatal("running agent re-installed kernel guard after local disarm")
+		}
+		if _, err := os.Stat(filepath.Join(dir, failoverArmedPrimariesFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("armed-primaries reappeared after running agent stepped: err=%v", err)
+		}
+		if c, err := client.InspectContainer(ctx, cid); err != nil || c.State.Running {
+			t.Fatalf("primary container should remain stopped: err=%v running=%v", err, c != nil && c.State.Running)
+		}
+		// Reload from disk and verify the persisted record stayed disarmed and locally fenced.
+		reloaded, err := NewFailoverLeaseManager(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, ok := reloaded.RecordSnapshot("svc_orders")
+		if !ok || snap.Armed || !snap.LocallyFenced {
+			t.Fatalf("disk record after running agent stepped = %+v (ok=%v), want armed=false locallyFenced=true", snap, ok)
+		}
+		states := agentMgr.HelloStates()
+		if len(states) != 1 || !states[0].GetLocallyFenced() || states[0].GetLeaseArmed() {
+			t.Fatalf("HelloStates after local disarm = %+v, want LocallyFenced=true LeaseArmed=false", states)
+		}
+	})
+
+	t.Run("in-flight renewal reply arriving after local disarm does not re-arm disk or kernel", func(t *testing.T) {
+		env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		dir := t.TempDir()
+		var clockMu sync.Mutex
+		nowVal := 100 * time.Second
+		clockFn := func() time.Duration {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return nowVal
+		}
+		kernel := newFakeLeaseKernel()
+		agentMgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentMgr.Clock = clockFn
+		agentMgr.Kernel = kernel
+		agentMgr.RenewInterval = time.Second
+		rt.Leases = agentMgr
+
+		reqArrived := make(chan *agentv1.DatabaseLeaseRenew, 1)
+		releaseReply := make(chan struct{})
+		detach := agentMgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+			lr := req.GetDatabaseLeaseRenew()
+			if lr == nil {
+				return nil
+			}
+			reqArrived <- lr
+			go func() {
+				<-releaseReply
+				agentMgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+					DatabaseId:        lr.GetDatabaseId(),
+					Generation:        lr.GetGeneration(),
+					Nonce:             lr.GetNonce(),
+					Granted:           true,
+					CurrentGeneration: lr.GetGeneration(),
+				})
+			}()
+			return nil
+		})
+		defer detach()
+
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+			PrimaryVolume: vol, Port: 5432,
+		}
+		if _, err := agentMgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 2, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Start renewal in background; once the renewal request is in flight, run
+		// CLI DisarmLocal, then release the granted reply.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			agentMgr.stepPrimaries(ctx)
+		}()
+		<-reqArrived
+
+		cliMgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliMgr.Kernel = kernel
+		if _, err := cliMgr.DisarmLocal(ctx, "", true); err != nil {
+			t.Fatalf("CLI DisarmLocal failed: %v", err)
+		}
+		close(releaseReply)
+		<-done
+
+		if kernel.isGuarded("10.112.1.10", 5432) {
+			t.Fatal("in-flight renewal re-installed kernel guard after local disarm")
+		}
+		if _, err := os.Stat(filepath.Join(dir, failoverArmedPrimariesFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("in-flight renewal recreated armed-primaries: err=%v", err)
+		}
+		reloaded, err := NewFailoverLeaseManager(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, ok := reloaded.RecordSnapshot("svc_orders")
+		if !ok || snap.Armed || !snap.LocallyFenced {
+			t.Fatalf("disk record after in-flight renewal = %+v (ok=%v), want armed=false locallyFenced=true", snap, ok)
+		}
+	})
+
+	t.Run("running standby agent stops granting UDP renewals after local disarm", func(t *testing.T) {
+		dir := t.TempDir()
+		key := testLeaseKey(t)
+		standbyMgr, err := NewFailoverLeaseManager(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678", Port: 5432,
+		}
+		if _, err := standbyMgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: "env_1", Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "standby", Generation: 2, LeaseKey: key, PeerMeshIp: "127.0.0.1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Separate CLI manager disarms the standby locally.
+		cliMgr, err := NewFailoverLeaseManager(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliMgr.DisarmLocal(ctx, "", false); err != nil {
+			t.Fatalf("standby DisarmLocal failed: %v", err)
+		}
+
+		// Running standby manager must NOT grant a UDP renewal for generation 2.
+		var nonce [16]byte
+		raw, err := encodeLeasePacket(leasePacket{
+			Kind:       leaseKindRequest,
+			DBHash:     hashDatabaseID("svc_orders"),
+			Generation: 2,
+			Nonce:      nonce,
+		}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkt, _ := decodeLeasePacketHeader(raw)
+		if _, granted := standbyMgr.handlePeerRequest(raw, pkt, netip.MustParseAddr("127.0.0.1")); granted {
+			t.Fatal("running standby agent granted UDP renewal after local disarm")
+		}
+	})
+}

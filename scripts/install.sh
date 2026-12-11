@@ -409,8 +409,18 @@ going_back() {
 	else
 		cost="An older agent can lack what the control plane relies on: one from before a command could name a value reads such a command with its values written in, so the control plane reads, plans and applies nothing on this server that names one until it is updated again."
 	fi
+	pending_downgrade_disarm=
 	if [ -n "$downgrade" ]; then
-		check_armed_database_failover downgrading
+		if [ -s "$DATA/agent/db-leases/armed-primaries" ]; then
+			if [ -z "${disarm_failover:-}" ]; then
+				check_armed_database_failover downgrading
+			else
+				[ -x "$BIN" ] || check_armed_database_failover downgrading
+				# Defer stopping the agent and primary until after the target
+				# release is downloaded and verified (ADR 0137 D5).
+				pending_downgrade_disarm=1
+			fi
+		fi
 		say "$going $cost"
 		return 0
 	fi
@@ -904,6 +914,9 @@ install_dockwell() {
 		[ "$family" != other ] ||
 			say "Dockwell supports Debian, Ubuntu, the RHEL family and Alpine; this system isn't one of them, so it may not work."
 		verify
+		if [ -n "${pending_downgrade_disarm:-}" ]; then
+			check_armed_database_failover downgrading
+		fi
 		mkdir -p "$(dirname "$BIN")"
 		# Copied next to the old binary and renamed over it, so a running
 		# service keeps its file until it restarts, and SELinux labels it.
@@ -1076,18 +1089,24 @@ uninstall_ssh_restore() {
 # volume) and releases its local lease guard safely via `dockwell agent disarm-failover`.
 check_armed_database_failover() {
 	action=${1:-uninstalling}
+	disarmed_failover_dbs=
 	armed_file=$DATA/agent/db-leases/armed-primaries
 	[ -s "$armed_file" ] || return 0
 	dbs=$(tr '\n' ',' <"$armed_file" | sed 's/,$//; s/,/, /g')
 	first_db=$(head -n 1 "$armed_file")
 	if [ -n "${disarm_failover:-}" ]; then
 		[ -x "$BIN" ] || fail "Dockwell's binary is needed to disarm automatic database failover safely ($dbs). Restore it or turn off automatic failover from the control server before $action."
-		if [ -n "${booted:-}" ] && [ "${init:-}" = systemd ]; then
-			systemctl stop dockwell 2>/dev/null || true
+		if [ -n "${booted:-}" ]; then
+			if [ "${init:-}" = systemd ]; then
+				systemctl stop dockwell 2>/dev/null || true
+			elif [ "${init:-}" = openrc ]; then
+				rc-service dockwell stop >/dev/null 2>&1 || true
+			fi
 		fi
-		say "Stopping failover-armed primary database(s) ($dbs) and releasing their local write leases before $action. Their data volumes stay intact; promote a replica or turn failover off when the control server is back."
+		say "Stopping failover-armed primary database(s) ($dbs) and releasing their local write leases before $action. Their data volumes stay intact. If the control server can reach a replica, it promotes the replica within a minute or two; otherwise promote the replica or turn failover off when the control server is back."
 		"$BIN" agent disarm-failover --stop-primary --data-dir "$DATA" ||
 			fail "Dockwell could not release the local failover leases for $dbs. Fix the error above or turn off automatic failover from the control server before $action."
+		disarmed_failover_dbs=$dbs
 		return 0
 	fi
 	fail "Automatic database failover is armed for primary database(s) on this server ($dbs). Stopping or $action Dockwell stops renewing their write leases, so those databases stop taking connections after 30 seconds. Turn off automatic failover in the panel or with \`dockwell databases failover $first_db --enabled=false\` while the control server is reachable. If the control server cannot be reached, run \`dockwell agent disarm-failover\` (for a standby or already-fenced primary) or \`dockwell agent disarm-failover --stop-primary\` (to stop a live primary safely while keeping its data volume), or re-run this script with --disarm-failover."
@@ -1160,7 +1179,11 @@ uninstall() {
 		[ -n "${remove_ingress:-}" ] || ingress_after_uninstall
 		return 0
 	fi
-	say "Removed Dockwell: $BIN and its service. Your workloads keep running."
+	if [ -n "${disarmed_failover_dbs:-}" ]; then
+		say "Removed Dockwell: $BIN and its service. Your other workloads keep running; $disarmed_failover_dbs stays stopped on this server (data volume kept). If the control server can reach its replica, it promotes the replica within a minute or two."
+	else
+		say "Removed Dockwell: $BIN and its service. Your workloads keep running."
+	fi
 	[ -n "${remove_ingress:-}" ] || ingress_after_uninstall
 	if [ -d "$DATA" ]; then
 		cat <<EOF

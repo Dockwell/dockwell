@@ -19194,6 +19194,9 @@ msgstr "Standby {standbyName} is unreachable, so automatic failover cannot run u
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 
+msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
+msgstr "The primary was stopped and locally disarmed, so automatic failover is paused."
+
 msgid "Turn on automatic failover"
 msgstr "Turn on automatic failover"
 
@@ -19224,6 +19227,9 @@ msgstr "{0} to {standbyName}"
 
 msgid "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
 msgstr "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
+
+msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
+msgstr "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
 
 msgid "{blockingName}'s agent needs an update to hold failover write leases."
 msgstr "{blockingName}'s agent needs an update to hold failover write leases."
@@ -19608,6 +19614,9 @@ msgstr "The primary isn't healthy"
 
 msgid "The primary isn't healthy, so streaming stopped"
 msgstr "The primary isn't healthy, so streaming stopped"
+
+msgid "The primary's server was removed"
+msgstr "The primary's server was removed"
 
 msgid "Turn off primary replication settings"
 msgstr "Turn off primary replication settings"

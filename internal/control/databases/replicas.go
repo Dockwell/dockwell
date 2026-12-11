@@ -492,9 +492,10 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 	var primary, status *agentv1.PostgresReplicaResult
 	var primaryErr error
 	asked := false
-	online := h.replicaOnline(p.GetPrimaryServer())
+	online := !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer())
+	locallyFenced := online && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer())
 	keyValue := p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY
-	if online && !keyValue {
+	if online && !locallyFenced && !keyValue {
 		var calls errgroup.Group
 		calls.Go(func() error {
 			status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
@@ -508,7 +509,7 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		asked = true
 	} else {
 		status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
-		if online {
+		if online && !locallyFenced {
 			// A key-value primary is asked whatever its standby answered, as a removal asks it: a stopped standby
 			// has no address, and its primary's health matters most then (#1049's re-check, N6). The address, where
 			// there is one, is what the primary's lag is read against.
@@ -526,7 +527,7 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		out.ReceivedLsn, out.ReplayUnix = status.GetReceivedLsn(), status.GetReplayUnix()
 		out.LagBytes, out.LagSeconds = status.LagBytes, status.LagSeconds
 		out.CanPromote = status.GetInRecovery() && status.GetAddress() != "" &&
-			(!online && p.GetPrimaryVolume() != "" || replicaIsStreaming(p, status, primary))
+			((!online || locallyFenced) && p.GetPrimaryVolume() != "" || replicaIsStreaming(p, status, primary))
 	}
 	if primary != nil {
 		if !database.ReplicaSQL(p.GetEngine()) {
@@ -616,22 +617,27 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 	if row.spec.GetPromoted() {
 		return nil, replicaProblem("replica_promoted", "This replica became the primary. Remove the retired volume from Volumes when you no longer need its data")
 	}
-	if !h.replicaOnline(row.spec.GetPrimaryServer()) {
-		return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot clean up replication there. Reconnect the primary and review the plan again")
-	}
-	// A primary whose database doesn't answer may have left the replica the only good copy, and removing the
-	// replica deletes its volume, so it waits for a healthy primary (#1049's review, H1).
-	if _, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil {
-		return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
-			" isn't answering, so this replica may hold the only good copy, and removing it deletes its volume. Promote the replica, or bring the primary back and review the plan again")
+	primaryRevoked := h.primaryServerRevoked(ctx, row.spec.GetPrimaryServer())
+	if !primaryRevoked {
+		if !h.replicaOnline(row.spec.GetPrimaryServer()) {
+			return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot clean up replication there. Reconnect the primary and review the plan again")
+		}
+		// A primary whose database doesn't answer may have left the replica the only good copy, and removing the
+		// replica deletes its volume, so it waits for a healthy primary (#1049's review, H1).
+		if _, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil {
+			return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
+				" isn't answering, so this replica may hold the only good copy, and removing it deletes its volume. Promote the replica, or bring the primary back and review the plan again")
+		}
 	}
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: p.ref.Scope, Name: row.row.Name}
 	message := "Stop the standby and delete its volume when its agent is available"
-	switch {
-	case row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
-		message = "Drop the WAL slot and replication login from the primary first. " + message
-	case database.ReplicaSQL(row.spec.GetEngine()):
-		message = "Drop the replication login from the primary first. " + message
+	if !primaryRevoked {
+		switch {
+		case row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+			message = "Drop the WAL slot and replication login from the primary first. " + message
+		case database.ReplicaSQL(row.spec.GetEngine()):
+			message = "Drop the replication login from the primary first. " + message
+		}
 	}
 	notes := []revision.Note{{Reason: "database_replica_remove", Ref: ref, Message: message}}
 	if !slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() && r.row.ID != row.row.ID }) {
@@ -645,7 +651,7 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
-	if p.spec.GetDatabaseFailover().GetEnabled() && row.spec.GetAutomaticFailover() {
+	if p.spec.GetDatabaseFailover().GetEnabled() && row.spec.GetAutomaticFailover() && len(p.servers) > 0 {
 		nextSvc := proto.CloneOf(p.spec)
 		nextSvc.Revisions = nil
 		nextPolicy := proto.CloneOf(p.spec.GetDatabaseFailover())
@@ -762,17 +768,22 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 				return "", err
 			}
 		}
-		if err := h.dropReplicaSlot(ctx, scope, was); err != nil {
-			if !errors.Is(err, resource.ErrNotConnected) && !errors.Is(err, resource.ErrLost) {
-				return "", err
+		if !h.primaryServerRevoked(ctx, was.GetPrimaryServer()) {
+			if err := h.dropReplicaSlot(ctx, scope, was); err != nil {
+				if !errors.Is(err, resource.ErrNotConnected) && !errors.Is(err, resource.ErrLost) {
+					return "", err
+				}
+				if err := h.queueSlotCleanup(ctx, scope, was); err != nil {
+					return "", err
+				}
+				return "Dockwell will clean up replication when the primary reconnects, then remove the standby", nil
 			}
-			if err := h.queueSlotCleanup(ctx, scope, was); err != nil {
-				return "", err
-			}
-			return "Dockwell will clean up replication when the primary reconnects, then remove the standby", nil
 		}
 		pending, err := h.cleanReplicaVolume(ctx, scope, was)
 		if pending {
+			if h.primaryServerRevoked(ctx, was.GetPrimaryServer()) {
+				return "Dockwell will remove the standby volume when its server returns", err
+			}
 			return "Cleaned up replication on the primary. Dockwell will remove the standby volume when its server returns", err
 		}
 		return "Removed the standby volume and its replication settings", err

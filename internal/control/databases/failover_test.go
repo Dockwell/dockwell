@@ -4,6 +4,7 @@ package databases
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -15,8 +16,19 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/variable"
+	"github.com/dockwell/dockwell/internal/resource/volume"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
 	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 func setupFailoverFixture(t *testing.T, relayThroughControl bool) *replicaFixture {
@@ -723,5 +735,433 @@ func TestApplyFailoverLeaseDisarmsStandbyDirectlyWhenPrimaryRevoked(t *testing.T
 	}
 	if strings.Join(calls, ",") != "srv_standby:OPERATION_DISARM_LEASE" {
 		t.Fatalf("calls = %v, want only standby disarm", calls)
+	}
+}
+
+type fakeFailoverAgent struct {
+	mu    sync.Mutex
+	state map[resource.Ref]proto.Message
+}
+
+func (a *fakeFailoverAgent) Plan(_ context.Context, desired []resource.Desired) ([]resource.Step, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	steps := make([]resource.Step, 0, len(desired))
+	for i := range desired {
+		d := &desired[i]
+		cur := a.state[d.Ref]
+		switch {
+		case cur == nil && d.Spec != nil:
+			steps = append(steps, resource.Step{Ref: d.Ref, Action: resource.ActionCreate})
+		case cur != nil && d.Spec == nil:
+			steps = append(steps, resource.Step{Ref: d.Ref, Action: resource.ActionDelete})
+		case cur != nil && d.Spec != nil && !proto.Equal(cur, d.Spec):
+			steps = append(steps, resource.Step{Ref: d.Ref, Action: resource.ActionUpdate})
+		}
+	}
+	return steps, nil
+}
+
+func (a *fakeFailoverAgent) Apply(_ context.Context, step resource.Step, desired proto.Message) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if desired == nil || step.Action == resource.ActionDelete {
+		delete(a.state, step.Ref)
+		return nil
+	}
+	a.state[step.Ref] = proto.Clone(desired)
+	return nil
+}
+
+func (a *fakeFailoverAgent) Observe(_ context.Context, refs []resource.Ref) ([]proto.Message, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]proto.Message, len(refs))
+	for i, ref := range refs {
+		if cur := a.state[ref]; cur != nil {
+			out[i] = proto.Clone(cur)
+		}
+	}
+	return out, nil
+}
+
+type fakeFailoverAgents struct {
+	mu     sync.Mutex
+	agents map[string]*fakeFailoverAgent
+	online map[string]bool
+}
+
+func (a *fakeFailoverAgents) Agent(server string) (resource.Agent, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.online[server] {
+		return nil, false
+	}
+	return a.agents[server], a.agents[server] != nil
+}
+
+type noopBackups struct{}
+
+func (noopBackups) ListBackups(context.Context, *connect.Request[v1.ListBackupsRequest]) (*connect.Response[v1.ListBackupsResponse], error) {
+	return connect.NewResponse(&v1.ListBackupsResponse{}), nil
+}
+
+// TestRemovePrimaryServerThenPromoteAndRemoveReplica verifies D1 end-to-end:
+// for every removal mode (move, leave, stop, compromised_leave, compromised_move),
+// removing an armed failover primary's server disarms failover while keeping the
+// database on the panel and leaving the standby intact so PromoteDatabaseReplica
+// (and RemoveDatabaseReplica) succeed cleanly afterwards.
+func TestRemovePrimaryServerThenPromoteAndRemoveReplica(t *testing.T) {
+	modes := []struct {
+		name      string
+		req       revision.RemoveServer
+		wantFence string
+	}{
+		{name: "move", req: revision.RemoveServer{Server: "srv_primary", Apps: revision.AppsMove, MoveTo: "srv_other"}, wantFence: "fence_removed"},
+		{name: "leave", req: revision.RemoveServer{Server: "srv_primary", Apps: revision.AppsLeave}, wantFence: "fence_removed"},
+		{name: "stop", req: revision.RemoveServer{Server: "srv_primary", Apps: revision.AppsStop}, wantFence: "fence_removed"},
+		{name: "compromised_leave", req: revision.RemoveServer{Server: "srv_primary", Apps: revision.AppsLeave, Compromised: true}, wantFence: "fence_revoked"},
+		{name: "compromised_move", req: revision.RemoveServer{Server: "srv_primary", Apps: revision.AppsMove, MoveTo: "srv_other", Compromised: true}, wantFence: "fence_revoked"},
+	}
+
+	setupReal := func(t *testing.T) (*Handler, *revision.Engine, *fakeFailoverAgents, map[string]bool, *[]string) {
+		t.Helper()
+		ctx := t.Context()
+		db, _ := storetest.Open(t, store.SQLite)
+		kinds := resource.NewRegistry(
+			scope.ProjectType{},
+			scope.EnvironmentType{},
+			&service.Driver{},
+			&volume.Driver{},
+			&database.UserDriver{},
+			&database.LogicalDriver{},
+			backuppolicy.Type{},
+			pgreplica.Type{},
+			variable.Type{},
+			variable.SecretType{},
+		)
+		keeper := secretstest.Keeper(db, kinds)
+		agents := &fakeFailoverAgents{
+			agents: map[string]*fakeFailoverAgent{
+				"srv_primary": {state: map[resource.Ref]proto.Message{}},
+				"srv_standby": {state: map[resource.Ref]proto.Message{}},
+				"srv_other":   {state: map[resource.Ref]proto.Message{}},
+			},
+			online: map[string]bool{"srv_primary": true, "srv_standby": true, "srv_other": true},
+		}
+		now := time.Unix(1770000000, 0)
+		eng := revision.New(db, kinds, agents, keeper, slog.New(slog.DiscardHandler))
+		h := New(replicaChangeAPI{}, agentapi.NewAgents(kinds, slog.New(slog.DiscardHandler)), noopBackups{}, db, keeper, slog.New(slog.DiscardHandler))
+		h.now = func() time.Time { return now }
+		h.FailoverWith(func() string { return "srv_other" }, func() {})
+		h.failover.barrierWait = func(context.Context, time.Duration) error { return nil }
+		h.ReplicasWith(eng, func(context.Context) (*v1.GetServerMeshResponse, error) {
+			return &v1.GetServerMeshResponse{
+				Servers: []*v1.ServerMesh{
+					{ServerId: "srv_other", Name: "ctrl-1", Address: "10.111.255.1/32"},
+					{ServerId: "srv_primary", Name: "db-1", Address: "10.111.255.2/32", Peers: []*v1.ServerMeshPeer{{ServerId: "srv_standby", Name: "db-2", Running: true, Path: "direct"}}},
+					{ServerId: "srv_standby", Name: "db-2", Address: "10.111.255.3/32", Peers: []*v1.ServerMeshPeer{{ServerId: "srv_primary", Name: "db-1", Running: true, Path: "direct"}}},
+				},
+			}, nil
+		})
+		up := map[string]bool{"srv_primary": true, "srv_standby": true, "srv_other": true}
+		h.replicaConnected = func(server string) bool { return up[server] }
+		var rpcLog []string
+		h.replicaRPC = func(_ context.Context, server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			rpcLog = append(rpcLog, server+":"+call.GetOperation().String())
+			if !up[server] {
+				return nil, resource.ErrNotConnected
+			}
+			switch call.GetOperation() {
+			case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
+				return &agentv1.PostgresReplicaResult{
+					Address:             "10.112.0.2",
+					Port:                5432,
+					Major:               17,
+					Image:               replicaImage,
+					PrimaryVolume:       "primary-volume",
+					Container:           "primary-container",
+					WalLimitMib:         128,
+					CurrentRetention:    proto.Int64(128),
+					ReviewsWalRetention: true,
+				}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_PREPARE:
+				return &agentv1.PostgresReplicaResult{Address: "10.112.1.2"}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+				st := "catching_up"
+				if up["srv_primary"] {
+					st = "streaming"
+				}
+				return &agentv1.PostgresReplicaResult{
+					State:       st,
+					InRecovery:  true,
+					Address:     "10.112.1.2",
+					ReceivedLsn: "0/5000000",
+					ReplayUnix:  now.Add(-5 * time.Second).Unix(),
+				}, nil
+			case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: call.GetGeneration(), LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+			default:
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+		}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.CreateOrganization(ctx, store.Organization{ID: "org_1", Name: "default", CreatedAt: now})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, s := range []struct{ id, name string }{{"srv_primary", "db-1"}, {"srv_standby", "db-2"}, {"srv_other", "ctrl-1"}} {
+				if err := tx.CreateServer(ctx, store.Server{ID: s.id, Name: s.name, CertSerial: s.id, CreatedAt: now, CertNotAfter: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		applyPlan := func(p *revision.Plan) {
+			t.Helper()
+			if err := eng.Apply(ctx, p.Change); err != nil {
+				t.Fatalf("Apply(%s) failed: %v", p.Summary, err)
+			}
+		}
+
+		// Create project + environment + managed volume + armed PostgreSQL service + user + armed standby.
+		projPlan, err := eng.Propose(ctx, revision.Proposal{
+			Summary: "Create shop", Actor: "usr_test",
+			Edits: []revision.Edit{
+				{Ref: resource.Ref{Kind: scope.ProjectKind, Scope: "org_1", Name: "shop"}, Spec: &spec.Project{DisplayName: "Shop"}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		applyPlan(projPlan)
+		var envID string
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			rows, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
+			if err != nil {
+				return err
+			}
+			envID = rows[0].ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		svcSpec := fixturePrimary()
+		svcSpec.DatabaseFailover = &spec.DatabaseFailover{
+			Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+			WaitSeconds: 45, MaxLagSeconds: 30,
+		}
+		dbPlan, err := eng.Propose(ctx, revision.Proposal{
+			Summary: "Deploy armed db", Actor: "usr_test",
+			Edits: []revision.Edit{
+				{Ref: resource.Ref{Kind: "volume", Scope: envID, Name: "data"}, Spec: &spec.Volume{Driver: "local"}, Servers: []string{"srv_primary"}},
+				{Ref: resource.Ref{Kind: "service", Scope: envID, Name: "db"}, Spec: svcSpec, Servers: []string{"srv_primary"}, SetsDatabaseFailover: true},
+				{Ref: resource.Ref{Kind: variable.SecretKind, Scope: envID, Name: "APP_PW"}, Spec: &spec.Secret{Value: "supersecretpassword123456"}},
+				{Ref: resource.Ref{Kind: database.UserKind, Scope: envID, Name: "app"}, Spec: &spec.DatabaseUser{Service: "db", Password: "APP_PW"}, Servers: []string{"srv_primary"}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		applyPlan(dbPlan)
+		var dbID string
+		for _, r := range dbPlan.Resources {
+			if r.Ref.Kind == "service" && r.Ref.Name == "db" {
+				dbID = r.ID
+			}
+		}
+
+		repSpec := fixtureReplica()
+		repSpec.DatabaseId = dbID
+		repSpec.AutomaticFailover = true
+		repSpec.FailoverGeneration = 2
+		repSpec.FailoverLeaseKey = make([]byte, 32)
+		repPlan, err := eng.Propose(ctx, revision.Proposal{
+			Summary: "Add armed standby", Actor: "usr_test",
+			Edits: []revision.Edit{
+				{Ref: resource.Ref{Kind: pgreplica.Kind, Scope: envID, Name: "dbr_1"}, Spec: repSpec, Servers: []string{"srv_standby"}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		applyPlan(repPlan)
+		rpcLog = nil
+		return h, eng, agents, up, &rpcLog
+	}
+
+	for _, tc := range modes {
+		t.Run("promote_after_"+tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			h, eng, agents, up, rpcLog := setupReal(t)
+			if tc.req.Compromised {
+				agents.mu.Lock()
+				agents.online["srv_primary"] = false
+				agents.mu.Unlock()
+				up["srv_primary"] = false
+			}
+
+			remPlan, err := eng.RemoveServer(ctx, tc.req, revision.By{Actor: "usr_test"})
+			if err != nil {
+				t.Fatalf("RemoveServer(%s) failed: %v", tc.name, err)
+			}
+			if err := eng.Apply(ctx, remPlan.Change); err != nil {
+				t.Fatalf("Apply RemoveServer(%s) failed: %v", tc.name, err)
+			}
+			agents.mu.Lock()
+			agents.online["srv_primary"] = false
+			agents.mu.Unlock()
+			up["srv_primary"] = false
+
+			// Database must stay visible on the panel in EVERY removal mode.
+			listRes, err := h.ListDatabases(ctx, connect.NewRequest(&v1.ListDatabasesRequest{}))
+			if err != nil {
+				t.Fatalf("ListDatabases failed: %v", err)
+			}
+			if len(listRes.Msg.GetDatabases()) != 1 {
+				t.Fatalf("%s: expected database to stay on panel, got %d databases", tc.name, len(listRes.Msg.GetDatabases()))
+			}
+			dbID := listRes.Msg.GetDatabases()[0].GetId()
+
+			repRes, err := h.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: dbID}))
+			if err != nil {
+				t.Fatalf("ListDatabaseReplicas failed: %v", err)
+			}
+			if len(repRes.Msg.GetReplicas()) != 1 || !repRes.Msg.GetReplicas()[0].GetCanPromote() {
+				t.Fatalf("%s: expected promotable standby after primary server removal, got %+v", tc.name, repRes.Msg.GetReplicas())
+			}
+			if got := repRes.Msg.GetFailover().GetReasonCode(); got != "failover_primary_removed" {
+				t.Fatalf("%s: failover reason_code = %q, want failover_primary_removed", tc.name, got)
+			}
+
+			// Promote replica must succeed and move the database onto srv_standby!
+			*rpcLog = nil
+			promRes, err := h.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{
+				Id: dbID, Server: "srv_standby",
+			}))
+			if err != nil {
+				t.Fatalf("%s: PromoteDatabaseReplica failed: %v", tc.name, err)
+			}
+			if err := eng.Apply(ctx, promRes.Msg.GetChange().GetId()); err != nil {
+				t.Fatalf("%s: Apply PromoteDatabaseReplica failed: %v", tc.name, err)
+			}
+			if !strings.Contains(strings.Join(*rpcLog, ","), "srv_standby:OPERATION_PROMOTE") {
+				t.Fatalf("%s: expected OPERATION_PROMOTE on srv_standby, got %v", tc.name, *rpcLog)
+			}
+
+			afterRep, err := h.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: dbID}))
+			if err != nil {
+				t.Fatalf("ListDatabaseReplicas after promote: %v", err)
+			}
+			if len(afterRep.Msg.GetReplicas()) != 1 || afterRep.Msg.GetReplicas()[0].GetState() != tc.wantFence {
+				t.Fatalf("%s: retired replica state after promote = %+v, want %q", tc.name, afterRep.Msg.GetReplicas(), tc.wantFence)
+			}
+		})
+	}
+
+	t.Run("remove_standby_after_primary_removal", func(t *testing.T) {
+		ctx := t.Context()
+		h, eng, agents, up, rpcLog := setupReal(t)
+		remPlan, err := eng.RemoveServer(ctx, revision.RemoveServer{Server: "srv_primary", Apps: revision.AppsLeave}, revision.By{Actor: "usr_test"})
+		if err != nil {
+			t.Fatalf("RemoveServer(leave) failed: %v", err)
+		}
+		if err := eng.Apply(ctx, remPlan.Change); err != nil {
+			t.Fatalf("Apply RemoveServer(leave) failed: %v", err)
+		}
+		agents.mu.Lock()
+		agents.online["srv_primary"] = false
+		agents.mu.Unlock()
+		up["srv_primary"] = false
+
+		listRes, err := h.ListDatabases(ctx, connect.NewRequest(&v1.ListDatabasesRequest{}))
+		if err != nil || len(listRes.Msg.GetDatabases()) != 1 {
+			t.Fatalf("ListDatabases = %+v, %v", listRes, err)
+		}
+		dbID := listRes.Msg.GetDatabases()[0].GetId()
+		*rpcLog = nil
+		delRes, err := h.RemoveDatabaseReplica(ctx, connect.NewRequest(&v1.RemoveDatabaseReplicaRequest{
+			Id: dbID, Server: "srv_standby",
+		}))
+		if err != nil {
+			t.Fatalf("RemoveDatabaseReplica after primary server removal failed: %v", err)
+		}
+		if err := eng.Apply(ctx, delRes.Msg.GetChange().GetId()); err != nil {
+			t.Fatalf("Apply RemoveDatabaseReplica failed: %v", err)
+		}
+		joined := strings.Join(*rpcLog, ",")
+		if !strings.Contains(joined, "srv_standby:OPERATION_REMOVE") {
+			t.Fatalf("expected OPERATION_REMOVE on srv_standby, got %v", *rpcLog)
+		}
+		if strings.Contains(joined, "srv_primary:") {
+			t.Fatalf("must not contact revoked primary during standby removal, got %v", *rpcLog)
+		}
+	})
+}
+
+// TestPromoteReplicaAfterPrimaryLocalDisarm verifies D2 on the control plane:
+// when P reports LocallyFenced=true after `dockwell agent disarm-failover
+// --stop-primary` and reconnects, ListDatabaseReplicas explains what happened
+// (failover_primary_locally_fenced) with CanPromote=true, and
+// PromoteDatabaseReplica succeeds without blocking on replica_not_streaming.
+func TestPromoteReplicaAfterPrimaryLocalDisarm(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	armedSvc := fixturePrimary()
+	armedSvc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+		WaitSeconds: 45, MaxLagSeconds: 30,
+	}
+	f.save(t, "service", replicaEnv, "db", "svc_database", armedSvc, "srv_primary")
+	armedRep := fixtureReplica()
+	armedRep.AutomaticFailover = true
+	armedRep.FailoverGeneration = 2
+	armedRep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", armedRep, "srv_standby")
+
+	// Primary reconnects after running `dockwell agent disarm-failover --stop-primary`.
+	f.AdoptAgentHello(ctx, "srv_primary", []*agentv1.DatabaseFailoverAgentState{{
+		DatabaseId:        "svc_database",
+		HighestGeneration: 2,
+		LocallyFenced:     true,
+		LeaseArmed:        false,
+	}})
+
+	// Standby is in recovery (disconnected because primary stopped).
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{
+				State:       "catching_up",
+				InRecovery:  true,
+				Address:     "10.112.1.2",
+				ReceivedLsn: "0/5000000",
+				ReplayUnix:  f.now().Add(-5 * time.Second).Unix(),
+			}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatalf("ListDatabaseReplicas failed: %v", err)
+	}
+	if got := listed.Msg.GetFailover().GetReasonCode(); got != "failover_primary_locally_fenced" {
+		t.Fatalf("failover reason_code = %q, want failover_primary_locally_fenced (reason=%q)", got, listed.Msg.GetFailover().GetReason())
+	}
+	if len(listed.Msg.GetReplicas()) != 1 || !listed.Msg.GetReplicas()[0].GetCanPromote() {
+		t.Fatalf("expected CanPromote=true after primary local disarm, got %+v", listed.Msg.GetReplicas())
+	}
+
+	// PromoteDatabaseReplica must succeed even though P is online and R is not streaming.
+	if _, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{
+		Id: "svc_database", Server: "srv_standby",
+	})); err != nil {
+		t.Fatalf("PromoteDatabaseReplica failed after primary local disarm: %v", err)
 	}
 }

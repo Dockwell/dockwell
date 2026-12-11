@@ -149,6 +149,18 @@ export function DatabaseReplicas({
    */
   const stopped = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
+    if (servers !== undefined && !servers.some((s) => s.id === row.primaryServerId)) {
+      return (
+        <span className="database-replica-fix">
+          <span>{t`The primary's server was removed`}</span>
+          {promote.allowed && row.canPromote ? (
+            <Button size="sm" variant="secondary" onClick={() => promotePlan(row)}>
+              <Trans>Promote replica</Trans>
+            </Button>
+          ) : null}
+        </span>
+      );
+    }
     if (primary.state && primary.state.kind !== "live") {
       const name = primary.name;
       return (

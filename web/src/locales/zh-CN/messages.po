@@ -19189,6 +19189,9 @@ msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
 
+msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
+msgstr "主库已在本地停止并解除租约，自动故障转移已暂停。"
+
 msgid "Turn on automatic failover"
 msgstr "开启自动故障转移"
 
@@ -19219,6 +19222,9 @@ msgstr "{0} 至 {standbyName}"
 
 msgid "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
 msgstr "{blockingName} 已超出此备份时的状态，因此自动故障转移已暂停。"
+
+msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
+msgstr "{blockingName} 已在本地停止并解除租约，自动故障转移已暂停。"
 
 msgid "{blockingName}'s agent needs an update to hold failover write leases."
 msgstr "{blockingName} 的代理需要更新后才能持有故障转移写租约。"
@@ -19603,6 +19609,9 @@ msgstr "主库不健康"
 
 msgid "The primary isn't healthy, so streaming stopped"
 msgstr "主库不健康，因此流式复制已停止"
+
+msgid "The primary's server was removed"
+msgstr "主库所在的服务器已被移除"
 
 msgid "Turn off primary replication settings"
 msgstr "关闭主库的复制设置"

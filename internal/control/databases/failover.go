@@ -1140,6 +1140,32 @@ func (h *Handler) primaryServerRevoked(ctx context.Context, serverID string) boo
 	return revoked
 }
 
+func (h *Handler) primaryLocallyFenced(dbID, primaryID string) bool {
+	if dbID == "" || primaryID == "" {
+		return false
+	}
+	if h.failover != nil {
+		h.failover.mu.Lock()
+		if st := h.failover.dbs[dbID]; st != nil {
+			if ag := st.agentStates[primaryID]; ag != nil && ag.GetLocallyFenced() {
+				h.failover.mu.Unlock()
+				return true
+			}
+		}
+		h.failover.mu.Unlock()
+	}
+	if h.agents != nil {
+		if sess, ok := h.agents.Session(primaryID); ok {
+			for _, ag := range sess.DatabaseFailoverStates() {
+				if ag.GetDatabaseId() == dbID && ag.GetLocallyFenced() {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (h *Handler) meshServerIPs(ctx context.Context, primaryID, standbyID string) (string, string) {
 	if h.replicaMesh == nil {
 		return "", ""
@@ -1321,6 +1347,11 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	// If currently off, evaluate prerequisites so the panel can display the exact
 	// action (Add server, Open private network, Update agent, Add standby, or Turn on).
 	if !policy.GetEnabled() {
+		if len(p.servers) == 0 || (len(activeStandbys) == 1 && h.primaryServerRevoked(ctx, activeStandbys[0].spec.GetPrimaryServer())) {
+			out.ReasonCode = "failover_primary_removed"
+			out.Reason = "The primary's server was removed. Promote the standby to restore the database, or remove the standby."
+			return out
+		}
 		if !meshEnabled {
 			out.ReasonCode = "mesh_off"
 			out.Reason = "Turn on the private network on Servers before enabling automatic failover."
@@ -1363,12 +1394,23 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			out.BlockingServerName = pair[1]
 			return out
 		}
-		if _, mismatch, blockingID := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, activeStandbys[0].spec, storedState); mismatch {
+		if maxGen, mismatch, blockingID := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, activeStandbys[0].spec, storedState); mismatch {
 			out.State = "paused"
-			out.ReasonCode = "failover_restore_mismatch"
 			out.BlockingServerId = blockingID
 			if blockingID != "" {
 				out.BlockingServerName = h.replicaServerName(ctx, blockingID)
+			}
+			genBehind := activeStandbys[0].spec.GetAutomaticFailover() &&
+				(storedState.Generation > activeStandbys[0].spec.GetFailoverGeneration() || maxGen > activeStandbys[0].spec.GetFailoverGeneration())
+			if !genBehind && h.primaryLocallyFenced(p.db.GetId(), out.PrimaryServerId) {
+				out.ReasonCode = "failover_primary_locally_fenced"
+				out.BlockingServerId = out.PrimaryServerId
+				out.BlockingServerName = out.PrimaryServerName
+				out.Reason = out.PrimaryServerName + " was stopped and locally disarmed, so automatic failover is paused. Promote the standby or turn automatic failover off."
+				return out
+			}
+			out.ReasonCode = "failover_restore_mismatch"
+			if out.BlockingServerName != "" {
 				out.Reason = out.BlockingServerName + " already moved ahead of this backup, so automatic failover is suspended."
 			} else {
 				out.Reason = "A database server already moved ahead of this backup, so automatic failover is suspended."
@@ -1407,12 +1449,23 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		return out
 	}
 
-	if _, mismatch, blockingID := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, standbyRow.spec, storedState); mismatch {
+	if maxGen, mismatch, blockingID := h.checkFailoverGenerationAgreement(p.db.GetId(), out.PrimaryServerId, out.StandbyServerId, standbyRow.spec, storedState); mismatch {
 		out.State = "paused"
-		out.ReasonCode = "failover_restore_mismatch"
 		out.BlockingServerId = blockingID
 		if blockingID != "" {
 			out.BlockingServerName = h.replicaServerName(ctx, blockingID)
+		}
+		genBehind := standbyRow.spec.GetAutomaticFailover() &&
+			(storedState.Generation > standbyRow.spec.GetFailoverGeneration() || maxGen > standbyRow.spec.GetFailoverGeneration())
+		if !genBehind && h.primaryLocallyFenced(p.db.GetId(), out.PrimaryServerId) {
+			out.ReasonCode = "failover_primary_locally_fenced"
+			out.BlockingServerId = out.PrimaryServerId
+			out.BlockingServerName = out.PrimaryServerName
+			out.Reason = out.PrimaryServerName + " was stopped and locally disarmed, so automatic failover is paused. Promote the standby or turn automatic failover off."
+			return out
+		}
+		out.ReasonCode = "failover_restore_mismatch"
+		if out.BlockingServerName != "" {
 			out.Reason = out.BlockingServerName + " already moved ahead of this backup, so automatic failover is suspended."
 		} else {
 			out.Reason = "A database server already moved ahead of this backup, so automatic failover is suspended."

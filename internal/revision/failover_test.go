@@ -233,7 +233,107 @@ func TestCheckRemovePrimaryDeletesStandby(t *testing.T) {
 				if len(after.Spec) == 0 {
 					t.Fatalf("%s: standby database.replica was deleted from store", tc.name)
 				}
+				var afterSvc store.Resource
+				if err := db.View(ctx, func(tx *store.Tx) error {
+					var gerr error
+					afterSvc, gerr = tx.GetResource(ctx, "service", env, source.Ref.Name)
+					return gerr
+				}); err != nil || len(afterSvc.Spec) == 0 {
+					t.Fatalf("%s: primary service disappeared from store after apply (must stay on panel): spec=%d err=%v", tc.name, len(afterSvc.Spec), err)
+				}
+
+				// D1: deleting the disarmed standby after its primary server left
+				// must target srv_B (not the revoked srv_A) and invoke delete on srv_B.
+				delPlan, err := e.Propose(ctx, Proposal{
+					Summary: "Remove standby",
+					Actor:   "usr_test",
+					Edits:   []Edit{{Ref: repRef, Base: after.Revision}},
+				})
+				if err != nil {
+					t.Fatalf("%s: propose delete standby after primary removal failed: %v", tc.name, err)
+				}
+				var activeStepServers []string
+				for _, sp := range delPlan.Servers {
+					if len(sp.Steps) > 0 {
+						activeStepServers = append(activeStepServers, sp.Server)
+					}
+				}
+				if !slices.Equal(activeStepServers, []string{"srv_B"}) {
+					t.Fatalf("%s: standby delete planned steps on %v, want [srv_B]", tc.name, activeStepServers)
+				}
+				apply(t, e, delPlan)
+				if !sawDelete {
+					t.Fatalf("%s: standby delete did not execute on srv_B", tc.name)
+				}
 			})
+		})
+	}
+}
+
+// TestRemovePrimaryRefusesNeverArmedReplicas verifies D1: removing a primary
+// server with a never-armed replica (PostgreSQL, MySQL, or Redis) keeps main's
+// refusal behavior across every removal mode.
+func TestRemovePrimaryRefusesNeverArmedReplicas(t *testing.T) {
+	engines := []struct {
+		name   string
+		engine spec.ReplicaEngine
+		image  string
+		major  uint32
+		port   uint32
+	}{
+		{name: "postgres", engine: spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED, image: "postgres:17.4@sha256:" + strings.Repeat("a", 64), major: 17, port: 5432},
+		{name: "mysql", engine: spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, image: "mysql:8.4@sha256:" + strings.Repeat("b", 64), major: 8, port: 3306},
+		{name: "redis", engine: spec.ReplicaEngine_REPLICA_ENGINE_REDIS, image: "redis:8.0@sha256:" + strings.Repeat("c", 64), major: 8, port: 6379},
+	}
+	modes := []struct {
+		name string
+		req  RemoveServer
+	}{
+		{name: "move", req: RemoveServer{Server: "srv_A", Apps: AppsMove, MoveTo: "srv_C"}},
+		{name: "leave", req: RemoveServer{Server: "srv_A", Apps: AppsLeave}},
+		{name: "stop", req: RemoveServer{Server: "srv_A", Apps: AppsStop}},
+		{name: "compromised_leave", req: RemoveServer{Server: "srv_A", Apps: AppsLeave, Compromised: true}},
+		{name: "compromised_move", req: RemoveServer{Server: "srv_A", Apps: AppsMove, MoveTo: "srv_C", Compromised: true}},
+	}
+	for _, eng := range engines {
+		t.Run(eng.name, func(t *testing.T) {
+			for _, tc := range modes {
+				t.Run(tc.name, func(t *testing.T) {
+					e, fl, db := setup(t, store.SQLite, "srv_A", "srv_B", "srv_C")
+					e.kinds = e.kinds.With(pgreplica.Type{})
+					e.sealer = secretstest.Keeper(db, e.kinds)
+					for _, s := range fl {
+						s.agent = asServer{Agent: s.agent, kinds: e.kinds}
+					}
+					ctx := t.Context()
+					env := production(t, db)
+
+					source := app(env, eng.image, "srv_A")
+					p1 := propose(t, e, "Primary", source)
+					apply(t, e, p1)
+
+					repRef := resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}
+					repSpec := &spec.PostgresReplica{
+						Service: source.Ref.Name, DatabaseId: p1.Resources[0].ID,
+						PrimaryServer: "srv_A", Server: "srv_B",
+						Engine: eng.engine, Image: eng.image, Major: eng.major, Port: eng.port,
+						FirstUser: "postgres", PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2",
+						Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+						AutomaticFailover: false,
+					}
+					e.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
+						return "Streaming", nil
+					}, nil)
+					apply(t, e, propose(t, e, "Standby", Edit{Ref: repRef, Spec: repSpec, Servers: []string{"srv_B"}}))
+
+					if tc.req.Compromised {
+						fl["srv_A"].online.Store(false)
+					}
+					if _, err := e.RemoveServer(ctx, tc.req, By{Actor: "usr_test"}); err == nil {
+						t.Fatalf("%s/%s: RemoveServer succeeded with a never-armed replica, want refusal matching main", eng.name, tc.name)
+					}
+				})
+			}
 		})
 	}
 }

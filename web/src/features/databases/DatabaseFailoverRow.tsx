@@ -143,6 +143,11 @@ export function DatabaseFailoverRow({
       return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s lag · ${lease}`;
     }
     if (failover.state === "paused") {
+      if (failover.reasonCode === "failover_primary_locally_fenced") {
+        return blockingName
+          ? t`${blockingName} was stopped and locally disarmed, so automatic failover is paused.`
+          : t`The primary was stopped and locally disarmed, so automatic failover is paused.`;
+      }
       if (failover.reasonCode === "failover_restore_mismatch") {
         return blockingName
           ? t`${blockingName} already moved ahead of this backup, so automatic failover is suspended.`
@@ -220,7 +225,10 @@ export function DatabaseFailoverRow({
         </div>
       );
     }
-    if (failover.reasonCode === "failover_restore_mismatch") {
+    if (
+      failover.reasonCode === "failover_restore_mismatch" ||
+      failover.reasonCode === "failover_primary_locally_fenced"
+    ) {
       return (
         <div className="database-replica-actions">
           {onPromoteStandby ? (

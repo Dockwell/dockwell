@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
@@ -117,69 +118,114 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		if err != nil {
 			return err
 		}
-		editedRefs := map[resource.Ref]bool{}
+		loaded := make([]item, 0, len(placed))
 		for i := range placed {
 			ref := resource.Ref{Kind: resource.Kind(placed[i].Kind), Scope: placed[i].Scope, Name: placed[i].Name}
 			it, err := e.load(ctx, tx, ref)
 			if err != nil {
 				return err
 			}
-			// ADR 0137 M4 / H7 / C4: removing a primary server with armed failover
-			// turns automatic failover off and disarms write leases as part of the
-			// removal plan while leaving database.replica, the standby container and
-			// its data volume untouched.
-			if svc, ok := it.current.(*resourcev1.Service); ok && svc.GetDatabaseFailover().GetEnabled() {
+			loaded = append(loaded, it)
+		}
+		// ADR 0137 M4 / H7 / C4 / D1: identify armed automatic-failover primary
+		// databases on r.Server and their armed standbys up front. Only those
+		// armed failover databases and standbys use the disarm-and-preserve path;
+		// every non-failover replica keeps main's refusal behavior untouched.
+		armedFailoverReplicas := map[resource.Ref][]item{}
+		armedFailoverVolumes := map[resource.Ref]bool{}
+		for i := range loaded {
+			it := loaded[i]
+			svc, ok := it.current.(*resourcev1.Service)
+			if !ok || !svc.GetDatabaseFailover().GetEnabled() {
+				continue
+			}
+			repRows, err := tx.ListResources(ctx, it.ref.Scope, string(pgreplica.Kind))
+			if err != nil {
+				return err
+			}
+			var armed []item
+			for _, rr := range repRows {
+				repRef := resource.Ref{Kind: pgreplica.Kind, Scope: rr.Scope, Name: rr.Name}
+				repIt, rerr := e.load(ctx, tx, repRef)
+				if rerr != nil {
+					return rerr
+				}
+				rep, ok := repIt.current.(*resourcev1.PostgresReplica)
+				if !ok || rep.GetPromoted() || !rep.GetAutomaticFailover() || rep.GetService() != it.ref.Name || rep.GetPrimaryServer() != r.Server {
+					continue
+				}
+				armed = append(armed, repIt)
+			}
+			if len(armed) == 0 {
+				continue
+			}
+			armedFailoverReplicas[it.ref] = armed
+			if found, ok := database.FromSpec(svc); ok && found.Volume != "" && !found.External {
+				armedFailoverVolumes[resource.Ref{Kind: "volume", Scope: it.ref.Scope, Name: found.Volume}] = true
+			}
+		}
+		editedRefs := map[resource.Ref]bool{}
+		for i := range loaded {
+			it := loaded[i]
+			ref := it.ref
+			if armedReps, ok := armedFailoverReplicas[ref]; ok {
+				svc := it.current.(*resourcev1.Service)
 				ed := removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised)
-				if curSvc, ok := ed.Spec.(*resourcev1.Service); ok && curSvc != nil {
-					nextSvc := proto.CloneOf(curSvc)
-					nextSvc.DatabaseFailover = proto.CloneOf(curSvc.GetDatabaseFailover())
-					nextSvc.DatabaseFailover.Enabled = false
-					ed.Spec = nextSvc
-					ed.SetsDatabaseFailover = true
+				nextSvc := proto.CloneOf(svc)
+				nextSvc.DatabaseFailover = proto.CloneOf(svc.GetDatabaseFailover())
+				nextSvc.DatabaseFailover.Enabled = false
+				ed.Spec = nextSvc
+				ed.SetsDatabaseFailover = true
+				if len(ed.Servers) == 0 {
+					// Keep the database in desired state without placement in leave, stop,
+					// and compromised modes so it stays visible on the panel and its
+					// standby can be promoted or removed afterwards (ADR 0137 D1).
+					ed.keepUnplaced = true
 				}
 				edits = append(edits, ed)
 				editedRefs[ref] = true
 				var standbyNames []string
-				if repRows, err := tx.ListResources(ctx, ref.Scope, string(pgreplica.Kind)); err == nil {
-					for _, rr := range repRows {
-						repRef := resource.Ref{Kind: pgreplica.Kind, Scope: rr.Scope, Name: rr.Name}
-						if editedRefs[repRef] {
-							continue
-						}
-						repIt, rerr := e.load(ctx, tx, repRef)
-						if rerr != nil {
-							return rerr
-						}
-						rep, ok := repIt.current.(*resourcev1.PostgresReplica)
-						if !ok || rep.GetPromoted() || !rep.GetAutomaticFailover() || rep.GetService() != ref.Name || rep.GetPrimaryServer() != r.Server {
-							continue
-						}
-						nextRep := proto.CloneOf(rep)
-						nextRep.AutomaticFailover = false
-						nextRep.FailoverLeaseKey = nil
-						edits = append(edits, Edit{
-							Ref:     repRef,
-							Spec:    nextRep,
-							Base:    repIt.base,
-							Servers: repIt.placed,
-						})
-						editedRefs[repRef] = true
-						standbyName := rep.GetServer()
-						if ss, serr := tx.GetServer(ctx, rep.GetServer()); serr == nil && ss.Name != "" {
-							standbyName = ss.Name
-						}
-						standbyNames = append(standbyNames, standbyName)
+				for j := range armedReps {
+					repIt := &armedReps[j]
+					if editedRefs[repIt.ref] {
+						continue
 					}
+					rep := repIt.current.(*resourcev1.PostgresReplica)
+					nextRep := proto.CloneOf(rep)
+					nextRep.AutomaticFailover = false
+					nextRep.FailoverLeaseKey = nil
+					edits = append(edits, Edit{
+						Ref:     repIt.ref,
+						Spec:    nextRep,
+						Base:    repIt.base,
+						Servers: repIt.placed,
+					})
+					editedRefs[repIt.ref] = true
+					standbyName := rep.GetServer()
+					if ss, serr := tx.GetServer(ctx, rep.GetServer()); serr == nil && ss.Name != "" {
+						standbyName = ss.Name
+					}
+					standbyNames = append(standbyNames, standbyName)
 				}
-				noteMsg := fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data stay untouched.", ref.Name, name)
+				noteMsg := fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data stay untouched so you can promote or remove it afterwards.", ref.Name, name)
 				if len(standbyNames) > 0 {
-					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data on %s stay untouched.", ref.Name, name, human.List(standbyNames))
+					noteMsg = fmt.Sprintf("Automatic failover for %s turns off and its write leases are removed as %s leaves. The standby replica and its data on %s stay untouched so you can promote or remove it afterwards.", ref.Name, name, human.List(standbyNames))
 				}
 				replicaNotes = append(replicaNotes, Note{
 					Reason:  "database_failover_disarmed",
 					Ref:     ref,
 					Message: noteMsg,
 				})
+				continue
+			}
+			if apps != AppsMove && keepUnplacedForArmedFailover(it, armedFailoverReplicas, armedFailoverVolumes) {
+				ed := removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised)
+				if len(ed.Servers) == 0 {
+					ed.Spec = it.current
+					ed.keepUnplaced = true
+				}
+				edits = append(edits, ed)
+				editedRefs[ref] = true
 				continue
 			}
 			edits = append(edits, removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised))
@@ -423,6 +469,38 @@ func removalIn(p *planRead) *Removal {
 // forgetIn says change p lets go of ref on the server it removes.
 func forgetIn(p *planRead, ref resource.Ref) bool {
 	return p.first(ref, func(r *ResourcePlan) bool { return r.Forget }) != nil
+}
+
+// keepUnplacedIn says change p keeps ref in desired state without placement.
+func keepUnplacedIn(p *planRead, ref resource.Ref) bool {
+	return p.first(ref, func(r *ResourcePlan) bool { return r.KeepUnplaced }) != nil
+}
+
+// keepUnplacedForArmedFailover reports whether it is a volume, database user,
+// or logical database belonging to an armed failover primary service whose
+// server is leaving in leave/stop/compromised mode, so it stays in desired
+// state alongside the database until the standby is promoted or removed.
+func keepUnplacedForArmedFailover(it item, armedServices map[resource.Ref][]item, armedVolumes map[resource.Ref]bool) bool {
+	switch it.ref.Kind {
+	case "volume":
+		return armedVolumes[it.ref]
+	case database.UserKind:
+		u, ok := it.current.(*resourcev1.DatabaseUser)
+		if !ok {
+			return false
+		}
+		_, found := armedServices[resource.Ref{Kind: serviceKind, Scope: it.ref.Scope, Name: u.GetService()}]
+		return found
+	case database.LogicalKind:
+		l, ok := it.current.(*resourcev1.LogicalDatabase)
+		if !ok {
+			return false
+		}
+		_, found := armedServices[resource.Ref{Kind: serviceKind, Scope: it.ref.Scope, Name: l.GetService()}]
+		return found
+	default:
+		return false
+	}
 }
 
 // OnRemoved says what hears of each server a change took out of the fleet, as it's
