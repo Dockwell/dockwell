@@ -133,9 +133,13 @@ Once a second server is on the private network, a domain's row offers **Serve fr
 
 ### Moving a live domain between DNS providers
 
-Dockwell does not move a domain between different DNS provider scopes (such as Cloudflare to Hetzner DNS, or between separate zones) while any DNS record for that domain still exists at the previous scope, and refuses the change at plan time across fleet plans, route edits, and generic changes. Confirming a destination record through a provider's API does not prove public DNS resolvers follow that provider yet; removing the old provider's records before the zone's public delegation moves can leave the domain with no answer. A saved DNS connection's provider kind cannot change once created either; connect a new DNS provider instead.
+You can move a live fleet domain's DNS records between connected DNS providers (such as Cloudflare and Hetzner DNS, or separate Cloudflare accounts with different nameservers) without taking the domain offline ([ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md)):
 
-For now, removing the domain first deletes its old DNS records, after which you can add the domain again on the other DNS provider. Switching between two Cloudflare connections that hold the same Cloudflare zone ID stays within one scope and keeps all records (including held and withdrawn fleet records) in place under the new connection. Live provider cutovers that follow public DNS delegation are tracked in [issue #1156](https://github.com/Dockwell/dockwell/issues/1156).
+1. Open **Traffic path** for the fleet domain and choose **Move to \<provider\>** (or **Move DNS provider** when several providers cover the zone). Review and apply the plan. Dockwell keeps the current provider's records live and writes matching records to the new provider, maintaining both providers together if a server goes down or changes address.
+2. Update the zone's nameservers at your domain registrar to the new provider's nameservers shown in **Traffic path**, then choose **Check again** (or wait for the next check). Dockwell verifies public delegation across independent public resolvers and queries every assigned authoritative nameserver of the new provider directly to confirm it answers for every serving server and address family.
+3. Once **Traffic path** shows **Ready to switch**, choose **Finish move** to review and apply releasing the old provider's records. Before public delegation moves, **Cancel move** removes the new provider's records and leaves the current provider untouched; once delegation points at the new provider, cancelling is refused so the domain never loses its answers.
+
+When two connected providers cover the same zone for a new route or unpublished fleet domain, Dockwell checks public delegation and picks the delegated provider automatically, asking only when delegation cannot tell. Moving a single-server domain directly between providers, moving a domain with an active Hetzner entry, or rotating a token to a different zone ID stays refused at plan time (`dns_provider_move_unsupported`) until later slices land; remove a single-server domain first or serve it from every server to move its DNS provider. Switching between two Cloudflare connections that hold the same Cloudflare zone ID stays within one scope and reassigns all records in place.
 
 What changes on a server that takes part:
 
@@ -286,6 +290,6 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
 - DNS providers other than Cloudflare and Hetzner for fleet domains.
-- Moving a live fleet domain between DNS providers (tracked in [issue #1156](https://github.com/Dockwell/dockwell/issues/1156)).
+- Moving single-server domains, zone-wide batches, wildcard certificates or Hetzner Cloud entries between DNS providers (later slices of [ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md)).
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
