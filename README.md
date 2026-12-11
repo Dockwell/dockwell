@@ -59,7 +59,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 **Websites and domains**
 
 - Static and PHP websites, with HTTPS from Let's Encrypt, your own Caddy rules, and folder backups.
-- Domains and redirects, including `www`, with DNS checked as you type. A domain in a connected Cloudflare zone is published there for you, through a tunnel or directly.
+- Domains and redirects, including `www`, with DNS checked as you type. A domain in a connected Cloudflare or Hetzner DNS zone is published there for you: directly, or on Cloudflare through a tunnel. Wildcard certificates come from DNS on either.
 - An app without a domain of its own can have a free test address with HTTPS, under sslip.io, in one plan.
 
 **Databases and storage**
@@ -87,7 +87,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - A private WireGuard network between servers, switched on by one plan you approve with a passkey. Dockwell then tests the ways each pair of servers can reach each other, over their public addresses, Tailscale or a relay, chooses one on its own, and says what each state means and what to fix.
 - Run an app's replicas across servers or a pool, rolled one at a time, with cordon and drain.
 - Build a Git app once and send the image to its other servers over the private network, checked by digest.
-- Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare. Each replica is reached by its own fleet address, replica changes take effect without reloading Caddy, and no Dockwell process sits in the request path.
+- Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare or Hetzner DNS. Each replica is reached by its own fleet address, replica changes take effect without reloading Caddy, and no Dockwell process sits in the request path.
 - Create servers on Hetzner Cloud and put a load balancer or floating IP in front of a fleet domain.
 - Apps call each other by private name, and PostgreSQL, MySQL, MariaDB, Redis and Valkey get read replicas on other servers with a passkey-confirmed promotion.
 - Connect an app on one server to PostgreSQL, MySQL, MariaDB, standalone MongoDB, ClickHouse, Redis or Valkey on another over a private port path open only to that app's containers, with moves, drains and recovery keeping the link working ([how](docs/fleet.md#use-a-database-on-another-server)).
