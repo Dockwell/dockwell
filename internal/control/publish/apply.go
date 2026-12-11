@@ -101,10 +101,27 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 	case resource.ProviderCreateRecord, resource.ProviderRestoreRecord:
 		return p.createRecord(ctx, changeID, route, s, "")
 	case resource.ProviderDeleteRecord:
-		if s.Mode == letGoRule {
+		switch s.Mode {
+		case letGoRule:
 			return p.letGoOfRecord(ctx, s)
+		case moveFinishRelease:
+			if err := p.verifyMoveBeforeFinish(ctx, route); err != nil {
+				return "", err
+			}
+			return p.letGoOfRecord(ctx, s)
+		case moveFinishDelete:
+			if err := p.verifyMoveBeforeFinish(ctx, route); err != nil {
+				return "", err
+			}
+			return p.deleteRecord(ctx, changeID, route.ID, s)
+		case moveCancelDelete:
+			if err := p.verifyMoveBeforeCancel(ctx, route); err != nil {
+				return "", err
+			}
+			return p.deleteRecord(ctx, changeID, route.ID, s)
+		default:
+			return p.deleteRecord(ctx, changeID, route.ID, s)
 		}
-		return p.deleteRecord(ctx, changeID, route.ID, s)
 	case resource.ProviderReplaceRecord:
 		return p.replaceRecord(ctx, changeID, route, s)
 	case resource.ProviderTakeOnRecord:
@@ -183,8 +200,14 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 	}
 	want := asRecord(s.Record)
 	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
-	if fleet && s.Action == resource.ProviderCreateRecord {
-		return "", p.holdRecord(ctx, changeID, route, s, t)
+	if fleet && s.Action == resource.ProviderCreateRecord && s.Mode != moveWriteLive {
+		if err := p.holdRecord(ctx, changeID, route, s, t); err != nil {
+			return "", err
+		}
+		if s.Mode == moveWriteHeld {
+			_ = p.upsertMoveStart(ctx, changeID, route, t)
+		}
+		return "", nil
 	}
 	there, err := t.dns.RecordsAt(ctx, t.zone, want.Name)
 	if err != nil {
@@ -247,7 +270,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 		}
 		return got.ID, p.DB.Update(ctx, func(tx *store.Tx) error { return tx.DeleteCloudflareRecord(ctx, s.Pending) })
 	}
-	return got.ID, p.DB.Update(ctx, func(tx *store.Tx) error {
+	err = p.DB.Update(ctx, func(tx *store.Tx) error {
 		// What this one takes on of an older row: its backup, where this one holds none
 		// yet. A second, different backup stays kept apart, never dropped (the
 		// re-check's H1a).
@@ -314,6 +337,68 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 			Fleet: fleet, ServerID: s.Record.Server,
 		})
 	})
+	if err != nil {
+		return got.ID, err
+	}
+	if mv := route.After.GetPublish().GetMove(); mv != nil && s.Provider == mv.GetProvider() {
+		_ = p.upsertMoveStart(ctx, changeID, route, t)
+	}
+	return got.ID, nil
+}
+
+func (p *Publisher) verifyMoveBeforeCancel(ctx context.Context, route revision.PublishRoute) error {
+	beforePub := route.Before.GetPublish()
+	beforeMove := beforePub.GetMove()
+	if beforePub == nil || beforeMove == nil {
+		return nil
+	}
+	domain := strings.ToLower(strings.TrimSpace(cmp.Or(route.After.GetDomain(), route.Before.GetDomain())))
+	var toZone, toDisplay string
+	var expectedNS []string
+	if dstTarget, err := p.target(ctx, beforeMove.GetProvider(), domain); err == nil {
+		toZone = dstTarget.zone.Name
+		toDisplay = dstTarget.displayName
+		expectedNS = dnsproviders.NormalizeNameservers(dstTarget.zone.Nameservers)
+	} else {
+		// Fall back to the persisted move row if the destination provider API is
+		// temporarily unreachable so public delegation is still checked.
+		_ = p.DB.View(ctx, func(tx *store.Tx) error {
+			m, merr := tx.DNSProviderMoveOf(ctx, domain)
+			if merr == nil {
+				toZone = m.ToZone
+				toDisplay = dnsprovider.DisplayName(m.ToProviderKind)
+				expectedNS = dnsproviders.NormalizeNameservers(m.ExpectedNameservers)
+			}
+			return nil
+		})
+	}
+	if len(expectedNS) == 0 || toZone == "" {
+		return nil
+	}
+	fromDisplay := dnsprovider.DisplayName(p.providerKindOf(ctx, beforePub.GetProvider()))
+	return p.checkCancelSafe(ctx, domain, toZone, fromDisplay, toDisplay, expectedNS)
+}
+
+func (p *Publisher) verifyMoveBeforeFinish(ctx context.Context, route revision.PublishRoute) error {
+	beforePub := route.Before.GetPublish()
+	afterPub := route.After.GetPublish()
+	if beforePub == nil || beforePub.GetMove() == nil || afterPub == nil {
+		return nil
+	}
+	domain := strings.ToLower(strings.TrimSpace(route.After.GetDomain()))
+	var written []store.CloudflareRecord
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		written, err = tx.CloudflareRecordsOf(ctx, route.ID)
+		return err
+	}); err != nil {
+		return err
+	}
+	servers := slices.Clone(route.Servers)
+	if len(servers) == 0 && route.Server != "" {
+		servers = []string{route.Server}
+	}
+	return p.verifyMoveReady(ctx, domain, servers, beforePub.GetProvider(), afterPub.GetProvider(), afterPub.GetWay(), written, nil)
 }
 
 // deleteRecord removes a record Dockwell wrote, only while it reads as written: one

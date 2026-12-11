@@ -684,3 +684,177 @@ func TestKeeperAllowsElevenSecondCloudflareDeleteToComplete(t *testing.T) {
 		t.Fatalf("Cloudflare records after 11s DELETE = %+v, want only 192.0.2.2", recs)
 	}
 }
+
+// dualFakeRecorder wraps fakeRecorder with optional per-provider failure injection.
+type dualFakeRecorder struct {
+	*fakeRecorder
+	failProvider string
+}
+
+func (d *dualFakeRecorder) isFailedProvider(ctx context.Context, id string) bool {
+	if d.failProvider == "" {
+		return false
+	}
+	var provider string
+	_ = d.db.View(ctx, func(tx *store.Tx) error {
+		row, err := tx.CloudflareRecordByID(ctx, id)
+		provider = row.Provider
+		return err
+	})
+	return provider == d.failProvider
+}
+
+func (d *dualFakeRecorder) Withdraw(ctx context.Context, id string) error {
+	if d.isFailedProvider(ctx, id) {
+		return errors.New("provider unavailable")
+	}
+	return d.fakeRecorder.Withdraw(ctx, id)
+}
+
+func (d *dualFakeRecorder) PutBack(ctx context.Context, id string) error {
+	if d.isFailedProvider(ctx, id) {
+		return errors.New("provider unavailable")
+	}
+	return d.fakeRecorder.PutBack(ctx, id)
+}
+
+func (d *dualFakeRecorder) Readdress(ctx context.Context, id, content string) error {
+	if d.isFailedProvider(ctx, id) {
+		return errors.New("provider unavailable")
+	}
+	return d.fakeRecorder.Readdress(ctx, id, content)
+}
+
+// During a live DNS provider move (ADR 0138), fleet ingress maintains both
+// providers independently: failing servers are withdrawn at both, keep-one is
+// enforced independently per provider, hold-down is recorded once per tick
+// (not doubled across providers), recovery restores at both, readdress updates
+// both, and an error at one provider never blocks withdrawals at the other.
+func TestDualProviderRecordKeeperWithdrawRestoreKeepOneAndIsolation(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newRecordStand(t, b)
+		s.routes = []Route{{ID: "rte_dual", Environment: "env_a", Name: "www", Domain: "dual.example.com", Ingress: []string{"srv_1", "srv_2"}}}
+		s.healthy = map[string]bool{"srv_1": true, "srv_2": true}
+		dualRec := &dualFakeRecorder{fakeRecorder: s.rec}
+		s.records.Recorder = dualRec
+
+		putProvider := func(provider, kind, zoneID, prefix string) {
+			t.Helper()
+			if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+				for srv, ip := range map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"} {
+					if err := tx.PutCloudflareRecord(t.Context(), store.CloudflareRecord{
+						ID: prefix + srv, Provider: provider, ProviderKind: kind, ZoneID: zoneID, Zone: "example.com",
+						Name: "dual.example.com", Type: "A", Content: ip, TTL: 60,
+						Comment: "dockwell inst rte_dual", RouteID: "rte_dual", ChangeID: "chg_1",
+						State: store.CloudflarePublished, CreatedAt: time.Now(), Fleet: true, ServerID: srv,
+					}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		putProvider("cloudflare", "cloudflare", "cf-zone", "cf-")
+		putProvider("hetzner", "hetzner", "hz-zone", "hz:")
+
+		stateByProvider := func() map[string]string {
+			t.Helper()
+			out := map[string]string{}
+			if err := s.db.View(t.Context(), func(tx *store.Tx) error {
+				rows, err := tx.CloudflareRecordsOf(t.Context(), "rte_dual")
+				for i := range rows {
+					out[rows[i].Provider+":"+rows[i].ServerID] = rows[i].State
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+
+		// Establish healthy standing on both servers.
+		s.look(t, goodLooks)
+
+		// Fail srv_2: withdraws at BOTH Cloudflare and Hetzner in one pass, and
+		// hold-down stays at holdFirst (2m), NOT doubled to 4m.
+		s.set("srv_2", false)
+		s.look(t, badLooks)
+		got := stateByProvider()
+		if got["cloudflare:srv_2"] != store.CloudflareWithdrawn || got["hetzner:srv_2"] != store.CloudflareWithdrawn {
+			t.Fatalf("expected srv_2 withdrawn at both providers, got %v", got)
+		}
+		if got["cloudflare:srv_1"] != store.CloudflarePublished || got["hetzner:srv_1"] != store.CloudflarePublished {
+			t.Fatalf("expected srv_1 kept live at both providers, got %v", got)
+		}
+		s.records.mu.Lock()
+		h := s.records.holds[lookKey{"srv_2", "dual.example.com", IPv4}]
+		holdLast := time.Duration(0)
+		if h != nil {
+			holdLast = h.last
+		}
+		s.records.mu.Unlock()
+		if holdLast != holdFirst {
+			t.Fatalf("hold-down last = %v, want %v (must not double across two providers)", holdLast, holdFirst)
+		}
+
+		// Now fail srv_1 too while srv_2 is withdrawn: keep-one MUST keep srv_1
+		// live at BOTH providers independently.
+		s.set("srv_1", false)
+		s.look(t, badLooks)
+		got = stateByProvider()
+		if got["cloudflare:srv_1"] != store.CloudflarePublished || got["hetzner:srv_1"] != store.CloudflarePublished {
+			t.Fatalf("keep-one violated across providers: %v", got)
+		}
+
+		// Recover both servers past hold-down: srv_2 is put back at BOTH providers.
+		s.set("srv_1", true)
+		s.set("srv_2", true)
+		s.now = s.now.Add(holdFirst + time.Second)
+		s.look(t, goodLooks)
+		got = stateByProvider()
+		if got["cloudflare:srv_2"] != store.CloudflarePublished || got["hetzner:srv_2"] != store.CloudflarePublished {
+			t.Fatalf("expected srv_2 restored at both providers, got %v", got)
+		}
+
+		// Error isolation: make Cloudflare fail while srv_2 fails again. Hetzner
+		// must STILL withdraw srv_2 in the same tick even though Cloudflare errored.
+		dualRec.failProvider = "cloudflare"
+		s.set("srv_2", false)
+		s.look(t, badLooks)
+		got = stateByProvider()
+		if got["hetzner:srv_2"] != store.CloudflareWithdrawn {
+			t.Fatalf("Cloudflare error blocked Hetzner withdrawal: %v", got)
+		}
+		if got["cloudflare:srv_2"] != store.CloudflarePublished {
+			t.Fatalf("unexpected Cloudflare state when failing: %v", got)
+		}
+		dualRec.failProvider = ""
+
+		// Readdress srv_1: updates BOTH Cloudflare and Hetzner receipts.
+		s.mu.Lock()
+		s.addresses["srv_1"] = []netip.Addr{netip.MustParseAddr("198.51.100.11")}
+		s.mu.Unlock()
+		s.now = s.now.Add(retryMost)
+		s.look(t, 1)
+		if err := s.db.View(t.Context(), func(tx *store.Tx) error {
+			rows, err := tx.CloudflareRecordsOf(t.Context(), "rte_dual")
+			if err != nil {
+				return err
+			}
+			seen := map[string]string{}
+			for i := range rows {
+				if rows[i].ServerID == "srv_1" {
+					seen[rows[i].Provider] = rows[i].Content
+				}
+			}
+			if seen["cloudflare"] != "198.51.100.11" || seen["hetzner"] != "198.51.100.11" {
+				t.Fatalf("readdress did not update both providers: %v", seen)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

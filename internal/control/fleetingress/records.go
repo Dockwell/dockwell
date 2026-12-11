@@ -449,9 +449,9 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			byAddress[a.Unmap()] = s
 		}
 	}
-	type nameType struct{ name, typ string }
-	groups := map[nameType][]held{}
-	var order []nameType
+	type recordGroup struct{ provider, zoneID, name, typ string }
+	groups := map[recordGroup][]held{}
+	var order []recordGroup
 	for i := range rows {
 		row := &rows[i]
 		if row.Type != "A" && row.Type != "AAAA" {
@@ -477,13 +477,22 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 			h.server = row.ServerID
 			h.stale = true
 		}
-		k := nameType{strings.ToLower(row.Name), row.Type}
+		k := recordGroup{row.Provider, row.ZoneID, strings.ToLower(row.Name), row.Type}
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
 		groups[k] = append(groups[k], h)
 	}
 	now := r.now()
+	// During a live DNS provider move (ADR 0138), two provider groups exist for
+	// the same (domain, family). Record hold-down transitions at most once per
+	// (server, domain, family) per tick so flapping backoff never doubles, and
+	// isolate errors per provider group so a failure on one provider never blocks
+	// withdrawing an unhealthy server at the other.
+	backDone := map[lookKey]bool{}
+	outDone := map[lookKey]bool{}
+	var errs []error
+groupLoop:
 	for _, k := range order {
 		list := groups[k]
 		family := familyOf(k.typ)
@@ -501,9 +510,10 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 				continue
 			}
 			if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
-				return err
+				errs = append(errs, err)
+				continue groupLoop
 			}
-			r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name))
+			r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
 		}
 		// Back first, so a name moving from one server to another keeps one.
 		// Also reconcile an ambiguous in-progress Hetzner withdrawal (E4) when
@@ -518,13 +528,18 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 				continue
 			}
 			if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
-				return err
+				errs = append(errs, err)
+				continue groupLoop
 			}
 			if !withdrawing {
-				r.back(h.server, rt.Domain, family, now)
+				lk := lookKey{h.server, rt.Domain, family}
+				if !backDone[lk] {
+					r.back(h.server, rt.Domain, family, now)
+					backDone[lk] = true
+				}
 			}
 			h.row.State = store.CloudflarePublished
-			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name))
+			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
 		}
 		hetznerGroup := len(list) > 0 && isHetznerRow(list[0].row)
 		live := 0
@@ -552,12 +567,12 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 				continue
 			}
 			if live == 0 && !excluded[h.server] {
-				r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
+				r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
 				continue
 			}
 			if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
 				if isLastLiveRecord(err) {
-					r.logger().WarnContext(ctx, "the provider holds only one live record of this type, so it stays in DNS", slog.String("name", h.row.Name), slog.String("type", h.row.Type))
+					r.logger().WarnContext(ctx, "the provider holds only one live record of this type, so it stays in DNS", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
 					continue
 				}
 				if isOwnershipChanged(err) {
@@ -565,15 +580,20 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 					// not log "out of DNS", do not hold-down, and do not retry.
 					continue
 				}
-				return err
+				errs = append(errs, err)
+				break
 			}
 			if h.server != "" {
-				r.out(h.server, rt.Domain, family, now)
+				lk := lookKey{h.server, rt.Domain, family}
+				if !outDone[lk] {
+					r.out(h.server, rt.Domain, family, now)
+					outDone[lk] = true
+				}
 			}
-			r.logger().InfoContext(ctx, "a server doesn't serve a fleet route's domain, so its record is out of DNS until it does", slog.String("server", h.server), slog.String("name", h.row.Name))
+			r.logger().InfoContext(ctx, "a server doesn't serve a fleet route's domain, so its record is out of DNS until it does", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // isHetznerRow reports whether a fleet receipt belongs to Hetzner DNS from the

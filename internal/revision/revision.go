@@ -7065,6 +7065,23 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 		}
 	}
+	if committer, ok := e.publisher.(PublishCommitter); ok {
+		var committed []PublishRoute
+		for i := range items {
+			it := &items[i]
+			if it.ref.Kind != routeKind {
+				continue
+			}
+			pr := publishRouteOf(it, "")
+			if pr.Before.GetPublish() == nil && pr.After.GetPublish() == nil {
+				continue
+			}
+			committed = append(committed, pr)
+		}
+		if len(committed) > 0 {
+			committer.Committed(context.WithoutCancel(ctx), c.ID, committed)
+		}
+	}
 	e.published(c.ID, store.ChangeApplied)
 	return nil
 }

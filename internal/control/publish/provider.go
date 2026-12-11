@@ -68,7 +68,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 			return false
 		}
 		pub := afterRoute.GetPublish()
-		return pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT || pub.GetProvider() != name
+		return pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT || (pub.GetProvider() != name && pub.GetMove().GetProvider() != name)
 	}
 	if pp.After == nil {
 		// A provider that goes can't put back what it set: its token goes with it.
@@ -76,6 +76,35 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 			if set, err := p.modeSet(ctx, name, zone); err != nil || set {
 				return nil, errors.Join(err, fmt.Errorf("%s set %s to Full (strict) for Dockwell. Take it off the provider's strict zones first, so its mode goes back, then remove the provider", name, zone))
 			}
+		}
+		// Refuse removing a DNS connection while any active DNS provider move
+		// names it as source or destination (ADR 0138).
+		var activeMoves []store.DNSProviderMove
+		if err := p.DB.View(ctx, func(tx *store.Tx) error {
+			var err error
+			activeMoves, err = tx.DNSProviderMovesActive(ctx)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		var moveDomains []string
+		for i := range activeMoves {
+			mv := &activeMoves[i]
+			if mv.FromProvider != name && mv.ToProvider != name {
+				continue
+			}
+			if releasedByChange(mv.RouteID) {
+				continue
+			}
+			if !slices.Contains(moveDomains, mv.Domain) {
+				moveDomains = append(moveDomains, mv.Domain)
+			}
+		}
+		if len(moveDomains) > 0 {
+			if len(moveDomains) == 1 {
+				return nil, fmt.Errorf("%s is part of an active DNS provider move for %s. Finish or cancel the move in Traffic path first, then remove the provider", name, moveDomains[0])
+			}
+			return nil, fmt.Errorf("%s is part of active DNS provider moves for %s and %d other domains. Finish or cancel those moves in Traffic path first, then remove the provider", name, moveDomains[0], len(moveDomains)-1)
 		}
 		// F2: Refuse removing a DNS connection while any managed DNS record
 		// still names it, unless the same change removes or reassigns those routes.

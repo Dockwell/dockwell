@@ -119,6 +119,16 @@ type CloudflareChecker interface {
 	// Sync reads now what Dockwell keeps at a provider, joining a read already
 	// running; while Cloudflare asks Dockwell to wait, a *publish.SlowDownError.
 	Sync(ctx context.Context, provider string) error
+	// ResolveProviderByDelegation checks whether public NS delegation identifies
+	// a single connected provider for domain in project when two or more
+	// providers hold the same zone (ADR 0138).
+	ResolveProviderByDelegation(ctx context.Context, project, domain string, fresh bool) (provider string, ok bool)
+	// CheckMoveStart validates a live fleet domain DNS provider move target and
+	// returns resolved zone and expected nameserver details (ADR 0138).
+	CheckMoveStart(ctx context.Context, project, domain, fromProvider, toProvider string, toWay resourcev1.RouteWay) (*publish.MoveStartInfo, error)
+	// MoveStatus returns the active DNS provider move view for domain, or nil
+	// when no move is active (ADR 0138).
+	MoveStatus(ctx context.Context, domain string, refresh, force bool) (*publish.MoveView, error)
 }
 
 var _ dockwellv1connect.DomainServiceHandler = (*Handler)(nil)
