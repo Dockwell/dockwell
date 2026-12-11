@@ -20,11 +20,11 @@ failed=0
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-all="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel small-host swarm-docker snapshot budgets install systemd every-leg"
+all="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel panel-tests small-host swarm-docker snapshot budgets install systemd every-leg"
 # Go code: every CI job, the budgets, and some install legs.
-go="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel snapshot budgets install systemd"
+go="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel panel-tests snapshot budgets install systemd"
 other_jobs=${all/ small-host/}
-web="schema panel e2e docker-panel"
+web="schema panel panel-tests e2e docker-panel"
 install="snapshot install systemd every-leg"
 
 # Print which of the default branch's 60 most recent first-parent commits
@@ -67,13 +67,13 @@ picks "" CONTRIBUTING.md .github/pull_request_template.md
 picks "" docs/adr/0001-record-architecture-decisions.md assets/icon.svg
 picks "" scripts/require-green.sh scripts/check-spdx.sh scripts/adrs.sh
 # Biome, in the Panel job, checks these wherever they are.
-picks "panel" docs/example/data.json
-picks "panel" assets/theme.css docs/example/app.tsx docs/example/tool.mjs
-picks "$install panel" scripts/install-test/fixture.json
+picks "panel panel-tests" docs/example/data.json
+picks "panel panel-tests" assets/theme.css docs/example/app.tsx docs/example/tool.mjs
+picks "$install panel panel-tests" scripts/install-test/fixture.json
 picks "$go" internal/resource/testdata/addresses.json
 # biome.json leaves these out.
 picks "$install" scripts/sigstore_trusted_root.json
-picks "schema panel" design/system/tokens.json
+picks "schema panel panel-tests" design/system/tokens.json
 # The release archives carry LICENSE and README.md.
 picks "snapshot" LICENSE
 picks "snapshot" README.md
@@ -136,8 +136,8 @@ picks "$web" web/src/locales/zh-CN/messages.po packages/ui/src/Button.tsx
 picks "$web" pnpm-lock.yaml package.json
 # The panel's stylesheet bundles the fonts.
 picks "$web" design/system/fonts/HostGrotesk-Variable.woff2
-picks "schema panel" design/mocks/apps.dc.html design/system/tokens.json
-picks "schema panel" packages/mockview/src/mocks.ts
+picks "schema panel panel-tests" design/mocks/apps.dc.html design/system/tokens.json
+picks "schema panel panel-tests" packages/mockview/src/mocks.ts
 picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml
 picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml internal/catalog/snapshot/entries/mariadb.yaml
 picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/media/redis-icon.webp
@@ -214,6 +214,13 @@ every_leg='install-matrix={"include":[{"image":"debian:13","arch":"amd64"},{"ima
 asks "go=false run=false" go web/src/main.tsx
 asks "go=true run=true" go internal/control/server.go
 asks "panel=true run=true" panel internal/control/server.go
+# Panel tests run the Vitest suites for whatever needs the Panel job (#1167).
+asks "panel-tests=true run=true" panel-tests web/src/main.tsx
+asks "panel-tests=true run=true" panel-tests design/system/tokens.json
+asks "panel-tests=true run=true" panel-tests internal/control/server.go
+asks "panel-tests=true run=true" panel-tests docs/example/data.json
+asks "panel-tests=false run=false" panel-tests docs/install.md
+asks "panel-tests=false run=false" panel-tests internal/agent/files/stuck_test.go
 # Go control plane runs internal/control's tests for whatever needs the Go job (#998).
 asks "control-go=true run=true" control-go internal/control/server.go
 asks "control-go=true run=true" control-go internal/catalog/snapshot/entries/redis.yaml

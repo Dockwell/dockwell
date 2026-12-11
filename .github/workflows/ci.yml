@@ -1227,9 +1227,7 @@ jobs:
   panel:
     name: Panel
     runs-on: ubuntu-24.04
-    # The panel's tests take 7 to 11 minutes, and a slow Go cache restore has
-    # added 12 more, so 15 cancelled green runs. Splitting the tests is #1167.
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The steps after this one run only when this change needs this job,
@@ -1265,9 +1263,7 @@ jobs:
       - name: Translations are complete
         if: steps.pick.outputs.run == 'true'
         run: pnpm --filter @dockwell/web i18n:check
-      - name: Test
-        if: steps.pick.outputs.run == 'true'
-        run: pnpm -r --if-present test
+      # The panel's Vitest suites run in Panel tests, sharded on Node-only runners (#1167).
       - name: Build the binary with the panel
         if: steps.pick.outputs.run == 'true'
         run: make build
@@ -1293,6 +1289,39 @@ jobs:
                 "$( [ -f "$br" ] && numfmt --to=iec --suffix=B "$(stat -c%s "$br")" || echo "-")"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The panel's Vitest suites, for whatever needs the Panel job. They took 7 to
+  # 11 minutes beside lint and the Go build, and need no Go toolchain or cache,
+  # so they run in two shards on Node-only runners (#1167).
+  # The shard count is in each check's name, and main requires both checks: a change
+  # to the count renames them, so change the required checks in the same step.
+  panel-tests:
+    name: Panel tests (${{ matrix.shard }} of 2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The steps after this one run only when this change needs this job,
+      # from the files it changes (docs/adr/0050-ci-runs-what-a-change-needs.md).
+      - name: Whether this change needs this job
+        id: pick
+        run: scripts/ci-jobs.sh needs panel-tests
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.pick.outputs.run == 'true'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.pick.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.pick.outputs.run == 'true'
+      - name: Test
+        if: steps.pick.outputs.run == 'true'
+        run: pnpm -r --if-present test --shard=${{ matrix.shard }}/2
 
   hygiene:
     name: Licenses and links

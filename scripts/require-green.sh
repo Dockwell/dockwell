@@ -13,7 +13,7 @@ set -euo pipefail
 
 sha=${1:?usage: scripts/require-green.sh <commit>}
 repo=${GITHUB_REPOSITORY:-Dockwell/dockwell}
-required=("Go" "API schema" "Licenses and links" "Panel" "Chaos on Docker")
+required=("Go" "API schema" "Licenses and links" "Panel" "Panel tests (1 of 2)" "Panel tests (2 of 2)" "Chaos on Docker")
 deadline=$((SECONDS + 20 * 60))
 
 if ! git merge-base --is-ancestor "$sha" origin/main; then
