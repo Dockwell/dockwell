@@ -43,6 +43,11 @@ export function useAuditWords(): (event: AuditEvent) => Said {
           return { title: t`Replaced a lost replica` };
         case "fleet.replacement_blocked":
           return { title: t`Could not replace a lost replica`, tone: "warning" };
+        case "database_failover.cancel":
+          return {
+            title: name ? t`Cancelled automatic failover for ${name}` : t`Cancelled automatic failover`,
+            tone: "warning",
+          };
         case "database_replica.plan":
           return { title: t`Planned a PostgreSQL replica change` };
         case "change.planned":

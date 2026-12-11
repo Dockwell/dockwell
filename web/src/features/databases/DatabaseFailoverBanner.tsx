@@ -221,27 +221,23 @@ export function DatabaseFailoverBanner({
       <Callout
         tone="critical"
         title={
-          targetName ? t`Automatic failover to ${targetName} did not finish` : t`Automatic failover did not finish`
+          targetName ? t`Automatic failover to ${targetName} did not confirm` : t`Automatic failover did not confirm`
         }
         actions={
           <div className="database-replica-actions">
-            {onPromoteStandby ? (
-              <Button size="sm" variant="primary" onClick={onPromoteStandby}>
-                <Trans>Promote replica</Trans>
-              </Button>
-            ) : targetId ? (
-              <RouterButtonLink to="/servers/$serverId" params={{ serverId: targetId }} size="sm" variant="primary">
-                {t`Open ${targetName}`}
+            {changeId ? (
+              <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="primary">
+                <Trans>Open change</Trans>
               </RouterButtonLink>
             ) : null}
-            {changeId ? (
+            {targetId ? (
               <RouterButtonLink
-                to="/changes/$changeId"
-                params={{ changeId }}
+                to="/servers/$serverId"
+                params={{ serverId: targetId }}
                 size="sm"
-                variant={onPromoteStandby || targetId ? "secondary" : "primary"}
+                variant={changeId ? "secondary" : "primary"}
               >
-                <Trans>Open change</Trans>
+                {t`Open ${targetName}`}
               </RouterButtonLink>
             ) : null}
           </div>
@@ -250,13 +246,59 @@ export function DatabaseFailoverBanner({
         <p className="database-failover-banner-line">
           {fromName && targetName ? (
             <Trans>
-              {fromName} is fenced while promotion to {targetName} did not finish. Open the change or inspect{" "}
-              {targetName} before taking writes.
+              {fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check{" "}
+              {targetName}.
             </Trans>
           ) : (
             <Trans>
-              The old primary is fenced while automatic failover did not finish. Open the change or inspect the replica
-              before taking writes.
+              The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check
+              the replica.
+            </Trans>
+          )}
+        </p>
+      </Callout>
+    );
+  }
+
+  if (failover.state === "paused" && failover.reasonCode === "failover_primary_locally_fenced") {
+    const blockingId = failover.blockingServerId || failover.primaryServerId;
+    const blockingName = failover.blockingServerName || primaryName || blockingId;
+    return (
+      <Callout
+        tone="warning"
+        title={t`Automatic failover paused after local disarm`}
+        actions={
+          onPromoteStandby || blockingId ? (
+            <div className="database-replica-actions">
+              {onPromoteStandby ? (
+                <Button size="sm" variant="primary" onClick={onPromoteStandby}>
+                  <Trans>Promote replica</Trans>
+                </Button>
+              ) : null}
+              {blockingId ? (
+                <RouterButtonLink
+                  to="/servers/$serverId"
+                  params={{ serverId: blockingId }}
+                  size="sm"
+                  variant={onPromoteStandby ? "secondary" : "primary"}
+                >
+                  {t`Open ${blockingName}`}
+                </RouterButtonLink>
+              ) : null}
+            </div>
+          ) : undefined
+        }
+      >
+        <p className="database-failover-banner-line">
+          {blockingName ? (
+            <Trans>
+              {blockingName} was stopped and locally disarmed, so automatic failover is paused. Promote the replica to
+              restore the database, or turn automatic failover off.
+            </Trans>
+          ) : (
+            <Trans>
+              The primary was stopped and locally disarmed, so automatic failover is paused. Promote the replica to
+              restore the database, or turn automatic failover off.
             </Trans>
           )}
         </p>

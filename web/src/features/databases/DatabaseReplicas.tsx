@@ -277,7 +277,11 @@ export function DatabaseReplicas({
       <div className="database-replica-details">
         <StatusBadge status={state?.status ?? "unknown"} label={state?.word ?? t`Unknown`} labelIsState />
         {row.state === "fence_pending" ? (
-          <Trans>Old primary on {label(row)} not fenced yet. Reconnect its agent and check Docker.</Trans>
+          failover?.reasonCode === "failover_failed" ? (
+            <Trans>Fencing {label(row)} when it reconnects.</Trans>
+          ) : (
+            <Trans>Old primary on {label(row)} not fenced yet. Reconnect its agent and check Docker.</Trans>
+          )
         ) : row.state === "fence_revoked" ? (
           <Link to="/servers/$serverId" params={{ serverId: row.serverId }} className="dw-link">
             <Trans>Open {label(row)} to stop the old primary</Trans>

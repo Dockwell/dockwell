@@ -77,7 +77,14 @@ func (h *Handler) discardStaleAutoFailoverPlans(ctx context.Context) {
 			}
 			for i := range changes {
 				ch := changes[i]
-				if ch.State == store.ChangePlanned && ch.Actor == revision.SystemActor && ch.ProposedVia == revision.ViaAutomatic && isAutoFailoverChange(ch) {
+				if ch.State != store.ChangePlanned || ch.Actor != revision.SystemActor || ch.ProposedVia != revision.ViaAutomatic || !isAutoFailoverChange(ch) {
+					continue
+				}
+				full, gerr := tx.GetChange(ctx, ch.ID)
+				if gerr != nil {
+					continue
+				}
+				if slices.ContainsFunc(full.Items, func(it store.ChangeItem) bool { return it.Kind == string(pgreplica.Kind) }) {
 					staleIDs = append(staleIDs, ch.ID)
 				}
 			}
@@ -133,15 +140,31 @@ type unrecordedAutoFailover struct {
 	reason      string
 }
 
+type failedAutoPromotion struct {
+	scope       string
+	dbID        string
+	svcName     string
+	replica     *spec.PostgresReplica
+	changeID    string
+	primaryID   string
+	primaryName string
+	standbyID   string
+	standbyName string
+	lagSec      int64
+	lagBytes    int64
+	failoverAt  time.Time
+}
+
 type failoverSnapshot struct {
-	targets         []armedFailoverTarget
-	targetGens      map[string]uint64
-	recordedChanges map[string]string
-	recentChanges   []recentChangeInfo
-	streamingDBs    map[string]bool
-	allDBIDs        map[string]bool
-	openAlerts      map[string]store.Alert
-	unrecordedFails []unrecordedAutoFailover
+	targets          []armedFailoverTarget
+	targetGens       map[string]uint64
+	recordedChanges  map[string]string
+	recentChanges    []recentChangeInfo
+	streamingDBs     map[string]bool
+	allDBIDs         map[string]bool
+	openAlerts       map[string]store.Alert
+	unrecordedFails  []unrecordedAutoFailover
+	failedPromotions []failedAutoPromotion
 }
 
 func (h *Handler) hasPromotingFailover() bool {
@@ -171,8 +194,9 @@ func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 	}
 	promoting := h.hasPromotingFailover()
 	// L1: execute zero write transactions on idle ticks when nothing is armed,
-	// no promotion is in flight, no failover alerts are open, and no failover needs recording.
-	if len(snap.targets) == 0 && len(snap.openAlerts) == 0 && len(snap.unrecordedFails) == 0 && !promoting {
+	// no promotion is in flight, no failover alerts are open, no failover needs
+	// recording, and no failed promotion is awaiting late confirmation.
+	if len(snap.targets) == 0 && len(snap.openAlerts) == 0 && len(snap.unrecordedFails) == 0 && len(snap.failedPromotions) == 0 && !promoting {
 		return
 	}
 	if promoting {
@@ -183,6 +207,12 @@ func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 			return
 		}
 		h.recordAutoFailoverOutcome(ctx, &snap.unrecordedFails[i], snap.openAlerts)
+	}
+	for i := range snap.failedPromotions {
+		if ctx.Err() != nil {
+			return
+		}
+		h.reconcileFailedAutoPromotion(ctx, &snap.failedPromotions[i], snap.openAlerts)
 	}
 	h.resolveRecoveredFailoverAlerts(ctx, snap.openAlerts, snap.streamingDBs, snap.allDBIDs)
 	for i := range snap.targets {
@@ -332,6 +362,27 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 				if storedState.LastChangeID != "" {
 					snap.recordedChanges[dbID] = storedState.LastChangeID
 				}
+				// D3: if the newest automatic failover recorded "failed" (for example
+				// pg_promote timed out while PostgreSQL finished promoting moments later)
+				// and no new standby is attached yet, poll R so the state advances to
+				// "promoted" and offers Rebuild once PostgreSQL exits recovery.
+				if !snap.streamingDBs[dbID] && storedState.LastOutcome == "failed" &&
+					(storedState.LastChangeID == "" || cand.row.ChangeID == "" || storedState.LastChangeID == cand.row.ChangeID) {
+					snap.failedPromotions = append(snap.failedPromotions, failedAutoPromotion{
+						scope:       cand.row.Scope,
+						dbID:        dbID,
+						svcName:     cand.rep.GetService(),
+						replica:     cand.rep,
+						changeID:    cmp.Or(storedState.LastChangeID, cand.row.ChangeID),
+						primaryID:   cmp.Or(storedState.LastFromServer, cand.rep.GetPrimaryServer()),
+						primaryName: cmp.Or(storedState.LastFromName, serverNames[cand.rep.GetPrimaryServer()], cand.rep.GetPrimaryServer()),
+						standbyID:   cmp.Or(storedState.LastToServer, cand.rep.GetServer()),
+						standbyName: cmp.Or(storedState.LastToName, serverNames[cand.rep.GetServer()], cand.rep.GetServer()),
+						lagSec:      max(storedState.LastLagSeconds, 0),
+						lagBytes:    max(storedState.LastLagBytes, 0),
+						failoverAt:  storedState.LastFailoverAt,
+					})
+				}
 				if cand.row.ChangeID == "" || storedState.LastChangeID == cand.row.ChangeID {
 					continue
 				}
@@ -388,8 +439,7 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 
 func isAutoFailoverChange(ch store.Change) bool {
 	plan, _ := revision.DecodePlan(ch.Plan)
-	return (plan != nil && plan.SummaryMessage.GetKind() == v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER) ||
-		(ch.Actor == revision.SystemActor && ch.ProposedVia == revision.ViaAutomatic)
+	return plan != nil && plan.SummaryMessage.GetKind() == v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER
 }
 
 func extractUnrecordedAutoFailover(rep *spec.PostgresReplica, ch store.Change, serverNames map[string]string) (unrecordedAutoFailover, bool) {
@@ -630,7 +680,7 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 			where:      rec.standbyName,
 			changeID:   rec.changeID,
 			title:      fmt.Sprintf("Automatic failover for %s failed", rec.svcName),
-			detail:     fmt.Sprintf("Primary %s is fenced and automatic failover to %s did not finish: %s Open the change or inspect %s and review Promote replica.", rec.primaryName, rec.standbyName, reason, rec.standbyName),
+			detail:     fmt.Sprintf("%s stopped taking writes, and automatic failover to %s did not confirm: %s Open the change or check %s.", rec.primaryName, rec.standbyName, reason, rec.standbyName),
 		})
 		return
 	}
@@ -667,6 +717,43 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 		title:       fmt.Sprintf("%s failed over from %s to %s", rec.svcName, rec.primaryName, rec.standbyName),
 		detail:      fmt.Sprintf("Last observed lag was %d s, so up to ~%d s of recent committed writes may have been lost. Automatic failover is now turned off with no replica. Rebuild %s as a replica once it returns.", rec.lagSec, boundSec, rec.primaryName),
 	})
+}
+
+// reconcileFailedAutoPromotion checks whether a standby whose automatic
+// promotion timed out during apply (for example pg_promote waiting on replay)
+// finished exiting recovery on its own. Once confirmed writable, it advances
+// stored state to "promoted" so the panel moves to failed_over and offers
+// Rebuild (ADR 0137 D3).
+func (h *Handler) reconcileFailedAutoPromotion(ctx context.Context, fp *failedAutoPromotion, openAlerts map[string]store.Alert) {
+	if fp.standbyID == "" || !h.replicaOnline(fp.standbyID) {
+		return
+	}
+	st, err := h.replicaCall(ctx, fp.standbyID, fp.scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, fp.replica, "")
+	if err != nil || st == nil {
+		return
+	}
+	if st.GetInRecovery() || st.GetAddress() == "" || st.GetState() == "stopped" || st.GetState() == "target_fenced" {
+		return
+	}
+	at := fp.failoverAt
+	if at.IsZero() {
+		at = h.now()
+	}
+	h.clearFailoverPause(fp.dbID)
+	h.resolveFailoverAlert(ctx, openAlerts, "failover-held:"+fp.dbID)
+	h.recordAutoFailoverOutcome(ctx, &unrecordedAutoFailover{
+		dbID:        fp.dbID,
+		svcName:     fp.svcName,
+		primaryID:   fp.primaryID,
+		primaryName: fp.primaryName,
+		standbyID:   fp.standbyID,
+		standbyName: fp.standbyName,
+		changeID:    fp.changeID,
+		appliedAt:   at,
+		lagSec:      fp.lagSec,
+		lagBytes:    fp.lagBytes,
+		outcome:     "promoted",
+	}, openAlerts)
 }
 
 func (h *Handler) failoverStandbyStreaming(dbID, standbyID string) bool {
@@ -1872,6 +1959,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		return nil, h.fail(ctx, err)
 	}
 	var retired *replicaStoreRow
+	var latestPromoted *replicaStoreRow
 	var activeStandbys []replicaStoreRow
 	var maxRepGen uint64
 	for i := range rows {
@@ -1881,6 +1969,9 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		if !rows[i].spec.GetPromoted() {
 			activeStandbys = append(activeStandbys, rows[i])
 			continue
+		}
+		if latestPromoted == nil || rows[i].row.Revision > latestPromoted.row.Revision {
+			latestPromoted = &rows[i]
 		}
 		srv := rows[i].spec.GetPrimaryServer()
 		srvName := h.replicaServerName(ctx, srv)
@@ -1894,11 +1985,30 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			retired = &rows[i]
 		}
 	}
+	candidates, enabled, err := h.replicaCandidates(ctx, p)
+	if err != nil {
+		return nil, h.fail(ctx, err)
+	}
+	replacingRemoved := false
+	targetID := ""
+	if retired == nil && latestPromoted != nil && m.GetServer() != "" && h.primaryServerRevoked(ctx, latestPromoted.spec.GetPrimaryServer()) {
+		// D1: when the retired primary's server was removed from the fleet, allow
+		// rebuilding a fresh replica onto a surviving replacement server.
+		if idx := slices.IndexFunc(candidates, func(c *v1.DatabaseReplica) bool {
+			return c.GetServerId() == m.GetServer() || c.GetServerName() == m.GetServer()
+		}); idx >= 0 {
+			retired = latestPromoted
+			targetID = candidates[idx].GetServerId()
+			replacingRemoved = true
+		}
+	}
 	if retired == nil {
 		return nil, replicaProblem("failover_no_retired_primary", "There is no retired primary server to rebuild as a replica")
 	}
 
-	targetID := retired.spec.GetPrimaryServer()
+	if targetID == "" {
+		targetID = retired.spec.GetPrimaryServer()
+	}
 	targetName := h.replicaServerName(ctx, targetID)
 	primaryID := p.servers[0].ID
 	primaryName := p.servers[0].Name
@@ -1912,14 +2022,12 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 	if !h.replicaOnline(targetID) {
 		return nil, replicaProblem("failover_agent_offline", targetName+" is offline. Reconnect its agent before rebuilding it as a replica")
 	}
-	if fence := h.fenceOutcome(ctx, retired.spec); fence.State != "fenced" {
-		return nil, replicaProblem("failover_old_primary_not_fenced", fmt.Sprintf("Wait for Dockwell to finish fencing the old primary data on %s before rebuilding it as a replica", targetName))
+	if !replacingRemoved {
+		if fence := h.fenceOutcome(ctx, retired.spec); fence.State != "fenced" {
+			return nil, replicaProblem("failover_old_primary_not_fenced", fmt.Sprintf("Wait for Dockwell to finish fencing the old primary data on %s before rebuilding it as a replica", targetName))
+		}
 	}
 
-	candidates, enabled, err := h.replicaCandidates(ctx, p)
-	if err != nil {
-		return nil, h.fail(ctx, err)
-	}
 	if !enabled {
 		return nil, replicaProblem("mesh_off", "The primary has no private network. Enable the private network on Servers first")
 	}

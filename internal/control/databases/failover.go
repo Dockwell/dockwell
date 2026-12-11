@@ -1581,7 +1581,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			(retiredRow == nil || retiredRow.row.ChangeID == "" || storedState.LastChangeID == "" || retiredRow.row.ChangeID == storedState.LastChangeID) {
 			out.State = "degraded"
 			out.ReasonCode = "failover_failed"
-			out.Reason = cmp.Or(storedState.LastReason, "Automatic failover did not complete while the old primary is fenced.")
+			out.Reason = cmp.Or(storedState.LastReason, "Automatic failover did not confirm promotion yet.")
 			out.ActiveChangeId = storedState.LastChangeID
 			out.BlockingChangeId = storedState.LastChangeID
 			targetID := storedState.LastToServer

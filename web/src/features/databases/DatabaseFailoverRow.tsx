@@ -156,8 +156,8 @@ export function DatabaseFailoverRow({
             : t`The primary was stopped and locally disarmed, so automatic failover is paused.`;
         case "failover_restore_mismatch":
           return blockingName
-            ? t`${blockingName} already moved ahead of this backup, so automatic failover is suspended.`
-            : t`A database server already moved ahead of this backup, so automatic failover is suspended.`;
+            ? t`Paused until desired state matches ${blockingName}.`
+            : t`Paused after backup restore.`;
         case "failover_agent_outdated":
           return blockingName
             ? t`${blockingName}'s agent needs an update to hold failover write leases.`
@@ -188,8 +188,8 @@ export function DatabaseFailoverRow({
       if (failover.reasonCode === "failover_failed") {
         const target = blockingName || failover.lastOutcome?.toServerName || standbyName;
         return target
-          ? t`Automatic failover to ${target} failed while the old primary is fenced.`
-          : t`Automatic failover failed while the old primary is fenced.`;
+          ? t`Automatic failover to ${target} did not confirm promotion yet.`
+          : t`Automatic failover did not confirm promotion yet.`;
       }
       if (failover.reasonCode === "failover_standby_offline" && standbyName) {
         return t`Standby ${standbyName} is unreachable, so automatic failover cannot run until it reconnects.`;
@@ -273,35 +273,14 @@ export function DatabaseFailoverRow({
         </div>
       );
     }
-    if (failover.reasonCode === "failover_primary_locally_fenced") {
-      return (
-        <div className="database-replica-actions">
-          {onPromoteStandby ? (
-            <Button size="sm" variant="secondary" onClick={onPromoteStandby}>
-              <Trans>Promote replica</Trans>
-            </Button>
-          ) : null}
-          {failover.blockingServerId ? (
-            <RouterButtonLink
-              to="/servers/$serverId"
-              params={{ serverId: failover.blockingServerId }}
-              size="sm"
-              variant={onPromoteStandby ? "ghost" : "secondary"}
-            >
-              {t`Open ${blockingName}`}
-            </RouterButtonLink>
-          ) : null}
-          {failover.enabled && configure.allowed ? (
-            <Button size="sm" variant="ghost" onClick={openDisablePlan}>
-              <Trans>Turn off</Trans>
-            </Button>
-          ) : null}
-        </div>
-      );
-    }
-    // Banner owns Promote replica and Open {blockingName} for restore mismatch,
-    // and Open change / Open {primaryName} for failed reboot; keep only Turn off here.
-    if (failover.reasonCode === "failover_restore_mismatch" || failover.reasonCode === "failover_reboot_failed") {
+    // Banner owns Promote replica and Open {blockingName} for restore mismatch
+    // and local primary disarm, and Open change / Open {primaryName} for failed
+    // reboot; keep only Turn off here.
+    if (
+      failover.reasonCode === "failover_restore_mismatch" ||
+      failover.reasonCode === "failover_primary_locally_fenced" ||
+      failover.reasonCode === "failover_reboot_failed"
+    ) {
       return failover.enabled && configure.allowed ? (
         <Button size="sm" variant="ghost" onClick={openDisablePlan}>
           <Trans>Turn off</Trans>

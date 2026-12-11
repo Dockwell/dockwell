@@ -542,37 +542,63 @@ describe("automatic database failover controls (ADR 0137)", () => {
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
     renderWithApi(<RouterProvider router={router} />, {});
     expect(
-      await screen.findByText("db-2 already moved ahead of this backup, so automatic failover is suspended."),
+      await screen.findByText(
+        "db-2 already moved ahead of this backup, so write leases and automatic failover are suspended.",
+      ),
     ).toBeVisible();
+    expect(screen.getByText("Paused until desired state matches db-2.")).toBeVisible();
     // Promote replica and Open db-2 appear exactly once (owned by the top banner).
     expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
     expect(screen.getAllByRole("link", { name: "Open db-2" })).toHaveLength(1);
   });
 
   it("explains local primary disarm and keeps Promote replica available", async () => {
-    renderReplicas({
-      replicas: [
-        create(DatabaseReplicaSchema, {
-          placementId: "dbr_1",
-          serverId: "srv_2",
-          serverName: "db-2",
-          primaryServerId: "srv_1",
-          state: "catching_up",
-          canPromote: true,
-        }),
-      ],
-      failover: create(DatabaseFailoverStatusSchema, {
-        enabled: true,
-        state: "paused",
-        reasonCode: "failover_primary_locally_fenced",
-        primaryServerId: "srv_1",
-        primaryServerName: "db-1",
-        standbyServerId: "srv_2",
-        standbyServerName: "db-2",
-        blockingServerId: "srv_1",
-        blockingServerName: "db-1",
-      }),
+    const onPromoteStandby = vi.fn();
+    const fencedFailover = create(DatabaseFailoverStatusSchema, {
+      enabled: true,
+      state: "paused",
+      reasonCode: "failover_primary_locally_fenced",
+      primaryServerId: "srv_1",
+      primaryServerName: "db-1",
+      standbyServerId: "srv_2",
+      standbyServerName: "db-2",
+      blockingServerId: "srv_1",
+      blockingServerName: "db-1",
     });
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <DatabaseFailoverBanner
+            db={db}
+            failover={fencedFailover}
+            refresh={() => {}}
+            onPromoteStandby={onPromoteStandby}
+          />
+          <DatabaseReplicas
+            db={db}
+            replicas={[
+              create(DatabaseReplicaSchema, {
+                placementId: "dbr_1",
+                serverId: "srv_2",
+                serverName: "db-2",
+                primaryServerId: "srv_1",
+                state: "catching_up",
+                canPromote: true,
+              }),
+            ]}
+            candidates={[]}
+            failover={fencedFailover}
+            meshEnabled
+            cacheAppendonly={undefined}
+            canDisablePrimaryReplication={false}
+            error={undefined}
+            refresh={() => {}}
+          />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, {});
     expect(
       await screen.findByText("db-1 was stopped and locally disarmed, so automatic failover is paused."),
     ).toBeVisible();
@@ -827,7 +853,15 @@ describe("automatic database failover controls (ADR 0137)", () => {
           <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
           <DatabaseReplicas
             db={db}
-            replicas={[]}
+            replicas={[
+              create(DatabaseReplicaSchema, {
+                placementId: "dbr_1",
+                serverId: "srv_1",
+                serverName: "db-1",
+                primaryServerId: "srv_2",
+                state: "fence_pending",
+              }),
+            ]}
             candidates={[]}
             failover={failover}
             meshEnabled
@@ -842,8 +876,10 @@ describe("automatic database failover controls (ADR 0137)", () => {
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
     renderWithApi(<RouterProvider router={router} />, {});
 
-    expect(await screen.findByText("Automatic failover to db-2 did not finish")).toBeVisible();
-    expect(screen.getByText("Automatic failover to db-2 failed while the old primary is fenced.")).toBeVisible();
+    expect(await screen.findByText("Automatic failover to db-2 did not confirm")).toBeVisible();
+    expect(screen.getByText("Automatic failover to db-2 did not confirm promotion yet.")).toBeVisible();
+    expect(screen.getByText("Fencing db-1 when it reconnects.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Promote replica" })).toBeNull();
     expect(screen.getAllByRole("link", { name: "Open change" })).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_fail");
     expect(screen.getAllByRole("link", { name: "Open db-2" })).toHaveLength(1);

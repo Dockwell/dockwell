@@ -1526,7 +1526,7 @@ export function fleetAlertDetail(
       );
     case "failover_failed":
       return i18n._(
-        msg`Automatic failover from ${source} to ${target} did not complete, so check ${service} before taking writes or review Promote replica.`,
+        msg`${source} stopped taking writes, and automatic failover to ${target} did not confirm for ${service}. Open the change or check ${target}.`,
       );
     case "failover_restore_mismatch":
       return i18n._(

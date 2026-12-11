@@ -42,9 +42,11 @@ type replicaOperation = agentv1.PostgresReplicaCall_Operation
 
 type replicaProposal struct {
 	revision.Proposal
+	mu        sync.Mutex
 	started   []string
 	discarded []string
 	onStart   func(context.Context, string, revision.By) error
+	onDiscard func(context.Context, string, revision.By) error
 	onChange  func(context.Context, string) (*revision.Record, error)
 }
 
@@ -61,8 +63,14 @@ func (p *replicaProposal) Start(ctx context.Context, changeID string, by revisio
 	return nil
 }
 
-func (p *replicaProposal) Discard(_ context.Context, changeID string, _ revision.By) error {
+func (p *replicaProposal) Discard(ctx context.Context, changeID string, by revision.By) error {
+	p.mu.Lock()
 	p.discarded = append(p.discarded, changeID)
+	cb := p.onDiscard
+	p.mu.Unlock()
+	if cb != nil {
+		return cb(ctx, changeID, by)
+	}
 	return nil
 }
 

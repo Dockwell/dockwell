@@ -946,9 +946,6 @@ msgstr "Automatic failover for {subject} paused after a failed reboot on {server
 msgid "Automatic failover for {subject} was held back"
 msgstr "Automatic failover for {subject} was held back"
 
-msgid "Automatic failover from {source} to {target} did not complete, so check {service} before taking writes or review Promote replica."
-msgstr "Automatic failover from {source} to {target} did not complete, so check {service} before taking writes or review Promote replica."
-
 msgid "Backed up the control plane"
 msgstr "Backed up the control plane"
 
@@ -2033,6 +2030,9 @@ msgstr "{source} is unreachable and {service} has one fewer replica. Free capaci
 
 msgid "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
 msgstr "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
+
+msgid "{source} stopped taking writes, and automatic failover to {target} did not confirm for {service}. Open the change or check {target}."
+msgstr "{source} stopped taking writes, and automatic failover to {target} did not confirm for {service}. Open the change or check {target}."
 
 msgid "{source} was unreachable. A replica of {service} now runs on {target}."
 msgstr "{source} was unreachable. A replica of {service} now runs on {target}."
@@ -19156,8 +19156,8 @@ msgstr "{dumpOf}'s own dump, while it runs"
 msgid "A database server already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "A database server already moved ahead of this backup, so write leases and automatic failover are suspended."
 
-msgid "Automatic failover did not finish"
-msgstr "Automatic failover did not finish"
+msgid "Automatic failover did not confirm"
+msgstr "Automatic failover did not confirm"
 
 msgid "Automatic failover is turned off until you rebuild a replica."
 msgstr "Automatic failover is turned off until you rebuild a replica."
@@ -19165,11 +19165,14 @@ msgstr "Automatic failover is turned off until you rebuild a replica."
 msgid "Automatic failover paused after failed reboot on {primaryName}"
 msgstr "Automatic failover paused after failed reboot on {primaryName}"
 
+msgid "Automatic failover paused after local disarm"
+msgstr "Automatic failover paused after local disarm"
+
 msgid "Automatic failover suspended after restore"
 msgstr "Automatic failover suspended after restore"
 
-msgid "Automatic failover to {targetName} did not finish"
-msgstr "Automatic failover to {targetName} did not finish"
+msgid "Automatic failover to {targetName} did not confirm"
+msgstr "Automatic failover to {targetName} did not confirm"
 
 msgid "Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the write lease expires."
 msgstr "Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the write lease expires."
@@ -19215,14 +19218,20 @@ msgstr "Promoting {standbyName} to primary and updating linked apps on the priva
 msgid "Rebuild {rebuildName} as replica"
 msgstr "Rebuild {rebuildName} as replica"
 
-msgid "The old primary is fenced while automatic failover did not finish. Open the change or inspect the replica before taking writes."
-msgstr "The old primary is fenced while automatic failover did not finish. Open the change or inspect the replica before taking writes."
+msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
+msgstr "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
+
+msgid "The primary was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
+msgstr "The primary was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
 
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 
-msgid "{fromName} is fenced while promotion to {targetName} did not finish. Open the change or inspect {targetName} before taking writes."
-msgstr "{fromName} is fenced while promotion to {targetName} did not finish. Open the change or inspect {targetName} before taking writes."
+msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
+msgstr "{blockingName} was stopped and locally disarmed, so automatic failover is paused. Promote the replica to restore the database, or turn automatic failover off."
+
+msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
+msgstr "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
 
 msgid "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
 msgstr "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
@@ -19231,9 +19240,6 @@ msgstr "{primaryName} did not finish its planned reboot, so automatic failover s
 #. placeholder {0}: String(seconds)
 msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 msgstr "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
-
-msgid "A database server already moved ahead of this backup, so automatic failover is suspended."
-msgstr "A database server already moved ahead of this backup, so automatic failover is suspended."
 
 msgid "Add a streaming standby on a separate server first."
 msgstr "Add a streaming standby on a separate server first."
@@ -19247,8 +19253,8 @@ msgstr "Armed"
 msgid "Automatic failover"
 msgstr "Automatic failover"
 
-msgid "Automatic failover failed while the old primary is fenced."
-msgstr "Automatic failover failed while the old primary is fenced."
+msgid "Automatic failover did not confirm promotion yet."
+msgstr "Automatic failover did not confirm promotion yet."
 
 msgid "Automatic failover is degraded."
 msgstr "Automatic failover is degraded."
@@ -19262,8 +19268,8 @@ msgstr "Automatic failover is unavailable."
 msgid "Automatic failover settings"
 msgstr "Automatic failover settings"
 
-msgid "Automatic failover to {target} failed while the old primary is fenced."
-msgstr "Automatic failover to {target} failed while the old primary is fenced."
+msgid "Automatic failover to {target} did not confirm promotion yet."
+msgstr "Automatic failover to {target} did not confirm promotion yet."
 
 #. placeholder {0}: String(MIN_WAIT_SECONDS)
 #. placeholder {1}: String(MAX_WAIT_SECONDS)
@@ -19326,8 +19332,14 @@ msgstr "Open {standbyName}"
 msgid "Paused after a failed reboot on {primaryName}."
 msgstr "Paused after a failed reboot on {primaryName}."
 
+msgid "Paused after backup restore."
+msgstr "Paused after backup restore."
+
 msgid "Paused during maintenance on {primaryName}."
 msgstr "Paused during maintenance on {primaryName}."
+
+msgid "Paused until desired state matches {blockingName}."
+msgstr "Paused until desired state matches {blockingName}."
 
 msgid "Paused while another change is applying."
 msgstr "Paused while another change is applying."
@@ -19401,9 +19413,6 @@ msgstr "Writes stay fast, and failover can lose up to {0} s of recent committed 
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
 msgstr "{0} to {standbyName}"
-
-msgid "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
-msgstr "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
 
 msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
 msgstr "{blockingName} is stopped and fenced. Promote the replica to restore the database."
@@ -19703,8 +19712,8 @@ msgstr "Automatic failover holds back until the rebuilt replica is streaming. Re
 msgid "Rebuild {label} as replica"
 msgstr "Rebuild {label} as replica"
 
-msgid "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
-msgstr "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgid "Seed a fresh replica on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgstr "Seed a fresh replica on {label} into a new volume while keeping the fenced old data volume for 7 days."
 
 msgid "Turn automatic failover back on in this plan"
 msgstr "Turn automatic failover back on in this plan"
@@ -19736,6 +19745,10 @@ msgstr "Database replicas"
 
 msgid "Fencing pending"
 msgstr "Fencing pending"
+
+#. placeholder {0}: label(row)
+msgid "Fencing {0} when it reconnects."
+msgstr "Fencing {0} when it reconnects."
 
 msgid "Its slot lost the changes it needs"
 msgstr "Its slot lost the changes it needs"

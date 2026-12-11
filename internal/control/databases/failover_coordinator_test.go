@@ -1539,6 +1539,7 @@ func testAutoFailoverChange(t *testing.T, f *replicaFixture, changeID, state, fr
 		return tx.CreateChange(t.Context(), store.Change{
 			ID: changeID, Summary: "Fail over db", Actor: revision.SystemActor, ProposedVia: revision.ViaAutomatic,
 			State: state, Fingerprint: "fp-" + changeID, Plan: planJSON, CreatedAt: at, AppliedAt: at,
+			Items: []store.ChangeItem{{Kind: string(pgreplica.Kind), Scope: replicaEnv, Name: "dbr_1", ResourceID: "dbr_1"}},
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -1742,15 +1743,7 @@ func TestCheckFailedPromotionAfterStartIsSilent(t *testing.T) {
 		return &revision.Record{ID: id, State: store.ChangeApplying}, nil
 	}
 	f.plans.onStart = func(context.Context, string, revision.By) error {
-		if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
-			return tx.CreateChange(ctx, store.Change{
-				ID: "chg_replica", Summary: "Fail over db", Actor: revision.SystemActor,
-				ProposedVia: revision.ViaAutomatic, State: store.ChangeFailed, Fingerprint: "fp-c3",
-				Plan: []byte("{}"), CreatedAt: *now,
-			})
-		}); err != nil {
-			t.Fatal(err)
-		}
+		testAutoFailoverChange(t, f, "chg_replica", store.ChangeFailed, "srv_primary", "srv_standby", *now)
 		next := proto.CloneOf(f.plans.Edits[0].Spec.(*spec.PostgresReplica))
 		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", next, "chg_replica", *now)
 		for _, ed := range f.plans.Edits {
@@ -1791,6 +1784,9 @@ func TestCheckFailedPromotionAfterStartIsSilent(t *testing.T) {
 	}
 	if len(open) != 1 || open[0].Thing != "failover-held:svc_database" {
 		t.Fatalf("expected 1 critical failover_failed alert, got %+v", open)
+	}
+	if strings.Contains(open[0].Detail, "Promote replica") {
+		t.Fatalf("D3: failed-promotion alert must not tell the user to review Promote replica: %q", open[0].Detail)
 	}
 	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
 	if err != nil {
@@ -2025,5 +2021,314 @@ func TestFailoverCoordinatorDiscardsStalePlannedChangesOnStart(t *testing.T) {
 	}
 	if slices.Contains(f.plans.discarded, "chg_user_plan") {
 		t.Fatalf("user-planned change must not be discarded, got %v", f.plans.discarded)
+	}
+}
+
+// TestCheck2RunFailoverCoordinatorDiscardsOnlyAutoFailoverPlans verifies D4 and
+// D7: starting RunFailoverCoordinator discards ONLY stale planned automatic
+// failover changes (explicit CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER with a
+// database.replica item) and leaves other system-planned automatic changes
+// (server.host at join and catalog pin repairs) untouched.
+func TestCheck2RunFailoverCoordinatorDiscardsOnlyAutoFailoverPlans(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f := setupFailoverFixture(t, false)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	f.failover.tickInterval = 10 * time.Millisecond
+
+	testAutoFailoverChange(t, f, "chg_stale_auto", store.ChangePlanned, "srv_primary", "srv_standby", now.Add(-5*time.Minute))
+	hostPlan, _ := json.Marshal(&revision.Plan{Change: "chg_hosts", Summary: "Record server host"})
+	pinPlan, _ := json.Marshal(&revision.Plan{Change: "chg_pin_repair", Summary: "Repair catalog pin"})
+	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+		for _, ch := range []store.Change{
+			{
+				ID: "chg_hosts", Summary: "Record server host", Actor: revision.SystemActor,
+				ProposedVia: revision.ViaAutomatic, State: store.ChangePlanned, Fingerprint: "fp-hosts",
+				Plan: hostPlan, CreatedAt: now.Add(-3 * time.Minute),
+				Items: []store.ChangeItem{{Kind: "server.host", Scope: "srv_primary", Name: "host", ResourceID: "hst_1"}},
+			},
+			{
+				ID: "chg_pin_repair", Summary: "Repair catalog pin", Actor: revision.SystemActor,
+				ProposedVia: revision.ViaAutomatic, State: store.ChangePlanned, Fingerprint: "fp-pin",
+				Plan: pinPlan, CreatedAt: now.Add(-2 * time.Minute),
+				Items: []store.ChangeItem{{Kind: "project", Scope: "org_1", Name: "shop", ResourceID: "prj_shop"}},
+			},
+		} {
+			if err := tx.CreateChange(ctx, ch); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	discarded := make(chan string, 4)
+	f.plans.onDiscard = func(_ context.Context, id string, _ revision.By) error {
+		discarded <- id
+		return nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.RunFailoverCoordinator(ctx)
+	}()
+
+	select {
+	case id := <-discarded:
+		if id != "chg_stale_auto" {
+			t.Fatalf("RunFailoverCoordinator discarded unexpected change %q", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for RunFailoverCoordinator to discard chg_stale_auto")
+	}
+	cancel()
+	<-done
+
+	if slices.Contains(f.plans.discarded, "chg_hosts") {
+		t.Fatalf("D4: startup cleanup discarded server.host system change: %v", f.plans.discarded)
+	}
+	if slices.Contains(f.plans.discarded, "chg_pin_repair") {
+		t.Fatalf("D4: startup cleanup discarded catalog pin repair system change: %v", f.plans.discarded)
+	}
+}
+
+// TestCheck2RearmAtNewerGenerationClearsStalePromoting pins D7 / C2's newer-
+// generation branch independently: even if onChange still reports ChangeApplying
+// for the old promotion change, re-arming at generation 3 clears stale promoting
+// state on the next tick.
+func TestCheck2RearmAtNewerGenerationClearsStalePromoting(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+
+	// Re-arm database at generation 3 while stale in-memory state still claims
+	// generation 1 is promoting via chg_old (which onChange still reports Applying).
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+		WaitSeconds: 45, MaxLagSeconds: 30,
+	}
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_standby")
+	rebuilt := fixtureReplica()
+	rebuilt.Server, rebuilt.PrimaryServer = "srv_primary", "srv_standby"
+	rebuilt.Slot = "dw_rep_abcdef1234567890abcdef12"
+	rebuilt.AutomaticFailover, rebuilt.FailoverGeneration, rebuilt.FailoverLeaseKey = true, 3, make([]byte, 32)
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_2", "dbr_2", rebuilt, "srv_primary")
+
+	f.failover.mu.Lock()
+	st := f.failover.dbLocked("svc_database")
+	st.promoting = true
+	st.promotingGen = 1
+	st.activeChangeID = "chg_old"
+	st.promotingSvcName = "db"
+	st.promotingPrimaryID = "srv_primary"
+	st.promotingStandbyID = "srv_standby"
+	f.failover.mu.Unlock()
+
+	f.plans.onChange = func(_ context.Context, id string) (*revision.Record, error) {
+		return &revision.Record{ID: id, State: store.ChangeApplying}, nil
+	}
+
+	*now = now.Add(time.Second)
+	f.stepFailoverCoordinator(ctx)
+
+	if f.hasPromotingFailover() {
+		t.Fatal("D7/C2: stale promoting state survived re-arm at newer generation 3 while old change stayed Applying")
+	}
+}
+
+// TestCheck2C1GuardsPinnedIndependently pins D7: tests BOTH C1 guards
+// independently so breaking either newest-row selection OR the LastFailoverAt
+// timestamp guard fails its own test.
+func TestCheck2C1GuardsPinnedIndependently(t *testing.T) {
+	t.Run("newest row selected when LastFailoverAt is zero", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		f.now = func() time.Time { return now }
+		f.failover.monoNow = func() time.Time { return now }
+		f.failover.startedAt = now.Add(-10 * time.Minute)
+
+		testAutoFailoverChange(t, f, "chg_auto_1", store.ChangeApplied, "srv_primary", "srv_standby", now.Add(-2*time.Hour))
+		first := fixtureReplica()
+		first.Promoted, first.PrimaryAway, first.FailoverGeneration = true, true, 2
+		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", first, "chg_auto_1", now.Add(-2*time.Hour))
+
+		testAutoFailoverChange(t, f, "chg_auto_2", store.ChangeApplied, "srv_standby", "srv_primary", now.Add(-time.Hour))
+		second := fixtureReplica()
+		second.Server, second.PrimaryServer = "srv_primary", "srv_standby"
+		second.Slot = "dw_rep_abcdef1234567890abcdef12"
+		second.Promoted, second.PrimaryAway, second.FailoverGeneration = true, true, 4
+		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_2", "dbr_2", second, "chg_auto_2", now.Add(-time.Hour))
+
+		// LastFailoverAt is zero (no prior outcome saved): ONLY newest row chg_auto_2 may be recorded.
+		f.stepFailoverCoordinator(t.Context())
+		st, _ := testFailoverStoredAndAlerts(t, f)
+		if st.LastChangeID != "chg_auto_2" {
+			t.Fatalf("D7/C1 newest-row selection failed: LastChangeID = %q, want chg_auto_2", st.LastChangeID)
+		}
+	})
+
+	t.Run("LastFailoverAt guard skips older row even when newer row is absent", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		f.now = func() time.Time { return now }
+		f.failover.monoNow = func() time.Time { return now }
+		f.failover.startedAt = now.Add(-10 * time.Minute)
+
+		testAutoFailoverChange(t, f, "chg_auto_1", store.ChangeApplied, "srv_primary", "srv_standby", now.Add(-2*time.Hour))
+		first := fixtureReplica()
+		first.Promoted, first.PrimaryAway, first.FailoverGeneration = true, true, 2
+		testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", first, "chg_auto_1", now.Add(-2*time.Hour))
+
+		// Newer outcome was already saved at now-1h, and only older row dbr_1 exists.
+		if err := f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.SaveDatabaseFailoverOutcome(t.Context(), store.DatabaseFailoverState{
+				DatabaseID: "svc_database", LastFailoverAt: now.Add(-time.Hour), LastChangeID: "chg_auto_2",
+				LastFromServer: "srv_standby", LastToServer: "srv_primary", LastOutcome: "promoted", UpdatedAt: now,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		f.stepFailoverCoordinator(t.Context())
+		st, _ := testFailoverStoredAndAlerts(t, f)
+		if st.LastChangeID != "chg_auto_2" {
+			t.Fatalf("D7/C1 LastFailoverAt guard failed: older row overwrote LastChangeID to %q", st.LastChangeID)
+		}
+	})
+}
+
+// TestCheck2LatePromotionMovesFailedStateToRebuild verifies D3: when a
+// post-Start automatic promotion timed out (LastOutcome="failed") and
+// PostgreSQL finishes exiting recovery moments later, the coordinator observes
+// InRecovery=false via OPERATION_STATUS, transitions the outcome to "promoted",
+// resolves failover-held, opens failover-completed, and surfaces failed_over
+// with Rebuild in ListDatabaseReplicas.
+func TestCheck2LatePromotionMovesFailedStateToRebuild(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	f.now = func() time.Time { return now }
+	f.failover.monoNow = func() time.Time { return now }
+	f.failover.startedAt = now.Add(-10 * time.Minute)
+
+	// Desired state after Start: service moved to srv_standby with failover off,
+	// promoted replica row points to chg_auto_fail, old primary already fenced.
+	svc := fixturePrimary()
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_standby")
+	testAutoFailoverChange(t, f, "chg_auto_fail", store.ChangeFailed, "srv_primary", "srv_standby", now.Add(-time.Minute))
+	rep := fixtureReplica()
+	rep.Promoted, rep.PrimaryAway, rep.FailoverGeneration = true, true, 2
+	testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", rep, "chg_auto_fail", now.Add(-time.Minute))
+	if err := f.store.Update(ctx, func(tx *store.Tx) error {
+		if err := recordReplicaFence(ctx, tx, rep, replicaFenceOutcome{State: "fenced", ServerName: "srv_primary"}); err != nil {
+			return err
+		}
+		return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+			DatabaseID: "svc_database", LastFailoverAt: now.Add(-time.Minute), LastChangeID: "chg_auto_fail",
+			LastFromServer: "srv_primary", LastFromName: "db-1", LastToServer: "srv_standby", LastToName: "db-2",
+			LastLagSeconds: 2, LastLagBytes: 512, LastOutcome: "failed", LastReason: "pg_promote timed out", UpdatedAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.openFailoverAlert(ctx, map[string]store.Alert{}, failoverAlertSpec{
+		thing: "failover-held:svc_database", variant: "failover_failed", severity: spec.AlertRule_SEVERITY_CRITICAL,
+		dbID: "svc_database", svcName: "db", serverID: "srv_primary", serverName: "db-1", where: "db-2",
+		changeID: "chg_auto_fail", title: "Automatic failover for db failed", detail: "pg_promote timed out",
+	})
+
+	// Standby finished promoting late: InRecovery=false, running with bridge address.
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_STATUS {
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: false, Address: "10.112.1.2"}, nil
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+
+	f.stepFailoverCoordinator(ctx)
+
+	st, open := testFailoverStoredAndAlerts(t, f)
+	if st.LastOutcome != "promoted" || st.LastChangeID != "chg_auto_fail" {
+		t.Fatalf("D3: expected late promotion to move outcome to promoted, got %+v", st)
+	}
+	var sawCompleted, sawHeld bool
+	for _, a := range open {
+		if a.Thing == "failover-completed:svc_database" {
+			sawCompleted = true
+		}
+		if a.Thing == "failover-held:svc_database" {
+			sawHeld = true
+		}
+	}
+	if !sawCompleted || sawHeld {
+		t.Fatalf("D3: expected failover-completed open and failover-held resolved, got %+v", open)
+	}
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fo := listed.Msg.GetFailover()
+	if fo.GetState() != "failed_over" || !fo.GetCanRebuild() || fo.GetRebuildServerId() != "srv_primary" {
+		t.Fatalf("D3: expected failed_over with CanRebuild=true on srv_primary, got state=%q canRebuild=%v rebuild=%q", fo.GetState(), fo.GetCanRebuild(), fo.GetRebuildServerId())
+	}
+}
+
+// TestRebuildDatabaseReplicaOntoReplacementAfterPrimaryRemoved verifies D1:
+// after a primary server is removed and its standby is promoted, RebuildDatabaseReplica
+// accepts a surviving replacement server in the fleet.
+func TestRebuildDatabaseReplicaOntoReplacementAfterPrimaryRemoved(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	// Add a fourth server srv_new as a surviving replacement candidate and revoke srv_primary.
+	if err := f.store.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateServer(ctx, store.Server{ID: "srv_new", Name: "db-3", CertSerial: "srv_new", CreatedAt: f.now(), CertNotAfter: f.now()}); err != nil {
+			return err
+		}
+		return tx.RevokeServer(ctx, "srv_primary", f.now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.up["srv_primary"] = false
+	f.up["srv_new"] = true
+	f.save(t, "service", replicaEnv, "db", "svc_database", fixturePrimary(), "srv_standby")
+	f.save(t, "service", replicaEnv, "helper", "svc_helper", &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx:1.27"}}}, "srv_new")
+	retired := fixtureReplica()
+	retired.Promoted, retired.PrimaryAway, retired.FailoverGeneration = true, true, 2
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", retired, "srv_standby")
+	f.replicaMesh = func(context.Context) (*v1.GetServerMeshResponse, error) {
+		return &v1.GetServerMeshResponse{
+			Servers: []*v1.ServerMesh{
+				{ServerId: "srv_other", Name: "ctrl-1", Address: "10.111.255.1/32"},
+				{
+					ServerId: "srv_standby", Name: "db-2", Address: "10.111.255.3/32",
+					Peers: []*v1.ServerMeshPeer{{ServerId: "srv_new", Name: "db-3", Running: true, Path: "direct"}},
+				},
+				{
+					ServerId: "srv_new", Name: "db-3", Address: "10.111.255.4/32",
+					Peers: []*v1.ServerMeshPeer{{ServerId: "srv_standby", Name: "db-2", Running: true, Path: "direct"}},
+				},
+			},
+		}, nil
+	}
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY {
+			return &agentv1.PostgresReplicaResult{
+				Address: "10.112.1.2", Port: 5432, Major: 17, Image: replicaImage,
+				PrimaryVolume: "dw_rep_1234567890abcdef12345678", Container: "promoted-primary",
+				WalLimitMib: 128, CurrentRetention: proto.Int64(128), ReviewsWalRetention: true,
+			}, nil
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	res, err := f.RebuildDatabaseReplica(ctx, connect.NewRequest(&v1.RebuildDatabaseReplicaRequest{
+		Id: "svc_database", Server: "srv_new",
+	}))
+	if err != nil {
+		t.Fatalf("RebuildDatabaseReplica onto replacement server failed: %v", err)
+	}
+	if res.Msg.GetChange().GetId() == "" {
+		t.Fatal("expected planned rebuild change")
 	}
 }

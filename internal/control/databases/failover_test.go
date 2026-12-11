@@ -850,12 +850,24 @@ func TestRemovePrimaryServerThenPromoteAndRemoveReplica(t *testing.T) {
 			},
 			online: map[string]bool{"srv_primary": true, "srv_standby": true, "srv_other": true},
 		}
+		var nowMu sync.Mutex
 		now := time.Unix(1770000000, 0)
+		getNow := func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return now
+		}
 		eng := revision.New(db, kinds, agents, keeper, slog.New(slog.DiscardHandler))
 		h := New(replicaChangeAPI{}, agentapi.NewAgents(kinds, slog.New(slog.DiscardHandler)), noopBackups{}, db, keeper, slog.New(slog.DiscardHandler))
-		h.now = func() time.Time { return now }
+		h.now = getNow
 		h.FailoverWith(func() string { return "srv_other" }, func() {})
-		h.failover.barrierWait = func(context.Context, time.Duration) error { return nil }
+		h.failover.nowFn = getNow
+		h.failover.barrierWait = func(_ context.Context, d time.Duration) error {
+			nowMu.Lock()
+			now = now.Add(d)
+			nowMu.Unlock()
+			return nil
+		}
 		h.ReplicasWith(eng, func(context.Context) (*v1.GetServerMeshResponse, error) {
 			return &v1.GetServerMeshResponse{
 				Servers: []*v1.ServerMesh{
@@ -898,7 +910,7 @@ func TestRemovePrimaryServerThenPromoteAndRemoveReplica(t *testing.T) {
 					InRecovery:  true,
 					Address:     "10.112.1.2",
 					ReceivedLsn: "0/5000000",
-					ReplayUnix:  now.Add(-5 * time.Second).Unix(),
+					ReplayUnix:  getNow().Add(-5 * time.Second).Unix(),
 				}, nil
 			case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
 				return &agentv1.PostgresReplicaResult{VetoedGeneration: call.GetGeneration(), LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
