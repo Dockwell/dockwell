@@ -685,6 +685,7 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 	// A firewall unit that loads its own rules can take Dockwell's table with them,
 	// which goes back at once.
 	var privateMesh *mesh.Manager
+	var failoverLeases *database.FailoverLeaseManager
 	if !isSet(stdio.Getenv(envTest)) || stdio.Getenv("DOCKWELL_TEST_MESH") == "1" {
 		privateMesh = &mesh.Manager{Dir: filepath.Join(dir.Agent(), "mesh"), Tools: tools, Docker: client, Fake: isSet(stdio.Getenv(envTest)), IngressCgroup: proxy.Cgroup, IngressLoaded: routes.KickFleet, Log: logger}
 		meshOf.Store(privateMesh)
@@ -693,7 +694,11 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		if privateMesh == nil {
 			return errors.Join(firewalls.Reload(ctx), routes.RefreshFleetFence(ctx))
 		}
-		return errors.Join(privateMesh.Reload(ctx), firewalls.Reload(ctx), routes.RefreshFleetFence(ctx))
+		var leaseErr error
+		if failoverLeases != nil {
+			leaseErr = failoverLeases.ReapplyKernelGuards(ctx)
+		}
+		return errors.Join(privateMesh.Reload(ctx), firewalls.Reload(ctx), routes.RefreshFleetFence(ctx), leaseErr)
 	}
 	networks := &network.Driver{Client: client}
 	if privateMesh != nil {
@@ -728,6 +733,20 @@ func agentDrivers(ctx context.Context, stdio IO, logger *slog.Logger, dir datadi
 		cfg.FleetVolumes = &mesh.FleetVolumes{Mesh: privateMesh, Backup: backups, Dir: filepath.Join(dir.Agent(), "fleet-volumes")}
 		cfg.FleetVolumes.Sweep()
 		replicas := &database.ReplicaRuntime{Client: client, Users: users, Logicals: logicals, Bridge: privateMesh.DefaultBridge, Address: privateMesh.ContainerAddress, FenceDir: filepath.Join(dir.Agent(), "postgres-fences")}
+		leases, leaseErr := database.NewFailoverLeaseManager(filepath.Join(dir.Agent(), "db-leases"), replicas)
+		if leaseErr != nil {
+			logger.Warn("automatic database failover leases are unavailable", slog.String("error", leaseErr.Error()))
+		} else {
+			leases.Kernel = &mesh.KernelLeaseGuard{Tools: tools, Fake: isSet(stdio.Getenv(envTest))}
+			leases.LocalMeshAddr = privateMesh.LocalAddress
+			leases.IsDesiredStoppedContainer = runtime.HasSavedStopOrPause
+			leases.Logger = logger
+			replicas.Leases = leases
+			runtime.FailoverRestartPolicy = leases.ArmedRestartPolicy
+			failoverLeases = leases
+			cfg.DatabaseFailoverLeases = leases
+			go leases.Run(ctx)
+		}
 		replicas.InstallFence()
 		cfg.PostgresReplicas = replicas
 	}

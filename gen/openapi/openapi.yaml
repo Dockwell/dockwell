@@ -3641,6 +3641,72 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/failover:
+        post:
+            tags:
+                - DatabaseService
+            description: |-
+                ConfigureDatabaseFailover plans turning automatic database failover on,
+                 updating its bounds, or turning it off (ADR 0137).
+            operationId: DatabaseService_ConfigureDatabaseFailover
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ConfigureDatabaseFailoverRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ConfigureDatabaseFailoverResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/failover:cancel:
+        post:
+            tags:
+                - DatabaseService
+            description: |-
+                CancelDatabaseFailover aborts an active automatic failover countdown for a
+                 database and pauses automatic failover until the primary returns (ADR 0137).
+            operationId: DatabaseService_CancelDatabaseFailover
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CancelDatabaseFailoverRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CancelDatabaseFailoverResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/databases/{id}/imports:
         post:
             tags:
@@ -3960,6 +4026,39 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/RemoveDatabaseReplicaResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/replicas:rebuild:
+        post:
+            tags:
+                - DatabaseService
+            description: |-
+                RebuildDatabaseReplica plans seeding a fresh standby on a retired primary
+                 server and optionally re-arming automatic failover once streaming (ADR 0137).
+            operationId: DatabaseService_RebuildDatabaseReplica
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RebuildDatabaseReplicaRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RebuildDatabaseReplicaResponse'
                 default:
                     description: Default error response
                     content:
@@ -13780,6 +13879,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: What the rule watches for, and how much it matters,
                         as it did when it fired.
@@ -13882,6 +13982,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: The built-in rule's condition, or unset for a rule
                         named by a person.
@@ -14370,6 +14471,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: What it watches for.
                     format: enum
@@ -14470,6 +14572,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: Message ID for the condition's title, independent
                         of the rule's name.
@@ -16400,6 +16503,24 @@ components:
             type: object
             properties: {}
             description: CancelControlMoveResponse confirms the ticket no longer works.
+        CancelDatabaseFailoverRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+            description: CancelDatabaseFailoverRequest aborts an active automatic
+                failover countdown (ADR 0137).
+        CancelDatabaseFailoverResponse:
+            type: object
+            properties:
+                failover:
+                    $ref: '#/components/schemas/DatabaseFailoverStatus'
+            description: CancelDatabaseFailoverResponse returns the updated failover
+                status after cancel.
         CancelDatabaseImportResponse:
             type: object
             properties: {}
@@ -17910,6 +18031,9 @@ components:
                         - CHANGE_SUMMARY_KIND_UNDO
                         - CHANGE_SUMMARY_KIND_ROLL_BACK
                         - CHANGE_SUMMARY_KIND_GIT_HOOK
+                        - CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER
+                        - CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY
+                        - CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA
                     type: string
                     format: enum
                 parts:
@@ -19236,6 +19360,51 @@ components:
                     description: The running or finished compress job.
             description: CompressFilesResponse returns the archive job started for
                 the request.
+        ConfigureDatabaseFailoverRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+                enabled:
+                    type: boolean
+                    description: True to turn automatic failover on (or update its
+                        bounds); false to turn it off.
+                mode:
+                    enum:
+                        - DATABASE_FAILOVER_MODE_UNSPECIFIED
+                        - DATABASE_FAILOVER_MODE_ASYNC
+                        - DATABASE_FAILOVER_MODE_SYNC
+                    type: string
+                    description: Replication durability mode (ASYNC by default; SYNC
+                        in Slice 2 for PostgreSQL).
+                    format: enum
+                waitSeconds:
+                    type: integer
+                    description: Wait window before automatic promotion, in seconds
+                        (0 uses default 45; range 45 to 600).
+                    format: uint32
+                maxLagSeconds:
+                    type: integer
+                    description: Maximum last-reported replay lag for SQL async failover,
+                        in seconds (0 uses default 30; range 5 to 900).
+                    format: uint32
+                maxLagBytes:
+                    type: string
+                    description: Maximum last-reported unacknowledged backlog for
+                        cache async failover, in bytes.
+            description: ConfigureDatabaseFailoverRequest sets automatic failover
+                policy for a database (ADR 0137).
+        ConfigureDatabaseFailoverResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: ConfigureDatabaseFailoverResponse returns the planned failover
+                policy change.
         ConfirmChangeRequest:
             type: object
             properties:
@@ -21539,6 +21708,145 @@ components:
             description: |-
                 DatabaseExternalAccess is a database's port on its server's every address, and
                  who its firewall lets in there: the listed addresses, and nobody else.
+        DatabaseFailover:
+            type: object
+            properties:
+                enabled:
+                    type: boolean
+                    description: True while automatic failover is armed for this database.
+                mode:
+                    enum:
+                        - DATABASE_FAILOVER_MODE_UNSPECIFIED
+                        - DATABASE_FAILOVER_MODE_ASYNC
+                        - DATABASE_FAILOVER_MODE_SYNC
+                    type: string
+                    description: Asynchronous (default) or synchronous (PostgreSQL
+                        only).
+                    format: enum
+                waitSeconds:
+                    type: integer
+                    description: Corroborated outage wait before promoting, in seconds
+                        (default 45, 45 to 600).
+                    format: uint32
+                maxLagSeconds:
+                    type: integer
+                    description: Maximum last-reported replay lag for SQL async failover,
+                        in seconds (default 30, 5 to 900).
+                    format: uint32
+                maxLagBytes:
+                    type: string
+                    description: Maximum last-reported unacknowledged backlog for
+                        cache async failover, in bytes.
+            description: |-
+                DatabaseFailover is the reviewed automatic failover policy for a database
+                 service (ADR 0137).
+        DatabaseFailoverLastOutcome:
+            type: object
+            properties:
+                at:
+                    type: string
+                    format: date-time
+                changeId:
+                    type: string
+                fromServerId:
+                    type: string
+                fromServerName:
+                    type: string
+                toServerId:
+                    type: string
+                toServerName:
+                    type: string
+                lagSeconds:
+                    type: string
+                lagBytes:
+                    type: string
+                synchronous:
+                    type: boolean
+                outcome:
+                    type: string
+                    description: One of "promoted", "held_back", "failed", "restore_mismatch".
+                reason:
+                    type: string
+            description: DatabaseFailoverLastOutcome records the most recent automatic
+                failover result.
+        DatabaseFailoverStatus:
+            type: object
+            properties:
+                enabled:
+                    type: boolean
+                state:
+                    type: string
+                    description: One of "off", "armed", "paused", "counting_down",
+                        "promoting", "failed_over", "degraded".
+                mode:
+                    enum:
+                        - DATABASE_FAILOVER_MODE_UNSPECIFIED
+                        - DATABASE_FAILOVER_MODE_ASYNC
+                        - DATABASE_FAILOVER_MODE_SYNC
+                    type: string
+                    format: enum
+                waitSeconds:
+                    type: integer
+                    format: uint32
+                maxLagSeconds:
+                    type: integer
+                    format: uint32
+                maxLagBytes:
+                    type: string
+                generation:
+                    type: string
+                primaryServerId:
+                    type: string
+                primaryServerName:
+                    type: string
+                standbyServerId:
+                    type: string
+                standbyServerName:
+                    type: string
+                leaseValid:
+                    type: boolean
+                leaseRemainingMs:
+                    type: string
+                leaseRenewedBy:
+                    type: string
+                    description: One of "control", "standby", "both", "".
+                witnessOk:
+                    type: boolean
+                reasonCode:
+                    type: string
+                    description: Stable code explaining why failover is unavailable,
+                        paused or degraded.
+                reason:
+                    type: string
+                    description: Plain-English fact, consequence and fix summary.
+                blockingServerId:
+                    type: string
+                blockingServerName:
+                    type: string
+                blockingChangeId:
+                    type: string
+                countdownRemainingMs:
+                    type: string
+                countdownDeadline:
+                    type: string
+                    format: date-time
+                activeChangeId:
+                    type: string
+                lastOutcome:
+                    $ref: '#/components/schemas/DatabaseFailoverLastOutcome'
+                canEnable:
+                    type: boolean
+                canCancel:
+                    type: boolean
+                canRebuild:
+                    type: boolean
+                rebuildServerId:
+                    type: string
+                rebuildServerName:
+                    type: string
+            description: |-
+                DatabaseFailoverStatus describes a database's automatic failover policy,
+                 live lease and witness status, and any prerequisite or pause reason (ADR 0137).
         DatabaseLinkedApp:
             type: object
             properties:
@@ -25562,6 +25870,7 @@ components:
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DATABASE_UNREACHABLE
+                        - CONDITION_DATABASE_FAILOVER
                     type: string
                     description: |-
                         What its title says, apart, for the panel to say in its own language: the
@@ -31558,6 +31867,11 @@ components:
                     type: boolean
                 canDisablePrimaryReplication:
                     type: boolean
+                failover:
+                    allOf:
+                        - $ref: '#/components/schemas/DatabaseFailoverStatus'
+                    description: Automatic database failover policy, lease state and
+                        prerequisites (ADR 0137).
             description: ListDatabaseReplicasResponse gives current standbys and eligible
                 servers.
         ListDatabasesResponse:
@@ -34808,6 +35122,11 @@ components:
                     description: |-
                         How the change runs over its servers, wave by wave, when it was asked to
                          roll out over several (ADR 0094). The fingerprint covers it.
+                armsDatabaseFailover:
+                    type: boolean
+                    description: |-
+                        True when applying this plan arms or loosens automatic database failover,
+                         requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
             description: |-
                 Plan is what applying a change would do: what changes, where, and for
                  how long.
@@ -36493,6 +36812,21 @@ components:
                     type: string
                     description: PostgreSQL's cluster-wide cap seen at review, in
                         MiB. -1 means unlimited.
+                failoverLeaseKey:
+                    type: string
+                    description: |-
+                        Sealed 32-byte HMAC key shared only between primary and standby for peer
+                         write-lease renewals over WireGuard UDP 51827 (ADR 0137, block 690 to 699).
+                    format: bytes
+                failoverGeneration:
+                    type: string
+                    description: |-
+                        Committed fencing generation for this replica (ADR 0137). Bumped on arming
+                         and on every promotion; never decreases.
+                automaticFailover:
+                    type: boolean
+                    description: True when this promotion was executed by automatic
+                        failover.
             description: |-
                 PostgresReplica records a database standby's desired state. The message name
                  is retained for existing database.replica revisions.
@@ -37272,6 +37606,45 @@ components:
                         lines may match.
             description: ReadSystemLogResponse is a page of a server's system log,
                 newest first.
+        RebuildDatabaseReplicaRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+                server:
+                    type: string
+                    description: Server ID or name of the retired primary to rebuild
+                        as a fresh standby.
+                rearmFailover:
+                    type: boolean
+                    description: True to arm automatic failover again once the rebuilt
+                        standby streams.
+                mode:
+                    enum:
+                        - DATABASE_FAILOVER_MODE_UNSPECIFIED
+                        - DATABASE_FAILOVER_MODE_ASYNC
+                        - DATABASE_FAILOVER_MODE_SYNC
+                    type: string
+                    format: enum
+                waitSeconds:
+                    type: integer
+                    format: uint32
+                maxLagSeconds:
+                    type: integer
+                    format: uint32
+            description: RebuildDatabaseReplicaRequest plans rebuilding a retired
+                primary server as a fresh standby (ADR 0137).
+        RebuildDatabaseReplicaResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: RebuildDatabaseReplicaResponse returns the reviewed rebuild
+                plan.
         RefreshGitHubAppRequest:
             type: object
             properties:
@@ -41140,6 +41513,14 @@ components:
                          its server, so it takes none. Only the control plane keeps it: its servers
                          never see it. See docs/adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md.
                          Numbered in the scheduler's block, 420 to 429.
+                databaseFailover:
+                    allOf:
+                        - $ref: '#/components/schemas/DatabaseFailover'
+                    description: |-
+                        Automatic database failover policy for a single-primary database with a
+                         streaming standby (ADR 0137, block 690 to 699). Control-plane-only:
+                         OnServer strips it so changing failover settings never recreates the
+                         container.
             description: |-
                 Service is anything that runs in an environment, placed on servers: for
                  now an app from an image, run as one container on each server it is

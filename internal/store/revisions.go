@@ -391,6 +391,40 @@ func (t *Tx) ListChanges(ctx context.Context, page ChangePage, limit int) ([]Cha
 	return out, rows.Err()
 }
 
+// ListApplyingAndRecentFleetChanges returns every currently applying change
+// (with no cap) plus every applied or failed change whose Fleet is in
+// fleetKinds, whose applied/created time is at or after since, and that touches
+// one of serverIDs. Used by automatic failover maintenance suppression so busy
+// fleets never push an applying reboot past a fixed page limit (ADR 0137).
+func (t *Tx) ListApplyingAndRecentFleetChanges(ctx context.Context, serverIDs, fleetKinds []string, since time.Time) ([]Change, error) {
+	query := `SELECT ` + changeColumns + ` FROM changes WHERE state = ?`
+	args := []any{ChangeApplying}
+	if len(serverIDs) > 0 && len(fleetKinds) > 0 {
+		query += ` OR (fleet IN (` + marks(len(fleetKinds)) + `) AND state IN (?, ?) AND COALESCE(applied_at, created_at) >= ? AND id IN (SELECT change_id FROM change_servers WHERE server_id IN (` + marks(len(serverIDs)) + `)))`
+		for _, f := range fleetKinds {
+			args = append(args, f)
+		}
+		args = append(args, ChangeApplied, ChangeFailed, millis(since))
+		for _, s := range serverIDs {
+			args = append(args, s)
+		}
+	}
+	rows, err := t.query(ctx, query+` ORDER BY created_at DESC, id DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("can't list applying and recent fleet changes: %w", err)
+	}
+	defer rows.Close()
+	var out []Change
+	for rows.Next() {
+		c, err := scanChange(rows)
+		if err != nil {
+			return nil, fmt.Errorf("can't list applying and recent fleet changes: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // Reverting returns the changes that undo or roll back any of changeIDs,
 // oldest first, in one query. Each has only its ID, actor, state and what
 // it reverts, and its error, plan and progress, which say how a rollback is

@@ -53,9 +53,13 @@ type Docker struct {
 	MeshPortCheck func(ctx context.Context, keys []string, container string) error
 	// RunStateDir holds run-control records by immutable Engine ID.
 	RunStateDir string
-	runStates   sync.Map
-	runMu       sync.Mutex
-	runLocks    map[string]*runLock
+	// FailoverRestartPolicy reports, for a service currently armed with automatic
+	// failover on this server, its reviewed restart policy while Docker keeps
+	// restart: no under agent lease supervision (ADR 0137).
+	FailoverRestartPolicy func(project, service string) (resourcev1.RestartPolicy, uint32, bool)
+	runStates             sync.Map
+	runMu                 sync.Mutex
+	runLocks              map[string]*runLock
 	// PullLogins remembers which registry login pulled each image, so a copy one
 	// app pulled with a login isn't run by another without asking its registry
 	// (ADR 0086). Nil remembers in memory alone.
@@ -695,6 +699,11 @@ func (d *Docker) createRequest(ctx context.Context, t Target, spec *resourcev1.C
 		req.StopTimeout = &seconds
 	}
 	req.HostConfig.RestartPolicy = restartOf(spec)
+	if d.FailoverRestartPolicy != nil {
+		if _, _, armed := d.FailoverRestartPolicy(t.Project, t.Service); armed {
+			req.HostConfig.RestartPolicy = docker.RestartPolicy{Name: "no"}
+		}
+	}
 	req.HostConfig.Privileged, req.HostConfig.CapAdd, req.HostConfig.CapDrop, req.HostConfig.GroupAdd =
 		spec.GetPrivileged(), spec.GetCapAdd(), spec.GetCapDrop(), spec.GetGroupAdd()
 	req.HostConfig.ExtraHosts = spec.GetExtraHosts()

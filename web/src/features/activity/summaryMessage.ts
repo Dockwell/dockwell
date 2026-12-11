@@ -9,8 +9,10 @@ import { gitHookSummaryText, resourceActionText } from "./summaries";
 /** Words an explicit summary in the reader's language. Unknown or incomplete messages use the stored text. */
 export function summaryMessageText(message: ChangeSummary, fallback: string, i18n: I18n): string {
   const {
+    action,
     app,
     artifact,
+    database,
     destination,
     domain,
     from,
@@ -22,8 +24,10 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     release,
     repository,
     revision,
+    server,
     service,
     target,
+    to,
     verb,
     version,
   } = message.parts;
@@ -92,6 +96,16 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       return project && release && app && version
         ? i18n._(msg`Upgrade ${project} to release ${release} of ${app}, the same ${version}`)
         : fallback;
+    case Kind.AUTOMATIC_FAILOVER:
+      return database && from && to ? i18n._(msg`Fail over ${database} from ${from} to ${to}`) : fallback;
+    case Kind.DATABASE_FAILOVER_POLICY:
+      if (!database) return fallback;
+      if (action === "enable") return i18n._(msg`Turn on automatic failover for ${database}`);
+      if (action === "disable") return i18n._(msg`Turn off automatic failover for ${database}`);
+      if (action === "update") return i18n._(msg`Update automatic failover for ${database}`);
+      return fallback;
+    case Kind.REBUILD_DATABASE_REPLICA:
+      return database && server ? i18n._(msg`Rebuild ${database} replica on ${server}`) : fallback;
     case Kind.UNDO:
     case Kind.ROLL_BACK: {
       const inner = message.inner && summaryMessageText(message.inner, "", i18n);

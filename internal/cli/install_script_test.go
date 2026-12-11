@@ -652,3 +652,226 @@ func TestExplicitIngressUninstallRemovesAnEmptyProxyParent(t *testing.T) {
 		}
 	}
 }
+
+func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
+	steps := installSteps(t)
+	emptyData := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(emptyData, "agent", "db-leases", "armed-primaries"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installScript(t, steps, "/nonexistent", emptyData, "", `check_armed_database_failover; printf ok`)
+
+	armedData := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(armedData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\nbilling-db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "dockwell")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		BIN=$2; DATA=$3; UNIT=/nonexistent; INITD=/nonexistent; booted=1; init=systemd
+		systemctl() { printf 'UNEXPECTED_SYSTEMCTL %s\n' "$*"; exit 99; }
+		uninstall
+	`, "sh", steps, bin, armedData)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected uninstall to refuse while armed primaries exist, output:\n%s", out)
+	}
+	got := string(out)
+	for _, want := range []string{
+		"orders-db, billing-db",
+		"30 seconds",
+		"dockwell databases failover orders-db --enabled=false",
+		"dockwell agent disarm-failover",
+		"dockwell agent disarm-failover --stop-primary",
+		"--disarm-failover",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("refusal missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "UNEXPECTED_SYSTEMCTL") {
+		t.Fatalf("uninstall touched systemctl before checking armed primaries:\n%s", got)
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Fatalf("refused uninstall removed binary: %v", err)
+	}
+
+	// Downgrading while armed primaries exist must also be refused even with --downgrade (M6).
+	downCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		DATA=$2; installed_version=0.9.0; version=0.8.0; downgrade=1; latest=; releases=https://example.com
+		has_control_plane() { return 1; }
+		going_back
+	`, "sh", steps, armedData)
+	downOut, downErr := downCmd.CombinedOutput()
+	if downErr == nil {
+		t.Fatalf("expected downgrade to refuse while armed primaries exist, output:\n%s", downOut)
+	}
+	for _, want := range []string{"orders-db, billing-db", "downgrading", "--disarm-failover", "dockwell agent disarm-failover"} {
+		if !strings.Contains(string(downOut), want) {
+			t.Fatalf("downgrade refusal missing %q:\n%s", want, downOut)
+		}
+	}
+
+	// C6: --disarm-failover with --uninstall or --downgrade stops dockwell, calls
+	// `dockwell agent disarm-failover --stop-primary --data-dir "$DATA"`, and proceeds.
+	callsFile := filepath.Join(t.TempDir(), "calls.log")
+	disarmBin := filepath.Join(t.TempDir(), "dockwell")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + callsFile + "\nrm -f \"" + filepath.Join(armedData, "agent", "db-leases", "armed-primaries") + "\"\nexit 0\n"
+	if err := os.WriteFile(disarmBin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	disarmCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		BIN=$2; DATA=$3; disarm_failover=1; booted=; init=
+		check_armed_database_failover downgrading
+		printf 'PASSED\n'
+	`, "sh", steps, disarmBin, armedData)
+	disarmOut, err := disarmCmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(disarmOut), "PASSED") {
+		t.Fatalf("--disarm-failover should succeed: err=%v out:\n%s", err, disarmOut)
+	}
+	logged, err := os.ReadFile(callsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCall := "agent disarm-failover --stop-primary --data-dir " + armedData
+	if !strings.Contains(string(logged), wantCall) {
+		t.Fatalf("disarm-failover binary call = %q, want %q", string(logged), wantCall)
+	}
+
+	// --disarm-failover without --uninstall or --downgrade must be rejected.
+	badFlagCmd := exec.CommandContext(t.Context(), "sh", filepath.Join("..", "..", "scripts", "install.sh"), "--disarm-failover")
+	badFlagOut, badFlagErr := badFlagCmd.CombinedOutput()
+	if badFlagErr == nil || !strings.Contains(string(badFlagOut), "--disarm-failover goes with --uninstall or --downgrade") {
+		t.Fatalf("expected --disarm-failover alone to fail, err=%v out:\n%s", badFlagErr, badFlagOut)
+	}
+
+	// D5: --downgrade --disarm-failover defers stopping/disarming until AFTER
+	// verify succeeds (going_back alone must NOT stop dockwell or disarm).
+	armedDowngrade := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(armedDowngrade, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	untouchedLog := filepath.Join(t.TempDir(), "untouched.log")
+	untouchedBin := filepath.Join(t.TempDir(), "dockwell")
+	if err := os.WriteFile(untouchedBin, []byte("#!/bin/sh\nprintf 'DISARMED\\n' >> "+untouchedLog+"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deferCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		BIN=$2; DATA=$3; installed_version=0.9.0; version=0.8.0; downgrade=1; disarm_failover=1; latest=; releases=https://example.com; booted=1; init=systemd
+		has_control_plane() { return 1; }
+		systemctl() { printf 'UNEXPECTED_SYSTEMCTL %s\n' "$*"; exit 99; }
+		going_back
+		printf 'PENDING=%s\n' "$pending_downgrade_disarm"
+	`, "sh", steps, untouchedBin, armedDowngrade)
+	deferOut, deferErr := deferCmd.CombinedOutput()
+	if deferErr != nil || !strings.Contains(string(deferOut), "PENDING=1") {
+		t.Fatalf("going_back with --downgrade --disarm-failover should defer disarm until after verify: err=%v out:\n%s", deferErr, deferOut)
+	}
+	if _, err := os.Stat(untouchedLog); !os.IsNotExist(err) {
+		t.Fatalf("going_back disarmed primary before download/verify: stat err=%v", err)
+	}
+
+	// D2 / D5: OpenRC service is stopped before calling agent disarm-failover.
+	openrcData := layout(t, "agent/db-leases/armed-primaries")
+	if err := os.WriteFile(filepath.Join(openrcData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openrcLog := filepath.Join(t.TempDir(), "openrc.log")
+	openrcBinDir := t.TempDir()
+	openrcBin := filepath.Join(openrcBinDir, "dockwell")
+	if err := os.WriteFile(openrcBin, []byte("#!/bin/sh\nprintf 'BIN %s\\n' \"$*\" >> "+openrcLog+"\nrm -f \""+filepath.Join(openrcData, "agent", "db-leases", "armed-primaries")+"\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(openrcBinDir, "rc-service"), []byte("#!/bin/sh\nprintf 'RC %s\\n' \"$*\" >> "+openrcLog+"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	openrcCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+		. "$1"
+		PATH="$4:$PATH"; export PATH
+		BIN=$2; DATA=$3; UNIT=/nonexistent; INITD=/nonexistent; disarm_failover=1; booted=1; init=openrc
+		uninstall
+	`, "sh", steps, openrcBin, openrcData, openrcBinDir)
+	openrcOut, openrcErr := openrcCmd.CombinedOutput()
+	if openrcErr != nil {
+		t.Fatalf("openrc uninstall --disarm-failover failed: err=%v out:\n%s", openrcErr, openrcOut)
+	}
+	openrcLogged, err := os.ReadFile(openrcLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openrcText := string(openrcLogged)
+	if !strings.Contains(openrcText, "RC dockwell stop") ||
+		strings.Index(openrcText, "RC dockwell stop") > strings.Index(openrcText, "BIN agent disarm-failover") {
+		t.Fatalf("expected rc-service dockwell stop before disarm-failover, got:\n%s", openrcText)
+	}
+	// D5: uninstall final line after --disarm-failover must NOT claim "Your workloads keep running."
+	gotUninstall := string(openrcOut)
+	if strings.Contains(gotUninstall, "Your workloads keep running.") {
+		t.Fatalf("uninstall --disarm-failover still claimed all workloads keep running:\n%s", gotUninstall)
+	}
+	for _, want := range []string{"orders-db stays stopped on this server", "promotes the replica within a minute or two"} {
+		if !strings.Contains(gotUninstall, want) {
+			t.Fatalf("uninstall --disarm-failover output missing %q:\n%s", want, gotUninstall)
+		}
+	}
+
+	// E9: downgrade --disarm-failover ends by saying the stopped database stays
+	// stopped on BOTH exit paths of install_dockwell (container/not started AND
+	// normal booted/started service; F4).
+	for _, tc := range []struct {
+		name        string
+		startStub   string
+		wantRunning string
+	}{
+		{"not started path", `start() { started=; }`, "isn't running here"},
+		{"started service path", `start() { started=1; }`, "is running on this server"},
+	} {
+		t.Run("downgrade_"+tc.name, func(t *testing.T) {
+			downgradeData := layout(t, "agent/db-leases/armed-primaries")
+			if err := os.WriteFile(filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dgBinDir := t.TempDir()
+			dgBin := filepath.Join(dgBinDir, "dockwell")
+			if err := os.WriteFile(dgBin, []byte("#!/bin/sh\nif [ \"$1\" = agent ] && [ \"$2\" = disarm-failover ]; then rm -f \""+filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries")+"\"; fi\nexit 0\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			dgCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+				. "$1"
+				BIN=$2; DATA=$3; UNIT=$4/unit; INITD=$4/initd; MEMORY_LIMIT=512MiB
+				os_name=Linux; arch=amd64; family=debian; build=agent; installed_build=agent
+				installed_version=0.9.0; version=0.8.0; downgrade=1; disarm_failover=1; booted=; init=systemd; ticket=; latest=; releases=https://example.com; current_role="agent https://panel.example.com"
+				check_listen() { :; }
+				read_installed() { :; }
+				pick_build() { :; }
+				resolve() { :; }
+				verify() { cp "$BIN" "$tmp/dockwell"; }
+				join() { :; }
+				receive() { :; }
+				write_service() { :; }
+				`+tc.startStub+`
+				has_control_plane() { return 1; }
+				install_dockwell
+			`, "sh", steps, dgBin, downgradeData, dgBinDir)
+			dgOut, dgErr := dgCmd.CombinedOutput()
+			if dgErr != nil {
+				t.Fatalf("downgrade --disarm-failover (%s) failed: err=%v out:\n%s", tc.name, dgErr, dgOut)
+			}
+			gotDowngrade := string(dgOut)
+			if strings.Contains(gotDowngrade, "or turn failover off") {
+				t.Fatalf("F2: install.sh still suggested turning failover off:\n%s", gotDowngrade)
+			}
+			for _, want := range []string{tc.wantRunning, "orders-db stays stopped on this server", "promotes the replica within a minute or two"} {
+				if !strings.Contains(gotDowngrade, want) {
+					t.Fatalf("E9 (%s): downgrade --disarm-failover output missing %q:\n%s", tc.name, want, gotDowngrade)
+				}
+			}
+		})
+	}
+}

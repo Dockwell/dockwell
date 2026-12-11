@@ -151,6 +151,9 @@ func (d *Driver) Validate(spec proto.Message) error {
 	if err := tidyArchitectures(svc); err != nil {
 		return err
 	}
+	if err := tidyDatabaseFailover(svc); err != nil {
+		return err
+	}
 	if svc.GetBuild() != nil && svc.GetRuntime() != nil {
 		return errors.New("an app builds its image from Git or runs from a folder, not both. Remove its build or its runtime")
 	}
@@ -697,15 +700,46 @@ func (*Driver) WriterOf(spec proto.Message) string {
 // or its placement, which only the control plane's scheduler reads (ADR 0118).
 func (*Driver) OnServer(spec proto.Message) proto.Message {
 	svc := spec.(*resourcev1.Service)
-	if svc.GetRuntime() == nil && svc.GetAutoUpdate() == nil && len(svc.GetShownEnv()) == 0 && len(svc.GetArchitectures()) == 0 && svc.GetPlacement() == nil && svc.GetBuild().GetBuildServer() == nil {
+	if svc.GetRuntime() == nil && svc.GetAutoUpdate() == nil && len(svc.GetShownEnv()) == 0 && len(svc.GetArchitectures()) == 0 && svc.GetPlacement() == nil && svc.GetBuild().GetBuildServer() == nil && svc.GetDatabaseFailover() == nil {
 		return spec
 	}
 	out := proto.CloneOf(svc)
-	out.Runtime, out.AutoUpdate, out.ShownEnv, out.Architectures, out.Placement = nil, nil, nil, nil, nil
+	out.Runtime, out.AutoUpdate, out.ShownEnv, out.Architectures, out.Placement, out.DatabaseFailover = nil, nil, nil, nil, nil, nil
 	if out.Build != nil {
 		out.Build.BuildServer = nil
 	}
 	return out
+}
+
+func tidyDatabaseFailover(svc *resourcev1.Service) error {
+	f := svc.GetDatabaseFailover()
+	if f == nil {
+		return nil
+	}
+	if !f.GetEnabled() && f.GetMode() == resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_UNSPECIFIED && f.GetWaitSeconds() == 0 && f.GetMaxLagSeconds() == 0 {
+		svc.DatabaseFailover = nil
+		return nil
+	}
+	if f.GetWaitSeconds() == 0 {
+		f.WaitSeconds = 45
+	}
+	if f.GetWaitSeconds() < 45 || f.GetWaitSeconds() > 600 {
+		return errors.New("automatic database failover wait time must be between 45 and 600 seconds")
+	}
+	if f.GetMaxLagSeconds() == 0 {
+		f.MaxLagSeconds = 30
+	}
+	if f.GetMaxLagSeconds() < 5 || f.GetMaxLagSeconds() > 900 {
+		return errors.New("automatic database failover max replication lag must be between 5 and 900 seconds")
+	}
+	switch f.GetMode() {
+	case resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_UNSPECIFIED:
+		f.Mode = resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC
+	case resourcev1.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC:
+	default:
+		return errors.New("only asynchronous automatic database failover is supported in this version")
+	}
+	return nil
 }
 
 // Readopted puts an app's runtime back on what its server has, when its runtime
@@ -721,7 +755,7 @@ func (d *Driver) Readopted(current, observed proto.Message) proto.Message {
 	out := d.readoptedRuntime(current, observed)
 	cur := current.(*resourcev1.Service)
 	a := cur.GetAutoUpdate()
-	if a == nil && len(cur.GetShownEnv()) == 0 && len(cur.GetArchitectures()) == 0 && cur.GetPlacement() == nil && cur.GetBuild().GetBuildServer() == nil && !cur.GetBuild().GetDistributed() || out == nil {
+	if a == nil && len(cur.GetShownEnv()) == 0 && len(cur.GetArchitectures()) == 0 && cur.GetPlacement() == nil && cur.GetDatabaseFailover() == nil && cur.GetBuild().GetBuildServer() == nil && !cur.GetBuild().GetDistributed() || out == nil {
 		return out
 	}
 	kept := proto.CloneOf(out.(*resourcev1.Service))
@@ -732,6 +766,9 @@ func (d *Driver) Readopted(current, observed proto.Message) proto.Message {
 	kept.Architectures = slices.Clone(cur.GetArchitectures())
 	if p := cur.GetPlacement(); p != nil {
 		kept.Placement = proto.CloneOf(p)
+	}
+	if f := cur.GetDatabaseFailover(); f != nil {
+		kept.DatabaseFailover = proto.CloneOf(f)
 	}
 	if kept.Build != nil {
 		kept.Build.BuildServer = proto.CloneOf(cur.GetBuild().GetBuildServer())

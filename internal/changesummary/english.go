@@ -34,6 +34,8 @@ var templates = map[v1.ChangeSummaryKind]string{
 	RemoveCatalogCompanion: "Remove {app} from {project}",
 	UpgradeCatalogVersion:  "Upgrade {project} from {from} to {version}",
 	UpgradeCatalogRelease:  "Upgrade {project} to release {release} of {app}, the same {version}",
+	AutomaticFailover:      "Fail over {database} from {from} to {to}",
+	RebuildDatabaseReplica: "Rebuild {database} replica on {server}",
 }
 
 var placeholder = regexp.MustCompile(`\{[a-z]+\}`)
@@ -48,6 +50,9 @@ func English(message *v1.ChangeSummary) string {
 	}
 	if kind == GitHook {
 		return gitHookAction(parts["verb"], parts["name"])
+	}
+	if kind == DatabaseFailoverPolicy {
+		return databaseFailoverPolicyAction(parts["action"], parts["database"])
 	}
 	if kind == Undo || kind == RollBack {
 		if inner := English(message.GetInner()); inner != "" {
@@ -159,6 +164,22 @@ func gitHookAction(verb, name string) string {
 		return "Forget the GitLab webhook for " + name
 	case "role":
 		return "Change deploy approval for " + name
+	default:
+		return ""
+	}
+}
+
+func databaseFailoverPolicyAction(action, database string) string {
+	if database == "" {
+		return ""
+	}
+	switch action {
+	case "enable":
+		return "Turn on automatic failover for " + database
+	case "disable":
+		return "Turn off automatic failover for " + database
+	case "update":
+		return "Update automatic failover for " + database
 	default:
 		return ""
 	}

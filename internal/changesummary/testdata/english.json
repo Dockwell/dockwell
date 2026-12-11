@@ -54,5 +54,10 @@
   {"message": {"kind": 20, "parts": {"verb": "delete", "kind": "compose.template", "name": "example"}}, "english": "Remove the Compose template example"},
   {"message": {"kind": 27, "parts": {"verb": "create", "name": "web"}}, "english": "Turn on deploy on push for web"},
   {"message": {"kind": 27, "parts": {"verb": "rotate", "name": "web"}}, "english": "Rotate the push secret for web"},
-  {"message": {"kind": 27, "parts": {"verb": "delete", "name": "web"}}, "english": "Turn off deploy on push for web"}
+  {"message": {"kind": 27, "parts": {"verb": "delete", "name": "web"}}, "english": "Turn off deploy on push for web"},
+  {"message": {"kind": 690, "parts": {"database": "orders-db", "from": "db-1", "to": "db-2"}}, "english": "Fail over orders-db from db-1 to db-2"},
+  {"message": {"kind": 691, "parts": {"action": "enable", "database": "orders-db"}}, "english": "Turn on automatic failover for orders-db"},
+  {"message": {"kind": 691, "parts": {"action": "disable", "database": "orders-db"}}, "english": "Turn off automatic failover for orders-db"},
+  {"message": {"kind": 691, "parts": {"action": "update", "database": "orders-db"}}, "english": "Update automatic failover for orders-db"},
+  {"message": {"kind": 692, "parts": {"database": "orders-db", "server": "db-1"}}, "english": "Rebuild orders-db replica on db-1"}
 ]

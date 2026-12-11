@@ -42,11 +42,58 @@ type replicaOperation = agentv1.PostgresReplicaCall_Operation
 
 type replicaProposal struct {
 	revision.Proposal
+	store     *store.DB
+	mu        sync.Mutex
+	started   []string
+	discarded []string
+	onStart   func(context.Context, string, revision.By) error
+	onDiscard func(context.Context, string, revision.By) error
+	onChange  func(context.Context, string) (*revision.Record, error)
 }
 
 func (p *replicaProposal) Propose(_ context.Context, proposal revision.Proposal) (*revision.Plan, error) {
 	p.Proposal = proposal
 	return &revision.Plan{Change: "chg_replica", Notes: proposal.Notes}, nil
+}
+
+func (p *replicaProposal) Start(ctx context.Context, changeID string, by revision.By) error {
+	p.started = append(p.started, changeID)
+	if p.onStart != nil {
+		return p.onStart(ctx, changeID, by)
+	}
+	return nil
+}
+
+func (p *replicaProposal) Discard(ctx context.Context, changeID string, by revision.By) error {
+	p.mu.Lock()
+	p.discarded = append(p.discarded, changeID)
+	cb := p.onDiscard
+	p.mu.Unlock()
+	if cb != nil {
+		return cb(ctx, changeID, by)
+	}
+	return nil
+}
+
+func (p *replicaProposal) Change(ctx context.Context, changeID string) (*revision.Record, error) {
+	if p.onChange != nil {
+		return p.onChange(ctx, changeID)
+	}
+	if p.store != nil && changeID != "" {
+		var rec *revision.Record
+		err := p.store.View(ctx, func(tx *store.Tx) error {
+			ch, err := tx.GetChange(ctx, changeID)
+			if err != nil {
+				return err
+			}
+			rec = &revision.Record{ID: ch.ID, State: ch.State, Error: ch.Error}
+			return nil
+		})
+		if err == nil && rec != nil {
+			return rec, nil
+		}
+	}
+	return &revision.Record{ID: changeID, State: store.ChangeApplied}, nil
 }
 
 func (*replicaProposal) Resume(context.Context) error { return nil }
@@ -80,7 +127,7 @@ func newReplicaFixture(t *testing.T, backend store.Backend) *replicaFixture {
 	db, _ := storetest.Open(t, backend)
 	kinds := resource.NewRegistry(pgreplica.Type{}, &service.Driver{}, variable.Type{}, variable.SecretType{})
 	f := &replicaFixture{
-		store: db, plans: &replicaProposal{},
+		store: db, plans: &replicaProposal{store: db},
 		up:      map[string]bool{"srv_primary": true, "srv_standby": true, "srv_other": true},
 		Handler: New(replicaChangeAPI{}, nil, nil, db, secretstest.Keeper(db, kinds), slog.New(slog.DiscardHandler)),
 	}
@@ -254,7 +301,8 @@ func TestReplicaPromotionVerifiesReachabilityAndRetriesTheFence(t *testing.T) {
 		if err := f.checkPromotion(ctx, replicaEnv, p); !errors.Is(err, revision.ErrPlanChanged) {
 			t.Fatalf("applying an away plan after reconnect = %v", err)
 		}
-		f.operations(t)
+		// The reconnected primary is asked whether it is fenced, which it isn't.
+		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS)
 		f.up[p.GetPrimaryServer()] = false
 		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 			switch call.GetOperation() {

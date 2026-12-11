@@ -449,6 +449,10 @@ type Edit struct {
 	// what it left there stays as it is, and the control plane lets go of it
 	// (ADR 0090).
 	Forget bool
+	// keepUnplaced keeps a resource in desired state with empty placement when
+	// removing an armed failover primary's server in leave/stop/compromised mode,
+	// so the database stays on the panel and its standby can be promoted (ADR 0137 D1).
+	keepUnplaced bool
 	// Unit acts on one of its server's system services, for a server's host: a step
 	// that makes no revision (ADR 0082). Its Change is filled in as it's proposed.
 	Unit *resource.UnitAsked
@@ -545,6 +549,9 @@ type Edit struct {
 	// clears it, as pinning a service to servers named does; any other edit that
 	// leaves it out keeps it (ADR 0118).
 	SetsPlacement bool
+	// SetsDatabaseFailover says the edit sets a service's automatic database
+	// failover policy; any other edit that leaves it out keeps it (ADR 0137).
+	SetsDatabaseFailover bool
 	// SetsArchitectures says the edit sets where its service runs, as a catalog
 	// install and upgrade do from their entry, so an empty list clears it; any other
 	// edit that leaves it out keeps it (resource.Holder, ADR 0102).
@@ -806,6 +813,7 @@ type ResourcePlan struct {
 	FleetIngress           string                        `json:",omitempty"`
 	StalePostgresPromotion bool                          `json:",omitempty"`
 	PromotesPostgres       bool                          `json:",omitempty"`
+	ArmsDatabaseFailover   bool                          `json:",omitempty"`
 	Toolbox                *resource.ToolboxPlan         `json:",omitempty"`
 	DockerStorageGuard     *resource.DockerStorageGuard  `json:",omitempty"`
 	DockerDaemon           *dockwellv1.DockerDaemonPlan  `json:",omitempty"`
@@ -829,6 +837,10 @@ type ResourcePlan struct {
 	// Forget says the change takes no step for it on the server it removes: what
 	// it left there stays (ADR 0090).
 	Forget bool `json:",omitempty"`
+	// KeepUnplaced keeps the resource in desired state with no placed servers,
+	// used when removing an armed failover primary's server so the database stays
+	// on the panel for standby promotion (ADR 0137 D1).
+	KeepUnplaced bool `json:",omitempty"`
 	// Unit says what the change does to one of its server's system services, for
 	// a server's host, which makes no revision (ADR 0082). Undoing it plans the
 	// action that puts back how the unit stood.
@@ -1186,10 +1198,12 @@ type item struct {
 	reboot string
 	// upgrade is the upgrade of its agent the change asks of a server's host.
 	upgrade *resource.AgentUpgradeAsked
-	// removal is the server the change takes out of the fleet, and forget says
-	// the item takes no step there (ADR 0090).
-	removal *Removal
-	forget  bool
+	// removal is the server the change takes out of the fleet, forget says
+	// the item takes no step there (ADR 0090), and keepUnplaced keeps its spec
+	// in desired state with no placed servers (ADR 0137 D1).
+	removal      *Removal
+	forget       bool
+	keepUnplaced bool
 	// unit is the action the change asks of one of a server's system services.
 	unit *resource.UnitAsked
 	// panel is stopping or starting the panel an import came from, on a server's
@@ -1300,6 +1314,9 @@ func (it item) targets() []string {
 	}
 	if was := it.replicaRemoval(); was != nil {
 		if slices.Contains(it.gone, was.GetPrimaryServer()) {
+			if was.GetServer() != "" && !slices.Contains(it.gone, was.GetServer()) {
+				return []string{was.GetServer()}
+			}
 			return nil
 		}
 		return []string{was.GetPrimaryServer()}
@@ -1418,7 +1435,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err := e.db.View(ctx, func(tx *store.Tx) error { return e.reachFirst(ctx, tx, p.Actor, p.Edits) }); err != nil {
 		return nil, err
 	}
-	items, err := e.items(ctx, p.Edits, rotate)
+	items, err := e.itemsWithRemoval(ctx, p.Edits, rotate, p.Removes)
 	if err != nil {
 		return nil, err
 	}
@@ -1478,7 +1495,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		}
 	}
 	if len(backUp) > 0 || len(dumped) > 0 || len(p.BackUpOne) > 0 {
-		if items, err = e.items(ctx, p.Edits, rotate); err != nil {
+		if items, err = e.itemsWithRemoval(ctx, p.Edits, rotate, p.Removes); err != nil {
 			return nil, err
 		}
 	}
@@ -1562,6 +1579,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		}
 		items[i].removal = p.Removes
 		items[i].forget = slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Forget && ed.Ref == items[i].ref })
+		items[i].keepUnplaced = slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.keepUnplaced && ed.Ref == items[i].ref })
 		if j := slices.IndexFunc(p.Edits, func(ed Edit) bool { return ed.Unit != nil && ed.Ref == items[i].ref }); j >= 0 {
 			items[i].unit = &resource.UnitAsked{Change: changeID, Name: p.Edits[j].Unit.Name, Action: p.Edits[j].Unit.Action}
 		}
@@ -2398,23 +2416,27 @@ func othersThan(edits []Edit, i int) []resource.Ref {
 // it, gives new resources their IDs, and checks the edits as a whole. With
 // rotate, an edit that sets a secret's value rotates it.
 func (e *Engine) items(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
+	return e.itemsWithRemoval(ctx, edits, rotate, nil)
+}
+
+func (e *Engine) itemsWithRemoval(ctx context.Context, edits []Edit, rotate bool, removes *Removal) ([]item, error) {
 	ctx = withProposedLinks(ctx, edits)
 	// Where the scheduler needs to know what a service keeps on its servers and
 	// nobody has read it, it's read here, outside the transaction, through those
 	// servers, and the items are read again (ADR 0118).
 	for range 3 {
-		items, err := e.itemsOnce(ctx, edits, rotate)
+		items, err := e.itemsOnce(ctx, edits, rotate, removes)
 		var unread *volumesUnread
 		if !errors.As(err, &unread) {
 			return items, err
 		}
 		e.volumesOf(ctx, unread.ref, unread.servers, unread.image, true)
 	}
-	return e.itemsOnce(ctx, edits, rotate)
+	return e.itemsOnce(ctx, edits, rotate, removes)
 }
 
 // itemsOnce is items, with what the scheduler hasn't read said as a *volumesUnread.
-func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]item, error) {
+func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, removes *Removal) ([]item, error) {
 	items := make([]item, 0, len(edits))
 	seen := map[resource.Ref]bool{}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
@@ -2516,6 +2538,10 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 				if !ed.SetsPlacement && !ed.Observed && !ed.Reverses && !ed.Restores {
 					holdPlacement(it.current, it.spec)
 				}
+				// Automatic database failover stays as it is unless the edit sets it (ADR 0137).
+				if !ed.SetsDatabaseFailover && !ed.Observed && !ed.Reverses && !ed.Restores {
+					holdDatabaseFailover(it.current, it.spec)
+				}
 				if t, err := e.kinds.Type(ed.Ref.Kind); it.current == nil && err == nil && !ed.Reverses {
 					if d, ok := t.(resource.NewDefaulter); ok {
 						d.DefaultNew(ed.Ref, it.spec)
@@ -2553,6 +2579,7 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 					return err
 				}
 			}
+			it.keepUnplaced = ed.keepUnplaced
 			want, err := e.schedule(ctx, tx, &it, ed)
 			if err != nil {
 				return err
@@ -2613,6 +2640,11 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool) ([]it
 		items = e.orderByReference(items)
 		if err := e.networksPlaced(ctx, tx, items); err != nil {
 			return err
+		}
+		if removes != nil {
+			for i := range items {
+				items[i].removal = removes
+			}
 		}
 		return e.check(ctx, tx, items)
 	})
@@ -2708,7 +2740,11 @@ func (e *Engine) load(ctx context.Context, tx *store.Tx, ref resource.Ref) (item
 // there.
 func markGone(ctx context.Context, tx *store.Tx, it *item) error {
 	it.gone = nil
-	for _, s := range it.targets() {
+	candidates := it.targets()
+	if was := it.replicaRemoval(); was != nil && was.GetServer() != "" && !slices.Contains(candidates, was.GetServer()) {
+		candidates = append(candidates, was.GetServer())
+	}
+	for _, s := range candidates {
 		gone, err := serverGone(ctx, tx, s)
 		if err != nil {
 			return err
@@ -2769,7 +2805,7 @@ func (e *Engine) place(ctx context.Context, tx *store.Tx, it item, want []string
 // placeOn is where place puts the item, before its architectures are checked.
 func (e *Engine) placeOn(ctx context.Context, tx *store.Tx, it item, want []string) ([]string, error) {
 	switch {
-	case it.spec == nil || !it.runs:
+	case it.spec == nil || !it.runs || it.keepUnplaced:
 		return nil, nil
 	case it.level == resource.LevelServer:
 		return []string{it.ref.Scope}, nil
@@ -2782,7 +2818,11 @@ func (e *Engine) placeOn(ctx context.Context, tx *store.Tx, it item, want []stri
 		if len(kept) > 0 {
 			return kept, nil
 		}
-		removed = fmt.Sprintf("%s ran on %s, which %s removed from the fleet, and ", it.ref.Name, strings.Join(it.gone, ", "), wasOrWere(len(it.gone)))
+		if len(it.gone) > 0 {
+			removed = fmt.Sprintf("%s ran on %s, which %s removed from the fleet, and ", it.ref.Name, strings.Join(it.gone, ", "), wasOrWere(len(it.gone)))
+		} else {
+			removed = it.ref.Name + " has no server in the fleet, and "
+		}
 	}
 	active, err := tx.ListServers(ctx)
 	if err != nil {
@@ -3661,6 +3701,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			if items[i].forget {
 				fmt.Fprintf(fp, "forget %s\n", ref(items[i].ref))
 			}
+			if items[i].keepUnplaced {
+				fmt.Fprintf(fp, "keep_unplaced %s\n", ref(items[i].ref))
+			}
 		}
 	}
 	for i := range items {
@@ -4257,10 +4300,17 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			}
 		}
 		rp.Forget = items[i].forget
+		rp.KeepUnplaced = items[i].keepUnplaced
 		if next, ok := items[i].spec.(*resourcev1.PostgresReplica); ok && next.GetPromoted() {
 			was, _ := items[i].current.(*resourcev1.PostgresReplica)
 			rp.PromotesPostgres = !was.GetPromoted()
 			rp.StalePostgresPromotion = rp.PromotesPostgres && next.GetStaleConfirm()
+		}
+		if next, ok := items[i].spec.(*resourcev1.Service); ok {
+			was, _ := items[i].current.(*resourcev1.Service)
+			if armsDatabaseFailover(was.GetDatabaseFailover(), next.GetDatabaseFailover()) {
+				rp.ArmsDatabaseFailover = true
+			}
 		}
 		if rp.Ref.Kind == "updates.schedule" {
 			rp.Changes = nil
@@ -5538,6 +5588,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			it.id, it.rev = rev.ID, rev.Revision
 			if err := tx.PlaceRevision(ctx, rev.ID, rev.Revision, it.servers, now); err != nil {
 				return err
+			}
+			// Keep database_failover_state's high-water generation in lockstep with
+			// the committed replica revision in the same transaction (ADR 0137 H4).
+			if rep, ok := it.spec.(*resourcev1.PostgresReplica); ok && rep.GetFailoverGeneration() > 0 && rep.GetDatabaseId() != "" {
+				if _, err := tx.AdoptDatabaseFailoverGeneration(ctx, rep.GetDatabaseId(), rep.GetFailoverGeneration(), now); err != nil {
+					return err
+				}
 			}
 			// A hook leaves with the source it followed. Undo doesn't restore
 			// its credential (ADR 0046 and ADR 0113).
@@ -7338,7 +7395,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			it.unit = unitIn(planned, ref)
 			it.moveFrom = moveFromIn(planned, ref)
 			it.deleteShared = deletesSharedIn(planned, ref)
-			it.removal, it.forget = removalIn(planned), forgetIn(planned, ref)
+			it.removal, it.forget, it.keepUnplaced = removalIn(planned), forgetIn(planned, ref), keepUnplacedIn(planned, ref)
 			it.panel = panelIn(planned, ref)
 			it.toolbox = toolboxIn(planned, ref)
 			it.dockerMaintenance = dockerMaintenanceIn(planned, ref)
@@ -7644,7 +7701,7 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.unit = unitIn(asked, ref)
 		it.moveFrom = moveFromIn(asked, ref)
 		it.deleteShared = deletesSharedIn(asked, ref)
-		it.removal, it.forget = removalIn(asked), forgetIn(asked, ref)
+		it.removal, it.forget, it.keepUnplaced = removalIn(asked), forgetIn(asked, ref), keepUnplacedIn(asked, ref)
 		it.panel = panelIn(asked, ref)
 		it.toolbox = toolboxIn(asked, ref)
 		it.dockerMaintenance = dockerMaintenanceIn(asked, ref)

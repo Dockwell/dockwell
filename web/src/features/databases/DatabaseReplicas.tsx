@@ -2,7 +2,13 @@
 
 import { ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { ChangeService, type Database, type DatabaseReplica, DatabaseService } from "@dockwell/api";
+import {
+  ChangeService,
+  type Database,
+  type DatabaseFailoverStatus,
+  type DatabaseReplica,
+  DatabaseService,
+} from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -28,11 +34,13 @@ import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
 import { When } from "../shell/When";
+import { DatabaseFailoverRow } from "./DatabaseFailoverRow";
 
 export function DatabaseReplicas({
   db,
   replicas,
   candidates,
+  failover,
   meshEnabled,
   cacheAppendonly,
   canDisablePrimaryReplication,
@@ -42,6 +50,7 @@ export function DatabaseReplicas({
   db: Database;
   replicas: DatabaseReplica[];
   candidates: DatabaseReplica[];
+  failover?: DatabaseFailoverStatus | undefined;
   meshEnabled: boolean | undefined;
   cacheAppendonly: boolean | undefined;
   canDisablePrimaryReplication: boolean;
@@ -102,6 +111,23 @@ export function DatabaseReplicas({
       make: () => client.promoteDatabaseReplica({ id: db.id, server: row.serverId }),
       onDone: refresh,
     });
+  const addReplicaPlan = (serverId: string) =>
+    sheet.open({
+      kind: "plan",
+      make: () => client.addDatabaseReplica({ id: db.id, server: serverId }),
+      fixRefusal: (error, leave) => {
+        if (reasonOf(error) !== "replica_agent_outdated") return undefined;
+        const metadata = ConnectError.from(error).metadata;
+        const server = metadata.get("Dockwell-Server-Id");
+        if (!server) return undefined;
+        const name = metadata.get("Dockwell-Server-Name") || server;
+        return {
+          message: t`${name}'s agent needs an update to add a replica`,
+          action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
+        };
+      },
+      onDone: refresh,
+    });
   /** The primary of a replica, as the fleet says its server is and as its database last read. */
   const primaryOf = (row: DatabaseReplica) => {
     const listed = servers?.find((s) => s.id === row.primaryServerId);
@@ -111,8 +137,16 @@ export function DatabaseReplicas({
       state: listed ? stateOf(listed) : undefined,
       // Healthy as the server judges it before it removes anything: its database answered (#1049's review, H1).
       healthy: !row.primaryUnanswered && !reading?.unread,
+      removed: row.primaryServerId !== "" && servers !== undefined && !listed,
     };
   };
+  const failoverSaysPrimaryRemoved = failover?.reasonCode === "failover_primary_removed";
+  const bannerOwnsPromote = (row: DatabaseReplica) =>
+    ((failover?.state === "paused" &&
+      (failover.reasonCode === "failover_restore_mismatch" ||
+        failover.reasonCode === "failover_primary_locally_fenced")) ||
+      (failover?.state === "degraded" && failover.reasonCode === "failover_failed")) &&
+    (failover.standbyServerId === row.serverId || failover.blockingServerId === row.serverId);
   /**
    * Why a replica stopped streaming, with its one way on (#1049, D1 and the review's H1). The primary first: a down
    * primary leaves Promote as the way on, and an unhealthy one leaves nothing that deletes the replica, which may
@@ -120,6 +154,14 @@ export function DatabaseReplicas({
    */
   const stopped = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
+    if (primary.removed) {
+      if (failoverSaysPrimaryRemoved) return null;
+      return (
+        <span className="database-replica-fix">
+          <span>{t`The primary's server was removed`}</span>
+        </span>
+      );
+    }
     if (primary.state && primary.state.kind !== "live") {
       const name = primary.name;
       return (
@@ -129,7 +171,7 @@ export function DatabaseReplicas({
               ? t`${name} is down, so streaming stopped`
               : t`${primary.state.title}, so streaming stopped`}
           </span>
-          {promote.allowed && row.canPromote ? (
+          {bannerOwnsPromote(row) ? null : promote.allowed && row.canPromote ? (
             <Button size="sm" variant="secondary" onClick={() => promotePlan(row)}>
               <Trans>Promote replica</Trans>
             </Button>
@@ -196,6 +238,10 @@ export function DatabaseReplicas({
   /** The primary's state, for a replica that still runs: the fact alone, as Promote stays in the row's actions. */
   const primaryLine = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
+    if (primary.removed) {
+      if (failoverSaysPrimaryRemoved) return null;
+      return <span>{t`The primary's server was removed`}</span>;
+    }
     const name = primary.name;
     return (
       <span>
@@ -210,15 +256,41 @@ export function DatabaseReplicas({
   /** A primary down, or not healthy: nothing that deletes the replica is offered, and its line says why. */
   const primaryWrong = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
+    if (primary.removed) return false;
     return (primary.state !== undefined && primary.state.kind !== "live") || !primary.healthy;
   };
+  const isActiveFailoverStandby = (row: DatabaseReplica) =>
+    (failover?.state === "counting_down" || failover?.state === "promoting") &&
+    failover.standbyServerId === row.serverId &&
+    row.state !== "target_fenced" &&
+    row.state !== "stopped";
   const status = (row: DatabaseReplica) => {
+    if (isActiveFailoverStandby(row)) {
+      return (
+        <div className="database-replica-details">
+          <StatusBadge
+            status="deploying"
+            label={failover?.state === "promoting" ? t`Promoting` : t`Standing by`}
+            labelIsState
+          />
+          {failover?.state === "promoting" ? (
+            <Trans>Taking over as primary.</Trans>
+          ) : (
+            <Trans>Ready to promote once the write lease expires.</Trans>
+          )}
+        </div>
+      );
+    }
     const state = states[row.state];
     return (
       <div className="database-replica-details">
         <StatusBadge status={state?.status ?? "unknown"} label={state?.word ?? t`Unknown`} labelIsState />
         {row.state === "fence_pending" ? (
-          <Trans>Old primary on {label(row)} not fenced yet. Reconnect its agent and check Docker.</Trans>
+          failover?.reasonCode === "failover_failed" ? (
+            <Trans>Fencing {label(row)} when it reconnects.</Trans>
+          ) : (
+            <Trans>Old primary on {label(row)} not fenced yet. Reconnect its agent and check Docker.</Trans>
+          )
         ) : row.state === "fence_revoked" ? (
           <Link to="/servers/$serverId" params={{ serverId: row.serverId }} className="dw-link">
             <Trans>Open {label(row)} to stop the old primary</Trans>
@@ -228,9 +300,9 @@ export function DatabaseReplicas({
           <Trans>The old primary may still accept writes. Stop the old primary on {label(row)}.</Trans>
         ) : stoppedState(row) ? (
           stopped(row)
-        ) : primaryWrong(row) ? (
-          // Streaming, or catching up, while the primary is away or unhealthy: why its removal isn't offered, with
-          // Promote left in its place (#1049's re-check, N1).
+        ) : primaryWrong(row) || primaryOf(row).removed ? (
+          // Streaming, or catching up, while the primary is away, unhealthy, or removed: why its removal isn't
+          // offered (or that the primary's server left), with Promote left in its place (#1049's re-check, N1).
           primaryLine(row)
         ) : row.state === "catching_up" && !row.canPromote ? (
           <Trans>Promotion becomes available once the standby can apply changes.</Trans>
@@ -241,7 +313,7 @@ export function DatabaseReplicas({
   const lag = (row: DatabaseReplica) => (
     <div className="database-replica-details">
       {row.lagBytes === undefined && row.lagSeconds === undefined ? (
-        t`Unknown`
+        <span>{phone ? t`Lag unknown` : t`Unknown`}</span>
       ) : (
         <code>
           {row.lagBytes === undefined ? "" : formatBytes(row.lagBytes, i18n.locale)}
@@ -249,21 +321,30 @@ export function DatabaseReplicas({
           {row.lagSeconds === undefined ? "" : t`${String(row.lagSeconds)} s`}
         </code>
       )}
-      {row.receivedLsn ? <Trans>Last position received: {row.receivedLsn}</Trans> : null}
+      {row.receivedLsn ? (
+        <span>
+          <Trans>Last position received: {row.receivedLsn}</Trans>
+        </span>
+      ) : null}
       {row.replayUnix > 0n ? (
         <When at={new Date(Number(row.replayUnix) * 1000)}>{(when) => t`Last replayed write: ${when}`}</When>
       ) : null}
     </div>
   );
   const actions = (row: DatabaseReplica) => {
-    if (["retired", "fence_pending", "fence_revoked", "fence_removed", "promotion_unconfirmed"].includes(row.state))
+    if (isActiveFailoverStandby(row)) return null;
+    if (row.state === "retired") {
+      // Rebuild lives in the top DatabaseFailoverBanner when failed_over so it is never duplicated.
       return null;
+    }
+    if (["fence_pending", "fence_revoked", "fence_removed", "promotion_unconfirmed"].includes(row.state)) return null;
     // With the primary wrong, nothing that deletes the replica is offered. Promote moves to a stopped replica's own
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
+    const ownedByBanner = bannerOwnsPromote(row);
     return (
       <div className="database-replica-actions">
-        {promote.allowed && row.canPromote && !(wrong && stoppedState(row)) ? (
+        {promote.allowed && row.canPromote && !ownedByBanner && !(wrong && stoppedState(row)) ? (
           <Button
             size="sm"
             variant="ghost"
@@ -421,31 +502,17 @@ export function DatabaseReplicas({
                   onChange={(event) => select(event.target.value)}
                 />
               ) : null}
-              <Button
-                size="sm"
-                onClick={() =>
-                  sheet.open({
-                    kind: "plan",
-                    make: () => client.addDatabaseReplica({ id: db.id, server: target.serverId }),
-                    fixRefusal: (error, leave) => {
-                      if (reasonOf(error) !== "replica_agent_outdated") return undefined;
-                      const metadata = ConnectError.from(error).metadata;
-                      const server = metadata.get("Dockwell-Server-Id");
-                      if (!server) return undefined;
-                      const name = metadata.get("Dockwell-Server-Name") || server;
-                      return {
-                        message: t`${name}'s agent needs an update to add a replica`,
-                        action: <UpgradeAgentLink serverIds={[server]} onClick={leave} />,
-                      };
-                    },
-                    onDone: refresh,
-                  })
-                }
-              >
+              <Button size="sm" onClick={() => addReplicaPlan(target.serverId)}>
                 {candidates.length > 1 ? <Trans>Add a replica</Trans> : t`Add a replica on ${label(target)}`}
               </Button>
             </div>
           ) : null}
+          <DatabaseFailoverRow
+            db={db}
+            failover={failover}
+            refresh={refresh}
+            onAddReplica={add.allowed && target ? () => addReplicaPlan(target.serverId) : undefined}
+          />
         </div>
       </Panel>
     </div>

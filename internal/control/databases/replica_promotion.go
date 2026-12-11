@@ -38,14 +38,20 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	if err != nil {
 		return nil, err
 	}
-	if len(db.servers) != 1 || db.servers[0].ID != r.spec.GetPrimaryServer() || r.spec.GetPromoted() {
+	primaryRevoked := h.primaryServerRevoked(ctx, r.spec.GetPrimaryServer())
+	if r.spec.GetPromoted() || (!primaryRevoked && (len(db.servers) != 1 || db.servers[0].ID != r.spec.GetPrimaryServer())) {
 		return nil, replicaProblem("replica_primary_changed", "The database's primary placement changed. Review the current replica placements before promoting")
 	}
 	if db.spec.GetApp().GetImage() != r.spec.GetImage() {
 		return nil, replicaProblem("replica_version_mismatch", "The primary's pinned image changed after this replica was seeded. Remove the replica and seed it with the current primary's image before promoting")
 	}
-	old := db.servers[0]
-	online := h.replicaOnline(old.ID)
+	oldID, oldName := r.spec.GetPrimaryServer(), h.replicaServerName(ctx, r.spec.GetPrimaryServer())
+	if len(db.servers) == 1 && db.servers[0].ID == r.spec.GetPrimaryServer() {
+		oldID, oldName = db.servers[0].ID, db.servers[0].Name
+	}
+	online := !primaryRevoked && h.replicaOnline(oldID)
+	locallyFenced := online && r.spec.GetAutomaticFailover() && h.primaryLocallyFenced(db.db.GetId(), oldID, r.spec.GetFailoverGeneration())
+	primaryUnavailable := !online || locallyFenced
 	state, err := h.replicaCall(ctx, r.spec.GetServer(), db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, r.spec, "")
 	if state.GetState() == "target_fenced" {
 		return nil, replicaProblem("replica_target_fenced", "The standby mounts fenced data, so it cannot become the primary. Remove the replica and seed it on a fresh volume")
@@ -54,11 +60,20 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 		return nil, replicaProblem("replica_unready", "The standby did not confirm it is in recovery. Start it before promoting")
 	}
 	var primary *agentv1.PostgresReplicaResult
-	if online {
+	if !primaryUnavailable {
 		probe := proto.CloneOf(r.spec)
 		probe.ReplicaAddress = state.GetAddress()
-		primary, err = h.replicaCall(ctx, old.ID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
-		if err != nil || !replicaIsStreaming(probe, state, primary) {
+		primary, err = h.replicaCall(ctx, oldID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
+		if err == nil && primaryReportedFenced(primary) {
+			// F2: the old primary's container or volume carries a Layer 3 fence
+			// marker on its server, so it can never start again; take the away
+			// path regardless of whether automatic failover is still armed.
+			locallyFenced = true
+			primaryUnavailable = true
+			if r.spec.GetPrimaryVolume() == "" {
+				return nil, replicaProblem("replica_primary_offline", "The old primary is away and its data volume was not recorded. Reconnect it before promoting")
+			}
+		} else if err != nil || !replicaIsStreaming(probe, state, primary) {
 			return nil, replicaProblem("replica_not_streaming", "The standby is disconnected from the primary, so its writes cannot drain safely. Restore streaming on the private network before promoting")
 		}
 	} else if r.spec.GetPrimaryVolume() == "" {
@@ -72,12 +87,27 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 		return nil, replicaProblem("replicas_unavailable", "This control plane cannot plan replica promotion. Check its fleet mesh")
 	}
 	next := proto.CloneOf(r.spec)
-	next.Promoted, next.PrimaryAway, next.ReplicaAddress = true, !online, state.GetAddress()
+	next.Promoted, next.PrimaryAway, next.ReplicaAddress = true, primaryUnavailable, state.GetAddress()
+	if next.GetAutomaticFailover() || next.GetFailoverGeneration() > 0 {
+		var storedGen uint64
+		if h.db != nil {
+			_ = h.db.View(ctx, func(tx *store.Tx) error {
+				if st, err := tx.GetDatabaseFailoverState(ctx, db.db.GetId()); err == nil {
+					storedGen = st.Generation
+				}
+				return nil
+			})
+		}
+		maxAgentGen, _, _ := h.checkFailoverGenerationAgreement(db.db.GetId(), oldID, next.GetServer(), next, store.DatabaseFailoverState{Generation: storedGen})
+		next.AutomaticFailover = false
+		next.FailoverLeaseKey = nil
+		next.FailoverGeneration = max(next.GetFailoverGeneration(), storedGen, maxAgentGen) + 1
+	}
 	name := pgreplica.Name(next.GetEngine())
-	if online {
+	if !primaryUnavailable {
 		probe := proto.CloneOf(next)
 		probe.PrimaryContainer = ""
-		current, err := h.replicaCall(ctx, old.ID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY, probe, "")
+		current, err := h.replicaCall(ctx, oldID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY, probe, "")
 		if err != nil || current.GetPrimaryVolume() != next.GetPrimaryVolume() || current.GetPrimaryVolume() == "" {
 			return nil, replicaProblem("replica_primary_changed", "The primary's volume changed or cannot be confirmed. Check the current primary before promoting")
 		}
@@ -96,7 +126,7 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 			next.BinlogSizeLimit = limit
 		}
 	}
-	next.StaleConfirm = !online && h.staleStandby(state)
+	next.StaleConfirm = primaryUnavailable && h.staleStandby(state)
 	edits, notes, err := h.promotionEdits(ctx, db, r, next, state.GetAddress())
 	if err != nil {
 		return nil, h.fail(ctx, err)
@@ -106,17 +136,24 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	target := h.replicaServerName(ctx, next.GetServer())
 	notes = append([]revision.Note{{
 		Reason: "postgres_replica_promote", Ref: ref,
-		Message: fmt.Sprintf("Fence %s and preserve its volume. Promote %s on %s, which takes over as primary and runs the backups", old.Name, name, target),
+		Message: fmt.Sprintf("Fence %s and preserve its volume. Promote %s on %s, which takes over as primary and runs the backups", oldName, name, target),
 	}}, notes...)
-	if !online {
+	if primaryUnavailable {
+		awayMsg := oldName + " is unreachable and may still accept writes. Promotion may lose writes that did not reach the standby. Dockwell fences the old data and restarts linked apps there when the server reconnects"
+		switch {
+		case primaryRevoked:
+			awayMsg = oldName + " was removed from the fleet. Promotion may lose writes that did not reach the standby. Stop any old primary container left on " + oldName
+		case locallyFenced:
+			awayMsg = oldName + " was stopped and locally disarmed. Promotion may lose writes that did not reach the standby before it stopped"
+		}
 		notes = append(notes, revision.Note{
 			Reason: "postgres_replica_primary_away", Ref: ref,
-			Message: old.Name + " is unreachable and may still accept writes. Promotion may lose writes that did not reach the standby. Dockwell fences the old data and restarts linked apps there when the server reconnects",
+			Message: awayMsg,
 		}, revision.Note{Reason: "postgres_replica_freshness", Ref: ref, Message: h.standbyFreshness(next, state), Names: freshnessNames(next, state)})
 	} else {
 		notes = append(notes, revision.Note{
 			Reason: "postgres_replica_drain", Ref: ref,
-			Message: replicaDrainMessage(next, primary, state, old.Name),
+			Message: replicaDrainMessage(next, primary, state, oldName),
 		})
 	}
 	change, err := planner.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
@@ -240,9 +277,15 @@ func (h *Handler) promotionEdits(ctx context.Context, db *placed, selected repli
 		app.GetApp().Command = database.ReplicaPrimaryCommand(p, app.GetApp().GetCommand(), true)
 	}
 	app.GetApp().PostgresPrimaryAddress = endpoint
+	serviceEdit := revision.Edit{Ref: db.ref, Spec: app, Base: db.revision, Servers: []string{p.GetServer()}}
+	if app.GetDatabaseFailover().GetEnabled() {
+		app.DatabaseFailover = proto.CloneOf(app.GetDatabaseFailover())
+		app.DatabaseFailover.Enabled = false
+		serviceEdit.SetsDatabaseFailover = true
+	}
 	edits := []revision.Edit{
 		{Ref: resource.Ref{Kind: "volume", Scope: scope, Name: p.GetSlot()}, Spec: &spec.Volume{Driver: "local"}, MustCreate: true, Servers: []string{p.GetServer()}},
-		{Ref: db.ref, Spec: app, Base: db.revision, Servers: []string{p.GetServer()}},
+		serviceEdit,
 	}
 	var notes []revision.Note
 	if loopback {
@@ -355,7 +398,20 @@ func (h *Handler) peerPath(ctx context.Context) func(from, to string) bool {
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {
-	if p.GetPrimaryAway() == h.replicaOnline(p.GetPrimaryServer()) {
+	vetoedAuto := p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.isFailoverVetoed(ctx, p.GetDatabaseId(), p.GetFailoverGeneration()-1)
+	primaryAvailable := func() bool {
+		if h.primaryServerRevoked(ctx, p.GetPrimaryServer()) || !h.replicaOnline(p.GetPrimaryServer()) {
+			return false
+		}
+		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration()-1) {
+			return false
+		}
+		if p.GetPrimaryAway() && h.primaryLayer3Fenced(ctx, scope, p) {
+			return false
+		}
+		return true
+	}
+	if !vetoedAuto && p.GetPrimaryAway() == primaryAvailable() {
 		return fault.New(revision.ErrPlanChanged, "the old primary's connection changed. Review a new plan so Dockwell can account for its writes")
 	}
 	read, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
@@ -370,13 +426,78 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 	} else if !p.GetStaleConfirm() && h.staleStandby(read) {
 		return fault.New(revision.ErrPlanChanged, "the standby's last replay is now more than five minutes old or unknown. Review a new plan to confirm the risk")
 	}
-	if p.GetPrimaryAway() == h.replicaOnline(p.GetPrimaryServer()) {
+	if !vetoedAuto && p.GetPrimaryAway() == primaryAvailable() {
 		return fault.New(revision.ErrPlanChanged, "the old primary reconnected or went away during the checks. Review a new plan before promoting")
 	}
 	return nil
 }
 
-func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.PostgresReplica) (string, error) {
+func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.PostgresReplica) (string, error) { //nolint:unparam // called with dynamic scope by tests and runtime helpers
+	return h.promoteReplicaFrom(ctx, scope, nil, p)
+}
+
+func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *spec.PostgresReplica) (string, error) {
+	if was.GetFailoverGeneration() > 0 && (was.GetAutomaticFailover() || p.GetPrimaryAway()) {
+		gen := was.GetFailoverGeneration()
+		if p.GetFailoverGeneration() > gen+1 {
+			gen = p.GetFailoverGeneration() - 1
+		}
+		cLastGrantAt, cLastGrantGen := h.vetoLocalFailoverLease(p.GetDatabaseId(), gen)
+		vetoRes, err := h.failoverLeaseCallResult(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, was, "", gen, nil, "", false)
+		if err != nil {
+			return "", fmt.Errorf("veto standby failover lease before promotion: %w", err)
+		}
+		// M12 / C7: when promoting an armed database with an unreachable primary,
+		// wait until the 35 s monotonic lease barrier has elapsed on both C and R,
+		// and whenever we waited, re-veto on both C and R and re-verify their grant
+		// ages before making the standby writable so no race can slip a renewal in.
+		if p.GetPrimaryAway() {
+			barrierRemaining := func(cGrantAt time.Time, cGrantGen uint64, vr *agentv1.PostgresReplicaResult) time.Duration {
+				var rem time.Duration
+				if cGrantGen == was.GetFailoverGeneration() && !cGrantAt.IsZero() && h.failover != nil {
+					if r := failoverBarrierDuration - h.failover.nowMono().Sub(cGrantAt); r > rem {
+						rem = r
+					}
+				}
+				if vr != nil && (vr.GetVetoedGeneration() > 0 || vr.GetAgentUptimeMs() > 0 || vr.GetLastGrantAgeMs() != 0) {
+					if ageMs := vr.GetLastGrantAgeMs(); ageMs >= 0 {
+						if r := failoverBarrierDuration - time.Duration(ageMs)*time.Millisecond; r > rem {
+							rem = r
+						}
+					}
+					if uptimeMs := vr.GetAgentUptimeMs(); uptimeMs >= 0 {
+						if r := failoverBarrierDuration - time.Duration(uptimeMs)*time.Millisecond; r > rem {
+							rem = r
+						}
+					}
+				}
+				return rem
+			}
+			for attempt := range 3 {
+				wait := barrierRemaining(cLastGrantAt, cLastGrantGen, vetoRes)
+				if wait <= 0 {
+					break
+				}
+				if attempt == 2 {
+					return "", errors.New("primary renewed its failover write lease while waiting for the 35 s lease barrier; retry promotion once the primary stops renewing")
+				}
+				if err := h.waitFailoverBarrier(ctx, wait); err != nil {
+					return "", fmt.Errorf("wait for failover lease barrier before promotion: %w", err)
+				}
+				cLastGrantAt, cLastGrantGen = h.vetoLocalFailoverLease(p.GetDatabaseId(), gen)
+				vetoRes, err = h.failoverLeaseCallResult(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE, was, "", gen, nil, "", false)
+				if err != nil {
+					return "", fmt.Errorf("re-veto standby failover lease after barrier wait: %w", err)
+				}
+			}
+		}
+		if h.db != nil {
+			_ = h.db.Update(ctx, func(tx *store.Tx) error {
+				_, err := tx.AdoptDatabaseFailoverGeneration(ctx, p.GetDatabaseId(), max(gen+1, p.GetFailoverGeneration()), h.now())
+				return err
+			})
+		}
+	}
 	receipt := h.fenceReceipt(ctx, p)
 	if receipt == "" {
 		fenced := !p.GetPrimaryAway()
@@ -395,13 +516,33 @@ func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.Post
 
 		// Record the completed fence or queue the reviewed away fence before
 		// making the standby writable. A restart can use the same decision.
-		if fenced {
+		switch {
+		case fenced:
 			outcome := replicaFenceOutcome{State: "fenced", ServerName: h.replicaServerName(ctx, p.GetPrimaryServer())}
 			if err := h.db.Update(ctx, func(tx *store.Tx) error { return recordReplicaFence(ctx, tx, p, outcome) }); err != nil {
 				return "", err
 			}
 			receipt = "fenced"
-		} else {
+		case h.primaryServerRevoked(ctx, p.GetPrimaryServer()):
+			var state string
+			if err := h.db.Update(ctx, func(tx *store.Tx) error {
+				var err error
+				state, err = retiredReplicaServer(ctx, tx, p.GetPrimaryServer())
+				if err != nil {
+					return err
+				}
+				if state == "" {
+					state = "removed"
+				}
+				return recordReplicaFence(ctx, tx, p, replicaFenceOutcome{
+					State:      state,
+					ServerName: h.replicaServerName(ctx, p.GetPrimaryServer()),
+				})
+			}); err != nil {
+				return "", err
+			}
+			receipt = state
+		default:
 			if err := h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_FENCE, p.GetPrimaryServer(), scope, p); err != nil {
 				return "", err
 			}
@@ -410,6 +551,10 @@ func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.Post
 	}
 	if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PROMOTE, p, ""); err != nil {
 		return "", err
+	}
+	if was.GetAutomaticFailover() {
+		_ = h.failoverLeaseCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, was, "", max(was.GetFailoverGeneration()+1, p.GetFailoverGeneration()), nil, "")
+		h.wakeFailoverMesh()
 	}
 	if receipt == "" {
 		receipt = h.fenceReceipt(ctx, p)

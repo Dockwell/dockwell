@@ -929,6 +929,18 @@ msgstr "请求运行某个计划任务"
 msgid "Asked to run {task}"
 msgstr "请求运行 {task}"
 
+msgid "Automatic failover for {subject} failed"
+msgstr "{subject} 的自动故障转移失败"
+
+msgid "Automatic failover for {subject} is suspended after a control-plane restore"
+msgstr "恢复控制平面后，{subject} 的自动故障转移已暂停"
+
+msgid "Automatic failover for {subject} paused after a failed reboot on {server}"
+msgstr "{server} 重启失败后，{subject} 的自动故障转移已暂停"
+
+msgid "Automatic failover for {subject} was held back"
+msgstr "{subject} 的自动故障转移已被暂缓"
+
 msgid "Backed up the control plane"
 msgstr "已备份控制平面"
 
@@ -943,6 +955,12 @@ msgstr "已在 {server} 上封禁 SSH 地址"
 
 msgid "Began handing the control plane over"
 msgstr "开始移交控制平面"
+
+msgid "Cancelled automatic failover"
+msgstr "已取消自动故障转移"
+
+msgid "Cancelled automatic failover for {name}"
+msgstr "已取消 {name} 的自动故障转移"
 
 msgid "Cancelled download of {path} to {server}"
 msgstr "取消了下载到 {server} 的 {path}"
@@ -1252,6 +1270,11 @@ msgstr "保留了在 {providerName} 中创建的 {0} 记录副本，因为该域
 
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "已在 {server} 上强制结束 {what}（PID {pid}），因为它在 10 秒内没有停止"
+
+#. placeholder {0}: String(lag)
+#. placeholder {1}: String(bound)
+msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild {source}."
+msgstr "最后观测到的延迟为 {0} 秒（最多可能丢失最近约 {1} 秒的已提交写入），在重建 {source} 之前自动故障转移已关闭。"
 
 msgid "Left a shared terminal on {server}"
 msgstr "离开了 {server} 上的共享终端"
@@ -1713,6 +1736,9 @@ msgstr "撤销迁移后，新控制服务器已停止主导"
 msgid "The newest checked backup of {subject} doesn't restore"
 msgstr "{subject} 最新检查过的备份无法恢复"
 
+msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
+msgstr "{source} 与 {target} 之间的私有网络路径经由控制服务器中继，控制服务器中断可能会中断 {service} 的对等租约续期。"
+
 #. placeholder {0}: cf.name
 msgid "Took a server's record of {0} out of DNS while it's unhealthy"
 msgstr "服务器不健康期间，已将它的 {0} 记录移出 DNS"
@@ -1928,8 +1954,14 @@ msgstr "{pathCount, plural, other {从 {server} 下载了 # 项}}"
 msgid "{pathCount, plural, one {Started compressing # item into {path} on {server}} other {Started compressing # items into {path} on {server}}}"
 msgstr "{pathCount, plural, other {开始在 {server} 上将 # 项压缩为 {path}}}"
 
+msgid "{server} and {where} are relayed through the control server"
+msgstr "{server} 和 {where} 之间正在经由控制服务器中继"
+
 msgid "{server} can't be reached"
 msgstr "无法连接到 {server}"
+
+msgid "{server} cannot enforce failover write leases for {subject}"
+msgstr "{server} 无法为 {subject} 执行故障转移写租约"
 
 msgid "{server} couldn't see or put back what it should run"
 msgstr "{server} 无法查看或恢复其应运行的内容"
@@ -1976,14 +2008,32 @@ msgstr "{service} 在目标服务器上运行正常。{source} 上的清理失�
 msgid "{service} is healthy on its destination. Cleanup waits for {source} to reconnect."
 msgstr "{service} 在目标服务器上运行正常。清理将在 {source} 重新连接后继续。"
 
+msgid "{source} already moved ahead of this backup for {service}, so write leases and automatic failover are suspended."
+msgstr "{source} 上的 {service} 已超出此备份时的状态，写租约和自动故障转移已暂停。"
+
+msgid "{source} cannot enforce failover write leases for {service}, so automatic failover stays paused until its agent is updated."
+msgstr "{source} 无法为 {service} 强制执行故障转移写租约，在更新其代理之前自动故障转移将保持暂停。"
+
+msgid "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
+msgstr "{source} 未能完成计划重启，在 {source} 恢复或你在 {target} 上审核「提升副本」之前，自动故障转移将保持暂停。"
+
+msgid "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
+msgstr "{source} 无法访问且向 {target} 的自动故障转移已被暂缓，在 {source} 恢复或审核「提升副本」之前写入将失败。"
+
 msgid "{source} is unreachable and {service} has one fewer replica. Free capacity or reconnect {source}."
 msgstr "无法连接 {source}，{service} 少了一个副本。释放容量或重新连接 {source}。"
 
 msgid "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
 msgstr "{source} 已无法访问 Dockwell。旧主库可能仍接受写入。请在 {source} 上停止旧主库。"
 
+msgid "{source} stopped taking writes, and automatic failover to {target} did not confirm for {service}. Open the change or check {target}."
+msgstr "{source} 已停止接受写入，且 {service} 自动故障转移到 {target} 尚未确认。请打开变更或检查 {target}。"
+
 msgid "{source} was unreachable. A replica of {service} now runs on {target}."
 msgstr "{source} 曾失联。{service} 的一个副本现已在 {target} 上运行。"
+
+msgid "{subject} failed over from {server} to {where}"
+msgstr "{subject} 已从 {server} 故障转移到 {where}"
 
 msgid "{subject} fails its health check on {server}"
 msgstr "{subject} 在 {server} 上未通过健康检查"
@@ -2921,8 +2971,14 @@ msgstr "将 {repository} 构建为 {name}"
 msgid "Deploy {wanted} to {name}"
 msgstr "将 {wanted} 部署到 {name}"
 
+msgid "Fail over {database} from {from} to {to}"
+msgstr "将 {database} 从 {from} 故障转移到 {to}"
+
 msgid "Move {name} to {destination}"
 msgstr "将 {name} 迁移到 {destination}"
+
+msgid "Rebuild {database} replica on {server}"
+msgstr "在 {server} 上重建 {database} 副本"
 
 msgid "Redirect {wanted} to {goesTo}"
 msgstr "将 {wanted} 重定向到 {goesTo}"
@@ -2944,6 +3000,15 @@ msgstr "将 {domain} 发送到 {service}，并让 {app} 指向它"
 
 msgid "Send {wanted} to {name}"
 msgstr "将 {wanted} 发送到 {name}"
+
+msgid "Turn off automatic failover for {database}"
+msgstr "关闭 {database} 的自动故障转移"
+
+msgid "Turn on automatic failover for {database}"
+msgstr "开启 {database} 的自动故障转移"
+
+msgid "Update automatic failover for {database}"
+msgstr "更新 {database} 的自动故障转移设置"
 
 msgid "Upgrade {project} from {from} to {version}"
 msgstr "将 {project} 从 {from} 升级到 {version}"
@@ -4299,6 +4364,9 @@ msgstr "证书续期失败"
 
 msgid "Change failed"
 msgstr "变更失败"
+
+msgid "Database automatic failover"
+msgstr "数据库自动故障转移"
 
 msgid "Database replica unhealthy"
 msgstr "数据库副本异常"
@@ -19080,6 +19148,294 @@ msgstr "最新的 {kept} 个"
 msgid "{dumpOf}'s own dump, while it runs"
 msgstr "{dumpOf} 自带的转储，运行中进行"
 
+msgid "A database server already moved ahead of this backup, so write leases and automatic failover are suspended."
+msgstr "有数据库服务器已超出此备份时的状态，写租约和自动故障转移已暂停。"
+
+msgid "Automatic failover did not confirm"
+msgstr "自动故障转移尚未确认"
+
+msgid "Automatic failover is turned off until you rebuild a replica."
+msgstr "自动故障转移已关闭，需先重建副本。"
+
+msgid "Automatic failover paused after failed reboot on {primaryName}"
+msgstr "{primaryName} 重启失败后，自动故障转移已暂停"
+
+msgid "Automatic failover paused after local disarm"
+msgstr "本地解除租约后自动故障转移已暂停"
+
+msgid "Automatic failover suspended after restore"
+msgstr "恢复后自动故障转移已暂停"
+
+msgid "Automatic failover to {targetName} did not confirm"
+msgstr "向 {targetName} 的自动故障转移尚未确认"
+
+msgid "Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the write lease expires."
+msgstr "控制服务器和 {standbyName} 均已与 {primaryName} 失联，写租约到期后将自动执行提升。"
+
+msgid "Cancel failover"
+msgstr "取消故障转移"
+
+msgid "Failed over to {toName}"
+msgstr "已故障转移到 {toName}"
+
+msgid "Failed over to {toName} {when}"
+msgstr "{when}已故障转移到 {toName}"
+
+msgid "Failed over to {toName} {when}, change incomplete"
+msgstr "{when}已故障转移到 {toName}，变更未完成"
+
+msgid "Failed over to {toName}, change incomplete"
+msgstr "已故障转移到 {toName}，变更未完成"
+
+msgid "Failing over to {standbyName}"
+msgstr "正在故障转移到 {standbyName}"
+
+#. placeholder {0}: String(lagSec)
+#. placeholder {1}: String(boundSec)
+msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a replica."
+msgstr "上次观测延迟为 {0} 秒（最多可能丢失约 {1} 秒的近期已提交写入），自动故障转移已关闭，需先重建副本。"
+
+msgid "Open change"
+msgstr "打开变更"
+
+msgid "Open {blockingName}"
+msgstr "打开 {blockingName}"
+
+msgid "Open {primaryName}"
+msgstr "打开 {primaryName}"
+
+msgid "Open {rebuildName}"
+msgstr "打开 {rebuildName}"
+
+msgid "Open {targetName}"
+msgstr "打开 {targetName}"
+
+msgid "Promote replica"
+msgstr "提升副本"
+
+msgid "Promoting {standbyName} to primary and updating linked apps on the private network."
+msgstr "正在将 {standbyName} 提升为主库，并在私有网络上更新关联应用。"
+
+msgid "Rebuild {rebuildName} as replica"
+msgstr "将 {rebuildName} 重建为副本"
+
+msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the replica."
+msgstr "旧主库已停止接受写入。备用库尚未确认提升。请打开变更或检查该副本。"
+
+msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
+msgstr "主库已停止并在本地解除防备，请提升副本以恢复数据库。"
+
+msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
+msgstr "{blockingName} 已超出此备份时的状态，写租约和自动故障转移已暂停。"
+
+msgid "{blockingName} was stopped and locally disarmed, so promote the replica to restore the database."
+msgstr "{blockingName} 已停止并在本地解除防备，请提升副本以恢复数据库。"
+
+msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
+msgstr "{fromName} 已停止接受写入。{targetName} 尚未确认提升。请打开变更或检查 {targetName}。"
+
+msgid "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
+msgstr "{primaryName} 未能完成计划重启，恢复期间自动故障转移将保持暂停。"
+
+#. placeholder {0}: String(countdownSeconds)
+#. placeholder {0}: String(seconds)
+msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
+msgstr "{primaryName} 不可达 · {0} 秒后故障转移到 {standbyName}"
+
+msgid "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
+msgstr "{toName} 已成为主库，但故障转移变更未完成，关联应用可能仍指向旧服务器；请打开变更以检查剩余步骤。"
+
+msgid "Add a streaming standby on a separate server first."
+msgstr "请先在另一台服务器上添加流复制备用副本。"
+
+msgid "An agent needs an update to hold failover write leases."
+msgstr "需要更新代理后才能持有故障转移写租约。"
+
+msgid "Armed"
+msgstr "已启用"
+
+msgid "Automatic failover"
+msgstr "自动故障转移"
+
+msgid "Automatic failover did not confirm promotion yet."
+msgstr "自动故障转移尚未确认提升。"
+
+msgid "Automatic failover is degraded."
+msgstr "自动故障转移已降级。"
+
+msgid "Automatic failover is paused."
+msgstr "自动故障转移已暂停。"
+
+msgid "Automatic failover is unavailable."
+msgstr "自动故障转移不可用。"
+
+msgid "Automatic failover settings"
+msgstr "自动故障转移设置"
+
+msgid "Automatic failover to {target} did not confirm promotion yet."
+msgstr "向 {target} 的自动故障转移尚未确认提升。"
+
+#. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_WAIT_SECONDS)
+msgid "Between {0} and {1} seconds."
+msgstr "介于 {0} 到 {1} 秒之间。"
+
+msgid "Counting down"
+msgstr "倒计时中"
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
+msgid "Enter a max lag between {0} and {1} seconds."
+msgstr "请输入 {0} 到 {1} 秒之间的最大延迟。"
+
+#. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_WAIT_SECONDS)
+msgid "Enter a wait time between {0} and {1} seconds."
+msgstr "请输入 {0} 到 {1} 秒之间的等待时间。"
+
+msgid "Failed over"
+msgstr "已故障转移"
+
+msgid "Failed over to {toName}, but the failover change did not finish."
+msgstr "已故障转移到 {toName}，但故障转移变更未完成。"
+
+msgid "Failed over to {toName}. Automatic failover is off."
+msgstr "已故障转移至 {toName}。自动故障转移已关闭。"
+
+msgid "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
+msgstr "已取消针对 {primaryName} 本次中断的故障转移。待 {primaryName} 重新连接后将自动恢复。"
+
+msgid "Failover timing and lag limits"
+msgstr "故障转移等待时间与延迟上限"
+
+#. placeholder {0}: String(waitSec)
+#. placeholder {1}: String(maxLagSec)
+msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
+msgstr "{0} 秒后故障转移至 {standbyName} · 异步，最大延迟 {1} 秒 · {lease}"
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
+msgid "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
+msgstr "如果最近一次报告的复制延迟超过此上限（{0} 至 {1} 秒），则暂停自动故障转移。"
+
+msgid "Lease renewing"
+msgstr "正在续租写租约"
+
+msgid "Lease valid"
+msgstr "写租约有效"
+
+msgid "Lease valid via standby"
+msgstr "通过备用副本维持写租约有效"
+
+msgid "Max replication lag (seconds)"
+msgstr "最大复制延迟（秒）"
+
+msgid "Needs 3 servers: control server, primary and standby on separate servers."
+msgstr "需要 3 台服务器：控制服务器、主库和备用副本分别位于不同服务器上。"
+
+msgid "Open {standbyName}"
+msgstr "打开 {standbyName}"
+
+msgid "Paused after a failed reboot on {primaryName}."
+msgstr "{primaryName} 重启失败，已暂停。"
+
+msgid "Paused after backup restore."
+msgstr "备份恢复后已暂停。"
+
+msgid "Paused after local disarm."
+msgstr "本地解除防备后已暂停。"
+
+msgid "Paused because {blockingName} was locally disarmed."
+msgstr "因 {blockingName} 已在本地解除防备而暂停。"
+
+msgid "Paused during maintenance on {primaryName}."
+msgstr "{primaryName} 维护中，已暂停。"
+
+msgid "Paused until desired state matches {blockingName}."
+msgstr "已暂停，直到期望状态与 {blockingName} 一致。"
+
+msgid "Paused while another change is applying."
+msgstr "其他变更正在应用，已暂停。"
+
+#. placeholder {0}: db.resource?.name ?? db.id
+msgid "Paused while {0} is intentionally stopped."
+msgstr "{0} 已主动停止，已暂停。"
+
+msgid "Paused while {primaryName} is cordoned."
+msgstr "{primaryName} 已隔离，已暂停。"
+
+msgid "Promote {standbyName} automatically if {primaryName} goes offline."
+msgstr "当 {primaryName} 离线时自动将 {standbyName} 提升为主库。"
+
+msgid "Promoting"
+msgstr "正在提升"
+
+msgid "Promoting {standbyName} and updating linked apps."
+msgstr "正在提升 {standbyName} 并更新关联应用。"
+
+msgid "Remove an extra replica above so one streaming standby remains."
+msgstr "请先移除上方多余的副本，仅保留一个流复制备库。"
+
+msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
+msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无法执行自动故障转移。"
+
+msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
+msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
+
+msgid "The primary is stopped and fenced. Promote the replica to restore the database."
+msgstr "主库已停止并被隔离。请提升副本以恢复数据库。"
+
+msgid "The primary's server was removed."
+msgstr "主库所在服务器已被移除。"
+
+msgid "Turn on automatic failover"
+msgstr "开启自动故障转移"
+
+msgid "Turn on the private network before enabling automatic failover."
+msgstr "请先启用专有网络，再开启自动故障转移。"
+
+msgid "Wait before failing over (seconds)"
+msgstr "故障转移前等待时间（秒）"
+
+msgid "Wait for the standby to start streaming from the primary."
+msgstr "请等待备用副本开始从主库流式复制。"
+
+msgid "Wait for {standbyName} to finish seeding and stream from the primary."
+msgstr "请等待 {standbyName} 完成初始同步并开始从主库流式复制。"
+
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
+#. placeholder {0}: waitInput.trim() || String(waitSec)
+#. placeholder {1}: lagInput.trim() || String(defaultLag)
+#. placeholder {1}: lagInput.trim() || String(maxLagSec)
+msgid "Wait {0} s · Max lag {1} s"
+msgstr "等待 {0} 秒 · 最大延迟 {1} 秒"
+
+msgid "Waiting after maintenance on {primaryName} before resuming automatic failover."
+msgstr "正在等待 {primaryName} 维护后的宽限期结束，随后恢复自动故障转移。"
+
+msgid "Waiting for servers to reconnect after the control server started."
+msgstr "控制服务器刚启动，正在等待各服务器重新连接。"
+
+#. placeholder {0}: String(boundLossSec)
+msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
+msgstr "写入保持高速，故障转移最多可能丢失最近 {0} 秒的已提交写入。"
+
+#. placeholder {0}: db.resource?.name ?? db.id
+msgid "{0} to {standbyName}"
+msgstr "{0} 至 {standbyName}"
+
+msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
+msgstr "{blockingName} 已停止并被隔离。请提升副本以恢复数据库。"
+
+msgid "{blockingName}'s agent needs an update to hold failover write leases."
+msgstr "{blockingName} 的代理需要更新后才能持有故障转移写租约。"
+
+msgid "{name}'s agent needs an update before automatic failover can be armed"
+msgstr "{name} 的代理需要更新后才能启用自动故障转移"
+
+msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
+msgstr "{primaryName} 无法连接控制服务器，但仍在与 {standbyName} 续期写租约。"
+
 msgid "<0>{serviceId}</0> may have been deleted, or it may no longer run a database Dockwell knows."
 msgstr "<0>{serviceId}</0> 可能已被删除，或者它运行的已不是 Dockwell 认识的数据库。"
 
@@ -19357,6 +19713,21 @@ msgstr "{servers}，并加密存放在 {destination}"
 msgid "{servers}, unencrypted"
 msgstr "{servers}，未加密"
 
+msgid "Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation."
+msgstr "在重建的副本开始流式复制之前，自动故障转移将保持暂缓。重新启用需要通行密钥确认。"
+
+msgid "Rebuild {label} as replica"
+msgstr "将 {label} 重建为副本"
+
+msgid "Seed a fresh replica on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgstr "在 {label} 上向新卷重新初始化一个副本，同时保留已隔离的旧数据卷 7 天。"
+
+msgid "Turn automatic failover back on in this plan"
+msgstr "在此计划中重新开启自动故障转移"
+
+msgid "{name}'s agent needs an update before rebuilding and arming automatic failover"
+msgstr "在重建并启用自动故障转移前，需要先更新 {name} 上的代理"
+
 #. placeholder {0}: label(target)
 msgid "Add a replica on {0}"
 msgstr "在 {0} 上添加副本"
@@ -19382,8 +19753,15 @@ msgstr "数据库副本"
 msgid "Fencing pending"
 msgstr "等待隔离"
 
+#. placeholder {0}: label(row)
+msgid "Fencing {0} when it reconnects."
+msgstr "{0} 重新连接后将对其进行隔离。"
+
 msgid "Its slot lost the changes it needs"
 msgstr "它的复制槽丢失了所需的变更"
+
+msgid "Lag unknown"
+msgstr "延迟未知"
 
 #. placeholder {0}: row.receivedLsn
 msgid "Last position received: {0}"
@@ -19403,11 +19781,11 @@ msgstr "打开 {0} 以停止旧主库"
 msgid "Private network is off"
 msgstr "私有网络未启用"
 
-msgid "Promote replica"
-msgstr "提升副本"
-
 msgid "Promotion becomes available once the standby can apply changes."
 msgstr "备用库能够应用变更后即可提升。"
+
+msgid "Ready to promote once the write lease expires."
+msgstr "写租约到期后即可自动提升。"
 
 msgid "Remove replica"
 msgstr "移除副本"
@@ -19439,6 +19817,9 @@ msgstr "服务器在隔离前已被移除"
 msgid "Server revoked before fencing"
 msgstr "服务器在隔离前已被撤销"
 
+msgid "Standing by"
+msgstr "待命中"
+
 msgid "Step 1 of 2: remove the replica on {name}. Step 2 seeds it again there, as a plan of its own."
 msgstr "第 1 步（共 2 步）：移除 {name} 上的副本。第 2 步会作为单独的计划在那里重新同步副本数据。"
 
@@ -19451,6 +19832,9 @@ msgstr "正在流式复制"
 msgid "Streaming stopped"
 msgstr "流式复制已停止"
 
+msgid "Taking over as primary."
+msgstr "正在接管为主库。"
+
 #. placeholder {0}: label(row)
 msgid "The old primary may still accept writes. Stop the old primary on {0}."
 msgstr "旧主库可能仍接受写入。请在 {0} 上停止旧主库。"
@@ -19460,6 +19844,9 @@ msgstr "主库不健康"
 
 msgid "The primary isn't healthy, so streaming stopped"
 msgstr "主库不健康，因此流式复制已停止"
+
+msgid "The primary's server was removed"
+msgstr "主库所在的服务器已被移除"
 
 msgid "Turn off primary replication settings"
 msgstr "关闭主库的复制设置"

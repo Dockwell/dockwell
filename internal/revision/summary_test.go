@@ -49,6 +49,9 @@ func testSummaryDataSurvivesAStoredPlan(t *testing.T, backend store.Backend) {
 		changesummary.UpgradeCatalogRelease:  {"project": "shop", "release": "3", "app": "Memos", "version": "0.31"},
 		changesummary.Undo:                   nil,
 		changesummary.RollBack:               nil,
+		changesummary.AutomaticFailover:      {"database": "orders-db", "from": "db-1", "to": "db-2"},
+		changesummary.DatabaseFailoverPolicy: {"action": "enable", "database": "orders-db"},
+		changesummary.RebuildDatabaseReplica: {"database": "orders-db", "server": "db-1"},
 	}
 	if len(cases)+1 != len(dockwellv1.ChangeSummaryKind_name) {
 		t.Fatal("add a case for each summary kind")

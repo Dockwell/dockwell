@@ -58,6 +58,7 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useFleetView } from "../servers/useFleet";
 import { useReveals } from "../variables/useReveal";
+import { DatabaseFailoverBanner } from "./DatabaseFailoverBanner";
 import { useThisDatabase } from "./DatabaseLayout";
 import { DatabaseReplicas } from "./DatabaseReplicas";
 import { ExternalAccess } from "./ExternalAccess";
@@ -89,14 +90,42 @@ import {
  */
 export function DatabaseOverview() {
   const db = useThisDatabase();
+  const transport = useTransport();
+  const sheet = useChangeSheet();
+  const may = useMay();
   const { servers } = useFleetView();
   const hasFleet = (servers?.length ?? 0) > 1;
   const sqlReplication = db.engine === DatabaseEngine.MYSQL || db.engine === DatabaseEngine.MARIADB;
   const replicas = useQuery(
     DatabaseService.method.listDatabaseReplicas,
     { id: db.id },
-    { enabled: (hasFleet && supportsReplicas(db.engine)) || sqlReplication, refetchInterval: 15_000, retry: false },
+    {
+      enabled: (hasFleet && supportsReplicas(db.engine)) || sqlReplication,
+      refetchInterval: (query) => {
+        const state = query.state.data?.failover?.state;
+        return state === "counting_down" || state === "promoting" ? 2_000 : 15_000;
+      },
+      retry: false,
+    },
   );
+  const failover = replicas.data?.failover;
+  const promotePerm = may(DatabaseService.method.promoteDatabaseReplica, { environment: db.resource?.scope ?? "" });
+  const standbyReplica = failover?.standbyServerId
+    ? replicas.data?.replicas.find((r) => r.serverId === failover.standbyServerId)
+    : undefined;
+  const onPromoteStandby =
+    promotePerm.allowed && standbyReplica?.canPromote
+      ? () =>
+          sheet.open({
+            kind: "plan",
+            make: () =>
+              createClient(DatabaseService, transport).promoteDatabaseReplica({
+                id: db.id,
+                server: standbyReplica.serverId,
+              }),
+            onDone: () => void replicas.refetch(),
+          })
+      : undefined;
   const reading = firstReading(db);
   const read = readOf(reading);
   const install = useOwnInstall(db);
@@ -108,6 +137,12 @@ export function DatabaseOverview() {
   const unboundedLogs = db.readings.some((r) => r.clickhouseUnboundedLogs);
   return (
     <div className="database-overview">
+      <DatabaseFailoverBanner
+        db={db}
+        failover={failover}
+        refresh={() => void replicas.refetch()}
+        onPromoteStandby={onPromoteStandby}
+      />
       {reading && !read ? <UnreadNote db={db} reading={reading} /> : null}
       {clickHouse && (unprotected || plaintext) ? <ClickHousePasswordStatus db={db} unprotected={unprotected} /> : null}
       {clickHouse && unboundedLogs ? <ClickHouseLogsStatus db={db} /> : null}
@@ -127,6 +162,7 @@ export function DatabaseOverview() {
           db={db}
           replicas={replicas.data?.replicas ?? []}
           candidates={replicas.data?.candidates ?? []}
+          failover={replicas.data?.failover}
           meshEnabled={hasFleet ? replicas.data?.meshEnabled : true}
           cacheAppendonly={replicas.data?.cacheAppendonly}
           canDisablePrimaryReplication={replicas.data?.canDisablePrimaryReplication ?? false}

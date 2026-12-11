@@ -147,8 +147,10 @@ func TestTheDefaults(t *testing.T) {
 		seen[r.GetCondition()] = true
 	}
 	for c := range resourcev1.AlertRule_Condition_name {
-		if c != 0 && !seen[resourcev1.AlertRule_Condition(c)] {
-			t.Errorf("no default rule watches for %v", resourcev1.AlertRule_Condition(c))
+		cond := resourcev1.AlertRule_Condition(c)
+		// Automatic database failover alerts are built-in system notices, not user-configured rules (ADR 0137).
+		if c != 0 && cond != resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER && !seen[cond] {
+			t.Errorf("no default rule watches for %v", cond)
 		}
 	}
 }

@@ -52,6 +52,7 @@ const MARK: Partial<Record<Condition, IconName>> = {
   [Condition.UPDATE_AVAILABLE]: "arrow-up",
   [Condition.CATALOG_SOURCE_STUCK]: "branch",
   [Condition.DOMAIN_UNPUBLISHED]: "globe",
+  [Condition.DATABASE_FAILOVER]: "database",
 };
 
 const ms = (a: { seconds: bigint } | undefined) => (a ? Number(a.seconds) * 1000 : undefined);

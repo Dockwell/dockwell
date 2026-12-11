@@ -1228,6 +1228,24 @@ func (m *Manager) ContainerAddress(ctx context.Context, scope string, c *docker.
 	return "", errors.New("this container has no address on its environment's private network. Redeploy it on a managed mesh bridge and review a new replica plan")
 }
 
+// LocalAddress returns this server's WireGuard IPv4 address (without /32) while
+// the private network runs, or empty otherwise.
+func (m *Manager) LocalAddress() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running && !m.Fake {
+		return ""
+	}
+	p, err := netip.ParsePrefix(m.desired.GetAddress())
+	if err != nil || !p.Addr().Is4() {
+		return ""
+	}
+	return p.Addr().String()
+}
+
 // Block is this server's block of the private network while the mesh runs, the
 // zero prefix otherwise: a container's address inside it is what other servers'
 // ingress reach it at (ADR 0120).

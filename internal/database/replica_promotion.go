@@ -155,20 +155,30 @@ func (r *ReplicaRuntime) clearMissingVolumeFence(ctx context.Context, name strin
 func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), error) {
 	r.fences.Lock()
 	entries, err := os.ReadDir(r.FenceDir)
-	if errors.Is(err, os.ErrNotExist) || err == nil && len(entries) == 0 {
+	hasFences := err == nil && len(entries) > 0
+	hasArmed := r.Leases != nil && r.Leases.HasArmedPrimary()
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err == nil && !hasFences && !hasArmed {
 		return r.fences.Unlock, nil
 	}
 	if err == nil {
 		var c *docker.Container
 		c, err = r.Client.InspectContainer(ctx, cid)
 		if err == nil {
-			var volumes []string
-			for _, mount := range c.Mounts {
-				if mount.Type == "volume" && mount.RW {
-					volumes = append(volumes, mount.Name)
+			if hasFences {
+				var volumes []string
+				for _, mount := range c.Mounts {
+					if mount.Type == "volume" && mount.RW {
+						volumes = append(volumes, mount.Name)
+					}
 				}
+				err = r.checkFenced(c.ID, volumes)
 			}
-			err = r.checkFenced(c.ID, volumes)
+			if err == nil && hasArmed {
+				err = r.Leases.CheckStart(ctx, c)
+			}
 		}
 	}
 	if err != nil {
@@ -176,6 +186,30 @@ func (r *ReplicaRuntime) guardStart(ctx context.Context, cid string) (func(), er
 		return nil, err
 	}
 	return r.fences.Unlock, nil
+}
+
+// markLocalLeaseFence writes durable promotion-fence markers when a primary's
+// write lease is revoked because a newer failover generation took over (ADR 0137).
+func (r *ReplicaRuntime) markLocalLeaseFence(rec *FailoverLeaseRecord) error {
+	if r == nil || rec == nil || r.FenceDir == "" {
+		return nil
+	}
+	r.fences.Lock()
+	defer r.fences.Unlock()
+	var err error
+	if rec.PrimaryVolume != "" {
+		err = errors.Join(err, r.mark(r.marker("volume", rec.PrimaryVolume, "")))
+	}
+	if rec.ContainerID != "" {
+		err = errors.Join(err, r.mark(r.marker("container", rec.ContainerID, "")))
+	}
+	if rec.DatabaseID != "" && rec.Slot != "" {
+		err = errors.Join(err, r.mark(r.fenceGeneration(&spec.PostgresReplica{
+			DatabaseId: rec.DatabaseID,
+			Slot:       rec.Slot,
+		})))
+	}
+	return err
 }
 
 // Clear a name fence only after Docker confirms deletion. The same lock
@@ -362,6 +396,9 @@ func (r *ReplicaRuntime) fence(ctx context.Context, scope string, p *spec.Postgr
 		if err := r.Client.RemoveContainer(ctx, c.ID, false); err != nil && !docker.IsNotFound(err) {
 			return err
 		}
+	}
+	if r.Leases != nil {
+		_ = r.Leases.ClearLocallyFenced(p.GetDatabaseId())
 	}
 	return nil
 }

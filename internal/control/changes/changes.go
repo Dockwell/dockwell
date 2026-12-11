@@ -229,6 +229,9 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 		if how, ok := ownMethods[e.GetResource().GetKind()]; ok {
 			return nil, authapi.Invalid(errors.New(how))
 		}
+		if e.GetSpec().GetService().GetDatabaseFailover() != nil {
+			return nil, authapi.Invalid(errors.New("configure automatic database failover through ConfigureDatabaseFailover"))
+		}
 	}
 	c, err := h.proposeAlso(ctx, who, summary, req.Msg.GetEdits(), nil, Also{SkipBackup: req.Msg.GetSkipBackup(), ClientSummaryMessage: req.Msg.GetSummaryMessage()})
 	if err != nil {
@@ -691,8 +694,16 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	}
 	fp := req.Msg.GetFingerprint()
 	promotes := r.State == store.ChangePlanned && r.Plan.HasPostgresPromotion()
+	armsFailover := r.State == store.ChangePlanned && r.Plan.HasDatabaseFailoverArm()
+	removesLastCopy := r.State == store.ChangePlanned && r.Plan.HasLastCopyReplicaRemoval()
 	if promotes && (p.Token != nil || p.Session.ID == "") {
 		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in with a passkey to promote the PostgreSQL replica"), authapi.ReasonNeedsSession)
+	}
+	if armsFailover && (p.Token != nil || p.Session.ID == "") {
+		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in with a passkey to turn on automatic database failover or loosen its settings"), authapi.ReasonNeedsSession)
+	}
+	if removesLastCopy && (p.Token != nil || p.Session.ID == "") {
+		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in with a passkey to remove the last copy of the database"), authapi.ReasonNeedsSession)
 	}
 	if promotes && r.Plan.HasStalePostgresPromotion() && !strings.EqualFold(strings.TrimSpace(req.Msg.GetAcknowledgeStalePostgres()), r.Fingerprint[:min(8, len(r.Fingerprint))]) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("type the plan's confirmation code to accept the risk of promoting a stale PostgreSQL standby"), "needs_confirmation")
@@ -744,6 +755,12 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	case promotes && fp == "":
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			errors.New("review the PostgreSQL promotion, then apply it with its plan fingerprint"), "needs_confirmation")
+	case armsFailover && fp == "":
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			errors.New("review the automatic database failover change, then apply it with its plan fingerprint"), "needs_confirmation")
+	case removesLastCopy && fp == "":
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			errors.New("review the replica removal that deletes the last copy of the database, then apply it with its plan fingerprint"), "needs_confirmation")
 	case r.State == store.ChangePlanned && (r.Plan.HasDockerImageAction() || r.Plan.HasDockerLifecycle()) && fp == "":
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			errors.New("review the Docker action, then apply it with its plan fingerprint"), "needs_confirmation")
@@ -785,7 +802,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_HOST_TOOLBOX, target)
 		}
 		giveBack = back
-	case r.State == store.ChangePlanned && (r.Plan.CloudChange() || promotes || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
+	case r.State == store.ChangePlanned && (r.Plan.CloudChange() || promotes || armsFailover || removesLastCopy || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
 		target := r.ID + ":" + r.Fingerprint
 		if req.Msg.GetProof() == "" {
 			h.auth.AskedForStepUp(p, auth.StepUpApproveChange, target, func() { h.noteUnconfirmed(r.ID, who) })
@@ -2158,6 +2175,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 		return out
 	}
 	out.StalePostgresPromotion = p.HasStalePostgresPromotion()
+	out.ArmsDatabaseFailover = p.HasDatabaseFailoverArm()
 	if rm := p.Removes; rm != nil {
 		out.Removes = &dockwellv1.ServerRemoval{ServerId: rm.Server, ServerName: rm.Name, Compromised: rm.Compromised}
 	}

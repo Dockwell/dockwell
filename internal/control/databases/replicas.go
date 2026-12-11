@@ -38,6 +38,9 @@ type replicaPlanner interface {
 
 type replicaChangeEngine interface {
 	Propose(context.Context, revision.Proposal) (*revision.Plan, error)
+	Start(context.Context, string, revision.By) error
+	Discard(context.Context, string, revision.By) error
+	Change(context.Context, string) (*revision.Record, error)
 	Resume(context.Context) error
 }
 
@@ -214,6 +217,9 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 		return !r.spec.GetPromoted() && r.spec.GetServer() == target.GetServerId()
 	}) {
 		return nil, replicaProblem("replica_exists", "That server already has a replica. Choose a different server")
+	}
+	if p.spec.GetDatabaseFailover().GetEnabled() && slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() }) {
+		return nil, replicaProblem("failover_single_standby", "Automatic failover currently supports one standby. Turn off automatic failover before adding another replica")
 	}
 	image := p.spec.GetApp().GetImage()
 	major := database.Major(image)
@@ -459,11 +465,18 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 	if len(out.Candidates) > 0 && cacheReplicaEngine(engine) && p.spec.GetApp().GetPostgresPrimaryAddress() == "" {
 		out.CacheAppendonly = h.cachePersistence(ctx, p, engine)
 	}
-	out.Replicas = h.replicaStatuses(ctx, rows)
+	var primaryFenced bool
+	out.Replicas, primaryFenced = h.replicaStatusesWithFence(ctx, rows)
+	out.Failover = h.buildFailoverStatus(ctx, p, engine, rows, out.Replicas, enabled, primaryFenced)
 	return connect.NewResponse(out), nil
 }
 
 func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.PostgresReplica) *v1.DatabaseReplica {
+	out, _ := h.replicaStatusWithFence(ctx, scope, p)
+	return out
+}
+
+func (h *Handler) replicaStatusWithFence(ctx context.Context, scope string, p *spec.PostgresReplica) (*v1.DatabaseReplica, bool) {
 	out := &v1.DatabaseReplica{ServerId: p.GetServer(), ServerName: h.replicaServerName(ctx, p.GetServer()), PrimaryServerId: p.GetPrimaryServer(), Port: p.GetPort(), State: "unknown", EnvironmentId: scope}
 	if p.GetPromoted() {
 		out.ServerId, out.ServerName, out.PrimaryServerId = p.GetPrimaryServer(), h.replicaServerName(ctx, p.GetPrimaryServer()), p.GetServer()
@@ -483,14 +496,15 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		default:
 			out.State = "promotion_unconfirmed"
 		}
-		return out
+		return out, false
 	}
 	var primary, status *agentv1.PostgresReplicaResult
 	var primaryErr error
 	asked := false
-	online := h.replicaOnline(p.GetPrimaryServer())
+	online := !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer())
+	locallyFenced := online && p.GetAutomaticFailover() && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration())
 	keyValue := p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY
-	if online && !keyValue {
+	if online && !locallyFenced && !keyValue {
 		var calls errgroup.Group
 		calls.Go(func() error {
 			status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
@@ -504,7 +518,7 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		asked = true
 	} else {
 		status, _ = h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
-		if online {
+		if online && !locallyFenced {
 			// A key-value primary is asked whatever its standby answered, as a removal asks it: a stopped standby
 			// has no address, and its primary's health matters most then (#1049's re-check, N6). The address, where
 			// there is one, is what the primary's lag is read against.
@@ -514,41 +528,51 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 			asked = true
 		}
 	}
+	layer3Fenced := asked && primaryErr == nil && primaryReportedFenced(primary)
+	if layer3Fenced {
+		locallyFenced = true
+	}
 	// The same call RemoveDatabaseReplica asks before it removes anything (#1049's review, H1). A call that ran out
 	// of the listing's time says nothing of the primary, so it stays unknown rather than unhealthy (N6).
-	out.PrimaryUnanswered = asked && primaryErr != nil && !errors.Is(primaryErr, context.DeadlineExceeded)
+	out.PrimaryUnanswered = asked && !layer3Fenced && primaryErr != nil && !errors.Is(primaryErr, context.DeadlineExceeded)
 	if status != nil {
 		out.State, out.Host = status.GetState(), status.GetAddress()
 		out.ReceivedLsn, out.ReplayUnix = status.GetReceivedLsn(), status.GetReplayUnix()
 		out.LagBytes, out.LagSeconds = status.LagBytes, status.LagSeconds
 		out.CanPromote = status.GetInRecovery() && status.GetAddress() != "" &&
-			(!online && p.GetPrimaryVolume() != "" || replicaIsStreaming(p, status, primary))
+			((!online || locallyFenced) && p.GetPrimaryVolume() != "" || replicaIsStreaming(p, status, primary))
 	}
-	if primary != nil {
+	if primary != nil && !layer3Fenced {
 		if !database.ReplicaSQL(p.GetEngine()) {
 			out.LagBytes, out.LagSeconds = primary.LagBytes, primary.LagSeconds
 		}
 		out.RetainedWalBytes, out.SafeWalBytes, out.WalStatus = primary.RetainedWalBytes, primary.SafeWalBytes, primary.GetWalStatus()
 		out.CurrentRetention = primary.CurrentRetention
 	}
-	return out
+	return out, layer3Fenced
 }
 
 func (h *Handler) replicaStatuses(ctx context.Context, rows []replicaStoreRow) []*v1.DatabaseReplica {
+	out, _ := h.replicaStatusesWithFence(ctx, rows)
+	return out
+}
+
+func (h *Handler) replicaStatusesWithFence(ctx context.Context, rows []replicaStoreRow) ([]*v1.DatabaseReplica, bool) {
 	out := make([]*v1.DatabaseReplica, len(rows))
+	fenced := make([]bool, len(rows))
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var calls errgroup.Group
 	calls.SetLimit(8)
 	for i, row := range rows {
 		calls.Go(func() error {
-			out[i] = h.replicaStatus(ctx, row.row.Scope, row.spec)
+			out[i], fenced[i] = h.replicaStatusWithFence(ctx, row.row.Scope, row.spec)
 			out[i].PlacementId = row.row.ID
 			return nil
 		})
 	}
 	_ = calls.Wait()
-	return out
+	return out, slices.Contains(fenced, true)
 }
 
 func (h *Handler) replicaServerName(ctx context.Context, serverID string) string {
@@ -612,25 +636,40 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 	if row.spec.GetPromoted() {
 		return nil, replicaProblem("replica_promoted", "This replica became the primary. Remove the retired volume from Volumes when you no longer need its data")
 	}
-	if !h.replicaOnline(row.spec.GetPrimaryServer()) {
-		return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot clean up replication there. Reconnect the primary and review the plan again")
-	}
-	// A primary whose database doesn't answer may have left the replica the only good copy, and removing the
-	// replica deletes its volume, so it waits for a healthy primary (#1049's review, H1).
-	if _, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil {
-		return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
-			" isn't answering, so this replica may hold the only good copy, and removing it deletes its volume. Promote the replica, or bring the primary back and review the plan again")
+	primaryRevoked := h.primaryServerRevoked(ctx, row.spec.GetPrimaryServer())
+	if !primaryRevoked {
+		if !h.replicaOnline(row.spec.GetPrimaryServer()) {
+			return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot clean up replication there. Reconnect the primary and review the plan again")
+		}
+		// A primary whose database doesn't answer or is Layer-3 fenced may have left the replica the only good copy,
+		// and removing the replica deletes its volume, so it waits for a healthy primary (#1049's review, H1; ADR 0137 F2).
+		if primary, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil || primaryReportedFenced(primary) {
+			return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
+				" isn't answering, so this replica may hold the only good copy, and removing it deletes its volume. Promote the replica, or bring the primary back and review the plan again")
+		}
 	}
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: p.ref.Scope, Name: row.row.Name}
-	message := "Stop the standby and delete its volume when its agent is available"
-	switch {
-	case row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
-		message = "Drop the WAL slot and replication login from the primary first. " + message
-	case database.ReplicaSQL(row.spec.GetEngine()):
-		message = "Drop the replication login from the primary first. " + message
+	isLastStandby := !slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() && r.row.ID != row.row.ID })
+	standbyName := h.replicaServerName(ctx, row.spec.GetServer())
+	message := "Stop the replica and delete its volume when its agent is available"
+	if !primaryRevoked {
+		switch {
+		case row.spec.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+			message = "Drop the WAL slot and replication login from the primary first. " + message
+		case database.ReplicaSQL(row.spec.GetEngine()):
+			message = "Drop the replication login from the primary first. " + message
+		}
 	}
 	notes := []revision.Note{{Reason: "database_replica_remove", Ref: ref, Message: message}}
-	if !slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return !r.spec.GetPromoted() && r.row.ID != row.row.ID }) {
+	if primaryRevoked && isLastStandby {
+		notes = append(notes, revision.Note{
+			Reason:  "database_replica_remove_last_copy",
+			Ref:     p.ref,
+			Names:   []string{standbyName, p.ref.Name},
+			Message: fmt.Sprintf("%s holds the only reachable copy of %s's data. Removing this replica deletes that data permanently. Applying this takes a person and their passkey.", standbyName, p.ref.Name),
+		})
+	}
+	if isLastStandby && !primaryRevoked {
 		if database.ReplicaSQL(row.spec.GetEngine()) {
 			notes = append(notes, revision.Note{Reason: "database_replica_settings", Ref: p.ref, Message: "The primary keeps binary logging, GTID settings and its private address. You can turn off replication settings from Replicas"})
 		} else if cacheReplicaEngine(row.spec.GetEngine()) {
@@ -640,6 +679,29 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 	extra, err := h.removeCacheReplicaUsers(ctx, p.ref.Scope, row.spec)
 	if err != nil {
 		return nil, h.fail(ctx, err)
+	}
+	if p.spec.GetDatabaseFailover().GetEnabled() && row.spec.GetAutomaticFailover() && len(p.servers) > 0 {
+		nextSvc := proto.CloneOf(p.spec)
+		nextSvc.Revisions = nil
+		nextPolicy := proto.CloneOf(p.spec.GetDatabaseFailover())
+		nextPolicy.Enabled = false
+		nextSvc.DatabaseFailover = nextPolicy
+		extra = append(extra, revision.Edit{
+			Ref:                  p.ref,
+			Spec:                 nextSvc,
+			Base:                 p.revision,
+			Servers:              []string{p.servers[0].ID},
+			SetsDatabaseFailover: true,
+		})
+		disarmMsg := fmt.Sprintf("Removing this standby also turns off automatic failover for %s and removes its write leases.", p.ref.Name)
+		if !h.replicaOnline(p.servers[0].ID) {
+			disarmMsg = fmt.Sprintf("Removing this standby also turns off automatic failover for %s. Because %s is offline to the control server, the standby will keep renewing %s's write lease until %s reconnects and disarms.", p.ref.Name, p.servers[0].Name, p.ref.Name, p.servers[0].Name)
+		}
+		notes = append(notes, revision.Note{
+			Reason:  "database_failover_disarmed",
+			Ref:     p.ref,
+			Message: disarmMsg,
+		})
 	}
 	change, err := h.planReplica(ctx, ref, nil, row.row.Revision, "Remove the "+pgreplica.Name(row.spec.GetEngine())+" replica on "+h.replicaServerName(ctx, row.spec.GetServer()), notes, extra...)
 	if err != nil {
@@ -685,7 +747,11 @@ func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agen
 	if op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
 		ask.SourcePassword = ""
 	}
+	ask.FailoverLeaseKey = nil
 	call := &agentv1.PostgresReplicaCall{Scope: scope, Operation: op, Replica: ask, ReplicaAddress: address}
+	if op == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE || op == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+		call.Generation = p.GetFailoverGeneration()
+	}
 	if h.replicaRPC != nil {
 		return h.replicaRPC(ctx, server, call)
 	}
@@ -711,7 +777,9 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 	case was == nil && next != nil:
 		return h.addReplica(ctx, scope, next)
 	case was != nil && next != nil && next.GetPromoted():
-		return h.promoteReplica(ctx, scope, next)
+		return h.promoteReplicaFrom(ctx, scope, was, next)
+	case was != nil && next != nil && !was.GetPromoted() && !next.GetPromoted() && (was.GetAutomaticFailover() != next.GetAutomaticFailover() || was.GetFailoverGeneration() != next.GetFailoverGeneration()):
+		return h.applyFailoverLease(ctx, scope, was, next)
 	case was.GetPromoted() && next != nil:
 		return "Restored the standby placement after the primary's write gate reopened", nil
 	case was != nil && was.GetPromoted() && next == nil:
@@ -724,17 +792,27 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 		}
 		return "Cleared the retired database placement record", nil
 	case was != nil && next == nil:
-		if err := h.dropReplicaSlot(ctx, scope, was); err != nil {
-			if !errors.Is(err, resource.ErrNotConnected) && !errors.Is(err, resource.ErrLost) {
+		if was.GetAutomaticFailover() {
+			if _, err := h.applyFailoverLease(ctx, scope, was, &spec.PostgresReplica{FailoverGeneration: was.GetFailoverGeneration()}); err != nil {
 				return "", err
 			}
-			if err := h.queueSlotCleanup(ctx, scope, was); err != nil {
-				return "", err
+		}
+		if !h.primaryServerRevoked(ctx, was.GetPrimaryServer()) {
+			if err := h.dropReplicaSlot(ctx, scope, was); err != nil {
+				if !errors.Is(err, resource.ErrNotConnected) && !errors.Is(err, resource.ErrLost) {
+					return "", err
+				}
+				if err := h.queueSlotCleanup(ctx, scope, was); err != nil {
+					return "", err
+				}
+				return "Dockwell will clean up replication when the primary reconnects, then remove the standby", nil
 			}
-			return "Dockwell will clean up replication when the primary reconnects, then remove the standby", nil
 		}
 		pending, err := h.cleanReplicaVolume(ctx, scope, was)
 		if pending {
+			if h.primaryServerRevoked(ctx, was.GetPrimaryServer()) {
+				return "Dockwell will remove the standby volume when its server returns", err
+			}
 			return "Cleaned up replication on the primary. Dockwell will remove the standby volume when its server returns", err
 		}
 		return "Removed the standby volume and its replication settings", err
@@ -846,6 +924,12 @@ func (h *Handler) addReplica(ctx context.Context, scope string, p *spec.Postgres
 			return "", err
 		}
 		if got.GetState() == "streaming" {
+			if p.GetAutomaticFailover() && len(p.GetFailoverLeaseKey()) > 0 {
+				if _, err := h.applyFailoverLease(ctx, scope, nil, p); err != nil {
+					return "", fmt.Errorf("standby is streaming, but arming automatic failover failed: %w", err)
+				}
+				return pgreplica.Name(p.GetEngine()) + " is streaming to the standby and automatic failover is armed", nil
+			}
 			return pgreplica.Name(p.GetEngine()) + " is streaming to the standby", nil
 		}
 		select {

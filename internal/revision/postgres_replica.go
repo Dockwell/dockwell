@@ -111,6 +111,52 @@ func (p *Plan) HasPostgresPromotion() bool {
 	return false
 }
 
+// HasDatabaseFailoverArm reports whether apply arms automatic database failover
+// or loosens its failover bounds, requiring a fingerprint-bound passkey (ADR 0137).
+func (p *Plan) HasDatabaseFailoverArm() bool {
+	for i := range p.Resources {
+		if p.Resources[i].ArmsDatabaseFailover {
+			return true
+		}
+	}
+	return false
+}
+
+// HasLastCopyReplicaRemoval reports whether apply deletes the last reachable
+// replica of a database whose primary server was removed, requiring a
+// fingerprint-bound passkey (ADR 0137 E4).
+func (p *Plan) HasLastCopyReplicaRemoval() bool {
+	return slices.ContainsFunc(p.Notes, func(n Note) bool {
+		return n.Reason == "database_replica_remove_last_copy"
+	})
+}
+
+func armsDatabaseFailover(was, next *spec.DatabaseFailover) bool {
+	if !next.GetEnabled() {
+		return false
+	}
+	if !was.GetEnabled() {
+		return true
+	}
+	wasWait := was.GetWaitSeconds()
+	if wasWait == 0 {
+		wasWait = 45
+	}
+	nextWait := next.GetWaitSeconds()
+	if nextWait == 0 {
+		nextWait = 45
+	}
+	wasLag := was.GetMaxLagSeconds()
+	if wasLag == 0 {
+		wasLag = 30
+	}
+	nextLag := next.GetMaxLagSeconds()
+	if nextLag == 0 {
+		nextLag = 30
+	}
+	return nextWait < wasWait || nextLag > wasLag || next.GetMode() != was.GetMode()
+}
+
 // HasStalePostgresPromotion reports whether apply also needs typed confirmation.
 func (p *Plan) HasStalePostgresPromotion() bool {
 	return slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool { return r.StalePostgresPromotion })

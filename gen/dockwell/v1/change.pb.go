@@ -299,39 +299,48 @@ const (
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROLL_BACK               ChangeSummaryKind = 26
 	// The app name and whether the hook is created, rotated or deleted.
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_GIT_HOOK ChangeSummaryKind = 27
+	// database, from, to for an automatic failover promotion (ADR 0137 M3).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER ChangeSummaryKind = 690
+	// database, action (enable, disable, update) for automatic failover policy (ADR 0137).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY ChangeSummaryKind = 691
+	// database, server for rebuilding a retired primary as a fresh standby (ADR 0137).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA ChangeSummaryKind = 692
 )
 
 // Enum value maps for ChangeSummaryKind.
 var (
 	ChangeSummaryKind_name = map[int32]string{
-		0:  "CHANGE_SUMMARY_KIND_UNSPECIFIED",
-		1:  "CHANGE_SUMMARY_KIND_BUILD_APP",
-		2:  "CHANGE_SUMMARY_KIND_RUN_IMAGE",
-		3:  "CHANGE_SUMMARY_KIND_RUN_FOLDER",
-		4:  "CHANGE_SUMMARY_KIND_INSTALL_APP",
-		5:  "CHANGE_SUMMARY_KIND_ROUTE_DOMAIN",
-		6:  "CHANGE_SUMMARY_KIND_ROUTE_FOLLOWED_DOMAIN",
-		7:  "CHANGE_SUMMARY_KIND_REDIRECT_DOMAIN",
-		8:  "CHANGE_SUMMARY_KIND_ADD_DNS_PROVIDER",
-		9:  "CHANGE_SUMMARY_KIND_RUN_COMPOSE",
-		10: "CHANGE_SUMMARY_KIND_RUN_COMPOSE_FILE",
-		11: "CHANGE_SUMMARY_KIND_DEPLOY_APP",
-		12: "CHANGE_SUMMARY_KIND_RUN_SCHEDULED_TASK",
-		13: "CHANGE_SUMMARY_KIND_SETUP_DEFAULTS",
-		14: "CHANGE_SUMMARY_KIND_CHANGE_AUTOMATIC_UPDATES",
-		15: "CHANGE_SUMMARY_KIND_REVERT_TO_REVISION",
-		16: "CHANGE_SUMMARY_KIND_KEEP_OUTSIDE_CHANGES",
-		17: "CHANGE_SUMMARY_KIND_MOVE_APP",
-		18: "CHANGE_SUMMARY_KIND_ADD_CATALOG_COMPANION",
-		19: "CHANGE_SUMMARY_KIND_SETUP_ALERT_RULES",
-		20: "CHANGE_SUMMARY_KIND_RESOURCE_ACTION",
-		21: "CHANGE_SUMMARY_KIND_UPDATE_COMPOSE",
-		22: "CHANGE_SUMMARY_KIND_REMOVE_CATALOG_COMPANION",
-		23: "CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_VERSION",
-		24: "CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE",
-		25: "CHANGE_SUMMARY_KIND_UNDO",
-		26: "CHANGE_SUMMARY_KIND_ROLL_BACK",
-		27: "CHANGE_SUMMARY_KIND_GIT_HOOK",
+		0:   "CHANGE_SUMMARY_KIND_UNSPECIFIED",
+		1:   "CHANGE_SUMMARY_KIND_BUILD_APP",
+		2:   "CHANGE_SUMMARY_KIND_RUN_IMAGE",
+		3:   "CHANGE_SUMMARY_KIND_RUN_FOLDER",
+		4:   "CHANGE_SUMMARY_KIND_INSTALL_APP",
+		5:   "CHANGE_SUMMARY_KIND_ROUTE_DOMAIN",
+		6:   "CHANGE_SUMMARY_KIND_ROUTE_FOLLOWED_DOMAIN",
+		7:   "CHANGE_SUMMARY_KIND_REDIRECT_DOMAIN",
+		8:   "CHANGE_SUMMARY_KIND_ADD_DNS_PROVIDER",
+		9:   "CHANGE_SUMMARY_KIND_RUN_COMPOSE",
+		10:  "CHANGE_SUMMARY_KIND_RUN_COMPOSE_FILE",
+		11:  "CHANGE_SUMMARY_KIND_DEPLOY_APP",
+		12:  "CHANGE_SUMMARY_KIND_RUN_SCHEDULED_TASK",
+		13:  "CHANGE_SUMMARY_KIND_SETUP_DEFAULTS",
+		14:  "CHANGE_SUMMARY_KIND_CHANGE_AUTOMATIC_UPDATES",
+		15:  "CHANGE_SUMMARY_KIND_REVERT_TO_REVISION",
+		16:  "CHANGE_SUMMARY_KIND_KEEP_OUTSIDE_CHANGES",
+		17:  "CHANGE_SUMMARY_KIND_MOVE_APP",
+		18:  "CHANGE_SUMMARY_KIND_ADD_CATALOG_COMPANION",
+		19:  "CHANGE_SUMMARY_KIND_SETUP_ALERT_RULES",
+		20:  "CHANGE_SUMMARY_KIND_RESOURCE_ACTION",
+		21:  "CHANGE_SUMMARY_KIND_UPDATE_COMPOSE",
+		22:  "CHANGE_SUMMARY_KIND_REMOVE_CATALOG_COMPANION",
+		23:  "CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_VERSION",
+		24:  "CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE",
+		25:  "CHANGE_SUMMARY_KIND_UNDO",
+		26:  "CHANGE_SUMMARY_KIND_ROLL_BACK",
+		27:  "CHANGE_SUMMARY_KIND_GIT_HOOK",
+		690: "CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER",
+		691: "CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY",
+		692: "CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA",
 	}
 	ChangeSummaryKind_value = map[string]int32{
 		"CHANGE_SUMMARY_KIND_UNSPECIFIED":              0,
@@ -362,6 +371,9 @@ var (
 		"CHANGE_SUMMARY_KIND_UNDO":                     25,
 		"CHANGE_SUMMARY_KIND_ROLL_BACK":                26,
 		"CHANGE_SUMMARY_KIND_GIT_HOOK":                 27,
+		"CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER":       690,
+		"CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY": 691,
+		"CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA": 692,
 	}
 )
 
@@ -8116,9 +8128,12 @@ type Plan struct {
 	Removes *ServerRemoval `protobuf:"bytes,140,opt,name=removes,proto3" json:"removes,omitempty"`
 	// How the change runs over its servers, wave by wave, when it was asked to
 	// roll out over several (ADR 0094). The fingerprint covers it.
-	Rollout       *PlanRollout `protobuf:"bytes,150,opt,name=rollout,proto3" json:"rollout,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Rollout *PlanRollout `protobuf:"bytes,150,opt,name=rollout,proto3" json:"rollout,omitempty"`
+	// True when applying this plan arms or loosens automatic database failover,
+	// requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
+	ArmsDatabaseFailover bool `protobuf:"varint,690,opt,name=arms_database_failover,json=armsDatabaseFailover,proto3" json:"arms_database_failover,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Plan) Reset() {
@@ -8247,6 +8262,13 @@ func (x *Plan) GetRollout() *PlanRollout {
 		return x.Rollout
 	}
 	return nil
+}
+
+func (x *Plan) GetArmsDatabaseFailover() bool {
+	if x != nil {
+		return x.ArmsDatabaseFailover
+	}
+	return false
 }
 
 // PlanPlace is where a plan's resources land, naming only what offers a choice.
@@ -17867,7 +17889,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12-\n" +
 	"\x05scope\x18\x02 \x01(\x0e2\x17.dockwell.v1.TokenScopeR\x05scope\x12\x12\n" +
 	"\x04host\x18\n" +
-	" \x01(\tR\x04host\"\xc5\x05\n" +
+	" \x01(\tR\x04host\"\xfc\x05\n" +
 	"\x04Plan\x129\n" +
 	"\x18stale_postgres_promotion\x18\xb2\x03 \x01(\bR\x16stalePostgresPromotion\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\tR\vfingerprint\x122\n" +
@@ -17885,7 +17907,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x12mesh_needs_passkey\x18\v \x01(\bH\x00R\x10meshNeedsPasskey\x88\x01\x01\x12.\n" +
 	"\x06places\x18\t \x03(\v2\x16.dockwell.v1.PlanPlaceR\x06places\x125\n" +
 	"\aremoves\x18\x8c\x01 \x01(\v2\x1a.dockwell.v1.ServerRemovalR\aremoves\x123\n" +
-	"\arollout\x18\x96\x01 \x01(\v2\x18.dockwell.v1.PlanRolloutR\arolloutB\x15\n" +
+	"\arollout\x18\x96\x01 \x01(\v2\x18.dockwell.v1.PlanRolloutR\arollout\x125\n" +
+	"\x16arms_database_failover\x18\xb2\x05 \x01(\bR\x14armsDatabaseFailoverB\x15\n" +
 	"\x13_mesh_needs_passkey\"G\n" +
 	"\tPlanPlace\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
@@ -18757,7 +18780,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cSYSTEM_SERVICE_GUARD_NETWORK\x10\x04\x1a\v\xa2\xbb\x18\aNetwork\x12/\n" +
 	"\x1dSYSTEM_SERVICE_GUARD_FIREWALL\x10\x05\x1a\f\xa2\xbb\x18\bFirewall\x12+\n" +
 	"\x1bSYSTEM_SERVICE_GUARD_SYSTEM\x10\x06\x1a\n" +
-	"\xa2\xbb\x18\x06System*\x86\t\n" +
+	"\xa2\xbb\x18\x06System*\x99\n" +
+	"\n" +
 	"\x11ChangeSummaryKind\x12#\n" +
 	"\x1fCHANGE_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_BUILD_APP\x10\x01\x12!\n" +
@@ -18787,7 +18811,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"+CHANGE_SUMMARY_KIND_UPGRADE_CATALOG_RELEASE\x10\x18\x12\x1c\n" +
 	"\x18CHANGE_SUMMARY_KIND_UNDO\x10\x19\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_ROLL_BACK\x10\x1a\x12 \n" +
-	"\x1cCHANGE_SUMMARY_KIND_GIT_HOOK\x10\x1b*\x8f\x01\n" +
+	"\x1cCHANGE_SUMMARY_KIND_GIT_HOOK\x10\x1b\x12+\n" +
+	"&CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER\x10\xb2\x05\x121\n" +
+	",CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY\x10\xb3\x05\x121\n" +
+	",CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA\x10\xb4\x05*\x8f\x01\n" +
 	"\x0eDeployProvider\x12\x1f\n" +
 	"\x1bDEPLOY_PROVIDER_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDEPLOY_PROVIDER_GITHUB_ACTIONS\x10\x01\x12\x1d\n" +

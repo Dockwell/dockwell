@@ -79,6 +79,7 @@
   "control_move.started",
   "control_move.superseded",
   "control_move.undone",
+  "database_failover.cancel",
   "database_replica.plan",
   "dns_provider.check",
   "file.access",
