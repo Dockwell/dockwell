@@ -2228,6 +2228,9 @@ msgstr "构建 Docker 镜像"
 msgid "Build settings name {was} by its ID, for its rename to {now}"
 msgstr "构建设置改为按 ID 指向 {was}，以便将其重命名为 {now}"
 
+msgid "Cancel moving {domain} DNS to {toProvider}"
+msgstr "取消将 {domain} 的 DNS 迁移至 {toProvider}"
+
 msgid "Change automatic updates on {name}"
 msgstr "更改 {name} 的自动更新时间安排"
 
@@ -2389,6 +2392,12 @@ msgstr "在 {on} 上启用 {unit}"
 
 msgid "Export Docker image"
 msgstr "导出 Docker 镜像"
+
+msgid "Finish moving {domain} DNS to {toProvider}"
+msgstr "完成将 {domain} 的 DNS 迁移至 {toProvider}"
+
+msgid "Finish moving {domain} DNS to {toProvider} and release old records"
+msgstr "完成将 {domain} 的 DNS 迁移至 {toProvider} 并释放旧记录"
 
 msgid "Forget the GitLab webhook for {name}"
 msgstr "不再跟踪 {name} 的 GitLab Webhook"
@@ -2725,6 +2734,9 @@ msgstr "显示已安装应用设置的非密钥值"
 
 msgid "Show {name} on {app}"
 msgstr "显示 {app} 上的 {name}"
+
+msgid "Start moving {domain} DNS from {fromProvider} to {toProvider}"
+msgstr "开始将 {domain} 的 DNS 从 {fromProvider} 迁移至 {toProvider}"
 
 msgid "Start {unit} at boot on {on}"
 msgstr "在 {on} 上设置 {unit} 开机启动"

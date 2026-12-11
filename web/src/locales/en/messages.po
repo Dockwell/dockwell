@@ -2233,6 +2233,9 @@ msgstr "Build Docker image"
 msgid "Build settings name {was} by its ID, for its rename to {now}"
 msgstr "Build settings name {was} by its ID, for its rename to {now}"
 
+msgid "Cancel moving {domain} DNS to {toProvider}"
+msgstr "Cancel moving {domain} DNS to {toProvider}"
+
 msgid "Change automatic updates on {name}"
 msgstr "Change automatic updates on {name}"
 
@@ -2394,6 +2397,12 @@ msgstr "Enable {unit} on {on}"
 
 msgid "Export Docker image"
 msgstr "Export Docker image"
+
+msgid "Finish moving {domain} DNS to {toProvider}"
+msgstr "Finish moving {domain} DNS to {toProvider}"
+
+msgid "Finish moving {domain} DNS to {toProvider} and release old records"
+msgstr "Finish moving {domain} DNS to {toProvider} and release old records"
 
 msgid "Forget the GitLab webhook for {name}"
 msgstr "Forget the GitLab webhook for {name}"
@@ -2730,6 +2739,9 @@ msgstr "Show the values installed apps set that aren't secrets"
 
 msgid "Show {name} on {app}"
 msgstr "Show {name} on {app}"
+
+msgid "Start moving {domain} DNS from {fromProvider} to {toProvider}"
+msgstr "Start moving {domain} DNS from {fromProvider} to {toProvider}"
 
 msgid "Start {unit} at boot on {on}"
 msgstr "Start {unit} at boot on {on}"

@@ -320,4 +320,29 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
       await activateLocale("en");
     }
   });
+
+  it("words live fleet DNS move titles in zh-CN and keeps unknown domains as typed (ADR 0138)", async () => {
+    const known = new Set(["app.example.com"]);
+    const knows: KnownNames = { has: (name) => known.has(name) };
+    await activateLocale("zh-CN");
+    try {
+      expect(summaryInWords("Start moving app.example.com DNS from cloudflare to hetzner", i18n, knows)).toBe(
+        "开始将 app.example.com 的 DNS 从 cloudflare 迁移至 hetzner",
+      );
+      expect(summaryInWords("Cancel moving app.example.com DNS to hetzner", i18n, knows)).toBe(
+        "取消将 app.example.com 的 DNS 迁移至 hetzner",
+      );
+      expect(summaryInWords("Finish moving app.example.com DNS to hetzner", i18n, knows)).toBe(
+        "完成将 app.example.com 的 DNS 迁移至 hetzner",
+      );
+      expect(summaryInWords("Finish moving app.example.com DNS to hetzner and release old records", i18n, knows)).toBe(
+        "完成将 app.example.com 的 DNS 迁移至 hetzner 并释放旧记录",
+      );
+      expect(
+        summaryInWords("Start moving unknown.example.com DNS from cloudflare to hetzner", i18n, knows),
+      ).toBeUndefined();
+    } finally {
+      await activateLocale("en");
+    }
+  });
 });
