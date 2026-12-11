@@ -33,6 +33,9 @@ type API struct {
 	Tokens map[string]Token
 	// Zones are the zones it holds, by name.
 	Zones []string
+	// Nameservers overrides the assigned Cloudflare nameservers per zone (ADR 0138).
+	// Zones without an entry return DefaultNameservers.
+	Nameservers map[string][]string
 	// SSL is each zone's SSL/TLS mode; "full" where it says none.
 	SSL map[string]string
 	// records are the records written, by zone, then ID.
@@ -205,6 +208,17 @@ func (a *API) setDocument(t *Tunnel, doc json.RawMessage) {
 	t.Config = bytes.Clone(doc)
 }
 
+// DefaultNameservers are the assigned Cloudflare nameservers returned for zones
+// without a per-zone override in API.Nameservers (ADR 0138).
+var DefaultNameservers = []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}
+
+func (a *API) nameserversOf(zone string) []string {
+	if ns := a.Nameservers[zone]; len(ns) > 0 {
+		return slices.Clone(ns)
+	}
+	return slices.Clone(DefaultNameservers)
+}
+
 // zoneID is a zone's ID, as Cloudflare gives one.
 func zoneID(zone string) string { return "zone-" + strings.ReplaceAll(zone, ".", "-") }
 
@@ -285,7 +299,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var zones []map[string]any
 		for _, z := range a.Zones {
 			if slices.Contains(t.Reads, z) {
-				zones = append(zones, map[string]any{"id": zoneID(z), "name": z, "account": map[string]string{"id": Account}})
+				zones = append(zones, map[string]any{
+					"id":           zoneID(z),
+					"name":         z,
+					"account":      map[string]string{"id": Account},
+					"name_servers": a.nameserversOf(z),
+				})
 			}
 		}
 		succeed(w, zones, map[string]int{"page": 1, "total_pages": 1})
@@ -340,7 +359,12 @@ func (a *API) zone(w http.ResponseWriter, r *http.Request, t Token, parts []stri
 	}
 	switch {
 	case len(parts) == 1 && r.Method == http.MethodGet:
-		succeed(w, map[string]any{"id": zoneID(zone), "name": zone, "account": map[string]string{"id": Account}}, nil)
+		succeed(w, map[string]any{
+			"id":           zoneID(zone),
+			"name":         zone,
+			"account":      map[string]string{"id": Account},
+			"name_servers": a.nameserversOf(zone),
+		}, nil)
 	case len(parts) == 3 && parts[1] == "settings" && parts[2] == "ssl" && r.Method == http.MethodGet:
 		if !t.has("Zone Settings Read", "Zone Settings Write") {
 			fail(w, http.StatusForbidden, 9109, "Unauthorized to access requested resource")

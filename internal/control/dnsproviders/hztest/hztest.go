@@ -31,6 +31,21 @@ type Zone struct {
 	// Mode is "primary" (default) or "secondary" (read-only AXFR sync).
 	Mode string
 	TTL  int
+	// Nameservers overrides Hetzner's default assigned authoritative nameservers.
+	Nameservers []string
+}
+
+// DefaultNameservers are Hetzner Cloud DNS's fixed primary authoritative nameservers.
+var DefaultNameservers = []string{"hydrogen.ns.hetzner.com.", "oxygen.ns.hetzner.com.", "helium.ns.hetzner.de."}
+
+func (z *Zone) assignedNameservers() []string {
+	if len(z.Nameservers) > 0 {
+		return slices.Clone(z.Nameservers)
+	}
+	if z.Mode != "" && !strings.EqualFold(z.Mode, "primary") {
+		return nil
+	}
+	return slices.Clone(DefaultNameservers)
 }
 
 // Record is one record inside an RRSet.
@@ -300,15 +315,27 @@ func (a *API) handleListZones(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(all, func(x, y *Zone) int { return strings.Compare(x.Name, y.Name) })
 	page, perPage := pageParams(r)
 	slice, next := paginate(all, page, perPage)
+	type wireAuthNS struct {
+		Assigned []string `json:"assigned"`
+	}
 	type wireZone struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-		Mode string `json:"mode"`
-		TTL  int    `json:"ttl"`
+		ID                       int64      `json:"id"`
+		Name                     string     `json:"name"`
+		Mode                     string     `json:"mode"`
+		TTL                      int        `json:"ttl"`
+		AuthoritativeNameservers wireAuthNS `json:"authoritative_nameservers"`
 	}
 	out := make([]wireZone, 0, len(slice))
 	for _, z := range slice {
-		out = append(out, wireZone{ID: z.ID, Name: z.Name, Mode: z.Mode, TTL: z.TTL})
+		out = append(out, wireZone{
+			ID:   z.ID,
+			Name: z.Name,
+			Mode: z.Mode,
+			TTL:  z.TTL,
+			AuthoritativeNameservers: wireAuthNS{
+				Assigned: z.assignedNameservers(),
+			},
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"zones": out,
@@ -352,7 +379,15 @@ func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, aske
 		return
 	}
 	if !hasSub || sub == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"zone": map[string]any{"id": z.ID, "name": z.Name, "mode": z.Mode, "ttl": z.TTL}})
+		writeJSON(w, http.StatusOK, map[string]any{"zone": map[string]any{
+			"id":   z.ID,
+			"name": z.Name,
+			"mode": z.Mode,
+			"ttl":  z.TTL,
+			"authoritative_nameservers": map[string]any{
+				"assigned": z.assignedNameservers(),
+			},
+		}})
 		return
 	}
 	if sub == "rrsets" && r.Method == http.MethodGet {

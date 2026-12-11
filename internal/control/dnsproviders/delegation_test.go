@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package dnsproviders
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+func TestNameserversMatchAndProviderSelection(t *testing.T) {
+	t.Parallel()
+	cfNS := []string{"Ada.NS.Cloudflare.com.", "bob.ns.cloudflare.com."}
+	hzNS := HetznerDefaultNameservers
+
+	if !NameserversMatch([]string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}, cfNS) {
+		t.Fatal("expected exact Cloudflare NS match")
+	}
+	// Two of three Hetzner nameservers still match (some registrars cap NS count at 2).
+	if !NameserversMatch([]string{"hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"}, hzNS) {
+		t.Fatal("expected 2-of-3 Hetzner NS match")
+	}
+	// Mixed Cloudflare + Hetzner delegation must NOT match either provider.
+	mixed := []string{"ada.ns.cloudflare.com", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"}
+	if NameserversMatch(mixed, cfNS) || NameserversMatch(mixed, hzNS) {
+		t.Fatal("mixed nameservers must match neither provider")
+	}
+	// Single NS for a 2+ NS provider must NOT match.
+	if NameserversMatch([]string{"hydrogen.ns.hetzner.com"}, hzNS) {
+		t.Fatal("single NS must not match a 3-NS provider")
+	}
+
+	candidates := []ProviderZoneCandidate{
+		{Provider: "cf", Kind: "cloudflare", Zone: "example.com", ZoneID: "z-cf", Nameservers: NormalizeNameservers(cfNS)},
+		{Provider: "hz", Kind: "hetzner", Zone: "example.com", ZoneID: "z-hz", Nameservers: NormalizeNameservers(hzNS)},
+	}
+
+	// Cloudflare delegation picks cf uniquely.
+	got, ok := MatchDelegatedProvider(DelegationResult{
+		Zone: "example.com", State: DelegationAgreed, Nameservers: NormalizeNameservers(cfNS),
+	}, candidates)
+	if !ok || got.Provider != "cf" {
+		t.Fatalf("MatchDelegatedProvider(cf) = (%+v, %v), want cf", got, ok)
+	}
+
+	// Hetzner delegation picks hz uniquely.
+	got, ok = MatchDelegatedProvider(DelegationResult{
+		Zone: "example.com", State: DelegationAgreed, Nameservers: NormalizeNameservers(hzNS),
+	}, candidates)
+	if !ok || got.Provider != "hz" {
+		t.Fatalf("MatchDelegatedProvider(hz) = (%+v, %v), want hz", got, ok)
+	}
+
+	// Split or unavailable delegation cannot tell.
+	if _, ok := MatchDelegatedProvider(DelegationResult{Zone: "example.com", State: DelegationSplit}, candidates); ok {
+		t.Fatal("split delegation must not pick a provider")
+	}
+	if _, ok := MatchDelegatedProvider(DelegationResult{Zone: "example.com", State: DelegationUnavailable}, candidates); ok {
+		t.Fatal("unavailable delegation must not pick a provider")
+	}
+
+	// Third-party delegation matches zero candidates ("can't tell").
+	if _, ok := MatchDelegatedProvider(DelegationResult{
+		Zone: "example.com", State: DelegationAgreed, Nameservers: []string{"ns1.other.example", "ns2.other.example"},
+	}, candidates); ok {
+		t.Fatal("unrelated delegation must not pick a provider")
+	}
+
+	// Two Hetzner projects sharing fixed Hetzner nameservers tie ("can't tell").
+	twoHetzner := []ProviderZoneCandidate{
+		{Provider: "hz-a", Kind: "hetzner", Zone: "example.com", ZoneID: "1001", Nameservers: NormalizeNameservers(hzNS)},
+		{Provider: "hz-b", Kind: "hetzner", Zone: "example.com", ZoneID: "2002", Nameservers: NormalizeNameservers(hzNS)},
+	}
+	if _, ok := MatchDelegatedProvider(DelegationResult{
+		Zone: "example.com", State: DelegationAgreed, Nameservers: NormalizeNameservers(hzNS),
+	}, twoHetzner); ok {
+		t.Fatal("two Hetzner projects sharing fixed NS must remain ambiguous")
+	}
+
+	// Two Cloudflare accounts with distinct zone nameservers ARE distinguished.
+	twoCF := []ProviderZoneCandidate{
+		{Provider: "cf-a", Kind: "cloudflare", Zone: "example.com", ZoneID: "z-a", Nameservers: []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}},
+		{Provider: "cf-b", Kind: "cloudflare", Zone: "example.com", ZoneID: "z-b", Nameservers: []string{"carl.ns.cloudflare.com", "dana.ns.cloudflare.com"}},
+	}
+	got, ok = MatchDelegatedProvider(DelegationResult{
+		Zone: "example.com", State: DelegationAgreed, Nameservers: []string{"carl.ns.cloudflare.com", "dana.ns.cloudflare.com"},
+	}, twoCF)
+	if !ok || got.Provider != "cf-b" {
+		t.Fatalf("MatchDelegatedProvider(two CF accounts) = (%+v, %v), want cf-b", got, ok)
+	}
+}
+
+func startLoopbackDNS(t *testing.T, handler func(q dnsmessage.Message, tcp bool) dnsmessage.Message) string {
+	t.Helper()
+	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := udpConn.LocalAddr().String()
+	tcpLn, err := net.Listen("tcp", addr)
+	if err != nil {
+		udpConn.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = udpConn.Close()
+		_ = tcpLn.Close()
+	})
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, peer, err := udpConn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var q dnsmessage.Message
+			if err := q.Unpack(buf[:n]); err != nil {
+				continue
+			}
+			resp := handler(q, false)
+			resp.ID = q.ID
+			resp.Response = true
+			resp.Questions = q.Questions
+			if raw, err := resp.Pack(); err == nil {
+				_, _ = udpConn.WriteTo(raw, peer)
+			}
+		}
+	}()
+	go func() {
+		for {
+			conn, err := tcpLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				var lb [2]byte
+				if _, err := io.ReadFull(c, lb[:]); err != nil {
+					return
+				}
+				size := binary.BigEndian.Uint16(lb[:])
+				buf := make([]byte, size)
+				if _, err := io.ReadFull(c, buf); err != nil {
+					return
+				}
+				var q dnsmessage.Message
+				if err := q.Unpack(buf); err != nil {
+					return
+				}
+				resp := handler(q, true)
+				resp.ID = q.ID
+				resp.Response = true
+				resp.Questions = q.Questions
+				if raw, err := resp.Pack(); err == nil {
+					framed := make([]byte, 2+len(raw))
+					binary.BigEndian.PutUint16(framed[:2], uint16(len(raw)))
+					copy(framed[2:], raw)
+					_, _ = c.Write(framed)
+				}
+			}(conn)
+		}
+	}()
+	return addr
+}
+
+func nsReply(zone string, hosts ...string) dnsmessage.Message {
+	z := dnsmessage.MustNewName(strings.TrimRight(zone, ".") + ".")
+	var answers []dnsmessage.Resource
+	for _, h := range hosts {
+		answers = append(answers, dnsmessage.Resource{
+			Header: dnsmessage.ResourceHeader{Name: z, Type: dnsmessage.TypeNS, Class: dnsmessage.ClassINET, TTL: 300},
+			Body:   &dnsmessage.NSResource{NS: dnsmessage.MustNewName(strings.TrimRight(h, ".") + ".")},
+		})
+	}
+	return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess}, Answers: answers}
+}
+
+func TestPublicDelegationReaderWireProtocolAndGuard(t *testing.T) {
+	t.Parallel()
+	// Test-mode guard must refuse dialing external resolvers like 1.1.1.1:53.
+	pub := &PublicDelegationReader{QueryTimeout: 200 * time.Millisecond, OverallTimeout: 500 * time.Millisecond}
+	res, err := pub.Delegation(t.Context(), "example.com")
+	if err != nil {
+		t.Fatalf("Delegation(external in test) unexpected error: %v", err)
+	}
+	if res.State != DelegationUnavailable || !strings.Contains(res.Detail, "non-loopback") {
+		t.Fatalf("Delegation(external in test) = %+v, want unavailable mentioning non-loopback", res)
+	}
+
+	// Two loopback resolvers agree (one truncates UDP to force TCP fallback),
+	// third returns SERVFAIL -> 2-of-3 quorum succeeds.
+	r1 := startLoopbackDNS(t, func(q dnsmessage.Message, tcp bool) dnsmessage.Message {
+		if !tcp {
+			return dnsmessage.Message{Header: dnsmessage.Header{Truncated: true, RCode: dnsmessage.RCodeSuccess}}
+		}
+		return nsReply("example.com", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com", "helium.ns.hetzner.de")
+	})
+	r2 := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		return nsReply("example.com", "helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com")
+	})
+	r3 := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeServerFailure}}
+	})
+	reader := &PublicDelegationReader{
+		Resolvers:      []string{r1, r2, r3},
+		QueryTimeout:   time.Second,
+		OverallTimeout: 2 * time.Second,
+	}
+	got, err := reader.Delegation(t.Context(), "example.com")
+	if err != nil {
+		t.Fatalf("Delegation(quorum): %v", err)
+	}
+	if got.State != DelegationAgreed || !slices.Equal(got.Nameservers, HetznerDefaultNameservers) {
+		t.Fatalf("Delegation(quorum) = %+v, want agreed %v", got, HetznerDefaultNameservers)
+	}
+
+	// Split disagreement when third resolver answers Cloudflare NS.
+	rSplit := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		return nsReply("example.com", "ada.ns.cloudflare.com", "bob.ns.cloudflare.com")
+	})
+	splitReader := &PublicDelegationReader{
+		Resolvers:      []string{r1, r2, rSplit},
+		QueryTimeout:   time.Second,
+		OverallTimeout: 2 * time.Second,
+	}
+	gotSplit, err := splitReader.Delegation(t.Context(), "example.com")
+	if err != nil {
+		t.Fatalf("Delegation(split): %v", err)
+	}
+	if gotSplit.State != DelegationSplit {
+		t.Fatalf("Delegation(split) = %+v, want split", gotSplit)
+	}
+
+	// Direct authoritative lookup verifies RD=0, AA=1, A and AAAA parsing.
+	authAddr := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		if q.RecursionDesired {
+			t.Errorf("AuthoritativeLookup sent RD=1, want RD=0")
+		}
+		q0 := q.Questions[0]
+		switch q0.Type {
+		case dnsmessage.TypeA:
+			return dnsmessage.Message{
+				Header: dnsmessage.Header{Authoritative: true, RCode: dnsmessage.RCodeSuccess},
+				Answers: []dnsmessage.Resource{
+					{
+						Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+						Body:   &dnsmessage.AResource{A: netip.MustParseAddr("203.0.113.10").As4()},
+					},
+					{
+						Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+						Body:   &dnsmessage.AResource{A: netip.MustParseAddr("198.51.100.20").As4()},
+					},
+				},
+			}
+		case dnsmessage.TypeAAAA:
+			return dnsmessage.Message{
+				Header: dnsmessage.Header{Authoritative: true, RCode: dnsmessage.RCodeSuccess},
+				Answers: []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::10").As16()},
+				}},
+			}
+		default:
+			return dnsmessage.Message{Header: dnsmessage.Header{Authoritative: true, RCode: dnsmessage.RCodeNameError}}
+		}
+	})
+	authReader := &PublicDelegationReader{
+		QueryTimeout:   time.Second,
+		OverallTimeout: 2 * time.Second,
+		ResolveNS: func(_ context.Context, _ string) ([]string, error) {
+			return []string{authAddr}, nil
+		},
+	}
+	ansA, err := authReader.AuthoritativeLookup(t.Context(), "hydrogen.ns.hetzner.com", "app.example.com", "A")
+	if err != nil || !ansA.Authoritative || ansA.RCode != 0 || !slices.Equal(ansA.Addresses, []string{"198.51.100.20", "203.0.113.10"}) {
+		t.Fatalf("AuthoritativeLookup(A) = (%+v, %v)", ansA, err)
+	}
+	ansAAAA, err := authReader.AuthoritativeLookup(t.Context(), "hydrogen.ns.hetzner.com", "app.example.com", "AAAA")
+	if err != nil || !ansAAAA.Authoritative || ansAAAA.RCode != 0 || !slices.Equal(ansAAAA.Addresses, []string{"2001:db8::10"}) {
+		t.Fatalf("AuthoritativeLookup(AAAA) = (%+v, %v)", ansAAAA, err)
+	}
+}
+
+func TestHTTPAndOffDelegationReaders(t *testing.T) {
+	t.Parallel()
+	off := OffDelegationReader{}
+	res, err := off.Delegation(t.Context(), "example.com")
+	if err != nil || res.State != DelegationUnavailable {
+		t.Fatalf("OffDelegationReader.Delegation = (%+v, %v)", res, err)
+	}
+	if _, err := off.AuthoritativeLookup(t.Context(), "hydrogen.ns.hetzner.com", "app.example.com", "A"); err == nil {
+		t.Fatal("OffDelegationReader.AuthoritativeLookup unexpectedly succeeded")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/delegation":
+			_ = json.NewEncoder(w).Encode(DelegationResult{
+				Zone:        r.URL.Query().Get("zone"),
+				State:       DelegationAgreed,
+				Nameservers: []string{"Hydrogen.NS.Hetzner.com.", "oxygen.ns.hetzner.com", "helium.ns.hetzner.de"},
+			})
+		case "/authoritative":
+			_ = json.NewEncoder(w).Encode(AuthoritativeAnswer{
+				Nameserver:    r.URL.Query().Get("ns"),
+				Name:          r.URL.Query().Get("name"),
+				Type:          r.URL.Query().Get("type"),
+				Authoritative: true,
+				RCode:         0,
+				Addresses:     []string{"203.0.113.10"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	hr := &HTTPDelegationReader{Base: srv.URL, Client: srv.Client()}
+	got, err := hr.Delegation(t.Context(), "example.com")
+	if err != nil || got.State != DelegationAgreed || !slices.Equal(got.Nameservers, HetznerDefaultNameservers) {
+		t.Fatalf("HTTPDelegationReader.Delegation = (%+v, %v)", got, err)
+	}
+	ans, err := hr.AuthoritativeLookup(t.Context(), "hydrogen.ns.hetzner.com", "app.example.com", "A")
+	if err != nil || !ans.Authoritative || !slices.Equal(ans.Addresses, []string{"203.0.113.10"}) {
+		t.Fatalf("HTTPDelegationReader.AuthoritativeLookup = (%+v, %v)", ans, err)
+	}
+}

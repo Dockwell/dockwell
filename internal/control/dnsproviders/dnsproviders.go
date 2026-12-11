@@ -34,6 +34,9 @@ type Zone struct {
 	ReadOnly bool
 	// DefaultTTL is the zone's default TTL in seconds, when reported by the provider.
 	DefaultTTL int
+	// Nameservers are the authoritative nameservers assigned to this zone by
+	// the provider, normalized lowercase with no trailing dot (ADR 0138).
+	Nameservers []string
 }
 
 // TXT is a TXT record, by its ID at the provider, with its value.

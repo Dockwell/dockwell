@@ -305,13 +305,24 @@ func (c *Cloudflare) Zones(ctx context.Context) ([]Zone, error) {
 			Account struct {
 				ID string `json:"id"`
 			} `json:"account"`
+			NameServers       []string `json:"name_servers"`
+			VanityNameServers []string `json:"vanity_name_servers"`
 		}
 		env, err := c.call(ctx, http.MethodGet, "/zones?per_page=50&page="+strconv.Itoa(page), nil, &got)
 		if err != nil {
 			return nil, err
 		}
 		for _, z := range got {
-			out = append(out, Zone{ID: z.ID, Name: strings.ToLower(z.Name), Account: z.Account.ID})
+			ns := z.NameServers
+			if len(z.VanityNameServers) > 0 {
+				ns = append(append([]string(nil), ns...), z.VanityNameServers...)
+			}
+			out = append(out, Zone{
+				ID:          z.ID,
+				Name:        strings.ToLower(z.Name),
+				Account:     z.Account.ID,
+				Nameservers: NormalizeNameservers(ns),
+			})
 		}
 		if env.Info == nil || page >= env.Info.TotalPages {
 			break
