@@ -252,9 +252,21 @@ PostgreSQL, MySQL, MariaDB, Redis and Valkey databases can have a read replica o
 - The page shows each replica's lag, and an alert says when one falls behind.
 - An app can connect to a replica for reads only. On Redis and Valkey its read-only user sees only that app's keys when apps on the cache keep to their own.
 - **Promote replica** makes a replica the primary, with a passkey. Dockwell stops writes on the old primary first when it can reach it, and keeps it from starting writable again until you rebuild it. Redis and Valkey replicate asynchronously, so their plan says which recent writes can be lost.
-- Dockwell never promotes a replica by itself.
+- Dockwell never promotes a replica by itself unless you turn on automatic failover.
 
 Replicas follow the primary, mistakes included. Keep backups to recover earlier data.
+
+### Automatic failover
+
+A PostgreSQL database with one streaming replica can fail over on its own when its primary's server dies ([ADR 0137](adr/0137-automatic-database-failover.md)):
+
+- **Turn on automatic failover** in the database's **Replicas** section, or run `dockwell databases failover <db> --enabled`. It's off by default, and turning it on is a reviewed plan with a passkey.
+- It needs three different servers: the control server, the primary's server and the replica's server. The primary and the replica must reach each other directly over the private network, not through the control server. The panel says what's missing, with an action to fix it.
+- Dockwell promotes the replica only when both the control server and the replica have lost the primary for the wait window (45 s by default), and only when the replica's last lag was within the bound (30 s by default). A planned reboot or upgrade, a cordon or drain, a control-server restart or one broken link never starts it.
+- **Cancel failover** stops a countdown in progress.
+- The primary takes writes only while it holds a 30 s lease, which it renews with the control server or the replica. A primary that loses both stops taking writes before the replica is promoted. So a server that was only cut off never comes back as a second writable primary.
+- After a failover, automatic failover turns itself off, and an alert says how much data could be lost. The database page then offers to rebuild the returned server as a fresh replica, which turns failover back on in the same plan.
+- Stopping the agent on the primary's server for more than 30 s also stops the database's writes. Cordon the server or turn failover off first. If the control server can't be reached, `dockwell agent disarm-failover --stop-primary` stops the primary safely, and **Promote replica** restores it once the control server is back.
 
 ## Create servers and a fleet entry on Hetzner
 
@@ -271,6 +283,6 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
 - DNS providers other than Cloudflare and Hetzner for fleet domains.
 - Moving a live fleet domain between DNS providers (tracked in [issue #1156](https://github.com/Dockwell/dockwell/issues/1156)).
-- Automatic database failover.
+- Automatic failover for MySQL, MariaDB, Redis and Valkey, or with PostgreSQL synchronous replication.
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
