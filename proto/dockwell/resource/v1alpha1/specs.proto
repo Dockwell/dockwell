@@ -1927,7 +1927,7 @@ message RouteCustomCert {
   string key_fingerprint = 3;
 }
 
-// How a route's domain is published at Cloudflare (ADR 0104).
+// How a route's domain is published at a DNS provider (ADR 0104, ADR 0136, ADR 0138).
 message RoutePublish {
   // The way in.
   RouteWay way = 1;
@@ -1935,12 +1935,36 @@ message RoutePublish {
   // route's server runs, proved by its connector's ID.
   string tunnel = 2;
   // The DNS provider whose token writes it, by name. Its projects must hold the
-  // route's.
+  // route's. While a DNS provider move is active, this remains the current
+  // (source) provider until the reviewed Finish move switches it.
   string provider = 3;
-  // What a person agreed to replace or take on, made by someone else at Cloudflare:
-  // an admin's, with a passkey (HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER). Anything
-  // there that isn't named here stops the plan.
+  // What a person agreed to replace or take on, made by someone else at the DNS
+  // provider: an admin's, with a passkey (HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER).
+  // Anything there that isn't named here stops the plan.
   repeated TakeOver takes_over = 4;
+  // An active move of a live fleet domain to another DNS provider (ADR 0138).
+  // While set, Dockwell maintains matching records at both provider and
+  // move.provider. Cleared by a reviewed Cancel or Finish move.
+  RouteDnsMove move = 5;
+  // Transient per-change flag used when finishing a verified move whose
+  // previous provider is unreachable: lets go of Dockwell's receipts at the old
+  // provider without calling it to delete records (requires admin passkey).
+  // Stripped before storing the revision.
+  bool release_previous = 6 [(no_flag) = true];
+}
+
+// RouteDnsMove is the destination of an in-progress DNS provider move for a
+// fleet domain (ADR 0138).
+message RouteDnsMove {
+  // The destination DNS provider, by name. Must differ from RoutePublish.provider
+  // and belong to a distinct provider scope with a distinct nameserver set.
+  string provider = 1;
+  // How the destination publishes the domain: ROUTE_WAY_OWN_HTTPS, or
+  // ROUTE_WAY_PROXY when the destination is Cloudflare.
+  RouteWay way = 2;
+  // Hand-made records at the destination provider that an admin with a passkey
+  // agreed to replace or take on when starting the move.
+  repeated TakeOver takes_over = 3;
 }
 
 // A thing at Cloudflare that Dockwell didn't make, which a person agreed it may

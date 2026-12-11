@@ -105,6 +105,7 @@ var (
 	_ resource.SharedReadier = (*Driver)(nil)
 	_ resource.HostAccesser  = (*Driver)(nil)
 	_ resource.WeakensClaims = (*Driver)(nil)
+	_ resource.Transient     = (*Driver)(nil)
 )
 
 // Kind returns "route".
@@ -708,8 +709,8 @@ func checkPublish(r *resourcev1.Route) error {
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
 		// Nothing written at Cloudflare: nothing more to say.
-		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 {
-			return errors.New("a route published with something else in front writes nothing at Cloudflare, so it names no tunnel and takes nothing over. Leave them out")
+		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() {
+			return errors.New("a route published with something else in front writes nothing at a DNS provider, so it names no tunnel, move or takeover. Leave them out")
 		}
 		return nil
 	case resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL:
@@ -741,7 +742,46 @@ func checkPublish(r *resourcev1.Route) error {
 			return errors.New("a tunnel's rule to take over names its tunnel by ID and its hostname")
 		}
 	}
+	if m := p.GetMove(); m != nil {
+		if r.GetFleet() == nil {
+			return errors.New("moving a live domain between DNS providers is only supported for fleet domains served from every server")
+		}
+		if p.GetWay() != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && p.GetWay() != resourcev1.RouteWay_ROUTE_WAY_PROXY {
+			return errors.New("a DNS provider move only applies to a fleet domain published with direct A or AAAA records")
+		}
+		if m.GetProvider() == "" {
+			return errors.New("a DNS provider move needs the destination DNS provider, by name")
+		}
+		if m.GetProvider() == p.GetProvider() {
+			return fmt.Errorf("a DNS provider move needs a different destination provider from %s", p.GetProvider())
+		}
+		if m.GetWay() != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && m.GetWay() != resourcev1.RouteWay_ROUTE_WAY_PROXY {
+			return errors.New("a DNS provider move publishes the destination with the server's own HTTPS or Cloudflare's proxy")
+		}
+		for _, t := range m.GetTakesOver() {
+			if t.GetRecordId() == "" || t.GetHostname() != "" || t.GetTunnel() != "" {
+				return errors.New("a DNS provider move takes over a destination DNS record by its ID alone")
+			}
+		}
+	}
+	if p.GetReleasePrevious() {
+		if r.GetFleet() == nil || p.GetMove() != nil {
+			return errors.New("releasing old DNS records without deleting them only applies when finishing a fleet domain's DNS provider move")
+		}
+	}
 	return nil
+}
+
+// StripTransient removes transient per-change flags (such as release_previous)
+// before storing a route revision so later edits never repeat them (ADR 0138).
+func (*Driver) StripTransient(spec proto.Message) proto.Message {
+	r, ok := spec.(*resourcev1.Route)
+	if !ok || !r.GetPublish().GetReleasePrevious() {
+		return spec
+	}
+	out := proto.CloneOf(r)
+	out.Publish.ReleasePrevious = false
+	return out
 }
 
 // tunnelID is a Cloudflare tunnel's ID.

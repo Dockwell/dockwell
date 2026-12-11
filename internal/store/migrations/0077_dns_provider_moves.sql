@@ -1,0 +1,30 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Tracks live fleet domain moves between DNS providers across persisted phases
+-- (planned, dual_published, delegated, verified, finished, cancelled).
+-- See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+CREATE TABLE dns_provider_moves (
+  domain TEXT PRIMARY KEY,
+  route_id TEXT NOT NULL,
+  phase TEXT NOT NULL,
+  from_provider TEXT NOT NULL,
+  from_provider_kind TEXT NOT NULL DEFAULT '',
+  from_zone_id TEXT NOT NULL DEFAULT '',
+  from_zone TEXT NOT NULL DEFAULT '',
+  to_provider TEXT NOT NULL,
+  to_provider_kind TEXT NOT NULL DEFAULT '',
+  to_zone_id TEXT NOT NULL DEFAULT '',
+  to_zone TEXT NOT NULL DEFAULT '',
+  to_way INTEGER NOT NULL DEFAULT 0,
+  expected_nameservers TEXT NOT NULL DEFAULT '',
+  observed_nameservers TEXT NOT NULL DEFAULT '',
+  delegation_split INTEGER NOT NULL DEFAULT 0,
+  from_unreadable INTEGER NOT NULL DEFAULT 0,
+  detail TEXT NOT NULL DEFAULT '',
+  start_change_id TEXT NOT NULL DEFAULT '',
+  end_change_id TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL DEFAULT 0,
+  delegated_at INTEGER,
+  checked_at INTEGER,
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX dns_provider_moves_phase ON dns_provider_moves (phase);

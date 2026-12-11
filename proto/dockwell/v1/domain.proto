@@ -198,6 +198,25 @@ service DomainService {
     };
   }
 
+  // PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
+  // domain's move from one DNS provider to another, following public DNS
+  // delegation and verifying every destination authoritative nameserver before
+  // old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+  rpc PlanDnsProviderMove(PlanDnsProviderMoveRequest) returns (PlanDnsProviderMoveResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {
+      noun: "domains"
+      verb: "move-dns"
+    };
+    option (google.api.http) = {
+      post: "/v1/domains/{domain}:moveDns"
+      body: "*"
+    };
+  }
+
   // GetTrafficPath says how a request for a fleet domain travels: the DNS records
   // Dockwell keeps for it, each ingress server with its health and share of
   // requests, the routes, and the replicas behind them with their health and
@@ -394,12 +413,21 @@ message ListDnsProvidersRequest {
   // domain in it can be published through those alone (ADR 0104). The caller
   // must be able to read the project.
   string project_id = 1;
+  // Optional domain name: when set with project_id and two or more listed
+  // providers hold its most specific zone, Dockwell reads public NS delegation
+  // and sets delegated_provider if delegation identifies a single provider
+  // (ADR 0138).
+  string domain = 2;
 }
 
 // ListDnsProvidersResponse holds the DNS providers.
 message ListDnsProvidersResponse {
   // Sorted by name.
   repeated DnsProviderInfo providers = 1;
+  // When ListDnsProvidersRequest.domain was supplied and public DNS delegation
+  // matched exactly one eligible provider for its zone, that provider's name.
+  // Empty when delegation could not tell or no domain was supplied.
+  string delegated_provider = 2;
 }
 
 // SyncDnsProviderRequest names the DNS provider to read now.
@@ -1187,6 +1215,9 @@ message PlanFleetDomainResponse {
 message GetTrafficPathRequest {
   // The domain, such as "app.example.com".
   string domain = 1;
+  // Force an immediate fresh delegation and authoritative-nameserver check
+  // when a DNS provider move is active on this domain (ADR 0138).
+  bool check_dns_move = 2;
 }
 
 // GetTrafficPathResponse is the domain's traffic path.
@@ -1240,6 +1271,120 @@ message TrafficPath {
   repeated TrafficAwaited awaiting = 650;
   // The environment that holds the domain, by ID.
   string environment_id = 651;
+  // An active move of this fleet domain between DNS providers (ADR 0138).
+  // Numbered apart, as open work adds to this message.
+  TrafficDnsMove dns_move = 660;
+}
+
+// DnsProviderMoveAction is what PlanDnsProviderMove does to a fleet domain's
+// DNS provider move (ADR 0138).
+enum DnsProviderMoveAction {
+  DNS_PROVIDER_MOVE_ACTION_UNSPECIFIED = 0;
+  // Start a move: publish matching records at the destination provider while
+  // keeping the current provider live.
+  DNS_PROVIDER_MOVE_ACTION_START = 1;
+  // Cancel an active move before delegation moves: remove Dockwell's records at
+  // the destination provider and keep the current provider live.
+  DNS_PROVIDER_MOVE_ACTION_CANCEL = 2;
+  // Finish a verified move: switch the route to the destination provider and
+  // remove (or release) Dockwell's records at the previous provider.
+  DNS_PROVIDER_MOVE_ACTION_FINISH = 3;
+}
+
+// PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
+// fleet domain's move between DNS providers (ADR 0138).
+message PlanDnsProviderMoveRequest {
+  // The domain, such as "app.example.com".
+  string domain = 1;
+  // What to do: start, cancel or finish.
+  DnsProviderMoveAction action = 2;
+  // Destination DNS provider name, required for START.
+  string dns_provider = 3;
+  // Destination publishing way for START: ROUTE_WAY_OWN_HTTPS or
+  // ROUTE_WAY_PROXY on Cloudflare. Unset defaults to ROUTE_WAY_OWN_HTTPS (or
+  // preserves ROUTE_WAY_PROXY when moving between Cloudflare providers).
+  dockwell.resource.v1alpha1.RouteWay way = 4;
+  // Hand-made records at the destination provider to take over during START
+  // (requires admin passkey).
+  repeated dockwell.resource.v1alpha1.TakeOver takes_over = 5;
+  // For FINISH only: release Dockwell's receipts at the old provider without
+  // deleting records there when the old provider is unreachable (requires admin
+  // passkey).
+  bool release_without_delete = 6;
+  // Optional summary for the timeline.
+  string summary = 7;
+}
+
+// PlanDnsProviderMoveResponse carries the planned change.
+message PlanDnsProviderMoveResponse {
+  // The change, planned, with its plan.
+  Change change = 1;
+}
+
+// DnsMovePhase is where a live fleet domain's DNS provider move stands (ADR 0138).
+enum DnsMovePhase {
+  DNS_MOVE_PHASE_UNSPECIFIED = 0;
+  // Move started; destination records are syncing or held waiting for a serving
+  // server.
+  DNS_MOVE_PHASE_PLANNED = 1;
+  // Both providers hold live records for every serving server; waiting for
+  // public delegation to move to the destination provider.
+  DNS_MOVE_PHASE_DUAL_PUBLISHED = 2;
+  // Public delegation agrees on the destination provider; waiting for every
+  // assigned destination authoritative nameserver to answer for every serving
+  // server.
+  DNS_MOVE_PHASE_DELEGATED = 3;
+  // Public delegation agrees on the destination provider and every assigned
+  // destination authoritative nameserver answers for every serving server.
+  // Ready to finish.
+  DNS_MOVE_PHASE_VERIFIED = 4;
+  // Reviewed Finish applied: old records removed or released.
+  DNS_MOVE_PHASE_FINISHED = 5;
+  // Reviewed Cancel applied: destination records removed, current provider kept.
+  DNS_MOVE_PHASE_CANCELLED = 6;
+}
+
+// TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
+// provider to another (ADR 0138).
+message TrafficDnsMove {
+  // Where the move stands.
+  DnsMovePhase phase = 1;
+  // Current (source) provider name, API kind and zone.
+  string from_provider = 2;
+  string from_provider_kind = 3;
+  string from_zone = 4;
+  // Destination provider name, API kind and zone.
+  string to_provider = 5;
+  string to_provider_kind = 6;
+  string to_zone = 7;
+  // Destination publishing way (ROUTE_WAY_OWN_HTTPS or ROUTE_WAY_PROXY).
+  dockwell.resource.v1alpha1.RouteWay to_way = 8;
+  // Records Dockwell keeps at the destination provider, shown separately from
+  // TrafficPath.entry (which holds the current provider's records).
+  TrafficEntry destination_entry = 9;
+  // Nameservers assigned to the destination zone for the operator to copy into
+  // their registrar while waiting for delegation.
+  repeated string expected_nameservers = 10;
+  // Nameservers most recently observed from public resolvers.
+  repeated string observed_nameservers = 11;
+  // True when independent public resolvers disagree on the zone's nameservers.
+  bool delegation_split = 12;
+  // Short detail when waiting on a specific nameserver, record or unreadable
+  // provider.
+  string detail = 13;
+  // Whether Cancel move is currently safe to plan.
+  bool can_cancel = 14;
+  // Whether Finish move is currently safe to plan.
+  bool can_finish = 15;
+  // True when the old provider is unreachable or its token is rejected, so
+  // Finish needs release_without_delete (admin passkey).
+  bool from_unreadable = 16;
+  // When the move started.
+  google.protobuf.Timestamp started_at = 17;
+  // When public delegation first agreed on the destination provider.
+  google.protobuf.Timestamp delegated_at = 18;
+  // When delegation and authoritative answers were last checked.
+  google.protobuf.Timestamp checked_at = 19;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.
