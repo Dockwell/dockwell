@@ -154,7 +154,21 @@ func armsDatabaseFailover(was, next *spec.DatabaseFailover) bool {
 	if nextLag == 0 {
 		nextLag = 30
 	}
-	return nextWait < wasWait || nextLag > wasLag || next.GetMode() != was.GetMode()
+	wasSync := was.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
+	nextSync := next.GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
+	if wasSync && !nextSync {
+		// Switching from synchronous to asynchronous loosens durability and needs a passkey.
+		return true
+	}
+	if !wasSync && nextSync {
+		// Switching from asynchronous to synchronous tightens durability; ordinary plan unless wait is shortened.
+		return nextWait < wasWait
+	}
+	if nextSync {
+		// In synchronous mode the lag bound does not loosen durability; only shortening wait needs a passkey.
+		return nextWait < wasWait
+	}
+	return nextWait < wasWait || nextLag > wasLag
 }
 
 // HasStalePostgresPromotion reports whether apply also needs typed confirmation.

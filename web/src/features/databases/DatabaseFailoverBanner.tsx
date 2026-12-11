@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
 import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
 import { When } from "../shell/When";
 import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
 
@@ -59,10 +60,12 @@ export function DatabaseFailoverBanner({
   onPromoteStandby?: () => void;
 }) {
   const { t } = useLingui();
+  const sheet = useChangeSheet();
   const transport = useTransport();
   const may = useMay();
   const where = { environment: db.resource?.scope ?? "" };
   const canCancel = may(DatabaseService.method.cancelDatabaseFailover, where);
+  const canConfigure = may(DatabaseService.method.configureDatabaseFailover, where);
   const canRebuild = may(DatabaseService.method.rebuildDatabaseReplica, where);
   const client = createClient(DatabaseService, transport);
 
@@ -87,6 +90,14 @@ export function DatabaseFailoverBanner({
     } finally {
       setCancelling(false);
     }
+  };
+
+  const openResumeWritesPlan = () => {
+    sheet.open({
+      kind: "plan",
+      make: () => client.configureDatabaseFailover({ id: db.id, enabled: false }),
+      onDone: refresh,
+    });
   };
 
   if (failover.state === "counting_down") {
@@ -206,9 +217,10 @@ export function DatabaseFailoverBanner({
         >
           <p className="database-failover-banner-line">
             {changeIncomplete ? (
+              <Trans>{toName} is primary, but some failover steps did not finish.</Trans>
+            ) : outcome?.synchronous ? (
               <Trans>
-                {toName} is now primary, but the failover change did not finish so linked apps may still point at the
-                old server; open the change to inspect the remaining steps.
+                Zero committed writes were lost, and automatic failover is turned off until you rebuild a replica.
               </Trans>
             ) : lagSec !== undefined && boundSec !== undefined ? (
               <Trans>
@@ -232,6 +244,48 @@ export function DatabaseFailoverBanner({
           />
         ) : null}
       </>
+    );
+  }
+
+  if (failover.state === "degraded" && failover.reasonCode === "failover_sync_stalled") {
+    const targetId = failover.blockingServerId || failover.standbyServerId;
+    const targetName = failover.blockingServerName || standbyName || targetId;
+    return (
+      <Callout
+        tone="critical"
+        title={
+          targetName
+            ? t`Writes on ${primaryName} are waiting on ${targetName}`
+            : t`Writes on ${primaryName} are waiting on the standby`
+        }
+        actions={
+          <div className="database-replica-actions">
+            {canConfigure.allowed ? (
+              <Button size="sm" variant="primary" onClick={openResumeWritesPlan}>
+                <Trans>Resume writes without standby</Trans>
+              </Button>
+            ) : null}
+            {targetId ? (
+              <RouterButtonLink
+                to="/servers/$serverId"
+                params={{ serverId: targetId }}
+                size="sm"
+                variant={canConfigure.allowed ? "secondary" : "primary"}
+              >
+                {t`Open ${targetName}`}
+              </RouterButtonLink>
+            ) : null}
+          </div>
+        }
+      >
+        <p className="database-failover-banner-line">
+          {targetName ? (
+            <Trans>{targetName} disconnected while synchronous failover is on.</Trans>
+          ) : (
+            <Trans>The standby disconnected while synchronous failover is on.</Trans>
+          )}
+        </p>
+      </Callout>
     );
   }
 

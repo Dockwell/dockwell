@@ -48,6 +48,32 @@ func TestArmsDatabaseFailoverAndHoldPolicy(t *testing.T) {
 		t.Fatal("raising max lag must require passkey")
 	}
 
+	onSync := &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45, MaxLagSeconds: 30}
+	onSyncLongerWait := &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 60, MaxLagSeconds: 30}
+	onSyncShorterWait := &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45, MaxLagSeconds: 30}
+
+	if !armsDatabaseFailover(off, onSync) {
+		t.Fatal("turning on sync mode from off must require passkey")
+	}
+	if armsDatabaseFailover(onSync, off) {
+		t.Fatal("turning off sync mode must not require passkey")
+	}
+	if armsDatabaseFailover(onDefault, onSync) {
+		t.Fatal("switching async -> sync at the same wait must be an ordinary plan (no passkey)")
+	}
+	if !armsDatabaseFailover(onTighter, onSyncShorterWait) {
+		t.Fatal("switching async -> sync while shortening wait time must require passkey")
+	}
+	if !armsDatabaseFailover(onSync, onDefault) {
+		t.Fatal("switching sync -> async loosens write-loss guarantee and must require passkey")
+	}
+	if armsDatabaseFailover(onSync, onSyncLongerWait) {
+		t.Fatal("lengthening wait time in sync mode must not require passkey")
+	}
+	if !armsDatabaseFailover(onSyncLongerWait, onSyncShorterWait) {
+		t.Fatal("shortening wait time in sync mode must require passkey")
+	}
+
 	cur := &spec.Service{DatabaseFailover: onDefault}
 	desired := &spec.Service{}
 	holdDatabaseFailover(cur, desired)

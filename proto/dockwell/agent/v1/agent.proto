@@ -499,6 +499,10 @@ message Hello {
   // Highest failover generations, vetoes and local fences held on this server's
   // disk so a restored control plane never moves a generation backwards (M1).
   repeated DatabaseFailoverAgentState database_failover_states = 692;
+  // Automatic database failover PostgreSQL synchronous mode support (ADR 0137, Slice 2):
+  // supports OPERATION_SET_SYNC and resetting synchronous_standby_names on
+  // promotion, deauthorization, and disarm.
+  bool database_failover_sync = 693;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -4499,6 +4503,7 @@ message PostgresReplicaCall {
     OPERATION_ARM_LEASE = 15;
     OPERATION_DISARM_LEASE = 16;
     OPERATION_VETO_LEASE = 17;
+    OPERATION_SET_SYNC = 18;
   }
   Operation operation = 1;
   string scope = 2;
@@ -4513,6 +4518,14 @@ message PostgresReplicaCall {
   bool release_veto = 692;
   // WireGuard inner /32 address of the peer server for UDP 51827 lease renewal.
   string peer_mesh_ip = 693;
+  // When true on OPERATION_PRIMARY_STATUS, the control plane understands
+  // PostgresReplicaResult.state = "primary_fenced" (#1164). Older control
+  // planes leave this false, so the agent returns an error instead.
+  bool report_primary_fenced = 694;
+  // When true on OPERATION_SET_SYNC, enables synchronous replication to this
+  // replica's slot; when false, resets synchronous_standby_names and
+  // synchronous_commit on the primary (ADR 0137, Slice 2).
+  bool synchronous = 695;
 }
 // PostgresReplicaResult reports the outcome or current PostgreSQL state.
 message PostgresReplicaResult {

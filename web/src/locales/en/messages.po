@@ -1720,6 +1720,12 @@ msgstr "Stopped serving the panel on {previous}"
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "Stopped {what} (PID {pid}) on {server}"
 
+msgid "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
+msgstr "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
+
+msgid "Synchronous standby {source} has been disconnected for more than 30 s while {target} is healthy, so writes on {service} are waiting. Restore {source} or choose Resume writes without standby."
+msgstr "Synchronous standby {source} has been disconnected for more than 30 s while {target} is healthy, so writes on {service} are waiting. Restore {source} or choose Resume writes without standby."
+
 msgid "Tested backup storage"
 msgstr "Tested backup storage"
 
@@ -1861,6 +1867,9 @@ msgstr "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "What Dockwell published in {subject} at Cloudflare is gone"
+
+msgid "Writes on {subject} are waiting on synchronous standby {server}"
+msgstr "Writes on {subject} are waiting on synchronous standby {server}"
 
 msgid "Wrote at {providerName} for a domain"
 msgstr "Wrote at {providerName} for a domain"
@@ -3077,6 +3086,9 @@ msgstr "Remove the replica"
 
 msgid "Restart command copied"
 msgstr "Restart command copied"
+
+msgid "Resume writes without standby"
+msgstr "Resume writes without standby"
 
 msgid "Retry cleanup"
 msgstr "Retry cleanup"
@@ -16081,6 +16093,9 @@ msgstr "Each server's DNS record is written once it serves {domain} with its cer
 msgid "Estimated time while the service is stopped"
 msgstr "Estimated time while the service is stopped"
 
+msgid "Every write waits one {ms} ms round trip between {primary} and {standby}"
+msgstr "Every write waits one {ms} ms round trip between {primary} and {standby}"
+
 msgid "Everything in {name} on {server} goes back to what was there before the restore"
 msgstr "Everything in {name} on {server} goes back to what was there before the restore"
 
@@ -16524,6 +16539,9 @@ msgstr "Stops following its branch, and stays at this commit until you move it."
 
 msgid "Stops on every placed server"
 msgstr "Stops on every placed server"
+
+msgid "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
+msgstr "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
 
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "Take out the range that covers everything for it to ban anyone."
@@ -19257,6 +19275,18 @@ msgstr "The old primary stopped taking writes. The standby did not confirm promo
 msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 msgstr "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 
+msgid "The standby disconnected while synchronous failover is on."
+msgstr "The standby disconnected while synchronous failover is on."
+
+msgid "Writes on {primaryName} are waiting on the standby"
+msgstr "Writes on {primaryName} are waiting on the standby"
+
+msgid "Writes on {primaryName} are waiting on {targetName}"
+msgstr "Writes on {primaryName} are waiting on {targetName}"
+
+msgid "Zero committed writes were lost, and automatic failover is turned off until you rebuild a replica."
+msgstr "Zero committed writes were lost, and automatic failover is turned off until you rebuild a replica."
+
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 
@@ -19274,8 +19304,11 @@ msgstr "{primaryName} did not finish its planned reboot, so automatic failover s
 msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 msgstr "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 
-msgid "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
-msgstr "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
+msgid "{targetName} disconnected while synchronous failover is on."
+msgstr "{targetName} disconnected while synchronous failover is on."
+
+msgid "{toName} is primary, but some failover steps did not finish."
+msgstr "{toName} is primary, but some failover steps did not finish."
 
 msgid "Add a streaming standby on a separate server first."
 msgstr "Add a streaming standby on a separate server first."
@@ -19285,6 +19318,9 @@ msgstr "An agent needs an update to hold failover write leases."
 
 msgid "Armed"
 msgstr "Armed"
+
+msgid "Asynchronous"
+msgstr "Asynchronous"
 
 msgid "Automatic failover"
 msgstr "Automatic failover"
@@ -19337,6 +19373,9 @@ msgstr "Failed over to {toName}. Automatic failover is off."
 msgid "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
 msgstr "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
 
+msgid "Failover timing"
+msgstr "Failover timing"
+
 msgid "Failover timing and lag limits"
 msgstr "Failover timing and lag limits"
 
@@ -19344,6 +19383,10 @@ msgstr "Failover timing and lag limits"
 #. placeholder {1}: String(maxLagSec)
 msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
 msgstr "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
+
+#. placeholder {0}: String(waitSec)
+msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
 
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
@@ -19364,6 +19407,9 @@ msgstr "Max replication lag (seconds)"
 
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "Needs 3 servers: control server, primary and standby on separate servers."
+
+msgid "No committed writes are lost, but every write waits on the replica and stalls if the replica goes down."
+msgstr "No committed writes are lost, but every write waits on the replica and stalls if the replica goes down."
 
 msgid "Open {standbyName}"
 msgstr "Open {standbyName}"
@@ -19408,8 +19454,14 @@ msgstr "Promoting {standbyName} and updating linked apps."
 msgid "Remove an extra replica above so one streaming standby remains."
 msgstr "Remove an extra replica above so one streaming standby remains."
 
+msgid "Replication mode"
+msgstr "Replication mode"
+
 msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
 msgstr "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
+
+msgid "Synchronous"
+msgstr "Synchronous"
 
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
@@ -19437,6 +19489,11 @@ msgstr "Wait for {standbyName} to finish seeding and stream from the primary."
 
 #. placeholder {0}: waitInput.trim() || String(defaultWait)
 #. placeholder {0}: waitInput.trim() || String(waitSec)
+msgid "Wait {0} s"
+msgstr "Wait {0} s"
+
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
+#. placeholder {0}: waitInput.trim() || String(waitSec)
 #. placeholder {1}: lagInput.trim() || String(defaultLag)
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
@@ -19447,6 +19504,12 @@ msgstr "Waiting after maintenance on {primaryName} before resuming automatic fai
 
 msgid "Waiting for servers to reconnect after the control server started."
 msgstr "Waiting for servers to reconnect after the control server started."
+
+msgid "Writes on {primaryName} are waiting because the standby disconnected."
+msgstr "Writes on {primaryName} are waiting because the standby disconnected."
+
+msgid "Writes on {primaryName} are waiting because {target} disconnected."
+msgstr "Writes on {primaryName} are waiting because {target} disconnected."
 
 #. placeholder {0}: String(boundLossSec)
 msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."

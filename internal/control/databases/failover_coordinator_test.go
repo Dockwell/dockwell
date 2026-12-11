@@ -1579,6 +1579,15 @@ func testFailoverStoredAndAlerts(t *testing.T, f *replicaFixture) (store.Databas
 	return st, open
 }
 
+func findOpenAlert(open []store.Alert, thing string) (store.Alert, bool) {
+	for i := range open {
+		if open[i].Thing == thing {
+			return open[i], true
+		}
+	}
+	return store.Alert{}, false
+}
+
 // TestCheckTwoAutomaticFailoversFlipFlop verifies C1: two promoted replica rows
 // from two automatic failovers record only the newest outcome and never flip
 // between the two failovers across coordinator ticks.
@@ -2669,4 +2678,267 @@ func TestCheck4E1GuardsPinnedIndependently(t *testing.T) {
 			t.Fatalf("F4/E1: reconcile probed zero-generation replica (statusCalls=%d)", statusCalls)
 		}
 	})
+}
+
+// TestAutomaticFailoverSyncModePromotesRegardlessOfLag verifies Slice 2:
+// in synchronous PostgreSQL mode, the coordinator promotes even when the last
+// reported lag exceeded max_lag_seconds or primary WAL telemetry is stale
+// (because every committed transaction was flushed to the standby), records
+// LastSyncMode=true, clears Synchronous on the promoted replica spec, opens the
+// failover_completed_sync alert, and still honors every other guard (such as
+// standby health).
+func TestAutomaticFailoverSyncModePromotesRegardlessOfLag(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+
+	// Switch the armed fixture into synchronous mode.
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled:       true,
+		Mode:          spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		WaitSeconds:   45,
+		MaxLagSeconds: 5,
+	}
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.Synchronous = true
+	rep.FailoverGeneration = 1
+	rep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+
+	// Inject stale/high lag that would hold back in async mode (120 s > 5 s max lag).
+	f.failover.mu.Lock()
+	st := f.failover.dbLocked("svc_database")
+	highLag := int64(120)
+	st.lastPrimaryFlushLagSec = &highLag
+	st.lastPrimaryFlushLSN = "0/9000000"
+	st.lastReplicaFlushLSN = "0/1000000"
+	st.lastPrimaryWALAt = now.Add(-10 * time.Minute)
+	f.failover.mu.Unlock()
+
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 60_000, AgentUptimeMs: 600_000}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	f.plans.onChange = func(_ context.Context, id string) (*revision.Record, error) {
+		return &revision.Record{ID: id, State: store.ChangeApplied}, nil
+	}
+	var promotedSpec *spec.PostgresReplica
+	f.plans.onStart = func(context.Context, string, revision.By) error {
+		// Verify executeAutomaticPromotion itself wrote the sync marker into the plan note.
+		var sawSyncNote bool
+		for _, n := range f.plans.Notes {
+			if n.Reason == "automatic_failover_data_loss" && len(n.Names) >= 5 && n.Names[4] == "sync" {
+				sawSyncNote = true
+			}
+		}
+		if !sawSyncNote {
+			t.Fatalf("expected automatic_failover_data_loss note with sync marker, got %+v", f.plans.Notes)
+		}
+		planJSON, err := json.Marshal(struct {
+			SummaryMessage *v1.ChangeSummary `json:"SummaryMessage,omitempty"`
+			Notes          []revision.Note   `json:"Notes,omitempty"`
+		}{
+			SummaryMessage: changesummary.New(changesummary.AutomaticFailover, map[string]string{"database": "db", "from": "srv_primary", "to": "srv_standby"}),
+			Notes:          f.plans.Notes,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.CreateChange(ctx, store.Change{
+				ID: "chg_replica", Summary: "Fail over db", Actor: revision.SystemActor, ProposedVia: revision.ViaAutomatic,
+				State: store.ChangeApplied, Fingerprint: "fp-chg_replica", Plan: planJSON, CreatedAt: *now, AppliedAt: *now,
+				Items: []store.ChangeItem{{Kind: string(pgreplica.Kind), Scope: replicaEnv, Name: "dbr_1", ResourceID: "dbr_1"}},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, ed := range f.plans.Edits {
+			if r, ok := ed.Spec.(*spec.PostgresReplica); ok {
+				promotedSpec = proto.CloneOf(r)
+				testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", promotedSpec, "chg_replica", *now)
+			}
+			if s, ok := ed.Spec.(*spec.Service); ok {
+				testSaveRevisionWithChange(t, f, "service", "db", "svc_database", s, "chg_replica", *now)
+			}
+		}
+		return nil
+	}
+
+	// Primary goes down; standby corroborates.
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LagSeconds: proto.Int64(120), LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(35 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", LagSeconds: proto.Int64(120), LastGrantAgeMs: 47_000, AgentUptimeMs: 167_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	if len(f.plans.started) != 1 {
+		t.Fatalf("expected sync mode to promote regardless of lag, started=%v", f.plans.started)
+	}
+	if promotedSpec == nil || !promotedSpec.GetPromoted() || promotedSpec.GetSynchronous() {
+		t.Fatalf("expected promoted replica spec with Synchronous=false, got %+v", promotedSpec)
+	}
+
+	// Next tick settles the change, records LastSyncMode=true, and opens failover_completed_sync alert.
+	*now = now.Add(2 * time.Second)
+	f.stepFailoverCoordinator(ctx)
+	stored, openAlerts := testFailoverStoredAndAlerts(t, f)
+	if stored.LastOutcome != "promoted" || !stored.LastSyncMode {
+		t.Fatalf("expected stored outcome=promoted sync=true, got %+v", stored)
+	}
+	completed, ok := findOpenAlert(openAlerts, "failover-completed:svc_database")
+	if !ok || completed.Facts == "" || !strings.Contains(completed.Facts, `"variant":"failover_completed_sync"`) {
+		t.Fatalf("expected failover_completed_sync alert, got %+v", openAlerts)
+	}
+
+	// Other guards still hold in sync mode: if standby is not in recovery, promotion holds back.
+	f2, now2 := setupArmedCoordinatorFixture(t)
+	f2.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f2.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+	f2.up["srv_primary"] = false
+	*now2 = now2.Add(12 * time.Second)
+	f2.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: false, ReplicationState: "stopped",
+		LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	})
+	f2.stepFailoverCoordinator(ctx)
+	*now2 = now2.Add(40 * time.Second)
+	f2.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: false, ReplicationState: "stopped",
+		LastGrantAgeMs: 52_000, AgentUptimeMs: 172_000,
+	})
+	f2.stepFailoverCoordinator(ctx)
+	if len(f2.plans.started) != 0 {
+		t.Fatalf("sync mode must still hold back when standby is not in recovery, started=%v", f2.plans.started)
+	}
+}
+
+// TestSyncStandbyDisconnectStallAlertAndRecovery verifies Slice 2:
+// disconnecting a synchronous standby for 30 s while the primary is healthy
+// raises critical alert failover_sync_stalled and sets degraded status,
+// resolves when the standby resumes streaming, and resolves immediately when
+// Resume writes without standby (ConfigureDatabaseFailover enabled=false) runs.
+func TestSyncStandbyDisconnectStallAlertAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{
+		Enabled:       true,
+		Mode:          spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,
+		WaitSeconds:   45,
+		MaxLagSeconds: 30,
+	}
+	rep := fixtureReplica()
+	rep.AutomaticFailover = true
+	rep.Synchronous = true
+	rep.FailoverGeneration = 1
+	rep.FailoverLeaseKey = make([]byte, 32)
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+
+	// Standby disconnects while primary stays healthy and keeps renewing its lease.
+	f.up["srv_standby"] = false
+	f.stepFailoverCoordinator(ctx)
+	_, open := testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatal("stall alert must not open before 30 s")
+	}
+
+	// 25 s later: still under 30 s, no alert yet.
+	*now = now.Add(25 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+	})
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatal("stall alert must not open at 25 s")
+	}
+
+	// 6 s more (31 s total): critical failover_sync_stalled alert opens and status is degraded.
+	*now = now.Add(6 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+	})
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	stalled, exists := findOpenAlert(open, "failover-sync-stalled:svc_database")
+	if !exists || !strings.Contains(stalled.Facts, `"variant":"failover_sync_stalled"`) {
+		t.Fatalf("expected failover_sync_stalled alert after 30 s, got %+v", open)
+	}
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fo := listed.Msg.GetFailover()
+	if fo.GetState() != "degraded" || fo.GetReasonCode() != "failover_sync_stalled" {
+		t.Fatalf("expected degraded/failover_sync_stalled status, got state=%q code=%q", fo.GetState(), fo.GetReasonCode())
+	}
+
+	// Recovery path 1: standby reconnects and resumes streaming -> alert resolves and status returns to armed.
+	f.up["srv_standby"] = true
+	*now = now.Add(2 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+		PrimaryFlushLsn: "0/4000000", ReplicaFlushLsn: "0/4000000", WalSampleAgeMs: 500,
+	})
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "streaming",
+		ReceivedLsn: "0/4000000", LastGrantAgeMs: 1000, AgentUptimeMs: 200_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatalf("expected stall alert resolved once standby resumed streaming, open=%+v", open)
+	}
+
+	// Recovery path 2: standby disconnects again for 31 s -> Resume writes without standby disarms and resolves alert.
+	f.up["srv_standby"] = false
+	*now = now.Add(2 * time.Second)
+	f.stepFailoverCoordinator(ctx)
+	*now = now.Add(31 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("1234567890123456"), ContainerRunning: true,
+	})
+	f.stepFailoverCoordinator(ctx)
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); !exists {
+		t.Fatalf("expected stall alert reopened on second disconnect, open=%+v", open)
+	}
+	var setSyncFalse bool
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SET_SYNC && !call.GetSynchronous() {
+			setSyncFalse = true
+		}
+		return &agentv1.PostgresReplicaResult{}, nil
+	}
+	disarmed := proto.CloneOf(rep)
+	disarmed.AutomaticFailover = false
+	disarmed.Synchronous = false
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, rep, disarmed); err != nil {
+		t.Fatalf("applyFailoverLease disarm during stall: %v", err)
+	}
+	if !setSyncFalse {
+		t.Fatal("expected Resume writes without standby disarm to call OPERATION_SET_SYNC(false)")
+	}
+	_, open = testFailoverStoredAndAlerts(t, f)
+	if _, exists := findOpenAlert(open, "failover-sync-stalled:svc_database"); exists {
+		t.Fatalf("expected stall alert resolved immediately on Resume writes without standby, open=%+v", open)
+	}
 }

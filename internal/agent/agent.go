@@ -923,6 +923,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		hello.DatabaseFailoverLease = supported
 		hello.DatabaseFailoverLeaseProblem = problem
 		hello.DatabaseFailoverStates = cfg.DatabaseFailoverLeases.HelloStates()
+		hello.DatabaseFailoverSync = supported
 	}
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.KeepsControlBackups = cfg.Dir != ""

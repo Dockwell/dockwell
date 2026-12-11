@@ -2,8 +2,14 @@
 
 import { ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
-import { type Database, DatabaseFailoverMode, type DatabaseFailoverStatus, DatabaseService } from "@dockwell/api";
-import { Advanced, Button, Sheet, Switch, TextField } from "@dockwell/ui";
+import {
+  type Database,
+  DatabaseEngine,
+  DatabaseFailoverMode,
+  type DatabaseFailoverStatus,
+  DatabaseService,
+} from "@dockwell/api";
+import { Advanced, Button, SegmentedControl, Sheet, Switch, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
 
@@ -38,9 +44,15 @@ export function DatabaseRebuildSheet({
   const transport = useTransport();
   const client = createClient(DatabaseService, transport);
 
+  const supportsSync = db.engine === DatabaseEngine.POSTGRESQL || db.engine === DatabaseEngine.UNSPECIFIED;
+  const defaultMode =
+    supportsSync && (failover?.mode === DatabaseFailoverMode.SYNC || failover?.lastOutcome?.synchronous)
+      ? DatabaseFailoverMode.SYNC
+      : DatabaseFailoverMode.ASYNC;
   const defaultWait = failover?.waitSeconds || 45;
   const defaultLag = failover?.maxLagSeconds || 30;
   const [rearm, setRearm] = useState(true);
+  const [modeInput, setModeInput] = useState<DatabaseFailoverMode>(defaultMode);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [waitInput, setWaitInput] = useState(String(defaultWait));
   const [lagInput, setLagInput] = useState(String(defaultLag));
@@ -50,12 +62,13 @@ export function DatabaseRebuildSheet({
   useEffect(() => {
     if (!open) return;
     setRearm(true);
+    setModeInput(defaultMode);
     setAdvancedOpen(false);
     setWaitInput(String(defaultWait));
     setLagInput(String(defaultLag));
     setWaitError(undefined);
     setLagError(undefined);
-  }, [open, defaultWait, defaultLag]);
+  }, [open, defaultMode, defaultWait, defaultLag]);
 
   const fixOutdated = (error: unknown, leave: () => void) => {
     if (reasonOf(error) !== "failover_agent_outdated" && reasonOf(error) !== "replica_agent_outdated") {
@@ -72,6 +85,8 @@ export function DatabaseRebuildSheet({
   };
 
   const submit = () => {
+    const chosenMode = supportsSync ? modeInput : DatabaseFailoverMode.ASYNC;
+    const choosingSync = chosenMode === DatabaseFailoverMode.SYNC;
     let parsedWait = defaultWait;
     let parsedLag = defaultLag;
     if (rearm) {
@@ -84,9 +99,13 @@ export function DatabaseRebuildSheet({
       } else {
         setWaitError(undefined);
       }
-      if (!Number.isFinite(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS) {
-        setLagError(t`Enter a max lag between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`);
-        bad = true;
+      if (!choosingSync) {
+        if (!Number.isFinite(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS) {
+          setLagError(t`Enter a max lag between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`);
+          bad = true;
+        } else {
+          setLagError(undefined);
+        }
       } else {
         setLagError(undefined);
       }
@@ -103,9 +122,9 @@ export function DatabaseRebuildSheet({
           id: db.id,
           server: serverId,
           rearmFailover: rearm,
-          mode: DatabaseFailoverMode.ASYNC,
+          mode: chosenMode,
           waitSeconds: rearm ? parsedWait : 0,
-          maxLagSeconds: rearm ? parsedLag : 0,
+          maxLagSeconds: rearm ? (choosingSync ? defaultLag : parsedLag) : 0,
         }),
       fixRefusal: fixOutdated,
       onDone: refresh,
@@ -113,7 +132,13 @@ export function DatabaseRebuildSheet({
   };
 
   const label = serverName || serverId;
-  const defaultsSummary = t`Wait ${waitInput.trim() || String(defaultWait)} s · Max lag ${lagInput.trim() || String(defaultLag)} s`;
+  const choosingSync = supportsSync && modeInput === DatabaseFailoverMode.SYNC;
+  const parsedLagForCopy = Number.parseInt(lagInput.trim(), 10);
+  const boundLossSec =
+    (Number.isFinite(parsedLagForCopy) && parsedLagForCopy >= MIN_LAG_SECONDS ? parsedLagForCopy : defaultLag) + 15;
+  const defaultsSummary = choosingSync
+    ? t`Wait ${waitInput.trim() || String(defaultWait)} s`
+    : t`Wait ${waitInput.trim() || String(defaultWait)} s · Max lag ${lagInput.trim() || String(defaultLag)} s`;
 
   return (
     <Sheet
@@ -146,31 +171,63 @@ export function DatabaseRebuildSheet({
           description={t`Automatic failover holds back until the rebuilt replica is streaming. Re-arming requires passkey confirmation.`}
         />
         {rearm ? (
-          <Advanced
-            label={t`Failover timing and lag limits`}
-            summary={defaultsSummary}
-            open={advancedOpen}
-            onOpenChange={setAdvancedOpen}
-          >
-            <div className="database-failover-fields">
-              <TextField
-                label={t`Wait before failing over (seconds)`}
-                hint={t`Between ${String(MIN_WAIT_SECONDS)} and ${String(MAX_WAIT_SECONDS)} seconds.`}
-                value={waitInput}
-                inputMode="numeric"
-                error={waitError}
-                onChange={(e) => setWaitInput(e.target.value)}
-              />
-              <TextField
-                label={t`Max replication lag (seconds)`}
-                hint={t`Hold back automatic failover if last reported lag exceeded this limit (${String(MIN_LAG_SECONDS)} to ${String(MAX_LAG_SECONDS)} seconds).`}
-                value={lagInput}
-                inputMode="numeric"
-                error={lagError}
-                onChange={(e) => setLagInput(e.target.value)}
-              />
-            </div>
-          </Advanced>
+          <>
+            {supportsSync ? (
+              <div className="database-failover-mode">
+                <SegmentedControl
+                  label={t`Replication mode`}
+                  value={choosingSync ? "sync" : "async"}
+                  onChange={(next) => {
+                    setModeInput(next === "sync" ? DatabaseFailoverMode.SYNC : DatabaseFailoverMode.ASYNC);
+                    setLagError(undefined);
+                  }}
+                  options={[
+                    { value: "async", label: t`Asynchronous` },
+                    { value: "sync", label: t`Synchronous` },
+                  ]}
+                />
+              </div>
+            ) : null}
+            <p className="database-line">
+              {choosingSync ? (
+                <Trans>
+                  No committed writes are lost, but every write waits on the replica and stalls if the replica goes
+                  down.
+                </Trans>
+              ) : (
+                <Trans>
+                  Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
+                </Trans>
+              )}
+            </p>
+            <Advanced
+              label={choosingSync ? t`Failover timing` : t`Failover timing and lag limits`}
+              summary={defaultsSummary}
+              open={advancedOpen}
+              onOpenChange={setAdvancedOpen}
+            >
+              <div className="database-failover-fields">
+                <TextField
+                  label={t`Wait before failing over (seconds)`}
+                  hint={t`Between ${String(MIN_WAIT_SECONDS)} and ${String(MAX_WAIT_SECONDS)} seconds.`}
+                  value={waitInput}
+                  inputMode="numeric"
+                  error={waitError}
+                  onChange={(e) => setWaitInput(e.target.value)}
+                />
+                {!choosingSync ? (
+                  <TextField
+                    label={t`Max replication lag (seconds)`}
+                    hint={t`Hold back automatic failover if last reported lag exceeded this limit (${String(MIN_LAG_SECONDS)} to ${String(MAX_LAG_SECONDS)} seconds).`}
+                    value={lagInput}
+                    inputMode="numeric"
+                    error={lagError}
+                    onChange={(e) => setLagInput(e.target.value)}
+                  />
+                ) : null}
+              </div>
+            </Advanced>
+          </>
         ) : null}
       </div>
     </Sheet>

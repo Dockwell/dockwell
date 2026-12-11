@@ -260,9 +260,11 @@ Replicas follow the primary, mistakes included. Keep backups to recover earlier 
 
 A PostgreSQL database with one streaming replica can fail over on its own when its primary's server dies ([ADR 0137](adr/0137-automatic-database-failover.md)):
 
-- **Turn on automatic failover** in the database's **Replicas** section, or run `dockwell databases failover <db> --enabled`. It's off by default, and turning it on is a reviewed plan with a passkey.
+- **Turn on automatic failover** in the database's **Replicas** section, or run `dockwell databases failover <db> --enabled [--mode async|sync]`. It's off by default, and turning it on is a reviewed plan with a passkey.
+- **Asynchronous vs synchronous mode:** Asynchronous is the default: writes commit locally with zero added latency, and automatic failover promotes only when the replica's last lag was within the bound (30 s by default). Choosing **Synchronous** (`--mode sync`) sets `synchronous_standby_names` and `synchronous_commit = on` live on PostgreSQL without a restart so every commit flushes to the replica before returning: automatic failover loses zero committed writes and promotes regardless of reported lag. If the primary and replica are 10 ms or more apart, the arming plan warns that every commit waits one round trip. Switching from synchronous to asynchronous requires a passkey; switching from asynchronous to synchronous is an ordinary plan.
+- **When a synchronous replica disconnects:** Writes on the primary wait rather than silently dropping the zero-loss guarantee. After 30 s while the primary is healthy, Dockwell raises a critical alert and puts **Resume writes without standby** one click away in the alert and on the database page (a reviewed plan that clears `synchronous_standby_names` and turns failover off so writes flow again at once). Disarming, removing the replica, promoting or rebuilding also resets PostgreSQL's synchronous settings so a primary never waits on a replica that is gone.
 - It needs three different servers: the control server, the primary's server and the replica's server. The primary and the replica must reach each other directly over the private network, not through the control server. The panel says what's missing, with an action to fix it.
-- Dockwell promotes the replica only when both the control server and the replica have lost the primary for the wait window (45 s by default), and only when the replica's last lag was within the bound (30 s by default). A planned reboot or upgrade, a cordon or drain, a control-server restart or one broken link never starts it.
+- Dockwell promotes the replica only when both the control server and the replica have lost the primary for the wait window (45 s by default), and in asynchronous mode only when the replica's last lag was within the bound (30 s by default). A planned reboot or upgrade, a cordon or drain, a control-server restart or one broken link never starts it.
 - **Cancel failover** stops a countdown in progress.
 - The primary takes writes only while it holds a 30 s lease, which it renews with the control server or the replica. A primary that loses both stops taking writes before the replica is promoted. So a server that was only cut off never comes back as a second writable primary.
 - After a failover, automatic failover turns itself off, and an alert says how much data could be lost. The database page then offers to rebuild the returned server as a fresh replica, which turns failover back on in the same plan.
@@ -283,6 +285,6 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
 - DNS providers other than Cloudflare and Hetzner for fleet domains.
 - Moving a live fleet domain between DNS providers (tracked in [issue #1156](https://github.com/Dockwell/dockwell/issues/1156)).
-- Automatic failover for MySQL, MariaDB, Redis and Valkey, or with PostgreSQL synchronous replication.
+- Automatic failover for MySQL, MariaDB, Redis and Valkey.
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.

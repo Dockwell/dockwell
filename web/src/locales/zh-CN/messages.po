@@ -1715,6 +1715,12 @@ msgstr "不再在 {previous} 上提供面板"
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "已在 {server} 上停止 {what}（PID {pid}）"
 
+msgid "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
+msgstr "同步复制未丢失任何已提交写入，在重建 {source} 之前自动故障转移已关闭。"
+
+msgid "Synchronous standby {source} has been disconnected for more than 30 s while {target} is healthy, so writes on {service} are waiting. Restore {source} or choose Resume writes without standby."
+msgstr "在 {target} 健康时，同步备库 {source} 已断开超过 30 秒，因此 {service} 上的写入正在等待。请恢复 {source} 或选择“无备库恢复写入”。"
+
 msgid "Tested backup storage"
 msgstr "测试了备份存储"
 
@@ -1856,6 +1862,9 @@ msgstr "已上传 {path} 到 {server}，{size}，并解压到 {to}"
 
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "Dockwell 在 Cloudflare 的 {subject} 中发布的内容已不在了"
+
+msgid "Writes on {subject} are waiting on synchronous standby {server}"
+msgstr "{subject} 上的写入正在等待同步备库 {server}"
 
 msgid "Wrote at {providerName} for a domain"
 msgstr "已在 {providerName} 为一个域名写入记录"
@@ -3072,6 +3081,9 @@ msgstr "移除该副本"
 
 msgid "Restart command copied"
 msgstr "已复制重启命令"
+
+msgid "Resume writes without standby"
+msgstr "无备库恢复写入"
 
 msgid "Retry cleanup"
 msgstr "重试清理"
@@ -16076,6 +16088,9 @@ msgstr "每台服务器用自己的证书提供 {domain} 后，才会写入它�
 msgid "Estimated time while the service is stopped"
 msgstr "预计服务停机时间"
 
+msgid "Every write waits one {ms} ms round trip between {primary} and {standby}"
+msgstr "每次写入都要等待 {primary} 与 {standby} 之间一次 {ms} 毫秒往返"
+
 msgid "Everything in {name} on {server} goes back to what was there before the restore"
 msgstr "{server} 上 {name} 的全部内容会回到恢复之前的状态"
 
@@ -16519,6 +16534,9 @@ msgstr "不再跟随分支，停留在此提交，直到你移动它。"
 
 msgid "Stops on every placed server"
 msgstr "在部署此工作负载的所有服务器上停止"
+
+msgid "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
+msgstr "同步模式会等待 {standby} 落盘每次提交后再返回确认。"
 
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "去掉覆盖所有地址的范围，它才能封禁任何人。"
@@ -19252,6 +19270,18 @@ msgstr "旧主库已停止接受写入。备用库尚未确认提升。请打开
 msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 msgstr "主库已停止并在本地解除防备，请提升副本以恢复数据库。"
 
+msgid "The standby disconnected while synchronous failover is on."
+msgstr "同步故障转移开启期间备库已断开连接。"
+
+msgid "Writes on {primaryName} are waiting on the standby"
+msgstr "{primaryName} 上的写入正在等待备库"
+
+msgid "Writes on {primaryName} are waiting on {targetName}"
+msgstr "{primaryName} 上的写入正在等待 {targetName}"
+
+msgid "Zero committed writes were lost, and automatic failover is turned off until you rebuild a replica."
+msgstr "未丢失任何已提交写入，自动故障转移已关闭，需先重建副本。"
+
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} 已超出此备份时的状态，写租约和自动故障转移已暂停。"
 
@@ -19269,8 +19299,11 @@ msgstr "{primaryName} 未能完成计划重启，恢复期间自动故障转移�
 msgid "{primaryName} is unreachable · Failing over to {standbyName} in {0} s"
 msgstr "{primaryName} 不可达 · {0} 秒后故障转移到 {standbyName}"
 
-msgid "{toName} is now primary, but the failover change did not finish so linked apps may still point at the old server; open the change to inspect the remaining steps."
-msgstr "{toName} 已成为主库，但故障转移变更未完成，关联应用可能仍指向旧服务器；请打开变更以检查剩余步骤。"
+msgid "{targetName} disconnected while synchronous failover is on."
+msgstr "同步故障转移开启期间 {targetName} 已断开连接。"
+
+msgid "{toName} is primary, but some failover steps did not finish."
+msgstr "{toName} 已成为主库，但部分故障转移步骤未完成。"
 
 msgid "Add a streaming standby on a separate server first."
 msgstr "请先在另一台服务器上添加流复制备用副本。"
@@ -19280,6 +19313,9 @@ msgstr "需要更新代理后才能持有故障转移写租约。"
 
 msgid "Armed"
 msgstr "已启用"
+
+msgid "Asynchronous"
+msgstr "异步"
 
 msgid "Automatic failover"
 msgstr "自动故障转移"
@@ -19332,6 +19368,9 @@ msgstr "已故障转移至 {toName}。自动故障转移已关闭。"
 msgid "Failover cancelled for this outage on {primaryName}. Resumes once {primaryName} reconnects."
 msgstr "已取消针对 {primaryName} 本次中断的故障转移。待 {primaryName} 重新连接后将自动恢复。"
 
+msgid "Failover timing"
+msgstr "故障转移等待时间"
+
 msgid "Failover timing and lag limits"
 msgstr "故障转移等待时间与延迟上限"
 
@@ -19339,6 +19378,10 @@ msgstr "故障转移等待时间与延迟上限"
 #. placeholder {1}: String(maxLagSec)
 msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
 msgstr "{0} 秒后故障转移至 {standbyName} · 异步，最大延迟 {1} 秒 · {lease}"
+
+#. placeholder {0}: String(waitSec)
+msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
+msgstr "{0} 秒后故障转移至 {standbyName} · 同步，零写入丢失 · {lease}"
 
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
@@ -19359,6 +19402,9 @@ msgstr "最大复制延迟（秒）"
 
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "需要 3 台服务器：控制服务器、主库和备用副本分别位于不同服务器上。"
+
+msgid "No committed writes are lost, but every write waits on the replica and stalls if the replica goes down."
+msgstr "不会丢失已提交写入，但每次写入都会等待副本确认；若副本离线，写入将会阻塞。"
 
 msgid "Open {standbyName}"
 msgstr "打开 {standbyName}"
@@ -19403,8 +19449,14 @@ msgstr "正在提升 {standbyName} 并更新关联应用。"
 msgid "Remove an extra replica above so one streaming standby remains."
 msgstr "请先移除上方多余的副本，仅保留一个流复制备库。"
 
+msgid "Replication mode"
+msgstr "复制模式"
+
 msgid "Standby {standbyName} is unreachable, so automatic failover cannot run until it reconnects."
 msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无法执行自动故障转移。"
+
+msgid "Synchronous"
+msgstr "同步"
 
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
@@ -19432,6 +19484,11 @@ msgstr "请等待 {standbyName} 完成初始同步并开始从主库流式复制
 
 #. placeholder {0}: waitInput.trim() || String(defaultWait)
 #. placeholder {0}: waitInput.trim() || String(waitSec)
+msgid "Wait {0} s"
+msgstr "等待 {0} 秒"
+
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
+#. placeholder {0}: waitInput.trim() || String(waitSec)
 #. placeholder {1}: lagInput.trim() || String(defaultLag)
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
@@ -19442,6 +19499,12 @@ msgstr "正在等待 {primaryName} 维护后的宽限期结束，随后恢复自
 
 msgid "Waiting for servers to reconnect after the control server started."
 msgstr "控制服务器刚启动，正在等待各服务器重新连接。"
+
+msgid "Writes on {primaryName} are waiting because the standby disconnected."
+msgstr "由于备库已断开连接，{primaryName} 上的写入正在等待。"
+
+msgid "Writes on {primaryName} are waiting because {target} disconnected."
+msgstr "由于 {target} 已断开连接，{primaryName} 上的写入正在等待。"
 
 #. placeholder {0}: String(boundLossSec)
 msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."

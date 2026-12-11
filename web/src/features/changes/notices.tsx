@@ -1306,6 +1306,16 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`If a slot loses required WAL, remove its replica and add it again.`,
         };
       }
+      case "database_failover_sync_rtt": {
+        const [primary, standby, ms] = note.names;
+        if (!primary || !standby || !ms) break;
+        return {
+          key,
+          amber: true,
+          title: t`Every write waits one ${ms} ms round trip between ${primary} and ${standby}`,
+          detail: t`Synchronous mode waits for ${standby} to flush every commit before acknowledging it.`,
+        };
+      }
       case "mesh_paths_on_apply":
         return {
           key,

@@ -60,8 +60,12 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 			return nil, errors.New("this agent does not support automatic failover leases. Update the agent")
 		}
 		return r.Leases.VetoLease(ctx, call)
+	case agentv1.PostgresReplicaCall_OPERATION_SET_SYNC:
+		r.primary.Lock()
+		defer r.primary.Unlock()
+		return &agentv1.PostgresReplicaResult{}, r.setSync(ctx, scope, call)
 	case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
-		return r.primaryStatus(ctx, scope, p)
+		return r.primaryStatus(ctx, scope, call)
 	case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
 		return r.inspectPrimary(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED:
@@ -378,6 +382,12 @@ func (r *ReplicaRuntime) authorize(ctx context.Context, scope string, call *agen
 		if err != nil || !ip.Is4() || !ip.IsPrivate() || !pgreplica.ValidPassword(p.GetPassword()) {
 			return errors.New("the replica needs a private IPv4 address and a generated replication password")
 		}
+		// Clear any dangling synchronous_standby_names targeting a gone Dockwell
+		// standby slot (for example during rebuild) before running WAL-logged
+		// role/slot DDL so writes cannot stall on a standby that no longer exists.
+		if err := r.clearDanglingSyncStandby(ctx, c.ID, p.GetFirstUser()); err != nil {
+			return err
+		}
 		if err := r.boundWAL(ctx, c.ID, p); err != nil {
 			return err
 		}
@@ -393,6 +403,12 @@ SELECT pg_create_physical_replication_slot('%[1]s', true)
 WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name = '%[1]s');`, slot, verifier)
 	} else {
 		address = ""
+		// Always reset synchronous_standby_names before ALTER ROLE / terminating
+		// the standby's walsender / DROP ROLE so WAL-logged cleanup DDL never
+		// stalls waiting on the standby being removed (ADR 0137 Slice 2).
+		if err := r.resetSyncIfMatchingSlot(ctx, c.ID, p.GetFirstUser(), slot, p.GetSynchronous()); err != nil {
+			return err
+		}
 		cleanup := fmt.Sprintf(`DO $$ BEGIN
 IF EXISTS (SELECT FROM pg_roles WHERE rolname = '%[1]s') THEN ALTER ROLE "%[1]s" NOLOGIN; END IF;
 END $$;
@@ -418,6 +434,127 @@ DROP ROLE IF EXISTS "%[1]s";`, slot)
 	}
 	_, err = r.psql(ctx, c.ID, p.GetFirstUser(), sql)
 	return err
+}
+
+// setSync enables or resets PostgreSQL synchronous streaming replication live
+// via ALTER SYSTEM and pg_reload_conf(), without restarting PostgreSQL
+// (ADR 0137, Slice 2).
+func (r *ReplicaRuntime) setSync(ctx context.Context, scope string, call *agentv1.PostgresReplicaCall) error {
+	p := call.GetReplica()
+	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return errors.New("synchronous replication is only supported for PostgreSQL")
+	}
+	enable := call.GetSynchronous()
+	slot := p.GetSlot()
+	if enable && !pgreplica.ValidSlot(slot) {
+		return errors.New("the PostgreSQL replication slot name is invalid")
+	}
+	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
+	if err != nil {
+		return err
+	}
+	if p.GetPrimaryVolume() != "" && !mountsPrimary(c, p) {
+		return errors.New("the primary data volume changed. Review failover settings before updating synchronous replication")
+	}
+	if !enable {
+		return r.resetSyncReplication(ctx, c.ID, p.GetFirstUser())
+	}
+	// ALTER SYSTEM writes postgresql.auto.conf without generating WAL, and
+	// pg_reload_conf() applies synchronous_standby_names and synchronous_commit live.
+	out, err := r.psql(ctx, c.ID, p.GetFirstUser(), fmt.Sprintf(`ALTER SYSTEM SET synchronous_standby_names = '%s';
+ALTER SYSTEM SET synchronous_commit = 'on';
+SELECT pg_reload_conf();`, slot))
+	if err != nil {
+		return err
+	}
+	if out != "t" {
+		return errors.New("PostgreSQL could not reload its synchronous replication settings. Check its logs")
+	}
+	return r.waitForSyncStandbyNames(ctx, c.ID, p.GetFirstUser(), slot)
+}
+
+// resetSyncReplication clears synchronous_standby_names and synchronous_commit
+// live on PostgreSQL without generating WAL, unblocking stalled commits at once.
+func (r *ReplicaRuntime) resetSyncReplication(ctx context.Context, cid, user string) error {
+	out, err := r.psql(ctx, cid, user, `ALTER SYSTEM RESET synchronous_standby_names;
+ALTER SYSTEM RESET synchronous_commit;
+SELECT pg_reload_conf();`)
+	if err != nil {
+		return err
+	}
+	if out != "t" {
+		return errors.New("PostgreSQL could not reload its synchronous replication settings. Check its logs")
+	}
+	return r.waitForSyncStandbyNames(ctx, cid, user, "")
+}
+
+// waitForSyncStandbyNames confirms PostgreSQL applied pg_reload_conf() before
+// returning, since pg_reload_conf() signals the postmaster asynchronously.
+func (r *ReplicaRuntime) waitForSyncStandbyNames(ctx context.Context, cid, user, wantSlot string) error {
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		cur, err := r.psql(ctx, cid, user, "SHOW synchronous_standby_names")
+		if err != nil {
+			return err
+		}
+		if wantSlot == "" {
+			if strings.TrimSpace(cur) == "" {
+				return nil
+			}
+		} else if syncStandbyMatchesSlot(cur, wantSlot) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("PostgreSQL did not apply its updated synchronous replication settings in time. Check its logs")
+		}
+		t := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+func syncStandbyMatchesSlot(cur, slot string) bool {
+	trimmed := strings.TrimSpace(cur)
+	trimmed = strings.Trim(trimmed, `'"`)
+	return trimmed != "" && slot != "" && trimmed == slot
+}
+
+func (r *ReplicaRuntime) resetSyncIfMatchingSlot(ctx context.Context, cid, user, slot string, force bool) error {
+	if force {
+		return r.resetSyncReplication(ctx, cid, user)
+	}
+	cur, err := r.psql(ctx, cid, user, "SHOW synchronous_standby_names")
+	if err != nil {
+		return err
+	}
+	if syncStandbyMatchesSlot(cur, slot) {
+		return r.resetSyncReplication(ctx, cid, user)
+	}
+	return nil
+}
+
+// clearDanglingSyncStandby resets synchronous_standby_names if it still points
+// to a Dockwell-managed slot (dw_rep_*) that no longer exists in pg_replication_slots.
+func (r *ReplicaRuntime) clearDanglingSyncStandby(ctx context.Context, cid, user string) error {
+	cur, err := r.psql(ctx, cid, user, "SHOW synchronous_standby_names")
+	if err != nil {
+		return err
+	}
+	trimmed := strings.Trim(strings.TrimSpace(cur), `'"`)
+	if !strings.HasPrefix(trimmed, "dw_rep_") || !pgreplica.ValidSlot(trimmed) {
+		return nil
+	}
+	exists, err := r.psql(ctx, cid, user, fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM pg_replication_slots WHERE slot_name = '%s' AND slot_type = 'physical')", trimmed))
+	if err != nil {
+		return err
+	}
+	if exists != "t" {
+		return r.resetSyncReplication(ctx, cid, user)
+	}
+	return nil
 }
 
 const replicaSeed = `base=${PGDATA%/*}
@@ -573,8 +710,8 @@ const PrimaryFencedState = "primary_fenced"
 
 // primaryLayer3Fenced reports whether the stopped or absent primary container
 // or its volume for p carries a Layer 3 fence marker on this agent. A running
-// container (for example a fresh container on a fresh volume reusing the same
-// service name) always returns false (ADR 0137 E2, E3, F2).
+// container or any failed Docker container list/inspect always returns false
+// (fail closed; ADR 0137 E2, E3, F2, #1164).
 func (r *ReplicaRuntime) primaryLayer3Fenced(ctx context.Context, scope string, p *spec.PostgresReplica) bool {
 	if r.FenceDir == "" {
 		return false
@@ -582,7 +719,18 @@ func (r *ReplicaRuntime) primaryLayer3Fenced(ctx context.Context, scope string, 
 	var cid string
 	var vols []string
 	if r.Client != nil {
-		if c, err := r.Client.ServiceContainer(ctx, docker.Project(scope), p.GetService()); err == nil && c != nil {
+		c, err := r.Client.ServiceContainer(ctx, docker.Project(scope), p.GetService())
+		if err != nil {
+			if !docker.IsNotFound(err) {
+				// Fail closed when Docker cannot list or inspect containers so a
+				// running primary is never misreported as fenced (#1164).
+				return false
+			}
+			cid = p.GetPrimaryContainer()
+			if p.GetPrimaryVolume() != "" {
+				vols = append(vols, p.GetPrimaryVolume())
+			}
+		} else if c != nil {
 			if c.State.Running {
 				return false
 			}
@@ -591,11 +739,6 @@ func (r *ReplicaRuntime) primaryLayer3Fenced(ctx context.Context, scope string, 
 				if m.Type == "volume" && m.RW && m.Name != "" {
 					vols = append(vols, m.Name)
 				}
-			}
-		} else {
-			cid = p.GetPrimaryContainer()
-			if p.GetPrimaryVolume() != "" {
-				vols = append(vols, p.GetPrimaryVolume())
 			}
 		}
 	} else {
@@ -613,14 +756,18 @@ func (r *ReplicaRuntime) primaryLayer3Fenced(ctx context.Context, scope string, 
 	return errors.Is(err, errPrimaryFenced)
 }
 
-func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, p *spec.PostgresReplica) (*agentv1.PostgresReplicaResult, error) {
+func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+	p := call.GetReplica()
 	if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !pgreplica.ValidSlot(p.GetSlot()) {
 		return nil, errors.New("the PostgreSQL replication slot name is invalid")
 	}
 	slot := p.GetSlot()
 	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
 	if err != nil {
-		if r.primaryLayer3Fenced(ctx, scope, p) {
+		// Report PrimaryFencedState only when the control plane explicitly
+		// understands it (#1164 mixed versions) and Layer 3 confirms the primary
+		// is stopped or absent with a fence marker.
+		if call.GetReportPrimaryFenced() && r.primaryLayer3Fenced(ctx, scope, p) {
 			return &agentv1.PostgresReplicaResult{State: PrimaryFencedState}, nil
 		}
 		return nil, err

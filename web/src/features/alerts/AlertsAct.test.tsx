@@ -322,4 +322,47 @@ describe("what an alert asks you to do (#794)", () => {
     );
     expect(within(card).getByRole("link", { name: "Its uptime check" })).toHaveAttribute("href", "/alerts/checks");
   });
+
+  it("offers one-click Resume writes without standby on a synchronous failover stall alert", async () => {
+    const user = userEvent.setup();
+    const configureDatabaseFailover = vi.fn(() => ({
+      change: create(ChangeSchema, { id: "chg_resume_1", state: ChangeState.PLANNED, plan: { fingerprint: "abc" } }),
+    }));
+    renderAt(
+      "/alerts",
+      api([working], {
+        databases: { configureDatabaseFailover },
+        alerts: {
+          listAlerts: () => ({
+            firing: 1,
+            alerts: [
+              firing({
+                ruleName: "database-failover",
+                condition: Condition.DATABASE_FAILOVER,
+                variant: "failover_sync_stalled",
+                subjectId: "svc_orders",
+                subjectName: "orders",
+                serverId: "srv_2",
+                serverName: "db-2",
+                where: "db-1",
+              }),
+            ],
+          }),
+        },
+      }),
+    );
+    const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
+    const resume = await within(card).findByRole("button", { name: "Resume writes without standby" });
+    expect(within(card).getByRole("link", { name: "Open the database" })).toHaveAttribute(
+      "href",
+      "/databases/svc_orders",
+    );
+    expect(within(card).getByRole("link", { name: "Open the server" })).toHaveAttribute("href", "/servers/srv_2");
+    await user.click(resume);
+    await waitFor(() => expect(configureDatabaseFailover).toHaveBeenCalledTimes(1));
+    expect(configureDatabaseFailover).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "svc_orders", enabled: false }),
+      expect.anything(),
+    );
+  });
 });

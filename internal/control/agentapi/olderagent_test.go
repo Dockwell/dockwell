@@ -446,3 +446,43 @@ func TestAnOlderAgentIsRefusedASecretFile(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresReplicaSetSyncRequiresSyncCapability(t *testing.T) {
+	errSent := errors.New("the test stops the call here")
+	open := func(hasSync bool, sent *bool) *Session {
+		a := NewAgents(resource.NewRegistry(&service.Driver{}), slog.New(slog.DiscardHandler))
+		return a.open("srv_1", "db-1", &agentv1.Hello{
+			Kinds:                 []string{string(service.Kind)},
+			PostgresReplicas:      true,
+			DatabaseFailoverLease: true,
+			DatabaseFailoverSync:  hasSync,
+		}, func(*agentv1.ConnectResponse) error {
+			*sent = true
+			return errSent
+		})
+	}
+	call := &agentv1.PostgresReplicaCall{
+		Scope:       "env_1",
+		Operation:   agentv1.PostgresReplicaCall_OPERATION_SET_SYNC,
+		Synchronous: true,
+		Replica:     &resourcev1.PostgresReplica{Service: "db", Slot: "dw_rep_1234567890abcdef12345678"},
+	}
+
+	var oldSent bool
+	old := open(false, &oldSent)
+	if old.DatabaseFailoverSync() {
+		t.Fatal("DatabaseFailoverSync() = true for older agent, want false")
+	}
+	if _, err := old.PostgresReplica(t.Context(), call); !errors.Is(err, ErrOlderAgent) || oldSent {
+		t.Fatalf("OPERATION_SET_SYNC on older agent = (%v, sent=%v), want ErrOlderAgent without sending", err, oldSent)
+	}
+
+	var curSent bool
+	cur := open(true, &curSent)
+	if !cur.DatabaseFailoverSync() {
+		t.Fatal("DatabaseFailoverSync() = false for Slice 2 agent, want true")
+	}
+	if _, err := cur.PostgresReplica(t.Context(), call); errors.Is(err, ErrOlderAgent) || !curSent {
+		t.Fatalf("OPERATION_SET_SYNC on capable agent = (%v, sent=%v), want call sent without ErrOlderAgent", err, curSent)
+	}
+}

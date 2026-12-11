@@ -141,6 +141,7 @@ export function DatabaseReplicas({
     };
   };
   const failoverSaysPrimaryRemoved = failover?.reasonCode === "failover_primary_removed";
+  const primaryFenced = failover?.reasonCode === "failover_primary_locally_fenced";
   const bannerOwnsPromote = (row: DatabaseReplica) =>
     ((failover?.state === "paused" &&
       (failover.reasonCode === "failover_restore_mismatch" ||
@@ -161,6 +162,9 @@ export function DatabaseReplicas({
           <span>{t`The primary's server was removed`}</span>
         </span>
       );
+    }
+    if (primaryFenced) {
+      return null;
     }
     if (primary.state && primary.state.kind !== "live") {
       const name = primary.name;
@@ -359,7 +363,7 @@ export function DatabaseReplicas({
             <Trans>Promote replica</Trans>
           </Button>
         ) : null}
-        {remove.allowed && !wrong ? (
+        {remove.allowed && !wrong && !primaryFenced ? (
           <Button
             size="sm"
             variant="ghost"

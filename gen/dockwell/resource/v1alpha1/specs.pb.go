@@ -15470,6 +15470,9 @@ type PostgresReplica struct {
 	// Committed fencing generation for this replica (ADR 0137). Bumped on arming
 	// and on every promotion; never decreases.
 	FailoverGeneration uint64 `protobuf:"varint,691,opt,name=failover_generation,json=failoverGeneration,proto3" json:"failover_generation,omitempty"`
+	// True when PostgreSQL synchronous streaming replication is configured on
+	// the primary for this standby slot (ADR 0137, Slice 2).
+	Synchronous bool `protobuf:"varint,692,opt,name=synchronous,proto3" json:"synchronous,omitempty"`
 	// True when this promotion was executed by automatic failover.
 	AutomaticFailover bool `protobuf:"varint,693,opt,name=automatic_failover,json=automaticFailover,proto3" json:"automatic_failover,omitempty"`
 	unknownFields     protoimpl.UnknownFields
@@ -15707,6 +15710,13 @@ func (x *PostgresReplica) GetFailoverGeneration() uint64 {
 		return x.FailoverGeneration
 	}
 	return 0
+}
+
+func (x *PostgresReplica) GetSynchronous() bool {
+	if x != nil {
+		return x.Synchronous
+	}
+	return false
 }
 
 func (x *PostgresReplica) GetAutomaticFailover() bool {
@@ -17331,7 +17341,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"generation\x12\x19\n" +
 	"\bwait_for\x18\x04 \x03(\tR\awaitFor\x12\x1f\n" +
 	"\vserver_name\x18\x05 \x01(\tR\n" +
-	"serverName\"\xcf\t\n" +
+	"serverName\"\xf2\t\n" +
 	"\x0fPostgresReplica\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x18\n" +
@@ -17364,7 +17374,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x11binlog_size_limit\x18\x1a \x01(\x03R\x0fbinlogSizeLimit\x124\n" +
 	"\x14reviewed_wal_cap_mib\x18\x1b \x01(\x03H\x00R\x11reviewedWalCapMib\x88\x01\x01\x123\n" +
 	"\x12failover_lease_key\x18\xb2\x05 \x01(\fB\x04\xc8\xf3\x18\x01R\x10failoverLeaseKey\x120\n" +
-	"\x13failover_generation\x18\xb3\x05 \x01(\x04R\x12failoverGeneration\x12.\n" +
+	"\x13failover_generation\x18\xb3\x05 \x01(\x04R\x12failoverGeneration\x12!\n" +
+	"\vsynchronous\x18\xb4\x05 \x01(\bR\vsynchronous\x12.\n" +
 	"\x12automatic_failover\x18\xb5\x05 \x01(\bR\x11automaticFailoverB\x17\n" +
 	"\x15_reviewed_wal_cap_mib\"\xbf\x01\n" +
 	"\x16PostgresReplicaAccount\x12\x12\n" +

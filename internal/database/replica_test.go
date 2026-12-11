@@ -360,6 +360,8 @@ func TestPostgresPromotionDoesNotWaitForASlowCheckpoint(t *testing.T) {
 		case sql == "SELECT pg_promote(true, 8)":
 			promoted = true
 			_, err = io.WriteString(streams.Stdout, "t")
+		case strings.Contains(sql, "SELECT pg_reload_conf()"):
+			_, err = io.WriteString(streams.Stdout, "t")
 		case sql == "SHOW hba_file":
 			_, err = io.WriteString(streams.Stdout, "/var/lib/postgresql/data/pg_hba.conf")
 		}

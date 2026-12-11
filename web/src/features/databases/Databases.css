@@ -878,6 +878,12 @@ a.databases-engine:hover .databases-engine-plus {
   gap: var(--space-3);
 }
 
+.database-failover-mode {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
 .database-failover-fields {
   display: grid;
   gap: var(--space-3);

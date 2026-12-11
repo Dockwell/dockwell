@@ -599,6 +599,12 @@ func (r *ReplicaRuntime) promotePostgres(ctx context.Context, c *docker.Containe
 	} else if out != "f" {
 		return errors.New("PostgreSQL did not report a recovery state")
 	}
+	// Always reset synchronous_standby_names and synchronous_commit right after
+	// promotion and BEFORE any WAL-logged write (such as DROP ROLE) because
+	// pg_basebackup copied the old primary's postgresql.auto.conf (ADR 0137 Slice 2).
+	if err := r.resetSyncReplication(ctx, c.ID, p.GetFirstUser()); err != nil {
+		return err
+	}
 	// PostgreSQL has switched timelines. The normal shutdown of this container
 	// flushes its changes, so a separate checkpoint cannot block the handoff.
 	hba, err := r.psql(ctx, c.ID, p.GetFirstUser(), "SHOW hba_file")

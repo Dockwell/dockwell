@@ -1112,6 +1112,15 @@ func (m *FailoverLeaseManager) DisarmLease(ctx context.Context, call *agentv1.Po
 			}
 			var uerr error
 			if targetID != "" {
+				if p.GetSynchronous() && p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+					if c, err := m.Runtime.Client.InspectContainer(dctx, targetID); err == nil && c.State.Running {
+						user := p.GetFirstUser()
+						if user == "" {
+							user = "postgres"
+						}
+						_ = m.Runtime.resetSyncReplication(dctx, targetID, user)
+					}
+				}
 				if savedPolicy == "" {
 					savedPolicy = "unless-stopped"
 				}
@@ -2740,10 +2749,30 @@ func (m *FailoverLeaseManager) SuperviseDocker(ctx context.Context) {
 	}
 }
 
+func (m *FailoverLeaseManager) mergeLocalDisarmMarkerFromDisk(dbID string) {
+	if m == nil || m.Dir == "" || dbID == "" {
+		return
+	}
+	marker, ok := m.readLocalDisarmMarkerOnDisk(dbID)
+	if !ok {
+		return
+	}
+	m.mu.Lock()
+	m.initLocked()
+	if cur, exists := m.localDisarmed[dbID]; !exists || marker.Generation >= cur.Generation {
+		m.localDisarmed[dbID] = *marker
+	}
+	m.applyLocalDisarmMarkerLocked(dbID)
+	m.mu.Unlock()
+}
+
 func (m *FailoverLeaseManager) superviseOnce(ctx context.Context) {
 	m.mu.Lock()
 	var ids []string
 	for id, rec := range m.records {
+		if m.applyLocalDisarmMarkerLocked(id) {
+			continue
+		}
 		if rec.Armed && rec.Role == "primary" && !rec.LeaseExpired && !rec.LocallyFenced {
 			ids = append(ids, id)
 		}
@@ -2819,6 +2848,23 @@ func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID st
 	if c.State.Paused {
 		return
 	}
+	// Re-check the in-memory disarm cache (and merge any newly written marker on
+	// disk for this stopped primary) right before StartContainer so a Docker
+	// die/stop event from `disarm-failover --stop-primary` does not race ahead
+	// of the 250 ms watcher into StartContainer (#1164).
+	m.mergeLocalDisarmMarkerFromDisk(dbID)
+	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(dbID) {
+		m.mu.Unlock()
+		return
+	}
+	curRec := m.records[dbID]
+	curRT := m.state[dbID]
+	if curRec == nil || !curRec.Armed || curRec.Role != "primary" || curRec.LeaseExpired || curRec.LocallyFenced || curRT == nil || curRT.leaseDeadline <= m.now() {
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
 	// StartContainer goes through GuardStart, which re-verifies LeaseValid.
 	startCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	err = m.Runtime.Client.StartContainer(startCtx, c.ID)
@@ -2902,6 +2948,10 @@ func (m *FailoverLeaseManager) syncPrimaryContainer(ctx context.Context, dbID st
 		return
 	}
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(dbID) {
+		m.mu.Unlock()
+		return
+	}
 	rec := m.records[dbID]
 	if rec == nil || !rec.Armed || rec.Role != "primary" || rec.LocallyFenced {
 		m.mu.Unlock()
@@ -2925,6 +2975,10 @@ func (m *FailoverLeaseManager) syncPrimaryContainer(ctx context.Context, dbID st
 	var ttl time.Duration
 	var prep *preparedSave
 	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(dbID) {
+		m.mu.Unlock()
+		return
+	}
 	rec = m.records[dbID]
 	if rec != nil && rec.Armed && rec.Role == "primary" && !rec.LocallyFenced {
 		rec.ContainerID = c.ID
@@ -2935,7 +2989,9 @@ func (m *FailoverLeaseManager) syncPrimaryContainer(ctx context.Context, dbID st
 		}
 	}
 	m.mu.Unlock()
-	_ = m.flushPreparedSave(prep)
+	if err := m.flushPreparedSave(prep); errors.Is(err, errLocallyDisarmed) {
+		return
+	}
 	if m.Kernel != nil && port > 0 && newAddr != "" && newAddr != oldAddr {
 		if oldAddr != "" {
 			_ = m.Kernel.Unguard(ctx, oldAddr, port)

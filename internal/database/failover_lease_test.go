@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -2229,10 +2230,20 @@ func TestCheck4ControlDisarmAfterLocalDisarm(t *testing.T) {
 	if c.State.Running || c.HostConfig.RestartPolicy.Name != "no" {
 		t.Fatalf("expected stopped container with restart=no, got running=%v restart=%q", c.State.Running, c.HostConfig.RestartPolicy.Name)
 	}
-	// OPERATION_PRIMARY_STATUS reports PrimaryFencedState because Layer 3 holds
-	// for this stopped container/volume even though LocallyFenced was cleared.
+	// #1164 mixed-version safety: an older control server (ReportPrimaryFenced=false)
+	// gets the normal stopped-primary error instead of PrimaryFencedState so it
+	// preserves its last-copy removal guard.
+	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
+	}); err == nil || ps != nil {
+		t.Fatalf("#1164: OPERATION_PRIMARY_STATUS without ReportPrimaryFenced = (%+v, %v), want error", ps, err)
+	}
+	// A Slice 2+ control server opts in via ReportPrimaryFenced=true and sees
+	// PrimaryFencedState because Layer 3 holds for this stopped container/volume
+	// even though LocallyFenced was cleared.
 	ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
 		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
+		ReportPrimaryFenced: true,
 	})
 	if err != nil || ps.GetState() != PrimaryFencedState {
 		t.Fatalf("F2: OPERATION_PRIMARY_STATUS after local disarm + control disarm = (%+v, %v), want State=%q", ps, err, PrimaryFencedState)
@@ -2269,5 +2280,433 @@ func TestCheck4ControlDisarmAfterLocalDisarm(t *testing.T) {
 	}
 	if rt.primaryLayer3Fenced(ctx, env, p) {
 		t.Fatal("fresh running container on a new volume in the same env must not report Layer 3 fenced")
+	}
+}
+
+// TestPrimaryStatusFailedContainerListNeverReportsFenced verifies #1164:
+// a transient Docker error when listing or inspecting containers fails closed
+// and never reports PrimaryFencedState even when a Layer 3 volume fence marker
+// exists on disk.
+func TestPrimaryStatusFailedContainerListNeverReportsFenced(t *testing.T) {
+	ctx := t.Context()
+	env := id.New(id.Environment)
+	project := docker.Project(env)
+	vol := docker.ScopedName(project, "pgdata")
+	fenceDir := t.TempDir()
+
+	// Write a Layer 3 volume fence marker matching p.PrimaryVolume.
+	baseRT := &ReplicaRuntime{FenceDir: fenceDir}
+	if err := baseRT.markLocalLeaseFence(&FailoverLeaseRecord{PrimaryVolume: vol}); err != nil {
+		t.Fatalf("markLocalLeaseFence: %v", err)
+	}
+
+	var listStatus atomic.Int32
+	listStatus.Store(http.StatusInternalServerError)
+	sock := filepath.Join(t.TempDir(), "fail-docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/version"):
+				_ = json.NewEncoder(w).Encode(map[string]any{"Version": "27.3.1", "ApiVersion": "1.47"})
+			case strings.HasSuffix(r.URL.Path, "/containers/json"):
+				code := int(listStatus.Load())
+				if code != http.StatusOK {
+					w.WriteHeader(code)
+					_, _ = w.Write([]byte(`{"message":"docker daemon temporarily unavailable"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	client := docker.New(sock)
+	t.Cleanup(client.Close)
+	rt := &ReplicaRuntime{Client: client, FenceDir: fenceDir}
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+		PrimaryVolume: vol, Port: 5432,
+	}
+
+	// Docker 500 on /containers/json must fail closed: never report primary_fenced.
+	if rt.primaryLayer3Fenced(ctx, env, p) {
+		t.Fatal("primaryLayer3Fenced returned true on Docker 500 error")
+	}
+	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
+		ReportPrimaryFenced: true,
+	}); err == nil || ps.GetState() == PrimaryFencedState {
+		t.Fatalf("OPERATION_PRIMARY_STATUS on Docker 500 = (%+v, %v), want error and never %q", ps, err, PrimaryFencedState)
+	}
+
+	// Once Docker genuinely returns empty list (container absent) with fenced volume,
+	// ReportPrimaryFenced=true reports PrimaryFencedState while ReportPrimaryFenced=false returns an error.
+	listStatus.Store(http.StatusOK)
+	if !rt.primaryLayer3Fenced(ctx, env, p) {
+		t.Fatal("expected primaryLayer3Fenced=true when container is genuinely absent and volume is fenced")
+	}
+	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
+		ReportPrimaryFenced: false,
+	}); err == nil || ps != nil {
+		t.Fatalf("OPERATION_PRIMARY_STATUS without opt-in = (%+v, %v), want error", ps, err)
+	}
+	ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
+		ReportPrimaryFenced: true,
+	})
+	if err != nil || ps.GetState() != PrimaryFencedState {
+		t.Fatalf("OPERATION_PRIMARY_STATUS with opt-in = (%+v, %v), want %q", ps, err, PrimaryFencedState)
+	}
+}
+
+// TestRestartSupervisorChecksLocalDisarmCacheBeforeStart verifies #1164:
+// both superviseOnce (in-memory marker cache) and ensurePrimaryRunning (merging
+// a freshly written on-disk marker before the 250 ms watcher runs) refuse to
+// restart a locally disarmed primary container.
+func TestRestartSupervisorChecksLocalDisarmCacheBeforeStart(t *testing.T) {
+	ctx := t.Context()
+	env := id.New(id.Environment)
+	project := docker.Project(env)
+	cid := "cid_supervised_primary"
+	vol := docker.ScopedName(project, "pgdata")
+
+	var startCalls atomic.Int32
+	sock := filepath.Join(t.TempDir(), "sup-docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/version"):
+				_ = json.NewEncoder(w).Encode(map[string]any{"Version": "27.3.1", "ApiVersion": "1.47"})
+			case strings.HasSuffix(r.URL.Path, "/containers/json"):
+				_ = json.NewEncoder(w).Encode([]map[string]any{{
+					"Id":    cid,
+					"Names": []string{"/" + docker.ContainerName(project, "orders-db")},
+					"Labels": map[string]string{
+						docker.LabelProject: project,
+						docker.LabelService: "orders-db",
+						docker.LabelNumber:  "1",
+					},
+					"State": "exited",
+				}})
+			case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json"):
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Id": cid,
+					"Config": map[string]any{
+						"Image":  replicaFixtureImage,
+						"Labels": map[string]string{docker.LabelProject: project, docker.LabelService: "orders-db", docker.LabelNumber: "1"},
+					},
+					"State":      map[string]any{"Running": false, "Status": "exited"},
+					"HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "no"}},
+					"Mounts":     []map[string]any{{"Type": "volume", "Name": vol, "Destination": "/var/lib/postgresql/data", "RW": true}},
+				})
+			case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/start"):
+				startCalls.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	client := docker.New(sock)
+	t.Cleanup(client.Close)
+	rt := &ReplicaRuntime{Client: client, FenceDir: t.TempDir()}
+
+	setupArmed := func() (*FailoverLeaseManager, string) {
+		dir := t.TempDir()
+		mgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr.Kernel = newFakeLeaseKernel()
+		mgr.mu.Lock()
+		mgr.records["svc_orders"] = &FailoverLeaseRecord{
+			DatabaseID:         "svc_orders",
+			Scope:              env,
+			Service:            "orders-db",
+			Role:               "primary",
+			Generation:         3,
+			HighestGeneration:  3,
+			Armed:              true,
+			ContainerID:        cid,
+			PrimaryVolume:      vol,
+			SavedRestartPolicy: "unless-stopped",
+		}
+		mgr.state["svc_orders"] = &leaseRuntime{leaseDeadline: mgr.now() + 20*time.Second}
+		mgr.mu.Unlock()
+		return mgr, dir
+	}
+
+	// Case 1: in-memory marker present -> superviseOnce never starts container.
+	mgr1, _ := setupArmed()
+	mgr1.mu.Lock()
+	mgr1.localDisarmed["svc_orders"] = localDisarmMarker{DatabaseID: "svc_orders", Generation: 3, LocallyFenced: true}
+	mgr1.mu.Unlock()
+	mgr1.superviseOnce(ctx)
+	if startCalls.Load() != 0 {
+		t.Fatalf("superviseOnce called StartContainer %d times despite in-memory disarm marker", startCalls.Load())
+	}
+
+	// Case 2: on-disk marker written by CLI before 250 ms watcher runs ->
+	// ensurePrimaryRunning merges disk marker right before StartContainer and aborts.
+	mgr2, dir2 := setupArmed()
+	cliMgr, err := NewFailoverLeaseManager(dir2, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cliMgr.writeLocalDisarmMarker("svc_orders", 3, true); err != nil {
+		t.Fatal(err)
+	}
+	mgr2.ensurePrimaryRunning(ctx, "svc_orders")
+	if startCalls.Load() != 0 {
+		t.Fatalf("ensurePrimaryRunning called StartContainer %d times despite on-disk disarm marker", startCalls.Load())
+	}
+	mgr2.mu.Lock()
+	rec := mgr2.records["svc_orders"]
+	armed := rec.Armed
+	fenced := rec.LocallyFenced
+	mgr2.mu.Unlock()
+	if armed || !fenced {
+		t.Fatalf("expected ensurePrimaryRunning to apply disarm marker (armed=false, locallyFenced=true), got armed=%v locallyFenced=%v", armed, fenced)
+	}
+}
+
+// TestSetSyncAndResetsOnPromoteDeauthorizeDisarm verifies Slice 2 agent SQL:
+// OPERATION_SET_SYNC sets/resets synchronous_standby_names and synchronous_commit
+// live via ALTER SYSTEM + pg_reload_conf(), promotePostgres resets sync BEFORE
+// DROP ROLE, OPERATION_DEAUTHORIZE resets sync BEFORE ALTER ROLE/DROP ROLE,
+// OPERATION_AUTHORIZE_REVIEWED clears dangling sync settings, and DisarmLease
+// resets sync on a running primary.
+func TestSetSyncAndResetsOnPromoteDeauthorizeDisarm(t *testing.T) {
+	ctx := t.Context()
+	env, _, rt, _, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	slot := "dw_rep_1234567890abcdef12345678"
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		PrimaryVolume: vol, FirstUser: "postgres", Port: 5432,
+		Password: strings.Repeat("p", 32), Image: replicaFixtureImage,
+		Synchronous: true, WalLimitMib: 256,
+	}
+
+	var mu sync.Mutex
+	var syncSetting string
+	reloadResult := "t"
+	var sqlLog []string
+	var statReplicationActive bool
+
+	rt.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+		if len(cmd) >= 4 && cmd[3] == "wal-space" {
+			_, err := io.WriteString(streams.Stdout, "10485760")
+			return 0, err
+		}
+		if len(cmd) < 4 || cmd[3] != "psql" {
+			return 0, nil
+		}
+		raw, err := io.ReadAll(streams.Stdin)
+		if err != nil {
+			return 0, err
+		}
+		sql := strings.TrimSpace(string(raw))
+		mu.Lock()
+		sqlLog = append(sqlLog, sql)
+		curSync := syncSetting
+		rel := reloadResult
+		repActive := statReplicationActive
+		if strings.Contains(sql, "ALTER SYSTEM SET synchronous_standby_names = '"+slot+"'") && rel == "t" {
+			syncSetting = slot
+		}
+		if strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names") && rel == "t" {
+			syncSetting = ""
+		}
+		mu.Unlock()
+
+		switch {
+		case sql == "SHOW synchronous_standby_names":
+			_, err = io.WriteString(streams.Stdout, curSync)
+		case strings.Contains(sql, "FROM pg_replication_slots"):
+			if repActive {
+				_, err = io.WriteString(streams.Stdout, "t")
+			} else {
+				_, err = io.WriteString(streams.Stdout, "f")
+			}
+		case strings.Contains(sql, "SELECT pg_reload_conf()"):
+			_, err = io.WriteString(streams.Stdout, rel)
+		case sql == "SELECT pg_is_in_recovery()":
+			_, err = io.WriteString(streams.Stdout, "t")
+		case sql == "SELECT pg_promote(true, 8)":
+			_, err = io.WriteString(streams.Stdout, "t")
+		case sql == "SHOW hba_file":
+			_, err = io.WriteString(streams.Stdout, "/var/lib/postgresql/data/pg_hba.conf")
+		case strings.Contains(sql, "current_setting('data_directory')"):
+			_, err = io.WriteString(streams.Stdout, "/var/lib/postgresql/data|-1")
+		case strings.Contains(sql, "FROM pg_settings WHERE name = 'max_slot_wal_keep_size'"):
+			_, err = io.WriteString(streams.Stdout, "256")
+		}
+		return 0, err
+	}
+
+	// 1. OPERATION_SET_SYNC(true) enables sync live and confirms reload.
+	if _, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: true,
+	}); err != nil {
+		t.Fatalf("OPERATION_SET_SYNC(true): %v", err)
+	}
+	if syncSetting != slot {
+		t.Fatalf("syncSetting = %q, want %q", syncSetting, slot)
+	}
+
+	// 2. OPERATION_SET_SYNC(true) returns error if pg_reload_conf() returns "f".
+	reloadResult = "f"
+	if _, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: true,
+	}); err == nil {
+		t.Fatal("expected error when pg_reload_conf() returns f")
+	}
+	reloadResult = "t"
+
+	// 3. OPERATION_SET_SYNC(false) resets sync live.
+	if _, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_SET_SYNC, Synchronous: false,
+	}); err != nil {
+		t.Fatalf("OPERATION_SET_SYNC(false): %v", err)
+	}
+	if syncSetting != "" {
+		t.Fatalf("syncSetting after reset = %q, want empty", syncSetting)
+	}
+
+	// 4. OPERATION_DEAUTHORIZE resets sync BEFORE ALTER ROLE / DROP ROLE even when p.Synchronous is false
+	// if SHOW synchronous_standby_names matches p.Slot.
+	syncSetting = slot
+	sqlLog = nil
+	pAsync := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: slot,
+		PrimaryVolume: vol, FirstUser: "postgres", Port: 5432,
+	}
+	if _, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: pAsync, Operation: agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE,
+	}); err != nil {
+		t.Fatalf("OPERATION_DEAUTHORIZE: %v", err)
+	}
+	if syncSetting != "" {
+		t.Fatalf("syncSetting after DEAUTHORIZE = %q, want empty", syncSetting)
+	}
+	resetIdx, dropIdx := -1, -1
+	for i, s := range sqlLog {
+		if strings.Contains(s, "ALTER SYSTEM RESET synchronous_standby_names") && resetIdx < 0 {
+			resetIdx = i
+		}
+		if strings.Contains(s, "DROP ROLE") && dropIdx < 0 {
+			dropIdx = i
+		}
+	}
+	if resetIdx < 0 || dropIdx < 0 || resetIdx > dropIdx {
+		t.Fatalf("expected sync reset before DROP ROLE during DEAUTHORIZE: resetIdx=%d dropIdx=%d log=%v", resetIdx, dropIdx, sqlLog)
+	}
+
+	// 5. OPERATION_AUTHORIZE clears a dangling sync setting when its slot is gone from pg_replication_slots.
+	syncSetting = "dw_rep_abcdef1234567890abcdef12"
+	statReplicationActive = false
+	if _, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE,
+		ReplicaAddress: "10.111.0.3",
+	}); err != nil {
+		t.Fatalf("OPERATION_AUTHORIZE: %v", err)
+	}
+	if syncSetting != "" {
+		t.Fatalf("expected dangling sync setting cleared on AUTHORIZE, got %q", syncSetting)
+	}
+
+	// 6. DisarmLease resets sync on a running primary when p.Synchronous is true.
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Kernel = newFakeLeaseKernel()
+	rt.Leases = mgr
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 1, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	syncSetting = slot
+	if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
+		Generation: 1,
+	}); err != nil {
+		t.Fatalf("DisarmLease: %v", err)
+	}
+	if syncSetting != "" {
+		t.Fatalf("expected DisarmLease to reset sync on running primary, got %q", syncSetting)
+	}
+
+	// 7. promotePostgres resets sync BEFORE DROP ROLE.
+	standbyScope, standbyP, standbyRT := runningPostgresStandby(t)
+	var promoLog []string
+	promoSync := standbyP.GetSlot()
+	standbyRT.exec = func(_ context.Context, _ string, cmd []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+		if len(cmd) < 4 || cmd[3] != "psql" {
+			return 0, nil
+		}
+		raw, err := io.ReadAll(streams.Stdin)
+		if err != nil {
+			return 0, err
+		}
+		sql := strings.TrimSpace(string(raw))
+		promoLog = append(promoLog, sql)
+		if strings.Contains(sql, "ALTER SYSTEM RESET synchronous_standby_names") {
+			promoSync = ""
+		}
+		switch {
+		case sql == "SELECT pg_is_in_recovery()":
+			_, err = io.WriteString(streams.Stdout, "t")
+		case sql == "SELECT pg_promote(true, 8)":
+			_, err = io.WriteString(streams.Stdout, "t")
+		case strings.Contains(sql, "SELECT pg_reload_conf()"):
+			_, err = io.WriteString(streams.Stdout, "t")
+		case sql == "SHOW synchronous_standby_names":
+			_, err = io.WriteString(streams.Stdout, promoSync)
+		case sql == "SHOW hba_file":
+			_, err = io.WriteString(streams.Stdout, "/var/lib/postgresql/data/pg_hba.conf")
+		case strings.Contains(sql, "current_setting('data_directory')"):
+			_, err = io.WriteString(streams.Stdout, "/var/lib/postgresql/data|-1")
+		case strings.Contains(sql, "FROM pg_settings WHERE name = 'max_slot_wal_keep_size'"):
+			_, err = io.WriteString(streams.Stdout, "256")
+		}
+		return 0, err
+	}
+	if err := standbyRT.promote(ctx, standbyScope, standbyP); err != nil {
+		t.Fatalf("promote: %v", err)
+	}
+	pResetIdx, pDropIdx := -1, -1
+	for i, s := range promoLog {
+		if strings.Contains(s, "ALTER SYSTEM RESET synchronous_standby_names") && pResetIdx < 0 {
+			pResetIdx = i
+		}
+		if strings.Contains(s, "DROP ROLE") && pDropIdx < 0 {
+			pDropIdx = i
+		}
+	}
+	if pResetIdx < 0 || pDropIdx < 0 || pResetIdx > pDropIdx {
+		t.Fatalf("expected promotePostgres to reset sync before DROP ROLE: resetIdx=%d dropIdx=%d log=%v", pResetIdx, pDropIdx, promoLog)
 	}
 }
