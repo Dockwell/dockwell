@@ -198,10 +198,13 @@ func (z *hetznerZoneID) UnmarshalJSON(b []byte) error {
 }
 
 type hetznerZoneWire struct {
-	ID   hetznerZoneID `json:"id"`
-	Name string        `json:"name"`
-	Mode string        `json:"mode"`
-	TTL  int           `json:"ttl"`
+	ID                       hetznerZoneID `json:"id"`
+	Name                     string        `json:"name"`
+	Mode                     string        `json:"mode"`
+	TTL                      int           `json:"ttl"`
+	AuthoritativeNameservers struct {
+		Assigned []string `json:"assigned"`
+	} `json:"authoritative_nameservers"`
 }
 
 type hetznerRRSetRecord struct {
@@ -404,11 +407,17 @@ func (h *Hetzner) Zones(ctx context.Context) ([]Zone, error) {
 			if name == "" {
 				continue
 			}
+			ns := NormalizeNameservers(z.AuthoritativeNameservers.Assigned)
+			readOnly := z.Mode != "" && !strings.EqualFold(z.Mode, "primary")
+			if len(ns) == 0 && !readOnly {
+				ns = NormalizeNameservers(HetznerDefaultNameservers)
+			}
 			out = append(out, Zone{
-				ID:         string(z.ID),
-				Name:       name,
-				ReadOnly:   z.Mode != "" && !strings.EqualFold(z.Mode, "primary"),
-				DefaultTTL: z.TTL,
+				ID:          string(z.ID),
+				Name:        name,
+				ReadOnly:    readOnly,
+				DefaultTTL:  z.TTL,
+				Nameservers: ns,
 			})
 		}
 		if got.Meta.Pagination.NextPage == nil || *got.Meta.Pagination.NextPage <= page {
