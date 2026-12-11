@@ -462,12 +462,18 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 	if len(out.Candidates) > 0 && cacheReplicaEngine(engine) && p.spec.GetApp().GetPostgresPrimaryAddress() == "" {
 		out.CacheAppendonly = h.cachePersistence(ctx, p, engine)
 	}
-	out.Replicas = h.replicaStatuses(ctx, rows)
-	out.Failover = h.buildFailoverStatus(ctx, p, engine, rows, out.Replicas, enabled)
+	var primaryFenced bool
+	out.Replicas, primaryFenced = h.replicaStatusesWithFence(ctx, rows)
+	out.Failover = h.buildFailoverStatus(ctx, p, engine, rows, out.Replicas, enabled, primaryFenced)
 	return connect.NewResponse(out), nil
 }
 
 func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.PostgresReplica) *v1.DatabaseReplica {
+	out, _ := h.replicaStatusWithFence(ctx, scope, p)
+	return out
+}
+
+func (h *Handler) replicaStatusWithFence(ctx context.Context, scope string, p *spec.PostgresReplica) (*v1.DatabaseReplica, bool) {
 	out := &v1.DatabaseReplica{ServerId: p.GetServer(), ServerName: h.replicaServerName(ctx, p.GetServer()), PrimaryServerId: p.GetPrimaryServer(), Port: p.GetPort(), State: "unknown", EnvironmentId: scope}
 	if p.GetPromoted() {
 		out.ServerId, out.ServerName, out.PrimaryServerId = p.GetPrimaryServer(), h.replicaServerName(ctx, p.GetPrimaryServer()), p.GetServer()
@@ -487,7 +493,7 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		default:
 			out.State = "promotion_unconfirmed"
 		}
-		return out
+		return out, false
 	}
 	var primary, status *agentv1.PostgresReplicaResult
 	var primaryErr error
@@ -519,9 +525,13 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 			asked = true
 		}
 	}
+	layer3Fenced := asked && primaryErr == nil && primaryReportedFenced(primary)
+	if layer3Fenced {
+		locallyFenced = true
+	}
 	// The same call RemoveDatabaseReplica asks before it removes anything (#1049's review, H1). A call that ran out
 	// of the listing's time says nothing of the primary, so it stays unknown rather than unhealthy (N6).
-	out.PrimaryUnanswered = asked && primaryErr != nil && !errors.Is(primaryErr, context.DeadlineExceeded)
+	out.PrimaryUnanswered = asked && !layer3Fenced && primaryErr != nil && !errors.Is(primaryErr, context.DeadlineExceeded)
 	if status != nil {
 		out.State, out.Host = status.GetState(), status.GetAddress()
 		out.ReceivedLsn, out.ReplayUnix = status.GetReceivedLsn(), status.GetReplayUnix()
@@ -529,31 +539,37 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 		out.CanPromote = status.GetInRecovery() && status.GetAddress() != "" &&
 			((!online || locallyFenced) && p.GetPrimaryVolume() != "" || replicaIsStreaming(p, status, primary))
 	}
-	if primary != nil {
+	if primary != nil && !layer3Fenced {
 		if !database.ReplicaSQL(p.GetEngine()) {
 			out.LagBytes, out.LagSeconds = primary.LagBytes, primary.LagSeconds
 		}
 		out.RetainedWalBytes, out.SafeWalBytes, out.WalStatus = primary.RetainedWalBytes, primary.SafeWalBytes, primary.GetWalStatus()
 		out.CurrentRetention = primary.CurrentRetention
 	}
-	return out
+	return out, layer3Fenced
 }
 
 func (h *Handler) replicaStatuses(ctx context.Context, rows []replicaStoreRow) []*v1.DatabaseReplica {
+	out, _ := h.replicaStatusesWithFence(ctx, rows)
+	return out
+}
+
+func (h *Handler) replicaStatusesWithFence(ctx context.Context, rows []replicaStoreRow) ([]*v1.DatabaseReplica, bool) {
 	out := make([]*v1.DatabaseReplica, len(rows))
+	fenced := make([]bool, len(rows))
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var calls errgroup.Group
 	calls.SetLimit(8)
 	for i, row := range rows {
 		calls.Go(func() error {
-			out[i] = h.replicaStatus(ctx, row.row.Scope, row.spec)
+			out[i], fenced[i] = h.replicaStatusWithFence(ctx, row.row.Scope, row.spec)
 			out[i].PlacementId = row.row.ID
 			return nil
 		})
 	}
 	_ = calls.Wait()
-	return out
+	return out, slices.Contains(fenced, true)
 }
 
 func (h *Handler) replicaServerName(ctx context.Context, serverID string) string {
@@ -622,9 +638,9 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		if !h.replicaOnline(row.spec.GetPrimaryServer()) {
 			return nil, replicaProblem("replica_primary_offline", "The primary is away, so Dockwell cannot clean up replication there. Reconnect the primary and review the plan again")
 		}
-		// A primary whose database doesn't answer may have left the replica the only good copy, and removing the
-		// replica deletes its volume, so it waits for a healthy primary (#1049's review, H1).
-		if _, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil {
+		// A primary whose database doesn't answer or is Layer-3 fenced may have left the replica the only good copy,
+		// and removing the replica deletes its volume, so it waits for a healthy primary (#1049's review, H1; ADR 0137 F2).
+		if primary, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, ""); err != nil || primaryReportedFenced(primary) {
 			return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
 				" isn't answering, so this replica may hold the only good copy, and removing it deletes its volume. Promote the replica, or bring the primary back and review the plan again")
 		}

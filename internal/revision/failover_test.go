@@ -12,7 +12,11 @@ import (
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/variable"
+	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/secrets/secretstest"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -349,4 +353,99 @@ func TestRemovePrimaryRefusesNeverArmedReplicas(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCheck4MoveRemovalLinkedApp verifies E5: after a move-mode removal keeps
+// the armed database unplaced, an app linked to it moves to srv_C and later
+// plans (edits of that app or unrelated apps) still propose and apply cleanly
+// on both SQLite and Postgres.
+func TestCheck4MoveRemovalLinkedApp(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, fl, db := setup(t, b, "srv_A", "srv_B", "srv_C")
+		e.kinds = e.kinds.With(pgreplica.Type{}, link.Type{}, variable.Type{}, variable.SecretType{})
+		e.sealer = secretstest.Keeper(db, e.kinds.With(scope.Types()...))
+		for _, s := range fl {
+			s.agent = asServer{Agent: s.agent, kinds: e.kinds}
+		}
+		e.SetMeshPeerPath(func(a, b string) bool { return true })
+		ctx := t.Context()
+		env := production(t, db)
+		ref := func(kind resource.Kind, name string) resource.Ref {
+			return resource.Ref{Kind: kind, Scope: env, Name: name}
+		}
+		image := "postgres:17.4@sha256:" + strings.Repeat("a", 64)
+		source := app(env, image, "srv_A")
+		svcSpec := proto.CloneOf(source.Spec.(*spec.Service))
+		svcSpec.DatabaseFailover = &spec.DatabaseFailover{
+			Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC, WaitSeconds: 45, MaxLagSeconds: 30,
+		}
+		source.Spec = svcSpec
+		source.SetsDatabaseFailover = true
+		dbName := source.Ref.Name
+		l := &spec.Link{
+			Label: "Database", Service: dbName, Engine: spec.LinkEngine_LINK_ENGINE_POSTGRESQL,
+			Accepts:     []*spec.LinkAccept{{Engine: spec.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+			PrivateName: dbName + ".production.dockwell.internal",
+			Sets:        []*spec.LinkSet{{Name: "DB_HOST", Part: spec.LinkPart_LINK_PART_HOST}},
+		}
+		blog := Edit{Ref: ref(service.Kind, "blog"), Spec: &spec.Service{
+			Runs:      &spec.Service_App{App: &spec.Container{Image: "nginx:1.27"}},
+			Variables: map[string]string{"DB_HOST": "DB_HOST"},
+		}, Servers: []string{"srv_A"}}
+		p1 := propose(t, e, "Primary and blog", source, blog,
+			Edit{Ref: ref(variable.VariableKind, "DB_HOST"), Spec: &spec.Variable{Value: l.GetPrivateName()}},
+			Edit{Ref: ref(link.Kind, "db"), Spec: l},
+		)
+		apply(t, e, p1)
+		var dbID string
+		for _, r := range p1.Resources {
+			if r.Ref == source.Ref {
+				dbID = r.ID
+			}
+		}
+		e.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
+			return "ok", nil
+		}, nil)
+		apply(t, e, propose(t, e, "Standby", Edit{Ref: ref(pgreplica.Kind, "standby"), Spec: &spec.PostgresReplica{
+			Service: dbName, DatabaseId: dbID, PrimaryServer: "srv_A", Server: "srv_B",
+			Image: image, Major: 17, Port: 5432, FirstUser: "postgres",
+			PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2",
+			Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+			AutomaticFailover: true, FailoverGeneration: 2, FailoverLeaseKey: make([]byte, 32),
+		}, Servers: []string{"srv_B"}}))
+
+		rem, err := e.RemoveServer(ctx, RemoveServer{Server: "srv_A", Apps: AppsMove, MoveTo: "srv_C"}, By{Actor: "usr_test"})
+		if err != nil {
+			t.Fatalf("RemoveServer(move): %v", err)
+		}
+		apply(t, e, rem)
+
+		var base int
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			row, err := tx.GetResource(ctx, string(service.Kind), env, "blog")
+			if err != nil {
+				return err
+			}
+			base = row.Revision
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		next := &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx:1.28"}}, Variables: map[string]string{"DB_HOST": "DB_HOST"}}
+		p, err := e.Propose(ctx, Proposal{Summary: "Update blog", Actor: "usr_test", Edits: []Edit{{Ref: ref(service.Kind, "blog"), Spec: next, Base: base}}})
+		if err != nil {
+			t.Fatalf("later edit of linked app failed after move removal: %v", err)
+		}
+		if err := e.Apply(ctx, p.Change); err != nil {
+			t.Fatalf("applying later edit of linked app failed: %v", err)
+		}
+		other := Edit{Ref: ref(service.Kind, "other"), Spec: &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx:1.28"}}}, Servers: []string{"srv_C"}}
+		p, err = e.Propose(ctx, Proposal{Summary: "Add other", Actor: "usr_test", Edits: []Edit{other}})
+		if err != nil {
+			t.Fatalf("unrelated plan failed after move removal: %v", err)
+		}
+		if err := e.Apply(ctx, p.Change); err != nil {
+			t.Fatalf("applying unrelated plan failed: %v", err)
+		}
+	})
 }

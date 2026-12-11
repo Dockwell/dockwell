@@ -1109,7 +1109,7 @@ check_armed_database_failover() {
 				rc-service dockwell stop >/dev/null 2>&1 || true
 			fi
 		fi
-		say "Stopping failover-armed primary database(s) ($dbs) and releasing their local write leases before $action. Their data volumes stay intact. If the control server can reach a replica, it promotes the replica within a minute or two; otherwise promote the replica or turn failover off when the control server is back."
+		say "Stopping failover-armed primary database(s) ($dbs) and releasing their local write leases before $action. Their data volumes stay intact. If the control server can reach a replica, it promotes the replica within a minute or two; otherwise promote the replica when the control server is back."
 		"$BIN" agent disarm-failover --stop-primary --data-dir "$DATA" ||
 			fail "Dockwell could not release the local failover leases for $dbs. Fix the error above or turn off automatic failover from the control server before $action."
 		disarmed_failover_dbs=$dbs

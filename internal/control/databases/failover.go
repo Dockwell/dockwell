@@ -763,6 +763,9 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	probe := proto.CloneOf(standbyRow.spec)
 	probe.ReplicaAddress = standbyState.GetAddress()
 	primaryState, err := h.replicaCall(ctx, primaryID, p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
+	if err == nil && primaryReportedFenced(primaryState) {
+		return nil, replicaProblem("failover_primary_locally_fenced", fmt.Sprintf("%s is stopped and fenced. Promote %s to restore the database before turning on automatic failover", primaryName, standbyName))
+	}
 	if err != nil || !replicaIsStreaming(probe, standbyState, primaryState) {
 		return nil, replicaProblem("failover_not_streaming", "The standby is not streaming from the primary. Restore replication on the private network before turning on automatic failover")
 	}
@@ -1151,6 +1154,18 @@ func (h *Handler) primaryServerRevoked(ctx context.Context, serverID string) boo
 	return revoked
 }
 
+func primaryReportedFenced(res *agentv1.PostgresReplicaResult) bool {
+	return res != nil && res.GetState() == database.PrimaryFencedState
+}
+
+func (h *Handler) primaryLayer3Fenced(ctx context.Context, scope string, p *spec.PostgresReplica) bool {
+	if p == nil || p.GetPrimaryServer() == "" {
+		return false
+	}
+	res, err := h.replicaCall(ctx, p.GetPrimaryServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, p, "")
+	return err == nil && primaryReportedFenced(res)
+}
+
 func (h *Handler) clearCachedAgentLocallyFenced(dbID, serverID string) {
 	if h.failover == nil || dbID == "" || serverID == "" {
 		return
@@ -1273,7 +1288,7 @@ func (h *Handler) waitFailoverBarrier(ctx context.Context, d time.Duration) erro
 }
 
 // buildFailoverStatus computes DatabaseFailoverStatus for ListDatabaseReplicas.
-func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spec.ReplicaEngine, rows []replicaStoreRow, replicas []*v1.DatabaseReplica, meshEnabled bool) *v1.DatabaseFailoverStatus {
+func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spec.ReplicaEngine, rows []replicaStoreRow, replicas []*v1.DatabaseReplica, meshEnabled, primaryFenced bool) *v1.DatabaseFailoverStatus {
 	policy := p.spec.GetDatabaseFailover()
 	out := &v1.DatabaseFailoverStatus{
 		Enabled:       policy.GetEnabled(),
@@ -1382,6 +1397,13 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			out.Reason = "The primary's server was removed. Promote the replica to restore the database."
 			return out
 		}
+		if primaryFenced {
+			out.ReasonCode = "failover_primary_locally_fenced"
+			out.BlockingServerId = out.PrimaryServerId
+			out.BlockingServerName = out.PrimaryServerName
+			out.Reason = out.PrimaryServerName + " is stopped and fenced. Promote the replica to restore the database."
+			return out
+		}
 		if !meshEnabled {
 			out.ReasonCode = "mesh_off"
 			out.Reason = "Turn on the private network on Servers before enabling automatic failover."
@@ -1476,6 +1498,15 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		out.State = "degraded"
 		out.ReasonCode = "failover_needs_standby"
 		out.Reason = "No active standby is attached to this database."
+		return out
+	}
+
+	if primaryFenced {
+		out.State = "paused"
+		out.ReasonCode = "failover_primary_locally_fenced"
+		out.BlockingServerId = out.PrimaryServerId
+		out.BlockingServerName = out.PrimaryServerName
+		out.Reason = out.PrimaryServerName + " was stopped and locally disarmed. Promote the replica to restore writes."
 		return out
 	}
 

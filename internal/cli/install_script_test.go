@@ -821,41 +821,57 @@ func TestUninstallRefusesArmedDatabaseFailoverPrimaries(t *testing.T) {
 		}
 	}
 
-	// E9: downgrade --disarm-failover ends by saying the stopped database stays stopped.
-	downgradeData := layout(t, "agent/db-leases/armed-primaries")
-	if err := os.WriteFile(filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dgBinDir := t.TempDir()
-	dgBin := filepath.Join(dgBinDir, "dockwell")
-	if err := os.WriteFile(dgBin, []byte("#!/bin/sh\nif [ \"$1\" = agent ] && [ \"$2\" = disarm-failover ]; then rm -f \""+filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries")+"\"; fi\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dgCmd := exec.CommandContext(t.Context(), "sh", "-c", `
-		. "$1"
-		BIN=$2; DATA=$3; UNIT=$4/unit; INITD=$4/initd; MEMORY_LIMIT=512MiB
-		os_name=Linux; arch=amd64; family=debian; build=agent; installed_build=agent
-		installed_version=0.9.0; version=0.8.0; downgrade=1; disarm_failover=1; booted=; init=systemd; ticket=; latest=; releases=https://example.com
-		check_listen() { :; }
-		read_installed() { :; }
-		pick_build() { :; }
-		resolve() { :; }
-		verify() { cp "$BIN" "$tmp/dockwell"; }
-		join() { :; }
-		receive() { :; }
-		write_service() { :; }
-		start() { started=; }
-		has_control_plane() { return 1; }
-		install_dockwell
-	`, "sh", steps, dgBin, downgradeData, dgBinDir)
-	dgOut, dgErr := dgCmd.CombinedOutput()
-	if dgErr != nil {
-		t.Fatalf("downgrade --disarm-failover failed: err=%v out:\n%s", dgErr, dgOut)
-	}
-	gotDowngrade := string(dgOut)
-	for _, want := range []string{"orders-db stays stopped on this server", "promotes the replica within a minute or two"} {
-		if !strings.Contains(gotDowngrade, want) {
-			t.Fatalf("E9: downgrade --disarm-failover output missing %q:\n%s", want, gotDowngrade)
-		}
+	// E9: downgrade --disarm-failover ends by saying the stopped database stays
+	// stopped on BOTH exit paths of install_dockwell (container/not started AND
+	// normal booted/started service; F4).
+	for _, tc := range []struct {
+		name        string
+		startStub   string
+		wantRunning string
+	}{
+		{"not started path", `start() { started=; }`, "isn't running here"},
+		{"started service path", `start() { started=1; }`, "is running on this server"},
+	} {
+		t.Run("downgrade_"+tc.name, func(t *testing.T) {
+			downgradeData := layout(t, "agent/db-leases/armed-primaries")
+			if err := os.WriteFile(filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries"), []byte("orders-db\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dgBinDir := t.TempDir()
+			dgBin := filepath.Join(dgBinDir, "dockwell")
+			if err := os.WriteFile(dgBin, []byte("#!/bin/sh\nif [ \"$1\" = agent ] && [ \"$2\" = disarm-failover ]; then rm -f \""+filepath.Join(downgradeData, "agent", "db-leases", "armed-primaries")+"\"; fi\nexit 0\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			dgCmd := exec.CommandContext(t.Context(), "sh", "-c", `
+				. "$1"
+				BIN=$2; DATA=$3; UNIT=$4/unit; INITD=$4/initd; MEMORY_LIMIT=512MiB
+				os_name=Linux; arch=amd64; family=debian; build=agent; installed_build=agent
+				installed_version=0.9.0; version=0.8.0; downgrade=1; disarm_failover=1; booted=; init=systemd; ticket=; latest=; releases=https://example.com; current_role="agent https://panel.example.com"
+				check_listen() { :; }
+				read_installed() { :; }
+				pick_build() { :; }
+				resolve() { :; }
+				verify() { cp "$BIN" "$tmp/dockwell"; }
+				join() { :; }
+				receive() { :; }
+				write_service() { :; }
+				`+tc.startStub+`
+				has_control_plane() { return 1; }
+				install_dockwell
+			`, "sh", steps, dgBin, downgradeData, dgBinDir)
+			dgOut, dgErr := dgCmd.CombinedOutput()
+			if dgErr != nil {
+				t.Fatalf("downgrade --disarm-failover (%s) failed: err=%v out:\n%s", tc.name, dgErr, dgOut)
+			}
+			gotDowngrade := string(dgOut)
+			if strings.Contains(gotDowngrade, "or turn failover off") {
+				t.Fatalf("F2: install.sh still suggested turning failover off:\n%s", gotDowngrade)
+			}
+			for _, want := range []string{tc.wantRunning, "orders-db stays stopped on this server", "promotes the replica within a minute or two"} {
+				if !strings.Contains(gotDowngrade, want) {
+					t.Fatalf("E9 (%s): downgrade --disarm-failover output missing %q:\n%s", tc.name, want, gotDowngrade)
+				}
+			}
+		})
 	}
 }

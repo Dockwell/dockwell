@@ -19189,6 +19189,9 @@ msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
 
+msgid "The primary is stopped and fenced. Promote the replica to restore the database."
+msgstr "主库已停止并被隔离。请提升副本以恢复数据库。"
+
 msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
 msgstr "主库已在本地停止并解除租约，自动故障转移已暂停。"
 
@@ -19225,6 +19228,9 @@ msgstr "{0} 至 {standbyName}"
 
 msgid "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
 msgstr "{blockingName} 已超出此备份时的状态，因此自动故障转移已暂停。"
+
+msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
+msgstr "{blockingName} 已停止并被隔离。请提升副本以恢复数据库。"
 
 msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
 msgstr "{blockingName} 已在本地停止并解除租约，自动故障转移已暂停。"

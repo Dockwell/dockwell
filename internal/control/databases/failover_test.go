@@ -1187,61 +1187,99 @@ func TestRemovePrimaryServerThenPromoteAndRemoveReplica(t *testing.T) {
 // TestCheck3StaleLocallyFencedSkipsDrain verifies E3: a running healthy primary
 // whose agent still reports a stale LocallyFenced flag from an older generation
 // (after rebuild without re-arming and failback) must NOT be treated as away;
-// a planned switchover must drain normally with PrimaryAway=false.
+// TestCheck3StaleLocallyFencedSkipsDrain verifies E3 (and F4): both guards
+// preventing a stale LocallyFenced flag from skipping a planned switchover's
+// drain are pinned independently:
+//  1. AutomaticFailover gate: when failover is off, even a same-generation
+//     LocallyFenced flag on a healthy primary drains normally.
+//  2. Generation gate: when failover is armed at generation 3, an older
+//     LocallyFenced flag from generation 2 on a healthy primary drains normally.
 func TestCheck3StaleLocallyFencedSkipsDrain(t *testing.T) {
-	ctx := t.Context()
-	f := setupFailoverFixture(t, false)
-	rep := fixtureReplica()
-	rep.FailoverGeneration = 3
-	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
-	f.AdoptAgentHello(ctx, "srv_primary", []*agentv1.DatabaseFailoverAgentState{{
-		DatabaseId: "svc_database", HighestGeneration: 2, LocallyFenced: true, LeaseArmed: false,
-	}})
-
-	var primaryCalls []string
-	inner := f.ask
-	f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
-		if server == "srv_primary" {
-			primaryCalls = append(primaryCalls, call.GetOperation().String())
-			switch call.GetOperation() {
-			case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
-				return &agentv1.PostgresReplicaResult{State: "streaming", Address: "10.112.1.2", LagBytes: proto.Int64(0)}, nil
-			case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
-				return &agentv1.PostgresReplicaResult{
-					Address:       "10.112.0.2",
-					Port:          5432,
-					Major:         rep.GetMajor(),
-					Image:         rep.GetImage(),
-					PrimaryVolume: rep.GetPrimaryVolume(),
-					Container:     "primary-container",
-				}, nil
-			default:
+	for _, tc := range []struct {
+		name              string
+		automaticFailover bool
+		replicaGen        uint64
+		agentGen          uint64
+	}{
+		{
+			name:              "AutomaticFailover gate ignores same-gen flag when failover is off",
+			automaticFailover: false,
+			replicaGen:        2,
+			agentGen:          2,
+		},
+		{
+			name:              "generation gate ignores older-gen flag while failover is armed",
+			automaticFailover: true,
+			replicaGen:        3,
+			agentGen:          2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := setupFailoverFixture(t, false)
+			svc := fixturePrimary()
+			svc.DatabaseFailover = &spec.DatabaseFailover{
+				Enabled: tc.automaticFailover, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+				WaitSeconds: 45, MaxLagSeconds: 30,
 			}
-		}
-		return inner(server, call)
-	}
-	if _, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{
-		Id: "svc_database", Server: "srv_standby",
-	})); err != nil {
-		t.Fatalf("PromoteDatabaseReplica failed: %v", err)
-	}
-	var away bool
-	for _, ed := range f.plans.Edits {
-		if r, ok := ed.Spec.(*spec.PostgresReplica); ok {
-			away = r.GetPrimaryAway()
-		}
-	}
-	if away {
-		t.Fatal("a running primary with a stale LocallyFenced flag was planned as away (drain skipped)")
-	}
-	if !slices.Contains(primaryCalls, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS.String()) ||
-		!slices.Contains(primaryCalls, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY.String()) {
-		t.Fatalf("expected planned switchover to inspect running primary, calls=%v", primaryCalls)
-	}
-	for _, n := range f.plans.Notes {
-		if strings.Contains(n.Message, "locally disarmed") {
-			t.Fatalf("planned switchover wrongly claimed primary was locally disarmed: %+v", n)
-		}
+			f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+			rep := fixtureReplica()
+			rep.AutomaticFailover = tc.automaticFailover
+			rep.FailoverGeneration = tc.replicaGen
+			if tc.automaticFailover {
+				rep.FailoverLeaseKey = make([]byte, 32)
+			}
+			f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+			f.AdoptAgentHello(ctx, "srv_primary", []*agentv1.DatabaseFailoverAgentState{{
+				DatabaseId: "svc_database", HighestGeneration: tc.agentGen, LocallyFenced: true, LeaseArmed: false,
+			}})
+
+			var primaryCalls []string
+			inner := f.ask
+			f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+				if server == "srv_primary" {
+					primaryCalls = append(primaryCalls, call.GetOperation().String())
+					switch call.GetOperation() {
+					case agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS:
+						return &agentv1.PostgresReplicaResult{State: "streaming", Address: "10.112.1.2", LagBytes: proto.Int64(0)}, nil
+					case agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY:
+						return &agentv1.PostgresReplicaResult{
+							Address:       "10.112.0.2",
+							Port:          5432,
+							Major:         rep.GetMajor(),
+							Image:         rep.GetImage(),
+							PrimaryVolume: rep.GetPrimaryVolume(),
+							Container:     "primary-container",
+						}, nil
+					default:
+					}
+				}
+				return inner(server, call)
+			}
+			if _, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{
+				Id: "svc_database", Server: "srv_standby",
+			})); err != nil {
+				t.Fatalf("PromoteDatabaseReplica failed: %v", err)
+			}
+			var away bool
+			for _, ed := range f.plans.Edits {
+				if r, ok := ed.Spec.(*spec.PostgresReplica); ok {
+					away = r.GetPrimaryAway()
+				}
+			}
+			if away {
+				t.Fatal("a running primary with a stale LocallyFenced flag was planned as away (drain skipped)")
+			}
+			if !slices.Contains(primaryCalls, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS.String()) ||
+				!slices.Contains(primaryCalls, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY.String()) {
+				t.Fatalf("expected planned switchover to inspect running primary, calls=%v", primaryCalls)
+			}
+			for _, n := range f.plans.Notes {
+				if strings.Contains(n.Message, "locally disarmed") {
+					t.Fatalf("planned switchover wrongly claimed primary was locally disarmed: %+v", n)
+				}
+			}
+		})
 	}
 }
 
@@ -1334,5 +1372,107 @@ func TestPromoteReplicaAfterPrimaryLocalDisarm(t *testing.T) {
 		Id: "svc_database", Server: "srv_standby",
 	})); err != nil {
 		t.Fatalf("PromoteDatabaseReplica failed after primary local disarm: %v", err)
+	}
+}
+
+// TestCheck4TurnOffAfterLocalDisarmKeepsAWayForward verifies F2: after
+// `dockwell agent disarm-failover --stop-primary` fences the old primary via
+// Layer 3, turning automatic failover off leaves the primary stopped and
+// fenced; because OPERATION_PRIMARY_STATUS reports PrimaryFencedState, the
+// panel keeps CanPromote=true, PromoteDatabaseReplica plans with
+// PrimaryAway=true, checkPromotion passes for apply, and RemoveDatabaseReplica
+// refuses so the last usable copy is not deleted.
+func TestCheck4TurnOffAfterLocalDisarmKeepsAWayForward(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		locallyFenced bool
+	}{
+		{"agent cleared the flag on disarm", false},
+		{"agent still reports the flag", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := setupFailoverFixture(t, false)
+			svc := fixturePrimary()
+			svc.DatabaseFailover = &spec.DatabaseFailover{
+				Enabled: false, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC,
+				WaitSeconds: 45, MaxLagSeconds: 30,
+			}
+			f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+			rep := fixtureReplica()
+			rep.AutomaticFailover = false
+			rep.FailoverGeneration = 2
+			f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+			f.AdoptAgentHello(ctx, "srv_primary", []*agentv1.DatabaseFailoverAgentState{{
+				DatabaseId: "svc_database", HighestGeneration: 2, LocallyFenced: tc.locallyFenced, LeaseArmed: false,
+			}})
+			f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+				if server == "srv_primary" && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+					return &agentv1.PostgresReplicaResult{State: database.PrimaryFencedState}, nil
+				}
+				if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_STATUS {
+					return &agentv1.PostgresReplicaResult{
+						State: "catching_up", InRecovery: true, Address: "10.112.1.2",
+						ReceivedLsn: "0/5000000", ReplayUnix: f.now().Add(-5 * time.Second).Unix(),
+					}, nil
+				}
+				return &agentv1.PostgresReplicaResult{}, nil
+			}
+			listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fo := listed.Msg.GetFailover()
+			if fo.GetReasonCode() != "failover_primary_locally_fenced" {
+				t.Fatalf("F2: expected failover_primary_locally_fenced status after turn-off, got state=%q code=%q reason=%q", fo.GetState(), fo.GetReasonCode(), fo.GetReason())
+			}
+			if rs := listed.Msg.GetReplicas(); len(rs) != 1 || !rs[0].GetCanPromote() {
+				t.Fatalf("F2: expected CanPromote=true after turning failover off on a Layer-3 fenced primary, got %+v", rs)
+			}
+			if _, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{
+				Id: "svc_database", Server: "srv_standby",
+			})); err != nil {
+				t.Fatalf("F2: Promote replica refused after turning failover off on a locally disarmed primary: %v", err)
+			}
+			var promoted *spec.PostgresReplica
+			for _, ed := range f.plans.Edits {
+				if r, ok := ed.Spec.(*spec.PostgresReplica); ok {
+					promoted = r
+				}
+			}
+			if promoted == nil || !promoted.GetPrimaryAway() {
+				t.Fatalf("F2: expected promotion plan with PrimaryAway=true, got %+v", promoted)
+			}
+			if err := f.checkPromotion(ctx, replicaEnv, promoted); err != nil {
+				t.Fatalf("F2: checkPromotion failed at apply time for Layer-3 fenced primary: %v", err)
+			}
+			if _, err := f.RemoveDatabaseReplica(ctx, connect.NewRequest(&v1.RemoveDatabaseReplicaRequest{
+				Id: "svc_database", Server: "srv_standby",
+			})); err == nil {
+				t.Fatal("F2: RemoveDatabaseReplica must refuse when the primary is Layer-3 fenced so the last usable copy is not deleted")
+			}
+			if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
+				Id: "svc_database", Enabled: true, WaitSeconds: 45, MaxLagSeconds: 30,
+			})); reasonCodeOf(err) != "failover_primary_locally_fenced" {
+				t.Fatalf("F2: turning failover back on while Layer-3 fenced = %v (code=%q), want failover_primary_locally_fenced", err, reasonCodeOf(err))
+			}
+		})
+	}
+}
+
+// TestCheck4OrdinaryReplicaRemovalHasNoLastCopyNote verifies F4 / E4: removing
+// the sole replica of a database whose primary is healthy must NOT raise the
+// database_replica_remove_last_copy note or trigger a passkey requirement.
+func TestCheck4OrdinaryReplicaRemovalHasNoLastCopyNote(t *testing.T) {
+	ctx := t.Context()
+	f := setupFailoverFixture(t, false)
+	if _, err := f.RemoveDatabaseReplica(ctx, connect.NewRequest(&v1.RemoveDatabaseReplicaRequest{
+		Id: "svc_database", Server: "srv_standby",
+	})); err != nil {
+		t.Fatalf("RemoveDatabaseReplica on healthy primary failed: %v", err)
+	}
+	plan := &revision.Plan{Notes: f.plans.Notes}
+	if plan.HasLastCopyReplicaRemoval() {
+		t.Fatalf("F4/E4: ordinary replica removal on a healthy primary must not raise database_replica_remove_last_copy, notes=%+v", f.plans.Notes)
 	}
 }

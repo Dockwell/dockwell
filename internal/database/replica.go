@@ -566,13 +566,63 @@ func (r *ReplicaRuntime) replicaAddress(ctx context.Context, bridge string) (str
 	return "", errors.New("the private bridge has no address for the standby. Free an address or choose another server")
 }
 
+// PrimaryFencedState is returned in PostgresReplicaResult.State by
+// OPERATION_PRIMARY_STATUS when the primary container or volume on this server
+// carries a Layer 3 fence marker and is not running (ADR 0137 F2).
+const PrimaryFencedState = "primary_fenced"
+
+// primaryLayer3Fenced reports whether the stopped or absent primary container
+// or its volume for p carries a Layer 3 fence marker on this agent. A running
+// container (for example a fresh container on a fresh volume reusing the same
+// service name) always returns false (ADR 0137 E2, E3, F2).
+func (r *ReplicaRuntime) primaryLayer3Fenced(ctx context.Context, scope string, p *spec.PostgresReplica) bool {
+	if r.FenceDir == "" {
+		return false
+	}
+	var cid string
+	var vols []string
+	if r.Client != nil {
+		if c, err := r.Client.ServiceContainer(ctx, docker.Project(scope), p.GetService()); err == nil && c != nil {
+			if c.State.Running {
+				return false
+			}
+			cid = c.ID
+			for _, m := range c.Mounts {
+				if m.Type == "volume" && m.RW && m.Name != "" {
+					vols = append(vols, m.Name)
+				}
+			}
+		} else {
+			cid = p.GetPrimaryContainer()
+			if p.GetPrimaryVolume() != "" {
+				vols = append(vols, p.GetPrimaryVolume())
+			}
+		}
+	} else {
+		cid = p.GetPrimaryContainer()
+		if p.GetPrimaryVolume() != "" {
+			vols = append(vols, p.GetPrimaryVolume())
+		}
+	}
+	if cid == "" && len(vols) == 0 {
+		return false
+	}
+	r.fences.Lock()
+	err := r.checkFenced(cid, vols)
+	r.fences.Unlock()
+	return errors.Is(err, errPrimaryFenced)
+}
+
 func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, p *spec.PostgresReplica) (*agentv1.PostgresReplicaResult, error) {
-	if !pgreplica.ValidSlot(p.GetSlot()) {
+	if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !pgreplica.ValidSlot(p.GetSlot()) {
 		return nil, errors.New("the PostgreSQL replication slot name is invalid")
 	}
 	slot := p.GetSlot()
 	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
 	if err != nil {
+		if r.primaryLayer3Fenced(ctx, scope, p) {
+			return &agentv1.PostgresReplicaResult{State: PrimaryFencedState}, nil
+		}
 		return nil, err
 	}
 	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {

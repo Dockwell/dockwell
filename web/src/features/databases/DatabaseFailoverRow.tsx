@@ -174,6 +174,10 @@ export function DatabaseFailoverRow({
     switch (failover.reasonCode) {
       case "failover_primary_removed":
         return t`The primary's server was removed.`;
+      case "failover_primary_locally_fenced":
+        return blockingName
+          ? t`${blockingName} is stopped and fenced. Promote the replica to restore the database.`
+          : t`The primary is stopped and fenced. Promote the replica to restore the database.`;
       case "failover_needs_three_servers":
         return t`Needs 3 servers: control server, primary and standby on separate servers.`;
       case "failover_needs_standby":

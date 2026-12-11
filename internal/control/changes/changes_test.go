@@ -344,4 +344,35 @@ func TestLastCopyReplicaRemovalRequiresPasskey(t *testing.T) {
 	if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != authapi.ReasonNeedsStepUp {
 		t.Fatalf("ApplyChange without passkey proof = %v, want %s", err, authapi.ReasonNeedsStepUp)
 	}
+
+	// F4 / E4: an ordinary replica removal plan (healthy primary, no
+	// database_replica_remove_last_copy note) must NOT require a passkey or session.
+	ordinaryPlan, err := e.Propose(ctx, revision.Proposal{
+		Summary: "Remove the PostgreSQL replica on db-2",
+		Actor:   "user:usr_admin",
+		Edits: []revision.Edit{{
+			Ref: resource.Ref{Kind: service.Kind, Scope: envID, Name: "db-ordinary"},
+			Spec: &resourcev1.Service{
+				Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}},
+			},
+			Servers: []string{"srv_1"},
+		}},
+		Notes: []revision.Note{{
+			Reason:  "database_replica_remove",
+			Ref:     resource.Ref{Kind: service.Kind, Scope: envID, Name: "db-ordinary"},
+			Message: "Drop the WAL slot and replication login from the primary first. Stop the replica and delete its volume when its agent is available",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Propose ordinary replica removal plan: %v", err)
+	}
+	if ordinaryPlan.HasLastCopyReplicaRemoval() {
+		t.Fatal("ordinary replica removal must not set HasLastCopyReplicaRemoval")
+	}
+	if _, err := h.ApplyChange(tokenCtx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+		Id:          ordinaryPlan.Change,
+		Fingerprint: ordinaryPlan.Fingerprint,
+	})); err != nil {
+		t.Fatalf("F4/E4: ordinary replica removal must not require a passkey or session, got %v", err)
+	}
 }

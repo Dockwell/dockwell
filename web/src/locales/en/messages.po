@@ -19194,6 +19194,9 @@ msgstr "Standby {standbyName} is unreachable, so automatic failover cannot run u
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 
+msgid "The primary is stopped and fenced. Promote the replica to restore the database."
+msgstr "The primary is stopped and fenced. Promote the replica to restore the database."
+
 msgid "The primary was stopped and locally disarmed, so automatic failover is paused."
 msgstr "The primary was stopped and locally disarmed, so automatic failover is paused."
 
@@ -19230,6 +19233,9 @@ msgstr "{0} to {standbyName}"
 
 msgid "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
 msgstr "{blockingName} already moved ahead of this backup, so automatic failover is suspended."
+
+msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
+msgstr "{blockingName} is stopped and fenced. Promote the replica to restore the database."
 
 msgid "{blockingName} was stopped and locally disarmed, so automatic failover is paused."
 msgstr "{blockingName} was stopped and locally disarmed, so automatic failover is paused."

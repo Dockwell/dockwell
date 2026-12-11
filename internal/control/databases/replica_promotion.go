@@ -64,7 +64,16 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 		probe := proto.CloneOf(r.spec)
 		probe.ReplicaAddress = state.GetAddress()
 		primary, err = h.replicaCall(ctx, oldID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, probe, "")
-		if err != nil || !replicaIsStreaming(probe, state, primary) {
+		if err == nil && primaryReportedFenced(primary) {
+			// F2: the old primary's container or volume carries a Layer 3 fence
+			// marker on its server, so it can never start again; take the away
+			// path regardless of whether automatic failover is still armed.
+			locallyFenced = true
+			primaryUnavailable = true
+			if r.spec.GetPrimaryVolume() == "" {
+				return nil, replicaProblem("replica_primary_offline", "The old primary is away and its data volume was not recorded. Reconnect it before promoting")
+			}
+		} else if err != nil || !replicaIsStreaming(probe, state, primary) {
 			return nil, replicaProblem("replica_not_streaming", "The standby is disconnected from the primary, so its writes cannot drain safely. Restore streaming on the private network before promoting")
 		}
 	} else if r.spec.GetPrimaryVolume() == "" {
@@ -389,9 +398,19 @@ func (h *Handler) peerPath(ctx context.Context) func(from, to string) bool {
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {
-	locallyFenced := p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration()-1)
-	primaryAvailable := !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer()) && !locallyFenced
-	if p.GetPrimaryAway() == primaryAvailable {
+	primaryAvailable := func() bool {
+		if h.primaryServerRevoked(ctx, p.GetPrimaryServer()) || !h.replicaOnline(p.GetPrimaryServer()) {
+			return false
+		}
+		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration()-1) {
+			return false
+		}
+		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLayer3Fenced(ctx, scope, p) {
+			return false
+		}
+		return true
+	}
+	if p.GetPrimaryAway() == primaryAvailable() {
 		return fault.New(revision.ErrPlanChanged, "the old primary's connection changed. Review a new plan so Dockwell can account for its writes")
 	}
 	read, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, p, "")
@@ -406,9 +425,7 @@ func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.Post
 	} else if !p.GetStaleConfirm() && h.staleStandby(read) {
 		return fault.New(revision.ErrPlanChanged, "the standby's last replay is now more than five minutes old or unknown. Review a new plan to confirm the risk")
 	}
-	locallyFenced = p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration()-1)
-	primaryAvailable = !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer()) && !locallyFenced
-	if p.GetPrimaryAway() == primaryAvailable {
+	if p.GetPrimaryAway() == primaryAvailable() {
 		return fault.New(revision.ErrPlanChanged, "the old primary reconnected or went away during the checks. Review a new plan before promoting")
 	}
 	return nil

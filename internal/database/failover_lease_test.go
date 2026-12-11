@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1957,5 +1958,316 @@ func TestCheck3HotPathsUseMemoryOnlyMarkers(t *testing.T) {
 	}
 	if mgr.HasArmedPrimary() {
 		t.Fatal("expected HasArmedPrimary=false")
+	}
+}
+
+// TestCheck4MarkerBeforeStopKeepsKernelGuard verifies F1: if `dockwell agent
+// disarm-failover --stop-primary` writes its local-disarm marker and then fails
+// or is interrupted before stopping the container, the running agent's marker
+// watcher and post-grant renewal flush must NEVER call Kernel.Unguard on the
+// still-running primary (only the CLI unguards after confirming the container
+// stopped; an in-flight renewal race fails closed via DropActive).
+func TestCheck4MarkerBeforeStopKeepsKernelGuard(t *testing.T) {
+	t.Run("watcher keeps kernel guard when CLI dies after writing marker", func(t *testing.T) {
+		ctx := t.Context()
+		env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		dir := t.TempDir()
+		var clockMu sync.Mutex
+		nowVal := 100 * time.Second
+		clockFn := func() time.Duration {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return nowVal
+		}
+		advance := func(d time.Duration) {
+			clockMu.Lock()
+			nowVal += d
+			clockMu.Unlock()
+		}
+		agentKernel := newFakeLeaseKernel()
+		cliKernel := newFakeLeaseKernel()
+		agentMgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentMgr.Clock = clockFn
+		agentMgr.Kernel = agentKernel
+		agentMgr.RenewInterval = time.Second
+		rt.Leases = agentMgr
+		detach := agentMgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+			lr := req.GetDatabaseLeaseRenew()
+			if lr == nil {
+				return nil
+			}
+			go agentMgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+				DatabaseId: lr.GetDatabaseId(), Generation: lr.GetGeneration(), Nonce: lr.GetNonce(),
+				Granted: true, CurrentGeneration: lr.GetGeneration(),
+			})
+			return nil
+		})
+		defer detach()
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+			PrimaryVolume: vol, Port: 5432,
+		}
+		if _, err := agentMgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 2, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !agentKernel.isGuarded("10.112.1.10", 5432) {
+			t.Fatal("setup: kernel guard not installed")
+		}
+
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		watchDone := make(chan struct{})
+		agentMgr.MarkerPollInterval = 10 * time.Millisecond
+		go func() {
+			defer close(watchDone)
+			agentMgr.runLocalDisarmWatcher(watchCtx)
+		}()
+		t.Cleanup(func() { stopWatch(); <-watchDone })
+
+		// Separate CLI process (its own manager and kernel) writes the marker
+		// and exits before stopping the container.
+		cliMgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliMgr.Kernel = cliKernel
+		if err := cliMgr.writeLocalDisarmMarker("svc_orders", 2, true); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for agentMgr.HasArmedPrimary() {
+			if time.Now().After(deadline) {
+				t.Fatal("watcher did not pick up the marker")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+
+		for range 20 {
+			advance(2 * time.Second)
+			agentMgr.stepPrimaries(ctx)
+		}
+		c, err := client.InspectContainer(ctx, cid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.State.Running {
+			t.Fatal("expected primary container still running when CLI died before stopping it")
+		}
+		if !agentKernel.isGuarded("10.112.1.10", 5432) || agentKernel.unguardCnt != 0 || cliKernel.unguardCnt != 0 {
+			t.Fatalf("F1: agent removed Layer 2 guard from still-running primary: guarded=%v agentUnguard=%d cliUnguard=%d",
+				agentKernel.isGuarded("10.112.1.10", 5432), agentKernel.unguardCnt, cliKernel.unguardCnt)
+		}
+	})
+
+	t.Run("CLI failing after writing marker and post-grant renewal race fail closed without Unguard", func(t *testing.T) {
+		ctx := t.Context()
+		env, _, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+		dir := t.TempDir()
+		agentKernel := newFakeLeaseKernel()
+		cliKernel := newFakeLeaseKernel()
+
+		agentMgr, err := NewFailoverLeaseManager(dir, rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentMgr.Kernel = agentKernel
+		rt.Leases = agentMgr
+		p := &spec.PostgresReplica{
+			DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+			PrimaryVolume: vol, Port: 5432,
+		}
+		if _, err := agentMgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+			Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+			ReplicaAddress: "primary", Generation: 2, LeaseKey: testLeaseKey(t),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate an in-flight renewal where the CLI writes the marker after
+		// renewPrimary sent its request, then CLI fails to stop the container
+		// because its Docker client errors on StopContainer.
+		cliSock := filepath.Join(t.TempDir(), "cli-docker.sock")
+		cliLn, err := net.Listen("unix", cliSock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliSrv := &http.Server{
+			ReadHeaderTimeout: time.Second,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/version"):
+					_ = json.NewEncoder(w).Encode(map[string]any{"Version": "27.3.1", "ApiVersion": "1.47"})
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					_ = json.NewEncoder(w).Encode([]map[string]any{{
+						"Id":    cid,
+						"Names": []string{"/" + docker.ContainerName(docker.Project(env), "orders-db")},
+						"Labels": map[string]string{
+							docker.LabelProject: docker.Project(env),
+							docker.LabelService: "orders-db",
+							docker.LabelNumber:  "1",
+						},
+						"State": "running",
+					}})
+				case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json"):
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"Id": cid,
+						"Config": map[string]any{
+							"Image":  "postgres:17",
+							"Labels": map[string]string{docker.LabelProject: docker.Project(env), docker.LabelService: "orders-db"},
+						},
+						"State":      map[string]any{"Running": true},
+						"HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "no"}},
+						"Mounts":     []map[string]any{{"Type": "volume", "Name": vol, "Destination": "/var/lib/postgresql/data", "RW": true}},
+					})
+				case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/update"):
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{"Warnings":[]}`))
+				case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/stop"):
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(`{"message":"docker daemon wedged"}`))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}),
+		}
+		go func() { _ = cliSrv.Serve(cliLn) }()
+		t.Cleanup(func() { _ = cliSrv.Close() })
+
+		cliDocker := docker.New(cliSock)
+		t.Cleanup(cliDocker.Close)
+		cliRT := &ReplicaRuntime{Client: cliDocker, FenceDir: rt.FenceDir}
+		cliMgr, err := NewFailoverLeaseManager(dir, cliRT)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliMgr.Kernel = cliKernel
+
+		detach := agentMgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+			lr := req.GetDatabaseLeaseRenew()
+			if lr == nil {
+				return nil
+			}
+			// CLI runs DisarmLocal while renewal is in flight and fails on StopContainer.
+			if _, derr := cliMgr.DisarmLocal(ctx, "svc_orders", true); derr == nil {
+				t.Errorf("expected DisarmLocal to fail when StopContainer fails")
+			}
+			go agentMgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+				DatabaseId: lr.GetDatabaseId(), Generation: lr.GetGeneration(), Nonce: lr.GetNonce(),
+				Granted: true, CurrentGeneration: lr.GetGeneration(),
+			})
+			return nil
+		})
+		defer detach()
+
+		agentMgr.stepPrimaries(ctx)
+		if !agentKernel.isGuarded("10.112.1.10", 5432) || agentKernel.unguardCnt != 0 || cliKernel.unguardCnt != 0 {
+			t.Fatalf("F1: post-grant renewal race or failed CLI removed Layer 2 guard: guarded=%v agentUnguard=%d cliUnguard=%d",
+				agentKernel.isGuarded("10.112.1.10", 5432), agentKernel.unguardCnt, cliKernel.unguardCnt)
+		}
+		if agentKernel.dropCalls == 0 {
+			t.Fatalf("F1: expected post-grant renewal race to fail closed with DropActive, dropCalls=%d", agentKernel.dropCalls)
+		}
+	})
+}
+
+// TestCheck4ControlDisarmAfterLocalDisarm verifies F2 on the agent side: after
+// `disarm-failover --stop-primary` and a control-plane DisarmLease at the same
+// generation, HelloStates clears LocallyFenced, Layer 3 still refuses to start
+// the old container, OPERATION_PRIMARY_STATUS reports PrimaryFencedState so the
+// control plane takes the away promotion path, and a fresh running container on
+// a fresh volume is not reported fenced.
+func TestCheck4ControlDisarmAfterLocalDisarm(t *testing.T) {
+	ctx := t.Context()
+	env, client, rt, cid, vol := makeTestPrimaryFixture(t, "unless-stopped")
+	dir := t.TempDir()
+	kernel := newFakeLeaseKernel()
+	mgr, err := NewFailoverLeaseManager(dir, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Kernel = kernel
+	rt.Leases = mgr
+	p := &spec.PostgresReplica{
+		DatabaseId: "svc_orders", Service: "orders-db", Slot: "dw_rep_1234567890abcdef12345678",
+		PrimaryVolume: vol, Port: 5432,
+	}
+	if _, err := mgr.ArmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		ReplicaAddress: "primary", Generation: 2, LeaseKey: testLeaseKey(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.DisarmLocal(ctx, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.DisarmLease(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE, Generation: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if states := mgr.HelloStates(); len(states) != 1 || states[0].GetLocallyFenced() {
+		t.Fatalf("expected HelloStates to clear LocallyFenced after DisarmLease, got %+v", states)
+	}
+	release, err := rt.guardStart(ctx, cid)
+	if release != nil {
+		release()
+	}
+	if !errors.Is(err, errPrimaryFenced) {
+		t.Fatalf("expected Layer 3 to refuse the old container, got %v", err)
+	}
+	c, err := client.InspectContainer(ctx, cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.State.Running || c.HostConfig.RestartPolicy.Name != "no" {
+		t.Fatalf("expected stopped container with restart=no, got running=%v restart=%q", c.State.Running, c.HostConfig.RestartPolicy.Name)
+	}
+	// OPERATION_PRIMARY_STATUS reports PrimaryFencedState because Layer 3 holds
+	// for this stopped container/volume even though LocallyFenced was cleared.
+	ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
+	})
+	if err != nil || ps.GetState() != PrimaryFencedState {
+		t.Fatalf("F2: OPERATION_PRIMARY_STATUS after local disarm + control disarm = (%+v, %v), want State=%q", ps, err, PrimaryFencedState)
+	}
+	// A fresh running container on a fresh volume reusing the same environment
+	// and service name is never treated as Layer 3 fenced (E2/E3/P1 preserved).
+	if err := client.RemoveContainer(ctx, cid, true); err != nil {
+		t.Fatal(err)
+	}
+	project := docker.Project(env)
+	freshVol := docker.ScopedName(project, "pgdata-fresh")
+	if _, err := client.CreateVolume(ctx, &docker.VolumeCreate{Name: freshVol, Driver: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	freshCID, err := client.CreateContainer(ctx, docker.ContainerName(project, "orders-db"), &docker.CreateRequest{
+		Config: docker.Config{
+			Image: replicaFixtureImage,
+			Labels: map[string]string{
+				docker.LabelProject: project,
+				docker.LabelService: "orders-db",
+				docker.LabelNumber:  "1",
+			},
+		},
+		HostConfig: docker.HostConfig{
+			Mounts:        []docker.Mount{{Type: "volume", Source: freshVol, Target: "/var/lib/postgresql/data"}},
+			RestartPolicy: docker.RestartPolicy{Name: "unless-stopped"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create fresh container with same service name: %v", err)
+	}
+	if err := client.StartContainer(ctx, freshCID); err != nil {
+		t.Fatalf("start fresh container with same service name: %v", err)
+	}
+	if rt.primaryLayer3Fenced(ctx, env, p) {
+		t.Fatal("fresh running container on a new volume in the same env must not report Layer 3 fenced")
 	}
 }

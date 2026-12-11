@@ -491,31 +491,18 @@ func (m *FailoverLeaseManager) SyncLocalDisarmMarkers() {
 		return
 	}
 
-	type unguardTarget struct {
-		addr string
-		port uint32
-	}
-	var toUnguard []unguardTarget
-
+	// Update the in-memory marker cache and disarm any matching records in
+	// memory without ever calling Kernel.Unguard (ADR 0137 F1). Only the CLI
+	// removes the kernel guard after confirming the container is stopped, so a
+	// CLI failure or interruption after writing the marker leaves Layer 2 in
+	// place to fail closed within 30 s.
 	m.mu.Lock()
 	m.initLocked()
 	m.localDisarmed = found
-	for id, rec := range m.records {
-		wasPrimaryArmed := rec.Armed && rec.Role == "primary"
-		addr, port := rec.ContainerAddress, rec.ContainerPort
-		if m.applyLocalDisarmMarkerLocked(id) && wasPrimaryArmed && addr != "" && port > 0 {
-			toUnguard = append(toUnguard, unguardTarget{addr: addr, port: port})
-		}
+	for id := range m.records {
+		m.applyLocalDisarmMarkerLocked(id)
 	}
 	m.mu.Unlock()
-
-	if m.Kernel != nil {
-		for _, t := range toUnguard {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = m.Kernel.Unguard(ctx, t.addr, t.port)
-			cancel()
-		}
-	}
 }
 
 func (m *FailoverLeaseManager) runLocalDisarmWatcher(ctx context.Context) {
@@ -2120,11 +2107,13 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	// Persist updated deadline (and cleared LeaseExpired) AFTER refreshing the
 	// kernel and without holding m.mu so slow disk never delays other renewals.
 	// If a local-disarm marker appeared on disk during this in-flight renewal,
-	// immediately remove any kernel guard we just refreshed and skip restart.
+	// fail closed with DropActive (NEVER Unguard, ADR 0137 F1), sync the
+	// marker cache so renewals stop, and skip restart.
 	if err := m.flushPreparedSave(prep); errors.Is(err, errLocallyDisarmed) {
 		if m.Kernel != nil && addr != "" && port > 0 {
-			_ = m.Kernel.Unguard(ctx, addr, port)
+			_ = m.Kernel.DropActive(ctx, addr, port)
 		}
+		m.SyncLocalDisarmMarkers()
 		return
 	}
 	if recovered {
