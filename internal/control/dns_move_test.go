@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
@@ -53,6 +54,8 @@ type dnsMoveStand struct {
 	addrs               map[string]netip.Addr
 	hzAccounts          map[string]*httptest.Server
 	first               string
+	delegation          *swapDelegation
+	cfHold              *requestHold
 	keepImportWithdrawn *atomic.Bool
 	setupMu             sync.Mutex // addrs, hzAccounts and first, read by the running control plane
 	clockMu             sync.Mutex
@@ -127,16 +130,26 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 		hz:                  hz,
 		hzSrv:               hzSrv,
 		del:                 dnsproviders.NewFakeDelegationReader(),
+		cfHold:              &requestHold{},
 		addrs:               map[string]netip.Addr{},
 		keepImportWithdrawn: new(atomic.Bool),
 		now:                 time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
 	}
 	// The clock and the fakes go in before the control plane runs, as its watchers
 	// read them from the start (check 9's P2).
+	ms.delegation = &swapDelegation{inner: ms.del}
 	beforeRun(t, func(srv *Server) {
 		pub := srv.publisher
 		pub.Now = ms.curTime
-		pub.Delegation = ms.del
+		pub.Delegation = ms.delegation
+		cloudflare := pub.Providers.Cloudflare
+		pub.Providers.Cloudflare = func(token string) dnsproviders.API {
+			api := cloudflare(token)
+			if c, ok := api.(*dnsproviders.Cloudflare); ok {
+				return &dnsproviders.Cloudflare{Token: c.Token, Base: c.Base, Client: heldDoer{next: c.Client, hold: ms.cfHold}}
+			}
+			return api
+		}
 		pub.Providers.Hetzner = func(token string) dnsproviders.API {
 			if api, ok := ms.hetznerAccount(token); ok {
 				return api
@@ -245,13 +258,103 @@ func (ms *dnsMoveStand) hetznerAccount(token string) (dnsproviders.API, bool) {
 	return &dnsproviders.Hetzner{Token: token, Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}, true
 }
 
+// useDelegation has the running control plane read public delegation through
+// r, until the next call.
+func (ms *dnsMoveStand) useDelegation(r dnsproviders.DelegationReader) {
+	ms.delegation.mu.Lock()
+	ms.delegation.inner = r
+	ms.delegation.mu.Unlock()
+}
+
+// swapDelegation is the stand's delegation reader, which a test swaps while
+// the control plane runs.
+type swapDelegation struct {
+	mu    sync.Mutex
+	inner dnsproviders.DelegationReader
+}
+
+func (s *swapDelegation) reader() dnsproviders.DelegationReader {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner
+}
+
+func (s *swapDelegation) Delegation(ctx context.Context, zone string) (dnsproviders.DelegationResult, error) {
+	return s.reader().Delegation(ctx, zone)
+}
+
+func (s *swapDelegation) AuthoritativeLookup(ctx context.Context, ns, name, rrType string) (dnsproviders.AuthoritativeAnswer, error) {
+	return s.reader().AuthoritativeLookup(ctx, ns, name, rrType)
+}
+
+func (s *swapDelegation) ZoneNSAndSOATTL(ctx context.Context, nameservers []string, zone string) (uint32, error) {
+	return s.reader().ZoneNSAndSOATTL(ctx, nameservers, zone)
+}
+
+func (s *swapDelegation) ZoneDNSKEY(ctx context.Context, nameservers []string, zone string) (bool, error) {
+	return s.reader().ZoneDNSKEY(ctx, nameservers, zone)
+}
+
+// requestHold holds the next GET to Cloudflare whose path ends as armed, until
+// the test lets it go.
+type requestHold struct {
+	mu      sync.Mutex
+	suffix  string
+	entered chan struct{}
+	release chan struct{}
+}
+
+// arm holds the next GET whose path ends in suffix: entered closes when it is
+// held, and closing release lets it go.
+func (h *requestHold) arm(suffix string) (entered, release chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.suffix, h.entered, h.release = suffix, make(chan struct{}), make(chan struct{})
+	return h.entered, h.release
+}
+
+func (h *requestHold) wait(r *http.Request) error {
+	h.mu.Lock()
+	held := h.suffix != "" && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, h.suffix)
+	entered, release := h.entered, h.release
+	if held {
+		h.suffix = ""
+	}
+	h.mu.Unlock()
+	if !held {
+		return nil
+	}
+	close(entered)
+	select {
+	case <-release:
+		return nil
+	case <-r.Context().Done():
+		return r.Context().Err()
+	}
+}
+
+// heldDoer reaches the Cloudflare stand-in through hold.
+type heldDoer struct {
+	next dnsproviders.Doer
+	hold *requestHold
+}
+
+func (d heldDoer) Do(r *http.Request) (*http.Response, error) {
+	if err := d.hold.wait(r); err != nil {
+		return nil, err
+	}
+	return d.next.Do(r)
+}
+
 // addHetznerAccount serves another Hetzner account for token, holding its own
-// copy of zone under an ID after first, so it differs from the stand's.
-func (ms *dnsMoveStand) addHetznerAccount(t *testing.T, token, zone string, first int64) *hztest.API {
+// copies of zones under IDs after first, which can differ from the stand's.
+func (ms *dnsMoveStand) addHetznerAccount(t *testing.T, token string, first int64, zones ...string) *hztest.API {
 	t.Helper()
 	api := hztest.New(token)
 	api.NumberZonesFrom(first)
-	api.AddZone(zone, "primary", 3600)
+	for _, zone := range zones {
+		api.AddZone(zone, "primary", 3600)
+	}
 	srv := httptest.NewServer(api)
 	t.Cleanup(srv.Close)
 	ms.setupMu.Lock()
@@ -417,8 +520,7 @@ func TestDelegationPicksProviderAndFallsBackToAsking(t *testing.T) {
 	}
 	// Advance publisher clock past the 15 s delegation cache TTL so ListDnsProviders
 	// reads the updated Hetzner delegation.
-	now := time.Now()
-	ms.f.server.publisher.Now = func() time.Time { return now.Add(20 * time.Second) }
+	ms.advance(20 * time.Second)
 	listed, err = ms.dom.ListDnsProviders(ms.admin, connect.NewRequest(&dockwellv1.ListDnsProvidersRequest{
 		ProjectId: ms.project, Domain: "pick.example.com",
 	}))
@@ -875,16 +977,7 @@ func TestLiveFleetDnsMoveCancelApplyGuardAndSameNSRefusal(t *testing.T) {
 		t.Fatalf("apply FINISH onto hetzner: %v (%s)", got.GetState(), got.GetError())
 	}
 
-	hz2 := hztest.New("hz-second-token-0123456789abcdefghijkl", "other.example.org", "example.com")
-	hz2Srv := httptest.NewServer(hz2)
-	t.Cleanup(hz2Srv.Close)
-	baseHetzner := ms.f.server.publisher.Providers.Hetzner
-	ms.f.server.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
-		if token == "hz-second-token-0123456789abcdefghijkl" {
-			return &dnsproviders.Hetzner{Token: token, Base: hz2Srv.URL + "/v1", Client: hz2Srv.Client(), PollInterval: time.Millisecond}
-		}
-		return baseHetzner(token)
-	}
+	ms.addHetznerAccount(t, "hz-second-token-0123456789abcdefghijkl", 1000, "other.example.org", "example.com")
 	apply(t, ms.person, propose(t, ms.person, "Connect second Hetzner project", dnsEdit("hetzner-2", &resourcev1.DnsProvider{
 		Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: "hz-second-token-0123456789abcdefghijkl", EveryProject: true,
 	})))
@@ -897,6 +990,60 @@ func TestLiveFleetDnsMoveCancelApplyGuardAndSameNSRefusal(t *testing.T) {
 		cerr.Meta().Get("Dockwell-Move-Subreason") != "same_nameservers" ||
 		cerr.Meta().Get("Dockwell-Fleet") != "true" {
 		t.Fatalf("same-NS Hetzner-to-Hetzner move = %v, want dns_provider_move_unsupported same_nameservers", err)
+	}
+}
+
+// A forced check that joins a move check already running takes its answer only
+// if that check began at or after the force. A check reads the providers before
+// public delegation, so one that read Cloudflare before its token was revoked
+// can stamp its delegation after the force and pass for fresh (CI on round 11).
+func TestForcedMoveCheckReadsAfterTheForce(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const domain, name = "forced-after.example.com", "forced-after"
+	ms.establishMove(t, name, domain)
+	ms.delegateToHetzner(domain)
+	ms.observeMove(t, domain, "destination")
+
+	// Catch a move check after it read Cloudflare's zones, at its DNSSEC read,
+	// before it reads public delegation. A background check may already be past
+	// that read, so ask until one is caught.
+	entered, release := ms.cfHold.arm("/dnssec")
+	var probes sync.WaitGroup
+	t.Cleanup(probes.Wait)
+	for caught, deadline := false, time.After(30*time.Second); !caught; {
+		done := make(chan struct{})
+		probes.Go(func() {
+			defer close(done)
+			_, _ = ms.f.server.publisher.EvaluateMove(context.WithoutCancel(t.Context()), domain)
+		})
+		select {
+		case <-entered:
+			caught = true
+		case <-done:
+		case <-deadline:
+			close(release)
+			t.Fatal("no move check read Cloudflare's DNSSEC")
+		}
+	}
+
+	ms.cf.SetToken(dnsToken, nil)
+	ms.advance(35 * time.Second)
+	forced := make(chan *dockwellv1.TrafficDnsMove, 1)
+	probes.Go(func() {
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain, CheckDnsMove: true}))
+		if err != nil {
+			t.Error(err)
+		}
+		forced <- tp.Msg.GetPath().GetDnsMove()
+	})
+	// The forced check can only join the held one, as it holds the domain's
+	// flight. Let it reach the join before the held check goes on; one that
+	// arrives later starts its own check, which reads after the force anyway.
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	if mv := <-forced; !mv.GetFromUnreadable() {
+		t.Fatalf("a forced check took a check begun before it: %+v", mv)
 	}
 }
 
@@ -1792,7 +1939,7 @@ func TestLiveFleetDnsMoveDelegatedAtPersistenceAndTerminalRace(t *testing.T) {
 	ms.seedLiveFleetDomainOnCloudflare(t, "persistrace", domain)
 
 	gated := &gatedDelegation{inner: ms.del}
-	ms.f.server.publisher.Delegation = gated
+	ms.useDelegation(gated)
 
 	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
 		Zone:        "example.com",
@@ -2226,9 +2373,9 @@ func TestLiveFleetDnsMoveFinishingRetriesSourceCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			reads := &oneDelegationRead{DelegationReader: ms.del}
-			ms.f.server.publisher.Delegation = reads
+			ms.useDelegation(reads)
 			got := ms.applyChange(t, plan.Msg.GetChange())
-			ms.f.server.publisher.Delegation = ms.del
+			ms.useDelegation(ms.del)
 			if count := reads.calls.Load(); count != 1 {
 				t.Fatalf("Finish apply made %d delegation reads, want exactly its preflight", count)
 			}
@@ -3639,7 +3786,7 @@ func TestRenewalFollowsTheConnectionServingTheProject(t *testing.T) {
 			// nameservers: nothing tells which one public DNS serves.
 			name: "two Hetzner accounts",
 			setup: func(t *testing.T, ms *dnsMoveStand) {
-				ms.addHetznerAccount(t, otherAccount, "example.com", 5000)
+				ms.addHetznerAccount(t, otherAccount, 5000, "example.com")
 				apply(t, ms.person, propose(t, ms.person, "Connect another Hetzner account", dnsEdit("hetzner-b", &resourcev1.DnsProvider{
 					Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: otherAccount, Projects: []string{ms.project},
 				})))
