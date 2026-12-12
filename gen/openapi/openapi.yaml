@@ -26089,6 +26089,7 @@ components:
                         - PROVIDER_ACTION_SET_ZONE_MODE
                         - PROVIDER_ACTION_RESTORE_RULE
                         - PROVIDER_ACTION_DISABLE_DNSSEC
+                        - PROVIDER_ACTION_RELEASE_DNS
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -35394,6 +35395,7 @@ components:
                         - DNS_PROVIDER_MOVE_ACTION_CANCEL
                         - DNS_PROVIDER_MOVE_ACTION_FINISH
                         - DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC
+                        - DNS_PROVIDER_MOVE_ACTION_RELEASE
                     type: string
                     description: 'What to do: start, cancel or finish.'
                     format: enum
@@ -37503,6 +37505,7 @@ components:
                         - PROVIDER_ACTION_SET_ZONE_MODE
                         - PROVIDER_ACTION_RESTORE_RULE
                         - PROVIDER_ACTION_DISABLE_DNSSEC
+                        - PROVIDER_ACTION_RELEASE_DNS
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -39504,6 +39507,11 @@ components:
                     type: boolean
                     description: Retry destination cleanup after cancelling a move.
                         Only for this change.
+                releaseDnsMove:
+                    type: boolean
+                    description: |-
+                        End the move with manual DNS management, leaving provider records intact.
+                         One-time flag on a FRONT publish, stripped before storing the route.
             description: How a route's domain is published at a DNS provider (ADR
                 0104, ADR 0136, ADR 0138).
         RouteRateLimit:
@@ -45082,6 +45090,7 @@ components:
                         - DNS_MOVE_PHASE_CANCELLED
                         - DNS_MOVE_PHASE_FINISHING
                         - DNS_MOVE_PHASE_CANCELLING
+                        - DNS_MOVE_PHASE_RELEASING
                     type: string
                     description: Where the move stands.
                     format: enum
@@ -45226,6 +45235,10 @@ components:
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
                         - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT
+                        - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_LAST_RECORD
+                        - DNS_MOVE_DETAIL_CODE_RELEASING
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45282,6 +45295,10 @@ components:
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
                         - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT
+                        - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_LAST_RECORD
+                        - DNS_MOVE_DETAIL_CODE_RELEASING
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.

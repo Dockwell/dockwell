@@ -1292,6 +1292,8 @@ enum DnsProviderMoveAction {
   DNS_PROVIDER_MOVE_ACTION_FINISH = 3;
   // Stop signing at the source after the parent DS record has been removed.
   DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC = 4;
+  // End the move and leave the records at both providers under manual management.
+  DNS_PROVIDER_MOVE_ACTION_RELEASE = 5;
 }
 
 // PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
@@ -1349,6 +1351,8 @@ enum DnsMovePhase {
   DNS_MOVE_PHASE_FINISHING = 7;
   // Cancellation has committed and destination records still need cleanup.
   DNS_MOVE_PHASE_CANCELLING = 8;
+  // The route moved to manual DNS and releasing its receipts is pending.
+  DNS_MOVE_PHASE_RELEASING = 9;
 }
 
 // DnsMoveDetailCode is a structured status or waiting reason for an active
@@ -1426,6 +1430,14 @@ enum DnsMoveDetailCode {
   DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION = 34;
   // Public delegation returned to the source before Finish could complete.
   DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE = 35;
+  // Cached DS records must expire before changing nameservers.
+  DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT = 36;
+  // An externally changed record needs manual management or recovery.
+  DNS_MOVE_DETAIL_CODE_RECORD_CHANGED = 37;
+  // A placement change would remove the last live record of its family.
+  DNS_MOVE_DETAIL_CODE_LAST_RECORD = 38;
+  // The route is manual but its release has yet to detach the records.
+  DNS_MOVE_DETAIL_CODE_RELEASING = 39;
 }
 
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS

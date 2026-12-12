@@ -2617,7 +2617,7 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
             : `${note.message}.`,
         detail:
           zone && toProvider
-            ? t`Once every destination record is live, Traffic path will show ${toProvider}'s nameservers for ${zone} to enter at your registrar.`
+            ? t`Once destination records are live and DNSSEC checks pass, Traffic path will show ${toProvider}'s nameservers for ${zone} to enter at your registrar.`
             : undefined,
       });
     }

@@ -60,8 +60,10 @@ type PublishRoute struct {
 	Server string
 	// Servers are every server the route runs on, as a fleet route's records point
 	// at each of them (ADR 0120).
-	Servers     []string
-	Environment string
+	Servers []string
+	// PreviousServers is the placement the review starts from.
+	PreviousServers []string
+	Environment     string
 	// Reverts is the change this one undoes or rolls back, if any: what that change
 	// took on is let go, as it was before it.
 	Reverts string
@@ -72,8 +74,10 @@ type PublishRoute struct {
 	RemovesEntry bool
 	// ResumingDNSMove means this change already committed a reviewed cleanup.
 	ResumingDNSMove bool
-	Before          *resourcev1.Route
-	After           *resourcev1.Route
+	// MoveRestorePeers holds the reviewed restoration set during a DNS cleanup retry.
+	MoveRestorePeers string
+	Before           *resourcev1.Route
+	After            *resourcev1.Route
 }
 
 // dnsProviderKind is the kind whose changes can take steps at Cloudflare of their
@@ -207,7 +211,7 @@ func publishRouteOf(it *item, server string) PublishRoute {
 	if len(servers) == 0 {
 		servers = slices.Clone(it.placed)
 	}
-	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Servers: servers, Environment: it.ref.Scope, Before: before, After: after, ResumingDNSMove: it.resumeDNSMove}
+	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Servers: servers, PreviousServers: it.placed, Environment: it.ref.Scope, Before: before, After: after, ResumingDNSMove: it.resumeDNSMove}
 }
 
 // resumeDNSMove reads the one-time flags from the reviewed edit, where they
@@ -229,11 +233,11 @@ func (e *Engine) resumeDNSMove(ctx context.Context, tx *store.Tx, it *item, ci *
 	}
 	plain := proto.CloneOf(reviewed)
 	plain.Publish.ReleasePrevious, plain.Publish.ReleaseMove = false, false
-	plain.Publish.FinishDnsMove, plain.Publish.CancelDnsMove = false, false
+	plain.Publish.FinishDnsMove, plain.Publish.CancelDnsMove, plain.Publish.ReleaseDnsMove = false, false, false
 	if !proto.Equal(route, plain) {
 		return nil
 	}
-	if !pub.GetFinishDnsMove() && !pub.GetCancelDnsMove() {
+	if !pub.GetFinishDnsMove() && !pub.GetCancelDnsMove() && !pub.GetReleaseDnsMove() {
 		prev, err := tx.GetRevision(ctx, it.id, ci.BaseRevision)
 		if err != nil {
 			return err
@@ -262,6 +266,8 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 	switch p.Action {
 	case resource.ProviderCreateRecord:
 		doing, did = "Writing the DNS record for "+p.Name, "Wrote the DNS record for "+p.Name
+	case resource.ProviderReleaseDNS:
+		doing, did = "Releasing DNS management for "+p.Name, "Released DNS management for "+p.Name
 	case resource.ProviderDeleteRecord:
 		doing, did = "Removing the DNS record for "+p.Name, "Removed the DNS record for "+p.Name
 	case resource.ProviderReplaceRecord:

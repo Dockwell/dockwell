@@ -44,6 +44,11 @@ CREATE TABLE dns_provider_moves (
   ds_cleared_at INTEGER,
   ds_ttl_seconds INTEGER NOT NULL DEFAULT 0,
   ds_quiet_seconds INTEGER NOT NULL DEFAULT 0,
+  ds_needs_wait INTEGER NOT NULL DEFAULT 0,
+  from_way INTEGER NOT NULL DEFAULT 0,
+  from_takeovers TEXT NOT NULL DEFAULT '',
+  to_takeovers TEXT NOT NULL DEFAULT '',
+  restore_peers TEXT NOT NULL DEFAULT '',
   source_returned_at INTEGER,
   checked_at INTEGER,
   updated_at INTEGER NOT NULL DEFAULT 0

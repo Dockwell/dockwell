@@ -1304,8 +1304,10 @@ const (
 	ProviderAction_PROVIDER_ACTION_SET_ZONE_MODE ProviderAction = 11
 	// Puts back a rule made by hand that Dockwell took on or moved: in its tunnel
 	// where it was, held again, or as it was before Move it to Dockwell, let go.
-	ProviderAction_PROVIDER_ACTION_RESTORE_RULE        ProviderAction = 12
-	ProviderAction_PROVIDER_ACTION_DISABLE_DNSSEC      ProviderAction = 13
+	ProviderAction_PROVIDER_ACTION_RESTORE_RULE   ProviderAction = 12
+	ProviderAction_PROVIDER_ACTION_DISABLE_DNSSEC ProviderAction = 13
+	// Stops managing a move's records while leaving them at both providers.
+	ProviderAction_PROVIDER_ACTION_RELEASE_DNS         ProviderAction = 14
 	ProviderAction_PROVIDER_ACTION_CREATE_SERVER       ProviderAction = 610
 	ProviderAction_PROVIDER_ACTION_WAIT_FOR_SERVER     ProviderAction = 611
 	ProviderAction_PROVIDER_ACTION_DELETE_SERVER       ProviderAction = 612
@@ -1331,6 +1333,7 @@ var (
 		11:  "PROVIDER_ACTION_SET_ZONE_MODE",
 		12:  "PROVIDER_ACTION_RESTORE_RULE",
 		13:  "PROVIDER_ACTION_DISABLE_DNSSEC",
+		14:  "PROVIDER_ACTION_RELEASE_DNS",
 		610: "PROVIDER_ACTION_CREATE_SERVER",
 		611: "PROVIDER_ACTION_WAIT_FOR_SERVER",
 		612: "PROVIDER_ACTION_DELETE_SERVER",
@@ -1353,6 +1356,7 @@ var (
 		"PROVIDER_ACTION_SET_ZONE_MODE":       11,
 		"PROVIDER_ACTION_RESTORE_RULE":        12,
 		"PROVIDER_ACTION_DISABLE_DNSSEC":      13,
+		"PROVIDER_ACTION_RELEASE_DNS":         14,
 		"PROVIDER_ACTION_CREATE_SERVER":       610,
 		"PROVIDER_ACTION_WAIT_FOR_SERVER":     611,
 		"PROVIDER_ACTION_DELETE_SERVER":       612,
@@ -19007,7 +19011,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1eHOST_ACCESS_KIND_ROOT_TOGETHER\x10\xae\x01\x12!\n" +
 	"\x1cHOST_ACCESS_KIND_TUNNEL_RULE\x10\xd4\x02\x12)\n" +
 	"$HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER\x10\xd5\x02\x12\x1f\n" +
-	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xc9\x05\n" +
+	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xea\x05\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +
@@ -19023,7 +19027,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x12!\n" +
 	"\x1dPROVIDER_ACTION_SET_ZONE_MODE\x10\v\x12 \n" +
 	"\x1cPROVIDER_ACTION_RESTORE_RULE\x10\f\x12\"\n" +
-	"\x1ePROVIDER_ACTION_DISABLE_DNSSEC\x10\r\x12\"\n" +
+	"\x1ePROVIDER_ACTION_DISABLE_DNSSEC\x10\r\x12\x1f\n" +
+	"\x1bPROVIDER_ACTION_RELEASE_DNS\x10\x0e\x12\"\n" +
 	"\x1dPROVIDER_ACTION_CREATE_SERVER\x10\xe2\x04\x12$\n" +
 	"\x1fPROVIDER_ACTION_WAIT_FOR_SERVER\x10\xe3\x04\x12\"\n" +
 	"\x1dPROVIDER_ACTION_DELETE_SERVER\x10\xe4\x04\x12!\n" +

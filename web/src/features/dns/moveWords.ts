@@ -61,7 +61,7 @@ export function useDnsMoveDetail(): (
         return t`The DS record has cleared. DNSSEC can be turned off before the nameserver switch.`;
       case DnsMoveDetailCode.DNSSEC_ACTIVE: {
         const signedZone = fromZone || zone;
-        return t`Remove the DS record for ${signedZone} at your registrar before turning off DNSSEC at ${fromLabel} and changing nameservers.`;
+        return t`Remove the DS record for ${signedZone} at your registrar and wait for it to expire from caches before switching nameservers.`;
       }
       case DnsMoveDetailCode.DNSSEC_DELEGATION_AT_DESTINATION:
         return t`Public DNS for ${zone} points to ${toLabel}. DNSSEC at ${fromLabel} can only be turned off while public DNS points to ${fromLabel}.`;
@@ -84,9 +84,17 @@ export function useDnsMoveDetail(): (
           ? t`${toLabel} is missing the proxied ${type} record ${addr} for ${domain}.`
           : t`${toLabel} is missing a proxied record for ${domain}.`;
       case DnsMoveDetailCode.FINISHING:
-        return t`Old DNS records remain for ${domain}. Choose Finish move in Traffic path before editing the domain.`;
+        return t`Old DNS records remain for ${domain}. Open Traffic path to finish the move or release DNS management.`;
       case DnsMoveDetailCode.CANCELLING:
-        return t`New DNS records remain for ${domain}. Choose Cancel move in Traffic path before editing the domain.`;
+        return t`New DNS records remain for ${domain}. Open Traffic path to cancel the move or release DNS management.`;
+      case DnsMoveDetailCode.RELEASING:
+        return t`DNS management for ${domain} is still being released. Retry Release DNS management in Traffic path before editing the domain.`;
+      case DnsMoveDetailCode.RECORD_CHANGED:
+        return t`A DNS record for ${domain} changed at ${toLabel}. Restore the serving address or choose Release DNS management in Traffic path.`;
+      case DnsMoveDetailCode.LAST_RECORD:
+        return t`This change would remove the last live ${type} record for ${domain} at ${toLabel}. Bring another server online or choose Release DNS management in Traffic path.`;
+      case DnsMoveDetailCode.DNSSEC_SWITCH_WAIT:
+        return t`Cached DS records can cause the new provider’s answers to fail DNSSEC validation.`;
       case DnsMoveDetailCode.MOVE_CHANGED:
         return t`The DNS move for ${domain} changed. Open Traffic path to see its current state.`;
       case DnsMoveDetailCode.DNSSEC_QUIET_WAIT:
@@ -139,7 +147,7 @@ export function useDnsMoveRefusal() {
         : t`Finish is available after ${at}, once cached ${from} delegations expire.`;
     }
     if (code === DnsMoveDetailCode.DELEGATION_AT_DESTINATION) {
-      return t`Public DNS for ${zone} points at ${to}. Keep the move open until you finish it or restore delegation to ${from}.`;
+      return t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path.`;
     }
     return (
       detail(

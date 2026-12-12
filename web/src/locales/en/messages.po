@@ -2538,6 +2538,9 @@ msgstr "Rebalance {name}"
 msgid "Reboot {on}"
 msgstr "Reboot {on}"
 
+msgid "Release DNS management for {domain}"
+msgstr "Release DNS management for {domain}"
+
 msgid "Reload {unit} on {on}"
 msgstr "Reload {unit} on {on}"
 
@@ -14995,6 +14998,9 @@ msgstr "At Hetzner"
 msgid "At Hetzner DNS"
 msgstr "At Hetzner DNS"
 
+msgid "Both providers’ records stay in place. You manage DNS for this domain after release."
+msgstr "Both providers’ records stay in place. You manage DNS for this domain after release."
+
 msgid "Cloudflare"
 msgstr "Cloudflare"
 
@@ -15054,6 +15060,12 @@ msgstr "Put back the DNS record for {name} at {providerName}"
 
 msgid "Put back {name} in the tunnel {target}"
 msgstr "Put back {name} in the tunnel {target}"
+
+msgid "Release DNS management for {name}"
+msgstr "Release DNS management for {name}"
+
+msgid "Released DNS management for {name}"
+msgstr "Released DNS management for {name}"
 
 msgid "Remove the DNS record for {name} at {providerName}"
 msgstr "Remove the DNS record for {name} at {providerName}"
@@ -16493,8 +16505,8 @@ msgstr "No tested path connects {server} to another server"
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "Nothing installed from this catalog upgrades to them."
 
-msgid "Once every destination record is live, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
-msgstr "Once every destination record is live, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
+msgid "Once destination records are live and DNSSEC checks pass, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
+msgstr "Once destination records are live and DNSSEC checks pass, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
 
 msgid "Only stateless, automatically placed services move"
 msgstr "Only stateless, automatically placed services move"
@@ -20786,11 +20798,20 @@ msgstr "Zones"
 msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 msgstr "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 
+msgid "A DNS record for {domain} changed at {toLabel}. Restore the serving address or choose Release DNS management in Traffic path."
+msgstr "A DNS record for {domain} changed at {toLabel}. Restore the serving address or choose Release DNS management in Traffic path."
+
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "A record at {toLabel} is held until its server serves {domain}."
 
+msgid "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
+msgstr "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
+
 msgid "Cancel is available after {at}, once cached {to} delegations expire."
 msgstr "Cancel is available after {at}, once cached {to} delegations expire."
+
+msgid "DNS management for {domain} is still being released. Retry Release DNS management in Traffic path before editing the domain."
+msgstr "DNS management for {domain} is still being released. Retry Release DNS management in Traffic path before editing the domain."
 
 msgid "DNSSEC can be turned off after {at}, once cached DS records expire."
 msgstr "DNSSEC can be turned off after {at}, once cached DS records expire."
@@ -20813,17 +20834,17 @@ msgstr "Dockwell couldn't check DS records for {zone}. Leave the nameservers as 
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "Finish is available after {at}, once cached {from} delegations expire."
 
-msgid "New DNS records remain for {domain}. Choose Cancel move in Traffic path before editing the domain."
-msgstr "New DNS records remain for {domain}. Choose Cancel move in Traffic path before editing the domain."
+msgid "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
+msgstr "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 
-msgid "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
-msgstr "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
+msgid "Old DNS records remain for {domain}. Open Traffic path to finish the move or release DNS management."
+msgstr "Old DNS records remain for {domain}. Open Traffic path to finish the move or release DNS management."
 
 msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 msgstr "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 
-msgid "Public DNS for {zone} points at {to}. Keep the move open until you finish it or restore delegation to {from}."
-msgstr "Public DNS for {zone} points at {to}. Keep the move open until you finish it or restore delegation to {from}."
+msgid "Public DNS for {zone} points at {to}. Restore {from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path."
+msgstr "Public DNS for {zone} points at {to}. Restore {from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path."
 
 msgid "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
 msgstr "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
@@ -20846,8 +20867,8 @@ msgstr "Public DNS returned no NS records for {zone}, so Dockwell can't confirm 
 msgid "Public resolvers disagree on {zone}'s nameservers while delegation updates. Wait for delegation to settle."
 msgstr "Public resolvers disagree on {zone}'s nameservers while delegation updates. Wait for delegation to settle."
 
-msgid "Remove the DS record for {signedZone} at your registrar before turning off DNSSEC at {fromLabel} and changing nameservers."
-msgstr "Remove the DS record for {signedZone} at your registrar before turning off DNSSEC at {fromLabel} and changing nameservers."
+msgid "Remove the DS record for {signedZone} at your registrar and wait for it to expire from caches before switching nameservers."
+msgstr "Remove the DS record for {signedZone} at your registrar and wait for it to expire from caches before switching nameservers."
 
 msgid "The DNS move for {domain} changed. Open Traffic path to see its current state."
 msgstr "The DNS move for {domain} changed. Open Traffic path to see its current state."
@@ -20863,6 +20884,9 @@ msgstr "The control server got no answer from public DNS resolvers on port 53, s
 
 msgid "The nameservers served for {zone} differ from its delegation. Check the nameservers at your registrar."
 msgstr "The nameservers served for {zone} differ from its delegation. Check the nameservers at your registrar."
+
+msgid "This change would remove the last live {type} record for {domain} at {toLabel}. Bring another server online or choose Release DNS management in Traffic path."
+msgstr "This change would remove the last live {type} record for {domain} at {toLabel}. Bring another server online or choose Release DNS management in Traffic path."
 
 msgid "Waiting for an ingress server to serve {domain}."
 msgstr "Waiting for an ingress server to serve {domain}."
@@ -23664,6 +23688,9 @@ msgstr "Back · its private network is off"
 msgid "Balancing"
 msgstr "Balancing"
 
+msgid "Cached DS records expire in {span} · {at}"
+msgstr "Cached DS records expire in {span} · {at}"
+
 msgid "Can't read the traffic path"
 msgstr "Can't read the traffic path"
 
@@ -23828,11 +23855,20 @@ msgstr "Point {0} at"
 msgid "Previous · {fromLabel}, zone {fromZone}"
 msgstr "Previous · {fromLabel}, zone {fromZone}"
 
+msgid "Public DNS for {zone} points to {toLabel}. Restore {fromLabel}'s nameservers at your registrar to finish cancelling."
+msgstr "Public DNS for {zone} points to {toLabel}. Restore {fromLabel}'s nameservers at your registrar to finish cancelling."
+
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
 
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
+
+msgid "Release DNS management"
+msgstr "Release DNS management"
+
+msgid "Releasing DNS management"
+msgstr "Releasing DNS management"
 
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"

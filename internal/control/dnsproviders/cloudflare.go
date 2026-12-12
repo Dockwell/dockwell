@@ -375,21 +375,22 @@ func (c *Cloudflare) Delete(ctx context.Context, zone Zone, id string) error {
 }
 
 // DNSSECEnabled reports whether DNSSEC signing is currently active or pending
-// for zone at Cloudflare (ADR 0138). Tokens lacking DNSSEC read permission
-// return (false, nil) so callers fall back to public DS queries cleanly.
+// for zone at Cloudflare (ADR 0138). An error means the signing state is unknown.
 func (c *Cloudflare) DNSSECEnabled(ctx context.Context, zone Zone) (bool, error) {
 	var got struct {
 		Status string `json:"status"`
 	}
 	if _, err := c.call(ctx, http.MethodGet, "/zones/"+url.PathEscape(zone.ID)+"/dnssec", nil, &got); err != nil {
-		var api *APIError
-		if errors.As(err, &api) && (api.Denied() || api.Status == http.StatusNotFound) {
-			return false, nil
-		}
 		return false, err
 	}
-	status := strings.ToLower(strings.TrimSpace(got.Status))
-	return status == "active" || status == "pending" || status == "pending-disabled", nil
+	switch strings.ToLower(strings.TrimSpace(got.Status)) {
+	case "active", "pending", "pending-disabled":
+		return true, nil
+	case "disabled":
+		return false, nil
+	default:
+		return false, fmt.Errorf("Cloudflare returned an unknown DNSSEC signing state for %s", zone.Name)
+	}
 }
 
 // DisableDNSSEC stops signing a Cloudflare zone. The caller checks public DS

@@ -1875,6 +1875,74 @@ describe("a fleet domain's traffic path", () => {
     });
 
     it.each([
+      [DnsMovePhase.PLANNED, Role.ADMIN],
+      [DnsMovePhase.DUAL_PUBLISHED, Role.ADMIN],
+      [DnsMovePhase.DELEGATED, Role.ADMIN],
+      [DnsMovePhase.VERIFIED, Role.ADMIN],
+      [DnsMovePhase.FINISHING, Role.ADMIN],
+      [DnsMovePhase.CANCELLING, Role.ADMIN],
+      [DnsMovePhase.RELEASING, Role.ADMIN],
+      [DnsMovePhase.CANCELLING, Role.VIEWER],
+    ])("offers a reviewed release during a DNS outage in phase %s to role %s", async (phase, role) => {
+      const user = userEvent.setup();
+      const planMove = vi.fn(() => ({
+        change: create(ChangeSchema, {
+          id: "chg_release",
+          summary: "Release DNS management for app.example.com",
+          state: ChangeState.PLANNED,
+          plan: {
+            fingerprint: "fp_release",
+            hostAccess: true,
+            summary: { change: 1 },
+            resources: [
+              {
+                id: "rte_app",
+                resource: { kind: "route", scope: "env_prod", name: "app" },
+                action: PlanAction.UPDATE,
+                servers: ["srv_1"],
+              },
+            ],
+          },
+        }),
+      }));
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        dnsMove: {
+          phase,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          detailCode: DnsMoveDetailCode.DELEGATION_NO_REPLY,
+        },
+      });
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
+          domains: { getTrafficPath: () => ({ path }), planDnsProviderMove: planMove },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      const release = within(dns).queryByRole("button", { name: "Release DNS management" });
+      if (role === Role.ADMIN && release) {
+        await user.click(release);
+        expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+        expect(planMove).toHaveBeenCalledWith(
+          expect.objectContaining({ domain: "app.example.com", action: DnsProviderMoveAction.RELEASE }),
+          expect.anything(),
+        );
+      } else if (role === Role.ADMIN) {
+        throw new Error("the release action is missing");
+      } else {
+        expect(release).not.toBeInTheDocument();
+      }
+    });
+
+    it.each([
       { role: Role.ADMIN, waiting: true, button: false },
       { role: Role.ADMIN, waiting: false, button: true },
       { role: Role.VIEWER, waiting: false, button: false },

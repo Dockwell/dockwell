@@ -3095,6 +3095,7 @@ const (
 	ProviderSetZoneMode
 	ProviderRestoreRule
 	ProviderDisableDNSSEC
+	ProviderReleaseDNS
 )
 
 // Cloud provider steps create or remove servers and fleet entries.
@@ -3136,7 +3137,7 @@ type ProviderStep struct {
 	Pending string `json:",omitempty"`
 	// RestorePeers are other records in the same reviewed restoration.
 	RestorePeers []ProviderRecord `json:",omitempty"`
-	// ImportTTL is the TTL of the matching DNS record before the move.
+	// ImportTTL is the TTL of an existing record before the move changes its RRSet.
 	ImportTTL int `json:",omitempty"`
 	// Mode is the SSL/TLS mode a step sets a zone to, such as "strict", or puts
 	// back.

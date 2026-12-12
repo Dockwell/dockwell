@@ -303,9 +303,17 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 // an admin with a fresh passkey (cloudflare_takeover).
 func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resource.ProviderStep, []resource.Access, error) {
 	var k store.CloudflareRecord
+	var moves store.DNSProviderMove
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
 		k, err = tx.CloudflareRecordByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		moves, err = tx.DNSProviderMoveOf(ctx, k.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
 		return err
 	}); err != nil || k.Type != store.CloudflarePendingType || k.Provider != provider {
 		return resource.ProviderStep{}, nil, fmt.Errorf("%s keeps no record %s. The provider's info lists the ones it keeps", provider, id)
@@ -326,7 +334,27 @@ func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resou
 		Provider: provider, ProviderKind: t.providerKind, Action: resource.ProviderRestoreRecord, Target: k.Zone, Name: k.Name, To: recordWords(old), ZoneID: k.ZoneID, Pending: k.ID,
 		Record: &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
 	}
-	if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }); i >= 0 {
+	if old.ID != "" && moves.RestorePeers != "" {
+		var saved []resource.ProviderStep
+		if err := json.Unmarshal([]byte(moves.RestorePeers), &saved); err != nil {
+			return resource.ProviderStep{}, nil, err
+		}
+		for i := range saved {
+			peer := &saved[i]
+			if peer.Provider == provider && peer.ZoneID == k.ZoneID && strings.EqualFold(peer.Name, k.Name) &&
+				slices.ContainsFunc(peer.RestorePeers, func(r resource.ProviderRecord) bool {
+					return r.ID == old.ID && sameRestoreValue(r, old)
+				}) {
+				ps.RestorePeers = peer.RestorePeers
+				break
+			}
+		}
+	}
+	if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
+		return addressLike(x.Type) && !slices.ContainsFunc(ps.RestorePeers, func(peer resource.ProviderRecord) bool {
+			return sameRestoreValue(peer, x)
+		})
+	}); i >= 0 {
 		ps.Skip, ps.Was = true, recordWords(there[i])
 		ps.Routing = k.Name + " holds " + recordWords(there[i]) + " now, so the record kept isn't put back. Free the name, then put it back"
 		return ps, nil, nil

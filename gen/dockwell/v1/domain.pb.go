@@ -722,6 +722,8 @@ const (
 	DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH DnsProviderMoveAction = 3
 	// Stop signing at the source after the parent DS record has been removed.
 	DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC DnsProviderMoveAction = 4
+	// End the move and leave the records at both providers under manual management.
+	DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE DnsProviderMoveAction = 5
 )
 
 // Enum value maps for DnsProviderMoveAction.
@@ -732,6 +734,7 @@ var (
 		2: "DNS_PROVIDER_MOVE_ACTION_CANCEL",
 		3: "DNS_PROVIDER_MOVE_ACTION_FINISH",
 		4: "DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC",
+		5: "DNS_PROVIDER_MOVE_ACTION_RELEASE",
 	}
 	DnsProviderMoveAction_value = map[string]int32{
 		"DNS_PROVIDER_MOVE_ACTION_UNSPECIFIED":    0,
@@ -739,6 +742,7 @@ var (
 		"DNS_PROVIDER_MOVE_ACTION_CANCEL":         2,
 		"DNS_PROVIDER_MOVE_ACTION_FINISH":         3,
 		"DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC": 4,
+		"DNS_PROVIDER_MOVE_ACTION_RELEASE":        5,
 	}
 )
 
@@ -796,6 +800,8 @@ const (
 	DnsMovePhase_DNS_MOVE_PHASE_FINISHING DnsMovePhase = 7
 	// Cancellation has committed and destination records still need cleanup.
 	DnsMovePhase_DNS_MOVE_PHASE_CANCELLING DnsMovePhase = 8
+	// The route moved to manual DNS and releasing its receipts is pending.
+	DnsMovePhase_DNS_MOVE_PHASE_RELEASING DnsMovePhase = 9
 )
 
 // Enum value maps for DnsMovePhase.
@@ -810,6 +816,7 @@ var (
 		6: "DNS_MOVE_PHASE_CANCELLED",
 		7: "DNS_MOVE_PHASE_FINISHING",
 		8: "DNS_MOVE_PHASE_CANCELLING",
+		9: "DNS_MOVE_PHASE_RELEASING",
 	}
 	DnsMovePhase_value = map[string]int32{
 		"DNS_MOVE_PHASE_UNSPECIFIED":    0,
@@ -821,6 +828,7 @@ var (
 		"DNS_MOVE_PHASE_CANCELLED":      6,
 		"DNS_MOVE_PHASE_FINISHING":      7,
 		"DNS_MOVE_PHASE_CANCELLING":     8,
+		"DNS_MOVE_PHASE_RELEASING":      9,
 	}
 )
 
@@ -928,6 +936,14 @@ const (
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION DnsMoveDetailCode = 34
 	// Public delegation returned to the source before Finish could complete.
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE DnsMoveDetailCode = 35
+	// Cached DS records must expire before changing nameservers.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT DnsMoveDetailCode = 36
+	// An externally changed record needs manual management or recovery.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_RECORD_CHANGED DnsMoveDetailCode = 37
+	// A placement change would remove the last live record of its family.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_LAST_RECORD DnsMoveDetailCode = 38
+	// The route is manual but its release has yet to detach the records.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_RELEASING DnsMoveDetailCode = 39
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -969,6 +985,10 @@ var (
 		33: "DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT",
 		34: "DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION",
 		35: "DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE",
+		36: "DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT",
+		37: "DNS_MOVE_DETAIL_CODE_RECORD_CHANGED",
+		38: "DNS_MOVE_DETAIL_CODE_LAST_RECORD",
+		39: "DNS_MOVE_DETAIL_CODE_RELEASING",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
 		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                      0,
@@ -1007,6 +1027,10 @@ var (
 		"DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT":                33,
 		"DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION": 34,
 		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE":             35,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT":               36,
+		"DNS_MOVE_DETAIL_CODE_RECORD_CHANGED":                   37,
+		"DNS_MOVE_DETAIL_CODE_LAST_RECORD":                      38,
+		"DNS_MOVE_DETAIL_CODE_RELEASING":                        39,
 	}
 )
 
@@ -7880,13 +7904,14 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x17CERTIFICATE_PROBLEM_CAA\x10\x05\x12\x1f\n" +
 	"\x1bCERTIFICATE_PROBLEM_REFUSED\x10\x06\x12\x1d\n" +
 	"\x19CERTIFICATE_PROBLEM_OTHER\x10\a\x12%\n" +
-	"!CERTIFICATE_PROBLEM_CANT_REACH_CA\x10\b*\xdc\x01\n" +
+	"!CERTIFICATE_PROBLEM_CANT_REACH_CA\x10\b*\x82\x02\n" +
 	"\x15DnsProviderMoveAction\x12(\n" +
 	"$DNS_PROVIDER_MOVE_ACTION_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDNS_PROVIDER_MOVE_ACTION_START\x10\x01\x12#\n" +
 	"\x1fDNS_PROVIDER_MOVE_ACTION_CANCEL\x10\x02\x12#\n" +
 	"\x1fDNS_PROVIDER_MOVE_ACTION_FINISH\x10\x03\x12+\n" +
-	"'DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC\x10\x04*\xa0\x02\n" +
+	"'DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC\x10\x04\x12$\n" +
+	" DNS_PROVIDER_MOVE_ACTION_RELEASE\x10\x05*\xbe\x02\n" +
 	"\fDnsMovePhase\x12\x1e\n" +
 	"\x1aDNS_MOVE_PHASE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16DNS_MOVE_PHASE_PLANNED\x10\x01\x12!\n" +
@@ -7896,7 +7921,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x17DNS_MOVE_PHASE_FINISHED\x10\x05\x12\x1c\n" +
 	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06\x12\x1c\n" +
 	"\x18DNS_MOVE_PHASE_FINISHING\x10\a\x12\x1d\n" +
-	"\x19DNS_MOVE_PHASE_CANCELLING\x10\b*\xfe\f\n" +
+	"\x19DNS_MOVE_PHASE_CANCELLING\x10\b\x12\x1c\n" +
+	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\x9e\x0e\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -7934,7 +7960,11 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x1fDNS_MOVE_DETAIL_CODE_CANCELLING\x10 \x12*\n" +
 	"&DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT\x10!\x129\n" +
 	"5DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION\x10\"\x12-\n" +
-	")DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE\x10#*\xa3\x02\n" +
+	")DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE\x10#\x12+\n" +
+	"'DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT\x10$\x12'\n" +
+	"#DNS_MOVE_DETAIL_CODE_RECORD_CHANGED\x10%\x12$\n" +
+	" DNS_MOVE_DETAIL_CODE_LAST_RECORD\x10&\x12\"\n" +
+	"\x1eDNS_MOVE_DETAIL_CODE_RELEASING\x10'*\xa3\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +

@@ -1576,8 +1576,12 @@ describe("the plan sheet", () => {
   });
 
   it.each([
-    [DnsMoveDetailCode.FINISHING, "app.example.com 仍有旧 DNS 记录。请先在流量路径中选择完成迁移，再编辑域名。"],
-    [DnsMoveDetailCode.CANCELLING, "app.example.com 仍有新 DNS 记录。请先在流量路径中选择取消迁移，再编辑域名。"],
+    [DnsMoveDetailCode.FINISHING, "app.example.com 仍有旧 DNS 记录。请打开流量路径，完成迁移或解除 DNS 管理。"],
+    [DnsMoveDetailCode.CANCELLING, "app.example.com 仍有新 DNS 记录。请打开流量路径，取消迁移或解除 DNS 管理。"],
+    [
+      DnsMoveDetailCode.RELEASING,
+      "app.example.com 的 DNS 管理仍在解除中。请先在流量路径中重试解除 DNS 管理，再编辑域名。",
+    ],
   ])("localizes the DNS cleanup refusal (%s)", async (code, expected) => {
     await activateLocale("zh-CN");
     try {
