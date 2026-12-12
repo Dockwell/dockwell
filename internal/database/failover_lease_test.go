@@ -3688,3 +3688,44 @@ master_replid:cache-stream
 		t.Fatalf("an unreadable standby reused an old recovery reading: %v", got)
 	}
 }
+
+func TestPostgresWitnessIncludesReplayPositionAndStatusAge(t *testing.T) {
+	scope, p, runtime := runningPostgresStandby(t)
+	now := time.Minute
+	runtime.exec = func(_ context.Context, _ string, _ []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+		query, err := io.ReadAll(streams.Stdin)
+		if err != nil {
+			return 0, err
+		}
+		if !strings.Contains(string(query), "GREATEST(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())") {
+			return 0, errors.New("replication status did not read the later WAL position")
+		}
+		now += 2 * time.Second
+		_, err = io.WriteString(streams.Stdout, "t||0|0|0/4000000|1796904000")
+		return 0, err
+	}
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Clock = func() time.Duration { return now }
+	mgr.records[p.GetDatabaseId()] = &FailoverLeaseRecord{
+		DatabaseID: p.GetDatabaseId(), Scope: scope, Slot: p.GetSlot(),
+		FirstUser: p.GetFirstUser(), Armed: true, Role: "standby", Generation: 1,
+	}
+	var got *agentv1.DatabaseWitnessReport
+	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		got = req.GetDatabaseWitnessReport()
+		return nil
+	})
+	defer detach()
+	mgr.sendWitnessReports(t.Context())
+	if got == nil || !got.GetInRecovery() || got.GetReceivedLsn() != "0/4000000" || got.GetStatusAgeMs() != 2000 {
+		t.Fatalf("witness should report the replayed position and time spent reading it: %v", got)
+	}
+	now += 3 * time.Second
+	mgr.sendWitnessReports(t.Context())
+	if got.GetStatusAgeMs() != 5000 {
+		t.Fatalf("cached PostgreSQL witness should report the age of its reading, got %v", got)
+	}
+}

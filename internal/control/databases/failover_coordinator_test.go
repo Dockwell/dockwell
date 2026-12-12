@@ -246,7 +246,7 @@ func TestFailoverCoordinatorCorroboratedPromotion(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if stored.LastOutcome != "promoted" || stored.LastFromName != "srv_primary" || stored.LastToName != "srv_standby" || stored.LastLagSeconds != 2 || stored.LastLagBytes != 184 {
+	if stored.LastOutcome != "promoted" || stored.LastFromName != "srv_primary" || stored.LastToName != "srv_standby" || stored.LastLagSeconds != 0 || stored.LastLagBytes != 184 {
 		t.Fatalf("unexpected stored outcome: %+v", stored)
 	}
 	if len(openAlerts) != 1 || openAlerts[0].RuleID != store.DatabaseFailoverAlertRule {
@@ -257,7 +257,7 @@ func TestFailoverCoordinatorCorroboratedPromotion(t *testing.T) {
 	}
 	var facts alerts.Facts
 	_ = json.Unmarshal([]byte(openAlerts[0].Facts), &facts)
-	if facts.Variant != "failover_completed" || facts.Change != "chg_replica" || facts.Value != 2 {
+	if facts.Variant != "failover_completed" || facts.Change != "chg_replica" || facts.Value != 0 {
 		t.Fatalf("unexpected alert facts: %+v", facts)
 	}
 
@@ -848,12 +848,123 @@ func TestFailoverCoordinatorSuppressions(t *testing.T) {
 	})
 }
 
+func TestFailoverCoordinatorBusyPostgresStaysArmedWithShortLagLimit(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	svc := fixturePrimary()
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, WaitSeconds: 45, MaxLagSeconds: 5}
+	f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+	report := func(lsn string, ageMS, replayLag int64) {
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "streaming",
+			ReceivedLsn: lsn, StatusAgeMs: &ageMS, LagSeconds: &replayLag, LastGrantAgeMs: 0, AgentUptimeMs: 130_000,
+		})
+	}
+	renew := func(lsn string) {
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, PrimaryFlushLsn: lsn, ContainerRunning: true,
+		})
+	}
+	assertStatus := func(state, code string) {
+		t.Helper()
+		f.stepFailoverCoordinator(ctx)
+		listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := listed.Msg.GetFailover(); got.GetState() != state || code != "" && got.GetReasonCode() != code {
+			t.Fatalf("want %s (%s), got %v", state, code, got)
+		}
+	}
+
+	report("0/3000100", 0, 0)
+	assertStatus("armed", "") // The first paired sample has no earlier history.
+
+	*now = now.Add(10 * time.Second)
+	renew("0/3000200")
+	report("0/30001F0", 0, 0)
+	assertStatus("armed", "") // The head is ahead by a small amount within one sample interval.
+
+	*now = now.Add(10 * time.Second)
+	renew("0/3000300")
+	report("0/30001F0", 10_000, 0)
+	assertStatus("armed", "") // The cached standby reading belongs with the previous primary sample.
+
+	report("0/3000300", 0, 6)
+	assertStatus("paused", "failover_replay_lag")
+	report("0/3000300", 0, 0)
+	assertStatus("armed", "")
+}
+
+func TestFailoverCoordinatorPostgresWaitsForPostOutageStandbyReading(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	f.up["srv_primary"] = false
+	*now = now.Add(12 * time.Second)
+	age := int64(5_000)
+	report := &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+		ReceivedLsn: "0/3000148", StatusAgeMs: &age, LastGrantAgeMs: 12_000, AgentUptimeMs: 132_000,
+	}
+	f.HandleWitnessReport(ctx, "srv_standby", report)
+	f.stepFailoverCoordinator(ctx)
+	st := f.failover.dbs["svc_database"]
+	if st.pauseReasonCode != "failover_standby_status_wait" || !st.countdownStartedAt.IsZero() {
+		t.Fatalf("the cached pre-outage reading advanced the countdown, pause=%q", st.pauseReasonCode)
+	}
+	*now = now.Add(5 * time.Second)
+	age = 0
+	report.LastGrantAgeMs += 5_000
+	f.HandleWitnessReport(ctx, "srv_standby", report)
+	f.stepFailoverCoordinator(ctx)
+	if st.countdownStartedAt.IsZero() {
+		t.Fatalf("a new standby reading should start the countdown, pause=%q", st.pauseReasonCode)
+	}
+}
+
+func TestFailoverCoordinatorRestartedPostgresUsesLastKnownWALPosition(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	*now = now.Add(5 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("covered-renewal!"),
+		SentBoottimeMs: proto.Int64(125_000), AcknowledgedGrantNonce: []byte("initial-renewal!"),
+		PrimaryFlushLsn: "0/3000148",
+	})
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "catching_up", InRecovery: true, Address: "10.112.1.2"}, nil
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: -1, AgentUptimeMs: 46_000}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	f.up["srv_primary"] = false
+	*now = now.Add(53 * time.Second)
+	f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+		DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "catching_up",
+		StatusAgeMs: proto.Int64(0), LastGrantAgeMs: -1, AgentUptimeMs: 46_000,
+	})
+	f.stepFailoverCoordinator(ctx)
+	st, _ := testFailoverStoredAndAlerts(t, f)
+	if len(f.plans.started) != 1 || st.LastOutcome != "promoted" || st.LastLossBoundSeconds == nil {
+		t.Fatalf("restart hid the confirmed WAL position: started=%v outcome=%+v", f.plans.started, st)
+	}
+}
+
 func TestFailoverCoordinatorH2CommittedWriteLagBound(t *testing.T) {
 	t.Run("primary unshipped committed WAL holds back even when standby replay lag is 0", func(t *testing.T) {
 		ctx := t.Context()
 		f, now := setupArmedCoordinatorFixture(t)
 
-		// The latest covered WAL sample is 48 s old, while receive and replay agree.
+		// The standby's receive and replay agree, but it has been missing
+		// committed WAL for 48 s, measured from the first uncovered sample.
+		*now = now.Add(time.Second)
+		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: "svc_database", Generation: 1, PrimaryFlushLsn: "0/4000000", WalSampleAgeMs: 1_000,
+		})
 		*now = now.Add(48 * time.Second)
 		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 			DatabaseId:          "svc_database",
@@ -905,6 +1016,7 @@ func TestFailoverCoordinatorH2CommittedWriteLagBound(t *testing.T) {
 		ctx := t.Context()
 		f, now := setupArmedCoordinatorFixture(t)
 		// Primary WAL sample is 25 s old (> 20 s stale window) at last C grant.
+		*now = now.Add(30 * time.Second)
 		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 			DatabaseId:      "svc_database",
 			Generation:      1,
@@ -1933,7 +2045,7 @@ func TestFailoverCoordinatorPostVetoLossBoundReCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			status := listed.Msg.GetFailover()
-			if status.GetState() != "paused" || status.GetReasonCode() != "failover_promotion_retry" || !status.GetCanCancel() {
+			if status.GetState() != "paused" || status.GetReasonCode() != failoverRetryStandbyUpdate || !status.GetCanCancel() {
 				t.Fatalf("discarded promotion did not surface a cancellable pause: %v", status)
 			}
 			if len(f.plans.started) != 0 || releases != 1 || len(f.plans.discarded) != 1 {
@@ -1949,6 +2061,58 @@ func TestFailoverCoordinatorPostVetoLossBoundReCheck(t *testing.T) {
 				t.Fatalf("fresh evidence did not allow retry: started %v, vetoes %d", f.plans.started, vetoes)
 			}
 		})
+	}
+}
+
+func TestFailoverCoordinatorRepeatedVetoFailureAlertsAndContinuesRetrying(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	var vetoes int
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		switch call.GetOperation() {
+		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+			vetoes++
+			return nil, errors.New("read-only file system")
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+		default:
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+	}
+	f.up["srv_primary"] = false
+	grantAt := *now
+	*now = now.Add(50 * time.Second)
+	for attempt := 1; attempt <= failoverRetryAlertLimit+1; attempt++ {
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+			ReceivedLsn: "0/3000148", StatusAgeMs: proto.Int64(0), LastGrantAgeMs: now.Sub(grantAt).Milliseconds(), AgentUptimeMs: 600_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+		_, open := testFailoverStoredAndAlerts(t, f)
+		alert, opened := findOpenAlert(open, "failover-held:svc_database")
+		if opened != (attempt >= failoverRetryAlertLimit) {
+			t.Fatalf("attempt %d opened=%v, want alert at attempt %d", attempt, opened, failoverRetryAlertLimit)
+		}
+		if opened {
+			facts := alerts.ReadFacts(alert.Facts)
+			if facts.Variant != "failover_held_back" || facts.FailoverRetryReason != failoverRetryStandby || alert.Severity != int32(spec.AlertRule_SEVERITY_CRITICAL) {
+				t.Fatalf("alert did not carry the retry cause: %v", alert)
+			}
+		}
+		*now = now.Add(database.FailoverRenewInterval)
+	}
+	if vetoes != failoverRetryAlertLimit+1 || len(f.plans.started) != 0 {
+		t.Fatalf("failover did not continue retrying after the alert: vetoes=%d, started=%v", vetoes, f.plans.started)
+	}
+
+	f.up["srv_primary"] = true
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, PrimaryFlushLsn: "0/3000148", ContainerRunning: true,
+	})
+	f.stepFailoverCoordinator(ctx)
+	_, open := testFailoverStoredAndAlerts(t, f)
+	if alert, opened := findOpenAlert(open, "failover-held:svc_database"); opened {
+		t.Fatalf("alert stayed open after primary recovered: %v", alert)
 	}
 }
 
@@ -1993,8 +2157,11 @@ func TestFailoverCoordinatorStreamingStandbyWithNoGrantPausesPastBarrier(t *test
 func TestFailoverCoordinatorApplyTimeH2LagReCheck(t *testing.T) {
 	ctx := t.Context()
 	f, now := setupArmedCoordinatorFixture(t)
-	// The earlier covered primary LSN is 45 s behind the latest sample.
-	*now = now.Add(45*time.Second - 500*time.Millisecond)
+	// The first uncovered sample is 45 s behind the latest sample.
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, PrimaryFlushLsn: "0/4000000", WalSampleAgeMs: 500,
+	})
+	*now = now.Add(45 * time.Second)
 	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("fedcba9876543210"),
 		PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "0/3000148",

@@ -28,7 +28,7 @@ import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useRolePhrase } from "../auth/user";
 import { useBackupName } from "../backups/useBackups";
-import { failoverLossWords } from "../databases/failoverLag";
+import { failoverLossWords, failoverRetryWords } from "../databases/failoverLag";
 import { providerDisplayName } from "../dns/dns";
 import { localAccessName } from "./actor";
 import { useKnownNames } from "./knownNames";
@@ -1524,6 +1524,7 @@ export function alertTitle(
 export function fleetAlertDetail(
   a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverId" | "serverName" | "variant" | "where"> & {
     lossBoundSeconds?: bigint;
+    failoverRetryReason?: string;
   },
   i18n: I18n,
 ): string {
@@ -1556,10 +1557,15 @@ export function fleetAlertDetail(
       );
     case "failover_sync_stalled":
       return i18n._(msg`${source} has been away for 30 s, so writes on ${service} wait.`);
-    case "failover_held_back":
+    case "failover_held_back": {
+      const retry = failoverRetryWords(i18n, a.failoverRetryReason ?? "", source, target);
+      if (retry) {
+        return i18n._(msg`${retry} Writes on ${service} are unavailable while Dockwell retries.`);
+      }
       return i18n._(
         msg`${source} is unreachable and automatic failover to ${target} was held back, so writes fail until ${source} recovers or you review Promote replica.`,
       );
+    }
     case "failover_failed":
       return i18n._(
         msg`${source} stopped taking writes, and automatic failover to ${target} did not confirm for ${service}. Open the change or check ${target}.`,

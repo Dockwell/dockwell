@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -109,9 +110,16 @@ func (e *engineLagTelemetry) capture(sentAt time.Time, engine spec.ReplicaEngine
 		return
 	}
 	at := sentAt.Add(-time.Duration(age) * time.Millisecond)
-	if at.Before(e.at) {
+	// A late renewal without timing proof can advance the newest timestamp.
+	// Keep a dated sample that arrives behind it in chronological order.
+	if at.Before(e.at) && !timed {
 		return
 	}
+	newest := e.at
+	if at.After(newest) {
+		newest = at
+	}
+	sqlCutoff := newest.Add(-time.Duration(maxFailoverMaxLagSeconds+failoverReportingIntervalSec) * time.Second)
 	switch {
 	case engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
 		lsn, ok := parsePostgresLSN(renew.GetPrimaryFlushLsn())
@@ -122,40 +130,34 @@ func (e *engineLagTelemetry) capture(sentAt time.Time, engine spec.ReplicaEngine
 		if len(e.wal) != 0 && e.wal[len(e.wal)-1] == point {
 			return
 		}
-		e.wal = append(e.wal, point)
-		cutoff := at.Add(-time.Duration(maxFailoverMaxLagSeconds+failoverReportingIntervalSec) * time.Second)
-		first := 0
-		for first < len(e.wal) && e.wal[first].at.Before(cutoff) {
-			first++
-		}
-		e.wal = slices.Delete(e.wal, 0, first)
+		e.wal = insertFailoverSample(e.wal, point, at, sqlCutoff, func(s failoverWALSample) time.Time { return s.at })
 	case database.ReplicaCache(engine):
 		if renew.GetCacheBacklogBytes() <= 0 {
 			return
 		}
-		e.cache = proto.CloneOf(renew)
-		e.caches = append(e.caches, failoverCacheSample{at: at, reading: e.cache, timed: timed})
-		cutoff := at.Add(-2 * failoverWitnessFreshWindow)
-		first := 0
-		for first < len(e.caches) && e.caches[first].at.Before(cutoff) {
-			first++
-		}
-		e.caches = slices.Delete(e.caches, 0, first)
+		point := failoverCacheSample{at: at, reading: proto.CloneOf(renew), timed: timed}
+		e.caches = insertFailoverSample(e.caches, point, at, newest.Add(-2*failoverWitnessFreshWindow),
+			func(s failoverCacheSample) time.Time { return s.at })
+		e.cache = e.caches[len(e.caches)-1].reading
 	case database.ReplicaSQL(engine):
 		if renew.PrimaryGtids == nil {
 			return
 		}
-		e.gtids = append(e.gtids, failoverGTIDSample{at: at, gtid: renew.GetPrimaryGtids(), timed: timed})
-		cutoff := at.Add(-time.Duration(maxFailoverMaxLagSeconds+failoverReportingIntervalSec) * time.Second)
-		first := 0
-		for first < len(e.gtids) && e.gtids[first].at.Before(cutoff) {
-			first++
-		}
-		e.gtids = slices.Delete(e.gtids, 0, first)
+		point := failoverGTIDSample{at: at, gtid: renew.GetPrimaryGtids(), timed: timed}
+		e.gtids = insertFailoverSample(e.gtids, point, at, sqlCutoff, func(s failoverGTIDSample) time.Time { return s.at })
 	default:
 		return
 	}
-	e.at = at
+	e.at = newest
+}
+
+func insertFailoverSample[T any](samples []T, sample T, at, cutoff time.Time, sampleAt func(T) time.Time) []T {
+	if !at.Before(cutoff) {
+		index := sort.Search(len(samples), func(i int) bool { return sampleAt(samples[i]).After(at) })
+		samples = slices.Insert(samples, index, sample)
+	}
+	first := sort.Search(len(samples), func(i int) bool { return !sampleAt(samples[i]).Before(cutoff) })
+	return slices.Delete(samples, 0, first)
 }
 
 func (e engineLagTelemetry) snapshot() engineLagTelemetry {
@@ -263,6 +265,15 @@ func witnessStatusAt(report *agentv1.DatabaseWitnessReport, arrived time.Time) t
 		return time.Time{}
 	}
 	return arrived.Add(-time.Duration(report.GetStatusAgeMs()) * time.Millisecond)
+}
+
+// An older PostgreSQL agent reports a replication state without its age.
+// Preserve its outage evidence until it can send the age with the reading.
+func witnessStatusAtForFailover(report *agentv1.DatabaseWitnessReport, arrived time.Time, engine spec.ReplicaEngine) time.Time {
+	if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && report.GetReplicationState() != "" && report.StatusAgeMs == nil {
+		return arrived
+	}
+	return witnessStatusAt(report, arrived)
 }
 
 func evaluateAsyncFailoverLag(t *armedFailoverTarget, in committedLagInput, telemetry engineLagTelemetry, gtids *string, replicaOffset, replicaID string) (lagSec, lagBytes int64, code, reason string, ok bool) {

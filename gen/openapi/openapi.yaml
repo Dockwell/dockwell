@@ -14012,6 +14012,9 @@ components:
                     type: boolean
                     description: Promotion succeeded but the failover change has unfinished
                         steps.
+                failoverRetryReason:
+                    type: string
+                    description: The reason automatic failover is waiting to retry.
             description: |-
                 Alert is one rule holding for one thing, such as a server's disk, from when
                  it fired until it resolved.
@@ -25938,6 +25941,9 @@ components:
                     type: boolean
                     description: Promotion succeeded but the failover change has unfinished
                         steps.
+                failoverRetryReason:
+                    type: string
+                    description: The reason automatic failover is waiting to retry.
             description: |-
                 EventAlert is an alert that fired or resolved, or a mute of a rule or a
                  server that began or ended. Its subject is what the alert is about, and its

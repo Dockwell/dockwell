@@ -922,7 +922,7 @@ func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64) {
 			continue
 		}
 		missingIDs = append(missingIDs, ack.ID)
-		oldestMissing = max(oldestMissing, last.Sub(ack.At))
+		oldestMissing = max(oldestMissing, last.Sub(ack.StartedAt))
 		oldestMissingAtCut = max(oldestMissingAtCut, cutoff.Sub(ack.At))
 		afterLease = max(afterLease, ack.StartedAt.Sub(latest))
 		if s.engine.cache() {

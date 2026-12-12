@@ -14,7 +14,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { When } from "../shell/When";
 import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
-import { failoverLossWords } from "./failoverLag";
+import { failoverLossWords, failoverRetryWords } from "./failoverLag";
 
 /** Computes live whole seconds remaining for an active automatic failover countdown. */
 export function useFailoverCountdownSeconds(failover: DatabaseFailoverStatus | undefined): number {
@@ -101,7 +101,9 @@ export function DatabaseFailoverBanner({
     });
   };
 
-  const retrying = failover.state === "paused" && failover.reasonCode === "failover_promotion_retry";
+  const retryReason =
+    failover.state === "paused" ? failoverRetryWords(i18n, failover.reasonCode, primaryName, standbyName) : "";
+  const retrying = Boolean(retryReason);
   if (failover.state === "counting_down" || retrying) {
     return (
       <Callout
@@ -112,16 +114,43 @@ export function DatabaseFailoverBanner({
             : t`${primaryName} is unreachable · Failing over to ${standbyName} in ${String(seconds)} s`
         }
         actions={
-          failover.canCancel && canCancel.allowed ? (
-            <Button size="sm" variant="secondary" loading={cancelling} onClick={() => void cancelFailover()}>
-              <Trans>Cancel failover</Trans>
-            </Button>
-          ) : undefined
+          <div className="database-replica-actions">
+            {retrying && failover.blockingChangeId ? (
+              <RouterButtonLink
+                to="/changes/$changeId"
+                params={{ changeId: failover.blockingChangeId }}
+                size="sm"
+                variant="secondary"
+              >
+                <Trans>Open change</Trans>
+              </RouterButtonLink>
+            ) : retrying && failover.blockingServerId ? (
+              <RouterButtonLink
+                to="/servers/$serverId"
+                params={{ serverId: failover.blockingServerId }}
+                className="database-named-action"
+                title={failover.blockingServerName}
+                size="sm"
+                variant="secondary"
+              >
+                {t`Open ${failover.blockingServerName || failover.blockingServerId}`}
+              </RouterButtonLink>
+            ) : retrying ? (
+              <RouterButtonLink to="/activity" search={{ kind: "changes" }} size="sm" variant="secondary">
+                <Trans>Open Activity</Trans>
+              </RouterButtonLink>
+            ) : null}
+            {failover.canCancel && canCancel.allowed ? (
+              <Button size="sm" variant="secondary" loading={cancelling} onClick={() => void cancelFailover()}>
+                <Trans>Cancel failover</Trans>
+              </Button>
+            ) : null}
+          </div>
         }
       >
         <p className="database-failover-banner-line">
           {retrying ? (
-            failover.reason
+            retryReason
           ) : (
             <Trans>
               Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the

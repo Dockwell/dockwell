@@ -3003,9 +3003,7 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 			report.ReplayUnix = st.GetReplayUnix()
 			report.ReceivedGtids = st.ReceivedGtids
 			report.CacheReplId = st.GetCacheReplId()
-			if it.rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-				report.StatusAgeMs = new(max(int64(0), (reportAt - statusAt).Milliseconds()))
-			}
+			report.StatusAgeMs = new(max(int64(0), (reportAt - statusAt).Milliseconds()))
 		}
 		_ = send(&agentv1.ConnectRequest{
 			Message: &agentv1.ConnectRequest_DatabaseWitnessReport{

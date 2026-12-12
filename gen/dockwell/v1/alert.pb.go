@@ -611,8 +611,10 @@ type Alert struct {
 	LossBoundSeconds *int64 `protobuf:"varint,45,opt,name=loss_bound_seconds,json=lossBoundSeconds,proto3,oneof" json:"loss_bound_seconds,omitempty"`
 	// Promotion succeeded but the failover change has unfinished steps.
 	FailoverChangeUnfinished bool `protobuf:"varint,46,opt,name=failover_change_unfinished,json=failoverChangeUnfinished,proto3" json:"failover_change_unfinished,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The reason automatic failover is waiting to retry.
+	FailoverRetryReason string `protobuf:"bytes,47,opt,name=failover_retry_reason,json=failoverRetryReason,proto3" json:"failover_retry_reason,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Alert) Reset() {
@@ -853,6 +855,13 @@ func (x *Alert) GetFailoverChangeUnfinished() bool {
 		return x.FailoverChangeUnfinished
 	}
 	return false
+}
+
+func (x *Alert) GetFailoverRetryReason() string {
+	if x != nil {
+		return x.FailoverRetryReason
+	}
+	return ""
 }
 
 // AcknowledgeAlertRequest names an open alert.
@@ -3381,7 +3390,7 @@ var File_dockwell_v1_alert_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x17dockwell/v1/alert.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcb\n" +
+	"\x17dockwell/v1/alert.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xff\n" +
 	"\n" +
 	"\x05Alert\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
@@ -3416,7 +3425,8 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x0echeck_failures\x18+ \x01(\rR\rcheckFailures\x12R\n" +
 	"\x17subject_summary_message\x18, \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x15subjectSummaryMessage\x121\n" +
 	"\x12loss_bound_seconds\x18- \x01(\x03H\x00R\x10lossBoundSeconds\x88\x01\x01\x12<\n" +
-	"\x1afailover_change_unfinished\x18. \x01(\bR\x18failoverChangeUnfinishedB\x15\n" +
+	"\x1afailover_change_unfinished\x18. \x01(\bR\x18failoverChangeUnfinished\x122\n" +
+	"\x15failover_retry_reason\x18/ \x01(\tR\x13failoverRetryReasonB\x15\n" +
 	"\x13_loss_bound_seconds\")\n" +
 	"\x17AcknowledgeAlertRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"D\n" +

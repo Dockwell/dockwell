@@ -310,6 +310,8 @@ message Alert {
   optional int64 loss_bound_seconds = 45;
   // Promotion succeeded but the failover change has unfinished steps.
   bool failover_change_unfinished = 46;
+  // The reason automatic failover is waiting to retry.
+  string failover_retry_reason = 47;
 }
 
 // AcknowledgeAlertRequest names an open alert.

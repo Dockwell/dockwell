@@ -124,6 +124,8 @@ type Facts struct {
 	LossBoundSeconds *int64 `json:"loss_bound_seconds,omitempty"`
 	// FailoverChangeUnfinished marks a confirmed promotion with remaining change steps.
 	FailoverChangeUnfinished bool `json:"failover_change_unfinished,omitempty"`
+	// FailoverRetryReason is the reason automatic failover is waiting to retry.
+	FailoverRetryReason string `json:"failover_retry_reason,omitempty"`
 	// Change is the automatic replacement that must finish removing its stale copy.
 	Change string `json:"change,omitempty"`
 	// The rule's built-in wording when this alert opened, if Dockwell made it.
@@ -145,7 +147,7 @@ func ReadFacts(raw string) Facts {
 
 // public is the established shape for channels and the audit record.
 func (f Facts) public() Facts {
-	return Facts{Variant: f.Variant, Server: f.Server, Where: f.Where, Value: f.Value, LossBoundSeconds: f.LossBoundSeconds, FailoverChangeUnfinished: f.FailoverChangeUnfinished, Change: f.Change}
+	return Facts{Variant: f.Variant, Server: f.Server, Where: f.Where, Value: f.Value, LossBoundSeconds: f.LossBoundSeconds, FailoverChangeUnfinished: f.FailoverChangeUnfinished, FailoverRetryReason: f.FailoverRetryReason, Change: f.Change}
 }
 
 func (f Facts) json() string {

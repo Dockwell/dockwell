@@ -1976,6 +1976,9 @@ msgstr "{pathCount, plural, other {从 {server} 下载了 # 项}}"
 msgid "{pathCount, plural, one {Started compressing # item into {path} on {server}} other {Started compressing # items into {path} on {server}}}"
 msgstr "{pathCount, plural, other {开始在 {server} 上将 # 项压缩为 {path}}}"
 
+msgid "{retry} Writes on {service} are unavailable while Dockwell retries."
+msgstr "{retry}Dockwell 重试期间，{service} 无法写入。"
+
 msgid "{server} and {where} are relayed through the control server"
 msgstr "{server} 和 {where} 之间正在经由控制服务器中继"
 
@@ -8718,8 +8721,8 @@ msgid "Open servers"
 msgstr "打开服务器"
 
 #. placeholder {0}: blockingName || standbyName
+#. placeholder {0}: failover.blockingServerName || failover.blockingServerId
 #. placeholder {0}: reader.name
-#. placeholder {0}: s.serverName
 msgid "Open {0}"
 msgstr "打开 {0}"
 
@@ -19317,7 +19320,7 @@ msgid "Failing over to {standbyName}"
 msgstr "正在故障转移到 {standbyName}"
 
 msgid "Failover to {standbyName} is waiting to retry"
-msgstr "等待重试向 {standbyName} 的故障转移"
+msgstr "向 {standbyName} 的故障转移正在等待重试"
 
 msgid "Linked apps may still point at the old primary."
 msgstr "关联应用可能仍指向旧主库。"
@@ -19466,6 +19469,9 @@ msgstr "倒计时中"
 
 msgid "Dockwell could not confirm replication lag to {standbyName}."
 msgstr "Dockwell 无法确认 {standbyName} 的复制延迟。"
+
+msgid "Dockwell could not confirm that replication is ready on {standbyName}."
+msgstr "Dockwell 无法确认 {standbyName} 上的复制是否就绪。"
 
 #. placeholder {0}: String(maxCacheMiB)
 msgid "Enter a max lag between 1 and {0} MiB."
@@ -19635,6 +19641,9 @@ msgstr "等待 {0} 秒 · 最大延迟 {1} 秒"
 msgid "Waiting after maintenance on {primaryName} before resuming automatic failover."
 msgstr "正在等待 {primaryName} 维护后的宽限期结束，随后恢复自动故障转移。"
 
+msgid "Waiting for a replication update from {standbyName}."
+msgstr "正在等待 {standbyName} 更新复制状态。"
+
 msgid "Waiting for servers to reconnect after the control server started."
 msgstr "控制服务器刚启动，正在等待各服务器重新连接。"
 
@@ -19679,6 +19688,10 @@ msgstr "{standbyName} 正在应用已收到的中继日志。"
 #. placeholder {0}: String(maxLagMiB)
 msgid "{standbyName} is more than {0} MiB behind."
 msgstr "{standbyName} 的复制延迟超过 {0} MiB。"
+
+#. placeholder {0}: String(maxLagSec)
+msgid "{standbyName} is taking longer than {0} s to apply received writes."
+msgstr "{standbyName} 应用已接收的写入耗时超过 {0} 秒。"
 
 msgid "{target} disconnected"
 msgstr "{target} 已断开连接"
@@ -20604,6 +20617,18 @@ msgstr "最近的写入可能已丢失。Dockwell 无法确定丢失的时间范
 #. placeholder {0}: String(bound)
 msgid "Up to {0} s of recent writes may have been lost."
 msgstr "最近最多 {0} 秒的写入可能已丢失。"
+
+msgid "Waiting for a fresh update from {standby}."
+msgstr "正在等待 {standby} 提供最新状态。"
+
+msgid "Waiting for another change to finish."
+msgstr "正在等待另一项变更完成。"
+
+msgid "Waiting for {primary} to stop taking writes."
+msgstr "正在等待 {primary} 停止接受写入。"
+
+msgid "Waiting for {standby} to stop renewing write access."
+msgstr "正在等待 {standby} 停止续期写入权限。"
 
 msgid "No client tool"
 msgstr "缺少客户端工具"

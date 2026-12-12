@@ -16,7 +16,6 @@ import (
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 
-	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/store"
@@ -290,7 +289,7 @@ func (e *Engine) claim(changeID, takesOver string, items []item, resumeLater boo
 			if resumeLater {
 				e.waiters[other] = true
 			}
-			return fault.New(ErrBusy, "another change is applying %s now, so this one can't start yet. Apply it again once that one ends (%s)", items[i].ref.Name, other)
+			return busyChange(other, "another change is applying %s now, so this one can't start yet. Apply it again once that one ends (%s)", items[i].ref.Name, other)
 		}
 	}
 	for i := range items {
@@ -354,7 +353,7 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 			if resuming {
 				e.waiters[other] = true
 			}
-			return fault.New(ErrBusy, "Docker cleanup is applying on %s. Apply this change again once it ends", name(s))
+			return busyChange(other, "Docker cleanup is applying on %s. Apply this change again once it ends", name(s))
 		}
 	}
 	for _, s := range cleanup {
@@ -363,20 +362,20 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 				if resuming {
 					e.waiters[other] = true
 				}
-				return fault.New(ErrBusy, "%s is applying on %s. Apply Docker cleanup again once it ends", other, name(s))
+				return busyChange(other, "%s is applying on %s. Apply Docker cleanup again once it ends", other, name(s))
 			}
 		}
 	}
 	if !rollback && !resuming {
 		for _, s := range servers {
 			if other, ok := e.dockerFor[s]; ok && other != changeID {
-				return fault.New(ErrBusy, "%s installs updates on %s now and restarts Docker there, so this change can't run there yet. Apply it again once that one ends", other, name(s))
+				return busyChange(other, "%s installs updates on %s now and restarts Docker there, so this change can't run there yet. Apply it again once that one ends", other, name(s))
 			}
 		}
 		for _, s := range docker {
 			for other, theirs := range e.on {
 				if other != changeID && slices.Contains(theirs, s) {
-					return fault.New(ErrBusy, "%s is applying on %s now, and this install restarts Docker there, which would stop it. Apply it again once that one ends", other, name(s))
+					return busyChange(other, "%s is applying on %s now, and this install restarts Docker there, which would stop it. Apply it again once that one ends", other, name(s))
 				}
 			}
 		}

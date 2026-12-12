@@ -759,6 +759,40 @@ describe("automatic database failover controls (ADR 0137)", () => {
     );
   });
 
+  it("localizes a failover retry and links to the blocking change", async () => {
+    await activateLocale("zh-CN");
+    try {
+      const failover = create(DatabaseFailoverStatusSchema, {
+        enabled: true,
+        state: "paused",
+        reasonCode: "failover_retry_change",
+        reason: "Waiting for another change to finish.",
+        blockingChangeId: "chg_waiting",
+        canCancel: true,
+        primaryServerId: "srv_1",
+        primaryServerName: "db-1",
+        standbyServerId: "srv_2",
+        standbyServerName: "db-2",
+      });
+      const root = createRootRoute({
+        component: () => (
+          <ChangeSheetProvider>
+            <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
+          </ChangeSheetProvider>
+        ),
+      });
+      const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+      renderWithApi(<RouterProvider router={router} />, { databases: { cancelDatabaseFailover: () => ({}) } });
+      const callout = (await screen.findByText("向 db-2 的故障转移正在等待重试")).closest(".dw-callout") as HTMLElement;
+      expect(callout).toHaveTextContent("正在等待另一项变更完成。");
+      expect(callout).not.toHaveTextContent(failover.reason);
+      expect(within(callout).getByRole("link", { name: "打开变更" })).toHaveAttribute("href", "/changes/chg_waiting");
+      expect(await within(callout).findByRole("button", { name: "取消故障转移" })).toBeVisible();
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
   it("shows promoting banner with Open change action", async () => {
     const failover = create(DatabaseFailoverStatusSchema, {
       enabled: true,

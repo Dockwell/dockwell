@@ -147,6 +147,8 @@ type failoverDBState struct {
 	heldBackOutage               bool
 	pauseReasonCode              string
 	pauseReason                  string
+	retryCause                   string
+	retryCount                   int
 	blockingChangeID             string
 	blockingServerID             string
 	blockingServerName           string
@@ -448,10 +450,16 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 		db.lastReceivedLSN = report.GetReceivedLsn()
 	}
 	if report.GetInRecovery() && report.GetReplicationState() == "streaming" {
-		db.lastStreamingAt = cmp.Or(witnessStatusAt(report, now), now)
-		db.lastStreamingLagSec = report.GetLagSeconds()
-		db.lastStreamingLagBytes = report.GetLagBytes()
-		db.hasStreamingSample = true
+		statusAt := witnessStatusAt(report, now)
+		if report.StatusAgeMs == nil {
+			statusAt = now // Older PostgreSQL agents sent no age with a readable status.
+		}
+		if !statusAt.IsZero() {
+			db.lastStreamingAt = statusAt
+			db.lastStreamingLagSec = report.GetLagSeconds()
+			db.lastStreamingLagBytes = report.GetLagBytes()
+			db.hasStreamingSample = true
+		}
 	}
 	if report.GetVetoedGeneration() > db.vetoedGen {
 		db.vetoedGen = report.GetVetoedGeneration()
@@ -2433,7 +2441,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		out.Reason = fmt.Sprintf("Promoting %s and updating linked apps.", out.StandbyServerName)
 		return out
 	}
-	if countingDown && pauseCode != "failover_promotion_retry" {
+	if countingDown && !isFailoverRetry(pauseCode) {
 		out.State = "counting_down"
 		out.CountdownRemainingMs = countdownRemMs
 		if !countdownWallEnd.IsZero() {
@@ -2479,7 +2487,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		}
 		out.ReasonCode = pauseCode
 		out.Reason = pauseMsg
-		out.CanCancel = pauseCode == "failover_promotion_retry" && countingDown && !vetoedForPromotion
+		out.CanCancel = isFailoverRetry(pauseCode) && countingDown && !vetoedForPromotion
 		out.BlockingChangeId = blockingChangeID
 		out.BlockingServerId = blockingServerID
 		out.BlockingServerName = blockingServerName

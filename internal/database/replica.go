@@ -867,9 +867,9 @@ func (r *ReplicaRuntime) statusWithFailoverPosition(ctx context.Context, scope s
 	out, err := r.psql(ctx, c.ID, p.GetFirstUser(), `SELECT pg_is_in_recovery(),
 COALESCE((SELECT status FROM pg_stat_wal_receiver LIMIT 1), ''),
 GREATEST(0, pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()))::bigint,
-CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN 0
+CASE WHEN COALESCE(pg_last_wal_receive_lsn() <= pg_last_wal_replay_lsn(), true) THEN 0
      ELSE GREATEST(0, EXTRACT(EPOCH FROM clock_timestamp() - pg_last_xact_replay_timestamp())::bigint) END,
-pg_last_wal_receive_lsn(), EXTRACT(EPOCH FROM pg_last_xact_replay_timestamp())::bigint`)
+GREATEST(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), EXTRACT(EPOCH FROM pg_last_xact_replay_timestamp())::bigint`)
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return nil, err

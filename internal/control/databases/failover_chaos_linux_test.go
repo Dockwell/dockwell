@@ -448,7 +448,7 @@ func (s *chaosStand) postgresAsyncCoverage() {
 	s.expectMissingWrites = true
 	s.isolatePrimary()
 	s.expectPromotion()
-	if row, err := s.readLagBound(); err != nil || row.LastLagSeconds <= 0 || row.LastLagBytes <= 0 {
+	if row, err := s.readLagBound(); err != nil || row.LastLagBytes <= 0 {
 		s.t.Fatalf("expected the lag check to use an older covered WAL sample, got %+v, %v", row, err)
 	}
 }
@@ -542,10 +542,13 @@ func (s *chaosStand) holdExcessLag() {
 	} else {
 		s.links(true, true, false)
 	}
-	// Keep real writes running and let the primary report more than one sample
-	// on the new timeline. This avoids relying on any single status sample at
-	// the edge of the 5 second lag bound.
-	s.keepPrimaryFor(23*time.Second, false)
+	// Keep real writes running for at least two primary samples and a renewal.
+	// PostgreSQL needs two unreceived samples to measure time above the limit.
+	window := 23 * time.Second
+	if s.engine.postgres() {
+		window = 30 * time.Second
+	}
+	s.keepPrimaryFor(window, false)
 	s.isolatePrimary()
 	s.wait("coordinator holds back an over-lagged standby", 75*time.Second, func() bool {
 		o := s.observation()

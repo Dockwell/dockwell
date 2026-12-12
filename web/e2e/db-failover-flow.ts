@@ -465,10 +465,21 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
         fields: [
           bytes(16, "failover_standby_unhealthy"),
           bytes(17, `Could not read replication status on ${longStandby}. Check the standby before promoting it.`),
+          bytes(18, "srv_standby"),
+          bytes(19, longStandby),
           bytes(24, bytes(10, "held_back")),
         ],
         label: "held back",
-        detail: /Could not read replication status/,
+        detail: /could not confirm that replication is ready/,
+        action: `Open ${longStandby}`,
+      },
+      {
+        state: "paused",
+        fields: [bytes(16, "failover_retry_standby"), bytes(18, "srv_standby"), bytes(19, longStandby), number(26, 1)],
+        label: "waiting to retry",
+        detail: /to stop renewing write access/,
+        banner: /is waiting to retry/,
+        action: `Open ${longStandby}`,
       },
       {
         state: "failed_over",

@@ -61,9 +61,9 @@ func failoverIncidentDetail(alert *dockwellv1.Alert, zh bool) string {
 		}
 		detail := failoverLossText(alert.LossBoundSeconds, zh)
 		if alert.GetFailoverChangeUnfinished() {
-			return detail + deliveryWord(zh, " Automatic failover is off. Open the change to check the remaining steps.", " 自动故障转移已关闭。请打开变更以检查剩余步骤。")
+			return detail + deliveryWord(zh, " Automatic failover is off. Open the change to check the remaining steps.", "自动故障转移已关闭。请打开变更以检查剩余步骤。")
 		}
-		return detail + deliveryWord(zh, " Automatic failover is off until you rebuild a standby.", " 自动故障转移已关闭，请重建备用副本。")
+		return detail + deliveryWord(zh, " Automatic failover is off until you rebuild a standby.", "自动故障转移已关闭，请重建备用副本。")
 	default:
 		return alert.GetDetail()
 	}

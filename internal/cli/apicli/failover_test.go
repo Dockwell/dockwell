@@ -53,7 +53,7 @@ func TestCLIUsesTheUnfinishedFailoverChangeFact(t *testing.T) {
 		Variant: "failover_completed", FailoverChangeUnfinished: true,
 		LossBoundSeconds: new(int64(42)), Detail: "Text from the alert provider.",
 	}
-	want := "最近最多 42 秒的写入可能已丢失。 自动故障转移已关闭。请打开变更以检查剩余步骤。"
+	want := "最近最多 42 秒的写入可能已丢失。自动故障转移已关闭。请打开变更以检查剩余步骤。"
 	if got := failoverIncidentDetail(alert, true); got != want {
 		t.Fatalf("incident detail = %q, want %q", got, want)
 	}
