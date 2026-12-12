@@ -308,6 +308,8 @@ message Alert {
   ChangeSummary subject_summary_message = 44;
   // Recent writes that may be missing after automatic database failover.
   optional int64 loss_bound_seconds = 45;
+  // Promotion succeeded but the failover change has unfinished steps.
+  bool failover_change_unfinished = 46;
 }
 
 // AcknowledgeAlertRequest names an open alert.

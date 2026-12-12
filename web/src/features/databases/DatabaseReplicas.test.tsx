@@ -1156,7 +1156,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     await user.click(within(sheet).getByRole("radio", { name: "Synchronous" }));
     expect(
       within(sheet).getByText(
-        "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.",
+        "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down.",
       ),
     ).toBeVisible();
     await user.click(within(sheet).getByRole("button", { name: /Failover timing/ }));
@@ -1194,9 +1194,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
         standbyServerName: "db-2",
       }),
     });
-    expect(
-      await screen.findByText("Fails over to db-2 after 45 s · Sync, zero write loss · Lease valid"),
-    ).toBeVisible();
+    expect(await screen.findByText("Fails over to db-2 after 45 s · Sync · Lease valid")).toBeVisible();
     armedView.unmount();
 
     // 2. Sync stalled: critical banner owns the single Resume writes without standby button.

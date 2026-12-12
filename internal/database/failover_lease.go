@@ -125,6 +125,7 @@ type leaseRuntime struct {
 	// Primary monotonic state.
 	leaseDeadline          time.Duration
 	lastControlRenew       time.Duration
+	lastControlGrantNonce  [16]byte
 	lastPeerRenew          time.Duration
 	lastRenewAttempt       time.Duration
 	renewInFlight          bool
@@ -1727,7 +1728,6 @@ func (m *FailoverLeaseManager) VetoLease(ctx context.Context, call *agentv1.Post
 				return nil, errors.New("standby is no longer in recovery; cannot release failover veto")
 			}
 		}
-		now := m.now()
 		m.mu.Lock()
 		m.initLocked()
 		rec := m.records[dbID]
@@ -1746,12 +1746,6 @@ func (m *FailoverLeaseManager) VetoLease(ctx context.Context, call *agentv1.Post
 			}
 			vetoed = rec.VetoedGeneration
 		}
-		rt := m.runtimeLocked(dbID)
-		lastGrantAge := int64(-1)
-		if rt.hasGranted {
-			lastGrantAge = max(int64(0), (now - rt.lastGrantAt).Milliseconds())
-		}
-		uptime := m.uptimeMsLocked(now)
 		m.mu.Unlock()
 		if err == nil {
 			err = m.flushPreparedSave(prep)
@@ -1759,14 +1753,9 @@ func (m *FailoverLeaseManager) VetoLease(ctx context.Context, call *agentv1.Post
 		if err != nil {
 			return nil, err
 		}
-		return &agentv1.PostgresReplicaResult{
-			VetoedGeneration: vetoed,
-			LastGrantAgeMs:   lastGrantAge,
-			AgentUptimeMs:    uptime,
-		}, nil
+		return m.vetoLeaseReply(dbID, vetoed), nil
 	}
 
-	now := m.now()
 	m.mu.Lock()
 	m.initLocked()
 	rec := m.records[dbID]
@@ -1777,13 +1766,7 @@ func (m *FailoverLeaseManager) VetoLease(ctx context.Context, call *agentv1.Post
 	rec.VetoedGeneration = max(rec.VetoedGeneration, gen)
 	rec.HighestGeneration = max(rec.HighestGeneration, gen)
 	prep, err := m.prepareSaveLocked(rec)
-	rt := m.runtimeLocked(dbID)
-	lastGrantAge := int64(-1)
-	if rt.hasGranted {
-		lastGrantAge = max(int64(0), (now - rt.lastGrantAt).Milliseconds())
-	}
 	vetoed := rec.VetoedGeneration
-	uptime := m.uptimeMsLocked(now)
 	m.mu.Unlock()
 	if err == nil {
 		err = m.flushPreparedSave(prep)
@@ -1791,11 +1774,25 @@ func (m *FailoverLeaseManager) VetoLease(ctx context.Context, call *agentv1.Post
 	if err != nil {
 		return nil, err
 	}
+	return m.vetoLeaseReply(dbID, vetoed), nil
+}
+
+func (m *FailoverLeaseManager) vetoLeaseReply(dbID string, vetoed uint64) *agentv1.PostgresReplicaResult {
+	// The veto already stops new grants. Date the reply after the durable
+	// write and lock acquisition so their latency does not make a grant look newer.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	rt := m.runtimeLocked(dbID)
+	lastGrantAge := int64(-1)
+	if rt.hasGranted {
+		lastGrantAge = max(int64(0), (now - rt.lastGrantAt).Milliseconds())
+	}
 	return &agentv1.PostgresReplicaResult{
 		VetoedGeneration: vetoed,
 		LastGrantAgeMs:   lastGrantAge,
-		AgentUptimeMs:    uptime,
-	}, nil
+		AgentUptimeMs:    m.uptimeMsLocked(now),
+	}
 }
 
 func (m *FailoverLeaseManager) uptimeMs() int64 {
@@ -2258,6 +2255,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	containerRunning := rt.cachedContainerRunning
 	stopPending := curCheck.LeaseExpired
 	wal := rt.walSample
+	acknowledgedGrant := rt.lastControlGrantNonce
 	m.mu.Unlock()
 
 	walAgeMs := int64(-1)
@@ -2278,7 +2276,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		reply, sent := m.renewControl(ctx, rec, nonce[:], remainingMs, peerRecent, containerRunning, stopPending, wal, walAgeMs)
+		reply, sent := m.renewControl(ctx, rec, nonce[:], tReqSent, acknowledgedGrant, remainingMs, peerRecent, containerRunning, stopPending, wal, walAgeMs)
 		if reply == nil {
 			if sent {
 				m.noteMissedControlRenew(ctx, rec.DatabaseID, rec.Service)
@@ -2365,6 +2363,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 		}
 		if controlGranted {
 			rt.lastControlRenew = tReqSent
+			rt.lastControlGrantNonce = nonce
 		}
 		if peerGranted {
 			rt.lastPeerRenew = tReqSent
@@ -2426,7 +2425,7 @@ func (m *FailoverLeaseManager) clearMissedControlRenew(dbID string) {
 	m.mu.Unlock()
 }
 
-func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLeaseRecord, nonce []byte, remainingMs int64, peerRecent, running, stopPending bool, wal primaryWALSample, walAgeMs int64) (*agentv1.DatabaseLeaseReply, bool) {
+func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLeaseRecord, nonce []byte, sentAt time.Duration, acknowledgedGrant [16]byte, remainingMs int64, peerRecent, running, stopPending bool, wal primaryWALSample, walAgeMs int64) (*agentv1.DatabaseLeaseReply, bool) {
 	m.streamMu.Lock()
 	send := m.streamSend
 	if send == nil {
@@ -2462,6 +2461,10 @@ func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLe
 		LiveSyncStandbyNames: wal.liveSyncStandbyNames,
 		SyncWaiters:          wal.syncWaiters,
 		SyncSampled:          wal.syncSampled,
+		SentBoottimeMs:       new(sentAt.Milliseconds()),
+	}
+	if acknowledgedGrant != ([16]byte{}) {
+		req.AcknowledgedGrantNonce = acknowledgedGrant[:]
 	}
 	if rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 		wal.reportEngineSample(req, walAgeMs)

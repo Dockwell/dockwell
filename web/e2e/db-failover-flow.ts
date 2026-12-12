@@ -351,7 +351,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
       await sheet.getByRole("radio", { name: "Synchronous", exact: true }).click();
       await sheet
         .getByText(
-          "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.",
+          "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down.",
         )
         .waitFor();
     } else {
@@ -374,7 +374,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
     await armDone.click();
 
     const armedSummary = sync
-      ? "Fails over to standby example after 45 s · Sync, zero write loss · Lease valid"
+      ? "Fails over to standby example after 45 s · Sync · Lease valid"
       : cache
         ? "Fails over to standby example after 45 s · Max sampled lag 6 MiB · Lease valid"
         : "Fails over to standby example after 45 s · Async, max 40 s sampled lag · Lease valid";

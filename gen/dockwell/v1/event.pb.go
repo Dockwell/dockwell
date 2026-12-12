@@ -1947,8 +1947,10 @@ type EventAlert struct {
 	SubjectSummaryMessage *ChangeSummary `protobuf:"bytes,18,opt,name=subject_summary_message,json=subjectSummaryMessage,proto3" json:"subject_summary_message,omitempty"`
 	// Recent writes that may be missing after automatic database failover.
 	LossBoundSeconds *int64 `protobuf:"varint,19,opt,name=loss_bound_seconds,json=lossBoundSeconds,proto3,oneof" json:"loss_bound_seconds,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Promotion succeeded but the failover change has unfinished steps.
+	FailoverChangeUnfinished bool `protobuf:"varint,20,opt,name=failover_change_unfinished,json=failoverChangeUnfinished,proto3" json:"failover_change_unfinished,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *EventAlert) Reset() {
@@ -2112,6 +2114,13 @@ func (x *EventAlert) GetLossBoundSeconds() int64 {
 		return *x.LossBoundSeconds
 	}
 	return 0
+}
+
+func (x *EventAlert) GetFailoverChangeUnfinished() bool {
+	if x != nil {
+		return x.FailoverChangeUnfinished
+	}
+	return false
 }
 
 // EventTerminal is a terminal on a server, as its opening or closing tells of it.
@@ -3149,7 +3158,7 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1a\n" +
 	"\bprevious\x18\x03 \x01(\tR\bprevious\x12!\n" +
 	"\fbehind_proxy\x18\x04 \x01(\bR\vbehindProxy\x122\n" +
-	"\x15previous_behind_proxy\x18\x05 \x01(\bR\x13previousBehindProxy\"\x88\x06\n" +
+	"\x15previous_behind_proxy\x18\x05 \x01(\bR\x13previousBehindProxy\"\xc6\x06\n" +
 	"\n" +
 	"EventAlert\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -3173,7 +3182,8 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\n" +
 	"taken_from\x18\x11 \x01(\v2\x12.dockwell.v1.ActorR\ttakenFrom\x12R\n" +
 	"\x17subject_summary_message\x18\x12 \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x15subjectSummaryMessage\x121\n" +
-	"\x12loss_bound_seconds\x18\x13 \x01(\x03H\x00R\x10lossBoundSeconds\x88\x01\x01B\x15\n" +
+	"\x12loss_bound_seconds\x18\x13 \x01(\x03H\x00R\x10lossBoundSeconds\x88\x01\x01\x12<\n" +
+	"\x1afailover_change_unfinished\x18\x14 \x01(\bR\x18failoverChangeUnfinishedB\x15\n" +
 	"\x13_loss_bound_seconds\"\x89\x03\n" +
 	"\rEventTerminal\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +

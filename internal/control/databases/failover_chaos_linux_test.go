@@ -23,6 +23,8 @@ type chaosCase struct {
 	run  func(*chaosStand)
 }
 
+const postgresAsyncCoverage = "async-wal-coverage"
+
 var chaosCases = []chaosCase{
 	{"partitions", (*chaosStand).partitions},
 	{"flapping", (*chaosStand).flapping},
@@ -58,7 +60,11 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 	count := 0
 	for engineIndex, engine := range chaosEngines {
 		var selected []chaosCase
-		for _, scenario := range chaosCases {
+		scenarios := chaosCases
+		if engine.postgres() {
+			scenarios = append(slices.Clone(scenarios), chaosCase{postgresAsyncCoverage, (*chaosStand).postgresAsyncCoverage})
+		}
+		for _, scenario := range scenarios {
 			name := engine.name + "/" + scenario.name
 			if only != "" && !strings.HasPrefix(name, only) && !strings.HasPrefix(scenario.name, only) {
 				continue
@@ -78,7 +84,12 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 			t.Parallel()
 			for _, scenario := range selected {
 				t.Run(scenario.name, func(t *testing.T) {
-					s := newChaosStand(t, engine, engineIndex, engine.postgres() && scenario.name != "over-lag")
+					lagSeconds := uint32(chaosLagSeconds)
+					if scenario.name == postgresAsyncCoverage {
+						lagSeconds = 60
+					}
+					synchronous := engine.postgres() && scenario.name != "over-lag" && scenario.name != postgresAsyncCoverage
+					s := newChaosStand(t, engine, engineIndex, synchronous, lagSeconds)
 					scenario.run(s)
 				})
 			}
@@ -120,14 +131,14 @@ func (s *chaosStand) waitPrimaryWrites() {
 	s.t.Helper()
 	p := s.replica.PrimaryAddress
 	before := s.observation().lastAcknowledged(p)
-	s.wait("old primary resumes committing and both grantors see it again", 45*time.Second, func() bool {
+	s.wait("old primary resumes committing and both grantors confirm fresh evidence", 45*time.Second, func() bool {
 		o := s.observation()
 		const fresh = (7 * time.Second) / time.Millisecond
 		d := o.Decision
 		return o.lastAcknowledged(p) > before && o.Leases[chaosPrimary].Valid &&
 			d.GrantAgeMS >= 0 && d.GrantAgeMS < int64(fresh) && d.WitnessAgeMS >= 0 && d.WitnessAgeMS < int64(fresh) &&
 			d.PeerGrantAgeMS >= 0 && d.PeerGrantAgeMS < int64(fresh) &&
-			(!s.syncMode || d.Sync && d.SyncConfirmedAgeMS >= 0 && d.SyncConfirmedAgeMS < int64(fresh))
+			((!s.syncMode && d.TimedCoverage) || (s.syncMode && d.Sync && d.SyncConfirmedAgeMS >= 0 && d.SyncConfirmedAgeMS < int64(fresh)))
 	})
 	if len(s.observation().Changes) != 0 {
 		s.t.Fatalf("primary recovered through an unexpected revision: %+v", s.observation().Changes)
@@ -422,11 +433,24 @@ func (s *chaosStand) verifyPromotion() {
 		s.t.Fatalf("unexpected promotion generation %d: %+v", record.Generation, record)
 	}
 	if (s.syncMode && !record.LastSyncMode) ||
-		(!record.LastSyncMode && (record.LastLagSeconds > chaosLagSeconds || record.LastLagBytes > chaosLagBytes && s.engine.cache())) {
+		(!record.LastSyncMode && (record.LastLagSeconds > int64(s.maxLagSeconds) || record.LastLagBytes > chaosLagBytes && s.engine.cache())) {
 		s.t.Fatalf("promotion breached the reviewed lag bound or lost confirmed synchronous status: %+v", record)
 	}
 	s.checkAcknowledgedWrites(record.LastLossBoundSeconds)
 	s.event("promotion", record)
+}
+
+func (s *chaosStand) postgresAsyncCoverage() {
+	s.stage("cut PostgreSQL replication while the control server still grants writes")
+	s.links(true, true, false)
+	s.keepPrimaryFor(21*time.Second, false)
+	s.stage("isolate the primary and promote using an older covered WAL sample")
+	s.expectMissingWrites = true
+	s.isolatePrimary()
+	s.expectPromotion()
+	if row, err := s.readLagBound(); err != nil || row.LastLagSeconds <= 0 || row.LastLagBytes <= 0 {
+		s.t.Fatalf("expected the lag check to use an older covered WAL sample, got %+v, %v", row, err)
+	}
 }
 
 func (s *chaosStand) waitOldPrimaryFenced() {

@@ -16416,6 +16416,9 @@ msgstr "当前没有分支或标签指向这个提交"
 msgid "No clear answer for {0}"
 msgstr "{0} 没有明确的结果"
 
+msgid "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down."
+msgstr "备库确认同步复制后，已提交的写入不会丢失。每次写入都要等待备库，备库中断时写入会暂停。"
+
 msgid "No login or address limit found on the old proxy"
 msgstr "在旧代理上未发现登录或地址限制"
 
@@ -16569,6 +16572,9 @@ msgstr "{dbName} 的同步故障转移已开启。"
 
 msgid "Synchronous failover is on."
 msgstr "同步故障转移已开启。"
+
+msgid "Synchronous failover protects writes once confirmed"
+msgstr "确认同步复制后，故障转移会保护已提交的写入"
 
 msgid "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
 msgstr "同步模式会等待 {standby} 落盘每次提交后再返回确认。"
@@ -19310,6 +19316,9 @@ msgstr "已故障转移到 {toName}，变更未完成"
 msgid "Failing over to {standbyName}"
 msgstr "正在故障转移到 {standbyName}"
 
+msgid "Failover to {standbyName} is waiting to retry"
+msgstr "等待重试向 {standbyName} 的故障转移"
+
 msgid "Linked apps may still point at the old primary."
 msgstr "关联应用可能仍指向旧主库。"
 
@@ -19501,8 +19510,8 @@ msgid "Fails over to {standbyName} after {0} s · Max sampled lag {1} MiB · {le
 msgstr "{0} 秒后故障转移到 {standbyName} · 采样积压上限 {1} MiB · {lease}"
 
 #. placeholder {0}: String(waitSec)
-msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
-msgstr "{0} 秒后故障转移至 {standbyName} · 同步，零写入丢失 · {lease}"
+msgid "Fails over to {standbyName} after {0} s · Sync · {lease}"
+msgstr "{0} 秒后故障转移至 {standbyName} · 同步 · {lease}"
 
 msgid "Lease renewing"
 msgstr "正在续租写租约"
@@ -19521,9 +19530,6 @@ msgstr "最大复制延迟（秒）"
 
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "需要 3 台服务器：控制服务器、主库和备用副本分别位于不同服务器上。"
-
-msgid "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
-msgstr "已提交写入不会丢失，但每次写入都会等待备库确认；备库离线时写入会暂停。"
 
 msgid "Paused after a failed reboot on {primaryName}."
 msgstr "{primaryName} 重启失败，已暂停。"
@@ -19581,7 +19587,7 @@ msgid "Synchronous"
 msgstr "同步"
 
 msgid "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
-msgstr "积压上限按采样计算，随后到旧主库的 30 秒租约到期前的写入可能丢失。"
+msgstr "积压上限只在采样时检查。此后到旧主库的 30 秒租约到期前，写入都可能丢失。"
 
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"

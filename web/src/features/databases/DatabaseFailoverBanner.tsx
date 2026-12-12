@@ -101,11 +101,16 @@ export function DatabaseFailoverBanner({
     });
   };
 
-  if (failover.state === "counting_down") {
+  const retrying = failover.state === "paused" && failover.reasonCode === "failover_promotion_retry";
+  if (failover.state === "counting_down" || retrying) {
     return (
       <Callout
         tone="warning"
-        title={t`${primaryName} is unreachable · Failing over to ${standbyName} in ${String(seconds)} s`}
+        title={
+          retrying
+            ? t`Failover to ${standbyName} is waiting to retry`
+            : t`${primaryName} is unreachable · Failing over to ${standbyName} in ${String(seconds)} s`
+        }
         actions={
           failover.canCancel && canCancel.allowed ? (
             <Button size="sm" variant="secondary" loading={cancelling} onClick={() => void cancelFailover()}>
@@ -115,10 +120,14 @@ export function DatabaseFailoverBanner({
         }
       >
         <p className="database-failover-banner-line">
-          <Trans>
-            Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the write
-            lease expires.
-          </Trans>
+          {retrying ? (
+            failover.reason
+          ) : (
+            <Trans>
+              Both the control server and {standbyName} lost contact with {primaryName}, so promotion runs once the
+              write lease expires.
+            </Trans>
+          )}
         </p>
         {cancelError ? (
           <p role="alert" className="database-failover-banner-error">

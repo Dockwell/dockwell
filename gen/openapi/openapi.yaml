@@ -14008,6 +14008,10 @@ components:
                     type: string
                     description: Recent writes that may be missing after automatic
                         database failover.
+                failoverChangeUnfinished:
+                    type: boolean
+                    description: Promotion succeeded but the failover change has unfinished
+                        steps.
             description: |-
                 Alert is one rule holding for one thing, such as a server's disk, from when
                  it fired until it resolved.
@@ -25930,6 +25934,10 @@ components:
                     type: string
                     description: Recent writes that may be missing after automatic
                         database failover.
+                failoverChangeUnfinished:
+                    type: boolean
+                    description: Promotion succeeded but the failover change has unfinished
+                        steps.
             description: |-
                 EventAlert is an alert that fired or resolved, or a mute of a rule or a
                  server that began or ended. Its subject is what the alert is about, and its

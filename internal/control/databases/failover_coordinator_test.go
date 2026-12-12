@@ -59,7 +59,8 @@ func setupArmedCoordinatorFixture(t *testing.T) (*replicaFixture, *time.Time) {
 	if reply := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 		DatabaseId:          "svc_database",
 		Generation:          1,
-		Nonce:               []byte{1, 2, 3, 4, 5, 6, 7, 8},
+		Nonce:               []byte("initial-renewal!"),
+		SentBoottimeMs:      proto.Int64(120_000),
 		PeerRenewedRecently: true,
 		ContainerRunning:    true,
 		PrimaryFlushLsn:     "0/3000148",
@@ -88,16 +89,24 @@ func TestFailoverCoordinatorCorroboratedPromotion(t *testing.T) {
 	ctx := t.Context()
 	f, now := setupArmedCoordinatorFixture(t)
 
-	// Seed slight committed-write lag (2 s, 184 bytes unshipped) within the 30 s bound.
+	// First date a covered sample with a timely grant acknowledgment.
+	*now = now.Add(5 * time.Second)
+	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("covered-renewal!"),
+		SentBoottimeMs: proto.Int64(125_000), AcknowledgedGrantNonce: []byte("initial-renewal!"),
+		PrimaryFlushLsn: "0/3000148", WalSampleAgeMs: 1_000,
+	})
+	// Seed 2 s of committed-write lag within the 30 s bound.
+	*now = now.Add(2 * time.Second)
 	if reply := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 		DatabaseId:          "svc_database",
 		Generation:          1,
-		Nonce:               []byte{2, 2, 3, 4, 5, 6, 7, 8},
+		Nonce:               []byte("head-wal-renewal"),
 		PeerRenewedRecently: true,
 		ContainerRunning:    true,
 		PrimaryFlushLsn:     "0/3000200",
 		ReplicaFlushLsn:     "0/3000148",
-		FlushLagSeconds:     proto.Int64(2),
+		FlushLagSeconds:     proto.Int64(99),
 		FlushLagBytes:       proto.Int64(184),
 		WalSampleAgeMs:      1_000,
 	}); !reply.GetGranted() {
@@ -273,7 +282,7 @@ func TestReviewBrokenStandbyAfterPrimaryDeathHoldsBack(t *testing.T) {
 		case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
 			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 50_000, AgentUptimeMs: 600_000}, nil
 		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
-			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2"}, nil
+			return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
 		default:
 			return &agentv1.PostgresReplicaResult{}, nil
 		}
@@ -320,7 +329,7 @@ func TestReviewStartFailureAfterVetoBecomesRestoreMismatch(t *testing.T) {
 			}
 			return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 50_000, AgentUptimeMs: 600_000}, nil
 		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
-			return &agentv1.PostgresReplicaResult{State: "streaming", InRecovery: true, Address: "10.112.1.2"}, nil
+			return &agentv1.PostgresReplicaResult{State: "streaming", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
 		default:
 			return &agentv1.PostgresReplicaResult{}, nil
 		}
@@ -844,8 +853,8 @@ func TestFailoverCoordinatorH2CommittedWriteLagBound(t *testing.T) {
 		ctx := t.Context()
 		f, now := setupArmedCoordinatorFixture(t)
 
-		// P reports 48 s of committed writes not yet flushed on R, while R reports
-		// replay lag = 0 s (receive_lsn == replay_lsn = 0/3000148).
+		// The latest covered WAL sample is 48 s old, while receive and replay agree.
+		*now = now.Add(48 * time.Second)
 		f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 			DatabaseId:          "svc_database",
 			Generation:          1,
@@ -884,7 +893,7 @@ func TestFailoverCoordinatorH2CommittedWriteLagBound(t *testing.T) {
 			openAlerts, _ = tx.OpenAlerts(ctx)
 			return nil
 		})
-		if stored.LastOutcome != "held_back" || !strings.Contains(stored.LastReason, "48 s") || !strings.Contains(stored.LastReason, "committed writes") {
+		if stored.LastOutcome != "held_back" || stored.LastLagSeconds != 48 || !strings.Contains(stored.LastReason, "committed writes") {
 			t.Fatalf("expected held_back citing 48 s committed writes, got %+v", stored)
 		}
 		if len(openAlerts) != 1 || !strings.Contains(openAlerts[0].Title, "held back") {
@@ -1868,6 +1877,81 @@ func TestFailoverCoordinatorPostVetoBarrierReCheckAndRelease(t *testing.T) {
 	}
 }
 
+func TestFailoverCoordinatorPostVetoLossBoundReCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		vetoAgeMs int64
+		retry     bool
+	}{
+		{"later grant outside the bound but past the barrier", 45_000, true},
+		{"veto reply inside the bound allowance", 49_100, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f, now := setupArmedCoordinatorFixture(t)
+			*now = now.Add(5 * time.Second)
+			f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+				DatabaseId: "svc_database", Generation: 1, Nonce: []byte("covered-renewal!"),
+				SentBoottimeMs: proto.Int64(125_000), AcknowledgedGrantNonce: []byte("initial-renewal!"),
+				PrimaryFlushLsn: "0/3000148",
+			})
+			var vetoes, releases int
+			f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+				switch call.GetOperation() {
+				case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+					return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
+				case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+					if call.GetReleaseVeto() {
+						releases++
+						return &agentv1.PostgresReplicaResult{}, nil
+					}
+					vetoes++
+					return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: tc.vetoAgeMs, AgentUptimeMs: 600_000}, nil
+				default:
+					return &agentv1.PostgresReplicaResult{}, nil
+				}
+			}
+			tick := func(elapsed time.Duration, ageMS int64) {
+				*now = now.Add(elapsed)
+				f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+					DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+					ReceivedLsn: "0/3000148", LastGrantAgeMs: ageMS, AgentUptimeMs: 600_000,
+				})
+				f.stepFailoverCoordinator(ctx)
+			}
+			f.up["srv_primary"] = false
+			tick(12*time.Second, 11_000)
+			tick(40*time.Second, 51_000)
+			if !tc.retry {
+				if len(f.plans.started) != 1 || releases != 0 || len(f.plans.discarded) != 0 {
+					t.Fatalf("within-allowance reply did not promote: started %v, releases %d, discarded %v", f.plans.started, releases, f.plans.discarded)
+				}
+				return
+			}
+			listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: "svc_database"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			status := listed.Msg.GetFailover()
+			if status.GetState() != "paused" || status.GetReasonCode() != "failover_promotion_retry" || !status.GetCanCancel() {
+				t.Fatalf("discarded promotion did not surface a cancellable pause: %v", status)
+			}
+			if len(f.plans.started) != 0 || releases != 1 || len(f.plans.discarded) != 1 {
+				t.Fatalf("stale plan was not discarded and released: started %v, releases %d, discarded %v", f.plans.started, releases, f.plans.discarded)
+			}
+			tick(time.Second, 46_000)
+			if vetoes != 1 {
+				t.Fatalf("retried before the pause elapsed: %d vetoes", vetoes)
+			}
+			tc.vetoAgeMs = 50_000
+			tick(4*time.Second, 50_000)
+			if len(f.plans.started) != 1 || vetoes != 2 {
+				t.Fatalf("fresh evidence did not allow retry: started %v, vetoes %d", f.plans.started, vetoes)
+			}
+		})
+	}
+}
+
 // TestFailoverCoordinatorStreamingStandbyWithNoGrantPausesPastBarrier verifies
 // C5: a restarted standby that is still actively streaming from P with
 // LastGrantAgeMs=-1 and AgentUptimeMs >= 35 s MUST pause (P is alive!) instead
@@ -1904,12 +1988,13 @@ func TestFailoverCoordinatorStreamingStandbyWithNoGrantPausesPastBarrier(t *test
 
 // TestFailoverCoordinatorApplyTimeH2LagReCheck verifies C5: even if the witness
 // report's LSN satisfied H2 before apply, when live OPERATION_STATUS at apply
-// time reports a ReceivedLsn behind PrimaryFlushLsn with FlushLagSeconds > maxLag,
+// time reports a ReceivedLsn behind PrimaryFlushLsn and WAL coverage older than maxLag,
 // the coordinator holds back WITHOUT vetoing.
 func TestFailoverCoordinatorApplyTimeH2LagReCheck(t *testing.T) {
 	ctx := t.Context()
 	f, now := setupArmedCoordinatorFixture(t)
-	// P reports PrimaryFlushLsn=0/5000000 and FlushLagSeconds=45 (> 30 s limit).
+	// The earlier covered primary LSN is 45 s behind the latest sample.
+	*now = now.Add(45*time.Second - 500*time.Millisecond)
 	f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
 		DatabaseId: "svc_database", Generation: 1, Nonce: []byte("fedcba9876543210"),
 		PrimaryFlushLsn: "0/5000000", ReplicaFlushLsn: "0/3000148",
@@ -2467,6 +2552,9 @@ func TestCheck3LatePromotionWithRealFailedChange(t *testing.T) {
 				openHeld++
 			case "failover-completed:svc_database":
 				openCompleted++
+				if !alerts.ReadFacts(a.Facts).FailoverChangeUnfinished {
+					t.Fatalf("completion alert did not record the unfinished change: %s", a.Facts)
+				}
 			}
 		}
 		if openHeld != 0 || openCompleted != 1 {

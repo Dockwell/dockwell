@@ -1388,6 +1388,33 @@ func TestFailoverSelfFenceDropsKernelBeforeFsync(t *testing.T) {
 	}
 }
 
+func TestFailoverVetoReportsGrantAgeAfterSaving(t *testing.T) {
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dbID = "svc_orders"
+	mgr.records[dbID] = &FailoverLeaseRecord{DatabaseID: dbID, Role: "standby", Generation: 1, Armed: true}
+	mgr.state[dbID] = &leaseRuntime{hasGranted: true, lastGrantAt: 10 * time.Second}
+	mgr.startedAt = 5 * time.Second
+	mgr.Clock = func() time.Duration {
+		// Model a slow write by advancing the clock when the record is on disk.
+		if _, err := os.Stat(mgr.recordPath(dbID)); err == nil {
+			return 48 * time.Second
+		}
+		return 45 * time.Second
+	}
+	reply, err := mgr.VetoLease(t.Context(), &agentv1.PostgresReplicaCall{
+		Replica: &spec.PostgresReplica{DatabaseId: dbID}, Generation: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.GetVetoedGeneration() != 1 || reply.GetLastGrantAgeMs() != 38_000 || reply.GetAgentUptimeMs() != 43_000 {
+		t.Fatalf("expected grant age and uptime after saving the veto, got %v", reply)
+	}
+}
+
 // TestFailoverVetoReleaseGuards verifies C5: VetoLease(ReleaseVeto: true) on a
 // real ReplicaRuntime refuses once the standby has left recovery (pg_is_in_recovery
 // == false), refuses when a newer generation is vetoed, and succeeds only while

@@ -38,8 +38,8 @@ func TestSQLFailoverLagUsesCommittedCoverage(t *testing.T) {
 			target := &armedFailoverTarget{replica: &spec.PostgresReplica{Engine: tc.engine, FailoverGeneration: 4}}
 			input := committedLagInput{maxLagSec: 5, lastAliveAt: now}
 			var points engineLagTelemetry
-			points.capture(now.Add(-9*time.Second), tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.before})
-			points.capture(now, tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.after})
+			points.capture(now.Add(-9*time.Second), tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.before}, true)
+			points.capture(now, tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.after}, true)
 			if _, _, code, _, ok := evaluateAsyncFailoverLag(target, input, points, &tc.before, "", ""); ok || code != "failover_lag_exceeded" {
 				t.Fatalf("over-lagged standby was accepted: %v, %q", ok, code)
 			}
@@ -77,7 +77,7 @@ func TestCacheFailoverRequiresCurrentStreamAndFreshACK(t *testing.T) {
 				telemetry.capture(now, engine, &agentv1.DatabaseLeaseRenew{
 					Generation: 7, CachePendingBytes: &tc.bytes, CacheBacklogBytes: tc.backlog,
 					CacheAckAgeSeconds: &tc.ack, CacheReplId: "stream", CachePrimaryOffset: new(int64(8 << 20)),
-				})
+				}, true)
 				_, _, code, _, ok := evaluateAsyncFailoverLag(target, committedLagInput{lastAliveAt: now}, telemetry, nil, tc.offset, tc.stream)
 				if code != tc.wantCode || ok != (tc.wantCode == "") {
 					t.Fatalf("got code %q and allowed %v, want %q", code, ok, tc.wantCode)

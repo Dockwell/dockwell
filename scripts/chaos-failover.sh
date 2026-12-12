@@ -9,6 +9,7 @@ fi
 
 build=$(mktemp -d)
 state="$build/state"
+evidence=
 cleanup() {
   local status=$?
   set +e
@@ -36,6 +37,9 @@ for manifest in "$1"/chaos-failover-*/cleanup-scope; do
 done
 rm -rf -- "$1"
 CLEANUP
+  fi
+  if [[ -n $evidence ]]; then
+    sudo -n chown -R "$(id -u):$(id -g)" "$evidence" || true
   fi
   rm -rf -- "$build" || true
   exit "$status"

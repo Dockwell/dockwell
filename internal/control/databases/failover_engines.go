@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/database"
@@ -69,42 +71,70 @@ func asyncFailoverNote(ref resource.Ref, engine spec.ReplicaEngine, seconds uint
 // A sampled head that is already covered has zero lag, even on an idle server.
 // Keep enough samples for the largest policy and discard them on generation changes.
 type failoverGTIDSample struct {
-	at   time.Time
-	gtid string
+	at    time.Time
+	gtid  string
+	timed bool
+}
+
+type failoverWALSample struct {
+	at    time.Time
+	lsn   uint64
+	timed bool
 }
 
 type failoverCacheSample struct {
 	at      time.Time
 	reading *agentv1.DatabaseLeaseRenew
+	timed   bool
 }
 
 type engineLagTelemetry struct {
 	generation uint64
 	at         time.Time
+	wal        []failoverWALSample
 	gtids      []failoverGTIDSample
 	cache      *agentv1.DatabaseLeaseRenew
 	caches     []failoverCacheSample
 }
 
-func (e *engineLagTelemetry) capture(now time.Time, engine spec.ReplicaEngine, renew *agentv1.DatabaseLeaseRenew) {
+func (e *engineLagTelemetry) capture(sentAt time.Time, engine spec.ReplicaEngine, renew *agentv1.DatabaseLeaseRenew, timed bool) {
 	if e.generation != renew.GetGeneration() {
 		*e = engineLagTelemetry{generation: renew.GetGeneration()}
 	}
 	age := renew.GetEngineSampleAgeMs()
+	if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		age = renew.GetWalSampleAgeMs()
+	}
 	if age < 0 || age > int64((maxFailoverMaxLagSeconds+failoverReportingIntervalSec)*1000) {
 		return
 	}
-	at := now.Add(-time.Duration(age) * time.Millisecond)
-	if !at.After(e.at) {
+	at := sentAt.Add(-time.Duration(age) * time.Millisecond)
+	if at.Before(e.at) {
 		return
 	}
 	switch {
+	case engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		lsn, ok := parsePostgresLSN(renew.GetPrimaryFlushLsn())
+		if !ok {
+			return
+		}
+		point := failoverWALSample{at: at, lsn: lsn, timed: timed}
+		if len(e.wal) != 0 && e.wal[len(e.wal)-1] == point {
+			return
+		}
+		e.wal = append(e.wal, point)
+		cutoff := at.Add(-time.Duration(maxFailoverMaxLagSeconds+failoverReportingIntervalSec) * time.Second)
+		first := 0
+		for first < len(e.wal) && e.wal[first].at.Before(cutoff) {
+			first++
+		}
+		e.wal = slices.Delete(e.wal, 0, first)
 	case database.ReplicaCache(engine):
 		if renew.GetCacheBacklogBytes() <= 0 {
 			return
 		}
-		e.cache = renew
-		e.caches = append(e.caches, failoverCacheSample{at: at, reading: renew})
+		e.cache = proto.CloneOf(renew)
+		e.caches = append(e.caches, failoverCacheSample{at: at, reading: e.cache, timed: timed})
 		cutoff := at.Add(-2 * failoverWitnessFreshWindow)
 		first := 0
 		for first < len(e.caches) && e.caches[first].at.Before(cutoff) {
@@ -115,7 +145,7 @@ func (e *engineLagTelemetry) capture(now time.Time, engine spec.ReplicaEngine, r
 		if renew.PrimaryGtids == nil {
 			return
 		}
-		e.gtids = append(e.gtids, failoverGTIDSample{at: at, gtid: renew.GetPrimaryGtids()})
+		e.gtids = append(e.gtids, failoverGTIDSample{at: at, gtid: renew.GetPrimaryGtids(), timed: timed})
 		cutoff := at.Add(-time.Duration(maxFailoverMaxLagSeconds+failoverReportingIntervalSec) * time.Second)
 		first := 0
 		for first < len(e.gtids) && e.gtids[first].at.Before(cutoff) {
@@ -129,9 +159,36 @@ func (e *engineLagTelemetry) capture(now time.Time, engine spec.ReplicaEngine, r
 }
 
 func (e engineLagTelemetry) snapshot() engineLagTelemetry {
+	e.wal = slices.Clone(e.wal)
 	e.gtids = slices.Clone(e.gtids)
 	e.caches = slices.Clone(e.caches)
 	return e
+}
+
+func (e engineLagTelemetry) coveredWALSampleAt(received uint64, timedOnly bool) time.Time {
+	for i := len(e.wal) - 1; i >= 0; i-- {
+		if e.wal[i].lsn <= received && (!timedOnly || e.wal[i].timed) {
+			return e.wal[i].at
+		}
+	}
+	return time.Time{}
+}
+
+func (e engineLagTelemetry) coveredGTIDSampleAt(received failoverGTIDs, maria, timedOnly bool) (time.Time, bool) {
+	for i := len(e.gtids) - 1; i >= 0; i-- {
+		sample := e.gtids[i]
+		if timedOnly && !sample.timed {
+			continue
+		}
+		committed, valid := parseFailoverGTIDs(sample.gtid, maria)
+		if !valid {
+			return time.Time{}, false
+		}
+		if received.covers(committed, maria) {
+			return sample.at, true
+		}
+	}
+	return time.Time{}, true
 }
 
 // coveredCacheSampleAt finds the latest primary position the promoted cache
@@ -144,8 +201,31 @@ func (e engineLagTelemetry) coveredCacheSampleAt(replicaOffset, replicaID string
 	for i := len(e.caches) - 1; i >= 0; i-- {
 		sample := e.caches[i]
 		r := sample.reading
-		if r.GetCacheReplId() == replicaID && r.CachePrimaryOffset != nil && r.GetCachePrimaryOffset() >= 0 && r.GetCachePrimaryOffset() <= offset {
+		if sample.timed && r.GetCacheReplId() == replicaID && r.CachePrimaryOffset != nil && r.GetCachePrimaryOffset() >= 0 && r.GetCachePrimaryOffset() <= offset {
 			return sample.at
+		}
+	}
+	return time.Time{}
+}
+
+// timedCoverage dates the oldest possible missing write from the latest
+// timed primary sample the standby's received position covers.
+func (e engineLagTelemetry) timedCoverage(engine spec.ReplicaEngine, receivedLSN string, receivedGTIDs *string, cacheID string) time.Time {
+	switch {
+	case database.ReplicaCache(engine):
+		return e.coveredCacheSampleAt(receivedLSN, cacheID)
+	case database.ReplicaSQL(engine):
+		if receivedGTIDs == nil {
+			return time.Time{}
+		}
+		maria := engine == spec.ReplicaEngine_REPLICA_ENGINE_MARIADB
+		if received, valid := parseFailoverGTIDs(*receivedGTIDs, maria); valid {
+			at, _ := e.coveredGTIDSampleAt(received, maria, true)
+			return at
+		}
+	default:
+		if lsn, valid := parsePostgresLSN(receivedLSN); valid {
+			return e.coveredWALSampleAt(lsn, true)
 		}
 	}
 	return time.Time{}
@@ -154,6 +234,9 @@ func (e engineLagTelemetry) coveredCacheSampleAt(replicaOffset, replicaID string
 // through pairs replication evidence with the latest source reading that
 // already existed when the standby took its reading.
 func (e engineLagTelemetry) through(standbyAt time.Time) engineLagTelemetry {
+	for len(e.wal) > 0 && e.wal[len(e.wal)-1].at.After(standbyAt) {
+		e.wal = e.wal[:len(e.wal)-1]
+	}
 	for len(e.gtids) > 0 && e.gtids[len(e.gtids)-1].at.After(standbyAt) {
 		e.gtids = e.gtids[:len(e.gtids)-1]
 	}
@@ -161,6 +244,9 @@ func (e engineLagTelemetry) through(standbyAt time.Time) engineLagTelemetry {
 		e.caches = e.caches[:len(e.caches)-1]
 	}
 	e.at, e.cache = time.Time{}, nil
+	if len(e.wal) > 0 {
+		e.at = e.wal[len(e.wal)-1].at
+	}
 	if len(e.gtids) > 0 {
 		e.at = e.gtids[len(e.gtids)-1].at
 	}
@@ -182,7 +268,7 @@ func witnessStatusAt(report *agentv1.DatabaseWitnessReport, arrived time.Time) t
 func evaluateAsyncFailoverLag(t *armedFailoverTarget, in committedLagInput, telemetry engineLagTelemetry, gtids *string, replicaOffset, replicaID string) (lagSec, lagBytes int64, code, reason string, ok bool) {
 	engine := t.replica.GetEngine()
 	if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		return evaluateCommittedLagBound(in)
+		return evaluatePostgresFailoverLag(t, in, telemetry, replicaOffset)
 	}
 	if telemetry.generation != t.replica.GetFailoverGeneration() || telemetry.at.IsZero() ||
 		in.lastAliveAt.Sub(telemetry.at) > failoverReportingIntervalSec*time.Second {
@@ -221,18 +307,14 @@ func evaluateAsyncFailoverLag(t *armedFailoverTarget, in committedLagInput, tele
 	if !valid {
 		return 0, 0, "failover_lag_unknown", t.standbyName + " reported an unreadable GTID position.", false
 	}
-	for i := len(telemetry.gtids) - 1; i >= 0; i-- {
-		sample := telemetry.gtids[i]
-		committed, valid := parseFailoverGTIDs(sample.gtid, maria)
-		if !valid {
-			return 0, 0, "failover_lag_unknown", t.primaryName + " reported an unreadable GTID position.", false
-		}
-		if received.covers(committed, maria) {
-			lagSec = int64((telemetry.at.Sub(sample.at) + time.Second - 1) / time.Second)
-			if lagSec <= int64(in.maxLagSec) {
-				return lagSec, 0, "", "", true
-			}
-			break
+	coveredAt, valid := telemetry.coveredGTIDSampleAt(received, maria, false)
+	if !valid {
+		return 0, 0, "failover_lag_unknown", t.primaryName + " reported an unreadable GTID position.", false
+	}
+	if !coveredAt.IsZero() {
+		lagSec = int64((telemetry.at.Sub(coveredAt) + time.Second - 1) / time.Second)
+		if lagSec <= int64(in.maxLagSec) {
+			return lagSec, 0, "", "", true
 		}
 	}
 	return lagSec, 0, "failover_lag_exceeded", fmt.Sprintf("%s could not confirm receiving %s's committed transactions within %d s.", t.standbyName, t.primaryName, in.maxLagSec), false

@@ -60,6 +60,7 @@ type chaosProcessConfig struct {
 	Table                      string
 	Peers                      map[string]string
 	UDPPort                    uint16
+	Engine                     spec.ReplicaEngine
 }
 
 // The processes simulate independent server firewalls on one disposable
@@ -185,6 +186,7 @@ type chaosCoordinatorState struct {
 	Pause, Reason, Change                       string
 	GrantAgeMS, WitnessAgeMS, PeerGrantAgeMS    int64
 	SyncConfirmedAgeMS                          int64
+	TimedCoverage                               bool
 	LagSeconds, LagBytes                        int64
 }
 
@@ -440,12 +442,18 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 			}
 			return now.Sub(at).Milliseconds()
 		}
+		witness := s.lastWitness
+		var timedCoverage bool
+		if witness != nil {
+			timedCoverage = !s.engineLag.timedCoverage(c.Engine, witness.GetReceivedLsn(), witness.ReceivedGtids, witness.GetCacheReplId()).IsZero()
+		}
 		chaosWriteJSON(w, chaosCoordinatorState{
 			Countdown: !s.countdownStartedAt.IsZero(), Promoting: s.promoting, Held: s.heldBackOutage, Sync: !s.syncConfirmedSince.IsZero(), Streaming: s.hasStreamingSample,
 			Pause: s.pauseReasonCode, Reason: s.pauseReason, Change: s.activeChangeID,
 			GrantAgeMS: age(s.lastGrantAt), WitnessAgeMS: age(s.lastWitnessAt), PeerGrantAgeMS: s.lastWitness.GetLastGrantAgeMs(),
 			PrimaryHellos: primaryHellos.Load(), StandbyHellos: standbyHellos.Load(),
 			SyncConfirmedAgeMS: age(s.lastSyncConfirmedAt),
+			TimedCoverage:      timedCoverage,
 			LagSeconds:         s.lastStreamingLagSec, LagBytes: s.lastStreamingLagBytes,
 		})
 	})

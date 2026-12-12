@@ -111,11 +111,14 @@ type chaosStand struct {
 	probe, project, table string
 	engine                chaosEngine
 	syncMode              bool
+	maxLagSeconds         uint32
+	expectMissingWrites   bool
 	db                    *store.DB
 	actors                map[string]*chaosProcess
 	replica               *spec.PostgresReplica
 	started               time.Time
 	replicationCutAt      time.Time
+	primaryIsolationAt    time.Time
 	timeline              *os.File
 
 	mu       sync.Mutex
@@ -125,14 +128,16 @@ type chaosStand struct {
 type chaosWrite struct {
 	Address        string
 	ID             int64
+	StartedAt      time.Time
 	AcknowledgedAt *time.Time `json:",omitempty"`
 	OK             bool
 	Error          string
 }
 
 type chaosAcknowledgment struct {
-	ID int64
-	At time.Time
+	ID        int64
+	StartedAt time.Time
+	At        time.Time
 }
 
 type chaosEvidence struct {
@@ -167,7 +172,7 @@ type chaosAlert struct {
 	Severity      int32
 }
 
-func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronous bool) *chaosStand {
+func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronous bool, maxLagSeconds uint32) *chaosStand {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "chaos-failover-"+strings.ReplaceAll(t.Name(), "/", "-")+"-")
 	if err != nil {
@@ -202,7 +207,7 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	}
 	project := docker.Project(scopeID)
 	table := "chaos_" + strings.ToLower(scopeID[len(scopeID)-12:])
-	c := chaosProcessConfig{Dir: dir, Evidence: evidence, Bridge: docker.ScopedName(project, "failover-chaos"), Scope: scopeID, Docker: socket, Table: table, Peers: map[string]string{}}
+	c := chaosProcessConfig{Dir: dir, Evidence: evidence, Bridge: docker.ScopedName(project, "failover-chaos"), Scope: scopeID, Docker: socket, Table: table, Engine: engine.kind, Peers: map[string]string{}}
 	for i, role := range []string{chaosControl, chaosPrimary, chaosReplica} {
 		ip := chaosActorAddress(engineIndex, i)
 		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", ip+":0")
@@ -387,7 +392,8 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	if synchronous {
 		mode = spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
 	}
-	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: mode, WaitSeconds: 45, MaxLagSeconds: chaosLagSeconds, MaxLagBytes: chaosLagBytes}
+	s.maxLagSeconds = maxLagSeconds
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: mode, WaitSeconds: 45, MaxLagSeconds: maxLagSeconds, MaxLagBytes: chaosLagBytes}
 	p.AutomaticFailover, p.Synchronous, p.FailoverGeneration = true, synchronous, 1
 	p.FailoverLeaseKey = make([]byte, 32)
 	if _, err := rand.Read(p.FailoverLeaseKey); err != nil {
@@ -405,11 +411,11 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	s.stage("arm the real lease managers")
 	s.controlRPC("/arm", p, nil)
 	s.beginEvidence()
-	s.wait("armed primary commits, standby rejects writes, and C sees a peer grant", time.Minute, func() bool {
+	s.wait("armed primary commits and C sees a peer grant and replicated writes", time.Minute, func() bool {
 		o := s.observation()
 		return o.Decision.Streaming && o.Decision.GrantAgeMS >= 0 && o.Decision.WitnessAgeMS >= 0 && o.Decision.PeerGrantAgeMS >= 0 &&
 			o.Leases[chaosPrimary].Valid && o.lastAcknowledged(p.PrimaryAddress) > 0 &&
-			(!synchronous || (o.Decision.Sync && len(o.ConfirmedAcknowledgements) >= 3))
+			((!synchronous && o.Decision.TimedCoverage) || (synchronous && o.Decision.Sync && len(o.ConfirmedAcknowledgements) >= 3))
 	})
 	// Make sure the initial probe did not treat an auth or routing error as
 	// proof that the standby is read-only.
@@ -638,6 +644,7 @@ func (s *chaosStand) writeContinuously(ctx context.Context) {
 			n++
 			writes[i] = chaosWrite{Address: ip, ID: n}
 			data.Go(func() {
+				writes[i].StartedAt = time.Now()
 				_, err := s.query(ctx, ip, s.engine.writeQuery(writes[i].ID))
 				writes[i].OK = err == nil
 				if err != nil {
@@ -683,7 +690,7 @@ func (s *chaosStand) recordAcknowledgments(writes []chaosWrite, promotionStarted
 			continue
 		}
 		succeeded = append(succeeded, write)
-		o.Acknowledged[write.Address] = append(o.Acknowledged[write.Address], chaosAcknowledgment{write.ID, *write.AcknowledgedAt})
+		o.Acknowledged[write.Address] = append(o.Acknowledged[write.Address], chaosAcknowledgment{ID: write.ID, StartedAt: write.StartedAt, At: *write.AcknowledgedAt})
 		if write.Address == oldPrimary && s.syncMode && syncConfirmed {
 			o.ConfirmedAcknowledgements = append(o.ConfirmedAcknowledgements, write.ID)
 		}
@@ -815,6 +822,11 @@ func (s *chaosStand) links(cp, cr, pr bool) {
 	} else if s.replicationCutAt.IsZero() {
 		s.replicationCutAt = time.Now()
 	}
+	if cp || pr {
+		s.primaryIsolationAt = time.Time{}
+	} else if s.primaryIsolationAt.IsZero() {
+		s.primaryIsolationAt = time.Now()
+	}
 	s.event("links", map[string]bool{"control_primary": cp, "control_replica": cr, "primary_replica": pr})
 }
 
@@ -875,8 +887,11 @@ func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64) {
 		return
 	}
 
-	if s.replicationCutAt.IsZero() {
-		s.t.Fatal("missing replication cut time for the asynchronous loss check")
+	if s.replicationCutAt.IsZero() || s.primaryIsolationAt.IsZero() {
+		s.t.Fatal("missing fault timing for the asynchronous loss check")
+	}
+	if s.expectMissingWrites && len(missing) == 0 {
+		s.t.Fatal("the standby received every acknowledged write despite the replication cut")
 	}
 	var completion store.Alert
 	s.wait("a completion alert states the write-loss bound", 15*time.Second, func() bool {
@@ -898,7 +913,7 @@ func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64) {
 	if last.Before(cutoff) {
 		cutoff = last
 	}
-	latest := s.replicationCutAt.Add(database.FailoverLeaseDuration)
+	latest := s.primaryIsolationAt.Add(database.FailoverLeaseDuration)
 	var missingIDs []int64
 	var oldestMissing, oldestMissingAtCut, afterLease time.Duration
 	missingBytes := 0
@@ -909,7 +924,7 @@ func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64) {
 		missingIDs = append(missingIDs, ack.ID)
 		oldestMissing = max(oldestMissing, last.Sub(ack.At))
 		oldestMissingAtCut = max(oldestMissingAtCut, cutoff.Sub(ack.At))
-		afterLease = max(afterLease, ack.At.Sub(latest))
+		afterLease = max(afterLease, ack.StartedAt.Sub(latest))
 		if s.engine.cache() {
 			writeID := strconv.FormatInt(ack.ID, 10)
 			// Count the serialized SET commands in the replication stream.
@@ -924,7 +939,7 @@ func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64) {
 	if oldestMissing > time.Duration(*bound)*time.Second {
 		s.t.Fatalf("new primary lost acknowledged writes spanning %s, beyond the alert's %d s bound", oldestMissing, *bound)
 	}
-	if oldestMissingAtCut > chaosLagSeconds*time.Second || afterLease > 0 || missingBytes > chaosLagBytes {
+	if oldestMissingAtCut > time.Duration(s.maxLagSeconds)*time.Second || afterLease > 0 || missingBytes > chaosLagBytes {
 		s.t.Fatalf("new primary lost acknowledged writes outside the outage bounds: missing IDs %v, oldest missing at cut %s, past lease %s, missing bytes %d",
 			missingIDs, oldestMissingAtCut, afterLease, missingBytes)
 	}

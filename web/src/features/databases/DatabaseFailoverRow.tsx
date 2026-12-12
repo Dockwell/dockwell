@@ -186,7 +186,7 @@ export function DatabaseFailoverRow({
     if (failover.state === "armed") {
       const lease = leaseSummary();
       if (isSyncArmed) {
-        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Sync, zero write loss · ${lease}`;
+        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Sync · ${lease}`;
       }
       if (isCache) {
         return t`Fails over to ${standbyName} after ${String(waitSec)} s · Max sampled lag ${String(maxLagMiB)} MiB · ${lease}`;
@@ -559,7 +559,8 @@ export function DatabaseFailoverRow({
           <p className="database-line">
             {choosingSync ? (
               <Trans>
-                No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.
+                No committed writes are lost once the standby confirms synchronous replication, but every write waits on
+                it and stalls if it goes down.
               </Trans>
             ) : isCache ? (
               <Trans>
