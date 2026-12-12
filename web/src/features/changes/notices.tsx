@@ -2396,6 +2396,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                 }),
         };
       }
+      case "dns_move_dnssec": {
+        const [, zone = "", fromProvider = ""] = note.names;
+        return {
+          key,
+          title: zone && fromProvider ? t`${zone} is signed with DNSSEC at ${fromProvider}` : `${note.message}.`,
+          detail: t`Turn off DNSSEC and remove the DS record at your registrar before changing nameservers, or resolvers will reject the zone.`,
+        };
+      }
     }
     const [title, detail] = factAndRest(note.message);
     return { key, title, detail };
@@ -2445,7 +2453,9 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "fleet_ingress_away",
     "fleet_ingress_waiting",
     "dns_move_start",
+    "dns_move_take_on",
     "dns_move_cancel",
+    "dns_move_cancel_release",
     "dns_move_finish",
     "dns_move_finish_release",
     "ufw_takeover",
@@ -2598,7 +2608,7 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
       });
     }
     if (note.reason === "dns_move_start") {
-      const [domain = "", fromProvider = "", toProvider = "", zone = "", ...ns] = note.names;
+      const [domain = "", fromProvider = "", toProvider = "", zone = ""] = note.names;
       out.push({
         key: `${note.reason}-${i}`,
         title:
@@ -2606,9 +2616,23 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
             ? t`Writes matching records for ${domain} at ${toProvider} while keeping ${fromProvider} live.`
             : `${note.message}.`,
         detail:
-          zone && ns.length > 0
-            ? t`Update ${zone}'s nameservers at your registrar to ${ns.join(", ")}, then finish the move once verified.`
+          zone && toProvider
+            ? t`Once every destination record is live, Traffic path will show ${toProvider}'s nameservers for ${zone} to enter at your registrar.`
             : undefined,
+      });
+    }
+    if (note.reason === "dns_move_take_on") {
+      const [, toProvider = "", rawCount = ""] = note.names;
+      const count = Number(rawCount);
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          toProvider && Number.isFinite(count) && count > 0
+            ? plural(count, {
+                one: `Takes on # matching DNS record already at ${toProvider} without recreating it.`,
+                other: `Takes on # matching DNS records already at ${toProvider} without recreating them.`,
+              })
+            : `${note.message}.`,
       });
     }
     if (note.reason === "dns_move_cancel") {
@@ -2618,6 +2642,16 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
         title:
           domain && fromProvider && toProvider
             ? t`Removes Dockwell's records for ${domain} at ${toProvider} and keeps ${fromProvider} serving.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_cancel_release") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Keeps ${domain} serving through ${fromProvider} and lets go of the new records at ${toProvider} without contacting it.`
             : `${note.message}.`,
       });
     }
@@ -2637,7 +2671,7 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
         key: `${note.reason}-${i}`,
         title:
           domain && fromProvider && toProvider
-            ? t`Switches ${domain} to ${toProvider} and releases Dockwell's old receipts at ${fromProvider} without contacting it.`
+            ? t`Switches ${domain} to ${toProvider} and lets go of the old records at ${fromProvider} without contacting it.`
             : `${note.message}.`,
       });
     }

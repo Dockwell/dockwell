@@ -2236,6 +2236,9 @@ msgstr "Build settings name {was} by its ID, for its rename to {now}"
 msgid "Cancel moving {domain} DNS to {toProvider}"
 msgstr "Cancel moving {domain} DNS to {toProvider}"
 
+msgid "Cancel moving {domain} DNS to {toProvider} and release new records"
+msgstr "Cancel moving {domain} DNS to {toProvider} and release new records"
+
 msgid "Change automatic updates on {name}"
 msgstr "Change automatic updates on {name}"
 
@@ -13677,6 +13680,9 @@ msgstr "Nothing outside {server} reaches {name} yet."
 msgid "Nothing removed"
 msgstr "Nothing removed"
 
+msgid "Open Traffic path"
+msgstr "Open Traffic path"
+
 msgid "Open the app {name}"
 msgstr "Open the app {name}"
 
@@ -13794,14 +13800,17 @@ msgstr "The change failed"
 msgid "The change itself applied. Trying again only reads them, and changes nothing."
 msgstr "The change itself applied. Trying again only reads them, and changes nothing."
 
+msgid "The destination DNS provider already holds conflicting records for this domain. An admin can take over and replace them, or remove them at the destination first."
+msgstr "The destination DNS provider already holds conflicting records for this domain. An admin can take over and replace them, or remove them at the destination first."
+
 msgid "The passkey prompt closed, so nothing was applied and the plan is still planned. Apply it again when you're ready."
 msgstr "The passkey prompt closed, so nothing was applied and the plan is still planned. Apply it again when you're ready."
 
 msgid "The plan didn't work"
 msgstr "The plan didn't work"
 
-msgid "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
-msgstr "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgid "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
+msgstr "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
 
 msgid "This private network plan is out of date"
 msgstr "This private network plan is out of date"
@@ -13975,14 +13984,29 @@ msgstr "{cleanupChanged} changed since you reviewed"
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 
-msgid "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
-msgstr "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
+msgid "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
+msgstr "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
+
+msgid "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
+msgstr "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
 
 msgid "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
 msgstr "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
 
 msgid "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
 msgstr "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
+
+msgid "{domain} already has conflicting DNS records at {toName} ({summary}). Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
+msgstr "{domain} already has conflicting DNS records at {toName} ({summary}). Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
+
+msgid "{domain} already has conflicting DNS records at {toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
+msgstr "{domain} already has conflicting DNS records at {toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
+
+msgid "{domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again."
+msgstr "{domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again."
+
+msgid "{domain}'s zones at {fromName} and {toName} share the same assigned nameservers, so public DNS delegation cannot tell them apart. Dockwell can't move live records between zones with identical nameservers."
+msgstr "{domain}'s zones at {fromName} and {toName} share the same assigned nameservers, so public DNS delegation cannot tell them apart. Dockwell can't move live records between zones with identical nameservers."
 
 msgid "{ing} failed"
 msgstr "{ing} failed"
@@ -16350,6 +16374,9 @@ msgstr "Keeps its identity and files."
 msgid "Keeps settings edited outside Dockwell"
 msgstr "Keeps settings edited outside Dockwell"
 
+msgid "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
+msgstr "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
+
 msgid "Kept logs for {names} become unreadable and expire in 7 days."
 msgstr "Kept logs for {names} become unreadable and expire in 7 days."
 
@@ -16450,6 +16477,9 @@ msgstr "No tested path connects {server} to another server"
 
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "Nothing installed from this catalog upgrades to them."
+
+msgid "Once every destination record is live, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
+msgstr "Once every destination record is live, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
 
 msgid "Only stateless, automatically placed services move"
 msgstr "Only stateless, automatically placed services move"
@@ -16586,8 +16616,8 @@ msgstr "Stops following its branch, and stays at this commit until you move it."
 msgid "Stops on every placed server"
 msgstr "Stops on every placed server"
 
-msgid "Switches {domain} to {toProvider} and releases Dockwell's old receipts at {fromProvider} without contacting it."
-msgstr "Switches {domain} to {toProvider} and releases Dockwell's old receipts at {fromProvider} without contacting it."
+msgid "Switches {domain} to {toProvider} and lets go of the old records at {fromProvider} without contacting it."
+msgstr "Switches {domain} to {toProvider} and lets go of the old records at {fromProvider} without contacting it."
 
 msgid "Switches {domain} to {toProvider} and removes Dockwell's old records at {fromProvider}."
 msgstr "Switches {domain} to {toProvider} and removes Dockwell's old records at {fromProvider}."
@@ -16802,6 +16832,9 @@ msgstr "To keep it hidden, write the {where} as a list, with each word its own v
 msgid "To keep it open from more, add a rule that allows port {ports} first."
 msgstr "To keep it open from more, add a rule that allows port {ports} first."
 
+msgid "Turn off DNSSEC and remove the DS record at your registrar before changing nameservers, or resolvers will reject the zone."
+msgstr "Turn off DNSSEC and remove the DS record at your registrar before changing nameservers, or resolvers will reject the zone."
+
 msgid "Turns off automatic reboots after package updates"
 msgstr "Turns off automatic reboots after package updates"
 
@@ -16834,10 +16867,6 @@ msgstr "Update links and restart {apps} after the service starts on its destinat
 
 msgid "Update the agent so it can disconnect sessions that used the old password."
 msgstr "Update the agent so it can disconnect sessions that used the old password."
-
-#. placeholder {0}: ns.join(", ")
-msgid "Update {zone}'s nameservers at your registrar to {0}, then finish the move once verified."
-msgstr "Update {zone}'s nameservers at your registrar to {0}, then finish the move once verified."
 
 msgid "Updates can run soon after applying"
 msgstr "Updates can run soon after applying"
@@ -17036,6 +17065,9 @@ msgstr "{count, plural, one {# person signs in to Dockwell with {name}} other {#
 
 msgid "{count, plural, one {Copy the address} other {Copy the # addresses}}"
 msgstr "{count, plural, one {Copy the address} other {Copy the # addresses}}"
+
+msgid "{count, plural, one {Takes on # matching DNS record already at {toProvider} without recreating it.} other {Takes on # matching DNS records already at {toProvider} without recreating them.}}"
+msgstr "{count, plural, one {Takes on # matching DNS record already at {toProvider} without recreating it.} other {Takes on # matching DNS records already at {toProvider} without recreating them.}}"
 
 msgid "{count, plural, one {The catalog shows # app from this commit: {names}.} other {The catalog shows # apps from this commit: {names}.}}"
 msgstr "{count, plural, one {The catalog shows # app from this commit: {names}.} other {The catalog shows # apps from this commit: {names}.}}"
@@ -17410,6 +17442,9 @@ msgstr "{user}'s password on {database} stays as {apps} set it, though {server} 
 
 msgid "{writtenBy} wrote these files, and {runsOn} runs on them now"
 msgstr "{writtenBy} wrote these files, and {runsOn} runs on them now"
+
+msgid "{zone} is signed with DNSSEC at {fromProvider}"
+msgstr "{zone} is signed with DNSSEC at {fromProvider}"
 
 msgid "A container on the server's own network listens on the server's ports itself, so two can't run at once, and the old one stops first"
 msgstr "A container on the server's own network listens on the server's ports itself, so two can't run at once, and the old one stops first"
@@ -23340,8 +23375,8 @@ msgstr "Manual DNS"
 msgid "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
 msgstr "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
 
-msgid "Moving {fromName} to {toName}"
-msgstr "Moving {fromName} to {toName}"
+msgid "Moving to {toLabel}"
+msgstr "Moving to {toLabel}"
 
 msgid "No ingress server"
 msgstr "No ingress server"
@@ -23349,8 +23384,8 @@ msgstr "No ingress server"
 msgid "Private network off"
 msgstr "Private network off"
 
-msgid "Ready to switch to {toName}"
-msgstr "Ready to switch to {toName}"
+msgid "Ready to switch to {toLabel}"
+msgstr "Ready to switch to {toLabel}"
 
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
@@ -23473,6 +23508,9 @@ msgstr "through Dockwell's tunnel"
 msgid "through {tunnel}"
 msgstr "through {tunnel}"
 
+msgid "A record at {toLabel} is held until its server serves {domain}."
+msgstr "A record at {toLabel} is held until its server serves {domain}."
+
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 
@@ -23499,6 +23537,18 @@ msgstr "Balancing"
 
 msgid "Can't read the traffic path"
 msgstr "Can't read the traffic path"
+
+msgid "Cancel and release new records"
+msgstr "Cancel and release new records"
+
+msgid "Cancel is available in {span} ({at}), once cached {toLabel} delegations expire."
+msgstr "Cancel is available in {span} ({at}), once cached {toLabel} delegations expire."
+
+msgid "Cancel is unavailable because public DNS for {zone} already points at {toLabel}."
+msgstr "Cancel is unavailable because public DNS for {zone} already points at {toLabel}."
+
+msgid "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} is serving."
+msgstr "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} is serving."
 
 msgid "Cancel move"
 msgstr "Cancel move"
@@ -23534,6 +23584,9 @@ msgstr "Destination nameservers"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 
+msgid "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
+msgstr "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
+
 msgid "Finish and release old records"
 msgstr "Finish and release old records"
 
@@ -23564,11 +23617,26 @@ msgstr "Move DNS provider"
 msgid "Move to {singleTargetLabel}"
 msgstr "Move to {singleTargetLabel}"
 
+msgid "Moving to {toLabel} · can't check DNSSEC"
+msgstr "Moving to {toLabel} · can't check DNSSEC"
+
+msgid "Moving to {toLabel} · can't read delegation"
+msgstr "Moving to {toLabel} · can't read delegation"
+
+msgid "Moving to {toLabel} · delegation mismatch"
+msgstr "Moving to {toLabel} · delegation mismatch"
+
 msgid "Moving to {toLabel} · delegation updating"
 msgstr "Moving to {toLabel} · delegation updating"
 
+msgid "Moving to {toLabel} · destination unreadable"
+msgstr "Moving to {toLabel} · destination unreadable"
+
 msgid "Moving to {toLabel} · syncing records"
 msgstr "Moving to {toLabel} · syncing records"
+
+msgid "Moving to {toLabel} · turn off DNSSEC first"
+msgstr "Moving to {toLabel} · turn off DNSSEC first"
 
 msgid "Moving to {toLabel} · waiting for answers"
 msgstr "Moving to {toLabel} · waiting for answers"
@@ -23610,11 +23678,29 @@ msgstr "Out while {name} is waiting for its agent"
 msgid "Point {0} at"
 msgstr "Point {0} at"
 
+msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
+msgstr "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
+
+msgid "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
+msgstr "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
+
+msgid "Public DNS resolvers returned NXDOMAIN for {zone}, so Dockwell can't read its delegation. Check the zone at your registrar."
+msgstr "Public DNS resolvers returned NXDOMAIN for {zone}, so Dockwell can't read its delegation. Check the zone at your registrar."
+
+msgid "Public DNS resolvers returned SERVFAIL for {zone}, so Dockwell can't read its delegation. Check DNSSEC and nameserver settings at your registrar."
+msgstr "Public DNS resolvers returned SERVFAIL for {zone}, so Dockwell can't read its delegation. Check DNSSEC and nameserver settings at your registrar."
+
+msgid "Public DNS returned no NS records for {zone}, so Dockwell can't confirm where it is delegated."
+msgstr "Public DNS returned no NS records for {zone}, so Dockwell can't confirm where it is delegated."
+
+msgid "Public resolvers disagree on {zone}'s nameservers while delegation updates. Wait for delegation to settle."
+msgstr "Public resolvers disagree on {zone}'s nameservers while delegation updates. Wait for delegation to settle."
+
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
 
-msgid "Ready to switch to {toLabel}"
-msgstr "Ready to switch to {toLabel}"
+msgid "Ready to switch in {span} · {at}"
+msgstr "Ready to switch in {span} · {at}"
 
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
@@ -23627,6 +23713,15 @@ msgstr "Route"
 
 msgid "TTL"
 msgstr "TTL"
+
+msgid "Take over and replace"
+msgstr "Take over and replace"
+
+msgid "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
+msgstr "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
+
+msgid "The control server got no answer from public DNS resolvers on port 53, so Dockwell can't see where {zone} is delegated. Allow outbound DNS from the control server."
+msgstr "The control server got no answer from public DNS resolvers on port 53, so Dockwell can't see where {zone} is delegated. Allow outbound DNS from the control server."
 
 msgid "The fewest connections, in the same region first"
 msgstr "The fewest connections, in the same region first"
@@ -23642,6 +23737,15 @@ msgstr "This server doesn't answer with this domain's certificate"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
+
+msgid "Waiting for an ingress server to serve {domain}."
+msgstr "Waiting for an ingress server to serve {domain}."
+
+msgid "Waiting for records at {toLabel}."
+msgstr "Waiting for records at {toLabel}."
+
+msgid "Waiting for {type} record {addr} at {toLabel}."
+msgstr "Waiting for {type} record {addr} at {toLabel}."
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -23670,9 +23774,60 @@ msgstr "{0} s before a replica stops"
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
 
+msgid "{days} d"
+msgstr "{days} d"
+
+msgid "{days} d {hours} h"
+msgstr "{days} d {hours} h"
+
+msgid "{hours} h {mins} min"
+msgstr "{hours} h {mins} min"
+
+msgid "{mins} min"
+msgstr "{mins} min"
+
+msgid "{ns} answered with a DNS error for {domain} {type}. Check {toLabel} and try again."
+msgstr "{ns} answered with a DNS error for {domain} {type}. Check {toLabel} and try again."
+
+msgid "{ns} didn't answer a direct lookup for {domain} {type}. Check again in a moment."
+msgstr "{ns} didn't answer a direct lookup for {domain} {type}. Check again in a moment."
+
+msgid "{ns} didn't answer authoritatively for {domain} {type}. Wait for {toLabel} to serve the zone."
+msgstr "{ns} didn't answer authoritatively for {domain} {type}. Wait for {toLabel} to serve the zone."
+
+msgid "{ns} doesn't answer with {type} {addr} for {domain} yet."
+msgstr "{ns} doesn't answer with {type} {addr} for {domain} yet."
+
+msgid "{ns} returned no {type} records for {domain} yet."
+msgstr "{ns} returned no {type} records for {domain} yet."
+
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}, zone {0}"
+
+msgid "{signedZone} is signed with DNSSEC at {fromLabel}. Turn off DNSSEC and remove the DS record at your registrar before changing nameservers."
+msgstr "{signedZone} is signed with DNSSEC at {fromLabel}. Turn off DNSSEC and remove the DS record at your registrar before changing nameservers."
+
+msgid "{toLabel} can't be reached or its token was refused. Check {toLabel} under Integrations, or cancel and release the new records once delegation stays on {fromLabel}."
+msgstr "{toLabel} can't be reached or its token was refused. Check {toLabel} under Integrations, or cancel and release the new records once delegation stays on {fromLabel}."
+
+msgid "{toLabel} is missing a proxied record for {domain}."
+msgstr "{toLabel} is missing a proxied record for {domain}."
+
+msgid "{toLabel} is missing the proxied {type} record {addr} for {domain}."
+msgstr "{toLabel} is missing the proxied {type} record {addr} for {domain}."
+
+msgid "{toLabel} returned no assigned nameservers for {zone}."
+msgstr "{toLabel} returned no assigned nameservers for {zone}."
+
+msgid "{type} record {addr} at {toLabel} is held until the server serves {domain}."
+msgstr "{type} record {addr} at {toLabel} is held until the server serves {domain}."
+
+msgid "{zone} mixes nameservers from {fromLabel} and {toLabel}. Keep only one provider's nameservers at your registrar."
+msgstr "{zone} mixes nameservers from {fromLabel} and {toLabel}. Keep only one provider's nameservers at your registrar."
+
+msgid "{zone}'s apex NS records changed, but the parent registry still delegates elsewhere. Update the nameservers at your registrar so both match."
+msgstr "{zone}'s apex NS records changed, but the parent registry still delegates elsewhere. Update the nameservers at your registrar so both match."
 
 msgid "Can't tell where it points"
 msgstr "Can't tell where it points"

@@ -326,20 +326,26 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
     const knows: KnownNames = { has: (name) => known.has(name) };
     await activateLocale("zh-CN");
     try {
-      expect(summaryInWords("Start moving app.example.com DNS from cloudflare to hetzner", i18n, knows)).toBe(
-        "开始将 app.example.com 的 DNS 从 cloudflare 迁移至 hetzner",
-      );
-      expect(summaryInWords("Cancel moving app.example.com DNS to hetzner", i18n, knows)).toBe(
-        "取消将 app.example.com 的 DNS 迁移至 hetzner",
-      );
-      expect(summaryInWords("Finish moving app.example.com DNS to hetzner", i18n, knows)).toBe(
-        "完成将 app.example.com 的 DNS 迁移至 hetzner",
-      );
-      expect(summaryInWords("Finish moving app.example.com DNS to hetzner and release old records", i18n, knows)).toBe(
-        "完成将 app.example.com 的 DNS 迁移至 hetzner 并释放旧记录",
+      expect(summaryInWords("Start moving app.example.com DNS from Cloudflare to Hetzner DNS", i18n, knows)).toBe(
+        "开始将 app.example.com 的 DNS 从 Cloudflare 迁移至 Hetzner DNS",
       );
       expect(
-        summaryInWords("Start moving unknown.example.com DNS from cloudflare to hetzner", i18n, knows),
+        summaryInWords("Start moving app.example.com DNS from Cloudflare (cf-1) to Cloudflare (cf-2)", i18n, knows),
+      ).toBe("开始将 app.example.com 的 DNS 从 Cloudflare (cf-1) 迁移至 Cloudflare (cf-2)");
+      expect(summaryInWords("Cancel moving app.example.com DNS to Hetzner DNS", i18n, knows)).toBe(
+        "取消将 app.example.com 的 DNS 迁移至 Hetzner DNS",
+      );
+      expect(
+        summaryInWords("Cancel moving app.example.com DNS to Hetzner DNS and release new records", i18n, knows),
+      ).toBe("取消将 app.example.com 的 DNS 迁移至 Hetzner DNS 并释放新记录");
+      expect(summaryInWords("Finish moving app.example.com DNS to Hetzner DNS", i18n, knows)).toBe(
+        "完成将 app.example.com 的 DNS 迁移至 Hetzner DNS",
+      );
+      expect(
+        summaryInWords("Finish moving app.example.com DNS to Hetzner DNS and release old records", i18n, knows),
+      ).toBe("完成将 app.example.com 的 DNS 迁移至 Hetzner DNS 并释放旧记录");
+      expect(
+        summaryInWords("Start moving unknown.example.com DNS from Cloudflare to Hetzner DNS", i18n, knows),
       ).toBeUndefined();
     } finally {
       await activateLocale("en");

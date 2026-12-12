@@ -120,12 +120,14 @@ function useEntryWords(): (path: TrafficPath) => string {
   const { t } = useLingui();
   return (path) => {
     if (path.dnsMove) {
-      const toName = providerDisplayName(path.dnsMove.toProviderKind);
-      if (path.dnsMove.phase === DnsMovePhase.VERIFIED) {
-        return t`Ready to switch to ${toName}`;
+      const sameKind =
+        providerDisplayName(path.dnsMove.fromProviderKind) === providerDisplayName(path.dnsMove.toProviderKind);
+      const toBase = providerDisplayName(path.dnsMove.toProviderKind);
+      const toLabel = sameKind && path.dnsMove.toProvider ? `${toBase} (${path.dnsMove.toProvider})` : toBase;
+      if (path.dnsMove.phase === DnsMovePhase.VERIFIED && path.dnsMove.canFinish) {
+        return t`Ready to switch to ${toLabel}`;
       }
-      const fromName = providerDisplayName(path.dnsMove.fromProviderKind);
-      return t`Moving ${fromName} to ${toName}`;
+      return t`Moving to ${toLabel}`;
     }
     if (path.cloudEntry) {
       return path.cloudEntry.floatingIp ? t`Hetzner floating IP` : t`Hetzner load balancer`;
@@ -203,12 +205,17 @@ export class FleetProjectScopeError extends Error {
  * loaded yet, and raises a retryable lookup failure when scope is missing
  * instead of falling back to unscoped providers.
  */
+export interface FleetProviderResolution {
+  tied: DnsProviderInfo[];
+  delegatedProvider?: string | undefined;
+}
+
 export async function resolveFleetProviderCandidates(
   transport: Transport,
   domain: string,
   envScope: string,
   knownProjectId: string,
-): Promise<DnsProviderInfo[]> {
+): Promise<FleetProviderResolution> {
   let projectId = knownProjectId;
   if (!projectId && envScope) {
     const client = createClient(ResourceService, transport);
@@ -236,9 +243,9 @@ export async function resolveFleetProviderCandidates(
   }
   const listed = await createClient(DomainService, transport).listDnsProviders({ projectId, domain });
   if (listed.delegatedProvider) {
-    return [];
+    return { tied: [], delegatedProvider: listed.delegatedProvider };
   }
-  return tiedFleetProviders(listed.providers, domain, projectId);
+  return { tied: tiedFleetProviders(listed.providers, domain, projectId) };
 }
 
 /**
@@ -372,7 +379,7 @@ export function FleetServingRow({
     const seq = ++checkSeq.current;
     setCheckingProviders(true);
     void resolveFleetProviderCandidates(transport, path.domain, envScope, projectId)
-      .then((tied) => {
+      .then(({ tied, delegatedProvider }) => {
         if (checkSeq.current !== seq) return;
         setCheckingProviders(false);
         if (tied.length > 1) {
@@ -380,7 +387,7 @@ export function FleetServingRow({
           return;
         }
         setProviderPick(undefined);
-        openFleetPlan();
+        openFleetPlan(delegatedProvider);
       })
       .catch((err: unknown) => {
         if (checkSeq.current !== seq) return;

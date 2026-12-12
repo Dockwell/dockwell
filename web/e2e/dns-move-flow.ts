@@ -42,7 +42,7 @@ function double(field: number, value: number): Buffer {
 
 const flag = (field: number, on: boolean | undefined) => (on ? number(field, 1) : Buffer.alloc(0));
 
-type MoveStage = "cloudflare" | "dual_published" | "split" | "delegated" | "verified" | "hetzner";
+type MoveStage = "cloudflare" | "dual_published" | "split" | "delegated" | "quiet_wait" | "verified" | "hetzner";
 
 interface MoveFixture {
   stage: MoveStage;
@@ -63,17 +63,28 @@ function encodeEntry(provider: string, kind: string, zone: string, serverId: str
   return Buffer.concat([bytes(1, provider), bytes(2, zone), rec1, rec2, number(6, 60), bytes(9, kind)]);
 }
 
+function encodeTimestamp(date: Date): Buffer {
+  const seconds = Math.floor(date.getTime() / 1000);
+  return number(1, seconds);
+}
+
 function encodeDnsMove(f: MoveFixture): Buffer | undefined {
   if (f.stage === "cloudflare" || f.stage === "hetzner") return undefined;
   const destEntry = encodeEntry("hetzner", "hetzner", "example.com", f.serverId, f.serverName);
-  const phase = f.stage === "verified" ? 4 : f.stage === "delegated" ? 3 : 2; // VERIFIED=4, DELEGATED=3, DUAL_PUBLISHED=2
+  const phase = f.stage === "verified" || f.stage === "quiet_wait" ? 4 : f.stage === "delegated" ? 3 : 2; // VERIFIED=4, DELEGATED=3, DUAL_PUBLISHED=2
   const split = f.stage === "split";
-  const detail =
+  const detailCode =
     f.stage === "split"
-      ? "Public resolvers disagree on example.com's nameservers while delegation updates"
+      ? 11 // DELEGATION_SPLIT
       : f.stage === "delegated"
-        ? `oxygen.ns.hetzner.com does not answer with A 198.51.100.20 for ${FLEET_DOMAIN} yet`
-        : "";
+        ? 20 // AUTH_MISSING_ADDRESS
+        : f.stage === "quiet_wait"
+          ? 22 // QUIET_WAIT
+          : 0;
+  const finishReadyAt =
+    f.stage === "quiet_wait"
+      ? bytes(22, encodeTimestamp(new Date(Date.now() + 28 * 3600 * 1000 + 5 * 60 * 1000)))
+      : Buffer.alloc(0);
   return Buffer.concat([
     number(1, phase),
     bytes(2, "cloudflare"),
@@ -86,9 +97,13 @@ function encodeDnsMove(f: MoveFixture): Buffer | undefined {
     bytes(9, destEntry),
     ...HZ_NS.map((ns) => bytes(10, ns)),
     flag(12, split),
-    detail ? bytes(13, detail) : Buffer.alloc(0),
     flag(14, f.stage === "dual_published"), // can_cancel
     flag(15, f.stage === "verified"), // can_finish
+    finishReadyAt,
+    detailCode ? number(24, detailCode) : Buffer.alloc(0),
+    f.stage === "delegated" ? bytes(25, "oxygen.ns.hetzner.com") : Buffer.alloc(0),
+    f.stage === "delegated" ? bytes(26, "A") : Buffer.alloc(0),
+    f.stage === "delegated" ? bytes(27, "198.51.100.20") : Buffer.alloc(0),
   ]);
 }
 
@@ -306,38 +321,11 @@ export const flow: Flow = {
       await siteSheet.waitFor();
       await siteSheet.getByRole("textbox", { name: "Subdomain" }).fill("del-split");
       await siteSheet.getByText(/More than one DNS provider holds example\.com/).waitFor({ timeout: 30_000 });
-
-      step("DNS move: public delegation picks Hetzner automatically without asking");
-      await setDelegation({ zone: "example.com", state: "agreed", nameservers: HZ_NS });
-      if (projectId) {
-        const provRes = (await (
-          await page.request.get(
-            `${origin}/v1/dnsProviders?project_id=${encodeURIComponent(projectId)}&domain=del-auto.example.com`,
-          )
-        ).json()) as { delegatedProvider?: string };
-        if (provRes.delegatedProvider !== "hetzner") {
-          fail(
-            `ListDnsProviders(domain) returned delegatedProvider=${JSON.stringify(provRes.delegatedProvider)}, want "hetzner"`,
-          );
-        }
-      }
-      await siteSheet.getByRole("textbox", { name: "Subdomain" }).fill("del-auto");
-      await siteSheet.getByText("Free in Dockwell and at Hetzner").waitFor({ timeout: 30_000 });
-      if ((await siteSheet.getByText(/More than one DNS provider holds/).count()) > 0) {
-        fail("New website asked to choose a provider even though public delegation agreed on Hetzner");
-      }
-      await shoot(page, "dns-move-delegation-autopick");
-
-      await siteSheet.getByRole("button", { name: /Review plan|Create website/ }).click();
-      const autoPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
-      await autoPlan.waitFor({ timeout: 30_000 });
-      await autoPlan
-        .getByRole("region", { name: "At Hetzner" })
-        .getByText("Write the DNS record for del-auto.example.com at Hetzner")
-        .waitFor({ timeout: 15_000 });
-      await autoPlan.getByRole("button", { name: /Cancel/ }).click();
-      await siteSheet.waitFor();
       await siteSheet.getByRole("button", { name: "Cancel" }).click();
+
+      // Switch the stand-in to Hetzner now so Part 2 runs while the 15 s
+      // interactive negative delegation cache (D20) expires naturally.
+      await setDelegation({ zone: "example.com", state: "agreed", nameservers: HZ_NS });
 
       // Part 2: Live fleet domain DNS provider move UX on desktop (1440x900) and phone (390x844).
       step("DNS move: live fleet domain move through Traffic path on desktop and phone");
@@ -350,10 +338,10 @@ export const flow: Flow = {
       let pendingAction: "start" | "cancel" | "finish" = "start";
       let pendingChange = {
         id: "chg_move_1",
-        summary: `Start moving ${FLEET_DOMAIN} DNS from cloudflare to hetzner`,
+        summary: `Start moving ${FLEET_DOMAIN} DNS from Cloudflare to Hetzner`,
         reason: "dns_move_start",
-        message: `Writes matching records for ${FLEET_DOMAIN} at hetzner while keeping cloudflare live.`,
-        names: [FLEET_DOMAIN, "cloudflare", "hetzner", "example.com", ...HZ_NS],
+        message: `Writes matching records for ${FLEET_DOMAIN} at Hetzner while keeping Cloudflare live.`,
+        names: [FLEET_DOMAIN, "Cloudflare", "Hetzner", "example.com", ...HZ_NS],
       };
 
       const answer = (body: Buffer) => (route: Route) =>
@@ -399,7 +387,8 @@ export const flow: Flow = {
         if (isForceCheck) {
           if (fixture.stage === "dual_published") fixture.stage = "split";
           else if (fixture.stage === "split") fixture.stage = "delegated";
-          else if (fixture.stage === "delegated") fixture.stage = "verified";
+          else if (fixture.stage === "delegated") fixture.stage = "quiet_wait";
+          else if (fixture.stage === "quiet_wait") fixture.stage = "verified";
         }
         return answer(bytes(1, encodeTrafficPath(fixture)))(route);
       });
@@ -410,28 +399,28 @@ export const flow: Flow = {
           pendingAction = "cancel";
           pendingChange = {
             id: "chg_move_cancel",
-            summary: `Cancel moving ${FLEET_DOMAIN} DNS to hetzner`,
+            summary: `Cancel moving ${FLEET_DOMAIN} DNS to Hetzner`,
             reason: "dns_move_cancel",
-            message: `Removes Dockwell's records for ${FLEET_DOMAIN} at hetzner and keeps cloudflare serving.`,
-            names: [FLEET_DOMAIN, "cloudflare", "hetzner"],
+            message: `Removes Dockwell's records for ${FLEET_DOMAIN} at Hetzner and keeps Cloudflare serving.`,
+            names: [FLEET_DOMAIN, "Cloudflare", "Hetzner"],
           };
         } else if (post?.includes(Buffer.from([0x10, 0x03]))) {
           pendingAction = "finish";
           pendingChange = {
             id: "chg_move_finish",
-            summary: `Finish moving ${FLEET_DOMAIN} DNS to hetzner`,
+            summary: `Finish moving ${FLEET_DOMAIN} DNS to Hetzner`,
             reason: "dns_move_finish",
-            message: `Switches ${FLEET_DOMAIN} to hetzner and removes Dockwell's old records at cloudflare.`,
-            names: [FLEET_DOMAIN, "cloudflare", "hetzner"],
+            message: `Switches ${FLEET_DOMAIN} to Hetzner and removes Dockwell's old records at Cloudflare.`,
+            names: [FLEET_DOMAIN, "Cloudflare", "Hetzner"],
           };
         } else {
           pendingAction = "start";
           pendingChange = {
             id: "chg_move_start",
-            summary: `Start moving ${FLEET_DOMAIN} DNS from cloudflare to hetzner`,
+            summary: `Start moving ${FLEET_DOMAIN} DNS from Cloudflare to Hetzner`,
             reason: "dns_move_start",
-            message: `Writes matching records for ${FLEET_DOMAIN} at hetzner while keeping cloudflare live.`,
-            names: [FLEET_DOMAIN, "cloudflare", "hetzner", "example.com", ...HZ_NS],
+            message: `Writes matching records for ${FLEET_DOMAIN} at Hetzner while keeping Cloudflare live.`,
+            names: [FLEET_DOMAIN, "Cloudflare", "Hetzner", "example.com", ...HZ_NS],
           };
         }
         pendingApplied = false;
@@ -494,7 +483,7 @@ export const flow: Flow = {
         await dns.getByRole("button", { name: "Move to Hetzner DNS" }).click();
         const startPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
         await startPlan
-          .getByText(/Writes matching records for move-fleet\.example\.com at hetzner/)
+          .getByText(/Writes matching records for move-fleet\.example\.com at Hetzner/)
           .waitFor({ timeout: 15_000 });
         await applyTopPlan();
 
@@ -527,13 +516,13 @@ export const flow: Flow = {
         await dns.getByRole("button", { name: "Cancel move" }).click();
         const cancelPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
         await cancelPlan
-          .getByText(/Removes Dockwell's records for move-fleet\.example\.com at hetzner/)
+          .getByText(/Removes Dockwell's records for move-fleet\.example\.com at Hetzner/)
           .waitFor({ timeout: 15_000 });
         await applyTopPlan();
         await dns.getByText("Cloudflare, zone example.com").waitFor({ timeout: SEEN_WITHIN });
         await dns.getByRole("button", { name: "Move to Hetzner DNS" }).waitFor();
 
-        // Re-start move and walk Check again through split -> delegated -> verified.
+        // Re-start move and walk Check again through split -> delegated -> quiet_wait -> verified.
         await dns.getByRole("button", { name: "Move to Hetzner DNS" }).click();
         await onTop(page.getByRole("dialog", { name: "Review plan" })).waitFor({ timeout: 15_000 });
         await applyTopPlan();
@@ -553,6 +542,12 @@ export const flow: Flow = {
         }
 
         await dns.getByRole("button", { name: "Check again" }).click();
+        await dns.getByText(/Ready to switch in 1 d 4 h ·/).waitFor({ timeout: SEEN_WITHIN });
+        if ((await dns.getByRole("button", { name: "Finish move" }).count()) > 0) {
+          fail("Finish move was shown during the quiet-wait period");
+        }
+
+        await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText("Ready to switch to Hetzner").waitFor({ timeout: SEEN_WITHIN });
         await dns.getByRole("button", { name: "Finish move" }).waitFor();
         await shoot(page, "dns-move-verified");
@@ -569,7 +564,7 @@ export const flow: Flow = {
         const dnsAgain = sheetAgain.getByRole("listitem", { name: "DNS" });
         await dnsAgain.getByRole("button", { name: "Finish move" }).click();
         const finishPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
-        await finishPlan.getByText(/Switches move-fleet\.example\.com to hetzner/).waitFor({ timeout: 15_000 });
+        await finishPlan.getByText(/Switches move-fleet\.example\.com to Hetzner/).waitFor({ timeout: 15_000 });
         await applyTopPlan();
 
         await dnsAgain.getByText("Hetzner, zone example.com").waitFor({ timeout: SEEN_WITHIN });
@@ -588,6 +583,48 @@ export const flow: Flow = {
         await page.unroute(watchChangeRe);
         await atWidth(page, { width: 1440, height: 900 });
       }
+
+      // Part 1b: After the 15 s interactive negative cache (D20) expires,
+      // public delegation agreed on Hetzner picks Hetzner automatically.
+      step("DNS move: public delegation picks Hetzner automatically without asking");
+      if (projectId) {
+        const deadline = Date.now() + 20_000;
+        let last: string | undefined;
+        while (Date.now() < deadline) {
+          const provRes = (await (
+            await page.request.get(
+              `${origin}/v1/dnsProviders?project_id=${encodeURIComponent(projectId)}&domain=del-auto.example.com`,
+            )
+          ).json()) as { delegatedProvider?: string };
+          last = provRes.delegatedProvider;
+          if (last === "hetzner") break;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        if (last !== "hetzner") {
+          fail(`ListDnsProviders(domain) returned delegatedProvider=${JSON.stringify(last)}, want "hetzner"`);
+        }
+      }
+      await page.goto(`${origin}/websites`);
+      await page.getByRole("link", { name: "New website" }).click();
+      const autoSheet = page.getByRole("dialog", { name: "New website" });
+      await autoSheet.waitFor();
+      await autoSheet.getByRole("textbox", { name: "Subdomain" }).fill("del-auto");
+      await autoSheet.getByText("Free in Dockwell and at Hetzner").waitFor({ timeout: 30_000 });
+      if ((await autoSheet.getByText(/More than one DNS provider holds/).count()) > 0) {
+        fail("New website asked to choose a provider even though public delegation agreed on Hetzner");
+      }
+      await shoot(page, "dns-move-delegation-autopick");
+
+      await autoSheet.getByRole("button", { name: /Review plan|Create website/ }).click();
+      const autoPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
+      await autoPlan.waitFor({ timeout: 30_000 });
+      await autoPlan
+        .getByRole("region", { name: "At Hetzner" })
+        .getByText("Write the DNS record for del-auto.example.com at Hetzner")
+        .waitFor({ timeout: 15_000 });
+      await autoPlan.getByRole("button", { name: /Cancel/ }).click();
+      await autoSheet.waitFor();
+      await autoSheet.getByRole("button", { name: "Cancel" }).click();
     } finally {
       await resetDelegation();
       cli("servers", "set-public-address", server.id, "--address", "", "--yes");

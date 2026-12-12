@@ -2231,6 +2231,9 @@ msgstr "构建设置改为按 ID 指向 {was}，以便将其重命名为 {now}"
 msgid "Cancel moving {domain} DNS to {toProvider}"
 msgstr "取消将 {domain} 的 DNS 迁移至 {toProvider}"
 
+msgid "Cancel moving {domain} DNS to {toProvider} and release new records"
+msgstr "取消将 {domain} 的 DNS 迁移至 {toProvider} 并释放新记录"
+
 msgid "Change automatic updates on {name}"
 msgstr "更改 {name} 的自动更新时间安排"
 
@@ -13672,6 +13675,9 @@ msgstr "{server} 之外还无法访问 {name}。"
 msgid "Nothing removed"
 msgstr "未移除任何对象"
 
+msgid "Open Traffic path"
+msgstr "打开流量路径"
+
 msgid "Open the app {name}"
 msgstr "打开应用 {name}"
 
@@ -13789,14 +13795,17 @@ msgstr "变更失败"
 msgid "The change itself applied. Trying again only reads them, and changes nothing."
 msgstr "变更本身已应用。重试只会读取地址，不会更改任何内容。"
 
+msgid "The destination DNS provider already holds conflicting records for this domain. An admin can take over and replace them, or remove them at the destination first."
+msgstr "目标 DNS 提供商已存在此域名的冲突记录。管理员可接管并替换这些记录，或先在目标提供商处将其删除。"
+
 msgid "The passkey prompt closed, so nothing was applied and the plan is still planned. Apply it again when you're ready."
 msgstr "通行密钥提示已关闭，所以没有应用任何内容，计划仍待应用。准备好后请再次应用。"
 
 msgid "The plan didn't work"
 msgstr "计划没有成功"
 
-msgid "This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
-msgstr "该域名在另一个 DNS 提供商处已有 DNS 记录。迁移它们可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。"
+msgid "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
+msgstr "此域名在另一个 DNS 提供商已有 DNS 记录。请先从每台服务器提供此域名，再打开流量路径按公开委派迁移其 DNS 提供商。"
 
 msgid "This private network plan is out of date"
 msgstr "此私有网络计划已过期"
@@ -13970,14 +13979,29 @@ msgstr "{cleanupChanged} 项自审查后已变更"
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, other {已移除 # 个对象}}"
 
-msgid "{domain} already has DNS records at {fromName}. Moving them to {toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet."
-msgstr "{domain} 在 {fromName} 已有 DNS 记录。将其迁移到 {toName} 可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。"
+msgid "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
+msgstr "{domain} 在 {fromName} 已有 DNS 记录。直接迁至 {toName} 可能导致域名无应答。请先从每台服务器提供 {domain}，再按公开委派迁移其 DNS 提供商。"
+
+msgid "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
+msgstr "{domain} 在 {fromName} 已有 DNS 记录。请打开流量路径按公开 DNS 委派迁移至 {toName}，不要直接替换提供商。"
 
 msgid "{domain} already has DNS records in another zone at {fromName} ({conn}). Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
 msgstr "{domain} 在 {fromName}（{conn}）的另一个区域已有 DNS 记录。将其迁移到不同区域可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 区域之间迁移域名。"
 
 msgid "{domain} already has DNS records in another zone at {fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet."
 msgstr "{domain} 在 {fromName} 的另一个区域已有 DNS 记录。将其迁移到不同区域可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 区域之间迁移域名。"
+
+msgid "{domain} already has conflicting DNS records at {toName} ({summary}). Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
+msgstr "{domain} 在 {toName} 已有冲突的 DNS 记录（{summary}）。若不替换就直接开始迁移，委派切换后会返回错误地址。管理员可接管并替换这些记录，或先在 {toName} 将其删除。"
+
+msgid "{domain} already has conflicting DNS records at {toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
+msgstr "{domain} 在 {toName} 已有冲突的 DNS 记录。若不替换就直接开始迁移，委派切换后会返回错误地址。管理员可接管并替换这些记录，或先在 {toName} 将其删除。"
+
+msgid "{domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again."
+msgstr "{domain} 正在使用 Hetzner 云入口，因此在云入口启用期间 Dockwell 无法迁移其 DNS 提供商。请先在流量路径中移除云入口，完成 DNS 迁移后再重新添加。"
+
+msgid "{domain}'s zones at {fromName} and {toName} share the same assigned nameservers, so public DNS delegation cannot tell them apart. Dockwell can't move live records between zones with identical nameservers."
+msgstr "{domain} 在 {fromName} 和 {toName} 的区域使用相同的指定域名服务器，公开 DNS 委派无法区分它们。Dockwell 无法在域名服务器相同的区域之间迁移在线记录。"
 
 msgid "{ing} failed"
 msgstr "{ing}失败"
@@ -16345,6 +16369,9 @@ msgstr "保留容器标识和文件。"
 msgid "Keeps settings edited outside Dockwell"
 msgstr "保留在 Dockwell 外更改的设置"
 
+msgid "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
+msgstr "保持 {domain} 通过 {fromProvider} 提供服务，并放弃对 {toProvider} 处新记录的托管而不联系对方。"
+
 msgid "Kept logs for {names} become unreadable and expire in 7 days."
 msgstr "{names} 的保留日志将无法读取，并在 7 天后删除。"
 
@@ -16445,6 +16472,9 @@ msgstr "{server} 与其他服务器之间没有通过测试的路径"
 
 msgid "Nothing installed from this catalog upgrades to them."
 msgstr "从此目录安装的应用不会升级到它们。"
+
+msgid "Once every destination record is live, Traffic path will show {toProvider}'s nameservers for {zone} to enter at your registrar."
+msgstr "所有目标记录生效后，流量路径会显示 {zone} 在 {toProvider} 的域名服务器，供你在注册商处填写。"
 
 msgid "Only stateless, automatically placed services move"
 msgstr "只有自动放置的无状态服务会迁移"
@@ -16581,8 +16611,8 @@ msgstr "不再跟随分支，停留在此提交，直到你移动它。"
 msgid "Stops on every placed server"
 msgstr "在部署此工作负载的所有服务器上停止"
 
-msgid "Switches {domain} to {toProvider} and releases Dockwell's old receipts at {fromProvider} without contacting it."
-msgstr "将 {domain} 切换至 {toProvider}，并在不联系 {fromProvider} 的情况下释放 Dockwell 在其上的旧记录凭据。"
+msgid "Switches {domain} to {toProvider} and lets go of the old records at {fromProvider} without contacting it."
+msgstr "将 {domain} 切换至 {toProvider}，并放弃对 {fromProvider} 处旧记录的托管而不联系对方。"
 
 msgid "Switches {domain} to {toProvider} and removes Dockwell's old records at {fromProvider}."
 msgstr "将 {domain} 切换至 {toProvider}，并移除 Dockwell 在 {fromProvider} 上的旧记录。"
@@ -16797,6 +16827,9 @@ msgstr "要隐藏它，请把{where}写成列表，每个词使用各自的变�
 msgid "To keep it open from more, add a rule that allows port {ports} first."
 msgstr "要对更多地址开放，请先添加一条允许端口 {ports} 的规则。"
 
+msgid "Turn off DNSSEC and remove the DS record at your registrar before changing nameservers, or resolvers will reject the zone."
+msgstr "请先关闭 DNSSEC 并在注册商处移除 DS 记录，再更改域名服务器，否则解析器会拒绝此区域。"
+
 msgid "Turns off automatic reboots after package updates"
 msgstr "关闭软件包更新后的自动重启"
 
@@ -16829,10 +16862,6 @@ msgstr "服务在目标服务器启动后，更新连接并重启 {apps}"
 
 msgid "Update the agent so it can disconnect sessions that used the old password."
 msgstr "请更新代理，使其能断开使用旧密码建立的会话。"
-
-#. placeholder {0}: ns.join(", ")
-msgid "Update {zone}'s nameservers at your registrar to {0}, then finish the move once verified."
-msgstr "请在域名注册商处将 {zone} 的名称服务器更新为 {0}，验证通过后完成迁移。"
 
 msgid "Updates can run soon after applying"
 msgstr "应用后，更新可能很快运行"
@@ -17031,6 +17060,9 @@ msgstr "{count, plural, other {# 人用 {name} 登录 Dockwell}}"
 
 msgid "{count, plural, one {Copy the address} other {Copy the # addresses}}"
 msgstr "{count, plural, other {复制这 # 个地址}}"
+
+msgid "{count, plural, one {Takes on # matching DNS record already at {toProvider} without recreating it.} other {Takes on # matching DNS records already at {toProvider} without recreating them.}}"
+msgstr "{count, plural, one {接管 {toProvider} 中已存在的 # 条匹配 DNS 记录，不重新创建。} other {接管 {toProvider} 中已存在的 # 条匹配 DNS 记录，不重新创建。}}"
 
 msgid "{count, plural, one {The catalog shows # app from this commit: {names}.} other {The catalog shows # apps from this commit: {names}.}}"
 msgstr "{count, plural, other {应用目录将显示这个提交中的 # 个应用：{names}。}}"
@@ -17405,6 +17437,9 @@ msgstr "{user} 在 {database} 上的密码保持 {apps} 设置的值，尽管 {s
 
 msgid "{writtenBy} wrote these files, and {runsOn} runs on them now"
 msgstr "这些文件由 {writtenBy} 写入，而现在运行的是 {runsOn}"
+
+msgid "{zone} is signed with DNSSEC at {fromProvider}"
+msgstr "{zone} 在 {fromProvider} 已启用 DNSSEC 签名"
 
 msgid "A container on the server's own network listens on the server's ports itself, so two can't run at once, and the old one stops first"
 msgstr "服务器自身网络上的容器直接监听服务器的端口，因此两个容器不能同时运行，旧容器会先停止"
@@ -23335,8 +23370,8 @@ msgstr "手动 DNS"
 msgid "More than one DNS provider holds {domain}. Pick which provider should manage its fleet DNS records."
 msgstr "多个 DNS 提供商持有 {domain}。请选择由哪个提供商管理其集群 DNS 记录。"
 
-msgid "Moving {fromName} to {toName}"
-msgstr "正在从 {fromName} 迁移至 {toName}"
+msgid "Moving to {toLabel}"
+msgstr "正在迁移至 {toLabel}"
 
 msgid "No ingress server"
 msgstr "没有入口服务器"
@@ -23344,8 +23379,8 @@ msgstr "没有入口服务器"
 msgid "Private network off"
 msgstr "私有网络已关闭"
 
-msgid "Ready to switch to {toName}"
-msgstr "已就绪，可切换至 {toName}"
+msgid "Ready to switch to {toLabel}"
+msgstr "已就绪，可切换至 {toLabel}"
 
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
@@ -23468,6 +23503,9 @@ msgstr "经 Dockwell 的隧道"
 msgid "through {tunnel}"
 msgstr "经 {tunnel}"
 
+msgid "A record at {toLabel} is held until its server serves {domain}."
+msgstr "{toLabel} 的一条记录正暂存，待其服务器开始提供 {domain} 后写入。"
+
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
 
@@ -23495,6 +23533,18 @@ msgstr "负载均衡"
 msgid "Can't read the traffic path"
 msgstr "无法读取流量路径"
 
+msgid "Cancel and release new records"
+msgstr "取消并释放新记录"
+
+msgid "Cancel is available in {span} ({at}), once cached {toLabel} delegations expire."
+msgstr "将在 {span} 后（{at}）、缓存的 {toLabel} 委派过期后允许取消。"
+
+msgid "Cancel is unavailable because public DNS for {zone} already points at {toLabel}."
+msgstr "由于 {zone} 的公开 DNS 已指向 {toLabel}，当前无法取消。"
+
+msgid "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} is serving."
+msgstr "需待 {zone} 的公开 DNS 确认仍由 {fromLabel} 提供解析后才能取消。"
+
 msgid "Cancel move"
 msgstr "取消迁移"
 
@@ -23515,7 +23565,7 @@ msgid "Copy addresses"
 msgstr "复制地址"
 
 msgid "Copy nameservers"
-msgstr "复制名称服务器"
+msgstr "复制域名服务器"
 
 msgid "Current · {fromLabel}, proxied"
 msgstr "当前 · {fromLabel}，已代理"
@@ -23524,10 +23574,13 @@ msgid "Current · {fromLabel}, zone {fromZone}"
 msgstr "当前 · {fromLabel}，区域 {fromZone}"
 
 msgid "Destination nameservers"
-msgstr "目标名称服务器"
+msgstr "目标域名服务器"
 
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
+
+msgid "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
+msgstr "Dockwell 无法检查 {zone} 的 DS 记录。请保留当前名称服务器，然后重新检查。"
 
 msgid "Finish and release old records"
 msgstr "完成迁移并释放旧记录"
@@ -23559,11 +23612,26 @@ msgstr "迁移 DNS 提供商"
 msgid "Move to {singleTargetLabel}"
 msgstr "迁移至 {singleTargetLabel}"
 
+msgid "Moving to {toLabel} · can't check DNSSEC"
+msgstr "正在迁移至 {toLabel} · 无法检查 DNSSEC"
+
+msgid "Moving to {toLabel} · can't read delegation"
+msgstr "正在迁移至 {toLabel} · 无法读取委派"
+
+msgid "Moving to {toLabel} · delegation mismatch"
+msgstr "正在迁移至 {toLabel} · 委派不一致"
+
 msgid "Moving to {toLabel} · delegation updating"
 msgstr "正在迁移至 {toLabel} · 委派更新中"
 
+msgid "Moving to {toLabel} · destination unreadable"
+msgstr "正在迁移至 {toLabel} · 无法访问目标提供商"
+
 msgid "Moving to {toLabel} · syncing records"
 msgstr "正在迁移至 {toLabel} · 正在同步记录"
+
+msgid "Moving to {toLabel} · turn off DNSSEC first"
+msgstr "正在迁移至 {toLabel} · 请先关闭 DNSSEC"
 
 msgid "Moving to {toLabel} · waiting for answers"
 msgstr "正在迁移至 {toLabel} · 等待权威应答"
@@ -23572,7 +23640,7 @@ msgid "Moving to {toLabel} · waiting for delegation"
 msgstr "正在迁移至 {toLabel} · 等待委派生效"
 
 msgid "Nameservers copied"
-msgstr "已复制名称服务器"
+msgstr "已复制域名服务器"
 
 msgid "New · {toLabel}, proxied"
 msgstr "新提供商 · {toLabel}，已代理"
@@ -23605,11 +23673,29 @@ msgstr "{name} 等待代理连接期间已移出"
 msgid "Point {0} at"
 msgstr "将 {0} 指向"
 
+msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
+msgstr "此控制平面已关闭公开 DNS 委派检查，因此 Dockwell 无法验证此次迁移。"
+
+msgid "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
+msgstr "{zone} 的公开 DNS 指向了 {fromLabel} 和 {toLabel} 之外的域名服务器。"
+
+msgid "Public DNS resolvers returned NXDOMAIN for {zone}, so Dockwell can't read its delegation. Check the zone at your registrar."
+msgstr "公开 DNS 解析器对 {zone} 返回了 NXDOMAIN，Dockwell 无法读取其委派。请在注册商处检查该区域。"
+
+msgid "Public DNS resolvers returned SERVFAIL for {zone}, so Dockwell can't read its delegation. Check DNSSEC and nameserver settings at your registrar."
+msgstr "公开 DNS 解析器对 {zone} 返回了 SERVFAIL，Dockwell 无法读取其委派。请在注册商处检查 DNSSEC 和域名服务器设置。"
+
+msgid "Public DNS returned no NS records for {zone}, so Dockwell can't confirm where it is delegated."
+msgstr "公开 DNS 未返回 {zone} 的 NS 记录，Dockwell 无法确认其委派位置。"
+
+msgid "Public resolvers disagree on {zone}'s nameservers while delegation updates. Wait for delegation to settle."
+msgstr "委派更新期间，公开解析器对 {zone} 的域名服务器意见不一致。请等待委派稳定。"
+
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
 
-msgid "Ready to switch to {toLabel}"
-msgstr "已就绪，可切换至 {toLabel}"
+msgid "Ready to switch in {span} · {at}"
+msgstr "{span} 后可切换 · {at}"
 
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
@@ -23622,6 +23708,15 @@ msgstr "路由"
 
 msgid "TTL"
 msgstr "TTL"
+
+msgid "Take over and replace"
+msgstr "接管并替换"
+
+msgid "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
+msgstr "控制服务器无法读取 {zone} 的上级注册局引荐，Dockwell 无法确认委派。请放行 53 端口的出站 DNS 并重试。"
+
+msgid "The control server got no answer from public DNS resolvers on port 53, so Dockwell can't see where {zone} is delegated. Allow outbound DNS from the control server."
+msgstr "控制服务器未收到公开 DNS 解析器在 53 端口的应答，Dockwell 无法查看 {zone} 的委派位置。请放行控制服务器的出站 DNS。"
 
 msgid "The fewest connections, in the same region first"
 msgstr "连接最少的副本，优先同一区域"
@@ -23637,6 +23732,15 @@ msgstr "这台服务器没有用这个域名的证书响应"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的代理已过时，因此不提供这个域名"
+
+msgid "Waiting for an ingress server to serve {domain}."
+msgstr "等待入口服务器开始提供 {domain}。"
+
+msgid "Waiting for records at {toLabel}."
+msgstr "等待 {toLabel} 的记录写入。"
+
+msgid "Waiting for {type} record {addr} at {toLabel}."
+msgstr "等待 {toLabel} 写入 {type} 记录 {addr}。"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -23665,9 +23769,60 @@ msgstr "副本停止前 {0} 秒"
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, other {# 个需要关注}}"
 
+msgid "{days} d"
+msgstr "{days} 天"
+
+msgid "{days} d {hours} h"
+msgstr "{days} 天 {hours} 小时"
+
+msgid "{hours} h {mins} min"
+msgstr "{hours} 小时 {mins} 分钟"
+
+msgid "{mins} min"
+msgstr "{mins} 分钟"
+
+msgid "{ns} answered with a DNS error for {domain} {type}. Check {toLabel} and try again."
+msgstr "{ns} 对 {domain} 的 {type} 查询返回了 DNS 错误。请检查 {toLabel} 后重试。"
+
+msgid "{ns} didn't answer a direct lookup for {domain} {type}. Check again in a moment."
+msgstr "{ns} 未回应 {domain} 的 {type} 直接查询。请稍后重试。"
+
+msgid "{ns} didn't answer authoritatively for {domain} {type}. Wait for {toLabel} to serve the zone."
+msgstr "{ns} 未对 {domain} 的 {type} 作出权威应答。请等待 {toLabel} 提供该区域的解析。"
+
+msgid "{ns} doesn't answer with {type} {addr} for {domain} yet."
+msgstr "{ns} 尚未为 {domain} 返回 {type} 记录 {addr}。"
+
+msgid "{ns} returned no {type} records for {domain} yet."
+msgstr "{ns} 尚未为 {domain} 返回任何 {type} 记录。"
+
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}，区域 {0}"
+
+msgid "{signedZone} is signed with DNSSEC at {fromLabel}. Turn off DNSSEC and remove the DS record at your registrar before changing nameservers."
+msgstr "{signedZone} 在 {fromLabel} 已启用 DNSSEC 签名。请先关闭 DNSSEC 并在注册商处移除 DS 记录，再更改域名服务器。"
+
+msgid "{toLabel} can't be reached or its token was refused. Check {toLabel} under Integrations, or cancel and release the new records once delegation stays on {fromLabel}."
+msgstr "无法连接 {toLabel} 或其令牌被拒绝。请在“集成”中检查 {toLabel}，或在确认委派仍停留在 {fromLabel} 后取消并释放新记录。"
+
+msgid "{toLabel} is missing a proxied record for {domain}."
+msgstr "{toLabel} 缺少 {domain} 的代理记录。"
+
+msgid "{toLabel} is missing the proxied {type} record {addr} for {domain}."
+msgstr "{toLabel} 缺少 {domain} 的代理 {type} 记录 {addr}。"
+
+msgid "{toLabel} returned no assigned nameservers for {zone}."
+msgstr "{toLabel} 未返回 {zone} 的指定域名服务器。"
+
+msgid "{type} record {addr} at {toLabel} is held until the server serves {domain}."
+msgstr "{toLabel} 的 {type} 记录 {addr} 正暂存，待该服务器提供 {domain} 后写入。"
+
+msgid "{zone} mixes nameservers from {fromLabel} and {toLabel}. Keep only one provider's nameservers at your registrar."
+msgstr "{zone} 混用了来自 {fromLabel} 和 {toLabel} 的域名服务器。请在注册商处仅保留其中一家提供商的域名服务器。"
+
+msgid "{zone}'s apex NS records changed, but the parent registry still delegates elsewhere. Update the nameservers at your registrar so both match."
+msgstr "{zone} 的根 NS 记录已变更，但上级注册局仍指向其他位置。请在注册商处更新域名服务器以保持一致。"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"
