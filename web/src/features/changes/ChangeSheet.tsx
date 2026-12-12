@@ -1656,17 +1656,59 @@ function PlanBody({
         {buildSetting === "build-registry" ? <Trans>Set build registry</Trans> : <Trans>Choose build server</Trans>}
       </RouterButtonLink>
     ) : undefined;
+  const dnsMoveMeta = failure ? ConnectError.from(failure).metadata : undefined;
+  const dnsMoveDomain = dnsMoveMeta?.get("Dockwell-Domain") ?? "";
+  const dnsMoveFleet = dnsMoveMeta?.get("Dockwell-Fleet") === "true";
+  const dnsMoveSubreason = dnsMoveMeta?.get("Dockwell-Move-Subreason") ?? "";
   const dnsMoveMessage = (() => {
-    if (reason !== "dns_provider_move_unsupported" || !failure) return undefined;
-    const meta = ConnectError.from(failure).metadata;
-    const domain = meta.get("Dockwell-Domain") ?? "";
-    const fromProvider = meta.get("Dockwell-From-Provider") ?? "";
-    const fromKind = meta.get("Dockwell-From-Provider-Kind") ?? "";
-    const toProvider = meta.get("Dockwell-To-Provider") ?? "";
-    const toKind = meta.get("Dockwell-To-Provider-Kind") ?? "";
+    if (!failure || !dnsMoveMeta) return undefined;
+    if (reason === "dns_move_destination_conflict") {
+      const domain = dnsMoveDomain;
+      const toProvider = dnsMoveMeta.get("Dockwell-To-Provider") ?? "";
+      const toKind = dnsMoveMeta.get("Dockwell-To-Provider-Kind") ?? "";
+      const toName = toKind ? providerDisplayName(toKind) : toProvider;
+      const raw = dnsMoveMeta.get("Dockwell-Conflict-Records") ?? "";
+      let summary = "";
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as Array<{ type?: string; content?: string; proxied?: boolean }>;
+          if (Array.isArray(parsed)) {
+            summary = parsed
+              .map((r) => `${r.type ?? ""} ${r.content ?? ""}${r.proxied ? " (proxied)" : ""}`.trim())
+              .filter(Boolean)
+              .join(", ");
+          }
+        } catch {
+          summary = "";
+        }
+      }
+      if (domain && toName && summary) {
+        return t`${domain} already has conflicting DNS records at ${toName} (${summary}). Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at ${toName} first.`;
+      }
+      if (domain && toName) {
+        return t`${domain} already has conflicting DNS records at ${toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at ${toName} first.`;
+      }
+      return t`The destination DNS provider already holds conflicting records for this domain. An admin can take over and replace them, or remove them at the destination first.`;
+    }
+    if (reason !== "dns_provider_move_unsupported") return undefined;
+    const domain = dnsMoveDomain;
+    const fromProvider = dnsMoveMeta.get("Dockwell-From-Provider") ?? "";
+    const fromKind = dnsMoveMeta.get("Dockwell-From-Provider-Kind") ?? "";
+    const toProvider = dnsMoveMeta.get("Dockwell-To-Provider") ?? "";
+    const toKind = dnsMoveMeta.get("Dockwell-To-Provider-Kind") ?? "";
+    if (dnsMoveSubreason === "cloud_entry" && domain) {
+      return t`${domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again.`;
+    }
     if (domain && (fromKind || fromProvider) && (toKind || toProvider)) {
       let fromName = fromKind ? providerDisplayName(fromKind) : fromProvider;
       let toName = toKind ? providerDisplayName(toKind) : toProvider;
+      if (dnsMoveSubreason === "same_nameservers") {
+        if (fromName === toName && fromProvider && toProvider && fromProvider !== toProvider) {
+          fromName = `${fromName} (${fromProvider})`;
+          toName = `${toName} (${toProvider})`;
+        }
+        return t`${domain}'s zones at ${fromName} and ${toName} share the same assigned nameservers, so public DNS delegation cannot tell them apart. Dockwell can't move live records between zones with identical nameservers.`;
+      }
       if (fromName === toName) {
         if (fromProvider && toProvider && fromProvider !== toProvider) {
           fromName = `${fromName} (${fromProvider})`;
@@ -1678,22 +1720,37 @@ function PlanBody({
             : t`${domain} already has DNS records in another zone at ${fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet.`;
         }
       }
-      return t`${domain} already has DNS records at ${fromName}. Moving them to ${toName} could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.`;
+      if (dnsMoveFleet) {
+        return t`${domain} already has DNS records at ${fromName}. Open Traffic path to move it to ${toName} following public DNS delegation instead of replacing its provider directly.`;
+      }
+      return t`${domain} already has DNS records at ${fromName}. Moving them directly to ${toName} could leave the name with no answer. Serve ${domain} from every server first to move its DNS provider following public delegation.`;
     }
-    return t`This domain already has DNS records at another DNS provider. Moving them could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.`;
+    return t`This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation.`;
   })();
   const dnsMoveFix =
     reason === "dns_provider_move_unsupported" ? (
-      <ButtonLink
-        href="https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers"
-        target="_blank"
-        rel="noreferrer"
-        icon="external"
-        variant="secondary"
-        size="sm"
-      >
-        <Trans>Read why</Trans>
-      </ButtonLink>
+      dnsMoveFleet && dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
+        <RouterButtonLink
+          to="/domains"
+          search={{ traffic: dnsMoveDomain }}
+          onClick={onLeave}
+          variant="secondary"
+          size="sm"
+        >
+          <Trans>Open Traffic path</Trans>
+        </RouterButtonLink>
+      ) : (
+        <ButtonLink
+          href="https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers"
+          target="_blank"
+          rel="noreferrer"
+          icon="external"
+          variant="secondary"
+          size="sm"
+        >
+          <Trans>Read why</Trans>
+        </ButtonLink>
+      )
     ) : undefined;
   const refusalFix = failure ? opening.fixRefusal?.(failure, onLeave) : undefined;
   if (phase === "planning") {

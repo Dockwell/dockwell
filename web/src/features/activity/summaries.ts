@@ -156,25 +156,31 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   ],
   // Live fleet domain DNS provider moves (ADR 0138).
   [
-    /^Finish moving (\S+) DNS to (\S+) and release old records$/,
-    "dw",
+    /^Finish moving (\S+) DNS to (.+?) and release old records$/,
+    "dt",
     ([, domain = "", toProvider = ""], i18n) =>
       i18n._(msg`Finish moving ${domain} DNS to ${toProvider} and release old records`),
   ],
   [
-    /^Start moving (\S+) DNS from (\S+) to (\S+)$/,
-    "dww",
+    /^Cancel moving (\S+) DNS to (.+?) and release new records$/,
+    "dt",
+    ([, domain = "", toProvider = ""], i18n) =>
+      i18n._(msg`Cancel moving ${domain} DNS to ${toProvider} and release new records`),
+  ],
+  [
+    /^Start moving (\S+) DNS from (.+?) to (.+?)$/,
+    "dtt",
     ([, domain = "", fromProvider = "", toProvider = ""], i18n) =>
       i18n._(msg`Start moving ${domain} DNS from ${fromProvider} to ${toProvider}`),
   ],
   [
-    /^Cancel moving (\S+) DNS to (\S+)$/,
-    "dw",
+    /^Cancel moving (\S+) DNS to (.+?)$/,
+    "dt",
     ([, domain = "", toProvider = ""], i18n) => i18n._(msg`Cancel moving ${domain} DNS to ${toProvider}`),
   ],
   [
-    /^Finish moving (\S+) DNS to (\S+)$/,
-    "dw",
+    /^Finish moving (\S+) DNS to (.+?)$/,
+    "dt",
     ([, domain = "", toProvider = ""], i18n) => i18n._(msg`Finish moving ${domain} DNS to ${toProvider}`),
   ],
   [

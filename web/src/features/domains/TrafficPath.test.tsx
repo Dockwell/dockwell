@@ -2,11 +2,12 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import type { HandlerContext } from "@connectrpc/connect";
+import { Code, ConnectError, type HandlerContext } from "@connectrpc/connect";
 import {
   ChangeSchema,
   ChangeState,
   Connection,
+  DnsMoveDetailCode,
   DnsMovePhase,
   DnsProviderMoveAction,
   DockerObjectKind,
@@ -1554,9 +1555,29 @@ describe("a fleet domain's traffic path", () => {
       const planMove = vi.fn(() => ({
         change: create(ChangeSchema, {
           id: "chg_move_release",
-          summary: "Finish moving app.example.com DNS to hetzner and release old records",
+          summary: "Finish moving app.example.com DNS to Hetzner and release old records",
           state: ChangeState.PLANNED,
-          plan: { fingerprint: "fp_rel", hostAccess: true },
+          plan: {
+            fingerprint: "fp_rel",
+            hostAccess: true,
+            summary: { change: 1 },
+            resources: [
+              {
+                id: "rte_app",
+                resource: { kind: "route", scope: "env_prod", name: "app" },
+                action: PlanAction.UPDATE,
+                servers: ["srv_1"],
+              },
+            ],
+            notes: [
+              {
+                reason: "dns_move_finish_release",
+                message:
+                  "Switches app.example.com to Hetzner and lets go of the old records at Cloudflare without contacting Cloudflare",
+                names: ["app.example.com", "Cloudflare", "Hetzner"],
+              },
+            ],
+          },
         }),
       }));
       const path = create(TrafficPathSchema, {
@@ -1614,6 +1635,266 @@ describe("a fleet domain's traffic path", () => {
           }),
           expect.anything(),
         );
+      });
+      // D18: Release plan opens ChangeSheet requiring admin passkey step-up.
+      const dialog = await screen.findByRole("dialog", { name: "Review plan" });
+      expect(dialog).toBeVisible();
+    });
+
+    it("gates nameservers in PLANNED and DNSSEC, shows quiet-wait end time, localizes port-53 detail, and hides Check again for non-admins (D1, D7, D8, D9, D12, D13)", async () => {
+      const future = new Date(Date.now() + 28 * 3600 * 1000);
+      const baseMove = {
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        fromZone: "example.com",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        toZone: "example.com",
+        expectedNameservers: ["helium.ns.hetzner.de", "hydrogen.ns.hetzner.com"],
+        destinationEntry: {
+          provider: "hetzner",
+          providerKind: "hetzner",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "web-1" }],
+        },
+      };
+
+      // 1. PLANNED hides Copy nameservers even when expectedNameservers is populated (D7).
+      const planned = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+        dnsMove: {
+          ...baseMove,
+          phase: DnsMovePhase.PLANNED,
+          canCancel: true,
+          detailCode: DnsMoveDetailCode.DESTINATION_RECORD_HELD,
+          detailRecordType: "A",
+          detailAddress: "192.0.2.2",
+        },
+      });
+      const r1 = renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: { getTrafficPath: () => ({ path: planned }) },
+          auth: { getAuthState: () => authState({ user: { ...mira, role: Role.VIEWER } }) },
+        },
+      );
+      const dns1 = await screen.findByRole("listitem", { name: "DNS" });
+      expect(within(dns1).queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      // D13: Non-admin viewer sees no Check again button.
+      expect(within(dns1).queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+      expect(
+        within(dns1).getByText("A record 192.0.2.2 at Hetzner is held until the server serves app.example.com."),
+      ).toBeVisible();
+      r1.unmount();
+
+      // 2. DNSSEC active hides nameservers and Copy (D9).
+      const dnssec = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+        dnsMove: {
+          ...baseMove,
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          dnssecActive: true,
+          canCancel: true,
+          detailCode: DnsMoveDetailCode.DNSSEC_ACTIVE,
+        },
+      });
+      const r2 = renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        { domains: { getTrafficPath: () => ({ path: dnssec }) } },
+      );
+      const dns2 = await screen.findByRole("listitem", { name: "DNS" });
+      expect(within(dns2).getByText("Moving to Hetzner · turn off DNSSEC first")).toBeVisible();
+      expect(within(dns2).queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      r2.unmount();
+
+      // 3. VERIFIED inside quiet period shows compact state with end time and hides Finish (D1).
+      const quietWait = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+        dnsMove: {
+          ...baseMove,
+          phase: DnsMovePhase.VERIFIED,
+          canCancel: false,
+          canFinish: false,
+          finishReadyAt: timestampFromDate(future),
+          detailCode: DnsMoveDetailCode.QUIET_WAIT,
+        },
+      });
+      const r3 = renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        { domains: { getTrafficPath: () => ({ path: quietWait }) } },
+      );
+      const dns3 = await screen.findByRole("listitem", { name: "DNS" });
+      expect(within(dns3).getByText(/Ready to switch in 1 d 4 h ·/)).toBeVisible();
+      expect(within(dns3).queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      r3.unmount();
+
+      // 4. Unreadable delegation (port 53 blocked) translates honestly in zh-CN (D8, D12).
+      await activateLocale("zh-CN");
+      try {
+        const noReply = create(TrafficPathSchema, {
+          ...kept,
+          environmentId: "env_prod",
+          entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+          dnsMove: {
+            ...baseMove,
+            phase: DnsMovePhase.DUAL_PUBLISHED,
+            canCancel: false,
+            detailCode: DnsMoveDetailCode.DELEGATION_NO_REPLY,
+            cancelBlockedCode: DnsMoveDetailCode.DELEGATION_NO_REPLY,
+          },
+        });
+        const r4 = renderWithApi(
+          <ChangeSheetProvider>
+            <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+          </ChangeSheetProvider>,
+          { domains: { getTrafficPath: () => ({ path: noReply }) } },
+        );
+        const dns4 = await screen.findByRole("listitem", { name: "DNS" });
+        expect(within(dns4).getByText("正在迁移至 Hetzner · 无法读取委派")).toBeVisible();
+        expect(within(dns4).getByText(/53 端口/)).toBeVisible();
+        expect(within(dns4).queryByRole("button", { name: "复制域名服务器" })).not.toBeInTheDocument();
+        r4.unmount();
+      } finally {
+        await activateLocale("en");
+      }
+    });
+
+    it("offers Cancel and release new records when destination is unreadable, and Take over and replace on destination conflict (D4, D5, D18)", async () => {
+      const user = userEvent.setup();
+      // 1. D5: Unreadable destination offers Cancel and release new records.
+      const planCancelRel = vi.fn(() => ({
+        change: create(ChangeSchema, {
+          id: "chg_cancel_rel",
+          summary: "Cancel moving app.example.com DNS to Hetzner and release new records",
+          state: ChangeState.PLANNED,
+          plan: { fingerprint: "fp_crel", hostAccess: true },
+        }),
+      }));
+      const unreadableDst = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+        dnsMove: {
+          phase: DnsMovePhase.PLANNED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canCancel: true,
+          canFinish: false,
+          toUnreadable: true,
+          detailCode: DnsMoveDetailCode.DESTINATION_UNREADABLE,
+        },
+      });
+      const r1 = renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: { getTrafficPath: () => ({ path: unreadableDst }), planDnsProviderMove: planCancelRel },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      expect(within(dns).getByText("Moving to Hetzner · destination unreadable")).toBeVisible();
+      await user.click(within(dns).getByRole("button", { name: "Cancel and release new records" }));
+      await waitFor(() => {
+        expect(planCancelRel).toHaveBeenCalledWith(
+          expect.objectContaining({
+            domain: "app.example.com",
+            action: DnsProviderMoveAction.CANCEL,
+            releaseWithoutDelete: true,
+          }),
+          expect.anything(),
+        );
+      });
+      r1.unmount();
+
+      // 2. D4: Destination conflict on Start offers Take over and replace and sends takesOver.
+      let attempt = 0;
+      const planStart = vi.fn((req: { takesOver?: Array<{ recordId: string }> }) => {
+        attempt++;
+        if (attempt === 1) {
+          throw new ConnectError("conflict", Code.FailedPrecondition, {
+            "dockwell-error": "dns_move_destination_conflict",
+            "dockwell-domain": "app.example.com",
+            "dockwell-to-provider": "hetzner",
+            "dockwell-to-provider-kind": "hetzner",
+            "dockwell-conflict-records": JSON.stringify([{ id: "hz-rec-1", type: "A", content: "198.51.100.99" }]),
+          });
+        }
+        return {
+          change: create(ChangeSchema, {
+            id: "chg_takeover",
+            summary: "Start moving app.example.com DNS from Cloudflare to Hetzner",
+            state: ChangeState.PLANNED,
+            plan: { fingerprint: "fp_take", hostAccess: true },
+          }),
+        };
+      });
+      const readyPath = {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+      };
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: {
+            getTrafficPath: () => ({ path: readyPath }),
+            listDnsProviders: () => ({
+              providers: [
+                {
+                  id: "dnp_cf",
+                  name: "cloudflare",
+                  provider: "cloudflare",
+                  zones: ["example.com"],
+                  everyProject: true,
+                },
+                { id: "dnp_hz", name: "hetzner", provider: "hetzner", zones: ["example.com"], everyProject: true },
+              ],
+            }),
+            planDnsProviderMove: planStart,
+          },
+          resources: {
+            listResources: (req) => ({
+              resources:
+                req.kind === "environment"
+                  ? [{ id: "env_prod", resource: { kind: "environment", scope: "prj_1", name: "production" } }]
+                  : [{ id: "prj_1", resource: { kind: "project", name: "default" } }],
+            }),
+          },
+        },
+      );
+      const dns2 = await screen.findByRole("listitem", { name: "DNS" });
+      await user.click(await within(dns2).findByRole("button", { name: "Move to Hetzner DNS" }));
+      const takeoverBtn = await screen.findByRole("button", { name: "Take over and replace" });
+      expect(screen.getByText(/A 198\.51\.100\.99/)).toBeVisible();
+      await user.click(takeoverBtn);
+      await waitFor(() => {
+        expect(planStart).toHaveBeenCalledTimes(2);
+      });
+      expect(planStart.mock.calls[1]?.[0]).toMatchObject({
+        domain: "app.example.com",
+        action: DnsProviderMoveAction.START,
+        dnsProvider: "hetzner",
+        takesOver: [expect.objectContaining({ recordId: "hz-rec-1" })],
       });
     });
   });
