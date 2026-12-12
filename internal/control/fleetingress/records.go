@@ -398,8 +398,7 @@ func (r *Records) Look(ctx context.Context) error {
 				}
 			}
 			r.mu.Unlock()
-			// Provider calls keep their own client timeouts (15 s on Cloudflare as
-			// on main); only waiting on the Hetzner RRSet lock has the 10 s bound (E1).
+			// Keep a cutover and a keeper tick mutually exclusive.
 			routeErr = r.ChangeDNS(func() error {
 				if r.External != nil {
 					ipv4, ipv6, err := r.External(ctx, rt.Domain)
@@ -543,8 +542,8 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 	}
 	type recordGroup struct{ provider, zoneID, name, typ string }
 	groups := map[recordGroup][]held{}
-	var order []recordGroup
-	scopeResults := map[providerScope]error{}
+	scopeGroups := map[providerScope][]recordGroup{}
+	var scopes []providerScope
 	for i := range rows {
 		row := &rows[i]
 		if row.Type != "A" && row.Type != "AAAA" {
@@ -554,8 +553,9 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 		if skipScopes[sc] {
 			continue
 		}
-		if _, ok := scopeResults[sc]; !ok {
-			scopeResults[sc] = nil
+		if _, ok := scopeGroups[sc]; !ok {
+			scopeGroups[sc] = nil
+			scopes = append(scopes, sc)
 		}
 		a, err := netip.ParseAddr(row.Content)
 		if err != nil {
@@ -579,7 +579,7 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 		}
 		k := recordGroup{row.Provider, row.ZoneID, strings.ToLower(row.Name), row.Type}
 		if _, ok := groups[k]; !ok {
-			order = append(order, k)
+			scopeGroups[sc] = append(scopeGroups[sc], k)
 		}
 		groups[k] = append(groups[k], h)
 	}
@@ -589,109 +589,136 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 	// (server, domain, family) per tick so flapping backoff never doubles, and
 	// isolate errors per (provider, zone) scope so a failure on one provider
 	// never blocks or backs off withdrawing an unhealthy server at the other.
+	var holdsMu sync.Mutex
 	backDone := map[lookKey]bool{}
 	outDone := map[lookKey]bool{}
-groupLoop:
-	for _, k := range order {
-		sc := providerScope{k.provider, k.zoneID}
-		list := groups[k]
-		family := familyOf(k.typ)
-		if family == IPv6 && r.IPv6Unchecked() {
-			family = IPv4 // its hold-down too, as its looks are the IPv4 ones
-		}
-		standing := func(h held) (healthy, known bool) {
-			if h.stale || excluded[h.server] {
-				return false, true
+	keepScope := func(ctx context.Context, keys []recordGroup) error {
+		var result error
+	groupLoop:
+		for _, k := range keys {
+			if ctx.Err() != nil {
+				return errors.Join(result, ctx.Err())
 			}
-			return r.standingOf(h.server, rt.Domain, family)
-		}
-		for _, h := range list {
-			if h.moved == "" || excluded[h.server] {
-				continue
+			list := groups[k]
+			family := familyOf(k.typ)
+			if family == IPv6 && r.IPv6Unchecked() {
+				family = IPv4 // its hold-down too, as its looks are the IPv4 ones
 			}
-			if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
-				scopeResults[sc] = errors.Join(scopeResults[sc], err)
-				continue groupLoop
-			}
-			r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
-		}
-		// Back first, so a name moving from one server to another keeps one.
-		// Also reconcile an ambiguous in-progress Hetzner withdrawal (E4) when
-		// its server is healthy again so it is never stranded as gone.
-		for _, h := range list {
-			healthy, known := standing(h)
-			withdrawing := h.row.State == store.CloudflareWithdrawing
-			if !known || !healthy || (h.row.State != store.CloudflareWithdrawn && !withdrawing) || h.moved != "" {
-				continue
-			}
-			if !withdrawing && r.holding(h.server, rt.Domain, family, now) {
-				continue
-			}
-			if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
-				scopeResults[sc] = errors.Join(scopeResults[sc], err)
-				continue groupLoop
-			}
-			if !withdrawing {
-				lk := lookKey{h.server, rt.Domain, family}
-				if !backDone[lk] {
-					r.back(h.server, rt.Domain, family, now)
-					backDone[lk] = true
+			standing := func(h held) (healthy, known bool) {
+				if h.stale || excluded[h.server] {
+					return false, true
 				}
+				return r.standingOf(h.server, rt.Domain, family)
 			}
-			h.row.State = store.CloudflarePublished
-			r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
-		}
-		hetznerGroup := len(list) > 0 && isHetznerRow(list[0].row)
-		live := 0
-		for _, h := range list {
-			healthy, known := standing(h)
-			// Hetzner counts only rows known to be published so drift-marked
-			// gone/changed/unreadable rows never count as a live sibling (H4).
-			// Cloudflare keeps main's exact rule (D4).
-			survives := h.row.State != store.CloudflareWithdrawn
-			if hetznerGroup {
-				survives = h.row.State == store.CloudflarePublished
-			}
-			if survives && (healthy || !known) {
-				live++
-			}
-		}
-		for _, h := range list {
-			healthy, known := standing(h)
-			if !known || healthy || h.row.State == store.CloudflareWithdrawn {
-				continue
-			}
-			// On Hetzner, never retry a row whose live record was already marked
-			// changed by an operator or drift (C4). Cloudflare keeps main's rule (D4).
-			if hetznerGroup && h.row.State == store.CloudflareChanged {
-				continue
-			}
-			if live == 0 && !excluded[h.server] {
-				r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
-				continue
-			}
-			if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
-				if isLastLiveRecord(err) {
-					r.logger().WarnContext(ctx, "the provider holds only one live record of this type, so it stays in DNS", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
+			for _, h := range list {
+				if h.moved == "" || excluded[h.server] {
 					continue
 				}
-				if isOwnershipChanged(err) {
-					// C4: Dockwell let go of this externally edited record; do
-					// not log "out of DNS", do not hold-down, and do not retry.
+				if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
+					result = errors.Join(result, err)
+					continue groupLoop
+				}
+				r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
+			}
+			// Back first, so a name moving from one server to another keeps one.
+			// Also reconcile an ambiguous in-progress Hetzner withdrawal (E4) when
+			// its server is healthy again so it is never stranded as gone.
+			for _, h := range list {
+				healthy, known := standing(h)
+				withdrawing := h.row.State == store.CloudflareWithdrawing
+				if !known || !healthy || (h.row.State != store.CloudflareWithdrawn && !withdrawing) || h.moved != "" {
 					continue
 				}
-				scopeResults[sc] = errors.Join(scopeResults[sc], err)
-				break
+				if !withdrawing && r.holding(h.server, rt.Domain, family, now) {
+					continue
+				}
+				if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
+					result = errors.Join(result, err)
+					continue groupLoop
+				}
+				if !withdrawing {
+					lk := lookKey{h.server, rt.Domain, family}
+					holdsMu.Lock()
+					if !backDone[lk] {
+						r.back(h.server, rt.Domain, family, now)
+						backDone[lk] = true
+					}
+					holdsMu.Unlock()
+				}
+				h.row.State = store.CloudflarePublished
+				r.logger().InfoContext(ctx, "a server serves a fleet route's domain, so its record is in DNS", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
 			}
-			if h.server != "" {
-				lk := lookKey{h.server, rt.Domain, family}
-				if !outDone[lk] {
-					r.out(h.server, rt.Domain, family, now)
-					outDone[lk] = true
+			hetznerGroup := len(list) > 0 && isHetznerRow(list[0].row)
+			live := 0
+			for _, h := range list {
+				healthy, known := standing(h)
+				// Hetzner counts only rows known to be published so drift-marked
+				// gone/changed/unreadable rows never count as a live sibling (H4).
+				// Cloudflare keeps main's exact rule (D4).
+				survives := h.row.State != store.CloudflareWithdrawn
+				if hetznerGroup {
+					survives = h.row.State == store.CloudflarePublished
+				}
+				if survives && (healthy || !known) {
+					live++
 				}
 			}
-			r.logger().InfoContext(ctx, "a server doesn't serve a fleet route's domain, so its record is out of DNS until it does", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
+			for _, h := range list {
+				healthy, known := standing(h)
+				if !known || healthy || h.row.State == store.CloudflareWithdrawn {
+					continue
+				}
+				// On Hetzner, never retry a row whose live record was already marked
+				// changed by an operator or drift (C4). Cloudflare keeps main's rule (D4).
+				if hetznerGroup && h.row.State == store.CloudflareChanged {
+					continue
+				}
+				if live == 0 && !excluded[h.server] {
+					r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
+					continue
+				}
+				if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
+					if isLastLiveRecord(err) {
+						r.logger().WarnContext(ctx, "the provider holds only one live record of this type, so it stays in DNS", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
+						continue
+					}
+					if isOwnershipChanged(err) {
+						// C4: Dockwell let go of this externally edited record; do
+						// not log "out of DNS", do not hold-down, and do not retry.
+						continue
+					}
+					result = errors.Join(result, err)
+					break
+				}
+				if h.server != "" {
+					lk := lookKey{h.server, rt.Domain, family}
+					holdsMu.Lock()
+					if !outDone[lk] {
+						r.out(h.server, rt.Domain, family, now)
+						outDone[lk] = true
+					}
+					holdsMu.Unlock()
+				}
+				r.logger().InfoContext(ctx, "a server doesn't serve a fleet route's domain, so its record is out of DNS until it does", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
+			}
 		}
+		return result
+	}
+	// A slow provider gets its own budget. Other scopes can withdraw records
+	// while it waits, and the DNS lock stays held until every scope is done.
+	results := make([]error, len(scopes))
+	var wg sync.WaitGroup
+	for i, scope := range scopes {
+		wg.Go(func() {
+			scopeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			results[i] = keepScope(scopeCtx, scopeGroups[scope])
+		})
+	}
+	wg.Wait()
+	scopeResults := make(map[providerScope]error, len(scopes))
+	for i, scope := range scopes {
+		scopeResults[scope] = results[i]
 	}
 	return scopeResults
 }

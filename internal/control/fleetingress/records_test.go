@@ -973,3 +973,72 @@ func TestDualProviderRecordKeeperBackoffIsolatedPerProvider(t *testing.T) {
 		}
 	})
 }
+
+// blockedWithdrawal holds Cloudflare's call open until the test lets it finish.
+type blockedWithdrawal struct {
+	*fakeRecorder
+	blocked, release, peerDone chan struct{}
+}
+
+func (f *blockedWithdrawal) Withdraw(ctx context.Context, id string) error {
+	if strings.HasPrefix(id, "hz:") {
+		if err := f.fakeRecorder.Withdraw(ctx, id); err != nil {
+			return err
+		}
+		close(f.peerDone)
+		return nil
+	}
+	close(f.blocked)
+	select {
+	case <-f.release:
+		return errors.New("the DNS provider did not answer")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestDualProviderRecordKeeperWithdrawsWhilePeerIsBlocked(t *testing.T) {
+	t.Parallel()
+	s := newRecordStand(t, store.SQLite)
+	if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsOf(t.Context(), "rte_1")
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			row.ID = "hz:" + row.ID
+			row.Provider, row.ProviderKind, row.ZoneID = "hetzner", "hetzner", "hz-zone"
+			if err := tx.PutCloudflareRecord(t.Context(), row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.look(t, goodLooks)
+	f := &blockedWithdrawal{fakeRecorder: s.rec, blocked: make(chan struct{}), release: make(chan struct{}), peerDone: make(chan struct{})}
+	s.records.Recorder = f
+	s.set("srv_2", false)
+	s.look(t, badLooks-1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.records.Look(ctx) }()
+	defer func() {
+		close(f.release)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-f.blocked:
+	case <-ctx.Done():
+		t.Fatal("Cloudflare did not attempt the withdrawal")
+	}
+	select {
+	case <-f.peerDone:
+	case <-ctx.Done():
+		t.Fatal("Hetzner's withdrawal waited on Cloudflare's blocked call")
+	}
+}
