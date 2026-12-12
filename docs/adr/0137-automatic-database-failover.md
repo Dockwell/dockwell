@@ -253,6 +253,7 @@ Build in four reviewable slices, PostgreSQL first. Slice 1 is split into two sta
 5. **Slice 4: Chaos verification.**
    - The Chaos workflow runs real PostgreSQL, MySQL and Valkey databases on the disposable runner. It cuts links with nftables, kills lease managers and the coordinator in separate processes, and resumes interrupted revisions from their on-disk store. A client on the Docker bridge keeps writing to each known copy and records acknowledgments together with lease and coordinator state.
    - Pull requests exercise partitions, an interrupted promotion revision, rebuilding and re-arming, excess SQL lag, and a killed cache agent during promotion. The nightly workflow runs the full fault matrix on all three engines. The workflow keeps the timelines and saves bounded state with failures.
+   - Chaos found that rebuilding and re-arming failed at the seed step. The control plane removed the lease key from that request but left an arming flag that made the standby require it. The seed request now leaves arming to the lease operation after the replica is streaming.
 
 ## Alternatives considered
 

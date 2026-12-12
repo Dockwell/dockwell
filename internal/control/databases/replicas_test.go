@@ -224,6 +224,30 @@ func fixturePrimary() *spec.Service {
 	}}}
 }
 
+func TestRebuildSeedDoesNotRequireTheFailoverLeaseKey(t *testing.T) {
+	f := newReplicaFixture(t, store.SQLite)
+	p := fixtureReplica()
+	p.AutomaticFailover, p.Synchronous, p.FailoverGeneration = true, true, 3
+	p.FailoverLeaseKey = []byte(strings.Repeat("k", 32))
+	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+		seed := call.GetReplica()
+		if call.GetOperation() != agentv1.PostgresReplicaCall_OPERATION_SEED || len(seed.GetFailoverLeaseKey()) != 0 {
+			t.Fatal("unexpected seed operation or leaked lease key")
+		}
+		if seed.GetPassword() != p.GetPassword() {
+			t.Fatal("seed lost the replication password")
+		}
+		// ReplicaRuntime.seed validates the spec it receives before touching Docker.
+		return &agentv1.PostgresReplicaResult{}, (pgreplica.Type{}).Validate(seed)
+	}
+	if _, err := f.replicaCall(t.Context(), p.GetServer(), replicaEnv, agentv1.PostgresReplicaCall_OPERATION_SEED, p, ""); err != nil {
+		t.Fatalf("seeding a rebuilt replica before re-arming: %v", err)
+	}
+	if !p.GetAutomaticFailover() || !p.GetSynchronous() || p.GetFailoverGeneration() != 3 || len(p.GetFailoverLeaseKey()) != 32 {
+		t.Fatal("seed changed the reviewed failover configuration")
+	}
+}
+
 func (f *replicaFixture) operations(t *testing.T, want ...replicaOperation) {
 	t.Helper()
 	if !slices.Equal(f.calls, want) {

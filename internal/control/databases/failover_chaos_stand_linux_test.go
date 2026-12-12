@@ -27,6 +27,7 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/control/alerts"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
@@ -131,6 +132,8 @@ type chaosChange struct {
 
 type chaosAlert struct {
 	Title, Detail string
+	Variant       string
+	Subject       string
 	Severity      int32
 }
 
@@ -574,7 +577,7 @@ func (s *chaosStand) writeContinuously(ctx context.Context) {
 				}
 			})
 		}
-		changes, alerts := s.durableEvidence(ctx)
+		changes, openAlerts := s.durableEvidence(ctx)
 		data.Wait()
 		leases[chaosPrimary], leases[chaosReplica] = p, r
 		var succeeded []chaosWrite
@@ -593,9 +596,9 @@ func (s *chaosStand) writeContinuously(ctx context.Context) {
 			s.snapshot.Overlap = succeeded
 		}
 		s.snapshot.Decision, s.snapshot.Leases, s.snapshot.Probe = decision, leases, writes
-		s.snapshot.Changes, s.snapshot.Alerts = changes, alerts
+		s.snapshot.Changes, s.snapshot.Alerts = changes, openAlerts
 		s.mu.Unlock()
-		s.event("sample", map[string]any{"writes": writes, "decision": decision, "leases": leases, "changes": changes, "alerts": alerts})
+		s.event("sample", map[string]any{"writes": writes, "decision": decision, "leases": leases, "changes": changes, "alerts": openAlerts})
 		timer := time.NewTimer(500 * time.Millisecond)
 		select {
 		case <-ctx.Done():
@@ -642,7 +645,7 @@ func (s *chaosStand) readJSON(ctx context.Context, role, path string, out any) {
 
 func (s *chaosStand) durableEvidence(ctx context.Context) ([]chaosChange, []chaosAlert) {
 	var changes []chaosChange
-	var alerts []chaosAlert
+	var openAlerts []chaosAlert
 	_ = s.db.View(ctx, func(tx *store.Tx) error {
 		rows, err := tx.ListChanges(ctx, store.ChangePage{}, 15)
 		if err != nil {
@@ -657,12 +660,14 @@ func (s *chaosStand) durableEvidence(ctx context.Context) ([]chaosChange, []chao
 		for _, key := range []string{"failover-held:", "failover-completed:", "failover-sync-stalled:"} {
 			a, err := tx.OpenAlertFor(ctx, store.DatabaseFailoverAlertRule, key+chaosDatabase)
 			if err == nil {
-				alerts = append(alerts, chaosAlert{a.Title, a.Detail, a.Severity})
+				var facts alerts.Facts
+				_ = json.Unmarshal([]byte(a.Facts), &facts)
+				openAlerts = append(openAlerts, chaosAlert{a.Title, a.Detail, facts.Variant, a.SubjectID, a.Severity})
 			}
 		}
 		return nil
 	})
-	return changes, alerts
+	return changes, openAlerts
 }
 
 func (s *chaosStand) nft(script string) error {

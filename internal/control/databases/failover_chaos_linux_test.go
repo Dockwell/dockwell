@@ -136,7 +136,12 @@ func (s *chaosStand) partitions() {
 	s.keepPrimaryFor(49*time.Second, s.syncMode)
 	if s.syncMode {
 		s.wait("critical synchronous stall with Resume writes without standby", 70*time.Second, func() bool {
-			return s.hasCriticalAction("resume writes without standby")
+			return slices.ContainsFunc(s.observation().Alerts, func(a chaosAlert) bool {
+				// The alert panel uses the variant and subject to render its
+				// Resume writes without standby action.
+				return a.Variant == "failover_sync_stalled" && a.Subject == chaosDatabase &&
+					a.Severity == int32(spec.AlertRule_SEVERITY_CRITICAL)
+			})
 		})
 		if o := s.observation(); len(o.Probe) == 0 || o.Probe[0].OK {
 			s.t.Fatalf("synchronous writes acknowledged while the replica was isolated: %+v", o.Probe)
@@ -263,9 +268,10 @@ func (s *chaosStand) restartRevision() {
 	s.armGate(chaosControl, "revision")
 	s.isolatePrimary()
 	s.awaitGate(chaosControl, "revision", 110*time.Second)
-	s.wait("promotion recorded as applying for Engine.Resume", 3*time.Second, func() bool {
-		return s.changeState(store.ChangeApplying)
-	})
+	changes, _ := s.durableEvidence(s.t.Context())
+	if !chaosHasChangeState(changes, store.ChangeApplying) {
+		s.t.Fatalf("promotion must be recorded as applying for Engine.Resume: %+v", changes)
+	}
 	s.kill(chaosControl)
 	s.restart(chaosControl)
 	s.expectPromotion()
@@ -275,7 +281,7 @@ func (s *chaosStand) restartCommitted() {
 	s.stage("SIGKILL the control plane as soon as the promotion revision is applied")
 	s.isolatePrimary()
 	s.wait("the promotion record reaches applied", 110*time.Second, func() bool {
-		return s.changeState(store.ChangeApplied)
+		return s.promotionApplied()
 	})
 	s.kill(chaosControl)
 	s.restart(chaosControl)
@@ -286,8 +292,12 @@ func (s *chaosStand) isolatePrimary() {
 	s.links(false, true, false)
 }
 
-func (s *chaosStand) changeState(state string) bool {
-	return slices.ContainsFunc(s.observation().Changes, func(ch chaosChange) bool {
+func (s *chaosStand) promotionApplied() bool {
+	return chaosHasChangeState(s.observation().Changes, store.ChangeApplied)
+}
+
+func chaosHasChangeState(changes []chaosChange, state string) bool {
+	return slices.ContainsFunc(changes, func(ch chaosChange) bool {
 		return ch.State == state && ch.AutomaticFailover
 	})
 }
@@ -319,7 +329,7 @@ func (s *chaosStand) newPrimaryWritable() bool {
 func (s *chaosStand) expectPromotion() {
 	s.t.Helper()
 	s.wait("automatic promotion finishes with writes on the replica only", 115*time.Second, func() bool {
-		return s.changeState(store.ChangeApplied) && s.newPrimaryWritable()
+		return s.promotionApplied() && s.newPrimaryWritable()
 	})
 	s.verifyPromotion()
 }
@@ -345,10 +355,10 @@ func (s *chaosStand) verifyPromotion() {
 func (s *chaosStand) expectWayForward() {
 	s.t.Helper()
 	s.wait("an applied promotion or a critical alert with an explicit recovery action", 125*time.Second, func() bool {
-		return s.changeState(store.ChangeApplied) && s.newPrimaryWritable() ||
+		return s.promotionApplied() && s.newPrimaryWritable() ||
 			s.hasCriticalAction("promote replica", "rebuild", "open the change", "resume the change")
 	})
-	if s.changeState(store.ChangeApplied) && s.newPrimaryWritable() {
+	if s.promotionApplied() && s.newPrimaryWritable() {
 		s.verifyPromotion()
 	}
 }

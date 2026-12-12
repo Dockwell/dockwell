@@ -801,6 +801,11 @@ func (h *Handler) replicaCallWithACL(ctx context.Context, server, scope string, 
 		ask.SourcePassword = ""
 	}
 	ask.FailoverLeaseKey = nil
+	if op == agentv1.PostgresReplicaCall_OPERATION_SEED {
+		// A rebuild can re-arm after it starts streaming. The seed operation
+		// validates its own spec and never needs the key sent by ARM_LEASE.
+		ask.AutomaticFailover = false
+	}
 	call := &agentv1.PostgresReplicaCall{Scope: scope, Operation: op, Replica: ask, ReplicaAddress: address, CacheAcl: acl}
 	if op == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
 		call.ReportPrimaryFenced = true
