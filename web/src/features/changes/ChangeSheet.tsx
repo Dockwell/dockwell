@@ -94,6 +94,7 @@ import { useAuthError } from "../auth/messages";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { useSignedInUser } from "../auth/useAuthState";
 import { providerDisplayName } from "../dns/dns";
+import { readDnsMoveProblem, useDnsMoveRefusal } from "../dns/moveWords";
 import { FailedDeployLogs } from "../logs/DeployLogLinks";
 import { CopyButton } from "../servers/CopyButton";
 import { PrivateTag } from "../servers/ServerAddress";
@@ -1660,8 +1661,12 @@ function PlanBody({
   const dnsMoveDomain = dnsMoveMeta?.get("Dockwell-Domain") ?? "";
   const dnsMoveFleet = dnsMoveMeta?.get("Dockwell-Fleet") === "true";
   const dnsMoveSubreason = dnsMoveMeta?.get("Dockwell-Move-Subreason") ?? "";
+  const moveRefusal = useDnsMoveRefusal();
+  const refusedMove = reason === "dns_move_refused" ? dnsMoveMeta?.get("Dockwell-Dns-Move") : undefined;
   const dnsMoveMessage = (() => {
     if (!failure || !dnsMoveMeta) return undefined;
+    if (reason === "dns_move_refused")
+      return moveRefusal(refusedMove) ?? t`Check delegation in Traffic path before trying again.`;
     if (reason === "dns_move_destination_conflict") {
       const domain = dnsMoveDomain;
       const toProvider = dnsMoveMeta.get("Dockwell-To-Provider") ?? "";
@@ -1674,7 +1679,7 @@ function PlanBody({
           const parsed = JSON.parse(raw) as Array<{ type?: string; content?: string; proxied?: boolean }>;
           if (Array.isArray(parsed)) {
             summary = parsed
-              .map((r) => `${r.type ?? ""} ${r.content ?? ""}${r.proxied ? " (proxied)" : ""}`.trim())
+              .map((r) => `${r.type ?? ""} ${r.content ?? ""}${r.proxied ? ` (${t`proxied`})` : ""}`.trim())
               .filter(Boolean)
               .join(", ");
           }
@@ -1728,7 +1733,17 @@ function PlanBody({
     return t`This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation.`;
   })();
   const dnsMoveFix =
-    reason === "dns_provider_move_unsupported" ? (
+    reason === "dns_move_refused" && readDnsMoveProblem(refusedMove)?.domain ? (
+      <RouterButtonLink
+        to="/domains"
+        search={{ traffic: readDnsMoveProblem(refusedMove)?.domain }}
+        onClick={onLeave}
+        variant="secondary"
+        size="sm"
+      >
+        <Trans>Open Traffic path</Trans>
+      </RouterButtonLink>
+    ) : reason === "dns_provider_move_unsupported" ? (
       dnsMoveFleet && dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
         <RouterButtonLink
           to="/domains"
@@ -1938,9 +1953,11 @@ function PlanBody({
   return (
     <div className="plan-body">
       {failure ? (
-        <Callout tone="critical" title={t`That didn't apply`} actions={refusalFix?.action ?? buildFix}>
+        <Callout tone="critical" title={t`That didn't apply`} actions={refusalFix?.action ?? buildFix ?? dnsMoveFix}>
           {/* What the form that opened this says of it, as a stale plan, which only the form can put right. */}
-          {refusalFix?.message ?? opening.fix?.(reason) ?? <MachineWords>{refusal(failure, plan)}</MachineWords>}
+          {refusalFix?.message ?? opening.fix?.(reason) ?? dnsMoveMessage ?? (
+            <MachineWords>{refusal(failure, plan)}</MachineWords>
+          )}
         </Callout>
       ) : null}
       {/* A change to who reaches a server waits for you to say you still can: that comes first. */}
@@ -1997,8 +2014,12 @@ function PlanBody({
                 <IngressFailure key={change.id} change={change} step={failed} onRetry={onRetryIngress} />
               ) : (
                 <FailureNotice
-                  message={change.error || t`A step failed, so the change stopped there.`}
-                  detail={failed?.detail}
+                  message={
+                    failed?.reason === "dns_move_refused"
+                      ? (moveRefusal(failed.detail) ?? t`Check delegation in Traffic path before trying again.`)
+                      : change.error || t`A step failed, so the change stopped there.`
+                  }
+                  detail={failed?.reason === "dns_move_refused" ? undefined : failed?.detail}
                   fix={opening.fix?.(failed?.reason ?? "")}
                 />
               )}

@@ -36,6 +36,8 @@ CREATE TABLE dns_provider_moves (
   end_change_id TEXT NOT NULL DEFAULT '',
   started_at INTEGER NOT NULL DEFAULT 0,
   delegated_at INTEGER,
+  last_source_seen_at INTEGER,
+  delegation_observed_at INTEGER,
   source_returned_at INTEGER,
   checked_at INTEGER,
   updated_at INTEGER NOT NULL DEFAULT 0

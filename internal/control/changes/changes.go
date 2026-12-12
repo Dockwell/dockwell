@@ -2400,6 +2400,13 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
 		return refusal
 	}
+	if move, ok := errors.AsType[*revision.DNSMoveRefusal](err); ok {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, revision.ReasonDNSMoveRefused)
+		if data, err := json.Marshal(move.Problem); err == nil {
+			refusal.Meta().Set("Dockwell-Dns-Move", string(data))
+		}
+		return refusal
+	}
 	var providerMove *revision.LiveProviderMoveError
 	if errors.As(err, &providerMove) {
 		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "dns_provider_move_unsupported")

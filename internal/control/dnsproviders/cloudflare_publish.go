@@ -226,6 +226,16 @@ func (c *Cloudflare) RecordByID(ctx context.Context, zone Zone, id string) (Reco
 	return got, err
 }
 
+// SetRecordTTL updates the TTL while keeping a live record in place.
+func (c *Cloudflare) SetRecordTTL(ctx context.Context, zone Zone, id string, ttl int) (Record, error) {
+	if !recordID(id) {
+		return Record{}, ErrNotARecordID
+	}
+	var got Record
+	_, err := c.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(zone.ID)+"/dns_records/"+url.PathEscape(id), map[string]int{"ttl": ttl}, &got)
+	return got, err
+}
+
 // CreateRecord writes r in zone and returns it as Cloudflare holds it, with its ID.
 func (c *Cloudflare) CreateRecord(ctx context.Context, zone Zone, r Record) (Record, error) {
 	r.ID = ""

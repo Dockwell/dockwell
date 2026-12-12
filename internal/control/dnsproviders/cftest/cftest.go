@@ -450,6 +450,20 @@ func (a *API) records2(w http.ResponseWriter, r *http.Request, t Token, zone str
 		succeed(w, rec, nil)
 	case !slices.Contains(t.Writes, zone):
 		fail(w, http.StatusForbidden, 10000, "Authentication error")
+	case r.Method == http.MethodPatch && len(parts) == 1:
+		rec, ok := a.records[zone][parts[0]]
+		if !ok {
+			fail(w, http.StatusNotFound, 81044, "Record does not exist.")
+			return
+		}
+		var body struct{ TTL int }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.TTL <= 0 {
+			fail(w, http.StatusBadRequest, 9005, "TTL is invalid")
+			return
+		}
+		rec.TTL = body.TTL
+		a.records[zone][parts[0]] = rec
+		succeed(w, rec, nil)
 	case r.Method == http.MethodPost && len(parts) == 0:
 		var body Record
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Type == "" || body.Content == "" {

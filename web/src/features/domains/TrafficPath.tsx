@@ -40,6 +40,7 @@ import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { providerCardName, providerDisplayName } from "../dns/dns";
+import { useDnsMoveDetail } from "../dns/moveWords";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerState } from "../servers/serverState";
@@ -131,6 +132,7 @@ export interface DnsMoveActions {
   moveTargets: readonly DnsProviderInfo[];
   mayMoveDns: boolean;
   mayForceCheck?: boolean | undefined;
+  mayConnectTarget?: boolean | undefined;
   checkingMove: boolean;
   onStart: (providerName: string) => void;
   onPickTarget: () => void;
@@ -213,7 +215,7 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
           }
         }
         const summary = recs
-          .map((r) => `${r.type} ${r.content}${r.proxied ? " (proxied)" : ""}`.trim())
+          .map((r) => `${r.type} ${r.content}${r.proxied ? ` (${t`proxied`})` : ""}`.trim())
           .filter(Boolean)
           .join(", ");
         const message = summary
@@ -343,6 +345,7 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
     moveTargets,
     mayMoveDns,
     mayForceCheck: isInstallAdmin,
+    mayConnectTarget: isInstallAdmin && providersQuery.isSuccess && moveTargets.length === 0,
     checkingMove,
     onStart: startMove,
     onPickTarget: () => setPickingMove(true),
@@ -655,13 +658,16 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
         return { status: "deploying", label: t`Moving to ${toLabel} · waiting for answers` };
       case DnsMovePhase.DUAL_PUBLISHED:
         if (move.dnssecActive) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · turn off DNSSEC first` };
+          return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
         }
         if (move.detailCode === DnsMoveDetailCode.DNSSEC_UNCHECKED) {
           return { status: "degraded", label: t`Moving to ${toLabel} · can't check DNSSEC` };
         }
         if (isDelegationUnreadable(move.detailCode)) {
           return { status: "degraded", label: t`Moving to ${toLabel} · can't read delegation` };
+        }
+        if (move.detailCode === DnsMoveDetailCode.DELEGATION_RETURNING) {
+          return { status: "degraded", label: t`Delegation returning · caches expiring` };
         }
         if (move.delegationSplit) {
           return { status: "degraded", label: t`Moving to ${toLabel} · delegation updating` };
@@ -678,84 +684,6 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
           return { status: "degraded", label: t`Moving to ${toLabel} · destination unreadable` };
         }
         return { status: "deploying", label: t`Moving to ${toLabel} · syncing records` };
-    }
-  };
-}
-
-function useDnsMoveDetail(): (
-  domain: string,
-  move: TrafficDnsMove,
-  fromLabel: string,
-  toLabel: string,
-  fromZone: string,
-  toZone: string,
-) => string {
-  const { t } = useLingui();
-  return (domain, move, fromLabel, toLabel, fromZone, toZone) => {
-    const zone = toZone || fromZone || domain;
-    const ns = move.detailNameserver;
-    const type = move.detailRecordType;
-    const addr = move.detailAddress;
-    switch (move.detailCode) {
-      case DnsMoveDetailCode.WAITING_FOR_SERVING_SERVER:
-        return t`Waiting for an ingress server to serve ${domain}.`;
-      case DnsMoveDetailCode.DESTINATION_RECORD_MISSING:
-        return type && addr
-          ? t`Waiting for ${type} record ${addr} at ${toLabel}.`
-          : t`Waiting for records at ${toLabel}.`;
-      case DnsMoveDetailCode.DESTINATION_RECORD_HELD:
-        return type && addr
-          ? t`${type} record ${addr} at ${toLabel} is held until the server serves ${domain}.`
-          : t`A record at ${toLabel} is held until its server serves ${domain}.`;
-      case DnsMoveDetailCode.DESTINATION_UNREADABLE:
-        return t`${toLabel} can't be reached or its token was refused. Check ${toLabel} under Integrations, or cancel and release the new records once delegation stays on ${fromLabel}.`;
-      case DnsMoveDetailCode.NO_ASSIGNED_NAMESERVERS:
-        return t`${toLabel} returned no assigned nameservers for ${zone}.`;
-      case DnsMoveDetailCode.DELEGATION_NO_REPLY:
-        return t`The control server got no answer from public DNS resolvers on port 53, so Dockwell can't see where ${zone} is delegated. Allow outbound DNS from the control server.`;
-      case DnsMoveDetailCode.DELEGATION_SERVFAIL:
-        return t`Public DNS resolvers returned SERVFAIL for ${zone}, so Dockwell can't read its delegation. Check DNSSEC and nameserver settings at your registrar.`;
-      case DnsMoveDetailCode.DELEGATION_NXDOMAIN:
-        return t`Public DNS resolvers returned NXDOMAIN for ${zone}, so Dockwell can't read its delegation. Check the zone at your registrar.`;
-      case DnsMoveDetailCode.DELEGATION_NO_NS:
-        return t`Public DNS returned no NS records for ${zone}, so Dockwell can't confirm where it is delegated.`;
-      case DnsMoveDetailCode.DELEGATION_DISABLED:
-        return t`Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move.`;
-      case DnsMoveDetailCode.DELEGATION_SPLIT:
-        return t`Public resolvers disagree on ${zone}'s nameservers while delegation updates. Wait for delegation to settle.`;
-      case DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH:
-        return t`${zone}'s apex NS records changed, but the parent registry still delegates elsewhere. Update the nameservers at your registrar so both match.`;
-      case DnsMoveDetailCode.PARENT_DELEGATION_UNAVAILABLE:
-        return t`The control server couldn't read the parent registry referral for ${zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again.`;
-      case DnsMoveDetailCode.DELEGATION_MIXED:
-        return t`${zone} mixes nameservers from ${fromLabel} and ${toLabel}. Keep only one provider's nameservers at your registrar.`;
-      case DnsMoveDetailCode.DELEGATION_OTHER:
-        return t`Public DNS for ${zone} points to nameservers outside ${fromLabel} and ${toLabel}.`;
-      case DnsMoveDetailCode.DNSSEC_ACTIVE: {
-        const signedZone = fromZone || zone;
-        return t`${signedZone} is signed with DNSSEC at ${fromLabel}. Turn off DNSSEC and remove the DS record at your registrar before changing nameservers.`;
-      }
-      case DnsMoveDetailCode.DNSSEC_UNCHECKED:
-        return t`Dockwell couldn't check DS records for ${zone}. Leave the nameservers as they are and check again.`;
-      case DnsMoveDetailCode.AUTH_UNREACHABLE:
-        return t`${ns} didn't answer a direct lookup for ${domain} ${type}. Check again in a moment.`;
-      case DnsMoveDetailCode.AUTH_DNS_ERROR:
-        return t`${ns} answered with a DNS error for ${domain} ${type}. Check ${toLabel} and try again.`;
-      case DnsMoveDetailCode.AUTH_NOT_AUTHORITATIVE:
-        return t`${ns} didn't answer authoritatively for ${domain} ${type}. Wait for ${toLabel} to serve the zone.`;
-      case DnsMoveDetailCode.AUTH_NO_RECORDS:
-        return t`${ns} returned no ${type} records for ${domain} yet.`;
-      case DnsMoveDetailCode.AUTH_MISSING_ADDRESS:
-        return t`${ns} doesn't answer with ${type} ${addr} for ${domain} yet.`;
-      case DnsMoveDetailCode.PROXIED_RECORD_MISSING:
-        return type && addr
-          ? t`${toLabel} is missing the proxied ${type} record ${addr} for ${domain}.`
-          : t`${toLabel} is missing a proxied record for ${domain}.`;
-      case DnsMoveDetailCode.QUIET_WAIT:
-      case DnsMoveDetailCode.CANCEL_QUIET_WAIT:
-      case DnsMoveDetailCode.DELEGATION_AT_DESTINATION:
-      case DnsMoveDetailCode.UNSPECIFIED:
-        return "";
     }
   };
 }
@@ -906,6 +834,9 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         </div>
         {showNameservers ? (
           <div className="traffic-dns-ns">
+            <p className="traffic-meta">
+              <Trans>Set these nameservers at your registrar</Trans>
+            </p>
             <ul className="traffic-list traffic-ns-list" aria-label={t`Destination nameservers`}>
               {move.expectedNameservers.map((ns) => (
                 <li key={ns} className="traffic-mono">
@@ -926,6 +857,11 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         {detailText ? <p className="traffic-meta">{detailText}</p> : null}
         {cancelReason ? <p className="traffic-meta">{cancelReason}</p> : null}
         <div className="traffic-actions">
+          {(move.toUnreadable || move.fromUnreadable) && dnsMoveActions?.mayForceCheck ? (
+            <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
+              <Trans>Open DNS connections</Trans>
+            </RouterButtonLink>
+          ) : null}
           {dnsMoveActions?.onCheckMove && dnsMoveActions.mayForceCheck ? (
             <Button
               variant="secondary"
@@ -1049,6 +985,11 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             </Button>
           )}
         </div>
+      ) : null}
+      {dnsMoveActions?.mayConnectTarget ? (
+        <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
+          <Trans>Connect another DNS provider</Trans>
+        </RouterButtonLink>
       ) : null}
     </>
   );

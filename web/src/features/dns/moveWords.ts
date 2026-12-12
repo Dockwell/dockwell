@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { DnsMoveDetailCode, type TrafficDnsMove } from "@dockwell/api";
+import { useLingui } from "@lingui/react/macro";
+
+import { formatDateTime } from "../../lib/format";
+
+export function useDnsMoveDetail(): (
+  domain: string,
+  move: Pick<TrafficDnsMove, "detailCode" | "detailNameserver" | "detailRecordType" | "detailAddress">,
+  fromLabel: string,
+  toLabel: string,
+  fromZone: string,
+  toZone: string,
+) => string {
+  const { t } = useLingui();
+  return (domain, move, fromLabel, toLabel, fromZone, toZone) => {
+    const zone = toZone || fromZone || domain;
+    const ns = move.detailNameserver;
+    const type = move.detailRecordType;
+    const addr = move.detailAddress;
+    switch (move.detailCode) {
+      case DnsMoveDetailCode.WAITING_FOR_SERVING_SERVER:
+        return t`Waiting for an ingress server to serve ${domain}.`;
+      case DnsMoveDetailCode.DESTINATION_RECORD_MISSING:
+        return type && addr
+          ? t`Waiting for ${type} record ${addr} at ${toLabel}.`
+          : t`Waiting for records at ${toLabel}.`;
+      case DnsMoveDetailCode.DESTINATION_RECORD_HELD:
+        return type && addr
+          ? t`${type} record ${addr} at ${toLabel} is held until the server serves ${domain}.`
+          : t`A record at ${toLabel} is held until its server serves ${domain}.`;
+      case DnsMoveDetailCode.DESTINATION_UNREADABLE:
+        return t`Dockwell can't read ${toLabel}'s records. Check the connection and its token.`;
+      case DnsMoveDetailCode.SOURCE_UNREADABLE:
+        return t`Dockwell can't read ${fromLabel}'s records. Check the connection and its token.`;
+      case DnsMoveDetailCode.NO_ASSIGNED_NAMESERVERS:
+        return t`${toLabel} returned no assigned nameservers for ${zone}.`;
+      case DnsMoveDetailCode.DELEGATION_NO_REPLY:
+        return t`The control server got no answer from public DNS resolvers on port 53, so Dockwell can't see where ${zone} is delegated. Allow outbound DNS from the control server.`;
+      case DnsMoveDetailCode.DELEGATION_SERVFAIL:
+        return t`Public DNS resolvers returned SERVFAIL for ${zone}, so Dockwell can't read its delegation. Check DNSSEC and nameserver settings at your registrar.`;
+      case DnsMoveDetailCode.DELEGATION_NXDOMAIN:
+        return t`Public DNS resolvers returned NXDOMAIN for ${zone}, so Dockwell can't read its delegation. Check the zone at your registrar.`;
+      case DnsMoveDetailCode.DELEGATION_NO_NS:
+        return t`Public DNS returned no NS records for ${zone}, so Dockwell can't confirm where it is delegated.`;
+      case DnsMoveDetailCode.DELEGATION_DISABLED:
+        return t`Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move.`;
+      case DnsMoveDetailCode.DELEGATION_SPLIT:
+        return t`Public resolvers disagree on ${zone}'s nameservers while delegation updates. Wait for delegation to settle.`;
+      case DnsMoveDetailCode.DELEGATION_RETURNING:
+        return t`Your registrar points to ${fromLabel}. Wait for public resolvers to stop using ${toLabel}.`;
+      case DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH:
+        return t`The nameservers served for ${zone} differ from its delegation. Check the nameservers at your registrar.`;
+      case DnsMoveDetailCode.PARENT_DELEGATION_UNAVAILABLE:
+        return t`The control server couldn't read the parent registry referral for ${zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again.`;
+      case DnsMoveDetailCode.DELEGATION_MIXED:
+        return t`${zone} mixes nameservers from ${fromLabel} and ${toLabel}. Keep only one provider's nameservers at your registrar.`;
+      case DnsMoveDetailCode.DELEGATION_OTHER:
+        return t`Public DNS for ${zone} points to nameservers outside ${fromLabel} and ${toLabel}.`;
+      case DnsMoveDetailCode.DNSSEC_ACTIVE: {
+        const signedZone = fromZone || zone;
+        return t`Remove the DS record for ${signedZone} at your registrar before turning off DNSSEC at ${fromLabel} and changing nameservers.`;
+      }
+      case DnsMoveDetailCode.DNSSEC_UNCHECKED:
+        return t`Dockwell couldn't check DS records for ${zone}. Leave the nameservers as they are and check again.`;
+      case DnsMoveDetailCode.AUTH_UNREACHABLE:
+        return t`${ns} didn't answer a direct lookup for ${domain} ${type}. Check again in a moment.`;
+      case DnsMoveDetailCode.AUTH_DNS_ERROR:
+        return t`${ns} answered with a DNS error for ${domain} ${type}. Check ${toLabel} and try again.`;
+      case DnsMoveDetailCode.AUTH_NOT_AUTHORITATIVE:
+        return t`${ns} didn't answer authoritatively for ${domain} ${type}. Wait for ${toLabel} to serve the zone.`;
+      case DnsMoveDetailCode.AUTH_NO_RECORDS:
+        return t`${ns} returned no ${type} records for ${domain} yet.`;
+      case DnsMoveDetailCode.AUTH_MISSING_ADDRESS:
+        return t`${ns} doesn't answer with ${type} ${addr} for ${domain} yet.`;
+      case DnsMoveDetailCode.PROXIED_RECORD_MISSING:
+        return type && addr
+          ? t`${toLabel} is missing the proxied ${type} record ${addr} for ${domain}.`
+          : t`${toLabel} is missing a proxied record for ${domain}.`;
+      case DnsMoveDetailCode.MOVE_CHANGED:
+        return t`The DNS move for ${domain} changed. Open Traffic path to see its current state.`;
+      case DnsMoveDetailCode.QUIET_WAIT:
+      case DnsMoveDetailCode.CANCEL_QUIET_WAIT:
+      case DnsMoveDetailCode.DELEGATION_AT_DESTINATION:
+      case DnsMoveDetailCode.UNSPECIFIED:
+        return "";
+    }
+  };
+}
+
+export interface DnsMoveProblem {
+  code: DnsMoveDetailCode;
+  domain: string;
+  zone?: string;
+  from?: string;
+  to?: string;
+  nameserver?: string;
+  recordType?: string;
+  address?: string;
+  readyAt?: string;
+  cancel?: boolean;
+}
+
+export function readDnsMoveProblem(raw?: string | null): DnsMoveProblem | undefined {
+  if (!raw) return undefined;
+  try {
+    const problem = JSON.parse(raw) as DnsMoveProblem | null;
+    if (typeof problem?.domain === "string" && Number.isInteger(problem.code)) return problem;
+  } catch {
+    return undefined;
+  }
+}
+
+export function useDnsMoveRefusal() {
+  const { t, i18n } = useLingui();
+  const detail = useDnsMoveDetail();
+  return (raw?: string | null): string | undefined => {
+    const problem = readDnsMoveProblem(raw);
+    if (!problem) return undefined;
+    const { code, domain, zone = domain, from = "", to = "" } = problem;
+    if (problem.readyAt) {
+      const at = formatDateTime(new Date(problem.readyAt), i18n.locale);
+      return problem.cancel
+        ? t`Cancel is available after ${at}, once cached ${to} delegations expire.`
+        : t`Finish is available after ${at}, once cached ${from} delegations expire.`;
+    }
+    if (code === DnsMoveDetailCode.DELEGATION_AT_DESTINATION) {
+      return t`Public DNS for ${zone} points at ${to}. Keep the move open until you finish it or restore delegation to ${from}.`;
+    }
+    return (
+      detail(
+        domain,
+        {
+          detailCode: code,
+          detailNameserver: problem.nameserver ?? "",
+          detailRecordType: problem.recordType ?? "",
+          detailAddress: problem.address ?? "",
+        },
+        from,
+        to,
+        zone,
+        zone,
+      ) ||
+      (problem.cancel
+        ? t`Dockwell can't confirm that ${from} is serving ${zone}. Check delegation in Traffic path before cancelling.`
+        : t`Dockwell can't verify ${zone} at ${to} yet. Check the move in Traffic path before finishing.`)
+    );
+  };
+}

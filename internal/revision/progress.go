@@ -519,6 +519,11 @@ func (e *Engine) finished(changeID string, i int, said string, did resource.Acti
 func (e *Engine) failed(changeID string, i int, err error) (*Progress, *Update) {
 	plain, detail := resource.Explain(err)
 	reason, lost := resource.ReasonOf(err), errors.Is(err, resource.ErrLost)
+	if refused, ok := errors.AsType[*DNSMoveRefusal](err); ok {
+		if data, err := json.Marshal(refused.Problem); err == nil {
+			detail, reason = string(data), ReasonDNSMoveRefused
+		}
+	}
 	p, u := e.step(changeID, i, StepFailed, plain)
 	if p == nil {
 		return nil, nil

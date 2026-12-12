@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -107,7 +106,7 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		}
 		next.Publish.ReleasePrevious = false
 		next.Publish.ReleaseMove = false
-		if info, err := h.Cloudflare.CheckMoveStart(ctx, b.projectID, domain, curPub.GetProvider(), toProvider, toWay, pubRoute.placed); err == nil && info != nil {
+		if info, err := h.Cloudflare.CheckMoveStart(ctx, b.projectID, domain, curPub.GetProvider(), toProvider, toWay); err == nil && info != nil {
 			notes = append(notes, revision.Note{
 				Reason:  "dns_move_start",
 				Ref:     ref,
@@ -119,15 +118,7 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 					Reason:  "dns_move_dnssec",
 					Ref:     ref,
 					Names:   []string{domain, info.FromZone, fromLabel},
-					Message: fmt.Sprintf("%s is signed with DNSSEC at %s. Turn off DNSSEC and remove the DS record at your registrar before changing nameservers, or resolvers will reject the zone", info.FromZone, fromLabel),
-				})
-			}
-			if info.TakeOnCount > 0 {
-				notes = append(notes, revision.Note{
-					Reason:  "dns_move_take_on",
-					Ref:     ref,
-					Names:   []string{domain, toLabel, strconv.Itoa(info.TakeOnCount)},
-					Message: fmt.Sprintf("Takes on %d matching DNS record(s) already at %s without recreating them", info.TakeOnCount, toLabel),
+					Message: fmt.Sprintf("%s is signed with DNSSEC at %s. Remove the DS record at your registrar before turning off DNSSEC and changing nameservers", info.FromZone, fromLabel),
 				})
 			}
 		}
@@ -138,7 +129,10 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL:
 		mv := curPub.GetMove()
 		if mv == nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s has no active DNS provider move to cancel", domain))
+			return nil, h.Changes.Error(ctx, &revision.DNSMoveRefusal{
+				Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED, Domain: domain, Cancel: true},
+				Message: domain + " has no active DNS provider move to cancel",
+			})
 		}
 		fromLabel, toLabel := h.moveProviderLabels(ctx, curPub.GetProvider(), mv.GetProvider())
 		next.Publish.Move = nil
@@ -169,7 +163,10 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH:
 		mv := curPub.GetMove()
 		if mv == nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s has no active DNS provider move to finish", domain))
+			return nil, h.Changes.Error(ctx, &revision.DNSMoveRefusal{
+				Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED, Domain: domain},
+				Message: domain + " has no active DNS provider move to finish",
+			})
 		}
 		fromProvider := curPub.GetProvider()
 		toProvider := mv.GetProvider()
