@@ -121,6 +121,12 @@ type CapabilityChecker interface {
 	CheckCapabilitiesForZones(ctx context.Context, found []Zone, dnsWrites bool) Capabilities
 }
 
+// DNSSECReader optionally inspects whether a provider currently has DNSSEC
+// signing enabled for a zone (ADR 0138).
+type DNSSECReader interface {
+	DNSSECEnabled(ctx context.Context, zone Zone) (bool, error)
+}
+
 // Providers reads the DNS providers an admin connected, and reaches their APIs.
 type Providers struct {
 	db     *store.DB

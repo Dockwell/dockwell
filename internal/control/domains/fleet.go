@@ -731,6 +731,9 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	if err := checkDomainRole(ctx, b, store.RoleViewer); err != nil {
 		return nil, err
 	}
+	if req.Msg.GetCheckDnsMove() && !callerIsInstallAdmin(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only an install admin can force a DNS move check"))
+	}
 	domain := strings.ToLower(strings.TrimSpace(req.Msg.GetDomain()))
 	if !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is served from one server, so it has no traffic path across servers", domain))

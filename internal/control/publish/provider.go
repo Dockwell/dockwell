@@ -182,6 +182,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 						FromKind:     pz.kind,
 						ToProvider:   name,
 						ToKind:       pp.After.GetProvider(),
+						SubReason:    "same_connection_different_zone",
 						Message: fmt.Sprintf(
 							"the updated token for %s resolves %s to a different zone (%s instead of %s) while it still holds DNS records. Keep the same zone or connect a new DNS provider instead",
 							name, pz.zone, t.zone.ID, pz.zoneID,

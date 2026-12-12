@@ -263,9 +263,11 @@ func (p *Publisher) resolveTieByDelegation(ctx context.Context, zone string, bes
 		if err != nil {
 			return providerMatch{}, false
 		}
-		// Cache only conclusive agreed results for 15 s; never cache transient
-		// unavailable or in-flight split states.
-		if delRes.State == dnsproviders.DelegationAgreed {
+		// Cache interactive delegation reads (including unavailable and split
+		// results) for 15 s so filtered networks don't stall every interactive
+		// CheckDomain or ListDnsProviders call (D20). Live moves never read
+		// this cache.
+		if !fresh || delRes.State == dnsproviders.DelegationAgreed {
 			p.cache.mu.Lock()
 			if p.cache.data == nil {
 				p.cache.data = map[string]cached{}
@@ -274,7 +276,7 @@ func (p *Publisher) resolveTieByDelegation(ctx context.Context, zone string, bes
 			p.cache.mu.Unlock()
 		}
 	}
-	if delRes.State != dnsproviders.DelegationAgreed {
+	if delRes.State != dnsproviders.DelegationAgreed || delRes.ParentState != dnsproviders.DelegationAgreed {
 		return providerMatch{}, false
 	}
 	candidates := make([]dnsproviders.ProviderZoneCandidate, 0, len(best))

@@ -45,19 +45,21 @@ func TestNameserversMatchAndProviderSelection(t *testing.T) {
 		{Provider: "cf", Kind: "cloudflare", Zone: "example.com", ZoneID: "z-cf", Nameservers: NormalizeNameservers(cfNS)},
 		{Provider: "hz", Kind: "hetzner", Zone: "example.com", ZoneID: "z-hz", Nameservers: NormalizeNameservers(hzNS)},
 	}
+	agreed := func(ns []string) DelegationResult {
+		return DelegationResult{
+			Zone: "example.com", State: DelegationAgreed, Nameservers: ns,
+			ParentState: DelegationAgreed, ParentNameservers: ns,
+		}
+	}
 
 	// Cloudflare delegation picks cf uniquely.
-	got, ok := MatchDelegatedProvider(DelegationResult{
-		Zone: "example.com", State: DelegationAgreed, Nameservers: NormalizeNameservers(cfNS),
-	}, candidates)
+	got, ok := MatchDelegatedProvider(agreed(NormalizeNameservers(cfNS)), candidates)
 	if !ok || got.Provider != "cf" {
 		t.Fatalf("MatchDelegatedProvider(cf) = (%+v, %v), want cf", got, ok)
 	}
 
 	// Hetzner delegation picks hz uniquely.
-	got, ok = MatchDelegatedProvider(DelegationResult{
-		Zone: "example.com", State: DelegationAgreed, Nameservers: NormalizeNameservers(hzNS),
-	}, candidates)
+	got, ok = MatchDelegatedProvider(agreed(NormalizeNameservers(hzNS)), candidates)
 	if !ok || got.Provider != "hz" {
 		t.Fatalf("MatchDelegatedProvider(hz) = (%+v, %v), want hz", got, ok)
 	}
@@ -69,11 +71,14 @@ func TestNameserversMatchAndProviderSelection(t *testing.T) {
 	if _, ok := MatchDelegatedProvider(DelegationResult{Zone: "example.com", State: DelegationUnavailable}, candidates); ok {
 		t.Fatal("unavailable delegation must not pick a provider")
 	}
+	mismatch := agreed(NormalizeNameservers(cfNS))
+	mismatch.ParentNameservers = hzNS
+	if _, ok := MatchDelegatedProvider(mismatch, candidates); ok {
+		t.Fatal("parent and child point to different providers")
+	}
 
 	// Third-party delegation matches zero candidates ("can't tell").
-	if _, ok := MatchDelegatedProvider(DelegationResult{
-		Zone: "example.com", State: DelegationAgreed, Nameservers: []string{"ns1.other.example", "ns2.other.example"},
-	}, candidates); ok {
+	if _, ok := MatchDelegatedProvider(agreed([]string{"ns1.other.example", "ns2.other.example"}), candidates); ok {
 		t.Fatal("unrelated delegation must not pick a provider")
 	}
 
@@ -82,9 +87,7 @@ func TestNameserversMatchAndProviderSelection(t *testing.T) {
 		{Provider: "hz-a", Kind: "hetzner", Zone: "example.com", ZoneID: "1001", Nameservers: NormalizeNameservers(hzNS)},
 		{Provider: "hz-b", Kind: "hetzner", Zone: "example.com", ZoneID: "2002", Nameservers: NormalizeNameservers(hzNS)},
 	}
-	if _, ok := MatchDelegatedProvider(DelegationResult{
-		Zone: "example.com", State: DelegationAgreed, Nameservers: NormalizeNameservers(hzNS),
-	}, twoHetzner); ok {
+	if _, ok := MatchDelegatedProvider(agreed(NormalizeNameservers(hzNS)), twoHetzner); ok {
 		t.Fatal("two Hetzner projects sharing fixed NS must remain ambiguous")
 	}
 
@@ -93,9 +96,7 @@ func TestNameserversMatchAndProviderSelection(t *testing.T) {
 		{Provider: "cf-a", Kind: "cloudflare", Zone: "example.com", ZoneID: "z-a", Nameservers: []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}},
 		{Provider: "cf-b", Kind: "cloudflare", Zone: "example.com", ZoneID: "z-b", Nameservers: []string{"carl.ns.cloudflare.com", "dana.ns.cloudflare.com"}},
 	}
-	got, ok = MatchDelegatedProvider(DelegationResult{
-		Zone: "example.com", State: DelegationAgreed, Nameservers: []string{"carl.ns.cloudflare.com", "dana.ns.cloudflare.com"},
-	}, twoCF)
+	got, ok = MatchDelegatedProvider(agreed([]string{"carl.ns.cloudflare.com", "dana.ns.cloudflare.com"}), twoCF)
 	if !ok || got.Provider != "cf-b" {
 		t.Fatalf("MatchDelegatedProvider(two CF accounts) = (%+v, %v), want cf-b", got, ok)
 	}
@@ -103,15 +104,27 @@ func TestNameserversMatchAndProviderSelection(t *testing.T) {
 
 func startLoopbackDNS(t *testing.T, handler func(q dnsmessage.Message, tcp bool) dnsmessage.Message) string {
 	t.Helper()
-	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var (
+		udpConn net.PacketConn
+		tcpLn   net.Listener
+		addr    string
+		err     error
+	)
+	for range 32 {
+		udpConn, err = net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr = udpConn.LocalAddr().String()
+		tcpLn, err = net.Listen("tcp", addr)
+		if err == nil {
+			break
+		}
+		_ = udpConn.Close()
+		udpConn = nil
 	}
-	addr := udpConn.LocalAddr().String()
-	tcpLn, err := net.Listen("tcp", addr)
 	if err != nil {
-		udpConn.Close()
-		t.Fatal(err)
+		t.Fatalf("bind loopback UDP+TCP pair: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = udpConn.Close()
@@ -174,8 +187,8 @@ func startLoopbackDNS(t *testing.T, handler func(q dnsmessage.Message, tcp bool)
 	return addr
 }
 
-func nsReply(zone string, hosts ...string) dnsmessage.Message {
-	z := dnsmessage.MustNewName(strings.TrimRight(zone, ".") + ".")
+func nsReply(hosts ...string) dnsmessage.Message {
+	z := dnsmessage.MustNewName("example.com.")
 	var answers []dnsmessage.Resource
 	for _, h := range hosts {
 		answers = append(answers, dnsmessage.Resource{
@@ -204,10 +217,10 @@ func TestPublicDelegationReaderWireProtocolAndGuard(t *testing.T) {
 		if !tcp {
 			return dnsmessage.Message{Header: dnsmessage.Header{Truncated: true, RCode: dnsmessage.RCodeSuccess}}
 		}
-		return nsReply("example.com", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com", "helium.ns.hetzner.de")
+		return nsReply("hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com", "helium.ns.hetzner.de")
 	})
 	r2 := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
-		return nsReply("example.com", "helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com")
+		return nsReply("helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com")
 	})
 	r3 := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
 		return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeServerFailure}}
@@ -227,7 +240,7 @@ func TestPublicDelegationReaderWireProtocolAndGuard(t *testing.T) {
 
 	// Split disagreement when third resolver answers Cloudflare NS.
 	rSplit := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
-		return nsReply("example.com", "ada.ns.cloudflare.com", "bob.ns.cloudflare.com")
+		return nsReply("ada.ns.cloudflare.com", "bob.ns.cloudflare.com")
 	})
 	splitReader := &PublicDelegationReader{
 		Resolvers:      []string{r1, r2, rSplit},
@@ -334,5 +347,160 @@ func TestHTTPAndOffDelegationReaders(t *testing.T) {
 	ans, err := hr.AuthoritativeLookup(t.Context(), "hydrogen.ns.hetzner.com", "app.example.com", "A")
 	if err != nil || !ans.Authoritative || !slices.Equal(ans.Addresses, []string{"203.0.113.10"}) {
 		t.Fatalf("HTTPDelegationReader.AuthoritativeLookup = (%+v, %v)", ans, err)
+	}
+}
+
+func TestPublicDelegationParentReferralTTLsDSAndReasons(t *testing.T) {
+	t.Parallel()
+
+	// Parent referral returns Hetzner NS with TTL 172800 in Authorities (RD=0).
+	parentAddr := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		if q.RecursionDesired {
+			t.Errorf("parent referral query sent RD=1, want RD=0")
+		}
+		q0 := q.Questions[0]
+		if q0.Type == dnsTypeDS {
+			return dnsmessage.Message{
+				Header: dnsmessage.Header{Authoritative: true},
+				Answers: []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsTypeDS, Class: dnsmessage.ClassINET, TTL: 3600},
+					Body:   &dnsmessage.UnknownResource{Type: dnsTypeDS, Data: []byte{0x12, 0x34, 0x0d, 0x02, 0xaa, 0xbb}},
+				}},
+			}
+		}
+		var auth []dnsmessage.Resource
+		for _, ns := range []string{"helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"} {
+			auth = append(auth, dnsmessage.Resource{
+				Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsmessage.TypeNS, Class: dnsmessage.ClassINET, TTL: 172800},
+				Body:   &dnsmessage.NSResource{NS: dnsmessage.MustNewName(ns + ".")},
+			})
+		}
+		return dnsmessage.Message{
+			Header:      dnsmessage.Header{RCode: dnsmessage.RCodeSuccess},
+			Authorities: auth,
+		}
+	})
+
+	// Recursive resolvers agree on Cloudflare NS. Their DS answers can lag the parent.
+	makeRec := func(withDS bool) string {
+		return startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+			q0 := q.Questions[0]
+			switch q0.Type {
+			case dnsmessage.TypeNS:
+				return nsReply("ada.ns.cloudflare.com", "bob.ns.cloudflare.com")
+			case dnsTypeDS:
+				if !withDS {
+					return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess}}
+				}
+				return dnsmessage.Message{
+					Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess},
+					Answers: []dnsmessage.Resource{{
+						Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsTypeDS, Class: dnsmessage.ClassINET, TTL: 3600},
+						Body:   &dnsmessage.UnknownResource{Type: dnsTypeDS, Data: []byte{0x12, 0x34, 0x0d, 0x02, 0xaa, 0xbb}},
+					}},
+				}
+			default:
+				return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess}}
+			}
+		})
+	}
+	r1 := makeRec(false)
+	r2 := makeRec(false)
+	reader := &PublicDelegationReader{
+		Resolvers:      []string{r1, r2},
+		QueryTimeout:   time.Second,
+		OverallTimeout: 2 * time.Second,
+		ParentServers: func(_ context.Context, _ string) ([]string, error) {
+			return []string{parentAddr}, nil
+		},
+	}
+	got, err := reader.Delegation(t.Context(), "example.com")
+	if err != nil {
+		t.Fatalf("Delegation: %v", err)
+	}
+	if got.State != DelegationAgreed || !slices.Equal(got.Nameservers, []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}) {
+		t.Fatalf("child NS = %+v", got)
+	}
+	if got.ParentState != DelegationAgreed || !slices.Equal(got.ParentNameservers, HetznerDefaultNameservers) || got.ParentTTL != 172800 {
+		t.Fatalf("parent referral = %+v, want Hetzner NS with TTL 172800", got)
+	}
+	if !got.DSPresent || got.DSUnchecked {
+		t.Fatalf("expected a confirmed DS at the parent: %+v", got)
+	}
+	childAddr := startLoopbackDNS(t, func(_ dnsmessage.Message, _ bool) dnsmessage.Message {
+		msg := nsReply("helium.ns.hetzner.de", "hydrogen.ns.hetzner.com")
+		msg.Authoritative = true
+		return msg
+	})
+	reader.ParentServers = func(context.Context, string) ([]string, error) { return []string{childAddr}, nil }
+	got, err = reader.Delegation(t.Context(), "example.com")
+	if err != nil || got.ParentState != DelegationUnavailable || !got.DSUnchecked {
+		t.Fatalf("child apex reply counted as a parent referral: %+v, %v", got, err)
+	}
+
+	// ZoneNSAndSOATTL reads direct apex NS and SOA TTLs (RD=0) and takes the max.
+	zoneNSAddr := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		if q.RecursionDesired {
+			t.Errorf("ZoneNSAndSOATTL sent RD=1, want RD=0")
+		}
+		q0 := q.Questions[0]
+		switch q0.Type {
+		case dnsmessage.TypeNS:
+			return dnsmessage.Message{
+				Header: dnsmessage.Header{Authoritative: true, RCode: dnsmessage.RCodeSuccess},
+				Answers: []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsmessage.TypeNS, Class: dnsmessage.ClassINET, TTL: 86400},
+					Body:   &dnsmessage.NSResource{NS: dnsmessage.MustNewName("ada.ns.cloudflare.com.")},
+				}},
+			}
+		case dnsmessage.TypeSOA:
+			return dnsmessage.Message{
+				Header: dnsmessage.Header{Authoritative: true, RCode: dnsmessage.RCodeSuccess},
+				Answers: []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 3600},
+					Body: &dnsmessage.SOAResource{
+						NS:     dnsmessage.MustNewName("ada.ns.cloudflare.com."),
+						MBox:   dnsmessage.MustNewName("dns.cloudflare.com."),
+						MinTTL: 1800,
+					},
+				}},
+			}
+		default:
+			return dnsmessage.Message{Header: dnsmessage.Header{Authoritative: true, RCode: dnsmessage.RCodeSuccess}}
+		}
+	})
+	ttlReader := &PublicDelegationReader{
+		QueryTimeout:   time.Second,
+		OverallTimeout: 2 * time.Second,
+		ResolveNS:      func(_ context.Context, _ string) ([]string, error) { return []string{zoneNSAddr}, nil },
+	}
+	ttl, err := ttlReader.ZoneNSAndSOATTL(t.Context(), []string{"ada.ns.cloudflare.com"}, "example.com")
+	if err != nil || ttl != 86400 {
+		t.Fatalf("ZoneNSAndSOATTL = (%d, %v), want 86400", ttl, err)
+	}
+
+	// Unavailable reason classification: SERVFAIL, NXDOMAIN, NO_NS.
+	for _, tc := range []struct {
+		name   string
+		rcode  dnsmessage.RCode
+		reason string
+	}{
+		{"servfail", dnsmessage.RCodeServerFailure, DelegationReasonServFail},
+		{"nxdomain", dnsmessage.RCodeNameError, DelegationReasonNXDomain},
+		{"no_ns", dnsmessage.RCodeSuccess, DelegationReasonNoNS},
+	} {
+		srv := startLoopbackDNS(t, func(_ dnsmessage.Message, _ bool) dnsmessage.Message {
+			return dnsmessage.Message{Header: dnsmessage.Header{RCode: tc.rcode}}
+		})
+		r := &PublicDelegationReader{
+			Resolvers:      []string{srv, srv},
+			QueryTimeout:   time.Second,
+			OverallTimeout: 2 * time.Second,
+			ParentServers:  func(_ context.Context, _ string) ([]string, error) { return nil, nil },
+		}
+		res, err := r.Delegation(t.Context(), "example.com")
+		if err != nil || res.State != DelegationUnavailable || res.Reason != tc.reason {
+			t.Errorf("%s: Delegation = (%+v, %v), want unavailable/%s", tc.name, res, err, tc.reason)
+		}
 	}
 }

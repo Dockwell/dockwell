@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -98,23 +99,40 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		if toWay != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && toWay != resourcev1.RouteWay_ROUTE_WAY_PROXY {
 			return nil, authapi.Invalid(errors.New("a DNS provider move publishes the destination with the server's own HTTPS or Cloudflare's proxy"))
 		}
+		fromLabel, toLabel := h.moveProviderLabels(ctx, curPub.GetProvider(), toProvider)
 		next.Publish.Move = &resourcev1.RouteDnsMove{
 			Provider:  toProvider,
 			Way:       toWay,
 			TakesOver: m.GetTakesOver(),
 		}
 		next.Publish.ReleasePrevious = false
-		if info, err := h.Cloudflare.CheckMoveStart(ctx, b.projectID, domain, curPub.GetProvider(), toProvider, toWay); err == nil && info != nil {
-			nsList := strings.Join(info.ExpectedNameservers, ", ")
+		next.Publish.ReleaseMove = false
+		if info, err := h.Cloudflare.CheckMoveStart(ctx, b.projectID, domain, curPub.GetProvider(), toProvider, toWay, pubRoute.placed); err == nil && info != nil {
 			notes = append(notes, revision.Note{
 				Reason:  "dns_move_start",
 				Ref:     ref,
-				Names:   append([]string{domain, curPub.GetProvider(), toProvider, info.ToZone}, info.ExpectedNameservers...),
-				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live. After this applies, update %s's nameservers at your registrar to %s and finish the move once verified", domain, toProvider, curPub.GetProvider(), info.ToZone, nsList),
+				Names:   append([]string{domain, fromLabel, toLabel, info.ToZone}, info.ExpectedNameservers...),
+				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live. Once every destination record is live, Traffic path will show %s's nameservers for %s to enter at your registrar", domain, toLabel, fromLabel, toLabel, info.ToZone),
 			})
+			if info.DNSSECActive {
+				notes = append(notes, revision.Note{
+					Reason:  "dns_move_dnssec",
+					Ref:     ref,
+					Names:   []string{domain, info.FromZone, fromLabel},
+					Message: fmt.Sprintf("%s is signed with DNSSEC at %s. Turn off DNSSEC and remove the DS record at your registrar before changing nameservers, or resolvers will reject the zone", info.FromZone, fromLabel),
+				})
+			}
+			if info.TakeOnCount > 0 {
+				notes = append(notes, revision.Note{
+					Reason:  "dns_move_take_on",
+					Ref:     ref,
+					Names:   []string{domain, toLabel, strconv.Itoa(info.TakeOnCount)},
+					Message: fmt.Sprintf("Takes on %d matching DNS record(s) already at %s without recreating them", info.TakeOnCount, toLabel),
+				})
+			}
 		}
 		if summary == "" {
-			summary = fmt.Sprintf("Start moving %s DNS from %s to %s", domain, curPub.GetProvider(), toProvider)
+			summary = fmt.Sprintf("Start moving %s DNS from %s to %s", domain, fromLabel, toLabel)
 		}
 
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL:
@@ -122,16 +140,30 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		if mv == nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s has no active DNS provider move to cancel", domain))
 		}
+		fromLabel, toLabel := h.moveProviderLabels(ctx, curPub.GetProvider(), mv.GetProvider())
 		next.Publish.Move = nil
 		next.Publish.ReleasePrevious = false
-		notes = append(notes, revision.Note{
-			Reason:  "dns_move_cancel",
-			Ref:     ref,
-			Names:   []string{domain, curPub.GetProvider(), mv.GetProvider()},
-			Message: fmt.Sprintf("Removes Dockwell's records for %s at %s and keeps %s serving", domain, mv.GetProvider(), curPub.GetProvider()),
-		})
-		if summary == "" {
-			summary = fmt.Sprintf("Cancel moving %s DNS to %s", domain, mv.GetProvider())
+		next.Publish.ReleaseMove = m.GetReleaseWithoutDelete()
+		if m.GetReleaseWithoutDelete() {
+			notes = append(notes, revision.Note{
+				Reason:  "dns_move_cancel_release",
+				Ref:     ref,
+				Names:   []string{domain, fromLabel, toLabel},
+				Message: fmt.Sprintf("Keeps %s serving through %s and lets go of the new records at %s without contacting %s", domain, fromLabel, toLabel, toLabel),
+			})
+			if summary == "" {
+				summary = fmt.Sprintf("Cancel moving %s DNS to %s and release new records", domain, toLabel)
+			}
+		} else {
+			notes = append(notes, revision.Note{
+				Reason:  "dns_move_cancel",
+				Ref:     ref,
+				Names:   []string{domain, fromLabel, toLabel},
+				Message: fmt.Sprintf("Removes Dockwell's records for %s at %s and keeps %s serving", domain, toLabel, fromLabel),
+			})
+			if summary == "" {
+				summary = fmt.Sprintf("Cancel moving %s DNS to %s", domain, toLabel)
+			}
 		}
 
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH:
@@ -141,6 +173,7 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		}
 		fromProvider := curPub.GetProvider()
 		toProvider := mv.GetProvider()
+		fromLabel, toLabel := h.moveProviderLabels(ctx, fromProvider, toProvider)
 		next.Publish = &resourcev1.RoutePublish{
 			Provider:        toProvider,
 			Way:             mv.GetWay(),
@@ -151,21 +184,21 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			notes = append(notes, revision.Note{
 				Reason:  "dns_move_finish_release",
 				Ref:     ref,
-				Names:   []string{domain, fromProvider, toProvider},
-				Message: fmt.Sprintf("Switches %s to %s and releases Dockwell's receipts at %s without contacting %s", domain, toProvider, fromProvider, fromProvider),
+				Names:   []string{domain, fromLabel, toLabel},
+				Message: fmt.Sprintf("Switches %s to %s and lets go of the old records at %s without contacting %s", domain, toLabel, fromLabel, fromLabel),
 			})
 			if summary == "" {
-				summary = fmt.Sprintf("Finish moving %s DNS to %s and release old records", domain, toProvider)
+				summary = fmt.Sprintf("Finish moving %s DNS to %s and release old records", domain, toLabel)
 			}
 		} else {
 			notes = append(notes, revision.Note{
 				Reason:  "dns_move_finish",
 				Ref:     ref,
-				Names:   []string{domain, fromProvider, toProvider},
-				Message: fmt.Sprintf("Switches %s to %s and removes Dockwell's old records at %s", domain, toProvider, fromProvider),
+				Names:   []string{domain, fromLabel, toLabel},
+				Message: fmt.Sprintf("Switches %s to %s and removes Dockwell's old records at %s", domain, toLabel, fromLabel),
 			})
 			if summary == "" {
-				summary = fmt.Sprintf("Finish moving %s DNS to %s", domain, toProvider)
+				summary = fmt.Sprintf("Finish moving %s DNS to %s", domain, toLabel)
 			}
 		}
 
@@ -183,6 +216,25 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.PlanDnsProviderMoveResponse{Change: c}), nil
+}
+
+func moveProviderLabel(kind, name string, disambiguate bool) string {
+	display := dnsprovider.DisplayName(kind)
+	if display == "" {
+		return name
+	}
+	if disambiguate && name != "" {
+		return fmt.Sprintf("%s (%s)", display, name)
+	}
+	return display
+}
+
+func (h *Handler) moveProviderLabels(ctx context.Context, fromProv, toProv string) (fromLabel, toLabel string) {
+	kinds := h.providerKinds(ctx)
+	fromKind := kinds[fromProv]
+	toKind := kinds[toProv]
+	sameKind := fromKind != "" && fromKind == toKind && fromProv != toProv
+	return moveProviderLabel(fromKind, fromProv, sameKind), moveProviderLabel(toKind, toProv, sameKind)
 }
 
 func dnsMovePhaseProto(phase string) dockwellv1.DnsMovePhase {
@@ -226,6 +278,14 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		CanCancel:           v.CanCancel,
 		CanFinish:           v.CanFinish,
 		FromUnreadable:      v.FromUnreadable,
+		ToUnreadable:        v.ToUnreadable,
+		DnssecActive:        v.DNSSECActive,
+		DetailCode:          v.DetailCode,
+		DetailNameserver:    m.DetailNameserver,
+		DetailRecordType:    m.DetailRecordType,
+		DetailAddress:       m.DetailAddress,
+		DetailProvider:      m.DetailProvider,
+		CancelBlockedCode:   v.CancelBlockedCode,
 	}
 	if !m.StartedAt.IsZero() {
 		out.StartedAt = timestamppb.New(m.StartedAt)
@@ -235,6 +295,12 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 	}
 	if m.CheckedAt != nil {
 		out.CheckedAt = timestamppb.New(*m.CheckedAt)
+	}
+	if v.FinishReadyAt != nil {
+		out.FinishReadyAt = timestamppb.New(*v.FinishReadyAt)
+	}
+	if v.CancelReadyAt != nil {
+		out.CancelReadyAt = timestamppb.New(*v.CancelReadyAt)
 	}
 	return out
 }

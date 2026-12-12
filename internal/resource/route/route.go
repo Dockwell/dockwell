@@ -709,7 +709,7 @@ func checkPublish(r *resourcev1.Route) error {
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
 		// Nothing written at Cloudflare: nothing more to say.
-		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() {
+		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() {
 			return errors.New("a route published with something else in front writes nothing at a DNS provider, so it names no tunnel, move or takeover. Leave them out")
 		}
 		return nil
@@ -769,18 +769,25 @@ func checkPublish(r *resourcev1.Route) error {
 			return errors.New("releasing old DNS records without deleting them only applies when finishing a fleet domain's DNS provider move")
 		}
 	}
+	if p.GetReleaseMove() {
+		if r.GetFleet() == nil || p.GetMove() != nil {
+			return errors.New("releasing destination DNS records without deleting them only applies when cancelling a fleet domain's DNS provider move")
+		}
+	}
 	return nil
 }
 
-// StripTransient removes transient per-change flags (such as release_previous)
-// before storing a route revision so later edits never repeat them (ADR 0138).
+// StripTransient removes transient per-change flags (release_previous,
+// release_move) before storing a route revision so later edits never repeat
+// them (ADR 0138).
 func (*Driver) StripTransient(spec proto.Message) proto.Message {
 	r, ok := spec.(*resourcev1.Route)
-	if !ok || !r.GetPublish().GetReleasePrevious() {
+	if !ok || (!r.GetPublish().GetReleasePrevious() && !r.GetPublish().GetReleaseMove()) {
 		return spec
 	}
 	out := proto.CloneOf(r)
 	out.Publish.ReleasePrevious = false
+	out.Publish.ReleaseMove = false
 	return out
 }
 

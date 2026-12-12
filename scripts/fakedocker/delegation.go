@@ -23,6 +23,7 @@ type delegationServer struct {
 	mu          sync.Mutex
 	delegations map[string]dnsproviders.DelegationResult
 	auth        map[string]dnsproviders.AuthoritativeAnswer
+	zoneTTLs    map[string]uint32
 	cf          *cftest.API
 	hz          *hztest.API
 }
@@ -34,9 +35,10 @@ func authOverrideKey(ns, name, rrType string) string {
 }
 
 // serveDelegation serves a steerable loopback HTTP stand-in for public NS
-// delegation and authoritative DNS lookups (DOCKWELL_TEST_DELEGATION, ADR 0138).
-// By default every zone reports "unavailable" so existing e2e flows that do not
-// steer delegation keep exact two-provider disambiguation behavior.
+// delegation, parent referrals, zone TTLs and authoritative DNS lookups
+// (DOCKWELL_TEST_DELEGATION, ADR 0138). By default every zone reports
+// "unavailable" so existing e2e flows that do not steer delegation keep exact
+// two-provider disambiguation behavior.
 func serveDelegation(addr string, cf *cftest.API, hz *hztest.API) {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
@@ -45,12 +47,14 @@ func serveDelegation(addr string, cf *cftest.API, hz *hztest.API) {
 	ds := &delegationServer{
 		delegations: map[string]dnsproviders.DelegationResult{},
 		auth:        map[string]dnsproviders.AuthoritativeAnswer{},
+		zoneTTLs:    map[string]uint32{},
 		cf:          cf,
 		hz:          hz,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/delegation", ds.handleDelegation)
 	mux.HandleFunc("/authoritative", ds.handleAuthoritative)
+	mux.HandleFunc("/zone-ttl", ds.handleZoneTTL)
 	mux.HandleFunc("/reset", ds.handleReset)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
@@ -64,17 +68,27 @@ func (d *delegationServer) handleDelegation(w http.ResponseWriter, r *http.Reque
 		res, ok := d.delegations[zone]
 		d.mu.Unlock()
 		if !ok {
-			res = dnsproviders.DelegationResult{Zone: zone, State: dnsproviders.DelegationUnavailable}
+			res = dnsproviders.DelegationResult{
+				Zone:        zone,
+				State:       dnsproviders.DelegationUnavailable,
+				Reason:      dnsproviders.DelegationReasonNoReply,
+				ParentState: dnsproviders.DelegationUnavailable,
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	case http.MethodPost:
 		var body struct {
-			Zone        string                       `json:"zone"`
-			State       dnsproviders.DelegationState `json:"state"`
-			Nameservers []string                     `json:"nameservers"`
-			Detail      string                       `json:"detail"`
-			Clear       bool                         `json:"clear"`
+			Zone              string                       `json:"zone"`
+			State             dnsproviders.DelegationState `json:"state"`
+			Reason            string                       `json:"reason"`
+			Nameservers       []string                     `json:"nameservers"`
+			ParentState       dnsproviders.DelegationState `json:"parent_state"`
+			ParentNameservers []string                     `json:"parent_nameservers"`
+			ParentTTL         uint32                       `json:"parent_ttl"`
+			DSPresent         bool                         `json:"ds_present"`
+			Detail            string                       `json:"detail"`
+			Clear             bool                         `json:"clear"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -85,12 +99,55 @@ func (d *delegationServer) handleDelegation(w http.ResponseWriter, r *http.Reque
 		if body.Clear {
 			delete(d.delegations, zone)
 		} else {
-			d.delegations[zone] = dnsproviders.DelegationResult{
-				Zone:        zone,
-				State:       body.State,
-				Nameservers: dnsproviders.NormalizeNameservers(body.Nameservers),
-				Detail:      body.Detail,
+			res := dnsproviders.DelegationResult{
+				Zone:              zone,
+				State:             body.State,
+				Reason:            body.Reason,
+				Nameservers:       dnsproviders.NormalizeNameservers(body.Nameservers),
+				ParentState:       body.ParentState,
+				ParentNameservers: dnsproviders.NormalizeNameservers(body.ParentNameservers),
+				ParentTTL:         body.ParentTTL,
+				DSPresent:         body.DSPresent,
+				Detail:            body.Detail,
 			}
+			if res.State == dnsproviders.DelegationAgreed && res.ParentState == "" && len(res.ParentNameservers) == 0 {
+				res.ParentState = dnsproviders.DelegationAgreed
+				res.ParentNameservers = slices.Clone(res.Nameservers)
+			}
+			d.delegations[zone] = res
+		}
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (d *delegationServer) handleZoneTTL(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		zone := strings.TrimRight(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("zone"))), ".")
+		d.mu.Lock()
+		ttl := d.zoneTTLs[zone]
+		d.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]uint32{"ttl": ttl})
+	case http.MethodPost:
+		var body struct {
+			Zone  string `json:"zone"`
+			TTL   uint32 `json:"ttl"`
+			Clear bool   `json:"clear"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		zone := strings.TrimRight(strings.ToLower(strings.TrimSpace(body.Zone)), ".")
+		d.mu.Lock()
+		if body.Clear || body.TTL == 0 {
+			delete(d.zoneTTLs, zone)
+		} else {
+			d.zoneTTLs[zone] = body.TTL
 		}
 		d.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
@@ -156,6 +213,7 @@ func (d *delegationServer) handleReset(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	clear(d.delegations)
 	clear(d.auth)
+	clear(d.zoneTTLs)
 	d.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
