@@ -102,7 +102,7 @@ func (r *ReplicaRuntime) sqlPrimaryStatus(ctx context.Context, c *docker.Contain
 	if replicaMaria(p) {
 		n := versionNumbers(f[0])
 		if len(n) < 2 || n[0] < 12 || n[0] == 12 && n[1] < 3 {
-			return nil, errors.New("the primary needs MariaDB 12.3 or later for replication. Upgrade the primary")
+			return nil, resource.Plainly("Upgrade the primary to MariaDB 12.3 or later to use replication.", errors.New("the primary needs MariaDB 12.3 or later for replication"))
 		}
 	}
 	major, err := replicaVersion(f[0])
@@ -569,10 +569,10 @@ func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container,
 	if gtids == "" {
 		return nil
 	}
+	if err := stoppedSQLApplier(row); err != nil {
+		return err
+	}
 	if row[running] != "Yes" {
-		if err := stoppedSQLApplier(row); err != nil {
-			return err
-		}
 		if row[running] != "No" {
 			return errors.New("the standby did not report its SQL applier state. Check replication and resume the promotion")
 		}
@@ -600,25 +600,44 @@ func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container,
 	check, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
 	defer cancelCheck()
 	row, err = r.sqlReplicationRow(check, c, p)
-	if err == nil && row[running] != "Yes" {
-		if err := stoppedSQLApplier(row); err != nil {
-			return err
-		}
-		return errors.New("the standby's SQL applier stopped. The database is down until the replica finishes applying its relay logs. Start the SQL applier and resume the promotion")
-	}
 	if err != nil {
 		return errors.Join(errors.New("could not read the standby's SQL applier after waiting for relay logs. The database is down until the replica applies them. Check replication and resume the promotion"), err)
 	}
-	after, err := r.sqlReplicaQuery(check, c.ID, executed)
-	if err != nil || before == after {
-		return errors.Join(errors.New("the standby's SQL applier did not advance. The database is down until the replica finishes applying its relay logs. Check the SQL applier and resume the promotion"), err)
+	if err := stoppedSQLApplier(row); err != nil {
+		return err
 	}
-	return resource.ErrReplicaRelayDrainPending
+	if row[running] != "Yes" {
+		err := errors.New("the standby's SQL applier stopped. The database is down until the replica finishes applying its relay logs. Start the SQL applier and resume the promotion")
+		return resource.PlainlyBecause(resource.ReasonReplicaApplierFailed, err.Error(), err)
+	}
+	after, err := r.sqlReplicaQuery(check, c.ID, executed)
+	if err != nil {
+		return fmt.Errorf("read the standby's executed GTIDs: %w", err)
+	}
+	if before != after {
+		return resource.ErrReplicaRelayDrainPending
+	}
+	// GTIDs track commits. A worker executing a large transaction or waiting
+	// on a metadata lock can be busy without committing in this interval.
+	query = "SELECT EXISTS(SELECT 1 FROM performance_schema.replication_applier_status_by_worker WHERE CHANNEL_NAME='' AND SERVICE_STATE='ON' AND APPLYING_TRANSACTION <> '')"
+	if replicaMaria(p) {
+		query = "SELECT EXISTS(SELECT 1 FROM information_schema.PROCESSLIST WHERE COMMAND IN ('Slave_SQL', 'Slave_worker') AND COALESCE(STATE, '') NOT IN ('', 'Slave has read all relay log; waiting for more updates', 'Waiting for work from SQL thread', 'Waiting for the next event in relay log'))"
+	}
+	busy, err := r.sqlReplicaQuery(check, c.ID, query)
+	if err != nil || (busy != "0" && busy != "1") {
+		return errors.Join(errors.New("could not confirm whether the standby is applying a transaction. Check replication and resume the promotion"), err)
+	}
+	if busy == "1" {
+		return resource.ErrReplicaRelayDrainPending
+	}
+	err = errors.New("the standby's SQL applier did not advance. The database is down until the replica finishes applying its relay logs. Check the SQL applier and resume the promotion")
+	return resource.PlainlyBecause(resource.ReasonReplicaApplierStalled, err.Error(), err)
 }
 
 func stoppedSQLApplier(row map[string]string) error {
 	if msg := row["Last_SQL_Error"]; msg != "" || (row["Last_SQL_Errno"] != "" && row["Last_SQL_Errno"] != "0") {
-		return fmt.Errorf("the standby's SQL applier stopped with error %s. The database is down until the replica finishes applying its relay logs. Fix the SQL error and resume the promotion", cmp.Or(msg, row["Last_SQL_Errno"]))
+		err := fmt.Errorf("the standby's SQL applier stopped with error %s. The database is down until the replica finishes applying its relay logs. Fix the SQL error and resume the promotion", cmp.Or(msg, row["Last_SQL_Errno"]))
+		return resource.PlainlyBecause(resource.ReasonReplicaApplierFailed, err.Error(), err)
 	}
 	return nil
 }

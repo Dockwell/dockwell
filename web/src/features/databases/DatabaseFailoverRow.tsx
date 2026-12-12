@@ -235,6 +235,8 @@ export function DatabaseFailoverRow({
           if (!supportsSync)
             return t`${standbyName} could not confirm receiving committed writes within ${String(maxLagSec)} s.`;
           return failover.reason;
+        case "failover_failed":
+          return t`Automatic failover could not start.`;
         case "failover_desired_stopped":
           return t`Paused while ${db.resource?.name ?? db.id} is intentionally stopped.`;
         default:
@@ -253,7 +255,7 @@ export function DatabaseFailoverRow({
           : t`Automatic failover did not confirm promotion yet.`;
       }
       if (failover.reasonCode === "failover_primary_stop_pending")
-        return t`${primaryName} is fenced while Docker stops the old database process.`;
+        return t`Writes are unavailable while ${primaryName} checks that its old database process stopped.`;
       if (failover.reasonCode === "failover_standby_offline" && standbyName) {
         return t`Standby ${standbyName} is unreachable, so automatic failover cannot run until it reconnects.`;
       }
@@ -403,9 +405,16 @@ export function DatabaseFailoverRow({
         </div>
       );
     }
+    if (failover.state === "degraded" && failover.reasonCode === "failover_primary_stop_pending") {
+      return configure.allowed ? (
+        <Button size="sm" variant="ghost" onClick={openDisablePlan}>
+          <Trans>Turn off</Trans>
+        </Button>
+      ) : null;
+    }
     if (
       failover.state === "degraded" &&
-      (failover.reasonCode === "failover_standby_offline" || failover.reasonCode === "failover_primary_stop_pending") &&
+      failover.reasonCode === "failover_standby_offline" &&
       (failover.blockingServerId || failover.standbyServerId)
     ) {
       return (

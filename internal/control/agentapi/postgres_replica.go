@@ -105,7 +105,13 @@ func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresRepl
 		if out.GetDrainAborted() {
 			return nil, errors.Join(errors.New(out.GetError()), resource.ErrPostgresDrainAborted)
 		}
-		return nil, errors.New(out.GetError())
+		err := errors.New(out.GetError())
+		switch reason := out.GetRelayDrainFailure(); reason {
+		case resource.ReasonReplicaApplierFailed, resource.ReasonReplicaApplierStalled:
+			err = resource.PlainlyBecause(reason, out.GetError(), err)
+		default:
+		}
+		return nil, err
 	}
 	return out, nil
 }

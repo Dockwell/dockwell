@@ -584,13 +584,22 @@ func TestExpiredCacheRetriesWriteLockAndStopBeforeRecovery(t *testing.T) {
 	if stops.Load() != 2 || locks.Load() != 2 || kernel.isActive(address, 6379) {
 		t.Fatalf("expired lease did not retry fencing: %d write locks, %d stops", locks.Load(), stops.Load())
 	}
+	reportedStop := false
+	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		renew := req.GetDatabaseLeaseRenew()
+		reportedStop = renew.GetPrimaryStopPending()
+		mgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
+			DatabaseId: renew.GetDatabaseId(), Generation: renew.GetGeneration(), Nonce: renew.GetNonce(), Granted: true,
+		})
+		return nil
+	})
+	defer detach()
 	// Simulate a new grant while the old process is still paused. The kernel
 	// and start gate stay closed until Docker can stop that process.
-	runtime.leaseDeadline = time.Minute + 30*time.Second
 	restarting.Store(true)
-	mgr.superviseOnce(ctx)
+	mgr.renewPrimary(ctx, record)
 	state, _ := mgr.RecordSnapshot(databaseID)
-	if !state.LeaseExpired || kernel.isActive(address, 6379) || stops.Load() != 3 {
+	if !reportedStop || !state.LeaseExpired || kernel.isActive(address, 6379) || stops.Load() != 3 {
 		t.Fatal("recovery reopened access before the old process could stop")
 	}
 	refuse.Store(false)
@@ -600,6 +609,10 @@ func TestExpiredCacheRetriesWriteLockAndStopBeforeRecovery(t *testing.T) {
 	state, _ = mgr.RecordSnapshot(databaseID)
 	if err != nil || !c.State.Running || state.LeaseExpired || !kernel.isActive(address, 6379) || stops.Load() != 4 {
 		t.Fatalf("renewed lease could not stop and restart the process: %+v, %v", state, err)
+	}
+	mgr.renewPrimary(ctx, record)
+	if reportedStop {
+		t.Fatal("renewal still reported a pending stop after recovery")
 	}
 	// The service now has a different container. The retired generation can
 	// only address its original ID, and needs no more polling once it is gone.
@@ -825,6 +838,24 @@ func TestFailoverLeasePeerUDPRenewalAndVeto(t *testing.T) {
 	primaryMgr.renewPrimary(ctx, &rec)
 	if valid, _ := primaryMgr.LeaseValid("svc_orders"); !valid {
 		t.Fatal("primary failed to renew lease from standby over UDP")
+	}
+
+	var witness *agentv1.DatabaseWitnessReport
+	detach := standbyMgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		witness = req.GetDatabaseWitnessReport()
+		return nil
+	})
+	defer detach()
+	primaryMgr.executeSelfFence(ctx, &rec)
+	primaryMgr.renewPrimary(ctx, &rec)
+	standbyMgr.sendWitnessReports(ctx)
+	if !witness.GetPrimaryStopPending() {
+		t.Fatal("the primary's peer renewal did not carry its pending stop to the witness")
+	}
+	primaryMgr.renewPrimary(ctx, &rec)
+	standbyMgr.sendWitnessReports(ctx)
+	if witness.GetPrimaryStopPending() {
+		t.Fatal("the standby still reports a pending stop after the primary recovered")
 	}
 
 	// Standby must record lastGrantAt >= 0.
@@ -3622,7 +3653,8 @@ master_replid:cache-stream
 	if !got.GetInRecovery() || got.GetLastGrantAgeMs() != 3000 || got.GetStatusAgeMs() != 2000 {
 		t.Fatalf("witness age should include the time spent reading the database: %v", got)
 	}
-	now += mgr.witnessStatusEvery()
+	now = state.lastStatusCycle + mgr.witnessStatusEvery()
+	state.lastStatusRead = state.lastStatusCycle + time.Nanosecond
 	readErr = errors.New("standby unavailable")
 	mgr.sendWitnessReports(ctx)
 	if got == nil || got.GetInRecovery() || got.StatusAgeMs != nil || got.GetReplicationState() != "" {

@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/store"
@@ -177,8 +179,12 @@ func TestCacheACLUpgradeDiscardsIncompatibleJobsAndKeepsOtherReplicas(t *testing
 	const refresh = agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL
 	calls := 0
 	f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
-		if call.GetOperation() == refresh {
+		switch call.GetOperation() {
+		case refresh:
 			calls++
+		case agentv1.PostgresReplicaCall_OPERATION_STATUS:
+			return &agentv1.PostgresReplicaResult{State: "broken"}, nil
+		default:
 		}
 		return &agentv1.PostgresReplicaResult{}, nil
 	}
@@ -208,7 +214,88 @@ func TestCacheACLUpgradeDiscardsIncompatibleJobsAndKeepsOtherReplicas(t *testing
 	if queued() || calls != 1 {
 		t.Fatal("job from before the downgrade was not cleared")
 	}
-	if got := f.replicaStatus(ctx, replicaEnv, p); got.GetState() != "agent_outdated" || got.GetCanPromote() {
-		t.Fatalf("standby does not show that it needs an agent update: %v", got)
+	if got := f.replicaStatus(ctx, replicaEnv, p); !got.GetCacheAgentUpdateNeeded() || got.GetState() != "broken" || got.GetCanPromote() {
+		t.Fatalf("standby's upgrade need replaced its original state: %v", got)
+	}
+	if err := f.queueCacheACLOnConnect(ctx, p.GetServer()); err != nil || queued() {
+		t.Fatalf("the outdated reconnect queued a refresh: %v", err)
+	}
+	f.failoverAgentCaps = func(string) (bool, bool, bool, bool) { return true, true, true, true }
+	if err := f.queueCacheACLOnConnect(ctx, p.GetServer()); err != nil || !queued() {
+		t.Fatalf("upgraded standby did not queue a refresh: %v", err)
+	}
+	f.retryReplicaJobs(ctx)
+	if queued() || calls != 2 {
+		t.Fatal("the upgraded standby did not receive the current users")
+	}
+}
+
+func TestCachePromotionRequiresUpdatedStandbyAgent(t *testing.T) {
+	f := setupFailoverFixture(t, false)
+	ctx := t.Context()
+	p := fixtureReplica()
+	p.Engine, p.Major, p.Port, p.Image = spec.ReplicaEngine_REPLICA_ENGINE_REDIS, 6, 6379, failoverRedisImage
+	svc := fixturePrimary()
+	svc.GetApp().Image = p.GetImage()
+	f.save(t, "service", replicaEnv, p.GetService(), p.GetDatabaseId(), svc, p.GetPrimaryServer())
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", p, p.GetServer())
+	f.failoverAgentCaps = func(string) (bool, bool, bool, bool) { return true, true, false, true }
+	promoted := proto.CloneOf(p)
+	promoted.Promoted = true
+	for _, check := range []struct {
+		name string
+		run  func() error
+	}{
+		{"review", func() error {
+			_, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{Id: p.GetDatabaseId(), Server: p.GetServer()}))
+			return err
+		}},
+		{"preflight", func() error { return f.checkPromotion(ctx, replicaEnv, promoted) }},
+		{"apply", func() error {
+			_, err := f.promoteReplicaFrom(ctx, replicaEnv, p, promoted)
+			return err
+		}},
+	} {
+		if err := check.run(); reasonCodeOf(err) != "failover_agent_outdated" {
+			t.Errorf("%s did not refuse promotion on the outdated standby: %v", check.name, err)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("promotion made agent calls before checking capability: %v", f.calls)
+	}
+}
+
+func TestCacheACLSerializesOnlyTheSameReplica(t *testing.T) {
+	f := newReplicaFixture(t, store.SQLite)
+	unlock := f.lockCacheReplicaACL("first")
+	entered, waiting := make(chan struct{}), make(chan struct{})
+	go func() {
+		close(waiting)
+		defer f.lockCacheReplicaACL("first")()
+		close(entered)
+	}()
+	<-waiting
+	other := make(chan struct{})
+	go func() {
+		defer f.lockCacheReplicaACL("second")()
+		close(other)
+	}()
+	select {
+	case <-other:
+	case <-time.After(time.Second):
+		unlock()
+		t.Fatal("locking one replica blocked another replica")
+	}
+	select {
+	case <-entered:
+		unlock()
+		t.Fatal("two operations entered the same replica lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("the replica lock did not release the waiting operation")
 	}
 }

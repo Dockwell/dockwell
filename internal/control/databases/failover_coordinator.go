@@ -179,8 +179,14 @@ type leftoverSyncTarget struct {
 	standbyName string
 }
 
+type relayDrainPromotion struct {
+	dbID, svcName, standbyID, standbyName, changeID string
+	startedAt                                       time.Time
+}
+
 type failoverSnapshot struct {
 	targets             []armedFailoverTarget
+	relayDrains         []relayDrainPromotion
 	targetGens          map[string]uint64
 	syncArmedDBs        map[string]bool
 	recordedChanges     map[string]string
@@ -224,7 +230,7 @@ func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 	// no promotion is in flight, no failover alerts are open, no failover needs
 	// recording, no leftover sync setting needs clearing, and no failed promotion
 	// is awaiting late confirmation.
-	if len(snap.targets) == 0 && len(snap.openAlerts) == 0 && len(snap.unrecordedFails) == 0 && len(snap.failedPromotions) == 0 && len(snap.leftoverSyncs) == 0 && len(snap.leftoverSyncTargets) == 0 && !promoting {
+	if len(snap.targets) == 0 && len(snap.relayDrains) == 0 && len(snap.openAlerts) == 0 && len(snap.unrecordedFails) == 0 && len(snap.failedPromotions) == 0 && len(snap.leftoverSyncs) == 0 && len(snap.leftoverSyncTargets) == 0 && !promoting {
 		return
 	}
 	for i := range snap.leftoverSyncs {
@@ -261,6 +267,7 @@ func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 		}
 		h.reconcileFailedAutoPromotion(ctx, &snap.failedPromotions[i], snap.openAlerts)
 	}
+	h.reconcileRelayDrainAlerts(ctx, &snap)
 	h.resolveRecoveredFailoverAlerts(ctx, snap.openAlerts, snap.streamingDBs, snap.allDBIDs, snap.syncArmedDBs, snap.targetGens)
 	for i := range snap.targets {
 		if ctx.Err() != nil {
@@ -468,14 +475,22 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 						failoverAt:  storedState.LastFailoverAt,
 					})
 				}
-				if cand.row.ChangeID == "" || storedState.LastChangeID == cand.row.ChangeID {
+				if cand.row.ChangeID == "" || storedState.LastChangeID == cand.row.ChangeID &&
+					(storedState.LastOutcome == "promoted" || !database.ReplicaSQL(cand.rep.GetEngine())) {
 					continue
 				}
 				ch, chErr := tx.GetChange(ctx, cand.row.ChangeID)
 				if chErr != nil {
 					continue
 				}
-				if ch.State == store.ChangePlanned || ch.State == store.ChangeApplying {
+				if ch.State == store.ChangeApplying && database.ReplicaSQL(cand.rep.GetEngine()) && isAutoFailoverChange(ch) {
+					snap.relayDrains = append(snap.relayDrains, relayDrainPromotion{
+						dbID: dbID, svcName: cand.rep.GetService(), standbyID: cand.rep.GetServer(),
+						standbyName: cmp.Or(serverNames[cand.rep.GetServer()], cand.rep.GetServer()),
+						changeID:    ch.ID, startedAt: ch.CreatedAt,
+					})
+				}
+				if ch.State == store.ChangePlanned || ch.State == store.ChangeApplying || storedState.LastChangeID == ch.ID {
 					continue
 				}
 				rec, ok := extractUnrecordedAutoFailover(cand.rep, ch, serverNames)
@@ -521,6 +536,45 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 		return nil
 	})
 	return snap, err
+}
+
+const longRelayDrain = 3 * time.Minute
+
+func (h *Handler) reconcileRelayDrainAlerts(ctx context.Context, snap *failoverSnapshot) {
+	active := make(map[string]bool)
+	for _, drain := range snap.relayDrains {
+		if h.now().Sub(drain.startedAt) < longRelayDrain {
+			continue
+		}
+		thing := "failover-relay-draining:" + drain.dbID
+		change, err := h.replicaEngine.Change(ctx, drain.changeID)
+		if err != nil {
+			active[thing] = true
+			continue
+		}
+		if change.State != store.ChangeApplying {
+			continue
+		}
+		if !change.Progress.WaitingForReplicaRelay() {
+			// Keep an open alert through the next drain attempt. Once the
+			// replica step is finished, remaining work is unrelated.
+			_, open := snap.openAlerts[thing]
+			active[thing] = open && change.Progress.RunningReplicaStep()
+			continue
+		}
+		active[thing] = true
+		h.openFailoverAlert(ctx, snap.openAlerts, failoverAlertSpec{
+			thing: thing, variant: "failover_relay_draining", severity: spec.AlertRule_SEVERITY_CRITICAL,
+			dbID: drain.dbID, svcName: drain.svcName, serverID: drain.standbyID, serverName: drain.standbyName,
+			changeID: drain.changeID, title: fmt.Sprintf("%s is still applying relay logs for %s", drain.standbyName, drain.svcName),
+			detail: drain.standbyName + " is still applying received relay logs. Writes are unavailable until it finishes. Check the standby for a long transaction or a blocking lock.",
+		})
+	}
+	for thing := range snap.openAlerts {
+		if strings.HasPrefix(thing, "failover-relay-draining:") && !active[thing] {
+			h.resolveFailoverAlert(ctx, snap.openAlerts, thing)
+		}
+	}
 }
 
 func isAutoFailoverChange(ch store.Change) bool {
@@ -732,6 +786,7 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 	// E1: once live standby status confirms the standby exited recovery at the
 	// expected generation (rec.promotedConfirmed), the outcome is "promoted"
 	// whatever the change's state; never downgrade it back to "failed".
+	var failureCode string
 	if rec.changeID != "" && h.replicaEngine != nil {
 		if chgRec, err := h.replicaEngine.Change(ctx, rec.changeID); err == nil {
 			if chgRec.State == store.ChangePlanned || chgRec.State == store.ChangeApplying {
@@ -739,6 +794,7 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 			}
 			if chgRec.State == store.ChangeFailed || chgRec.State == store.ChangeDiscarded {
 				rec.changeFailed = true
+				failureCode = chgRec.Progress.ReplicaRelayFailure()
 				if !rec.promotedConfirmed {
 					rec.outcome = "failed"
 					if chgRec.Error != "" && rec.reason == "" {
@@ -789,7 +845,7 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 		h.setFailoverPause(rec.dbID, "failover_failed", reason, rec.changeID, rec.standbyID, rec.standbyName)
 		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
 			thing:      "failover-held:" + rec.dbID,
-			variant:    "failover_failed",
+			variant:    cmp.Or(failureCode, "failover_failed"),
 			severity:   spec.AlertRule_SEVERITY_CRITICAL,
 			dbID:       rec.dbID,
 			svcName:    rec.svcName,
@@ -1276,6 +1332,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	lastGrantAt := st.lastGrantAt
 	lastGrantGen := st.lastGrantGen
 	primaryStopPendingAt := st.primaryStopPendingAt
+	peerStopPendingAt := st.peerStopPendingAt
 	lastWitness := proto.CloneOf(st.lastWitness)
 	lastWitnessAt := st.lastWitnessAt
 	lastWitnessServer := st.lastWitnessServer
@@ -1308,20 +1365,11 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		}
 		h.resolveFailoverAlert(ctx, openAlerts, "failover-held:"+dbID)
 		h.resolveFailoverAlert(ctx, openAlerts, "failover-reboot-failed:"+dbID)
-		stopAlert := "failover-stop-pending:" + dbID
 		if !primaryStopPendingAt.IsZero() {
-			reason := fmt.Sprintf("%s is fenced while Docker stops the old database process. Check Docker on %s.", t.primaryName, t.primaryName)
-			h.setFailoverPause(dbID, "failover_primary_stop_pending", reason, "", t.primaryID, t.primaryName)
-			if monoNow.Sub(primaryStopPendingAt) >= failoverWitnessFreshWindow {
-				h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
-					thing: stopAlert, variant: "failover_primary_stop_pending", severity: spec.AlertRule_SEVERITY_CRITICAL,
-					dbID: dbID, svcName: t.replica.GetService(), serverID: t.primaryID, serverName: t.primaryName,
-					title: t.primaryName + " cannot confirm its database stopped", detail: reason,
-				})
-			}
+			h.reportPrimaryStopPending(ctx, t, primaryStopPendingAt, monoNow, openAlerts)
 			return
 		}
-		h.resolveFailoverAlert(ctx, openAlerts, stopAlert)
+		h.resolveFailoverAlert(ctx, openAlerts, "failover-stop-pending:"+dbID)
 
 		if isSync {
 			h.clearFailoverPause(dbID)
@@ -1405,6 +1453,11 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 
 	// C-P broken alone: R still sees P renewing its peer write lease over WireGuard.
 	if rGrantAgeMs >= 0 && rGrantAgeMs < corroborateAfter.Milliseconds() {
+		if lastWitness.GetPrimaryStopPending() && !peerStopPendingAt.IsZero() {
+			h.reportPrimaryStopPending(ctx, t, peerStopPendingAt, monoNow, openAlerts)
+			return
+		}
+		h.resolveFailoverAlert(ctx, openAlerts, "failover-stop-pending:"+dbID)
 		h.setFailoverPause(dbID, "failover_primary_renewing_via_standby",
 			fmt.Sprintf("%s is unreachable from the control server but is still renewing its write lease with %s.", t.primaryName, t.standbyName),
 			"", t.primaryID, t.primaryName)
@@ -1448,7 +1501,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		statusAt := witnessStatusAt(lastWitness, lastWitnessAt)
 		if statusAt.IsZero() || statusAt.Before(primarySilentSince) || statusAt.Before(lastAliveAt) {
 			reason := fmt.Sprintf("Could not read replication status on %s. Check the standby before promoting it.", t.standbyName)
-			if monoNow.Sub(primarySilentSince) >= failoverWitnessFreshWindow {
+			if monoNow.Sub(primarySilentSince) >= database.FailoverWitnessStatusDeadline {
 				h.holdBackFailover(ctx, t, heldBack, "failover_standby_unhealthy", reason, 0, 0, openAlerts)
 			} else {
 				h.setFailoverPause(dbID, "failover_standby_status_wait", fmt.Sprintf("Waiting for a fresh replication reading from %s.", t.standbyName), "", t.standbyID, t.standbyName)
@@ -1973,6 +2026,19 @@ func (h *Handler) checkFailoverMaintenanceSuppression(t *armedFailoverTarget, re
 		}
 	}
 	return nil
+}
+
+func (h *Handler) reportPrimaryStopPending(ctx context.Context, t *armedFailoverTarget, since, now time.Time, openAlerts map[string]store.Alert) {
+	dbID := t.replica.GetDatabaseId()
+	reason := fmt.Sprintf("%s cannot confirm its old database process stopped, so writes fail and automatic failover waits. Check Docker on %s.", t.primaryName, t.primaryName)
+	h.setFailoverPause(dbID, "failover_primary_stop_pending", reason, "", t.primaryID, t.primaryName)
+	if now.Sub(since) >= failoverWitnessFreshWindow {
+		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
+			thing: "failover-stop-pending:" + dbID, variant: "failover_primary_stop_pending", severity: spec.AlertRule_SEVERITY_CRITICAL,
+			dbID: dbID, svcName: t.replica.GetService(), serverID: t.primaryID, serverName: t.primaryName,
+			title: t.primaryName + " cannot confirm its database stopped", detail: reason,
+		})
+	}
 }
 
 func (h *Handler) holdBackFailover(ctx context.Context, t *armedFailoverTarget, alreadyHeld bool, code, reason string, lagSec, lagBytes int64, openAlerts map[string]store.Alert) {

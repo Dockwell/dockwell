@@ -302,6 +302,28 @@ export function DatabaseFailoverBanner({
     );
   }
 
+  if (failover.state === "degraded" && failover.reasonCode === "failover_primary_stop_pending") {
+    const serverId = failover.blockingServerId || failover.primaryServerId;
+    const name = failover.blockingServerName || primaryName;
+    return (
+      <Callout
+        tone="critical"
+        title={t`${name} cannot confirm its database stopped`}
+        actions={
+          serverId ? (
+            <RouterButtonLink to="/servers/$serverId" params={{ serverId }} size="sm" variant="primary">
+              {t`Open ${name}`}
+            </RouterButtonLink>
+          ) : undefined
+        }
+      >
+        <p className="database-failover-banner-line">
+          <Trans>Writes are unavailable and automatic failover is waiting. Check Docker on {name}.</Trans>
+        </p>
+      </Callout>
+    );
+  }
+
   if (failover.state === "degraded" && failover.reasonCode === "failover_failed") {
     const targetId = failover.blockingServerId || failover.lastOutcome?.toServerId || failover.standbyServerId;
     const targetName = failover.blockingServerName || failover.lastOutcome?.toServerName || standbyName || targetId;
@@ -334,18 +356,27 @@ export function DatabaseFailoverBanner({
         }
       >
         <p className="database-failover-banner-line">
-          {failover.reason ||
-            (fromName && targetName ? (
-              <Trans>
-                {fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check{" "}
-                {targetName}.
-              </Trans>
-            ) : (
-              <Trans>
-                The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or
-                check the standby.
-              </Trans>
-            ))}
+          {failover.failureReason === "relay_applier_failed" ? (
+            <Trans>
+              The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error,
+              fix it, and resume promotion.
+            </Trans>
+          ) : failover.failureReason === "relay_applier_stalled" ? (
+            <Trans>
+              The standby stopped making progress on its relay logs. Writes are unavailable. Check replication and
+              resume promotion.
+            </Trans>
+          ) : fromName && targetName ? (
+            <Trans>
+              {fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check{" "}
+              {targetName}.
+            </Trans>
+          ) : (
+            <Trans>
+              The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check
+              the standby.
+            </Trans>
+          )}
         </p>
       </Callout>
     );

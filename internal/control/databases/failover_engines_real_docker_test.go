@@ -33,7 +33,7 @@ const (
 	failoverMariaDBImage = "mariadb:12.3.3@sha256:d46e102fa8b9b72bfcdeb56f9dd538742092119dc8b11f31fe662605cd234cd9"
 	failoverRedisImage   = "redis:6.2.0-alpine@sha256:5c0374e9d2af14c0fb5cf0406d6fe74220998f7ec0250de33344d8e2a3b46305"
 	failoverRedis7Image  = "redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
-	failoverRedis8Image  = "redis:8.10.4@sha256:61b05b563092d4dcf03353c73d60e7a3b085c2807dff7491579b886e2f1b0b75"
+	failoverValkey8Image = "valkey/valkey:8.1.8-alpine@sha256:94365b275456ae14621001c03556c732b1d93a0cdeacc317d1bdd52eba680885"
 	failoverValkeyImage  = "valkey/valkey:9.2.1@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70"
 )
 
@@ -46,7 +46,7 @@ func TestMariaDBAutomaticFailoverOnRealDocker(t *testing.T) {
 }
 
 func TestRedisAutomaticFailoverOnRealDocker(t *testing.T) {
-	for _, tc := range []struct{ name, image string }{{"redis6", failoverRedisImage}, {"redis7", failoverRedis7Image}, {"redis8", failoverRedis8Image}} {
+	for _, tc := range []struct{ name, image string }{{"redis6", failoverRedisImage}, {"redis7", failoverRedis7Image}, {"redis8", ""}} {
 		t.Run(tc.name, func(t *testing.T) {
 			testEngineAutomaticFailover(t, spec.ReplicaEngine_REPLICA_ENGINE_REDIS, tc.image, false)
 		})
@@ -54,7 +54,11 @@ func TestRedisAutomaticFailoverOnRealDocker(t *testing.T) {
 }
 
 func TestValkeyAutomaticFailoverOnRealDocker(t *testing.T) {
-	testEngineAutomaticFailover(t, spec.ReplicaEngine_REPLICA_ENGINE_VALKEY, failoverValkeyImage, false)
+	for _, tc := range []struct{ name, image string }{{"valkey8", failoverValkey8Image}, {"valkey9", failoverValkeyImage}} {
+		t.Run(tc.name, func(t *testing.T) {
+			testEngineAutomaticFailover(t, spec.ReplicaEngine_REPLICA_ENGINE_VALKEY, tc.image, false)
+		})
+	}
 }
 
 func TestSQLAutomaticFailoverHoldsBackOnRealDocker(t *testing.T) {
@@ -68,6 +72,11 @@ func TestCacheAutomaticFailoverHoldsBackOnRealDocker(t *testing.T) {
 func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image string, tooFarBehind bool) {
 	t.Helper()
 	primaryClient, standbyClient := dockertest.Real(t), dockertest.Real(t)
+	const password, address = "engine-test-password", "10.115.247.5"
+	var catalogCommand []string
+	if image == "" {
+		image, catalogCommand = dockertest.CatalogRedis(t, password)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	if err := primaryClient.PullImage(ctx, image, nil); err != nil {
@@ -85,7 +94,6 @@ func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image 
 	}
 	t.Cleanup(func() { _ = primaryClient.RemoveNetwork(context.Background(), network) })
 
-	const password, address = "engine-test-password", "10.115.247.5"
 	var serial [12]byte
 	if _, err := rand.Read(serial[:]); err != nil {
 		t.Fatal(err)
@@ -119,7 +127,13 @@ func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image 
 		mount, waitQuery, readQuery = "/data", "PING", "GET dockwell-test"
 		createData, writeData, wantAfter = "SET dockwell-test 10", "INCRBY dockwell-test 20", "30"
 	}
+	if catalogCommand != nil {
+		command = catalogCommand
+	}
 	primaryCommand := database.ReplicaPrimaryCommand(p, command, false)
+	if catalogCommand != nil {
+		primaryCommand = catalogCommand
+	}
 	start := func(c *docker.Client, name, volume, addr string, args []string) string {
 		t.Helper()
 		cid, err := c.CreateContainer(ctx, name, &docker.CreateRequest{
@@ -176,13 +190,13 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	t.Cleanup(func() { _ = primaryClient.RemoveVolume(context.Background(), oldVolume) })
 	p.PrimaryContainer = start(primaryClient, docker.ContainerName(project, "db"), p.GetPrimaryVolume(), address, primaryCommand)
 	wait("primary to open its TCP listener", time.Minute, func() bool {
-		_, err := query(ctx, primaryClient, p.GetPrimaryContainer(), waitQuery)
-		return err == nil
+		got, err := query(ctx, primaryClient, p.GetPrimaryContainer(), waitQuery)
+		return err == nil && (!cache && got == "1" || cache && got == "PONG")
 	})
-	if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), createData); err != nil {
-		t.Fatal(err)
+	if got, err := query(ctx, primaryClient, p.GetPrimaryContainer(), createData); err != nil || cache && got != "OK" {
+		t.Fatalf("write the data to seed: %q, %v", got, err)
 	}
-	revokeUser := image == failoverRedisImage && !tooFarBehind
+	revokeUser := (image == failoverRedisImage || image == failoverRedis7Image) && !tooFarBehind
 	const user, userPassword = "revoked_app", "fixture-replica-password"
 	auth := func(c *docker.Client, cid string) string {
 		t.Helper()
@@ -252,6 +266,14 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	if err != nil {
 		t.Fatalf("prepare standby: %v", err)
 	}
+	seeded := false
+	if cache {
+		defer func() {
+			if !seeded && t.Failed() {
+				dockertest.ReportCacheReplica(t, primaryClient, standbyClient, p.GetPrimaryContainer(), prep.GetContainer(), password)
+			}
+		}()
+	}
 	p.ReplicaAddress = prep.GetAddress()
 	if p.GetReplicaAddress() == "" || p.GetReplicaAddress() == address || prep.GetContainer() == p.GetPrimaryContainer() {
 		t.Fatalf("standby does not have its own placement: %v", prep)
@@ -267,14 +289,22 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 			t.Fatalf("finish standby seed: %v", err)
 		}
 	}
-	wait("replica to receive seeded data", time.Minute, func() bool {
-		st, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_STATUS)
-		if err != nil || st.GetState() != "streaming" || !st.GetInRecovery() {
-			return false
+	var seedStatus *agentv1.PostgresReplicaResult
+	var seedRead string
+	var seedErr error
+	for until := time.Now().Add(time.Minute); time.Now().Before(until); time.Sleep(250 * time.Millisecond) {
+		seedStatus, seedErr = call(standby, agentv1.PostgresReplicaCall_OPERATION_STATUS)
+		if seedErr == nil && seedStatus.GetState() == "streaming" && seedStatus.GetInRecovery() {
+			seedRead, seedErr = query(ctx, standbyClient, prep.GetContainer(), readQuery)
+			if seedErr == nil && seedRead == wantBefore {
+				seeded = true
+				break
+			}
 		}
-		got, err := query(ctx, standbyClient, prep.GetContainer(), readQuery)
-		return err == nil && got == wantBefore
-	})
+	}
+	if !seeded {
+		t.Fatalf("replica did not receive seeded data: status %v, value %q, error %v", seedStatus, seedRead, seedErr)
+	}
 
 	f := newReplicaFixture(t, store.SQLite)
 	f.FailoverWith(func() string { return "srv_other" }, func() {})
@@ -409,6 +439,11 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		if _, err := query(ctx, standbyClient, prep.GetContainer(), "STOP REPLICA IO_THREAD"); err != nil {
 			t.Fatalf("stop the MySQL receiver: %v", err)
 		}
+		st, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_STATUS)
+		covered, valid := parseFailoverGTIDs(st.GetReceivedGtids(), false)
+		if err != nil || st.ReceivedGtids == nil || !valid {
+			t.Fatalf("read the standby's frozen GTIDs: %v, %v", st, err)
+		}
 		if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), writeData); err != nil {
 			t.Fatal(err)
 		}
@@ -420,8 +455,15 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 			f.failover.mu.Lock()
 			defer f.failover.mu.Unlock()
 			points := f.failover.dbs[p.GetDatabaseId()].engineLag.gtids
-			return len(points) > 1 && points[len(points)-1].gtid == head && points[0].gtid != head &&
-				points[len(points)-1].at.Sub(points[0].at) > 5*time.Second
+			if len(points) == 0 || points[len(points)-1].gtid != head {
+				return false
+			}
+			for i := len(points) - 1; i >= 0; i-- {
+				if sample, valid := parseFailoverGTIDs(points[i].gtid, false); valid && covered.covers(sample, false) {
+					return points[len(points)-1].at.Sub(points[i].at) > 7*time.Second
+				}
+			}
+			return false
 		})
 	}
 	if drainRelay {
@@ -487,13 +529,23 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		return errors.New("promotion plan has no promoted replica")
 	}
 	if tooFarBehind {
-		wait("the coordinator to refuse promotion above the reviewed lag bound", 45*time.Second, func() bool {
+		var heldBack, countdown bool
+		var code, reason string
+		for until := time.Now().Add(45 * time.Second); time.Now().Before(until); time.Sleep(250 * time.Millisecond) {
 			f.stepFailoverCoordinator(ctx)
 			f.failover.mu.Lock()
-			defer f.failover.mu.Unlock()
 			state := f.failover.dbs[p.GetDatabaseId()]
-			return state.heldBackOutage && state.pauseReasonCode == "failover_lag_exceeded"
-		})
+			heldBack, code, reason = state.heldBackOutage, state.pauseReasonCode, state.pauseReason
+			countdown = !state.countdownStartedAt.IsZero()
+			f.failover.mu.Unlock()
+			if countdown || len(f.plans.started) != 0 || heldBack && code == "failover_lag_exceeded" {
+				break
+			}
+		}
+		if countdown || len(f.plans.started) != 0 || !heldBack || code != "failover_lag_exceeded" {
+			t.Fatalf("expected hold-back above the reviewed lag bound: pause=%q reason=%q countdown=%t promotions=%d",
+				code, reason, countdown, len(f.plans.started))
+		}
 		st, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_STATUS)
 		if err != nil || !st.GetInRecovery() || len(f.plans.started) != 0 {
 			t.Fatalf("over-lagged replica was no longer read-only: %v, %v", st, err)

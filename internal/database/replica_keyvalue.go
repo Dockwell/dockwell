@@ -105,7 +105,7 @@ func (r *ReplicaRuntime) keyValuePrimaryStatus(ctx context.Context, c *docker.Co
 	if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS {
 		n := versionNumbers(version)
 		if len(n) < 2 || n[0] < 6 || n[0] == 6 && n[1] < 2 {
-			return nil, errors.New("the primary needs Redis 6.2 or later for replication. Upgrade the primary")
+			return nil, resource.Plainly("Upgrade the primary to Redis 6.2 or later to use replication.", errors.New("the primary needs Redis 6.2 or later for replication"))
 		}
 	}
 	major, err := replicaVersion(version)

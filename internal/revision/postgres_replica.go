@@ -173,6 +173,30 @@ func (p Progress) WaitingForReplicaRelay() bool {
 	})
 }
 
+// RunningReplicaStep reports whether replica work is currently executing.
+func (p Progress) RunningReplicaStep() bool {
+	for i := range p.Steps {
+		if p.Steps[i].Ref.Kind == pgreplica.Kind && p.Steps[i].State == StepRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// ReplicaRelayFailure is the stable code of a failed SQL applier step.
+func (p Progress) ReplicaRelayFailure() string {
+	for i := range p.Steps {
+		step := &p.Steps[i]
+		if step.Ref.Kind == pgreplica.Kind && step.State == StepFailed {
+			switch step.Reason {
+			case resource.ReasonReplicaApplierFailed, resource.ReasonReplicaApplierStalled:
+				return step.Reason
+			}
+		}
+	}
+	return ""
+}
+
 // Retry only the committed promotion that is waiting for its SQL applier.
 func (e *Engine) retryReplicaDrain(ctx context.Context, changeID string) bool {
 	var pending bool

@@ -3,6 +3,7 @@
 package databases
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -14,7 +15,9 @@ import (
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -273,6 +276,11 @@ func TestFailoverHoldsBackWithoutReadableStandbyStatus(t *testing.T) {
 	}
 	*now = now.Add(failoverWitnessFreshWindow)
 	witness()
+	if state.heldBackOutage || hasFailoverTestAlert(t, f, "failover-held:"+r.GetDatabaseId()) {
+		t.Fatal("held back before a normal standby read could have arrived")
+	}
+	*now = now.Add(database.FailoverWitnessStatusDeadline - failoverWitnessFreshWindow)
+	witness()
 	if state.pauseReasonCode != "failover_standby_unhealthy" || !state.heldBackOutage || len(f.plans.started) != 0 {
 		t.Fatalf("unreadable standby: %s, held back %t, promotions %d", state.pauseReasonCode, state.heldBackOutage, len(f.plans.started))
 	}
@@ -308,6 +316,93 @@ func TestFailoverDegradesWhilePrimaryStopIsPending(t *testing.T) {
 	update(false)
 	if state.pauseReasonCode != "" || hasFailoverTestAlert(t, f, "failover-stop-pending:"+db) {
 		t.Fatal("recovered primary still shows a pending stop")
+	}
+}
+
+func TestFailoverStopPendingPeerWitnessAndDisarm(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	const db = "svc_database"
+	f.up["srv_primary"] = false
+	witness := func() {
+		f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+			DatabaseId: db, Generation: 1, LastGrantAgeMs: 1000, AgentUptimeMs: 120_000, PrimaryStopPending: true,
+		})
+		f.stepFailoverCoordinator(ctx)
+	}
+	*now = now.Add(12 * time.Second)
+	witness()
+	*now = now.Add(failoverWitnessFreshWindow)
+	witness()
+	if state := f.failover.dbs[db]; state.pauseReasonCode != "failover_primary_stop_pending" || !state.countdownStartedAt.IsZero() {
+		t.Fatalf("peer-only stop pending did not surface: %q", state.pauseReasonCode)
+	}
+	if !hasFailoverTestAlert(t, f, "failover-stop-pending:"+db) {
+		t.Fatal("peer-only stop pending did not alert")
+	}
+	f.save(t, "service", replicaEnv, "db", db, fixturePrimary(), "srv_primary")
+	f.stepFailoverCoordinator(ctx)
+	if hasFailoverTestAlert(t, f, "failover-stop-pending:"+db) {
+		t.Fatal("stop-pending alert stayed open after disarm")
+	}
+}
+
+func TestFailoverShowsAndAlertsForLongRelayDrain(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	r := fixtureReplica()
+	r.Engine, r.Major, r.Port, r.Image = spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, 8, 3306, failoverMySQLImage
+	r.Promoted, r.PrimaryAway, r.FailoverGeneration = true, true, 2
+	svc := fixturePrimary()
+	svc.GetApp().Image = r.GetImage()
+	f.save(t, "service", replicaEnv, "db", r.GetDatabaseId(), svc, r.GetServer())
+	const changeID = "chg_long_relay"
+	testAutoFailoverChange(t, f, changeID, store.ChangeApplying, r.GetPrimaryServer(), r.GetServer(), *now)
+	testSaveRevisionWithChange(t, f, string(pgreplica.Kind), "dbr_1", "dbr_1", r, changeID, *now)
+	step := revision.StepProgress{Ref: resource.Ref{Kind: pgreplica.Kind}, State: revision.StepWaiting, Message: "Applying received relay logs"}
+	state := store.ChangeApplying
+	f.plans.onChange = func(_ context.Context, id string) (*revision.Record, error) {
+		return &revision.Record{Change: store.Change{ID: id, State: state}, Progress: revision.Progress{Steps: []revision.StepProgress{step}}}, nil
+	}
+	list := func() *v1.DatabaseFailoverStatus {
+		t.Helper()
+		result, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: r.GetDatabaseId()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Msg.GetFailover()
+	}
+	if got := list(); got.GetState() != "promoting" || got.GetReasonCode() != "failover_relay_draining" || got.GetActiveChangeId() != changeID {
+		t.Fatalf("relay drain is not shown: %v", got)
+	}
+	thing := "failover-relay-draining:" + r.GetDatabaseId()
+	*now = now.Add(longRelayDrain - time.Second)
+	f.stepFailoverCoordinator(ctx)
+	if hasFailoverTestAlert(t, f, thing) {
+		t.Fatal("ordinary drain opened a critical alert")
+	}
+	*now = now.Add(time.Second)
+	f.stepFailoverCoordinator(ctx)
+	if !hasFailoverTestAlert(t, f, thing) {
+		t.Fatal("long relay drain did not alert")
+	}
+	step.State = revision.StepRunning
+	f.stepFailoverCoordinator(ctx)
+	if !hasFailoverTestAlert(t, f, thing) {
+		t.Fatal("long relay drain alert resolved while the retry was running")
+	}
+	step.State, step.Reason, state = revision.StepFailed, resource.ReasonReplicaApplierFailed, store.ChangeFailed
+	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+		return tx.SetChangeState(ctx, changeID, state, "duplicate key", *now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.stepFailoverCoordinator(ctx)
+	if hasFailoverTestAlert(t, f, thing) || !hasFailoverTestAlert(t, f, "failover-held:"+r.GetDatabaseId()) {
+		t.Fatal("failed applier did not replace the long relay drain alert")
+	}
+	if got := list(); got.GetFailureReason() != resource.ReasonReplicaApplierFailed {
+		t.Fatalf("database did not report the structured applier failure: %v", got)
 	}
 }
 

@@ -93,6 +93,7 @@ type failoverDBState struct {
 	lastRemainingMs      int64
 	lastPeerRecent       bool
 	primaryStopPendingAt time.Time
+	peerStopPendingAt    time.Time
 
 	// Primary-reported WAL flush telemetry for H2 lag bounding and Slice 2 sync confirmation.
 	lastPrimaryFlushLSN      string
@@ -432,6 +433,13 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 		db.hasStreamingSample = false
 		db.lastStreamingAt = time.Time{}
 		db.lastReceivedLSN = ""
+	}
+	if report.GetPrimaryStopPending() {
+		if db.peerStopPendingAt.IsZero() || db.lastWitness.GetGeneration() != report.GetGeneration() {
+			db.peerStopPendingAt = now
+		}
+	} else {
+		db.peerStopPendingAt = time.Time{}
 	}
 	db.lastWitness = proto.CloneOf(report)
 	db.lastWitnessAt = now
@@ -2145,6 +2153,11 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			(retiredRow == nil || retiredRow.row.ChangeID == "" || storedState.LastChangeID == "" || retiredRow.row.ChangeID == storedState.LastChangeID) {
 			out.State = "degraded"
 			out.ReasonCode = "failover_failed"
+			if h.replicaEngine != nil && storedState.LastChangeID != "" {
+				if change, err := h.replicaEngine.Change(ctx, storedState.LastChangeID); err == nil {
+					out.FailureReason = change.Progress.ReplicaRelayFailure()
+				}
+			}
 			out.Reason = cmp.Or(storedState.LastReason, "Automatic failover did not confirm promotion yet.")
 			out.ActiveChangeId = storedState.LastChangeID
 			out.BlockingChangeId = storedState.LastChangeID

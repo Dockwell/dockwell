@@ -27688,6 +27688,8 @@ type PostgresReplicaResult struct {
 	CacheReplId string `protobuf:"bytes,728,opt,name=cache_repl_id,json=cacheReplId,proto3" json:"cache_repl_id,omitempty"`
 	// The standby is still applying its received relay logs and promotion can retry.
 	RelayDrainPending bool `protobuf:"varint,731,opt,name=relay_drain_pending,json=relayDrainPending,proto3" json:"relay_drain_pending,omitempty"`
+	// Stable failure code for a SQL relay drain that could not finish.
+	RelayDrainFailure string `protobuf:"bytes,733,opt,name=relay_drain_failure,json=relayDrainFailure,proto3" json:"relay_drain_failure,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -27958,6 +27960,13 @@ func (x *PostgresReplicaResult) GetRelayDrainPending() bool {
 		return x.RelayDrainPending
 	}
 	return false
+}
+
+func (x *PostgresReplicaResult) GetRelayDrainFailure() string {
+	if x != nil {
+		return x.RelayDrainFailure
+	}
+	return ""
 }
 
 // DatabaseFailoverAgentState summarizes persisted failover lease, veto and
@@ -28437,9 +28446,11 @@ type DatabaseWitnessReport struct {
 	// Replication ID for the reported cache offset.
 	CacheReplId string `protobuf:"bytes,728,opt,name=cache_repl_id,json=cacheReplId,proto3" json:"cache_repl_id,omitempty"`
 	// Monotonic age of the standby status read, including time in the agent cache.
-	StatusAgeMs   *int64 `protobuf:"varint,724,opt,name=status_age_ms,json=statusAgeMs,proto3,oneof" json:"status_age_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	StatusAgeMs *int64 `protobuf:"varint,724,opt,name=status_age_ms,json=statusAgeMs,proto3,oneof" json:"status_age_ms,omitempty"`
+	// The primary is fenced and reported that Docker has not confirmed its stop.
+	PrimaryStopPending bool `protobuf:"varint,732,opt,name=primary_stop_pending,json=primaryStopPending,proto3" json:"primary_stop_pending,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *DatabaseWitnessReport) Reset() {
@@ -28568,6 +28579,13 @@ func (x *DatabaseWitnessReport) GetStatusAgeMs() int64 {
 		return *x.StatusAgeMs
 	}
 	return 0
+}
+
+func (x *DatabaseWitnessReport) GetPrimaryStopPending() bool {
+	if x != nil {
+		return x.PrimaryStopPending
+	}
+	return false
 }
 
 // DatabaseLeaseDesired carries non-secret firewall and UDP 51827 peer rules
@@ -31737,7 +31755,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"key_prefix\x18\x03 \x01(\tR\tkeyPrefix\x12\x16\n" +
 	"\x06shared\x18\x04 \x01(\bR\x06shared\x12\x1b\n" +
-	"\tread_only\x18\x05 \x01(\bR\breadOnly\"\xe1\v\n" +
+	"\tread_only\x18\x05 \x01(\bR\breadOnly\"\x92\f\n" +
 	"\x15PostgresReplicaResult\x12%\n" +
 	"\x0eprimary_volume\x18\n" +
 	" \x01(\tR\rprimaryVolume\x12\x1f\n" +
@@ -31777,7 +31795,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x11primary_flush_lsn\x18\xb6\x05 \x01(\tR\x0fprimaryFlushLsn\x12+\n" +
 	"\x0ereceived_gtids\x18\xd2\x05 \x01(\tH\aR\rreceivedGtids\x88\x01\x01\x12#\n" +
 	"\rcache_repl_id\x18\xd8\x05 \x01(\tR\vcacheReplId\x12/\n" +
-	"\x13relay_drain_pending\x18\xdb\x05 \x01(\bR\x11relayDrainPendingB\f\n" +
+	"\x13relay_drain_pending\x18\xdb\x05 \x01(\bR\x11relayDrainPending\x12/\n" +
+	"\x13relay_drain_failure\x18\xdd\x05 \x01(\tR\x11relayDrainFailureB\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +
@@ -31846,7 +31865,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vduration_ms\x18\a \x01(\x03R\n" +
 	"durationMs\x12\x16\n" +
 	"\x06reason\x18\b \x01(\tR\x06reason\x12+\n" +
-	"\x11clear_synchronous\x18\t \x01(\bR\x10clearSynchronous\"\xf1\x04\n" +
+	"\x11clear_synchronous\x18\t \x01(\bR\x10clearSynchronous\"\xa4\x05\n" +
 	"\x15DatabaseWitnessReport\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31868,7 +31887,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x11vetoed_generation\x18\v \x01(\x04R\x10vetoedGeneration\x12+\n" +
 	"\x0ereceived_gtids\x18\xd2\x05 \x01(\tH\x02R\rreceivedGtids\x88\x01\x01\x12#\n" +
 	"\rcache_repl_id\x18\xd8\x05 \x01(\tR\vcacheReplId\x12(\n" +
-	"\rstatus_age_ms\x18\xd4\x05 \x01(\x03H\x03R\vstatusAgeMs\x88\x01\x01B\x0e\n" +
+	"\rstatus_age_ms\x18\xd4\x05 \x01(\x03H\x03R\vstatusAgeMs\x88\x01\x01\x121\n" +
+	"\x14primary_stop_pending\x18\xdc\x05 \x01(\bR\x12primaryStopPendingB\x0e\n" +
 	"\f_lag_secondsB\f\n" +
 	"\n" +
 	"_lag_bytesB\x11\n" +

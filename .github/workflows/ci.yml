@@ -481,6 +481,7 @@ jobs:
           grep -q 'ufw fixture dual passed' "$RUNNER_TEMP/docker.out"
           grep -q 'ufw fixture v4 passed' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestCatalogRedisReplicaSeedsOnFirstStartOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDatabaseFailoverLeaseAndRestartOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestAutomaticDatabaseFailoverOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestCoordinatorAutomaticFailoverOnRealDocker ' "$RUNNER_TEMP/docker.out"

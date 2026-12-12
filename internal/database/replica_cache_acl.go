@@ -167,13 +167,13 @@ func (d *UserDriver) reconcileCachedACLRecords(scope string, p *spec.PostgresRep
 			delete(all, key)
 			continue
 		}
-		// An entry without a confirmed ACL line is only used to keep the
-		// existing record during the pass that removes obsolete users.
-		if user.Line == "" {
-			continue
-		}
+		// Save the reviewed credential before ACL LOAD. If confirming the
+		// loaded line fails, the keeper must already have the new rules.
 		changed = true
-		old.Hash, old.Redis, old.Line, old.MadeFor = user.Hash, user.Redis, user.Line, user.MadeFor
+		old.Hash, old.Redis, old.MadeFor = user.Hash, user.Redis, user.MadeFor
+		if user.Line != "" {
+			old.Line = user.Line
+		}
 		old.Shared, old.KeyPrefix, old.CacheReadOnly = user.Shared, user.KeyPrefix, user.CacheReadOnly
 		all[key] = old
 	}

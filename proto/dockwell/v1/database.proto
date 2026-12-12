@@ -1006,6 +1006,8 @@ message DatabaseReplica {
   // stands, so the primary isn't healthy. Removing the replica is refused while it is,
   // as the replica may hold the only good copy of the data.
   bool primary_unanswered = 18;
+  // The standby agent needs an update to apply the reviewed cache users.
+  bool cache_agent_update_needed = 19;
 }
 
 // AddDatabaseReplicaRequest selects the server to seed with the primary's data.
@@ -1158,6 +1160,8 @@ message DatabaseFailoverStatus {
   string rebuild_server_name = 29;
   // Maximum cache lag setting in bytes, limited by the replication backlog.
   int64 cache_backlog_bytes = 30;
+  // Stable failure code for a completed promotion attempt that failed.
+  string failure_reason = 31;
 }
 
 // DatabaseFailoverLastOutcome records the most recent automatic failover result.

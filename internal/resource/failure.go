@@ -50,6 +50,9 @@ const (
 	ReasonDatabaseRelease = "database_release"
 	// ReasonPostgresDrainAborted confirms the write gate reopened before fencing.
 	ReasonPostgresDrainAborted = "postgres_drain_aborted"
+	// ReasonReplicaApplierFailed and ReasonReplicaApplierStalled report SQL relay drain failures.
+	ReasonReplicaApplierFailed  = "relay_applier_failed"
+	ReasonReplicaApplierStalled = "relay_applier_stalled"
 	// ReasonSSHRefused means an SSH operation was refused before it could act.
 	ReasonSSHRefused = "ssh_refused"
 	// ReasonHostKeyChanged means a pinned SFTP identity did not match.

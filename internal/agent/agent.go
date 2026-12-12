@@ -1346,9 +1346,11 @@ func databaseFailoverSender(send func(*agentv1.ConnectRequest) error, supportsEn
 			witness.ReceivedGtids = nil
 			witness.CacheReplId = ""
 			witness.StatusAgeMs = nil
+			witness.PrimaryStopPending = false
 		}
 		if replica := req.GetResult().GetPostgresReplica(); replica != nil {
 			replica.RelayDrainPending = false
+			replica.RelayDrainFailure = ""
 			replica.ReceivedGtids = nil
 			replica.CacheReplId = ""
 		}

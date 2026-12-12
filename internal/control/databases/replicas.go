@@ -58,7 +58,14 @@ func (h *Handler) ReplicasWith(engine *revision.Engine, mesh func(context.Contex
 	engine.PostgresSyncStallWith(h.checkPostgresSyncStall)
 	engine.CacheReplicaACLWith(h.cacheReplicaUsersChanged)
 	if h.agents != nil {
-		h.agents.OnConnect(func(string) { h.wakeReplicaJobs() })
+		h.agents.OnConnect(func(server string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := h.queueCacheACLOnConnect(ctx, server); err != nil && h.logger != nil {
+				h.logger.WarnContext(ctx, "could not queue cache user reconciliation after agent connected", "server", server, "error", err)
+			}
+			h.wakeReplicaJobs()
+		})
 	}
 }
 
@@ -492,7 +499,7 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 		case p.spec.GetApp().GetPostgresPrimaryAddress() == "":
 			out.Failover.CanEnable = false
 			out.Failover.ReasonCode = "failover_cache_address"
-			out.Failover.Reason = "Automatic failover needs a pinned private address. Remove and add the replica again to pin it"
+			out.Failover.Reason = "Automatic failover needs a pinned private address"
 		case out.Failover.GetCacheBacklogBytes() < minFailoverCacheLag:
 			out.Failover.CanEnable = false
 			out.Failover.ReasonCode = "failover_cache_backlog"
@@ -581,7 +588,7 @@ func (h *Handler) replicaStatusWithFence(ctx context.Context, scope string, p *s
 		out.CurrentRetention = primary.CurrentRetention
 	}
 	if keyValue && h.cacheReplicaACLNeedsUpgrade(p.GetServer()) {
-		out.State = "agent_outdated"
+		out.CacheAgentUpdateNeeded = true
 		out.CanPromote = false
 	}
 	return out, layer3Fenced

@@ -4599,6 +4599,8 @@ message PostgresReplicaResult {
   string cache_repl_id = 728;
   // The standby is still applying its received relay logs and promotion can retry.
   bool relay_drain_pending = 731;
+  // Stable failure code for a SQL relay drain that could not finish.
+  string relay_drain_failure = 733;
 }
 
 // DatabaseFailoverAgentState summarizes persisted failover lease, veto and
@@ -4699,6 +4701,8 @@ message DatabaseWitnessReport {
   string cache_repl_id = 728;
   // Monotonic age of the standby status read, including time in the agent cache.
   optional int64 status_age_ms = 724;
+  // The primary is fenced and reported that Docker has not confirmed its stop.
+  bool primary_stop_pending = 732;
 }
 
 // DatabaseLeaseDesired carries non-secret firewall and UDP 51827 peer rules

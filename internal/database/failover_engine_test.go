@@ -69,7 +69,7 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 			var commands []string
 			aof := false
 			drainTimedOut := false
-			applierError := false
+			applierError, failDuringWait, applierStopped, busy := false, false, false, false
 			advancing := true
 			appliedReads := 0
 			r := &ReplicaRuntime{
@@ -94,6 +94,9 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 						_, _ = io.WriteString(streams.Stdout, "OK\n")
 					case strings.HasSuffix(input, "\\G"):
 						state := "Yes\n"
+						if applierStopped {
+							state = "No\n"
+						}
 						if applierError {
 							state = "No\nLast_SQL_Errno: 1062\nLast_SQL_Error: duplicate key\n"
 						}
@@ -101,6 +104,14 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 							_, _ = io.WriteString(streams.Stdout, "Gtid_IO_Pos: 0-19-42\nSlave_SQL_Running: "+state)
 						} else {
 							_, _ = io.WriteString(streams.Stdout, "Retrieved_Gtid_Set: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:1-42\nReplica_SQL_Running: "+state)
+						}
+					case input == "START REPLICA SQL_THREAD" || input == "START SLAVE SQL_THREAD":
+						applierStopped = false
+					case strings.HasPrefix(input, "SELECT EXISTS("):
+						if !applierStopped && busy {
+							_, _ = io.WriteString(streams.Stdout, "1\n")
+						} else {
+							_, _ = io.WriteString(streams.Stdout, "0\n")
 						}
 					case strings.HasPrefix(input, "SELECT @@global.gtid_"):
 						if advancing {
@@ -111,6 +122,9 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 						reply := "0\n"
 						if drainTimedOut {
 							reply = "1\n"
+						}
+						if failDuringWait {
+							applierError = true
 						}
 						_, _ = io.WriteString(streams.Stdout, reply)
 					case strings.HasPrefix(input, "SHOW "):
@@ -179,10 +193,19 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 				applierError = false
 				drainTimedOut = true
 				advancing = false
+				failDuringWait = true
+				if _, err := r.Call(ctx, call); err == nil || !strings.Contains(err.Error(), "duplicate key") || resource.ReasonOf(err) != resource.ReasonReplicaApplierFailed {
+					t.Fatalf("applier error during the wait was not surfaced: %v", err)
+				}
+				applierError, failDuringWait = false, false
 				if _, err := r.Call(ctx, call); err == nil || !strings.Contains(err.Error(), "did not advance") || errors.Is(err, resource.ErrReplicaRelayDrainPending) {
 					t.Fatalf("stalled applier was retried: %v", err)
 				}
-				advancing = true
+				busy, applierStopped = true, true
+				if _, err := r.Call(ctx, call); !errors.Is(err, resource.ErrReplicaRelayDrainPending) || applierStopped {
+					t.Fatalf("a cleanly stopped applier did not start and keep the busy transaction pending: %v", err)
+				}
+				advancing, busy = true, false
 				if _, err := r.Call(ctx, call); !errors.Is(err, resource.ErrReplicaRelayDrainPending) {
 					t.Fatalf("relay drain timeout did not leave promotion pending: %v", err)
 				}

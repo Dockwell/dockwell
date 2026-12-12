@@ -1499,7 +1499,11 @@ export function alertTitle(
         case "failover_held_back":
           return i18n._(msg`Automatic failover for ${subject} was held back`);
         case "failover_failed":
+        case "relay_applier_failed":
+        case "relay_applier_stalled":
           return i18n._(msg`Automatic failover for ${subject} failed`);
+        case "failover_relay_draining":
+          return i18n._(msg`${server} is still applying relay logs for ${subject}`);
         case "failover_primary_stop_pending":
           return i18n._(msg`${server} cannot confirm its database stopped`);
         case "failover_restore_mismatch":
@@ -1518,7 +1522,6 @@ export function alertTitle(
 
 export function fleetAlertDetail(
   a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverId" | "serverName" | "variant" | "where"> & {
-    detail?: string;
     value?: number;
   },
   i18n: I18n,
@@ -1563,14 +1566,25 @@ export function fleetAlertDetail(
         msg`${source} is unreachable and automatic failover to ${target} was held back, so writes fail until ${source} recovers or you review Promote replica.`,
       );
     case "failover_failed":
-      return (
-        a.detail ||
-        i18n._(
-          msg`${source} stopped taking writes, and automatic failover to ${target} did not confirm for ${service}. Open the change or check ${target}.`,
-        )
+      return i18n._(
+        msg`${source} stopped taking writes, and automatic failover to ${target} did not confirm for ${service}. Open the change or check ${target}.`,
+      );
+    case "relay_applier_failed":
+      return i18n._(
+        msg`${target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion.`,
+      );
+    case "relay_applier_stalled":
+      return i18n._(
+        msg`${target} stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion.`,
+      );
+    case "failover_relay_draining":
+      return i18n._(
+        msg`${source} is still applying received relay logs. Writes are unavailable until it finishes. Check the standby for a long transaction or a blocking lock.`,
       );
     case "failover_primary_stop_pending":
-      return i18n._(msg`${source} is fenced while Docker stops the old database process. Check Docker on ${source}.`);
+      return i18n._(
+        msg`${source} cannot confirm its old database process stopped, so writes fail and automatic failover waits. Check Docker on ${source}.`,
+      );
     case "failover_restore_mismatch":
       return i18n._(
         msg`${source} already moved ahead of this backup for ${service}, so write leases and automatic failover are suspended.`,

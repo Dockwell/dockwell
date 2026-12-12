@@ -39,11 +39,13 @@ const (
 	FailoverRenewTimeout        = 2 * time.Second
 	FailoverSuperviseInterval   = 5 * time.Second
 	FailoverWitnessStatusEvery  = 10 * time.Second
-	failoverDockerTimeout       = 5 * time.Second
-	failoverStatusTimeout       = 3 * time.Second
-	failoverLeaseSealPurpose    = "database failover lease state"
-	failoverArmedPrimariesFile  = "armed-primaries"
-	failoverLocalDisarmDir      = "local-disarmed"
+	// Give the standby one status interval, one reporting tick and time to read.
+	FailoverWitnessStatusDeadline = FailoverWitnessStatusEvery + FailoverRenewInterval + failoverStatusTimeout
+	failoverDockerTimeout         = 5 * time.Second
+	failoverStatusTimeout         = 3 * time.Second
+	failoverLeaseSealPurpose      = "database failover lease state"
+	failoverArmedPrimariesFile    = "armed-primaries"
+	failoverLocalDisarmDir        = "local-disarmed"
 )
 
 type localDisarmMarker struct {
@@ -142,7 +144,9 @@ type leaseRuntime struct {
 	// Standby monotonic state.
 	lastGrantAt       time.Duration
 	hasGranted        bool
+	peerStopPending   bool
 	lastStatusRead    time.Duration
+	lastStatusCycle   time.Duration
 	lastStandbyStatus *agentv1.PostgresReplicaResult
 }
 
@@ -2298,7 +2302,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pkt, ok := m.renewPeerUDP(ctx, rec, nonce)
+			pkt, ok := m.renewPeerUDP(ctx, rec, nonce, stopPending)
 			if !ok {
 				return
 			}
@@ -2485,17 +2489,18 @@ func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLe
 	}
 }
 
-func (m *FailoverLeaseManager) renewPeerUDP(ctx context.Context, rec *FailoverLeaseRecord, nonce [16]byte) (leasePacket, bool) {
+func (m *FailoverLeaseManager) renewPeerUDP(ctx context.Context, rec *FailoverLeaseRecord, nonce [16]byte, stopPending bool) (leasePacket, bool) {
 	peerAddr, err := netip.ParseAddr(stripPrefix(rec.PeerMeshIP))
 	if err != nil || !peerAddr.Is4() {
 		return leasePacket{}, false
 	}
 	reqBytes, err := encodeLeasePacket(leasePacket{
-		Kind:       leaseKindRequest,
-		Generation: rec.Generation,
-		DurationMs: uint64(m.leaseDuration().Milliseconds()), //nolint:gosec // positive duration.
-		DBHash:     hashDatabaseID(rec.DatabaseID),
-		Nonce:      nonce,
+		Kind:        leaseKindRequest,
+		StopPending: stopPending,
+		Generation:  rec.Generation,
+		DurationMs:  uint64(m.leaseDuration().Milliseconds()), //nolint:gosec // positive duration.
+		DBHash:      hashDatabaseID(rec.DatabaseID),
+		Nonce:       nonce,
 	}, rec.LeaseKey)
 	if err != nil {
 		return leasePacket{}, false
@@ -2870,6 +2875,7 @@ func (m *FailoverLeaseManager) handlePeerRequest(raw []byte, req leasePacket, fr
 		rt := m.runtimeLocked(matched.DatabaseID)
 		rt.lastGrantAt = now
 		rt.hasGranted = true
+		rt.peerStopPending = req.StopPending
 		reply.Granted = true
 		reply.Generation = matched.Generation
 	default:
@@ -2909,12 +2915,13 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 
 	now := m.now()
 	type item struct {
-		rec        FailoverLeaseRecord
-		needStatus bool
-		lastGrant  int64
-		uptime     int64
-		cached     *agentv1.PostgresReplicaResult
-		statusAt   time.Duration
+		rec         FailoverLeaseRecord
+		needStatus  bool
+		lastGrant   int64
+		uptime      int64
+		cached      *agentv1.PostgresReplicaResult
+		statusAt    time.Duration
+		stopPending bool
 	}
 	var list []item
 	m.mu.Lock()
@@ -2927,16 +2934,17 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 		if rt.hasGranted {
 			lastGrant = max(int64(0), (now - rt.lastGrantAt).Milliseconds())
 		}
-		needStatus := rt.lastStandbyStatus == nil || now-rt.lastStatusRead >= m.witnessStatusEvery()
+		needStatus := rt.lastStandbyStatus == nil || now-rt.lastStatusCycle >= m.witnessStatusEvery()
 		cp := *rec
 		cp.LeaseKey = nil
 		list = append(list, item{
-			rec:        cp,
-			needStatus: needStatus,
-			lastGrant:  lastGrant,
-			uptime:     m.uptimeMsLocked(now),
-			cached:     rt.lastStandbyStatus,
-			statusAt:   rt.lastStatusRead,
+			rec:         cp,
+			needStatus:  needStatus,
+			lastGrant:   lastGrant,
+			uptime:      m.uptimeMsLocked(now),
+			cached:      rt.lastStandbyStatus,
+			statusAt:    rt.lastStatusRead,
+			stopPending: rt.hasGranted && rt.peerStopPending,
 		})
 	}
 	m.mu.Unlock()
@@ -2946,7 +2954,7 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 		st, statusAt := it.cached, it.statusAt
 		if it.needStatus && m.Runtime != nil && m.Runtime.Client != nil {
 			readAt := m.now()
-			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			sctx, cancel := context.WithTimeout(ctx, failoverStatusTimeout)
 			got, err := m.Runtime.statusWithFailoverPosition(sctx, it.rec.Scope, &spec.PostgresReplica{
 				DatabaseId:     it.rec.DatabaseID,
 				Service:        it.rec.Service,
@@ -2965,6 +2973,7 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 				if rt := m.state[it.rec.DatabaseID]; rt != nil && m.records[it.rec.DatabaseID].Generation == it.rec.Generation {
 					rt.lastStandbyStatus = got
 					rt.lastStatusRead = readAt
+					rt.lastStatusCycle = now
 				}
 				m.mu.Unlock()
 			}
@@ -2975,11 +2984,12 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 			it.lastGrant += elapsed
 		}
 		report := &agentv1.DatabaseWitnessReport{
-			DatabaseId:       it.rec.DatabaseID,
-			Generation:       it.rec.Generation,
-			LastGrantAgeMs:   it.lastGrant,
-			AgentUptimeMs:    it.uptime + elapsed,
-			VetoedGeneration: it.rec.VetoedGeneration,
+			DatabaseId:         it.rec.DatabaseID,
+			Generation:         it.rec.Generation,
+			LastGrantAgeMs:     it.lastGrant,
+			AgentUptimeMs:      it.uptime + elapsed,
+			VetoedGeneration:   it.rec.VetoedGeneration,
+			PrimaryStopPending: it.stopPending,
 		}
 		if st != nil {
 			report.InRecovery = st.GetInRecovery()

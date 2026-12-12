@@ -3294,8 +3294,10 @@ type DatabaseReplica struct {
 	// stands, so the primary isn't healthy. Removing the replica is refused while it is,
 	// as the replica may hold the only good copy of the data.
 	PrimaryUnanswered bool `protobuf:"varint,18,opt,name=primary_unanswered,json=primaryUnanswered,proto3" json:"primary_unanswered,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The standby agent needs an update to apply the reviewed cache users.
+	CacheAgentUpdateNeeded bool `protobuf:"varint,19,opt,name=cache_agent_update_needed,json=cacheAgentUpdateNeeded,proto3" json:"cache_agent_update_needed,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *DatabaseReplica) Reset() {
@@ -3450,6 +3452,13 @@ func (x *DatabaseReplica) GetCurrentRetention() int64 {
 func (x *DatabaseReplica) GetPrimaryUnanswered() bool {
 	if x != nil {
 		return x.PrimaryUnanswered
+	}
+	return false
+}
+
+func (x *DatabaseReplica) GetCacheAgentUpdateNeeded() bool {
+	if x != nil {
+		return x.CacheAgentUpdateNeeded
 	}
 	return false
 }
@@ -4424,8 +4433,10 @@ type DatabaseFailoverStatus struct {
 	RebuildServerName    string                       `protobuf:"bytes,29,opt,name=rebuild_server_name,json=rebuildServerName,proto3" json:"rebuild_server_name,omitempty"`
 	// Maximum cache lag setting in bytes, limited by the replication backlog.
 	CacheBacklogBytes int64 `protobuf:"varint,30,opt,name=cache_backlog_bytes,json=cacheBacklogBytes,proto3" json:"cache_backlog_bytes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Stable failure code for a completed promotion attempt that failed.
+	FailureReason string `protobuf:"bytes,31,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DatabaseFailoverStatus) Reset() {
@@ -4666,6 +4677,13 @@ func (x *DatabaseFailoverStatus) GetCacheBacklogBytes() int64 {
 		return x.CacheBacklogBytes
 	}
 	return 0
+}
+
+func (x *DatabaseFailoverStatus) GetFailureReason() string {
+	if x != nil {
+		return x.FailureReason
+	}
+	return ""
 }
 
 // DatabaseFailoverLastOutcome records the most recent automatic failover result.
@@ -5048,7 +5066,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\timport_id\x18\x02 \x01(\tR\bimportId\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\"\x1e\n" +
-	"\x1cCancelDatabaseImportResponse\"\xec\x05\n" +
+	"\x1cCancelDatabaseImportResponse\"\xa7\x06\n" +
 	"\x0fDatabaseReplica\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -5073,7 +5091,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"wal_status\x18\x0f \x01(\tR\twalStatus\x12!\n" +
 	"\fplacement_id\x18\x10 \x01(\tR\vplacementId\x120\n" +
 	"\x11current_retention\x18\x11 \x01(\x03H\x04R\x10currentRetention\x88\x01\x01\x12-\n" +
-	"\x12primary_unanswered\x18\x12 \x01(\bR\x11primaryUnansweredB\f\n" +
+	"\x12primary_unanswered\x18\x12 \x01(\bR\x11primaryUnanswered\x129\n" +
+	"\x19cache_agent_update_needed\x18\x13 \x01(\bR\x16cacheAgentUpdateNeededB\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +
@@ -5146,7 +5165,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x0fmax_lag_seconds\x18\b \x01(\rR\rmaxLagSeconds\x12\"\n" +
 	"\rmax_lag_bytes\x18\t \x01(\x03R\vmaxLagBytes\"M\n" +
 	"\x1eRebuildDatabaseReplicaResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x97\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xbe\n" +
 	"\n" +
 	"\x16DatabaseFailoverStatus\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
@@ -5187,7 +5206,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"canRebuild\x12*\n" +
 	"\x11rebuild_server_id\x18\x1c \x01(\tR\x0frebuildServerId\x12.\n" +
 	"\x13rebuild_server_name\x18\x1d \x01(\tR\x11rebuildServerName\x12.\n" +
-	"\x13cache_backlog_bytes\x18\x1e \x01(\x03R\x11cacheBacklogBytes\"\xb8\x03\n" +
+	"\x13cache_backlog_bytes\x18\x1e \x01(\x03R\x11cacheBacklogBytes\x12%\n" +
+	"\x0efailure_reason\x18\x1f \x01(\tR\rfailureReason\"\xb8\x03\n" +
 	"\x1bDatabaseFailoverLastOutcome\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1b\n" +
 	"\tchange_id\x18\x02 \x01(\tR\bchangeId\x12$\n" +

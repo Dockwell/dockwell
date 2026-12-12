@@ -152,7 +152,7 @@ export function DatabaseReplicas({
   /**
    * Why a replica stopped streaming, with its one way on (#1049, D1 and the review's H1). The primary first: a down
    * primary leaves Promote as the way on, and an unhealthy one leaves nothing that deletes the replica, which may
-   * hold the only good copy. Then the replica's own server. Only with both well is Add it again offered.
+   * hold the only good copy. Then the replica's own server. Only with both well is Seed replica again offered.
    */
   const stopped = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
@@ -231,7 +231,7 @@ export function DatabaseReplicas({
         <span>{row.walStatus === "lost" ? t`Its slot lost the changes it needs` : t`Streaming stopped`}</span>
         {remove.allowed && add.allowed ? (
           <Button size="sm" variant="secondary" onClick={() => addAgain(row)}>
-            <Trans>Add it again</Trans>
+            <Trans>Seed replica again</Trans>
           </Button>
         ) : null}
       </span>
@@ -290,9 +290,11 @@ export function DatabaseReplicas({
     return (
       <div className="database-replica-details">
         <StatusBadge status={state?.status ?? "unknown"} label={state?.word ?? t`Unknown`} labelIsState />
-        {row.state === "agent_outdated" ? (
+        {row.cacheAgentUpdateNeeded ? <span>{t`Update needed`}</span> : null}
+        {row.cacheAgentUpdateNeeded || row.state === "agent_outdated" ? (
           <UpgradeAgentLink serverIds={[row.serverId]} />
-        ) : row.state === "fence_pending" ? (
+        ) : null}
+        {row.state === "fence_pending" ? (
           failover?.reasonCode === "failover_failed" ? (
             <Trans>Fencing {label(row)} when it reconnects.</Trans>
           ) : (

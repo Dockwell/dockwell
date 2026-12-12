@@ -154,29 +154,66 @@ func (h *Handler) cacheStandbys(ctx context.Context, scope, service string) ([]*
 		if err != nil {
 			return err
 		}
-		stored := make([]store.StoredSpec, 0, len(rows))
-		for _, row := range rows {
-			stored = append(stored, store.StoredSpec{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec})
+		standbys, err := h.decodeCacheStandbys(ctx, tx, rows)
+		for _, standby := range standbys {
+			if standby.spec.GetService() == service {
+				out = append(out, standby.spec)
+			}
 		}
-		specs, rejected, err := h.keeper.DecodeEach(ctx, tx, stored)
+		return err
+	})
+	return out, err
+}
+
+func (h *Handler) decodeCacheStandbys(ctx context.Context, tx *store.Tx, rows []store.Resource) ([]replicaStoreRow, error) {
+	stored := make([]store.StoredSpec, 0, len(rows))
+	for _, row := range rows {
+		stored = append(stored, store.StoredSpec{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec})
+	}
+	specs, rejected, err := h.keeper.DecodeEach(ctx, tx, stored)
+	if err != nil {
+		return nil, err
+	}
+	var standbys []replicaStoreRow
+	for i, decoded := range specs {
+		if rejected[i] != nil {
+			if h.logger != nil {
+				h.logger.WarnContext(ctx, "skipping an unreadable replica during cache user reconciliation", "replica", rows[i].ID, "error", rejected[i])
+			}
+			continue
+		}
+		p := decoded.(*spec.PostgresReplica)
+		if !p.GetPromoted() && cacheReplicaEngine(p.GetEngine()) {
+			standbys = append(standbys, replicaStoreRow{row: rows[i], spec: p})
+		}
+	}
+	return standbys, nil
+}
+
+// Reconnects include agent upgrades. Review the current users on each cache
+// standby on the server, including edits committed while the agent was outdated.
+func (h *Handler) queueCacheACLOnConnect(ctx context.Context, server string) error {
+	if !h.replicaOnline(server) || h.cacheReplicaACLNeedsUpgrade(server) {
+		return nil
+	}
+	var standbys []replicaStoreRow
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListKind(ctx, string(pgreplica.Kind))
 		if err != nil {
 			return err
 		}
-		for i, decoded := range specs {
-			if rejected[i] != nil {
-				if h.logger != nil {
-					h.logger.WarnContext(ctx, "skipping an unreadable replica during cache user reconciliation", "replica", rows[i].ID, "error", rejected[i])
-				}
-				continue
-			}
-			p := decoded.(*spec.PostgresReplica)
-			if p.GetService() == service && !p.GetPromoted() && cacheReplicaEngine(p.GetEngine()) {
-				out = append(out, p)
-			}
+		standbys, err = h.decodeCacheStandbys(ctx, tx, rows)
+		return err
+	}); err != nil {
+		return err
+	}
+	var errs []error
+	for _, standby := range standbys {
+		if standby.spec.GetServer() == server {
+			errs = append(errs, h.queueReplicaJob(ctx, agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, server, standby.row.Scope, standby.spec))
 		}
-		return nil
-	})
-	return out, err
+	}
+	return errors.Join(errs...)
 }
 
 func (h *Handler) refreshCacheReplicaUsers(ctx context.Context, scope string, replica *spec.PostgresReplica) error {

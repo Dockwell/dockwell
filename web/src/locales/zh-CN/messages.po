@@ -1988,7 +1988,7 @@ msgid "{server} can't be reached"
 msgstr "无法连接到 {server}"
 
 msgid "{server} cannot confirm its database stopped"
-msgstr "{server} 无法确认数据库已停止。"
+msgstr "{server} 无法确认数据库已停止"
 
 msgid "{server} cannot enforce failover write leases for {subject}"
 msgstr "{server} 无法为 {subject} 执行故障转移写租约"
@@ -2001,6 +2001,9 @@ msgstr "{server} 已恢复"
 
 msgid "{server} is back, after {span} down"
 msgstr "{server} 已恢复，此前宕机 {span}"
+
+msgid "{server} is still applying relay logs for {subject}"
+msgstr "{server} 仍在应用 {subject} 的中继日志"
 
 msgid "{server} joined as the control server"
 msgstr "{server} 作为控制服务器加入"
@@ -2041,6 +2044,9 @@ msgstr "{service} 在目标服务器上运行正常。清理将在 {source} 重�
 msgid "{source} already moved ahead of this backup for {service}, so write leases and automatic failover are suspended."
 msgstr "{source} 上的 {service} 已超出此备份时的状态，写租约和自动故障转移已暂停。"
 
+msgid "{source} cannot confirm its old database process stopped, so writes fail and automatic failover waits. Check Docker on {source}."
+msgstr "{source} 无法确认旧数据库进程已停止，因此无法写入，自动故障转移继续等待。请检查 {source} 上的 Docker。"
+
 msgid "{source} cannot enforce failover write leases for {service}, so automatic failover stays paused until its agent is updated."
 msgstr "{source} 无法为 {service} 强制执行故障转移写租约，在更新其代理之前自动故障转移将保持暂停。"
 
@@ -2050,8 +2056,8 @@ msgstr "{source} 未能完成计划重启，在 {source} 恢复或你在 {target
 msgid "{source} has been away for 30 s, so writes on {service} wait."
 msgstr "{source} 已失联 30 秒，{service} 上的写入正在等待。"
 
-msgid "{source} is fenced while Docker stops the old database process. Check Docker on {source}."
-msgstr "{source} 已隔离，Docker 正在停止旧数据库进程。请检查 {source} 上的 Docker。"
+msgid "{source} is still applying received relay logs. Writes are unavailable until it finishes. Check the standby for a long transaction or a blocking lock."
+msgstr "{source} 仍在应用已收到的中继日志，完成前无法写入。请检查备库是否有长事务或阻塞锁。"
 
 msgid "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
 msgstr "{source} 无法访问且向 {target} 的自动故障转移已被暂缓，在 {source} 恢复或审核「提升副本」之前写入将失败。"
@@ -2100,6 +2106,12 @@ msgstr "{server} 上的 {subject} 无法连接到数据库"
 
 msgid "{subject}'s certificate has ended"
 msgstr "{subject} 的证书已过期"
+
+msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
+msgstr "{target} 无法应用中继日志，当前无法写入。请打开变更查看并修复 SQL 错误，然后继续提升。"
+
+msgid "{target} stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion."
+msgstr "{target} 应用中继日志已停滞，当前无法写入。请检查复制状态，然后继续提升。"
 
 msgid "{task} failed"
 msgstr "{task} 失败了"
@@ -19326,8 +19338,17 @@ msgstr "旧主库已停止接受写入。备库尚未确认提升。请打开变
 msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 msgstr "主库已停止并在本地解除防备，请提升副本以恢复数据库。"
 
+msgid "The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
+msgstr "备库无法应用中继日志，当前无法写入。请打开变更查看并修复 SQL 错误，然后继续提升。"
+
 msgid "The standby disconnected while synchronous failover is on."
 msgstr "同步故障转移开启期间备库已断开连接。"
+
+msgid "The standby stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion."
+msgstr "备库应用中继日志已停滞，当前无法写入。请检查复制状态，然后继续提升。"
+
+msgid "Writes are unavailable and automatic failover is waiting. Check Docker on {name}."
+msgstr "当前无法写入，自动故障转移仍在等待。请检查 {name} 上的 Docker。"
 
 msgid "Writes on {primaryName} are waiting on the standby"
 msgstr "{primaryName} 上的写入正在等待备库"
@@ -19346,6 +19367,9 @@ msgstr "{blockingName} 已停止并在本地解除防备，请提升副本以恢
 
 msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
 msgstr "{fromName} 已停止接受写入。{targetName} 尚未确认提升。请打开变更或检查 {targetName}。"
+
+msgid "{name} cannot confirm its database stopped"
+msgstr "{name} 无法确认数据库已停止"
 
 msgid "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
 msgstr "{primaryName} 未能完成计划重启，恢复期间自动故障转移将保持暂停。"
@@ -19375,6 +19399,9 @@ msgstr "异步"
 
 msgid "Automatic failover"
 msgstr "自动故障转移"
+
+msgid "Automatic failover could not start."
+msgstr "无法启动自动故障转移。"
 
 msgid "Automatic failover did not confirm promotion yet."
 msgstr "自动故障转移尚未确认提升。"
@@ -19591,6 +19618,9 @@ msgstr "正在等待 {primaryName} 维护后的宽限期结束，随后恢复自
 msgid "Waiting for servers to reconnect after the control server started."
 msgstr "控制服务器刚启动，正在等待各服务器重新连接。"
 
+msgid "Writes are unavailable while {primaryName} checks that its old database process stopped."
+msgstr "在 {primaryName} 确认旧数据库进程已停止之前，无法写入。"
+
 #. placeholder {0}: String(boundLossSec)
 msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
 msgstr "写入保持高速，故障转移最多可能丢失最近 {0} 秒的已提交写入。"
@@ -19616,9 +19646,6 @@ msgstr "{name} 的代理需要更新后才能开启同步故障转移"
 
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} 无法连接控制服务器，但仍在与 {standbyName} 续期写租约。"
-
-msgid "{primaryName} is fenced while Docker stops the old database process."
-msgstr "{primaryName} 已隔离，Docker 正在停止旧数据库进程。"
 
 #. placeholder {0}: String(maxLagSec)
 msgid "{standbyName} could not confirm receiving committed writes within {0} s."
@@ -19932,9 +19959,6 @@ msgstr "在重建并启用自动故障转移前，需要先更新 {name} 上的�
 #. placeholder {0}: label(target)
 msgid "Add a replica on {0}"
 msgstr "在 {0} 上添加副本"
-
-msgid "Add it again"
-msgstr "重新添加"
 
 msgid "Adding a replica restarts the cache, which can lose recent writes."
 msgstr "添加副本会重启缓存，可能丢失最近的写入。"
