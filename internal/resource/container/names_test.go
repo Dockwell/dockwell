@@ -147,17 +147,21 @@ func TestNoContainerJoinsANetworkOfItsOwnByItsID(t *testing.T) {
 func TestNetworksAreJoinedByName(t *testing.T) {
 	e := dockertest.New(t)
 	images(e)
-	e.AddNetwork(docker.Network{ID: "cafe", Name: "someones-internal", Driver: "bridge", Internal: true})
+	// The prefix is long enough that no random ID the fake engine gives
+	// another network starts with it too: four hex digits matched the
+	// default bridge or front about once in 30,000 runs.
+	const prefix = "cafe0123456789ab"
+	e.AddNetwork(docker.Network{ID: prefix, Name: "someones-internal", Driver: "bridge", Internal: true})
 	e.AddNetwork(docker.Network{Name: "front", Driver: "bridge"})
 	l := resource.Local{Drivers: drivers(e)}
 	ref := resource.Ref{Kind: container.Kind, Scope: "srv_A", Name: "web"}
-	spec := &resourcev1.Container{Image: "nginx:1.27", Networks: []string{"cafe"}}
+	spec := &resourcev1.Container{Image: "nginx:1.27", Networks: []string{prefix}}
 	if err := container.Validate(spec); err != nil {
 		t.Fatal(err)
 	}
 	err := l.Apply(t.Context(), resource.Step{Ref: ref, Decision: resource.Decision{Action: resource.ActionCreate}}, spec)
-	if err == nil || !strings.Contains(err.Error(), "the network cafe isn't on this server, so web can't join it") {
-		t.Errorf("joining cafe, which isn't there = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "the network "+prefix+" isn't on this server, so web can't join it") {
+		t.Errorf("joining %s, which isn't there = %v", prefix, err)
 	}
 	if c := e.Container("web"); c != nil {
 		t.Errorf("web was made, on %v", c.NetworkSettings.Networks)
