@@ -34,6 +34,9 @@ type Zone struct {
 	ReadOnly bool
 	// DefaultTTL is the zone's default TTL in seconds, when reported by the provider.
 	DefaultTTL int
+	// Nameservers are the authoritative nameservers assigned to this zone by
+	// the provider, normalized lowercase with no trailing dot (ADR 0138).
+	Nameservers []string
 }
 
 // TXT is a TXT record, by its ID at the provider, with its value.
@@ -116,6 +119,12 @@ type GuardedDeleter interface {
 // (ADR 0099, ADR 0104, ADR 0136).
 type CapabilityChecker interface {
 	CheckCapabilitiesForZones(ctx context.Context, found []Zone, dnsWrites bool) Capabilities
+}
+
+// DNSSECReader optionally inspects whether a provider currently has DNSSEC
+// signing enabled for a zone (ADR 0138).
+type DNSSECReader interface {
+	DNSSECEnabled(ctx context.Context, zone Zone) (bool, error)
 }
 
 // Providers reads the DNS providers an admin connected, and reaches their APIs.

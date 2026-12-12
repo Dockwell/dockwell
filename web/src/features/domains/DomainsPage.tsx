@@ -112,6 +112,8 @@ export interface DomainsSearch extends ListSearch {
   server?: string;
   /** The route whose sheet of who gets in is open, by ID (ADR 0087). */
   private?: string;
+  /** The fleet domain whose Traffic path sheet is open, by domain name (ADR 0138). */
+  traffic?: string;
   /** Add a domain opens with the page, as the top bar's New offers it (#617). */
   add?: boolean;
 }
@@ -229,8 +231,13 @@ export function DomainsPage({
     if (isRateLimitedTestAddress(row.domain) && row.service) setCustomDomainFor(row.service);
     else setMoving(row);
   };
-  // A fleet domain's traffic path, by its name (ADR 0120).
-  const [traffic, setTraffic] = useState<string>();
+  // A fleet domain's traffic path, by its name (ADR 0120, ADR 0138).
+  const [trafficHere, setTrafficHere] = useState<string>();
+  const traffic = search.traffic ?? trafficHere;
+  const setTraffic = (domain: string | undefined) => {
+    setTrafficHere(domain);
+    if (domain === undefined && search.traffic) onSearch?.({ ...search, traffic: undefined });
+  };
   // When two connected providers hold the same zone on "Serve from every server" (M2).
   const [fleetProviderPick, setFleetProviderPick] = useState<{
     domain: string;
@@ -443,7 +450,7 @@ export function DomainsPage({
                   setFleetProviderChecking(true);
                   const knownProjectId = places.place(scope)?.scope ?? "";
                   void resolveFleetProviderCandidates(transport, row.domain.name, scope, knownProjectId)
-                    .then((tied) => {
+                    .then(({ tied, delegatedProvider }) => {
                       if (fleetPickSeq.current !== seq) return;
                       setFleetProviderChecking(false);
                       if (tied.length > 1) {
@@ -451,7 +458,7 @@ export function DomainsPage({
                         return;
                       }
                       setFleetProviderPick(undefined);
-                      openPlan();
+                      openPlan(delegatedProvider);
                     })
                     .catch((err: unknown) => {
                       if (fleetPickSeq.current !== seq) return;
@@ -813,7 +820,7 @@ export function DomainsPage({
                   setFleetProviderChecking(true);
                   const knownProjectId = places.place(retryScope)?.scope ?? "";
                   void resolveFleetProviderCandidates(transport, domain, retryScope, knownProjectId)
-                    .then((tied) => {
+                    .then(({ tied, delegatedProvider }) => {
                       if (fleetPickSeq.current !== seq) return;
                       setFleetProviderChecking(false);
                       if (tied.length > 1) {
@@ -823,7 +830,12 @@ export function DomainsPage({
                       setFleetProviderPick(undefined);
                       sheet.open({
                         kind: "plan",
-                        make: () => domainClient.planFleetDomain({ domain, fleet: true }),
+                        make: () =>
+                          domainClient.planFleetDomain({
+                            domain,
+                            fleet: true,
+                            ...(delegatedProvider ? { dnsProvider: delegatedProvider } : {}),
+                          }),
                         planningLabel: t`Planning ${domain} on every server`,
                       });
                     })

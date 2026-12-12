@@ -4,6 +4,7 @@ import { createClient, type Transport } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
+  DnsMovePhase,
   type DnsProviderInfo,
   DomainService,
   ResourceService,
@@ -24,7 +25,7 @@ import { sentence } from "../../lib/errors";
 import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { providerCardName } from "../dns/dns";
+import { providerCardName, providerDisplayName } from "../dns/dns";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { NEED } from "../servers/server";
 import { ServerStateFixButton } from "../servers/serverState";
@@ -118,6 +119,16 @@ export function FleetServingError({
 function useEntryWords(): (path: TrafficPath) => string {
   const { t } = useLingui();
   return (path) => {
+    if (path.dnsMove) {
+      const sameKind =
+        providerDisplayName(path.dnsMove.fromProviderKind) === providerDisplayName(path.dnsMove.toProviderKind);
+      const toBase = providerDisplayName(path.dnsMove.toProviderKind);
+      const toLabel = sameKind && path.dnsMove.toProvider ? `${toBase} (${path.dnsMove.toProvider})` : toBase;
+      if (path.dnsMove.phase === DnsMovePhase.VERIFIED && path.dnsMove.canFinish) {
+        return t`Ready to switch to ${toLabel}`;
+      }
+      return t`Moving to ${toLabel}`;
+    }
     if (path.cloudEntry) {
       return path.cloudEntry.floatingIp ? t`Hetzner floating IP` : t`Hetzner load balancer`;
     }
@@ -194,12 +205,17 @@ export class FleetProjectScopeError extends Error {
  * loaded yet, and raises a retryable lookup failure when scope is missing
  * instead of falling back to unscoped providers.
  */
+export interface FleetProviderResolution {
+  tied: DnsProviderInfo[];
+  delegatedProvider?: string | undefined;
+}
+
 export async function resolveFleetProviderCandidates(
   transport: Transport,
   domain: string,
   envScope: string,
   knownProjectId: string,
-): Promise<DnsProviderInfo[]> {
+): Promise<FleetProviderResolution> {
   let projectId = knownProjectId;
   if (!projectId && envScope) {
     const client = createClient(ResourceService, transport);
@@ -225,8 +241,11 @@ export async function resolveFleetProviderCandidates(
   if (!projectId) {
     throw new FleetProjectScopeError();
   }
-  const listed = await createClient(DomainService, transport).listDnsProviders({ projectId });
-  return tiedFleetProviders(listed.providers, domain, projectId);
+  const listed = await createClient(DomainService, transport).listDnsProviders({ projectId, domain });
+  if (listed.delegatedProvider) {
+    return { tied: [], delegatedProvider: listed.delegatedProvider };
+  }
+  return { tied: tiedFleetProviders(listed.providers, domain, projectId) };
 }
 
 /**
@@ -360,7 +379,7 @@ export function FleetServingRow({
     const seq = ++checkSeq.current;
     setCheckingProviders(true);
     void resolveFleetProviderCandidates(transport, path.domain, envScope, projectId)
-      .then((tied) => {
+      .then(({ tied, delegatedProvider }) => {
         if (checkSeq.current !== seq) return;
         setCheckingProviders(false);
         if (tied.length > 1) {
@@ -368,7 +387,7 @@ export function FleetServingRow({
           return;
         }
         setProviderPick(undefined);
-        openFleetPlan();
+        openFleetPlan(delegatedProvider);
       })
       .catch((err: unknown) => {
         if (checkSeq.current !== seq) return;

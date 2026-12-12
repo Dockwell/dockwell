@@ -875,8 +875,8 @@ func Provider(p *resource.ProviderStep) *dockwellv1.ProviderStep {
 	if p == nil {
 		return nil
 	}
-	return &dockwellv1.ProviderStep{Provider: p.Provider, ProviderKind: p.ProviderKind, Action: dockwellv1.ProviderAction(p.Action), Target: p.Target, //nolint:gosec // a small enum
-		Name: p.Name, Was: p.Was, To: p.To, Routing: p.Routing}
+	return &dockwellv1.ProviderStep{Provider: p.Provider, ProviderKind: p.ProviderKind, Action: dockwellv1.ProviderAction(p.Action), Target: p.Target, CertificateUnverified: p.CertificateUnverified, //nolint:gosec // a small enum
+		Name: p.Name, Was: p.Was, To: p.To, Routing: p.Routing, DelegationConfirmedAt: p.DelegationConfirmedAt}
 }
 
 // ProviderFrom reads a step at Cloudflare as the API says it; nil for none. What

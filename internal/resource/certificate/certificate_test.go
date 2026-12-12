@@ -144,3 +144,51 @@ func TestProvingProviderHonorsChoiceAndRefusesAlphabeticalTie(t *testing.T) {
 		t.Fatalf("ProvingProvider(more specific zone) = %q, want hetzner", got)
 	}
 }
+
+// Q1: RouteProof is the one question the certificate manager and a plan ask.
+// Every-project reach proves only a name the route holds at that provider;
+// a released route proves through its pin; nothing falls back past an explicit
+// provider.
+func TestRouteProofFollowsTheRoutesHoldOnItsName(t *testing.T) {
+	t.Parallel()
+	every := &resourcev1.DnsProvider{Provider: "hetzner", Zones: []string{"example.com"}, EveryProject: true}
+	named := &resourcev1.DnsProvider{Provider: "cloudflare", Zones: []string{"example.com"}, Projects: []string{"prj_1"}}
+	both := &resourcev1.DnsProvider{Provider: "cloudflare", Zones: []string{"example.com"}, EveryProject: true, Projects: []string{"prj_1"}}
+	published := func(provider string) *resourcev1.Route {
+		return &resourcev1.Route{Domain: "app.example.com", Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{Provider: provider, Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS}}
+	}
+	released := func(pin, zone string) *resourcev1.Route {
+		return &resourcev1.Route{Domain: "app.example.com", Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{
+			Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, CertificateDnsProvider: pin, CertificateDnsZoneId: zone,
+		}}
+	}
+	for _, tc := range []struct {
+		name      string
+		providers map[string]*resourcev1.DnsProvider
+		route     *resourcev1.Route
+		held      Held
+		want      string
+		zone      string
+	}{
+		{"every-project publisher with a receipt", map[string]*resourcev1.DnsProvider{"hetzner": every}, published("hetzner"), Held{"hetzner": "z1"}, "hetzner", "z1"},
+		{"every-project publisher holding nothing", map[string]*resourcev1.DnsProvider{"hetzner": every}, published("hetzner"), nil, "", ""},
+		{"every-project publisher, held elsewhere only", map[string]*resourcev1.DnsProvider{"hetzner": every, "cloudflare": named}, published("hetzner"), Held{"cloudflare": "z2"}, "", ""},
+		{"named publisher holding nothing yet", map[string]*resourcev1.DnsProvider{"cloudflare": named}, published("cloudflare"), nil, "cloudflare", ""},
+		{"every-project publisher that also names the project", map[string]*resourcev1.DnsProvider{"cloudflare": both}, published("cloudflare"), nil, "cloudflare", ""},
+		{"released to an every-project pin", map[string]*resourcev1.DnsProvider{"hetzner": every}, released("hetzner", "z1"), nil, "hetzner", "z1"},
+		{"pin to a disconnected provider", map[string]*resourcev1.DnsProvider{"cloudflare": named}, released("hetzner", "z1"), nil, "", ""},
+		{"a pin never overrides a publisher", map[string]*resourcev1.DnsProvider{"hetzner": every, "cloudflare": named}, func() *resourcev1.Route {
+			r := published("cloudflare")
+			r.Publish.CertificateDnsProvider = "hetzner"
+			return r
+		}(), nil, "cloudflare", ""},
+		{"no publisher, one named provider", map[string]*resourcev1.DnsProvider{"cloudflare": named, "hetzner": every}, released("", ""), nil, "cloudflare", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, zone, _ := RouteProof(tc.providers, tc.route, "prj_1", tc.held)
+			if got != tc.want || zone != tc.zone {
+				t.Fatalf("RouteProof = (%q, %q), want (%q, %q)", got, zone, tc.want, tc.zone)
+			}
+		})
+	}
+}

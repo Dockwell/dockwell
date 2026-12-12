@@ -2616,6 +2616,11 @@ message ProviderStep {
   // Which provider API the step acts on, such as "cloudflare" or "hetzner"
   // (ADR 0136). Empty on plans recorded before this field existed.
   string provider_kind = 8;
+  // The reviewed DNS release cannot verify public delegation for certificate renewal.
+  bool certificate_unverified = 9;
+  // When public DNS was last confirmed at provider, as RFC 3339, for a release
+  // that can't read delegation now. Empty when it never was.
+  string delegation_confirmed_at = 10;
 }
 
 // What a ProviderStep does.
@@ -2650,6 +2655,14 @@ enum ProviderAction {
   // Puts back a rule made by hand that Dockwell took on or moved: in its tunnel
   // where it was, held again, or as it was before Move it to Dockwell, let go.
   PROVIDER_ACTION_RESTORE_RULE = 12;
+  PROVIDER_ACTION_DISABLE_DNSSEC = 13;
+  // Stops managing a move's records while leaving them at both providers.
+  PROVIDER_ACTION_RELEASE_DNS = 14;
+  // An operator-managed address stays at the provider when its server leaves.
+  PROVIDER_ACTION_DNS_ADDRESS_STAYS = 15;
+  // Renews a released fleet domain's HTTPS certificate through another
+  // provider: to names it, was the one before. It writes nothing at a provider.
+  PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16;
   PROVIDER_ACTION_CREATE_SERVER = 610;
   PROVIDER_ACTION_WAIT_FOR_SERVER = 611;
   PROVIDER_ACTION_DELETE_SERVER = 612;
@@ -3395,6 +3408,8 @@ message StepProgress {
   // hit a verified transient startup race (such as MongoDB's setup leaving port
   // 27017 busy with exit code 48). Numbered in block 700 to 709.
   repeated FirstStartRetry first_start_retries = 700;
+  // Structured parameters for localizing a DNS move refusal. Detail carries its prose.
+  string dns_move_problem = 710;
 }
 
 // FirstStartRetry records one automatic retry after a newly created container's

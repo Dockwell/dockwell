@@ -159,6 +159,58 @@ func RoutePublisher(r *resourcev1.Route) string {
 	return ""
 }
 
+// RouteProver is the route's explicit DNS-01 provider: the one publishing its
+// name, or, for a route whose DNS management was released, the pinned one.
+func RouteProver(r *resourcev1.Route) string {
+	if publisher := RoutePublisher(r); publisher != "" {
+		return publisher
+	}
+	return r.GetPublish().GetCertificateDnsProvider()
+}
+
+// Held is where a route's own reviewed DNS publishing holds its name, by
+// provider name, with the zone ID it holds it in: a committed receipt, or an
+// address Dockwell published and then handed to the operator by a reviewed step
+// (ADR 0138). Every-project reach proves only names a route holds this way.
+type Held map[string]string
+
+// RouteProof says which provider proves a route's name by DNS-01, and the zone
+// ID it's pinned to. The certificate manager asks it of the store, and a plan
+// asks it of the store as the plan leaves it, so a plan can't pass what renewal
+// then drops (ADR 0138).
+//
+//   - A route publishing its name is proven only through that provider. A
+//     provider that names the route's project proves any name it covers; one
+//     that reaches the project only through every_project proves it only where
+//     held says the route holds the name there (ADR 0104, #911).
+//   - A route whose DNS management was released is proven through its pin.
+//   - Any other route is proven by the one provider naming its project with the
+//     most specific zone, or by none when two tie.
+func RouteProof(providers map[string]*resourcev1.DnsProvider, r *resourcev1.Route, project string, held Held) (provider, zoneID string, tied []string) {
+	domain := r.GetDomain()
+	if publisher := RoutePublisher(r); publisher != "" {
+		p := providers[publisher]
+		zone, holds := held[publisher]
+		if p.GetEveryProject() && !slices.Contains(p.GetProjects(), project) && !holds {
+			return "", "", nil
+		}
+		picked, _ := ProvingProviderChoice(providers, domain, project, publisher)
+		if picked == "" {
+			return "", "", nil
+		}
+		return picked, zone, nil
+	}
+	if pinned := r.GetPublish().GetCertificateDnsProvider(); pinned != "" {
+		picked, _ := ProvingProviderChoice(providers, domain, project, pinned)
+		if picked == "" {
+			return "", "", nil
+		}
+		return picked, r.GetPublish().GetCertificateDnsZoneId(), nil
+	}
+	picked, tied := ProvingProviderChoice(providers, domain, project, "")
+	return picked, "", tied
+}
+
 // ProvingProvider picks the provider that can prove the route's name. A provider
 // may prove any name it covers for a project it names. Every-project reach alone
 // permits proof only through the provider publishing this route's name. When no

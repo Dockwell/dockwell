@@ -142,7 +142,10 @@ type cached struct {
 	at    time.Time
 }
 
-const cacheFor = 30 * time.Second
+const (
+	cacheFor           = 30 * time.Second
+	delegationCacheFor = 15 * time.Second
+)
 
 // forget drops what's kept of key, as a write of Dockwell's own makes it old.
 func (c *cache) forget(key string) {
@@ -163,11 +166,15 @@ func (c *cache) forgetUnder(prefix string) {
 }
 
 func (c *cache) get(scope, key string, now time.Time, read func() (any, error)) (any, error) {
+	return c.getTTL(scope, key, now, cacheFor, read)
+}
+
+func (c *cache) getTTL(scope, key string, now time.Time, ttl time.Duration, read func() (any, error)) (any, error) {
 	c.mu.Lock()
 	if c.data == nil {
 		c.data = map[string]cached{}
 	}
-	if v, ok := c.data[key]; ok && now.Sub(v.at) < cacheFor {
+	if v, ok := c.data[key]; ok && now.Sub(v.at) < ttl {
 		c.mu.Unlock()
 		return v.value, nil
 	}
@@ -208,22 +215,109 @@ type zoneChoice struct {
 	choices  []*dockwellv1.DnsProviderChoice
 }
 
-// providerFor finds the most specific connected zone that covers name.
-// When askedProvider is set, only that provider is considered.
-// Otherwise, when two or more providers hold that same most-specific zone
-// (preferring those serving project), choices lists all of them so the caller
-// can ask the user which provider to use (ADR 0136).
-func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvider string) (zoneChoice, error) {
+type providerMatch struct {
+	saved   dnsproviders.Saved
+	name    string
+	kind    string
+	zone    string
+	outside bool
+}
+
+// ResolveProviderByDelegation checks whether public NS delegation identifies a
+// single eligible connected provider when two or more providers tie for
+// domain's most-specific zone in project (ADR 0138). Returns ("", false) when
+// there is no tie or when delegation cannot tell.
+func (p *Publisher) ResolveProviderByDelegation(ctx context.Context, project, domain string, fresh bool) (string, bool) {
+	if p.Delegation == nil {
+		return "", false
+	}
+	zone, best, err := p.bestProviders(ctx, project, strings.ToLower(strings.TrimSpace(domain)), "")
+	if err != nil || len(best) <= 1 || best[0].outside {
+		return "", false
+	}
+	m, ok := p.resolveTieByDelegation(ctx, zone, best, fresh)
+	if !ok {
+		return "", false
+	}
+	return m.name, true
+}
+
+func (p *Publisher) resolveTieByDelegation(ctx context.Context, zone string, best []providerMatch, fresh bool) (providerMatch, bool) {
+	if p.Delegation == nil || zone == "" || len(best) <= 1 {
+		return providerMatch{}, false
+	}
+	delRes, err := p.cachedDelegation(ctx, zone, fresh)
+	if err != nil {
+		return providerMatch{}, false
+	}
+	if delRes.State != dnsproviders.DelegationAgreed || delRes.ParentState != dnsproviders.DelegationAgreed {
+		return providerMatch{}, false
+	}
+	candidates := make([]dnsproviders.ProviderZoneCandidate, 0, len(best))
+	byName := make(map[string]providerMatch, len(best))
+	for _, m := range best {
+		t, err := p.targetFrom(ctx, m.saved, zone)
+		if err != nil {
+			// If any candidate's assigned nameservers cannot be read, we cannot
+			// be sure it wouldn't also match the public delegation: fall back
+			// to asking the operator.
+			return providerMatch{}, false
+		}
+		candidates = append(candidates, dnsproviders.ProviderZoneCandidate{
+			Provider:    m.name,
+			Kind:        m.kind,
+			Zone:        t.zone.Name,
+			ZoneID:      t.zone.ID,
+			Nameservers: t.zone.Nameservers,
+		})
+		byName[m.name] = m
+	}
+	matched, ok := dnsproviders.MatchDelegatedProvider(delRes, candidates)
+	if !ok {
+		return providerMatch{}, false
+	}
+	return byName[matched.Provider], true
+}
+
+// cachedDelegation reads zone's public delegation for an interactive check.
+// Reads, including unavailable and split results, are cached for 15 s so
+// filtered networks don't stall every interactive CheckDomain or
+// ListDnsProviders call (D20). Live moves never read this cache.
+func (p *Publisher) cachedDelegation(ctx context.Context, zone string, fresh bool) (dnsproviders.DelegationResult, error) {
+	cacheKey := "delegation:" + zone
+	now := p.now()
+	if !fresh {
+		p.cache.mu.Lock()
+		v, ok := p.cache.data[cacheKey]
+		p.cache.mu.Unlock()
+		if ok && now.Sub(v.at) < delegationCacheFor {
+			if delRes, hit := v.value.(dnsproviders.DelegationResult); hit {
+				return delRes, nil
+			}
+		}
+	}
+	delRes, err := p.Delegation.Delegation(ctx, zone)
+	if err != nil {
+		return delRes, err
+	}
+	if !fresh || delRes.State == dnsproviders.DelegationAgreed {
+		p.cache.mu.Lock()
+		if p.cache.data == nil {
+			p.cache.data = map[string]cached{}
+		}
+		p.cache.data[cacheKey] = cached{value: delRes, at: now}
+		p.cache.mu.Unlock()
+	}
+	return delRes, nil
+}
+
+func (p *Publisher) bestProviders(ctx context.Context, project, name, askedProvider string) (string, []providerMatch, error) {
 	all, err := p.Providers.All(ctx)
 	if err != nil {
-		return zoneChoice{}, err
-	}
-	type match struct {
-		name, kind, zone string
-		outside          bool
+		return "", nil, err
 	}
 	var zone string
-	var best []match
+	var best []providerMatch
 	for _, saved := range all {
 		if askedProvider != "" && saved.Name != askedProvider {
 			continue
@@ -233,22 +327,22 @@ func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvide
 			if !dnsprovider.Covers(z, name) {
 				continue
 			}
-			m := match{name: saved.Name, kind: saved.Spec.GetProvider(), zone: z, outside: unreached}
+			m := providerMatch{saved: saved, name: saved.Name, kind: saved.Spec.GetProvider(), zone: z, outside: unreached}
 			switch {
 			case len(z) > len(zone):
 				zone = z
-				best = []match{m}
+				best = []providerMatch{m}
 			case z == zone:
 				best = append(best, m)
 			}
 		}
 	}
 	if len(best) == 0 {
-		return zoneChoice{}, nil
+		return "", nil, nil
 	}
 	// If any provider holding the most-specific zone serves the project, rank
 	// those ahead of providers outside the project.
-	var serving []match
+	var serving []providerMatch
 	for _, m := range best {
 		if !m.outside {
 			serving = append(serving, m)
@@ -257,7 +351,25 @@ func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvide
 	if len(serving) > 0 {
 		best = serving
 	}
+	return zone, best, nil
+}
+
+// providerFor finds the most specific connected zone that covers name.
+// When askedProvider is set, only that provider is considered.
+// Otherwise, when two or more providers hold that same most-specific zone
+// (preferring those serving project), Dockwell checks public NS delegation
+// (ADR 0138) and picks the single matching provider if delegation tells; when
+// delegation can't tell, choices lists all tied providers so the caller asks
+// the user which provider to use (ADR 0136).
+func (p *Publisher) providerFor(ctx context.Context, project, name, askedProvider string, fresh bool) (zoneChoice, error) {
+	zone, best, err := p.bestProviders(ctx, project, name, askedProvider)
+	if err != nil || len(best) == 0 {
+		return zoneChoice{}, err
+	}
 	if len(best) > 1 && !best[0].outside {
+		if picked, ok := p.resolveTieByDelegation(ctx, zone, best, fresh); ok {
+			return zoneChoice{provider: picked.name, kind: picked.kind, zone: picked.zone}, nil
+		}
 		choices := make([]*dockwellv1.DnsProviderChoice, 0, len(best))
 		for _, m := range best {
 			choices = append(choices, &dockwellv1.DnsProviderChoice{Name: m.name, Provider: m.kind})
@@ -277,7 +389,7 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 	if a.Project == "" && !a.Admin {
 		return nil, nil
 	}
-	picked, err := p.providerFor(ctx, a.Project, name, a.Provider)
+	picked, err := p.providerFor(ctx, a.Project, name, a.Provider, a.Fresh)
 	if err != nil {
 		return nil, err
 	}

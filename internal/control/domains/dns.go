@@ -53,6 +53,11 @@ func (h *Handler) ListDnsProviders(ctx context.Context, req *connect.Request[doc
 		}
 		out.Providers = append(out.Providers, h.providerInfo(ctx, p, admin))
 	}
+	if domain := strings.ToLower(strings.TrimSpace(req.Msg.GetDomain())); domain != "" && h.Cloudflare != nil {
+		if picked, ok := h.Cloudflare.ResolveProviderByDelegation(ctx, project, domain, false); ok {
+			out.DelegatedProvider = picked
+		}
+	}
 	return connect.NewResponse(out), nil
 }
 

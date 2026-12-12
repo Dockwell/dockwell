@@ -9,6 +9,7 @@ import {
   ChangeSchema,
   ChangeState,
   Connection,
+  DnsMovePhase,
   DnsProviderInfoSchema,
   DomainSchema,
   DomainServerSchema,
@@ -1159,7 +1160,7 @@ describe("Domains fleet serving view (E4)", () => {
       actionLabel: "Serve from every server",
       menuLabel: /Actions for live\.example\.com/,
       wantBody:
-        "live.example.com already has DNS records at Cloudflare. Moving them to Hetzner could leave the name with no answer, so Dockwell doesn't move a domain between DNS providers yet.",
+        "live.example.com already has DNS records at Cloudflare. Moving them directly to Hetzner could leave the name with no answer. Serve live.example.com from every server first to move its DNS provider following public delegation.",
       wantLink: "Read why",
     },
     {
@@ -1167,7 +1168,7 @@ describe("Domains fleet serving view (E4)", () => {
       actionLabel: "从所有服务器提供",
       menuLabel: /live\.example\.com 的操作/,
       wantBody:
-        "live.example.com 在 Cloudflare 已有 DNS 记录。将其迁移到 Hetzner 可能导致域名无法解析，因此 Dockwell 暂不支持在不同 DNS 提供商之间迁移域名。",
+        "live.example.com 在 Cloudflare 已有 DNS 记录。直接迁至 Hetzner 可能导致域名无应答。请先从每台服务器提供 live.example.com，再按公开委派迁移其 DNS 提供商。",
       wantLink: "了解原因",
     },
   ])(
@@ -1269,5 +1270,185 @@ describe("Domains fleet serving view (E4)", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByText(/at Hetzner\. Moving them to Hetzner/)).toBeNull();
+  });
+
+  // ADR 0138: When public delegation identifies a single overlapping provider,
+  // ListDnsProviders returns delegatedProvider and the fleet picker is skipped.
+  it("skips the provider picker when public delegation identifies the provider (ADR 0138)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const unpublished = create(DomainSchema, {
+      name: "delegated.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_del", name: "del", service: "web", port: 8080 }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const listDnsProviders = vi.fn(() => ({
+      providers: [
+        create(DnsProviderInfoSchema, {
+          id: "dnp_cf",
+          name: "cloudflare",
+          provider: "cloudflare",
+          zones: ["example.com"],
+          everyProject: true,
+        }),
+        create(DnsProviderInfoSchema, {
+          id: "dnp_hz",
+          name: "hetzner",
+          provider: "hetzner",
+          zones: ["example.com"],
+          everyProject: true,
+        }),
+      ],
+      delegatedProvider: "hetzner",
+    }));
+    const planFleetDomain = vi.fn(() => ({
+      change: create(ChangeSchema, {
+        id: "chg_del_auto",
+        summary: "Serve delegated.example.com from every server",
+        state: ChangeState.PLANNED,
+        plan: { fingerprint: "fp_del" },
+      }),
+    }));
+    renderDomains(
+      [hz1, hz2],
+      [unpublished],
+      {},
+      {
+        domains: { listDnsProviders, planFleetDomain },
+      },
+    );
+
+    const row = await screen.findByRole("row", { name: /delegated\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for delegated\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from every server" }));
+
+    await waitFor(() => {
+      expect(listDnsProviders).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: "delegated.example.com" }),
+        expect.anything(),
+      );
+      expect(planFleetDomain).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: "delegated.example.com", fleet: true, dnsProvider: "hetzner" }),
+        expect.anything(),
+      );
+    });
+    expect(screen.queryByRole("dialog", { name: "Choose DNS provider" })).not.toBeInTheDocument();
+  });
+
+  // D11 & D18: Fleet direct-overwrite refusal offers Open Traffic path (linking
+  // to /domains?traffic=<domain>), and same_nameservers explains identical NS.
+  it("offers Open Traffic path for fleet direct-overwrite refusal and distinct copy for same_nameservers (D11)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const fleetDom = create(DomainSchema, {
+      name: "fleet.example.com",
+      environmentId: ENV,
+      fleet: true,
+      routes: [{ id: "rte_fl", name: "fl", service: "web", port: 8080 }],
+      servers: [
+        create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" }),
+        create(DomainServerSchema, { serverId: "srv_2", serverName: "hz-2" }),
+      ],
+    });
+    renderDomains(
+      [hz1, hz2],
+      [fleetDom],
+      {},
+      {
+        domains: {
+          planFleetDomain: () => {
+            throw new ConnectError("raw", Code.FailedPrecondition, {
+              "dockwell-error": "dns_provider_move_unsupported",
+              "dockwell-domain": "fleet.example.com",
+              "dockwell-from-provider": "cloudflare",
+              "dockwell-from-provider-kind": "cloudflare",
+              "dockwell-to-provider": "hetzner",
+              "dockwell-to-provider-kind": "hetzner",
+              "dockwell-fleet": "true",
+            });
+          },
+        },
+      },
+    );
+    const row = await screen.findByRole("row", { name: /fleet\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for fleet\.example\.com/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Serve from one server" }));
+
+    expect(
+      await screen.findByText(
+        "fleet.example.com already has DNS records at Cloudflare. Open Traffic path to move it to Hetzner following public DNS delegation instead of replacing its provider directly.",
+      ),
+    ).toBeVisible();
+    const link = screen.getByRole("link", { name: "Open Traffic path" });
+    expect(link).toHaveAttribute("href", "/domains?traffic=fleet.example.com");
+  });
+
+  it("shows a compact move summary in the Domains list while a DNS provider move is active", async () => {
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const moving = aFleetDomain("moving.example.com", [
+      { id: "srv_1", name: "hz-1" },
+      { id: "srv_2", name: "hz-2" },
+    ]);
+    const sameKind = aFleetDomain("samekind.example.com", [
+      { id: "srv_1", name: "hz-1" },
+      { id: "srv_2", name: "hz-2" },
+    ]);
+    const path = create(TrafficPathSchema, {
+      domain: "moving.example.com",
+      mesh: true,
+      balancing: TrafficBalancing.LEAST_CONNECTIONS,
+      entry: {
+        provider: "cloudflare",
+        providerKind: "cloudflare",
+        zone: "example.com",
+        records: [{ type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "hz-1" }],
+      },
+      dnsMove: {
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+      },
+      ingress: [
+        { serverId: "srv_1", serverName: "hz-1", healthy: true },
+        { serverId: "srv_2", serverName: "hz-2", healthy: true },
+      ],
+    });
+    const sameKindPath = create(TrafficPathSchema, {
+      domain: "samekind.example.com",
+      mesh: true,
+      balancing: TrafficBalancing.LEAST_CONNECTIONS,
+      entry: {
+        provider: "cf-1",
+        providerKind: "cloudflare",
+        zone: "example.com",
+        records: [{ type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "hz-1" }],
+      },
+      dnsMove: {
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        fromProvider: "cf-1",
+        fromProviderKind: "cloudflare",
+        toProvider: "cf-2",
+        toProviderKind: "cloudflare",
+      },
+      ingress: [
+        { serverId: "srv_1", serverName: "hz-1", healthy: true },
+        { serverId: "srv_2", serverName: "hz-2", healthy: true },
+      ],
+    });
+    renderDomains([hz1, hz2], [moving, sameKind], {
+      "moving.example.com": path,
+      "samekind.example.com": sameKindPath,
+    });
+    const row = await screen.findByRole("row", { name: /moving\.example\.com/ });
+    expect(await within(row).findByText("Moving to Hetzner")).toBeVisible();
+    const row2 = await screen.findByRole("row", { name: /samekind\.example\.com/ });
+    expect(await within(row2).findByText("Moving to Cloudflare (cf-2)")).toBeVisible();
   });
 });

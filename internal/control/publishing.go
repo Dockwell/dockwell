@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"testing"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -21,7 +24,28 @@ import (
 // tunnels as its agent reads them now, and the panel's own names, which no step
 // touches.
 func publisher(cfg *Config) *publish.Publisher {
-	p := &publish.Publisher{DB: cfg.Store, Providers: cfg.dns}
+	p := &publish.Publisher{DB: cfg.Store, Providers: cfg.dns, Delegation: cfg.DelegationReader}
+	if cfg.certificates != nil {
+		p.FleetCertificateExpiry = cfg.certificates.FleetExpiry
+		cfg.certificates.FollowProof = p.FollowCertificateProof
+	}
+	if p.Delegation == nil {
+		if testing.Testing() {
+			p.Delegation = dnsproviders.OffDelegationReader{}
+		} else {
+			p.Delegation = &dnsproviders.PublicDelegationReader{}
+		}
+	}
+	if cfg.fleetIngress != nil {
+		records := cfg.fleetIngress.records
+		p.Serving = func(server, domain string, family int) (bool, bool) {
+			f := fleetingress.IPv4
+			if family == 6 {
+				f = fleetingress.IPv6
+			}
+			return records.FamilyStanding(server, domain, f)
+		}
+	}
 	if cfg.Identity != nil {
 		p.Install = cfg.Identity.InstallID()
 	}
@@ -118,29 +142,26 @@ func publisher(cfg *Config) *publish.Publisher {
 		})
 		return out, err
 	}
-	p.Routes = func(ctx context.Context) (map[string]*resourcev1.Route, error) {
+	p.Routes = func(ctx context.Context, tx *store.Tx) (map[string]*resourcev1.Route, error) {
 		out := map[string]*resourcev1.Route{}
-		err := cfg.Store.View(ctx, func(tx *store.Tx) error {
-			stored, err := tx.ListKind(ctx, "route")
+		stored, err := tx.ListKind(ctx, "route")
+		if err != nil {
+			return nil, err
+		}
+		for i := range stored {
+			r := &stored[i]
+			if r.Spec == nil {
+				continue
+			}
+			spec, err := cfg.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
 			if err != nil {
-				return err
+				return nil, fmt.Errorf("can't read the route %s: %w", r.Name, err)
 			}
-			for i := range stored {
-				r := &stored[i]
-				if r.Spec == nil {
-					continue
-				}
-				spec, err := cfg.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
-				if err != nil {
-					return fmt.Errorf("can't read the route %s: %w", r.Name, err)
-				}
-				if route, ok := spec.(*resourcev1.Route); ok {
-					out[r.ID] = route
-				}
+			if route, ok := spec.(*resourcev1.Route); ok {
+				out[r.ID] = route
 			}
-			return nil
-		})
-		return out, err
+		}
+		return out, nil
 	}
 	return p
 }

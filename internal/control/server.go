@@ -286,6 +286,10 @@ type Config struct {
 	// HetznerDNSAPI reaches Hetzner Cloud's DNS API with a token (ADR 0136):
 	// Hetzner's own unless a test passes one that reaches its own stand-in.
 	HetznerDNSAPI func(token string) dnsproviders.API
+	// DelegationReader reads public NS delegation and authoritative DNS answers
+	// for provider picking and live fleet DNS moves (ADR 0138). Nil uses
+	// PublicDelegationReader in production and OffDelegationReader in tests.
+	DelegationReader dnsproviders.DelegationReader
 	// dns are the DNS providers, read with Secrets from Store.
 	dns *dnsproviders.Providers
 	// publisher publishes routes' domains at Cloudflare, for the engine and the
@@ -1714,9 +1718,11 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	if s.provision != nil && !s.manualAlerts {
 		api.Go(func() { s.provision.Run(apiCtx) })
 	}
-	// What Dockwell published at Cloudflare is read every few minutes (ADR 0104).
+	// What Dockwell published at Cloudflare is read every few minutes (ADR 0104),
+	// and active live DNS provider moves check delegation every 30 s (ADR 0138).
 	if s.publisher != nil && !s.manualAlerts {
 		api.Go(func() { s.publisher.Watch(apiCtx, s.logger) })
+		api.Go(func() { s.publisher.WatchMoves(apiCtx, s.logger) })
 	}
 	if s.certificates != nil && !s.manualAlerts {
 		api.Go(func() { s.certificates.Run(apiCtx) })

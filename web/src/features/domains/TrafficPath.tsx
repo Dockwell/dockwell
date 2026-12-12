@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createClient } from "@connectrpc/connect";
+import { create } from "@bufbuild/protobuf";
+import { timestampDate } from "@bufbuild/protobuf/wkt";
+import { ConnectError, createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   ChangeService,
   Connection,
+  DnsMoveDetailCode,
+  DnsMovePhase,
+  type DnsProviderInfo,
+  DnsProviderMoveAction,
   DomainService,
   HealthState,
   type TrafficPath as Path,
+  type TakeOver,
+  TakeOverSchema,
   type TrafficAwaited,
   TrafficAwaitedReason,
   TrafficBalancing,
+  type TrafficCertificateRenewal,
+  type TrafficDnsMove,
+  type TrafficEntry,
   type TrafficIngress,
   TrafficProblem,
   type TrafficReplica,
@@ -21,13 +32,16 @@ import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { sentence } from "../../lib/errors";
+import { reasonOf, sentence } from "../../lib/errors";
+import { formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
+import { useNow } from "../../lib/time";
 import { environmentOf } from "../apps/app";
-import { useServices } from "../apps/useServices";
+import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { providerDisplayName } from "../dns/dns";
+import { providerCardName, providerDisplayName } from "../dns/dns";
+import { useDnsMoveDetail } from "../dns/moveWords";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerState } from "../servers/serverState";
@@ -104,6 +118,32 @@ export function Share({ share }: { share: number }) {
   );
 }
 
+function zoneCoversDomain(zone: string, domain: string): boolean {
+  const z = zone.trim().toLowerCase().replace(/\.$/, "");
+  const d = domain.trim().toLowerCase().replace(/\.$/, "");
+  return Boolean(z && d) && (d === z || d.endsWith(`.${z}`));
+}
+
+function dnsProviderLabel(kind: string, name: string, showName: boolean): string {
+  const base = providerDisplayName(kind);
+  return showName && name ? `${base} (${name})` : base;
+}
+
+export interface DnsMoveActions {
+  moveTargets: readonly DnsProviderInfo[];
+  mayMoveDns: boolean;
+  mayForceCheck?: boolean | undefined;
+  checkingMove: boolean;
+  onStart: (providerName: string) => void;
+  onPickTarget: () => void;
+  onCheckMove: () => void;
+  onCancel: (releaseWithoutDelete: boolean) => void;
+  onFinish: (releaseWithoutDelete: boolean) => void;
+  onDisableDnssec?: () => void;
+  onReleaseDns?: () => void;
+  onRenewThrough?: (providerName: string) => void;
+}
+
 /**
  * The traffic path of a domain served from every server (ADR 0120): the records
  * clients find it by, each ingress server with its health and share of requests,
@@ -112,14 +152,131 @@ export function Share({ share }: { share: number }) {
  */
 export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose: () => void }) {
   const { t } = useLingui();
+  const transport = useTransport();
   const read = useQuery(DomainService.method.getTrafficPath, { domain }, { refetchInterval: REFRESH_MS });
   const path = read.data?.path;
+  const places = usePlaces();
+  const projectId = path?.environmentId ? (places.place(path.environmentId)?.scope ?? "") : "";
   const may = useMay()(ChangeService.method.planFleetEntry, { install: true });
+  const isInstallAdmin = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
+  const mayMoveDns = useMay()(
+    DomainService.method.planDnsProviderMove,
+    path?.environmentId ? { environment: path.environmentId } : undefined,
+  ).allowed;
+  const canQueryMoveTargets = Boolean(
+    mayMoveDns &&
+      projectId &&
+      path &&
+      !path.dnsMove &&
+      !path.cloudEntry &&
+      !path.pendingCloudEntry &&
+      path.entry &&
+      !path.entry.tunnel &&
+      path.entry.provider,
+  );
+  const providersQuery = useQuery(
+    DomainService.method.listDnsProviders,
+    { projectId },
+    { enabled: canQueryMoveTargets, staleTime: 30_000 },
+  );
+  const moveTargets = (providersQuery.data?.providers ?? []).filter(
+    (p) => p.name !== path?.entry?.provider && p.zones.some((z) => zoneCoversDomain(z, path?.domain ?? domain)),
+  );
   const options = useHetznerOptions();
-  const client = createClient(ChangeService, useTransport());
+  const client = createClient(ChangeService, transport);
+  const domainClient = createClient(DomainService, transport);
   const changeSheet = useChangeSheet();
   const [choosing, setChoosing] = useState(false);
+  const [pickingMove, setPickingMove] = useState(false);
+  const [checkingMove, setCheckingMove] = useState(false);
   const refresh = () => void read.refetch();
+  const startMove = (providerName: string, takesOver?: TakeOver[]) => {
+    setPickingMove(false);
+    changeSheet.open({
+      kind: "plan",
+      make: () =>
+        domainClient.planDnsProviderMove({
+          domain,
+          action: DnsProviderMoveAction.START,
+          dnsProvider: providerName,
+          ...(takesOver && takesOver.length > 0 ? { takesOver } : {}),
+        }),
+      fixRefusal: (err) => {
+        if (reasonOf(err) !== "dns_move_destination_conflict") return undefined;
+        const meta = ConnectError.from(err).metadata;
+        const toKind = meta.get("Dockwell-To-Provider-Kind") ?? "";
+        const toProv = meta.get("Dockwell-To-Provider") || providerName;
+        const toName = toKind ? providerDisplayName(toKind) : toProv;
+        const raw = meta.get("Dockwell-Conflict-Records") ?? "";
+        let recs: Array<{ id: string; type: string; content: string; proxied?: boolean }> = [];
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as Array<{ id: string; type: string; content: string; proxied?: boolean }>;
+            if (Array.isArray(parsed)) recs = parsed;
+          } catch {
+            recs = [];
+          }
+        }
+        const summary = recs
+          .map((r) => `${r.type} ${r.content}${r.proxied ? ` (${t`proxied`})` : ""}`.trim())
+          .filter(Boolean)
+          .join(", ");
+        const message = summary
+          ? t`${domain} already has conflicting DNS records at ${toName} (${summary}). Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at ${toName} first.`
+          : t`${domain} already has conflicting DNS records at ${toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at ${toName} first.`;
+        const action =
+          isInstallAdmin && recs.length > 0 ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                startMove(
+                  providerName,
+                  recs.map((r) => create(TakeOverSchema, { recordId: r.id })),
+                )
+              }
+            >
+              <Trans>Take over and replace</Trans>
+            </Button>
+          ) : undefined;
+        return { message, action };
+      },
+      onClose: refresh,
+    });
+  };
+  const checkMove = async () => {
+    setCheckingMove(true);
+    try {
+      await domainClient.getTrafficPath({ domain, checkDnsMove: true });
+      await read.refetch();
+    } finally {
+      setCheckingMove(false);
+    }
+  };
+  const cancelMove = (releaseWithoutDelete: boolean) => {
+    changeSheet.open({
+      kind: "plan",
+      make: () =>
+        domainClient.planDnsProviderMove({
+          domain,
+          action: DnsProviderMoveAction.CANCEL,
+          releaseWithoutDelete,
+        }),
+      onClose: refresh,
+    });
+  };
+  const finishMove = (releaseWithoutDelete: boolean) => {
+    changeSheet.open({
+      kind: "plan",
+      make: () =>
+        domainClient.planDnsProviderMove({
+          domain,
+          action: DnsProviderMoveAction.FINISH,
+          releaseWithoutDelete,
+        }),
+      onClose: refresh,
+    });
+  };
   if (choosing)
     return (
       <FleetEntrySheet
@@ -129,8 +286,45 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
         refresh={refresh}
       />
     );
+  if (pickingMove) {
+    const sameKind = moveTargets.some(
+      (a, idx) => moveTargets.findIndex((b) => (b.provider || "cloudflare") === (a.provider || "cloudflare")) !== idx,
+    );
+    return (
+      <Sheet
+        open
+        onClose={() => setPickingMove(false)}
+        title={t`Move DNS provider`}
+        subtitle={domain}
+        footer={
+          <Button variant="ghost" onClick={() => setPickingMove(false)}>
+            <Trans>Cancel</Trans>
+          </Button>
+        }
+      >
+        <div className="traffic-move-picker">
+          {moveTargets.map((provider) => {
+            const label = sameKind
+              ? `${providerCardName(provider.provider)} (${provider.name})`
+              : providerCardName(provider.provider);
+            return (
+              <Button
+                key={provider.name}
+                variant="secondary"
+                className="traffic-move-option"
+                onClick={() => startMove(provider.name)}
+              >
+                <span className="traffic-move-option-name">{label}</span>
+                {!sameKind && provider.name ? <span className="traffic-meta">{provider.name}</span> : null}
+              </Button>
+            );
+          })}
+        </div>
+      </Sheet>
+    );
+  }
   const entryAction =
-    path && may.allowed && options.data?.connected ? (
+    path && may.allowed && options.data?.connected && !path.dnsMove ? (
       path.cloudEntry || path.pendingCloudEntry ? (
         <Button
           size="sm"
@@ -150,6 +344,40 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
         </Button>
       )
     ) : undefined;
+  const dnsMoveActions: DnsMoveActions = {
+    moveTargets,
+    mayMoveDns,
+    mayForceCheck: isInstallAdmin,
+    checkingMove,
+    onStart: startMove,
+    onPickTarget: () => setPickingMove(true),
+    onCheckMove: () => void checkMove(),
+    onCancel: cancelMove,
+    onFinish: finishMove,
+    onReleaseDns: () =>
+      changeSheet.open({
+        kind: "plan",
+        make: () => domainClient.planDnsProviderMove({ domain, action: DnsProviderMoveAction.RELEASE }),
+        onClose: refresh,
+      }),
+    onDisableDnssec: () =>
+      changeSheet.open({
+        kind: "plan",
+        make: () => domainClient.planDnsProviderMove({ domain, action: DnsProviderMoveAction.DISABLE_DNSSEC }),
+        onClose: refresh,
+      }),
+    onRenewThrough: (providerName: string) =>
+      changeSheet.open({
+        kind: "plan",
+        make: () =>
+          domainClient.planDnsProviderMove({
+            domain,
+            action: DnsProviderMoveAction.MOVE_CERTIFICATE_PROOF,
+            dnsProvider: providerName,
+          }),
+        onClose: refresh,
+      }),
+  };
   return (
     <Sheet
       open
@@ -161,7 +389,7 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
       footer={entryAction}
     >
       {path ? (
-        <TrafficPathView path={path} />
+        <TrafficPathView path={path} dnsMoveActions={dnsMoveActions} />
       ) : read.error ? (
         <Callout
           tone="critical"
@@ -181,7 +409,7 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
   );
 }
 
-export function TrafficPathView({ path }: { path: Path }) {
+export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveActions | undefined }) {
   const { t } = useLingui();
   const entry = path.entry;
   const isLive = useLiveServerCheck();
@@ -243,7 +471,7 @@ export function TrafficPathView({ path }: { path: Path }) {
               <Trans>Direct DNS carries traffic while the Hetzner entry is removed.</Trans>
             </Callout>
           )}
-          <Entry path={path} />
+          <Entry path={path} dnsMoveActions={dnsMoveActions} />
         </li>
         <li className="traffic-step" aria-labelledby="traffic-ingress">
           <h3 id="traffic-ingress" className="traffic-step-title">
@@ -411,8 +639,180 @@ export function TrafficPathView({ path }: { path: Path }) {
   );
 }
 
-function Entry({ path }: { path: Path }) {
+function isDelegationUnreadable(code: DnsMoveDetailCode): boolean {
+  return (
+    code === DnsMoveDetailCode.DELEGATION_NO_REPLY ||
+    code === DnsMoveDetailCode.DELEGATION_SERVFAIL ||
+    code === DnsMoveDetailCode.DELEGATION_NXDOMAIN ||
+    code === DnsMoveDetailCode.DELEGATION_NO_NS ||
+    code === DnsMoveDetailCode.DELEGATION_DISABLED ||
+    code === DnsMoveDetailCode.PARENT_DELEGATION_UNAVAILABLE
+  );
+}
+
+function useFormatWaitSpan(): (readyAt: Date, now: number) => string {
   const { t } = useLingui();
+  return (readyAt, now) => {
+    const ms = Math.max(0, readyAt.getTime() - now);
+    const totalMin = Math.max(1, Math.ceil(ms / 60_000));
+    const days = Math.floor(totalMin / (24 * 60));
+    const hours = Math.floor((totalMin % (24 * 60)) / 60);
+    const mins = totalMin % 60;
+    if (days > 0 && hours > 0) return t`${days} d ${hours} h`;
+    if (days > 0) return t`${days} d`;
+    if (hours > 0 && mins > 0) return t`${hours} h ${mins} min`;
+    if (hours > 0) return t`${hours} h`;
+    return t`${mins} min`;
+  };
+}
+
+function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) => { status: Status; label: string } {
+  const { t, i18n } = useLingui();
+  const formatWait = useFormatWaitSpan();
+  return (move, toLabel, now) => {
+    if (
+      (move.detailCode === DnsMoveDetailCode.DNSSEC_QUIET_WAIT ||
+        move.detailCode === DnsMoveDetailCode.DNSSEC_SWITCH_WAIT) &&
+      move.dnssecReadyAt
+    ) {
+      const until = timestampDate(move.dnssecReadyAt);
+      const span = formatWait(until, now);
+      const at = formatDateTime(until, i18n.locale);
+      const label =
+        move.detailCode === DnsMoveDetailCode.DNSSEC_SWITCH_WAIT
+          ? t`Cached DS records expire in ${span} · ${at}`
+          : t`DNSSEC can be turned off in ${span} · ${at}`;
+      return { status: "deploying", label };
+    }
+    switch (move.phase) {
+      case DnsMovePhase.VERIFIED:
+        if (!move.canFinish && move.finishReadyAt) {
+          const until = timestampDate(move.finishReadyAt);
+          const span = formatWait(until, now);
+          const at = formatDateTime(until, i18n.locale);
+          return { status: "deploying", label: t`Ready to switch in ${span} · ${at}` };
+        }
+        return { status: "healthy", label: t`Ready to switch to ${toLabel}` };
+      case DnsMovePhase.FINISHING:
+        return { status: "deploying", label: t`Finishing move to ${toLabel}` };
+      case DnsMovePhase.CANCELLING:
+        return { status: "deploying", label: t`Cancelling move to ${toLabel}` };
+      case DnsMovePhase.RELEASING:
+        return { status: "deploying", label: t`Releasing DNS management` };
+      case DnsMovePhase.DELEGATED:
+        return { status: "deploying", label: t`Moving to ${toLabel} · waiting for answers` };
+      case DnsMovePhase.DUAL_PUBLISHED:
+        if (move.detailCode === DnsMoveDetailCode.DNSSEC_UNCHECKED) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · can't check DNSSEC` };
+        }
+        if (move.dnssecActive) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
+        }
+        if (isDelegationUnreadable(move.detailCode)) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · can't read delegation` };
+        }
+        if (move.detailCode === DnsMoveDetailCode.DELEGATION_RETURNING) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · delegation returning` };
+        }
+        if (move.delegationSplit) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · delegation updating` };
+        }
+        if (
+          move.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
+          move.detailCode === DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH
+        ) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · delegation mismatch` };
+        }
+        return { status: "deploying", label: t`Moving to ${toLabel} · waiting for delegation` };
+      default:
+        if (move.toUnreadable) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · destination unreadable` };
+        }
+        return { status: "deploying", label: t`Moving to ${toLabel} · syncing records` };
+    }
+  };
+}
+
+function useCancelBlockedNote(): (
+  move: TrafficDnsMove,
+  fromLabel: string,
+  toLabel: string,
+  zone: string,
+  now: number,
+) => string {
+  const { t, i18n } = useLingui();
+  const formatWait = useFormatWaitSpan();
+  return (move, fromLabel, toLabel, zone, now) => {
+    if (move.canCancel) return "";
+    if (move.cancelBlockedCode === DnsMoveDetailCode.CANCEL_QUIET_WAIT && move.cancelReadyAt) {
+      const until = timestampDate(move.cancelReadyAt);
+      const span = formatWait(until, now);
+      const at = formatDateTime(until, i18n.locale);
+      return t`Cancel is available in ${span} (${at}), once cached ${toLabel} delegations expire.`;
+    }
+    if (
+      move.cancelBlockedCode === DnsMoveDetailCode.DELEGATION_AT_DESTINATION &&
+      (move.phase === DnsMovePhase.PLANNED ||
+        move.phase === DnsMovePhase.DUAL_PUBLISHED ||
+        move.phase === DnsMovePhase.CANCELLING)
+    ) {
+      return move.phase === DnsMovePhase.CANCELLING
+        ? t`Public DNS for ${zone} points to ${toLabel}. Restore ${fromLabel}'s nameservers at your registrar to finish cancelling.`
+        : t`Cancel is unavailable because public DNS for ${zone} already points at ${toLabel}.`;
+    }
+    if (
+      (move.phase === DnsMovePhase.PLANNED ||
+        move.phase === DnsMovePhase.DUAL_PUBLISHED ||
+        move.phase === DnsMovePhase.CANCELLING) &&
+      move.cancelBlockedCode !== DnsMoveDetailCode.UNSPECIFIED &&
+      move.cancelBlockedCode !== move.detailCode
+    ) {
+      return t`Cancel is unavailable until public DNS for ${zone} confirms ${fromLabel} is serving.`;
+    }
+    return "";
+  };
+}
+
+function ProviderRecordList({
+  entry,
+  heading,
+  withdrawn,
+  emptyText,
+}: {
+  entry: TrafficEntry | undefined;
+  heading: ReactNode;
+  withdrawn: (serverId: string, name: string) => string;
+  emptyText?: ReactNode | undefined;
+}) {
+  return (
+    <section className="traffic-dns-group">
+      <p className="traffic-step-sub traffic-dns-group-title">{heading}</p>
+      {entry && entry.records.length > 0 ? (
+        <ul className="traffic-list">
+          {entry.records.map((r) => (
+            <li key={`${r.type} ${r.address}`} className="traffic-item">
+              <span className={r.withdrawn ? "traffic-mono traffic-withdrawn" : "traffic-mono"}>
+                {r.type} {r.address}
+              </span>
+              <span className="traffic-meta">
+                {r.withdrawn ? withdrawn(r.serverId, r.serverName || r.address) : r.serverName}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : emptyText ? (
+        <p className="traffic-meta">{emptyText}</p>
+      ) : null}
+    </section>
+  );
+}
+
+function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveActions | undefined }) {
+  const { t, i18n } = useLingui();
+  const dnsMoveLook = useDnsMoveLook();
+  const dnsMoveDetail = useDnsMoveDetail();
+  const cancelBlockedNote = useCancelBlockedNote();
+  const now = useNow(60_000);
   const connection = useConnectionOf();
   // Why a record is out, in the word Servers has for its server: down, or waiting for its
   // agent. A connected server's is out as it doesn't serve the domain, which is unhealthy here.
@@ -445,6 +845,146 @@ function Entry({ path }: { path: Path }) {
         </ul>
       </>
     );
+  if (path.dnsMove) {
+    const move = path.dnsMove;
+    const sameKind = providerDisplayName(move.fromProviderKind) === providerDisplayName(move.toProviderKind);
+    const fromLabel = dnsProviderLabel(move.fromProviderKind, move.fromProvider, sameKind);
+    const toLabel = dnsProviderLabel(move.toProviderKind, move.toProvider, sameKind);
+    const look = dnsMoveLook(move, toLabel, now);
+    const fromZone = entry?.zone || move.fromZone;
+    const toZone = move.destinationEntry?.zone || move.toZone;
+    const finishAt =
+      move.phase === DnsMovePhase.FINISHING && move.finishReadyAt
+        ? formatDateTime(timestampDate(move.finishReadyAt), i18n.locale)
+        : undefined;
+    const detailText = dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
+    const cancelReason = cancelBlockedNote(move, fromLabel, toLabel, toZone || fromZone || path.domain, now);
+    // D7, D8, D9: Prompt the registrar switch only once every destination
+    // record is live (DUAL_PUBLISHED), DNSSEC is off, destination is readable,
+    // and delegation checks can reach public DNS.
+    const showNameservers =
+      move.phase === DnsMovePhase.DUAL_PUBLISHED &&
+      !move.dnssecActive &&
+      !move.toUnreadable &&
+      move.detailCode === DnsMoveDetailCode.UNSPECIFIED &&
+      move.expectedNameservers.length > 0;
+    const currentHeading =
+      move.phase === DnsMovePhase.FINISHING ? (
+        <Trans>
+          Previous · {fromLabel}, zone {fromZone}
+        </Trans>
+      ) : entry?.proxied ? (
+        <Trans>Current · {fromLabel}, proxied</Trans>
+      ) : (
+        <Trans>
+          Current · {fromLabel}, zone {fromZone}
+        </Trans>
+      );
+    const newHeading =
+      move.phase === DnsMovePhase.CANCELLING ? (
+        <Trans>
+          Cleaning up · {toLabel}, zone {toZone}
+        </Trans>
+      ) : move.destinationEntry?.proxied ? (
+        <Trans>New · {toLabel}, proxied</Trans>
+      ) : (
+        <Trans>
+          New · {toLabel}, zone {toZone}
+        </Trans>
+      );
+    return (
+      <div className="traffic-dns-move">
+        <div className="traffic-dns-move-status">
+          <StatusBadge status={look.status} label={look.label} />
+        </div>
+        {showNameservers ? (
+          <div className="traffic-dns-ns">
+            <p className="traffic-meta">
+              <Trans>Set these nameservers at your registrar</Trans>
+            </p>
+            <ul className="traffic-list traffic-ns-list" aria-label={t`Destination nameservers`}>
+              {move.expectedNameservers.map((ns) => (
+                <li key={ns} className="traffic-mono">
+                  {ns}
+                </li>
+              ))}
+            </ul>
+            <div className="traffic-actions">
+              <CopyButton
+                text={move.expectedNameservers.join("\n")}
+                label={t`Copy nameservers`}
+                copiedLabel={t`Nameservers copied`}
+                size="sm"
+              />
+            </div>
+          </div>
+        ) : null}
+        {finishAt ? (
+          <p className="traffic-meta">
+            <Trans>Finish is available after {finishAt}.</Trans>
+          </p>
+        ) : null}
+        {detailText ? <p className="traffic-meta">{detailText}</p> : null}
+        {cancelReason ? <p className="traffic-meta">{cancelReason}</p> : null}
+        <div className="traffic-actions">
+          {(move.toUnreadable || move.fromUnreadable) && dnsMoveActions?.mayForceCheck ? (
+            <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
+              <Trans>Open DNS connections</Trans>
+            </RouterButtonLink>
+          ) : null}
+          {dnsMoveActions?.onCheckMove && dnsMoveActions.mayForceCheck ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={dnsMoveActions.checkingMove}
+              onClick={dnsMoveActions.onCheckMove}
+            >
+              <Trans>Check again</Trans>
+            </Button>
+          ) : null}
+          {move.canDisableDnssec && dnsMoveActions?.mayForceCheck && dnsMoveActions.onDisableDnssec ? (
+            <Button variant="secondary" size="sm" onClick={dnsMoveActions.onDisableDnssec}>
+              <Trans>Turn off DNSSEC</Trans>
+            </Button>
+          ) : null}
+          {move.canFinish && dnsMoveActions?.mayMoveDns && (!move.fromUnreadable || dnsMoveActions.mayForceCheck) ? (
+            <Button variant="primary" size="sm" onClick={() => dnsMoveActions.onFinish(move.fromUnreadable)}>
+              {move.fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
+            </Button>
+          ) : null}
+          {move.canCancel && dnsMoveActions?.mayMoveDns && (!move.toUnreadable || dnsMoveActions.mayForceCheck) ? (
+            <Button variant="ghost" size="sm" onClick={() => dnsMoveActions.onCancel(move.toUnreadable)}>
+              {move.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
+            </Button>
+          ) : null}
+          {dnsMoveActions?.mayForceCheck && dnsMoveActions.onReleaseDns ? (
+            <Button variant="ghost" size="sm" onClick={dnsMoveActions.onReleaseDns}>
+              <Trans>Release DNS management</Trans>
+            </Button>
+          ) : null}
+        </div>
+        <div className="traffic-dns-groups">
+          <ProviderRecordList
+            entry={entry}
+            heading={currentHeading}
+            withdrawn={withdrawn}
+            emptyText={<Trans>No managed records</Trans>}
+          />
+          <ProviderRecordList
+            entry={move.destinationEntry}
+            heading={newHeading}
+            withdrawn={withdrawn}
+            emptyText={<Trans>No live records yet</Trans>}
+          />
+        </div>
+        {entry?.ipv6Unchecked || move.destinationEntry?.ipv6Unchecked ? (
+          <p className="traffic-meta">
+            <Trans>AAAA records follow the IPv4 check, as the control server has no IPv6</Trans>
+          </p>
+        ) : null}
+      </div>
+    );
+  }
   if (!entry) return null;
   if (entry.tunnel) {
     return (
@@ -474,10 +1014,20 @@ function Entry({ path }: { path: Path }) {
             <Trans>Connect the zone</Trans>
           </RouterButtonLink>
         </div>
+        {path.certificateRenewal ? (
+          <CertificateRenewalLine renewal={path.certificateRenewal} dnsMoveActions={dnsMoveActions} />
+        ) : null}
       </>
     );
   }
   const providerName = providerDisplayName(entry.providerKind);
+  const moveTargets = dnsMoveActions?.moveTargets ?? [];
+  const singleTarget = moveTargets.length === 1 ? moveTargets[0] : undefined;
+  const singleTargetLabel = singleTarget
+    ? providerDisplayName(singleTarget.provider) === providerName && singleTarget.name
+      ? `${providerCardName(singleTarget.provider)} (${singleTarget.name})`
+      : providerCardName(singleTarget.provider)
+    : "";
   return (
     <>
       <p className="traffic-step-sub">
@@ -506,7 +1056,98 @@ function Entry({ path }: { path: Path }) {
           <Trans>AAAA records follow the IPv4 check, as the control server has no IPv6</Trans>
         </p>
       ) : null}
+      {dnsMoveActions?.mayMoveDns && moveTargets.length > 0 ? (
+        <div className="traffic-actions">
+          {singleTarget ? (
+            <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onStart(singleTarget.name)}>
+              <Trans>Move to {singleTargetLabel}</Trans>
+            </Button>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={dnsMoveActions.onPickTarget}>
+              <Trans>Move DNS provider</Trans>
+            </Button>
+          )}
+        </div>
+      ) : null}
     </>
+  );
+}
+
+/**
+ * Which provider renews the HTTPS certificate of a fleet domain whose DNS
+ * management was released, and where public DNS points (ADR 0138): a short
+ * state, with the action that fixes it.
+ */
+export function CertificateRenewalLine({
+  renewal,
+  dnsMoveActions,
+}: {
+  renewal: TrafficCertificateRenewal;
+  dnsMoveActions?: DnsMoveActions | undefined;
+}) {
+  const { t, i18n } = useLingui();
+  const sameKind = providerDisplayName(renewal.providerKind) === providerDisplayName(renewal.delegatedProviderKind);
+  const pinned = dnsProviderLabel(renewal.providerKind, renewal.provider, sameKind);
+  const delegated = dnsProviderLabel(renewal.delegatedProviderKind, renewal.delegatedProvider, sameKind);
+  const admin = dnsMoveActions?.mayForceCheck === true;
+  const elsewhere =
+    renewal.checked && renewal.delegatedProvider !== "" && renewal.delegatedProvider !== renewal.provider;
+  const ends = renewal.expiresAt ? formatDateTime(timestampDate(renewal.expiresAt), i18n.locale) : "";
+  let state: { status: Status; label: string };
+  let detail: string | undefined;
+  if (!renewal.checked) {
+    state = { status: "unknown", label: t`HTTPS renews through ${pinned} · can't read public DNS` };
+    detail = t`Dockwell can't read public DNS now, so it keeps renewing through ${pinned}.`;
+  } else if (renewal.delegatedProvider === "") {
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points elsewhere` };
+    detail = t`Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations.`;
+  } else if (elsewhere && renewal.follows) {
+    state = { status: "healthy", label: t`HTTPS renews through ${delegated}` };
+    detail = admin
+      ? t`Public DNS points at ${delegated}, so renewal follows it. Renew through ${delegated} to stop using ${pinned}.`
+      : t`Public DNS points at ${delegated}, so renewal follows it.`;
+  } else if (elsewhere) {
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points at ${delegated}` };
+    detail = admin
+      ? t`Renewal through ${pinned} fails until it renews through ${delegated}.`
+      : t`Renewal through ${pinned} fails until an install admin has it renew through ${delegated}.`;
+  } else {
+    state = { status: "healthy", label: t`HTTPS renews through ${pinned}` };
+  }
+  return (
+    <div className="traffic-renewal">
+      <StatusBadge status={state.status} label={state.label} />
+      {detail ? <p className="traffic-meta">{detail}</p> : null}
+      {ends ? <p className="traffic-meta">{t`The current certificate ends ${ends}`}</p> : null}
+      {admin ? (
+        <div className="traffic-actions">
+          {elsewhere && dnsMoveActions?.onRenewThrough ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => dnsMoveActions.onRenewThrough?.(renewal.delegatedProvider)}
+            >
+              <Trans>Renew through {delegated}</Trans>
+            </Button>
+          ) : null}
+          {!renewal.checked && dnsMoveActions?.onCheckMove ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={dnsMoveActions.checkingMove}
+              onClick={dnsMoveActions.onCheckMove}
+            >
+              <Trans>Check again</Trans>
+            </Button>
+          ) : null}
+          {renewal.checked && renewal.delegatedProvider === "" ? (
+            <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="ghost" size="sm">
+              <Trans>Open DNS connections</Trans>
+            </RouterButtonLink>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

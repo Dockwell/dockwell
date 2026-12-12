@@ -102,9 +102,13 @@ var (
 	// when the control plane starts again.
 	ErrInterrupted = errors.New("the control plane stopped partway through the change")
 	// ErrLiveProviderMove means a domain already has DNS receipts in one
-	// provider/zone scope and cannot be moved to a different scope yet
-	// (issue #1156).
-	ErrLiveProviderMove = errors.New("moving a domain between DNS providers is not supported yet")
+	// provider/zone scope and cannot be moved to a different scope directly
+	// (issue #1156, ADR 0138).
+	ErrLiveProviderMove = errors.New("moving a domain between DNS providers directly is not supported")
+	// ErrMoveDestinationConflict means the destination DNS provider of a live
+	// move already holds conflicting records that require admin takeover
+	// consent before Start can replace them (ADR 0138).
+	ErrMoveDestinationConflict = errors.New("the destination DNS provider already holds conflicting records")
 )
 
 // LiveProviderMoveError carries the structured domain and provider names when a
@@ -116,11 +120,38 @@ type LiveProviderMoveError struct {
 	FromKind     string
 	ToProvider   string
 	ToKind       string
-	Message      string
+	IsFleet      bool
+	// SubReason distinguishes specialized refusals: "same_nameservers",
+	// "cloud_entry", "same_connection_different_zone", or "".
+	SubReason string
+	Message   string
 }
 
 func (e *LiveProviderMoveError) Error() string { return e.Message }
 func (e *LiveProviderMoveError) Unwrap() error { return ErrLiveProviderMove }
+
+// MoveConflictRecord describes one unconsented record at a live move's
+// destination provider so the panel can present it for admin takeover consent.
+type MoveConflictRecord struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Content string `json:"content"`
+	Proxied bool   `json:"proxied,omitempty"`
+}
+
+// MoveDestinationConflictError is returned when Move Start finds address-like
+// records at the destination that do not match the fleet's servers and lack
+// admin takes_over consent (ADR 0138).
+type MoveDestinationConflictError struct {
+	Domain     string
+	ToProvider string
+	ToKind     string
+	Records    []MoveConflictRecord
+	Message    string
+}
+
+func (e *MoveDestinationConflictError) Error() string { return e.Message }
+func (e *MoveDestinationConflictError) Unwrap() error { return ErrMoveDestinationConflict }
 
 // Surfaces a change can come from, as the store and the audit log record
 // them.
@@ -1098,6 +1129,7 @@ func (p *Plan) Destructive() bool {
 
 // item is one edit with what it starts from.
 type item struct {
+	resumeDNSMove      bool
 	signInRepairServer string
 	replicaRetired     string
 	replicaCarried     bool
@@ -4245,6 +4277,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				st := &steps[j]
 				p := st.Provider
 				fmt.Fprintf(fp, "provider %s|%s|%d|%s|%s|%s|%s|%s|%s\n", server, ref(st.Ref), p.Action, p.Provider, p.Target, p.Name, p.Was, p.To, p.Routing)
+				if p.CertificateUnverified {
+					fmt.Fprintln(fp, "  unverified certificate renewal", p.DelegationConfirmedAt)
+				}
 				for k := range st.HostAccess {
 					a := &st.HostAccess[k]
 					fmt.Fprintf(fp, "  access %d|%s|%s|%s\n", a.Kind, a.Path, a.Detail, a.Address)
@@ -5571,6 +5606,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			it := &items[i]
 			if !it.changes() {
 				continue
+			}
+			if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetPublish().GetReleaseDnsMove() {
+				if p, ok := e.publisher.(DNSReleaseCommitter); ok {
+					if err := p.PrepareDNSRelease(ctx, tx.Tx, c.ID, publishRouteOf(it, "")); err != nil {
+						return err
+					}
+				}
 			}
 			if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetFleet().GetAddressSlot() != 0 {
 				err := tx.ReserveFleetAddress(ctx, it.ref.Scope, rt.GetService(), rt.GetFleet().GetAddressSlot())
@@ -7065,6 +7107,23 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 		}
 	}
+	if committer, ok := e.publisher.(PublishCommitter); ok {
+		var committed []PublishRoute
+		for i := range items {
+			it := &items[i]
+			if it.ref.Kind != routeKind {
+				continue
+			}
+			pr := publishRouteOf(it, "")
+			if pr.Before.GetPublish() == nil && pr.After.GetPublish() == nil {
+				continue
+			}
+			committed = append(committed, pr)
+		}
+		if len(committed) > 0 {
+			committer.Committed(context.WithoutCancel(ctx), c.ID, committed)
+		}
+	}
 	e.published(c.ID, store.ChangeApplied)
 	return nil
 }
@@ -7386,6 +7445,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			if err != nil {
 				return err
 			}
+			if ref.Kind == routeKind {
+				if err := e.resumeDNSMove(ctx, tx, &it, ci, asked); err != nil {
+					return err
+				}
+			}
 			if daemonPlan := planned.first(ref, nil); daemonPlan != nil && len(daemonPlan.DockerDaemon.GetFileChanges()) > 0 {
 				if it.base != ci.BaseRevision {
 					continue
@@ -7396,7 +7460,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				}
 				it.encoded, it.id = asked, cmp.Or(it.id, ci.ResourceID)
 			}
-			if toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
+			if !it.resumeDNSMove && toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
 				// A later change moved it on. What a drain was still to take off a
 				// server it drained goes all the same, whatever version runs there, as
 				// the latest placement doesn't have that server either (ADR 0118).
@@ -7608,7 +7672,29 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	}
 	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
 	if err != nil {
-		e.letGo(ctx, changeID)
+		defer e.letGo(ctx, changeID)
+		if len(items) == 1 && items[0].resumeDNSMove && ctx.Err() == nil {
+			// A new plan could not be made after restart. Leave the committed
+			// route in place so the operator can retry from Traffic path.
+			e.track(c.ID, before)
+			failed := false
+			for i := range before.Steps {
+				if before.Steps[i].State.Final() {
+					continue
+				}
+				if !failed {
+					e.failed(c.ID, i, err)
+					failed = true
+				} else {
+					e.step(c.ID, i, StepSkipped, "Skipped because the DNS move is waiting for a new plan")
+				}
+			}
+			if err := e.finishWith(ctx, c, store.ChangeFailed, err.Error(), "change.failed", e.progress(c.ID), nil, nil); err != nil {
+				return nil, err
+			}
+			e.published(c.ID, store.ChangeFailed)
+			return nil, nil
+		}
 		return nil, err
 	}
 	// What it drains, and where it gives replicas, are as reviewed, so a resumed drain

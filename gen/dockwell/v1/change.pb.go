@@ -1304,13 +1304,21 @@ const (
 	ProviderAction_PROVIDER_ACTION_SET_ZONE_MODE ProviderAction = 11
 	// Puts back a rule made by hand that Dockwell took on or moved: in its tunnel
 	// where it was, held again, or as it was before Move it to Dockwell, let go.
-	ProviderAction_PROVIDER_ACTION_RESTORE_RULE        ProviderAction = 12
-	ProviderAction_PROVIDER_ACTION_CREATE_SERVER       ProviderAction = 610
-	ProviderAction_PROVIDER_ACTION_WAIT_FOR_SERVER     ProviderAction = 611
-	ProviderAction_PROVIDER_ACTION_DELETE_SERVER       ProviderAction = 612
-	ProviderAction_PROVIDER_ACTION_CREATE_ENTRY        ProviderAction = 613
-	ProviderAction_PROVIDER_ACTION_DELETE_ENTRY        ProviderAction = 614
-	ProviderAction_PROVIDER_ACTION_DETACH_ENTRY_TARGET ProviderAction = 615
+	ProviderAction_PROVIDER_ACTION_RESTORE_RULE   ProviderAction = 12
+	ProviderAction_PROVIDER_ACTION_DISABLE_DNSSEC ProviderAction = 13
+	// Stops managing a move's records while leaving them at both providers.
+	ProviderAction_PROVIDER_ACTION_RELEASE_DNS ProviderAction = 14
+	// An operator-managed address stays at the provider when its server leaves.
+	ProviderAction_PROVIDER_ACTION_DNS_ADDRESS_STAYS ProviderAction = 15
+	// Renews a released fleet domain's HTTPS certificate through another
+	// provider: to names it, was the one before. It writes nothing at a provider.
+	ProviderAction_PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF ProviderAction = 16
+	ProviderAction_PROVIDER_ACTION_CREATE_SERVER          ProviderAction = 610
+	ProviderAction_PROVIDER_ACTION_WAIT_FOR_SERVER        ProviderAction = 611
+	ProviderAction_PROVIDER_ACTION_DELETE_SERVER          ProviderAction = 612
+	ProviderAction_PROVIDER_ACTION_CREATE_ENTRY           ProviderAction = 613
+	ProviderAction_PROVIDER_ACTION_DELETE_ENTRY           ProviderAction = 614
+	ProviderAction_PROVIDER_ACTION_DETACH_ENTRY_TARGET    ProviderAction = 615
 )
 
 // Enum value maps for ProviderAction.
@@ -1329,6 +1337,10 @@ var (
 		10:  "PROVIDER_ACTION_KEEP_RULE",
 		11:  "PROVIDER_ACTION_SET_ZONE_MODE",
 		12:  "PROVIDER_ACTION_RESTORE_RULE",
+		13:  "PROVIDER_ACTION_DISABLE_DNSSEC",
+		14:  "PROVIDER_ACTION_RELEASE_DNS",
+		15:  "PROVIDER_ACTION_DNS_ADDRESS_STAYS",
+		16:  "PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF",
 		610: "PROVIDER_ACTION_CREATE_SERVER",
 		611: "PROVIDER_ACTION_WAIT_FOR_SERVER",
 		612: "PROVIDER_ACTION_DELETE_SERVER",
@@ -1337,25 +1349,29 @@ var (
 		615: "PROVIDER_ACTION_DETACH_ENTRY_TARGET",
 	}
 	ProviderAction_value = map[string]int32{
-		"PROVIDER_ACTION_UNSPECIFIED":         0,
-		"PROVIDER_ACTION_CREATE_RECORD":       1,
-		"PROVIDER_ACTION_DELETE_RECORD":       2,
-		"PROVIDER_ACTION_REPLACE_RECORD":      3,
-		"PROVIDER_ACTION_TAKE_ON_RECORD":      4,
-		"PROVIDER_ACTION_RESTORE_RECORD":      5,
-		"PROVIDER_ACTION_ADD_RULE":            6,
-		"PROVIDER_ACTION_REMOVE_RULE":         7,
-		"PROVIDER_ACTION_TAKE_ON_RULE":        8,
-		"PROVIDER_ACTION_MOVE_RULE":           9,
-		"PROVIDER_ACTION_KEEP_RULE":           10,
-		"PROVIDER_ACTION_SET_ZONE_MODE":       11,
-		"PROVIDER_ACTION_RESTORE_RULE":        12,
-		"PROVIDER_ACTION_CREATE_SERVER":       610,
-		"PROVIDER_ACTION_WAIT_FOR_SERVER":     611,
-		"PROVIDER_ACTION_DELETE_SERVER":       612,
-		"PROVIDER_ACTION_CREATE_ENTRY":        613,
-		"PROVIDER_ACTION_DELETE_ENTRY":        614,
-		"PROVIDER_ACTION_DETACH_ENTRY_TARGET": 615,
+		"PROVIDER_ACTION_UNSPECIFIED":            0,
+		"PROVIDER_ACTION_CREATE_RECORD":          1,
+		"PROVIDER_ACTION_DELETE_RECORD":          2,
+		"PROVIDER_ACTION_REPLACE_RECORD":         3,
+		"PROVIDER_ACTION_TAKE_ON_RECORD":         4,
+		"PROVIDER_ACTION_RESTORE_RECORD":         5,
+		"PROVIDER_ACTION_ADD_RULE":               6,
+		"PROVIDER_ACTION_REMOVE_RULE":            7,
+		"PROVIDER_ACTION_TAKE_ON_RULE":           8,
+		"PROVIDER_ACTION_MOVE_RULE":              9,
+		"PROVIDER_ACTION_KEEP_RULE":              10,
+		"PROVIDER_ACTION_SET_ZONE_MODE":          11,
+		"PROVIDER_ACTION_RESTORE_RULE":           12,
+		"PROVIDER_ACTION_DISABLE_DNSSEC":         13,
+		"PROVIDER_ACTION_RELEASE_DNS":            14,
+		"PROVIDER_ACTION_DNS_ADDRESS_STAYS":      15,
+		"PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF": 16,
+		"PROVIDER_ACTION_CREATE_SERVER":          610,
+		"PROVIDER_ACTION_WAIT_FOR_SERVER":        611,
+		"PROVIDER_ACTION_DELETE_SERVER":          612,
+		"PROVIDER_ACTION_CREATE_ENTRY":           613,
+		"PROVIDER_ACTION_DELETE_ENTRY":           614,
+		"PROVIDER_ACTION_DETACH_ENTRY_TARGET":    615,
 	}
 )
 
@@ -10445,9 +10461,14 @@ type ProviderStep struct {
 	Routing string `protobuf:"bytes,7,opt,name=routing,proto3" json:"routing,omitempty"`
 	// Which provider API the step acts on, such as "cloudflare" or "hetzner"
 	// (ADR 0136). Empty on plans recorded before this field existed.
-	ProviderKind  string `protobuf:"bytes,8,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ProviderKind string `protobuf:"bytes,8,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
+	// The reviewed DNS release cannot verify public delegation for certificate renewal.
+	CertificateUnverified bool `protobuf:"varint,9,opt,name=certificate_unverified,json=certificateUnverified,proto3" json:"certificate_unverified,omitempty"`
+	// When public DNS was last confirmed at provider, as RFC 3339, for a release
+	// that can't read delegation now. Empty when it never was.
+	DelegationConfirmedAt string `protobuf:"bytes,10,opt,name=delegation_confirmed_at,json=delegationConfirmedAt,proto3" json:"delegation_confirmed_at,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ProviderStep) Reset() {
@@ -10532,6 +10553,20 @@ func (x *ProviderStep) GetRouting() string {
 func (x *ProviderStep) GetProviderKind() string {
 	if x != nil {
 		return x.ProviderKind
+	}
+	return ""
+}
+
+func (x *ProviderStep) GetCertificateUnverified() bool {
+	if x != nil {
+		return x.CertificateUnverified
+	}
+	return false
+}
+
+func (x *ProviderStep) GetDelegationConfirmedAt() string {
+	if x != nil {
+		return x.DelegationConfirmedAt
 	}
 	return ""
 }
@@ -13085,8 +13120,10 @@ type StepProgress struct {
 	// hit a verified transient startup race (such as MongoDB's setup leaving port
 	// 27017 busy with exit code 48). Numbered in block 700 to 709.
 	FirstStartRetries []*FirstStartRetry `protobuf:"bytes,700,rep,name=first_start_retries,json=firstStartRetries,proto3" json:"first_start_retries,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Structured parameters for localizing a DNS move refusal. Detail carries its prose.
+	DnsMoveProblem string `protobuf:"bytes,710,opt,name=dns_move_problem,json=dnsMoveProblem,proto3" json:"dns_move_problem,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *StepProgress) Reset() {
@@ -13264,6 +13301,13 @@ func (x *StepProgress) GetFirstStartRetries() []*FirstStartRetry {
 		return x.FirstStartRetries
 	}
 	return nil
+}
+
+func (x *StepProgress) GetDnsMoveProblem() string {
+	if x != nil {
+		return x.DnsMoveProblem
+	}
+	return ""
 }
 
 // FirstStartRetry records one automatic retry after a newly created container's
@@ -18187,7 +18231,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\tfrom_port\x18\x01 \x01(\rR\bfromPort\x12\x17\n" +
 	"\ato_port\x18\x02 \x01(\rR\x06toPort\x12%\n" +
 	"\x0efirewall_rules\x18\x03 \x03(\tR\rfirewallRules\x12\x1a\n" +
-	"\bfail2ban\x18\x04 \x01(\bR\bfail2ban\"\xec\x01\n" +
+	"\bfail2ban\x18\x04 \x01(\bR\bfail2ban\"\xdb\x02\n" +
 	"\fProviderStep\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x123\n" +
 	"\x06action\x18\x02 \x01(\x0e2\x1b.dockwell.v1.ProviderActionR\x06action\x12\x16\n" +
@@ -18196,7 +18240,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x03was\x18\x05 \x01(\tR\x03was\x12\x0e\n" +
 	"\x02to\x18\x06 \x01(\tR\x02to\x12\x18\n" +
 	"\arouting\x18\a \x01(\tR\arouting\x12#\n" +
-	"\rprovider_kind\x18\b \x01(\tR\fproviderKind\"\x83\x01\n" +
+	"\rprovider_kind\x18\b \x01(\tR\fproviderKind\x125\n" +
+	"\x16certificate_unverified\x18\t \x01(\bR\x15certificateUnverified\x126\n" +
+	"\x17delegation_confirmed_at\x18\n" +
+	" \x01(\tR\x15delegationConfirmedAt\"\x83\x01\n" +
 	"\n" +
 	"VolumeMove\x12\x1f\n" +
 	"\vfrom_volume\x18\x01 \x01(\tR\n" +
@@ -18418,7 +18465,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x02op\x18\x02 \x01(\x0e2\x14.dockwell.v1.FieldOpR\x02op\x12\x12\n" +
 	"\x04from\x18\x03 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x04 \x01(\tR\x02to\x12\x1c\n" +
-	"\tsensitive\x18\x05 \x01(\bR\tsensitive\"\xb4\a\n" +
+	"\tsensitive\x18\x05 \x01(\bR\tsensitive\"\xdf\a\n" +
 	"\fStepProgress\x12D\n" +
 	"\x0fdocker_receipts\x18\x90\x03 \x03(\v2\x1a.dockwell.v1.DockerReceiptR\x0edockerReceipts\x12T\n" +
 	"\x15docker_image_receipts\x18\x91\x03 \x03(\v2\x1f.dockwell.v1.DockerImageReceiptR\x13dockerImageReceipts\x12\x1b\n" +
@@ -18446,7 +18493,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\vtotal_bytes\x18\x86\x02 \x01(\x03R\n" +
 	"totalBytes\x12\x13\n" +
 	"\x04wave\x18\x96\x01 \x01(\x05R\x04wave\x12M\n" +
-	"\x13first_start_retries\x18\xbc\x05 \x03(\v2\x1c.dockwell.v1.FirstStartRetryR\x11firstStartRetries\"H\n" +
+	"\x13first_start_retries\x18\xbc\x05 \x03(\v2\x1c.dockwell.v1.FirstStartRetryR\x11firstStartRetries\x12)\n" +
+	"\x10dns_move_problem\x18\xc6\x05 \x01(\tR\x0ednsMoveProblem\"H\n" +
 	"\x0fFirstStartRetry\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\x05R\aattempt\"l\n" +
@@ -18994,7 +19042,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1eHOST_ACCESS_KIND_ROOT_TOGETHER\x10\xae\x01\x12!\n" +
 	"\x1cHOST_ACCESS_KIND_TUNNEL_RULE\x10\xd4\x02\x12)\n" +
 	"$HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER\x10\xd5\x02\x12\x1f\n" +
-	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xa5\x05\n" +
+	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xbd\x06\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +
@@ -19010,6 +19058,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x12!\n" +
 	"\x1dPROVIDER_ACTION_SET_ZONE_MODE\x10\v\x12 \n" +
 	"\x1cPROVIDER_ACTION_RESTORE_RULE\x10\f\x12\"\n" +
+	"\x1ePROVIDER_ACTION_DISABLE_DNSSEC\x10\r\x12\x1f\n" +
+	"\x1bPROVIDER_ACTION_RELEASE_DNS\x10\x0e\x12%\n" +
+	"!PROVIDER_ACTION_DNS_ADDRESS_STAYS\x10\x0f\x12*\n" +
+	"&PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF\x10\x10\x12\"\n" +
 	"\x1dPROVIDER_ACTION_CREATE_SERVER\x10\xe2\x04\x12$\n" +
 	"\x1fPROVIDER_ACTION_WAIT_FOR_SERVER\x10\xe3\x04\x12\"\n" +
 	"\x1dPROVIDER_ACTION_DELETE_SERVER\x10\xe4\x04\x12!\n" +

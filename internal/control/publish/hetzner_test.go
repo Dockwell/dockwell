@@ -91,7 +91,7 @@ func newHetznerStand(t *testing.T, servers map[string]publish.Facts) *testStand 
 			return servers[id], nil
 		},
 		ProjectOf: func(context.Context, string) (string, error) { return "prj_1", nil },
-		Routes: func(context.Context) (map[string]*resourcev1.Route, error) {
+		Routes: func(context.Context, *store.Tx) (map[string]*resourcev1.Route, error) {
 			return map[string]*resourcev1.Route{}, nil
 		},
 		Now: func() time.Time { return s.now },

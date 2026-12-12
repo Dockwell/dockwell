@@ -7,13 +7,44 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/store"
 )
+
+// DNSMoveProblem is a plan or apply refusal the panel can word in its locale.
+type DNSMoveProblem struct {
+	Code       dockwellv1.DnsMoveDetailCode `json:"code"`
+	Domain     string                       `json:"domain"`
+	Zone       string                       `json:"zone,omitempty"`
+	From       string                       `json:"from,omitempty"`
+	To         string                       `json:"to,omitempty"`
+	Nameserver string                       `json:"nameserver,omitempty"`
+	RecordType string                       `json:"recordType,omitempty"`
+	Address    string                       `json:"address,omitempty"`
+	ReadyAt    *time.Time                   `json:"readyAt,omitempty"`
+	Cancel     bool                         `json:"cancel,omitempty"`
+}
+
+// DNSMoveRefusal keeps the operator's message for CLI callers alongside its details.
+type DNSMoveRefusal struct {
+	Problem DNSMoveProblem
+	Message string
+}
+
+func (r *DNSMoveRefusal) Error() string { return r.Message }
+
+// ReasonDNSMoveRefused identifies the same refusal in an RPC or a failed step.
+const ReasonDNSMoveRefused = "dns_move_refused"
 
 // Publishing a route's domain at Cloudflare is steps of the route's change, which
 // the control plane takes, not the route's server: its DNS record, and the rule a
@@ -29,8 +60,10 @@ type PublishRoute struct {
 	Server string
 	// Servers are every server the route runs on, as a fleet route's records point
 	// at each of them (ADR 0120).
-	Servers     []string
-	Environment string
+	Servers []string
+	// PreviousServers is the placement the review starts from.
+	PreviousServers []string
+	Environment     string
 	// Reverts is the change this one undoes or rolls back, if any: what that change
 	// took on is let go, as it was before it.
 	Reverts string
@@ -39,8 +72,12 @@ type PublishRoute struct {
 	Project string
 	// RemovesEntry says this change returns the domain to direct DNS first.
 	RemovesEntry bool
-	Before       *resourcev1.Route
-	After        *resourcev1.Route
+	// ResumingDNSMove means this change already committed a reviewed cleanup.
+	ResumingDNSMove bool
+	// MoveRestorePeers holds the reviewed restoration set during a DNS cleanup retry.
+	MoveRestorePeers string
+	Before           *resourcev1.Route
+	After            *resourcev1.Route
 }
 
 // dnsProviderKind is the kind whose changes can take steps at Cloudflare of their
@@ -66,6 +103,18 @@ type Publisher interface {
 	// Apply takes one step, and says what it did when that's more than the step's
 	// own words, as a write that raced someone's in the dashboard.
 	Apply(ctx context.Context, changeID string, route PublishRoute, step resource.ProviderStep) (said string, err error)
+}
+
+// PublishCommitter is an optional interface a Publisher may implement to update
+// operational state (such as live DNS provider move phases, ADR 0138) once a
+// route change finishes its steps.
+type PublishCommitter interface {
+	Committed(ctx context.Context, changeID string, routes []PublishRoute)
+}
+
+// DNSReleaseCommitter records an interrupted Start's move alongside a release revision.
+type DNSReleaseCommitter interface {
+	PrepareDNSRelease(ctx context.Context, tx *store.Tx, changeID string, route PublishRoute) error
 }
 
 // SetPublisher has the engine plan and take steps at Cloudflare. Nil, as tests that
@@ -153,6 +202,9 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 		// What stops publishing stops the plan, in its own words.
 		return nil, fault.New(ErrInvalid, "%w", err)
 	}
+	if err == nil {
+		err = e.checkPublishingCertificates(ctx, items, routes, steps)
+	}
 	for ref, list := range steps {
 		provided[ref] = list
 	}
@@ -163,7 +215,57 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 func publishRouteOf(it *item, server string) PublishRoute {
 	before, _ := it.current.(*resourcev1.Route)
 	after, _ := it.spec.(*resourcev1.Route)
-	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Environment: it.ref.Scope, Before: before, After: after}
+	servers := slices.Clone(it.servers)
+	if len(servers) == 0 {
+		servers = slices.Clone(it.placed)
+	}
+	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Servers: servers, PreviousServers: it.placed, Environment: it.ref.Scope, Before: before, After: after, ResumingDNSMove: it.resumeDNSMove}
+}
+
+// resumeDNSMove reads the one-time flags from the reviewed edit, where they
+// are kept even though the committed route revision strips them.
+func (e *Engine) resumeDNSMove(ctx context.Context, tx *store.Tx, it *item, ci *store.ChangeItem, asked []byte) error {
+	route, ok := it.current.(*resourcev1.Route)
+	if !ok || route.GetFleet() == nil || route.GetPublish() == nil || route.GetPublish().GetMove() != nil ||
+		ci.Spec == nil || ci.ResourceID != it.id || ci.BaseRevision == 0 || it.base > ci.BaseRevision+1 {
+		return nil
+	}
+	spec, err := e.kinds.Decode(it.ref.Kind, asked)
+	if err != nil {
+		return err
+	}
+	reviewed := spec.(*resourcev1.Route)
+	pub := reviewed.GetPublish()
+	if pub == nil || pub.GetMove() != nil {
+		return nil
+	}
+	plain := proto.CloneOf(reviewed)
+	plain.Publish.ReleasePrevious, plain.Publish.ReleaseMove = false, false
+	plain.Publish.FinishDnsMove, plain.Publish.CancelDnsMove, plain.Publish.ReleaseDnsMove = false, false, false
+	if !proto.Equal(route, plain) {
+		return nil
+	}
+	if !pub.GetFinishDnsMove() && !pub.GetCancelDnsMove() && !pub.GetReleaseDnsMove() {
+		prev, err := tx.GetRevision(ctx, it.id, ci.BaseRevision)
+		if err != nil {
+			return err
+		}
+		old, err := e.decode(ctx, tx, store.InRevision(it.id, prev.Kind, prev.Revision), prev.Spec)
+		if err != nil {
+			return err
+		}
+		before, _ := old.(*resourcev1.Route)
+		if before.GetPublish().GetMove() == nil {
+			return nil
+		}
+		pub.FinishDnsMove = pub.GetProvider() == before.GetPublish().GetMove().GetProvider()
+		pub.CancelDnsMove = pub.GetProvider() == before.GetPublish().GetProvider()
+		if !pub.FinishDnsMove && !pub.CancelDnsMove {
+			return nil
+		}
+	}
+	it.spec, it.resumeDNSMove = reviewed, true
+	return nil
 }
 
 // providerWords says what a provider step does, as a step's message.
@@ -172,6 +274,12 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 	switch p.Action {
 	case resource.ProviderCreateRecord:
 		doing, did = "Writing the DNS record for "+p.Name, "Wrote the DNS record for "+p.Name
+	case resource.ProviderReleaseDNS:
+		doing, did = "Releasing DNS management for "+p.Name, "Released DNS management for "+p.Name
+	case resource.ProviderDNSAddressStays:
+		doing, did = p.Routing, p.Routing
+	case resource.ProviderMoveCertificateProof:
+		doing, did = "Renewing the HTTPS certificate for "+p.Name+" through "+p.Provider, "Renews the HTTPS certificate for "+p.Name+" through "+p.Provider
 	case resource.ProviderDeleteRecord:
 		doing, did = "Removing the DNS record for "+p.Name, "Removed the DNS record for "+p.Name
 	case resource.ProviderReplaceRecord:
@@ -186,6 +294,8 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 		doing, did = fmt.Sprintf("Removing %s from the tunnel %s", p.Name, p.Target), fmt.Sprintf("Removed %s from the tunnel %s", p.Name, p.Target)
 	case resource.ProviderRestoreRule:
 		doing, did = fmt.Sprintf("Putting back %s in the tunnel %s", p.Name, p.Target), fmt.Sprintf("Put back %s in the tunnel %s", p.Name, p.Target)
+	case resource.ProviderDisableDNSSEC:
+		doing, did = "Turning off DNSSEC for "+p.Target, "Turned off DNSSEC for "+p.Target
 	case resource.ProviderSetZoneMode:
 		doing, did = fmt.Sprintf("Setting %s to %s", p.Name, p.To), fmt.Sprintf("Set %s to %s", p.Name, p.To)
 	case resource.ProviderKeepRule:
@@ -199,17 +309,18 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 			return cloudWords(state, p)
 		}
 	}
+	at := " at " + dnsprovider.DisplayName(p.ProviderKind)
 	switch state {
 	case StepQueued, StepWaiting:
-		return "Waiting: " + doing + " at Cloudflare"
+		return "Waiting: " + doing + at
 	case StepRunning:
-		return doing + " at Cloudflare"
+		return doing + at
 	case StepDone:
-		return did + " at Cloudflare"
+		return did + at
 	case StepFailed:
-		return "Couldn't finish: " + doing + " at Cloudflare"
+		return "Couldn't finish: " + doing + at
 	case StepSkipped:
-		return "Skipped: " + doing + " at Cloudflare"
+		return "Skipped: " + doing + at
 	}
 	return doing
 }

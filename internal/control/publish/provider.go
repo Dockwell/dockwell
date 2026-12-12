@@ -68,7 +68,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 			return false
 		}
 		pub := afterRoute.GetPublish()
-		return pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT || pub.GetProvider() != name
+		return pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT || (pub.GetProvider() != name && pub.GetMove().GetProvider() != name)
 	}
 	if pp.After == nil {
 		// A provider that goes can't put back what it set: its token goes with it.
@@ -77,8 +77,40 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 				return nil, errors.Join(err, fmt.Errorf("%s set %s to Full (strict) for Dockwell. Take it off the provider's strict zones first, so its mode goes back, then remove the provider", name, zone))
 			}
 		}
+		// Refuse removing a DNS connection while any active DNS provider move
+		// names it as source or destination (ADR 0138).
+		var activeMoves []store.DNSProviderMove
+		if err := p.DB.View(ctx, func(tx *store.Tx) error {
+			var err error
+			activeMoves, err = tx.DNSProviderMovesActive(ctx)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		var moveDomains []string
+		for i := range activeMoves {
+			mv := &activeMoves[i]
+			if mv.FromProvider != name && mv.ToProvider != name {
+				continue
+			}
+			if releasedByChange(mv.RouteID) {
+				continue
+			}
+			if !slices.Contains(moveDomains, mv.Domain) {
+				moveDomains = append(moveDomains, mv.Domain)
+			}
+		}
+		if len(moveDomains) > 0 {
+			if len(moveDomains) == 1 {
+				return nil, fmt.Errorf("%s is part of an active DNS provider move for %s. Finish or cancel the move in Traffic path, or ask an install admin to choose Release DNS management", name, moveDomains[0])
+			}
+			return nil, fmt.Errorf("%s is part of active DNS provider moves for %s and %d other domains. Finish or cancel the moves in Traffic path, or ask an install admin to choose Release DNS management", name, moveDomains[0], len(moveDomains)-1)
+		}
 		// F2: Refuse removing a DNS connection while any managed DNS record
 		// still names it, unless the same change removes or reassigns those routes.
+		if err := p.checkCertificateConnectionRemoval(ctx, name, inChange); err != nil {
+			return nil, err
+		}
 		var heldDomains []string
 		for i := range allReceipts {
 			w := &allReceipts[i]
@@ -153,6 +185,7 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 						FromKind:     pz.kind,
 						ToProvider:   name,
 						ToKind:       pp.After.GetProvider(),
+						SubReason:    "same_connection_different_zone",
 						Message: fmt.Sprintf(
 							"the updated token for %s resolves %s to a different zone (%s instead of %s) while it still holds DNS records. Keep the same zone or connect a new DNS provider instead",
 							name, pz.zone, t.zone.ID, pz.zoneID,
@@ -273,9 +306,17 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 // an admin with a fresh passkey (cloudflare_takeover).
 func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resource.ProviderStep, []resource.Access, error) {
 	var k store.CloudflareRecord
+	var moves store.DNSProviderMove
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
 		k, err = tx.CloudflareRecordByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		moves, err = tx.DNSProviderMoveOf(ctx, k.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
 		return err
 	}); err != nil || k.Type != store.CloudflarePendingType || k.Provider != provider {
 		return resource.ProviderStep{}, nil, fmt.Errorf("%s keeps no record %s. The provider's info lists the ones it keeps", provider, id)
@@ -296,7 +337,27 @@ func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resou
 		Provider: provider, ProviderKind: t.providerKind, Action: resource.ProviderRestoreRecord, Target: k.Zone, Name: k.Name, To: recordWords(old), ZoneID: k.ZoneID, Pending: k.ID,
 		Record: &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
 	}
-	if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }); i >= 0 {
+	if old.ID != "" && moves.RestorePeers != "" {
+		var saved []resource.ProviderStep
+		if err := json.Unmarshal([]byte(moves.RestorePeers), &saved); err != nil {
+			return resource.ProviderStep{}, nil, err
+		}
+		for i := range saved {
+			peer := &saved[i]
+			if peer.Provider == provider && peer.ZoneID == k.ZoneID && strings.EqualFold(peer.Name, k.Name) &&
+				slices.ContainsFunc(peer.RestorePeers, func(r resource.ProviderRecord) bool {
+					return r.ID == old.ID && sameRestoreValue(r, old)
+				}) {
+				ps.RestorePeers = peer.RestorePeers
+				break
+			}
+		}
+	}
+	if i := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
+		return addressLike(x.Type) && !slices.ContainsFunc(ps.RestorePeers, func(peer resource.ProviderRecord) bool {
+			return sameRestoreValue(peer, x)
+		})
+	}); i >= 0 {
 		ps.Skip, ps.Was = true, recordWords(there[i])
 		ps.Routing = k.Name + " holds " + recordWords(there[i]) + " now, so the record kept isn't put back. Free the name, then put it back"
 		return ps, nil, nil

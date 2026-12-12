@@ -15,11 +15,13 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -309,5 +311,75 @@ func TestAKeySentIsRecordedBeforeItGoes(t *testing.T) {
 	}
 	if d := deliveries(t, m); len(d) != 1 {
 		t.Errorf("once taken, the timeline holds %v", d)
+	}
+}
+
+// Q1: a fleet certificate already issued stays wanted, and goes on to its
+// servers, while no provider proves its domain now; it is never ordered through
+// a provider that can't prove it, and says why it can't renew.
+func TestAnIssuedFleetCertificateIsKeptWithoutProof(t *testing.T) {
+	m := newManager(t)
+	agents := fakeAgents{"srv_1": {loads: true}}
+	m.Agents = agents
+	const domain = "app.example.com"
+	holder := certificate.FleetHolder(domain)
+	storeIssued(t, m, holder, domain)
+	confirm(t, m, map[string][]string{"srv_1": {holder}})
+	out := map[Holder]*want{}
+	m.placeFleet(out, nil, nil, domain, "prj_shop", "srv_1", nil, "", false)
+	if len(out) != 0 {
+		t.Fatalf("an unproven fleet route with no certificate was wanted: %+v", out)
+	}
+	m.placeFleet(out, nil, nil, domain, "prj_shop", "srv_1", nil, "", true)
+	if w := out[holder]; w == nil || w.unproven() != domain {
+		t.Fatalf("the issued fleet certificate wasn't kept: %+v", out)
+	}
+	if err := m.tick(t.Context(), out, nil); err != nil {
+		t.Fatal(err)
+	}
+	var st map[string]*held
+	if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+		var err error
+		st, err = states(t.Context(), tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	confirm(t, m, map[string][]string{"srv_1": {holder}})
+	m.deliver(t.Context(), out, st)
+	if got := agents["srv_1"].puts; len(got) == 0 || !slices.Equal(got[len(got)-1], []string{holder}) {
+		t.Fatalf("the kept certificate didn't reach its server: %+v", got)
+	}
+	if s := st[holder]; s == nil || s.Gen != 1 || !strings.HasPrefix(s.Message, unprovenPrefix) {
+		t.Fatalf("the kept certificate's state: %+v", s)
+	}
+}
+
+// Q4: a released fleet domain's renewal asks public DNS again, and follows it
+// when it can tell; otherwise the reviewed pin stays.
+func TestReleasedRenewalFollowsPublicDNS(t *testing.T) {
+	m := newManager(t)
+	const domain = "app.example.com"
+	w := &want{
+		Names: []string{domain}, Provider: map[string]string{domain: "cloudflare"}, ZoneID: map[string]string{domain: "cf-zone"},
+		Follow: map[string]follow{domain: {routeID: "rte_1", environment: "env_1", pinned: "cloudflare"}},
+	}
+	m.followDelegation(t.Context(), w)
+	if w.Provider[domain] != "cloudflare" {
+		t.Fatalf("with no way to read public DNS the pin moved: %+v", w.Provider)
+	}
+	asked := ""
+	m.FollowProof = func(_ context.Context, routeID, environment, name, pinned string) (string, string) {
+		asked = routeID + "/" + environment + "/" + name + "/" + pinned
+		return "", ""
+	}
+	m.followDelegation(t.Context(), w)
+	if asked != "rte_1/env_1/app.example.com/cloudflare" || w.Provider[domain] != "cloudflare" {
+		t.Fatalf("a check that couldn't tell moved the pin, or asked %q: %+v", asked, w.Provider)
+	}
+	m.FollowProof = func(context.Context, string, string, string, string) (string, string) { return "hetzner", "hz-zone" }
+	m.followDelegation(t.Context(), w)
+	if w.Provider[domain] != "hetzner" || w.ZoneID[domain] != "hz-zone" {
+		t.Fatalf("renewal didn't follow public DNS: %+v %+v", w.Provider, w.ZoneID)
 	}
 }

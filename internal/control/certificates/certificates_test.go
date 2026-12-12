@@ -488,7 +488,7 @@ func TestAFleetDomainGetsOneCertificateForEveryServer(t *testing.T) {
 	providers := map[string]*resourcev1.DnsProvider{"cloudflare": {Zones: []string{"example.com"}, Projects: []string{"prj_shop"}}}
 	out := map[Holder]*want{}
 	for _, server := range []string{"srv_1", "srv_2", "srv_3"} {
-		m.placeFleet(out, nil, providers, "app.example.com", "prj_shop", server, nil, "")
+		m.placeFleet(out, nil, providers, "app.example.com", "prj_shop", server, nil, certificate.ProvingProvider(providers, "app.example.com", "prj_shop", ""), false)
 	}
 	h := certificate.FleetHolder("app.example.com")
 	w := out[h]
@@ -501,7 +501,7 @@ func TestAFleetDomainGetsOneCertificateForEveryServer(t *testing.T) {
 		}
 	}
 	out = map[Holder]*want{}
-	m.placeFleet(out, nil, providers, "blog.example.com", "prj_blog", "srv_1", nil, "")
+	m.placeFleet(out, nil, providers, "blog.example.com", "prj_blog", "srv_1", nil, certificate.ProvingProvider(providers, "blog.example.com", "prj_blog", ""), false)
 	if len(out) != 0 {
 		t.Errorf("a provider proved a fleet domain for a project it doesn't name: %+v", out)
 	}

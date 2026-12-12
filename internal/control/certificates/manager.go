@@ -66,6 +66,10 @@ type Manager struct {
 	ProviderAPI func(ctx context.Context, name string) (dnsproviders.API, error)
 	// Agents are the servers to give certificates to; nil gives none.
 	Agents Agents
+	// FollowProof is the provider a fleet route whose DNS management was
+	// released renews through at this renewal, read from public DNS, or "" to
+	// keep its pin (ADR 0138). Nil keeps every pin.
+	FollowProof func(ctx context.Context, routeID, environment, domain, pinned string) (provider, zoneID string)
 
 	// pushed is what each server was last given, as its holders and their
 	// generations.
@@ -155,7 +159,13 @@ type want struct {
 	// Serves are the routes' domains it serves on each server, which Caddy gets no
 	// certificate of its own for there.
 	Serves map[string][]string
+	// Follow is, by name, the released fleet route whose renewal follows public
+	// DNS among the providers it may renew through.
+	Follow map[string]follow
 }
+
+// follow is a released fleet route, for FollowProof.
+type follow struct{ routeID, environment, pinned string }
 
 // wants reads what each holder's certificate should cover, from the routes that
 // prove their domains by DNS, the providers and the shared certificates, and the
@@ -189,6 +199,11 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 		if err != nil {
 			return err
 		}
+		issued, err := states(ctx, tx)
+		if err != nil {
+			return err
+		}
+		now := m.now()
 		panels := m.panelDomains()
 		for i := range routes {
 			r := &routes[i]
@@ -212,27 +227,39 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 			if err != nil {
 				return err
 			}
-			chosen := certificate.RoutePublisher(rt)
-			published, pinnedZoneID, err := publishedBy(ctx, tx, providers, r.ID, rt)
+			// The plan that changed the route asked the same question of the
+			// store as it left it (ADR 0138).
+			held, err := revision.CertificateHeld(ctx, tx, r.ID, rt)
 			if err != nil {
 				return err
 			}
-			// If the route explicitly chose a DNS publisher whose receipt is not
-			// yet committed, never fall back to a different provider (H6).
-			if chosen != "" && published == "" {
-				continue
+			proof, pinnedZoneID, _ := certificate.RouteProof(providers, rt, project, held)
+			// A route that names its DNS provider never falls back to another (H6).
+			explicit := certificate.RouteProver(rt) != ""
+			// A fleet route keeps the certificate it has while it serves HTTPS,
+			// whoever holds its records now: dropping it would leave every server
+			// ordering its own for one name (ADR 0138).
+			kept := false
+			if s := issued[certificate.FleetHolder(rt.GetDomain())]; s != nil && s.Gen > 0 && now.Before(s.NotAfter) {
+				kept = true
 			}
 			for _, server := range placed {
 				if _, ok := live[server]; !ok {
 					continue
 				}
 				if rt.GetFleet() != nil {
-					m.placeFleet(out, shared, providers, rt.GetDomain(), project, server, panels, published)
-					pinZone(out, rt.GetDomain(), published, pinnedZoneID)
+					m.placeFleet(out, shared, providers, rt.GetDomain(), project, server, panels, proof, kept)
+					pinZone(out, rt.GetDomain(), proof, pinnedZoneID)
+					if pinned := rt.GetPublish().GetCertificateDnsProvider(); pinned != "" && certificate.RoutePublisher(rt) == "" {
+						followFleet(out, rt.GetDomain(), follow{routeID: r.ID, environment: r.Scope, pinned: pinned})
+					}
 					continue
 				}
-				m.place(out, shared, providers, rt.GetDomain(), project, server, panels, published)
-				pinZone(out, rt.GetDomain(), published, pinnedZoneID)
+				if explicit && proof == "" {
+					continue
+				}
+				m.place(out, shared, providers, rt.GetDomain(), project, server, panels, proof)
+				pinZone(out, rt.GetDomain(), proof, pinnedZoneID)
 			}
 		}
 		return nil
@@ -310,42 +337,30 @@ func (m *Manager) providerSpecs(ctx context.Context, tx *store.Tx) (map[string]*
 	return out, nil
 }
 
-// publishedBy checks the receipt of the route's publishing step before
-// every-project reach can be used for an order, and returns the pinned zone ID
-// recorded on the committed receipt so DNS-01 never writes into a different
-// replacement zone with the same name (H6, C12).
-func publishedBy(ctx context.Context, tx *store.Tx, providers map[string]*resourcev1.DnsProvider, id string, rt *resourcev1.Route) (provider, zoneID string, err error) {
-	name := certificate.RoutePublisher(rt)
-	if name == "" {
-		return "", "", nil
-	}
-	records, err := tx.CloudflareRecordsOf(ctx, id)
-	if err != nil {
-		return "", "", err
-	}
-	for i := range records {
-		r := &records[i]
-		if r.Provider != name || !strings.EqualFold(r.Name, rt.GetDomain()) {
-			continue
+func followFleet(out map[Holder]*want, domain string, f follow) {
+	if w := out[certificate.FleetHolder(domain)]; w != nil {
+		if w.Follow == nil {
+			w.Follow = map[string]follow{}
 		}
-		committed := r.State == store.CloudflarePublished ||
-			(rt.GetFleet() != nil && r.Fleet && r.State == store.CloudflareWithdrawn && strings.HasPrefix(r.ID, "held:"))
-		if !committed {
-			continue
-		}
-		p := rt.GetPublish()
-		if p.GetWay() == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
-			if r.Type == "CNAME" && r.Content == p.GetTunnel()+".cfargotunnel.com" {
-				return name, r.ZoneID, nil
+		w.Follow[domain] = f
+	}
+}
+
+// followDelegation has a released fleet route's renewal go through the provider
+// public DNS points at now, when it is one the route may renew through.
+func (m *Manager) followDelegation(ctx context.Context, w *want) {
+	if m.FollowProof == nil {
+		return
+	}
+	for name, f := range w.Follow {
+		if provider, zoneID := m.FollowProof(ctx, f.routeID, f.environment, name, f.pinned); provider != "" {
+			w.Provider[name] = provider
+			if w.ZoneID == nil {
+				w.ZoneID = map[string]string{}
 			}
-		} else if (r.Type == "A" || r.Type == "AAAA") && r.Proxied == (p.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY) {
-			return name, r.ZoneID, nil
+			w.ZoneID[name] = zoneID
 		}
 	}
-	if !providers[name].GetEveryProject() {
-		return name, "", nil
-	}
-	return "", "", nil
 }
 
 func pinZone(out map[Holder]*want, domain, provider, zoneID string) {
@@ -406,14 +421,15 @@ func (m *Manager) place(out map[Holder]*want, shared []certificate.Shared, specs
 
 // placeFleet puts a fleet route's domain on server under its own certificate,
 // issued once for every server that serves it, unless a shared one covers it there
-// (ADR 0120).
-func (m *Manager) placeFleet(out map[Holder]*want, shared []certificate.Shared, specs map[string]*resourcev1.DnsProvider, domain, project, server string, panels []string, published string) {
+// (ADR 0120). provider is what certificate.RouteProof picked. With none, a
+// certificate already issued stays wanted, with no provider to renew through,
+// so every server keeps it until it ends (ADR 0138).
+func (m *Manager) placeFleet(out map[Holder]*want, shared []certificate.Shared, specs map[string]*resourcev1.DnsProvider, domain, project, server string, panels []string, provider string, kept bool) {
 	if _, ok := certificate.Serving(shared, domain, project, server, m.controlServer(), panels); ok {
-		m.place(out, shared, specs, domain, project, server, panels, published)
+		m.place(out, shared, specs, domain, project, server, panels, provider)
 		return
 	}
-	provider := certificate.ProvingProvider(specs, domain, project, published)
-	if provider == "" {
+	if provider == "" && !kept {
 		return
 	}
 	h := certificate.FleetHolder(domain)
@@ -483,7 +499,19 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 			st[h] = s
 		}
 		m.checkWindow(ctx, h, s, now)
-		if !dueNow(s, w.Names, now) {
+		due := dueNow(s, w.Names, now)
+		// Each renewal asks public DNS again which provider proves a
+		// released fleet domain (ADR 0138).
+		if due {
+			m.followDelegation(ctx, w)
+		}
+		if name := w.unproven(); name != "" {
+			s.Message = unprovenMessage(name)
+			continue
+		} else if strings.HasPrefix(s.Message, unprovenPrefix) {
+			s.Message = ""
+		}
+		if !due {
 			continue
 		}
 		// A key a server that's gone had is replaced whatever the week's count.
@@ -530,6 +558,24 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 	m.deliver(ctx, wanted, st)
 	m.revokeDue(ctx, wanted, st)
 	return nil
+}
+
+// unproven is a name of w that no provider proves now, as a fleet certificate
+// kept while its route's DNS has no provider to prove it.
+func (w *want) unproven() string {
+	for _, n := range w.Names {
+		if w.Provider[n] == "" {
+			return n
+		}
+	}
+	return ""
+}
+
+const unprovenPrefix = "Can't renew "
+
+func unprovenMessage(name string) string {
+	return unprovenPrefix + name + ": no connected DNS provider proves it for its project now, so the current certificate stays in use until it ends. " +
+		"Publish it through the provider its public DNS points at, or move certificate proof in Traffic path"
 }
 
 // liveServers are the servers that may connect, in the store and not revoked, with
@@ -1008,6 +1054,19 @@ type Standing struct {
 	Next     time.Time
 	// Projects are those whose routes it serves.
 	Projects []string
+}
+
+// FleetExpiry returns the expiry of the certificate currently held for domain.
+func (m *Manager) FleetExpiry(ctx context.Context, domain string) (time.Time, error) {
+	var expiry time.Time
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		all, err := states(ctx, tx)
+		if s := all[certificate.FleetHolder(domain)]; s != nil {
+			expiry = s.NotAfter
+		}
+		return err
+	})
+	return expiry, err
 }
 
 // List says where each certificate by DNS stands: those wanted now, issued or not.

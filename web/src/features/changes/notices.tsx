@@ -2396,6 +2396,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                 }),
         };
       }
+      case "dns_move_dnssec": {
+        const [, zone = "", fromProvider = ""] = note.names;
+        return {
+          key,
+          title: zone && fromProvider ? t`${zone} is signed with DNSSEC at ${fromProvider}` : `${note.message}.`,
+          detail: t`Remove the DS record at your registrar before turning off DNSSEC and changing nameservers.`,
+        };
+      }
     }
     const [title, detail] = factAndRest(note.message);
     return { key, title, detail };
@@ -2444,6 +2452,12 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "fleet_address_slot",
     "fleet_ingress_away",
     "fleet_ingress_waiting",
+    "dns_move_start",
+    "dns_move_take_on",
+    "dns_move_cancel",
+    "dns_move_cancel_release",
+    "dns_move_finish",
+    "dns_move_finish_release",
     "ufw_takeover",
     "ufw_restore",
     "ufw_restore_traffic",
@@ -2591,6 +2605,74 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
       out.push({
         key: `${note.reason}-${i}`,
         title: t`Each server's DNS record is written once it serves ${domain} with its certificate, and taken out within 30 s while it doesn't.`,
+      });
+    }
+    if (note.reason === "dns_move_start") {
+      const [domain = "", fromProvider = "", toProvider = "", zone = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Writes matching records for ${domain} at ${toProvider} while keeping ${fromProvider} live.`
+            : `${note.message}.`,
+        detail:
+          zone && toProvider
+            ? t`Once destination records are live and DNSSEC checks pass, Traffic path will show ${toProvider}'s nameservers for ${zone} to enter at your registrar.`
+            : undefined,
+      });
+    }
+    if (note.reason === "dns_move_take_on") {
+      const [, toProvider = "", rawCount = ""] = note.names;
+      const count = Number(rawCount);
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          toProvider && Number.isFinite(count) && count > 0
+            ? plural(count, {
+                one: `Takes on # matching DNS record already at ${toProvider} without recreating it.`,
+                other: `Takes on # matching DNS records already at ${toProvider} without recreating them.`,
+              })
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_cancel") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Removes Dockwell's records for ${domain} at ${toProvider} and keeps ${fromProvider} serving.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_cancel_release") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Keeps ${domain} serving through ${fromProvider} and lets go of the new records at ${toProvider} without contacting it.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_finish") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Switches ${domain} to ${toProvider} and removes Dockwell's old records at ${fromProvider}.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_finish_release") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Switches ${domain} to ${toProvider} and lets go of the old records at ${fromProvider} without contacting it.`
+            : `${note.message}.`,
       });
     }
     if (note.reason === "fleet_address_slot") {
