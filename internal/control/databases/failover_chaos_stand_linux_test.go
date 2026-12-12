@@ -309,9 +309,13 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	p.WalLimitMib, p.ReviewedWalCapMib = src.GetWalLimitMib(), src.CurrentRetention
 	prep := s.call(chaosReplica, p, agentv1.PostgresReplicaCall_OPERATION_PREPARE)
 	p.ReplicaAddress = prep.GetAddress()
-	s.call(chaosPrimary, p, agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE)
+	authorize := agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE
+	if engine.postgres() {
+		authorize = agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED
+	}
+	s.call(chaosPrimary, p, authorize)
 	s.call(chaosReplica, p, agentv1.PostgresReplicaCall_OPERATION_SEED)
-	if !engine.cache() {
+	if database.ReplicaSQL(engine.kind) {
 		s.call(chaosPrimary, p, agentv1.PostgresReplicaCall_OPERATION_FINISH_SEED)
 	}
 	s.wait("standby is streaming and answers over TCP", time.Minute, func() bool {

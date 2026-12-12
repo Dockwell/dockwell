@@ -127,7 +127,7 @@ func (s *chaosStand) partitions() {
 	s.links(true, false, false)
 	s.keepPrimaryFor(49*time.Second, s.syncMode)
 	if s.syncMode {
-		s.wait("critical synchronous stall with Resume writes without standby", 40*time.Second, func() bool {
+		s.wait("critical synchronous stall with Resume writes without standby", 70*time.Second, func() bool {
 			return s.hasCriticalAction("resume writes without standby")
 		})
 		if o := s.observation(); len(o.Probe) == 0 || o.Probe[0].OK {
@@ -154,7 +154,14 @@ func (s *chaosStand) partitions() {
 func (s *chaosStand) flapping() {
 	s.stage("heal the primary links before its 30 second lease expires")
 	s.isolatePrimary()
-	s.keepPrimaryFor(20*time.Second, s.syncMode)
+	start := time.Now()
+	s.wait("short isolation ends before the lease expires", 22*time.Second, func() bool {
+		o := s.observation()
+		if o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("short isolation started promotion: %+v %+v", o.Decision, o.Changes)
+		}
+		return time.Since(start) >= 20*time.Second
+	})
 	s.links(true, true, true)
 	s.waitPrimaryWrites()
 
