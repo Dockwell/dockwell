@@ -2651,6 +2651,8 @@ enum ProviderAction {
   // where it was, held again, or as it was before Move it to Dockwell, let go.
   PROVIDER_ACTION_RESTORE_RULE = 12;
   PROVIDER_ACTION_DISABLE_DNSSEC = 13;
+  // Stops managing a move's records while leaving them at both providers.
+  PROVIDER_ACTION_RELEASE_DNS = 14;
   PROVIDER_ACTION_CREATE_SERVER = 610;
   PROVIDER_ACTION_WAIT_FOR_SERVER = 611;
   PROVIDER_ACTION_DELETE_SERVER = 612;

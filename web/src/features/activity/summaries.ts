@@ -156,6 +156,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   ],
   // Live fleet domain DNS provider moves (ADR 0138).
   [
+    /^Release DNS management for (\S+)$/,
+    "d",
+    ([, domain = ""], i18n) => i18n._(msg`Release DNS management for ${domain}`),
+  ],
+  [
     /^Turn off DNSSEC before moving (\S+) DNS$/,
     "d",
     ([, domain = ""], i18n) => i18n._(msg`Turn off DNSSEC before moving ${domain} DNS`),

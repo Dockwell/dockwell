@@ -386,8 +386,12 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 		}
 	}
 	for i := range routes {
-		steps, err := p.planRoute(ctx, routes[i], rules, inChange, serving)
+		steps, err := p.planRoute(ctx, changeID, routes[i], rules, inChange, serving)
 		if err != nil {
+			if routes[i].Before.GetPublish().GetMove() != nil && !errors.As(err, new(*revision.DNSMoveRefusal)) &&
+				!routes[i].After.GetPublish().GetReleaseDnsMove() {
+				err = dnsReleaseAdvice(err)
+			}
 			return nil, err
 		}
 		out[routes[i].Ref] = steps
@@ -404,7 +408,10 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 	return out, nil
 }
 
-func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, error) {
+func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.PublishRoute, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, error) {
+	if r.After.GetPublish().GetReleaseDnsMove() {
+		return p.planReleaseDNSMove(ctx, changeID, r)
+	}
 	if r.After.GetPublish().GetDisableMoveDnssec() {
 		want := proto.CloneOf(r.After)
 		want.Publish.DisableMoveDnssec = false
@@ -447,6 +454,12 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			return moveFinishDelete
 		}
 		return ""
+	}
+	accessToRemove := func(mode, name, words string) []resource.Access {
+		if mode != "" || (r.After == nil && beforePub.GetMove() != nil) {
+			return []resource.Access{{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: words}}
+		}
+		return nil
 	}
 	var srcTarget, dstTarget *target
 	if afterPub != nil && afterPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
@@ -623,7 +636,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		}
 		ps.Action, ps.Pending, ps.To = resource.ProviderRestoreRecord, k.ID, recordWords(old)
 		ps.Mode = cleanupMode(k.Provider)
-		ps.Record = &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment}
+		ps.Record = &resource.ProviderRecord{ID: old.ID, Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment}
 		restore := step(r, resource.ActionDelete, ps)
 		consent := beforePub.GetTakesOver()
 		if k.Provider == beforePub.GetMove().GetProvider() {
@@ -730,24 +743,37 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			case cancellingMove && w.Provider == beforePub.GetMove().GetProvider():
 				mode = moveCancelRelease
 			}
+			var access []resource.Access
+			if mode == moveFinishRelease || mode == moveCancelRelease {
+				access = accessToRemove(mode, w.Name, words)
+			}
 			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
 				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 				Mode: mode, Routing: "Dockwell lets go of it, and it stays as it is",
-			}))
+			}, access...))
 			continue
 		}
 		delMode := cleanupMode(w.Provider)
+		if beforePub.GetMove() != nil && afterPub.GetMove() != nil && w.ServerID != "" && !slices.Contains(r.Servers, w.ServerID) {
+			delMode = moveDropServer
+			if w.State != store.CloudflareWithdrawn && !slices.ContainsFunc(written, func(other store.CloudflareRecord) bool {
+				return keep[other.ID] && other.Provider == w.Provider && other.ZoneID == w.ZoneID &&
+					other.Type == w.Type && other.State == store.CloudflarePublished
+			}) {
+				return nil, lastMoveRecord(w.Name, w.Type, dnsprovider.DisplayName(wKind))
+			}
+		}
 		steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
 			Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 			Mode: delMode,
-		}))
+		}, accessToRemove(delMode, w.Name, words)...))
 		if w.Replaced != "" && !published[recordScope{w.Provider, w.ZoneID, strings.ToLower(w.Name)}] {
 			var old dnsproviders.Record
 			if json.Unmarshal([]byte(w.Replaced), &old) == nil {
 				ownRestores = append(ownRestores, step(r, resource.ActionDelete, resource.ProviderStep{
 					Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderRestoreRecord, Target: w.Zone, Name: w.Name, To: recordWords(old), ZoneID: w.ZoneID,
 					Pending: pending(w.ID), Mode: delMode,
-					Record: &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
+					Record: &resource.ProviderRecord{ID: old.ID, Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
 				}))
 			}
 		}
@@ -757,10 +783,22 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	if r.Before.GetFleet() != nil {
 		own := slices.Concat(ownIndependent, ownRestores)
 		restores := map[recordScope][]resource.ProviderRecord{}
+		if r.MoveRestorePeers != "" {
+			var saved []resource.ProviderStep
+			if err := json.Unmarshal([]byte(r.MoveRestorePeers), &saved); err != nil {
+				return nil, err
+			}
+			for i := range saved {
+				ps := &saved[i]
+				restores[recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}] = ps.RestorePeers
+			}
+		}
 		for i := range own {
 			ps := own[i].Provider
 			scope := recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}
-			restores[scope] = append(restores[scope], *ps.Record)
+			if !slices.Contains(restores[scope], *ps.Record) {
+				restores[scope] = append(restores[scope], *ps.Record)
+			}
 		}
 		for i := range own {
 			ps := own[i].Provider
@@ -823,10 +861,16 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 			}
 			srcTarget, err := p.resolveProviderTarget(ctx, project, name, pub.GetProvider(), serving)
 			if err != nil {
+				if beforePub.GetMove() != nil {
+					return dnsReleaseAdvice(err)
+				}
 				return err
 			}
 			dstTarget, err := p.resolveProviderTarget(ctx, project, name, mv.GetProvider(), serving)
 			if err != nil {
+				if beforePub.GetMove() != nil {
+					return dnsReleaseAdvice(err)
+				}
 				return err
 			}
 			if err := validateMoveDestination(r.After.GetDomain(), srcTarget, dstTarget, mv.GetWay()); err != nil {
@@ -866,7 +910,7 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 			}
 			afterTarget, err := p.resolveProviderTarget(ctx, project, name, pub.GetProvider(), serving)
 			if err != nil {
-				return err
+				return dnsReleaseAdvice(err)
 			}
 			switch pub.GetProvider() {
 			case beforePub.GetProvider():
@@ -989,6 +1033,10 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 		planned[name] = plannedScope{provider: t.provider, kind: t.providerKind, zoneID: t.zone.ID, saved: saved}
 	}
 	return nil
+}
+
+func dnsReleaseAdvice(err error) error {
+	return fmt.Errorf("%w. An install admin can choose Release DNS management in Traffic path", err)
 }
 
 func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind string, isFleet bool) error {
@@ -1345,11 +1393,30 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			}
 		}
 	}
+	if retain {
+		blocking = slices.DeleteFunc(blocking, func(x dnsproviders.Record) bool {
+			return slices.ContainsFunc(written, func(w store.CloudflareRecord) bool {
+				return w.TakenOnAt != nil && sameRecordScope(w, t) && matchesImportValue(w, x)
+			})
+		})
+	}
 	for i, d := range want {
 		server := ofServer[d.Content]
 		base := resource.ProviderStep{
 			Provider: t.provider, ProviderKind: t.providerKind, Target: t.zone.Name, Name: name, To: p.writesWords(ctx, t, d), ZoneID: t.zone.ID,
 			Record: &resource.ProviderRecord{Type: d.Type, Name: d.Name, Content: d.Content, Proxied: d.Proxied, TTL: d.TTL, Comment: d.Comment, Server: server},
+		}
+		if retain {
+			i := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
+				return w.TakenOnAt != nil && sameRecordScope(w, t) && matchesImportValue(w, d) &&
+					slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return matchesImportValue(w, x) })
+			})
+			if i >= 0 {
+				w := &written[i]
+				keep[w.ID] = true
+				steps = append(steps, retainMoveStep(r, base, w.ID, recordWords(d)))
+				continue
+			}
 		}
 		if idx := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
 			return (ours(x.ID) != nil || x.Comment == comment) && x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied
@@ -1408,12 +1475,16 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		if len(blocking) > 0 {
 			x := blocking[0]
 			if !consented(x.ID) {
+				if retain {
+					return nil, nil, changedMoveRecord(name, t.displayName)
+				}
 				return nil, nil, fmt.Errorf("%s is taken at %s by a record Dockwell didn't make. An admin can replace it, or pick another name", name, t.displayName)
 			}
 			blocking = blocking[1:]
 			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)+", made in "+t.displayName
 			base.Record.ID = x.ID
 			if liveSource != nil {
+				base.ImportTTL = x.TTL
 				if liveSource[server+"|"+d.Type] || liveSource["addr:"+d.Content+"|"+d.Type] {
 					base.Mode = moveWriteLive
 				} else {
@@ -1450,11 +1521,14 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 				words := recordWords(x) + ", made in " + t.displayName
 				steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
 					Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderDeleteRecord, Target: t.zone.Name, Name: name,
-					Was: words, ZoneID: t.zone.ID, Mode: moveRemoveConflict,
+					Was: words, ZoneID: t.zone.ID, Mode: moveRemoveConflict, ImportTTL: x.TTL,
 					Record: &resource.ProviderRecord{ID: x.ID, Type: x.Type, Name: x.Name, Content: x.Content, Proxied: x.Proxied, TTL: x.TTL, Comment: x.Comment},
 				}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x)}))
 			}
 		} else {
+			if retain {
+				return nil, nil, changedMoveRecord(name, t.displayName)
+			}
 			return nil, nil, fmt.Errorf("%s has a record at %s Dockwell didn't make, %s, beside the servers' own. An admin can take it over, or remove it in %s", name, t.displayName, recordWords(blocking[0]), t.displayName)
 		}
 	}
@@ -1464,7 +1538,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 func retainMoveStep(r revision.PublishRoute, ps resource.ProviderStep, id, words string) resource.Step {
 	ps.Action, ps.Mode, ps.Was = resource.ProviderTakeOnRecord, moveRetain, words
 	ps.Record.ID = id
-	ps.Routing = "Marks this as managed by Dockwell and removes it when the domain is removed"
+	ps.Routing = "Keeps managing the import if it still matches the review. Leaves an edited record at the provider for you to manage"
 	return step(r, resource.ActionNone, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: ps.Name, Detail: words})
 }
 

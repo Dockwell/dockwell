@@ -55,6 +55,8 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
       }
     }
     switch (p.action) {
+      case ProviderAction.RELEASE_DNS:
+        return done ? t`Released DNS management for ${name}` : t`Release DNS management for ${name}`;
       case ProviderAction.CREATE_SERVER:
         return done ? t`Created ${name} at Hetzner` : t`Create ${name} at Hetzner`;
       case ProviderAction.WAIT_FOR_SERVER:
@@ -124,6 +126,11 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
 export function ProviderMeta({ step }: { step: ProviderStep }) {
   const { t } = useLingui();
   const { was, to, routing } = step;
+  if (step.action === ProviderAction.RELEASE_DNS) {
+    return (
+      <span className="plan-step-meta">{t`Both providers’ records stay in place. You manage DNS for this domain after release.`}</span>
+    );
+  }
   const zoneMode = step.action === ProviderAction.SET_ZONE_MODE;
   if (isCloudStep(step)) {
     return <span className="plan-step-meta">{to}</span>;

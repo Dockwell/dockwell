@@ -708,6 +708,9 @@ func checkPublish(r *resourcev1.Route) error {
 	}
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
+		if p.GetReleaseDnsMove() && (r.GetFleet() == nil || p.GetProvider() != "") {
+			return errors.New("releasing DNS management requires a fleet domain and no managed provider")
+		}
 		// Nothing written at Cloudflare: nothing more to say.
 		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() || p.GetFinishDnsMove() || p.GetDisableMoveDnssec() || p.GetCancelDnsMove() {
 			return errors.New("a route published with something else in front writes nothing at a DNS provider, so it names no tunnel, move or takeover. Leave them out")
@@ -726,6 +729,9 @@ func checkPublish(r *resourcev1.Route) error {
 		return errors.New("a tunnel of Dockwell's own on the server comes in a later version. Publish through the server's tunnel, Cloudflare's proxy or its own HTTPS for now")
 	case resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED:
 		return errors.New("a route's publish needs its way in: the server's tunnel, Cloudflare's proxy, the server's own HTTPS, or something else in front")
+	}
+	if p.GetReleaseDnsMove() {
+		return errors.New("release DNS management as a separate change to manual DNS")
 	}
 	if p.GetProvider() == "" {
 		return errors.New("a route's publish names the DNS provider whose token writes its record, by name")
@@ -783,7 +789,7 @@ func checkPublish(r *resourcev1.Route) error {
 // StripTransient keeps one-time DNS move actions out of the route revision (ADR 0138).
 func (*Driver) StripTransient(spec proto.Message) proto.Message {
 	r, ok := spec.(*resourcev1.Route)
-	if !ok || (!r.GetPublish().GetReleasePrevious() && !r.GetPublish().GetReleaseMove() && !r.GetPublish().GetFinishDnsMove() && !r.GetPublish().GetDisableMoveDnssec() && !r.GetPublish().GetCancelDnsMove()) {
+	if !ok || (!r.GetPublish().GetReleasePrevious() && !r.GetPublish().GetReleaseMove() && !r.GetPublish().GetFinishDnsMove() && !r.GetPublish().GetDisableMoveDnssec() && !r.GetPublish().GetCancelDnsMove() && !r.GetPublish().GetReleaseDnsMove()) {
 		return spec
 	}
 	out := proto.CloneOf(r)
@@ -791,6 +797,7 @@ func (*Driver) StripTransient(spec proto.Message) proto.Message {
 	out.Publish.ReleaseMove = false
 	out.Publish.FinishDnsMove = false
 	out.Publish.CancelDnsMove = false
+	out.Publish.ReleaseDnsMove = false
 	out.Publish.DisableMoveDnssec = false
 	return out
 }

@@ -9349,8 +9349,11 @@ type RoutePublish struct {
 	DisableMoveDnssec bool `protobuf:"varint,9,opt,name=disable_move_dnssec,json=disableMoveDnssec,proto3" json:"disable_move_dnssec,omitempty"`
 	// Retry destination cleanup after cancelling a move. Only for this change.
 	CancelDnsMove bool `protobuf:"varint,10,opt,name=cancel_dns_move,json=cancelDnsMove,proto3" json:"cancel_dns_move,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// End the move with manual DNS management, leaving provider records intact.
+	// One-time flag on a FRONT publish, stripped before storing the route.
+	ReleaseDnsMove bool `protobuf:"varint,11,opt,name=release_dns_move,json=releaseDnsMove,proto3" json:"release_dns_move,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RoutePublish) Reset() {
@@ -9449,6 +9452,13 @@ func (x *RoutePublish) GetDisableMoveDnssec() bool {
 func (x *RoutePublish) GetCancelDnsMove() bool {
 	if x != nil {
 		return x.CancelDnsMove
+	}
+	return false
+}
+
+func (x *RoutePublish) GetReleaseDnsMove() bool {
+	if x != nil {
+		return x.ReleaseDnsMove
 	}
 	return false
 }
@@ -16930,7 +16940,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0fRouteCustomCert\x12\x19\n" +
 	"\bcert_pem\x18\x01 \x01(\tR\acertPem\x12\x1d\n" +
 	"\akey_pem\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\x06keyPem\x12'\n" +
-	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\xe9\x03\n" +
+	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\x99\x04\n" +
 	"\fRoutePublish\x126\n" +
 	"\x03way\x18\x01 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12\x16\n" +
 	"\x06tunnel\x18\x02 \x01(\tR\x06tunnel\x12\x1a\n" +
@@ -16943,7 +16953,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0ffinish_dns_move\x18\b \x01(\bB\x04\xd0\xf3\x18\x01R\rfinishDnsMove\x124\n" +
 	"\x13disable_move_dnssec\x18\t \x01(\bB\x04\xd0\xf3\x18\x01R\x11disableMoveDnssec\x12,\n" +
 	"\x0fcancel_dns_move\x18\n" +
-	" \x01(\bB\x04\xd0\xf3\x18\x01R\rcancelDnsMove\"\xa7\x01\n" +
+	" \x01(\bB\x04\xd0\xf3\x18\x01R\rcancelDnsMove\x12.\n" +
+	"\x10release_dns_move\x18\v \x01(\bB\x04\xd0\xf3\x18\x01R\x0ereleaseDnsMove\"\xa7\x01\n" +
 	"\fRouteDnsMove\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x126\n" +
 	"\x03way\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12C\n" +

@@ -139,6 +139,7 @@ export interface DnsMoveActions {
   onCancel: (releaseWithoutDelete: boolean) => void;
   onFinish: (releaseWithoutDelete: boolean) => void;
   onDisableDnssec?: () => void;
+  onReleaseDns?: () => void;
 }
 
 /**
@@ -351,6 +352,12 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
     onCheckMove: () => void checkMove(),
     onCancel: cancelMove,
     onFinish: finishMove,
+    onReleaseDns: () =>
+      changeSheet.open({
+        kind: "plan",
+        make: () => domainClient.planDnsProviderMove({ domain, action: DnsProviderMoveAction.RELEASE }),
+        onClose: refresh,
+      }),
     onDisableDnssec: () =>
       changeSheet.open({
         kind: "plan",
@@ -650,11 +657,19 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
   const { t, i18n } = useLingui();
   const formatWait = useFormatWaitSpan();
   return (move, toLabel, now) => {
-    if (move.detailCode === DnsMoveDetailCode.DNSSEC_QUIET_WAIT && move.dnssecReadyAt) {
+    if (
+      (move.detailCode === DnsMoveDetailCode.DNSSEC_QUIET_WAIT ||
+        move.detailCode === DnsMoveDetailCode.DNSSEC_SWITCH_WAIT) &&
+      move.dnssecReadyAt
+    ) {
       const until = timestampDate(move.dnssecReadyAt);
       const span = formatWait(until, now);
       const at = formatDateTime(until, i18n.locale);
-      return { status: "deploying", label: t`DNSSEC can be turned off in ${span} · ${at}` };
+      const label =
+        move.detailCode === DnsMoveDetailCode.DNSSEC_SWITCH_WAIT
+          ? t`Cached DS records expire in ${span} · ${at}`
+          : t`DNSSEC can be turned off in ${span} · ${at}`;
+      return { status: "deploying", label };
     }
     switch (move.phase) {
       case DnsMovePhase.VERIFIED:
@@ -669,6 +684,8 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
         return { status: "deploying", label: t`Finishing move to ${toLabel}` };
       case DnsMovePhase.CANCELLING:
         return { status: "deploying", label: t`Cancelling move to ${toLabel}` };
+      case DnsMovePhase.RELEASING:
+        return { status: "deploying", label: t`Releasing DNS management` };
       case DnsMovePhase.DELEGATED:
         return { status: "deploying", label: t`Moving to ${toLabel} · waiting for answers` };
       case DnsMovePhase.DUAL_PUBLISHED:
@@ -726,7 +743,9 @@ function useCancelBlockedNote(): (
         move.phase === DnsMovePhase.DUAL_PUBLISHED ||
         move.phase === DnsMovePhase.CANCELLING)
     ) {
-      return t`Cancel is unavailable because public DNS for ${zone} already points at ${toLabel}.`;
+      return move.phase === DnsMovePhase.CANCELLING
+        ? t`Public DNS for ${zone} points to ${toLabel}. Restore ${fromLabel}'s nameservers at your registrar to finish cancelling.`
+        : t`Cancel is unavailable because public DNS for ${zone} already points at ${toLabel}.`;
     }
     if (
       (move.phase === DnsMovePhase.PLANNED ||
@@ -923,6 +942,11 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           {move.canCancel && dnsMoveActions?.mayMoveDns && (!move.toUnreadable || dnsMoveActions.mayForceCheck) ? (
             <Button variant="ghost" size="sm" onClick={() => dnsMoveActions.onCancel(move.toUnreadable)}>
               {move.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
+            </Button>
+          ) : null}
+          {dnsMoveActions?.mayForceCheck && dnsMoveActions.onReleaseDns ? (
+            <Button variant="ghost" size="sm" onClick={dnsMoveActions.onReleaseDns}>
+              <Trans>Release DNS management</Trans>
             </Button>
           ) : null}
         </div>

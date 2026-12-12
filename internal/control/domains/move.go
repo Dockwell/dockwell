@@ -53,11 +53,11 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			break
 		}
 	}
-	if pubRoute == nil || pubRoute.spec.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
+	if pubRoute == nil || (pubRoute.spec.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT && m.GetAction() != dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE) {
 		return nil, authapi.Invalid(fmt.Errorf("%s isn't published through a connected DNS provider, so there are no managed records to move", domain))
 	}
 	curPub := pubRoute.spec.GetPublish()
-	if curPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && curPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_PROXY {
+	if curPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && curPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_PROXY && curPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
 		return nil, authapi.Invalid(fmt.Errorf("%s is published through a tunnel, so Dockwell can't move its DNS provider directly", domain))
 	}
 
@@ -110,8 +110,8 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			notes = append(notes, revision.Note{
 				Reason:  "dns_move_start",
 				Ref:     ref,
-				Names:   append([]string{domain, fromLabel, toLabel, info.ToZone}, info.ExpectedNameservers...),
-				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live. Once every destination record is live, Traffic path will show %s's nameservers for %s to enter at your registrar", domain, toLabel, fromLabel, toLabel, info.ToZone),
+				Names:   []string{domain, fromLabel, toLabel, info.ToZone},
+				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live. Once destination records are live and DNSSEC checks pass, Traffic path will show %s's nameservers for %s to enter at your registrar", domain, toLabel, fromLabel, toLabel, info.ToZone),
 			})
 			if info.DNSSECActive {
 				notes = append(notes, revision.Note{
@@ -222,6 +222,15 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			}
 		}
 
+	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE:
+		if !callerIsInstallAdmin(ctx) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can release DNS management"))
+		}
+		next.Publish = &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true}
+		if summary == "" {
+			summary = "Release DNS management for " + domain
+		}
+
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC:
 		if !callerIsInstallAdmin(ctx) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can turn off DNSSEC for this zone"))
@@ -235,7 +244,7 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		}
 
 	default:
-		return nil, authapi.Invalid(errors.New("say whether to start, cancel or finish the DNS provider move"))
+		return nil, authapi.Invalid(errors.New("say whether to start, cancel, finish or release the DNS provider move"))
 	}
 
 	edit := &dockwellv1.Edit{
@@ -281,6 +290,8 @@ func dnsMovePhaseProto(phase string) dockwellv1.DnsMovePhase {
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_VERIFIED
 	case store.DNSMoveCancelling:
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_CANCELLING
+	case store.DNSMoveReleasing:
+		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_RELEASING
 	case store.DNSMoveFinishing:
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_FINISHING
 	case store.DNSMoveFinished:
@@ -307,7 +318,6 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		ToZone:              m.ToZone,
 		ToWay:               resourcev1.RouteWay(m.ToWay),
 		DestinationEntry:    destEntry,
-		ExpectedNameservers: slices.Clone(m.ExpectedNameservers),
 		ObservedNameservers: slices.Clone(m.ObservedNameservers),
 		DelegationSplit:     m.DelegationSplit,
 		Detail:              m.Detail,
@@ -324,6 +334,11 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		DetailProvider:      m.DetailProvider,
 		CancelBlockedCode:   v.CancelBlockedCode,
 	}
+	if m.Phase == store.DNSMoveDualPublished && !v.DNSSECActive && !v.ToUnreadable &&
+		v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {
+		out.ExpectedNameservers = slices.Clone(m.ExpectedNameservers)
+	}
+
 	if !m.StartedAt.IsZero() {
 		out.StartedAt = timestamppb.New(m.StartedAt)
 	}
