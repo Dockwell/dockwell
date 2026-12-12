@@ -2,6 +2,7 @@
 
 import { type Plan, PlanAction, type PlanStep, ProviderAction, type ProviderStep } from "@dockwell/api";
 import { useLingui } from "@lingui/react/macro";
+import { formatDateTime } from "../../lib/format";
 
 /** Whether a step is done, or still to do, for how its line reads. */
 export type ProviderTense = "plan" | "done";
@@ -99,6 +100,8 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
         return done
           ? t`Removed ${name} from the tunnel ${target} at Cloudflare`
           : t`Remove ${name} from the tunnel ${target} at Cloudflare`;
+      case ProviderAction.DNS_ADDRESS_STAYS:
+        return t`${p.was} may stay published for ${name} at ${p.provider}`;
       case ProviderAction.TAKE_ON_RULE:
         return done
           ? t`Took on ${name} in the tunnel ${target}, made in Cloudflare`
@@ -124,11 +127,31 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
 
 /** What a step at a provider finds and leaves, under its line: what's there now, what it writes, and what else it moves. */
 export function ProviderMeta({ step }: { step: ProviderStep }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const { was, to, routing } = step;
   if (step.action === ProviderAction.RELEASE_DNS) {
+    const provider = step.provider;
+    const expires = to ? formatDateTime(new Date(to), i18n.locale) : "";
     return (
-      <span className="plan-step-meta">{t`Both providers’ records stay in place. You manage DNS for this domain after release.`}</span>
+      <span className="plan-step-meta">
+        {was ? <span>{was}</span> : null}
+        <span>{t`Existing records stay in place. Remove unhealthy or retired servers’ addresses at the providers.`}</span>
+        {step.certificateUnverified ? (
+          <span className="plan-step-notice">
+            {expires
+              ? t`HTTPS stops at ${expires} unless the fleet certificate can renew through ${provider}. Check the DNS connection in Integrations and restore its nameservers at your registrar.`
+              : t`Dockwell could not verify renewal through ${provider} and has no current fleet HTTPS certificate on record. Check the DNS connection in Integrations and restore its nameservers at your registrar.`}
+          </span>
+        ) : provider ? (
+          <span>{t`Dockwell renews the fleet HTTPS certificate through ${provider}.`}</span>
+        ) : null}
+      </span>
+    );
+  }
+  if (step.action === ProviderAction.DNS_ADDRESS_STAYS) {
+    const provider = step.provider;
+    return (
+      <span className="plan-step-meta">{t`Remove the record at ${provider} to stop sending traffic to the departing server.`}</span>
     );
   }
   const zoneMode = step.action === ProviderAction.SET_ZONE_MODE;

@@ -126,6 +126,7 @@ type CloudflareChecker interface {
 	// CheckMoveStart validates a live fleet domain DNS provider move target and
 	// returns resolved zone, nameserver and DNSSEC details (ADR 0138).
 	CheckMoveStart(ctx context.Context, project, domain, fromProvider, toProvider string, toWay resourcev1.RouteWay) (*publish.MoveStartInfo, error)
+	ReleaseCertificateProvider(ctx context.Context, project, domain string, pub *resourcev1.RoutePublish) (provider, zoneID string, err error)
 	// MoveStatus returns the active DNS provider move view for domain, or nil
 	// when no move is active (ADR 0138).
 	MoveStatus(ctx context.Context, domain string, refresh, force bool) (*publish.MoveView, error)

@@ -159,6 +159,14 @@ func RoutePublisher(r *resourcev1.Route) string {
 	return ""
 }
 
+// RouteProver is the route's explicit DNS-01 provider, including after releasing DNS management.
+func RouteProver(r *resourcev1.Route) string {
+	if pinned := r.GetPublish().GetCertificateDnsProvider(); pinned != "" {
+		return pinned
+	}
+	return RoutePublisher(r)
+}
+
 // ProvingProvider picks the provider that can prove the route's name. A provider
 // may prove any name it covers for a project it names. Every-project reach alone
 // permits proof only through the provider publishing this route's name. When no

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/ingress"
@@ -164,11 +166,39 @@ func (e *Engine) keysWith(ctx context.Context, items []item) *keyContext {
 
 // proven says whether a provider proves domain for project.
 func (k *keyContext) proven(rt *resourcev1.Route, project string) bool {
-	return certificate.ProvingProvider(k.providers, rt.GetDomain(), project, certificate.RoutePublisher(rt)) != ""
+	return certificate.ProvingProvider(k.providers, rt.GetDomain(), project, certificate.RouteProver(rt)) != ""
 }
 
 func (k *keyContext) provingChoice(rt *resourcev1.Route, project string) (picked string, tied []string) {
-	return certificate.ProvingProviderChoice(k.providers, rt.GetDomain(), project, certificate.RoutePublisher(rt))
+	return certificate.ProvingProviderChoice(k.providers, rt.GetDomain(), project, certificate.RouteProver(rt))
+}
+
+// Publishing options are control-plane-only, so changes to certificate ownership
+// may have no agent step on which to check the fleet certificate.
+func (e *Engine) checkPublishingCertificates(ctx context.Context, items []item, routes []PublishRoute) error {
+	var keys *keyContext
+	for i := range routes {
+		r := &routes[i]
+		if r.After.GetFleet() == nil || r.After.GetTls() != "" || proto.Equal(r.Before.GetPublish(), r.After.GetPublish()) {
+			continue
+		}
+		if keys == nil {
+			keys = e.keysWith(ctx, items)
+		}
+		for _, server := range r.Servers {
+			if pub := r.After.GetPublish(); pub.GetReleaseDnsMove() {
+				project := e.projectOf(ctx, keys, r.Ref.Scope)
+				if c, ok := certificate.Serving(keys.shared, r.After.GetDomain(), project, server, e.controlServer, keys.panels); ok &&
+					c.Spec.GetDnsProvider() != pub.GetCertificateDnsProvider() {
+					return fault.New(ErrInvalid, "%s uses shared certificate %s. Review changing that certificate to the provider public DNS points at before releasing DNS management", r.After.GetDomain(), c.Name)
+				}
+			}
+			if _, _, err := e.keyFor(ctx, keys, r.After, r.Ref, server); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ownNames counts, for each server, the names its own certificate holds now: those

@@ -49,14 +49,16 @@ func TestDNSSECWaitSurvivesAnUnreadableDSProbeAndRestartsAfterAGap(t *testing.T)
 
 func TestNameserverInstructionsWaitForDSCacheExpiry(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		unknown, signed bool
-		dsTTL           uint32
-		wait            time.Duration
+		name       string
+		unreadable bool
+		signed     bool
+		dsTTL      uint32
+		wait       time.Duration
 	}{
 		{name: "confirmed unsigned"},
-		{name: "unknown signing without a positive DS answer", unknown: true, wait: defaultQuietPeriod},
-		{name: "unknown signing with a previous DS answer", unknown: true, dsTTL: 360, wait: 6 * time.Minute},
+		{name: "unknown signing with continuous DS absence"},
+		{name: "unreadable DS without a positive answer", unreadable: true, wait: defaultQuietPeriod},
+		{name: "unknown signing with a previous DS answer", dsTTL: 360, wait: 6 * time.Minute},
 		{name: "known signing off with a previous DS answer", dsTTL: 360, wait: 6 * time.Minute},
 		{name: "signed", signed: true, dsTTL: 360, wait: 6 * time.Minute},
 	} {
@@ -65,7 +67,7 @@ func TestNameserverInstructionsWaitForDSCacheExpiry(t *testing.T) {
 			at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 			row := store.DNSProviderMove{StartedAt: at}
 			check := moveDelegation{
-				observedAt: at, delegationState: delegationStateSource, signingUnknown: tc.unknown,
+				observedAt: at, delegationState: delegationStateSource,
 				ds: dnsproviders.DelegationResult{ParentState: dnsproviders.DelegationAgreed, ParentTTL: 300},
 			}
 			if tc.dsTTL != 0 {
@@ -80,6 +82,9 @@ func TestNameserverInstructionsWaitForDSCacheExpiry(t *testing.T) {
 			unreadable.ds.DSRecursiveUnchecked = true
 			if got := nameserverDNSSECStatus(row, unreadable, 0, tc.signed); got != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED {
 				t.Fatalf("unreadable DS: %s", got)
+			}
+			if tc.unreadable {
+				saveDSObservation(&row, unreadable)
 			}
 			want := dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED
 			if tc.wait > 0 {

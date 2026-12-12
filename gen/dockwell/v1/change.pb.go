@@ -1307,7 +1307,9 @@ const (
 	ProviderAction_PROVIDER_ACTION_RESTORE_RULE   ProviderAction = 12
 	ProviderAction_PROVIDER_ACTION_DISABLE_DNSSEC ProviderAction = 13
 	// Stops managing a move's records while leaving them at both providers.
-	ProviderAction_PROVIDER_ACTION_RELEASE_DNS         ProviderAction = 14
+	ProviderAction_PROVIDER_ACTION_RELEASE_DNS ProviderAction = 14
+	// An operator-managed address stays at the provider when its server leaves.
+	ProviderAction_PROVIDER_ACTION_DNS_ADDRESS_STAYS   ProviderAction = 15
 	ProviderAction_PROVIDER_ACTION_CREATE_SERVER       ProviderAction = 610
 	ProviderAction_PROVIDER_ACTION_WAIT_FOR_SERVER     ProviderAction = 611
 	ProviderAction_PROVIDER_ACTION_DELETE_SERVER       ProviderAction = 612
@@ -1334,6 +1336,7 @@ var (
 		12:  "PROVIDER_ACTION_RESTORE_RULE",
 		13:  "PROVIDER_ACTION_DISABLE_DNSSEC",
 		14:  "PROVIDER_ACTION_RELEASE_DNS",
+		15:  "PROVIDER_ACTION_DNS_ADDRESS_STAYS",
 		610: "PROVIDER_ACTION_CREATE_SERVER",
 		611: "PROVIDER_ACTION_WAIT_FOR_SERVER",
 		612: "PROVIDER_ACTION_DELETE_SERVER",
@@ -1357,6 +1360,7 @@ var (
 		"PROVIDER_ACTION_RESTORE_RULE":        12,
 		"PROVIDER_ACTION_DISABLE_DNSSEC":      13,
 		"PROVIDER_ACTION_RELEASE_DNS":         14,
+		"PROVIDER_ACTION_DNS_ADDRESS_STAYS":   15,
 		"PROVIDER_ACTION_CREATE_SERVER":       610,
 		"PROVIDER_ACTION_WAIT_FOR_SERVER":     611,
 		"PROVIDER_ACTION_DELETE_SERVER":       612,
@@ -3570,8 +3574,10 @@ type ApplyChangeRequest struct {
 	Proof string `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
 	// Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
 	AcknowledgeStalePostgres string `protobuf:"bytes,4,opt,name=acknowledge_stale_postgres,json=acknowledgeStalePostgres,proto3" json:"acknowledge_stale_postgres,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Type the first eight characters of the fingerprint to acknowledge unverified HTTPS renewal.
+	AcknowledgeUnverifiedCertificate string `protobuf:"bytes,5,opt,name=acknowledge_unverified_certificate,json=acknowledgeUnverifiedCertificate,proto3" json:"acknowledge_unverified_certificate,omitempty"`
+	unknownFields                    protoimpl.UnknownFields
+	sizeCache                        protoimpl.SizeCache
 }
 
 func (x *ApplyChangeRequest) Reset() {
@@ -3628,6 +3634,13 @@ func (x *ApplyChangeRequest) GetProof() string {
 func (x *ApplyChangeRequest) GetAcknowledgeStalePostgres() string {
 	if x != nil {
 		return x.AcknowledgeStalePostgres
+	}
+	return ""
+}
+
+func (x *ApplyChangeRequest) GetAcknowledgeUnverifiedCertificate() string {
+	if x != nil {
+		return x.AcknowledgeUnverifiedCertificate
 	}
 	return ""
 }
@@ -10452,9 +10465,11 @@ type ProviderStep struct {
 	Routing string `protobuf:"bytes,7,opt,name=routing,proto3" json:"routing,omitempty"`
 	// Which provider API the step acts on, such as "cloudflare" or "hetzner"
 	// (ADR 0136). Empty on plans recorded before this field existed.
-	ProviderKind  string `protobuf:"bytes,8,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ProviderKind string `protobuf:"bytes,8,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
+	// The reviewed DNS release cannot verify public delegation for certificate renewal.
+	CertificateUnverified bool `protobuf:"varint,9,opt,name=certificate_unverified,json=certificateUnverified,proto3" json:"certificate_unverified,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ProviderStep) Reset() {
@@ -10541,6 +10556,13 @@ func (x *ProviderStep) GetProviderKind() string {
 		return x.ProviderKind
 	}
 	return ""
+}
+
+func (x *ProviderStep) GetCertificateUnverified() bool {
+	if x != nil {
+		return x.CertificateUnverified
+	}
+	return false
 }
 
 // VolumeMove is how a step that makes a volume takes its data from another on its
@@ -17633,12 +17655,13 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\astarted\x18\x97\x01 \x01(\bR\astarted\"l\n" +
 	"\x13ListChangesResponse\x12-\n" +
 	"\achanges\x18\x01 \x03(\v2\x13.dockwell.v1.ChangeR\achanges\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x9a\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe8\x01\n" +
 	"\x12ApplyChangeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x14\n" +
 	"\x05proof\x18\x03 \x01(\tR\x05proof\x12<\n" +
-	"\x1aacknowledge_stale_postgres\x18\x04 \x01(\tR\x18acknowledgeStalePostgres\".\n" +
+	"\x1aacknowledge_stale_postgres\x18\x04 \x01(\tR\x18acknowledgeStalePostgres\x12L\n" +
+	"\"acknowledge_unverified_certificate\x18\x05 \x01(\tR acknowledgeUnverifiedCertificate\".\n" +
 	"\x1cRetryFleetMoveCleanupRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x1f\n" +
 	"\x1dRetryFleetMoveCleanupResponse\"{\n" +
@@ -18203,7 +18226,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\tfrom_port\x18\x01 \x01(\rR\bfromPort\x12\x17\n" +
 	"\ato_port\x18\x02 \x01(\rR\x06toPort\x12%\n" +
 	"\x0efirewall_rules\x18\x03 \x03(\tR\rfirewallRules\x12\x1a\n" +
-	"\bfail2ban\x18\x04 \x01(\bR\bfail2ban\"\xec\x01\n" +
+	"\bfail2ban\x18\x04 \x01(\bR\bfail2ban\"\xa3\x02\n" +
 	"\fProviderStep\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x123\n" +
 	"\x06action\x18\x02 \x01(\x0e2\x1b.dockwell.v1.ProviderActionR\x06action\x12\x16\n" +
@@ -18212,7 +18235,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x03was\x18\x05 \x01(\tR\x03was\x12\x0e\n" +
 	"\x02to\x18\x06 \x01(\tR\x02to\x12\x18\n" +
 	"\arouting\x18\a \x01(\tR\arouting\x12#\n" +
-	"\rprovider_kind\x18\b \x01(\tR\fproviderKind\"\x83\x01\n" +
+	"\rprovider_kind\x18\b \x01(\tR\fproviderKind\x125\n" +
+	"\x16certificate_unverified\x18\t \x01(\bR\x15certificateUnverified\"\x83\x01\n" +
 	"\n" +
 	"VolumeMove\x12\x1f\n" +
 	"\vfrom_volume\x18\x01 \x01(\tR\n" +
@@ -19011,7 +19035,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1eHOST_ACCESS_KIND_ROOT_TOGETHER\x10\xae\x01\x12!\n" +
 	"\x1cHOST_ACCESS_KIND_TUNNEL_RULE\x10\xd4\x02\x12)\n" +
 	"$HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER\x10\xd5\x02\x12\x1f\n" +
-	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xea\x05\n" +
+	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\x91\x06\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +
@@ -19028,7 +19052,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1dPROVIDER_ACTION_SET_ZONE_MODE\x10\v\x12 \n" +
 	"\x1cPROVIDER_ACTION_RESTORE_RULE\x10\f\x12\"\n" +
 	"\x1ePROVIDER_ACTION_DISABLE_DNSSEC\x10\r\x12\x1f\n" +
-	"\x1bPROVIDER_ACTION_RELEASE_DNS\x10\x0e\x12\"\n" +
+	"\x1bPROVIDER_ACTION_RELEASE_DNS\x10\x0e\x12%\n" +
+	"!PROVIDER_ACTION_DNS_ADDRESS_STAYS\x10\x0f\x12\"\n" +
 	"\x1dPROVIDER_ACTION_CREATE_SERVER\x10\xe2\x04\x12$\n" +
 	"\x1fPROVIDER_ACTION_WAIT_FOR_SERVER\x10\xe3\x04\x12\"\n" +
 	"\x1dPROVIDER_ACTION_DELETE_SERVER\x10\xe4\x04\x12!\n" +

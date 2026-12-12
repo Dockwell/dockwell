@@ -9352,8 +9352,11 @@ type RoutePublish struct {
 	// End the move with manual DNS management, leaving provider records intact.
 	// One-time flag on a FRONT publish, stripped before storing the route.
 	ReleaseDnsMove bool `protobuf:"varint,11,opt,name=release_dns_move,json=releaseDnsMove,proto3" json:"release_dns_move,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// DNS-01 provider and zone retained by a fleet route with manual DNS (ADR 0138).
+	CertificateDnsProvider string `protobuf:"bytes,12,opt,name=certificate_dns_provider,json=certificateDnsProvider,proto3" json:"certificate_dns_provider,omitempty"`
+	CertificateDnsZoneId   string `protobuf:"bytes,13,opt,name=certificate_dns_zone_id,json=certificateDnsZoneId,proto3" json:"certificate_dns_zone_id,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RoutePublish) Reset() {
@@ -9461,6 +9464,20 @@ func (x *RoutePublish) GetReleaseDnsMove() bool {
 		return x.ReleaseDnsMove
 	}
 	return false
+}
+
+func (x *RoutePublish) GetCertificateDnsProvider() string {
+	if x != nil {
+		return x.CertificateDnsProvider
+	}
+	return ""
+}
+
+func (x *RoutePublish) GetCertificateDnsZoneId() string {
+	if x != nil {
+		return x.CertificateDnsZoneId
+	}
+	return ""
 }
 
 // RouteDnsMove is the destination of an in-progress DNS provider move for a
@@ -16940,7 +16957,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0fRouteCustomCert\x12\x19\n" +
 	"\bcert_pem\x18\x01 \x01(\tR\acertPem\x12\x1d\n" +
 	"\akey_pem\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\x06keyPem\x12'\n" +
-	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\x99\x04\n" +
+	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\x8a\x05\n" +
 	"\fRoutePublish\x126\n" +
 	"\x03way\x18\x01 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12\x16\n" +
 	"\x06tunnel\x18\x02 \x01(\tR\x06tunnel\x12\x1a\n" +
@@ -16954,7 +16971,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x13disable_move_dnssec\x18\t \x01(\bB\x04\xd0\xf3\x18\x01R\x11disableMoveDnssec\x12,\n" +
 	"\x0fcancel_dns_move\x18\n" +
 	" \x01(\bB\x04\xd0\xf3\x18\x01R\rcancelDnsMove\x12.\n" +
-	"\x10release_dns_move\x18\v \x01(\bB\x04\xd0\xf3\x18\x01R\x0ereleaseDnsMove\"\xa7\x01\n" +
+	"\x10release_dns_move\x18\v \x01(\bB\x04\xd0\xf3\x18\x01R\x0ereleaseDnsMove\x128\n" +
+	"\x18certificate_dns_provider\x18\f \x01(\tR\x16certificateDnsProvider\x125\n" +
+	"\x17certificate_dns_zone_id\x18\r \x01(\tR\x14certificateDnsZoneId\"\xa7\x01\n" +
 	"\fRouteDnsMove\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x126\n" +
 	"\x03way\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12C\n" +

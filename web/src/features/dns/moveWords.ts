@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { DnsMoveDetailCode, type TrafficDnsMove } from "@dockwell/api";
+import { ChangeService, DnsMoveDetailCode, type TrafficDnsMove } from "@dockwell/api";
 import { useLingui } from "@lingui/react/macro";
 
 import { formatDateTime } from "../../lib/format";
+import { useMay } from "../auth/may";
 
 export function useDnsMoveDetail(): (
   domain: string,
@@ -13,6 +14,7 @@ export function useDnsMoveDetail(): (
   toZone: string,
 ) => string {
   const { t } = useLingui();
+  const mayRelease = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
   return (domain, move, fromLabel, toLabel, fromZone, toZone) => {
     const zone = toZone || fromZone || domain;
     const ns = move.detailNameserver;
@@ -84,15 +86,25 @@ export function useDnsMoveDetail(): (
           ? t`${toLabel} is missing the proxied ${type} record ${addr} for ${domain}.`
           : t`${toLabel} is missing a proxied record for ${domain}.`;
       case DnsMoveDetailCode.FINISHING:
-        return t`Old DNS records remain for ${domain}. Open Traffic path to finish the move or release DNS management.`;
+        return mayRelease
+          ? t`Old DNS records remain for ${domain}. Open Traffic path to finish the move or release DNS management.`
+          : t`Old DNS records remain for ${domain}. Finish the move in Traffic path or ask an install admin to release DNS management.`;
       case DnsMoveDetailCode.CANCELLING:
-        return t`New DNS records remain for ${domain}. Open Traffic path to cancel the move or release DNS management.`;
+        return mayRelease
+          ? t`New DNS records remain for ${domain}. Open Traffic path to cancel the move or release DNS management.`
+          : t`New DNS records remain for ${domain}. Cancel the move in Traffic path or ask an install admin to release DNS management.`;
       case DnsMoveDetailCode.RELEASING:
-        return t`DNS management for ${domain} is still being released. Retry Release DNS management in Traffic path before editing the domain.`;
+        return mayRelease
+          ? t`DNS management for ${domain} is still being released. Retry Release DNS management in Traffic path before editing the domain.`
+          : t`DNS management for ${domain} is still being released. Ask an install admin to retry the release in Traffic path.`;
       case DnsMoveDetailCode.RECORD_CHANGED:
-        return t`A DNS record for ${domain} changed at ${toLabel}. Restore the serving address or choose Release DNS management in Traffic path.`;
+        return mayRelease
+          ? t`A DNS record for ${domain} changed at ${toLabel}. Restore the serving address or choose Release DNS management in Traffic path.`
+          : t`A DNS record for ${domain} changed at ${toLabel}. Restore the serving address or ask an install admin to release DNS management.`;
       case DnsMoveDetailCode.LAST_RECORD:
-        return t`This change would remove the last live ${type} record for ${domain} at ${toLabel}. Bring another server online or choose Release DNS management in Traffic path.`;
+        return mayRelease
+          ? t`This change would remove the last live ${type} record for ${domain} at ${toLabel}. Bring another server online or choose Release DNS management in Traffic path.`
+          : t`This change would remove the last live ${type} record for ${domain} at ${toLabel}. Bring another server online or ask an install admin to release DNS management.`;
       case DnsMoveDetailCode.DNSSEC_SWITCH_WAIT:
         return t`Cached DS records can cause the new provider’s answers to fail DNSSEC validation.`;
       case DnsMoveDetailCode.MOVE_CHANGED:
@@ -133,6 +145,7 @@ export function readDnsMoveProblem(raw?: string | null): DnsMoveProblem | undefi
 export function useDnsMoveRefusal() {
   const { t, i18n } = useLingui();
   const detail = useDnsMoveDetail();
+  const mayRelease = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
   return (raw?: string | null): string | undefined => {
     const problem = readDnsMoveProblem(raw);
     if (!problem) return undefined;
@@ -147,7 +160,9 @@ export function useDnsMoveRefusal() {
         : t`Finish is available after ${at}, once cached ${from} delegations expire.`;
     }
     if (code === DnsMoveDetailCode.DELEGATION_AT_DESTINATION) {
-      return t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path.`;
+      return mayRelease
+        ? t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path.`
+        : t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or ask an install admin to release DNS management.`;
     }
     return (
       detail(

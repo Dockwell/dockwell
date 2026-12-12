@@ -77,6 +77,8 @@ type Publisher struct {
 	// Serving reports whether an ingress server is currently healthy for domain
 	// on family (4 or 6), as tracked by the fleet record keeper (ADR 0138).
 	Serving func(server, domain string, family int) (healthy, known bool)
+	// FleetCertificateExpiry returns the current fleet certificate's expiry, if known.
+	FleetCertificateExpiry func(context.Context, string) (time.Time, error)
 	// Logger logs background DNS move and delegation diagnostics; nil uses slog.Default().
 	Logger *slog.Logger
 
@@ -386,6 +388,12 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 		}
 	}
 	for i := range routes {
+		pub := routes[i].After.GetPublish()
+		if name := pub.GetCertificateDnsProvider(); pub.GetReleaseDnsMove() && name != "" {
+			if _, edited := serving[name]; edited {
+				return nil, errors.New("review changes to the certificate's DNS connection before releasing DNS management")
+			}
+		}
 		steps, err := p.planRoute(ctx, changeID, routes[i], rules, inChange, serving)
 		if err != nil {
 			if routes[i].Before.GetPublish().GetMove() != nil && !errors.As(err, new(*revision.DNSMoveRefusal)) &&
@@ -411,6 +419,9 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.PublishRoute, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, error) {
 	if r.After.GetPublish().GetReleaseDnsMove() {
 		return p.planReleaseDNSMove(ctx, changeID, r)
+	}
+	if err := p.checkManualCertificatePin(ctx, r, serving); err != nil {
+		return nil, err
 	}
 	if r.After.GetPublish().GetDisableMoveDnssec() {
 		want := proto.CloneOf(r.After)
@@ -441,6 +452,13 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 		return nil, err
 	}
 	var steps []resource.Step
+	if r.Before.GetFleet() != nil && len(r.Servers) < len(r.PreviousServers) {
+		released, err := p.releasedAddresses(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, addressDepartureSteps(r, released)...)
+	}
 	keep := map[string]bool{} // written records this plan keeps, by ID
 	beforePub := r.Before.GetPublish()
 	afterPub := r.After.GetPublish()
@@ -1321,6 +1339,27 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	}
 	consented := func(id string) bool {
 		return slices.ContainsFunc(pub.GetTakesOver(), func(t *resourcev1.TakeOver) bool { return t.GetRecordId() == id })
+	}
+	if liveSource == nil {
+		released, err := p.releasedAddresses(ctx, r.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		there = slices.DeleteFunc(there, func(x dnsproviders.Record) bool {
+			if consented(x.ID) || ours(x.ID) != nil {
+				return false
+			}
+			match := slices.ContainsFunc(released, func(m store.ReleasedDNSRecord) bool {
+				return m.Provider == t.provider && m.ZoneID == t.zone.ID && strings.EqualFold(m.Name, name) &&
+					m.Type == x.Type && m.Proxied == x.Proxied && sameCanonicalValue(m.Type, m.Address, x.Content)
+			})
+			if match {
+				want = slices.DeleteFunc(want, func(d dnsproviders.Record) bool {
+					return d.Type == x.Type && d.Proxied == x.Proxied && sameCanonicalValue(d.Type, d.Content, x.Content)
+				})
+			}
+			return match
+		})
 	}
 	keep := map[string]bool{}
 	var steps []resource.Step

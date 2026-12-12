@@ -143,10 +143,10 @@ func (e *Engine) reachLost(ctx context.Context, items []item, provider string, b
 				return err
 			}
 			rt, _ := spec.(*resourcev1.Route)
-			if certificate.RoutePublisher(rt) != provider {
+			if certificate.RouteProver(rt) != provider {
 				continue
 			}
-			if edited, ok := editedRoutes[r.ID]; ok && (certificate.RoutePublisher(edited) != provider || edited.GetDomain() != rt.GetDomain()) {
+			if edited, ok := editedRoutes[r.ID]; ok && (certificate.RouteProver(edited) != provider || edited.GetDomain() != rt.GetDomain()) {
 				continue
 			}
 			names[project] = append(names[project], rt.GetDomain())

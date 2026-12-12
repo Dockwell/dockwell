@@ -227,6 +227,13 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can release DNS management"))
 		}
 		next.Publish = &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true}
+		if next.GetTls() == "" {
+			provider, zone, err := h.Cloudflare.ReleaseCertificateProvider(ctx, b.projectID, domain, curPub)
+			if err != nil {
+				return nil, h.Changes.Error(ctx, err)
+			}
+			next.Publish.CertificateDnsProvider, next.Publish.CertificateDnsZoneId = provider, zone
+		}
 		if summary == "" {
 			summary = "Release DNS management for " + domain
 		}

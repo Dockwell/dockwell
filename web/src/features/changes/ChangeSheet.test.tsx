@@ -29,8 +29,10 @@ import {
   PlanStepSchema,
   PlanSummarySchema,
   type PortMappingSchema,
+  ProviderAction,
   ResourceRefSchema,
   RestorePlanSchema,
+  Role,
   RolloutPlanSchema,
   RouteAnswersSchema,
   RouteGoesSchema,
@@ -55,6 +57,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
+import { authState, mira } from "../../test/auth";
 import { applied, moved, openHowItWorks, shopPlanned, watched, webPlanned } from "../../test/changes";
 import {
   type Api,
@@ -493,6 +496,46 @@ describe("the plan sheet", () => {
     await expectAccessible(document.body);
     await user.click(apply);
     await waitFor(() => expect(applies[0]?.fingerprint).toBe("a1b2c3d4e5f60718293a4b5c6d7e8f90"));
+  });
+
+  it("shows the HTTPS deadline and requires separate consent for an unverified DNS release", async () => {
+    const user = userEvent.setup();
+    const applies: ApplyChangeRequest[] = [];
+    const release = webPlanned();
+    const server = release.plan?.servers[0];
+    if (!server) throw new Error("webPlanned has no server");
+    server.steps.push(
+      create(PlanStepSchema, {
+        provider: {
+          action: ProviderAction.RELEASE_DNS,
+          provider: "hetzner",
+          name: "app.example.com",
+          was: "app.example.com A 192.0.2.1 (hetzner)",
+          to: "2026-12-18T15:00:00Z",
+          certificateUnverified: true,
+        },
+      }),
+    );
+    renderSheet(proposeWeb, {
+      changes: {
+        proposeChange: () => ({ change: release }),
+        watchChange: feed<WatchChangeResponse>().stream,
+        applyChange: (req) => {
+          applies.push(req);
+          return { change: release };
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(
+      within(sheet).getByText(/HTTPS stops at .* unless the fleet certificate can renew through hetzner/),
+    ).toBeVisible();
+    expect(within(sheet).getByText("app.example.com A 192.0.2.1 (hetzner)")).toBeVisible();
+    const apply = within(sheet).getByRole("button", { name: /Apply plan/ });
+    expect(apply).toBeDisabled();
+    await user.type(within(sheet).getByLabelText("Type a1b2c3d4 to apply it"), "a1b2c3d4");
+    await user.click(apply);
+    await waitFor(() => expect(applies[0]?.acknowledgeUnverifiedCertificate).toBe("a1b2c3d4"));
   });
 
   it("quotes what a spec holds, so it can't write the plan's words", async () => {
@@ -1582,7 +1625,12 @@ describe("the plan sheet", () => {
       DnsMoveDetailCode.RELEASING,
       "app.example.com 的 DNS 管理仍在解除中。请先在流量路径中重试解除 DNS 管理，再编辑域名。",
     ],
-  ])("localizes the DNS cleanup refusal (%s)", async (code, expected) => {
+    [
+      DnsMoveDetailCode.CANCELLING,
+      "app.example.com 仍有新 DNS 记录。请在流量路径中取消迁移，或请安装管理员解除 DNS 管理。",
+      Role.DEVELOPER,
+    ],
+  ])("localizes the DNS cleanup refusal (%s)", async (code, expected, role = Role.ADMIN) => {
     await activateLocale("zh-CN");
     try {
       const root = createRootRoute({
@@ -1594,6 +1642,7 @@ describe("the plan sheet", () => {
       });
       const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
       renderWithApi(<RouterProvider router={router} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
         changes: {
           proposeChange: () => {
             throw new ConnectError("provider error detail", Code.FailedPrecondition, {
