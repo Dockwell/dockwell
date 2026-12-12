@@ -5,8 +5,11 @@ package databases
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +69,7 @@ func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image 
 	}
 	env := id.New(id.Environment)
 	project := docker.Project(env)
+	dockertest.Cleanup(t, primaryClient, project)
 	bridge := docker.ScopedName(project, "engine-failover")
 	network, err := primaryClient.CreateNetwork(ctx, &docker.NetworkCreate{
 		Name: bridge, Driver: "bridge", IPAM: &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: "10.115.244.0/26"}}},
@@ -76,20 +80,27 @@ func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image 
 	t.Cleanup(func() { _ = primaryClient.RemoveNetwork(context.Background(), network) })
 
 	const password, address = "engine-test-password", "10.115.244.5"
+	var serial [12]byte
+	if _, err := rand.Read(serial[:]); err != nil {
+		t.Fatal(err)
+	}
 	p := &spec.PostgresReplica{
 		DatabaseId: "svc_database", Service: "db", Engine: engine, Image: image,
 		FirstUser: "root", Major: uint32(database.Major(image)), Port: 3306,
 		PrimaryServer: "srv_primary", Server: "srv_standby", SourceServerId: 17, Retention: database.ReplicaBinlogSeconds,
 		BinlogSizeLimit: database.ReplicaBinlogBytes, PrimaryAddress: address,
-		PrimaryVolume: docker.ScopedName(project, "primary-data"), Slot: "dw_rep_555555555555555555555555",
+		PrimaryVolume: docker.ScopedName(project, "primary-data"), Slot: "dw_rep_" + hex.EncodeToString(serial[:]),
 		Password: strings.Repeat("k", 32), SourcePassword: password,
 	}
 	cache := database.ReplicaCache(engine)
-	mount, waitQuery, readQuery := "/var/lib/mysql", "SELECT 1", "SELECT n FROM failover_db.rows_written"
+	mount, waitQuery, readQuery := "/var/lib/mysql", "SELECT 1", "SELECT SUM(n) FROM failover_db.rows_written"
 	createData := "CREATE DATABASE failover_db; CREATE TABLE failover_db.rows_written (n int); INSERT INTO failover_db.rows_written VALUES (10)"
 	writeData := "INSERT INTO failover_db.rows_written VALUES (20); SELECT SUM(n) FROM failover_db.rows_written"
 	wantBefore, wantAfter := "10", "30"
 	envVars := []string{"MYSQL_ROOT_PASSWORD=" + password}
+	if engine == spec.ReplicaEngine_REPLICA_ENGINE_MARIADB {
+		envVars = []string{"MARIADB_ROOT_PASSWORD=" + password, "MARIADB_AUTO_UPGRADE=1"}
+	}
 	var command []string
 	if cache {
 		p.FirstUser, p.Port, p.Retention = "default", 6379, database.ReplicaBacklogBytes
@@ -131,7 +142,7 @@ func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image 
 		script := `tool=mysql; command -v mariadb >/dev/null 2>&1 && tool=mariadb
 export MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"
 if [ -z "$MYSQL_PWD" ]; then MYSQL_PWD=$(cat /var/lib/mysql/.dockwell-replica/root); fi
-exec "$tool" -h127.0.0.1 -uroot -N -B --connect-timeout=2 -e "$1"`
+exec "$tool" -h127.0.0.1 -uroot -N -B --raw --connect-timeout=2 -e "$1"`
 		if cache {
 			script = `tool=redis-cli; command -v valkey-cli >/dev/null 2>&1 && tool=valkey-cli
 export REDISCLI_AUTH=$2
@@ -139,7 +150,7 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		}
 		code, err := c.Exec(ctx, cid, []string{"sh", "-ceu", script, "query", input, password}, docker.Streams{Stdout: &out, Stderr: &stderr})
 		if err != nil || code != 0 {
-			return "", fmt.Errorf("database query exited %d with %s: %w", code, stderr.String(), err)
+			return strings.TrimSpace(out.String()), fmt.Errorf("database query exited %d with %s: %w", code, stderr.String(), err)
 		}
 		return strings.TrimSpace(out.String()), nil
 	}
@@ -152,13 +163,11 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		}
 		t.Fatalf("timed out waiting for %s", label)
 	}
-	for _, volume := range []string{p.GetPrimaryVolume(), docker.ScopedName(project, p.GetSlot())} {
-		_, err := primaryClient.CreateVolume(ctx, &docker.VolumeCreate{Name: volume})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = primaryClient.RemoveVolume(context.Background(), volume) })
+	oldVolume := p.GetPrimaryVolume()
+	if _, err := primaryClient.CreateVolume(ctx, &docker.VolumeCreate{Name: oldVolume, Labels: map[string]string{docker.LabelProject: project}}); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = primaryClient.RemoveVolume(context.Background(), oldVolume) })
 	p.PrimaryContainer = start(primaryClient, docker.ContainerName(project, "db"), p.GetPrimaryVolume(), address, primaryCommand)
 	wait("primary to open its TCP listener", time.Minute, func() bool {
 		_, err := query(ctx, primaryClient, p.GetPrimaryContainer(), waitQuery)
@@ -189,6 +198,14 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		}
 		return "", errors.New("no address on failover bridge")
 	}
+	// The runtimes share a host and Docker Engine. Use a private test port
+	// for the real peer lease exchange, as the PostgreSQL fixture does.
+	udpProbe, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerPort := uint16(udpProbe.LocalAddr().(*net.UDPAddr).Port)
+	_ = udpProbe.Close()
 	makeRuntime := func(c *docker.Client) (*database.ReplicaRuntime, *database.FailoverLeaseManager) {
 		t.Helper()
 		rt := &database.ReplicaRuntime{
@@ -200,6 +217,8 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		if err != nil {
 			t.Fatal(err)
 		}
+		mgr.LocalMeshAddr = func() string { return "127.0.0.1" }
+		mgr.UDPPort = peerPort
 		mgr.RenewInterval, mgr.WitnessStatusEvery, mgr.SuperviseInterval = time.Second, time.Second, time.Second
 		rt.Leases = mgr
 		rt.InstallFence()
@@ -211,33 +230,44 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		return rt.Call(ctx, &agentv1.PostgresReplicaCall{Scope: env, Replica: p, Operation: op, ReplicaAddress: p.GetReplicaAddress(), ReportFailoverPosition: true})
 	}
 	src, err := call(primary, agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !src.GetReplicationConfigured() || src.GetAddress() != address || src.GetPrimaryVolume() != oldVolume || src.GetPrimaryVolumeCreated() == "" {
+		t.Fatalf("inspect configured primary: %v, %v", src, err)
 	}
 	p.PrimaryVolumeCreated = src.GetPrimaryVolumeCreated()
+	// PREPARE owns creation and labels of the standby volume. Register
+	// cleanup before it runs so a partial preparation is removed too.
+	standbyName, standbyVolume := p.GetSlot(), docker.ScopedName(project, p.GetSlot())
+	t.Cleanup(func() {
+		_ = standbyClient.UnpauseContainer(context.Background(), standbyName)
+		_ = standbyClient.RemoveContainer(context.Background(), standbyName, true)
+		_ = standbyClient.RemoveVolume(context.Background(), standbyVolume)
+	})
 	prep, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_PREPARE)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("prepare standby: %v", err)
 	}
 	p.ReplicaAddress = prep.GetAddress()
-	t.Cleanup(func() {
-		_ = standbyClient.UnpauseContainer(context.Background(), prep.GetContainer())
-		_ = standbyClient.RemoveContainer(context.Background(), prep.GetContainer(), true)
-	})
+	if p.GetReplicaAddress() == "" || p.GetReplicaAddress() == address || prep.GetContainer() == p.GetPrimaryContainer() {
+		t.Fatalf("standby does not have its own placement: %v", prep)
+	}
 	if _, err := call(primary, agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE); err != nil {
-		t.Fatal(err)
+		t.Fatalf("authorize standby: %v", err)
 	}
 	if _, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_SEED); err != nil {
-		t.Fatal(err)
+		t.Fatalf("seed standby: %v", err)
 	}
 	if !cache {
 		if _, err := call(primary, agentv1.PostgresReplicaCall_OPERATION_FINISH_SEED); err != nil {
-			t.Fatal(err)
+			t.Fatalf("finish standby seed: %v", err)
 		}
 	}
 	wait("replica to receive seeded data", time.Minute, func() bool {
 		st, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_STATUS)
-		return err == nil && st.GetState() == "streaming"
+		if err != nil || st.GetState() != "streaming" || !st.GetInRecovery() {
+			return false
+		}
+		got, err := query(ctx, standbyClient, prep.GetContainer(), readQuery)
+		return err == nil && got == wantBefore
 	})
 
 	f := newReplicaFixture(t, store.SQLite)
@@ -245,8 +275,8 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	f.failover.startedAt = f.failover.nowMono().Add(-2 * time.Minute)
 	f.replicaMesh = func(context.Context) (*v1.GetServerMeshResponse, error) {
 		return &v1.GetServerMeshResponse{Servers: []*v1.ServerMesh{
-			{ServerId: "srv_primary", Address: "10.111.255.2/32", Peers: []*v1.ServerMeshPeer{{ServerId: "srv_standby", Running: true}}},
-			{ServerId: "srv_standby", Address: "10.111.255.3/32", Peers: []*v1.ServerMeshPeer{{ServerId: "srv_primary", Running: true}}},
+			{ServerId: "srv_primary", Address: "127.0.0.1/32", Peers: []*v1.ServerMeshPeer{{ServerId: "srv_standby", Running: true}}},
+			{ServerId: "srv_standby", Address: "127.0.0.1/32", Peers: []*v1.ServerMeshPeer{{ServerId: "srv_primary", Running: true}}},
 		}}, nil
 	}
 	svc := fixturePrimary()
@@ -255,7 +285,11 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	svc.GetApp().PostgresPrimaryAddress = address
 	svc.GetApp().Mounts[0] = &spec.Mount{Target: mount, Source: &spec.Mount_Volume{Volume: p.GetPrimaryVolume()}}
 	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, WaitSeconds: 45, MaxLagSeconds: 5, MaxLagBytes: 1 << 20}
-	p.AutomaticFailover, p.FailoverGeneration, p.FailoverLeaseKey = true, 1, bytes.Repeat([]byte{1}, 32)
+	leaseKey := make([]byte, 32)
+	if _, err := rand.Read(leaseKey); err != nil {
+		t.Fatal(err)
+	}
+	p.AutomaticFailover, p.FailoverGeneration, p.FailoverLeaseKey = true, 1, leaseKey
 	f.save(t, "project", "", "shop", "prj_shop", &spec.Project{DisplayName: "Shop"}, "")
 	f.save(t, "environment", "prj_shop", "production", env, &spec.Environment{DisplayName: "Production"}, "")
 	f.save(t, "volume", env, p.GetPrimaryVolume(), "vol_primary", &spec.Volume{}, "srv_primary")
@@ -266,25 +300,54 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	}
 	drainRelay := engine == spec.ReplicaEngine_REPLICA_ENGINE_MYSQL && !tooFarBehind
 	f.ask = func(server string, ask *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
-		if server == "srv_primary" {
+		switch server {
+		case "srv_primary":
 			return primary.Call(ctx, ask)
+		case "srv_standby":
+		default:
+			return nil, fmt.Errorf("unexpected failover server %s", server)
 		}
 		if drainRelay && ask.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
-			// Leave the relay logs unapplied as promotion starts. It has to wait
-			// for the SQL thread before dropping the channel and its relay logs.
+			// Start the applier only after observing the promotion's real GTID
+			// wait. Skipping the drain would drop the relay logs and fail here.
+			probe, cancelProbe := context.WithTimeout(ctx, 15*time.Second)
+			defer cancelProbe()
 			started := make(chan error, 1)
 			go func() {
-				time.Sleep(2 * time.Second)
-				_, err := query(ctx, standbyClient, prep.GetContainer(), "START REPLICA SQL_THREAD")
-				started <- err
+				const draining = "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT WAIT_FOR_EXECUTED_GTID_SET(%'"
+				for {
+					if got, err := query(probe, standbyClient, prep.GetContainer(), draining); err == nil && got == "1" {
+						_, err := query(probe, standbyClient, prep.GetContainer(), "START REPLICA SQL_THREAD")
+						started <- err
+						return
+					}
+					select {
+					case <-time.After(150 * time.Millisecond):
+					case <-probe.Done():
+						started <- fmt.Errorf("did not observe promotion waiting for received relay logs: %w", probe.Err())
+						return
+					}
+				}
 			}()
 			result, err := standby.Call(ctx, ask)
+			if err != nil {
+				cancelProbe()
+			}
 			return result, errors.Join(err, <-started)
 		}
 		return standby.Call(ctx, ask)
 	}
 	if _, err := f.applyFailoverLease(ctx, env, nil, p); err != nil {
-		t.Fatal(err)
+		t.Fatalf("arm automatic failover: %v", err)
+	}
+	if lease, ok := pm.RecordSnapshot(p.GetDatabaseId()); !ok || !lease.Armed || lease.Role != "primary" {
+		t.Fatal("primary did not persist its armed lease")
+	}
+	if lease, ok := rm.RecordSnapshot(p.GetDatabaseId()); !ok || !lease.Armed || lease.Role != "standby" {
+		t.Fatal("standby did not persist its armed lease")
+	}
+	if c, err := primaryClient.InspectContainer(ctx, p.GetPrimaryContainer()); err != nil || c.HostConfig.RestartPolicy.Name != "no" {
+		t.Fatalf("arming did not disable automatic Docker restart: %v", err)
 	}
 	if revokeUser {
 		if got := auth(standbyClient, prep.GetContainer()); got != "OK" {
@@ -321,7 +384,11 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	primaryCtx, stopPrimaryAgent := context.WithCancel(ctx)
 	defer stopPrimaryAgent()
 	var wg sync.WaitGroup
-	wg.Go(func() { pm.Run(primaryCtx) })
+	primaryDone := make(chan struct{})
+	wg.Go(func() {
+		defer close(primaryDone)
+		pm.Run(primaryCtx)
+	})
 	wg.Go(func() { rm.Run(ctx) })
 	t.Cleanup(func() {
 		stopPrimaryAgent()
@@ -329,11 +396,12 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		wg.Wait()
 	})
 
-	wait("primary telemetry and a streaming witness", 20*time.Second, func() bool {
+	wait("primary telemetry, a streaming witness and a peer grant", 20*time.Second, func() bool {
 		f.failover.mu.Lock()
 		defer f.failover.mu.Unlock()
 		state := f.failover.dbs[p.GetDatabaseId()]
 		return state != nil && state.hasStreamingSample && !state.engineLag.at.IsZero() &&
+			state.lastWitness != nil && state.lastWitness.GetLastGrantAgeMs() >= 0 &&
 			(!cache || state.engineLag.cache.CachePendingBytes != nil)
 	})
 	if tooFarBehind && cache {
@@ -354,22 +422,22 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	if tooFarBehind && !cache {
 		// Stop the receiver, then keep committing beyond the last fully
 		// covered sample for longer than the reviewed lag limit.
-		exit, err := standbyClient.Exec(ctx, prep.GetContainer(), []string{
-			"sh", "-ceu",
-			`MYSQL_PWD=$(cat /var/lib/mysql/.dockwell-replica/root) mysql -uroot -e 'STOP REPLICA IO_THREAD'`,
-		}, docker.Streams{})
-		if err != nil || exit != 0 {
-			t.Fatalf("stop the MySQL receiver: exit %d, %v", exit, err)
+		if _, err := query(ctx, standbyClient, prep.GetContainer(), "STOP REPLICA IO_THREAD"); err != nil {
+			t.Fatalf("stop the MySQL receiver: %v", err)
 		}
 		if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), writeData); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(7 * time.Second)
-		wait("primary GTIDs beyond the last covered position", 5*time.Second, func() bool {
+		head, err := query(ctx, primaryClient, p.GetPrimaryContainer(), "SELECT @@global.gtid_executed")
+		if err != nil || head == "" {
+			t.Fatalf("read the primary's unreplicated GTIDs: %q, %v", head, err)
+		}
+		wait("primary GTIDs beyond the last covered position", 15*time.Second, func() bool {
 			f.failover.mu.Lock()
 			defer f.failover.mu.Unlock()
 			points := f.failover.dbs[p.GetDatabaseId()].engineLag.gtids
-			return len(points) > 1 && points[len(points)-1].at.Sub(points[0].at) > 5*time.Second
+			return len(points) > 1 && points[len(points)-1].gtid == head && points[0].gtid != head &&
+				points[len(points)-1].at.Sub(points[0].at) > 5*time.Second
 		})
 	}
 	if drainRelay {
@@ -390,19 +458,29 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		wait("the standby to receive the write without applying it", 10*time.Second, func() bool {
 			st, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_STATUS)
 			received, valid := parseFailoverGTIDs(st.GetReceivedGtids(), false)
-			return err == nil && st.ReceivedGtids != nil && valid && received.covers(committed, false)
+			return err == nil && st.GetInRecovery() && st.ReceivedGtids != nil && valid && received.covers(committed, false)
 		})
 		if got, err := query(ctx, standbyClient, prep.GetContainer(), readQuery); err != nil || got != "10" {
 			t.Fatalf("SQL applier did not leave a backlog: %q, %v", got, err)
 		}
-		readQuery, wantBefore, wantAfter = "SELECT SUM(n) FROM failover_db.rows_written", "30", "50"
+		wantBefore, wantAfter = "30", "50"
 	}
 
 	stopPrimaryAgent()
+	select {
+	case <-primaryDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the primary agent did not stop renewing leases")
+	}
 	f.up["srv_primary"] = false
 	if err := primaryClient.SignalContainer(ctx, p.GetPrimaryContainer(), "SIGKILL"); err != nil {
 		t.Fatal(err)
 	}
+	wait("the primary container to stop", 10*time.Second, func() bool {
+		c, err := primaryClient.InspectContainer(ctx, p.GetPrimaryContainer())
+		return err == nil && !c.State.Running && !c.State.Restarting
+	})
+	t.Log("stopped the primary and its lease renewals")
 	if tooFarBehind && cache {
 		if err := standbyClient.UnpauseContainer(ctx, prep.GetContainer()); err != nil {
 			t.Fatal(err)
@@ -436,6 +514,17 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		if err != nil || !st.GetInRecovery() || len(f.plans.started) != 0 {
 			t.Fatalf("over-lagged replica was no longer read-only: %v, %v", st, err)
 		}
+		if lease, _ := rm.RecordSnapshot(p.GetDatabaseId()); lease.VetoedGeneration != 0 {
+			t.Fatal("the coordinator vetoed the primary before the lag bound passed")
+		}
+		if cache {
+			if got, err := query(ctx, standbyClient, prep.GetContainer(), "SET dockwell-test must-not-write"); err == nil || !strings.HasPrefix(got, "READONLY") {
+				t.Fatalf("cache standby did not refuse writes: %q, %v", got, err)
+			}
+		} else if got, err := query(ctx, standbyClient, prep.GetContainer(), "SELECT @@global.super_read_only"); err != nil || got != "1" {
+			t.Fatalf("MySQL standby is not in super-read-only mode: %q, %v", got, err)
+		}
+		t.Log("coordinator held back the read-only standby at the reviewed lag bound")
 		return
 	}
 	wait("the coordinator to promote automatically", 75*time.Second, func() bool {
@@ -444,6 +533,12 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	})
 	if promoted == nil || promoteErr != nil {
 		t.Fatalf("automatic promotion did not complete: %v", promoteErr)
+	}
+	if len(f.plans.started) != 1 || !promoted.GetPrimaryAway() || promoted.GetFailoverGeneration() != p.GetFailoverGeneration()+1 {
+		t.Fatalf("unexpected promotion change: %v, %v", f.plans.started, promoted)
+	}
+	if _, err := standbyClient.InspectContainer(ctx, prep.GetContainer()); !docker.IsNotFound(err) {
+		t.Fatalf("the promotion did not retire the replica container: %v", err)
 	}
 	f.up["srv_primary"] = true
 	f.retryReplicaJobs(ctx)
@@ -456,7 +551,16 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	if err := primaryClient.StartContainer(ctx, p.GetPrimaryContainer()); err == nil {
 		t.Fatal("the old primary can still start after fencing")
 	}
-	cid := start(standbyClient, docker.ScopedName(project, "promoted"), docker.ScopedName(project, p.GetSlot()), p.GetReplicaAddress(),
+	recreate := &docker.CreateRequest{Config: docker.Config{Image: image}, HostConfig: docker.HostConfig{
+		Mounts: []docker.Mount{{Type: "volume", Source: oldVolume, Target: mount}},
+	}}
+	if retiredCID, err := primaryClient.CreateContainer(ctx, docker.ScopedName(project, "retired"), recreate); err == nil || !strings.Contains(err.Error(), "fenced") {
+		if retiredCID != "" {
+			_ = primaryClient.RemoveContainer(ctx, retiredCID, true)
+		}
+		t.Fatalf("creating a container on the retired volume did not hit the fence: %v", err)
+	}
+	cid := start(standbyClient, docker.ScopedName(project, "promoted"), standbyVolume, p.GetReplicaAddress(),
 		database.ReplicaPrimaryCommand(promoted, command, true))
 	wait("promoted primary to serve the replicated data", time.Minute, func() bool {
 		got, err := query(ctx, standbyClient, cid, readQuery)
