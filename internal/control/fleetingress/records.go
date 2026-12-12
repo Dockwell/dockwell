@@ -363,61 +363,103 @@ func (r *Records) Look(ctx context.Context) error {
 	seenDomains := map[string]bool{}
 	seenRoutes := map[string]bool{}
 	seenTroubles := map[troubleKey]bool{}
-	for i := range routes {
-		rt := &routes[i]
-		seenDomains[rt.Domain] = true
-		seenRoutes[rt.ID] = true
-		routeKey := retryKey{routeID: rt.ID}
-		r.mu.Lock()
-		routeWait, routeWaiting := r.retry[routeKey]
-		r.mu.Unlock()
-		if routeWaiting && now.Before(routeWait.at) {
-			seenTroubles[troubleKey{domain: rt.Domain}] = true
-			continue
-		}
-		var rows []store.CloudflareRecord
-		routeErr := r.DB.View(ctx, func(tx *store.Tx) error {
-			var err error
-			rows, err = tx.CloudflareRecordsOf(ctx, rt.ID)
-			return err
-		})
-		var scopeErrs map[providerScope]error
-		var skipScopes map[providerScope]bool
-		if routeErr == nil {
-			// Check per-(provider, zone) retry backoff so a refusing provider
-			// never holds back withdrawals at a healthy peer provider (D3).
-			skipScopes = map[providerScope]bool{}
+	type scopeJob struct {
+		scope providerScope
+		run   func(context.Context) error
+		err   error
+	}
+	type routeWork struct {
+		skipped bool
+		wait    retryAt
+		waiting bool
+		rows    []store.CloudflareRecord
+		err     error
+		skip    map[providerScope]bool
+		jobs    []scopeJob
+	}
+	work := make([]routeWork, len(routes))
+	// Hold the cutover lock for the whole DNS tick. A provider and zone get
+	// one independent queue across all domains and one deadline for that queue.
+	_ = r.ChangeDNS(func() error {
+		queues := map[providerScope][]*scopeJob{}
+		for i := range routes {
+			rt, w := &routes[i], &work[i]
 			r.mu.Lock()
-			for j := range rows {
-				if rows[j].Type != "A" && rows[j].Type != "AAAA" {
+			w.wait, w.waiting = r.retry[retryKey{routeID: rt.ID}]
+			r.mu.Unlock()
+			if w.waiting && now.Before(w.wait.at) {
+				w.skipped = true
+				continue
+			}
+			w.err = r.DB.View(ctx, func(tx *store.Tx) error {
+				var err error
+				w.rows, err = tx.CloudflareRecordsOf(ctx, rt.ID)
+				return err
+			})
+			if w.err != nil {
+				continue
+			}
+			if r.External != nil {
+				ipv4, ipv6, err := r.External(ctx, rt.Domain)
+				if err != nil {
+					w.err = err
 					continue
 				}
-				sc := providerScope{rows[j].Provider, rows[j].ZoneID}
-				if w, ok := r.retry[retryKey{rt.ID, sc.provider, sc.zoneID}]; ok && now.Before(w.at) {
-					skipScopes[sc] = true
+				w.rows = slices.DeleteFunc(w.rows, func(row store.CloudflareRecord) bool {
+					return ipv4 && row.Type == "A" || ipv6 && row.Type == "AAAA"
+				})
+			}
+			w.skip = map[providerScope]bool{}
+			r.mu.Lock()
+			for j := range w.rows {
+				row := &w.rows[j]
+				if row.Type != "A" && row.Type != "AAAA" {
+					continue
+				}
+				if wait, ok := r.retry[retryKey{rt.ID, row.Provider, row.ZoneID}]; ok && now.Before(wait.at) {
+					w.skip[providerScope{row.Provider, row.ZoneID}] = true
 				}
 			}
 			r.mu.Unlock()
-			// Keep a cutover and a keeper tick mutually exclusive.
-			routeErr = r.ChangeDNS(func() error {
-				if r.External != nil {
-					ipv4, ipv6, err := r.External(ctx, rt.Domain)
-					if err != nil {
-						return err
+			for scope, run := range r.keep(rt, w.rows, addresses, w.skip) {
+				w.jobs = append(w.jobs, scopeJob{scope: scope, run: run})
+			}
+			for j := range w.jobs {
+				job := &w.jobs[j]
+				queues[job.scope] = append(queues[job.scope], job)
+			}
+		}
+		var wg sync.WaitGroup
+		for _, queue := range queues {
+			wg.Go(func() {
+				scopeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				defer cancel()
+				for _, job := range queue {
+					job.err = scopeCtx.Err()
+					if job.err == nil {
+						job.err = job.run(scopeCtx)
 					}
-					rows = slices.DeleteFunc(rows, func(row store.CloudflareRecord) bool {
-						return ipv4 && row.Type == "A" || ipv6 && row.Type == "AAAA"
-					})
 				}
-				scopeErrs = r.keep(ctx, rt, rows, addresses, skipScopes)
-				return nil
 			})
 		}
+		wg.Wait()
+		return nil
+	})
+	for i := range routes {
+		rt, w := &routes[i], &work[i]
+		seenDomains[rt.Domain] = true
+		seenRoutes[rt.ID] = true
+		routeKey := retryKey{routeID: rt.ID}
+		if w.skipped {
+			seenTroubles[troubleKey{domain: rt.Domain}] = true
+			continue
+		}
+
 		r.mu.Lock()
-		if routeErr != nil {
+		if w.err != nil {
 			next := retryFirst
-			if routeWaiting {
-				next = min(2*routeWait.wait, retryMost)
+			if w.waiting {
+				next = min(2*w.wait.wait, retryMost)
 			}
 			r.retry[routeKey] = retryAt{at: now.Add(next), wait: next}
 			tk := troubleKey{domain: rt.Domain}
@@ -425,15 +467,15 @@ func (r *Records) Look(ctx context.Context) error {
 			t := r.troubles[tk]
 			if t == nil || t.Problem == "" {
 				provider := ""
-				if len(rows) > 0 {
-					provider = rows[0].Provider
+				if len(w.rows) > 0 {
+					provider = w.rows[0].Provider
 				}
 				t = &Trouble{Domain: rt.Domain, Provider: provider, Since: now}
 				r.troubles[tk] = t
 				r.logger().WarnContext(ctx, "the DNS provider refused a change to a fleet domain's records, so they stay as they are; other domains go on. Check the provider under Integrations",
-					slog.String("domain", rt.Domain), slog.String("error", routeErr.Error()))
+					slog.String("domain", rt.Domain), slog.String("error", w.err.Error()))
 			}
-			t.Problem = routeErr.Error()
+			t.Problem = w.err.Error()
 		} else {
 			delete(r.retry, routeKey)
 			clearKey := troubleKey{domain: rt.Domain}
@@ -441,10 +483,11 @@ func (r *Records) Look(ctx context.Context) error {
 			if t := r.troubles[clearKey]; t == nil || t.Problem != "" {
 				r.troubles[clearKey] = &Trouble{Domain: rt.Domain}
 			}
-			for sc := range skipScopes {
+			for sc := range w.skip {
 				seenTroubles[troubleKey{rt.Domain, sc.provider, sc.zoneID}] = true
 			}
-			for sc, err := range scopeErrs {
+			for _, job := range w.jobs {
+				sc, err := job.scope, job.err
 				rk := retryKey{rt.ID, sc.provider, sc.zoneID}
 				tk := troubleKey{rt.Domain, sc.provider, sc.zoneID}
 				seenTroubles[tk] = true
@@ -527,9 +570,8 @@ type held struct {
 // keep takes out the records of a route's servers that don't serve its domain, as
 // long as each name keeps one of each type, puts back or writes those of servers
 // that do, past their hold-down, and moves a record to its server's new address.
-// It skips any (provider, zone) scope in skipScopes and returns per-scope results
-// so a refusal at one provider never delays failover at another (ADR 0138).
-func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr, skipScopes map[providerScope]bool) map[providerScope]error {
+// It queues work by scope so each provider can run independently (ADR 0138).
+func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr, skipScopes map[providerScope]bool) map[providerScope]func(context.Context) error {
 	var excluded map[string]bool
 	if r.Excluded != nil {
 		excluded = r.Excluded()
@@ -704,23 +746,13 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 		}
 		return result
 	}
-	// A slow provider gets its own budget. Other scopes can withdraw records
-	// while it waits, and the DNS lock stays held until every scope is done.
-	results := make([]error, len(scopes))
-	var wg sync.WaitGroup
-	for i, scope := range scopes {
-		wg.Go(func() {
-			scopeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			defer cancel()
-			results[i] = keepScope(scopeCtx, scopeGroups[scope])
-		})
+	jobs := make(map[providerScope]func(context.Context) error, len(scopes))
+	for _, scope := range scopes {
+		jobs[scope] = func(ctx context.Context) error {
+			return keepScope(ctx, scopeGroups[scope])
+		}
 	}
-	wg.Wait()
-	scopeResults := make(map[providerScope]error, len(scopes))
-	for i, scope := range scopes {
-		scopeResults[scope] = results[i]
-	}
-	return scopeResults
+	return jobs
 }
 
 // isHetznerRow reports whether a fleet receipt belongs to Hetzner DNS from the
