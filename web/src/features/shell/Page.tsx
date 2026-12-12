@@ -197,7 +197,10 @@ function MobileHeader({ title, machineTitle, pending, mark, sub, back, backLink,
       )}
       {mark}
       <div className="mobile-header-titles">
-        <h1 className={cx("mobile-header-title", machineTitle && "is-machine")}>
+        <h1
+          className={cx("mobile-header-title", machineTitle && "is-machine")}
+          title={machineTitle ? title : undefined}
+        >
           {pending ? (
             <>
               <span className="dw-sr">{title}</span>

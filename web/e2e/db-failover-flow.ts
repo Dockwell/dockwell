@@ -4,8 +4,10 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 import { BinaryReader } from "@bufbuild/protobuf/wire";
+import type { Page } from "playwright-core";
 
 import type { Flow, FlowRun } from "./flows.ts";
+import { atWidth, pastTheEdge } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
 
 /** Decodes ConfigureDatabaseFailoverRequest fields we verify on the wire. */
@@ -38,10 +40,54 @@ const engines = [
   { entry: "redis", name: "Redis", engine: "REDIS", port: 6379 },
 ] as const;
 
+const phoneSize = { width: 390, height: 844 };
+// Server and project names can each have 63 characters. Wide letters without
+// breaks exercise name labels as well as prose that mentions those names.
+const longPrimary = `primary-${"w".repeat(55)}`;
+const longStandby = `standby-${"w".repeat(55)}`;
+
+interface PhoneStatus {
+  state: string;
+  fields: Buffer[];
+  replicaState?: string;
+  updateNeeded?: boolean;
+  label: string;
+  detail: RegExp;
+  banner?: RegExp;
+  action?: string;
+}
+
+async function assertPhoneFit(page: Page, state: string) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const { wider, what } = await pastTheEdge(page);
+  if (wider > 0) throw new Error(`db-failover: ${state} overflows a 390 px phone by ${wider} px: ${what}`);
+  const table = await page.locator(".database-replicas-table").evaluate((el) => el.scrollWidth - el.clientWidth);
+  if (table > 1) throw new Error(`db-failover: ${state} replica row overflows its table by ${table} px`);
+}
+
+async function holdDesktopLayoutOnResize(page: Page) {
+  // CSS takes the new width before React handles the media query's change.
+  // Hold the previous render so the check always measures that frame.
+  await page.addInitScript(() => {
+    const match = window.matchMedia.bind(window);
+    const matches = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, "matches")?.get;
+    window.matchMedia = (query) => {
+      const media = match(query);
+      if (matches && query === "(max-width: 639.98px)") {
+        Object.defineProperty(media, "matches", {
+          get: () => !document.documentElement?.hasAttribute("data-hold-desktop-layout") && matches.call(media),
+        });
+      }
+      return media;
+    };
+  });
+}
+
 async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRun, test: (typeof engines)[number]) {
   const sync = test.engine === "POSTGRESQL";
   const cache = test.engine === "REDIS";
-  const fixtureProject = `failover-${test.entry}-example`;
+  const projectPrefix = `failover-${test.entry}-`;
+  const fixtureProject = projectPrefix + "w".repeat(63 - projectPrefix.length);
   const shell = {
     ...process.env,
     ...env,
@@ -54,16 +100,36 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
   const fleet = JSON.parse(cli("servers", "list", "--json")) as {
     servers: { id: string; name: string; controlServer?: boolean }[];
   };
-  const database = () => {
+  const databases = () => {
     const listed = JSON.parse(cli("databases", "list", "--json")) as { databases?: { id: string; engine: string }[] };
-    return listed.databases?.find((db) => db.engine === `DATABASE_ENGINE_${test.engine}`);
+    return listed.databases ?? [];
   };
-  const install = !database();
   const primary = fleet.servers.find((server) => server.controlServer) ?? fleet.servers[0];
   if (!primary) throw new Error("the failover fixture needs a primary server");
-  if (install) cli("catalog", "install", test.entry, "--project", fixtureProject, "--servers", primary.id, "--yes");
+  const oldDatabases = new Set(databases().map((db) => db.id));
+  cli(
+    "catalog",
+    "install",
+    test.entry,
+    "--project",
+    fixtureProject,
+    "--servers",
+    primary.id,
+    ...(sync ? ["--companions", "adminer=true", "--values", "ADMIN_PORT=18171"] : []),
+    "--yes",
+  );
 
   const page = await context.newPage();
+  if (sync) await holdDesktopLayoutOnResize(page);
+  // Reloads between failover states should not start volume-inspection
+  // containers that can still hold the test volume during cleanup.
+  await page.route(/\/dockwell\.v1\.BackupService\/PreviewBackup(\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/proto",
+      body: cache ? number(1, 2) : Buffer.concat([number(1, 1), bytes(2, test.name)]),
+    }),
+  );
   if (fleet.servers.length < 3) {
     const frame = (value: Buffer, flags = 0) => {
       const header = Buffer.alloc(5);
@@ -94,49 +160,40 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
   let pendingEnabled = false;
   let pendingMode = 1;
   let configureCalls = 0;
+  let phoneStatus: PhoneStatus | undefined;
 
-  const standby = Buffer.concat([
-    bytes(1, "srv_standby"),
-    bytes(2, "standby example"),
-    bytes(3, "streaming"),
-    number(4, 0),
-    number(5, 0),
-    bytes(6, "10.112.0.62"),
-    number(7, test.port),
-    bytes(16, "dbr_standby"),
-  ]);
+  const standby = () =>
+    Buffer.concat([
+      bytes(1, "srv_standby"),
+      bytes(2, phoneStatus ? longStandby : "standby example"),
+      bytes(3, phoneStatus?.replicaState ?? "streaming"),
+      number(4, 0),
+      number(5, 0),
+      bytes(6, "10.112.0.62"),
+      number(7, test.port),
+      ...(phoneStatus ? [bytes(8, primary.id), bytes(11, "f".repeat(112))] : []),
+      bytes(16, "dbr_standby"),
+      ...(phoneStatus?.updateNeeded ? [number(19, 1)] : []),
+    ]);
 
   const encodeFailoverStatus = () => {
-    if (!armed) {
-      return Buffer.concat([
-        number(1, 0), // enabled = false
-        bytes(2, "off"),
-        number(3, activeMode),
-        number(4, 45), // wait_seconds
-        ...(cache ? [number(6, 4 * 1024 * 1024), number(30, 8 * 1024 * 1024)] : [number(5, 30)]),
-        bytes(8, primary.id),
-        bytes(9, primary.name),
-        bytes(10, "srv_standby"),
-        bytes(11, "standby example"),
-        number(25, 1), // can_enable = true
-      ]);
-    }
+    const state = phoneStatus?.state ?? (armed ? "armed" : "off");
+    const enabled = state !== "off" && state !== "failed_over";
     return Buffer.concat([
-      number(1, 1), // enabled = true
-      bytes(2, "armed"),
+      number(1, Number(enabled)),
+      bytes(2, state),
       number(3, activeMode),
       number(4, 45),
-      ...(cache ? [number(6, 6 * 1024 * 1024), number(30, 8 * 1024 * 1024)] : [number(5, sync ? 30 : 40)]),
-      number(7, 1), // generation
+      ...(cache
+        ? [number(6, (enabled ? 6 : 4) * 1024 * 1024), number(30, 8 * 1024 * 1024)]
+        : [number(5, enabled && !sync ? 40 : 30)]),
       bytes(8, primary.id),
-      bytes(9, primary.name),
+      bytes(9, phoneStatus ? longPrimary : primary.name),
       bytes(10, "srv_standby"),
-      bytes(11, "standby example"),
-      number(12, 1), // lease_valid = true
-      number(13, 28_000), // lease_remaining_ms
-      bytes(14, "both"),
-      number(15, 1), // witness_ok = true
+      bytes(11, phoneStatus ? longStandby : "standby example"),
       number(25, 1), // can_enable = true
+      ...(state === "armed" ? [number(7, 1), number(12, 1), number(13, 28_000), bytes(14, "both"), number(15, 1)] : []),
+      ...(phoneStatus?.fields ?? []),
     ]);
   };
 
@@ -177,7 +234,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
     route.fulfill({
       status: 200,
       contentType: "application/proto",
-      body: Buffer.concat([bytes(1, standby), number(3, 1), bytes(690, encodeFailoverStatus())]),
+      body: Buffer.concat([bytes(1, standby()), number(3, 1), bytes(690, encodeFailoverStatus())]),
     }),
   );
 
@@ -234,35 +291,53 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
   );
 
   const deleteFixture = async () => {
-    if (install) {
-      const deletion = JSON.parse(
-        cli("projects", "delete", fixtureProject, "--with-contents", "--plan-only", "--json"),
-      ) as { change?: { id: string } };
-      if (!deletion.change) throw new Error("the failover fixture's deletion plan is missing");
-      await page.unroute(/\/dockwell\.v1\.ChangeService\/WatchChange(\?|$)/);
-      await page.unroute(/\/dockwell\.v1\.ChangeService\/ApplyChange(\?|$)/);
-      await page.unroute(/\/dockwell\.v1\.ChangeService\/DiscardChange(\?|$)/);
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto(`${origin}/changes/${deletion.change.id}`);
-      const plan = page.getByRole("dialog", { name: "Review plan" });
-      await plan.waitFor();
-      const code = plan.locator("#plan-confirm-why code");
-      if (await code.count()) {
-        await plan.getByRole("textbox", { name: /^Type / }).fill(await code.innerText());
-      }
-      await plan.getByRole("button", { name: /^Delete \d+ resources?/ }).click();
+    const deletion = JSON.parse(
+      cli("projects", "delete", fixtureProject, "--with-contents", "--plan-only", "--json"),
+    ) as { change?: { id: string } };
+    if (!deletion.change) throw new Error("the failover fixture's deletion plan is missing");
+    await page.unroute(/\/dockwell\.v1\.ChangeService\/WatchChange(\?|$)/);
+    await page.unroute(/\/dockwell\.v1\.ChangeService\/ApplyChange(\?|$)/);
+    await page.unroute(/\/dockwell\.v1\.ChangeService\/DiscardChange(\?|$)/);
+    await atWidth(page, { width: 1440, height: 900 });
+    await page.goto(`${origin}/changes/${deletion.change.id}`);
+    const plan = page.getByRole("dialog", { name: "Review plan" });
+    await plan.waitFor();
+    const code = plan.locator("#plan-confirm-why code");
+    if (await code.count()) {
+      await plan.getByRole("textbox", { name: /^Type / }).fill(await code.innerText());
+    }
+    await plan.getByRole("button", { name: /^Delete \d+ resources?/ }).click();
+    try {
       await page.getByRole("dialog", { name: /resources? (are|is) deleted/ }).waitFor();
+    } catch (error) {
+      const { change } = JSON.parse(cli("changes", "get", deletion.change.id, "--json")) as {
+        change?: { state?: string; error?: string };
+      };
+      throw new Error(`db-failover: deleting ${fixtureProject} ended in ${change?.state}: ${change?.error ?? ""}`, {
+        cause: error,
+      });
     }
   };
 
   try {
     // Desktop: open PostgreSQL database, turn on Synchronous failover, verify Armed state.
     await page.setViewportSize({ width: 1440, height: 900 });
-    const selected = database();
+    const selected = databases().find(
+      (db) => db.engine === `DATABASE_ENGINE_${test.engine}` && !oldDatabases.has(db.id),
+    );
     if (!selected) throw new Error(`db-failover: no ${test.name} database in the fixture`);
     await page.goto(`${origin}/databases/${selected.id}`);
 
     const panel = page.getByRole("region", { name: "Replicas" });
+    const deleteLabel = `Delete ${fixtureProject}`;
+    const deleteDatabase = page.getByRole("button", { name: deleteLabel, exact: true });
+    const assertOverviewFits = async (label: string) => {
+      await deleteDatabase.waitFor();
+      if ((await deleteDatabase.getAttribute("title")) !== deleteLabel) {
+        throw new Error("db-failover: the Delete action lost the full database name");
+      }
+      await assertPhoneFit(page, label);
+    };
     await panel.getByText("Automatic failover", { exact: true }).waitFor({ timeout: 20_000 });
     await panel.getByRole("button", { name: "Turn on automatic failover" }).click();
 
@@ -307,13 +382,33 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
     await panel.getByRole("button", { name: "Settings" }).waitFor();
     await panel.getByRole("button", { name: "Turn off" }).waitFor();
 
-    // Phone (390 px): verify Armed state fits cleanly, then turn failover off and verify Off state.
-    await page.setViewportSize({ width: 390, height: 844 });
-    await panel.getByText(armedSummary).waitFor({ timeout: 15_000 });
-    const armedWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-    if (armedWidth > 390) {
-      throw new Error(`db-failover: armed failover page scrolls sideways at 390 px (${armedWidth} px)`);
+    if (sync) {
+      const actions = page.locator(".database-page .page-actions");
+      await actions.getByRole("button", { name: "Open Adminer", exact: true }).waitFor();
+      await actions.getByRole("link", { name: "Open console", exact: true }).waitFor();
+      await actions.getByRole("link", { name: "Open as an app", exact: true }).waitFor();
+      await page.evaluate(() => document.documentElement.setAttribute("data-hold-desktop-layout", ""));
+      await page.setViewportSize(phoneSize);
+      const headerWidth = await actions.evaluate(async (header) => {
+        await document.fonts.ready;
+        return {
+          right: Math.ceil(header.getBoundingClientRect().right),
+          pageWidth: document.documentElement.scrollWidth,
+        };
+      });
+      if (headerWidth.right > phoneSize.width || headerWidth.pageWidth > phoneSize.width) {
+        throw new Error(
+          `db-failover: desktop actions reach ${headerWidth.right} px during resize, page width is ${headerWidth.pageWidth} px`,
+        );
+      }
+      // A fresh render at 390 px has the phone layout and the same armed fixture.
+      await page.reload();
     }
+
+    // Phone (390 px): verify Armed state fits cleanly, then turn failover off and verify Off state.
+    await atWidth(page, phoneSize);
+    await panel.getByText(armedSummary).waitFor({ timeout: 15_000 });
+    await assertOverviewFits(`${test.name} armed after resize`);
 
     await panel.getByRole("button", { name: "Turn off" }).click();
     const offPlan = page.getByRole("dialog", { name: "Review plan" }).last();
@@ -324,12 +419,133 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
     await offDone.click();
 
     await panel.getByRole("button", { name: "Turn on automatic failover" }).waitFor({ timeout: 20_000 });
-    const offWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-    if (offWidth > 390) {
-      throw new Error(`db-failover: disarmed failover page scrolls sideways at 390 px (${offWidth} px)`);
-    }
+    await assertOverviewFits(`${test.name} disarmed`);
     if (configureCalls !== 2) {
       throw new Error(`db-failover: expected 2 ConfigureDatabaseFailover calls, got ${configureCalls}`);
+    }
+
+    const outcome = Buffer.concat([
+      bytes(2, "chg_fo_promote"),
+      bytes(3, primary.id),
+      bytes(4, longPrimary),
+      bytes(5, "srv_standby"),
+      bytes(6, longStandby),
+      number(7, 40),
+      number(9, Number(sync)),
+      bytes(10, "promoted"),
+    ]);
+    const rebuilt = [bytes(24, outcome), number(27, 1), bytes(28, primary.id), bytes(29, longPrimary)];
+    const states: PhoneStatus[] = [
+      { state: "armed", fields: [], label: "armed", detail: /Lease valid/ },
+      {
+        state: "counting_down",
+        fields: [number(21, 45_000), number(26, 1)],
+        label: "countdown",
+        detail: /is unreachable · Failing over/,
+        banner: /Both the control server/,
+      },
+      {
+        state: "promoting",
+        fields: [bytes(23, "chg_fo_promote")],
+        label: "promoting",
+        detail: /and updating linked apps/,
+        banner: /updating linked apps on the private network/,
+      },
+      {
+        state: "degraded",
+        fields: [bytes(16, "failover_primary_stop_pending"), bytes(18, primary.id), bytes(19, longPrimary)],
+        label: "stop pending",
+        detail: /checks that its old database process stopped/,
+        banner: /automatic failover is waiting/,
+        action: `Open ${longPrimary}`,
+      },
+      {
+        state: "paused",
+        fields: [
+          bytes(16, "failover_standby_unhealthy"),
+          bytes(17, `Could not read replication status on ${longStandby}. Check the standby before promoting it.`),
+          bytes(24, bytes(10, "held_back")),
+        ],
+        label: "held back",
+        detail: /Could not read replication status/,
+      },
+      {
+        state: "failed_over",
+        fields: rebuilt,
+        replicaState: "fence_pending",
+        label: "after failover",
+        detail: /Automatic failover is off/,
+        banner: sync ? /Zero committed writes were lost/ : cache ? /Recent acknowledged writes/ : /Last observed lag/,
+        action: `Rebuild ${longPrimary} as replica`,
+      },
+      {
+        state: "failed_over",
+        fields: [...rebuilt, bytes(16, "failover_change_incomplete"), bytes(20, "chg_fo_promote")],
+        replicaState: "fence_pending",
+        label: "incomplete failover",
+        detail: /the failover change did not finish/,
+        banner: /Linked apps may still point/,
+      },
+    ];
+    if (test.engine === "MYSQL") {
+      states.push(
+        {
+          state: "promoting",
+          fields: [bytes(16, "failover_relay_draining"), bytes(23, "chg_fo_promote")],
+          label: "draining relay logs",
+          detail: /is applying received relay logs/,
+          banner: /applies its received relay logs/,
+        },
+        {
+          state: "degraded",
+          fields: [
+            bytes(16, "failover_failed"),
+            bytes(18, "srv_standby"),
+            bytes(19, longStandby),
+            bytes(20, "chg_fo_promote"),
+            bytes(31, "relay_applier_failed"),
+          ],
+          label: "failed relay drain",
+          detail: /did not confirm promotion yet/,
+          banner: /could not apply its relay logs/,
+          action: `Open ${longStandby}`,
+        },
+      );
+    }
+    if (cache) {
+      states.push({
+        state: "paused",
+        fields: [bytes(16, "failover_agent_outdated"), bytes(18, "srv_standby"), bytes(19, longStandby)],
+        replicaState: "broken",
+        updateNeeded: true,
+        label: "agent update needed",
+        detail: /agent needs an update to hold failover write leases/,
+      });
+    }
+    for (const state of states) {
+      step(`database failover: ${test.name} ${state.label} fits on a phone with long names`);
+      phoneStatus = state;
+      await page.reload();
+      await panel.locator(`[data-failover-state="${state.state}"]`).getByText(state.detail).waitFor();
+      if (state.banner) await page.getByText(state.banner).waitFor();
+      if (state.updateNeeded) await panel.getByText("Update needed", { exact: true }).waitFor();
+      await panel.getByTitle(longStandby, { exact: true }).first().waitFor();
+      if (state.action) await page.getByText(state.action, { exact: true }).waitFor();
+      await assertOverviewFits(`${test.name} ${state.label}`);
+      if (state.state === "armed") {
+        await panel.getByRole("button", { name: "Settings" }).click();
+        const settings = page.getByRole("dialog", { name: "Automatic failover settings" });
+        const disclosure = sync ? /No committed writes are lost/ : cache ? loss : /lose up to 55 s/;
+        await settings.getByText(disclosure).waitFor();
+        await assertPhoneFit(page, `${test.name} settings`);
+        const width = await settings.evaluate((el) =>
+          Math.max(
+            ...[el, ...el.querySelectorAll(".dw-sheet-body")].map((part) => part.scrollWidth - part.clientWidth),
+          ),
+        );
+        if (width > 1) throw new Error(`db-failover: ${test.name} settings sheet overflows by ${width} px`);
+        await settings.getByRole("button", { name: "Cancel", exact: true }).click();
+      }
     }
   } finally {
     try {

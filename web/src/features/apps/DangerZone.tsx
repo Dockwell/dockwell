@@ -32,13 +32,14 @@ export function DangerZone({
   const remove = useDeleteApp(service, { ...(after ? { after } : {}), ...(alongside ? { alongside } : {}) });
   // What its page is titled: an install's app or database by the install's name (#796).
   const name = useShownName()(service, after === "/databases" ? "database" : "app").title;
+  const deleteLabel = t`Delete ${name}`;
   const project = remove.project;
   const withProject = project?.last && !project.refused;
   return (
     <Panel title={title} className="app-danger">
       <div className="app-danger-row">
         <div className="app-danger-text">
-          <span className="app-danger-title">{t`Delete ${name}`}</span>
+          <span className="app-danger-title">{deleteLabel}</span>
           <span className="app-danger-what">
             {withProject && project.left ? (
               <Trans>
@@ -61,8 +62,8 @@ export function DangerZone({
             )}
           </span>
         </div>
-        <Button variant="danger" icon="trash" onClick={remove.open}>
-          {t`Delete ${name}`}
+        <Button variant="danger" icon="trash" title={deleteLabel} onClick={remove.open}>
+          {deleteLabel}
         </Button>
       </div>
       {project && !project.last ? (

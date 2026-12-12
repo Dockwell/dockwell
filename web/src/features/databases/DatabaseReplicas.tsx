@@ -183,6 +183,8 @@ export function DatabaseReplicas({
           ) : (
             <RouterButtonLink
               to="/servers/$serverId"
+              className="database-named-action"
+              title={name}
               params={{ serverId: row.primaryServerId }}
               size="sm"
               variant="secondary"
@@ -200,6 +202,8 @@ export function DatabaseReplicas({
           <span>{t`The primary isn't healthy, so streaming stopped`}</span>
           <RouterButtonLink
             to="/servers/$serverId"
+            className="database-named-action"
+            title={name}
             params={{ serverId: row.primaryServerId }}
             size="sm"
             variant="secondary"
@@ -220,7 +224,14 @@ export function DatabaseReplicas({
               ? t`${name} is down, so its replica stopped`
               : t`${away.title}, so its replica stopped`}
           </span>
-          <RouterButtonLink to="/servers/$serverId" params={{ serverId: row.serverId }} size="sm" variant="secondary">
+          <RouterButtonLink
+            to="/servers/$serverId"
+            className="database-named-action"
+            title={name}
+            params={{ serverId: row.serverId }}
+            size="sm"
+            variant="secondary"
+          >
             {t`Open ${name}`}
           </RouterButtonLink>
         </span>
@@ -394,7 +405,9 @@ export function DatabaseReplicas({
           header: t`Server`,
           render: (row) => (
             <div className="database-replica-details">
-              <strong>{label(row)}</strong>
+              <strong className="database-replica-name" title={label(row)}>
+                {label(row)}
+              </strong>
               {status(row)}
               {lag(row)}
               {actions(row)}
@@ -516,7 +529,12 @@ export function DatabaseReplicas({
                   onChange={(event) => select(event.target.value)}
                 />
               ) : null}
-              <Button size="sm" onClick={() => addReplicaPlan(target.serverId)}>
+              <Button
+                size="sm"
+                className="database-named-action"
+                title={candidates.length === 1 ? label(target) : undefined}
+                onClick={() => addReplicaPlan(target.serverId)}
+              >
                 {candidates.length > 1 ? <Trans>Add a replica</Trans> : t`Add a replica on ${label(target)}`}
               </Button>
             </div>

@@ -591,6 +591,11 @@ a.databases-engine:hover .databases-engine-plus {
   letter-spacing: -0.02em;
 }
 
+/* A desktop header can still be present for a frame after the viewport narrows. */
+.database-page .page-actions {
+  max-width: 100%;
+}
+
 .database-overview {
   display: flex;
   flex-direction: column;
@@ -659,7 +664,9 @@ a.databases-engine:hover .databases-engine-plus {
 
 .database-actionbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: var(--space-2);
 }
 
 @media (max-width: 639px) {
@@ -673,6 +680,7 @@ a.databases-engine:hover .databases-engine-plus {
 
   .database-actionbar .dw-btn {
     flex: 1 1 auto;
+    max-width: 100%;
   }
 }
 
@@ -769,21 +777,47 @@ a.databases-engine:hover .databases-engine-plus {
 
 .database-replica-details {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--space-1);
   white-space: normal;
 }
 
-.database-replica-actions {
+.database-replica-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.database-replica-actions,
+.database-failover-actions {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-2);
+}
+
+.database-named-action {
+  max-width: 100%;
+}
+
+.database-named-action .dw-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The replicas table takes the panel's width, as its neighbours do (#1049, G5). */
 .database-external-body > .database-replicas-table {
   align-self: stretch;
   width: 100%;
+}
+
+/* The phone row stacks status, lag and actions under the server's name. */
+.database-replicas-table:has(th:only-child) .dw-table {
+  table-layout: fixed;
 }
 
 /* Adding one: a picker where there are several servers, and the button, side by side on one line. */
@@ -800,6 +834,8 @@ a.databases-engine:hover .databases-engine-plus {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-1) var(--space-2);
 }
 
@@ -851,6 +887,7 @@ a.databases-engine:hover .databases-engine-plus {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  overflow-wrap: anywhere;
 }
 
 .database-failover-title {
@@ -867,10 +904,7 @@ a.databases-engine:hover .databases-engine-plus {
 }
 
 .database-failover-actions {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
 }
 
 .database-failover-sheet {
