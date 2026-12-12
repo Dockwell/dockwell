@@ -13089,7 +13089,7 @@ type StepProgress struct {
 	// 27017 busy with exit code 48). Numbered in block 700 to 709.
 	FirstStartRetries []*FirstStartRetry `protobuf:"bytes,700,rep,name=first_start_retries,json=firstStartRetries,proto3" json:"first_start_retries,omitempty"`
 	// Structured parameters for localizing a DNS move refusal. Detail carries its prose.
-	DnsMoveProblem string `protobuf:"bytes,701,opt,name=dns_move_problem,json=dnsMoveProblem,proto3" json:"dns_move_problem,omitempty"`
+	DnsMoveProblem string `protobuf:"bytes,710,opt,name=dns_move_problem,json=dnsMoveProblem,proto3" json:"dns_move_problem,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -18459,7 +18459,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"totalBytes\x12\x13\n" +
 	"\x04wave\x18\x96\x01 \x01(\x05R\x04wave\x12M\n" +
 	"\x13first_start_retries\x18\xbc\x05 \x03(\v2\x1c.dockwell.v1.FirstStartRetryR\x11firstStartRetries\x12)\n" +
-	"\x10dns_move_problem\x18\xbd\x05 \x01(\tR\x0ednsMoveProblem\"H\n" +
+	"\x10dns_move_problem\x18\xc6\x05 \x01(\tR\x0ednsMoveProblem\"H\n" +
 	"\x0fFirstStartRetry\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\x05R\aattempt\"l\n" +

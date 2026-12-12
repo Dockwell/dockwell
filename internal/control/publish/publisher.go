@@ -439,6 +439,15 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	afterPub := r.After.GetPublish()
 	finishingMove := beforePub.GetMove() != nil && afterPub != nil && afterPub.GetMove() == nil && afterPub.GetProvider() == beforePub.GetMove().GetProvider()
 	cancellingMove := beforePub.GetMove() != nil && afterPub != nil && afterPub.GetMove() == nil && afterPub.GetProvider() == beforePub.GetProvider()
+	cleanupMode := func(provider string) string {
+		switch {
+		case cancellingMove && provider == beforePub.GetMove().GetProvider():
+			return moveCancelDelete
+		case finishingMove && provider == beforePub.GetProvider():
+			return moveFinishDelete
+		}
+		return ""
+	}
 	var srcTarget, dstTarget *target
 	if afterPub != nil && afterPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
 		var pre []resource.Step
@@ -579,7 +588,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			removingScope[recordScope{w.Provider, w.ZoneID, strings.ToLower(w.Name)}] = true
 		}
 	}
-	var restoreAfterDelete []resource.Step
+	var ownRestores, keptRestores, ownIndependent, keptIndependent []resource.Step
 	for i := range kept {
 		k := &kept[i]
 		sc := recordScope{k.Provider, k.ZoneID, strings.ToLower(k.Name)}
@@ -613,14 +622,30 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			continue
 		}
 		ps.Action, ps.Pending, ps.To = resource.ProviderRestoreRecord, k.ID, recordWords(old)
+		ps.Mode = cleanupMode(k.Provider)
 		ps.Record = &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment}
 		restore := step(r, resource.ActionDelete, ps)
-		if removingScope[sc] {
-			restoreAfterDelete = append(restoreAfterDelete, restore)
-		} else {
-			steps = append(steps, restore)
+		consent := beforePub.GetTakesOver()
+		if k.Provider == beforePub.GetMove().GetProvider() {
+			consent = beforePub.GetMove().GetTakesOver()
+		}
+		own := old.ID != "" && slices.ContainsFunc(consent, func(t *resourcev1.TakeOver) bool {
+			return t.GetRecordId() == old.ID
+		})
+		afterDeletes := removingScope[sc] || ps.Mode != ""
+		switch {
+		case own && afterDeletes:
+			ownRestores = append(ownRestores, restore)
+		case afterDeletes:
+			keptRestores = append(keptRestores, restore)
+		case own:
+			ownIndependent = append(ownIndependent, restore)
+		default:
+			keptIndependent = append(keptIndependent, restore)
 		}
 	}
+	steps = append(steps, ownIndependent...)
+	steps = append(steps, keptIndependent...)
 	// What Dockwell wrote that this route doesn't publish any more comes off, after
 	// the route is gone from its server, and what it replaced goes back where the route
 	// writes nothing any more in that provider/zone. Deleting it keeps that backup
@@ -711,13 +736,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			}))
 			continue
 		}
-		delMode := ""
-		switch {
-		case cancellingMove && w.Provider == beforePub.GetMove().GetProvider():
-			delMode = moveCancelDelete
-		case finishingMove && w.Provider == beforePub.GetProvider():
-			delMode = moveFinishDelete
-		}
+		delMode := cleanupMode(w.Provider)
 		steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
 			Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 			Mode: delMode,
@@ -725,33 +744,31 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		if w.Replaced != "" && !published[recordScope{w.Provider, w.ZoneID, strings.ToLower(w.Name)}] {
 			var old dnsproviders.Record
 			if json.Unmarshal([]byte(w.Replaced), &old) == nil {
-				restoreAfterDelete = append(restoreAfterDelete, step(r, resource.ActionDelete, resource.ProviderStep{
+				ownRestores = append(ownRestores, step(r, resource.ActionDelete, resource.ProviderStep{
 					Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderRestoreRecord, Target: w.Zone, Name: w.Name, To: recordWords(old), ZoneID: w.ZoneID,
-					Pending: pending(w.ID),
-					Record:  &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
+					Pending: pending(w.ID), Mode: delMode,
+					Record: &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
 				}))
 			}
 		}
 	}
-	steps = append(steps, restoreAfterDelete...)
 	// A fleet takeover may replace an entire address set. Its reviewed records
 	// can be restored beside one another, once the managed records are gone.
 	if r.Before.GetFleet() != nil {
+		own := slices.Concat(ownIndependent, ownRestores)
 		restores := map[recordScope][]resource.ProviderRecord{}
-		for i := range steps {
-			ps := steps[i].Provider
-			if ps != nil && ps.Action == resource.ProviderRestoreRecord && ps.Pending != "" {
-				scope := recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}
-				restores[scope] = append(restores[scope], *ps.Record)
-			}
+		for i := range own {
+			ps := own[i].Provider
+			scope := recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}
+			restores[scope] = append(restores[scope], *ps.Record)
 		}
-		for i := range steps {
-			ps := steps[i].Provider
-			if ps != nil && ps.Action == resource.ProviderRestoreRecord && ps.Pending != "" {
-				ps.RestorePeers = restores[recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}]
-			}
+		for i := range own {
+			ps := own[i].Provider
+			ps.RestorePeers = restores[recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}]
 		}
 	}
+	steps = append(steps, ownRestores...)
+	steps = append(steps, keptRestores...)
 	removal, err := p.planRuleRemoval(ctx, r, inChange)
 	if err != nil {
 		return nil, err

@@ -1818,6 +1818,101 @@ describe("a fleet domain's traffic path", () => {
       }
     });
 
+    it.each([
+      {
+        phase: DnsMovePhase.FINISHING,
+        badge: "Finishing move to Hetzner",
+        heading: "Previous · Cloudflare, zone example.com",
+        action: "Finish move",
+      },
+      {
+        phase: DnsMovePhase.CANCELLING,
+        badge: "Cancelling move to Hetzner",
+        heading: "Cleaning up · Hetzner, zone example.com",
+        action: "Cancel move",
+      },
+      {
+        phase: DnsMovePhase.FINISHING,
+        badge: "Finishing move to Hetzner",
+        heading: "Previous · Cloudflare, zone example.com",
+        unreadable: true,
+      },
+    ])("shows $badge with its remaining records and actions", async ({ phase, badge, heading, action, unreadable }) => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        dnsMove: {
+          phase,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: action === "Finish move",
+          canCancel: action === "Cancel move",
+          detailCode: unreadable ? DnsMoveDetailCode.DELEGATION_NO_REPLY : DnsMoveDetailCode.UNSPECIFIED,
+        },
+      });
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        { domains: { getTrafficPath: () => ({ path }) } },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      expect(within(dns).getByText(badge)).toBeVisible();
+      expect(within(dns).getByText(heading)).toBeVisible();
+      for (const name of ["Cancel move", "Finish move"]) {
+        const button = within(dns).queryByRole("button", { name });
+        if (name === action) expect(button).toBeVisible();
+        else expect(button).not.toBeInTheDocument();
+      }
+      if (unreadable) {
+        expect(within(dns).getByText(/got no answer from public DNS resolvers on port 53/)).toBeVisible();
+        expect(within(dns).getByRole("button", { name: "Check again" })).toBeVisible();
+      }
+    });
+
+    it.each([
+      { role: Role.ADMIN, waiting: true, button: false },
+      { role: Role.ADMIN, waiting: false, button: true },
+      { role: Role.VIEWER, waiting: false, button: false },
+    ])("shows the DNSSEC deadline and gates the signing action for $role", async ({ role, waiting, button }) => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          dnssecActive: true,
+          canDisableDnssec: !waiting,
+          dnssecReadyAt: waiting ? timestampFromDate(new Date(Date.now() + 28 * 3600 * 1000)) : undefined,
+          detailCode: waiting ? DnsMoveDetailCode.DNSSEC_QUIET_WAIT : DnsMoveDetailCode.DNSSEC_CAN_DISABLE,
+        },
+      });
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
+          domains: { getTrafficPath: () => ({ path }) },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      if (waiting) expect(within(dns).getByText(/DNSSEC can be turned off in 1 d 4 h ·/)).toBeVisible();
+      else expect(within(dns).getByText(/The DS record has cleared/)).toBeVisible();
+      const disable = within(dns).queryByRole("button", { name: "Turn off DNSSEC" });
+      if (button) expect(disable).toBeVisible();
+      else expect(disable).not.toBeInTheDocument();
+    });
+
     it("offers Cancel and release new records when destination is unreadable, and Take over and replace on destination conflict (D4, D5, D18)", async () => {
       const user = userEvent.setup();
       // 1. D5: Unreadable destination offers Cancel and release new records.

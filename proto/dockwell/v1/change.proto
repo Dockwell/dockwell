@@ -3397,7 +3397,7 @@ message StepProgress {
   // 27017 busy with exit code 48). Numbered in block 700 to 709.
   repeated FirstStartRetry first_start_retries = 700;
   // Structured parameters for localizing a DNS move refusal. Detail carries its prose.
-  string dns_move_problem = 701;
+  string dns_move_problem = 710;
 }
 
 // FirstStartRetry records one automatic retry after a newly created container's

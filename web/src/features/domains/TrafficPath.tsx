@@ -650,6 +650,12 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
   const { t, i18n } = useLingui();
   const formatWait = useFormatWaitSpan();
   return (move, toLabel, now) => {
+    if (move.detailCode === DnsMoveDetailCode.DNSSEC_QUIET_WAIT && move.dnssecReadyAt) {
+      const until = timestampDate(move.dnssecReadyAt);
+      const span = formatWait(until, now);
+      const at = formatDateTime(until, i18n.locale);
+      return { status: "deploying", label: t`DNSSEC can be turned off in ${span} · ${at}` };
+    }
     switch (move.phase) {
       case DnsMovePhase.VERIFIED:
         if (!move.canFinish && move.finishReadyAt) {
@@ -661,14 +667,16 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
         return { status: "healthy", label: t`Ready to switch to ${toLabel}` };
       case DnsMovePhase.FINISHING:
         return { status: "deploying", label: t`Finishing move to ${toLabel}` };
+      case DnsMovePhase.CANCELLING:
+        return { status: "deploying", label: t`Cancelling move to ${toLabel}` };
       case DnsMovePhase.DELEGATED:
         return { status: "deploying", label: t`Moving to ${toLabel} · waiting for answers` };
       case DnsMovePhase.DUAL_PUBLISHED:
-        if (move.dnssecActive) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
-        }
         if (move.detailCode === DnsMoveDetailCode.DNSSEC_UNCHECKED) {
           return { status: "degraded", label: t`Moving to ${toLabel} · can't check DNSSEC` };
+        }
+        if (move.dnssecActive) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
         }
         if (isDelegationUnreadable(move.detailCode)) {
           return { status: "degraded", label: t`Moving to ${toLabel} · can't read delegation` };
@@ -714,12 +722,16 @@ function useCancelBlockedNote(): (
     }
     if (
       move.cancelBlockedCode === DnsMoveDetailCode.DELEGATION_AT_DESTINATION &&
-      (move.phase === DnsMovePhase.PLANNED || move.phase === DnsMovePhase.DUAL_PUBLISHED)
+      (move.phase === DnsMovePhase.PLANNED ||
+        move.phase === DnsMovePhase.DUAL_PUBLISHED ||
+        move.phase === DnsMovePhase.CANCELLING)
     ) {
       return t`Cancel is unavailable because public DNS for ${zone} already points at ${toLabel}.`;
     }
     if (
-      (move.phase === DnsMovePhase.PLANNED || move.phase === DnsMovePhase.DUAL_PUBLISHED) &&
+      (move.phase === DnsMovePhase.PLANNED ||
+        move.phase === DnsMovePhase.DUAL_PUBLISHED ||
+        move.phase === DnsMovePhase.CANCELLING) &&
       move.cancelBlockedCode !== DnsMoveDetailCode.UNSPECIFIED &&
       move.cancelBlockedCode !== move.detailCode
     ) {
@@ -764,7 +776,7 @@ function ProviderRecordList({
 }
 
 function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveActions | undefined }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const dnsMoveLook = useDnsMoveLook();
   const dnsMoveDetail = useDnsMoveDetail();
   const cancelBlockedNote = useCancelBlockedNote();
@@ -809,6 +821,10 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
     const look = dnsMoveLook(move, toLabel, now);
     const fromZone = entry?.zone || move.fromZone;
     const toZone = move.destinationEntry?.zone || move.toZone;
+    const finishAt =
+      move.phase === DnsMovePhase.FINISHING && move.finishReadyAt
+        ? formatDateTime(timestampDate(move.finishReadyAt), i18n.locale)
+        : undefined;
     const detailText = dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
     const cancelReason = cancelBlockedNote(move, fromLabel, toLabel, toZone || fromZone || path.domain, now);
     // D7, D8, D9: Prompt the registrar switch only once every destination
@@ -832,13 +848,18 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           Current · {fromLabel}, zone {fromZone}
         </Trans>
       );
-    const newHeading = move.destinationEntry?.proxied ? (
-      <Trans>New · {toLabel}, proxied</Trans>
-    ) : (
-      <Trans>
-        New · {toLabel}, zone {toZone}
-      </Trans>
-    );
+    const newHeading =
+      move.phase === DnsMovePhase.CANCELLING ? (
+        <Trans>
+          Cleaning up · {toLabel}, zone {toZone}
+        </Trans>
+      ) : move.destinationEntry?.proxied ? (
+        <Trans>New · {toLabel}, proxied</Trans>
+      ) : (
+        <Trans>
+          New · {toLabel}, zone {toZone}
+        </Trans>
+      );
     return (
       <div className="traffic-dns-move">
         <div className="traffic-dns-move-status">
@@ -865,6 +886,11 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               />
             </div>
           </div>
+        ) : null}
+        {finishAt ? (
+          <p className="traffic-meta">
+            <Trans>Finish is available after {finishAt}.</Trans>
+          </p>
         ) : null}
         {detailText ? <p className="traffic-meta">{detailText}</p> : null}
         {cancelReason ? <p className="traffic-meta">{cancelReason}</p> : null}

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/fault"
@@ -16,6 +18,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/store"
 )
 
 // DNSMoveProblem is a plan or apply refusal the panel can word in its locale.
@@ -67,8 +70,10 @@ type PublishRoute struct {
 	Project string
 	// RemovesEntry says this change returns the domain to direct DNS first.
 	RemovesEntry bool
-	Before       *resourcev1.Route
-	After        *resourcev1.Route
+	// ResumingDNSMove means this change already committed a reviewed cleanup.
+	ResumingDNSMove bool
+	Before          *resourcev1.Route
+	After           *resourcev1.Route
 }
 
 // dnsProviderKind is the kind whose changes can take steps at Cloudflare of their
@@ -97,8 +102,8 @@ type Publisher interface {
 }
 
 // PublishCommitter is an optional interface a Publisher may implement to update
-// operational state (such as live DNS provider move phases, ADR 0138) right
-// after a change commits its route revisions.
+// operational state (such as live DNS provider move phases, ADR 0138) once a
+// route change finishes its steps.
 type PublishCommitter interface {
 	Committed(ctx context.Context, changeID string, routes []PublishRoute)
 }
@@ -202,7 +207,53 @@ func publishRouteOf(it *item, server string) PublishRoute {
 	if len(servers) == 0 {
 		servers = slices.Clone(it.placed)
 	}
-	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Servers: servers, Environment: it.ref.Scope, Before: before, After: after}
+	return PublishRoute{Ref: it.ref, ID: it.id, Server: server, Servers: servers, Environment: it.ref.Scope, Before: before, After: after, ResumingDNSMove: it.resumeDNSMove}
+}
+
+// resumeDNSMove reads the one-time flags from the reviewed edit, where they
+// are kept even though the committed route revision strips them.
+func (e *Engine) resumeDNSMove(ctx context.Context, tx *store.Tx, it *item, ci *store.ChangeItem, asked []byte) error {
+	route, ok := it.current.(*resourcev1.Route)
+	if !ok || route.GetFleet() == nil || route.GetPublish() == nil || route.GetPublish().GetMove() != nil ||
+		ci.Spec == nil || ci.ResourceID != it.id || ci.BaseRevision == 0 || it.base > ci.BaseRevision+1 {
+		return nil
+	}
+	spec, err := e.kinds.Decode(it.ref.Kind, asked)
+	if err != nil {
+		return err
+	}
+	reviewed := spec.(*resourcev1.Route)
+	pub := reviewed.GetPublish()
+	if pub == nil || pub.GetMove() != nil {
+		return nil
+	}
+	plain := proto.CloneOf(reviewed)
+	plain.Publish.ReleasePrevious, plain.Publish.ReleaseMove = false, false
+	plain.Publish.FinishDnsMove, plain.Publish.CancelDnsMove = false, false
+	if !proto.Equal(route, plain) {
+		return nil
+	}
+	if !pub.GetFinishDnsMove() && !pub.GetCancelDnsMove() {
+		prev, err := tx.GetRevision(ctx, it.id, ci.BaseRevision)
+		if err != nil {
+			return err
+		}
+		old, err := e.decode(ctx, tx, store.InRevision(it.id, prev.Kind, prev.Revision), prev.Spec)
+		if err != nil {
+			return err
+		}
+		before, _ := old.(*resourcev1.Route)
+		if before.GetPublish().GetMove() == nil {
+			return nil
+		}
+		pub.FinishDnsMove = pub.GetProvider() == before.GetPublish().GetMove().GetProvider()
+		pub.CancelDnsMove = pub.GetProvider() == before.GetPublish().GetProvider()
+		if !pub.FinishDnsMove && !pub.CancelDnsMove {
+			return nil
+		}
+	}
+	it.spec, it.resumeDNSMove = reviewed, true
+	return nil
 }
 
 // providerWords says what a provider step does, as a step's message.

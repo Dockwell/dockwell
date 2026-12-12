@@ -58,11 +58,15 @@ export function useDnsMoveDetail(): (
       case DnsMoveDetailCode.DELEGATION_OTHER:
         return t`Public DNS for ${zone} points to nameservers outside ${fromLabel} and ${toLabel}.`;
       case DnsMoveDetailCode.DNSSEC_CAN_DISABLE:
-        return t`The DS record has cleared. Turn off DNSSEC at ${fromLabel} before changing nameservers.`;
+        return t`The DS record has cleared. DNSSEC can be turned off before the nameserver switch.`;
       case DnsMoveDetailCode.DNSSEC_ACTIVE: {
         const signedZone = fromZone || zone;
         return t`Remove the DS record for ${signedZone} at your registrar before turning off DNSSEC at ${fromLabel} and changing nameservers.`;
       }
+      case DnsMoveDetailCode.DNSSEC_DELEGATION_AT_DESTINATION:
+        return t`Public DNS for ${zone} points to ${toLabel}. DNSSEC at ${fromLabel} can only be turned off while public DNS points to ${fromLabel}.`;
+      case DnsMoveDetailCode.DELEGATION_AT_SOURCE:
+        return t`Public DNS for ${zone} points to ${fromLabel}. Finish becomes available after delegation returns to ${toLabel} and caches expire.`;
       case DnsMoveDetailCode.DNSSEC_UNCHECKED:
         return t`Dockwell couldn't check DS records for ${zone}. Leave the nameservers as they are and check again.`;
       case DnsMoveDetailCode.AUTH_UNREACHABLE:
@@ -81,8 +85,11 @@ export function useDnsMoveDetail(): (
           : t`${toLabel} is missing a proxied record for ${domain}.`;
       case DnsMoveDetailCode.FINISHING:
         return t`Old DNS records remain for ${domain}. Choose Finish move in Traffic path before editing the domain.`;
+      case DnsMoveDetailCode.CANCELLING:
+        return t`New DNS records remain for ${domain}. Choose Cancel move in Traffic path before editing the domain.`;
       case DnsMoveDetailCode.MOVE_CHANGED:
         return t`The DNS move for ${domain} changed. Open Traffic path to see its current state.`;
+      case DnsMoveDetailCode.DNSSEC_QUIET_WAIT:
       case DnsMoveDetailCode.QUIET_WAIT:
       case DnsMoveDetailCode.CANCEL_QUIET_WAIT:
       case DnsMoveDetailCode.DELEGATION_AT_DESTINATION:
@@ -124,6 +131,9 @@ export function useDnsMoveRefusal() {
     const { code, domain, zone = domain, from = "", to = "" } = problem;
     if (problem.readyAt) {
       const at = formatDateTime(new Date(problem.readyAt), i18n.locale);
+      if (code === DnsMoveDetailCode.DNSSEC_QUIET_WAIT) {
+        return t`DNSSEC can be turned off after ${at}, once cached DS records expire.`;
+      }
       return problem.cancel
         ? t`Cancel is available after ${at}, once cached ${to} delegations expire.`
         : t`Finish is available after ${at}, once cached ${from} delegations expire.`;

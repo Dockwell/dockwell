@@ -128,6 +128,16 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL:
 		mv := curPub.GetMove()
+		retrying := mv == nil
+		if retrying {
+			view, err := h.Cloudflare.MoveStatus(ctx, domain, false, false)
+			if err != nil {
+				return nil, err
+			}
+			if view != nil && view.Move.Phase == store.DNSMoveCancelling {
+				mv = &resourcev1.RouteDnsMove{Provider: view.Move.ToProvider}
+			}
+		}
 		if mv == nil {
 			return nil, h.Changes.Error(ctx, &revision.DNSMoveRefusal{
 				Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED, Domain: domain, Cancel: true},
@@ -135,6 +145,7 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			})
 		}
 		fromLabel, toLabel := h.moveProviderLabels(ctx, curPub.GetProvider(), mv.GetProvider())
+		next.Publish.CancelDnsMove = retrying
 		next.Publish.Move = nil
 		next.Publish.ReleasePrevious = false
 		next.Publish.ReleaseMove = m.GetReleaseWithoutDelete()
@@ -268,6 +279,8 @@ func dnsMovePhaseProto(phase string) dockwellv1.DnsMovePhase {
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DELEGATED
 	case store.DNSMoveVerified:
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_VERIFIED
+	case store.DNSMoveCancelling:
+		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_CANCELLING
 	case store.DNSMoveFinishing:
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_FINISHING
 	case store.DNSMoveFinished:
@@ -325,6 +338,9 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 	}
 	if v.CancelReadyAt != nil {
 		out.CancelReadyAt = timestamppb.New(*v.CancelReadyAt)
+	}
+	if v.DNSSECReadyAt != nil {
+		out.DnssecReadyAt = timestamppb.New(*v.DNSSECReadyAt)
 	}
 	return out
 }

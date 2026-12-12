@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Tracks live fleet domain moves between DNS providers across persisted phases
--- (planned, dual_published, delegated, verified, finished, cancelled).
+-- (planned, dual_published, delegated, verified, finishing, cancelling, finished, cancelled).
 -- See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
 CREATE TABLE dns_provider_moves (
   domain TEXT PRIMARY KEY,
@@ -38,8 +38,17 @@ CREATE TABLE dns_provider_moves (
   delegated_at INTEGER,
   last_source_seen_at INTEGER,
   delegation_observed_at INTEGER,
+  delegation_confirmed_at INTEGER,
+  blind_ended_at INTEGER,
+  ds_confirmed_at INTEGER,
+  ds_cleared_at INTEGER,
+  ds_ttl_seconds INTEGER NOT NULL DEFAULT 0,
+  ds_quiet_seconds INTEGER NOT NULL DEFAULT 0,
   source_returned_at INTEGER,
   checked_at INTEGER,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX dns_provider_moves_phase ON dns_provider_moves (phase);
+
+ALTER TABLE cloudflare_records ADD COLUMN move_imported_at INTEGER;
+ALTER TABLE cloudflare_records ADD COLUMN move_import_ttl INTEGER NOT NULL DEFAULT 0;
