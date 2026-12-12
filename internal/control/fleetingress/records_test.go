@@ -977,7 +977,9 @@ func TestDualProviderRecordKeeperBackoffIsolatedPerProvider(t *testing.T) {
 // blockedWithdrawal holds Cloudflare's call open until the test lets it finish.
 type blockedWithdrawal struct {
 	*fakeRecorder
-	blocked, release, peerDone chan struct{}
+	blocked, release chan struct{}
+	peerDone         chan string
+	first            sync.Once
 }
 
 func (f *blockedWithdrawal) Withdraw(ctx context.Context, id string) error {
@@ -985,10 +987,10 @@ func (f *blockedWithdrawal) Withdraw(ctx context.Context, id string) error {
 		if err := f.fakeRecorder.Withdraw(ctx, id); err != nil {
 			return err
 		}
-		close(f.peerDone)
+		f.peerDone <- id
 		return nil
 	}
-	close(f.blocked)
+	f.first.Do(func() { close(f.blocked) })
 	select {
 	case <-f.release:
 		return errors.New("the DNS provider did not answer")
@@ -1000,8 +1002,10 @@ func (f *blockedWithdrawal) Withdraw(ctx context.Context, id string) error {
 func TestDualProviderRecordKeeperWithdrawsWhilePeerIsBlocked(t *testing.T) {
 	t.Parallel()
 	s := newRecordStand(t, store.SQLite)
+	s.routes = append(s.routes, Route{ID: "rte_2", Domain: "other.example.com", Ingress: []string{"srv_1", "srv_2"}})
+	s.put(t, "rte_2", "other.example.com", "A", map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"}, store.CloudflarePublished)
 	if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
-		rows, err := tx.CloudflareRecordsOf(t.Context(), "rte_1")
+		rows, err := tx.CloudflareRecordsAll(t.Context())
 		if err != nil {
 			return err
 		}
@@ -1017,7 +1021,7 @@ func TestDualProviderRecordKeeperWithdrawsWhilePeerIsBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.look(t, goodLooks)
-	f := &blockedWithdrawal{fakeRecorder: s.rec, blocked: make(chan struct{}), release: make(chan struct{}), peerDone: make(chan struct{})}
+	f := &blockedWithdrawal{fakeRecorder: s.rec, blocked: make(chan struct{}), release: make(chan struct{}), peerDone: make(chan string, 2)}
 	s.records.Recorder = f
 	s.set("srv_2", false)
 	s.look(t, badLooks-1)
@@ -1036,9 +1040,14 @@ func TestDualProviderRecordKeeperWithdrawsWhilePeerIsBlocked(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("Cloudflare did not attempt the withdrawal")
 	}
-	select {
-	case <-f.peerDone:
-	case <-ctx.Done():
-		t.Fatal("Hetzner's withdrawal waited on Cloudflare's blocked call")
+	for _, want := range []string{"hz:rte_1-192.0.2.2", "hz:rte_2-192.0.2.2"} {
+		select {
+		case got := <-f.peerDone:
+			if got != want {
+				t.Fatalf("withdrew %s, want %s", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s waited on Cloudflare's blocked call", want)
+		}
 	}
 }
