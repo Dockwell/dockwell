@@ -88,6 +88,10 @@
   padding: var(--space-5) var(--space-4) var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--line);
 }
+.dw-sheet-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .dw-sheet-title {
   margin: 0;
   font-size: 16px;

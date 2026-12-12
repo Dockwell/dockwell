@@ -602,6 +602,17 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-danger-row > .dw-btn {
+  max-width: 100%;
+}
+
+.app-danger-row .dw-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .app-danger-title {

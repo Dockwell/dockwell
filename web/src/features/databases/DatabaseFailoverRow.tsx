@@ -335,6 +335,8 @@ export function DatabaseFailoverRow({
           {failover.blockingServerId ? (
             <RouterButtonLink
               to="/servers/$serverId"
+              className="database-named-action"
+              title={blockingName}
               params={{ serverId: failover.blockingServerId }}
               size="sm"
               variant="secondary"
@@ -391,6 +393,8 @@ export function DatabaseFailoverRow({
         <div className="database-replica-actions">
           <RouterButtonLink
             to="/servers/$serverId"
+            className="database-named-action"
+            title={primaryName}
             params={{ serverId: failover.primaryServerId }}
             size="sm"
             variant="secondary"
@@ -421,6 +425,8 @@ export function DatabaseFailoverRow({
         <div className="database-replica-actions">
           <RouterButtonLink
             to="/servers/$serverId"
+            className="database-named-action"
+            title={blockingName || standbyName}
             params={{ serverId: failover.blockingServerId || failover.standbyServerId }}
             size="sm"
             variant="secondary"

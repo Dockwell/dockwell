@@ -198,6 +198,8 @@ export function DatabaseFailoverBanner({
                 <Button
                   size="sm"
                   variant={changeIncomplete ? "secondary" : "primary"}
+                  className="database-named-action"
+                  title={rebuildName}
                   onClick={() => setRebuildOpen(true)}
                 >
                   {t`Rebuild ${rebuildName} as replica`}
@@ -205,6 +207,8 @@ export function DatabaseFailoverBanner({
               ) : rebuildId ? (
                 <RouterButtonLink
                   to="/servers/$serverId"
+                  className="database-named-action"
+                  title={rebuildName}
                   params={{ serverId: rebuildId }}
                   size="sm"
                   variant="secondary"
@@ -281,6 +285,8 @@ export function DatabaseFailoverBanner({
             {targetId ? (
               <RouterButtonLink
                 to="/servers/$serverId"
+                className="database-named-action"
+                title={targetName}
                 params={{ serverId: targetId }}
                 size="sm"
                 variant={canConfigure.allowed ? "secondary" : "primary"}
@@ -311,7 +317,14 @@ export function DatabaseFailoverBanner({
         title={t`${name} cannot confirm its database stopped`}
         actions={
           serverId ? (
-            <RouterButtonLink to="/servers/$serverId" params={{ serverId }} size="sm" variant="primary">
+            <RouterButtonLink
+              to="/servers/$serverId"
+              className="database-named-action"
+              title={name}
+              params={{ serverId }}
+              size="sm"
+              variant="primary"
+            >
               {t`Open ${name}`}
             </RouterButtonLink>
           ) : undefined
@@ -345,6 +358,8 @@ export function DatabaseFailoverBanner({
             {targetId ? (
               <RouterButtonLink
                 to="/servers/$serverId"
+                className="database-named-action"
+                title={targetName}
                 params={{ serverId: targetId }}
                 size="sm"
                 variant={changeId ? "secondary" : "primary"}
@@ -400,6 +415,8 @@ export function DatabaseFailoverBanner({
               {blockingId ? (
                 <RouterButtonLink
                   to="/servers/$serverId"
+                  className="database-named-action"
+                  title={blockingName}
                   params={{ serverId: blockingId }}
                   size="sm"
                   variant={onPromoteStandby ? "secondary" : "primary"}
@@ -442,6 +459,8 @@ export function DatabaseFailoverBanner({
               {blockingId ? (
                 <RouterButtonLink
                   to="/servers/$serverId"
+                  className="database-named-action"
+                  title={blockingName}
                   params={{ serverId: blockingId }}
                   size="sm"
                   variant={onPromoteStandby ? "secondary" : "primary"}
@@ -489,6 +508,8 @@ export function DatabaseFailoverBanner({
             {failover.primaryServerId ? (
               <RouterButtonLink
                 to="/servers/$serverId"
+                className="database-named-action"
+                title={primaryName}
                 params={{ serverId: failover.primaryServerId }}
                 size="sm"
                 variant="ghost"
