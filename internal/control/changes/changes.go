@@ -709,10 +709,6 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	if promotes && r.Plan.HasStalePostgresPromotion() && !strings.EqualFold(strings.TrimSpace(req.Msg.GetAcknowledgeStalePostgres()), r.Fingerprint[:min(8, len(r.Fingerprint))]) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("type the plan's confirmation code to accept the risk of promoting a stale PostgreSQL standby"), "needs_confirmation")
 	}
-	if r.State == store.ChangePlanned && r.Plan.HasUnverifiedCertificateRelease() &&
-		!strings.EqualFold(strings.TrimSpace(req.Msg.GetAcknowledgeUnverifiedCertificate()), r.Fingerprint[:min(8, len(r.Fingerprint))]) {
-		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("type the plan's confirmation code to accept the risk that HTTPS renewal may fail"), "needs_confirmation")
-	}
 	pushPermission := r.State == store.ChangePlanned && r.Plan.ChangesRegistryPushPermission()
 	if pushPermission && (p.Token != nil || p.Session.ID == "") {
 		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in to change a registry login's push permission"), authapi.ReasonNeedsSession)

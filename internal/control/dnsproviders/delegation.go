@@ -75,6 +75,13 @@ const (
 // dnsTypeDS is the IANA DNS RR type code for DS (Delegation Signer, RFC 4034).
 const dnsTypeDS = dnsmessage.Type(43)
 
+// dnsTypeDNSKEY is the IANA DNS RR type code for DNSKEY (RFC 4034).
+const dnsTypeDNSKEY = dnsmessage.Type(48)
+
+// ErrDNSKEYUnknown says a zone's signing keys could not be read at every one of
+// its authoritative nameservers, so Dockwell treats the zone as signed.
+var ErrDNSKEYUnknown = errors.New("can't read the zone's DNSKEY records at every authoritative nameserver")
+
 // DelegationResult is the outcome of reading public NS delegation, parent
 // referral delegation/TTL, and DS presence for one zone.
 type DelegationResult struct {
@@ -115,6 +122,11 @@ type DelegationReader interface {
 	Delegation(ctx context.Context, zone string) (DelegationResult, error)
 	AuthoritativeLookup(ctx context.Context, nameserver, name, rrType string) (AuthoritativeAnswer, error)
 	ZoneNSAndSOATTL(ctx context.Context, nameservers []string, zone string) (uint32, error)
+	// ZoneDNSKEY asks each of nameservers directly (RD=0) for zone's apex DNSKEY
+	// records. It reports present when any serves one and absent only when every
+	// nameserver answers authoritatively without one. Anything else is an error,
+	// which callers treat as signed (ADR 0138).
+	ZoneDNSKEY(ctx context.Context, nameservers []string, zone string) (bool, error)
 }
 
 // ProviderZoneCandidate pairs a connected DNS provider with its zone's assigned
@@ -444,6 +456,56 @@ func (r *PublicDelegationReader) ZoneNSAndSOATTL(ctx context.Context, nameserver
 		lastErr = fmt.Errorf("could not read both authoritative NS and SOA TTLs for %s", z)
 	}
 	return 0, lastErr
+}
+
+// ZoneDNSKEY asks every one of nameservers directly (RD=0) for zone's apex
+// DNSKEY records, in parallel within the overall timeout (ADR 0138).
+func (r *PublicDelegationReader) ZoneDNSKEY(ctx context.Context, nameservers []string, zone string) (bool, error) {
+	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
+	nsList := NormalizeNameservers(nameservers)
+	if z == "" || len(nsList) == 0 {
+		return false, ErrDNSKEYUnknown
+	}
+	overallCtx, cancel := context.WithTimeout(ctx, r.overallTimeout())
+	defer cancel()
+	type answer struct{ present, known bool }
+	answers := make([]answer, len(nsList))
+	var wg sync.WaitGroup
+	for i, ns := range nsList {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			endpoints, err := r.resolveNameserver(overallCtx, ns)
+			if err != nil {
+				return
+			}
+			for _, ep := range endpoints {
+				qctx, qcancel := context.WithTimeout(overallCtx, r.queryTimeout())
+				msg, err := exchangeDNS(qctx, ep, z, dnsTypeDNSKEY, false)
+				qcancel()
+				if err != nil || !msg.Authoritative || msg.RCode != dnsmessage.RCodeSuccess {
+					continue
+				}
+				present := slices.ContainsFunc(msg.Answers, func(rr dnsmessage.Resource) bool {
+					return rr.Header.Type == dnsTypeDNSKEY && strings.EqualFold(rr.Header.Name.String(), z+".")
+				})
+				answers[i] = answer{present: present, known: true}
+				return
+			}
+		}()
+	}
+	wg.Wait()
+	known := true
+	for _, a := range answers {
+		if a.present {
+			return true, nil
+		}
+		known = known && a.known
+	}
+	if !known {
+		return false, ErrDNSKEYUnknown
+	}
+	return false, nil
 }
 
 type parentReferral struct {
@@ -878,6 +940,11 @@ func (o OffDelegationReader) ZoneNSAndSOATTL(_ context.Context, _ []string, _ st
 	return 0, errors.New(reason)
 }
 
+// ZoneDNSKEY returns an error without touching the network.
+func (o OffDelegationReader) ZoneDNSKEY(_ context.Context, _ []string, _ string) (bool, error) {
+	return false, ErrDNSKEYUnknown
+}
+
 // HTTPDelegationReader reads delegation and authoritative answers from a local
 // test HTTP stand-in named by DOCKWELL_TEST_DELEGATION (ADR 0138).
 type HTTPDelegationReader struct {
@@ -958,6 +1025,35 @@ func (h *HTTPDelegationReader) ZoneNSAndSOATTL(ctx context.Context, _ []string, 
 	return got.TTL, nil
 }
 
+// ZoneDNSKEY queries GET <Base>/dnskey?zone=<zone>.
+func (h *HTTPDelegationReader) ZoneDNSKEY(ctx context.Context, _ []string, zone string) (bool, error) {
+	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
+	u := strings.TrimRight(h.Base, "/") + "/dnskey?zone=" + url.QueryEscape(z)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return false, err
+	}
+	resp, err := h.doer().Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return false, fmt.Errorf("dnskey stand-in returned %d", resp.StatusCode)
+	}
+	var got struct {
+		Present bool `json:"present"`
+		Known   bool `json:"known"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&got); err != nil {
+		return false, err
+	}
+	if !got.Known {
+		return false, ErrDNSKEYUnknown
+	}
+	return got.Present, nil
+}
+
 // AuthoritativeLookup queries GET <Base>/authoritative?ns=<ns>&name=<name>&type=<type>.
 func (h *HTTPDelegationReader) AuthoritativeLookup(ctx context.Context, nameserver, name, rrType string) (AuthoritativeAnswer, error) {
 	ns := strings.TrimRight(strings.ToLower(strings.TrimSpace(nameserver)), ".")
@@ -992,6 +1088,7 @@ type FakeDelegationReader struct {
 	delegations map[string]DelegationResult
 	auth        map[string]AuthoritativeAnswer
 	zoneTTLs    map[string]uint32
+	dnskeys     map[string]DNSKEYState
 	// AuthFunc, when set, answers AuthoritativeLookup dynamically when no
 	// explicit entry was seeded via SetAuthoritative.
 	AuthFunc func(nameserver, name, rrType string) (AuthoritativeAnswer, error)
@@ -1031,6 +1128,40 @@ func (f *FakeDelegationReader) SetDelegation(zone string, res DelegationResult) 
 		f.delegations = map[string]DelegationResult{}
 	}
 	f.delegations[z] = res
+}
+
+// DNSKEYState is what FakeDelegationReader reports for a zone's DNSKEY records.
+type DNSKEYState string
+
+// The DNSKEY states a test can set. Absent is the default: an unsigned zone.
+const (
+	DNSKEYAbsent  DNSKEYState = ""
+	DNSKEYPresent DNSKEYState = "present"
+	DNSKEYUnknown DNSKEYState = "unknown"
+)
+
+// SetDNSKEY configures what ZoneDNSKEY reports for zone.
+func (f *FakeDelegationReader) SetDNSKEY(zone string, state DNSKEYState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dnskeys == nil {
+		f.dnskeys = map[string]DNSKEYState{}
+	}
+	f.dnskeys[strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")] = state
+}
+
+// ZoneDNSKEY returns the seeded DNSKEY state for zone, absent by default.
+func (f *FakeDelegationReader) ZoneDNSKEY(_ context.Context, _ []string, zone string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch f.dnskeys[strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")] {
+	case DNSKEYPresent:
+		return true, nil
+	case DNSKEYUnknown:
+		return false, ErrDNSKEYUnknown
+	case DNSKEYAbsent:
+	}
+	return false, nil
 }
 
 // SetZoneTTL configures the apex NS/SOA TTL (seconds) returned for zone by

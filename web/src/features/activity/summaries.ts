@@ -161,6 +161,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, domain = ""], i18n) => i18n._(msg`Release DNS management for ${domain}`),
   ],
   [
+    /^Renew HTTPS for (\S+) through (.+?)$/,
+    "dt",
+    ([, domain = "", provider = ""], i18n) => i18n._(msg`Renew HTTPS for ${domain} through ${provider}`),
+  ],
+  [
     /^Turn off DNSSEC before moving (\S+) DNS$/,
     "d",
     ([, domain = ""], i18n) => i18n._(msg`Turn off DNSSEC before moving ${domain} DNS`),

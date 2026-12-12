@@ -23,6 +23,9 @@ import (
 type releaseProof struct {
 	provider, zoneID string
 	verified         bool
+	// confirmedAt is when public DNS last pointed at provider, for a proof
+	// Dockwell can't verify now.
+	confirmedAt *time.Time
 }
 
 // ReleaseCertificateProvider selects the DNS-01 pin to review with the release.
@@ -69,7 +72,18 @@ func (p *Publisher) proofForRelease(ctx context.Context, project, domain string,
 		}
 		return ""
 	}
+	// Without a reading now, renewal stays where public DNS was last confirmed:
+	// the destination once delegation moved there, the current provider when
+	// no reading ever confirmed either side (Q3).
 	fallback := releaseProof{provider: current, zoneID: pinned(current)}
+	if at := move.DelegationConfirmedAt; at != nil {
+		switch move.ConfirmedState {
+		case delegationStateDestination:
+			fallback = releaseProof{provider: move.ToProvider, zoneID: move.ToZoneID, confirmedAt: at}
+		case delegationStateSource:
+			fallback = releaseProof{provider: move.FromProvider, zoneID: move.FromZoneID, confirmedAt: at}
+		}
+	}
 	checks := map[string]dnsproviders.DelegationResult{}
 	var matching []releaseProof
 	for _, provider := range []string{current, other} {
@@ -78,7 +92,7 @@ func (p *Publisher) proofForRelease(ctx context.Context, project, domain string,
 		}
 		saved, err := p.Providers.Named(ctx, provider)
 		if err != nil || !dnsprovider.Serves(saved.Spec, project) || certificate.ZoneOf(saved.Spec.GetZones(), domain) == "" {
-			if provider == current {
+			if provider == fallback.provider {
 				fallback = releaseProof{}
 			}
 			continue
@@ -91,7 +105,7 @@ func (p *Publisher) proofForRelease(ctx context.Context, project, domain string,
 		}
 		zoneID, verified := p.verifyCertificateTarget(checkCtx, t, pinned(provider), checks)
 		cancel()
-		if provider == current && fallback.zoneID == "" {
+		if provider == fallback.provider && fallback.zoneID == "" {
 			fallback.zoneID = zoneID
 		}
 		if verified {
@@ -222,6 +236,9 @@ func (p *Publisher) releaseStep(ctx context.Context, r revision.PublishRoute, mo
 		return ps, nil
 	}
 	ps.CertificateUnverified = true
+	if proof.confirmedAt != nil {
+		ps.DelegationConfirmedAt = proof.confirmedAt.UTC().Format(time.RFC3339)
+	}
 	if p.FleetCertificateExpiry != nil {
 		expires, err := p.FleetCertificateExpiry(ctx, move.Domain)
 		if err != nil {
@@ -231,17 +248,31 @@ func (p *Publisher) releaseStep(ctx context.Context, r revision.PublishRoute, mo
 			ps.To = expires.UTC().Format(time.RFC3339)
 		}
 	}
-	if ps.To == "" {
-		ps.Routing += ". Dockwell could not verify renewal and has no current fleet HTTPS certificate on record"
+	if ps.DelegationConfirmedAt != "" {
+		ps.Routing += ". Dockwell can't read public DNS now. It last pointed at " + ps.Provider + " at " + ps.DelegationConfirmedAt + ", so the fleet HTTPS certificate renews there"
 	} else {
-		ps.Routing += ". HTTPS stops at " + ps.To + " unless the fleet certificate can renew"
+		ps.Routing += ". Dockwell could not verify renewal through " + ps.Provider
 	}
-	ps.Routing += ". Check the DNS connection in Integrations and restore " + ps.Provider + "'s nameservers at your registrar for renewal"
+	if ps.To == "" {
+		ps.Routing += ". There's no current fleet HTTPS certificate on record"
+	} else {
+		ps.Routing += ". HTTPS stops at " + ps.To + " if it can't renew"
+	}
+	if ps.DelegationConfirmedAt != "" {
+		ps.Routing += ". If public DNS moved, renew through its provider from Traffic path"
+	} else {
+		ps.Routing += ". Check the DNS connection in Integrations and restore " + ps.Provider + "'s nameservers at your registrar for renewal"
+	}
 	return ps, nil
 }
 
 func (p *Publisher) removedMoveRoute(ctx context.Context, changeID string, r revision.PublishRoute) {
 	_ = p.DB.Update(ctx, func(tx *store.Tx) error {
+		// What the route handed to the operator goes with it: nothing points
+		// at the operator's records any more.
+		if err := tx.DeleteReleasedDNSRecordsOf(ctx, r.ID); err != nil {
+			return err
+		}
 		move, err := tx.DNSProviderMoveOf(ctx, r.Before.GetDomain())
 		if errors.Is(err, store.ErrNotFound) || err == nil && (move.RouteID != r.ID || !store.IsActiveDNSMovePhase(move.Phase)) {
 			return nil
@@ -255,8 +286,12 @@ func (p *Publisher) removedMoveRoute(ctx context.Context, changeID string, r rev
 	p.wakeMoves(false)
 }
 
+// rememberReleasedAddress remembers an address left published for the
+// operator. One the keeper had withdrawn isn't at the provider, so a later plan
+// doesn't say it may stay published.
 func rememberReleasedAddress(ctx context.Context, tx *store.Tx, row store.CloudflareRecord) error {
-	if row.Type != "A" && row.Type != "AAAA" || row.State == store.CloudflareGone || strings.HasPrefix(row.ID, "held:") {
+	if row.Type != "A" && row.Type != "AAAA" || row.State == store.CloudflareGone || row.State == store.CloudflareWithdrawn ||
+		row.State == store.CloudflareWithdrawing || strings.HasPrefix(row.ID, "held:") {
 		return nil
 	}
 	return tx.PutReleasedDNSRecord(ctx, row.RouteID, store.ReleasedDNSRecord{
@@ -293,11 +328,18 @@ func addressDepartureSteps(r revision.PublishRoute, records []store.ReleasedDNSR
 
 func (p *Publisher) checkManualCertificatePin(ctx context.Context, r revision.PublishRoute, serving map[string]*resourcev1.DnsProvider) error {
 	before, after := r.Before.GetPublish(), r.After.GetPublish()
-	if r.After.GetFleet() == nil || r.After.GetTls() != "" || certificate.RoutePublisher(r.After) != "" ||
+	if r.After.GetFleet() == nil || certificate.RoutePublisher(r.After) != "" ||
 		before.GetCertificateDnsProvider() == after.GetCertificateDnsProvider() && before.GetCertificateDnsZoneId() == after.GetCertificateDnsZoneId() && r.Before.GetDomain() == r.After.GetDomain() {
 		return nil
 	}
 	provider, zoneID := after.GetCertificateDnsProvider(), after.GetCertificateDnsZoneId()
+	// A pin nothing verified could go live as HTTPS is turned on later.
+	if r.After.GetTls() != "" {
+		if provider != "" {
+			return fmt.Errorf("%s has HTTPS off, so no DNS provider renews a certificate for it. Leave its certificate provider empty", r.After.GetDomain())
+		}
+		return nil
+	}
 	if provider == "" && before.GetCertificateDnsProvider() == "" {
 		return nil
 	}
@@ -328,7 +370,7 @@ func (p *Publisher) checkCertificateConnectionRemoval(ctx context.Context, provi
 			if edited, ok := inChange[id]; ok {
 				r = edited
 			}
-			if r.GetPublish().GetCertificateDnsProvider() == provider {
+			if r.GetPublish().GetCertificateDnsProvider() == provider && certificate.RoutePublisher(r) == "" && r.GetTls() == "" {
 				dependents = append(dependents, r.GetDomain())
 			}
 		}
@@ -336,6 +378,6 @@ func (p *Publisher) checkCertificateConnectionRemoval(ctx context.Context, provi
 			return nil
 		}
 		slices.Sort(dependents)
-		return fmt.Errorf("%s renews the fleet HTTPS certificate for %s. Move certificate proof to the provider that serves its public DNS before removing this connection", provider, dependents[0])
+		return fmt.Errorf("%s renews the fleet HTTPS certificate for %s. Open Traffic path and choose Renew through the provider its public DNS points at, then remove this connection", provider, dependents[0])
 	})
 }

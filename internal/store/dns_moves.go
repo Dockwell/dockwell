@@ -93,22 +93,25 @@ type DNSProviderMove struct {
 	LastSourceSeenAt      *time.Time
 	DelegationObservedAt  *time.Time
 	DelegationConfirmedAt *time.Time
-	BlindEndedAt          *time.Time
-	DSConfirmedAt         *time.Time
-	DSClearedAt           *time.Time
-	DSTTLSeconds          int64
-	DSQuietSeconds        int64
-	DSNeedsWait           bool
-	FromWay               int32
-	FromTakeovers         []string
-	ToTakeovers           []string
-	RestorePeers          string
-	SourceReturnedAt      *time.Time
-	CheckedAt             *time.Time
-	UpdatedAt             time.Time
+	// ConfirmedState is the delegation state, source or destination, of the
+	// reading at DelegationConfirmedAt.
+	ConfirmedState   string
+	BlindEndedAt     *time.Time
+	DSConfirmedAt    *time.Time
+	DSClearedAt      *time.Time
+	DSTTLSeconds     int64
+	DSQuietSeconds   int64
+	DSNeedsWait      bool
+	FromWay          int32
+	FromTakeovers    []string
+	ToTakeovers      []string
+	RestorePeers     string
+	SourceReturnedAt *time.Time
+	CheckedAt        *time.Time
+	UpdatedAt        time.Time
 }
 
-const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, last_source_seen_at, delegation_observed_at, delegation_confirmed_at, blind_ended_at, ds_confirmed_at, ds_cleared_at, ds_ttl_seconds, ds_quiet_seconds, ds_needs_wait, from_way, from_takeovers, to_takeovers, restore_peers, source_returned_at, checked_at, updated_at`
+const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, last_source_seen_at, delegation_observed_at, delegation_confirmed_at, confirmed_state, blind_ended_at, ds_confirmed_at, ds_cleared_at, ds_ttl_seconds, ds_quiet_seconds, ds_needs_wait, from_way, from_takeovers, to_takeovers, restore_peers, source_returned_at, checked_at, updated_at`
 
 func encodeNameservers(ns []string) string {
 	if len(ns) == 0 {
@@ -146,7 +149,7 @@ func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, 
 		&fromUnreadable, &toUnreadable, &m.QuietSeconds, &m.CancelQuietSeconds,
 		&m.Detail, &m.DetailCode, &m.DetailNameserver, &m.DetailRecordType, &m.DetailAddress, &m.DetailProvider,
 		&m.StartChangeID, &m.EndChangeID,
-		&started, &delegated, &lastSourceSeen, &observed, &confirmed, &blindEnded, &dsConfirmed, &dsCleared, &m.DSTTLSeconds, &m.DSQuietSeconds, &dsNeedsWait, &m.FromWay, &fromTakeovers, &toTakeovers, &m.RestorePeers, &sourceReturned, &checked, &updated,
+		&started, &delegated, &lastSourceSeen, &observed, &confirmed, &m.ConfirmedState, &blindEnded, &dsConfirmed, &dsCleared, &m.DSTTLSeconds, &m.DSQuietSeconds, &dsNeedsWait, &m.FromWay, &fromTakeovers, &toTakeovers, &m.RestorePeers, &sourceReturned, &checked, &updated,
 	); err != nil {
 		return DNSProviderMove{}, err
 	}
@@ -184,7 +187,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 	if m.Phase == "" {
 		m.Phase = DNSMovePlanned
 	}
-	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (domain) DO UPDATE SET
 			route_id = excluded.route_id,
 			phase = excluded.phase,
@@ -221,6 +224,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 			last_source_seen_at = excluded.last_source_seen_at,
 			delegation_observed_at = excluded.delegation_observed_at,
 			delegation_confirmed_at = excluded.delegation_confirmed_at,
+			confirmed_state = excluded.confirmed_state,
 			blind_ended_at = excluded.blind_ended_at,
 			ds_confirmed_at = excluded.ds_confirmed_at,
 			ds_cleared_at = excluded.ds_cleared_at,
@@ -242,7 +246,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 		boolInt(m.FromUnreadable), boolInt(m.ToUnreadable), m.QuietSeconds, m.CancelQuietSeconds,
 		m.Detail, m.DetailCode, m.DetailNameserver, m.DetailRecordType, m.DetailAddress, m.DetailProvider,
 		m.StartChangeID, m.EndChangeID,
-		millis(m.StartedAt), nullMillis(m.DelegatedAt), nullMillis(m.LastSourceSeenAt), nullMillis(m.DelegationObservedAt), nullMillis(m.DelegationConfirmedAt), nullMillis(m.BlindEndedAt), nullMillis(m.DSConfirmedAt), nullMillis(m.DSClearedAt), m.DSTTLSeconds, m.DSQuietSeconds, boolInt(m.DSNeedsWait), m.FromWay, encodeNameservers(m.FromTakeovers), encodeNameservers(m.ToTakeovers), m.RestorePeers, nullMillis(m.SourceReturnedAt), nullMillis(m.CheckedAt), millis(m.UpdatedAt),
+		millis(m.StartedAt), nullMillis(m.DelegatedAt), nullMillis(m.LastSourceSeenAt), nullMillis(m.DelegationObservedAt), nullMillis(m.DelegationConfirmedAt), m.ConfirmedState, nullMillis(m.BlindEndedAt), nullMillis(m.DSConfirmedAt), nullMillis(m.DSClearedAt), m.DSTTLSeconds, m.DSQuietSeconds, boolInt(m.DSNeedsWait), m.FromWay, encodeNameservers(m.FromTakeovers), encodeNameservers(m.ToTakeovers), m.RestorePeers, nullMillis(m.SourceReturnedAt), nullMillis(m.CheckedAt), millis(m.UpdatedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("can't save the DNS provider move for %s: %w", domain, err)

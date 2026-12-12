@@ -24,6 +24,7 @@ type delegationServer struct {
 	delegations map[string]dnsproviders.DelegationResult
 	auth        map[string]dnsproviders.AuthoritativeAnswer
 	zoneTTLs    map[string]uint32
+	signed      map[string]string
 	cf          *cftest.API
 	hz          *hztest.API
 }
@@ -48,6 +49,7 @@ func serveDelegation(addr string, cf *cftest.API, hz *hztest.API) {
 		delegations: map[string]dnsproviders.DelegationResult{},
 		auth:        map[string]dnsproviders.AuthoritativeAnswer{},
 		zoneTTLs:    map[string]uint32{},
+		signed:      map[string]string{},
 		cf:          cf,
 		hz:          hz,
 	}
@@ -55,6 +57,7 @@ func serveDelegation(addr string, cf *cftest.API, hz *hztest.API) {
 	mux.HandleFunc("/delegation", ds.handleDelegation)
 	mux.HandleFunc("/authoritative", ds.handleAuthoritative)
 	mux.HandleFunc("/zone-ttl", ds.handleZoneTTL)
+	mux.HandleFunc("/dnskey", ds.handleDNSKEY)
 	mux.HandleFunc("/reset", ds.handleReset)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
@@ -156,6 +159,40 @@ func (d *delegationServer) handleZoneTTL(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// handleDNSKEY says whether the source zone serves DNSKEY records. A zone is
+// unsigned unless a flow sets it "present" or "unknown".
+func (d *delegationServer) handleDNSKEY(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		zone := strings.TrimRight(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("zone"))), ".")
+		d.mu.Lock()
+		state := d.signed[zone]
+		d.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]bool{"present": state == "present", "known": state != "unknown"})
+	case http.MethodPost:
+		var body struct {
+			Zone  string `json:"zone"`
+			State string `json:"state"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		zone := strings.TrimRight(strings.ToLower(strings.TrimSpace(body.Zone)), ".")
+		d.mu.Lock()
+		if body.State == "" {
+			delete(d.signed, zone)
+		} else {
+			d.signed[zone] = body.State
+		}
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
 func (d *delegationServer) handleAuthoritative(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -214,6 +251,7 @@ func (d *delegationServer) handleReset(w http.ResponseWriter, r *http.Request) {
 	clear(d.delegations)
 	clear(d.auth)
 	clear(d.zoneTTLs)
+	clear(d.signed)
 	d.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }

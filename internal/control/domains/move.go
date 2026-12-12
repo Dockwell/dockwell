@@ -53,7 +53,9 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			break
 		}
 	}
-	if pubRoute == nil || (pubRoute.spec.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT && m.GetAction() != dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE) {
+	released := m.GetAction() == dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE ||
+		m.GetAction() == dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF
+	if pubRoute == nil || (pubRoute.spec.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT && !released) {
 		return nil, authapi.Invalid(fmt.Errorf("%s isn't published through a connected DNS provider, so there are no managed records to move", domain))
 	}
 	curPub := pubRoute.spec.GetPublish()
@@ -238,6 +240,31 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			summary = "Release DNS management for " + domain
 		}
 
+	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF:
+		if !callerIsInstallAdmin(ctx) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can choose which DNS provider renews this domain's HTTPS certificate"))
+		}
+		pinned := curPub.GetCertificateDnsProvider()
+		if curPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT || pinned == "" {
+			return nil, authapi.Invalid(fmt.Errorf("%s renews its HTTPS certificate through the DNS provider that publishes it. Move its DNS provider from Traffic path instead", domain))
+		}
+		provider := strings.TrimSpace(m.GetDnsProvider())
+		if provider == "" {
+			return nil, authapi.Invalid(errors.New("pick the DNS provider to renew through"))
+		}
+		if provider == pinned {
+			return nil, authapi.Invalid(fmt.Errorf("%s already renews its HTTPS certificate through %s", domain, provider))
+		}
+		zone, err := h.Cloudflare.CertificateProofZone(ctx, b.projectID, domain, provider)
+		if err != nil {
+			return nil, authapi.Invalid(err)
+		}
+		next.Publish.CertificateDnsProvider, next.Publish.CertificateDnsZoneId = provider, zone
+		if summary == "" {
+			_, label := h.moveProviderLabels(ctx, pinned, provider)
+			summary = fmt.Sprintf("Renew HTTPS for %s through %s", domain, label)
+		}
+
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC:
 		if !callerIsInstallAdmin(ctx) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can turn off DNSSEC for this zone"))
@@ -251,7 +278,7 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		}
 
 	default:
-		return nil, authapi.Invalid(errors.New("say whether to start, cancel, finish or release the DNS provider move"))
+		return nil, authapi.Invalid(errors.New("say whether to start, cancel, finish or release the DNS provider move, or which provider renews its certificate"))
 	}
 
 	edit := &dockwellv1.Edit{
@@ -363,6 +390,17 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 	}
 	if v.DNSSECReadyAt != nil {
 		out.DnssecReadyAt = timestamppb.New(*v.DNSSECReadyAt)
+	}
+	return out
+}
+
+func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCertificateRenewal {
+	out := &dockwellv1.TrafficCertificateRenewal{
+		Provider: r.Provider, ProviderKind: r.ProviderKind, DelegatedProvider: r.Delegated, DelegatedProviderKind: r.DelegatedKind,
+		Checked: r.Checked, Follows: r.Follows,
+	}
+	if !r.ExpiresAt.IsZero() {
+		out.ExpiresAt = timestamppb.New(r.ExpiresAt)
 	}
 	return out
 }

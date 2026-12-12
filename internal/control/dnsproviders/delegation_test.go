@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -337,6 +338,8 @@ func TestHTTPAndOffDelegationReaders(t *testing.T) {
 				RCode:         0,
 				Addresses:     []string{"203.0.113.10"},
 			})
+		case "/dnskey":
+			_ = json.NewEncoder(w).Encode(map[string]bool{"present": r.URL.Query().Get("zone") == "signed.example", "known": r.URL.Query().Get("zone") != "unknown.example"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -351,6 +354,14 @@ func TestHTTPAndOffDelegationReaders(t *testing.T) {
 	ans, err := hr.AuthoritativeLookup(t.Context(), "hydrogen.ns.hetzner.com", "app.example.com", "A")
 	if err != nil || !ans.Authoritative || !slices.Equal(ans.Addresses, []string{"203.0.113.10"}) {
 		t.Fatalf("HTTPDelegationReader.AuthoritativeLookup = (%+v, %v)", ans, err)
+	}
+	for zone, want := range map[string]bool{"example.com": false, "signed.example": true} {
+		if present, err := hr.ZoneDNSKEY(t.Context(), nil, zone); err != nil || present != want {
+			t.Fatalf("HTTPDelegationReader.ZoneDNSKEY(%s) = (%v, %v), want %v", zone, present, err, want)
+		}
+	}
+	if _, err := hr.ZoneDNSKEY(t.Context(), nil, "unknown.example"); !errors.Is(err, ErrDNSKEYUnknown) {
+		t.Fatalf("an unknown stand-in answer must stay unknown: %v", err)
 	}
 }
 
@@ -506,5 +517,63 @@ func TestPublicDelegationParentReferralTTLsDSAndReasons(t *testing.T) {
 		if err != nil || res.State != DelegationUnavailable || res.Reason != tc.reason {
 			t.Errorf("%s: Delegation = (%+v, %v), want unavailable/%s", tc.name, res, err, tc.reason)
 		}
+	}
+}
+
+// Q2: a zone counts as unsigned only when every authoritative nameserver
+// answers without a DNSKEY. A signed or unreadable nameserver is not unsigned.
+func TestPublicDelegationReaderZoneDNSKEY(t *testing.T) {
+	t.Parallel()
+	serve := func(signed bool, rcode dnsmessage.RCode) string {
+		return startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+			if q.RecursionDesired {
+				t.Errorf("ZoneDNSKEY sent RD=1, want RD=0")
+			}
+			q0 := q.Questions[0]
+			msg := dnsmessage.Message{Header: dnsmessage.Header{Authoritative: true, RCode: rcode}}
+			if signed && q0.Type == dnsTypeDNSKEY {
+				msg.Answers = []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsTypeDNSKEY, Class: dnsmessage.ClassINET, TTL: 3600},
+					Body:   &dnsmessage.UnknownResource{Type: dnsTypeDNSKEY, Data: []byte{0x01, 0x01, 0x03, 0x0d, 0xaa}},
+				}}
+			}
+			return msg
+		})
+	}
+	unsigned, signed, failing := serve(false, dnsmessage.RCodeSuccess), serve(true, dnsmessage.RCodeSuccess), serve(false, dnsmessage.RCodeServerFailure)
+	reader := func(byName map[string]string) *PublicDelegationReader {
+		return &PublicDelegationReader{
+			QueryTimeout: time.Second, OverallTimeout: 2 * time.Second,
+			ResolveNS: func(_ context.Context, ns string) ([]string, error) {
+				if addr, ok := byName[ns]; ok {
+					return []string{addr}, nil
+				}
+				return nil, errors.New("no address")
+			},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		servers map[string]string
+		present bool
+		unknown bool
+	}{
+		{"unsigned at every nameserver", map[string]string{"a.ns.example": unsigned, "b.ns.example": unsigned}, false, false},
+		{"one nameserver signs", map[string]string{"a.ns.example": unsigned, "b.ns.example": signed}, true, false},
+		{"one nameserver fails", map[string]string{"a.ns.example": unsigned, "b.ns.example": failing}, false, true},
+		{"one nameserver unresolvable", map[string]string{"a.ns.example": unsigned}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			present, err := reader(tc.servers).ZoneDNSKEY(t.Context(), []string{"a.ns.example", "b.ns.example"}, "example.com")
+			if present != tc.present || errors.Is(err, ErrDNSKEYUnknown) != tc.unknown {
+				t.Fatalf("ZoneDNSKEY = (%v, %v), want present %v, unknown %v", present, err, tc.present, tc.unknown)
+			}
+		})
+	}
+	if _, err := reader(nil).ZoneDNSKEY(t.Context(), nil, "example.com"); !errors.Is(err, ErrDNSKEYUnknown) {
+		t.Fatalf("no nameservers should be unknown: %v", err)
+	}
+	if _, err := (OffDelegationReader{}).ZoneDNSKEY(t.Context(), nil, "example.com"); !errors.Is(err, ErrDNSKEYUnknown) {
+		t.Fatalf("the off reader must treat DNSKEY as unknown: %v", err)
 	}
 }

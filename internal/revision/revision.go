@@ -4278,7 +4278,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				p := st.Provider
 				fmt.Fprintf(fp, "provider %s|%s|%d|%s|%s|%s|%s|%s|%s\n", server, ref(st.Ref), p.Action, p.Provider, p.Target, p.Name, p.Was, p.To, p.Routing)
 				if p.CertificateUnverified {
-					fmt.Fprintln(fp, "  unverified certificate renewal")
+					fmt.Fprintln(fp, "  unverified certificate renewal", p.DelegationConfirmedAt)
 				}
 				for k := range st.HostAccess {
 					a := &st.HostAccess[k]

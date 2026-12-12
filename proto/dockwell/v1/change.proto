@@ -768,8 +768,6 @@ message ApplyChangeRequest {
   string proof = 3;
   // Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
   string acknowledge_stale_postgres = 4;
-  // Type the first eight characters of the fingerprint to acknowledge unverified HTTPS renewal.
-  string acknowledge_unverified_certificate = 5;
 }
 
 // RetryFleetMoveCleanupRequest names the already cut-over change to finish.
@@ -2620,6 +2618,9 @@ message ProviderStep {
   string provider_kind = 8;
   // The reviewed DNS release cannot verify public delegation for certificate renewal.
   bool certificate_unverified = 9;
+  // When public DNS was last confirmed at provider, as RFC 3339, for a release
+  // that can't read delegation now. Empty when it never was.
+  string delegation_confirmed_at = 10;
 }
 
 // What a ProviderStep does.
@@ -2659,6 +2660,9 @@ enum ProviderAction {
   PROVIDER_ACTION_RELEASE_DNS = 14;
   // An operator-managed address stays at the provider when its server leaves.
   PROVIDER_ACTION_DNS_ADDRESS_STAYS = 15;
+  // Renews a released fleet domain's HTTPS certificate through another
+  // provider: to names it, was the one before. It writes nothing at a provider.
+  PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16;
   PROVIDER_ACTION_CREATE_SERVER = 610;
   PROVIDER_ACTION_WAIT_FOR_SERVER = 611;
   PROVIDER_ACTION_DELETE_SERVER = 612;

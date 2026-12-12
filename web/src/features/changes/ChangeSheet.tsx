@@ -34,7 +34,6 @@ import {
   PlanAction,
   type PlannedResource,
   Protocol,
-  ProviderAction,
   ResourceService,
   type StepProgress,
   StepState,
@@ -711,16 +710,9 @@ function ChangeSheet({
     );
 
   const stalePostgres = plan?.stalePostgresPromotion === true;
-  const unverifiedCertificate =
-    plan?.servers.some((s) =>
-      s.steps.some(
-        (step) => step.provider?.action === ProviderAction.RELEASE_DNS && step.provider.certificateUnverified,
-      ),
-    ) ?? false;
-  const explicitRisk = stalePostgres || unverifiedCertificate;
-  const confirming = phase === "review" && (explicitRisk || needsConfirming(plan) || Boolean(opening.confirmName));
+  const confirming = phase === "review" && (stalePostgres || needsConfirming(plan) || Boolean(opening.confirmName));
   const confirmWith = confirming
-    ? explicitRisk
+    ? stalePostgres
       ? shortFingerprint(plan)
       : opening.confirmName || shortFingerprint(plan)
     : "";
@@ -770,7 +762,6 @@ function ChangeSheet({
           fingerprint,
           proof,
           acknowledgeStalePostgres: stalePostgres ? typed.trim() : "",
-          acknowledgeUnverifiedCertificate: unverifiedCertificate ? typed.trim() : "",
         }),
       );
       if (generation !== applyGeneration.current) return;
@@ -799,7 +790,7 @@ function ChangeSheet({
     } finally {
       if (generation === applyGeneration.current) setBusy(undefined);
     }
-  }, [change, canApply, busy, client, transport, explain, t, opening, stalePostgres, unverifiedCertificate, typed]);
+  }, [change, canApply, busy, client, transport, explain, t, opening, stalePostgres, typed]);
 
   // Closing lets go of the plan this sheet made, which discards it unless it applied.
   const close = useCallback(() => onClose(change), [onClose, change]);

@@ -2106,5 +2106,105 @@ describe("a fleet domain's traffic path", () => {
         takesOver: [expect.objectContaining({ recordId: "hz-rec-1" })],
       });
     });
+
+    it.each([
+      { role: Role.ADMIN, follows: true },
+      { role: Role.ADMIN, follows: false },
+      { role: Role.VIEWER, follows: false },
+    ])(
+      "says which provider renews a released domain's certificate, with Renew through for $role (follows $follows)",
+      async ({ role, follows }) => {
+        const user = userEvent.setup();
+        const planMove = vi.fn(() => ({
+          change: create(ChangeSchema, {
+            id: "chg_renew",
+            summary: "Renew HTTPS for app.example.com through Hetzner",
+            state: ChangeState.PLANNED,
+            plan: {
+              fingerprint: "fp_renew",
+              hostAccess: true,
+              summary: { change: 1 },
+              resources: [
+                {
+                  id: "rte_app",
+                  resource: { kind: "route", scope: "env_prod", name: "app" },
+                  action: PlanAction.UPDATE,
+                  servers: ["srv_1"],
+                },
+              ],
+            },
+          }),
+        }));
+        const path = create(TrafficPathSchema, {
+          ...kept,
+          environmentId: "env_prod",
+          entry: { pointAt: ["192.0.2.1", "192.0.2.2"], records: [] },
+          certificateRenewal: {
+            provider: "cloudflare",
+            providerKind: "cloudflare",
+            delegatedProvider: "hetzner",
+            delegatedProviderKind: "hetzner",
+            checked: true,
+            follows,
+          },
+        });
+        renderWithApi(
+          <ChangeSheetProvider>
+            <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+          </ChangeSheetProvider>,
+          {
+            auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
+            domains: { getTrafficPath: () => ({ path }), planDnsProviderMove: planMove },
+          },
+        );
+        const dns = await screen.findByRole("listitem", { name: "DNS" });
+        if (follows) {
+          expect(within(dns).getByText("HTTPS renews through Hetzner")).toBeVisible();
+          expect(within(dns).getByText(/Public DNS points at Hetzner, so renewal follows it/)).toBeVisible();
+        } else {
+          expect(within(dns).getByText("HTTPS renews through Cloudflare · public DNS points at Hetzner")).toBeVisible();
+        }
+        const renew = within(dns).queryByRole("button", { name: "Renew through Hetzner" });
+        if (role !== Role.ADMIN) {
+          expect(renew).not.toBeInTheDocument();
+          expect(
+            within(dns).getByText(
+              "Renewal through Cloudflare fails until an install admin has it renew through Hetzner.",
+            ),
+          ).toBeVisible();
+          return;
+        }
+        if (!renew) throw new Error("the Renew through action is missing");
+        await user.click(renew);
+        expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+        expect(planMove).toHaveBeenCalledWith(
+          expect.objectContaining({
+            domain: "app.example.com",
+            action: DnsProviderMoveAction.MOVE_CERTIFICATE_PROOF,
+            dnsProvider: "hetzner",
+          }),
+          expect.anything(),
+        );
+      },
+    );
+
+    it("says renewal keeps its provider while public DNS can't be read, with Check again for an admin", async () => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { pointAt: ["192.0.2.1"], records: [] },
+        certificateRenewal: { provider: "hetzner", providerKind: "hetzner", checked: false },
+      });
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+        domains: { getTrafficPath: () => ({ path }) },
+      });
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      expect(within(dns).getByText("HTTPS renews through Hetzner · can't read public DNS")).toBeVisible();
+      expect(
+        within(dns).getByText("Dockwell can't read public DNS now, so it keeps renewing through Hetzner."),
+      ).toBeVisible();
+      expect(within(dns).getByRole("button", { name: "Check again" })).toBeVisible();
+    });
   });
 });

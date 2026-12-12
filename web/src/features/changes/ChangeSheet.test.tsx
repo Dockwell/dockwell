@@ -498,7 +498,7 @@ describe("the plan sheet", () => {
     await waitFor(() => expect(applies[0]?.fingerprint).toBe("a1b2c3d4e5f60718293a4b5c6d7e8f90"));
   });
 
-  it("shows the HTTPS deadline and requires separate consent for an unverified DNS release", async () => {
+  it("shows the HTTPS line of an unverified DNS release and applies it without a typed code", async () => {
     const user = userEvent.setup();
     const applies: ApplyChangeRequest[] = [];
     const release = webPlanned();
@@ -512,6 +512,7 @@ describe("the plan sheet", () => {
           name: "app.example.com",
           was: "app.example.com A 192.0.2.1 (hetzner)",
           to: "2026-12-18T15:00:00Z",
+          delegationConfirmedAt: "2026-12-12T10:00:00Z",
           certificateUnverified: true,
         },
       }),
@@ -528,14 +529,41 @@ describe("the plan sheet", () => {
     });
     const sheet = await screen.findByRole("dialog", { name: "Review plan" });
     expect(
-      within(sheet).getByText(/HTTPS stops at .* unless the fleet certificate can renew through hetzner/),
+      within(sheet).getByText(
+        /Dockwell can't read public DNS now\. It last pointed at hetzner on .*, so the fleet certificate renews there, or HTTPS stops at /,
+      ),
     ).toBeVisible();
+    expect(within(sheet).getByText("If public DNS moved since, choose Renew through in Traffic path.")).toBeVisible();
     expect(within(sheet).getByText("app.example.com A 192.0.2.1 (hetzner)")).toBeVisible();
-    const apply = within(sheet).getByRole("button", { name: /Apply plan/ });
-    expect(apply).toBeDisabled();
-    await user.type(within(sheet).getByLabelText("Type a1b2c3d4 to apply it"), "a1b2c3d4");
-    await user.click(apply);
-    await waitFor(() => expect(applies[0]?.acknowledgeUnverifiedCertificate).toBe("a1b2c3d4"));
+    expect(within(sheet).queryByLabelText(/Type .* to apply it/)).toBeNull();
+    await user.click(within(sheet).getByRole("button", { name: /Apply plan/ }));
+    await waitFor(() => expect(applies).toHaveLength(1));
+  });
+
+  it("names the provider a moved certificate proof renews through", async () => {
+    const renew = webPlanned();
+    const server = renew.plan?.servers[0];
+    if (!server) throw new Error("webPlanned has no server");
+    server.steps.push(
+      create(PlanStepSchema, {
+        provider: {
+          action: ProviderAction.MOVE_CERTIFICATE_PROOF,
+          provider: "hetzner",
+          providerKind: "hetzner",
+          name: "app.example.com",
+          was: "cloudflare",
+          to: "hetzner",
+        },
+      }),
+    );
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: renew }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(within(sheet).getByText("Renew HTTPS for app.example.com through hetzner")).toBeVisible();
+    expect(
+      within(sheet).getByText("Renewed through cloudflare until now. Nothing changes at either provider."),
+    ).toBeVisible();
   });
 
   it("quotes what a spec holds, so it can't write the plan's words", async () => {

@@ -18,6 +18,7 @@ import {
   type TrafficAwaited,
   TrafficAwaitedReason,
   TrafficBalancing,
+  type TrafficCertificateRenewal,
   type TrafficDnsMove,
   type TrafficEntry,
   type TrafficIngress,
@@ -140,6 +141,7 @@ export interface DnsMoveActions {
   onFinish: (releaseWithoutDelete: boolean) => void;
   onDisableDnssec?: () => void;
   onReleaseDns?: () => void;
+  onRenewThrough?: (providerName: string) => void;
 }
 
 /**
@@ -362,6 +364,17 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
       changeSheet.open({
         kind: "plan",
         make: () => domainClient.planDnsProviderMove({ domain, action: DnsProviderMoveAction.DISABLE_DNSSEC }),
+        onClose: refresh,
+      }),
+    onRenewThrough: (providerName: string) =>
+      changeSheet.open({
+        kind: "plan",
+        make: () =>
+          domainClient.planDnsProviderMove({
+            domain,
+            action: DnsProviderMoveAction.MOVE_CERTIFICATE_PROOF,
+            dnsProvider: providerName,
+          }),
         onClose: refresh,
       }),
   };
@@ -1001,6 +1014,9 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             <Trans>Connect the zone</Trans>
           </RouterButtonLink>
         </div>
+        {path.certificateRenewal ? (
+          <CertificateRenewalLine renewal={path.certificateRenewal} dnsMoveActions={dnsMoveActions} />
+        ) : null}
       </>
     );
   }
@@ -1054,6 +1070,84 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         </div>
       ) : null}
     </>
+  );
+}
+
+/**
+ * Which provider renews the HTTPS certificate of a fleet domain whose DNS
+ * management was released, and where public DNS points (ADR 0138): a short
+ * state, with the action that fixes it.
+ */
+export function CertificateRenewalLine({
+  renewal,
+  dnsMoveActions,
+}: {
+  renewal: TrafficCertificateRenewal;
+  dnsMoveActions?: DnsMoveActions | undefined;
+}) {
+  const { t, i18n } = useLingui();
+  const sameKind = providerDisplayName(renewal.providerKind) === providerDisplayName(renewal.delegatedProviderKind);
+  const pinned = dnsProviderLabel(renewal.providerKind, renewal.provider, sameKind);
+  const delegated = dnsProviderLabel(renewal.delegatedProviderKind, renewal.delegatedProvider, sameKind);
+  const admin = dnsMoveActions?.mayForceCheck === true;
+  const elsewhere =
+    renewal.checked && renewal.delegatedProvider !== "" && renewal.delegatedProvider !== renewal.provider;
+  const ends = renewal.expiresAt ? formatDateTime(timestampDate(renewal.expiresAt), i18n.locale) : "";
+  let state: { status: Status; label: string };
+  let detail: string | undefined;
+  if (!renewal.checked) {
+    state = { status: "unknown", label: t`HTTPS renews through ${pinned} · can't read public DNS` };
+    detail = t`Dockwell can't read public DNS now, so it keeps renewing through ${pinned}.`;
+  } else if (renewal.delegatedProvider === "") {
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points elsewhere` };
+    detail = t`Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations.`;
+  } else if (elsewhere && renewal.follows) {
+    state = { status: "healthy", label: t`HTTPS renews through ${delegated}` };
+    detail = admin
+      ? t`Public DNS points at ${delegated}, so renewal follows it. Renew through ${delegated} to stop using ${pinned}.`
+      : t`Public DNS points at ${delegated}, so renewal follows it.`;
+  } else if (elsewhere) {
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points at ${delegated}` };
+    detail = admin
+      ? t`Renewal through ${pinned} fails until it renews through ${delegated}.`
+      : t`Renewal through ${pinned} fails until an install admin has it renew through ${delegated}.`;
+  } else {
+    state = { status: "healthy", label: t`HTTPS renews through ${pinned}` };
+  }
+  return (
+    <div className="traffic-renewal">
+      <StatusBadge status={state.status} label={state.label} />
+      {detail ? <p className="traffic-meta">{detail}</p> : null}
+      {ends ? <p className="traffic-meta">{t`The current certificate ends ${ends}`}</p> : null}
+      {admin ? (
+        <div className="traffic-actions">
+          {elsewhere && dnsMoveActions?.onRenewThrough ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => dnsMoveActions.onRenewThrough?.(renewal.delegatedProvider)}
+            >
+              <Trans>Renew through {delegated}</Trans>
+            </Button>
+          ) : null}
+          {!renewal.checked && dnsMoveActions?.onCheckMove ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={dnsMoveActions.checkingMove}
+              onClick={dnsMoveActions.onCheckMove}
+            >
+              <Trans>Check again</Trans>
+            </Button>
+          ) : null}
+          {renewal.checked && renewal.delegatedProvider === "" ? (
+            <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="ghost" size="sm">
+              <Trans>Open DNS connections</Trans>
+            </RouterButtonLink>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

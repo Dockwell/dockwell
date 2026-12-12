@@ -102,6 +102,8 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
           : t`Remove ${name} from the tunnel ${target} at Cloudflare`;
       case ProviderAction.DNS_ADDRESS_STAYS:
         return t`${p.was} may stay published for ${name} at ${p.provider}`;
+      case ProviderAction.MOVE_CERTIFICATE_PROOF:
+        return done ? t`HTTPS for ${name} renews through ${to}` : t`Renew HTTPS for ${name} through ${to}`;
       case ProviderAction.TAKE_ON_RULE:
         return done
           ? t`Took on ${name} in the tunnel ${target}, made in Cloudflare`
@@ -132,11 +134,20 @@ export function ProviderMeta({ step }: { step: ProviderStep }) {
   if (step.action === ProviderAction.RELEASE_DNS) {
     const provider = step.provider;
     const expires = to ? formatDateTime(new Date(to), i18n.locale) : "";
+    const confirmed = step.delegationConfirmedAt
+      ? formatDateTime(new Date(step.delegationConfirmedAt), i18n.locale)
+      : "";
     return (
       <span className="plan-step-meta">
         {was ? <span>{was}</span> : null}
         <span>{t`Existing records stay in place. Remove unhealthy or retired servers’ addresses at the providers.`}</span>
-        {step.certificateUnverified ? (
+        {step.certificateUnverified && confirmed ? (
+          <span className="plan-step-notice">
+            {expires
+              ? t`Dockwell can't read public DNS now. It last pointed at ${provider} on ${confirmed}, so the fleet certificate renews there, or HTTPS stops at ${expires}.`
+              : t`Dockwell can't read public DNS now. It last pointed at ${provider} on ${confirmed}, so the fleet certificate renews there.`}
+          </span>
+        ) : step.certificateUnverified ? (
           <span className="plan-step-notice">
             {expires
               ? t`HTTPS stops at ${expires} unless the fleet certificate can renew through ${provider}. Check the DNS connection in Integrations and restore its nameservers at your registrar.`
@@ -145,7 +156,15 @@ export function ProviderMeta({ step }: { step: ProviderStep }) {
         ) : provider ? (
           <span>{t`Dockwell renews the fleet HTTPS certificate through ${provider}.`}</span>
         ) : null}
+        {step.certificateUnverified && confirmed ? (
+          <span>{t`If public DNS moved since, choose Renew through in Traffic path.`}</span>
+        ) : null}
       </span>
+    );
+  }
+  if (step.action === ProviderAction.MOVE_CERTIFICATE_PROOF) {
+    return (
+      <span className="plan-step-meta">{t`Renewed through ${was} until now. Nothing changes at either provider.`}</span>
     );
   }
   if (step.action === ProviderAction.DNS_ADDRESS_STAYS) {

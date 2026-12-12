@@ -1275,6 +1275,28 @@ message TrafficPath {
   // An active move of this fleet domain between DNS providers (ADR 0138).
   // Numbered apart, as open work adds to this message.
   TrafficDnsMove dns_move = 660;
+  // Which DNS provider renews the fleet HTTPS certificate of a domain whose DNS
+  // management was released, and where public DNS points (ADR 0138).
+  TrafficCertificateRenewal certificate_renewal = 661;
+}
+
+// TrafficCertificateRenewal says which DNS provider renews a released fleet
+// domain's HTTPS certificate by DNS-01, and whether public DNS agrees (ADR 0138).
+message TrafficCertificateRenewal {
+  // The connection the route is pinned to renew through.
+  string provider = 1;
+  string provider_kind = 2;
+  // The connection public DNS points at, when Dockwell could read delegation and
+  // it is one of the connected providers holding the zone. Empty otherwise.
+  string delegated_provider = 3;
+  string delegated_provider_kind = 4;
+  // Whether Dockwell could read public delegation for the zone just now.
+  bool checked = 5;
+  // Whether renewal follows the delegated provider without a review, as it may
+  // prove the name for this route.
+  bool follows = 6;
+  // When the current certificate ends, if one is issued.
+  google.protobuf.Timestamp expires_at = 7;
 }
 
 // DnsProviderMoveAction is what PlanDnsProviderMove does to a fleet domain's
@@ -1294,6 +1316,9 @@ enum DnsProviderMoveAction {
   DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC = 4;
   // End the move and leave the records at both providers under manual management.
   DNS_PROVIDER_MOVE_ACTION_RELEASE = 5;
+  // Renew a released fleet domain's HTTPS certificate through dns_provider, the
+  // provider its public DNS points at.
+  DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6;
 }
 
 // PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live

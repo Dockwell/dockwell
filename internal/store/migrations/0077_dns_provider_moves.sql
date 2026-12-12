@@ -39,6 +39,7 @@ CREATE TABLE dns_provider_moves (
   last_source_seen_at INTEGER,
   delegation_observed_at INTEGER,
   delegation_confirmed_at INTEGER,
+  confirmed_state TEXT NOT NULL DEFAULT '',
   blind_ended_at INTEGER,
   ds_confirmed_at INTEGER,
   ds_cleared_at INTEGER,

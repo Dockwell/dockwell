@@ -690,6 +690,21 @@ func (h *Handler) buildTrafficPath(
 	} else {
 		path.Entry = h.trafficEntryFromRecords(plan, servers, kinds)
 	}
+	// One domain's path, asked for itself, says which provider renews the
+	// certificate of a domain whose DNS management was released (ADR 0138).
+	if refreshMove && h.Cloudflare != nil {
+		for iBr := range plan.routes {
+			br := &plan.routes[iBr]
+			pub := br.spec.GetPublish()
+			if br.spec.GetFleet() == nil || pub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT || pub.GetCertificateDnsProvider() == "" {
+				continue
+			}
+			if renewal, err := h.Cloudflare.RenewalOf(ctx, br.res.ID, br.res.Scope, plan.domain, pub, forceMoveCheck); err == nil {
+				path.CertificateRenewal = trafficRenewalProto(renewal)
+			}
+			break
+		}
+	}
 	if h.CloudTrafficEntry != nil {
 		entry, err := h.CloudTrafficEntry(ctx, plan.domain)
 		if err != nil {

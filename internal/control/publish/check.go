@@ -246,35 +246,9 @@ func (p *Publisher) resolveTieByDelegation(ctx context.Context, zone string, bes
 	if p.Delegation == nil || zone == "" || len(best) <= 1 {
 		return providerMatch{}, false
 	}
-	var delRes dnsproviders.DelegationResult
-	cacheKey := "delegation:" + zone
-	now := p.now()
-	hit := false
-	if !fresh {
-		p.cache.mu.Lock()
-		if v, ok := p.cache.data[cacheKey]; ok && now.Sub(v.at) < delegationCacheFor {
-			delRes, hit = v.value.(dnsproviders.DelegationResult)
-		}
-		p.cache.mu.Unlock()
-	}
-	if !hit {
-		var err error
-		delRes, err = p.Delegation.Delegation(ctx, zone)
-		if err != nil {
-			return providerMatch{}, false
-		}
-		// Cache interactive delegation reads (including unavailable and split
-		// results) for 15 s so filtered networks don't stall every interactive
-		// CheckDomain or ListDnsProviders call (D20). Live moves never read
-		// this cache.
-		if !fresh || delRes.State == dnsproviders.DelegationAgreed {
-			p.cache.mu.Lock()
-			if p.cache.data == nil {
-				p.cache.data = map[string]cached{}
-			}
-			p.cache.data[cacheKey] = cached{value: delRes, at: now}
-			p.cache.mu.Unlock()
-		}
+	delRes, err := p.cachedDelegation(ctx, zone, fresh)
+	if err != nil {
+		return providerMatch{}, false
 	}
 	if delRes.State != dnsproviders.DelegationAgreed || delRes.ParentState != dnsproviders.DelegationAgreed {
 		return providerMatch{}, false
@@ -303,6 +277,38 @@ func (p *Publisher) resolveTieByDelegation(ctx context.Context, zone string, bes
 		return providerMatch{}, false
 	}
 	return byName[matched.Provider], true
+}
+
+// cachedDelegation reads zone's public delegation for an interactive check.
+// Reads, including unavailable and split results, are cached for 15 s so
+// filtered networks don't stall every interactive CheckDomain or
+// ListDnsProviders call (D20). Live moves never read this cache.
+func (p *Publisher) cachedDelegation(ctx context.Context, zone string, fresh bool) (dnsproviders.DelegationResult, error) {
+	cacheKey := "delegation:" + zone
+	now := p.now()
+	if !fresh {
+		p.cache.mu.Lock()
+		v, ok := p.cache.data[cacheKey]
+		p.cache.mu.Unlock()
+		if ok && now.Sub(v.at) < delegationCacheFor {
+			if delRes, hit := v.value.(dnsproviders.DelegationResult); hit {
+				return delRes, nil
+			}
+		}
+	}
+	delRes, err := p.Delegation.Delegation(ctx, zone)
+	if err != nil {
+		return delRes, err
+	}
+	if !fresh || delRes.State == dnsproviders.DelegationAgreed {
+		p.cache.mu.Lock()
+		if p.cache.data == nil {
+			p.cache.data = map[string]cached{}
+		}
+		p.cache.data[cacheKey] = cached{value: delRes, at: now}
+		p.cache.mu.Unlock()
+	}
+	return delRes, nil
 }
 
 func (p *Publisher) bestProviders(ctx context.Context, project, name, askedProvider string) (string, []providerMatch, error) {

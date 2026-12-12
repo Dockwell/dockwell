@@ -143,6 +143,9 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		return p.releaseDNSManagement(ctx, changeID, route.ID, s)
 	case resource.ProviderDNSAddressStays:
 		return "", letGo{s.Routing}
+	case resource.ProviderMoveCertificateProof:
+		// The reviewed revision carries the pin. Nothing changes at a provider.
+		return "", nil
 	case resource.ProviderDisableDNSSEC:
 		t, err := p.dnssecChangeTarget(ctx, route.After.GetDomain(), s.Provider)
 		if err != nil {
@@ -891,12 +894,38 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 		}
 		row.MoveImportedAt, row.MoveImportTTL = &now, cmp.Or(s.ImportTTL, there.TTL)
 	}
+	if s.Mode == moveReconnect {
+		if there.Comment != s.Record.Comment {
+			return "", fmt.Errorf("%s's record was edited at %s after review. Plan it again", s.Name, t.displayName)
+		}
+		// Dockwell's own record comes back as its own. One the operator
+		// edited while they managed it is taken on, as ADR 0104 has it.
+		if there.Comment == p.Comment(route.ID) {
+			row.TakenOnAt = nil
+		}
+	}
 	// Keep the original before changing the TTL so an interrupted take-on can
 	// still give the record back with its original settings.
-	if err := p.DB.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudflareRecord(ctx, row) }); err != nil {
+	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+		if s.Mode == moveReconnect {
+			released, err := tx.ReleasedDNSRecordsOf(ctx, route.ID)
+			if err != nil {
+				return err
+			}
+			for _, m := range released {
+				if m.Provider == s.Provider && m.ZoneID == t.zone.ID && strings.EqualFold(m.Name, there.Name) &&
+					m.Type == there.Type && sameCanonicalValue(m.Type, m.Address, there.Content) {
+					if err := tx.DeleteReleasedDNSRecord(ctx, route.ID, m); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return tx.PutCloudflareRecord(ctx, row)
+	}); err != nil {
 		return "", err
 	}
-	if s.Mode == moveTakeOn && !there.Proxied && there.TTL != s.Record.TTL {
+	if (s.Mode == moveTakeOn || s.Mode == moveReconnect) && !there.Proxied && there.TTL != s.Record.TTL {
 		there, err = changeRecordTTL(ctx, t, there, s.Record.TTL)
 		if err != nil {
 			return "", fmt.Errorf("can't set the fleet TTL for %s at %s: %w", s.Name, t.displayName, err)
