@@ -50,7 +50,8 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 	}
 	only := os.Getenv("CHAOS_FAILOVER_ONLY")
 	count := 0
-	for _, engine := range chaosEngines {
+	for engineIndex, engine := range chaosEngines {
+		var selected []chaosCase
 		for _, scenario := range chaosCases {
 			name := engine.name + "/" + scenario.name
 			if only != "" && !strings.HasPrefix(name, only) {
@@ -61,12 +62,21 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 			}, name) {
 				continue
 			}
-			count++
-			t.Run(name, func(t *testing.T) {
-				s := newChaosStand(t, engine, engine.postgres() && scenario.name != "over-lag")
-				scenario.run(s)
-			})
+			selected = append(selected, scenario)
 		}
+		count += len(selected)
+		if len(selected) == 0 {
+			continue
+		}
+		t.Run(engine.name, func(t *testing.T) {
+			t.Parallel()
+			for _, scenario := range selected {
+				t.Run(scenario.name, func(t *testing.T) {
+					s := newChaosStand(t, engine, engineIndex, engine.postgres() && scenario.name != "over-lag")
+					scenario.run(s)
+				})
+			}
+		})
 	}
 	if count == 0 {
 		t.Fatalf("CHAOS_FAILOVER_ONLY %q selected no scenarios", only)
@@ -134,6 +144,10 @@ func (s *chaosStand) partitions() {
 	s.waitPrimaryWrites()
 	s.stage("cut the primary off from both grantors")
 	s.isolatePrimary()
+	s.wait("the isolated primary stops before promotion", 40*time.Second, func() bool {
+		old, err := s.docker.InspectContainer(s.t.Context(), s.replica.PrimaryContainer)
+		return err == nil && !old.State.Running && s.observation().Leases[chaosPrimary].Expired
+	})
 	s.expectPromotion()
 }
 
@@ -206,7 +220,7 @@ func (s *chaosStand) crashPromoting() {
 	s.awaitGate(chaosReplica, "promote-reply", 110*time.Second)
 	s.kill(chaosReplica)
 	s.restart(chaosReplica)
-	s.rpc(chaosControl, "/resume", nil, nil)
+	s.controlRPC("/resume", nil, nil)
 	s.expectWayForward()
 }
 
@@ -259,7 +273,7 @@ func (s *chaosStand) isolatePrimary() {
 
 func (s *chaosStand) changeState(state string) bool {
 	return slices.ContainsFunc(s.observation().Changes, func(ch chaosChange) bool {
-		return ch.State == state && strings.Contains(strings.ToLower(ch.Summary), "failover")
+		return ch.State == state && ch.AutomaticFailover
 	})
 }
 
@@ -336,14 +350,18 @@ func (s *chaosStand) recoverAndRebuild() {
 	s.stage("lose a server with no workloads")
 	ctx := s.t.Context()
 	if err := s.db.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.CreateServer(ctx, store.Server{ID: chaosEmpty, Name: "empty", CertSerial: chaosEmpty, CreatedAt: time.Now(), CertNotAfter: time.Now()}); err != nil {
-			return err
-		}
-		return tx.RevokeServer(ctx, chaosEmpty, time.Now())
+		return tx.CreateServer(ctx, store.Server{ID: chaosEmpty, Name: "empty", CertSerial: chaosEmpty, CreatedAt: time.Now(), CertNotAfter: time.Now()})
 	}); err != nil {
 		s.t.Fatal(err)
 	}
-	s.waitPrimaryWrites()
+	removed := &v1.Change{}
+	s.controlRPC("/remove-empty", nil, removed)
+	before := s.observation().LastAcknowledged[s.replica.PrimaryAddress]
+	s.wait("the empty server is removed while the primary commits", 15*time.Second, func() bool {
+		o := s.observation()
+		ch, found := findChaosChange(o.Changes, removed.GetId())
+		return found && ch.State == store.ChangeApplied && o.LastAcknowledged[s.replica.PrimaryAddress] > before
+	})
 
 	s.stage("lose the primary server and promote")
 	s.isolatePrimary()
@@ -353,8 +371,18 @@ func (s *chaosStand) recoverAndRebuild() {
 	s.links(true, true, true)
 	s.restart(chaosPrimary)
 	s.waitOldPrimaryFenced()
+	s.armGate(chaosPrimary, "reject-seed")
+	s.stage("interrupt the first rebuild seed")
+	req := &v1.RebuildDatabaseReplicaRequest{Id: chaosDatabase, Server: chaosPrimary, RearmFailover: true}
+	failed := &v1.RebuildDatabaseReplicaResponse{}
+	s.controlRPC("/rebuild", req, failed)
+	s.wait("interrupted seed fails its change and leaves the surviving primary writable", 70*time.Second, func() bool {
+		ch, found := findChaosChange(s.observation().Changes, failed.GetChange().GetId())
+		return found && ch.State == store.ChangeFailed && s.newPrimaryWritable()
+	})
+	s.stage("seed the retired server again and rearm")
 	res := &v1.RebuildDatabaseReplicaResponse{}
-	s.rpc(chaosControl, "/rebuild", &v1.RebuildDatabaseReplicaRequest{Id: chaosDatabase, Server: chaosPrimary, RearmFailover: true}, res)
+	s.controlRPC("/rebuild", req, res)
 	s.wait("rebuild revision applies and a fresh standby is rearmed", 135*time.Second, func() bool {
 		o := s.observation()
 		rebuild, found := findChaosChange(o.Changes, res.GetChange().GetId())

@@ -84,6 +84,16 @@ The slice 3 proof ADR 0054 describes is `away/kill-control` and `away/kill-docke
 - **On your machine:** `make chaos` builds both binaries and runs every scenario it can. With Docker, it uses Docker; `CHAOS_FAKE_DOCKER=1 make chaos` runs the eight scenarios that need neither Docker nor root on the fake Engine, without the traffic check. `CHAOS_ONLY=away/` selects scenario names by prefix, and `CHAOS_ROUNDS=3` repeats them three times.
 - **After a failure:** the stand's folder is retained, with the process logs and a JSON description of containers, live revisions, Activity and drift. CI uploads only these files, leaving keys, cookies, passkeys and desired records out. `CHAOS_KEEP=1` retains successful stands too.
 
+## Database failover
+
+The same job runs [ADR 0137's failover scenarios](../adr/0137-automatic-database-failover.md) on PostgreSQL, MySQL and Valkey. Each scenario starts a control-plane coordinator and two lease managers in separate processes on the disposable runner. The agents have separate on-disk state and kernel lease tables. The coordinator plans and resumes changes with the revision engine against a persistent SQLite store.
+
+- A client on the isolated Docker bridge attempts a write to each database copy throughout the fault and recovery. The timeline records which writes the databases acknowledged, the lease state on both agents, and the coordinator's decisions. PostgreSQL synchronous cases compare each acknowledged write with the promoted copy's rows.
+- Pull requests cover partitions, a control-plane restart during a promotion revision, rebuilding and re-arming, MySQL lag hold-back, and a Valkey agent killed before sending its promotion result.
+- Nightly runs each fault against each engine, including all three control-plane restart points, four agent crash points, flapping links, and lag hold-back.
+
+From the Chaos workflow's manual dispatch, set `failover-only` to an engine or an engine/scenario prefix such as `postgres/control-revision`. Select `full-matrix` to run the nightly profile on demand. The `chaos-database-failover` artifact includes each scenario's `timeline.log` and process logs. Failed scenarios include `failure-*.json`. The test databases, lease keys and SQLite store stay on the runner.
+
 ## What Docker leaves behind: the evidence
 
 The job's first step, `scripts/docker-stops-evidence.sh`, judges nothing. It stops containers each way a person can, kills the engine, and prints each container's state, restart count and events, so what [ADR 0054](../adr/0054-the-agent-keeps-its-desired-state.md) rests on is in a log and not in someone's memory of Docker. On Docker 28.0.4, without `live-restore` (run 42762502373):

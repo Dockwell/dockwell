@@ -27,19 +27,18 @@ import (
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
-	"github.com/dockwell/dockwell/internal/agent/hosttool"
-	"github.com/dockwell/dockwell/internal/agent/mesh"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
 const (
 	chaosPassword   = "fixture-failover-password"
-	chaosPrimaryIP  = "192.0.2.10"
+	chaosSecret     = "CHAOS_DATABASE_PASSWORD"
 	chaosLagSeconds = 5
 	chaosLagBytes   = 1 << 20
 )
@@ -127,6 +126,7 @@ type chaosEvidence struct {
 
 type chaosChange struct {
 	ID, State, Summary, Error string
+	AutomaticFailover         bool
 }
 
 type chaosAlert struct {
@@ -134,9 +134,9 @@ type chaosAlert struct {
 	Severity      int32
 }
 
-func newChaosStand(t *testing.T, engine chaosEngine, synchronous bool) *chaosStand {
+func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronous bool) *chaosStand {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "chaos-failover-"+engine.name+"-")
+	dir, err := os.MkdirTemp("", "chaos-failover-"+strings.ReplaceAll(t.Name(), "/", "-")+"-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,15 +152,21 @@ func newChaosStand(t *testing.T, engine chaosEngine, synchronous bool) *chaosSta
 	}
 	scopeID := id.New(id.Environment)
 	project := docker.Project(scopeID)
-	c := chaosProcessConfig{Dir: dir, Bridge: docker.ScopedName(project, "failover-chaos"), Scope: scopeID, Docker: socket, Peers: map[string]string{}}
+	table := "chaos_" + strings.ToLower(scopeID[len(scopeID)-12:])
+	c := chaosProcessConfig{Dir: dir, Bridge: docker.ScopedName(project, "failover-chaos"), Scope: scopeID, Docker: socket, Table: table, Peers: map[string]string{}}
 	for i, role := range []string{chaosControl, chaosPrimary, chaosReplica} {
-		ip := chaosActorAddress(i)
+		ip := chaosActorAddress(engineIndex, i)
 		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", ip+":0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		c.Peers[role] = listener.Addr().String()
 		_ = listener.Close()
+	}
+	for _, role := range []string{chaosPrimary, chaosReplica} {
+		if err := c.installNft(role); err != nil {
+			t.Fatal(err)
+		}
 	}
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(c.ip(chaosReplica))})
 	if err != nil {
@@ -177,7 +183,7 @@ func newChaosStand(t *testing.T, engine chaosEngine, synchronous bool) *chaosSta
 	}
 	s := &chaosStand{
 		t: t, config: c, docker: dc, engine: engine, syncMode: synchronous, client: c.client(""), project: project,
-		table: "chaos_" + strings.ToLower(scopeID[len(scopeID)-12:]), timeline: file, started: time.Now(),
+		table: table, timeline: file, started: time.Now(),
 		actors: map[string]*chaosProcess{}, snapshot: chaosEvidence{LastAcknowledged: map[string]int64{}, Leases: map[string]chaosLeaseState{}},
 	}
 	t.Cleanup(func() {
@@ -214,9 +220,12 @@ func newChaosStand(t *testing.T, engine chaosEngine, synchronous bool) *chaosSta
 	if err := dc.PullImage(ctx, engine.image, nil); err != nil {
 		t.Fatal(err)
 	}
+	// The real standby authorization accepts only private IPv4 addresses.
+	subnet := fmt.Sprintf("10.115.248.%d/26", engineIndex*64)
+	primaryIP := fmt.Sprintf("10.115.248.%d", engineIndex*64+10)
 	network, err := dc.CreateNetwork(ctx, &docker.NetworkCreate{
 		Name: c.Bridge, Driver: "bridge", Internal: true,
-		IPAM: &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: "192.0.2.0/26"}}},
+		IPAM: &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: subnet}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -224,40 +233,47 @@ func newChaosStand(t *testing.T, engine chaosEngine, synchronous bool) *chaosSta
 	t.Cleanup(func() { s.cleanupDocker(network) })
 	t.Cleanup(func() {
 		s.clearFaults()
-		if err := (&mesh.KernelLeaseGuard{Tools: &hosttool.Runner{}}).Teardown(context.Background()); err != nil {
-			t.Errorf("remove the lease guard from the disposable runner: %v", err)
+		for _, role := range []string{chaosPrimary, chaosReplica} {
+			if err := c.kernel(role).Teardown(context.Background()); err != nil {
+				t.Errorf("remove %s lease guard from the disposable runner: %v", role, err)
+			}
 		}
 	})
+	controlStarted := time.Now()
 	for _, role := range []string{chaosControl, chaosPrimary, chaosReplica} {
 		s.restart(role)
 	}
 
 	svc := fixturePrimary()
 	app := svc.GetApp()
-	app.Image, app.PostgresPrimaryAddress = engine.image, chaosPrimaryIP
+	app.Image, app.PostgresPrimaryAddress = engine.image, primaryIP
 	app.Mounts[0].Target = engine.mount
 	const volumeName = "primary-data"
 	app.Mounts[0].Source = &spec.Mount_Volume{Volume: volumeName}
 	app.Env = map[string]string{}
+	svc.Secrets = map[string]string{}
 	p := fixtureReplica()
 	p.Engine, p.Image, p.FirstUser, p.Port, p.Major = engine.kind, engine.image, engine.user, engine.port, uint32(database.Major(engine.image))
-	p.PrimaryAddress, p.PrimaryVolume = chaosPrimaryIP, docker.ScopedName(project, volumeName)
+	p.PrimaryAddress, p.PrimaryVolume = primaryIP, docker.ScopedName(project, volumeName)
 	p.SourcePassword = chaosPassword
 	var serial [12]byte
 	if _, err := rand.Read(serial[:]); err != nil {
 		t.Fatal(err)
 	}
 	p.Slot = "dw_rep_" + hex.EncodeToString(serial[:])
+	s.replica = p
 	switch {
 	case engine.postgres():
-		app.Env["POSTGRES_PASSWORD"] = chaosPassword
+		svc.Secrets["POSTGRES_PASSWORD"] = chaosSecret
 		p.SourcePassword = ""
 	case engine.cache():
+		svc.Secrets["VALKEY_PASSWORD"] = chaosSecret
 		p.Retention = database.ReplicaBacklogBytes
 		app.Command = []string{"valkey-server", "--requirepass", chaosPassword, "--appendonly", "yes"}
 		app.Command = database.ReplicaPrimaryCommand(p, app.Command, false)
 	default:
-		app.Env["MYSQL_ROOT_PASSWORD"] = chaosPassword
+		svc.Secrets["MYSQL_ROOT_PASSWORD"] = chaosSecret
+		app.Env["MYSQL_ROOT_HOST"] = "%"
 		p.SourceServerId, p.Retention, p.BinlogSizeLimit = 17, database.ReplicaBinlogSeconds, database.ReplicaBinlogBytes
 		app.Command = database.ReplicaPrimaryCommand(p, nil, false)
 	}
@@ -320,15 +336,15 @@ func newChaosStand(t *testing.T, engine chaosEngine, synchronous bool) *chaosSta
 	}
 	fixture.save(t, "project", "org_1", "shop", "prj_shop", &spec.Project{DisplayName: "Chaos"}, "")
 	fixture.save(t, "environment", "prj_shop", "production", c.Scope, &spec.Environment{DisplayName: "Chaos"}, "")
+	fixture.save(t, string(variable.SecretKind), c.Scope, chaosSecret, "sec_password", &spec.Secret{Value: chaosPassword}, "")
 	fixture.save(t, "volume", c.Scope, volumeName, "vol_primary", &spec.Volume{Driver: "local"}, chaosPrimary)
 	// Keep an ordinary placement in the environment on the original primary so
 	// it remains a candidate for the reviewed rebuild after the database moves.
 	fixture.save(t, "network", c.Scope, "rebuild", "net_rebuild", &spec.Network{Driver: "bridge"}, chaosPrimary)
 	fixture.save(t, "service", c.Scope, "db", chaosDatabase, svc, chaosPrimary)
 	fixture.save(t, string(pgreplica.Kind), c.Scope, "dbr_1", "dbr_1", p, chaosReplica)
-	s.replica = p
 	s.stage("arm the real lease managers")
-	s.rpc(chaosControl, "/arm", p, nil)
+	s.controlRPC("/arm", p, nil)
 	s.beginEvidence()
 	s.wait("armed primary commits, standby rejects writes, and C sees a peer grant", time.Minute, func() bool {
 		o := s.observation()
@@ -344,7 +360,7 @@ func newChaosStand(t *testing.T, engine chaosEngine, synchronous bool) *chaosSta
 	}
 	// The production startup hold runs concurrently with seeding and probing.
 	s.wait("production control-plane startup hold", time.Minute, func() bool {
-		return time.Since(s.started) >= 62*time.Second
+		return time.Since(controlStarted) >= 62*time.Second
 	})
 	return s
 }
@@ -357,20 +373,33 @@ func chaosReadOnly(err error) bool {
 func (s *chaosStand) cleanupDocker(network string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	containers, _ := s.docker.ListContainers(ctx, map[string][]string{"label": {docker.LabelProject + "=" + s.project}})
-	for i := range containers {
-		c := &containers[i]
-		_ = s.docker.UnpauseContainer(ctx, c.ID)
-		if err := s.docker.RemoveContainer(ctx, c.ID, true); err != nil && !docker.IsNotFound(err) {
+	containers, err := s.docker.ListContainers(ctx, map[string][]string{"network": {network}})
+	if err != nil {
+		s.t.Errorf("list chaos bridge containers: %v", err)
+	}
+	remove := func(id string) {
+		_ = s.docker.UnpauseContainer(ctx, id)
+		if err := s.docker.RemoveOneOff(ctx, id); err != nil && !docker.IsNotFound(err) {
 			s.t.Errorf("remove chaos database container: %v", err)
 		}
 	}
-	for _, role := range []string{chaosPrimary, chaosReplica} {
-		_ = s.docker.RemoveContainer(ctx, docker.ScopedName(s.project, "db-"+role), true)
+	for i := range containers {
+		remove(containers[i].ID)
 	}
-	_ = s.docker.RemoveVolume(ctx, docker.ScopedName(s.project, "primary-data"))
+	for _, role := range []string{chaosPrimary, chaosReplica} {
+		remove(docker.ScopedName(s.project, "db-"+role))
+	}
 	if s.replica != nil {
-		_ = s.docker.RemoveVolume(ctx, docker.ScopedName(s.project, s.replica.GetSlot()))
+		remove(s.replica.GetSlot())
+	}
+	volumes, err := s.docker.ListVolumes(ctx, docker.LabelProject)
+	if err != nil {
+		s.t.Errorf("list chaos volumes: %v", err)
+	}
+	for _, volume := range volumes {
+		if volume.Labels[docker.LabelProject] == s.project {
+			_ = s.docker.RemoveVolume(ctx, volume.Name)
+		}
 	}
 	if err := s.docker.RemoveNetwork(ctx, network); err != nil && !docker.IsNotFound(err) {
 		s.t.Errorf("remove chaos bridge: %v", err)
@@ -427,12 +456,12 @@ func (s *chaosStand) call(role string, p *spec.PostgresReplica, op replicaOperat
 	return res
 }
 
-func (s *chaosStand) rpc(role, path string, in, out proto.Message) {
+func (s *chaosStand) controlRPC(path string, in, out proto.Message) {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(s.t.Context(), 20*time.Second)
 	defer cancel()
-	if err := chaosRPC(ctx, s.client, s.config.Peers[role], path, in, out); err != nil {
-		s.t.Fatalf("%s %s: %v", role, path, err)
+	if err := chaosRPC(ctx, s.client, s.config.Peers[chaosControl], path, in, out); err != nil {
+		s.t.Fatalf("control plane %s: %v", path, err)
 	}
 }
 
@@ -577,7 +606,7 @@ func (s *chaosStand) copyAddresses(ctx context.Context) []string {
 	// missing. Find a rebuilt standby on its newly assigned address too.
 	p := s.replica
 	addrs := []string{p.PrimaryAddress, p.ReplicaAddress}
-	containers, err := s.docker.ListContainers(ctx, map[string][]string{"label": {docker.LabelProject + "=" + s.project}})
+	containers, err := s.docker.ListContainers(ctx, map[string][]string{"network": {s.config.Bridge}})
 	if err != nil {
 		return addrs
 	}
@@ -618,7 +647,7 @@ func (s *chaosStand) durableEvidence(ctx context.Context) ([]chaosChange, []chao
 		for i := range rows {
 			c := &rows[i]
 			if c.Summary != "Replica fixture" {
-				changes = append(changes, chaosChange{c.ID, c.State, c.Summary, c.Error})
+				changes = append(changes, chaosChange{c.ID, c.State, c.Summary, c.Error, isAutoFailoverChange(*c)})
 			}
 		}
 		for _, key := range []string{"failover-held:", "failover-completed:", "failover-sync-stalled:"} {
@@ -645,13 +674,17 @@ func (s *chaosStand) nft(script string) error {
 }
 
 func (s *chaosStand) clearFaults() {
-	_ = s.nft("destroy table inet " + s.table + "\ndestroy table bridge " + s.table + "\n")
+	_ = s.nft(s.faultReset())
+}
+
+func (s *chaosStand) faultReset() string {
+	return fmt.Sprintf("table inet %s {}\ndelete table inet %s\ntable bridge %s {}\ndelete table bridge %s\n", s.table, s.table, s.table, s.table)
 }
 
 func (s *chaosStand) links(cp, cr, pr bool) {
 	s.t.Helper()
 	var b strings.Builder
-	fmt.Fprintf(&b, "destroy table inet %s\ndestroy table bridge %s\n", s.table, s.table)
+	b.WriteString(s.faultReset())
 	fmt.Fprintf(&b, "add table inet %s\nadd chain inet %s cut { type filter hook output priority -10; }\n", s.table, s.table)
 	fmt.Fprintf(&b, "add table bridge %s\nadd chain bridge %s cut { type filter hook forward priority -10; }\n", s.table, s.table)
 	cut := func(a, c string) {

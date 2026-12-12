@@ -53,8 +53,29 @@ const (
 
 type chaosProcessConfig struct {
 	Dir, Bridge, Scope, Docker string
+	Table                      string
 	Peers                      map[string]string
 	UDPPort                    uint16
+}
+
+// The processes simulate independent server firewalls on one disposable
+// runner. Use separate nftables tables so tearing down one server's guards
+// cannot remove another server's active fence.
+func (c chaosProcessConfig) kernel(role string) *mesh.KernelLeaseGuard {
+	return &mesh.KernelLeaseGuard{Tools: &hosttool.Runner{Root: filepath.Join(c.Dir, role, "tools")}}
+}
+
+func (c chaosProcessConfig) installNft(role string) error {
+	dir := filepath.Join(c.Dir, role, "tools", "usr", "sbin")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	nft, err := exec.LookPath("nft")
+	if err != nil {
+		return err
+	}
+	script := fmt.Sprintf("#!/bin/sh\n/usr/bin/sed 's/dockwell_db_lease/%s_%s_lease/g' | %q \"$@\"\n", c.Table, role, nft)
+	return os.WriteFile(filepath.Join(dir, "nft"), []byte(script), 0o700)
 }
 
 func (c chaosProcessConfig) ip(role string) string {
@@ -88,12 +109,21 @@ func chaosRequest(ctx context.Context, client *http.Client, addr, path string, b
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, errors.Join(resource.ErrLost, err)
+		}
+		return nil, errors.Join(resource.ErrNotConnected, err)
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err == nil && res.StatusCode != http.StatusOK {
 		err = errors.New(strings.TrimSpace(string(b)))
+		switch res.Header.Get("Chaos-Replica-Error") {
+		case "relay-drain-pending":
+			err = errors.Join(err, resource.ErrReplicaRelayDrainPending)
+		case "drain-aborted":
+			err = errors.Join(err, resource.ErrPostgresDrainAborted)
+		}
 	}
 	return b, err
 }
@@ -125,6 +155,12 @@ func chaosHandle(mux *http.ServeMux, path string, in func() proto.Message, handl
 			}
 		}
 		if err != nil {
+			switch {
+			case errors.Is(err, resource.ErrReplicaRelayDrainPending):
+				w.Header().Set("Chaos-Replica-Error", "relay-drain-pending")
+			case errors.Is(err, resource.ErrPostgresDrainAborted):
+				w.Header().Set("Chaos-Replica-Error", "drain-aborted")
+			}
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
@@ -217,7 +253,7 @@ func chaosServeAgent(t *testing.T, c chaosProcessConfig, role string, mux *http.
 	if err != nil {
 		t.Fatal(err)
 	}
-	kernel := &mesh.KernelLeaseGuard{Tools: &hosttool.Runner{}}
+	kernel := c.kernel(role)
 	if err := kernel.Probe(ctx); err != nil {
 		t.Fatalf("real lease guard is required: %v", err)
 	}
@@ -250,6 +286,13 @@ func chaosServeAgent(t *testing.T, c chaosProcessConfig, role string, mux *http.
 	t.Cleanup(detach)
 	chaosHandle(mux, "/replica", func() proto.Message { return &agentv1.PostgresReplicaCall{} }, func(ctx context.Context, req proto.Message) (proto.Message, error) {
 		call := req.(*agentv1.PostgresReplicaCall)
+		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_SEED {
+			fault := filepath.Join(c.Dir, role+"-reject-seed.arm")
+			if err := os.Remove(fault); err == nil {
+				log.Info("refused one seed operation")
+				return nil, errors.New("chaos interrupted seeding before the initial copy")
+			}
+		}
 		res, err := rt.Call(ctx, call)
 		log.Info("replica operation", "operation", call.GetOperation().String(), "generation", call.GetGeneration(), "ok", err == nil)
 		if err == nil && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
@@ -419,6 +462,13 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 		}()
 		w.WriteHeader(http.StatusOK)
 	})
+	chaosHandle(mux, "/remove-empty", func() proto.Message { return &v1.Change{} }, func(ctx context.Context, _ proto.Message) (proto.Message, error) {
+		plan, err := engine.RemoveServer(ctx, revision.RemoveServer{Server: chaosEmpty, Summary: "Remove an empty server"}, chaosActor)
+		if err != nil {
+			return nil, err
+		}
+		return &v1.Change{Id: plan.Change}, engine.Start(ctx, plan.Change, chaosActor)
+	})
 	go h.RunFailoverCoordinator(ctx)
 	go h.RunReplicaJobs(ctx)
 	go func() {
@@ -494,6 +544,11 @@ func (c chaosProcessConfig) runService(ctx context.Context, dc *docker.Client, r
 	for k, v := range app.GetEnv() {
 		env = append(env, k+"="+v)
 	}
+	for key, name := range svc.GetSecrets() {
+		if name == chaosSecret {
+			env = append(env, key+"="+chaosPassword)
+		}
+	}
 	mount := app.GetMounts()[0]
 	cid, err := dc.CreateContainer(ctx, name, &docker.CreateRequest{
 		Config: docker.Config{Image: app.GetImage(), Cmd: app.GetCommand(), Env: env, Labels: map[string]string{
@@ -513,4 +568,6 @@ func (c chaosProcessConfig) runService(ctx context.Context, dc *docker.Client, r
 }
 
 // Keep the protocol's loopback addresses disjoint from the database bridge.
-func chaosActorAddress(role int) string { return "127.77.0." + strconv.Itoa(role+1) }
+func chaosActorAddress(engine, role int) string {
+	return "127.77." + strconv.Itoa(engine) + "." + strconv.Itoa(role+1)
+}

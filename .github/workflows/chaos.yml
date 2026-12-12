@@ -13,6 +13,10 @@ on:
       failover-only:
         description: "Run only the database failover scenarios with this engine/scenario prefix"
         type: string
+      full-matrix:
+        description: "Use the nightly fault matrix and time budget"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +32,7 @@ jobs:
   chaos:
     name: Chaos on Docker
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.full-matrix) && 60 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Whether this change needs this job
@@ -74,7 +78,7 @@ jobs:
         env:
           CHAOS_HOST_FAULTS: "1"
           CHAOS_REQUIRE_ALL: "1"
-          CHAOS_ROUNDS: ${{ github.event_name == 'schedule' && '3' || '1' }}
+          CHAOS_ROUNDS: ${{ (github.event_name == 'schedule' || inputs.full-matrix) && '3' || '1' }}
           TMPDIR: ${{ runner.temp }}/dockwell-chaos
         run: make chaos
       # Pull requests cover all four fault classes, PostgreSQL synchronous
@@ -84,7 +88,7 @@ jobs:
         if: steps.pick.outputs.run == 'true' && (success() || failure())
         env:
           CHAOS_HOST_FAULTS: "1"
-          CHAOS_FAILOVER: ${{ github.event_name == 'schedule' && 'nightly' || 'pr' }}
+          CHAOS_FAILOVER: ${{ (github.event_name == 'schedule' || inputs.full-matrix) && 'nightly' || 'pr' }}
           CHAOS_FAILOVER_ONLY: ${{ inputs.failover-only }}
           TMPDIR: ${{ runner.temp }}/dockwell-chaos
         run: make chaos-failover
