@@ -20792,6 +20792,9 @@ msgstr "A record at {toLabel} is held until its server serves {domain}."
 msgid "Cancel is available after {at}, once cached {to} delegations expire."
 msgstr "Cancel is available after {at}, once cached {to} delegations expire."
 
+msgid "DNSSEC can be turned off after {at}, once cached DS records expire."
+msgstr "DNSSEC can be turned off after {at}, once cached DS records expire."
+
 msgid "Dockwell can't confirm that {from} is serving {zone}. Check delegation in Traffic path before cancelling."
 msgstr "Dockwell can't confirm that {from} is serving {zone}. Check delegation in Traffic path before cancelling."
 
@@ -20810,6 +20813,9 @@ msgstr "Dockwell couldn't check DS records for {zone}. Leave the nameservers as 
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "Finish is available after {at}, once cached {from} delegations expire."
 
+msgid "New DNS records remain for {domain}. Choose Cancel move in Traffic path before editing the domain."
+msgstr "New DNS records remain for {domain}. Choose Cancel move in Traffic path before editing the domain."
+
 msgid "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
 msgstr "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
 
@@ -20821,6 +20827,12 @@ msgstr "Public DNS for {zone} points at {to}. Keep the move open until you finis
 
 msgid "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
 msgstr "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
+
+msgid "Public DNS for {zone} points to {fromLabel}. Finish becomes available after delegation returns to {toLabel} and caches expire."
+msgstr "Public DNS for {zone} points to {fromLabel}. Finish becomes available after delegation returns to {toLabel} and caches expire."
+
+msgid "Public DNS for {zone} points to {toLabel}. DNSSEC at {fromLabel} can only be turned off while public DNS points to {fromLabel}."
+msgstr "Public DNS for {zone} points to {toLabel}. DNSSEC at {fromLabel} can only be turned off while public DNS points to {fromLabel}."
 
 msgid "Public DNS resolvers returned NXDOMAIN for {zone}, so Dockwell can't read its delegation. Check the zone at your registrar."
 msgstr "Public DNS resolvers returned NXDOMAIN for {zone}, so Dockwell can't read its delegation. Check the zone at your registrar."
@@ -20840,8 +20852,8 @@ msgstr "Remove the DS record for {signedZone} at your registrar before turning o
 msgid "The DNS move for {domain} changed. Open Traffic path to see its current state."
 msgstr "The DNS move for {domain} changed. Open Traffic path to see its current state."
 
-msgid "The DS record has cleared. Turn off DNSSEC at {fromLabel} before changing nameservers."
-msgstr "The DS record has cleared. Turn off DNSSEC at {fromLabel} before changing nameservers."
+msgid "The DS record has cleared. DNSSEC can be turned off before the nameserver switch."
+msgstr "The DS record has cleared. DNSSEC can be turned off before the nameserver switch."
 
 msgid "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
 msgstr "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
@@ -23670,8 +23682,14 @@ msgstr "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} i
 msgid "Cancel move"
 msgstr "Cancel move"
 
+msgid "Cancelling move to {toLabel}"
+msgstr "Cancelling move to {toLabel}"
+
 msgid "Choose Hetzner entry"
 msgstr "Choose Hetzner entry"
+
+msgid "Cleaning up · {toLabel}, zone {toZone}"
+msgstr "Cleaning up · {toLabel}, zone {toZone}"
 
 msgid "Cloudflare's"
 msgstr "Cloudflare's"
@@ -23695,6 +23713,9 @@ msgstr "Current · {fromLabel}, proxied"
 msgid "Current · {fromLabel}, zone {fromZone}"
 msgstr "Current · {fromLabel}, zone {fromZone}"
 
+msgid "DNSSEC can be turned off in {span} · {at}"
+msgstr "DNSSEC can be turned off in {span} · {at}"
+
 msgid "Destination nameservers"
 msgstr "Destination nameservers"
 
@@ -23703,6 +23724,9 @@ msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 
 msgid "Finish and release old records"
 msgstr "Finish and release old records"
+
+msgid "Finish is available after {finishAt}."
+msgstr "Finish is available after {finishAt}."
 
 msgid "Finish move"
 msgstr "Finish move"

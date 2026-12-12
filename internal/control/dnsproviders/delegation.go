@@ -88,6 +88,8 @@ type DelegationResult struct {
 	SeenNameservers      []string `json:"seen_nameservers,omitempty"`
 	ParentTTL            uint32   `json:"parent_ttl,omitempty"`
 	DSPresent            bool     `json:"ds_present,omitempty"`
+	DSTTL                uint32   `json:"ds_ttl,omitempty"`
+	ParentDSTTL          uint32   `json:"parent_ds_ttl,omitempty"`
 	DSUnchecked          bool     `json:"ds_unchecked,omitempty"`
 	DSRecursiveUnchecked bool     `json:"ds_recursive_unchecked,omitempty"`
 	Detail               string   `json:"detail,omitempty"`
@@ -280,6 +282,7 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 	nsResults := make([]nsRes, len(resolvers))
 	dsPresent := make([]bool, len(resolvers))
 	dsChecked := make([]bool, len(resolvers))
+	dsTTLs := make([]uint32, len(resolvers))
 	var parent parentReferral
 
 	var wg sync.WaitGroup
@@ -293,7 +296,7 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 		wg.Go(func() {
 			qctx, qcancel := context.WithTimeout(overallCtx, r.queryTimeout())
 			defer qcancel()
-			dsPresent[i], dsChecked[i] = queryDS(qctx, srv, z, true)
+			dsPresent[i], dsChecked[i], dsTTLs[i] = queryDS(qctx, srv, z, true)
 		})
 	}
 	wg.Go(func() {
@@ -307,6 +310,8 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 		ParentNameservers:    parent.nameservers,
 		ParentTTL:            parent.ttl,
 		DSPresent:            parent.dsPresent || slices.Contains(dsPresent, true),
+		DSTTL:                max(parent.dsTTL, slices.Max(dsTTLs)),
+		ParentDSTTL:          parent.dsTTL,
 		DSUnchecked:          !parent.dsChecked,
 		DSRecursiveUnchecked: slices.Contains(dsChecked, false),
 		SeenNameservers:      parent.seen,
@@ -447,6 +452,7 @@ type parentReferral struct {
 	ttl         uint32
 	dsPresent   bool
 	dsChecked   bool
+	dsTTL       uint32
 	seen        []string
 }
 
@@ -474,7 +480,7 @@ func (r *PublicDelegationReader) queryParentReferral(ctx context.Context, zone s
 			}
 			peer.nameservers = NormalizeNameservers(peer.nameservers)
 			if len(peer.nameservers) > 0 {
-				peer.dsPresent, peer.dsChecked = queryDS(qctx, endpoints[i], zone, false)
+				peer.dsPresent, peer.dsChecked, peer.dsTTL = queryDS(qctx, endpoints[i], zone, false)
 			}
 		})
 	}
@@ -487,13 +493,15 @@ func (r *PublicDelegationReader) queryParentReferral(ctx context.Context, zone s
 		switch {
 		case out.state == DelegationUnavailable:
 			out.nameservers, out.state = peer.nameservers, DelegationAgreed
+			out.dsChecked = true
 		case !slices.Equal(out.nameservers, peer.nameservers):
 			out.state = DelegationSplit
 		}
 		out.ttl = max(out.ttl, peer.ttl)
 		out.seen = append(out.seen, peer.nameservers...)
 		out.dsPresent = out.dsPresent || peer.dsPresent
-		out.dsChecked = out.dsChecked || peer.dsChecked
+		out.dsTTL = max(out.dsTTL, peer.dsTTL)
+		out.dsChecked = out.dsChecked && peer.dsChecked
 	}
 	return out
 }
@@ -654,17 +662,21 @@ func (r *PublicDelegationReader) queryNS(ctx context.Context, server, zone strin
 	return NormalizeNameservers(out), msg.RCode, nil
 }
 
-func queryDS(ctx context.Context, server, zone string, recursive bool) (present, checked bool) {
+func queryDS(ctx context.Context, server, zone string, recursive bool) (present, checked bool, ttl uint32) {
 	msg, err := exchangeDNS(ctx, server, zone, dnsTypeDS, recursive)
 	if err != nil || msg.RCode != dnsmessage.RCodeSuccess || (!recursive && !msg.Authoritative) {
-		return false, false
+		return false, false, 0
 	}
 	want := zone + "."
 	for i := range msg.Answers {
 		ans := &msg.Answers[i]
 		if strings.EqualFold(ans.Header.Name.String(), want) && ans.Header.Type == dnsTypeDS {
-			return true, true
+			present = true
+			ttl = max(ttl, ans.Header.TTL)
 		}
+	}
+	if present {
+		return true, true, ttl
 	}
 	// For a direct negative answer require the parent SOA. An empty packet
 	// or a child-zone SOA does not establish absence at the parent.
@@ -672,10 +684,10 @@ func queryDS(ctx context.Context, server, zone string, recursive bool) (present,
 		rr := &msg.Authorities[i]
 		owner := strings.ToLower(rr.Header.Name.String())
 		if rr.Header.Type == dnsmessage.TypeSOA && owner != want && strings.HasSuffix("."+want, "."+owner) {
-			return false, true
+			return false, true, 0
 		}
 	}
-	return false, false
+	return false, false, 0
 }
 
 func extractAddresses(msg dnsmessage.Message, host string, qtype dnsmessage.Type) []string {

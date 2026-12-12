@@ -709,7 +709,7 @@ func checkPublish(r *resourcev1.Route) error {
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
 		// Nothing written at Cloudflare: nothing more to say.
-		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() || p.GetFinishDnsMove() || p.GetDisableMoveDnssec() {
+		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() || p.GetFinishDnsMove() || p.GetDisableMoveDnssec() || p.GetCancelDnsMove() {
 			return errors.New("a route published with something else in front writes nothing at a DNS provider, so it names no tunnel, move or takeover. Leave them out")
 		}
 		return nil
@@ -772,7 +772,7 @@ func checkPublish(r *resourcev1.Route) error {
 	if p.GetDisableMoveDnssec() && p.GetMove() == nil {
 		return errors.New("turning off DNSSEC for a move requires an active DNS provider move")
 	}
-	if p.GetReleaseMove() {
+	if p.GetReleaseMove() || p.GetCancelDnsMove() {
 		if r.GetFleet() == nil || p.GetMove() != nil {
 			return errors.New("releasing destination DNS records without deleting them only applies when cancelling a fleet domain's DNS provider move")
 		}
@@ -780,18 +780,17 @@ func checkPublish(r *resourcev1.Route) error {
 	return nil
 }
 
-// StripTransient removes transient per-change flags (release_previous,
-// release_move) before storing a route revision so later edits never repeat
-// them (ADR 0138).
+// StripTransient keeps one-time DNS move actions out of the route revision (ADR 0138).
 func (*Driver) StripTransient(spec proto.Message) proto.Message {
 	r, ok := spec.(*resourcev1.Route)
-	if !ok || (!r.GetPublish().GetReleasePrevious() && !r.GetPublish().GetReleaseMove() && !r.GetPublish().GetFinishDnsMove() && !r.GetPublish().GetDisableMoveDnssec()) {
+	if !ok || (!r.GetPublish().GetReleasePrevious() && !r.GetPublish().GetReleaseMove() && !r.GetPublish().GetFinishDnsMove() && !r.GetPublish().GetDisableMoveDnssec() && !r.GetPublish().GetCancelDnsMove()) {
 		return spec
 	}
 	out := proto.CloneOf(r)
 	out.Publish.ReleasePrevious = false
 	out.Publish.ReleaseMove = false
 	out.Publish.FinishDnsMove = false
+	out.Publish.CancelDnsMove = false
 	out.Publish.DisableMoveDnssec = false
 	return out
 }

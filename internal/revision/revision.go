@@ -1129,6 +1129,7 @@ func (p *Plan) Destructive() bool {
 
 // item is one edit with what it starts from.
 type item struct {
+	resumeDNSMove      bool
 	signInRepairServer string
 	replicaRetired     string
 	replicaCarried     bool
@@ -7434,6 +7435,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			if err != nil {
 				return err
 			}
+			if ref.Kind == routeKind {
+				if err := e.resumeDNSMove(ctx, tx, &it, ci, asked); err != nil {
+					return err
+				}
+			}
 			if daemonPlan := planned.first(ref, nil); daemonPlan != nil && len(daemonPlan.DockerDaemon.GetFileChanges()) > 0 {
 				if it.base != ci.BaseRevision {
 					continue
@@ -7444,7 +7450,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				}
 				it.encoded, it.id = asked, cmp.Or(it.id, ci.ResourceID)
 			}
-			if toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
+			if !it.resumeDNSMove && toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
 				// A later change moved it on. What a drain was still to take off a
 				// server it drained goes all the same, whatever version runs there, as
 				// the latest placement doesn't have that server either (ADR 0118).
@@ -7656,7 +7662,31 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	}
 	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
 	if err != nil {
-		e.letGo(ctx, changeID)
+		defer e.letGo(ctx, changeID)
+		if len(items) == 1 && items[0].resumeDNSMove {
+			if refusal, ok := errors.AsType[*DNSMoveRefusal](err); ok {
+				// A fresh DNS check refused cleanup after the restart. Leave
+				// the committed route in place and let Traffic path replan.
+				e.track(c.ID, before)
+				failed := false
+				for i := range before.Steps {
+					if before.Steps[i].State.Final() {
+						continue
+					}
+					if !failed {
+						e.failed(c.ID, i, refusal)
+						failed = true
+					} else {
+						e.step(c.ID, i, StepSkipped, "Skipped because the DNS move is waiting for a new plan")
+					}
+				}
+				if err := e.finishWith(ctx, c, store.ChangeFailed, refusal.Error(), "change.failed", e.progress(c.ID), nil, nil); err != nil {
+					return nil, err
+				}
+				e.published(c.ID, store.ChangeFailed)
+				return nil, nil
+			}
+		}
 		return nil, err
 	}
 	// What it drains, and where it gives replicas, are as reviewed, so a resumed drain

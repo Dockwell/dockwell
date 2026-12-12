@@ -794,6 +794,8 @@ const (
 	DnsMovePhase_DNS_MOVE_PHASE_CANCELLED DnsMovePhase = 6
 	// The route has switched and source record cleanup remains.
 	DnsMovePhase_DNS_MOVE_PHASE_FINISHING DnsMovePhase = 7
+	// Cancellation has committed and destination records still need cleanup.
+	DnsMovePhase_DNS_MOVE_PHASE_CANCELLING DnsMovePhase = 8
 )
 
 // Enum value maps for DnsMovePhase.
@@ -807,6 +809,7 @@ var (
 		5: "DNS_MOVE_PHASE_FINISHED",
 		6: "DNS_MOVE_PHASE_CANCELLED",
 		7: "DNS_MOVE_PHASE_FINISHING",
+		8: "DNS_MOVE_PHASE_CANCELLING",
 	}
 	DnsMovePhase_value = map[string]int32{
 		"DNS_MOVE_PHASE_UNSPECIFIED":    0,
@@ -817,6 +820,7 @@ var (
 		"DNS_MOVE_PHASE_FINISHED":       5,
 		"DNS_MOVE_PHASE_CANCELLED":      6,
 		"DNS_MOVE_PHASE_FINISHING":      7,
+		"DNS_MOVE_PHASE_CANCELLING":     8,
 	}
 )
 
@@ -916,6 +920,14 @@ const (
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_FINISHING DnsMoveDetailCode = 30
 	// Cloudflare signing is active and the public DS record has cleared.
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE DnsMoveDetailCode = 31
+	// Destination cleanup must complete before the route can be edited.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_CANCELLING DnsMoveDetailCode = 32
+	// The DS record has cleared and caches still need time to expire.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT DnsMoveDetailCode = 33
+	// DNSSEC can only be disabled while public delegation agrees on the source.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION DnsMoveDetailCode = 34
+	// Public delegation returned to the source before Finish could complete.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE DnsMoveDetailCode = 35
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -953,40 +965,48 @@ var (
 		29: "DNS_MOVE_DETAIL_CODE_MOVE_CHANGED",
 		30: "DNS_MOVE_DETAIL_CODE_FINISHING",
 		31: "DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE",
+		32: "DNS_MOVE_DETAIL_CODE_CANCELLING",
+		33: "DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT",
+		34: "DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION",
+		35: "DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
-		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                   0,
-		"DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER":    1,
-		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING":    2,
-		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD":       3,
-		"DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE":        4,
-		"DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS":       5,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY":           6,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL":           7,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN":           8,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS":              9,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED":           10,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT":              11,
-		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH":    12,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED":              13,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER":              14,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE":                 15,
-		"DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE":              16,
-		"DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR":                17,
-		"DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE":        18,
-		"DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS":               19,
-		"DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS":          20,
-		"DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING":        21,
-		"DNS_MOVE_DETAIL_CODE_QUIET_WAIT":                    22,
-		"DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT":             23,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION":     24,
-		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE": 25,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED":              26,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING":          27,
-		"DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE":             28,
-		"DNS_MOVE_DETAIL_CODE_MOVE_CHANGED":                  29,
-		"DNS_MOVE_DETAIL_CODE_FINISHING":                     30,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE":            31,
+		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                      0,
+		"DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER":       1,
+		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING":       2,
+		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD":          3,
+		"DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE":           4,
+		"DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS":          5,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY":              6,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL":              7,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN":              8,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS":                 9,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED":              10,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT":                 11,
+		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH":       12,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED":                 13,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER":                 14,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE":                    15,
+		"DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE":                 16,
+		"DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR":                   17,
+		"DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE":           18,
+		"DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS":                  19,
+		"DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS":             20,
+		"DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING":           21,
+		"DNS_MOVE_DETAIL_CODE_QUIET_WAIT":                       22,
+		"DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT":                23,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION":        24,
+		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE":    25,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED":                 26,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING":             27,
+		"DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE":                28,
+		"DNS_MOVE_DETAIL_CODE_MOVE_CHANGED":                     29,
+		"DNS_MOVE_DETAIL_CODE_FINISHING":                        30,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE":               31,
+		"DNS_MOVE_DETAIL_CODE_CANCELLING":                       32,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT":                33,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION": 34,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE":             35,
 	}
 )
 
@@ -5647,8 +5667,10 @@ type TrafficDnsMove struct {
 	CancelBlockedCode DnsMoveDetailCode `protobuf:"varint,29,opt,name=cancel_blocked_code,json=cancelBlockedCode,proto3,enum=dockwell.v1.DnsMoveDetailCode" json:"cancel_blocked_code,omitempty"`
 	// The source provides a signing control and public DNS no longer has a DS record.
 	CanDisableDnssec bool `protobuf:"varint,30,opt,name=can_disable_dnssec,json=canDisableDnssec,proto3" json:"can_disable_dnssec,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Earliest time source signing can be disabled after the DS record clears.
+	DnssecReadyAt *timestamppb.Timestamp `protobuf:"bytes,31,opt,name=dnssec_ready_at,json=dnssecReadyAt,proto3" json:"dnssec_ready_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TrafficDnsMove) Reset() {
@@ -5889,6 +5911,13 @@ func (x *TrafficDnsMove) GetCanDisableDnssec() bool {
 		return x.CanDisableDnssec
 	}
 	return false
+}
+
+func (x *TrafficDnsMove) GetDnssecReadyAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DnssecReadyAt
+	}
+	return nil
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.
@@ -7613,7 +7642,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x16release_without_delete\x18\x06 \x01(\bR\x14releaseWithoutDelete\x12\x18\n" +
 	"\asummary\x18\a \x01(\tR\asummary\"J\n" +
 	"\x1bPlanDnsProviderMoveResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x9b\v\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xdf\v\n" +
 	"\x0eTrafficDnsMove\x12/\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x19.dockwell.v1.DnsMovePhaseR\x05phase\x12#\n" +
 	"\rfrom_provider\x18\x02 \x01(\tR\ffromProvider\x12,\n" +
@@ -7651,7 +7680,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x0edetail_address\x18\x1b \x01(\tR\rdetailAddress\x12'\n" +
 	"\x0fdetail_provider\x18\x1c \x01(\tR\x0edetailProvider\x12N\n" +
 	"\x13cancel_blocked_code\x18\x1d \x01(\x0e2\x1e.dockwell.v1.DnsMoveDetailCodeR\x11cancelBlockedCode\x12,\n" +
-	"\x12can_disable_dnssec\x18\x1e \x01(\bR\x10canDisableDnssec\"\x89\x01\n" +
+	"\x12can_disable_dnssec\x18\x1e \x01(\bR\x10canDisableDnssec\x12B\n" +
+	"\x0fdnssec_ready_at\x18\x1f \x01(\v2\x1a.google.protobuf.TimestampR\rdnssecReadyAt\"\x89\x01\n" +
 	"\x0eTrafficAwaited\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -7856,7 +7886,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x1eDNS_PROVIDER_MOVE_ACTION_START\x10\x01\x12#\n" +
 	"\x1fDNS_PROVIDER_MOVE_ACTION_CANCEL\x10\x02\x12#\n" +
 	"\x1fDNS_PROVIDER_MOVE_ACTION_FINISH\x10\x03\x12+\n" +
-	"'DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC\x10\x04*\x81\x02\n" +
+	"'DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC\x10\x04*\xa0\x02\n" +
 	"\fDnsMovePhase\x12\x1e\n" +
 	"\x1aDNS_MOVE_PHASE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16DNS_MOVE_PHASE_PLANNED\x10\x01\x12!\n" +
@@ -7865,7 +7895,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x17DNS_MOVE_PHASE_VERIFIED\x10\x04\x12\x1b\n" +
 	"\x17DNS_MOVE_PHASE_FINISHED\x10\x05\x12\x1c\n" +
 	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06\x12\x1c\n" +
-	"\x18DNS_MOVE_PHASE_FINISHING\x10\a*\xc3\v\n" +
+	"\x18DNS_MOVE_PHASE_FINISHING\x10\a\x12\x1d\n" +
+	"\x19DNS_MOVE_PHASE_CANCELLING\x10\b*\xfe\f\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -7899,7 +7930,11 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"&DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE\x10\x1c\x12%\n" +
 	"!DNS_MOVE_DETAIL_CODE_MOVE_CHANGED\x10\x1d\x12\"\n" +
 	"\x1eDNS_MOVE_DETAIL_CODE_FINISHING\x10\x1e\x12+\n" +
-	"'DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE\x10\x1f*\xa3\x02\n" +
+	"'DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE\x10\x1f\x12#\n" +
+	"\x1fDNS_MOVE_DETAIL_CODE_CANCELLING\x10 \x12*\n" +
+	"&DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT\x10!\x129\n" +
+	"5DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION\x10\"\x12-\n" +
+	")DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE\x10#*\xa3\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +
@@ -8163,61 +8198,62 @@ var file_dockwell_v1_domain_proto_depIdxs = []int32{
 	84,  // 76: dockwell.v1.TrafficDnsMove.cancel_ready_at:type_name -> google.protobuf.Timestamp
 	12,  // 77: dockwell.v1.TrafficDnsMove.detail_code:type_name -> dockwell.v1.DnsMoveDetailCode
 	12,  // 78: dockwell.v1.TrafficDnsMove.cancel_blocked_code:type_name -> dockwell.v1.DnsMoveDetailCode
-	13,  // 79: dockwell.v1.TrafficAwaited.reason:type_name -> dockwell.v1.TrafficAwaitedReason
-	71,  // 80: dockwell.v1.TrafficEntry.records:type_name -> dockwell.v1.TrafficRecord
-	84,  // 81: dockwell.v1.TrafficRecord.withdrawn_at:type_name -> google.protobuf.Timestamp
-	15,  // 82: dockwell.v1.TrafficIngress.problem:type_name -> dockwell.v1.TrafficProblem
-	93,  // 83: dockwell.v1.TrafficReplica.health:type_name -> dockwell.v1.HealthState
-	16,  // 84: dockwell.v1.TrafficReplica.fleet_address_reason:type_name -> dockwell.v1.FleetAddressReason
-	77,  // 85: dockwell.v1.TrafficReplica.range_conflict:type_name -> dockwell.v1.FleetRangeConflict
-	76,  // 86: dockwell.v1.TrafficReplica.replica_networks:type_name -> dockwell.v1.FleetReplicaNetwork
-	75,  // 87: dockwell.v1.TrafficReplica.link_hold:type_name -> dockwell.v1.TrafficLinkHold
-	94,  // 88: dockwell.v1.TrafficLinkHold.problem:type_name -> dockwell.v1.LinkReachProblem
-	84,  // 89: dockwell.v1.TrafficLinkHold.since:type_name -> google.protobuf.Timestamp
-	17,  // 90: dockwell.v1.FleetRangeConflict.kind:type_name -> dockwell.v1.FleetRangeConflictKind
-	84,  // 91: dockwell.v1.RenewCertificateResponse.previous_expire_time:type_name -> google.protobuf.Timestamp
-	91,  // 92: dockwell.v1.SetCustomCertificateResponse.change:type_name -> dockwell.v1.Change
-	84,  // 93: dockwell.v1.DownloadCertificateResponse.not_before:type_name -> google.protobuf.Timestamp
-	84,  // 94: dockwell.v1.DownloadCertificateResponse.not_after:type_name -> google.protobuf.Timestamp
-	43,  // 95: dockwell.v1.DomainService.ListDomains:input_type -> dockwell.v1.ListDomainsRequest
-	36,  // 96: dockwell.v1.DomainService.CheckDomain:input_type -> dockwell.v1.CheckDomainRequest
-	55,  // 97: dockwell.v1.DomainService.PlanTestAddress:input_type -> dockwell.v1.PlanTestAddressRequest
-	57,  // 98: dockwell.v1.DomainService.PreviewTestAddress:input_type -> dockwell.v1.PreviewTestAddressRequest
-	23,  // 99: dockwell.v1.DomainService.ListCertificates:input_type -> dockwell.v1.ListCertificatesRequest
-	26,  // 100: dockwell.v1.DomainService.ListDnsProviders:input_type -> dockwell.v1.ListDnsProvidersRequest
-	28,  // 101: dockwell.v1.DomainService.SyncDnsProvider:input_type -> dockwell.v1.SyncDnsProviderRequest
-	32,  // 102: dockwell.v1.DomainService.CheckDnsProvider:input_type -> dockwell.v1.CheckDnsProviderRequest
-	18,  // 103: dockwell.v1.DomainService.ListSigninProviders:input_type -> dockwell.v1.ListSigninProvidersRequest
-	21,  // 104: dockwell.v1.DomainService.CheckSigninProvider:input_type -> dockwell.v1.CheckSigninProviderRequest
-	59,  // 105: dockwell.v1.DomainService.PlanFleetDomain:input_type -> dockwell.v1.PlanFleetDomainRequest
-	66,  // 106: dockwell.v1.DomainService.PlanDnsProviderMove:input_type -> dockwell.v1.PlanDnsProviderMoveRequest
-	61,  // 107: dockwell.v1.DomainService.GetTrafficPath:input_type -> dockwell.v1.GetTrafficPathRequest
-	63,  // 108: dockwell.v1.DomainService.ListTrafficPaths:input_type -> dockwell.v1.ListTrafficPathsRequest
-	54,  // 109: dockwell.v1.DomainService.RenewCertificate:input_type -> dockwell.v1.RenewCertificateRequest
-	79,  // 110: dockwell.v1.DomainService.SetCustomCertificate:input_type -> dockwell.v1.SetCustomCertificateRequest
-	81,  // 111: dockwell.v1.DomainService.DownloadCertificate:input_type -> dockwell.v1.DownloadCertificateRequest
-	44,  // 112: dockwell.v1.DomainService.ListDomains:output_type -> dockwell.v1.ListDomainsResponse
-	37,  // 113: dockwell.v1.DomainService.CheckDomain:output_type -> dockwell.v1.CheckDomainResponse
-	56,  // 114: dockwell.v1.DomainService.PlanTestAddress:output_type -> dockwell.v1.PlanTestAddressResponse
-	58,  // 115: dockwell.v1.DomainService.PreviewTestAddress:output_type -> dockwell.v1.PreviewTestAddressResponse
-	24,  // 116: dockwell.v1.DomainService.ListCertificates:output_type -> dockwell.v1.ListCertificatesResponse
-	27,  // 117: dockwell.v1.DomainService.ListDnsProviders:output_type -> dockwell.v1.ListDnsProvidersResponse
-	29,  // 118: dockwell.v1.DomainService.SyncDnsProvider:output_type -> dockwell.v1.SyncDnsProviderResponse
-	33,  // 119: dockwell.v1.DomainService.CheckDnsProvider:output_type -> dockwell.v1.CheckDnsProviderResponse
-	19,  // 120: dockwell.v1.DomainService.ListSigninProviders:output_type -> dockwell.v1.ListSigninProvidersResponse
-	22,  // 121: dockwell.v1.DomainService.CheckSigninProvider:output_type -> dockwell.v1.CheckSigninProviderResponse
-	60,  // 122: dockwell.v1.DomainService.PlanFleetDomain:output_type -> dockwell.v1.PlanFleetDomainResponse
-	67,  // 123: dockwell.v1.DomainService.PlanDnsProviderMove:output_type -> dockwell.v1.PlanDnsProviderMoveResponse
-	62,  // 124: dockwell.v1.DomainService.GetTrafficPath:output_type -> dockwell.v1.GetTrafficPathResponse
-	64,  // 125: dockwell.v1.DomainService.ListTrafficPaths:output_type -> dockwell.v1.ListTrafficPathsResponse
-	78,  // 126: dockwell.v1.DomainService.RenewCertificate:output_type -> dockwell.v1.RenewCertificateResponse
-	80,  // 127: dockwell.v1.DomainService.SetCustomCertificate:output_type -> dockwell.v1.SetCustomCertificateResponse
-	82,  // 128: dockwell.v1.DomainService.DownloadCertificate:output_type -> dockwell.v1.DownloadCertificateResponse
-	112, // [112:129] is the sub-list for method output_type
-	95,  // [95:112] is the sub-list for method input_type
-	95,  // [95:95] is the sub-list for extension type_name
-	95,  // [95:95] is the sub-list for extension extendee
-	0,   // [0:95] is the sub-list for field type_name
+	84,  // 79: dockwell.v1.TrafficDnsMove.dnssec_ready_at:type_name -> google.protobuf.Timestamp
+	13,  // 80: dockwell.v1.TrafficAwaited.reason:type_name -> dockwell.v1.TrafficAwaitedReason
+	71,  // 81: dockwell.v1.TrafficEntry.records:type_name -> dockwell.v1.TrafficRecord
+	84,  // 82: dockwell.v1.TrafficRecord.withdrawn_at:type_name -> google.protobuf.Timestamp
+	15,  // 83: dockwell.v1.TrafficIngress.problem:type_name -> dockwell.v1.TrafficProblem
+	93,  // 84: dockwell.v1.TrafficReplica.health:type_name -> dockwell.v1.HealthState
+	16,  // 85: dockwell.v1.TrafficReplica.fleet_address_reason:type_name -> dockwell.v1.FleetAddressReason
+	77,  // 86: dockwell.v1.TrafficReplica.range_conflict:type_name -> dockwell.v1.FleetRangeConflict
+	76,  // 87: dockwell.v1.TrafficReplica.replica_networks:type_name -> dockwell.v1.FleetReplicaNetwork
+	75,  // 88: dockwell.v1.TrafficReplica.link_hold:type_name -> dockwell.v1.TrafficLinkHold
+	94,  // 89: dockwell.v1.TrafficLinkHold.problem:type_name -> dockwell.v1.LinkReachProblem
+	84,  // 90: dockwell.v1.TrafficLinkHold.since:type_name -> google.protobuf.Timestamp
+	17,  // 91: dockwell.v1.FleetRangeConflict.kind:type_name -> dockwell.v1.FleetRangeConflictKind
+	84,  // 92: dockwell.v1.RenewCertificateResponse.previous_expire_time:type_name -> google.protobuf.Timestamp
+	91,  // 93: dockwell.v1.SetCustomCertificateResponse.change:type_name -> dockwell.v1.Change
+	84,  // 94: dockwell.v1.DownloadCertificateResponse.not_before:type_name -> google.protobuf.Timestamp
+	84,  // 95: dockwell.v1.DownloadCertificateResponse.not_after:type_name -> google.protobuf.Timestamp
+	43,  // 96: dockwell.v1.DomainService.ListDomains:input_type -> dockwell.v1.ListDomainsRequest
+	36,  // 97: dockwell.v1.DomainService.CheckDomain:input_type -> dockwell.v1.CheckDomainRequest
+	55,  // 98: dockwell.v1.DomainService.PlanTestAddress:input_type -> dockwell.v1.PlanTestAddressRequest
+	57,  // 99: dockwell.v1.DomainService.PreviewTestAddress:input_type -> dockwell.v1.PreviewTestAddressRequest
+	23,  // 100: dockwell.v1.DomainService.ListCertificates:input_type -> dockwell.v1.ListCertificatesRequest
+	26,  // 101: dockwell.v1.DomainService.ListDnsProviders:input_type -> dockwell.v1.ListDnsProvidersRequest
+	28,  // 102: dockwell.v1.DomainService.SyncDnsProvider:input_type -> dockwell.v1.SyncDnsProviderRequest
+	32,  // 103: dockwell.v1.DomainService.CheckDnsProvider:input_type -> dockwell.v1.CheckDnsProviderRequest
+	18,  // 104: dockwell.v1.DomainService.ListSigninProviders:input_type -> dockwell.v1.ListSigninProvidersRequest
+	21,  // 105: dockwell.v1.DomainService.CheckSigninProvider:input_type -> dockwell.v1.CheckSigninProviderRequest
+	59,  // 106: dockwell.v1.DomainService.PlanFleetDomain:input_type -> dockwell.v1.PlanFleetDomainRequest
+	66,  // 107: dockwell.v1.DomainService.PlanDnsProviderMove:input_type -> dockwell.v1.PlanDnsProviderMoveRequest
+	61,  // 108: dockwell.v1.DomainService.GetTrafficPath:input_type -> dockwell.v1.GetTrafficPathRequest
+	63,  // 109: dockwell.v1.DomainService.ListTrafficPaths:input_type -> dockwell.v1.ListTrafficPathsRequest
+	54,  // 110: dockwell.v1.DomainService.RenewCertificate:input_type -> dockwell.v1.RenewCertificateRequest
+	79,  // 111: dockwell.v1.DomainService.SetCustomCertificate:input_type -> dockwell.v1.SetCustomCertificateRequest
+	81,  // 112: dockwell.v1.DomainService.DownloadCertificate:input_type -> dockwell.v1.DownloadCertificateRequest
+	44,  // 113: dockwell.v1.DomainService.ListDomains:output_type -> dockwell.v1.ListDomainsResponse
+	37,  // 114: dockwell.v1.DomainService.CheckDomain:output_type -> dockwell.v1.CheckDomainResponse
+	56,  // 115: dockwell.v1.DomainService.PlanTestAddress:output_type -> dockwell.v1.PlanTestAddressResponse
+	58,  // 116: dockwell.v1.DomainService.PreviewTestAddress:output_type -> dockwell.v1.PreviewTestAddressResponse
+	24,  // 117: dockwell.v1.DomainService.ListCertificates:output_type -> dockwell.v1.ListCertificatesResponse
+	27,  // 118: dockwell.v1.DomainService.ListDnsProviders:output_type -> dockwell.v1.ListDnsProvidersResponse
+	29,  // 119: dockwell.v1.DomainService.SyncDnsProvider:output_type -> dockwell.v1.SyncDnsProviderResponse
+	33,  // 120: dockwell.v1.DomainService.CheckDnsProvider:output_type -> dockwell.v1.CheckDnsProviderResponse
+	19,  // 121: dockwell.v1.DomainService.ListSigninProviders:output_type -> dockwell.v1.ListSigninProvidersResponse
+	22,  // 122: dockwell.v1.DomainService.CheckSigninProvider:output_type -> dockwell.v1.CheckSigninProviderResponse
+	60,  // 123: dockwell.v1.DomainService.PlanFleetDomain:output_type -> dockwell.v1.PlanFleetDomainResponse
+	67,  // 124: dockwell.v1.DomainService.PlanDnsProviderMove:output_type -> dockwell.v1.PlanDnsProviderMoveResponse
+	62,  // 125: dockwell.v1.DomainService.GetTrafficPath:output_type -> dockwell.v1.GetTrafficPathResponse
+	64,  // 126: dockwell.v1.DomainService.ListTrafficPaths:output_type -> dockwell.v1.ListTrafficPathsResponse
+	78,  // 127: dockwell.v1.DomainService.RenewCertificate:output_type -> dockwell.v1.RenewCertificateResponse
+	80,  // 128: dockwell.v1.DomainService.SetCustomCertificate:output_type -> dockwell.v1.SetCustomCertificateResponse
+	82,  // 129: dockwell.v1.DomainService.DownloadCertificate:output_type -> dockwell.v1.DownloadCertificateResponse
+	113, // [113:130] is the sub-list for method output_type
+	96,  // [96:113] is the sub-list for method input_type
+	96,  // [96:96] is the sub-list for extension type_name
+	96,  // [96:96] is the sub-list for extension extendee
+	0,   // [0:96] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_domain_proto_init() }

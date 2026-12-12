@@ -11,6 +11,7 @@ import {
   ChangeElsewhereSchema,
   ChangeState,
   DatabaseDumpSchema,
+  DnsMoveDetailCode,
   DomainCheckSchema,
   DomainCheckState,
   DroppedMountSchema,
@@ -1572,6 +1573,39 @@ describe("the plan sheet", () => {
     expect(sheet.textContent).toContain("find out what its remove does to the folder it runs from");
     // Each of these would lose what the service mounts, or stop what was taken on.
     expect(sheet.textContent).not.toMatch(/keep its data|Stop it in|or remove it there/);
+  });
+
+  it.each([
+    [DnsMoveDetailCode.FINISHING, "app.example.com 仍有旧 DNS 记录。请先在流量路径中选择完成迁移，再编辑域名。"],
+    [DnsMoveDetailCode.CANCELLING, "app.example.com 仍有新 DNS 记录。请先在流量路径中选择取消迁移，再编辑域名。"],
+  ])("localizes the DNS cleanup refusal (%s)", async (code, expected) => {
+    await activateLocale("zh-CN");
+    try {
+      const root = createRootRoute({
+        component: () => (
+          <ChangeSheetProvider>
+            <Opener opening={proposeWeb} />
+          </ChangeSheetProvider>
+        ),
+      });
+      const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+      renderWithApi(<RouterProvider router={router} />, {
+        changes: {
+          proposeChange: () => {
+            throw new ConnectError("provider error detail", Code.FailedPrecondition, {
+              "Dockwell-Error": "dns_move_refused",
+              "Dockwell-Dns-Move": JSON.stringify({ code, domain: "app.example.com" }),
+            });
+          },
+          watchChange: feed<WatchChangeResponse>().stream,
+        },
+      });
+      expect(await screen.findByText(expected)).toBeVisible();
+      expect(screen.queryByText(/provider error detail/)).not.toBeInTheDocument();
+    } finally {
+      cleanup();
+      await activateLocale("en");
+    }
   });
 
   it("sets the commands in a refusal apart, as the panel's font joins their dashes", async () => {

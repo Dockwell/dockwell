@@ -428,7 +428,7 @@ func TestPublicDelegationParentReferralTTLsDSAndReasons(t *testing.T) {
 	if got.ParentState != DelegationAgreed || !slices.Equal(got.ParentNameservers, HetznerDefaultNameservers) || got.ParentTTL != 172800 {
 		t.Fatalf("parent referral = %+v, want Hetzner NS with TTL 172800", got)
 	}
-	if !got.DSPresent || got.DSUnchecked {
+	if !got.DSPresent || got.DSUnchecked || got.DSTTL != 3600 || got.ParentDSTTL != 3600 {
 		t.Fatalf("expected a confirmed DS at the parent: %+v", got)
 	}
 	childAddr := startLoopbackDNS(t, func(_ dnsmessage.Message, _ bool) dnsmessage.Message {

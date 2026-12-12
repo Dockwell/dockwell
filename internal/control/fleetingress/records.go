@@ -364,9 +364,10 @@ func (r *Records) Look(ctx context.Context) error {
 	seenRoutes := map[string]bool{}
 	seenTroubles := map[troubleKey]bool{}
 	type scopeJob struct {
-		scope providerScope
-		run   func(context.Context) error
-		err   error
+		scope   providerScope
+		run     func(context.Context) error
+		started bool
+		err     error
 	}
 	type routeWork struct {
 		skipped bool
@@ -435,10 +436,11 @@ func (r *Records) Look(ctx context.Context) error {
 				scopeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel()
 				for _, job := range queue {
-					job.err = scopeCtx.Err()
-					if job.err == nil {
-						job.err = job.run(scopeCtx)
+					if scopeCtx.Err() != nil {
+						break
 					}
+					job.started = true
+					job.err = job.run(scopeCtx)
 				}
 			})
 		}
@@ -491,6 +493,9 @@ func (r *Records) Look(ctx context.Context) error {
 				rk := retryKey{rt.ID, sc.provider, sc.zoneID}
 				tk := troubleKey{rt.Domain, sc.provider, sc.zoneID}
 				seenTroubles[tk] = true
+				if !job.started {
+					continue
+				}
 				if err != nil {
 					prev, had := r.retry[rk]
 					next := retryFirst

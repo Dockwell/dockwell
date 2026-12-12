@@ -1961,6 +1961,8 @@ message RoutePublish {
   bool finish_dns_move = 8 [(no_flag) = true];
   // Transient per-change flag to stop Cloudflare signing after DS records expire.
   bool disable_move_dnssec = 9 [(no_flag) = true];
+  // Retry destination cleanup after cancelling a move. Only for this change.
+  bool cancel_dns_move = 10 [(no_flag) = true];
 }
 
 // RouteDnsMove is the destination of an in-progress DNS provider move for a

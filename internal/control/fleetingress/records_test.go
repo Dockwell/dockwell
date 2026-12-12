@@ -1051,3 +1051,44 @@ func TestDualProviderRecordKeeperWithdrawsWhilePeerIsBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderQueueDoesNotReportUnstartedWithdrawals(t *testing.T) {
+	t.Parallel()
+	s := newRecordStand(t, store.SQLite)
+	s.routes = append(s.routes, Route{ID: "rte_2", Domain: "other.example.com", Ingress: []string{"srv_1", "srv_2"}})
+	s.put(t, "rte_2", "other.example.com", "A", map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2"}, store.CloudflarePublished)
+	s.look(t, goodLooks)
+	f := &blockedWithdrawal{fakeRecorder: s.rec, blocked: make(chan struct{}), release: make(chan struct{})}
+	s.records.Recorder = f
+	s.set("srv_2", false)
+	s.look(t, badLooks-1)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.records.Look(ctx) }()
+	select {
+	case <-f.blocked:
+		cancel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("the provider queue did not start")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	troubles := slices.DeleteFunc(s.records.Troubles(), func(tr Trouble) bool { return tr.Problem == "" })
+	if len(troubles) != 1 || troubles[0].Domain != s.routes[0].Domain {
+		t.Fatalf("only the attempted withdrawal should have a trouble: %+v", troubles)
+	}
+	s.records.Recorder = s.rec
+	s.look(t, 1)
+	if err := s.db.View(t.Context(), func(tx *store.Tx) error {
+		row, err := tx.CloudflareRecordByID(t.Context(), "rte_2-192.0.2.2")
+		if err == nil && row.State != store.CloudflareWithdrawn {
+			t.Fatalf("the unstarted withdrawal did not run in the next tick: %+v", row)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

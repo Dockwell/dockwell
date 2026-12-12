@@ -204,6 +204,11 @@ func asRecord(r *resource.ProviderRecord) dnsproviders.Record {
 // short, and keeps it as Dockwell's, with what it replaced, if anything.
 func (p *Publisher) createRecord(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep, replaced string) (string, error) {
 	_, err := p.createRecordWithID(ctx, changeID, route, s, replaced)
+	if s.Pending != "" && (s.Mode == moveCancelDelete || s.Mode == moveFinishDelete) && errors.As(err, new(letGo)) {
+		if releaseErr := p.detachMoveBackup(ctx, s.Pending); releaseErr != nil {
+			return "", releaseErr
+		}
+	}
 	return "", err
 }
 
@@ -605,11 +610,52 @@ func (p *Publisher) letGoOfRecord(ctx context.Context, s resource.ProviderStep) 
 		if err := p.keepBackup(ctx, tx, s.Record.ID); err != nil {
 			return err
 		}
+		if s.Mode == moveCancelRelease {
+			row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if err := p.keepWithdrawnImport(ctx, tx, row); err != nil {
+				return err
+			}
+		}
 		return tx.DeleteCloudflareRecord(ctx, s.Record.ID)
 	}); err != nil {
 		return "", err
 	}
 	return "", letGo{"Dockwell let go of " + s.Name + "'s record, which stays as it is"}
+}
+
+// The keeper may have removed the operator's imported record. Keep a
+// detached copy under Integrations using its original TTL, comment and value.
+func (p *Publisher) keepWithdrawnImport(ctx context.Context, tx *store.Tx, row store.CloudflareRecord) error {
+	if row.TakenOnAt == nil || row.State != store.CloudflareWithdrawn {
+		return nil
+	}
+	old, err := json.Marshal(dnsproviders.Record{
+		ID: row.ID, Name: row.Name, Type: row.Type, Content: row.Content,
+		Proxied: row.Proxied, TTL: cmp.Or(row.MoveImportTTL, row.TTL), Comment: row.Comment,
+	})
+	if err != nil {
+		return err
+	}
+	backup := pendingRow(row, string(old), p.now())
+	backup.ID, backup.RouteID = pending(row.ID+":import"), ""
+	return tx.PutCloudflareRecord(ctx, backup)
+}
+
+func (p *Publisher) detachMoveBackup(ctx context.Context, id string) error {
+	return p.DB.Update(ctx, func(tx *store.Tx) error {
+		row, err := tx.CloudflareRecordByID(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row.RouteID = ""
+		return tx.PutCloudflareRecord(ctx, row)
+	})
 }
 
 // releaseMoveRecord leaves live records and saved copies intact. A saved copy
@@ -627,6 +673,11 @@ func (p *Publisher) releaseMoveRecord(ctx context.Context, s resource.ProviderSt
 		if row.Type == store.CloudflarePendingType {
 			row.RouteID = ""
 			return tx.PutCloudflareRecord(ctx, row)
+		}
+		if s.Mode == moveCancelRelease {
+			if err := p.keepWithdrawnImport(ctx, tx, row); err != nil {
+				return err
+			}
 		}
 		if row.Replaced != "" {
 			backup := pendingRow(row, row.Replaced, p.now())
@@ -792,11 +843,8 @@ func (p *Publisher) markRetainedRecord(ctx context.Context, routeID string, s re
 		return "", letGo{}
 	}
 	comment := p.Comment(routeID)
-	if row.Comment == comment {
-		return "", letGo{}
-	}
 	oldID := row.ID
-	if row.State != store.CloudflareWithdrawn {
+	if row.Comment != comment && row.State != store.CloudflareWithdrawn {
 		t, err := p.zoneOf(ctx, s)
 		if err != nil {
 			return "", err
@@ -830,6 +878,7 @@ func (p *Publisher) markRetainedRecord(ctx context.Context, routeID string, s re
 	}
 	row.Comment = comment
 	row.MoveImportedAt = cmp.Or(row.MoveImportedAt, row.TakenOnAt)
+	row.TakenOnAt = nil
 	return "", p.DB.Update(ctx, func(tx *store.Tx) error {
 		if oldID != row.ID {
 			if err := tx.DeleteCloudflareRecord(ctx, oldID); err != nil {

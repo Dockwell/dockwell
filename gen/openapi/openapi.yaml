@@ -39500,6 +39500,10 @@ components:
                     type: boolean
                     description: Transient per-change flag to stop Cloudflare signing
                         after DS records expire.
+                cancelDnsMove:
+                    type: boolean
+                    description: Retry destination cleanup after cancelling a move.
+                        Only for this change.
             description: How a route's domain is published at a DNS provider (ADR
                 0104, ADR 0136, ADR 0138).
         RouteRateLimit:
@@ -45077,6 +45081,7 @@ components:
                         - DNS_MOVE_PHASE_FINISHED
                         - DNS_MOVE_PHASE_CANCELLED
                         - DNS_MOVE_PHASE_FINISHING
+                        - DNS_MOVE_PHASE_CANCELLING
                     type: string
                     description: Where the move stands.
                     format: enum
@@ -45217,6 +45222,10 @@ components:
                         - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
                         - DNS_MOVE_DETAIL_CODE_FINISHING
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
+                        - DNS_MOVE_DETAIL_CODE_CANCELLING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45269,6 +45278,10 @@ components:
                         - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
                         - DNS_MOVE_DETAIL_CODE_FINISHING
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
+                        - DNS_MOVE_DETAIL_CODE_CANCELLING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
@@ -45277,6 +45290,11 @@ components:
                     type: boolean
                     description: The source provides a signing control and public
                         DNS no longer has a DS record.
+                dnssecReadyAt:
+                    type: string
+                    description: Earliest time source signing can be disabled after
+                        the DS record clears.
+                    format: date-time
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).

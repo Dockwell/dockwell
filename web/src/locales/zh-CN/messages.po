@@ -20787,6 +20787,9 @@ msgstr "{toLabel} 的一条记录正暂存，待其服务器开始提供 {domain
 msgid "Cancel is available after {at}, once cached {to} delegations expire."
 msgstr "{at} 后可以取消迁移，届时缓存的 {to} 委派将过期。"
 
+msgid "DNSSEC can be turned off after {at}, once cached DS records expire."
+msgstr "{at} 后可以关闭 DNSSEC，届时缓存的 DS 记录将过期。"
+
 msgid "Dockwell can't confirm that {from} is serving {zone}. Check delegation in Traffic path before cancelling."
 msgstr "Dockwell 无法确认 {from} 正在为 {zone} 提供服务。取消前，请在流量路径中检查 DNS 委派。"
 
@@ -20805,6 +20808,9 @@ msgstr "Dockwell 无法检查 {zone} 的 DS 记录。请保留当前域名服务
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "{at} 后可以完成迁移，届时缓存的 {from} 委派将过期。"
 
+msgid "New DNS records remain for {domain}. Choose Cancel move in Traffic path before editing the domain."
+msgstr "{domain} 仍有新 DNS 记录。请先在流量路径中选择取消迁移，再编辑域名。"
+
 msgid "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
 msgstr "{domain} 仍有旧 DNS 记录。请先在流量路径中选择完成迁移，再编辑域名。"
 
@@ -20816,6 +20822,12 @@ msgstr "{zone} 的公开 DNS 指向 {to}。请完成迁移，或将委派改回 
 
 msgid "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
 msgstr "{zone} 的公开 DNS 指向了 {fromLabel} 和 {toLabel} 之外的域名服务器。"
+
+msgid "Public DNS for {zone} points to {fromLabel}. Finish becomes available after delegation returns to {toLabel} and caches expire."
+msgstr "{zone} 的公开 DNS 指向 {fromLabel}。委派改回 {toLabel} 且缓存过期后，可以完成迁移。"
+
+msgid "Public DNS for {zone} points to {toLabel}. DNSSEC at {fromLabel} can only be turned off while public DNS points to {fromLabel}."
+msgstr "{zone} 的公开 DNS 指向 {toLabel}。只有公开 DNS 指向 {fromLabel} 时，才能在 {fromLabel} 关闭 DNSSEC。"
 
 msgid "Public DNS resolvers returned NXDOMAIN for {zone}, so Dockwell can't read its delegation. Check the zone at your registrar."
 msgstr "公开 DNS 解析器对 {zone} 返回了 NXDOMAIN，Dockwell 无法读取其委派。请在注册商处检查该区域。"
@@ -20835,8 +20847,8 @@ msgstr "请在注册商处移除 {signedZone} 的 DS 记录，然后在 {fromLab
 msgid "The DNS move for {domain} changed. Open Traffic path to see its current state."
 msgstr "{domain} 的 DNS 迁移状态已变化。请打开流量路径查看当前状态。"
 
-msgid "The DS record has cleared. Turn off DNSSEC at {fromLabel} before changing nameservers."
-msgstr "DS 记录已失效。请先在 {fromLabel} 关闭 DNSSEC，再更改域名服务器。"
+msgid "The DS record has cleared. DNSSEC can be turned off before the nameserver switch."
+msgstr "DS 记录已清除。可以在更改域名服务器前关闭 DNSSEC。"
 
 msgid "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
 msgstr "控制服务器无法读取 {zone} 的上级注册局引荐，Dockwell 无法确认委派。请放行 53 端口的出站 DNS 并重试。"
@@ -23665,8 +23677,14 @@ msgstr "需待 {zone} 的公开 DNS 确认仍由 {fromLabel} 提供解析后才�
 msgid "Cancel move"
 msgstr "取消迁移"
 
+msgid "Cancelling move to {toLabel}"
+msgstr "正在取消迁移至 {toLabel}"
+
 msgid "Choose Hetzner entry"
 msgstr "选择 Hetzner 入口"
+
+msgid "Cleaning up · {toLabel}, zone {toZone}"
+msgstr "正在清理 · {toLabel}，区域 {toZone}"
 
 msgid "Cloudflare's"
 msgstr "Cloudflare 的"
@@ -23690,6 +23708,9 @@ msgstr "当前 · {fromLabel}，已代理"
 msgid "Current · {fromLabel}, zone {fromZone}"
 msgstr "当前 · {fromLabel}，区域 {fromZone}"
 
+msgid "DNSSEC can be turned off in {span} · {at}"
+msgstr "{span} 后可关闭 DNSSEC · {at}"
+
 msgid "Destination nameservers"
 msgstr "目标域名服务器"
 
@@ -23698,6 +23719,9 @@ msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务�
 
 msgid "Finish and release old records"
 msgstr "完成迁移并释放旧记录"
+
+msgid "Finish is available after {finishAt}."
+msgstr "{finishAt} 后可以完成迁移。"
 
 msgid "Finish move"
 msgstr "完成迁移"
