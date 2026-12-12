@@ -211,7 +211,14 @@ func (s *chaosStand) flapping() {
 	s.stage("let the old lease fence, then heal before the 45 second failover wait expires")
 	s.isolatePrimary()
 	s.wait("old lease self-fences before the wait expires", 32*time.Second, func() bool {
-		return s.observation().Leases[chaosPrimary].Expired
+		// The write probe can spend seconds timing out on the fenced endpoint.
+		// Read the lease directly so probe latency cannot delay healing the links.
+		var lease chaosLeaseState
+		if !s.readJSON(s.t.Context(), chaosPrimary, "/lease", &lease) || !lease.Expired {
+			return false
+		}
+		s.event("lease_expired", lease)
+		return true
 	})
 	if len(s.observation().Changes) != 0 {
 		s.t.Fatal("failover committed before the old lease expired")
