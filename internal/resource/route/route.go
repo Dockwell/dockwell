@@ -709,7 +709,7 @@ func checkPublish(r *resourcev1.Route) error {
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
 		// Nothing written at Cloudflare: nothing more to say.
-		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() {
+		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() || p.GetFinishDnsMove() || p.GetDisableMoveDnssec() {
 			return errors.New("a route published with something else in front writes nothing at a DNS provider, so it names no tunnel, move or takeover. Leave them out")
 		}
 		return nil
@@ -764,10 +764,13 @@ func checkPublish(r *resourcev1.Route) error {
 			}
 		}
 	}
-	if p.GetReleasePrevious() {
+	if p.GetReleasePrevious() || p.GetFinishDnsMove() {
 		if r.GetFleet() == nil || p.GetMove() != nil {
 			return errors.New("releasing old DNS records without deleting them only applies when finishing a fleet domain's DNS provider move")
 		}
+	}
+	if p.GetDisableMoveDnssec() && p.GetMove() == nil {
+		return errors.New("turning off DNSSEC for a move requires an active DNS provider move")
 	}
 	if p.GetReleaseMove() {
 		if r.GetFleet() == nil || p.GetMove() != nil {
@@ -782,12 +785,14 @@ func checkPublish(r *resourcev1.Route) error {
 // them (ADR 0138).
 func (*Driver) StripTransient(spec proto.Message) proto.Message {
 	r, ok := spec.(*resourcev1.Route)
-	if !ok || (!r.GetPublish().GetReleasePrevious() && !r.GetPublish().GetReleaseMove()) {
+	if !ok || (!r.GetPublish().GetReleasePrevious() && !r.GetPublish().GetReleaseMove() && !r.GetPublish().GetFinishDnsMove() && !r.GetPublish().GetDisableMoveDnssec()) {
 		return spec
 	}
 	out := proto.CloneOf(r)
 	out.Publish.ReleasePrevious = false
 	out.Publish.ReleaseMove = false
+	out.Publish.FinishDnsMove = false
+	out.Publish.DisableMoveDnssec = false
 	return out
 }
 

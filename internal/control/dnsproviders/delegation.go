@@ -85,11 +85,12 @@ type DelegationResult struct {
 	ParentState       DelegationState `json:"parent_state,omitempty"`
 	ParentNameservers []string        `json:"parent_nameservers,omitempty"`
 	// SeenNameservers includes every NS answer, even without agreement.
-	SeenNameservers []string `json:"seen_nameservers,omitempty"`
-	ParentTTL       uint32   `json:"parent_ttl,omitempty"`
-	DSPresent       bool     `json:"ds_present,omitempty"`
-	DSUnchecked     bool     `json:"ds_unchecked,omitempty"`
-	Detail          string   `json:"detail,omitempty"`
+	SeenNameservers      []string `json:"seen_nameservers,omitempty"`
+	ParentTTL            uint32   `json:"parent_ttl,omitempty"`
+	DSPresent            bool     `json:"ds_present,omitempty"`
+	DSUnchecked          bool     `json:"ds_unchecked,omitempty"`
+	DSRecursiveUnchecked bool     `json:"ds_recursive_unchecked,omitempty"`
+	Detail               string   `json:"detail,omitempty"`
 }
 
 // AuthoritativeAnswer is a direct non-recursive (RD=0) answer from one
@@ -278,6 +279,7 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 	}
 	nsResults := make([]nsRes, len(resolvers))
 	dsPresent := make([]bool, len(resolvers))
+	dsChecked := make([]bool, len(resolvers))
 	var parent parentReferral
 
 	var wg sync.WaitGroup
@@ -291,9 +293,7 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 		wg.Go(func() {
 			qctx, qcancel := context.WithTimeout(overallCtx, r.queryTimeout())
 			defer qcancel()
-			if hasDS, _ := queryDS(qctx, srv, z, true); hasDS {
-				dsPresent[i] = true
-			}
+			dsPresent[i], dsChecked[i] = queryDS(qctx, srv, z, true)
 		})
 	}
 	wg.Go(func() {
@@ -302,13 +302,14 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 	wg.Wait()
 
 	out := DelegationResult{
-		Zone:              z,
-		ParentState:       parent.state,
-		ParentNameservers: parent.nameservers,
-		ParentTTL:         parent.ttl,
-		DSPresent:         parent.dsPresent || slices.Contains(dsPresent, true),
-		DSUnchecked:       !parent.dsChecked,
-		SeenNameservers:   parent.seen,
+		Zone:                 z,
+		ParentState:          parent.state,
+		ParentNameservers:    parent.nameservers,
+		ParentTTL:            parent.ttl,
+		DSPresent:            parent.dsPresent || slices.Contains(dsPresent, true),
+		DSUnchecked:          !parent.dsChecked,
+		DSRecursiveUnchecked: slices.Contains(dsChecked, false),
+		SeenNameservers:      parent.seen,
 	}
 
 	var agreed [][]string

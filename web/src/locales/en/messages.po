@@ -2794,6 +2794,9 @@ msgstr "Switch {count} websites to PHP {php}"
 msgid "Take over ufw on {name}"
 msgstr "Take over ufw on {name}"
 
+msgid "Turn off DNSSEC before moving {domain} DNS"
+msgstr "Turn off DNSSEC before moving {domain} DNS"
+
 msgid "Turn off deploy on push for {name}"
 msgstr "Turn off deploy on push for {name}"
 
@@ -15097,6 +15100,12 @@ msgstr "Took on the DNS record for {name}, made in {providerName}"
 msgid "Took on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "Took on {name} in the tunnel {target}, made in Cloudflare"
 
+msgid "Turn off DNSSEC for {target} at {providerName}"
+msgstr "Turn off DNSSEC for {target} at {providerName}"
+
+msgid "Turned off DNSSEC for {target} at {providerName}"
+msgstr "Turned off DNSSEC for {target} at {providerName}"
+
 msgid "Wait for {name} to join Dockwell"
 msgstr "Wait for {name} to join Dockwell"
 
@@ -20801,6 +20810,9 @@ msgstr "Dockwell couldn't check DS records for {zone}. Leave the nameservers as 
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "Finish is available after {at}, once cached {from} delegations expire."
 
+msgid "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
+msgstr "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
+
 msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 msgstr "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 
@@ -20827,6 +20839,9 @@ msgstr "Remove the DS record for {signedZone} at your registrar before turning o
 
 msgid "The DNS move for {domain} changed. Open Traffic path to see its current state."
 msgstr "The DNS move for {domain} changed. Open Traffic path to see its current state."
+
+msgid "The DS record has cleared. Turn off DNSSEC at {fromLabel} before changing nameservers."
+msgstr "The DS record has cleared. Turn off DNSSEC at {fromLabel} before changing nameservers."
 
 msgid "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
 msgstr "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
@@ -23661,9 +23676,6 @@ msgstr "Choose Hetzner entry"
 msgid "Cloudflare's"
 msgstr "Cloudflare's"
 
-msgid "Connect another DNS provider"
-msgstr "Connect another DNS provider"
-
 msgid "Connect the zone"
 msgstr "Connect the zone"
 
@@ -23683,9 +23695,6 @@ msgstr "Current · {fromLabel}, proxied"
 msgid "Current · {fromLabel}, zone {fromZone}"
 msgstr "Current · {fromLabel}, zone {fromZone}"
 
-msgid "Delegation returning · caches expiring"
-msgstr "Delegation returning · caches expiring"
-
 msgid "Destination nameservers"
 msgstr "Destination nameservers"
 
@@ -23697,6 +23706,9 @@ msgstr "Finish and release old records"
 
 msgid "Finish move"
 msgstr "Finish move"
+
+msgid "Finishing move to {toLabel}"
+msgstr "Finishing move to {toLabel}"
 
 msgid "Hetzner entry is being removed"
 msgstr "Hetzner entry is being removed"
@@ -23733,6 +23745,9 @@ msgstr "Moving to {toLabel} · can't read delegation"
 
 msgid "Moving to {toLabel} · delegation mismatch"
 msgstr "Moving to {toLabel} · delegation mismatch"
+
+msgid "Moving to {toLabel} · delegation returning"
+msgstr "Moving to {toLabel} · delegation returning"
 
 msgid "Moving to {toLabel} · delegation updating"
 msgstr "Moving to {toLabel} · delegation updating"
@@ -23786,6 +23801,9 @@ msgstr "Out while {name} is waiting for its agent"
 msgid "Point {0} at"
 msgstr "Point {0} at"
 
+msgid "Previous · {fromLabel}, zone {fromZone}"
+msgstr "Previous · {fromLabel}, zone {fromZone}"
+
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
 
@@ -23824,6 +23842,9 @@ msgstr "This server doesn't answer with this domain's certificate"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
+
+msgid "Turn off DNSSEC"
+msgstr "Turn off DNSSEC"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"

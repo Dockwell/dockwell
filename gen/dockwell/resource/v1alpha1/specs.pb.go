@@ -9342,9 +9342,13 @@ type RoutePublish struct {
 	// provider: lets go of Dockwell's tracking of destination records without
 	// calling the destination (requires admin passkey). Stripped before storing
 	// the revision.
-	ReleaseMove   bool `protobuf:"varint,7,opt,name=release_move,json=releaseMove,proto3" json:"release_move,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ReleaseMove bool `protobuf:"varint,7,opt,name=release_move,json=releaseMove,proto3" json:"release_move,omitempty"`
+	// Transient per-change flag to retry the source cleanup of a committed move.
+	FinishDnsMove bool `protobuf:"varint,8,opt,name=finish_dns_move,json=finishDnsMove,proto3" json:"finish_dns_move,omitempty"`
+	// Transient per-change flag to stop Cloudflare signing after DS records expire.
+	DisableMoveDnssec bool `protobuf:"varint,9,opt,name=disable_move_dnssec,json=disableMoveDnssec,proto3" json:"disable_move_dnssec,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RoutePublish) Reset() {
@@ -9422,6 +9426,20 @@ func (x *RoutePublish) GetReleasePrevious() bool {
 func (x *RoutePublish) GetReleaseMove() bool {
 	if x != nil {
 		return x.ReleaseMove
+	}
+	return false
+}
+
+func (x *RoutePublish) GetFinishDnsMove() bool {
+	if x != nil {
+		return x.FinishDnsMove
+	}
+	return false
+}
+
+func (x *RoutePublish) GetDisableMoveDnssec() bool {
+	if x != nil {
+		return x.DisableMoveDnssec
 	}
 	return false
 }
@@ -16903,7 +16921,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0fRouteCustomCert\x12\x19\n" +
 	"\bcert_pem\x18\x01 \x01(\tR\acertPem\x12\x1d\n" +
 	"\akey_pem\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\x06keyPem\x12'\n" +
-	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\xd7\x02\n" +
+	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\xbb\x03\n" +
 	"\fRoutePublish\x126\n" +
 	"\x03way\x18\x01 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12\x16\n" +
 	"\x06tunnel\x18\x02 \x01(\tR\x06tunnel\x12\x1a\n" +
@@ -16912,7 +16930,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"takes_over\x18\x04 \x03(\v2$.dockwell.resource.v1alpha1.TakeOverR\ttakesOver\x12<\n" +
 	"\x04move\x18\x05 \x01(\v2(.dockwell.resource.v1alpha1.RouteDnsMoveR\x04move\x12/\n" +
 	"\x10release_previous\x18\x06 \x01(\bB\x04\xd0\xf3\x18\x01R\x0freleasePrevious\x12'\n" +
-	"\frelease_move\x18\a \x01(\bB\x04\xd0\xf3\x18\x01R\vreleaseMove\"\xa7\x01\n" +
+	"\frelease_move\x18\a \x01(\bB\x04\xd0\xf3\x18\x01R\vreleaseMove\x12,\n" +
+	"\x0ffinish_dns_move\x18\b \x01(\bB\x04\xd0\xf3\x18\x01R\rfinishDnsMove\x124\n" +
+	"\x13disable_move_dnssec\x18\t \x01(\bB\x04\xd0\xf3\x18\x01R\x11disableMoveDnssec\"\xa7\x01\n" +
 	"\fRouteDnsMove\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x126\n" +
 	"\x03way\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12C\n" +

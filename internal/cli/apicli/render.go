@@ -584,8 +584,12 @@ func renderChangeWithOptions(w io.Writer, c *dockwellv1.Change, now time.Time, f
 		}
 		_ = tw.Flush()
 		for _, s := range c.GetSteps() {
-			if s.GetDetail() != "" {
-				fmt.Fprintf(w, "\nWhat the server said: %s\n", sentence(s.GetDetail()))
+			detail := s.GetDetail()
+			// Preview builds carried these parameters in Detail. The step's
+			// Message already gives the operator the refusal in plain text.
+			legacyMoveProblem := s.GetReason() == "dns_move_refused" && s.GetDnsMoveProblem() == "" && json.Valid([]byte(detail))
+			if detail != "" && !legacyMoveProblem {
+				fmt.Fprintf(w, "\nWhat the server said: %s\n", sentence(detail))
 			}
 		}
 	}

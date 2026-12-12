@@ -1957,6 +1957,10 @@ message RoutePublish {
   // calling the destination (requires admin passkey). Stripped before storing
   // the revision.
   bool release_move = 7 [(no_flag) = true];
+  // Transient per-change flag to retry the source cleanup of a committed move.
+  bool finish_dns_move = 8 [(no_flag) = true];
+  // Transient per-change flag to stop Cloudflare signing after DS records expire.
+  bool disable_move_dnssec = 9 [(no_flag) = true];
 }
 
 // RouteDnsMove is the destination of an in-progress DNS provider move for a

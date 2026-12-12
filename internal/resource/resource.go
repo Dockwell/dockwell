@@ -3094,6 +3094,7 @@ const (
 	ProviderKeepRule
 	ProviderSetZoneMode
 	ProviderRestoreRule
+	ProviderDisableDNSSEC
 )
 
 // Cloud provider steps create or remove servers and fleet entries.
@@ -3133,6 +3134,10 @@ type ProviderStep struct {
 	// replace deleted it, for a step that puts it back from there. It's never sent
 	// to Cloudflare.
 	Pending string `json:",omitempty"`
+	// RestorePeers are other records in the same reviewed restoration.
+	RestorePeers []ProviderRecord `json:",omitempty"`
+	// ImportTTL is the TTL of the matching DNS record before the move.
+	ImportTTL int `json:",omitempty"`
 	// Mode is the SSL/TLS mode a step sets a zone to, such as "strict", or puts
 	// back.
 	Mode string `json:",omitempty"`
@@ -3166,5 +3171,12 @@ func (p *ProviderStep) Key() string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%d|%s|%s", p.Action, p.Target, p.Name)
+	key := fmt.Sprintf("%d|%s|%s", p.Action, p.Target, p.Name)
+	if p.Record != nil && p.Record.ID != "" && strings.HasPrefix(p.Mode, "dns_move_") {
+		return key + "|" + p.Record.ID
+	}
+	if len(p.RestorePeers) > 0 {
+		return key + "|" + p.Pending
+	}
+	return key
 }

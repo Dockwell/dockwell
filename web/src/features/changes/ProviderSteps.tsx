@@ -107,6 +107,10 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
           : t`Move ${name} in the tunnel ${target} to the server's proxy`;
       case ProviderAction.KEEP_RULE:
         return done ? t`Kept ${name} in the tunnel ${target}` : t`Keep ${name} in the tunnel ${target}`;
+      case ProviderAction.DISABLE_DNSSEC:
+        return done
+          ? t`Turned off DNSSEC for ${target} at ${providerName}`
+          : t`Turn off DNSSEC for ${target} at ${providerName}`;
       case ProviderAction.SET_ZONE_MODE:
         return done ? t`Set ${name} to ${to} at Cloudflare` : t`Set ${name} to ${to} at Cloudflare`;
       case ProviderAction.RESTORE_RULE:

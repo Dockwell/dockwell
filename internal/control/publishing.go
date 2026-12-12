@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
-	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -25,10 +24,7 @@ import (
 // tunnels as its agent reads them now, and the panel's own names, which no step
 // touches.
 func publisher(cfg *Config) *publish.Publisher {
-	p := &publish.Publisher{
-		DB: cfg.Store, Providers: cfg.dns, Delegation: cfg.DelegationReader,
-		MoveObservationsSince: time.Now().Truncate(time.Millisecond),
-	}
+	p := &publish.Publisher{DB: cfg.Store, Providers: cfg.dns, Delegation: cfg.DelegationReader}
 	if p.Delegation == nil {
 		if testing.Testing() {
 			p.Delegation = dnsproviders.OffDelegationReader{}

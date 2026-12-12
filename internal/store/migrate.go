@@ -140,6 +140,11 @@ func (db *DB) migrateTo(ctx context.Context, all []migration, target int) error 
 				"Run a newer dockwell, or restore a backup taken before the upgrade", current, len(all))
 		}
 		for _, m := range all[current:target] {
+			if m.version == 78 {
+				if err := completeDNSMoveSchema(ctx, tx, d); err != nil {
+					return fmt.Errorf("can't prepare DNS move recovery on %s: %w", d.backend, err)
+				}
+			}
 			if _, err := tx.ExecContext(ctx, m.sql(d)); err != nil {
 				return fmt.Errorf("migration %s failed on %s: %w", m.name, d.backend, err)
 			}

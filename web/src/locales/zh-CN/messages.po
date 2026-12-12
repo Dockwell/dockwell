@@ -2789,6 +2789,9 @@ msgstr "将 {count} 个网站切换到 PHP {php}"
 msgid "Take over ufw on {name}"
 msgstr "接管 {name} 上的 ufw 规则"
 
+msgid "Turn off DNSSEC before moving {domain} DNS"
+msgstr "在迁移 {domain} 的 DNS 前关闭 DNSSEC"
+
 msgid "Turn off deploy on push for {name}"
 msgstr "关闭 {name} 的推送时部署"
 
@@ -15092,6 +15095,12 @@ msgstr "已接管在 {providerName} 创建的 {name} DNS 记录"
 msgid "Took on {name} in the tunnel {target}, made in Cloudflare"
 msgstr "已接管隧道 {target} 中在 Cloudflare 创建的 {name}"
 
+msgid "Turn off DNSSEC for {target} at {providerName}"
+msgstr "在 {providerName} 关闭 {target} 的 DNSSEC"
+
+msgid "Turned off DNSSEC for {target} at {providerName}"
+msgstr "已在 {providerName} 关闭 {target} 的 DNSSEC"
+
 msgid "Wait for {name} to join Dockwell"
 msgstr "等待 {name} 加入 Dockwell"
 
@@ -20796,11 +20805,14 @@ msgstr "Dockwell 无法检查 {zone} 的 DS 记录。请保留当前域名服务
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "{at} 后可以完成迁移，届时缓存的 {from} 委派将过期。"
 
+msgid "Old DNS records remain for {domain}. Choose Finish move in Traffic path before editing the domain."
+msgstr "{domain} 仍有旧 DNS 记录。请先在流量路径中选择完成迁移，再编辑域名。"
+
 msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 msgstr "此控制平面已关闭公开 DNS 委派检查，因此 Dockwell 无法验证此次迁移。"
 
 msgid "Public DNS for {zone} points at {to}. Keep the move open until you finish it or restore delegation to {from}."
-msgstr "{zone} 的公共 DNS 指向 {to}。请完成迁移，或将委派改回 {from}。"
+msgstr "{zone} 的公开 DNS 指向 {to}。请完成迁移，或将委派改回 {from}。"
 
 msgid "Public DNS for {zone} points to nameservers outside {fromLabel} and {toLabel}."
 msgstr "{zone} 的公开 DNS 指向了 {fromLabel} 和 {toLabel} 之外的域名服务器。"
@@ -20823,6 +20835,9 @@ msgstr "请在注册商处移除 {signedZone} 的 DS 记录，然后在 {fromLab
 msgid "The DNS move for {domain} changed. Open Traffic path to see its current state."
 msgstr "{domain} 的 DNS 迁移状态已变化。请打开流量路径查看当前状态。"
 
+msgid "The DS record has cleared. Turn off DNSSEC at {fromLabel} before changing nameservers."
+msgstr "DS 记录已失效。请先在 {fromLabel} 关闭 DNSSEC，再更改域名服务器。"
+
 msgid "The control server couldn't read the parent registry referral for {zone}, so Dockwell can't confirm delegation. Allow outbound DNS on port 53 and check again."
 msgstr "控制服务器无法读取 {zone} 的上级注册局引荐，Dockwell 无法确认委派。请放行 53 端口的出站 DNS 并重试。"
 
@@ -20842,7 +20857,7 @@ msgid "Waiting for {type} record {addr} at {toLabel}."
 msgstr "等待 {toLabel} 写入 {type} 记录 {addr}。"
 
 msgid "Your registrar points to {fromLabel}. Wait for public resolvers to stop using {toLabel}."
-msgstr "域名注册商的委派指向 {fromLabel}。请等待公共 DNS 解析器停止使用 {toLabel}。"
+msgstr "域名注册商的委派指向 {fromLabel}。请等待公开 DNS 解析器停止使用 {toLabel}。"
 
 msgid "{ns} answered with a DNS error for {domain} {type}. Check {toLabel} and try again."
 msgstr "{ns} 对 {domain} 的 {type} 查询返回了 DNS 错误。请检查 {toLabel} 后重试。"
@@ -23656,9 +23671,6 @@ msgstr "选择 Hetzner 入口"
 msgid "Cloudflare's"
 msgstr "Cloudflare 的"
 
-msgid "Connect another DNS provider"
-msgstr "连接另一个 DNS 提供商"
-
 msgid "Connect the zone"
 msgstr "连接该区域"
 
@@ -23678,9 +23690,6 @@ msgstr "当前 · {fromLabel}，已代理"
 msgid "Current · {fromLabel}, zone {fromZone}"
 msgstr "当前 · {fromLabel}，区域 {fromZone}"
 
-msgid "Delegation returning · caches expiring"
-msgstr "委派正在恢复 · 等待缓存过期"
-
 msgid "Destination nameservers"
 msgstr "目标域名服务器"
 
@@ -23692,6 +23701,9 @@ msgstr "完成迁移并释放旧记录"
 
 msgid "Finish move"
 msgstr "完成迁移"
+
+msgid "Finishing move to {toLabel}"
+msgstr "正在完成迁移至 {toLabel}"
 
 msgid "Hetzner entry is being removed"
 msgstr "正在移除 Hetzner 入口"
@@ -23728,6 +23740,9 @@ msgstr "正在迁移至 {toLabel} · 无法读取委派"
 
 msgid "Moving to {toLabel} · delegation mismatch"
 msgstr "正在迁移至 {toLabel} · 委派不一致"
+
+msgid "Moving to {toLabel} · delegation returning"
+msgstr "正在迁移至 {toLabel} · 委派正在切回"
 
 msgid "Moving to {toLabel} · delegation updating"
 msgstr "正在迁移至 {toLabel} · 委派更新中"
@@ -23781,6 +23796,9 @@ msgstr "{name} 等待代理连接期间已移出"
 msgid "Point {0} at"
 msgstr "将 {0} 指向"
 
+msgid "Previous · {fromLabel}, zone {fromZone}"
+msgstr "原提供商 · {fromLabel}，区域 {fromZone}"
+
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
 
@@ -23819,6 +23837,9 @@ msgstr "这台服务器没有用这个域名的证书响应"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的代理已过时，因此不提供这个域名"
+
+msgid "Turn off DNSSEC"
+msgstr "关闭 DNSSEC"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"

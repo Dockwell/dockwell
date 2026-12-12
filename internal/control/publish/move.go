@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
@@ -173,23 +176,34 @@ func computeQuietSeconds(previous int64, parentTTL, retiringTTL uint32) int64 {
 	return max(previous, int64(parentTTL), int64(retiringTTL))
 }
 
-func (p *Publisher) saveDelegation(row *store.DNSProviderMove, d moveDelegation) {
+func saveDelegation(row *store.DNSProviderMove, d moveDelegation) {
 	now := d.observedAt
-	gap := p.missedMoveObservation(*row, now)
+	conclusive := d.delegationState == delegationStateSource || d.delegationState == delegationStateDestination
+	blind := conclusive && missedMoveObservation(*row, now)
 	row.DelegationObservedAt = &now
 	row.DelegationState = d.delegationState
 	row.ObservedNameservers = d.observedNS
 	row.DelegationSplit = d.split
-	row.EverDelegated = row.EverDelegated || d.reachedDestination || d.delegationState != delegationStateSource || gap
+	row.EverDelegated = row.EverDelegated || d.reachedDestination || blind
 	row.QuietSeconds = max(row.QuietSeconds, d.quietSeconds)
 	row.CancelQuietSeconds = max(row.CancelQuietSeconds, d.cancelQuietSeconds)
+	if conclusive {
+		row.DelegationConfirmedAt = &now
+	}
+	if blind {
+		row.BlindEndedAt = &now
+	}
 	if d.sourceSeen {
 		row.LastSourceSeenAt = &now
-		row.DelegatedAt = nil
-	} else if d.delegationState == delegationStateDestination && row.DelegatedAt == nil {
+		if d.delegationState == delegationStateSource {
+			row.DelegatedAt = nil
+		}
+	}
+	if d.delegationState == delegationStateDestination && (row.DelegatedAt == nil ||
+		(row.LastSourceSeenAt != nil && row.LastSourceSeenAt.After(*row.DelegatedAt))) {
 		row.DelegatedAt = &now
 	}
-	if d.delegationState != delegationStateSource || !row.EverDelegated || gap {
+	if d.reachedDestination || blind {
 		row.SourceReturnedAt = nil
 	}
 	if d.delegationState == delegationStateSource && row.EverDelegated && row.SourceReturnedAt == nil {
@@ -197,21 +211,22 @@ func (p *Publisher) saveDelegation(row *store.DNSProviderMove, d moveDelegation)
 	}
 }
 
-func (p *Publisher) missedMoveObservation(row store.DNSProviderMove, now time.Time) bool {
+func missedMoveObservation(row store.DNSProviderMove, now time.Time) bool {
 	last := row.StartedAt
-	if row.DelegationObservedAt != nil {
-		last = *row.DelegationObservedAt
+	if row.DelegationConfirmedAt != nil {
+		last = *row.DelegationConfirmedAt
 	}
-	return !last.IsZero() && (last.Before(p.MoveObservationsSince) || now.Sub(last) > moveObservationGap)
+	return !last.IsZero() && now.Sub(last) > moveObservationGap
 }
 
 func finishClock(row store.DNSProviderMove) *time.Time {
-	return cmp.Or(row.LastSourceSeenAt, row.DelegatedAt)
-}
-
-func observedDestination(state string, result dnsproviders.DelegationResult, toNS []string) bool {
-	return result.ParentState == dnsproviders.DelegationSplit || state == delegationStateSplit || state == delegationStateMixed || state == delegationStateParentMismatch ||
-		hasAnyNS(result.Nameservers, toNS) || hasAnyNS(result.ParentNameservers, toNS)
+	latest := row.DelegatedAt
+	for _, at := range []*time.Time{row.LastSourceSeenAt, row.BlindEndedAt} {
+		if at != nil && (latest == nil || at.After(*latest)) {
+			latest = at
+		}
+	}
+	return latest
 }
 
 // saveMoveObservation records a safety check even when it refuses the plan or
@@ -232,7 +247,7 @@ func (p *Publisher) saveMoveObservation(ctx context.Context, before store.DNSPro
 				Message: fmt.Sprintf("the DNS move for %s changed during the check. Open Traffic path and plan it again", before.Domain),
 			}
 		}
-		p.saveDelegation(&row, delegation)
+		saveDelegation(&row, delegation)
 		row.UpdatedAt = p.now()
 		return tx.PutDNSProviderMove(ctx, row)
 	})
@@ -398,7 +413,7 @@ func cancelStatus(now time.Time, delegationState string, detailCode dockwellv1.D
 }
 
 func finishStatus(now time.Time, phase string, delegatedAt *time.Time, quietSeconds int64, fromUnreadable bool) (canFinish bool, finishReadyAt *time.Time) {
-	if phase != store.DNSMoveVerified {
+	if phase != store.DNSMoveVerified && phase != store.DNSMoveFinishing {
 		return false, nil
 	}
 	if fromUnreadable {
@@ -420,7 +435,7 @@ func finishStatus(now time.Time, phase string, delegatedAt *time.Time, quietSeco
 
 func (p *Publisher) moveViewFromRow(now time.Time, row store.DNSProviderMove) *MoveView {
 	detailCode := DetailCodeFromString(row.DetailCode)
-	if p.missedMoveObservation(row, now) && row.DelegationState == delegationStateSource {
+	if missedMoveObservation(row, now) && (row.DelegationState == delegationStateSource || row.DelegationState == delegationStateDestination) {
 		row.DelegationState = delegationStateUnavailable
 		detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
 	}
@@ -435,6 +450,12 @@ func (p *Publisher) moveViewFromRow(now time.Time, row store.DNSProviderMove) *M
 	canFinish, finishReadyAt := finishStatus(now, row.Phase, finishClock(row), row.QuietSeconds, row.FromUnreadable)
 	if row.DelegationState != delegationStateDestination {
 		canFinish, finishReadyAt = false, nil
+	}
+	if row.Phase == store.DNSMoveFinishing {
+		canCancel, cancelReadyAt = false, nil
+		// Open a fresh plan after a failed delete, even if the last background
+		// status is stale. The plan will enforce live safety again.
+		canFinish = finishReadyAt == nil
 	}
 	if row.Phase == store.DNSMoveVerified && !canFinish && finishReadyAt != nil {
 		detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_QUIET_WAIT
@@ -725,7 +746,7 @@ func (p *Publisher) observeDelegation(ctx context.Context, zone string, fromNS, 
 		delegationState:    state,
 		observedNS:         dnsproviders.NormalizeNameservers(result.Nameservers),
 		split:              split,
-		reachedDestination: observedDestination(state, result, toNS),
+		reachedDestination: hasAnyNS(result.SeenNameservers, toNS) || hasAnyNS(result.Nameservers, toNS) || hasAnyNS(result.ParentNameservers, toNS),
 		sourceSeen:         hasAnyNS(result.SeenNameservers, fromNS) || hasAnyNS(result.Nameservers, fromNS) || hasAnyNS(result.ParentNameservers, fromNS),
 	}
 	// Record TTLs before the nameserver switch as well as after it. Lowering a
@@ -737,7 +758,7 @@ func (p *Publisher) observeDelegation(ctx context.Context, zone string, fromNS, 
 			observation.quietSeconds = computeQuietSeconds(observation.quietSeconds, result.ParentTTL, sourceTTL)
 		}
 	}
-	if observation.reachedDestination || (state == delegationStateSource && (existing.EverDelegated || p.missedMoveObservation(existing, observation.observedAt))) {
+	if observation.reachedDestination || (state == delegationStateSource && (existing.EverDelegated || missedMoveObservation(existing, observation.observedAt))) {
 		destTTL, _ := p.Delegation.ZoneNSAndSOATTL(ctx, toNS, zone)
 		observation.cancelQuietSeconds = max(existing.CancelQuietSeconds, int64(result.ParentTTL), int64(destTTL))
 		if state == delegationStateDestination || state == delegationStateSource {
@@ -941,6 +962,8 @@ func (p *Publisher) evaluateMoveState(
 		switch {
 		case delDetailCode != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED:
 			res.detailCode = delDetailCode
+		case cfDNSSEC && !delRes.DSPresent && !delRes.DSUnchecked && !delRes.DSRecursiveUnchecked && res.delegationState == delegationStateSource:
+			res.detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
 		case res.dnssecActive:
 			res.detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE
 			res.detailProvider = fromProvider
@@ -1219,7 +1242,10 @@ func (p *Publisher) verifyMoveReady(
 	}
 	quiet := quietPeriodDuration(row.QuietSeconds)
 	now := p.now()
-	until := finishClock(row).Add(quiet)
+	until := now.Add(quiet)
+	if anchor := finishClock(row); anchor != nil {
+		until = anchor.Add(quiet)
+	}
 	if now.Before(until) {
 		rem := until.Sub(now).Round(time.Minute)
 		if rem < time.Minute {
@@ -1285,6 +1311,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	}
 	pub := mc.route.GetPublish()
 	mv := pub.GetMove()
+	finishing := mc.hasExisting && mv == nil && pub.GetProvider() == mc.existing.ToProvider &&
+		store.IsActiveDNSMovePhase(mc.existing.Phase) && hasSourceReceipts(mc.existing, mc.written)
+	if finishing {
+		mv = &resourcev1.RouteDnsMove{Provider: mc.existing.ToProvider, Way: resourcev1.RouteWay(mc.existing.ToWay)}
+	}
 	if mc.route == nil || mv == nil {
 		// Reconcile any stale active move row if the route was deleted or
 		// already switched without a move.
@@ -1319,6 +1350,14 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 				}
 				cur.Phase = terminal
 				if terminal == store.DNSMoveFinished {
+					rows, err := tx.CloudflareRecordsOf(ctx, cur.RouteID)
+					if err != nil {
+						return err
+					}
+					if hasSourceReceipts(cur, rows) {
+						cur.Phase = store.DNSMoveFinishing
+						return tx.PutDNSProviderMove(ctx, cur)
+					}
 					if err := retainDestinationRecords(ctx, tx, cur); err != nil {
 						return err
 					}
@@ -1339,7 +1378,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		return nil, nil
 	}
 
-	eval, err := p.evaluateMoveState(ctx, domain, mc.servers, pub.GetProvider(), mv.GetProvider(), mv.GetWay(), mc.written, nil, mc.existing)
+	fromProvider := pub.GetProvider()
+	if finishing {
+		fromProvider = mc.existing.FromProvider
+	}
+	eval, err := p.evaluateMoveState(ctx, domain, mc.servers, fromProvider, mv.GetProvider(), mv.GetWay(), mc.written, nil, mc.existing)
 	if err != nil {
 		// Unexpected non-provider error (e.g. server lookup failure): log raw
 		// error and leave stored move row untouched.
@@ -1396,11 +1439,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		}
 
 		row := cur
-		if errors.Is(cerr, store.ErrNotFound) || row.ToProvider != mv.GetProvider() || row.FromProvider != pub.GetProvider() || !store.IsActiveDNSMovePhase(row.Phase) {
+		if errors.Is(cerr, store.ErrNotFound) || row.ToProvider != mv.GetProvider() || row.FromProvider != fromProvider || !store.IsActiveDNSMovePhase(row.Phase) {
 			row = store.DNSProviderMove{
 				Domain:       domain,
 				RouteID:      mc.routeID,
-				FromProvider: pub.GetProvider(),
+				FromProvider: fromProvider,
 				ToProvider:   mv.GetProvider(),
 				ToWay:        int32(mv.GetWay()),
 				StartedAt:    now,
@@ -1408,7 +1451,10 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		}
 		row.RouteID = mc.routeID
 		row.Phase = eval.phase
-		row.FromProvider = pub.GetProvider()
+		if finishing {
+			row.Phase = store.DNSMoveFinishing
+		}
+		row.FromProvider = fromProvider
 		if eval.fromKind != "" {
 			row.FromProviderKind = eval.fromKind
 		}
@@ -1435,7 +1481,7 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		if len(eval.expectedNS) > 0 {
 			row.ExpectedNameservers = eval.expectedNS
 		}
-		p.saveDelegation(&row, eval.moveDelegation)
+		saveDelegation(&row, eval.moveDelegation)
 		row.FromUnreadable = eval.fromUnreadable
 		row.ToUnreadable = eval.toUnreadable
 		row.DNSSECActive = eval.dnssecActive
@@ -1549,6 +1595,15 @@ func (p *Publisher) MoveStatus(ctx context.Context, domain string, refresh, forc
 	}
 
 	if found && store.IsActiveDNSMovePhase(row.Phase) {
+		if row.Phase != store.DNSMoveFinishing {
+			mc, err := p.loadMoveContext(ctx, domain)
+			if err != nil {
+				return nil, err
+			}
+			if mc.route.GetPublish().GetMove() == nil && mc.route.GetPublish().GetProvider() == row.ToProvider && hasSourceReceipts(row, mc.written) {
+				row.Phase = store.DNSMoveFinishing
+			}
+		}
 		return p.moveViewFromRow(now, row), nil
 	}
 	if fallbackRow != nil {
@@ -1566,6 +1621,69 @@ type moveContext struct {
 	existing    store.DNSProviderMove
 	hasExisting bool
 	loadedAt    time.Time
+}
+
+func hasSourceReceipts(move store.DNSProviderMove, rows []store.CloudflareRecord) bool {
+	return slices.ContainsFunc(rows, func(row store.CloudflareRecord) bool {
+		return row.Provider == move.FromProvider && strings.EqualFold(row.Name, move.Domain)
+	})
+}
+
+// prepareMoveRetries gives the existing Finish planner its original source
+// scope even when the route revision already switched to the destination.
+func (p *Publisher) prepareMoveRetries(ctx context.Context, routes []revision.PublishRoute) ([]revision.PublishRoute, error) {
+	for i := range routes {
+		r := &routes[i]
+		before, after := r.Before.GetPublish(), r.After.GetPublish()
+		if before == nil || before.GetMove() != nil {
+			continue
+		}
+		var move store.DNSProviderMove
+		var remains bool
+		if err := p.DB.View(ctx, func(tx *store.Tx) error {
+			var err error
+			move, err = tx.DNSProviderMoveOf(ctx, r.Before.GetDomain())
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if move.RouteID == r.ID && move.ToProvider == before.GetProvider() {
+				rows, err := tx.CloudflareRecordsOf(ctx, r.ID)
+				if err != nil {
+					return err
+				}
+				remains = hasSourceReceipts(move, rows)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		if !remains && !after.GetFinishDnsMove() {
+			continue
+		}
+		if !remains {
+			return nil, &revision.DNSMoveRefusal{
+				Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED, Domain: r.Before.GetDomain()},
+				Message: "the source DNS records have already been cleaned up. Open Traffic path to check the move",
+			}
+		}
+		if !after.GetFinishDnsMove() || !strings.EqualFold(r.After.GetDomain(), move.Domain) ||
+			after.GetProvider() != move.ToProvider || after.GetWay() != resourcev1.RouteWay(move.ToWay) || after.GetMove() != nil {
+			return nil, &revision.DNSMoveRefusal{
+				Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_FINISHING, Domain: move.Domain},
+				Message: fmt.Sprintf("old DNS records remain for %s. Open Traffic path and choose Finish move before editing the domain", move.Domain),
+			}
+		}
+		if !store.IsActiveDNSMovePhase(move.Phase) {
+			return nil, errors.New("the saved DNS move is closed. Open Traffic path to check its state")
+		}
+		r.Before = proto.CloneOf(r.Before)
+		r.Before.Publish.Provider = move.FromProvider
+		r.Before.Publish.Move = &resourcev1.RouteDnsMove{Provider: move.ToProvider, Way: resourcev1.RouteWay(move.ToWay)}
+	}
+	return routes, nil
 }
 
 func (p *Publisher) loadMoveContext(ctx context.Context, domain string) (moveContext, error) {
@@ -1738,13 +1856,13 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				_ = p.upsertMoveStart(ctx, changeID, r, nil)
 			}
 			p.wakeMoves(true)
-		case beforeMove != nil:
+		case beforeMove != nil || r.After.GetPublish().GetFinishDnsMove():
 			domain := strings.ToLower(strings.TrimSpace(r.Before.GetDomain()))
 			if domain == "" {
 				domain = strings.ToLower(strings.TrimSpace(r.After.GetDomain()))
 			}
 			terminal := store.DNSMoveCancelled
-			if r.After != nil && r.After.GetPublish() != nil && r.After.GetPublish().GetProvider() == beforeMove.GetProvider() {
+			if r.After != nil && r.After.GetPublish() != nil && (r.After.GetPublish().GetProvider() == beforeMove.GetProvider() || r.After.GetPublish().GetFinishDnsMove()) {
 				terminal = store.DNSMoveFinished
 			}
 			now := p.now()
@@ -1758,6 +1876,14 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				}
 				cur.Phase = terminal
 				if terminal == store.DNSMoveFinished {
+					rows, err := tx.CloudflareRecordsOf(ctx, cur.RouteID)
+					if err != nil {
+						return err
+					}
+					if hasSourceReceipts(cur, rows) {
+						cur.Phase = store.DNSMoveFinishing
+						return tx.PutDNSProviderMove(ctx, cur)
+					}
 					if err := retainDestinationRecords(ctx, tx, cur); err != nil {
 						return err
 					}
@@ -1836,17 +1962,24 @@ func (p *Publisher) WatchMoves(ctx context.Context, logger *slog.Logger) {
 			return 1
 		}
 		now := p.now()
+		var probes errgroup.Group
+		probes.SetLimit(16)
 		for i := range active {
 			if ctx.Err() != nil {
-				return len(active)
+				break
 			}
 			if onlyStale && active[i].CheckedAt != nil && now.Sub(*active[i].CheckedAt) < moveRefreshFloor {
 				continue
 			}
-			if _, err := p.evaluateMoveSingleflight(ctx, active[i].Domain); err != nil && logger != nil && ctx.Err() == nil {
-				logger.WarnContext(ctx, "can't evaluate active DNS provider move", slog.String("domain", active[i].Domain), slog.String("error", err.Error()))
-			}
+			domain := active[i].Domain
+			probes.Go(func() error {
+				if _, err := p.evaluateMoveSingleflight(ctx, domain); err != nil && logger != nil && ctx.Err() == nil {
+					logger.WarnContext(ctx, "can't evaluate active DNS provider move", slog.String("domain", domain), slog.String("error", err.Error()))
+				}
+				return nil
+			})
 		}
+		_ = probes.Wait()
 		return len(active)
 	}
 
@@ -1900,4 +2033,30 @@ func (p *Publisher) WatchMoves(ctx context.Context, logger *slog.Logger) {
 			}
 		}
 	}
+}
+
+// dnssecChangeTarget verifies the registrar and recursive resolvers no longer
+// show a DS record and still agree on the source before disabling signing.
+func (p *Publisher) dnssecChangeTarget(ctx context.Context, domain, provider string) (*target, error) {
+	t, err := p.target(ctx, provider, domain)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := t.dns.(*dnsproviders.Cloudflare); !ok {
+		return nil, errors.New("turn off DNSSEC through the source provider after removing its DS record at your registrar")
+	}
+	if p.Delegation == nil {
+		return nil, errors.New("can't check the zone's DS record. Check delegation in Traffic path before turning off DNSSEC")
+	}
+	del, err := p.Delegation.Delegation(ctx, t.zone.Name)
+	if err != nil || del.DSPresent || del.DSUnchecked || del.DSRecursiveUnchecked || del.State != dnsproviders.DelegationAgreed ||
+		del.ParentState != dnsproviders.DelegationAgreed ||
+		!dnsproviders.NameserversMatch(del.Nameservers, t.zone.Nameservers) ||
+		!dnsproviders.NameserversMatch(del.ParentNameservers, t.zone.Nameservers) {
+		return nil, &revision.DNSMoveRefusal{
+			Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED, Domain: domain, Zone: t.zone.Name},
+			Message: "can't confirm the DS record has cleared while the registrar still points to Cloudflare. Check Traffic path before turning off DNSSEC",
+		}
+	}
+	return t, nil
 }

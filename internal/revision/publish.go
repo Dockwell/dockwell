@@ -14,6 +14,7 @@ import (
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/scope"
 )
 
@@ -224,6 +225,8 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 		doing, did = fmt.Sprintf("Removing %s from the tunnel %s", p.Name, p.Target), fmt.Sprintf("Removed %s from the tunnel %s", p.Name, p.Target)
 	case resource.ProviderRestoreRule:
 		doing, did = fmt.Sprintf("Putting back %s in the tunnel %s", p.Name, p.Target), fmt.Sprintf("Put back %s in the tunnel %s", p.Name, p.Target)
+	case resource.ProviderDisableDNSSEC:
+		doing, did = "Turning off DNSSEC for "+p.Target, "Turned off DNSSEC for "+p.Target
 	case resource.ProviderSetZoneMode:
 		doing, did = fmt.Sprintf("Setting %s to %s", p.Name, p.To), fmt.Sprintf("Set %s to %s", p.Name, p.To)
 	case resource.ProviderKeepRule:
@@ -237,17 +240,18 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 			return cloudWords(state, p)
 		}
 	}
+	at := " at " + dnsprovider.DisplayName(p.ProviderKind)
 	switch state {
 	case StepQueued, StepWaiting:
-		return "Waiting: " + doing + " at Cloudflare"
+		return "Waiting: " + doing + at
 	case StepRunning:
-		return doing + " at Cloudflare"
+		return doing + at
 	case StepDone:
-		return did + " at Cloudflare"
+		return did + at
 	case StepFailed:
-		return "Couldn't finish: " + doing + " at Cloudflare"
+		return "Couldn't finish: " + doing + at
 	case StepSkipped:
-		return "Skipped: " + doing + " at Cloudflare"
+		return "Skipped: " + doing + at
 	}
 	return doing
 }

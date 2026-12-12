@@ -162,13 +162,24 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH:
 		mv := curPub.GetMove()
+		retrying := mv == nil
+		fromProvider := curPub.GetProvider()
+		if retrying {
+			view, err := h.Cloudflare.MoveStatus(ctx, domain, false, false)
+			if err != nil {
+				return nil, err
+			}
+			if view != nil && view.Move.Phase == store.DNSMoveFinishing {
+				fromProvider = view.Move.FromProvider
+				mv = &resourcev1.RouteDnsMove{Provider: curPub.GetProvider(), Way: curPub.GetWay(), TakesOver: curPub.GetTakesOver()}
+			}
+		}
 		if mv == nil {
 			return nil, h.Changes.Error(ctx, &revision.DNSMoveRefusal{
 				Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED, Domain: domain},
 				Message: domain + " has no active DNS provider move to finish",
 			})
 		}
-		fromProvider := curPub.GetProvider()
 		toProvider := mv.GetProvider()
 		fromLabel, toLabel := h.moveProviderLabels(ctx, fromProvider, toProvider)
 		next.Publish = &resourcev1.RoutePublish{
@@ -176,6 +187,7 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			Way:             mv.GetWay(),
 			TakesOver:       mv.GetTakesOver(),
 			ReleasePrevious: m.GetReleaseWithoutDelete(),
+			FinishDnsMove:   retrying,
 		}
 		if m.GetReleaseWithoutDelete() {
 			notes = append(notes, revision.Note{
@@ -197,6 +209,18 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			if summary == "" {
 				summary = fmt.Sprintf("Finish moving %s DNS to %s", domain, toLabel)
 			}
+		}
+
+	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC:
+		if !callerIsInstallAdmin(ctx) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can turn off DNSSEC for this zone"))
+		}
+		if curPub.GetMove() == nil {
+			return nil, authapi.Invalid(errors.New("this domain has no active DNS move"))
+		}
+		next.Publish.DisableMoveDnssec = true
+		if summary == "" {
+			summary = fmt.Sprintf("Turn off DNSSEC before moving %s DNS", domain)
 		}
 
 	default:
@@ -244,6 +268,8 @@ func dnsMovePhaseProto(phase string) dockwellv1.DnsMovePhase {
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DELEGATED
 	case store.DNSMoveVerified:
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_VERIFIED
+	case store.DNSMoveFinishing:
+		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_FINISHING
 	case store.DNSMoveFinished:
 		return dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_FINISHED
 	case store.DNSMoveCancelled:
@@ -277,6 +303,7 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		FromUnreadable:      v.FromUnreadable,
 		ToUnreadable:        v.ToUnreadable,
 		DnssecActive:        v.DNSSECActive,
+		CanDisableDnssec:    v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE,
 		DetailCode:          v.DetailCode,
 		DetailNameserver:    m.DetailNameserver,
 		DetailRecordType:    m.DetailRecordType,

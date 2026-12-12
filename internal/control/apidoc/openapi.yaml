@@ -26088,6 +26088,7 @@ components:
                         - PROVIDER_ACTION_KEEP_RULE
                         - PROVIDER_ACTION_SET_ZONE_MODE
                         - PROVIDER_ACTION_RESTORE_RULE
+                        - PROVIDER_ACTION_DISABLE_DNSSEC
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -35392,6 +35393,7 @@ components:
                         - DNS_PROVIDER_MOVE_ACTION_START
                         - DNS_PROVIDER_MOVE_ACTION_CANCEL
                         - DNS_PROVIDER_MOVE_ACTION_FINISH
+                        - DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC
                     type: string
                     description: 'What to do: start, cancel or finish.'
                     format: enum
@@ -37500,6 +37502,7 @@ components:
                         - PROVIDER_ACTION_KEEP_RULE
                         - PROVIDER_ACTION_SET_ZONE_MODE
                         - PROVIDER_ACTION_RESTORE_RULE
+                        - PROVIDER_ACTION_DISABLE_DNSSEC
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -39489,6 +39492,14 @@ components:
                          provider: lets go of Dockwell's tracking of destination records without
                          calling the destination (requires admin passkey). Stripped before storing
                          the revision.
+                finishDnsMove:
+                    type: boolean
+                    description: Transient per-change flag to retry the source cleanup
+                        of a committed move.
+                disableMoveDnssec:
+                    type: boolean
+                    description: Transient per-change flag to stop Cloudflare signing
+                        after DS records expire.
             description: How a route's domain is published at a DNS provider (ADR
                 0104, ADR 0136, ADR 0138).
         RouteRateLimit:
@@ -43875,6 +43886,10 @@ components:
                         First-start retries performed on this step when a newly created container
                          hit a verified transient startup race (such as MongoDB's setup leaving port
                          27017 busy with exit code 48). Numbered in block 700 to 709.
+                dnsMoveProblem:
+                    type: string
+                    description: Structured parameters for localizing a DNS move refusal.
+                        Detail carries its prose.
             description: StepProgress is one step of an applying change, and how it
                 is going.
         StepUpChoice:
@@ -45061,6 +45076,7 @@ components:
                         - DNS_MOVE_PHASE_VERIFIED
                         - DNS_MOVE_PHASE_FINISHED
                         - DNS_MOVE_PHASE_CANCELLED
+                        - DNS_MOVE_PHASE_FINISHING
                     type: string
                     description: Where the move stands.
                     format: enum
@@ -45199,6 +45215,8 @@ components:
                         - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
                         - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_FINISHING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45249,10 +45267,16 @@ components:
                         - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
                         - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_FINISHING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
                     format: enum
+                canDisableDnssec:
+                    type: boolean
+                    description: The source provides a signing control and public
+                        DNS no longer has a DS record.
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).

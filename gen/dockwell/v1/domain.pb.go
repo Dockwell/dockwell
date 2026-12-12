@@ -720,6 +720,8 @@ const (
 	// Finish a verified move: switch the route to the destination provider and
 	// remove (or release) Dockwell's records at the previous provider.
 	DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH DnsProviderMoveAction = 3
+	// Stop signing at the source after the parent DS record has been removed.
+	DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC DnsProviderMoveAction = 4
 )
 
 // Enum value maps for DnsProviderMoveAction.
@@ -729,12 +731,14 @@ var (
 		1: "DNS_PROVIDER_MOVE_ACTION_START",
 		2: "DNS_PROVIDER_MOVE_ACTION_CANCEL",
 		3: "DNS_PROVIDER_MOVE_ACTION_FINISH",
+		4: "DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC",
 	}
 	DnsProviderMoveAction_value = map[string]int32{
-		"DNS_PROVIDER_MOVE_ACTION_UNSPECIFIED": 0,
-		"DNS_PROVIDER_MOVE_ACTION_START":       1,
-		"DNS_PROVIDER_MOVE_ACTION_CANCEL":      2,
-		"DNS_PROVIDER_MOVE_ACTION_FINISH":      3,
+		"DNS_PROVIDER_MOVE_ACTION_UNSPECIFIED":    0,
+		"DNS_PROVIDER_MOVE_ACTION_START":          1,
+		"DNS_PROVIDER_MOVE_ACTION_CANCEL":         2,
+		"DNS_PROVIDER_MOVE_ACTION_FINISH":         3,
+		"DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC": 4,
 	}
 )
 
@@ -788,6 +792,8 @@ const (
 	DnsMovePhase_DNS_MOVE_PHASE_FINISHED DnsMovePhase = 5
 	// Reviewed Cancel applied: destination records removed, current provider kept.
 	DnsMovePhase_DNS_MOVE_PHASE_CANCELLED DnsMovePhase = 6
+	// The route has switched and source record cleanup remains.
+	DnsMovePhase_DNS_MOVE_PHASE_FINISHING DnsMovePhase = 7
 )
 
 // Enum value maps for DnsMovePhase.
@@ -800,6 +806,7 @@ var (
 		4: "DNS_MOVE_PHASE_VERIFIED",
 		5: "DNS_MOVE_PHASE_FINISHED",
 		6: "DNS_MOVE_PHASE_CANCELLED",
+		7: "DNS_MOVE_PHASE_FINISHING",
 	}
 	DnsMovePhase_value = map[string]int32{
 		"DNS_MOVE_PHASE_UNSPECIFIED":    0,
@@ -809,6 +816,7 @@ var (
 		"DNS_MOVE_PHASE_VERIFIED":       4,
 		"DNS_MOVE_PHASE_FINISHED":       5,
 		"DNS_MOVE_PHASE_CANCELLED":      6,
+		"DNS_MOVE_PHASE_FINISHING":      7,
 	}
 )
 
@@ -904,6 +912,10 @@ const (
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE DnsMoveDetailCode = 28
 	// The move ended or was superseded while the operator was acting on it.
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED DnsMoveDetailCode = 29
+	// Source cleanup must finish before this domain can be changed.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_FINISHING DnsMoveDetailCode = 30
+	// Cloudflare signing is active and the public DS record has cleared.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE DnsMoveDetailCode = 31
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -939,6 +951,8 @@ var (
 		27: "DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING",
 		28: "DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE",
 		29: "DNS_MOVE_DETAIL_CODE_MOVE_CHANGED",
+		30: "DNS_MOVE_DETAIL_CODE_FINISHING",
+		31: "DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
 		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                   0,
@@ -971,6 +985,8 @@ var (
 		"DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING":          27,
 		"DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE":             28,
 		"DNS_MOVE_DETAIL_CODE_MOVE_CHANGED":                  29,
+		"DNS_MOVE_DETAIL_CODE_FINISHING":                     30,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE":            31,
 	}
 )
 
@@ -5629,8 +5645,10 @@ type TrafficDnsMove struct {
 	DetailProvider string `protobuf:"bytes,28,opt,name=detail_provider,json=detailProvider,proto3" json:"detail_provider,omitempty"`
 	// Structured reason Cancel move is currently disabled, when can_cancel is false.
 	CancelBlockedCode DnsMoveDetailCode `protobuf:"varint,29,opt,name=cancel_blocked_code,json=cancelBlockedCode,proto3,enum=dockwell.v1.DnsMoveDetailCode" json:"cancel_blocked_code,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The source provides a signing control and public DNS no longer has a DS record.
+	CanDisableDnssec bool `protobuf:"varint,30,opt,name=can_disable_dnssec,json=canDisableDnssec,proto3" json:"can_disable_dnssec,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TrafficDnsMove) Reset() {
@@ -5864,6 +5882,13 @@ func (x *TrafficDnsMove) GetCancelBlockedCode() DnsMoveDetailCode {
 		return x.CancelBlockedCode
 	}
 	return DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED
+}
+
+func (x *TrafficDnsMove) GetCanDisableDnssec() bool {
+	if x != nil {
+		return x.CanDisableDnssec
+	}
+	return false
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.
@@ -7588,8 +7613,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x16release_without_delete\x18\x06 \x01(\bR\x14releaseWithoutDelete\x12\x18\n" +
 	"\asummary\x18\a \x01(\tR\asummary\"J\n" +
 	"\x1bPlanDnsProviderMoveResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xed\n" +
-	"\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x9b\v\n" +
 	"\x0eTrafficDnsMove\x12/\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x19.dockwell.v1.DnsMovePhaseR\x05phase\x12#\n" +
 	"\rfrom_provider\x18\x02 \x01(\tR\ffromProvider\x12,\n" +
@@ -7626,7 +7650,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x12detail_record_type\x18\x1a \x01(\tR\x10detailRecordType\x12%\n" +
 	"\x0edetail_address\x18\x1b \x01(\tR\rdetailAddress\x12'\n" +
 	"\x0fdetail_provider\x18\x1c \x01(\tR\x0edetailProvider\x12N\n" +
-	"\x13cancel_blocked_code\x18\x1d \x01(\x0e2\x1e.dockwell.v1.DnsMoveDetailCodeR\x11cancelBlockedCode\"\x89\x01\n" +
+	"\x13cancel_blocked_code\x18\x1d \x01(\x0e2\x1e.dockwell.v1.DnsMoveDetailCodeR\x11cancelBlockedCode\x12,\n" +
+	"\x12can_disable_dnssec\x18\x1e \x01(\bR\x10canDisableDnssec\"\x89\x01\n" +
 	"\x0eTrafficAwaited\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -7825,12 +7850,13 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x17CERTIFICATE_PROBLEM_CAA\x10\x05\x12\x1f\n" +
 	"\x1bCERTIFICATE_PROBLEM_REFUSED\x10\x06\x12\x1d\n" +
 	"\x19CERTIFICATE_PROBLEM_OTHER\x10\a\x12%\n" +
-	"!CERTIFICATE_PROBLEM_CANT_REACH_CA\x10\b*\xaf\x01\n" +
+	"!CERTIFICATE_PROBLEM_CANT_REACH_CA\x10\b*\xdc\x01\n" +
 	"\x15DnsProviderMoveAction\x12(\n" +
 	"$DNS_PROVIDER_MOVE_ACTION_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDNS_PROVIDER_MOVE_ACTION_START\x10\x01\x12#\n" +
 	"\x1fDNS_PROVIDER_MOVE_ACTION_CANCEL\x10\x02\x12#\n" +
-	"\x1fDNS_PROVIDER_MOVE_ACTION_FINISH\x10\x03*\xe3\x01\n" +
+	"\x1fDNS_PROVIDER_MOVE_ACTION_FINISH\x10\x03\x12+\n" +
+	"'DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC\x10\x04*\x81\x02\n" +
 	"\fDnsMovePhase\x12\x1e\n" +
 	"\x1aDNS_MOVE_PHASE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16DNS_MOVE_PHASE_PLANNED\x10\x01\x12!\n" +
@@ -7838,8 +7864,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x18DNS_MOVE_PHASE_DELEGATED\x10\x03\x12\x1b\n" +
 	"\x17DNS_MOVE_PHASE_VERIFIED\x10\x04\x12\x1b\n" +
 	"\x17DNS_MOVE_PHASE_FINISHED\x10\x05\x12\x1c\n" +
-	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06*\xf2\n" +
-	"\n" +
+	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06\x12\x1c\n" +
+	"\x18DNS_MOVE_PHASE_FINISHING\x10\a*\xc3\v\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -7871,7 +7897,9 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"%DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED\x10\x1a\x12-\n" +
 	")DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING\x10\x1b\x12*\n" +
 	"&DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE\x10\x1c\x12%\n" +
-	"!DNS_MOVE_DETAIL_CODE_MOVE_CHANGED\x10\x1d*\xa3\x02\n" +
+	"!DNS_MOVE_DETAIL_CODE_MOVE_CHANGED\x10\x1d\x12\"\n" +
+	"\x1eDNS_MOVE_DETAIL_CODE_FINISHING\x10\x1e\x12+\n" +
+	"'DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE\x10\x1f*\xa3\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +

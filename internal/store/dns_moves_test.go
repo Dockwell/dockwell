@@ -161,3 +161,44 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestDNSMoveRecoveryUpgradesPreviewSchema(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, location := storetest.Open(t, backend)
+		ctx := t.Context()
+		started := time.Now().Truncate(time.Millisecond)
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "preview.example.com", RouteID: "rte_preview", Phase: store.DNSMoveVerified,
+				FromProvider: "cloudflare", ToProvider: "hetzner", StartedAt: started, DelegatedAt: &started,
+				DelegationState: "destination", CheckedAt: &started,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, column := range []string{"delegation_confirmed_at", "blind_ended_at", "last_source_seen_at", "delegation_observed_at", "from_nameservers", "quiet_seconds"} {
+			storetest.Exec(t, location, "ALTER TABLE dns_provider_moves DROP COLUMN "+column)
+		}
+		storetest.Exec(t, location, "ALTER TABLE cloudflare_records DROP COLUMN move_imported_at")
+		storetest.Exec(t, location, "ALTER TABLE cloudflare_records DROP COLUMN move_import_ttl")
+		storetest.Exec(t, location, "DELETE FROM schema_migrations WHERE version = 78")
+		reopened, err := store.Open(ctx, location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = reopened.Close() })
+		if err := reopened.View(ctx, func(tx *store.Tx) error {
+			move, err := tx.DNSProviderMoveOf(ctx, "preview.example.com")
+			if err == nil && (move.Phase != store.DNSMoveVerified || move.DelegatedAt == nil || !move.DelegatedAt.Equal(started) ||
+				move.DelegationConfirmedAt == nil || !move.DelegationConfirmedAt.Equal(started)) {
+				t.Fatalf("preview observation after upgrade = %+v", move)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

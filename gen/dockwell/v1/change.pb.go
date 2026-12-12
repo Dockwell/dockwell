@@ -1305,6 +1305,7 @@ const (
 	// Puts back a rule made by hand that Dockwell took on or moved: in its tunnel
 	// where it was, held again, or as it was before Move it to Dockwell, let go.
 	ProviderAction_PROVIDER_ACTION_RESTORE_RULE        ProviderAction = 12
+	ProviderAction_PROVIDER_ACTION_DISABLE_DNSSEC      ProviderAction = 13
 	ProviderAction_PROVIDER_ACTION_CREATE_SERVER       ProviderAction = 610
 	ProviderAction_PROVIDER_ACTION_WAIT_FOR_SERVER     ProviderAction = 611
 	ProviderAction_PROVIDER_ACTION_DELETE_SERVER       ProviderAction = 612
@@ -1329,6 +1330,7 @@ var (
 		10:  "PROVIDER_ACTION_KEEP_RULE",
 		11:  "PROVIDER_ACTION_SET_ZONE_MODE",
 		12:  "PROVIDER_ACTION_RESTORE_RULE",
+		13:  "PROVIDER_ACTION_DISABLE_DNSSEC",
 		610: "PROVIDER_ACTION_CREATE_SERVER",
 		611: "PROVIDER_ACTION_WAIT_FOR_SERVER",
 		612: "PROVIDER_ACTION_DELETE_SERVER",
@@ -1350,6 +1352,7 @@ var (
 		"PROVIDER_ACTION_KEEP_RULE":           10,
 		"PROVIDER_ACTION_SET_ZONE_MODE":       11,
 		"PROVIDER_ACTION_RESTORE_RULE":        12,
+		"PROVIDER_ACTION_DISABLE_DNSSEC":      13,
 		"PROVIDER_ACTION_CREATE_SERVER":       610,
 		"PROVIDER_ACTION_WAIT_FOR_SERVER":     611,
 		"PROVIDER_ACTION_DELETE_SERVER":       612,
@@ -13085,8 +13088,10 @@ type StepProgress struct {
 	// hit a verified transient startup race (such as MongoDB's setup leaving port
 	// 27017 busy with exit code 48). Numbered in block 700 to 709.
 	FirstStartRetries []*FirstStartRetry `protobuf:"bytes,700,rep,name=first_start_retries,json=firstStartRetries,proto3" json:"first_start_retries,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Structured parameters for localizing a DNS move refusal. Detail carries its prose.
+	DnsMoveProblem string `protobuf:"bytes,701,opt,name=dns_move_problem,json=dnsMoveProblem,proto3" json:"dns_move_problem,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *StepProgress) Reset() {
@@ -13264,6 +13269,13 @@ func (x *StepProgress) GetFirstStartRetries() []*FirstStartRetry {
 		return x.FirstStartRetries
 	}
 	return nil
+}
+
+func (x *StepProgress) GetDnsMoveProblem() string {
+	if x != nil {
+		return x.DnsMoveProblem
+	}
+	return ""
 }
 
 // FirstStartRetry records one automatic retry after a newly created container's
@@ -18418,7 +18430,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x02op\x18\x02 \x01(\x0e2\x14.dockwell.v1.FieldOpR\x02op\x12\x12\n" +
 	"\x04from\x18\x03 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x04 \x01(\tR\x02to\x12\x1c\n" +
-	"\tsensitive\x18\x05 \x01(\bR\tsensitive\"\xb4\a\n" +
+	"\tsensitive\x18\x05 \x01(\bR\tsensitive\"\xdf\a\n" +
 	"\fStepProgress\x12D\n" +
 	"\x0fdocker_receipts\x18\x90\x03 \x03(\v2\x1a.dockwell.v1.DockerReceiptR\x0edockerReceipts\x12T\n" +
 	"\x15docker_image_receipts\x18\x91\x03 \x03(\v2\x1f.dockwell.v1.DockerImageReceiptR\x13dockerImageReceipts\x12\x1b\n" +
@@ -18446,7 +18458,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\vtotal_bytes\x18\x86\x02 \x01(\x03R\n" +
 	"totalBytes\x12\x13\n" +
 	"\x04wave\x18\x96\x01 \x01(\x05R\x04wave\x12M\n" +
-	"\x13first_start_retries\x18\xbc\x05 \x03(\v2\x1c.dockwell.v1.FirstStartRetryR\x11firstStartRetries\"H\n" +
+	"\x13first_start_retries\x18\xbc\x05 \x03(\v2\x1c.dockwell.v1.FirstStartRetryR\x11firstStartRetries\x12)\n" +
+	"\x10dns_move_problem\x18\xbd\x05 \x01(\tR\x0ednsMoveProblem\"H\n" +
 	"\x0fFirstStartRetry\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\x05R\aattempt\"l\n" +
@@ -18994,7 +19007,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1eHOST_ACCESS_KIND_ROOT_TOGETHER\x10\xae\x01\x12!\n" +
 	"\x1cHOST_ACCESS_KIND_TUNNEL_RULE\x10\xd4\x02\x12)\n" +
 	"$HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER\x10\xd5\x02\x12\x1f\n" +
-	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xa5\x05\n" +
+	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xc9\x05\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +
@@ -19010,6 +19023,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x12!\n" +
 	"\x1dPROVIDER_ACTION_SET_ZONE_MODE\x10\v\x12 \n" +
 	"\x1cPROVIDER_ACTION_RESTORE_RULE\x10\f\x12\"\n" +
+	"\x1ePROVIDER_ACTION_DISABLE_DNSSEC\x10\r\x12\"\n" +
 	"\x1dPROVIDER_ACTION_CREATE_SERVER\x10\xe2\x04\x12$\n" +
 	"\x1fPROVIDER_ACTION_WAIT_FOR_SERVER\x10\xe3\x04\x12\"\n" +
 	"\x1dPROVIDER_ACTION_DELETE_SERVER\x10\xe4\x04\x12!\n" +
