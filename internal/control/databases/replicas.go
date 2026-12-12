@@ -488,7 +488,7 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 		case out.CacheAppendonly != nil && !out.GetCacheAppendonly():
 			out.Failover.CanEnable = false
 			out.Failover.ReasonCode = "replica_cache_persistence"
-			out.Failover.Reason = "Automatic failover needs append-only persistence. Turn on persistence before arming"
+			out.Failover.Reason = "Automatic failover needs append-only persistence. Turn on persistence before turning on automatic failover"
 		case p.spec.GetApp().GetPostgresPrimaryAddress() == "":
 			out.Failover.CanEnable = false
 			out.Failover.ReasonCode = "failover_cache_address"
@@ -579,6 +579,10 @@ func (h *Handler) replicaStatusWithFence(ctx context.Context, scope string, p *s
 		}
 		out.RetainedWalBytes, out.SafeWalBytes, out.WalStatus = primary.RetainedWalBytes, primary.SafeWalBytes, primary.GetWalStatus()
 		out.CurrentRetention = primary.CurrentRetention
+	}
+	if keyValue && h.cacheReplicaACLNeedsUpgrade(p.GetServer()) {
+		out.State = "agent_outdated"
+		out.CanPromote = false
 	}
 	return out, layer3Fenced
 }

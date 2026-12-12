@@ -31,11 +31,13 @@ export function DatabaseFailoverRow({
   failover,
   refresh,
   onAddReplica,
+  onPinReplica,
 }: {
   db: Database;
   failover: DatabaseFailoverStatus | undefined;
   refresh: () => void;
   onAddReplica?: () => void;
+  onPinReplica?: () => void;
 }) {
   const { t } = useLingui();
   const sheet = useChangeSheet();
@@ -178,6 +180,7 @@ export function DatabaseFailoverRow({
       return t`${primaryName} is unreachable · Failing over to ${standbyName} in ${String(countdownSeconds)} s`;
     }
     if (failover.state === "promoting") {
+      if (failover.reasonCode === "failover_relay_draining") return t`${standbyName} is applying received relay logs.`;
       return t`Promoting ${standbyName} and updating linked apps.`;
     }
     if (failover.state === "armed") {
@@ -249,6 +252,8 @@ export function DatabaseFailoverRow({
           ? t`Automatic failover to ${target} did not confirm promotion yet.`
           : t`Automatic failover did not confirm promotion yet.`;
       }
+      if (failover.reasonCode === "failover_primary_stop_pending")
+        return t`${primaryName} is fenced while Docker stops the old database process.`;
       if (failover.reasonCode === "failover_standby_offline" && standbyName) {
         return t`Standby ${standbyName} is unreachable, so automatic failover cannot run until it reconnects.`;
       }
@@ -268,7 +273,7 @@ export function DatabaseFailoverRow({
       case "replica_cache_persistence":
         return t`Automatic failover needs append-only persistence.`;
       case "failover_cache_address":
-        return t`Remove and add the replica again to pin its private address.`;
+        return t`Automatic failover needs a pinned private address.`;
       case "failover_cache_backlog":
         return t`Automatic failover needs at least 1 MiB of replication backlog.`;
       case "failover_primary_removed":
@@ -400,18 +405,18 @@ export function DatabaseFailoverRow({
     }
     if (
       failover.state === "degraded" &&
-      failover.reasonCode === "failover_standby_offline" &&
-      failover.standbyServerId
+      (failover.reasonCode === "failover_standby_offline" || failover.reasonCode === "failover_primary_stop_pending") &&
+      (failover.blockingServerId || failover.standbyServerId)
     ) {
       return (
         <div className="database-replica-actions">
           <RouterButtonLink
             to="/servers/$serverId"
-            params={{ serverId: failover.standbyServerId }}
+            params={{ serverId: failover.blockingServerId || failover.standbyServerId }}
             size="sm"
             variant="secondary"
           >
-            {t`Open ${standbyName}`}
+            {t`Open ${blockingName || standbyName}`}
           </RouterButtonLink>
           {configure.allowed ? (
             <Button size="sm" variant="ghost" onClick={openDisablePlan}>
@@ -434,6 +439,13 @@ export function DatabaseFailoverRow({
       );
     }
     if (!failover.enabled) {
+      if (failover.reasonCode === "failover_cache_address" && onPinReplica) {
+        return (
+          <Button size="sm" variant="secondary" onClick={onPinReplica}>
+            <Trans>Seed replica again</Trans>
+          </Button>
+        );
+      }
       if (failover.canEnable && configure.allowed) {
         return (
           <Button size="sm" variant="secondary" onClick={openConfigSheet}>

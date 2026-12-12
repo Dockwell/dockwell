@@ -15,6 +15,7 @@ import (
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/store"
 )
 
 func TestSQLFailoverLagUsesCommittedCoverage(t *testing.T) {
@@ -224,6 +225,9 @@ func TestBusyFailoverPairsSamplesAndWaitsForPostOutageWitness(t *testing.T) {
 			*now = now.Add(10 * time.Second)
 			renew(uuid+":1-20", 8<<20)
 			witness(uuid+":1-10", "1048576", "streaming", 2000)
+			if got := f.failover.dbs[r.GetDatabaseId()].lastStreamingAt; !got.Equal(now.Add(-2 * time.Second)) {
+				t.Fatalf("last streaming time = %v, want standby sample time", got)
+			}
 			f.stepFailoverCoordinator(ctx)
 			if code := f.failover.dbs[r.GetDatabaseId()].pauseReasonCode; code != "" {
 				t.Fatalf("healthy but staggered readings paused failover: %s", code)
@@ -246,4 +250,82 @@ func TestBusyFailoverPairsSamplesAndWaitsForPostOutageWitness(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFailoverHoldsBackWithoutReadableStandbyStatus(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	r := fixtureReplica()
+	r.Engine, r.AutomaticFailover, r.FailoverGeneration, r.FailoverLeaseKey = spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, true, 1, make([]byte, 32)
+	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", r, r.GetServer())
+	f.up[r.GetPrimaryServer()] = false
+	witness := func() {
+		f.HandleWitnessReport(ctx, r.GetServer(), &agentv1.DatabaseWitnessReport{
+			DatabaseId: r.GetDatabaseId(), Generation: 1, LastGrantAgeMs: -1, AgentUptimeMs: 120_000,
+		})
+		f.stepFailoverCoordinator(ctx)
+	}
+	*now = now.Add(12 * time.Second)
+	witness()
+	state := f.failover.dbs[r.GetDatabaseId()]
+	if state.pauseReasonCode != "failover_standby_status_wait" || state.heldBackOutage {
+		t.Fatalf("first missing status: %s, held back %t", state.pauseReasonCode, state.heldBackOutage)
+	}
+	*now = now.Add(failoverWitnessFreshWindow)
+	witness()
+	if state.pauseReasonCode != "failover_standby_unhealthy" || !state.heldBackOutage || len(f.plans.started) != 0 {
+		t.Fatalf("unreadable standby: %s, held back %t, promotions %d", state.pauseReasonCode, state.heldBackOutage, len(f.plans.started))
+	}
+	if !hasFailoverTestAlert(t, f, "failover-held:"+r.GetDatabaseId()) {
+		t.Fatal("no critical hold-back alert for unreadable standby")
+	}
+}
+
+func TestFailoverDegradesWhilePrimaryStopIsPending(t *testing.T) {
+	ctx := t.Context()
+	f, now := setupArmedCoordinatorFixture(t)
+	const db = "svc_database"
+	update := func(pending bool) {
+		t.Helper()
+		if !f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+			DatabaseId: db, Generation: 1, PrimaryStopPending: pending,
+		}).GetGranted() {
+			t.Fatal("primary did not get a recovery lease")
+		}
+		f.stepFailoverCoordinator(ctx)
+	}
+	update(true)
+	state := f.failover.dbs[db]
+	listed, err := f.ListDatabaseReplicas(ctx, connect.NewRequest(&v1.ListDatabaseReplicasRequest{Id: db}))
+	if err != nil || listed.Msg.GetFailover().GetState() != "degraded" || state.pauseReasonCode != "failover_primary_stop_pending" {
+		t.Fatalf("fenced primary does not show as degraded: %v, %v, %q", listed, err, state.pauseReasonCode)
+	}
+	*now = now.Add(failoverWitnessFreshWindow)
+	update(true)
+	if !hasFailoverTestAlert(t, f, "failover-stop-pending:"+db) || len(f.plans.started) != 0 {
+		t.Fatal("stop pending did not alert without starting another primary")
+	}
+	update(false)
+	if state.pauseReasonCode != "" || hasFailoverTestAlert(t, f, "failover-stop-pending:"+db) {
+		t.Fatal("recovered primary still shows a pending stop")
+	}
+}
+
+func hasFailoverTestAlert(t *testing.T, f *replicaFixture, thing string) bool {
+	t.Helper()
+	var found bool
+	if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+		alerts, err := tx.OpenAlerts(t.Context())
+		for i := range alerts {
+			alert := &alerts[i]
+			if alert.Thing == thing && alert.Severity == int32(spec.AlertRule_SEVERITY_CRITICAL) {
+				found = true
+				break
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return found
 }

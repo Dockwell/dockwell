@@ -185,8 +185,7 @@ func (h *Handler) tryReturningPrimaryFence(ctx context.Context, scope string, p 
 
 func (h *Handler) completeReplicaJob(ctx context.Context, key string, job replicaJob) error {
 	if job.Operation == agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
-		h.cacheACLMu.Lock()
-		defer h.cacheACLMu.Unlock()
+		defer h.lockCacheReplicaACL(job.Replica.GetSlot())()
 		return h.deliverCacheReplicaACL(ctx, key, job.Scope, job.Replica)
 	}
 	if job.Operation == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE {

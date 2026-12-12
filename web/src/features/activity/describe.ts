@@ -1500,6 +1500,8 @@ export function alertTitle(
           return i18n._(msg`Automatic failover for ${subject} was held back`);
         case "failover_failed":
           return i18n._(msg`Automatic failover for ${subject} failed`);
+        case "failover_primary_stop_pending":
+          return i18n._(msg`${server} cannot confirm its database stopped`);
         case "failover_restore_mismatch":
           return i18n._(msg`Automatic failover for ${subject} is suspended after a control-plane restore`);
         case "failover_agent_downgraded":
@@ -1516,6 +1518,7 @@ export function alertTitle(
 
 export function fleetAlertDetail(
   a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverId" | "serverName" | "variant" | "where"> & {
+    detail?: string;
     value?: number;
   },
   i18n: I18n,
@@ -1560,9 +1563,14 @@ export function fleetAlertDetail(
         msg`${source} is unreachable and automatic failover to ${target} was held back, so writes fail until ${source} recovers or you review Promote replica.`,
       );
     case "failover_failed":
-      return i18n._(
-        msg`${source} stopped taking writes, and automatic failover to ${target} did not confirm for ${service}. Open the change or check ${target}.`,
+      return (
+        a.detail ||
+        i18n._(
+          msg`${source} stopped taking writes, and automatic failover to ${target} did not confirm for ${service}. Open the change or check ${target}.`,
+        )
       );
+    case "failover_primary_stop_pending":
+      return i18n._(msg`${source} is fenced while Docker stops the old database process. Check Docker on ${source}.`);
     case "failover_restore_mismatch":
       return i18n._(
         msg`${source} already moved ahead of this backup for ${service}, so write leases and automatic failover are suspended.`,

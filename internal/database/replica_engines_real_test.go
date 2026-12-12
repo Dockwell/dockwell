@@ -5,6 +5,8 @@ package database
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -148,12 +150,17 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 		}
 		t.Fatalf("timed out waiting for %s", label)
 	}
+	var cacheACL *agentv1.ReplicaCacheACL
 	ask := func(op agentv1.PostgresReplicaCall_Operation, address string) (*agentv1.PostgresReplicaResult, error) {
 		callCtx := ctx
 		if ReplicaSQL(engine) && op == agentv1.PostgresReplicaCall_OPERATION_SEED {
 			callCtx = context.WithValue(ctx, sqlReplicaSeedEvidenceKey{}, true)
 		}
-		return r.Call(callCtx, &agentv1.PostgresReplicaCall{Scope: scope, Replica: p, Operation: op, ReplicaAddress: address})
+		call := &agentv1.PostgresReplicaCall{Scope: scope, Replica: p, Operation: op, ReplicaAddress: address}
+		if op == agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL || op == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
+			call.CacheAcl = cacheACL
+		}
+		return r.Call(callCtx, call)
 	}
 	call := func(op agentv1.PostgresReplicaCall_Operation, address string) *agentv1.PostgresReplicaResult {
 		t.Helper()
@@ -344,8 +351,30 @@ if "$1" -h 127.0.0.1 -P "$2" -ureader -e 'UPDATE data.items SET value=90'; then 
 			_, err := ask(agentv1.PostgresReplicaCall_OPERATION_FENCE, "")
 			return err
 		})
+		if engine == spec.ReplicaEngine_REPLICA_ENGINE_REDIS && i == 1 {
+			// Simulate the committed user ACL snapshot after a user change.
+			// Review and promote while the original primary is still connected.
+			cacheACL = &agentv1.ReplicaCacheACL{}
+			for _, account := range p.GetAccounts() {
+				user := account.GetUser()
+				password := "fixture-" + account.GetName()
+				if user.GetCacheReadOnly() {
+					password = "fixture-readonly"
+				}
+				hash := sha256.Sum256([]byte(password))
+				cacheACL.Users = append(cacheACL.Users, &agentv1.ReplicaCacheACL_User{
+					Name: account.GetName(), PasswordHash: hex.EncodeToString(hash[:]),
+					Shared: user.GetShared(), KeyPrefix: user.GetKeyPrefix(), ReadOnly: user.GetCacheReadOnly(),
+				})
+			}
+			call(agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, "")
+			// The connected promotion refreshes before fencing.
+			call(agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, "")
+			assertCacheLinkReadOnly(t, r, standby, p.GetPort(), "reader_a_1", "a:item", strconv.Itoa(value))
+		}
 		call(agentv1.PostgresReplicaCall_OPERATION_FENCE, "")
 		call(agentv1.PostgresReplicaCall_OPERATION_PROMOTE, "")
+		cacheACL = nil
 		if err := client.StartContainer(ctx, old.ID); !errors.Is(err, errPrimaryFenced) {
 			t.Fatalf("starting a fenced primary returned %v", err)
 		}

@@ -508,22 +508,42 @@ func TestFailoverLeaseExpirySelfFenceAndRecovery(t *testing.T) {
 
 func TestExpiredCacheRetriesWriteLockAndStopBeforeRecovery(t *testing.T) {
 	ctx := t.Context()
-	_, client, rt, cid, _ := makeTestPrimaryFixture(t, "no")
+	scope, client, rt, cid, _ := makeTestPrimaryFixture(t, "no")
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "docker"})
 	proxy.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", client.Socket())
 	}}
 	t.Cleanup(proxy.Transport.(*http.Transport).CloseIdleConnections)
-	var refuse atomic.Bool
+	var refuse, restarting atomic.Bool
 	refuse.Store(true)
-	var stops, locks atomic.Int32
+	var stops, locks, inspections atomic.Int32
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		if !restarting.Load() || resp.StatusCode != http.StatusOK || !strings.HasSuffix(resp.Request.URL.Path, "/"+cid+"/json") {
+			return nil
+		}
+		var c docker.Container
+		err := json.NewDecoder(resp.Body).Decode(&c)
+		_ = resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		c.State.Running, c.State.Restarting = false, true
+		body, err := json.Marshal(c)
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		resp.ContentLength = int64(len(body))
+		resp.Header.Del("Content-Length")
+		return err
+	}
 	sock := filepath.Join(t.TempDir(), "docker.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/json") {
+			inspections.Add(1)
+		}
 		if strings.HasSuffix(r.URL.Path, "/stop") {
 			stops.Add(1)
 		}
@@ -567,17 +587,32 @@ func TestExpiredCacheRetriesWriteLockAndStopBeforeRecovery(t *testing.T) {
 	// Simulate a new grant while the old process is still paused. The kernel
 	// and start gate stay closed until Docker can stop that process.
 	runtime.leaseDeadline = time.Minute + 30*time.Second
+	restarting.Store(true)
 	mgr.superviseOnce(ctx)
 	state, _ := mgr.RecordSnapshot(databaseID)
-	if !state.LeaseExpired || kernel.isActive(address, 6379) {
+	if !state.LeaseExpired || kernel.isActive(address, 6379) || stops.Load() != 3 {
 		t.Fatal("recovery reopened access before the old process could stop")
 	}
 	refuse.Store(false)
+	restarting.Store(false)
 	mgr.superviseOnce(ctx)
 	c, err := rt.Client.InspectContainer(ctx, cid)
 	state, _ = mgr.RecordSnapshot(databaseID)
 	if err != nil || !c.State.Running || state.LeaseExpired || !kernel.isActive(address, 6379) || stops.Load() != 4 {
 		t.Fatalf("renewed lease could not stop and restart the process: %+v, %v", state, err)
+	}
+	// The service now has a different container. The retired generation can
+	// only address its original ID, and needs no more polling once it is gone.
+	record.Armed, record.LeaseExpired, record.LocallyFenced = false, true, true
+	record.ContainerID, record.Scope, record.Service = "gone-retired-container", scope, "orders-db"
+	mgr.superviseOnce(ctx)
+	if stops.Load() != 4 {
+		t.Fatal("fencing the retired generation tried to stop its replacement")
+	}
+	count := inspections.Load()
+	mgr.superviseOnce(ctx)
+	if inspections.Load() != count {
+		t.Fatal("the retired generation kept inspecting a confirmed missing container")
 	}
 }
 
@@ -3528,4 +3563,69 @@ func TestU1StartupPsqlFailureDefersAsyncClearAndExplainsSyncFailure(t *testing.T
 			})
 		}
 	})
+}
+
+func TestWitnessReportAgesGrantAndDropsUnreadableStatus(t *testing.T) {
+	ctx := t.Context()
+	const scope, db, slot = "env_test", "svc_cache", "dw_rep_test"
+	const address = "10.112.1.10"
+	engine := dockertest.New(t)
+	engine.AddLocalImage("redis:6.2", dockertest.Image{})
+	client := engine.Client()
+	t.Cleanup(client.Close)
+	cid, err := client.CreateContainer(ctx, slot, &docker.CreateRequest{Config: docker.Config{
+		Image: "redis:6.2", Labels: map[string]string{replicaLabel: scope + "/" + db},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.StartContainer(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Minute
+	var readErr error
+	rt := &ReplicaRuntime{
+		Client: client, FenceDir: t.TempDir(),
+		Address: func(context.Context, string, *docker.Container) (string, error) {
+			now += 2 * time.Second
+			return address, readErr
+		},
+		exec: func(_ context.Context, _ string, _ []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+			_, err := io.WriteString(streams.Stdout, `role:slave
+master_host:`+address+`
+master_link_status:up
+master_sync_in_progress:0
+slave_repl_offset:1000
+master_replid:cache-stream
+`)
+			return 0, err
+		},
+	}
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Clock = func() time.Duration { return now }
+	mgr.records[db] = &FailoverLeaseRecord{
+		DatabaseID: db, Scope: scope, Slot: slot, Armed: true, Role: "standby", Generation: 1,
+		Engine: spec.ReplicaEngine_REPLICA_ENGINE_REDIS, PrimaryAddress: address, ContainerPort: 6379,
+	}
+	state := mgr.runtimeLocked(db)
+	state.hasGranted, state.lastGrantAt = true, now-time.Second
+	var got *agentv1.DatabaseWitnessReport
+	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
+		got = req.GetDatabaseWitnessReport()
+		return nil
+	})
+	defer detach()
+	mgr.sendWitnessReports(ctx)
+	if !got.GetInRecovery() || got.GetLastGrantAgeMs() != 3000 || got.GetStatusAgeMs() != 2000 {
+		t.Fatalf("witness age should include the time spent reading the database: %v", got)
+	}
+	now += mgr.witnessStatusEvery()
+	readErr = errors.New("standby unavailable")
+	mgr.sendWitnessReports(ctx)
+	if got == nil || got.GetInRecovery() || got.StatusAgeMs != nil || got.GetReplicationState() != "" {
+		t.Fatalf("an unreadable standby reused an old recovery reading: %v", got)
+	}
 }

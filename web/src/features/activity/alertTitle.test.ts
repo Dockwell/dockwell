@@ -25,6 +25,19 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
     );
   });
 
+  it("shows the reason an applier failed on the failover alert", () => {
+    const alert = {
+      subjectName: "orders",
+      serverId: "srv_1",
+      serverName: "db-1",
+      where: "db-2",
+      variant: "failover_failed",
+      detail:
+        "The standby's SQL applier stopped with error Duplicate entry. Fix the SQL error and resume the promotion.",
+    };
+    expect(fleetAlertDetail(alert, i18n)).toBe(alert.detail);
+  });
+
   it("translates every database failover alert detail in English and zh-CN", async () => {
     const variants = [
       "failover_completed",
@@ -32,6 +45,7 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
       "failover_sync_stalled",
       "failover_held_back",
       "failover_failed",
+      "failover_primary_stop_pending",
       "failover_restore_mismatch",
       "failover_agent_downgraded",
       "failover_reboot_failed",

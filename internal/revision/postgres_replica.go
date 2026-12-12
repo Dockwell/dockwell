@@ -164,14 +164,25 @@ func (e *Engine) preflightPostgresPromotion(ctx context.Context, plan *Plan, ite
 	return nil
 }
 
+const relayDrainStepMessage = "Applying received relay logs"
+
+// WaitingForReplicaRelay reports a promotion paused between SQL drain attempts.
+func (p Progress) WaitingForReplicaRelay() bool {
+	return slices.ContainsFunc(p.Steps, func(step StepProgress) bool {
+		return step.Ref.Kind == pgreplica.Kind && step.State == StepWaiting && step.Message == relayDrainStepMessage
+	})
+}
+
 // Retry only the committed promotion that is waiting for its SQL applier.
 func (e *Engine) retryReplicaDrain(ctx context.Context, changeID string) bool {
 	var pending bool
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		change, err := tx.GetChange(ctx, changeID)
-		if err == nil {
-			pending = change.State == store.ChangeApplying
+		if err != nil || change.State != store.ChangeApplying {
+			return err
 		}
+		progress, err := decodeProgress(change.Progress)
+		pending = progress.WaitingForReplicaRelay()
 		return err
 	})
 	if err == nil && !pending || errors.Is(err, store.ErrNotFound) {

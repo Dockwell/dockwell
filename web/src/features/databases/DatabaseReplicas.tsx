@@ -84,6 +84,7 @@ export function DatabaseReplicas({
     fence_removed: { word: t`Server removed before fencing`, status: "down" },
     target_fenced: { word: t`Broken`, status: "down" },
     broken: { word: t`Broken`, status: "down" },
+    agent_outdated: { word: t`Update needed`, status: "degraded" },
   };
   // Seeding a replica again is removing it, then adding it on the same server: two reviewed plans from one button.
   // The first says it's the first and what comes next; only its Done opens the second, so × stops after the
@@ -289,7 +290,9 @@ export function DatabaseReplicas({
     return (
       <div className="database-replica-details">
         <StatusBadge status={state?.status ?? "unknown"} label={state?.word ?? t`Unknown`} labelIsState />
-        {row.state === "fence_pending" ? (
+        {row.state === "agent_outdated" ? (
+          <UpgradeAgentLink serverIds={[row.serverId]} />
+        ) : row.state === "fence_pending" ? (
           failover?.reasonCode === "failover_failed" ? (
             <Trans>Fencing {label(row)} when it reconnects.</Trans>
           ) : (
@@ -403,6 +406,7 @@ export function DatabaseReplicas({
         { key: "lag", header: t`Replication lag`, render: lag },
         { key: "actions", header: t`Actions`, render: actions },
       ];
+  const standbyToPin = replicas.find((row) => row.serverId === failover?.standbyServerId);
   return (
     <div>
       <Panel id="replicas" title={t`Replicas`}>
@@ -520,6 +524,11 @@ export function DatabaseReplicas({
             failover={failover}
             refresh={refresh}
             onAddReplica={add.allowed && target ? () => addReplicaPlan(target.serverId) : undefined}
+            onPinReplica={
+              standbyToPin && add.allowed && remove.allowed && !primaryFenced && !primaryWrong(standbyToPin)
+                ? () => addAgain(standbyToPin)
+                : undefined
+            }
           />
         </div>
       </Panel>

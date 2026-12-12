@@ -92,7 +92,7 @@ type failoverDBState struct {
 	lastRenewAt          time.Time
 	lastRemainingMs      int64
 	lastPeerRecent       bool
-	lastContainerRunning bool
+	primaryStopPendingAt time.Time
 
 	// Primary-reported WAL flush telemetry for H2 lag bounding and Slice 2 sync confirmation.
 	lastPrimaryFlushLSN      string
@@ -580,7 +580,13 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		st.lastRenewAt = now
 		st.lastRemainingMs = renew.GetLeaseRemainingMs()
 		st.lastPeerRecent = renew.GetPeerRenewedRecently()
-		st.lastContainerRunning = renew.GetContainerRunning()
+		if renew.GetPrimaryStopPending() {
+			if st.primaryStopPendingAt.IsZero() {
+				st.primaryStopPendingAt = now
+			}
+		} else {
+			st.primaryStopPendingAt = time.Time{}
+		}
 		if active.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 			st.engineLag.capture(now, active.GetEngine(), proto.CloneOf(renew))
 		}
@@ -1706,9 +1712,9 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 			}
 		}
 		if cacheReplicaEngine(next.GetEngine()) {
-			h.cacheACLMu.Lock()
+			unlock := h.lockCacheReplicaACL(next.GetSlot())
 			err := h.syncCacheReplicaACL(ctx, scope, next)
-			h.cacheACLMu.Unlock()
+			unlock()
 			if err != nil {
 				return "", fmt.Errorf("reconcile standby user access before arming: %w", err)
 			}
@@ -2008,6 +2014,23 @@ func (h *Handler) waitFailoverBarrier(ctx context.Context, d time.Duration) erro
 	}
 }
 
+func (h *Handler) setReplicaRelayDrainStatus(ctx context.Context, out *v1.DatabaseFailoverStatus, changeID, standbyID string) bool {
+	if changeID == "" || h.replicaEngine == nil {
+		return false
+	}
+	change, err := h.replicaEngine.Change(ctx, changeID)
+	if err != nil || change.State != store.ChangeApplying || !change.Progress.WaitingForReplicaRelay() {
+		return false
+	}
+	out.State = "promoting"
+	out.ReasonCode = "failover_relay_draining"
+	out.Reason = "The database is down while the standby applies its received relay logs."
+	out.ActiveChangeId = changeID
+	out.StandbyServerId = standbyID
+	out.StandbyServerName = h.replicaServerName(ctx, standbyID)
+	return true
+}
+
 // buildFailoverStatus computes DatabaseFailoverStatus for ListDatabaseReplicas.
 func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spec.ReplicaEngine, rows []replicaStoreRow, replicas []*v1.DatabaseReplica, meshEnabled, primaryFenced bool) *v1.DatabaseFailoverStatus {
 	policy := p.spec.GetDatabaseFailover()
@@ -2115,6 +2138,9 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	// Check if recently failed over and awaiting rebuild, or if the last
 	// automatic promotion failed after Start while the old primary stays fenced (C3).
 	if !policy.GetEnabled() && len(activeStandbys) == 0 {
+		if retiredRow != nil && h.setReplicaRelayDrainStatus(ctx, out, retiredRow.row.ChangeID, retiredRow.spec.GetServer()) {
+			return out
+		}
 		if storedState.LastOutcome == "failed" &&
 			(retiredRow == nil || retiredRow.row.ChangeID == "" || storedState.LastChangeID == "" || retiredRow.row.ChangeID == storedState.LastChangeID) {
 			out.State = "degraded"
@@ -2396,6 +2422,9 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	}
 
 	if promoting {
+		if h.setReplicaRelayDrainStatus(ctx, out, activeChangeID, out.StandbyServerId) {
+			return out
+		}
 		out.State = "promoting"
 		out.ActiveChangeId = activeChangeID
 		out.ReasonCode = "failover_promoting"
@@ -2441,7 +2470,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		}
 	}
 	if pauseCode != "" {
-		if pauseCode == "failover_sync_stalled" {
+		if pauseCode == "failover_sync_stalled" || pauseCode == "failover_primary_stop_pending" {
 			out.State = "degraded"
 		} else {
 			out.State = "paused"

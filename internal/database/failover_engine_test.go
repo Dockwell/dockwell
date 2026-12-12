@@ -5,6 +5,7 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -68,10 +69,13 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 			var commands []string
 			aof := false
 			drainTimedOut := false
+			applierError := false
+			advancing := true
+			appliedReads := 0
 			r := &ReplicaRuntime{
 				Client: client, FenceDir: t.TempDir(),
 				Address: func(context.Context, string, *docker.Container) (string, error) { return address, nil },
-				exec: func(_ context.Context, _ string, _ []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+				exec: func(_ context.Context, _ string, args []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
 					raw, err := io.ReadAll(streams.Stdin)
 					if err != nil {
 						return 1, err
@@ -83,12 +87,26 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 						_, _ = io.WriteString(streams.Stdout, "aof_enabled:1\naof_last_write_status:ok\n")
 					case input == "REPLICAOF NO ONE":
 						_, _ = io.WriteString(streams.Stdout, "OK\n")
+					case strings.Contains(input, "ACL LIST"):
+						_, _ = io.WriteString(streams.Stdout, "user default on #"+strings.Repeat("a", 64)+" +@all\n")
+					case slices.Contains(args, "reviewed-replica-acl"):
+						commands = append(commands, "ACL LOAD")
+						_, _ = io.WriteString(streams.Stdout, "OK\n")
 					case strings.HasSuffix(input, "\\G"):
-						if replicaMaria(p) {
-							_, _ = io.WriteString(streams.Stdout, "Gtid_IO_Pos: 0-19-42\n")
-						} else {
-							_, _ = io.WriteString(streams.Stdout, "Retrieved_Gtid_Set: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:1-42\n")
+						state := "Yes\n"
+						if applierError {
+							state = "No\nLast_SQL_Errno: 1062\nLast_SQL_Error: duplicate key\n"
 						}
+						if replicaMaria(p) {
+							_, _ = io.WriteString(streams.Stdout, "Gtid_IO_Pos: 0-19-42\nSlave_SQL_Running: "+state)
+						} else {
+							_, _ = io.WriteString(streams.Stdout, "Retrieved_Gtid_Set: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:1-42\nReplica_SQL_Running: "+state)
+						}
+					case strings.HasPrefix(input, "SELECT @@global.gtid_"):
+						if advancing {
+							appliedReads++
+						}
+						_, _ = fmt.Fprintln(streams.Stdout, appliedReads)
 					case strings.HasPrefix(input, "SELECT "):
 						reply := "0\n"
 						if drainTimedOut {
@@ -149,9 +167,22 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 			}
 			p.PrimaryAway, p.FailoverGeneration = true, 2
 			call.Operation = agentv1.PostgresReplicaCall_OPERATION_PROMOTE
+			if ReplicaCache(tc.engine) {
+				call.CacheAcl = &agentv1.ReplicaCacheACL{}
+			}
 			commands = nil
 			if ReplicaSQL(tc.engine) {
+				applierError = true
+				if _, err := r.Call(ctx, call); err == nil || !strings.Contains(err.Error(), "duplicate key") || errors.Is(err, resource.ErrReplicaRelayDrainPending) {
+					t.Fatalf("applier failure was not surfaced: %v", err)
+				}
+				applierError = false
 				drainTimedOut = true
+				advancing = false
+				if _, err := r.Call(ctx, call); err == nil || !strings.Contains(err.Error(), "did not advance") || errors.Is(err, resource.ErrReplicaRelayDrainPending) {
+					t.Fatalf("stalled applier was retried: %v", err)
+				}
+				advancing = true
 				if _, err := r.Call(ctx, call); !errors.Is(err, resource.ErrReplicaRelayDrainPending) {
 					t.Fatalf("relay drain timeout did not leave promotion pending: %v", err)
 				}
@@ -167,8 +198,8 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 			joined := strings.Join(commands, "\n")
 			switch {
 			case ReplicaCache(tc.engine):
-				if !strings.Contains(joined, "REPLICAOF NO ONE") {
-					t.Fatalf("no cache promotion command: %s", joined)
+				if acl, promote := slices.Index(commands, "ACL LOAD"), slices.Index(commands, "REPLICAOF NO ONE"); acl < 0 || promote <= acl {
+					t.Fatalf("cache promotion did not load the ACL before enabling writes: %s", joined)
 				}
 			case replicaMaria(p):
 				if wait, reset := strings.Index(joined, "MASTER_GTID_WAIT"), strings.Index(joined, "RESET SLAVE ALL"); wait < 0 || reset <= wait {

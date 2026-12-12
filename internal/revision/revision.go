@@ -6164,7 +6164,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 					return result{outcome: interrupted, err: interrupt(qi)}
 				}
 				if errors.Is(err, resource.ErrReplicaRelayDrainPending) {
-					_, waiting := e.step(c.ID, q.index, StepWaiting, "Applying received relay logs")
+					_, waiting := e.step(c.ID, q.index, StepWaiting, relayDrainStepMessage)
 					if e.recordProgress(ctx, c.ID) {
 						e.announce(c.ID, waiting)
 					}

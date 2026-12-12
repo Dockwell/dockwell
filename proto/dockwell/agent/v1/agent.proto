@@ -4658,6 +4658,8 @@ message DatabaseLeaseRenew {
   // Replication stream ID and offset on the cache primary.
   string cache_repl_id = 728;
   optional int64 cache_primary_offset = 729;
+  // The agent dropped the write gate and has yet to confirm the old process stopped.
+  bool primary_stop_pending = 732;
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).

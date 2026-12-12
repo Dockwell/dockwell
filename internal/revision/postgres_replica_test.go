@@ -5,6 +5,7 @@ package revision
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -477,6 +478,32 @@ func TestSQLPromotionRetriesPendingRelayDrain(t *testing.T) {
 		}
 	}
 	t.Fatalf("promotion did not finish automatically after the relay applied, attempts: %d", attempts.Load())
+}
+
+func TestRelayRetryStopsWhenRepointingAppsWaits(t *testing.T) {
+	e, _, db := setup(t, store.SQLite, "srv_A", "srv_B")
+	ctx := t.Context()
+	progress, err := json.Marshal(Progress{Steps: []StepProgress{
+		{Ref: resource.Ref{Kind: pgreplica.Kind}, State: StepDone, Message: "Promoted standby"},
+		{Ref: resource.Ref{Kind: "service"}, State: StepWaiting, Message: "Waiting for the app server"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const change = "chg_relay_done"
+	if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := tx.CreateChange(ctx, store.Change{
+			ID: change, Summary: "Promote standby", State: store.ChangeApplying, Plan: []byte("{}"), CreatedAt: time.Now(),
+		}); err != nil {
+			return err
+		}
+		return tx.SetChangeProgress(ctx, change, progress)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e.retryReplicaDrain(ctx, change) {
+		t.Fatal("relay retry survived after the promotion step finished")
+	}
 }
 
 func TestPostgresPromotionResumesARecordedFailureWithoutRepointing(t *testing.T) {

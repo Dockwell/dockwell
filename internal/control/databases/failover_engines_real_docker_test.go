@@ -32,7 +32,9 @@ const (
 	failoverMySQLImage   = "mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364"
 	failoverMariaDBImage = "mariadb:12.3.3@sha256:d46e102fa8b9b72bfcdeb56f9dd538742092119dc8b11f31fe662605cd234cd9"
 	failoverRedisImage   = "redis:6.2.0-alpine@sha256:5c0374e9d2af14c0fb5cf0406d6fe74220998f7ec0250de33344d8e2a3b46305"
-	failoverValkeyImage  = "valkey/valkey:8.1.8-alpine@sha256:94365b275456ae14621001c03556c732b1d93a0cdeacc317d1bdd52eba680885"
+	failoverRedis7Image  = "redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+	failoverRedis8Image  = "redis:8.10.4@sha256:61b05b563092d4dcf03353c73d60e7a3b085c2807dff7491579b886e2f1b0b75"
+	failoverValkeyImage  = "valkey/valkey:9.2.1@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70"
 )
 
 func TestMySQLAutomaticFailoverOnRealDocker(t *testing.T) {
@@ -44,7 +46,11 @@ func TestMariaDBAutomaticFailoverOnRealDocker(t *testing.T) {
 }
 
 func TestRedisAutomaticFailoverOnRealDocker(t *testing.T) {
-	testEngineAutomaticFailover(t, spec.ReplicaEngine_REPLICA_ENGINE_REDIS, failoverRedisImage, false)
+	for _, tc := range []struct{ name, image string }{{"redis6", failoverRedisImage}, {"redis7", failoverRedis7Image}, {"redis8", failoverRedis8Image}} {
+		t.Run(tc.name, func(t *testing.T) {
+			testEngineAutomaticFailover(t, spec.ReplicaEngine_REPLICA_ENGINE_REDIS, tc.image, false)
+		})
+	}
 }
 
 func TestValkeyAutomaticFailoverOnRealDocker(t *testing.T) {
@@ -72,14 +78,14 @@ func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image 
 	dockertest.Cleanup(t, primaryClient, project)
 	bridge := docker.ScopedName(project, "engine-failover")
 	network, err := primaryClient.CreateNetwork(ctx, &docker.NetworkCreate{
-		Name: bridge, Driver: "bridge", IPAM: &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: "10.115.244.0/26"}}},
+		Name: bridge, Driver: "bridge", IPAM: &docker.IPAM{Config: []docker.IPAMConfig{{Subnet: "10.115.247.0/26"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = primaryClient.RemoveNetwork(context.Background(), network) })
 
-	const password, address = "engine-test-password", "10.115.244.5"
+	const password, address = "engine-test-password", "10.115.247.5"
 	var serial [12]byte
 	if _, err := rand.Read(serial[:]); err != nil {
 		t.Fatal(err)
@@ -176,7 +182,7 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), createData); err != nil {
 		t.Fatal(err)
 	}
-	revokeUser := engine == spec.ReplicaEngine_REPLICA_ENGINE_REDIS && !tooFarBehind
+	revokeUser := image == failoverRedisImage && !tooFarBehind
 	const user, userPassword = "revoked_app", "fixture-replica-password"
 	auth := func(c *docker.Client, cid string) string {
 		t.Helper()
@@ -304,38 +310,10 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		case "srv_primary":
 			return primary.Call(ctx, ask)
 		case "srv_standby":
+			return standby.Call(ctx, ask)
 		default:
 			return nil, fmt.Errorf("unexpected failover server %s", server)
 		}
-		if drainRelay && ask.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
-			// Start the applier only after observing the promotion's real GTID
-			// wait. Skipping the drain would drop the relay logs and fail here.
-			probe, cancelProbe := context.WithTimeout(ctx, 15*time.Second)
-			defer cancelProbe()
-			started := make(chan error, 1)
-			go func() {
-				const draining = "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT WAIT_FOR_EXECUTED_GTID_SET(%'"
-				for {
-					if got, err := query(probe, standbyClient, prep.GetContainer(), draining); err == nil && got == "1" {
-						_, err := query(probe, standbyClient, prep.GetContainer(), "START REPLICA SQL_THREAD")
-						started <- err
-						return
-					}
-					select {
-					case <-time.After(150 * time.Millisecond):
-					case <-probe.Done():
-						started <- fmt.Errorf("did not observe promotion waiting for received relay logs: %w", probe.Err())
-						return
-					}
-				}
-			}()
-			result, err := standby.Call(ctx, ask)
-			if err != nil {
-				cancelProbe()
-			}
-			return result, errors.Join(err, <-started)
-		}
-		return standby.Call(ctx, ask)
 	}
 	if _, err := f.applyFailoverLease(ctx, env, nil, p); err != nil {
 		t.Fatalf("arm automatic failover: %v", err)
@@ -367,6 +345,12 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		// even when the refreshed copy was later replaced by an old backup.
 		if _, err := query(ctx, standbyClient, prep.GetContainer(), "ACL SETUSER "+user+" on >"+userPassword+" ~* +@all"); err != nil {
 			t.Fatal(err)
+		}
+		if got, err := query(ctx, standbyClient, prep.GetContainer(), "ACL SAVE"); err != nil || got != "OK" {
+			t.Fatalf("save the stale ACL: %q, %v", got, err)
+		}
+		if got := auth(standbyClient, prep.GetContainer()); got != "OK" {
+			t.Fatalf("the standby did not accept the stale fixture credentials: %s", got)
 		}
 	}
 	for id, mgr := range map[string]*database.FailoverLeaseManager{"srv_primary": pm, "srv_standby": rm} {
@@ -518,8 +502,13 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 			t.Fatal("the coordinator vetoed the primary before the lag bound passed")
 		}
 		if cache {
-			if got, err := query(ctx, standbyClient, prep.GetContainer(), "SET dockwell-test must-not-write"); err == nil || !strings.HasPrefix(got, "READONLY") {
+			// Redis 6.2 can print a server error and exit zero when reading
+			// commands from stdin. Assert the reply as well as the stored value.
+			if got, err := query(ctx, standbyClient, prep.GetContainer(), "SET dockwell-test must-not-write"); !strings.HasPrefix(got, "READONLY ") {
 				t.Fatalf("cache standby did not refuse writes: %q, %v", got, err)
+			}
+			if got, err := query(ctx, standbyClient, prep.GetContainer(), readQuery); err != nil || got != wantBefore {
+				t.Fatalf("held-back cache returned %q, %v, want %q", got, err, wantBefore)
 			}
 		} else if got, err := query(ctx, standbyClient, prep.GetContainer(), "SELECT @@global.super_read_only"); err != nil || got != "1" {
 			t.Fatalf("MySQL standby is not in super-read-only mode: %q, %v", got, err)

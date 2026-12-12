@@ -28100,6 +28100,8 @@ type DatabaseLeaseRenew struct {
 	// Replication stream ID and offset on the cache primary.
 	CacheReplId        string `protobuf:"bytes,728,opt,name=cache_repl_id,json=cacheReplId,proto3" json:"cache_repl_id,omitempty"`
 	CachePrimaryOffset *int64 `protobuf:"varint,729,opt,name=cache_primary_offset,json=cachePrimaryOffset,proto3,oneof" json:"cache_primary_offset,omitempty"`
+	// The agent dropped the write gate and has yet to confirm the old process stopped.
+	PrimaryStopPending bool `protobuf:"varint,732,opt,name=primary_stop_pending,json=primaryStopPending,proto3" json:"primary_stop_pending,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -28293,6 +28295,13 @@ func (x *DatabaseLeaseRenew) GetCachePrimaryOffset() int64 {
 		return *x.CachePrimaryOffset
 	}
 	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetPrimaryStopPending() bool {
+	if x != nil {
+		return x.PrimaryStopPending
+	}
+	return false
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
@@ -31787,7 +31796,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlease_armed\x18\x05 \x01(\bR\n" +
 	"leaseArmed\x12\x12\n" +
 	"\x04role\x18\x06 \x01(\tR\x04role\x125\n" +
-	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xfd\b\n" +
+	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xb0\t\n" +
 	"\x12DatabaseLeaseRenew\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31816,7 +31825,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x15cache_ack_age_seconds\x18\xd6\x05 \x01(\x03H\x04R\x12cacheAckAgeSeconds\x88\x01\x01\x12/\n" +
 	"\x13cache_backlog_bytes\x18\xd7\x05 \x01(\x03R\x11cacheBacklogBytes\x12#\n" +
 	"\rcache_repl_id\x18\xd8\x05 \x01(\tR\vcacheReplId\x126\n" +
-	"\x14cache_primary_offset\x18\xd9\x05 \x01(\x03H\x05R\x12cachePrimaryOffset\x88\x01\x01B\x14\n" +
+	"\x14cache_primary_offset\x18\xd9\x05 \x01(\x03H\x05R\x12cachePrimaryOffset\x88\x01\x01\x121\n" +
+	"\x14primary_stop_pending\x18\xdc\x05 \x01(\bR\x12primaryStopPendingB\x14\n" +
 	"\x12_flush_lag_secondsB\x12\n" +
 	"\x10_flush_lag_bytesB\x10\n" +
 	"\x0e_primary_gtidsB\x16\n" +

@@ -1340,6 +1340,7 @@ func databaseFailoverSender(send func(*agentv1.ConnectRequest) error, supportsEn
 			renew.CacheBacklogBytes = 0
 			renew.CacheReplId = ""
 			renew.CachePrimaryOffset = nil
+			renew.PrimaryStopPending = false
 		}
 		if witness := req.GetDatabaseWitnessReport(); witness != nil {
 			witness.ReceivedGtids = nil

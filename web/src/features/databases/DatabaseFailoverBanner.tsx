@@ -148,7 +148,11 @@ export function DatabaseFailoverBanner({
         }
       >
         <p className="database-failover-banner-line">
-          <Trans>Promoting {standbyName} to primary and updating linked apps on the private network.</Trans>
+          {failover.reasonCode === "failover_relay_draining" ? (
+            <Trans>The database is down while {standbyName} applies its received relay logs.</Trans>
+          ) : (
+            <Trans>Promoting {standbyName} to primary and updating linked apps on the private network.</Trans>
+          )}
         </p>
       </Callout>
     );
@@ -330,17 +334,18 @@ export function DatabaseFailoverBanner({
         }
       >
         <p className="database-failover-banner-line">
-          {fromName && targetName ? (
-            <Trans>
-              {fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check{" "}
-              {targetName}.
-            </Trans>
-          ) : (
-            <Trans>
-              The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check
-              the standby.
-            </Trans>
-          )}
+          {failover.reason ||
+            (fromName && targetName ? (
+              <Trans>
+                {fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check{" "}
+                {targetName}.
+              </Trans>
+            ) : (
+              <Trans>
+                The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or
+                check the standby.
+              </Trans>
+            ))}
         </p>
       </Callout>
     );

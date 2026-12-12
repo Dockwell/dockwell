@@ -86,6 +86,7 @@ type Handler struct {
 	failoverAgentCaps func(string) (lease, sync, engines, connected bool)
 	replicaJobWake    chan struct{}
 	cacheACLMu        sync.Mutex
+	cacheACLLocks     map[string]*cacheACLLock
 	failover          *failoverRuntime
 	changes           Changes
 	agents            *agentapi.Agents

@@ -4,6 +4,7 @@ package database
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -101,7 +102,7 @@ func (r *ReplicaRuntime) sqlPrimaryStatus(ctx context.Context, c *docker.Contain
 	if replicaMaria(p) {
 		n := versionNumbers(f[0])
 		if len(n) < 2 || n[0] < 12 || n[0] == 12 && n[1] < 3 {
-			return nil, errors.New("upgrade MariaDB to 12.3 or later before adding a replica")
+			return nil, errors.New("the primary needs MariaDB 12.3 or later for replication. Upgrade the primary")
 		}
 	}
 	major, err := replicaVersion(f[0])
@@ -541,21 +542,18 @@ exec "$client" -h "$host" -P "$port" -u "$user" -N -B --connect-timeout=5 "$@"`,
 
 // Stop the receiver before reading its last position. Leave the applier
 // running until it reaches that position. A retry after RESET sees no channel.
-func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) (err error) {
+func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
 	drain, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer func() {
-		if err != nil && errors.Is(drain.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			err = resource.ErrReplicaRelayDrainPending
-		}
-		cancel()
-	}()
+	defer cancel()
 	row, err := r.sqlReplicationRow(drain, c, p)
 	if err != nil || len(row) == 0 {
 		return err
 	}
-	stopIO, field := "STOP REPLICA IO_THREAD", "Retrieved_Gtid_Set"
+	stopIO, startSQL, running, field := "STOP REPLICA IO_THREAD", "START REPLICA SQL_THREAD", "Replica_SQL_Running", "Retrieved_Gtid_Set"
+	executed := "SELECT @@global.gtid_executed"
 	if replicaMaria(p) {
-		stopIO, field = "STOP SLAVE IO_THREAD", "Gtid_IO_Pos"
+		stopIO, startSQL, running, field = "STOP SLAVE IO_THREAD", "START SLAVE SQL_THREAD", "Slave_SQL_Running", "Gtid_IO_Pos"
+		executed = "SELECT @@global.gtid_slave_pos"
 	}
 	if _, err = r.sqlReplicaQuery(drain, c.ID, stopIO); err != nil {
 		return err
@@ -571,16 +569,56 @@ func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container,
 	if gtids == "" {
 		return nil
 	}
-	query := "SELECT WAIT_FOR_EXECUTED_GTID_SET('" + gtids + "', 29)"
+	if row[running] != "Yes" {
+		if err := stoppedSQLApplier(row); err != nil {
+			return err
+		}
+		if row[running] != "No" {
+			return errors.New("the standby did not report its SQL applier state. Check replication and resume the promotion")
+		}
+		if _, err := r.sqlReplicaQuery(drain, c.ID, startSQL); err != nil {
+			return errors.Join(errors.New("could not start the standby's SQL applier. The database is down until the replica finishes applying its relay logs. Check replication and resume the promotion"), err)
+		}
+	}
+	before, err := r.sqlReplicaQuery(drain, c.ID, executed)
+	if err != nil {
+		return err
+	}
+	query := "SELECT WAIT_FOR_EXECUTED_GTID_SET('" + gtids + "', 25)"
 	if replicaMaria(p) {
-		query = "SELECT IF(COALESCE(MASTER_GTID_WAIT('" + gtids + "', 29), -1) < 0, 1, 0)"
+		query = "SELECT IF(COALESCE(MASTER_GTID_WAIT('" + gtids + "', 25), -1) < 0, 1, 0)"
 	}
 	applied, err := r.sqlReplicaQuery(drain, c.ID, query)
-	if err == nil && applied == "1" {
-		return resource.ErrReplicaRelayDrainPending
+	if err == nil && applied == "0" {
+		return nil
 	}
-	if err != nil || applied != "0" {
+	if (err != nil || applied != "1") && (!errors.Is(drain.Err(), context.DeadlineExceeded) || ctx.Err() != nil) {
 		return errors.Join(errors.New("the standby could not confirm applying its received GTIDs. Check the replica"), err)
+	}
+	// Read again after the wait. A stopped or stalled applier must leave the
+	// relay logs intact and surface its error instead of retrying indefinitely.
+	check, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelCheck()
+	row, err = r.sqlReplicationRow(check, c, p)
+	if err == nil && row[running] != "Yes" {
+		if err := stoppedSQLApplier(row); err != nil {
+			return err
+		}
+		return errors.New("the standby's SQL applier stopped. The database is down until the replica finishes applying its relay logs. Start the SQL applier and resume the promotion")
+	}
+	if err != nil {
+		return errors.Join(errors.New("could not read the standby's SQL applier after waiting for relay logs. The database is down until the replica applies them. Check replication and resume the promotion"), err)
+	}
+	after, err := r.sqlReplicaQuery(check, c.ID, executed)
+	if err != nil || before == after {
+		return errors.Join(errors.New("the standby's SQL applier did not advance. The database is down until the replica finishes applying its relay logs. Check the SQL applier and resume the promotion"), err)
+	}
+	return resource.ErrReplicaRelayDrainPending
+}
+
+func stoppedSQLApplier(row map[string]string) error {
+	if msg := row["Last_SQL_Error"]; msg != "" || (row["Last_SQL_Errno"] != "" && row["Last_SQL_Errno"] != "0") {
+		return fmt.Errorf("the standby's SQL applier stopped with error %s. The database is down until the replica finishes applying its relay logs. Fix the SQL error and resume the promotion", cmp.Or(msg, row["Last_SQL_Errno"]))
 	}
 	return nil
 }

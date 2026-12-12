@@ -1992,6 +1992,9 @@ msgstr "{server} and {where} are relayed through the control server"
 msgid "{server} can't be reached"
 msgstr "{server} can't be reached"
 
+msgid "{server} cannot confirm its database stopped"
+msgstr "{server} cannot confirm its database stopped"
+
 msgid "{server} cannot enforce failover write leases for {subject}"
 msgstr "{server} cannot enforce failover write leases for {subject}"
 
@@ -2051,6 +2054,9 @@ msgstr "{source} did not finish its planned reboot, so automatic failover stays 
 
 msgid "{source} has been away for 30 s, so writes on {service} wait."
 msgstr "{source} has been away for 30 s, so writes on {service} wait."
+
+msgid "{source} is fenced while Docker stops the old database process. Check Docker on {source}."
+msgstr "{source} is fenced while Docker stops the old database process. Check Docker on {source}."
 
 msgid "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
 msgstr "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
@@ -8709,6 +8715,7 @@ msgstr "Open server updates"
 msgid "Open servers"
 msgstr "Open servers"
 
+#. placeholder {0}: blockingName || standbyName
 #. placeholder {0}: reader.name
 #. placeholder {0}: s.serverName
 msgid "Open {0}"
@@ -19315,6 +19322,9 @@ msgstr "Promoting {standbyName} to primary and updating linked apps on the priva
 msgid "Rebuild {rebuildName} as replica"
 msgstr "Rebuild {rebuildName} as replica"
 
+msgid "The database is down while {standbyName} applies its received relay logs."
+msgstr "The database is down while {standbyName} applies its received relay logs."
+
 msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 msgstr "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 
@@ -19382,6 +19392,9 @@ msgstr "Automatic failover is paused."
 
 msgid "Automatic failover is unavailable."
 msgstr "Automatic failover is unavailable."
+
+msgid "Automatic failover needs a pinned private address."
+msgstr "Automatic failover needs a pinned private address."
 
 msgid "Automatic failover needs append-only persistence."
 msgstr "Automatic failover needs append-only persistence."
@@ -19479,9 +19492,6 @@ msgstr "Needs 3 servers: control server, primary and standby on separate servers
 msgid "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
 msgstr "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
 
-msgid "Open {standbyName}"
-msgstr "Open {standbyName}"
-
 msgid "Paused after a failed reboot on {primaryName}."
 msgstr "Paused after a failed reboot on {primaryName}."
 
@@ -19522,11 +19532,11 @@ msgstr "Promoting {standbyName} and updating linked apps."
 msgid "Remove an extra standby above so one streaming standby remains."
 msgstr "Remove an extra standby above so one streaming standby remains."
 
-msgid "Remove and add the replica again to pin its private address."
-msgstr "Remove and add the replica again to pin its private address."
-
 msgid "Replication mode"
 msgstr "Replication mode"
+
+msgid "Seed replica again"
+msgstr "Seed replica again"
 
 msgid "Standby disconnected"
 msgstr "Standby disconnected"
@@ -19612,12 +19622,18 @@ msgstr "{name}'s agent needs an update before synchronous failover can be turned
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 
+msgid "{primaryName} is fenced while Docker stops the old database process."
+msgstr "{primaryName} is fenced while Docker stops the old database process."
+
 #. placeholder {0}: String(maxLagSec)
 msgid "{standbyName} could not confirm receiving committed writes within {0} s."
 msgstr "{standbyName} could not confirm receiving committed writes within {0} s."
 
 msgid "{standbyName} has outstanding writes and no confirmed acknowledgment within 10 s."
 msgstr "{standbyName} has outstanding writes and no confirmed acknowledgment within 10 s."
+
+msgid "{standbyName} is applying received relay logs."
+msgstr "{standbyName} is applying received relay logs."
 
 #. placeholder {0}: String(maxLagMiB)
 msgid "{standbyName} is more than {0} MiB behind."
@@ -20043,6 +20059,9 @@ msgstr "Turn off primary replication settings"
 
 msgid "Turn on persistence"
 msgstr "Turn on persistence"
+
+msgid "Update needed"
+msgstr "Update needed"
 
 #. placeholder {0}: String(row.lagSeconds)
 #. placeholder {0}: entry.ttl

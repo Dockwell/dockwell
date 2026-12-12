@@ -261,7 +261,7 @@ func (h *Handler) stepFailoverCoordinator(ctx context.Context) {
 		}
 		h.reconcileFailedAutoPromotion(ctx, &snap.failedPromotions[i], snap.openAlerts)
 	}
-	h.resolveRecoveredFailoverAlerts(ctx, snap.openAlerts, snap.streamingDBs, snap.allDBIDs, snap.syncArmedDBs)
+	h.resolveRecoveredFailoverAlerts(ctx, snap.openAlerts, snap.streamingDBs, snap.allDBIDs, snap.syncArmedDBs, snap.targetGens)
 	for i := range snap.targets {
 		if ctx.Err() != nil {
 			return
@@ -1275,6 +1275,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	st = h.failover.dbLocked(dbID)
 	lastGrantAt := st.lastGrantAt
 	lastGrantGen := st.lastGrantGen
+	primaryStopPendingAt := st.primaryStopPendingAt
 	lastWitness := proto.CloneOf(st.lastWitness)
 	lastWitnessAt := st.lastWitnessAt
 	lastWitnessServer := st.lastWitnessServer
@@ -1307,6 +1308,20 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		}
 		h.resolveFailoverAlert(ctx, openAlerts, "failover-held:"+dbID)
 		h.resolveFailoverAlert(ctx, openAlerts, "failover-reboot-failed:"+dbID)
+		stopAlert := "failover-stop-pending:" + dbID
+		if !primaryStopPendingAt.IsZero() {
+			reason := fmt.Sprintf("%s is fenced while Docker stops the old database process. Check Docker on %s.", t.primaryName, t.primaryName)
+			h.setFailoverPause(dbID, "failover_primary_stop_pending", reason, "", t.primaryID, t.primaryName)
+			if monoNow.Sub(primaryStopPendingAt) >= failoverWitnessFreshWindow {
+				h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
+					thing: stopAlert, variant: "failover_primary_stop_pending", severity: spec.AlertRule_SEVERITY_CRITICAL,
+					dbID: dbID, svcName: t.replica.GetService(), serverID: t.primaryID, serverName: t.primaryName,
+					title: t.primaryName + " cannot confirm its database stopped", detail: reason,
+				})
+			}
+			return
+		}
+		h.resolveFailoverAlert(ctx, openAlerts, stopAlert)
 
 		if isSync {
 			h.clearFailoverPause(dbID)
@@ -1431,7 +1446,13 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 
 	if t.replica.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 		statusAt := witnessStatusAt(lastWitness, lastWitnessAt)
-		if statusAt.IsZero() || statusAt.Before(primarySilentSince) || statusAt.Before(lastAliveAt) || statusAt.Before(engineLag.at) {
+		if statusAt.IsZero() || statusAt.Before(primarySilentSince) || statusAt.Before(lastAliveAt) {
+			reason := fmt.Sprintf("Could not read replication status on %s. Check the standby before promoting it.", t.standbyName)
+			if monoNow.Sub(primarySilentSince) >= failoverWitnessFreshWindow {
+				h.holdBackFailover(ctx, t, heldBack, "failover_standby_unhealthy", reason, 0, 0, openAlerts)
+			} else {
+				h.setFailoverPause(dbID, "failover_standby_status_wait", fmt.Sprintf("Waiting for a fresh replication reading from %s.", t.standbyName), "", t.standbyID, t.standbyName)
+			}
 			return
 		}
 	}
@@ -2484,7 +2505,7 @@ func (h *Handler) resolveFailoverAlert(ctx context.Context, openAlerts map[strin
 	}
 }
 
-func (h *Handler) resolveRecoveredFailoverAlerts(ctx context.Context, openAlerts map[string]store.Alert, streamingDBs, allDBIDs, syncArmedDBs map[string]bool) {
+func (h *Handler) resolveRecoveredFailoverAlerts(ctx context.Context, openAlerts map[string]store.Alert, streamingDBs, allDBIDs, syncArmedDBs map[string]bool, targetGens map[string]uint64) {
 	if h.db == nil || len(openAlerts) == 0 {
 		return
 	}
@@ -2492,6 +2513,12 @@ func (h *Handler) resolveRecoveredFailoverAlerts(ctx context.Context, openAlerts
 	for thing := range openAlerts {
 		if dbID, ok := strings.CutPrefix(thing, "failover-completed:"); ok {
 			if streamingDBs[dbID] || !allDBIDs[dbID] {
+				toResolve = append(toResolve, openAlerts[thing])
+			}
+			continue
+		}
+		if dbID, ok := strings.CutPrefix(thing, "failover-stop-pending:"); ok {
+			if _, armed := targetGens[dbID]; !armed {
 				toResolve = append(toResolve, openAlerts[thing])
 			}
 			continue

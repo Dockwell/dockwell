@@ -38,6 +38,9 @@ func (h *Handler) PromoteDatabaseReplica(ctx context.Context, req *connect.Reque
 	if err != nil {
 		return nil, err
 	}
+	if err := h.checkCachePromotionAgent(ctx, r.spec); err != nil {
+		return nil, err
+	}
 	primaryRevoked := h.primaryServerRevoked(ctx, r.spec.GetPrimaryServer())
 	if r.spec.GetPromoted() || (!primaryRevoked && (len(db.servers) != 1 || db.servers[0].ID != r.spec.GetPrimaryServer())) {
 		return nil, replicaProblem("replica_primary_changed", "The database's primary placement changed. Review the current replica placements before promoting")
@@ -398,6 +401,9 @@ func (h *Handler) peerPath(ctx context.Context) func(from, to string) bool {
 }
 
 func (h *Handler) checkPromotion(ctx context.Context, scope string, p *spec.PostgresReplica) error {
+	if err := h.checkCachePromotionAgent(ctx, p); err != nil {
+		return err
+	}
 	vetoedAuto := p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && h.isFailoverVetoed(ctx, p.GetDatabaseId(), p.GetFailoverGeneration()-1)
 	primaryAvailable := func() bool {
 		if h.primaryServerRevoked(ctx, p.GetPrimaryServer()) || !h.replicaOnline(p.GetPrimaryServer()) {
@@ -437,6 +443,18 @@ func (h *Handler) promoteReplica(ctx context.Context, scope string, p *spec.Post
 }
 
 func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *spec.PostgresReplica) (string, error) {
+	var acl *agentv1.ReplicaCacheACL
+	if cacheReplicaEngine(p.GetEngine()) {
+		if err := h.checkCachePromotionAgent(ctx, p); err != nil {
+			return "", err
+		}
+		defer h.lockCacheReplicaACL(p.GetSlot())()
+		var err error
+		acl, err = h.cacheReplicaACL(ctx, scope, p)
+		if err != nil {
+			return "", fmt.Errorf("read managed user access before promotion: %w", err)
+		}
+	}
 	if was.GetFailoverGeneration() > 0 && (was.GetAutomaticFailover() || p.GetPrimaryAway()) {
 		gen := was.GetFailoverGeneration()
 		if p.GetFailoverGeneration() > gen+1 {
@@ -502,8 +520,8 @@ func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *
 	if receipt == "" {
 		fenced := !p.GetPrimaryAway()
 		if fenced {
-			if cacheReplicaEngine(p.GetEngine()) {
-				if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, p, ""); err != nil {
+			if acl != nil {
+				if _, err := h.replicaCallWithACL(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, p, "", acl); err != nil {
 					return "", errors.Join(err, resource.ErrPostgresDrainAborted)
 				}
 			}
@@ -547,16 +565,6 @@ func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *
 				return "", err
 			}
 			h.wakeReplicaJobs()
-		}
-	}
-	var acl *agentv1.ReplicaCacheACL
-	if cacheReplicaEngine(p.GetEngine()) && p.GetPrimaryAway() && was.GetAutomaticFailover() {
-		h.cacheACLMu.Lock()
-		var err error
-		acl, err = h.cacheReplicaACL(ctx, scope, p)
-		h.cacheACLMu.Unlock()
-		if err != nil {
-			return "", fmt.Errorf("read managed user access before promotion: %w", err)
 		}
 	}
 	if _, err := h.replicaCallWithACL(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PROMOTE, p, "", acl); err != nil {

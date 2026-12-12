@@ -83,6 +83,27 @@ rm -f "$dir/users.previous"`
 	if err != nil || reply != "OK" {
 		return errors.Join(errors.New("the standby did not load its reviewed ACL users. Check cache access before retrying"), err)
 	}
+	if r.Users != nil && len(managed) != 0 {
+		current, err := r.keyValueQuery(ctx, c, p.GetPort(), "ACL LIST")
+		if err != nil {
+			return err
+		}
+		for line := range strings.SplitSeq(current, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 && fields[0] == "user" && fields[2] == "on" {
+				if user, ok := managed[fields[1]]; ok {
+					user.Line = line
+					managed[fields[1]] = user
+				}
+			}
+		}
+		for name := range managed {
+			if managed[name].Line == "" {
+				return fmt.Errorf("the standby did not confirm cache user %s after loading its ACL", name)
+			}
+		}
+		return r.Users.reconcileCachedACLRecords(scope, p, managed)
+	}
 	return nil
 }
 
@@ -140,13 +161,19 @@ func (d *UserDriver) reconcileCachedACLRecords(scope string, p *spec.PostgresRep
 		if old.Env != scope || old.Service != p.GetService() || !slotMatches {
 			continue
 		}
-		changed = true
 		user, ok := users[old.User]
 		if !ok {
+			changed = true
 			delete(all, key)
 			continue
 		}
-		old.Hash, old.Redis, old.Line, old.MadeFor = user.Hash, user.Redis, "", user.MadeFor
+		// An entry without a confirmed ACL line is only used to keep the
+		// existing record during the pass that removes obsolete users.
+		if user.Line == "" {
+			continue
+		}
+		changed = true
+		old.Hash, old.Redis, old.Line, old.MadeFor = user.Hash, user.Redis, user.Line, user.MadeFor
 		old.Shared, old.KeyPrefix, old.CacheReadOnly = user.Shared, user.KeyPrefix, user.CacheReadOnly
 		all[key] = old
 	}

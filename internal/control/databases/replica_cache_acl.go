@@ -8,16 +8,67 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/store"
 )
+
+type cacheACLLock struct {
+	mu    sync.Mutex
+	users int
+}
+
+func (h *Handler) lockCacheReplicaACL(slot string) func() {
+	h.cacheACLMu.Lock()
+	if h.cacheACLLocks == nil {
+		h.cacheACLLocks = make(map[string]*cacheACLLock)
+	}
+	lock := h.cacheACLLocks[slot]
+	if lock == nil {
+		lock = &cacheACLLock{}
+		h.cacheACLLocks[slot] = lock
+	}
+	lock.users++
+	h.cacheACLMu.Unlock()
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		h.cacheACLMu.Lock()
+		lock.users--
+		if lock.users == 0 {
+			delete(h.cacheACLLocks, slot)
+		}
+		h.cacheACLMu.Unlock()
+	}
+}
+
+func (h *Handler) cacheReplicaACLNeedsUpgrade(server string) bool {
+	if h.failoverAgentCaps != nil {
+		_, _, engines, connected := h.failoverAgentCaps(server)
+		return connected && !engines
+	}
+	if h.agents == nil {
+		return false
+	}
+	s, connected := h.agents.Session(server)
+	return connected && !s.DatabaseFailoverEngines()
+}
+
+func (h *Handler) checkCachePromotionAgent(ctx context.Context, replica *spec.PostgresReplica) error {
+	if cacheReplicaEngine(replica.GetEngine()) && h.cacheReplicaACLNeedsUpgrade(replica.GetServer()) {
+		name := h.replicaServerName(ctx, replica.GetServer())
+		return replicaProblem("failover_agent_outdated", fmt.Sprintf("Update the agent on %s so promotion can apply the current cache users", name))
+	}
+	return nil
+}
 
 type cacheUserValues interface {
 	Values(context.Context, string, resource.Ref, proto.Message) (map[string]string, error)
@@ -103,15 +154,22 @@ func (h *Handler) cacheStandbys(ctx context.Context, scope, service string) ([]*
 		if err != nil {
 			return err
 		}
+		stored := make([]store.StoredSpec, 0, len(rows))
 		for _, row := range rows {
-			specs, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec}})
-			if err != nil {
-				return err
+			stored = append(stored, store.StoredSpec{At: store.InRevision(row.ID, row.Kind, row.Revision), Spec: row.Spec})
+		}
+		specs, rejected, err := h.keeper.DecodeEach(ctx, tx, stored)
+		if err != nil {
+			return err
+		}
+		for i, decoded := range specs {
+			if rejected[i] != nil {
+				if h.logger != nil {
+					h.logger.WarnContext(ctx, "skipping an unreadable replica during cache user reconciliation", "replica", rows[i].ID, "error", rejected[i])
+				}
+				continue
 			}
-			if rejected[0] != nil {
-				return rejected[0]
-			}
-			p := specs[0].(*spec.PostgresReplica)
+			p := decoded.(*spec.PostgresReplica)
 			if p.GetService() == service && !p.GetPromoted() && cacheReplicaEngine(p.GetEngine()) {
 				out = append(out, p)
 			}
@@ -122,8 +180,10 @@ func (h *Handler) cacheStandbys(ctx context.Context, scope, service string) ([]*
 }
 
 func (h *Handler) refreshCacheReplicaUsers(ctx context.Context, scope string, replica *spec.PostgresReplica) error {
-	h.cacheACLMu.Lock()
-	defer h.cacheACLMu.Unlock()
+	if h.cacheReplicaACLNeedsUpgrade(replica.GetServer()) {
+		return nil
+	}
+	defer h.lockCacheReplicaACL(replica.GetSlot())()
 	op := agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL
 	if err := h.queueReplicaJob(ctx, op, replica.GetServer(), scope, replica); err != nil {
 		return err
@@ -135,7 +195,7 @@ func (h *Handler) refreshCacheReplicaUsers(ctx context.Context, scope string, re
 	return nil
 }
 
-// deliverCacheReplicaACL runs under cacheACLMu so a queued snapshot cannot
+// deliverCacheReplicaACL holds the replica's lock so a queued snapshot cannot
 // overwrite a newer one. The committed placement can retire while a job waits.
 func (h *Handler) deliverCacheReplicaACL(ctx context.Context, key, scope string, replica *spec.PostgresReplica) error {
 	standbys, err := h.cacheStandbys(ctx, scope, replica.GetService())
@@ -144,7 +204,10 @@ func (h *Handler) deliverCacheReplicaACL(ctx context.Context, key, scope string,
 	}
 	for _, current := range standbys {
 		if current.GetSlot() == replica.GetSlot() && current.GetDatabaseId() == replica.GetDatabaseId() {
-			if err := h.syncCacheReplicaACL(ctx, scope, current); err != nil {
+			if h.cacheReplicaACLNeedsUpgrade(current.GetServer()) {
+				break
+			}
+			if err := h.syncCacheReplicaACL(ctx, scope, current); err != nil && !errors.Is(err, agentapi.ErrOlderAgent) {
 				return err
 			}
 			break

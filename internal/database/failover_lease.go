@@ -127,6 +127,7 @@ type leaseRuntime struct {
 	lastRenewAttempt       time.Duration
 	renewInFlight          bool
 	selfFencing            bool
+	retiredStopGeneration  uint64
 	fenceTimer             *time.Timer
 	cachedContainerRunning bool
 	missedControlRenews    int
@@ -2251,6 +2252,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	remainingMs := max(int64(0), (rt.leaseDeadline - tReqSent).Milliseconds())
 	peerRecent := rt.lastPeerRenew > 0 && tReqSent-rt.lastPeerRenew <= m.leaseDuration()/2
 	containerRunning := rt.cachedContainerRunning
+	stopPending := curCheck.LeaseExpired
 	wal := rt.walSample
 	m.mu.Unlock()
 
@@ -2272,7 +2274,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		reply, sent := m.renewControl(ctx, rec, nonce[:], remainingMs, peerRecent, containerRunning, wal, walAgeMs)
+		reply, sent := m.renewControl(ctx, rec, nonce[:], remainingMs, peerRecent, containerRunning, stopPending, wal, walAgeMs)
 		if reply == nil {
 			if sent {
 				m.noteMissedControlRenew(ctx, rec.DatabaseID, rec.Service)
@@ -2420,7 +2422,7 @@ func (m *FailoverLeaseManager) clearMissedControlRenew(dbID string) {
 	m.mu.Unlock()
 }
 
-func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLeaseRecord, nonce []byte, remainingMs int64, peerRecent, running bool, wal primaryWALSample, walAgeMs int64) (*agentv1.DatabaseLeaseReply, bool) {
+func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLeaseRecord, nonce []byte, remainingMs int64, peerRecent, running, stopPending bool, wal primaryWALSample, walAgeMs int64) (*agentv1.DatabaseLeaseReply, bool) {
 	m.streamMu.Lock()
 	send := m.streamSend
 	if send == nil {
@@ -2445,6 +2447,7 @@ func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLe
 		LeaseRemainingMs:     remainingMs,
 		PeerRenewedRecently:  peerRecent,
 		ContainerRunning:     running,
+		PrimaryStopPending:   stopPending,
 		PrimaryFlushLsn:      wal.primaryFlushLSN,
 		ReplicaFlushLsn:      wal.replicaFlushLSN,
 		FlushLagSeconds:      wal.flushLagSeconds,
@@ -3082,7 +3085,7 @@ func (m *FailoverLeaseManager) superviseOnce(ctx context.Context) {
 			continue
 		}
 		switch {
-		case rec.Role == "primary" && rec.LeaseExpired && (rec.Armed || rec.LocallyFenced && rec.ContainerID != ""):
+		case rec.Role == "primary" && rec.LeaseExpired && (rec.Armed || rec.LocallyFenced && rec.ContainerID != "" && m.runtimeLocked(id).retiredStopGeneration != rec.Generation):
 			expired = append(expired, id)
 		case rec.Armed && rec.Role == "primary" && !rec.LocallyFenced:
 			ids = append(ids, id)
@@ -3142,11 +3145,16 @@ func (m *FailoverLeaseManager) retryExpiredPrimary(ctx context.Context, dbID str
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	m.stopPrimaryContainer(dctx, &cp)
-	if cp.LocallyFenced {
-		return
-	}
 	c, err := m.inspectPrimaryContainer(dctx, &cp)
 	if err != nil && !docker.IsNotFound(err) || c != nil && (c.State.Running || c.State.Restarting) {
+		return
+	}
+	if cp.LocallyFenced {
+		m.mu.Lock()
+		if cur := m.records[dbID]; cur == rec && cur.LocallyFenced && cur.Generation == cp.Generation {
+			rt.retiredStopGeneration = cp.Generation
+		}
+		m.mu.Unlock()
 		return
 	}
 
