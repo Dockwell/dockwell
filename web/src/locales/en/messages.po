@@ -1437,6 +1437,9 @@ msgstr "Put back {path} on {server}, which can let someone back in"
 msgid "Read {path} on {server}"
 msgstr "Read {path} on {server}"
 
+msgid "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
+msgstr "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
+
 msgid "Refused a push to {name} whose secret didn't match"
 msgstr "Refused a push to {name} whose secret didn't match"
 
@@ -16451,6 +16454,9 @@ msgstr "Read it for the rest before you pass one a secret."
 msgid "Reboot may wait until the next day"
 msgstr "Reboot may wait until the next day"
 
+msgid "Recent acknowledged writes can be lost"
+msgstr "Recent acknowledged writes can be lost"
+
 msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
 msgstr "Reconnect the app with its own prefixed cache user or run it beside the cache."
 
@@ -16471,6 +16477,9 @@ msgstr "Replaces {name} on {server} with the copy from {taken}"
 
 msgid "Replaces {name} on {server} with the dump from {taken}"
 msgstr "Replaces {name} on {server} with the dump from {taken}"
+
+msgid "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
+msgstr "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
 
 msgid "Restarts only container {id} on this server"
 msgstr "Restarts only container {id} on this server"
@@ -19374,19 +19383,41 @@ msgstr "Automatic failover is paused."
 msgid "Automatic failover is unavailable."
 msgstr "Automatic failover is unavailable."
 
+msgid "Automatic failover needs a pinned private address."
+msgstr "Automatic failover needs a pinned private address."
+
+msgid "Automatic failover needs append-only persistence."
+msgstr "Automatic failover needs append-only persistence."
+
+msgid "Automatic failover needs at least 1 MiB of replication backlog."
+msgstr "Automatic failover needs at least 1 MiB of replication backlog."
+
 msgid "Automatic failover settings"
 msgstr "Automatic failover settings"
 
 msgid "Automatic failover to {target} did not confirm promotion yet."
 msgstr "Automatic failover to {target} did not confirm promotion yet."
 
+#. placeholder {0}: String(maxCacheMiB)
+msgid "Between 1 and {0} MiB, based on the replication backlog."
+msgstr "Between 1 and {0} MiB, based on the replication backlog."
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
 #. placeholder {1}: String(MAX_WAIT_SECONDS)
 msgid "Between {0} and {1} seconds."
 msgstr "Between {0} and {1} seconds."
 
 msgid "Counting down"
 msgstr "Counting down"
+
+msgid "Dockwell could not confirm replication lag to {standbyName}."
+msgstr "Dockwell could not confirm replication lag to {standbyName}."
+
+#. placeholder {0}: String(maxCacheMiB)
+msgid "Enter a max lag between 1 and {0} MiB."
+msgstr "Enter a max lag between 1 and {0} MiB."
 
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
@@ -19422,13 +19453,13 @@ msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease
 msgstr "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
 
 #. placeholder {0}: String(waitSec)
+#. placeholder {1}: String(maxLagMiB)
+msgid "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
+
+#. placeholder {0}: String(waitSec)
 msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
 msgstr "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
-
-#. placeholder {0}: String(MIN_LAG_SECONDS)
-#. placeholder {1}: String(MAX_LAG_SECONDS)
-msgid "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
-msgstr "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
 
 msgid "Lease renewing"
 msgstr "Lease renewing"
@@ -19438,6 +19469,9 @@ msgstr "Lease valid"
 
 msgid "Lease valid via standby"
 msgstr "Lease valid via standby"
+
+msgid "Max replication lag (MiB)"
+msgstr "Max replication lag (MiB)"
 
 msgid "Max replication lag (seconds)"
 msgstr "Max replication lag (seconds)"
@@ -19535,6 +19569,13 @@ msgstr "Wait {0} s"
 #. placeholder {0}: waitInput.trim() || String(defaultWait)
 #. placeholder {0}: waitInput.trim() || String(waitSec)
 #. placeholder {1}: lagInput.trim() || String(defaultLag)
+#. placeholder {1}: lagInput.trim() || String(maxLagMiB)
+msgid "Wait {0} s · Max lag {1} MiB"
+msgstr "Wait {0} s · Max lag {1} MiB"
+
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
+#. placeholder {0}: waitInput.trim() || String(waitSec)
+#. placeholder {1}: lagInput.trim() || String(defaultLag)
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
 msgstr "Wait {0} s · Max lag {1} s"
@@ -19570,6 +19611,17 @@ msgstr "{name}'s agent needs an update before synchronous failover can be turned
 
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
+
+#. placeholder {0}: String(maxLagSec)
+msgid "{standbyName} could not confirm receiving committed writes within {0} s."
+msgstr "{standbyName} could not confirm receiving committed writes within {0} s."
+
+msgid "{standbyName} has outstanding writes and no confirmed acknowledgment within 10 s."
+msgstr "{standbyName} has outstanding writes and no confirmed acknowledgment within 10 s."
+
+#. placeholder {0}: String(maxLagMiB)
+msgid "{standbyName} is more than {0} MiB behind."
+msgstr "{standbyName} is more than {0} MiB behind."
 
 msgid "{target} disconnected"
 msgstr "{target} disconnected"

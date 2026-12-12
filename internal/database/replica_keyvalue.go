@@ -102,6 +102,12 @@ func (r *ReplicaRuntime) keyValuePrimaryStatus(ctx context.Context, c *docker.Co
 	if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY {
 		version = f["valkey_version"]
 	}
+	if p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS {
+		n := versionNumbers(version)
+		if len(n) < 2 || n[0] < 6 || n[0] == 6 && n[1] < 2 {
+			return nil, errors.New("upgrade Redis to 6.2 or later before adding a replica")
+		}
+	}
 	major, err := replicaVersion(version)
 	if err != nil {
 		return nil, err
@@ -243,9 +249,15 @@ func (r *ReplicaRuntime) keyValueReplicaStatus(ctx context.Context, c *docker.Co
 		return err
 	}
 	f := keyValueFields(out)
+	if f["master_sync_in_progress"] != "0" {
+		// A full sync may be replacing the dataset. A previous streaming
+		// observation cannot establish that the current copy is usable.
+		return nil
+	}
 	res.InRecovery = f["role"] == "slave" && f["master_host"] == p.GetPrimaryAddress()
 	res.ReceivedLsn = f["slave_repl_offset"]
-	if res.InRecovery && f["master_link_status"] == "up" && f["master_sync_in_progress"] == "0" {
+	res.CacheReplId = f["master_replid"]
+	if res.InRecovery && f["master_link_status"] == "up" {
 		res.State = "streaming"
 	} else if c.State.StartedAt.Before(time.Now().Add(-time.Minute)) {
 		res.State = "broken"

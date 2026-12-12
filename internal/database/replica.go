@@ -102,7 +102,7 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 		}
 		return &agentv1.PostgresReplicaResult{}, err
 	case agentv1.PostgresReplicaCall_OPERATION_STATUS:
-		return r.status(ctx, scope, p)
+		return r.statusWithFailoverPosition(ctx, scope, p, call.GetReportFailoverPosition())
 	case agentv1.PostgresReplicaCall_OPERATION_REMOVE:
 		return &agentv1.PostgresReplicaResult{}, r.remove(ctx, scope, p)
 	default:
@@ -823,6 +823,10 @@ func (r *ReplicaRuntime) seed(ctx context.Context, scope string, p *spec.Postgre
 }
 
 func (r *ReplicaRuntime) status(ctx context.Context, scope string, p *spec.PostgresReplica) (*agentv1.PostgresReplicaResult, error) {
+	return r.statusWithFailoverPosition(ctx, scope, p, false)
+}
+
+func (r *ReplicaRuntime) statusWithFailoverPosition(ctx context.Context, scope string, p *spec.PostgresReplica, report bool) (*agentv1.PostgresReplicaResult, error) {
 	c, err := r.standby(ctx, scope, p)
 	if docker.IsNotFound(err) {
 		return &agentv1.PostgresReplicaResult{State: "stopped"}, nil
@@ -843,7 +847,17 @@ func (r *ReplicaRuntime) status(ctx context.Context, scope string, p *spec.Postg
 		return res, nil
 	}
 	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		return r.nonPostgresStatus(ctx, c, p, res)
+		state, err := r.nonPostgresStatus(ctx, c, p, res)
+		if err != nil {
+			return nil, err
+		}
+		if report && ReplicaSQL(p.GetEngine()) && state.GetInRecovery() {
+			err = sqlReceivedGTIDs(ctx, r, c, p, state)
+		}
+		if !report {
+			state.CacheReplId = ""
+		}
+		return state, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

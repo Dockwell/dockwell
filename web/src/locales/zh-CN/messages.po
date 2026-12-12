@@ -1432,6 +1432,9 @@ msgstr "已放回 {server} 上的 {path}，这里可能让他人重新进入服�
 msgid "Read {path} on {server}"
 msgstr "已读取 {server} 上的 {path}"
 
+msgid "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
+msgstr "近期已确认的写入可能已丢失，最后一次复制的写入时间未知。"
+
 msgid "Refused a push to {name} whose secret didn't match"
 msgstr "拒绝了一次密钥不匹配的推送到 {name}"
 
@@ -16446,6 +16449,9 @@ msgstr "在向其中传入密钥之前，请先阅读文件中的其余部分。
 msgid "Reboot may wait until the next day"
 msgstr "可能要等到次日才会重启"
 
+msgid "Recent acknowledged writes can be lost"
+msgstr "近期已确认的写入可能丢失"
+
 msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
 msgstr "请使用带专用键前缀的缓存账号重新连接应用，或将应用与缓存部署在同一台服务器上。"
 
@@ -16466,6 +16472,9 @@ msgstr "用 {taken} 的副本替换 {server} 上的 {name}"
 
 msgid "Replaces {name} on {server} with the dump from {taken}"
 msgstr "用 {taken} 的转储替换 {server} 上的 {name}"
+
+msgid "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
+msgstr "复制是异步的。近期已确认但尚未到达副本的写入可能丢失。"
 
 msgid "Restarts only container {id} on this server"
 msgstr "仅重启此服务器上的容器 {id}"
@@ -19369,19 +19378,41 @@ msgstr "自动故障转移已暂停。"
 msgid "Automatic failover is unavailable."
 msgstr "自动故障转移不可用。"
 
+msgid "Automatic failover needs a pinned private address."
+msgstr "自动故障转移需要固定的私有地址。"
+
+msgid "Automatic failover needs append-only persistence."
+msgstr "自动故障转移需要仅追加持久化。"
+
+msgid "Automatic failover needs at least 1 MiB of replication backlog."
+msgstr "自动故障转移需要至少 1 MiB 的复制积压缓冲区。"
+
 msgid "Automatic failover settings"
 msgstr "自动故障转移设置"
 
 msgid "Automatic failover to {target} did not confirm promotion yet."
 msgstr "向 {target} 的自动故障转移尚未确认提升。"
 
+#. placeholder {0}: String(maxCacheMiB)
+msgid "Between 1 and {0} MiB, based on the replication backlog."
+msgstr "范围为 1 至 {0} MiB，取决于复制积压缓冲区大小。"
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
 #. placeholder {1}: String(MAX_WAIT_SECONDS)
 msgid "Between {0} and {1} seconds."
 msgstr "介于 {0} 到 {1} 秒之间。"
 
 msgid "Counting down"
 msgstr "倒计时中"
+
+msgid "Dockwell could not confirm replication lag to {standbyName}."
+msgstr "Dockwell 无法确认 {standbyName} 的复制延迟。"
+
+#. placeholder {0}: String(maxCacheMiB)
+msgid "Enter a max lag between 1 and {0} MiB."
+msgstr "请输入 1 至 {0} MiB 之间的最大延迟。"
 
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
@@ -19417,13 +19448,13 @@ msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease
 msgstr "{0} 秒后故障转移至 {standbyName} · 异步，最大延迟 {1} 秒 · {lease}"
 
 #. placeholder {0}: String(waitSec)
+#. placeholder {1}: String(maxLagMiB)
+msgid "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
+msgstr "{0} 秒后故障转移到 {standbyName} · 最大延迟 {1} MiB · {lease}"
+
+#. placeholder {0}: String(waitSec)
 msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
 msgstr "{0} 秒后故障转移至 {standbyName} · 同步，零写入丢失 · {lease}"
-
-#. placeholder {0}: String(MIN_LAG_SECONDS)
-#. placeholder {1}: String(MAX_LAG_SECONDS)
-msgid "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
-msgstr "如果最近一次报告的复制延迟超过此上限（{0} 至 {1} 秒），则暂停自动故障转移。"
 
 msgid "Lease renewing"
 msgstr "正在续租写租约"
@@ -19433,6 +19464,9 @@ msgstr "写租约有效"
 
 msgid "Lease valid via standby"
 msgstr "通过备用副本维持写租约有效"
+
+msgid "Max replication lag (MiB)"
+msgstr "最大复制延迟 (MiB)"
 
 msgid "Max replication lag (seconds)"
 msgstr "最大复制延迟（秒）"
@@ -19530,6 +19564,13 @@ msgstr "等待 {0} 秒"
 #. placeholder {0}: waitInput.trim() || String(defaultWait)
 #. placeholder {0}: waitInput.trim() || String(waitSec)
 #. placeholder {1}: lagInput.trim() || String(defaultLag)
+#. placeholder {1}: lagInput.trim() || String(maxLagMiB)
+msgid "Wait {0} s · Max lag {1} MiB"
+msgstr "等待 {0} 秒 · 最大延迟 {1} MiB"
+
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
+#. placeholder {0}: waitInput.trim() || String(waitSec)
+#. placeholder {1}: lagInput.trim() || String(defaultLag)
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
 msgstr "等待 {0} 秒 · 最大延迟 {1} 秒"
@@ -19565,6 +19606,17 @@ msgstr "{name} 的代理需要更新后才能开启同步故障转移"
 
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} 无法连接控制服务器，但仍在与 {standbyName} 续期写租约。"
+
+#. placeholder {0}: String(maxLagSec)
+msgid "{standbyName} could not confirm receiving committed writes within {0} s."
+msgstr "{standbyName} 无法确认在 {0} 秒内收到已提交的写入。"
+
+msgid "{standbyName} has outstanding writes and no confirmed acknowledgment within 10 s."
+msgstr "{standbyName} 有待复制的写入，且 10 秒内未确认收到。"
+
+#. placeholder {0}: String(maxLagMiB)
+msgid "{standbyName} is more than {0} MiB behind."
+msgstr "{standbyName} 的复制延迟超过 {0} MiB。"
 
 msgid "{target} disconnected"
 msgstr "{target} 已断开连接"

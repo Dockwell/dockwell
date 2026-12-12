@@ -87,6 +87,8 @@ type FailoverLeaseRecord struct {
 	PrimaryVolume        string             `json:"primary_volume,omitempty"`
 	PrimaryVolumeCreated string             `json:"primary_volume_created,omitempty"`
 	Engine               spec.ReplicaEngine `json:"engine"`
+	PrimaryAddress       string             `json:"primary_address,omitempty"`
+	ReplicaAddress       string             `json:"replica_address,omitempty"`
 	FirstUser            string             `json:"first_user,omitempty"`
 	SavedRestartPolicy   string             `json:"saved_restart_policy,omitempty"`
 	SavedRestartRetries  int                `json:"saved_restart_retries,omitempty"`
@@ -108,6 +110,12 @@ type primaryWALSample struct {
 	liveSyncStandbyNames string
 	syncWaiters          int32
 	syncSampled          bool
+	primaryGTIDs         *string
+	cachePendingBytes    *int64
+	cacheAckAge          *int64
+	cacheBacklog         int64
+	cacheReplID          string
+	cacheOffset          *int64
 	sampledAt            time.Duration
 }
 
@@ -940,6 +948,10 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 	if p.GetDatabaseId() == "" || p.GetService() == "" || gen == 0 || len(key) != 32 {
 		return nil, errors.New("arming a failover write lease requires a database, generation and 32-byte lease key")
 	}
+	engine := failoverEngineFor(p.GetEngine())
+	if engine == nil {
+		return nil, errors.New("this engine does not support automatic failover")
+	}
 	if role != "primary" && role != "standby" {
 		return nil, errors.New("arming a failover write lease requires role primary or standby")
 	}
@@ -1001,6 +1013,9 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 		port = p.GetPort()
 		if port == 0 {
 			port = 5432
+		}
+		if err := engine.checkArm(ctx, m.Runtime, c, p, addr); err != nil {
+			return nil, err
 		}
 		savedPolicy = c.HostConfig.RestartPolicy.Name
 		savedRetries = c.HostConfig.RestartPolicy.MaximumRetryCount
@@ -1085,6 +1100,12 @@ func (m *FailoverLeaseManager) ArmLease(ctx context.Context, call *agentv1.Postg
 	rec.PrimaryVolume = p.GetPrimaryVolume()
 	rec.PrimaryVolumeCreated = p.GetPrimaryVolumeCreated()
 	rec.Engine = p.GetEngine()
+	rec.PrimaryAddress = p.GetPrimaryAddress()
+	rec.ReplicaAddress = p.GetReplicaAddress()
+	if role == "standby" {
+		port = p.GetPort()
+		rec.ContainerPort = port
+	}
 	rec.FirstUser = p.GetFirstUser()
 	if role == "primary" {
 		rec.SavedRestartPolicy = savedPolicy
@@ -2436,6 +2457,9 @@ func (m *FailoverLeaseManager) renewControl(ctx context.Context, rec *FailoverLe
 		SyncWaiters:          wal.syncWaiters,
 		SyncSampled:          wal.syncSampled,
 	}
+	if rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		wal.reportEngineSample(req, walAgeMs)
+	}
 	err := send(&agentv1.ConnectRequest{
 		Message: &agentv1.ConnectRequest_DatabaseLeaseRenew{
 			DatabaseLeaseRenew: req,
@@ -2550,8 +2574,18 @@ func (m *FailoverLeaseManager) executeSelfFence(ctx context.Context, rec *Failov
 	if m.Kernel != nil && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
 		_ = m.Kernel.DropActive(fenceCtx, rec.ContainerAddress, rec.ContainerPort)
 	}
+	// Begin persisting the expired lease before touching the engine. A
+	// stalled disk must not use up the deadline for stopping the container.
+	saved := make(chan struct{})
+	go func() {
+		_ = m.flushPreparedSave(prep)
+		close(saved)
+	}()
+	select {
+	case <-saved:
+	case <-time.After(100 * time.Millisecond):
+	}
 	m.stopPrimaryContainer(fenceCtx, rec)
-	_ = m.flushPreparedSave(prep)
 }
 
 // handleRevoked permanently fences a primary whose generation was superseded
@@ -2629,19 +2663,21 @@ func (m *FailoverLeaseManager) stopPrimaryContainer(ctx context.Context, rec *Fa
 	}
 	// Best-effort 1 s engine write-stop before stopping the container with a 2 s timeout.
 	m.quickEngineWriteStop(ctx, c, rec)
-	_ = m.Runtime.Client.StopContainer(ctx, c.ID, 2*time.Second)
+	if err := m.Runtime.Client.StopContainer(ctx, c.ID, 2*time.Second); err != nil {
+		killCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = m.Runtime.Client.SignalContainer(killCtx, c.ID, "SIGKILL")
+	}
 }
 
 func (m *FailoverLeaseManager) quickEngineWriteStop(ctx context.Context, c *docker.Container, rec *FailoverLeaseRecord) {
-	if m.Runtime == nil || rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		return
-	}
-	if rec.FirstUser == "" {
+	engine := failoverEngineFor(rec.Engine)
+	if m.Runtime == nil || engine == nil {
 		return
 	}
 	qctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	_, _ = m.Runtime.psql(qctx, c.ID, rec.FirstUser, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`)
+	engine.lockWrites(qctx, m.Runtime, c, rec)
 }
 
 // runUDPManager lazily opens and keeps UDP 51827 bound whenever at least one
@@ -2901,18 +2937,22 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 		st := it.cached
 		if it.needStatus && m.Runtime != nil && m.Runtime.Client != nil {
 			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			got, err := m.Runtime.status(sctx, it.rec.Scope, &spec.PostgresReplica{
-				DatabaseId: it.rec.DatabaseID,
-				Service:    it.rec.Service,
-				Slot:       it.rec.Slot,
-				Engine:     it.rec.Engine,
-				FirstUser:  it.rec.FirstUser,
-			})
+			got, err := m.Runtime.statusWithFailoverPosition(sctx, it.rec.Scope, &spec.PostgresReplica{
+				DatabaseId:     it.rec.DatabaseID,
+				Service:        it.rec.Service,
+				Slot:           it.rec.Slot,
+				Engine:         it.rec.Engine,
+				FirstUser:      it.rec.FirstUser,
+				PrimaryAddress: it.rec.PrimaryAddress,
+				Port:           it.rec.ContainerPort,
+			}, true)
 			cancel()
+			// A failed read cannot refresh the last confirmed recovery state.
+			st = nil
 			if err == nil && got != nil {
 				st = got
 				m.mu.Lock()
-				if rt := m.state[it.rec.DatabaseID]; rt != nil {
+				if rt := m.state[it.rec.DatabaseID]; rt != nil && m.records[it.rec.DatabaseID].Generation == it.rec.Generation {
 					rt.lastStandbyStatus = got
 					rt.lastStatusRead = m.now()
 				}
@@ -2933,6 +2973,8 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 			report.LagBytes = st.LagBytes
 			report.ReceivedLsn = st.GetReceivedLsn()
 			report.ReplayUnix = st.GetReplayUnix()
+			report.ReceivedGtids = st.ReceivedGtids
+			report.CacheReplId = st.GetCacheReplId()
 		}
 		_ = send(&agentv1.ConnectRequest{
 			Message: &agentv1.ConnectRequest_DatabaseWitnessReport{
@@ -3244,7 +3286,7 @@ func (m *FailoverLeaseManager) SamplePrimaryWALNow(ctx context.Context, dbID str
 	if wal.sampledAt > 0 && now >= wal.sampledAt {
 		walAgeMs = (now - wal.sampledAt).Milliseconds()
 	}
-	return &agentv1.DatabaseLeaseRenew{
+	out := &agentv1.DatabaseLeaseRenew{
 		DatabaseId:           rec.DatabaseID,
 		Generation:           rec.Generation,
 		ContainerRunning:     true,
@@ -3258,7 +3300,11 @@ func (m *FailoverLeaseManager) SamplePrimaryWALNow(ctx context.Context, dbID str
 		LiveSyncStandbyNames: wal.liveSyncStandbyNames,
 		SyncWaiters:          wal.syncWaiters,
 		SyncSampled:          wal.syncSampled,
-	}, nil
+	}
+	if rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		wal.reportEngineSample(out, walAgeMs)
+	}
+	return out, nil
 }
 
 func pendingSyncClearEligible(rec *FailoverLeaseRecord) bool {
@@ -3572,18 +3618,18 @@ func (m *FailoverLeaseManager) refreshPrimaryWAL(ctx context.Context, dbID strin
 	switch {
 	case m.SamplePrimaryWAL != nil:
 		sample.primaryFlushLSN, sample.replicaFlushLSN, sample.flushLagSeconds, sample.flushLagBytes, err = m.SamplePrimaryWAL(wctx, &cp)
-	case m.Runtime != nil:
-		sample, err = m.Runtime.primaryFailoverWAL(wctx, cp.Scope, &cp)
+	case m.Runtime != nil && failoverEngineFor(cp.Engine) != nil:
+		sample, err = failoverEngineFor(cp.Engine).sample(wctx, m.Runtime, &cp)
 	default:
 		return
 	}
-	if err != nil || sample.primaryFlushLSN == "" {
+	if err != nil || sample.primaryFlushLSN == "" && sample.primaryGTIDs == nil && sample.cacheBacklog == 0 {
 		return
 	}
 	sampledAt := m.now()
 	sample.sampledAt = sampledAt
 	m.mu.Lock()
-	if curRT := m.state[dbID]; curRT != nil {
+	if curRT := m.state[dbID]; curRT != nil && m.records[dbID].Generation == cp.Generation {
 		curRT.walSample = sample
 	}
 	m.mu.Unlock()

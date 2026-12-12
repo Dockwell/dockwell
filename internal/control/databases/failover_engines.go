@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package databases
+
+import (
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/revision"
+)
+
+const (
+	defaultFailoverCacheLag = 4 << 20
+	minFailoverCacheLag     = 1 << 20
+	failoverCacheACKSeconds = 10
+	cacheFailoverDisclosure = "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
+)
+
+func cacheFailoverBounds(request, backlog int64) (int64, error) {
+	backlog = min(backlog, database.ReplicaBacklogBytes)
+	if backlog < minFailoverCacheLag {
+		return 0, replicaProblem("failover_cache_backlog", "The replication backlog is below 1 MiB. Increase it before turning on automatic failover")
+	}
+	if request == 0 {
+		return min(defaultFailoverCacheLag, backlog), nil
+	}
+	if request < minFailoverCacheLag || request > backlog {
+		return 0, replicaProblem("failover_invalid_bounds", "Max replication lag must be between 1 MiB and "+replicaSize(backlog))
+	}
+	return request, nil
+}
+
+func cacheFailoverPrerequisites(p *placed, replica *spec.PostgresReplica, primary *agentv1.PostgresReplicaResult) error {
+	if p.spec.GetApp().GetPostgresPrimaryAddress() == "" || p.spec.GetApp().GetPostgresPrimaryAddress() != replica.GetPrimaryAddress() {
+		return replicaProblem("failover_cache_address", "The cache has no pinned private address. Pin its address before turning on automatic failover")
+	}
+	if !primary.GetCacheAppendonly() || !primary.GetCachePersistent() {
+		return replicaProblem("replica_cache_persistence", "The cache needs working append-only persistence to fail over. Turn on append-only persistence and check storage")
+	}
+	return nil
+}
+
+func asyncFailoverNote(ref resource.Ref, engine spec.ReplicaEngine, seconds uint32, primary string) revision.Note {
+	msg := cacheFailoverDisclosure
+	if !database.ReplicaCache(engine) {
+		msg = fmt.Sprintf("Asynchronous failover can lose up to %d s of recent committed writes (%d s max lag plus ~%d s reporting interval) if %s stops suddenly. Failing over does not re-arm automatically.",
+			seconds+failoverReportingIntervalSec, seconds, failoverReportingIntervalSec, primary)
+	}
+	note := revision.Note{Reason: "database_failover_async", Ref: ref, Message: msg}
+	if database.ReplicaCache(engine) {
+		note.Reason = "database_failover_cache_async"
+	}
+	return note
+}
+
+// GTID history proves how recently the standby covered all committed writes.
+// A sampled head that is already covered has zero lag, even on an idle server.
+// Keep enough samples for the largest policy and discard them on generation changes.
+type failoverGTIDSample struct {
+	at   time.Time
+	gtid string
+}
+
+type engineLagTelemetry struct {
+	generation uint64
+	at         time.Time
+	gtids      []failoverGTIDSample
+	cache      *agentv1.DatabaseLeaseRenew
+}
+
+func (e *engineLagTelemetry) capture(now time.Time, engine spec.ReplicaEngine, renew *agentv1.DatabaseLeaseRenew) {
+	if e.generation != renew.GetGeneration() {
+		*e = engineLagTelemetry{generation: renew.GetGeneration()}
+	}
+	age := renew.GetEngineSampleAgeMs()
+	if age < 0 || age > int64((maxFailoverMaxLagSeconds+failoverReportingIntervalSec)*1000) {
+		return
+	}
+	at := now.Add(-time.Duration(age) * time.Millisecond)
+	if !at.After(e.at) {
+		return
+	}
+	switch {
+	case database.ReplicaCache(engine):
+		if renew.GetCacheBacklogBytes() <= 0 {
+			return
+		}
+		e.cache = renew
+	case database.ReplicaSQL(engine):
+		if renew.PrimaryGtids == nil {
+			return
+		}
+		if n := len(e.gtids); n != 0 && e.gtids[n-1].gtid == renew.GetPrimaryGtids() {
+			e.gtids[n-1].at = at
+		} else {
+			e.gtids = append(e.gtids, failoverGTIDSample{at: at, gtid: renew.GetPrimaryGtids()})
+		}
+		cutoff := at.Add(-time.Duration(maxFailoverMaxLagSeconds+failoverReportingIntervalSec) * time.Second)
+		first := 0
+		for first < len(e.gtids) && e.gtids[first].at.Before(cutoff) {
+			first++
+		}
+		e.gtids = slices.Delete(e.gtids, 0, first)
+	default:
+		return
+	}
+	e.at = at
+}
+
+func evaluateAsyncFailoverLag(t *armedFailoverTarget, in committedLagInput, telemetry engineLagTelemetry, gtids *string, replicaOffset, replicaID string) (lagSec, lagBytes int64, code, reason string, ok bool) {
+	engine := t.replica.GetEngine()
+	if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return evaluateCommittedLagBound(in)
+	}
+	if telemetry.generation != t.replica.GetFailoverGeneration() || telemetry.at.IsZero() ||
+		in.lastAliveAt.Sub(telemetry.at) > failoverReportingIntervalSec*time.Second {
+		return 0, 0, "failover_lag_unknown", t.primaryName + "'s last replication sample is missing or too old to bound write loss.", false
+	}
+	if database.ReplicaCache(engine) {
+		reading := telemetry.cache
+		if reading == nil || reading.CachePendingBytes == nil || reading.GetCachePendingBytes() < 0 {
+			return 0, 0, "failover_lag_unknown", t.primaryName + " did not confirm the replica's acknowledged offset.", false
+		}
+		ackedBytes := reading.GetCachePendingBytes()
+		current, err := strconv.ParseInt(replicaOffset, 10, 64)
+		if err != nil || current < 0 || reading.CachePrimaryOffset == nil || reading.GetCachePrimaryOffset() < 0 ||
+			replicaID == "" || replicaID != reading.GetCacheReplId() {
+			return 0, ackedBytes, "failover_lag_unknown", fmt.Sprintf("%s did not confirm an offset on %s's replication stream.", t.standbyName, t.primaryName), false
+		}
+		lagBytes = max(ackedBytes, reading.GetCachePrimaryOffset()-current)
+		limit := t.service.GetDatabaseFailover().GetMaxLagBytes()
+		if limit == 0 {
+			limit = defaultFailoverCacheLag
+		}
+		limit = min(limit, reading.GetCacheBacklogBytes(), database.ReplicaBacklogBytes)
+		if lagBytes > limit {
+			return 0, lagBytes, "failover_lag_exceeded", fmt.Sprintf("%s was %s behind %s (limit %s).", t.standbyName, replicaSize(lagBytes), t.primaryName, replicaSize(limit)), false
+		}
+		if ackedBytes > 0 && (reading.CacheAckAgeSeconds == nil || reading.GetCacheAckAgeSeconds() < 0 || reading.GetCacheAckAgeSeconds() > failoverCacheACKSeconds) {
+			return 0, lagBytes, "failover_cache_ack_stale", t.standbyName + " had outstanding writes and no confirmed acknowledgment within 10 s.", false
+		}
+		return 0, lagBytes, "", "", true
+	}
+	if gtids == nil {
+		return 0, 0, "failover_lag_unknown", t.standbyName + " did not confirm its received transactions.", false
+	}
+	maria := engine == spec.ReplicaEngine_REPLICA_ENGINE_MARIADB
+	received, valid := parseFailoverGTIDs(*gtids, maria)
+	if !valid {
+		return 0, 0, "failover_lag_unknown", t.standbyName + " reported an unreadable GTID position.", false
+	}
+	for i := len(telemetry.gtids) - 1; i >= 0; i-- {
+		sample := telemetry.gtids[i]
+		committed, valid := parseFailoverGTIDs(sample.gtid, maria)
+		if !valid {
+			return 0, 0, "failover_lag_unknown", t.primaryName + " reported an unreadable GTID position.", false
+		}
+		if received.covers(committed, maria) {
+			lagSec = int64((telemetry.at.Sub(sample.at) + time.Second - 1) / time.Second)
+			if lagSec <= int64(in.maxLagSec) {
+				return lagSec, 0, "", "", true
+			}
+			break
+		}
+	}
+	return lagSec, 0, "failover_lag_exceeded", fmt.Sprintf("%s could not confirm receiving %s's committed transactions within %d s.", t.standbyName, t.primaryName, in.maxLagSec), false
+}
+
+type (
+	gtidInterval struct{ start, end uint64 }
+	mariaGTID    struct{ server, seq uint64 }
+)
+
+type failoverGTIDs struct {
+	mysql map[string][]gtidInterval
+	maria map[uint64]mariaGTID
+}
+
+func parseFailoverGTIDs(value string, maria bool) (failoverGTIDs, bool) {
+	if maria {
+		return parseMariaGTIDs(value)
+	}
+	out := failoverGTIDs{mysql: make(map[string][]gtidInterval)}
+	for set := range strings.SplitSeq(value, "|") {
+		for entry := range strings.SplitSeq(strings.ReplaceAll(strings.TrimSpace(set), "\n", ""), ",") {
+			entry = strings.TrimSpace(entry)
+			if entry == "" {
+				continue
+			}
+			uuid, intervals, ok := strings.Cut(entry, ":")
+			if !ok || !validGTIDUUID(uuid) || intervals == "" {
+				return failoverGTIDs{}, false
+			}
+			uuid = strings.ToLower(uuid)
+			key := uuid
+			needInterval := true
+			for interval := range strings.SplitSeq(intervals, ":") {
+				if validGTIDTag(interval) {
+					if needInterval && key != uuid {
+						return failoverGTIDs{}, false
+					}
+					key = uuid + ":" + interval
+					needInterval = true
+					continue
+				}
+				start, end, haveEnd := strings.Cut(interval, "-")
+				first, err := strconv.ParseUint(start, 10, 64)
+				if err != nil || first == 0 {
+					return failoverGTIDs{}, false
+				}
+				last := first
+				if haveEnd {
+					last, err = strconv.ParseUint(end, 10, 64)
+					if err != nil || last < first {
+						return failoverGTIDs{}, false
+					}
+				}
+				out.mysql[key] = append(out.mysql[key], gtidInterval{start: first, end: last})
+				needInterval = false
+			}
+			if needInterval {
+				return failoverGTIDs{}, false
+			}
+		}
+	}
+	for _, intervals := range out.mysql {
+		slices.SortFunc(intervals, func(a, b gtidInterval) int {
+			switch {
+			case a.start < b.start:
+				return -1
+			case a.start > b.start:
+				return 1
+			default:
+				return 0
+			}
+		})
+	}
+	return out, true
+}
+
+func validGTIDTag(tag string) bool {
+	if tag == "" || len(tag) > 32 {
+		return false
+	}
+	for i, c := range tag {
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func validGTIDUUID(uuid string) bool {
+	if len(uuid) != 36 || uuid[8] != '-' || uuid[13] != '-' || uuid[18] != '-' || uuid[23] != '-' {
+		return false
+	}
+	_, err := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
+	return err == nil
+}
+
+func parseMariaGTIDs(value string) (failoverGTIDs, bool) {
+	out := failoverGTIDs{maria: make(map[uint64]mariaGTID)}
+	for set := range strings.SplitSeq(value, "|") {
+		for entry := range strings.SplitSeq(set, ",") {
+			if strings.TrimSpace(entry) == "" {
+				continue
+			}
+			fields := strings.Split(strings.TrimSpace(entry), "-")
+			if len(fields) != 3 {
+				return failoverGTIDs{}, false
+			}
+			domain, domainErr := strconv.ParseUint(fields[0], 10, 32)
+			server, serverErr := strconv.ParseUint(fields[1], 10, 32)
+			seq, seqErr := strconv.ParseUint(fields[2], 10, 64)
+			if domainErr != nil || serverErr != nil || seqErr != nil || seq == 0 {
+				return failoverGTIDs{}, false
+			}
+			if prev, ok := out.maria[domain]; ok && prev.seq == seq && prev.server != server {
+				return failoverGTIDs{}, false
+			}
+			if seq > out.maria[domain].seq {
+				out.maria[domain] = mariaGTID{server: server, seq: seq}
+			}
+		}
+	}
+	return out, true
+}
+
+func (g failoverGTIDs) covers(want failoverGTIDs, maria bool) bool {
+	if maria {
+		for domain, target := range want.maria {
+			have := g.maria[domain]
+			if have.seq < target.seq || have.seq == target.seq && have.server != target.server {
+				return false
+			}
+		}
+		return true
+	}
+	for key, intervals := range want.mysql {
+		have := g.mysql[key]
+		for _, goal := range intervals {
+			next := goal.start
+			covered := false
+			for _, part := range have {
+				if part.start > next {
+					break
+				}
+				if part.end >= goal.end {
+					covered = true
+					break
+				}
+				if part.end >= next {
+					next = part.end + 1
+				}
+			}
+			if !covered {
+				return false
+			}
+		}
+	}
+	return true
+}

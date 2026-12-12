@@ -270,55 +270,14 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: p.ref.Scope, Name: replicaName(p.db.GetId(), replica.GetServer(), replica.GetPrimaryVolume())}
 	notes := []revision.Note{{Reason: "database_replica_promotion_limits", Ref: ref, Message: "Before promoting, remove other standbys and move any links from other environments to this environment"}}
 	var edits []revision.Edit
-	switch {
-	case engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
-		if !source.GetReviewsWalRetention() {
-			return nil, replicaAgentOutdated(p.servers[0].ID, p.servers[0].Name)
-		}
-		replica.WalLimitMib = source.GetWalLimitMib()
-		if replica.WalLimitMib == 0 || source.CurrentRetention == nil {
-			return nil, replicaProblem("replica_primary_unready", "The primary did not report a bounded WAL budget. Check its storage and update its agent")
-		}
-		reviewedCap := source.GetCurrentRetention()
-		replica.ReviewedWalCapMib = &reviewedCap
-		notes = append(notes, revision.Note{Reason: "postgres_replica_seed", Ref: ref, Message: fmt.Sprintf("Create a private replication login and WAL slot on %s. Copy a base backup to a separate volume on %s, then start streaming", p.servers[0].Name, target.GetServerName())},
-			postgresRetentionNote(ref, p.servers[0].Name, source))
-	case database.ReplicaSQL(engine):
-		replica.Retention = database.ReplicaBinlogSeconds
-		if current := source.GetCurrentRetention(); current > 0 {
-			replica.Retention = min(replica.Retention, current)
-		}
-		replica.SourceServerId = source.GetSourceServerId()
-		if replica.SourceServerId == 0 {
-			replica.SourceServerId = database.ReplicaServerID(replica.GetPrimaryServer() + replica.GetDatabaseId())
-		}
-		retention := "Expire binary logs on " + p.servers[0].Name + " after " + replicaDuration(replica.Retention)
-		seed := "Take a consistent InnoDB snapshot and import it on " + target.GetServerName()
-		if engine == spec.ReplicaEngine_REPLICA_ENGINE_MARIADB {
-			replica.BinlogSizeLimit = database.ReplicaBinlogBytes
-			if bound := source.GetBinlogSizeLimit(); bound > 0 {
-				replica.BinlogSizeLimit = min(replica.BinlogSizeLimit, bound)
-			}
-			retention += " or when it reaches " + replicaSize(replica.GetBinlogSizeLimit())
-			seed += fmt.Sprintf(". Writes on %s may wait up to %d seconds while Dockwell aligns the account definitions with the snapshot",
-				p.servers[0].Name, database.MariaReplicaSeedWriteWaitSeconds)
-		}
-		notes = append(notes, revision.Note{Reason: "database_replica_seed", Ref: ref, Message: seed + ". Start GTID replication using a login restricted to its private address"},
-			revision.Note{Reason: "database_replica_binlog_limit", Ref: ref, Message: retention + ". A standby that misses expired logs needs a new seed"})
-	default:
-		if !source.GetCachePersistent() {
-			return nil, replicaProblem("replica_cache_persistence", "The primary has no saved data. Restarting it can empty the cache. Turn on append-only persistence before adding a replica")
-		}
-		if p.spec.GetApp().GetPostgresPrimaryAddress() == "" && !source.GetCacheAppendonly() {
-			return nil, replicaProblem("replica_cache_persistence", "The cache saves snapshots. Pinning its address requires a restart that could lose changes since the last snapshot. Turn on append-only persistence before adding a replica")
-		}
-		replica.Retention = min(source.GetCurrentRetention(), database.ReplicaBacklogBytes)
-		if replica.Retention == 0 {
-			return nil, replicaProblem("replica_primary_unready", "The primary did not report its backlog limit. Check its replication settings")
-		}
-		notes = append(notes, revision.Note{Reason: "database_replica_seed", Ref: ref, Message: fmt.Sprintf("Copy the data to a separate volume on %s. Set the live backlog on %s to at most %s", target.GetServerName(), p.servers[0].Name, replicaSize(replica.Retention))},
-			revision.Note{Reason: "database_replica_async", Ref: ref, Message: name + " replicates asynchronously. If the primary is unreachable, acknowledged writes that have not reached the replica can be lost"})
+	if cacheReplicaEngine(engine) && p.spec.GetApp().GetPostgresPrimaryAddress() == "" && source.GetCachePersistent() && !source.GetCacheAppendonly() {
+		return nil, replicaProblem("replica_cache_persistence", "The cache saves snapshots. Pinning its address requires a restart that could lose changes since the last snapshot. Turn on append-only persistence before adding a replica")
 	}
+	seedNotes, err := replicaSeedSettings(ref, replica, source, p.servers[0].Name, target.GetServerName())
+	if err != nil {
+		return nil, err
+	}
+	notes = append(notes, seedNotes...)
 	pinPrimary := p.spec.GetApp().GetPostgresPrimaryAddress() == ""
 	configuresSQL := database.ReplicaSQL(engine) && !source.GetReplicationConfigured()
 	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && (configuresSQL || pinPrimary) {
@@ -353,6 +312,59 @@ func (h *Handler) AddDatabaseReplica(ctx context.Context, req *connect.Request[v
 		return nil, err
 	}
 	return connect.NewResponse(&v1.AddDatabaseReplicaResponse{Change: change}), nil
+}
+
+func replicaSeedSettings(ref resource.Ref, replica *spec.PostgresReplica, source *agentv1.PostgresReplicaResult, primaryName, targetName string) ([]revision.Note, error) {
+	engine := replica.GetEngine()
+	name := pgreplica.Name(engine)
+	var notes []revision.Note
+	switch {
+	case engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED:
+		if !source.GetReviewsWalRetention() {
+			return nil, replicaAgentOutdated(replica.GetPrimaryServer(), primaryName)
+		}
+		replica.WalLimitMib = source.GetWalLimitMib()
+		if replica.WalLimitMib == 0 || source.CurrentRetention == nil {
+			return nil, replicaProblem("replica_primary_unready", "The primary did not report a bounded WAL budget. Check its storage and update its agent")
+		}
+		reviewedCap := source.GetCurrentRetention()
+		replica.ReviewedWalCapMib = &reviewedCap
+		notes = append(notes, revision.Note{Reason: "postgres_replica_seed", Ref: ref, Message: fmt.Sprintf("Create a private replication login and WAL slot on %s. Copy a base backup to a separate volume on %s, then start streaming", primaryName, targetName)},
+			postgresRetentionNote(ref, primaryName, source))
+	case database.ReplicaSQL(engine):
+		replica.Retention = database.ReplicaBinlogSeconds
+		if current := source.GetCurrentRetention(); current > 0 {
+			replica.Retention = min(replica.Retention, current)
+		}
+		replica.SourceServerId = source.GetSourceServerId()
+		if replica.SourceServerId == 0 {
+			replica.SourceServerId = database.ReplicaServerID(replica.GetPrimaryServer() + replica.GetDatabaseId())
+		}
+		retention := "Expire binary logs on " + primaryName + " after " + replicaDuration(replica.Retention)
+		seed := "Take a consistent InnoDB snapshot and import it on " + targetName
+		if engine == spec.ReplicaEngine_REPLICA_ENGINE_MARIADB {
+			replica.BinlogSizeLimit = database.ReplicaBinlogBytes
+			if bound := source.GetBinlogSizeLimit(); bound > 0 {
+				replica.BinlogSizeLimit = min(replica.BinlogSizeLimit, bound)
+			}
+			retention += " or when it reaches " + replicaSize(replica.GetBinlogSizeLimit())
+			seed += fmt.Sprintf(". Writes on %s may wait up to %d seconds while Dockwell aligns the account definitions with the snapshot",
+				primaryName, database.MariaReplicaSeedWriteWaitSeconds)
+		}
+		notes = append(notes, revision.Note{Reason: "database_replica_seed", Ref: ref, Message: seed + ". Start GTID replication using a login restricted to its private address"},
+			revision.Note{Reason: "database_replica_binlog_limit", Ref: ref, Message: retention + ". A standby that misses expired logs needs a new seed"})
+	default:
+		if !source.GetCachePersistent() {
+			return nil, replicaProblem("replica_cache_persistence", "The primary has no saved data. Restarting it can empty the cache. Turn on append-only persistence before adding a replica")
+		}
+		replica.Retention = min(source.GetCurrentRetention(), database.ReplicaBacklogBytes)
+		if replica.Retention == 0 {
+			return nil, replicaProblem("replica_primary_unready", "The primary did not report its backlog limit. Check its replication settings")
+		}
+		notes = append(notes, revision.Note{Reason: "database_replica_seed", Ref: ref, Message: fmt.Sprintf("Copy the data to a separate volume on %s. Set the live backlog on %s to at most %s", targetName, primaryName, replicaSize(replica.Retention))},
+			revision.Note{Reason: "database_replica_async", Ref: ref, Message: name + " replicates asynchronously. If the primary is unreachable, acknowledged writes that have not reached the replica can be lost"})
+	}
+	return notes, nil
 }
 
 func (h *Handler) replicaSourcePassword(ctx context.Context, p *placed) (string, error) {
@@ -464,12 +476,27 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 			out.Candidates = append(out.Candidates, candidate)
 		}
 	}
-	if len(out.Candidates) > 0 && cacheReplicaEngine(engine) && p.spec.GetApp().GetPostgresPrimaryAddress() == "" {
+	if cacheReplicaEngine(engine) && (len(rows) > 0 || len(out.Candidates) > 0 && p.spec.GetApp().GetPostgresPrimaryAddress() == "") {
 		out.CacheAppendonly = h.cachePersistence(ctx, p, engine)
 	}
 	var primaryFenced bool
 	out.Replicas, primaryFenced = h.replicaStatusesWithFence(ctx, rows)
 	out.Failover = h.buildFailoverStatus(ctx, p, engine, rows, out.Replicas, enabled, primaryFenced)
+	if cacheReplicaEngine(engine) && out.Failover.GetCanEnable() && !out.Failover.GetEnabled() {
+		switch {
+		case out.CacheAppendonly != nil && !out.GetCacheAppendonly():
+			out.Failover.CanEnable = false
+			out.Failover.ReasonCode = "replica_cache_persistence"
+		case p.spec.GetApp().GetPostgresPrimaryAddress() == "":
+			out.Failover.CanEnable = false
+			out.Failover.ReasonCode = "failover_cache_address"
+			out.Failover.Reason = "The cache needs a pinned private address. Add the replica again to pin the address"
+		case out.Failover.GetCacheBacklogBytes() < minFailoverCacheLag:
+			out.Failover.CanEnable = false
+			out.Failover.ReasonCode = "failover_cache_backlog"
+			out.Failover.Reason = "The cache needs a replication backlog of at least 1 MiB. Increase the backlog to arm failover"
+		}
+	}
 	return connect.NewResponse(out), nil
 }
 
@@ -761,6 +788,7 @@ func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agen
 	if op == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
 		call.ReportPrimaryFenced = true
 	}
+	call.ReportFailoverPosition = op == agentv1.PostgresReplicaCall_OPERATION_STATUS && p.GetAutomaticFailover() && p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED
 	if (op == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS || op == agentv1.PostgresReplicaCall_OPERATION_INSPECT_PRIMARY) && p.GetSynchronous() {
 		call.Synchronous = true
 	}

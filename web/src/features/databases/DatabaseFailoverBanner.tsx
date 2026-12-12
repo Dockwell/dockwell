@@ -14,6 +14,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { When } from "../shell/When";
 import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
+import { cacheFailover } from "./failoverLag";
 
 /** Computes live whole seconds remaining for an active automatic failover countdown. */
 export function useFailoverCountdownSeconds(failover: DatabaseFailoverStatus | undefined): number {
@@ -225,6 +226,10 @@ export function DatabaseFailoverBanner({
             ) : outcome?.synchronous ? (
               <Trans>
                 Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby.
+              </Trans>
+            ) : cacheFailover(db.engine) ? (
+              <Trans>
+                Recent acknowledged writes may have been lost. The age of the last replicated write is unknown.
               </Trans>
             ) : lagSec !== undefined && boundSec !== undefined ? (
               <Trans>

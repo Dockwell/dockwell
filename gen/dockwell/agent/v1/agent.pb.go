@@ -2454,6 +2454,8 @@ type Hello struct {
 	// supports OPERATION_SET_SYNC and resetting synchronous_standby_names on
 	// promotion, deauthorization, and disarm.
 	DatabaseFailoverSync bool `protobuf:"varint,693,opt,name=database_failover_sync,json=databaseFailoverSync,proto3" json:"database_failover_sync,omitempty"`
+	// Supports write leases and promotion for MySQL, MariaDB, Redis and Valkey.
+	DatabaseFailoverEngines bool `protobuf:"varint,720,opt,name=database_failover_engines,json=databaseFailoverEngines,proto3" json:"database_failover_engines,omitempty"`
 	// Fleet build distribution uses fields 580 through 589 (ADR 0122).
 	FleetImages            bool `protobuf:"varint,580,opt,name=fleet_images,json=fleetImages,proto3" json:"fleet_images,omitempty"`
 	PostgresReplicas       bool `protobuf:"varint,550,opt,name=postgres_replicas,json=postgresReplicas,proto3" json:"postgres_replicas,omitempty"`
@@ -2828,6 +2830,13 @@ func (x *Hello) GetDatabaseFailoverStates() []*DatabaseFailoverAgentState {
 func (x *Hello) GetDatabaseFailoverSync() bool {
 	if x != nil {
 		return x.DatabaseFailoverSync
+	}
+	return false
+}
+
+func (x *Hello) GetDatabaseFailoverEngines() bool {
+	if x != nil {
+		return x.DatabaseFailoverEngines
 	}
 	return false
 }
@@ -4009,9 +4018,11 @@ type Welcome struct {
 	// number and a random ID, which a move or a restore moves on. An agent
 	// keeps the highest it has seen and follows no control plane below it. The
 	// move takes 620 to 629 in agent messages.
-	Generation    *Generation `protobuf:"bytes,620,opt,name=generation,proto3" json:"generation,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Generation *Generation `protobuf:"bytes,620,opt,name=generation,proto3" json:"generation,omitempty"`
+	// The control plane consumes failover samples for engines beyond PostgreSQL.
+	DatabaseFailoverEngines bool `protobuf:"varint,720,opt,name=database_failover_engines,json=databaseFailoverEngines,proto3" json:"database_failover_engines,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *Welcome) Reset() {
@@ -4063,6 +4074,13 @@ func (x *Welcome) GetGeneration() *Generation {
 		return x.Generation
 	}
 	return nil
+}
+
+func (x *Welcome) GetDatabaseFailoverEngines() bool {
+	if x != nil {
+		return x.DatabaseFailoverEngines
+	}
+	return false
 }
 
 // Generation is a control plane's generation, with the MAC the control plane
@@ -27450,9 +27468,11 @@ type PostgresReplicaCall struct {
 	// When true on OPERATION_SET_SYNC, enables synchronous replication to this
 	// replica's slot; when false, resets synchronous_standby_names and
 	// synchronous_commit on the primary (ADR 0137, Slice 2).
-	Synchronous   bool `protobuf:"varint,695,opt,name=synchronous,proto3" json:"synchronous,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Synchronous bool `protobuf:"varint,695,opt,name=synchronous,proto3" json:"synchronous,omitempty"`
+	// Requests failover position evidence on OPERATION_STATUS for a non-PostgreSQL standby.
+	ReportFailoverPosition bool `protobuf:"varint,721,opt,name=report_failover_position,json=reportFailoverPosition,proto3" json:"report_failover_position,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *PostgresReplicaCall) Reset() {
@@ -27555,6 +27575,13 @@ func (x *PostgresReplicaCall) GetSynchronous() bool {
 	return false
 }
 
+func (x *PostgresReplicaCall) GetReportFailoverPosition() bool {
+	if x != nil {
+		return x.ReportFailoverPosition
+	}
+	return false
+}
+
 // PostgresReplicaResult reports the outcome or current PostgreSQL state.
 type PostgresReplicaResult struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
@@ -27599,8 +27626,13 @@ type PostgresReplicaResult struct {
 	// Primary's flushed WAL position (pg_current_wal_flush_lsn()) read right after
 	// enabling synchronous replication so the coordinator can verify catch-up.
 	PrimaryFlushLsn string `protobuf:"bytes,694,opt,name=primary_flush_lsn,json=primaryFlushLsn,proto3" json:"primary_flush_lsn,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Executed and received SQL GTID sets, separated by a pipe. Presence permits
+	// an empty set on a database that has never committed a GTID.
+	ReceivedGtids *string `protobuf:"bytes,722,opt,name=received_gtids,json=receivedGtids,proto3,oneof" json:"received_gtids,omitempty"`
+	// Replication ID for the reported cache offset.
+	CacheReplId   string `protobuf:"bytes,728,opt,name=cache_repl_id,json=cacheReplId,proto3" json:"cache_repl_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PostgresReplicaResult) Reset() {
@@ -27850,6 +27882,20 @@ func (x *PostgresReplicaResult) GetPrimaryFlushLsn() string {
 	return ""
 }
 
+func (x *PostgresReplicaResult) GetReceivedGtids() string {
+	if x != nil && x.ReceivedGtids != nil {
+		return *x.ReceivedGtids
+	}
+	return ""
+}
+
+func (x *PostgresReplicaResult) GetCacheReplId() string {
+	if x != nil {
+		return x.CacheReplId
+	}
+	return ""
+}
+
 // DatabaseFailoverAgentState summarizes persisted failover lease, veto and
 // fence generations held on disk by an agent for one database (ADR 0137 M1).
 type DatabaseFailoverAgentState struct {
@@ -27978,9 +28024,20 @@ type DatabaseLeaseRenew struct {
 	// Number of primary sessions currently waiting on wait_event = 'SyncRep'.
 	SyncWaiters int32 `protobuf:"varint,15,opt,name=sync_waiters,json=syncWaiters,proto3" json:"sync_waiters,omitempty"`
 	// True when the WAL sample included synchronous replication fields above.
-	SyncSampled   bool `protobuf:"varint,16,opt,name=sync_sampled,json=syncSampled,proto3" json:"sync_sampled,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SyncSampled bool `protobuf:"varint,16,opt,name=sync_sampled,json=syncSampled,proto3" json:"sync_sampled,omitempty"`
+	// Committed GTID set on a MySQL or MariaDB primary.
+	PrimaryGtids *string `protobuf:"bytes,723,opt,name=primary_gtids,json=primaryGtids,proto3,oneof" json:"primary_gtids,omitempty"`
+	// Age in milliseconds of the GTID or cache sample, or -1 if unavailable.
+	EngineSampleAgeMs int64 `protobuf:"varint,724,opt,name=engine_sample_age_ms,json=engineSampleAgeMs,proto3" json:"engine_sample_age_ms,omitempty"`
+	// Primary offset minus the selected replica's acknowledged offset.
+	CachePendingBytes  *int64 `protobuf:"varint,725,opt,name=cache_pending_bytes,json=cachePendingBytes,proto3,oneof" json:"cache_pending_bytes,omitempty"`
+	CacheAckAgeSeconds *int64 `protobuf:"varint,726,opt,name=cache_ack_age_seconds,json=cacheAckAgeSeconds,proto3,oneof" json:"cache_ack_age_seconds,omitempty"`
+	CacheBacklogBytes  int64  `protobuf:"varint,727,opt,name=cache_backlog_bytes,json=cacheBacklogBytes,proto3" json:"cache_backlog_bytes,omitempty"`
+	// Replication stream ID and offset on the cache primary.
+	CacheReplId        string `protobuf:"bytes,728,opt,name=cache_repl_id,json=cacheReplId,proto3" json:"cache_repl_id,omitempty"`
+	CachePrimaryOffset *int64 `protobuf:"varint,729,opt,name=cache_primary_offset,json=cachePrimaryOffset,proto3,oneof" json:"cache_primary_offset,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *DatabaseLeaseRenew) Reset() {
@@ -28125,6 +28182,55 @@ func (x *DatabaseLeaseRenew) GetSyncSampled() bool {
 	return false
 }
 
+func (x *DatabaseLeaseRenew) GetPrimaryGtids() string {
+	if x != nil && x.PrimaryGtids != nil {
+		return *x.PrimaryGtids
+	}
+	return ""
+}
+
+func (x *DatabaseLeaseRenew) GetEngineSampleAgeMs() int64 {
+	if x != nil {
+		return x.EngineSampleAgeMs
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetCachePendingBytes() int64 {
+	if x != nil && x.CachePendingBytes != nil {
+		return *x.CachePendingBytes
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetCacheAckAgeSeconds() int64 {
+	if x != nil && x.CacheAckAgeSeconds != nil {
+		return *x.CacheAckAgeSeconds
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetCacheBacklogBytes() int64 {
+	if x != nil {
+		return x.CacheBacklogBytes
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetCacheReplId() string {
+	if x != nil {
+		return x.CacheReplId
+	}
+	return ""
+}
+
+func (x *DatabaseLeaseRenew) GetCachePrimaryOffset() int64 {
+	if x != nil && x.CachePrimaryOffset != nil {
+		return *x.CachePrimaryOffset
+	}
+	return 0
+}
+
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
 type DatabaseLeaseReply struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -28253,8 +28359,12 @@ type DatabaseWitnessReport struct {
 	ReceivedLsn      string `protobuf:"bytes,9,opt,name=received_lsn,json=receivedLsn,proto3" json:"received_lsn,omitempty"`
 	ReplayUnix       int64  `protobuf:"varint,10,opt,name=replay_unix,json=replayUnix,proto3" json:"replay_unix,omitempty"`
 	VetoedGeneration uint64 `protobuf:"varint,11,opt,name=vetoed_generation,json=vetoedGeneration,proto3" json:"vetoed_generation,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Executed and received SQL GTID sets, separated by a pipe.
+	ReceivedGtids *string `protobuf:"bytes,722,opt,name=received_gtids,json=receivedGtids,proto3,oneof" json:"received_gtids,omitempty"`
+	// Replication ID for the reported cache offset.
+	CacheReplId   string `protobuf:"bytes,728,opt,name=cache_repl_id,json=cacheReplId,proto3" json:"cache_repl_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DatabaseWitnessReport) Reset() {
@@ -28362,6 +28472,20 @@ func (x *DatabaseWitnessReport) GetVetoedGeneration() uint64 {
 		return x.VetoedGeneration
 	}
 	return 0
+}
+
+func (x *DatabaseWitnessReport) GetReceivedGtids() string {
+	if x != nil && x.ReceivedGtids != nil {
+		return *x.ReceivedGtids
+	}
+	return ""
+}
+
+func (x *DatabaseWitnessReport) GetCacheReplId() string {
+	if x != nil {
+		return x.CacheReplId
+	}
+	return ""
 }
 
 // DatabaseLeaseDesired carries non-secret firewall and UDP 51827 peer rules
@@ -29549,7 +29673,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\xca!\n" +
+	"\bDraining\"\x87\"\n" +
 	"\x05Hello\x12\x1e\n" +
 	"\n" +
 	"port_paths\x18\xa8\x05 \x01(\bR\tportPaths\x12@\n" +
@@ -29559,7 +29683,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x17database_failover_lease\x18\xb2\x05 \x01(\bR\x15databaseFailoverLease\x12F\n" +
 	"\x1fdatabase_failover_lease_problem\x18\xb3\x05 \x01(\tR\x1cdatabaseFailoverLeaseProblem\x12h\n" +
 	"\x18database_failover_states\x18\xb4\x05 \x03(\v2-.dockwell.agent.v1.DatabaseFailoverAgentStateR\x16databaseFailoverStates\x125\n" +
-	"\x16database_failover_sync\x18\xb5\x05 \x01(\bR\x14databaseFailoverSync\x12\"\n" +
+	"\x16database_failover_sync\x18\xb5\x05 \x01(\bR\x14databaseFailoverSync\x12;\n" +
+	"\x19database_failover_engines\x18\xd0\x05 \x01(\bR\x17databaseFailoverEngines\x12\"\n" +
 	"\ffleet_images\x18\xc4\x04 \x01(\bR\vfleetImages\x12,\n" +
 	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
 	"\x18database_replica_engines\x18\xce\x04 \x01(\bR\x16databaseReplicaEngines\x12-\n" +
@@ -29677,14 +29802,15 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fKnownAddress\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x15\n" +
 	"\x06way_in\x18\x02 \x01(\bR\x05wayIn\"\t\n" +
-	"\aDrained\"\xac\x01\n" +
+	"\aDrained\"\xe9\x01\n" +
 	"\aWelcome\x12\x1f\n" +
 	"\vserver_name\x18\x01 \x01(\tR\n" +
 	"serverName\x12@\n" +
 	"\x0estats_interval\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\rstatsInterval\x12>\n" +
 	"\n" +
 	"generation\x18\xec\x04 \x01(\v2\x1d.dockwell.agent.v1.GenerationR\n" +
-	"generation\"F\n" +
+	"generation\x12;\n" +
+	"\x19database_failover_engines\x18\xd0\x05 \x01(\bR\x17databaseFailoverEngines\"F\n" +
 	"\n" +
 	"Generation\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x03R\x06number\x12\x0e\n" +
@@ -31406,7 +31532,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlocal_scope\x18\x02 \x01(\tR\n" +
 	"localScope\x12#\n" +
 	"\rremote_subnet\x18\x03 \x01(\tR\fremoteSubnet\x12!\n" +
-	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\xb9\a\n" +
+	"\fremote_scope\x18\x04 \x01(\tR\vremoteScope\"\xf4\a\n" +
 	"\x13PostgresReplicaCall\x12N\n" +
 	"\toperation\x18\x01 \x01(\x0e20.dockwell.agent.v1.PostgresReplicaCall.OperationR\toperation\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12E\n" +
@@ -31420,7 +31546,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fpeer_mesh_ip\x18\xb5\x05 \x01(\tR\n" +
 	"peerMeshIp\x123\n" +
 	"\x15report_primary_fenced\x18\xb6\x05 \x01(\bR\x13reportPrimaryFenced\x12!\n" +
-	"\vsynchronous\x18\xb7\x05 \x01(\bR\vsynchronous\"\xed\x03\n" +
+	"\vsynchronous\x18\xb7\x05 \x01(\bR\vsynchronous\x129\n" +
+	"\x18report_failover_position\x18\xd1\x05 \x01(\bR\x16reportFailoverPosition\"\xed\x03\n" +
 	"\tOperation\x12\x19\n" +
 	"\x15OPERATION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19OPERATION_INSPECT_PRIMARY\x10\x01\x12\x15\n" +
@@ -31441,8 +31568,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x13OPERATION_ARM_LEASE\x10\x0f\x12\x1a\n" +
 	"\x16OPERATION_DISARM_LEASE\x10\x10\x12\x18\n" +
 	"\x14OPERATION_VETO_LEASE\x10\x11\x12\x16\n" +
-	"\x12OPERATION_SET_SYNC\x10\x12\"\xcb\n" +
-	"\n" +
+	"\x12OPERATION_SET_SYNC\x10\x12\"\xb0\v\n" +
 	"\x15PostgresReplicaResult\x12%\n" +
 	"\x0eprimary_volume\x18\n" +
 	" \x01(\tR\rprimaryVolume\x12\x1f\n" +
@@ -31479,7 +31605,9 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x11last_grant_age_ms\x18\xb3\x05 \x01(\x03R\x0elastGrantAgeMs\x12'\n" +
 	"\x0fagent_uptime_ms\x18\xb4\x05 \x01(\x03R\ragentUptimeMs\x123\n" +
 	"\x15sync_commit_overrides\x18\xb5\x05 \x03(\tR\x13syncCommitOverrides\x12+\n" +
-	"\x11primary_flush_lsn\x18\xb6\x05 \x01(\tR\x0fprimaryFlushLsnB\f\n" +
+	"\x11primary_flush_lsn\x18\xb6\x05 \x01(\tR\x0fprimaryFlushLsn\x12+\n" +
+	"\x0ereceived_gtids\x18\xd2\x05 \x01(\tH\aR\rreceivedGtids\x88\x01\x01\x12#\n" +
+	"\rcache_repl_id\x18\xd8\x05 \x01(\tR\vcacheReplIdB\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +
@@ -31487,7 +31615,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0f_safe_wal_bytesB\x14\n" +
 	"\x12_current_retentionB\x13\n" +
 	"\x11_cache_appendonlyB\x13\n" +
-	"\x11_cache_persistent\"\xac\x02\n" +
+	"\x11_cache_persistentB\x11\n" +
+	"\x0f_received_gtids\"\xac\x02\n" +
 	"\x1aDatabaseFailoverAgentState\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12-\n" +
@@ -31497,7 +31626,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlease_armed\x18\x05 \x01(\bR\n" +
 	"leaseArmed\x12\x12\n" +
 	"\x04role\x18\x06 \x01(\tR\x04role\x125\n" +
-	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xc6\x05\n" +
+	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xfd\b\n" +
 	"\x12DatabaseLeaseRenew\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31519,9 +31648,20 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\rreplica_state\x18\r \x01(\tR\freplicaState\x125\n" +
 	"\x17live_sync_standby_names\x18\x0e \x01(\tR\x14liveSyncStandbyNames\x12!\n" +
 	"\fsync_waiters\x18\x0f \x01(\x05R\vsyncWaiters\x12!\n" +
-	"\fsync_sampled\x18\x10 \x01(\bR\vsyncSampledB\x14\n" +
+	"\fsync_sampled\x18\x10 \x01(\bR\vsyncSampled\x12)\n" +
+	"\rprimary_gtids\x18\xd3\x05 \x01(\tH\x02R\fprimaryGtids\x88\x01\x01\x120\n" +
+	"\x14engine_sample_age_ms\x18\xd4\x05 \x01(\x03R\x11engineSampleAgeMs\x124\n" +
+	"\x13cache_pending_bytes\x18\xd5\x05 \x01(\x03H\x03R\x11cachePendingBytes\x88\x01\x01\x127\n" +
+	"\x15cache_ack_age_seconds\x18\xd6\x05 \x01(\x03H\x04R\x12cacheAckAgeSeconds\x88\x01\x01\x12/\n" +
+	"\x13cache_backlog_bytes\x18\xd7\x05 \x01(\x03R\x11cacheBacklogBytes\x12#\n" +
+	"\rcache_repl_id\x18\xd8\x05 \x01(\tR\vcacheReplId\x126\n" +
+	"\x14cache_primary_offset\x18\xd9\x05 \x01(\x03H\x05R\x12cachePrimaryOffset\x88\x01\x01B\x14\n" +
 	"\x12_flush_lag_secondsB\x12\n" +
-	"\x10_flush_lag_bytes\"\xb4\x02\n" +
+	"\x10_flush_lag_bytesB\x10\n" +
+	"\x0e_primary_gtidsB\x16\n" +
+	"\x14_cache_pending_bytesB\x18\n" +
+	"\x16_cache_ack_age_secondsB\x17\n" +
+	"\x15_cache_primary_offset\"\xb4\x02\n" +
 	"\x12DatabaseLeaseReply\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31535,7 +31675,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vduration_ms\x18\a \x01(\x03R\n" +
 	"durationMs\x12\x16\n" +
 	"\x06reason\x18\b \x01(\tR\x06reason\x12+\n" +
-	"\x11clear_synchronous\x18\t \x01(\bR\x10clearSynchronous\"\xd0\x03\n" +
+	"\x11clear_synchronous\x18\t \x01(\bR\x10clearSynchronous\"\xb5\x04\n" +
 	"\x15DatabaseWitnessReport\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31554,10 +31694,13 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vreplay_unix\x18\n" +
 	" \x01(\x03R\n" +
 	"replayUnix\x12+\n" +
-	"\x11vetoed_generation\x18\v \x01(\x04R\x10vetoedGenerationB\x0e\n" +
+	"\x11vetoed_generation\x18\v \x01(\x04R\x10vetoedGeneration\x12+\n" +
+	"\x0ereceived_gtids\x18\xd2\x05 \x01(\tH\x02R\rreceivedGtids\x88\x01\x01\x12#\n" +
+	"\rcache_repl_id\x18\xd8\x05 \x01(\tR\vcacheReplIdB\x0e\n" +
 	"\f_lag_secondsB\f\n" +
 	"\n" +
-	"_lag_bytes\"\xb7\x02\n" +
+	"_lag_bytesB\x11\n" +
+	"\x0f_received_gtids\"\xb7\x02\n" +
 	"\x14DatabaseLeaseDesired\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x14\n" +

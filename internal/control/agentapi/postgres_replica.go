@@ -48,6 +48,9 @@ func (a *Agents) KeepsPortPaths(server string) bool {
 	return ok && s.PortPaths()
 }
 
+// DatabaseFailoverEngines reports lease and promotion support beyond PostgreSQL.
+func (s *Session) DatabaseFailoverEngines() bool { return s.databaseFailoverEngines }
+
 // DatabaseReplicaEngines reports support for replicas beyond PostgreSQL.
 func (s *Session) DatabaseReplicaEngines() bool { return s.databaseReplicaEngines }
 
@@ -60,7 +63,7 @@ func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresRepl
 	case agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
 		agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
 		agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
-		if !s.DatabaseFailoverLease() {
+		if !s.DatabaseFailoverLease() || ask.GetReplica().GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !s.DatabaseFailoverEngines() {
 			return nil, ErrOlderAgent
 		}
 	case agentv1.PostgresReplicaCall_OPERATION_SET_SYNC:

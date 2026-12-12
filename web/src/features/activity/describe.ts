@@ -1492,6 +1492,7 @@ export function alertTitle(
       switch (a.variant) {
         case "failover_completed":
         case "failover_completed_sync":
+        case "failover_completed_cache":
           return i18n._(msg`${subject} failed over from ${server} to ${where}`);
         case "failover_sync_stalled":
           return i18n._(msg`Writes on ${subject} are waiting on synchronous standby ${server}`);
@@ -1544,6 +1545,10 @@ export function fleetAlertDetail(
         msg`Last observed lag was ${String(lag)} s (up to ~${String(bound)} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild ${source}.`,
       );
     }
+    case "failover_completed_cache":
+      return i18n._(
+        msg`Recent acknowledged writes may have been lost. The age of the last replicated write is unknown.`,
+      );
     case "failover_completed_sync":
       return i18n._(
         msg`Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild ${source}.`,

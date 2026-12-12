@@ -286,7 +286,7 @@ func armsDatabaseFailover(was, next *spec.DatabaseFailover) bool {
 		// In synchronous mode the lag bound does not loosen durability; only shortening wait needs a passkey.
 		return nextWait < wasWait
 	}
-	return nextWait < wasWait || nextLag > wasLag
+	return nextWait < wasWait || nextLag > wasLag || next.GetMaxLagBytes() > was.GetMaxLagBytes()
 }
 
 // HasStalePostgresPromotion reports whether apply also needs typed confirmation.

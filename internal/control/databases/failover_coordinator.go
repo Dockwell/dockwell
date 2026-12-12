@@ -347,12 +347,12 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 					}
 					continue
 				}
-				if rep.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-					continue
-				}
 				// Track databases that have a healthy non-promoted replica for alert resolution.
 				if h.failoverStandbyStreaming(dbID, rep.GetServer()) {
 					snap.streamingDBs[dbID] = true
+				}
+				if rep.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !rep.GetAutomaticFailover() {
+					continue
 				}
 
 				svcRow, err := tx.GetResource(ctx, "service", row.Scope, rep.GetService())
@@ -371,7 +371,7 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 					svc.GetDatabaseFailover().GetMode() == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC &&
 					rep.GetAutomaticFailover() &&
 					rep.GetSynchronous()
-				if !desiredSync && h.primaryReportsLeftoverLiveSync(dbID, rep.GetPrimaryServer(), rep.GetSlot()) {
+				if rep.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !desiredSync && h.primaryReportsLeftoverLiveSync(dbID, rep.GetPrimaryServer(), rep.GetSlot()) {
 					if h.replicaOnline(rep.GetPrimaryServer()) && h.primaryHasSyncCapability(rep.GetPrimaryServer()) {
 						snap.leftoverSyncs = append(snap.leftoverSyncs, leftoverSyncPrimary{
 							scope:   row.Scope,
@@ -463,7 +463,7 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 						primaryName: cmp.Or(storedState.LastFromName, serverNames[cand.rep.GetPrimaryServer()], cand.rep.GetPrimaryServer()),
 						standbyID:   cmp.Or(storedState.LastToServer, cand.rep.GetServer()),
 						standbyName: cmp.Or(storedState.LastToName, serverNames[cand.rep.GetServer()], cand.rep.GetServer()),
-						lagSec:      max(storedState.LastLagSeconds, 0),
+						lagSec:      storedState.LastLagSeconds,
 						lagBytes:    max(storedState.LastLagBytes, 0),
 						failoverAt:  storedState.LastFailoverAt,
 					})
@@ -560,6 +560,9 @@ func extractUnrecordedAutoFailover(rep *spec.PostgresReplica, ch store.Change, s
 				}
 			}
 		}
+	}
+	if cacheReplicaEngine(rep.GetEngine()) {
+		lagSec = -1
 	}
 	appliedAt := ch.AppliedAt
 	if appliedAt.IsZero() {
@@ -854,6 +857,13 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 			detail = fmt.Sprintf("Synchronous replication lost zero committed writes. Automatic failover is now turned off with no replica. Open the change to verify any remaining steps, and rebuild %s as a replica once it returns.", rec.primaryName)
 		} else {
 			detail = fmt.Sprintf("Last observed lag was %d s, so up to ~%d s of recent committed writes may have been lost. Automatic failover is now turned off with no replica. Open the change to verify any remaining steps, and rebuild %s as a replica once it returns.", rec.lagSec, boundSec, rec.primaryName)
+		}
+	}
+	if rec.lagSec < 0 {
+		variant = "failover_completed_cache"
+		detail = fmt.Sprintf("%s Last observed backlog was %s. The age of the last replicated write is unknown. Rebuild %s as a replica.", cacheFailoverDisclosure, replicaSize(rec.lagBytes), rec.primaryName)
+		if rec.changeFailed {
+			detail = fmt.Sprintf("%s Linked apps may still point at %s. Open the change to check the remaining steps.", cacheFailoverDisclosure, rec.primaryName)
 		}
 	}
 	h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
@@ -1155,7 +1165,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		if !h.replicaOnline(pair[0]) {
 			continue
 		}
-		err := h.checkFailoverAgent(pair[0], pair[1])
+		err := h.checkFailoverAgent(pair[0], pair[1], t.replica.GetEngine())
 		syncMissing := false
 		if err == nil && isSync {
 			err = h.checkFailoverSyncAgent(pair[0], pair[1])
@@ -1274,6 +1284,8 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	primaryWALAt := st.lastPrimaryWALAt
 	primaryFlushLagSec := cloneInt64Ptr(st.lastPrimaryFlushLagSec)
 	cachedReceivedLSN := st.lastReceivedLSN
+	engineLag := st.engineLag
+	engineLag.gtids = slices.Clone(engineLag.gtids)
 	syncConfirmedSince := st.syncConfirmedSince
 	lastSyncConfirmedAt := st.lastSyncConfirmedAt
 	cancelled := st.cancelledOutage || (!t.storedState.CancelledOutageAt.IsZero() && t.storedState.CancelledPrimaryServer == t.primaryID)
@@ -1302,6 +1314,18 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 			return
 		}
 
+		if t.replica.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+			if lastWitness != nil && lastWitness.GetInRecovery() && lastWitness.GetGeneration() == gen &&
+				lastWitness.GetReplicationState() == "streaming" && monoNow.Sub(lastWitnessAt) <= failoverWitnessFreshWindow {
+				_, _, code, reason, ok := evaluateAsyncFailoverLag(t, committedLagInput{maxLagSec: maxLagSec, lastAliveAt: lastGrantAt}, engineLag, lastWitness.ReceivedGtids, lastWitness.GetReceivedLsn(), lastWitness.GetCacheReplId())
+				if !ok {
+					h.setFailoverPause(dbID, code, reason, "", t.standbyID, t.standbyName)
+					return
+				}
+			}
+			h.clearFailoverPause(dbID)
+			return
+		}
 		// While P is healthy in async mode, surface standby lag exceeding max_lag_seconds as paused
 		// (checking P's committed flush lag first, then standby replay lag).
 		if primaryFlushLagSec != nil && *primaryFlushLagSec > int64(maxLagSec) {
@@ -1349,6 +1373,9 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 
 	// 10. Witness corroboration from R.
 	witnessFresh := rOnline && lastWitness != nil && lastWitnessServer == t.standbyID && monoNow.Sub(lastWitnessAt) <= failoverWitnessFreshWindow
+	if t.replica.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		witnessFresh = witnessFresh && lastWitness.GetGeneration() == gen
+	}
 	if !witnessFresh {
 		h.setFailoverPause(dbID, "failover_standby_offline",
 			fmt.Sprintf("Standby %s is unreachable, so automatic failover cannot corroborate the outage.", t.standbyName),
@@ -1426,7 +1453,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	}
 	if !syncConfirmed {
 		receivedLSN := cmp.Or(lastWitness.GetReceivedLsn(), cachedReceivedLSN)
-		lagSec, lagBytes, lagCode, lagReason, lagOK := evaluateCommittedLagBound(committedLagInput{
+		lagSec, lagBytes, lagCode, lagReason, lagOK := evaluateAsyncFailoverLag(t, committedLagInput{
 			primaryName:        t.primaryName,
 			standbyName:        t.standbyName,
 			maxLagSec:          maxLagSec,
@@ -1438,7 +1465,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 			primaryWALAt:       primaryWALAt,
 			primaryFlushLagSec: primaryFlushLagSec,
 			standbyReceivedLSN: receivedLSN,
-		})
+		}, engineLag, lastWitness.ReceivedGtids, lastWitness.GetReceivedLsn(), lastWitness.GetCacheReplId())
 		if !lagOK {
 			if isSync {
 				lagReason = fmt.Sprintf("%s was not yet the confirmed synchronous standby. %s", t.standbyName, lagReason)
@@ -1923,7 +1950,11 @@ func (h *Handler) holdBackFailover(ctx context.Context, t *armedFailoverTarget, 
 	svcName := t.replica.GetService()
 	h.setFailoverPause(dbID, code, reason, "", t.standbyID, t.standbyName)
 	h.failover.mu.Lock()
-	h.failover.dbLocked(dbID).heldBackOutage = true
+	st := h.failover.dbLocked(dbID)
+	st.heldBackOutage = true
+	st.countdownStartedAt = time.Time{}
+	st.countdownDeadline = time.Time{}
+	st.countdownWallEnd = time.Time{}
 	h.failover.mu.Unlock()
 
 	if !alreadyHeld {
@@ -2008,6 +2039,8 @@ func (h *Handler) executeAutomaticPromotion(
 	primaryWALAt := st.lastPrimaryWALAt
 	primaryFlushLagSec := cloneInt64Ptr(st.lastPrimaryFlushLagSec)
 	cachedReceivedLSN := st.lastReceivedLSN
+	engineLag := st.engineLag
+	engineLag.gtids = slices.Clone(engineLag.gtids)
 	syncConfirmedSince := st.syncConfirmedSince
 	lastSyncConfirmedAt := st.lastSyncConfirmedAt
 	h.failover.mu.Unlock()
@@ -2062,7 +2095,7 @@ func (h *Handler) executeAutomaticPromotion(
 		effectiveReceivedLSN := cmp.Or(state.GetReceivedLsn(), lastWitness.GetReceivedLsn(), cachedReceivedLSN)
 		var lagCode, lagReason string
 		var lagOK bool
-		lagSec, lagBytes, lagCode, lagReason, lagOK = evaluateCommittedLagBound(committedLagInput{
+		lagSec, lagBytes, lagCode, lagReason, lagOK = evaluateAsyncFailoverLag(t, committedLagInput{
 			primaryName:        t.primaryName,
 			standbyName:        t.standbyName,
 			maxLagSec:          maxLagSec,
@@ -2074,7 +2107,7 @@ func (h *Handler) executeAutomaticPromotion(
 			primaryWALAt:       primaryWALAt,
 			primaryFlushLagSec: primaryFlushLagSec,
 			standbyReceivedLSN: effectiveReceivedLSN,
-		})
+		}, engineLag, state.ReceivedGtids, state.GetReceivedLsn(), state.GetCacheReplId())
 		if !lagOK {
 			if isSync {
 				lagReason = fmt.Sprintf("%s was not yet the confirmed synchronous standby. %s", t.standbyName, lagReason)
@@ -2112,6 +2145,10 @@ func (h *Handler) executeAutomaticPromotion(
 		Ref:     db.ref,
 		Names:   []string{t.primaryName, t.standbyName, strconv.FormatInt(lagSec, 10), strconv.FormatInt(lagBytes, 10)},
 		Message: fmt.Sprintf("Asynchronous failover: last observed lag was %d s, so up to ~%d s of recent committed writes not yet shipped to %s before %s stopped may have been lost. Automatic failover is now turned off until you rebuild %s as a replica.", lagSec, boundSec, t.standbyName, t.primaryName, t.primaryName),
+	}
+	if cacheReplicaEngine(next.GetEngine()) {
+		dataLossNote.Message = fmt.Sprintf("%s Last observed backlog was %s. The age of the last replicated write is unknown.", cacheFailoverDisclosure, replicaSize(lagBytes))
+		lagSec = -1
 	}
 	if syncConfirmed {
 		dataLossNote = revision.Note{
@@ -2572,9 +2609,6 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 	if !supported || len(p.servers) != 1 {
 		return nil, replicaProblem("needs_database_primary", "Rebuilding a replica needs a single managed primary database")
 	}
-	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		return nil, replicaProblem("failover_engine_unsupported", "Automatic failover rebuild currently supports PostgreSQL")
-	}
 
 	rows, err := h.replicas(ctx, p)
 	if err != nil {
@@ -2660,7 +2694,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 	image := p.spec.GetApp().GetImage()
 	major := database.Major(image)
 	if !pgreplica.SupportsMajor(engine, major) || !strings.Contains(image, "@sha256:") {
-		return nil, replicaProblem("replica_unpinned_image", "The primary has no supported pinned PostgreSQL image. Deploy a supported official image by digest before rebuilding a replica")
+		return nil, replicaProblem("replica_unpinned_image", fmt.Sprintf("The primary has no supported pinned %s image. Deploy a supported official image by digest before rebuilding a replica", pgreplica.Name(engine)))
 	}
 	if err := promotionLayout(p, major); err != nil {
 		return nil, err
@@ -2687,6 +2721,14 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		Password:      password,
 	}
 
+	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		replica.FirstUser = cmp.Or(p.firstUser, "default")
+		replica.SourcePassword, err = h.replicaSourcePassword(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Inspect primary (also checking pg_db_role_setting synchronous_commit overrides
 	// when rebuilding with synchronous automatic failover enabled; S5).
 	inspectReplica := proto.CloneOf(replica)
@@ -2696,7 +2738,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		if checkMode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_UNSPECIFIED {
 			checkMode = savedPolicy.GetMode()
 		}
-		if checkMode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC {
+		if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && checkMode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC {
 			inspectReplica.Synchronous = true
 		}
 	}
@@ -2707,20 +2749,11 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 	if source.GetMajor() != replica.GetMajor() || source.GetImage() != image {
 		return nil, replicaProblem("replica_version_mismatch", "The primary's running image differs from the reviewed image. Deploy the intended database major and try again")
 	}
-	if !source.GetReviewsWalRetention() {
-		return nil, replicaAgentOutdated(primaryID, primaryName)
-	}
 	replica.PrimaryAddress, replica.PrimaryContainer, replica.Port = source.GetAddress(), source.GetContainer(), source.GetPort()
 	replica.PrimaryVolume, replica.PrimaryVolumeCreated = source.GetPrimaryVolume(), source.GetPrimaryVolumeCreated()
 	if replica.PrimaryVolume == "" {
 		return nil, replicaProblem("replica_primary_unready", "The primary did not report a managed volume. Check its storage and update its agent")
 	}
-	replica.WalLimitMib = source.GetWalLimitMib()
-	if replica.WalLimitMib == 0 || source.CurrentRetention == nil {
-		return nil, replicaProblem("replica_primary_unready", "The primary did not report a bounded WAL budget. Check its storage and update its agent")
-	}
-	reviewedCap := source.GetCurrentRetention()
-	replica.ReviewedWalCapMib = &reviewedCap
 
 	repName := replicaName(p.db.GetId(), targetID, replica.GetPrimaryVolume())
 	if slices.ContainsFunc(rows, func(r replicaStoreRow) bool { return r.row.Name == repName }) {
@@ -2736,7 +2769,14 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			Names:   []string{targetName, primaryName},
 			Message: fmt.Sprintf("Seed a fresh standby on %s from %s into a new volume. The fenced old data volume on %s is kept for 7 days.", targetName, primaryName, targetName),
 		},
-		postgresRetentionNote(ref, primaryName, source),
+	}
+	seedNotes, err := replicaSeedSettings(ref, replica, source, primaryName, targetName)
+	if err != nil {
+		return nil, err
+	}
+	notes = append(notes, seedNotes...)
+	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !source.GetReplicationConfigured() {
+		return nil, replicaProblem("replica_primary_unready", "The primary's replication settings changed. Restore replication settings before rebuilding a replica")
 	}
 
 	var extra []revision.Edit
@@ -2751,10 +2791,10 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		if err := h.checkFailoverMesh(ctx, primaryID, targetID, ctrlID); err != nil {
 			return nil, err
 		}
-		if err := h.checkFailoverAgent(primaryID, primaryName); err != nil {
+		if err := h.checkFailoverAgent(primaryID, primaryName, engine); err != nil {
 			return nil, err
 		}
-		if err := h.checkFailoverAgent(targetID, targetName); err != nil {
+		if err := h.checkFailoverAgent(targetID, targetName, engine); err != nil {
 			return nil, err
 		}
 
@@ -2838,6 +2878,9 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			return nil, replicaProblem("failover_mode_unsupported", "Choose asynchronous or synchronous failover")
 		}
 		wantSync := mode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
+		if wantSync && engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+			return nil, replicaProblem("failover_mode_unsupported", "Synchronous failover is available for PostgreSQL. Choose asynchronous failover")
+		}
 		if wantSync {
 			if err := h.checkFailoverSyncAgent(primaryID, primaryName); err != nil {
 				return nil, err
@@ -2867,6 +2910,18 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			return nil, replicaProblem("failover_invalid_bounds", fmt.Sprintf("Max replication lag must be between %d and %d seconds", minFailoverMaxLagSeconds, maxFailoverMaxLagSeconds))
 		}
 
+		var maxLagBytes int64
+		if cacheReplicaEngine(engine) {
+			if err := cacheFailoverPrerequisites(p, replica, source); err != nil {
+				return nil, err
+			}
+			maxLagBytes, err = cacheFailoverBounds(cmp.Or(m.GetMaxLagBytes(), savedPolicy.GetMaxLagBytes()), replica.GetRetention())
+			if err != nil {
+				return nil, err
+			}
+			maxLagSec = 0
+		}
+
 		nextGen := max(storedState.Generation, maxRepGen, maxAgentGen) + 1
 		key := make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
@@ -2884,6 +2939,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			Mode:          mode,
 			WaitSeconds:   waitSec,
 			MaxLagSeconds: maxLagSec,
+			MaxLagBytes:   maxLagBytes,
 		}
 		extra = append(extra, revision.Edit{
 			Ref:                  p.ref,
@@ -2894,7 +2950,6 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		})
 		extra = append(extra, linkUpgradeEdits...)
 
-		boundLossSec := maxLagSec + failoverReportingIntervalSec
 		if wantSync {
 			notes = append(notes, revision.Note{
 				Reason: "database_failover_sync",
@@ -2909,12 +2964,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 				notes = append(notes, *ovNote)
 			}
 		} else {
-			notes = append(notes, revision.Note{
-				Reason: "database_failover_async",
-				Ref:    p.ref,
-				Message: fmt.Sprintf("Asynchronous failover can lose up to %d s of recent committed writes (%d s max lag plus ~%d s reporting interval) if %s stops suddenly. Failing over does not re-arm automatically.",
-					boundLossSec, maxLagSec, failoverReportingIntervalSec, primaryName),
-			})
+			notes = append(notes, asyncFailoverNote(p.ref, engine, maxLagSec, primaryName))
 		}
 		notes = append(notes,
 			revision.Note{

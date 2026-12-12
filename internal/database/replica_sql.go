@@ -98,6 +98,12 @@ func (r *ReplicaRuntime) sqlPrimaryStatus(ctx context.Context, c *docker.Contain
 	if len(f) != 9 || f[6] != "0" {
 		return nil, errors.New("the SQL primary is read-only or did not report its settings. Check the database before adding a replica")
 	}
+	if replicaMaria(p) {
+		n := versionNumbers(f[0])
+		if len(n) < 2 || n[0] < 12 || n[0] == 12 && n[1] < 3 {
+			return nil, errors.New("upgrade MariaDB to 12.3 or later before adding a replica")
+		}
+	}
 	major, err := replicaVersion(f[0])
 	if err != nil {
 		return nil, err
@@ -387,7 +393,7 @@ func (r *ReplicaRuntime) startSQLSeed(ctx context.Context, c *docker.Container, 
 	return err
 }
 
-func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Container, p *spec.PostgresReplica, res *agentv1.PostgresReplicaResult) error {
+func (r *ReplicaRuntime) sqlReplicationRow(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) (map[string]string, error) {
 	query := "SHOW REPLICA STATUS\\G"
 	if replicaMaria(p) {
 		query = "SHOW SLAVE STATUS\\G"
@@ -395,13 +401,27 @@ func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Contain
 	// MySQL's batch client hides field names in vertical output with -N.
 	out, err := r.sqlReplicaQuery(ctx, c.ID, query, "--column-names")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	row := map[string]string{}
+	var field string
 	for line := range strings.SplitSeq(out, "\n") {
-		if key, value, ok := strings.Cut(strings.TrimSpace(line), ": "); ok {
-			row[key] = value
+		line = strings.TrimSpace(line)
+		key, value, ok := strings.Cut(line, ":")
+		if ok && key != "" && !strings.ContainsAny(key, "- ,") {
+			row[key] = strings.TrimSpace(value)
+			field = key
+		} else if (field == "Retrieved_Gtid_Set" || field == "Executed_Gtid_Set") && line != "" {
+			row[field] += line
 		}
+	}
+	return row, nil
+}
+
+func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Container, p *spec.PostgresReplica, res *agentv1.PostgresReplicaResult) error {
+	row, err := r.sqlReplicationRow(ctx, c, p)
+	if err != nil {
+		return err
 	}
 	if len(row) == 0 {
 		return nil
@@ -427,7 +447,7 @@ func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Contain
 	return nil
 }
 
-var sqlWatermark = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_:, -]*$`) })
+var sqlWatermark = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_:,[:space:]-]*$`) })
 
 // The global SQL read lock covers privileged clients as well. Keep its session
 // open while the standby applies the exact GTID and the old container stops.
@@ -517,6 +537,44 @@ exec "$client" -h "$host" -P "$port" -u "$user" -N -B --connect-timeout=5 "$@"`,
 	default:
 		return release, nil
 	}
+}
+
+// Stop the receiver before reading its last position. Leave the applier
+// running until it reaches that position. A retry after RESET sees no channel.
+func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
+	drain, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	row, err := r.sqlReplicationRow(drain, c, p)
+	if err != nil || len(row) == 0 {
+		return err
+	}
+	stopIO, field := "STOP REPLICA IO_THREAD", "Retrieved_Gtid_Set"
+	if replicaMaria(p) {
+		stopIO, field = "STOP SLAVE IO_THREAD", "Gtid_IO_Pos"
+	}
+	if _, err = r.sqlReplicaQuery(drain, c.ID, stopIO); err != nil {
+		return err
+	}
+	row, err = r.sqlReplicationRow(drain, c, p)
+	if err != nil {
+		return err
+	}
+	gtids, ok := row[field]
+	if !ok || !sqlWatermark().MatchString(gtids) {
+		return errors.New("the standby did not report its received GTIDs. Check replication before retrying promotion")
+	}
+	if gtids == "" {
+		return nil
+	}
+	query := "SELECT WAIT_FOR_EXECUTED_GTID_SET('" + gtids + "', 29)"
+	if replicaMaria(p) {
+		query = "SELECT IF(COALESCE(MASTER_GTID_WAIT('" + gtids + "', 29), -1) < 0, 1, 0)"
+	}
+	applied, err := r.sqlReplicaQuery(drain, c.ID, query)
+	if err != nil || applied != "0" {
+		return errors.Join(errors.New("the standby did not apply its received GTIDs within 30 s. Check the replica and retry promotion"), err)
+	}
+	return nil
 }
 
 func (r *ReplicaRuntime) promoteSQL(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {

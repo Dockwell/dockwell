@@ -467,7 +467,11 @@ export function DatabaseReplicas({
                 </Button>
               }
             >
-              <Trans>Adding a replica restarts the cache, which can lose recent writes.</Trans>
+              {failover?.reasonCode === "replica_cache_persistence" ? (
+                <Trans>Automatic failover needs append-only persistence.</Trans>
+              ) : (
+                <Trans>Adding a replica restarts the cache, which can lose recent writes.</Trans>
+              )}
             </Callout>
           ) : null}
           {canDisablePrimaryReplication && remove.allowed ? (

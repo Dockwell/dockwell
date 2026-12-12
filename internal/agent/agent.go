@@ -924,6 +924,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		hello.DatabaseFailoverLeaseProblem = problem
 		hello.DatabaseFailoverStates = cfg.DatabaseFailoverLeases.HelloStates()
 		hello.DatabaseFailoverSync = supported
+		hello.DatabaseFailoverEngines = supported
 	}
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.KeepsControlBackups = cfg.Dir != ""
@@ -987,7 +988,26 @@ func session(ctx context.Context, cfg Config) (err error) {
 	out := newSender(stream)
 	send := out.send
 	if cfg.DatabaseFailoverLeases != nil {
-		detachLeases := cfg.DatabaseFailoverLeases.AttachStream(send)
+		leaseSend := send
+		if !welcome.GetDatabaseFailoverEngines() {
+			leaseSend = func(req *agentv1.ConnectRequest) error {
+				if renew := req.GetDatabaseLeaseRenew(); renew != nil {
+					renew.PrimaryGtids = nil
+					renew.EngineSampleAgeMs = 0
+					renew.CachePendingBytes = nil
+					renew.CacheAckAgeSeconds = nil
+					renew.CacheBacklogBytes = 0
+					renew.CacheReplId = ""
+					renew.CachePrimaryOffset = nil
+				}
+				if witness := req.GetDatabaseWitnessReport(); witness != nil {
+					witness.ReceivedGtids = nil
+					witness.CacheReplId = ""
+				}
+				return send(req)
+			}
+		}
+		detachLeases := cfg.DatabaseFailoverLeases.AttachStream(leaseSend)
 		defer detachLeases()
 	}
 	// The calls outlive the stream's context, which stops the receiver, so

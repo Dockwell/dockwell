@@ -19,6 +19,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useFailoverCountdownSeconds } from "./DatabaseFailoverBanner";
+import { cacheFailover, MiB } from "./failoverLag";
 
 const MIN_WAIT_SECONDS = 45;
 const MAX_WAIT_SECONDS = 600;
@@ -44,6 +45,9 @@ export function DatabaseFailoverRow({
   const configure = may(DatabaseService.method.configureDatabaseFailover, where);
   const client = createClient(DatabaseService, transport);
 
+  const isCache = cacheFailover(db.engine);
+  const maxLagMiB = Number(failover?.maxLagBytes || 4n * BigInt(MiB)) / MiB;
+  const maxCacheMiB = Number(failover?.cacheBacklogBytes || 16n * BigInt(MiB)) / MiB;
   const [configOpen, setConfigOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [modeInput, setModeInput] = useState<DatabaseFailoverMode>(
@@ -85,7 +89,7 @@ export function DatabaseFailoverRow({
         : DatabaseFailoverMode.ASYNC,
     );
     setWaitInput(String(waitSec));
-    setLagInput(String(maxLagSec));
+    setLagInput(String(isCache ? maxLagMiB : maxLagSec));
     setWaitError(undefined);
     setLagError(undefined);
     setAdvancedOpen(false);
@@ -110,7 +114,7 @@ export function DatabaseFailoverRow({
     const chosenMode = supportsSync ? modeInput : DatabaseFailoverMode.ASYNC;
     const choosingSync = chosenMode === DatabaseFailoverMode.SYNC;
     const parsedWait = Number.parseInt(waitInput.trim(), 10);
-    const parsedLag = Number.parseInt(lagInput.trim(), 10);
+    const parsedLag = Number(lagInput.trim());
     let bad = false;
     if (!Number.isFinite(parsedWait) || parsedWait < MIN_WAIT_SECONDS || parsedWait > MAX_WAIT_SECONDS) {
       setWaitError(t`Enter a wait time between ${String(MIN_WAIT_SECONDS)} and ${String(MAX_WAIT_SECONDS)} seconds.`);
@@ -119,7 +123,13 @@ export function DatabaseFailoverRow({
       setWaitError(undefined);
     }
     if (!choosingSync) {
-      if (!Number.isFinite(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS) {
+      if (isCache && (!Number.isFinite(parsedLag) || parsedLag < 1 || parsedLag > maxCacheMiB)) {
+        setLagError(t`Enter a max lag between 1 and ${String(maxCacheMiB)} MiB.`);
+        bad = true;
+      } else if (
+        !isCache &&
+        (!Number.isInteger(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS)
+      ) {
         setLagError(t`Enter a max lag between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`);
         bad = true;
       } else {
@@ -141,7 +151,8 @@ export function DatabaseFailoverRow({
           enabled: true,
           mode: chosenMode,
           waitSeconds: parsedWait,
-          maxLagSeconds: choosingSync ? maxLagSec : parsedLag,
+          maxLagSeconds: isCache ? 0 : choosingSync ? maxLagSec : parsedLag,
+          maxLagBytes: isCache ? BigInt(Math.round(parsedLag * MiB)) : 0n,
         }),
       fixRefusal: fixOutdated(choosingSync),
       onDone: refresh,
@@ -173,6 +184,9 @@ export function DatabaseFailoverRow({
       const lease = leaseSummary();
       if (isSyncArmed) {
         return t`Fails over to ${standbyName} after ${String(waitSec)} s · Sync, zero write loss · ${lease}`;
+      }
+      if (isCache) {
+        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Max lag ${String(maxLagMiB)} MiB · ${lease}`;
       }
       return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s lag · ${lease}`;
     }
@@ -209,6 +223,15 @@ export function DatabaseFailoverRow({
           return t`${primaryName} cannot reach the control server but is still renewing its write lease with ${standbyName}.`;
         case "failover_startup_hold":
           return t`Waiting for servers to reconnect after the control server started.`;
+        case "failover_cache_ack_stale":
+          return t`${standbyName} has outstanding writes and no confirmed acknowledgment within 10 s.`;
+        case "failover_lag_unknown":
+          return t`Dockwell could not confirm replication lag to ${standbyName}.`;
+        case "failover_lag_exceeded":
+          if (isCache) return t`${standbyName} is more than ${String(maxLagMiB)} MiB behind.`;
+          if (!supportsSync)
+            return t`${standbyName} could not confirm receiving committed writes within ${String(maxLagSec)} s.`;
+          return failover.reason;
         case "failover_desired_stopped":
           return t`Paused while ${db.resource?.name ?? db.id} is intentionally stopped.`;
         default:
@@ -242,6 +265,12 @@ export function DatabaseFailoverRow({
       return t`Promote ${standbyName} automatically if ${primaryName} goes offline.`;
     }
     switch (failover.reasonCode) {
+      case "replica_cache_persistence":
+        return t`Automatic failover needs append-only persistence.`;
+      case "failover_cache_address":
+        return t`Automatic failover needs a pinned private address.`;
+      case "failover_cache_backlog":
+        return t`Automatic failover needs at least 1 MiB of replication backlog.`;
       case "failover_primary_removed":
         return t`The primary's server was removed.`;
       case "failover_primary_locally_fenced":
@@ -419,7 +448,7 @@ export function DatabaseFailoverRow({
           </RouterButtonLink>
         );
       }
-      if (failover.reasonCode === "failover_needs_standby") {
+      if (failover.reasonCode === "failover_needs_standby" || failover.reasonCode === "failover_cache_address") {
         if (onAddReplica) {
           return (
             <Button size="sm" variant="secondary" onClick={onAddReplica}>
@@ -450,7 +479,9 @@ export function DatabaseFailoverRow({
     (Number.isFinite(parsedLagForCopy) && parsedLagForCopy >= MIN_LAG_SECONDS ? parsedLagForCopy : maxLagSec) + 15;
   const defaultsSummary = choosingSync
     ? t`Wait ${waitInput.trim() || String(waitSec)} s`
-    : t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagSec)} s`;
+    : isCache
+      ? t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagMiB)} MiB`
+      : t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagSec)} s`;
 
   return (
     <>
@@ -506,6 +537,10 @@ export function DatabaseFailoverRow({
               <Trans>
                 No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.
               </Trans>
+            ) : isCache ? (
+              <Trans>
+                Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost.
+              </Trans>
             ) : (
               <Trans>
                 Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
@@ -529,8 +564,12 @@ export function DatabaseFailoverRow({
               />
               {!choosingSync ? (
                 <TextField
-                  label={t`Max replication lag (seconds)`}
-                  hint={t`Hold back automatic failover if last reported lag exceeded this limit (${String(MIN_LAG_SECONDS)} to ${String(MAX_LAG_SECONDS)} seconds).`}
+                  label={isCache ? t`Max replication lag (MiB)` : t`Max replication lag (seconds)`}
+                  hint={
+                    isCache
+                      ? t`Between 1 and ${String(maxCacheMiB)} MiB, based on the replication backlog.`
+                      : t`Between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`
+                  }
                   value={lagInput}
                   inputMode="numeric"
                   error={lagError}

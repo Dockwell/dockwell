@@ -1078,7 +1078,7 @@ message ConfigureDatabaseFailoverRequest {
   uint32 wait_seconds = 6;
   // Maximum last-reported replay lag for SQL async failover, in seconds (0 uses default 30; range 5 to 900).
   uint32 max_lag_seconds = 7;
-  // Maximum last-reported unacknowledged backlog for cache async failover, in bytes.
+  // Maximum unacknowledged cache backlog, in bytes (0 uses up to 4 MiB; range 1 to 16 MiB).
   int64 max_lag_bytes = 8;
 }
 
@@ -1111,6 +1111,8 @@ message RebuildDatabaseReplicaRequest {
   dockwell.resource.v1alpha1.DatabaseFailoverMode mode = 6;
   uint32 wait_seconds = 7;
   uint32 max_lag_seconds = 8;
+  // Maximum unacknowledged cache backlog, in bytes (0 keeps the saved limit).
+  int64 max_lag_bytes = 9;
 }
 
 // RebuildDatabaseReplicaResponse returns the reviewed rebuild plan.
@@ -1154,6 +1156,8 @@ message DatabaseFailoverStatus {
   bool can_rebuild = 27;
   string rebuild_server_id = 28;
   string rebuild_server_name = 29;
+  // Maximum cache lag setting in bytes, limited by the replication backlog.
+  int64 cache_backlog_bytes = 30;
 }
 
 // DatabaseFailoverLastOutcome records the most recent automatic failover result.

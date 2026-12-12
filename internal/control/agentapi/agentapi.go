@@ -406,7 +406,7 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	if hello.GetFollowsPace() {
 		told = h.paceFor(h.fleet.Pace())
 	}
-	welcome := &agentv1.Welcome{ServerName: srv.Name, StatsInterval: durationpb.New(told)}
+	welcome := &agentv1.Welcome{ServerName: srv.Name, StatsInterval: durationpb.New(told), DatabaseFailoverEngines: hello.GetDatabaseFailoverEngines()}
 	if h.generations != nil {
 		welcome.Generation = h.generations.Current()
 	}

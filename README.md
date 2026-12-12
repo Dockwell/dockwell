@@ -89,7 +89,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - Build a Git app once and send the image to its other servers over the private network, checked by digest.
 - Serve one domain from every server, sent to healthy replicas wherever they run, with records kept at Cloudflare or Hetzner DNS. Each replica is reached by its own fleet address, replica changes take effect without reloading Caddy, and no Dockwell process sits in the request path.
 - Create servers on Hetzner Cloud and put a load balancer or floating IP in front of a fleet domain.
-- Apps call each other by private name, and PostgreSQL, MySQL, MariaDB, Redis and Valkey get read replicas on other servers with a passkey-confirmed promotion, and PostgreSQL can fail over to its replica on its own.
+- Apps call each other by private name. PostgreSQL, MySQL, MariaDB, Redis and Valkey can run a read replica on another server, with passkey-confirmed promotion and opt-in automatic failover.
 - Connect an app on one server to PostgreSQL, MySQL, MariaDB, standalone MongoDB, ClickHouse, Redis or Valkey on another over a private port path open only to that app's containers, with moves, drains and recovery keeping the link working ([how](docs/fleet.md#use-a-database-on-another-server)).
 - Move an app with its data, opt in to replacing lost stateless replicas, and review replica rebalances.
 

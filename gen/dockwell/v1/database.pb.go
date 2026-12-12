@@ -3985,7 +3985,7 @@ type ConfigureDatabaseFailoverRequest struct {
 	WaitSeconds uint32 `protobuf:"varint,6,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
 	// Maximum last-reported replay lag for SQL async failover, in seconds (0 uses default 30; range 5 to 900).
 	MaxLagSeconds uint32 `protobuf:"varint,7,opt,name=max_lag_seconds,json=maxLagSeconds,proto3" json:"max_lag_seconds,omitempty"`
-	// Maximum last-reported unacknowledged backlog for cache async failover, in bytes.
+	// Maximum unacknowledged cache backlog, in bytes (0 uses up to 4 MiB; range 1 to 16 MiB).
 	MaxLagBytes   int64 `protobuf:"varint,8,opt,name=max_lag_bytes,json=maxLagBytes,proto3" json:"max_lag_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4241,6 +4241,8 @@ type RebuildDatabaseReplicaRequest struct {
 	Mode          v1alpha1.DatabaseFailoverMode `protobuf:"varint,6,opt,name=mode,proto3,enum=dockwell.resource.v1alpha1.DatabaseFailoverMode" json:"mode,omitempty"`
 	WaitSeconds   uint32                        `protobuf:"varint,7,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
 	MaxLagSeconds uint32                        `protobuf:"varint,8,opt,name=max_lag_seconds,json=maxLagSeconds,proto3" json:"max_lag_seconds,omitempty"`
+	// Maximum unacknowledged cache backlog, in bytes (0 keeps the saved limit).
+	MaxLagBytes   int64 `protobuf:"varint,9,opt,name=max_lag_bytes,json=maxLagBytes,proto3" json:"max_lag_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4331,6 +4333,13 @@ func (x *RebuildDatabaseReplicaRequest) GetMaxLagSeconds() uint32 {
 	return 0
 }
 
+func (x *RebuildDatabaseReplicaRequest) GetMaxLagBytes() int64 {
+	if x != nil {
+		return x.MaxLagBytes
+	}
+	return 0
+}
+
 // RebuildDatabaseReplicaResponse returns the reviewed rebuild plan.
 type RebuildDatabaseReplicaResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -4413,8 +4422,10 @@ type DatabaseFailoverStatus struct {
 	CanRebuild           bool                         `protobuf:"varint,27,opt,name=can_rebuild,json=canRebuild,proto3" json:"can_rebuild,omitempty"`
 	RebuildServerId      string                       `protobuf:"bytes,28,opt,name=rebuild_server_id,json=rebuildServerId,proto3" json:"rebuild_server_id,omitempty"`
 	RebuildServerName    string                       `protobuf:"bytes,29,opt,name=rebuild_server_name,json=rebuildServerName,proto3" json:"rebuild_server_name,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Maximum cache lag setting in bytes, limited by the replication backlog.
+	CacheBacklogBytes int64 `protobuf:"varint,30,opt,name=cache_backlog_bytes,json=cacheBacklogBytes,proto3" json:"cache_backlog_bytes,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *DatabaseFailoverStatus) Reset() {
@@ -4648,6 +4659,13 @@ func (x *DatabaseFailoverStatus) GetRebuildServerName() string {
 		return x.RebuildServerName
 	}
 	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetCacheBacklogBytes() int64 {
+	if x != nil {
+		return x.CacheBacklogBytes
+	}
+	return 0
 }
 
 // DatabaseFailoverLastOutcome records the most recent automatic failover result.
@@ -5116,7 +5134,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\"a\n" +
 	"\x1eCancelDatabaseFailoverResponse\x12?\n" +
-	"\bfailover\x18\x01 \x01(\v2#.dockwell.v1.DatabaseFailoverStatusR\bfailover\"\xbb\x02\n" +
+	"\bfailover\x18\x01 \x01(\v2#.dockwell.v1.DatabaseFailoverStatusR\bfailover\"\xdf\x02\n" +
 	"\x1dRebuildDatabaseReplicaRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
@@ -5125,9 +5143,11 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x0erearm_failover\x18\x05 \x01(\bR\rrearmFailover\x12D\n" +
 	"\x04mode\x18\x06 \x01(\x0e20.dockwell.resource.v1alpha1.DatabaseFailoverModeR\x04mode\x12!\n" +
 	"\fwait_seconds\x18\a \x01(\rR\vwaitSeconds\x12&\n" +
-	"\x0fmax_lag_seconds\x18\b \x01(\rR\rmaxLagSeconds\"M\n" +
+	"\x0fmax_lag_seconds\x18\b \x01(\rR\rmaxLagSeconds\x12\"\n" +
+	"\rmax_lag_bytes\x18\t \x01(\x03R\vmaxLagBytes\"M\n" +
 	"\x1eRebuildDatabaseReplicaResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xe7\t\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x97\n" +
+	"\n" +
 	"\x16DatabaseFailoverStatus\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12D\n" +
@@ -5166,7 +5186,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\vcan_rebuild\x18\x1b \x01(\bR\n" +
 	"canRebuild\x12*\n" +
 	"\x11rebuild_server_id\x18\x1c \x01(\tR\x0frebuildServerId\x12.\n" +
-	"\x13rebuild_server_name\x18\x1d \x01(\tR\x11rebuildServerName\"\xb8\x03\n" +
+	"\x13rebuild_server_name\x18\x1d \x01(\tR\x11rebuildServerName\x12.\n" +
+	"\x13cache_backlog_bytes\x18\x1e \x01(\x03R\x11cacheBacklogBytes\"\xb8\x03\n" +
 	"\x1bDatabaseFailoverLastOutcome\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1b\n" +
 	"\tchange_id\x18\x02 \x01(\tR\bchangeId\x12$\n" +

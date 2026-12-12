@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { reasonOf } from "../../lib/errors";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
+import { cacheFailover, MiB } from "./failoverLag";
 
 const MIN_WAIT_SECONDS = 45;
 const MAX_WAIT_SECONDS = 600;
@@ -50,7 +51,9 @@ export function DatabaseRebuildSheet({
       ? DatabaseFailoverMode.SYNC
       : DatabaseFailoverMode.ASYNC;
   const defaultWait = failover?.waitSeconds || 45;
-  const defaultLag = failover?.maxLagSeconds || 30;
+  const isCache = cacheFailover(db.engine);
+  const maxCacheMiB = Number(failover?.cacheBacklogBytes || 16n * BigInt(MiB)) / MiB;
+  const defaultLag = isCache ? Number(failover?.maxLagBytes || 4n * BigInt(MiB)) / MiB : failover?.maxLagSeconds || 30;
   const [rearm, setRearm] = useState(true);
   const [modeInput, setModeInput] = useState<DatabaseFailoverMode>(defaultMode);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -93,7 +96,7 @@ export function DatabaseRebuildSheet({
     let parsedLag = defaultLag;
     if (rearm) {
       parsedWait = Number.parseInt(waitInput.trim(), 10);
-      parsedLag = Number.parseInt(lagInput.trim(), 10);
+      parsedLag = Number(lagInput.trim());
       let bad = false;
       if (!Number.isFinite(parsedWait) || parsedWait < MIN_WAIT_SECONDS || parsedWait > MAX_WAIT_SECONDS) {
         setWaitError(t`Enter a wait time between ${String(MIN_WAIT_SECONDS)} and ${String(MAX_WAIT_SECONDS)} seconds.`);
@@ -102,7 +105,13 @@ export function DatabaseRebuildSheet({
         setWaitError(undefined);
       }
       if (!choosingSync) {
-        if (!Number.isFinite(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS) {
+        if (isCache && (!Number.isFinite(parsedLag) || parsedLag < 1 || parsedLag > maxCacheMiB)) {
+          setLagError(t`Enter a max lag between 1 and ${String(maxCacheMiB)} MiB.`);
+          bad = true;
+        } else if (
+          !isCache &&
+          (!Number.isInteger(parsedLag) || parsedLag < MIN_LAG_SECONDS || parsedLag > MAX_LAG_SECONDS)
+        ) {
           setLagError(t`Enter a max lag between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`);
           bad = true;
         } else {
@@ -126,7 +135,8 @@ export function DatabaseRebuildSheet({
           rearmFailover: rearm,
           mode: chosenMode,
           waitSeconds: rearm ? parsedWait : 0,
-          maxLagSeconds: rearm ? (choosingSync ? defaultLag : parsedLag) : 0,
+          maxLagSeconds: rearm && !isCache ? (choosingSync ? defaultLag : parsedLag) : 0,
+          maxLagBytes: rearm && isCache ? BigInt(Math.round(parsedLag * MiB)) : 0n,
         }),
       fixRefusal: fixOutdated(rearm && choosingSync),
       onDone: refresh,
@@ -140,7 +150,9 @@ export function DatabaseRebuildSheet({
     (Number.isFinite(parsedLagForCopy) && parsedLagForCopy >= MIN_LAG_SECONDS ? parsedLagForCopy : defaultLag) + 15;
   const defaultsSummary = choosingSync
     ? t`Wait ${waitInput.trim() || String(defaultWait)} s`
-    : t`Wait ${waitInput.trim() || String(defaultWait)} s · Max lag ${lagInput.trim() || String(defaultLag)} s`;
+    : isCache
+      ? t`Wait ${waitInput.trim() || String(defaultWait)} s · Max lag ${lagInput.trim() || String(defaultLag)} MiB`
+      : t`Wait ${waitInput.trim() || String(defaultWait)} s · Max lag ${lagInput.trim() || String(defaultLag)} s`;
 
   return (
     <Sheet
@@ -196,6 +208,10 @@ export function DatabaseRebuildSheet({
                   No committed writes are lost, but every write waits on the standby and stalls if the standby goes
                   down.
                 </Trans>
+              ) : isCache ? (
+                <Trans>
+                  Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost.
+                </Trans>
               ) : (
                 <Trans>
                   Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
@@ -219,8 +235,12 @@ export function DatabaseRebuildSheet({
                 />
                 {!choosingSync ? (
                   <TextField
-                    label={t`Max replication lag (seconds)`}
-                    hint={t`Hold back automatic failover if last reported lag exceeded this limit (${String(MIN_LAG_SECONDS)} to ${String(MAX_LAG_SECONDS)} seconds).`}
+                    label={isCache ? t`Max replication lag (MiB)` : t`Max replication lag (seconds)`}
+                    hint={
+                      isCache
+                        ? t`Between 1 and ${String(maxCacheMiB)} MiB, based on the replication backlog.`
+                        : t`Between ${String(MIN_LAG_SECONDS)} and ${String(MAX_LAG_SECONDS)} seconds.`
+                    }
                     value={lagInput}
                     inputMode="numeric"
                     error={lagError}

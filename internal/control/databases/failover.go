@@ -100,6 +100,7 @@ type failoverDBState struct {
 	lastPrimaryFlushLagSec   *int64
 	lastPrimaryFlushLagBytes *int64
 	lastPrimaryWALAt         time.Time
+	engineLag                engineLagTelemetry
 	lastPrimarySyncState     string
 	lastPrimaryReplicaState  string
 	lastPrimaryLiveSyncNames string
@@ -417,7 +418,7 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 	}
 	if h.db != nil {
 		active, _, _, err := h.lookupArmedFailover(ctx, report.GetDatabaseId())
-		if err != nil || active == nil || active.GetPromoted() || active.GetServer() != serverID {
+		if err != nil || active == nil || active.GetPromoted() || active.GetServer() != serverID || active.GetFailoverGeneration() != report.GetGeneration() {
 			if h.logger != nil {
 				h.logger.WarnContext(ctx, "ignoring database failover witness report from non-standby server", "server", serverID, "database", report.GetDatabaseId())
 			}
@@ -427,6 +428,11 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 	now := h.failover.nowMono()
 	h.failover.mu.Lock()
 	db := h.failover.dbLocked(report.GetDatabaseId())
+	if db.lastWitness != nil && db.lastWitness.GetGeneration() != report.GetGeneration() {
+		db.hasStreamingSample = false
+		db.lastStreamingAt = time.Time{}
+		db.lastReceivedLSN = ""
+	}
 	db.lastWitness = proto.CloneOf(report)
 	db.lastWitnessAt = now
 	db.lastWitnessServer = serverID
@@ -575,6 +581,9 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		st.lastRemainingMs = renew.GetLeaseRemainingMs()
 		st.lastPeerRecent = renew.GetPeerRenewedRecently()
 		st.lastContainerRunning = renew.GetContainerRunning()
+		if active.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+			st.engineLag.capture(now, active.GetEngine(), proto.CloneOf(renew))
+		}
 		// Capture primary-reported flushed WAL and synchronous replication telemetry.
 		if renew.GetPrimaryFlushLsn() != "" && renew.GetWalSampleAgeMs() >= 0 {
 			sampleAt := now.Add(-time.Duration(renew.GetWalSampleAgeMs()) * time.Millisecond)
@@ -903,9 +912,6 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	if !supported || len(p.servers) != 1 {
 		return nil, replicaProblem("needs_database_primary", "Automatic failover needs a single managed primary database")
 	}
-	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		return nil, replicaProblem("failover_engine_unsupported", "Automatic failover currently supports PostgreSQL. MySQL, MariaDB, Redis and Valkey failover are planned in a later update")
-	}
 
 	rows, err := h.replicas(ctx, p)
 	if err != nil {
@@ -1023,6 +1029,9 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 		return nil, replicaProblem("failover_mode_unsupported", "Choose asynchronous or synchronous failover")
 	}
 	wantSync := mode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
+	if wantSync && engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		return nil, replicaProblem("failover_mode_unsupported", "Synchronous failover is available for PostgreSQL. Choose asynchronous failover")
+	}
 	waitSec := m.GetWaitSeconds()
 	if waitSec == 0 {
 		waitSec = defaultFailoverWaitSeconds
@@ -1058,10 +1067,10 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	if err := h.checkFailoverMesh(ctx, primaryID, standbyID, ctrlID); err != nil {
 		return nil, err
 	}
-	if err := h.checkFailoverAgent(primaryID, primaryName); err != nil {
+	if err := h.checkFailoverAgent(primaryID, primaryName, engine); err != nil {
 		return nil, err
 	}
-	if err := h.checkFailoverAgent(standbyID, standbyName); err != nil {
+	if err := h.checkFailoverAgent(standbyID, standbyName, engine); err != nil {
 		return nil, err
 	}
 	if wantSync {
@@ -1090,8 +1099,22 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	if err == nil && primaryReportedFenced(primaryState) {
 		return nil, replicaProblem("failover_primary_locally_fenced", fmt.Sprintf("%s is stopped and fenced. Promote %s to restore the database before turning on automatic failover", primaryName, standbyName))
 	}
+	if err == nil && cacheReplicaEngine(engine) {
+		if err := cacheFailoverPrerequisites(p, probe, primaryState); err != nil {
+			return nil, err
+		}
+	}
 	if err != nil || !replicaIsStreaming(probe, standbyState, primaryState) {
 		return nil, replicaProblem("failover_not_streaming", "The standby is not streaming from the primary. Restore replication on the private network before turning on automatic failover")
+	}
+
+	var maxLagBytes int64
+	if cacheReplicaEngine(engine) {
+		maxLagBytes, err = cacheFailoverBounds(m.GetMaxLagBytes(), min(probe.GetRetention(), primaryState.GetCurrentRetention()))
+		if err != nil {
+			return nil, err
+		}
+		maxLagSec = 0
 	}
 
 	// M1: verify control plane and agents agree on generation and primary is not locally fenced.
@@ -1166,6 +1189,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 		Mode:          mode,
 		WaitSeconds:   waitSec,
 		MaxLagSeconds: maxLagSec,
+		MaxLagBytes:   maxLagBytes,
 	}
 	nextSvc := proto.CloneOf(p.spec)
 	nextSvc.Revisions = nil
@@ -1184,7 +1208,6 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 		SetsDatabaseFailover: true,
 	}}
 	edits = append(edits, linkUpgradeEdits...)
-	boundLossSec := maxLagSec + failoverReportingIntervalSec
 	var notes []revision.Note
 	if wantSync {
 		notes = append(notes, revision.Note{
@@ -1200,12 +1223,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			notes = append(notes, *ovNote)
 		}
 	} else {
-		notes = append(notes, revision.Note{
-			Reason: "database_failover_async",
-			Ref:    p.ref,
-			Message: fmt.Sprintf("Asynchronous failover can lose up to %d s of recent committed writes (%d s max lag plus ~%d s reporting interval) if %s stops suddenly. Failing over does not re-arm automatically.",
-				boundLossSec, maxLagSec, failoverReportingIntervalSec, primaryName),
-		})
+		notes = append(notes, asyncFailoverNote(p.ref, engine, maxLagSec, primaryName))
 	}
 	notes = append(notes, linkArmNotes...)
 
@@ -1218,6 +1236,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			return nil, h.fail(ctx, err)
 		}
 		nextRep := proto.CloneOf(standbyRow.spec)
+		nextRep.ReplicaAddress = probe.GetReplicaAddress()
 		nextRep.AutomaticFailover = true
 		nextRep.Synchronous = wantSync
 		nextRep.FailoverGeneration = nextGen
@@ -1305,7 +1324,7 @@ func (h *Handler) checkFailoverMesh(ctx context.Context, primaryID, standbyID, c
 	return nil
 }
 
-func (h *Handler) checkFailoverAgent(serverID, serverName string) error {
+func (h *Handler) checkFailoverAgent(serverID, serverName string, engine spec.ReplicaEngine) error {
 	if h.failoverAgentCaps != nil {
 		lease, _, connected := h.failoverAgentCaps(serverID)
 		if !connected {
@@ -1330,6 +1349,9 @@ func (h *Handler) checkFailoverAgent(serverID, serverName string) error {
 		if problem := s.DatabaseFailoverLeaseProblem(); problem != "" {
 			return replicaProblem("failover_kernel_unsupported", fmt.Sprintf("%s cannot enforce failover write leases: %s", cmp.Or(serverName, serverID), problem))
 		}
+		return failoverAgentOutdated(serverID, serverName)
+	}
+	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !s.DatabaseFailoverEngines() {
 		return failoverAgentOutdated(serverID, serverName)
 	}
 	return nil
@@ -1684,6 +1706,11 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 		h.wakeFailoverMesh()
 
 		// Arm standby first, then primary.
+		for _, server := range []string{next.GetServer(), next.GetPrimaryServer()} {
+			if err := h.checkFailoverAgent(server, h.replicaServerName(ctx, server), next.GetEngine()); err != nil {
+				return "", err
+			}
+		}
 		if err := h.failoverLeaseCall(ctx, next.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE, next, "standby", next.GetFailoverGeneration(), next.GetFailoverLeaseKey(), primaryIP); err != nil {
 			return "", fmt.Errorf("arm standby failover lease: %w", err)
 		}
@@ -2060,18 +2087,24 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		out.StandbyServerId = activeStandbys[0].spec.GetServer()
 		out.StandbyServerName = h.replicaServerName(ctx, out.StandbyServerId)
 		out.Generation = activeStandbys[0].spec.GetFailoverGeneration()
+		if cacheReplicaEngine(engine) {
+			out.CacheBacklogBytes = min(activeStandbys[0].spec.GetRetention(), database.ReplicaBacklogBytes)
+		}
+	}
+	if cacheReplicaEngine(engine) {
+		if out.CacheBacklogBytes == 0 && retiredRow != nil {
+			out.CacheBacklogBytes = min(retiredRow.spec.GetRetention(), database.ReplicaBacklogBytes)
+		}
+		out.MaxLagSeconds = 0
+		out.MaxLagBytes = cmp.Or(policy.GetMaxLagBytes(), int64(defaultFailoverCacheLag))
+		if out.CacheBacklogBytes > 0 {
+			out.MaxLagBytes = min(out.MaxLagBytes, out.CacheBacklogBytes)
+		}
 	}
 
 	// Hide on single-server installs (ADR 0137).
 	if activeServers <= 1 && !policy.GetEnabled() {
 		out.ReasonCode = "single_server"
-		return out
-	}
-
-	// Engine check.
-	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-		out.ReasonCode = "failover_engine_unsupported"
-		out.Reason = "Automatic failover currently supports PostgreSQL."
 		return out
 	}
 
@@ -2201,7 +2234,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 			return out
 		}
 		for _, pair := range [][2]string{{out.PrimaryServerId, out.PrimaryServerName}, {out.StandbyServerId, out.StandbyServerName}} {
-			err := h.checkFailoverAgent(pair[0], pair[1])
+			err := h.checkFailoverAgent(pair[0], pair[1], engine)
 			if err == nil {
 				continue
 			}
@@ -2386,7 +2419,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	// Check degraded / paused conditions (including S7 sync capability downgrade).
 	isSyncStatus := out.Mode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC || standbyRow.spec.GetSynchronous()
 	for _, pair := range [][2]string{{out.PrimaryServerId, out.PrimaryServerName}, {out.StandbyServerId, out.StandbyServerName}} {
-		err := h.checkFailoverAgent(pair[0], pair[1])
+		err := h.checkFailoverAgent(pair[0], pair[1], engine)
 		if err == nil && isSyncStatus {
 			err = h.checkFailoverSyncAgent(pair[0], pair[1])
 		}
