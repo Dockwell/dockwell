@@ -56,6 +56,7 @@ func (h *Handler) ReplicasWith(engine *revision.Engine, mesh func(context.Contex
 	engine.ManagePostgresReplicas(h.applyReplica, h.checkPromotion)
 	engine.PostgresFenceWith(h.fenceRecorded)
 	engine.PostgresSyncStallWith(h.checkPostgresSyncStall)
+	engine.CacheReplicaACLWith(h.cacheReplicaUsersChanged)
 	if h.agents != nil {
 		h.agents.OnConnect(func(string) { h.wakeReplicaJobs() })
 	}
@@ -487,10 +488,11 @@ func (h *Handler) ListDatabaseReplicas(ctx context.Context, req *connect.Request
 		case out.CacheAppendonly != nil && !out.GetCacheAppendonly():
 			out.Failover.CanEnable = false
 			out.Failover.ReasonCode = "replica_cache_persistence"
+			out.Failover.Reason = "Automatic failover needs append-only persistence. Turn on persistence before arming"
 		case p.spec.GetApp().GetPostgresPrimaryAddress() == "":
 			out.Failover.CanEnable = false
 			out.Failover.ReasonCode = "failover_cache_address"
-			out.Failover.Reason = "The cache needs a pinned private address. Add the replica again to pin the address"
+			out.Failover.Reason = "Automatic failover needs a pinned private address. Remove and add the replica again to pin it"
 		case out.Failover.GetCacheBacklogBytes() < minFailoverCacheLag:
 			out.Failover.CanEnable = false
 			out.Failover.ReasonCode = "failover_cache_backlog"
@@ -771,20 +773,24 @@ func (h *Handler) removeCacheReplicaUsers(ctx context.Context, scope string, rep
 }
 
 func (h *Handler) replicaCall(ctx context.Context, server, scope string, op agentv1.PostgresReplicaCall_Operation, p *spec.PostgresReplica, address string) (*agentv1.PostgresReplicaResult, error) {
+	return h.replicaCallWithACL(ctx, server, scope, op, p, address, nil)
+}
+
+func (h *Handler) replicaCallWithACL(ctx context.Context, server, scope string, op agentv1.PostgresReplicaCall_Operation, p *spec.PostgresReplica, address string, acl *agentv1.ReplicaCacheACL) (*agentv1.PostgresReplicaResult, error) {
 	ask := proto.CloneOf(p)
 	if op != agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
 		ask.Accounts = nil
 	}
 	needsObserver := op == agentv1.PostgresReplicaCall_OPERATION_FENCE && database.ReplicaSQL(p.GetEngine()) && !p.GetPrimaryAway()
 	authorizes := op == agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE || op == agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE_REVIEWED
-	if !needsObserver && !authorizes && op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
+	if !needsObserver && !authorizes && op != agentv1.PostgresReplicaCall_OPERATION_SEED {
 		ask.Password = ""
 	}
-	if op != agentv1.PostgresReplicaCall_OPERATION_SEED && op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
+	if op != agentv1.PostgresReplicaCall_OPERATION_SEED && (op != agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL || acl != nil) {
 		ask.SourcePassword = ""
 	}
 	ask.FailoverLeaseKey = nil
-	call := &agentv1.PostgresReplicaCall{Scope: scope, Operation: op, Replica: ask, ReplicaAddress: address}
+	call := &agentv1.PostgresReplicaCall{Scope: scope, Operation: op, Replica: ask, ReplicaAddress: address, CacheAcl: acl}
 	if op == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
 		call.ReportPrimaryFenced = true
 	}

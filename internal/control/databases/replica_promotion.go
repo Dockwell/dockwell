@@ -549,7 +549,17 @@ func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *
 			h.wakeReplicaJobs()
 		}
 	}
-	if _, err := h.replicaCall(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PROMOTE, p, ""); err != nil {
+	var acl *agentv1.ReplicaCacheACL
+	if cacheReplicaEngine(p.GetEngine()) && p.GetPrimaryAway() && was.GetAutomaticFailover() {
+		h.cacheACLMu.Lock()
+		var err error
+		acl, err = h.cacheReplicaACL(ctx, scope, p)
+		h.cacheACLMu.Unlock()
+		if err != nil {
+			return "", fmt.Errorf("read managed user access before promotion: %w", err)
+		}
+	}
+	if _, err := h.replicaCallWithACL(ctx, p.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_PROMOTE, p, "", acl); err != nil {
 		return "", err
 	}
 	if was.GetAutomaticFailover() {

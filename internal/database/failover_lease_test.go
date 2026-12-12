@@ -13,7 +13,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -501,6 +503,81 @@ func TestFailoverLeaseExpirySelfFenceAndRecovery(t *testing.T) {
 	}
 	if err := client.StartContainer(ctx, cid); err != nil {
 		t.Fatalf("StartContainer failed after lease recovery: %v", err)
+	}
+}
+
+func TestExpiredCacheRetriesWriteLockAndStopBeforeRecovery(t *testing.T) {
+	ctx := t.Context()
+	_, client, rt, cid, _ := makeTestPrimaryFixture(t, "no")
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "docker"})
+	proxy.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", client.Socket())
+	}}
+	t.Cleanup(proxy.Transport.(*http.Transport).CloseIdleConnections)
+	var refuse atomic.Bool
+	refuse.Store(true)
+	var stops, locks atomic.Int32
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/stop") {
+			stops.Add(1)
+		}
+		if refuse.Load() && (strings.HasSuffix(r.URL.Path, "/stop") || strings.HasSuffix(r.URL.Path, "/kill")) {
+			http.Error(w, "fixture Docker stop unavailable", http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	rt.Client = docker.New(sock)
+	t.Cleanup(rt.Client.Close)
+	rt.exec = func(_ context.Context, _ string, _ []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+		line, err := io.ReadAll(streams.Stdin)
+		if strings.Contains(string(line), "CLIENT PAUSE 30000 WRITE") {
+			locks.Add(1)
+		}
+		return 0, err
+	}
+	mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Clock = func() time.Duration { return time.Minute }
+	kernel := newFakeLeaseKernel()
+	mgr.Kernel, rt.Leases = kernel, mgr
+	const databaseID, address = "svc_cache", "10.112.1.10"
+	record := &FailoverLeaseRecord{
+		DatabaseID: databaseID, ContainerID: cid, ContainerAddress: address, ContainerPort: 6379,
+		Engine: spec.ReplicaEngine_REPLICA_ENGINE_REDIS, Generation: 1, Armed: true, Role: "primary",
+	}
+	mgr.records[databaseID] = record
+	runtime := mgr.runtimeLocked(databaseID)
+	runtime.leaseDeadline = time.Minute
+	mgr.executeSelfFence(ctx, record)
+	mgr.superviseOnce(ctx)
+	if stops.Load() != 2 || locks.Load() != 2 || kernel.isActive(address, 6379) {
+		t.Fatalf("expired lease did not retry fencing: %d write locks, %d stops", locks.Load(), stops.Load())
+	}
+	// Simulate a new grant while the old process is still paused. The kernel
+	// and start gate stay closed until Docker can stop that process.
+	runtime.leaseDeadline = time.Minute + 30*time.Second
+	mgr.superviseOnce(ctx)
+	state, _ := mgr.RecordSnapshot(databaseID)
+	if !state.LeaseExpired || kernel.isActive(address, 6379) {
+		t.Fatal("recovery reopened access before the old process could stop")
+	}
+	refuse.Store(false)
+	mgr.superviseOnce(ctx)
+	c, err := rt.Client.InspectContainer(ctx, cid)
+	state, _ = mgr.RecordSnapshot(databaseID)
+	if err != nil || !c.State.Running || state.LeaseExpired || !kernel.isActive(address, 6379) || stops.Load() != 4 {
+		t.Fatalf("renewed lease could not stop and restart the process: %+v, %v", state, err)
 	}
 }
 

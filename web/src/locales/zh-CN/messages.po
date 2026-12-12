@@ -19378,9 +19378,6 @@ msgstr "自动故障转移已暂停。"
 msgid "Automatic failover is unavailable."
 msgstr "自动故障转移不可用。"
 
-msgid "Automatic failover needs a pinned private address."
-msgstr "自动故障转移需要固定的私有地址。"
-
 msgid "Automatic failover needs append-only persistence."
 msgstr "自动故障转移需要仅追加持久化。"
 
@@ -19519,6 +19516,9 @@ msgstr "正在提升 {standbyName} 并更新关联应用。"
 
 msgid "Remove an extra standby above so one streaming standby remains."
 msgstr "请先移除上方多余的备库，仅保留一个流复制备库。"
+
+msgid "Remove and add the replica again to pin its private address."
+msgstr "请移除后重新添加副本，固定其私有地址。"
 
 msgid "Replication mode"
 msgstr "复制模式"

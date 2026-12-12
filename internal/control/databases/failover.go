@@ -420,7 +420,7 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 		active, _, _, err := h.lookupArmedFailover(ctx, report.GetDatabaseId())
 		if err != nil || active == nil || active.GetPromoted() || active.GetServer() != serverID || active.GetFailoverGeneration() != report.GetGeneration() {
 			if h.logger != nil {
-				h.logger.WarnContext(ctx, "ignoring database failover witness report from non-standby server", "server", serverID, "database", report.GetDatabaseId())
+				h.logger.WarnContext(ctx, "ignoring database failover witness outside the active standby generation", "server", serverID, "database", report.GetDatabaseId())
 			}
 			return
 		}
@@ -440,7 +440,7 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 		db.lastReceivedLSN = report.GetReceivedLsn()
 	}
 	if report.GetInRecovery() && report.GetReplicationState() == "streaming" {
-		db.lastStreamingAt = now
+		db.lastStreamingAt = cmp.Or(witnessStatusAt(report, now), now)
 		db.lastStreamingLagSec = report.GetLagSeconds()
 		db.lastStreamingLagBytes = report.GetLagBytes()
 		db.hasStreamingSample = true
@@ -1104,7 +1104,10 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			return nil, err
 		}
 	}
-	if err != nil || !replicaIsStreaming(probe, standbyState, primaryState) {
+	if err != nil {
+		return nil, replicaProblem("replica_primary_unready", err.Error())
+	}
+	if !replicaIsStreaming(probe, standbyState, primaryState) {
 		return nil, replicaProblem("failover_not_streaming", "The standby is not streaming from the primary. Restore replication on the private network before turning on automatic failover")
 	}
 
@@ -1325,33 +1328,25 @@ func (h *Handler) checkFailoverMesh(ctx context.Context, primaryID, standbyID, c
 }
 
 func (h *Handler) checkFailoverAgent(serverID, serverName string, engine spec.ReplicaEngine) error {
-	if h.failoverAgentCaps != nil {
-		lease, _, connected := h.failoverAgentCaps(serverID)
-		if !connected {
-			return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
+	var lease, engines, connected bool
+	var problem string
+	switch {
+	case h.failoverAgentCaps != nil:
+		lease, _, engines, connected = h.failoverAgentCaps(serverID)
+	case h.replicaConnected != nil:
+		lease, engines, connected = true, true, h.replicaConnected(serverID)
+	default:
+		if s, ok := h.agents.Session(serverID); ok {
+			connected, lease, engines, problem = true, s.DatabaseFailoverLease(), s.DatabaseFailoverEngines(), s.DatabaseFailoverLeaseProblem()
 		}
-		if !lease {
-			return failoverAgentOutdated(serverID, serverName)
-		}
-		return nil
 	}
-	if h.replicaConnected != nil {
-		if !h.replicaConnected(serverID) {
-			return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
-		}
-		return nil
-	}
-	s, ok := h.agents.Session(serverID)
-	if !ok {
+	if !connected {
 		return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
 	}
-	if !s.DatabaseFailoverLease() {
-		if problem := s.DatabaseFailoverLeaseProblem(); problem != "" {
-			return replicaProblem("failover_kernel_unsupported", fmt.Sprintf("%s cannot enforce failover write leases: %s", cmp.Or(serverName, serverID), problem))
-		}
-		return failoverAgentOutdated(serverID, serverName)
+	if !lease && problem != "" {
+		return replicaProblem("failover_kernel_unsupported", fmt.Sprintf("%s cannot enforce failover write leases: %s", cmp.Or(serverName, serverID), problem))
 	}
-	if engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !s.DatabaseFailoverEngines() {
+	if !lease || engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !engines {
 		return failoverAgentOutdated(serverID, serverName)
 	}
 	return nil
@@ -1359,7 +1354,7 @@ func (h *Handler) checkFailoverAgent(serverID, serverName string, engine spec.Re
 
 func (h *Handler) checkFailoverSyncAgent(serverID, serverName string) error {
 	if h.failoverAgentCaps != nil {
-		_, syncCap, connected := h.failoverAgentCaps(serverID)
+		_, syncCap, _, connected := h.failoverAgentCaps(serverID)
 		if !connected {
 			return replicaProblem("failover_agent_offline", cmp.Or(serverName, serverID)+" is offline. Reconnect its agent before changing automatic failover")
 		}
@@ -1386,7 +1381,7 @@ func (h *Handler) checkFailoverSyncAgent(serverID, serverName string) error {
 
 func (h *Handler) primaryHasSyncCapability(serverID string) bool {
 	if h.failoverAgentCaps != nil {
-		_, syncCap, connected := h.failoverAgentCaps(serverID)
+		_, syncCap, _, connected := h.failoverAgentCaps(serverID)
 		return connected && syncCap
 	}
 	if h.replicaConnected != nil {
@@ -1705,12 +1700,21 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 		// Wake mesh first so UDP 51827 firewall rules begin rolling out immediately.
 		h.wakeFailoverMesh()
 
-		// Arm standby first, then primary.
 		for _, server := range []string{next.GetServer(), next.GetPrimaryServer()} {
 			if err := h.checkFailoverAgent(server, h.replicaServerName(ctx, server), next.GetEngine()); err != nil {
 				return "", err
 			}
 		}
+		if cacheReplicaEngine(next.GetEngine()) {
+			h.cacheACLMu.Lock()
+			err := h.syncCacheReplicaACL(ctx, scope, next)
+			h.cacheACLMu.Unlock()
+			if err != nil {
+				return "", fmt.Errorf("reconcile standby user access before arming: %w", err)
+			}
+		}
+
+		// Arm standby first, then primary.
 		if err := h.failoverLeaseCall(ctx, next.GetServer(), scope, agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE, next, "standby", next.GetFailoverGeneration(), next.GetFailoverLeaseKey(), primaryIP); err != nil {
 			return "", fmt.Errorf("arm standby failover lease: %w", err)
 		}

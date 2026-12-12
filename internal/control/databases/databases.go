@@ -83,8 +83,9 @@ type Handler struct {
 	portMesh          *PortPathMesh
 	replicaRPC        func(context.Context, string, *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error)
 	replicaConnected  func(string) bool
-	failoverAgentCaps func(string) (lease, sync, connected bool)
+	failoverAgentCaps func(string) (lease, sync, engines, connected bool)
 	replicaJobWake    chan struct{}
+	cacheACLMu        sync.Mutex
 	failover          *failoverRuntime
 	changes           Changes
 	agents            *agentapi.Agents

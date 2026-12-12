@@ -1768,11 +1768,11 @@ func TestConfigureDatabaseFailoverSyncModeRTTAndLiveToggle(t *testing.T) {
 		}
 
 		// S10: sync agent gate refusal says "before synchronous failover can be turned on".
-		f.failoverAgentCaps = func(serverID string) (bool, bool, bool) {
+		f.failoverAgentCaps = func(serverID string) (bool, bool, bool, bool) {
 			if !f.up[serverID] {
-				return false, false, false
+				return false, false, false, false
 			}
-			return true, serverID != "srv_primary", true
+			return true, serverID != "srv_primary", true, true
 		}
 		_, err = f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
 			Id: "svc_database", Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC,

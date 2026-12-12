@@ -4,6 +4,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
@@ -65,6 +67,7 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 			}
 			var commands []string
 			aof := false
+			drainTimedOut := false
 			r := &ReplicaRuntime{
 				Client: client, FenceDir: t.TempDir(),
 				Address: func(context.Context, string, *docker.Container) (string, error) { return address, nil },
@@ -87,7 +90,11 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 							_, _ = io.WriteString(streams.Stdout, "Retrieved_Gtid_Set: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:1-42\n")
 						}
 					case strings.HasPrefix(input, "SELECT "):
-						_, _ = io.WriteString(streams.Stdout, "0\n")
+						reply := "0\n"
+						if drainTimedOut {
+							reply = "1\n"
+						}
+						_, _ = io.WriteString(streams.Stdout, reply)
 					case strings.HasPrefix(input, "SHOW "):
 						_, _ = io.WriteString(streams.Stdout, "channel\n")
 					}
@@ -143,6 +150,17 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 			p.PrimaryAway, p.FailoverGeneration = true, 2
 			call.Operation = agentv1.PostgresReplicaCall_OPERATION_PROMOTE
 			commands = nil
+			if ReplicaSQL(tc.engine) {
+				drainTimedOut = true
+				if _, err := r.Call(ctx, call); !errors.Is(err, resource.ErrReplicaRelayDrainPending) {
+					t.Fatalf("relay drain timeout did not leave promotion pending: %v", err)
+				}
+				if got := strings.Join(commands, "\n"); strings.Contains(got, "RESET ") || strings.Contains(got, "read_only=OFF") {
+					t.Fatalf("timed-out promotion reset the channel or enabled writes: %s", got)
+				}
+				drainTimedOut = false
+				commands = nil
+			}
 			if _, err := r.Call(ctx, call); err != nil {
 				t.Fatal(err)
 			}
@@ -165,5 +183,24 @@ func TestEngineLeaseArmFenceAndPromote(t *testing.T) {
 				t.Fatalf("retry after removing the temporary standby: %v", err)
 			}
 		})
+	}
+}
+
+func TestCacheFullSyncCannotWitnessRecovery(t *testing.T) {
+	const report = "role:slave\nmaster_host:10.112.5.5\nmaster_link_status:up\nslave_repl_offset:1000\nmaster_replid:cache-stream\nmaster_sync_in_progress:"
+	for _, syncInProgress := range []string{"0", "1", ""} {
+		r := &ReplicaRuntime{exec: func(_ context.Context, _ string, _ []string, _ docker.ExecOptions, streams docker.Streams) (int, error) {
+			_, err := io.WriteString(streams.Stdout, report+syncInProgress+"\n")
+			return 0, err
+		}}
+		res := &agentv1.PostgresReplicaResult{}
+		p := &spec.PostgresReplica{PrimaryAddress: "10.112.5.5", Port: 6379}
+		if err := r.keyValueReplicaStatus(t.Context(), &docker.Container{}, p, res); err != nil {
+			t.Fatal(err)
+		}
+		wantRecovery := syncInProgress == "0"
+		if res.GetInRecovery() != wantRecovery || (res.GetCacheReplId() != "") != wantRecovery || (res.GetReceivedLsn() != "") != wantRecovery {
+			t.Fatalf("full sync %q: unexpected witness %v", syncInProgress, res)
+		}
 	}
 }

@@ -69,11 +69,17 @@ type failoverGTIDSample struct {
 	gtid string
 }
 
+type failoverCacheSample struct {
+	at      time.Time
+	reading *agentv1.DatabaseLeaseRenew
+}
+
 type engineLagTelemetry struct {
 	generation uint64
 	at         time.Time
 	gtids      []failoverGTIDSample
 	cache      *agentv1.DatabaseLeaseRenew
+	caches     []failoverCacheSample
 }
 
 func (e *engineLagTelemetry) capture(now time.Time, engine spec.ReplicaEngine, renew *agentv1.DatabaseLeaseRenew) {
@@ -94,15 +100,18 @@ func (e *engineLagTelemetry) capture(now time.Time, engine spec.ReplicaEngine, r
 			return
 		}
 		e.cache = renew
+		e.caches = append(e.caches, failoverCacheSample{at: at, reading: renew})
+		cutoff := at.Add(-2 * failoverWitnessFreshWindow)
+		first := 0
+		for first < len(e.caches) && e.caches[first].at.Before(cutoff) {
+			first++
+		}
+		e.caches = slices.Delete(e.caches, 0, first)
 	case database.ReplicaSQL(engine):
 		if renew.PrimaryGtids == nil {
 			return
 		}
-		if n := len(e.gtids); n != 0 && e.gtids[n-1].gtid == renew.GetPrimaryGtids() {
-			e.gtids[n-1].at = at
-		} else {
-			e.gtids = append(e.gtids, failoverGTIDSample{at: at, gtid: renew.GetPrimaryGtids()})
-		}
+		e.gtids = append(e.gtids, failoverGTIDSample{at: at, gtid: renew.GetPrimaryGtids()})
 		cutoff := at.Add(-time.Duration(maxFailoverMaxLagSeconds+failoverReportingIntervalSec) * time.Second)
 		first := 0
 		for first < len(e.gtids) && e.gtids[first].at.Before(cutoff) {
@@ -113,6 +122,40 @@ func (e *engineLagTelemetry) capture(now time.Time, engine spec.ReplicaEngine, r
 		return
 	}
 	e.at = at
+}
+
+func (e engineLagTelemetry) snapshot() engineLagTelemetry {
+	e.gtids = slices.Clone(e.gtids)
+	e.caches = slices.Clone(e.caches)
+	return e
+}
+
+// through pairs replication evidence with the latest source reading that
+// already existed when the standby took its reading.
+func (e engineLagTelemetry) through(standbyAt time.Time) engineLagTelemetry {
+	for len(e.gtids) > 0 && e.gtids[len(e.gtids)-1].at.After(standbyAt) {
+		e.gtids = e.gtids[:len(e.gtids)-1]
+	}
+	for len(e.caches) > 0 && e.caches[len(e.caches)-1].at.After(standbyAt) {
+		e.caches = e.caches[:len(e.caches)-1]
+	}
+	e.at, e.cache = time.Time{}, nil
+	if len(e.gtids) > 0 {
+		e.at = e.gtids[len(e.gtids)-1].at
+	}
+	if len(e.caches) > 0 {
+		last := e.caches[len(e.caches)-1]
+		e.at, e.cache = last.at, last.reading
+	}
+	return e
+}
+
+func witnessStatusAt(report *agentv1.DatabaseWitnessReport, arrived time.Time) time.Time {
+	if report == nil || report.StatusAgeMs == nil || report.GetStatusAgeMs() < 0 ||
+		report.GetStatusAgeMs() > failoverWitnessFreshWindow.Milliseconds() {
+		return time.Time{}
+	}
+	return arrived.Add(-time.Duration(report.GetStatusAgeMs()) * time.Millisecond)
 }
 
 func evaluateAsyncFailoverLag(t *armedFailoverTarget, in committedLagInput, telemetry engineLagTelemetry, gtids *string, replicaOffset, replicaID string) (lagSec, lagBytes int64, code, reason string, ok bool) {

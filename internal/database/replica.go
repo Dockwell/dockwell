@@ -89,9 +89,12 @@ func (r *ReplicaRuntime) Call(ctx context.Context, call *agentv1.PostgresReplica
 	case agentv1.PostgresReplicaCall_OPERATION_SEED:
 		return &agentv1.PostgresReplicaResult{}, r.seed(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL:
+		if call.GetCacheAcl() != nil {
+			return &agentv1.PostgresReplicaResult{}, r.reconcileStandbyCacheACL(ctx, scope, p, call.GetCacheAcl())
+		}
 		return &agentv1.PostgresReplicaResult{}, r.refreshReplicaACL(ctx, scope, p)
 	case agentv1.PostgresReplicaCall_OPERATION_PROMOTE:
-		return &agentv1.PostgresReplicaResult{}, r.promote(ctx, scope, p)
+		return &agentv1.PostgresReplicaResult{}, r.promoteWithCacheACL(ctx, scope, p, call.GetCacheAcl())
 	case agentv1.PostgresReplicaCall_OPERATION_STOP:
 		c, err := r.standby(ctx, scope, p)
 		if docker.IsNotFound(err) {

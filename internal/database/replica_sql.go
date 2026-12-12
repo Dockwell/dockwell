@@ -541,9 +541,14 @@ exec "$client" -h "$host" -P "$port" -u "$user" -N -B --connect-timeout=5 "$@"`,
 
 // Stop the receiver before reading its last position. Leave the applier
 // running until it reaches that position. A retry after RESET sees no channel.
-func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
+func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) (err error) {
 	drain, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	defer func() {
+		if err != nil && errors.Is(drain.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			err = resource.ErrReplicaRelayDrainPending
+		}
+		cancel()
+	}()
 	row, err := r.sqlReplicationRow(drain, c, p)
 	if err != nil || len(row) == 0 {
 		return err
@@ -571,8 +576,11 @@ func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container,
 		query = "SELECT IF(COALESCE(MASTER_GTID_WAIT('" + gtids + "', 29), -1) < 0, 1, 0)"
 	}
 	applied, err := r.sqlReplicaQuery(drain, c.ID, query)
+	if err == nil && applied == "1" {
+		return resource.ErrReplicaRelayDrainPending
+	}
 	if err != nil || applied != "0" {
-		return errors.Join(errors.New("the standby did not apply its received GTIDs within 30 s. Check the replica and retry promotion"), err)
+		return errors.Join(errors.New("the standby could not confirm applying its received GTIDs. Check the replica"), err)
 	}
 	return nil
 }

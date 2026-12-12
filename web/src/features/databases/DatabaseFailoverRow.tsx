@@ -226,7 +226,7 @@ export function DatabaseFailoverRow({
         case "failover_cache_ack_stale":
           return t`${standbyName} has outstanding writes and no confirmed acknowledgment within 10 s.`;
         case "failover_lag_unknown":
-          return t`Dockwell could not confirm replication lag to ${standbyName}.`;
+          return supportsSync ? failover.reason : t`Dockwell could not confirm replication lag to ${standbyName}.`;
         case "failover_lag_exceeded":
           if (isCache) return t`${standbyName} is more than ${String(maxLagMiB)} MiB behind.`;
           if (!supportsSync)
@@ -268,7 +268,7 @@ export function DatabaseFailoverRow({
       case "replica_cache_persistence":
         return t`Automatic failover needs append-only persistence.`;
       case "failover_cache_address":
-        return t`Automatic failover needs a pinned private address.`;
+        return t`Remove and add the replica again to pin its private address.`;
       case "failover_cache_backlog":
         return t`Automatic failover needs at least 1 MiB of replication backlog.`;
       case "failover_primary_removed":
@@ -448,7 +448,7 @@ export function DatabaseFailoverRow({
           </RouterButtonLink>
         );
       }
-      if (failover.reasonCode === "failover_needs_standby" || failover.reasonCode === "failover_cache_address") {
+      if (failover.reasonCode === "failover_needs_standby") {
         if (onAddReplica) {
           return (
             <Button size="sm" variant="secondary" onClick={onAddReplica}>

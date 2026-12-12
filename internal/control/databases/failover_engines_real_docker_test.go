@@ -20,6 +20,7 @@ import (
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -27,7 +28,7 @@ import (
 const (
 	failoverMySQLImage   = "mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364"
 	failoverMariaDBImage = "mariadb:12.3.3@sha256:d46e102fa8b9b72bfcdeb56f9dd538742092119dc8b11f31fe662605cd234cd9"
-	failoverRedisImage   = "redis:8.10.2@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901"
+	failoverRedisImage   = "redis:6.2.0-alpine@sha256:5c0374e9d2af14c0fb5cf0406d6fe74220998f7ec0250de33344d8e2a3b46305"
 	failoverValkeyImage  = "valkey/valkey:8.1.8-alpine@sha256:94365b275456ae14621001c03556c732b1d93a0cdeacc317d1bdd52eba680885"
 )
 
@@ -96,7 +97,7 @@ func testEngineAutomaticFailover(t *testing.T, engine spec.ReplicaEngine, image 
 		if engine == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY {
 			bin = "valkey-server"
 		}
-		command = []string{bin, "--requirepass", password, "--appendonly", "yes", "--enable-debug-command", "local"}
+		command = []string{bin, "--requirepass", password, "--appendonly", "yes"}
 		envVars = []string{"REDISCLI_AUTH=" + password}
 		mount, waitQuery, readQuery = "/data", "PING", "GET dockwell-test"
 		createData, writeData, wantAfter = "SET dockwell-test 10", "INCRBY dockwell-test 20", "30"
@@ -166,6 +167,22 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), createData); err != nil {
 		t.Fatal(err)
 	}
+	revokeUser := engine == spec.ReplicaEngine_REPLICA_ENGINE_REDIS && !tooFarBehind
+	const user, userPassword = "revoked_app", "fixture-replica-password"
+	auth := func(c *docker.Client, cid string) string {
+		t.Helper()
+		var out bytes.Buffer
+		code, err := c.Exec(ctx, cid, []string{"sh", "-ceu", `unset REDISCLI_AUTH; printf 'AUTH %s %s\n' "$1" "$2" | redis-cli --raw`, "auth", user, userPassword}, docker.Streams{Stdout: &out})
+		if err != nil || code != 0 {
+			t.Fatalf("check cache authentication: exit %d, %v", code, err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	if revokeUser {
+		if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), "ACL SETUSER "+user+" on >"+userPassword+" ~* +@all"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	containerAddress := func(_ context.Context, _ string, c *docker.Container) (string, error) {
 		if ep := c.NetworkSettings.Networks[bridge]; ep != nil && ep.IPAddress != "" {
 			return ep.IPAddress, nil
@@ -177,6 +194,7 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 		rt := &database.ReplicaRuntime{
 			Client: c, Address: containerAddress, FenceDir: t.TempDir(),
 			Bridge: func(context.Context, string) (string, error) { return bridge, nil },
+			Users:  &database.UserDriver{Client: c, Dir: t.TempDir()},
 		}
 		mgr, err := database.NewFailoverLeaseManager(t.TempDir(), rt)
 		if err != nil {
@@ -243,14 +261,50 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	f.save(t, "volume", env, p.GetPrimaryVolume(), "vol_primary", &spec.Volume{}, "srv_primary")
 	f.save(t, "service", env, "db", p.GetDatabaseId(), svc, "srv_primary")
 	f.save(t, string(pgreplica.Kind), env, "dbr_1", "dbr_1", p, "srv_standby")
+	if revokeUser {
+		saveReplicaCacheUser(t, f, env, p, user, userPassword)
+	}
+	drainRelay := engine == spec.ReplicaEngine_REPLICA_ENGINE_MYSQL && !tooFarBehind
 	f.ask = func(server string, ask *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 		if server == "srv_primary" {
 			return primary.Call(ctx, ask)
+		}
+		if drainRelay && ask.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
+			// Leave the relay logs unapplied as promotion starts. It has to wait
+			// for the SQL thread before dropping the channel and its relay logs.
+			started := make(chan error, 1)
+			go func() {
+				time.Sleep(2 * time.Second)
+				_, err := query(ctx, standbyClient, prep.GetContainer(), "START REPLICA SQL_THREAD")
+				started <- err
+			}()
+			result, err := standby.Call(ctx, ask)
+			return result, errors.Join(err, <-started)
 		}
 		return standby.Call(ctx, ask)
 	}
 	if _, err := f.applyFailoverLease(ctx, env, nil, p); err != nil {
 		t.Fatal(err)
+	}
+	if revokeUser {
+		if got := auth(standbyClient, prep.GetContainer()); got != "OK" {
+			t.Fatalf("seeded user could not sign in on the armed standby: %s", got)
+		}
+		if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), "ACL DELUSER "+user); err != nil {
+			t.Fatal(err)
+		}
+		revokeReplicaCacheUser(t, f, env, user)
+		if err := f.cacheReplicaUsersChanged(ctx, env, p.GetService()); err != nil {
+			t.Fatal(err)
+		}
+		if got := auth(standbyClient, prep.GetContainer()); !strings.HasPrefix(got, "WRONGPASS") {
+			t.Fatalf("standby accepted revoked credentials: %s", got)
+		}
+		// Restore a stale ACL locally to verify promotion rechecks the store
+		// even when the refreshed copy was later replaced by an old backup.
+		if _, err := query(ctx, standbyClient, prep.GetContainer(), "ACL SETUSER "+user+" on >"+userPassword+" ~* +@all"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for id, mgr := range map[string]*database.FailoverLeaseManager{"srv_primary": pm, "srv_standby": rm} {
 		detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
@@ -317,6 +371,31 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 			points := f.failover.dbs[p.GetDatabaseId()].engineLag.gtids
 			return len(points) > 1 && points[len(points)-1].at.Sub(points[0].at) > 5*time.Second
 		})
+	}
+	if drainRelay {
+		if _, err := query(ctx, standbyClient, prep.GetContainer(), "STOP REPLICA SQL_THREAD"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := query(ctx, primaryClient, p.GetPrimaryContainer(), writeData); err != nil {
+			t.Fatal(err)
+		}
+		head, err := query(ctx, primaryClient, p.GetPrimaryContainer(), "SELECT @@global.gtid_executed")
+		if err != nil {
+			t.Fatal(err)
+		}
+		committed, valid := parseFailoverGTIDs(head, false)
+		if !valid {
+			t.Fatal("primary did not report its committed GTIDs")
+		}
+		wait("the standby to receive the write without applying it", 10*time.Second, func() bool {
+			st, err := call(standby, agentv1.PostgresReplicaCall_OPERATION_STATUS)
+			received, valid := parseFailoverGTIDs(st.GetReceivedGtids(), false)
+			return err == nil && st.ReceivedGtids != nil && valid && received.covers(committed, false)
+		})
+		if got, err := query(ctx, standbyClient, prep.GetContainer(), readQuery); err != nil || got != "10" {
+			t.Fatalf("SQL applier did not leave a backlog: %q, %v", got, err)
+		}
+		readQuery, wantBefore, wantAfter = "SELECT SUM(n) FROM failover_db.rows_written", "30", "50"
 	}
 
 	stopPrimaryAgent()
@@ -385,5 +464,34 @@ printf '%s\n' "$1" | "$tool" -e --raw`
 	})
 	if got, err := query(ctx, standbyClient, cid, writeData); err != nil || got != wantAfter {
 		t.Fatalf("write on new primary returned %q and %v, want %q", got, err, wantAfter)
+	}
+	if revokeUser {
+		if got := auth(standbyClient, cid); !strings.HasPrefix(got, "WRONGPASS") {
+			t.Fatalf("promoted cache accepted revoked credentials: %s", got)
+		}
+	}
+}
+
+func saveReplicaCacheUser(t *testing.T, f *replicaFixture, env string, p *spec.PostgresReplica, user, password string) {
+	t.Helper()
+	secret := user + "_password"
+	f.save(t, string(variable.SecretKind), env, secret, "sec_"+user, &spec.Secret{Value: password}, "")
+	f.save(t, string(database.UserKind), env, user, "dbu_"+user, &spec.DatabaseUser{
+		Service: p.GetService(), Password: secret, Revisions: map[string]int64{database.CacheUserPasswordBinding: 1},
+	}, p.GetPrimaryServer())
+}
+
+func revokeReplicaCacheUser(t *testing.T, f *replicaFixture, env, user string) {
+	t.Helper()
+	ctx := t.Context()
+	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
+		change := id.New(id.Change)
+		if err := tx.CreateChange(ctx, store.Change{ID: change, Summary: "Revoke cache user", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: f.now()}); err != nil {
+			return err
+		}
+		_, err := tx.AddRevision(ctx, store.NewRevision{Kind: string(database.UserKind), Scope: env, Name: user, ID: "dbu_" + user, Change: change, At: f.now()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

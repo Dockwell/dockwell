@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
@@ -536,6 +537,10 @@ func waitForPrimaryDrain(ctx context.Context, deadline time.Time) error {
 }
 
 func (r *ReplicaRuntime) promote(ctx context.Context, scope string, p *spec.PostgresReplica) error {
+	return r.promoteWithCacheACL(ctx, scope, p, nil)
+}
+
+func (r *ReplicaRuntime) promoteWithCacheACL(ctx context.Context, scope string, p *spec.PostgresReplica, acl *agentv1.ReplicaCacheACL) error {
 	r.primary.Lock()
 	defer r.primary.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -571,6 +576,11 @@ func (r *ReplicaRuntime) promote(ctx context.Context, scope string, p *spec.Post
 
 		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && ReplicaSQL(p.GetEngine()) {
 			if err := r.drainSQLRelay(ctx, c, p); err != nil {
+				return err
+			}
+		}
+		if acl != nil {
+			if err := r.reconcileReplicaCacheACL(ctx, scope, c, p, acl); err != nil {
 				return err
 			}
 		}

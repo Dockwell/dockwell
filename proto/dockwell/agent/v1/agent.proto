@@ -4532,7 +4532,23 @@ message PostgresReplicaCall {
   bool synchronous = 695;
   // Requests failover position evidence on OPERATION_STATUS for a non-PostgreSQL standby.
   bool report_failover_position = 721;
+  // Replaces the standby ACL with the administrator and this complete list of
+  // current managed users. Present even when the list of managed users is empty.
+  ReplicaCacheACL cache_acl = 730;
 }
+// ReplicaCacheACL carries only the rules and password hashes needed by a standby.
+message ReplicaCacheACL {
+  // User describes the committed credential and permissions for one cache login.
+  message User {
+    string name = 1;
+    string password_hash = 2;
+    string key_prefix = 3;
+    bool shared = 4;
+    bool read_only = 5;
+  }
+  repeated User users = 1;
+}
+
 // PostgresReplicaResult reports the outcome or current PostgreSQL state.
 message PostgresReplicaResult {
   string primary_volume = 10;
@@ -4581,6 +4597,8 @@ message PostgresReplicaResult {
   optional string received_gtids = 722;
   // Replication ID for the reported cache offset.
   string cache_repl_id = 728;
+  // The standby is still applying its received relay logs and promotion can retry.
+  bool relay_drain_pending = 731;
 }
 
 // DatabaseFailoverAgentState summarizes persisted failover lease, veto and
@@ -4677,6 +4695,8 @@ message DatabaseWitnessReport {
   optional string received_gtids = 722;
   // Replication ID for the reported cache offset.
   string cache_repl_id = 728;
+  // Monotonic age of the standby status read, including time in the agent cache.
+  optional int64 status_age_ms = 724;
 }
 
 // DatabaseLeaseDesired carries non-secret firewall and UDP 51827 peer rules

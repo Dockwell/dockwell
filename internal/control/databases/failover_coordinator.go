@@ -1284,8 +1284,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	primaryWALAt := st.lastPrimaryWALAt
 	primaryFlushLagSec := cloneInt64Ptr(st.lastPrimaryFlushLagSec)
 	cachedReceivedLSN := st.lastReceivedLSN
-	engineLag := st.engineLag
-	engineLag.gtids = slices.Clone(engineLag.gtids)
+	engineLag := st.engineLag.snapshot()
 	syncConfirmedSince := st.syncConfirmedSince
 	lastSyncConfirmedAt := st.lastSyncConfirmedAt
 	cancelled := st.cancelledOutage || (!t.storedState.CancelledOutageAt.IsZero() && t.storedState.CancelledPrimaryServer == t.primaryID)
@@ -1315,9 +1314,12 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		}
 
 		if t.replica.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-			if lastWitness != nil && lastWitness.GetInRecovery() && lastWitness.GetGeneration() == gen &&
-				lastWitness.GetReplicationState() == "streaming" && monoNow.Sub(lastWitnessAt) <= failoverWitnessFreshWindow {
-				_, _, code, reason, ok := evaluateAsyncFailoverLag(t, committedLagInput{maxLagSec: maxLagSec, lastAliveAt: lastGrantAt}, engineLag, lastWitness.ReceivedGtids, lastWitness.GetReceivedLsn(), lastWitness.GetCacheReplId())
+			statusAt := witnessStatusAt(lastWitness, lastWitnessAt)
+			paired := engineLag.through(statusAt)
+			if !paired.at.IsZero() && monoNow.Sub(statusAt) <= failoverWitnessFreshWindow &&
+				lastWitness.GetInRecovery() && lastWitness.GetGeneration() == gen && lastWitness.GetReplicationState() == "streaming" {
+				_, _, code, reason, ok := evaluateAsyncFailoverLag(t, committedLagInput{maxLagSec: maxLagSec, lastAliveAt: statusAt}, paired,
+					lastWitness.ReceivedGtids, lastWitness.GetReceivedLsn(), lastWitness.GetCacheReplId())
 				if !ok {
 					h.setFailoverPause(dbID, code, reason, "", t.standbyID, t.standbyName)
 					return
@@ -1383,17 +1385,6 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		return
 	}
 
-	// H1: once P goes silent, R's walreceiver dropping turns its state into
-	// "broken" (or "catching_up" on a newly started standby). That is the normal
-	// outage path, not an unhealthy standby; only stopped, target_fenced, or
-	// not-in-recovery are unhealthy here (pre-outage health is checked below).
-	repState := lastWitness.GetReplicationState()
-	if !lastWitness.GetInRecovery() || repState == "stopped" || repState == "target_fenced" {
-		reason := fmt.Sprintf("Standby %s is not healthy in recovery (%s).", t.standbyName, cmp.Or(repState, "unknown"))
-		h.holdBackFailover(ctx, t, heldBack, "failover_standby_unhealthy", reason, 0, 0, openAlerts)
-		return
-	}
-
 	rGrantAgeMs := lastWitness.GetLastGrantAgeMs()
 	rUptimeMs := lastWitness.GetAgentUptimeMs()
 
@@ -1414,6 +1405,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	// H3: if R is still actively streaming WAL from P before the 30 s lease window
 	// expires, OR if R restarted (rGrantAgeMs < 0) while still streaming from P,
 	// P is alive and sending WAL; never start a countdown or veto a live primary.
+	repState := lastWitness.GetReplicationState()
 	if repState == "streaming" && (rGrantAgeMs < 0 || rGrantAgeMs < failoverLeaseWindow.Milliseconds()) {
 		h.setFailoverPause(dbID, "failover_primary_renewing_via_standby",
 			fmt.Sprintf("%s is unreachable from the control server but %s is still streaming from it.", t.primaryName, t.standbyName),
@@ -1435,6 +1427,23 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	lastAliveAt := lastLeaseGrant
 	if lastLeaseGrant.IsZero() {
 		lastLeaseGrant = primarySilentSince
+	}
+
+	if t.replica.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+		statusAt := witnessStatusAt(lastWitness, lastWitnessAt)
+		if statusAt.IsZero() || statusAt.Before(primarySilentSince) || statusAt.Before(lastAliveAt) || statusAt.Before(engineLag.at) {
+			return
+		}
+	}
+
+	// H1: once P goes silent, R's walreceiver dropping turns its state into
+	// "broken" (or "catching_up" on a newly started standby). That is the normal
+	// outage path, not an unhealthy standby; only stopped, target_fenced, or
+	// not-in-recovery are unhealthy here (pre-outage health is checked below).
+	if !lastWitness.GetInRecovery() || repState == "stopped" || repState == "target_fenced" {
+		reason := fmt.Sprintf("Standby %s is not healthy in recovery (%s).", t.standbyName, cmp.Or(repState, "unknown"))
+		h.holdBackFailover(ctx, t, heldBack, "failover_standby_unhealthy", reason, 0, 0, openAlerts)
+		return
 	}
 
 	// 11. S1: enforce H1 pre-outage streaming confirmation in BOTH async and sync
@@ -2039,8 +2048,7 @@ func (h *Handler) executeAutomaticPromotion(
 	primaryWALAt := st.lastPrimaryWALAt
 	primaryFlushLagSec := cloneInt64Ptr(st.lastPrimaryFlushLagSec)
 	cachedReceivedLSN := st.lastReceivedLSN
-	engineLag := st.engineLag
-	engineLag.gtids = slices.Clone(engineLag.gtids)
+	engineLag := st.engineLag.snapshot()
 	syncConfirmedSince := st.syncConfirmedSince
 	lastSyncConfirmedAt := st.lastSyncConfirmedAt
 	h.failover.mu.Unlock()

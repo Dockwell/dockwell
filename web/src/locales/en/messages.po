@@ -19383,9 +19383,6 @@ msgstr "Automatic failover is paused."
 msgid "Automatic failover is unavailable."
 msgstr "Automatic failover is unavailable."
 
-msgid "Automatic failover needs a pinned private address."
-msgstr "Automatic failover needs a pinned private address."
-
 msgid "Automatic failover needs append-only persistence."
 msgstr "Automatic failover needs append-only persistence."
 
@@ -19524,6 +19521,9 @@ msgstr "Promoting {standbyName} and updating linked apps."
 
 msgid "Remove an extra standby above so one streaming standby remains."
 msgstr "Remove an extra standby above so one streaming standby remains."
+
+msgid "Remove and add the replica again to pin its private address."
+msgstr "Remove and add the replica again to pin its private address."
 
 msgid "Replication mode"
 msgstr "Replication mode"

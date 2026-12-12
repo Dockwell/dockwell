@@ -184,6 +184,11 @@ func (h *Handler) tryReturningPrimaryFence(ctx context.Context, scope string, p 
 }
 
 func (h *Handler) completeReplicaJob(ctx context.Context, key string, job replicaJob) error {
+	if job.Operation == agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL {
+		h.cacheACLMu.Lock()
+		defer h.cacheACLMu.Unlock()
+		return h.deliverCacheReplicaACL(ctx, key, job.Scope, job.Replica)
+	}
 	if job.Operation == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE {
 		if err := h.failoverLeaseCall(ctx, job.Server, job.Scope, job.Operation, job.Replica, "", job.Replica.GetFailoverGeneration(), nil, ""); err != nil {
 			return err

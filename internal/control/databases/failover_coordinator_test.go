@@ -3315,11 +3315,11 @@ func TestS7SyncAgentDowngradeAndTurnOffFallback(t *testing.T) {
 	ctx := t.Context()
 	f, _, rep := s2SyncArmedFixture(t)
 
-	f.failoverAgentCaps = func(serverID string) (bool, bool, bool) {
+	f.failoverAgentCaps = func(serverID string) (bool, bool, bool, bool) {
 		if !f.up[serverID] {
-			return false, false, false
+			return false, false, false, false
 		}
-		return true, serverID != "srv_primary", true
+		return true, serverID != "srv_primary", true, true
 	}
 
 	f.stepFailoverCoordinator(ctx)
@@ -3582,14 +3582,14 @@ func TestT2DisarmedPrimaryLeftoverSyncAlertAndAutoClearOnUpgrade(t *testing.T) {
 	f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", disarmedRep, "srv_standby")
 
 	primaryHasSync := false
-	f.failoverAgentCaps = func(serverID string) (bool, bool, bool) {
+	f.failoverAgentCaps = func(serverID string) (bool, bool, bool, bool) {
 		if !f.up[serverID] {
-			return false, false, false
+			return false, false, false, false
 		}
 		if serverID == "srv_primary" {
-			return true, primaryHasSync, true
+			return true, primaryHasSync, true, true
 		}
-		return true, true, true
+		return true, true, true, true
 	}
 
 	// Primary reports leftover live synchronous_standby_names while standby is away.

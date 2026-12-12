@@ -2363,13 +2363,12 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 		if peerGranted {
 			rt.lastPeerRenew = tReqSent
 		}
-		if cur.LeaseExpired {
-			cur.LeaseExpired = false
-			recovered = true
+		recovered = cur.LeaseExpired
+		if !recovered {
+			m.rearmSelfFenceTimerLocked(rec.DatabaseID)
+			addr, port = cur.ContainerAddress, cur.ContainerPort
 		}
-		m.rearmSelfFenceTimerLocked(rec.DatabaseID)
 		prep, _ = m.prepareSaveLocked(cur)
-		addr, port = cur.ContainerAddress, cur.ContainerPort
 	}
 	m.mu.Unlock()
 
@@ -2392,7 +2391,7 @@ func (m *FailoverLeaseManager) renewPrimary(ctx context.Context, rec *FailoverLe
 		return
 	}
 	if recovered {
-		m.ensurePrimaryRunning(ctx, rec.DatabaseID)
+		m.retryExpiredPrimary(ctx, rec.DatabaseID)
 	}
 }
 
@@ -2563,6 +2562,7 @@ func (m *FailoverLeaseManager) executeSelfFence(ctx context.Context, rec *Failov
 		cur.PersistedDeadlineNs = 0
 		if rt := m.state[rec.DatabaseID]; rt != nil {
 			m.stopFenceTimerLocked(rt)
+			rt.leaseDeadline = 0
 			rt.cachedContainerRunning = false
 		}
 		prep, _ = m.prepareSaveLocked(cur)
@@ -2639,7 +2639,7 @@ func (m *FailoverLeaseManager) inspectPrimaryContainer(ctx context.Context, rec 
 		if err == nil {
 			return c, nil
 		}
-		if !docker.IsNotFound(err) {
+		if !docker.IsNotFound(err) || rec.LocallyFenced {
 			return nil, err
 		}
 	}
@@ -2657,8 +2657,12 @@ func (m *FailoverLeaseManager) stopPrimaryContainer(ctx context.Context, rec *Fa
 	if err != nil || c == nil {
 		return
 	}
-	_ = m.Runtime.Client.UpdateRestartPolicy(ctx, c.ID, docker.RestartPolicy{Name: "no"})
-	if !c.State.Running {
+	if c.HostConfig.RestartPolicy.Name != "no" {
+		restartCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		_ = m.Runtime.Client.UpdateRestartPolicy(restartCtx, c.ID, docker.RestartPolicy{Name: "no"})
+		cancel()
+	}
+	if !c.State.Running && !c.State.Restarting {
 		return
 	}
 	// Best-effort 1 s engine write-stop before stopping the container with a 2 s timeout.
@@ -2907,6 +2911,7 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 		lastGrant  int64
 		uptime     int64
 		cached     *agentv1.PostgresReplicaResult
+		statusAt   time.Duration
 	}
 	var list []item
 	m.mu.Lock()
@@ -2928,14 +2933,16 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 			lastGrant:  lastGrant,
 			uptime:     m.uptimeMsLocked(now),
 			cached:     rt.lastStandbyStatus,
+			statusAt:   rt.lastStatusRead,
 		})
 	}
 	m.mu.Unlock()
 
 	for i := range list {
 		it := &list[i]
-		st := it.cached
+		st, statusAt := it.cached, it.statusAt
 		if it.needStatus && m.Runtime != nil && m.Runtime.Client != nil {
+			readAt := m.now()
 			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			got, err := m.Runtime.statusWithFailoverPosition(sctx, it.rec.Scope, &spec.PostgresReplica{
 				DatabaseId:     it.rec.DatabaseID,
@@ -2950,20 +2957,25 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 			// A failed read cannot refresh the last confirmed recovery state.
 			st = nil
 			if err == nil && got != nil {
-				st = got
+				st, statusAt = got, readAt
 				m.mu.Lock()
 				if rt := m.state[it.rec.DatabaseID]; rt != nil && m.records[it.rec.DatabaseID].Generation == it.rec.Generation {
 					rt.lastStandbyStatus = got
-					rt.lastStatusRead = m.now()
+					rt.lastStatusRead = readAt
 				}
 				m.mu.Unlock()
 			}
+		}
+		reportAt := m.now()
+		elapsed := max(int64(0), (reportAt - now).Milliseconds())
+		if it.lastGrant >= 0 {
+			it.lastGrant += elapsed
 		}
 		report := &agentv1.DatabaseWitnessReport{
 			DatabaseId:       it.rec.DatabaseID,
 			Generation:       it.rec.Generation,
 			LastGrantAgeMs:   it.lastGrant,
-			AgentUptimeMs:    it.uptime,
+			AgentUptimeMs:    it.uptime + elapsed,
 			VetoedGeneration: it.rec.VetoedGeneration,
 		}
 		if st != nil {
@@ -2975,6 +2987,9 @@ func (m *FailoverLeaseManager) sendWitnessReports(ctx context.Context) {
 			report.ReplayUnix = st.GetReplayUnix()
 			report.ReceivedGtids = st.ReceivedGtids
 			report.CacheReplId = st.GetCacheReplId()
+			if it.rec.Engine != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+				report.StatusAgeMs = new(max(int64(0), (reportAt - statusAt).Milliseconds()))
+			}
 		}
 		_ = send(&agentv1.ConnectRequest{
 			Message: &agentv1.ConnectRequest_DatabaseWitnessReport{
@@ -3060,15 +3075,18 @@ func (m *FailoverLeaseManager) mergeLocalDisarmMarkerFromDisk(dbID string) {
 
 func (m *FailoverLeaseManager) superviseOnce(ctx context.Context) {
 	m.mu.Lock()
-	var ids []string
+	var ids, expired []string
 	var pendingSyncIDs []string
 	for id, rec := range m.records {
 		if m.applyLocalDisarmMarkerLocked(id) {
 			continue
 		}
-		if rec.Armed && rec.Role == "primary" && !rec.LeaseExpired && !rec.LocallyFenced {
+		switch {
+		case rec.Role == "primary" && rec.LeaseExpired && (rec.Armed || rec.LocallyFenced && rec.ContainerID != ""):
+			expired = append(expired, id)
+		case rec.Armed && rec.Role == "primary" && !rec.LocallyFenced:
 			ids = append(ids, id)
-		} else if !rec.Armed && pendingSyncClearEligible(rec) {
+		case !rec.Armed && pendingSyncClearEligible(rec):
 			pendingSyncIDs = append(pendingSyncIDs, id)
 		}
 	}
@@ -3081,6 +3099,9 @@ func (m *FailoverLeaseManager) superviseOnce(ctx context.Context) {
 			m.ensurePrimaryRunning(ctx, dbID)
 		}(id)
 	}
+	for _, id := range expired {
+		wg.Go(func() { m.retryExpiredPrimary(ctx, id) })
+	}
 	for _, id := range pendingSyncIDs {
 		wg.Add(1)
 		go func(dbID string) {
@@ -3089,6 +3110,92 @@ func (m *FailoverLeaseManager) superviseOnce(ctx context.Context) {
 		}(id)
 	}
 	wg.Wait()
+}
+
+// Reapply the write lock and retry Docker while expired. A renewed lease
+// reopens the gate only after the fenced process stopped, so SQL restarts
+// without transient read-only flags and caches restart without a write pause.
+func (m *FailoverLeaseManager) retryExpiredPrimary(ctx context.Context, dbID string) {
+	m.mergeLocalDisarmMarkerFromDisk(dbID)
+	m.mu.Lock()
+	rec, rt := m.records[dbID], m.state[dbID]
+	if m.applyLocalDisarmMarkerLocked(dbID) || rec == nil || rt == nil || rec.Role != "primary" ||
+		!rec.LeaseExpired || !rec.Armed && (!rec.LocallyFenced || rec.ContainerID == "") || rt.selfFencing {
+		m.mu.Unlock()
+		return
+	}
+	rt.selfFencing = true
+	cp := *rec
+	m.mu.Unlock()
+	stopping := true
+	defer func() {
+		if !stopping {
+			return
+		}
+		m.mu.Lock()
+		if m.state[dbID] == rt {
+			rt.selfFencing = false
+		}
+		m.mu.Unlock()
+	}()
+
+	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	m.stopPrimaryContainer(dctx, &cp)
+	if cp.LocallyFenced {
+		return
+	}
+	c, err := m.inspectPrimaryContainer(dctx, &cp)
+	if err != nil && !docker.IsNotFound(err) || c != nil && (c.State.Running || c.State.Restarting) {
+		return
+	}
+
+	m.mergeLocalDisarmMarkerFromDisk(dbID)
+	m.mu.Lock()
+	remaining := rt.leaseDeadline - m.now()
+	if m.applyLocalDisarmMarkerLocked(dbID) || m.records[dbID] != rec || rec.Generation != cp.Generation || !rec.Armed ||
+		!rec.LeaseExpired || rec.LocallyFenced || remaining <= m.selfFenceMargin() {
+		m.mu.Unlock()
+		return
+	}
+	addr, port := rec.ContainerAddress, rec.ContainerPort
+	m.mu.Unlock()
+
+	if m.Kernel != nil && addr != "" && port > 0 {
+		if err := m.Kernel.Refresh(dctx, addr, port, remaining); err != nil {
+			if err := m.Kernel.Guard(dctx, addr, port, remaining); err != nil {
+				return
+			}
+		}
+	}
+	m.mergeLocalDisarmMarkerFromDisk(dbID)
+	m.mu.Lock()
+	if m.applyLocalDisarmMarkerLocked(dbID) || m.records[dbID] != rec || rec.Generation != cp.Generation || !rec.Armed ||
+		rec.LocallyFenced || rt.leaseDeadline-m.now() <= m.selfFenceMargin() {
+		m.mu.Unlock()
+		m.dropExpiredGuard(ctx, addr, port)
+		return
+	}
+	rec.LeaseExpired = false
+	// The stop is complete. Let the new lease timer fence independently
+	// while the recovered record is saved or Docker is starting the primary.
+	rt.selfFencing = false
+	stopping = false
+	m.rearmSelfFenceTimerLocked(dbID)
+	prep, _ := m.prepareSaveLocked(rec)
+	m.mu.Unlock()
+	if err := m.flushPreparedSave(prep); errors.Is(err, errLocallyDisarmed) {
+		m.dropExpiredGuard(ctx, addr, port)
+		m.SyncLocalDisarmMarkers()
+		return
+	}
+	m.ensurePrimaryRunning(ctx, dbID)
+}
+
+func (m *FailoverLeaseManager) dropExpiredGuard(ctx context.Context, address string, port uint32) {
+	if m.Kernel != nil && address != "" && port > 0 {
+		_ = m.Kernel.DropActive(ctx, address, port)
+	}
 }
 
 func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID string) {
@@ -3626,8 +3733,7 @@ func (m *FailoverLeaseManager) refreshPrimaryWAL(ctx context.Context, dbID strin
 	if err != nil || sample.primaryFlushLSN == "" && sample.primaryGTIDs == nil && sample.cacheBacklog == 0 {
 		return
 	}
-	sampledAt := m.now()
-	sample.sampledAt = sampledAt
+	sample.sampledAt = now
 	m.mu.Lock()
 	if curRT := m.state[dbID]; curRT != nil && m.records[dbID].Generation == cp.Generation {
 		curRT.walSample = sample

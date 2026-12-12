@@ -3,6 +3,8 @@
 package databases
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,6 +156,93 @@ func TestConfigureFailoverUsesTheEnginesLagUnit(t *testing.T) {
 			request.Mode = spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
 			if _, err := f.ConfigureDatabaseFailover(t.Context(), connect.NewRequest(request)); reasonCodeOf(err) != "failover_mode_unsupported" {
 				t.Fatalf("synchronous failover was not explicitly refused: %v", err)
+			}
+			const refusal = "upgrade the primary to a supported version before adding a replica"
+			f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+				if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+					return nil, errors.New(refusal)
+				}
+				return original(server, call)
+			}
+			request.Mode = spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC
+			if _, err := f.ConfigureDatabaseFailover(t.Context(), connect.NewRequest(request)); err == nil || !strings.Contains(err.Error(), refusal) {
+				t.Fatalf("arming hid the primary's version refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestEngineFailoverRequiresEngineCapability(t *testing.T) {
+	f := setupFailoverFixture(t, false)
+	f.failoverAgentCaps = func(string) (bool, bool, bool, bool) { return true, true, false, true }
+	if err := f.checkFailoverAgent("srv_standby", "standby", spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED); err != nil {
+		t.Fatalf("the older agent can arm PostgreSQL: %v", err)
+	}
+	if err := f.checkFailoverAgent("srv_standby", "standby", spec.ReplicaEngine_REPLICA_ENGINE_REDIS); reasonCodeOf(err) != "failover_agent_outdated" {
+		t.Fatalf("engine lease was accepted without its capability: %v", err)
+	}
+}
+
+func TestOldWitnessCannotReplaceCurrentGeneration(t *testing.T) {
+	f, _ := setupArmedCoordinatorFixture(t)
+	f.HandleWitnessReport(t.Context(), "srv_standby", &agentv1.DatabaseWitnessReport{DatabaseId: "svc_database", Generation: 2})
+	if got := f.failover.dbs["svc_database"].lastWitness.GetGeneration(); got != 1 {
+		t.Fatalf("witness from another generation replaced the current one: %d", got)
+	}
+}
+
+func TestBusyFailoverPairsSamplesAndWaitsForPostOutageWitness(t *testing.T) {
+	for _, engine := range []spec.ReplicaEngine{spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, spec.ReplicaEngine_REPLICA_ENGINE_REDIS} {
+		t.Run(engine.String(), func(t *testing.T) {
+			ctx := t.Context()
+			f, now := setupArmedCoordinatorFixture(t)
+			r := fixtureReplica()
+			r.Engine, r.AutomaticFailover, r.FailoverGeneration, r.FailoverLeaseKey = engine, true, 1, make([]byte, 32)
+			cache := database.ReplicaCache(engine)
+			svc := fixturePrimary()
+			svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, MaxLagSeconds: 5, MaxLagBytes: 4 << 20, WaitSeconds: 45}
+			f.save(t, "service", replicaEnv, r.GetService(), r.GetDatabaseId(), svc, "srv_primary")
+			f.save(t, string(pgreplica.Kind), replicaEnv, "dbr_1", "dbr_1", r, "srv_standby")
+			const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+			renew := func(gtid string, offset int64) {
+				msg := &agentv1.DatabaseLeaseRenew{DatabaseId: r.GetDatabaseId(), Generation: 1, ContainerRunning: true, PrimaryGtids: &gtid}
+				if cache {
+					msg.CacheBacklogBytes, msg.CachePendingBytes, msg.CachePrimaryOffset, msg.CacheReplId = 16<<20, new(int64), &offset, "stream"
+				}
+				if !f.HandleLeaseRenew(ctx, "srv_primary", msg).GetGranted() {
+					t.Fatal("primary did not get a test lease")
+				}
+			}
+			witness := func(gtid, offset, state string, age int64) {
+				f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+					DatabaseId: r.GetDatabaseId(), Generation: 1, InRecovery: true, ReplicationState: state,
+					StatusAgeMs: &age, ReceivedGtids: &gtid, ReceivedLsn: offset, CacheReplId: "stream",
+					AgentUptimeMs: 150_000, LastGrantAgeMs: -1,
+				})
+			}
+			renew(uuid+":1-10", 1<<20)
+			*now = now.Add(10 * time.Second)
+			renew(uuid+":1-20", 8<<20)
+			witness(uuid+":1-10", "1048576", "streaming", 2000)
+			f.stepFailoverCoordinator(ctx)
+			if code := f.failover.dbs[r.GetDatabaseId()].pauseReasonCode; code != "" {
+				t.Fatalf("healthy but staggered readings paused failover: %s", code)
+			}
+			f.up["srv_primary"] = false
+			*now = now.Add(11 * time.Second)
+			// The standby read after the last lease grant, but before the
+			// control plane observed the outage mid-cycle.
+			witness(uuid+":1-10", "1048576", "broken", 9000)
+			f.stepFailoverCoordinator(ctx)
+			state := f.failover.dbs[r.GetDatabaseId()]
+			if state.heldBackOutage || !state.countdownStartedAt.IsZero() {
+				t.Fatal("the coordinator judged an outage from a pre-outage reading")
+			}
+			*now = now.Add(time.Second)
+			witness(uuid+":1-20", "8388608", "broken", 0)
+			f.stepFailoverCoordinator(ctx)
+			if state.countdownStartedAt.IsZero() || state.heldBackOutage {
+				t.Fatal("fresh post-outage coverage did not start the countdown")
 			}
 		})
 	}

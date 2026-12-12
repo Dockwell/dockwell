@@ -60,10 +60,12 @@ func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresRepl
 		return nil, ErrOlderAgent
 	}
 	switch ask.GetOperation() {
-	case agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
-		agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
-		agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
+	case agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE, agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
 		if !s.DatabaseFailoverLease() || ask.GetReplica().GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && !s.DatabaseFailoverEngines() {
+			return nil, ErrOlderAgent
+		}
+	case agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE:
+		if !s.DatabaseFailoverLease() {
 			return nil, ErrOlderAgent
 		}
 	case agentv1.PostgresReplicaCall_OPERATION_SET_SYNC:
@@ -71,6 +73,9 @@ func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresRepl
 			return nil, ErrOlderAgent
 		}
 	default:
+	}
+	if ask.GetCacheAcl() != nil && !s.DatabaseFailoverEngines() {
+		return nil, ErrOlderAgent
 	}
 	timeout := 30 * time.Second
 	switch ask.GetOperation() {
@@ -94,6 +99,9 @@ func (s *Session) PostgresReplica(ctx context.Context, ask *agentv1.PostgresRepl
 		return nil, errors.New("the agent did not answer the PostgreSQL replica operation")
 	}
 	if out.GetError() != "" {
+		if out.GetRelayDrainPending() {
+			return nil, resource.ErrReplicaRelayDrainPending
+		}
 		if out.GetDrainAborted() {
 			return nil, errors.Join(errors.New(out.GetError()), resource.ErrPostgresDrainAborted)
 		}
