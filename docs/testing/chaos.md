@@ -92,7 +92,7 @@ The same job runs [ADR 0137's failover scenarios](../adr/0137-automatic-database
 - Pull requests cover partitions, a control-plane restart during a promotion revision, rebuilding and re-arming, MySQL lag hold-back, and a Valkey agent killed before sending its promotion result.
 - Nightly runs each fault against each engine, including all three control-plane restart points, four agent crash points, flapping links, and lag hold-back.
 
-From the Chaos workflow's manual dispatch, set `failover-only` to an engine or an engine/scenario prefix such as `postgres/control-revision`. Select `full-matrix` to run the nightly profile on demand. Enter `profile` in `failover-only` to run the selected database matrix by itself. The `chaos-database-failover` artifact includes each scenario's `timeline.log` and process logs. Failed scenarios include `failure-*.json`. The test databases, lease keys and SQLite store stay on the runner.
+From the Chaos workflow's manual dispatch, set `failover-only` to an engine, a scenario such as `flapping`, or an engine/scenario prefix such as `postgres/control-revision`. Select `full-matrix` to run the nightly profile on demand. Enter `profile` in `failover-only` to run the selected database matrix by itself. The `chaos-database-failover` artifact includes each scenario's `timeline.log` and process logs. Failed scenarios include `failure-*.json`. The test databases, lease keys and SQLite store stay on the runner.
 
 ## What Docker leaves behind: the evidence
 

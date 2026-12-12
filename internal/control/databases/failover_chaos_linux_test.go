@@ -57,7 +57,7 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 		var selected []chaosCase
 		for _, scenario := range chaosCases {
 			name := engine.name + "/" + scenario.name
-			if only != "" && !strings.HasPrefix(name, only) {
+			if only != "" && !strings.HasPrefix(name, only) && !strings.HasPrefix(scenario.name, only) {
 				continue
 			}
 			if only == "" && profile == "pr" && !slices.Contains([]string{
@@ -91,10 +91,17 @@ func (s *chaosStand) keepPrimaryFor(duration time.Duration, allowStall bool) {
 	end := time.Now().Add(duration)
 	old := s.replica.PrimaryAddress
 	before := s.observation().LastAcknowledged[old]
+	lastACK, progressedAt := before, time.Now()
 	s.wait("primary-only side of partition for "+duration.String(), duration+5*time.Second, func() bool {
 		o := s.observation()
 		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
 			s.t.Fatalf("a partition with a majority started failover: %+v %+v", o.Decision, o.Changes)
+		}
+		if ack := o.LastAcknowledged[old]; ack > lastACK {
+			lastACK, progressedAt = ack, time.Now()
+		}
+		if !allowStall && time.Since(progressedAt) > 10*time.Second {
+			s.t.Fatalf("primary stopped acknowledging writes during a partition with a majority: %+v", o.Probe)
 		}
 		if !time.Now().Before(end) {
 			if !allowStall && o.LastAcknowledged[old] <= before {
@@ -189,6 +196,12 @@ func (s *chaosStand) flapping() {
 	s.links(true, true, true)
 	s.waitPrimaryWrites()
 
+	s.stage("let the recovered replication link report fresh primary and standby positions")
+	// A fresh grant can precede a new position sample after the old primary
+	// restarts. Complete a reporting interval with the writer still active
+	// before testing the next outage against the lag bound.
+	s.keepPrimaryFor(time.Duration(failoverReportingIntervalSec+2)*time.Second, false)
+
 	s.stage("the next outage outlasts the failover wait")
 	s.isolatePrimary()
 	s.expectPromotion()
@@ -245,18 +258,23 @@ func (s *chaosStand) crashPromoting() {
 }
 
 func (s *chaosStand) restartCountdown() {
-	s.stage("SIGKILL the control plane during the persisted primary loss")
+	s.stage("SIGKILL the control plane during the failover countdown")
 	s.isolatePrimary()
-	s.wait("failover countdown starts", 35*time.Second, func() bool {
-		return s.observation().Decision.Countdown
+	s.wait("live failover countdown starts", 44*time.Second, func() bool {
+		var live chaosCoordinatorState
+		return s.readJSON(s.t.Context(), chaosControl, "/decision", &live) && live.Countdown && !live.Promoting
 	})
 	s.kill(chaosControl)
 	s.restart(chaosControl)
 	end := time.Now().Add(55 * time.Second)
 	s.wait("restarted control plane observes its startup hold", time.Minute, func() bool {
-		o := s.observation()
-		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
-			s.t.Fatalf("control plane skipped its fresh startup hold: %+v %+v", o.Decision, o.Changes)
+		var live chaosCoordinatorState
+		if !s.readJSON(s.t.Context(), chaosControl, "/decision", &live) {
+			return false
+		}
+		changes, _ := s.durableEvidence(s.t.Context())
+		if live.Countdown || live.Promoting || len(changes) != 0 {
+			s.t.Fatalf("control plane skipped its fresh startup hold: %+v %+v", live, changes)
 		}
 		return time.Now().After(end)
 	})

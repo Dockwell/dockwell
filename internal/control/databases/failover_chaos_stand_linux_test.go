@@ -220,7 +220,11 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 
 	s.stage("create disposable Docker bridge and database")
 	ctx := t.Context()
-	if err := dc.PullImage(ctx, engine.image, nil); err != nil {
+	if _, err := dc.InspectImage(ctx, engine.image); docker.IsNotFound(err) {
+		if err := dc.PullImage(ctx, engine.image, nil); err != nil {
+			t.Fatal(err)
+		}
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	// The real standby authorization accepts only private IPv4 addresses.
@@ -635,12 +639,11 @@ func (s *chaosStand) copyAddresses(ctx context.Context) []string {
 	return addrs
 }
 
-func (s *chaosStand) readJSON(ctx context.Context, role, path string, out any) {
+func (s *chaosStand) readJSON(ctx context.Context, role, path string, out any) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	if b, err := chaosRequest(ctx, s.client, s.config.Peers[role], path, nil); err == nil {
-		_ = json.Unmarshal(b, out)
-	}
+	b, err := chaosRequest(ctx, s.client, s.config.Peers[role], path, nil)
+	return err == nil && json.Unmarshal(b, out) == nil
 }
 
 func (s *chaosStand) durableEvidence(ctx context.Context) ([]chaosChange, []chaosAlert) {
