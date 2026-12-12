@@ -212,7 +212,7 @@ chaos: build build-agent ## Break a change and local reconciliation, then check 
 
 .PHONY: chaos-failover
 chaos-failover: ## Test database failover under faults on the disposable Chaos runner
-	bash scripts/chaos-failover.sh
+	scripts/chaos-failover.sh
 
 .PHONY: docker-panel-e2e
 docker-panel-e2e: build ## Create, deploy, roll back and export an app in the panel on this machine's Docker, in headless Chromium

@@ -15,8 +15,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,6 +55,7 @@ const (
 
 type chaosProcessConfig struct {
 	Dir, Bridge, Scope, Docker string
+	Evidence                   string
 	Table                      string
 	Peers                      map[string]string
 	UDPPort                    uint16
@@ -393,12 +396,12 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 		_, err := chaosRequest(probeCtx, client, c.Peers[role], "/health", nil)
 		return err == nil
 	}
-	h.replicaRPC = func(ctx context.Context, role string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+	h.replicaRPC = func(callCtx context.Context, role string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 		if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
 			c.gate(ctx, chaosControl, "revision")
 		}
 		res := &agentv1.PostgresReplicaResult{}
-		if err := chaosRPC(ctx, client, c.Peers[role], "/replica", call, res); err != nil {
+		if err := chaosRPC(callCtx, client, c.Peers[role], "/replica", call, res); err != nil {
 			return nil, err
 		}
 		return res, nil
@@ -513,7 +516,7 @@ func (c chaosProcessConfig) start(t *testing.T, role string) *chaosProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := os.OpenFile(filepath.Join(c.Dir, role+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	log, err := openChaosLog(filepath.Join(c.Evidence, role+".log"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,11 +524,24 @@ func (c chaosProcessConfig) start(t *testing.T, role string) *chaosProcess {
 	cmd := exec.Command(exe, "-test.run=^TestFailoverChaosProcess$", "-test.v")
 	cmd.Env = append(os.Environ(), chaosProcessEnv+"="+role, chaosProcessEnv+"_CONFIG="+filepath.Join(c.Dir, "config.json"))
 	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	p := &chaosProcess{cmd: cmd, done: make(chan struct{})}
+	started := make(chan error)
+	go func() {
+		// Linux ties Pdeathsig to the thread which starts the process. Keep
+		// that thread alive until the child has exited.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(p.done)
+		err := cmd.Start()
+		started <- err
+		if err == nil {
+			_ = cmd.Wait()
+		}
+	}()
+	if err := <-started; err != nil {
 		t.Fatal(err)
 	}
-	p := &chaosProcess{cmd: cmd, done: make(chan struct{})}
-	go func() { _ = cmd.Wait(); close(p.done) }()
 	t.Cleanup(func() { _ = p.kill() })
 	return p
 }

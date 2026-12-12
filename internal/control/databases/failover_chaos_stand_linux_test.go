@@ -88,6 +88,21 @@ func (e chaosEngine) writeQuery(n int64) string {
 	}
 }
 
+func (e chaosEngine) writeLookup(ids []string) string {
+	if e.cache() {
+		commands := make([]string, len(ids))
+		for i, id := range ids {
+			commands[i] = "EXISTS chaos:" + id
+		}
+		return strings.Join(commands, "\n")
+	}
+	table := "chaos_writes"
+	if !e.postgres() {
+		table = "chaos." + table
+	}
+	return "SELECT n FROM " + table + " WHERE n IN (" + strings.Join(ids, ",") + ")"
+}
+
 type chaosStand struct {
 	t                     *testing.T
 	config                chaosProcessConfig
@@ -107,10 +122,16 @@ type chaosStand struct {
 }
 
 type chaosWrite struct {
-	Address string
-	ID      int64
-	OK      bool
-	Error   string
+	Address        string
+	ID             int64
+	AcknowledgedAt *time.Time `json:",omitempty"`
+	OK             bool
+	Error          string
+}
+
+type chaosAcknowledgment struct {
+	ID int64
+	At time.Time
 }
 
 type chaosEvidence struct {
@@ -118,11 +139,19 @@ type chaosEvidence struct {
 	Decision                  chaosCoordinatorState
 	Leases                    map[string]chaosLeaseState
 	Probe                     []chaosWrite
-	LastAcknowledged          map[string]int64
+	Acknowledged              map[string][]chaosAcknowledgment
 	ConfirmedAcknowledgements []int64
 	Changes                   []chaosChange
 	Alerts                    []chaosAlert
-	Overlap                   []chaosWrite
+	WriteViolation            string
+}
+
+func (o chaosEvidence) lastAcknowledged(address string) int64 {
+	acks := o.Acknowledged[address]
+	if len(acks) == 0 {
+		return 0
+	}
+	return acks[len(acks)-1].ID
 }
 
 type chaosChange struct {
@@ -143,20 +172,36 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("evidence in %s", dir)
-	file, err := os.OpenFile(filepath.Join(dir, "timeline.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	evidence := dir
+	if root := os.Getenv("CHAOS_FAILOVER_EVIDENCE"); root != "" {
+		evidence = filepath.Join(root, filepath.Base(dir))
+		if err := os.Mkdir(evidence, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(evidence, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("evidence in %s", evidence)
+	file, err := openChaosLog(filepath.Join(evidence, "timeline.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = file.Close() })
 	dc := dockertest.Real(t)
 	socket := os.Getenv(dockertest.EnvReal)
 	if socket == "1" {
 		socket = docker.DefaultSocket
 	}
 	scopeID := id.New(id.Environment)
+	// The runner's trap uses this private manifest only if Go cleanup did
+	// not get to run.
+	if err := os.WriteFile(filepath.Join(dir, "cleanup-scope"), []byte(scopeID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	project := docker.Project(scopeID)
 	table := "chaos_" + strings.ToLower(scopeID[len(scopeID)-12:])
-	c := chaosProcessConfig{Dir: dir, Bridge: docker.ScopedName(project, "failover-chaos"), Scope: scopeID, Docker: socket, Table: table, Peers: map[string]string{}}
+	c := chaosProcessConfig{Dir: dir, Evidence: evidence, Bridge: docker.ScopedName(project, "failover-chaos"), Scope: scopeID, Docker: socket, Table: table, Peers: map[string]string{}}
 	for i, role := range []string{chaosControl, chaosPrimary, chaosReplica} {
 		ip := chaosActorAddress(engineIndex, i)
 		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", ip+":0")
@@ -187,15 +232,17 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	s := &chaosStand{
 		t: t, config: c, docker: dc, engine: engine, syncMode: synchronous, client: c.client(""), project: project,
 		table: table, timeline: file, started: time.Now(),
-		actors: map[string]*chaosProcess{}, snapshot: chaosEvidence{LastAcknowledged: map[string]int64{}, Leases: map[string]chaosLeaseState{}},
+		actors: map[string]*chaosProcess{}, snapshot: chaosEvidence{Acknowledged: map[string][]chaosAcknowledgment{}, Leases: map[string]chaosLeaseState{}},
 	}
 	t.Cleanup(func() {
-		defer file.Close()
 		if t.Failed() {
-			path := filepath.Join(dir, "failure-"+engine.name+".json")
+			path := filepath.Join(evidence, "failure-"+engine.name+".json")
 			payload, err := json.MarshalIndent(s.snapshot, "", "  ")
 			if err == nil {
-				err = os.WriteFile(path, payload, 0o600)
+				err = os.WriteFile(path, payload, 0o644)
+			}
+			if err == nil {
+				err = os.Chmod(path, 0o644)
 			}
 			if err != nil {
 				t.Errorf("write failure evidence: %v", err)
@@ -360,7 +407,7 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	s.wait("armed primary commits, standby rejects writes, and C sees a peer grant", time.Minute, func() bool {
 		o := s.observation()
 		return o.Decision.Streaming && o.Decision.GrantAgeMS >= 0 && o.Decision.WitnessAgeMS >= 0 && o.Decision.PeerGrantAgeMS >= 0 &&
-			o.Leases[chaosPrimary].Valid && o.LastAcknowledged[p.PrimaryAddress] > 0 &&
+			o.Leases[chaosPrimary].Valid && o.lastAcknowledged(p.PrimaryAddress) > 0 &&
 			(!synchronous || (o.Decision.Sync && len(o.ConfirmedAcknowledgements) >= 3))
 	})
 	// Make sure the initial probe did not treat an auth or routing error as
@@ -374,6 +421,18 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 		return time.Since(controlStarted) >= 62*time.Second
 	})
 	return s
+}
+
+func openChaosLog(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func chaosReadOnly(err error) bool {
@@ -503,8 +562,8 @@ func (s *chaosStand) wait(label string, limit time.Duration, check func() bool) 
 	defer tick.Stop()
 	for {
 		o := s.observation()
-		if len(o.Overlap) > 0 {
-			s.t.Fatalf("two database copies acknowledged writes in the same probe: %+v", o.Overlap)
+		if o.WriteViolation != "" {
+			s.t.Fatal(o.WriteViolation)
 		}
 		if check() {
 			return
@@ -524,7 +583,9 @@ func (s *chaosStand) observation() chaosEvidence {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snapshot := s.snapshot
-	snapshot.LastAcknowledged = maps.Clone(snapshot.LastAcknowledged)
+	// The writer only appends to each copy's history. A snapshot's entries
+	// remain immutable while the writer adds later acknowledgments.
+	snapshot.Acknowledged = maps.Clone(snapshot.Acknowledged)
 	snapshot.ConfirmedAcknowledgements = slices.Clone(snapshot.ConfirmedAcknowledgements)
 	return snapshot
 }
@@ -551,8 +612,8 @@ func (s *chaosStand) beginEvidence() {
 	s.t.Cleanup(func() {
 		cancel()
 		<-done
-		if o := s.observation(); len(o.Overlap) > 0 {
-			s.t.Errorf("two writable copies: %+v", o.Overlap)
+		if o := s.observation(); o.WriteViolation != "" {
+			s.t.Error(o.WriteViolation)
 		}
 	})
 }
@@ -570,6 +631,8 @@ func (s *chaosStand) writeContinuously(ctx context.Context) {
 		data.Go(func() { s.readJSON(ctx, chaosReplica, "/lease", &r) })
 		addresses := s.copyAddresses(ctx)
 		writes := make([]chaosWrite, len(addresses))
+		promoted := s.replica.ReplicaAddress
+		promotionStarted := chaosHasChangeState(sample.Changes, store.ChangeApplying) || chaosHasChangeState(sample.Changes, store.ChangeApplied)
 		for i, ip := range addresses {
 			n++
 			writes[i] = chaosWrite{Address: ip, ID: n}
@@ -578,27 +641,22 @@ func (s *chaosStand) writeContinuously(ctx context.Context) {
 				writes[i].OK = err == nil
 				if err != nil {
 					writes[i].Error = err.Error()
+				} else {
+					at := time.Now()
+					writes[i].AcknowledgedAt = &at
+					if ip == promoted && len(sample.Acknowledged[promoted]) == 0 && !promotionStarted {
+						// Check at the first acknowledgment, before waiting for any other probe.
+						changes, _ := s.durableEvidence(ctx)
+						promotionStarted = chaosHasChangeState(changes, store.ChangeApplying) || chaosHasChangeState(changes, store.ChangeApplied)
+					}
 				}
 			})
 		}
-		changes, openAlerts := s.durableEvidence(ctx)
 		data.Wait()
+		changes, openAlerts := s.durableEvidence(ctx)
 		leases[chaosPrimary], leases[chaosReplica] = p, r
-		var succeeded []chaosWrite
 		s.mu.Lock()
-		for _, write := range writes {
-			if !write.OK {
-				continue
-			}
-			succeeded = append(succeeded, write)
-			s.snapshot.LastAcknowledged[write.Address] = write.ID
-			if write.Address == s.replica.PrimaryAddress && s.syncMode && sample.Decision.Sync {
-				s.snapshot.ConfirmedAcknowledgements = append(s.snapshot.ConfirmedAcknowledgements, write.ID)
-			}
-		}
-		if len(succeeded) > 1 {
-			s.snapshot.Overlap = succeeded
-		}
+		s.recordAcknowledgments(writes, promotionStarted, sample.Decision.Sync)
 		s.snapshot.Decision, s.snapshot.Leases, s.snapshot.Probe = decision, leases, writes
 		s.snapshot.Changes, s.snapshot.Alerts = changes, openAlerts
 		s.mu.Unlock()
@@ -609,6 +667,39 @@ func (s *chaosStand) writeContinuously(ctx context.Context) {
 			timer.Stop()
 		case <-timer.C:
 		}
+	}
+}
+
+// recordAcknowledgments runs with the snapshot lock held. A writable
+// replacement is a one-way handoff even when its next probe fails.
+func (s *chaosStand) recordAcknowledgments(writes []chaosWrite, promotionStarted, syncConfirmed bool) {
+	o := &s.snapshot
+	oldPrimary, promoted := s.replica.PrimaryAddress, s.replica.ReplicaAddress
+	handoff := len(o.Acknowledged[promoted]) > 0
+	var succeeded []chaosWrite
+	for _, write := range writes {
+		if write.AcknowledgedAt == nil {
+			continue
+		}
+		succeeded = append(succeeded, write)
+		o.Acknowledged[write.Address] = append(o.Acknowledged[write.Address], chaosAcknowledgment{write.ID, *write.AcknowledgedAt})
+		if write.Address == oldPrimary && s.syncMode && syncConfirmed {
+			o.ConfirmedAcknowledgements = append(o.ConfirmedAcknowledgements, write.ID)
+		}
+		if o.WriteViolation != "" {
+			continue
+		}
+		switch {
+		case write.Address == oldPrimary && handoff:
+			o.WriteViolation = fmt.Sprintf("old primary %s acknowledged write %d after the writable handoff to %s", oldPrimary, write.ID, promoted)
+		case write.Address == promoted && !handoff && !promotionStarted:
+			o.WriteViolation = fmt.Sprintf("replica %s acknowledged write %d before the promotion revision started", promoted, write.ID)
+		case write.Address != oldPrimary && write.Address != promoted:
+			o.WriteViolation = fmt.Sprintf("unexpected copy %s acknowledged write %d", write.Address, write.ID)
+		}
+	}
+	if len(succeeded) > 1 && o.WriteViolation == "" {
+		o.WriteViolation = fmt.Sprintf("two database copies acknowledged writes in the same probe: %+v", succeeded)
 	}
 }
 
@@ -751,23 +842,99 @@ func (s *chaosStand) readLagBound() (store.DatabaseFailoverState, error) {
 	return row, err
 }
 
-func (s *chaosStand) checkSyncACKs() {
+func (s *chaosStand) checkAcknowledgedWrites() {
 	s.t.Helper()
-	if !s.syncMode {
+	o := s.observation()
+	acks := o.Acknowledged[s.replica.PrimaryAddress]
+	if len(acks) < 3 {
+		s.t.Fatal("too few acknowledged writes on the old primary to verify the promotion")
+	}
+	ids := make([]int64, 0, len(acks))
+	if s.syncMode {
+		ids = o.ConfirmedAcknowledgements
+		if len(ids) < 3 {
+			s.t.Fatal("no confirmed synchronous writer workload")
+		}
+	} else {
+		for _, ack := range acks {
+			ids = append(ids, ack.ID)
+		}
+	}
+	missing := s.missingWrites(ids)
+	if s.syncMode {
+		if len(missing) != 0 {
+			s.t.Fatalf("new primary lost acknowledged synchronous commits: %v", missing)
+		}
+		s.event("sync_acknowledgements_survived", ids)
 		return
 	}
-	acks := s.observation().ConfirmedAcknowledgements
-	if len(acks) < 3 {
-		s.t.Fatal("no confirmed synchronous writer workload")
+
+	last := acks[len(acks)-1].At
+	var missingIDs []int64
+	var oldestMissing time.Duration
+	missingBytes := 0
+	for _, ack := range acks {
+		if !missing[ack.ID] {
+			continue
+		}
+		missingIDs = append(missingIDs, ack.ID)
+		oldestMissing = max(oldestMissing, last.Sub(ack.At))
+		if s.engine.cache() {
+			writeID := strconv.FormatInt(ack.ID, 10)
+			// Count the serialized SET commands in the replication stream.
+			missingBytes += len(fmt.Sprintf("*3\r\n$3\r\nSET\r\n$%d\r\nchaos:%s\r\n$%d\r\n%s\r\n", len("chaos:")+len(writeID), writeID, len(writeID), writeID))
+		}
 	}
-	ids := make([]string, len(acks))
-	for i, ack := range acks {
-		ids[i] = strconv.FormatInt(ack, 10)
+	s.event("async_acknowledgements", map[string]any{
+		"checked": len(acks), "missing_ids": missingIDs, "oldest_missing_ms": oldestMissing.Milliseconds(), "missing_bytes": missingBytes,
+	})
+	if oldestMissing > chaosLagSeconds*time.Second || missingBytes > chaosLagBytes {
+		s.t.Fatalf("new primary lost acknowledged writes outside the reviewed bound: missing IDs %v, oldest missing %s, missing bytes %d",
+			missingIDs, oldestMissing, missingBytes)
 	}
-	q := "SELECT n FROM chaos_writes WHERE n IN (" + strings.Join(ids, ",") + ") ORDER BY n"
-	got, err := s.query(s.t.Context(), s.replica.ReplicaAddress, q)
-	if err != nil || got != strings.Join(ids, "\n") {
-		s.t.Fatalf("new primary lost acknowledged synchronous commits: got %q, want %v, error %v", got, acks, err)
+}
+
+func (s *chaosStand) missingWrites(ids []int64) map[int64]bool {
+	s.t.Helper()
+	missing := make(map[int64]bool)
+	for batch := range slices.Chunk(ids, 100) {
+		args := make([]string, len(batch))
+		for i, id := range batch {
+			args[i] = strconv.FormatInt(id, 10)
+		}
+		got, err := s.query(s.t.Context(), s.replica.ReplicaAddress, s.engine.writeLookup(args))
+		if err != nil {
+			s.t.Fatalf("look up acknowledged writes on the new primary: %v", err)
+		}
+		rows := strings.Fields(got)
+		if s.engine.cache() {
+			if len(rows) != len(batch) {
+				s.t.Fatalf("expected %d EXISTS replies from the new primary, got %q", len(batch), got)
+			}
+			for i, row := range rows {
+				switch row {
+				case "0":
+					missing[batch[i]] = true
+				case "1":
+					// This key survived.
+				default:
+					s.t.Fatalf("unexpected EXISTS reply %q for write %d", row, batch[i])
+				}
+			}
+			continue
+		}
+		pending := make(map[int64]bool, len(batch))
+		for _, id := range batch {
+			pending[id] = true
+		}
+		for _, row := range rows {
+			writeID, err := strconv.ParseInt(row, 10, 64)
+			if err != nil || !pending[writeID] {
+				s.t.Fatalf("unexpected response %q when looking up acknowledged writes", row)
+			}
+			delete(pending, writeID)
+		}
+		maps.Copy(missing, pending)
 	}
-	s.event("sync_acknowledgements_survived", acks)
+	return missing
 }

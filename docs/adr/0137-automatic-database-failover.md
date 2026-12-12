@@ -253,6 +253,7 @@ Build in four reviewable slices, PostgreSQL first. Slice 1 is split into two sta
 5. **Slice 4: Chaos verification.**
    - The Chaos workflow runs real PostgreSQL, MySQL and Valkey databases on the disposable runner. It cuts links with nftables, kills lease managers and the coordinator in separate processes, and resumes interrupted revisions from their on-disk store. A client on the Docker bridge keeps writing to each known copy and records acknowledgments together with lease and coordinator state.
    - Pull requests exercise partitions, an interrupted promotion revision, rebuilding and re-arming, excess SQL lag, and a killed cache agent during promotion. The nightly workflow runs the full fault matrix on all three engines. The workflow keeps the timelines and saves bounded state with failures.
+   - Post-failover stateless loss-recovery verification moves to a follow-up.
    - Chaos found that rebuilding and re-arming failed at the seed step. The control plane removed the lease key from the seed request. The arming flag still made the standby require the key. The seed request now leaves arming to the lease operation after the replica is streaming.
 
 ## Alternatives considered
@@ -270,6 +271,7 @@ Build in four reviewable slices, PostgreSQL first. Slice 1 is split into two sta
 ## Consequences
 
 - Databases with a replica on a three-server (or larger) fleet can recover automatically from a primary server loss in about `55` to `70 s` without human intervention, while keeping linked apps connected through private names and port paths.
+- If the control server restarts during a countdown and the primary stays unreachable, the restarted coordinator needs fresh primary evidence to bound write loss. After the startup hold it pauses with `failover_lag_unknown`, raises a critical `failover_held_back` alert with **Promote replica**, and creates no promotion change.
 - Split brain across network partitions, agent crashes, Docker daemon restarts, isolated reboots and control-plane backup restores is prevented by three-layer fencing (27 s agent stop, 30 s kernel nftables lease expiry, `restart: no` + `GuardStart`), monotonic generation high-water adoption, and a durable standby veto with a 35 s monotonic barrier.
 - **Residual boundaries:**
   - **Hypervisor VM pause, stun or live migration freeze (`>= 35 s`):** Linux `CLOCK_BOOTTIME` advances across guest-initiated suspend (S3), but both `CLOCK_BOOTTIME` and kernel nftables jiffies freeze during a hypervisor pause (such as KVM `kvmclock` restoration, VMware stun or a long snapshot freeze). If `P` is paused for `>= 35 s`, `R` can be promoted while `P` is frozen; when `P` unpauses, `P` can briefly accept writes (mainly from local clients on `P`, for at most one renewal interval until `C` or `R` replies `LEASE_REVOKED`). No asynchronous write lease closes a host-level VM freeze; PostgreSQL synchronous mode (Slice 2) is the real fence because `P` cannot commit without `R`'s acknowledgment.

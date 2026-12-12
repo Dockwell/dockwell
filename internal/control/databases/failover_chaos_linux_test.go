@@ -3,8 +3,11 @@
 package databases
 
 import (
+	"errors"
+	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,21 +93,21 @@ func (s *chaosStand) keepPrimaryFor(duration time.Duration, allowStall bool) {
 	s.t.Helper()
 	end := time.Now().Add(duration)
 	old := s.replica.PrimaryAddress
-	before := s.observation().LastAcknowledged[old]
+	before := s.observation().lastAcknowledged(old)
 	lastACK, progressedAt := before, time.Now()
 	s.wait("primary-only side of partition for "+duration.String(), duration+5*time.Second, func() bool {
 		o := s.observation()
 		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
 			s.t.Fatalf("a partition with a majority started failover: %+v %+v", o.Decision, o.Changes)
 		}
-		if ack := o.LastAcknowledged[old]; ack > lastACK {
+		if ack := o.lastAcknowledged(old); ack > lastACK {
 			lastACK, progressedAt = ack, time.Now()
 		}
 		if !allowStall && time.Since(progressedAt) > 10*time.Second {
 			s.t.Fatalf("primary stopped acknowledging writes during a partition with a majority: %+v", o.Probe)
 		}
 		if !time.Now().Before(end) {
-			if !allowStall && o.LastAcknowledged[old] <= before {
+			if !allowStall && o.lastAcknowledged(old) <= before {
 				s.t.Fatalf("primary made no committed write during the partition: %+v", o.Probe)
 			}
 			return true
@@ -116,12 +119,12 @@ func (s *chaosStand) keepPrimaryFor(duration time.Duration, allowStall bool) {
 func (s *chaosStand) waitPrimaryWrites() {
 	s.t.Helper()
 	p := s.replica.PrimaryAddress
-	before := s.observation().LastAcknowledged[p]
+	before := s.observation().lastAcknowledged(p)
 	s.wait("old primary resumes committing and both grantors see it again", 45*time.Second, func() bool {
 		o := s.observation()
 		const fresh = (7 * time.Second) / time.Millisecond
 		d := o.Decision
-		return o.LastAcknowledged[p] > before && o.Leases[chaosPrimary].Valid &&
+		return o.lastAcknowledged(p) > before && o.Leases[chaosPrimary].Valid &&
 			d.GrantAgeMS >= 0 && d.GrantAgeMS < int64(fresh) && d.WitnessAgeMS >= 0 && d.WitnessAgeMS < int64(fresh) &&
 			d.PeerGrantAgeMS >= 0 && d.PeerGrantAgeMS < int64(fresh) &&
 			(!s.syncMode || d.Sync && d.SyncConfirmedAgeMS >= 0 && d.SyncConfirmedAgeMS < int64(fresh))
@@ -135,20 +138,17 @@ func (s *chaosStand) partitions() {
 	s.stage("cut only primary to control for longer than the 30 second lease and 45 second wait")
 	s.links(false, true, true)
 	s.keepPrimaryFor(49*time.Second, false)
+	s.requireCut(true, false)
 	s.links(true, true, true)
 	s.waitPrimaryWrites()
 
 	s.stage("isolate the replica while the primary retains the control-plane grant")
 	s.links(true, false, false)
 	s.keepPrimaryFor(49*time.Second, s.syncMode)
+	s.requireCut(false, true)
 	if s.syncMode {
 		s.wait("critical synchronous stall with Resume writes without standby", 70*time.Second, func() bool {
-			return slices.ContainsFunc(s.observation().Alerts, func(a chaosAlert) bool {
-				// The alert panel uses the variant and subject to render its
-				// Resume writes without standby action.
-				return a.Variant == "failover_sync_stalled" && a.Subject == chaosDatabase &&
-					a.Severity == int32(spec.AlertRule_SEVERITY_CRITICAL)
-			})
+			return s.observation().hasCriticalAlert("failover_sync_stalled")
 		})
 		if o := s.observation(); len(o.Probe) == 0 || o.Probe[0].OK {
 			s.t.Fatalf("synchronous writes acknowledged while the replica was isolated: %+v", o.Probe)
@@ -160,6 +160,7 @@ func (s *chaosStand) partitions() {
 	s.stage("isolate control from both database agents")
 	s.links(false, false, true)
 	s.keepPrimaryFor(49*time.Second, false)
+	s.requireCut(true, true)
 	s.links(true, true, true)
 	s.waitPrimaryWrites()
 	s.stage("cut the primary off from both grantors")
@@ -169,6 +170,21 @@ func (s *chaosStand) partitions() {
 		return err == nil && !old.State.Running && s.observation().Leases[chaosPrimary].Expired
 	})
 	s.expectPromotion()
+}
+
+func (s *chaosStand) requireCut(controlPrimary, controlReplica bool) {
+	s.t.Helper()
+	o := s.observation()
+	d := o.Decision
+	const stale = failoverCorroborateAfter / time.Millisecond
+	if !o.Leases[chaosPrimary].Valid ||
+		(controlPrimary && d.GrantAgeMS < int64(stale)) ||
+		(controlReplica && d.WitnessAgeMS < int64(stale)) ||
+		(!controlPrimary && (d.GrantAgeMS < 0 || d.GrantAgeMS >= int64(stale))) ||
+		(!controlReplica && (d.WitnessAgeMS < 0 || d.WitnessAgeMS >= int64(stale) ||
+			d.PeerGrantAgeMS < 0 || d.PeerGrantAgeMS >= int64(stale))) {
+		s.t.Fatalf("control link cut was not corroborated by lease traffic: %+v, primary lease %+v", d, o.Leases[chaosPrimary])
+	}
 }
 
 func (s *chaosStand) flapping() {
@@ -219,16 +235,47 @@ func (s *chaosStand) crashRenewing() {
 	s.stage("SIGKILL after the control grant but before the primary applies that renewal")
 	s.armGate(chaosPrimary, "renew")
 	s.awaitGate(chaosPrimary, "renew", 10*time.Second)
+	endpoint := net.JoinHostPort(s.replica.PrimaryAddress, strconv.FormatUint(uint64(s.engine.port), 10))
+	dialer := net.Dialer{Timeout: 650 * time.Millisecond}
+	connect := func() error {
+		conn, err := dialer.DialContext(s.t.Context(), "tcp4", endpoint)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err
+	}
+	if err := connect(); err != nil {
+		s.t.Fatalf("primary TCP endpoint must be reachable before the kill: %v", err)
+	}
+	killedAt := time.Now()
 	s.kill(chaosPrimary)
-	// The primary's TCP endpoint is still reachable from its local bridge.
-	// Since the killed agent cannot run Layer 1, the kernel must cut writes.
+	// Prove the host-facing nftables backstop with connection attempts. A
+	// database query can time out for reasons unrelated to the lease.
+	connectedLate, consecutiveTimeouts := false, 0
 	s.wait("the primary remains running but the kernel expires its lease", 39*time.Second, func() bool {
-		o := s.observation()
-		if len(o.Probe) == 0 || o.Probe[0].OK || o.Probe[0].Error == "" {
+		if time.Since(killedAt) < 20*time.Second {
 			return false
 		}
+		started := time.Since(killedAt)
+		err := connect()
+		if err == nil {
+			s.event("kernel_expiry_connect", map[string]any{"since_kill_ms": started.Milliseconds(), "connected": true})
+			connectedLate = true
+			consecutiveTimeouts = 0
+			return false
+		}
+		s.event("kernel_expiry_connect", map[string]any{"since_kill_ms": started.Milliseconds(), "error": err.Error()})
+		var networkErr net.Error
+		if !connectedLate || !errors.As(err, &networkErr) || !networkErr.Timeout() {
+			consecutiveTimeouts = 0
+			return false
+		}
+		consecutiveTimeouts++
 		c, err := s.docker.InspectContainer(s.t.Context(), s.replica.PrimaryContainer)
-		return err == nil && c.State.Running
+		if err != nil || !c.State.Running {
+			s.t.Fatalf("the primary container must stay running through kernel lease expiry: %v", err)
+		}
+		return consecutiveTimeouts >= 3
 	})
 	s.restart(chaosPrimary)
 	s.waitPrimaryWrites()
@@ -254,7 +301,7 @@ func (s *chaosStand) crashPromoting() {
 	s.kill(chaosReplica)
 	s.restart(chaosReplica)
 	s.controlRPC("/resume", nil, nil)
-	s.expectWayForward()
+	s.expectPromotion()
 }
 
 func (s *chaosStand) restartCountdown() {
@@ -278,7 +325,13 @@ func (s *chaosStand) restartCountdown() {
 		}
 		return time.Now().After(end)
 	})
-	s.expectWayForward()
+	s.wait("restarted control plane holds failover when primary lag is unknown", 125*time.Second, func() bool {
+		o := s.observation()
+		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("control plane attempted a promotion without fresh primary evidence: %+v %+v", o.Decision, o.Changes)
+		}
+		return o.Decision.Held && o.Decision.Pause == "failover_lag_unknown" && o.hasCriticalAlert("failover_held_back")
+	})
 }
 
 func (s *chaosStand) restartRevision() {
@@ -320,18 +373,10 @@ func chaosHasChangeState(changes []chaosChange, state string) bool {
 	})
 }
 
-func (s *chaosStand) hasCriticalAction(actions ...string) bool {
-	for _, a := range s.observation().Alerts {
-		if a.Severity != int32(spec.AlertRule_SEVERITY_CRITICAL) || a.Title == "" {
-			continue
-		}
-		for _, action := range actions {
-			if strings.Contains(strings.ToLower(a.Detail), action) {
-				return true
-			}
-		}
-	}
-	return false
+func (o chaosEvidence) hasCriticalAlert(variant string) bool {
+	return slices.ContainsFunc(o.Alerts, func(a chaosAlert) bool {
+		return a.Variant == variant && a.Subject == chaosDatabase && a.Severity == int32(spec.AlertRule_SEVERITY_CRITICAL)
+	})
 }
 
 func (s *chaosStand) newPrimaryWritable() bool {
@@ -366,19 +411,8 @@ func (s *chaosStand) verifyPromotion() {
 		(!record.LastSyncMode && (record.LastLagSeconds > chaosLagSeconds || record.LastLagBytes > chaosLagBytes && s.engine.cache())) {
 		s.t.Fatalf("promotion breached the reviewed lag bound or lost confirmed synchronous status: %+v", record)
 	}
-	s.checkSyncACKs()
+	s.checkAcknowledgedWrites()
 	s.event("promotion", record)
-}
-
-func (s *chaosStand) expectWayForward() {
-	s.t.Helper()
-	s.wait("an applied promotion or a critical alert with an explicit recovery action", 125*time.Second, func() bool {
-		return s.promotionApplied() && s.newPrimaryWritable() ||
-			s.hasCriticalAction("promote replica", "rebuild", "open the change", "resume the change")
-	})
-	if s.promotionApplied() && s.newPrimaryWritable() {
-		s.verifyPromotion()
-	}
 }
 
 func (s *chaosStand) waitOldPrimaryFenced() {
@@ -408,11 +442,11 @@ func (s *chaosStand) recoverAndRebuild() {
 	}
 	removed := &v1.Change{}
 	s.controlRPC("/remove-empty", nil, removed)
-	before := s.observation().LastAcknowledged[s.replica.PrimaryAddress]
+	before := s.observation().lastAcknowledged(s.replica.PrimaryAddress)
 	s.wait("the empty server is removed while the primary commits", 15*time.Second, func() bool {
 		o := s.observation()
 		ch, found := findChaosChange(o.Changes, removed.GetId())
-		return found && ch.State == store.ChangeApplied && o.LastAcknowledged[s.replica.PrimaryAddress] > before
+		return found && ch.State == store.ChangeApplied && o.lastAcknowledged(s.replica.PrimaryAddress) > before
 	})
 
 	s.stage("lose the primary server and promote")
