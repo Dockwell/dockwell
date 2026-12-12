@@ -137,6 +137,7 @@ type unrecordedAutoFailover struct {
 	appliedAt         time.Time
 	lagSec            int64
 	lagBytes          int64
+	lossBoundSeconds  *int64
 	syncMode          bool
 	outcome           string // "promoted" or "failed"
 	reason            string
@@ -145,19 +146,21 @@ type unrecordedAutoFailover struct {
 }
 
 type failedAutoPromotion struct {
-	scope       string
-	dbID        string
-	svcName     string
-	replica     *spec.PostgresReplica
-	generation  uint64
-	changeID    string
-	primaryID   string
-	primaryName string
-	standbyID   string
-	standbyName string
-	lagSec      int64
-	lagBytes    int64
-	failoverAt  time.Time
+	scope            string
+	dbID             string
+	svcName          string
+	replica          *spec.PostgresReplica
+	generation       uint64
+	changeID         string
+	primaryID        string
+	primaryName      string
+	standbyID        string
+	standbyName      string
+	lagSec           int64
+	lagBytes         int64
+	lossBoundSeconds *int64
+	syncMode         bool
+	failoverAt       time.Time
 }
 
 type leftoverSyncPrimary struct {
@@ -460,19 +463,21 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 					cand.rep.GetFailoverGeneration() > 0 && cand.rep.GetFailoverGeneration() >= storedState.Generation &&
 					(storedState.LastChangeID == "" || cand.row.ChangeID == "" || storedState.LastChangeID == cand.row.ChangeID) {
 					snap.failedPromotions = append(snap.failedPromotions, failedAutoPromotion{
-						scope:       cand.row.Scope,
-						dbID:        dbID,
-						svcName:     cand.rep.GetService(),
-						replica:     cand.rep,
-						generation:  cand.rep.GetFailoverGeneration(),
-						changeID:    cmp.Or(storedState.LastChangeID, cand.row.ChangeID),
-						primaryID:   cmp.Or(storedState.LastFromServer, cand.rep.GetPrimaryServer()),
-						primaryName: cmp.Or(storedState.LastFromName, serverNames[cand.rep.GetPrimaryServer()], cand.rep.GetPrimaryServer()),
-						standbyID:   cmp.Or(storedState.LastToServer, cand.rep.GetServer()),
-						standbyName: cmp.Or(storedState.LastToName, serverNames[cand.rep.GetServer()], cand.rep.GetServer()),
-						lagSec:      storedState.LastLagSeconds,
-						lagBytes:    max(storedState.LastLagBytes, 0),
-						failoverAt:  storedState.LastFailoverAt,
+						scope:            cand.row.Scope,
+						dbID:             dbID,
+						svcName:          cand.rep.GetService(),
+						replica:          cand.rep,
+						generation:       cand.rep.GetFailoverGeneration(),
+						changeID:         cmp.Or(storedState.LastChangeID, cand.row.ChangeID),
+						primaryID:        cmp.Or(storedState.LastFromServer, cand.rep.GetPrimaryServer()),
+						primaryName:      cmp.Or(storedState.LastFromName, serverNames[cand.rep.GetPrimaryServer()], cand.rep.GetPrimaryServer()),
+						standbyID:        cmp.Or(storedState.LastToServer, cand.rep.GetServer()),
+						standbyName:      cmp.Or(storedState.LastToName, serverNames[cand.rep.GetServer()], cand.rep.GetServer()),
+						lagSec:           storedState.LastLagSeconds,
+						lagBytes:         max(storedState.LastLagBytes, 0),
+						lossBoundSeconds: storedState.LastLossBoundSeconds,
+						syncMode:         storedState.LastSyncMode,
+						failoverAt:       storedState.LastFailoverAt,
 					})
 				}
 				if cand.row.ChangeID == "" || storedState.LastChangeID == cand.row.ChangeID &&
@@ -598,6 +603,7 @@ func extractUnrecordedAutoFailover(rep *spec.PostgresReplica, ch store.Change, s
 	}
 	plan, _ := revision.DecodePlan(ch.Plan)
 	var lagSec, lagBytes int64
+	var lossBoundSeconds *int64
 	var syncMode bool
 	if plan != nil {
 		for i := range plan.Notes {
@@ -612,6 +618,11 @@ func extractUnrecordedAutoFailover(rep *spec.PostgresReplica, ch store.Change, s
 				if len(n.Names) >= 5 && n.Names[4] == "sync" {
 					syncMode = true
 				}
+				if len(n.Names) >= 6 {
+					if v, err := strconv.ParseInt(n.Names[5], 10, 64); err == nil && v >= 0 {
+						lossBoundSeconds = &v
+					}
+				}
 			}
 		}
 	}
@@ -623,19 +634,20 @@ func extractUnrecordedAutoFailover(rep *spec.PostgresReplica, ch store.Change, s
 		appliedAt = ch.CreatedAt
 	}
 	return unrecordedAutoFailover{
-		dbID:        rep.GetDatabaseId(),
-		svcName:     rep.GetService(),
-		primaryID:   rep.GetPrimaryServer(),
-		primaryName: cmp.Or(serverNames[rep.GetPrimaryServer()], rep.GetPrimaryServer()),
-		standbyID:   rep.GetServer(),
-		standbyName: cmp.Or(serverNames[rep.GetServer()], rep.GetServer()),
-		changeID:    ch.ID,
-		appliedAt:   appliedAt,
-		lagSec:      lagSec,
-		lagBytes:    lagBytes,
-		syncMode:    syncMode,
-		outcome:     outcome,
-		reason:      reason,
+		dbID:             rep.GetDatabaseId(),
+		svcName:          rep.GetService(),
+		primaryID:        rep.GetPrimaryServer(),
+		primaryName:      cmp.Or(serverNames[rep.GetPrimaryServer()], rep.GetPrimaryServer()),
+		standbyID:        rep.GetServer(),
+		standbyName:      cmp.Or(serverNames[rep.GetServer()], rep.GetServer()),
+		changeID:         ch.ID,
+		appliedAt:        appliedAt,
+		lagSec:           lagSec,
+		lagBytes:         lagBytes,
+		lossBoundSeconds: lossBoundSeconds,
+		syncMode:         syncMode,
+		outcome:          outcome,
+		reason:           reason,
 	}, true
 }
 
@@ -656,6 +668,7 @@ func (h *Handler) clearPromotingState(dbID, expectedChangeID string, markHeldBac
 		st.activeChangeID = ""
 		st.activeLagSec = 0
 		st.activeLagBytes = 0
+		st.activeLossBoundSeconds = nil
 		st.activeSyncMode = false
 		st.primarySilentSince = time.Time{}
 		st.countdownStartedAt = time.Time{}
@@ -678,17 +691,18 @@ func (h *Handler) clearPromotingState(dbID, expectedChangeID string, markHeldBac
 // without ever releasing the standby's veto (C3).
 func (h *Handler) settleInMemoryPromotions(ctx context.Context, snap *failoverSnapshot) {
 	type inFlight struct {
-		dbID      string
-		gen       uint64
-		changeID  string
-		svcName   string
-		primaryID string
-		primary   string
-		standbyID string
-		standby   string
-		lagSec    int64
-		lagBytes  int64
-		syncMode  bool
+		dbID             string
+		gen              uint64
+		changeID         string
+		svcName          string
+		primaryID        string
+		primary          string
+		standbyID        string
+		standby          string
+		lagSec           int64
+		lagBytes         int64
+		lossBoundSeconds *int64
+		syncMode         bool
 	}
 	var list []inFlight
 	h.failover.mu.Lock()
@@ -697,17 +711,18 @@ func (h *Handler) settleInMemoryPromotions(ctx context.Context, snap *failoverSn
 			continue
 		}
 		list = append(list, inFlight{
-			dbID:      dbID,
-			gen:       st.promotingGen,
-			changeID:  st.activeChangeID,
-			svcName:   st.promotingSvcName,
-			primaryID: st.promotingPrimaryID,
-			primary:   st.promotingPrimary,
-			standbyID: st.promotingStandbyID,
-			standby:   st.promotingStandby,
-			lagSec:    st.activeLagSec,
-			lagBytes:  st.activeLagBytes,
-			syncMode:  st.activeSyncMode,
+			dbID:             dbID,
+			gen:              st.promotingGen,
+			changeID:         st.activeChangeID,
+			svcName:          st.promotingSvcName,
+			primaryID:        st.promotingPrimaryID,
+			primary:          st.promotingPrimary,
+			standbyID:        st.promotingStandbyID,
+			standby:          st.promotingStandby,
+			lagSec:           st.activeLagSec,
+			lagBytes:         st.activeLagBytes,
+			lossBoundSeconds: st.activeLossBoundSeconds,
+			syncMode:         st.activeSyncMode,
 		})
 	}
 	h.failover.mu.Unlock()
@@ -761,22 +776,26 @@ func (h *Handler) settleInMemoryPromotions(ctx context.Context, snap *failoverSn
 			if item.syncMode {
 				snap.unrecordedFails[idx].syncMode = true
 			}
+			if snap.unrecordedFails[idx].lossBoundSeconds == nil {
+				snap.unrecordedFails[idx].lossBoundSeconds = item.lossBoundSeconds
+			}
 			continue
 		}
 		snap.unrecordedFails = append(snap.unrecordedFails, unrecordedAutoFailover{
-			dbID:        item.dbID,
-			svcName:     item.svcName,
-			primaryID:   item.primaryID,
-			primaryName: item.primary,
-			standbyID:   item.standbyID,
-			standbyName: item.standby,
-			changeID:    item.changeID,
-			appliedAt:   h.now(),
-			lagSec:      item.lagSec,
-			lagBytes:    item.lagBytes,
-			syncMode:    item.syncMode,
-			outcome:     outcome,
-			reason:      rec.Error,
+			dbID:             item.dbID,
+			svcName:          item.svcName,
+			primaryID:        item.primaryID,
+			primaryName:      item.primary,
+			standbyID:        item.standbyID,
+			standbyName:      item.standby,
+			changeID:         item.changeID,
+			appliedAt:        h.now(),
+			lagSec:           item.lagSec,
+			lagBytes:         item.lagBytes,
+			lossBoundSeconds: item.lossBoundSeconds,
+			syncMode:         item.syncMode,
+			outcome:          outcome,
+			reason:           rec.Error,
 		})
 	}
 }
@@ -826,18 +845,20 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 				return nil
 			}
 			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
-				DatabaseID:     rec.dbID,
-				LastFailoverAt: now,
-				LastChangeID:   rec.changeID,
-				LastFromServer: rec.primaryID,
-				LastFromName:   rec.primaryName,
-				LastToServer:   rec.standbyID,
-				LastToName:     rec.standbyName,
-				LastLagSeconds: rec.lagSec,
-				LastLagBytes:   rec.lagBytes,
-				LastOutcome:    "failed",
-				LastReason:     reason,
-				UpdatedAt:      h.now(),
+				DatabaseID:           rec.dbID,
+				LastFailoverAt:       now,
+				LastChangeID:         rec.changeID,
+				LastFromServer:       rec.primaryID,
+				LastFromName:         rec.primaryName,
+				LastToServer:         rec.standbyID,
+				LastToName:           rec.standbyName,
+				LastLagSeconds:       rec.lagSec,
+				LastLagBytes:         rec.lagBytes,
+				LastLossBoundSeconds: rec.lossBoundSeconds,
+				LastSyncMode:         rec.syncMode,
+				LastOutcome:          "failed",
+				LastReason:           reason,
+				UpdatedAt:            h.now(),
 			})
 		}); err != nil || alreadyRecorded {
 			return
@@ -870,19 +891,20 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 			return nil
 		}
 		return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
-			DatabaseID:     rec.dbID,
-			LastFailoverAt: now,
-			LastChangeID:   rec.changeID,
-			LastFromServer: rec.primaryID,
-			LastFromName:   rec.primaryName,
-			LastToServer:   rec.standbyID,
-			LastToName:     rec.standbyName,
-			LastLagSeconds: rec.lagSec,
-			LastLagBytes:   rec.lagBytes,
-			LastSyncMode:   rec.syncMode,
-			LastOutcome:    "promoted",
-			LastReason:     fmt.Sprintf("%s was unreachable to the control server and %s.", rec.primaryName, rec.standbyName),
-			UpdatedAt:      h.now(),
+			DatabaseID:           rec.dbID,
+			LastFailoverAt:       now,
+			LastChangeID:         rec.changeID,
+			LastFromServer:       rec.primaryID,
+			LastFromName:         rec.primaryName,
+			LastToServer:         rec.standbyID,
+			LastToName:           rec.standbyName,
+			LastLagSeconds:       rec.lagSec,
+			LastLagBytes:         rec.lagBytes,
+			LastLossBoundSeconds: rec.lossBoundSeconds,
+			LastSyncMode:         rec.syncMode,
+			LastOutcome:          "promoted",
+			LastReason:           fmt.Sprintf("%s was unreachable to the control server and %s.", rec.primaryName, rec.standbyName),
+			UpdatedAt:            h.now(),
 		})
 	}); err != nil || alreadyRecorded {
 		return
@@ -901,40 +923,34 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 	h.resolveFailoverAlert(ctx, openAlerts, "failover-held:"+rec.dbID)
 	h.resolveFailoverAlert(ctx, openAlerts, "failover-sync-stalled:"+rec.dbID)
 	h.wakeFailoverMesh()
-	boundSec := rec.lagSec + failoverReportingIntervalSec
 	variant := "failover_completed"
-	detail := fmt.Sprintf("Last observed lag was %d s, so up to ~%d s of recent committed writes may have been lost. Automatic failover is now turned off with no replica. Rebuild %s as a replica once it returns.", rec.lagSec, boundSec, rec.primaryName)
+	detail := asyncFailoverLossDetail(rec.lossBoundSeconds)
 	if rec.syncMode {
 		variant = "failover_completed_sync"
-		detail = fmt.Sprintf("Synchronous replication lost zero committed writes. Automatic failover is now turned off with no replica. Rebuild %s as a replica once it returns.", rec.primaryName)
-	}
-	if rec.changeFailed {
-		if rec.syncMode {
-			detail = fmt.Sprintf("Synchronous replication lost zero committed writes. Automatic failover is now turned off with no replica. Open the change to verify any remaining steps, and rebuild %s as a replica once it returns.", rec.primaryName)
-		} else {
-			detail = fmt.Sprintf("Last observed lag was %d s, so up to ~%d s of recent committed writes may have been lost. Automatic failover is now turned off with no replica. Open the change to verify any remaining steps, and rebuild %s as a replica once it returns.", rec.lagSec, boundSec, rec.primaryName)
-		}
-	}
-	if rec.lagSec < 0 {
+		detail = "Synchronous replication lost zero committed writes."
+	} else if rec.lagSec < 0 {
 		variant = "failover_completed_cache"
-		detail = fmt.Sprintf("%s Last observed backlog was %s. The age of the last replicated write is unknown. Rebuild %s as a replica.", cacheFailoverDisclosure, replicaSize(rec.lagBytes), rec.primaryName)
-		if rec.changeFailed {
-			detail = fmt.Sprintf("%s Linked apps may still point at %s. Open the change to check the remaining steps.", cacheFailoverDisclosure, rec.primaryName)
-		}
+	}
+	detail += " Automatic failover is off until you rebuild a standby."
+	if rec.changeFailed {
+		detail += " Open the change to check the remaining steps."
+	} else {
+		detail += fmt.Sprintf(" Rebuild %s as a replica once it returns.", rec.primaryName)
 	}
 	h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
-		thing:       "failover-completed:" + rec.dbID,
-		variant:     variant,
-		severity:    spec.AlertRule_SEVERITY_CRITICAL,
-		dbID:        rec.dbID,
-		svcName:     rec.svcName,
-		serverID:    rec.primaryID,
-		serverName:  rec.primaryName,
-		where:       rec.standbyName,
-		changeID:    rec.changeID,
-		lagSecValue: clampNonNegativeInt32(rec.lagSec),
-		title:       fmt.Sprintf("%s failed over from %s to %s", rec.svcName, rec.primaryName, rec.standbyName),
-		detail:      detail,
+		thing:            "failover-completed:" + rec.dbID,
+		variant:          variant,
+		severity:         spec.AlertRule_SEVERITY_CRITICAL,
+		dbID:             rec.dbID,
+		svcName:          rec.svcName,
+		serverID:         rec.primaryID,
+		serverName:       rec.primaryName,
+		where:            rec.standbyName,
+		changeID:         rec.changeID,
+		lagSecValue:      clampNonNegativeInt32(rec.lagSec),
+		lossBoundSeconds: rec.lossBoundSeconds,
+		title:            fmt.Sprintf("%s failed over from %s to %s", rec.svcName, rec.primaryName, rec.standbyName),
+		detail:           detail,
 	})
 }
 
@@ -982,6 +998,8 @@ func (h *Handler) reconcileFailedAutoPromotion(ctx context.Context, fp *failedAu
 		appliedAt:         at,
 		lagSec:            fp.lagSec,
 		lagBytes:          fp.lagBytes,
+		lossBoundSeconds:  fp.lossBoundSeconds,
+		syncMode:          fp.syncMode,
 		outcome:           "promoted",
 		promotedConfirmed: true,
 	}, openAlerts)
@@ -1581,7 +1599,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	h.failover.mu.Unlock()
 
 	// 13. Countdown elapsed: run all pre-veto checks, then veto, verify barrier, and promote.
-	h.executeAutomaticPromotion(ctx, t, gen, maxLagSec, lastAliveAt, lastWitness, openAlerts)
+	h.executeAutomaticPromotion(ctx, t, gen, maxLagSec, lastAliveAt, lastWitness, lastWitnessAt, openAlerts)
 }
 
 type maintenancePause struct {
@@ -2115,6 +2133,7 @@ func (h *Handler) executeAutomaticPromotion(
 	maxLagSec uint32,
 	lastAliveAt time.Time,
 	lastWitness *agentv1.DatabaseWitnessReport,
+	lastWitnessAt time.Time,
 	openAlerts map[string]store.Alert,
 ) {
 	dbID := t.replica.GetDatabaseId()
@@ -2234,15 +2253,40 @@ func (h *Handler) executeAutomaticPromotion(
 	ref := resource.Ref{Kind: pgreplica.Kind, Scope: db.ref.Scope, Name: repRow.row.Name}
 	edits = append([]revision.Edit{{Ref: ref, Spec: next, Base: repRow.row.Revision, Servers: []string{next.GetServer()}}}, edits...)
 
-	boundSec := lagSec + failoverReportingIntervalSec
+	// Use the timestamp of the accepted primary position. For a cache, only a
+	// matching offset that the standby received can date the loss window.
+	sampleAt := primaryWALAt
+	cache := cacheReplicaEngine(next.GetEngine())
+	if cache {
+		sampleAt = engineLag.coveredCacheSampleAt(state.GetReceivedLsn(), state.GetCacheReplId())
+	} else if database.ReplicaSQL(next.GetEngine()) {
+		sampleAt = engineLag.at
+	}
+	var lossBoundSeconds *int64
+	if !syncConfirmed && !sampleAt.IsZero() {
+		controlGrant := h.failover.startedAt
+		if preCGrantGen == gen && !preCGrantAt.IsZero() {
+			controlGrant = preCGrantAt
+		}
+		latestGrant := latestFailoverGrant(controlGrant, lastWitnessAt, lastWitness.GetLastGrantAgeMs(), lastWitness.GetAgentUptimeMs())
+		// Allow for a different reply latency when the veto confirms the peer's age.
+		lossBoundSeconds = new(failoverLossBoundSeconds(lagSec, sampleAt, latestGrant.Add(database.FailoverRenewTimeout)))
+	}
+	mode := "async"
+	if cache {
+		mode = "cache"
+	}
+	bound := ""
+	if lossBoundSeconds != nil {
+		bound = strconv.FormatInt(*lossBoundSeconds, 10)
+	}
 	dataLossNote := revision.Note{
 		Reason:  "automatic_failover_data_loss",
 		Ref:     db.ref,
-		Names:   []string{t.primaryName, t.standbyName, strconv.FormatInt(lagSec, 10), strconv.FormatInt(lagBytes, 10)},
-		Message: fmt.Sprintf("Asynchronous failover: last observed lag was %d s, so up to ~%d s of recent committed writes not yet shipped to %s before %s stopped may have been lost. Automatic failover is now turned off until you rebuild %s as a replica.", lagSec, boundSec, t.standbyName, t.primaryName, t.primaryName),
+		Names:   []string{t.primaryName, t.standbyName, strconv.FormatInt(lagSec, 10), strconv.FormatInt(lagBytes, 10), mode, bound},
+		Message: fmt.Sprintf("%s Automatic failover is off until you rebuild %s as a replica.", asyncFailoverLossDetail(lossBoundSeconds), t.primaryName),
 	}
-	if cacheReplicaEngine(next.GetEngine()) {
-		dataLossNote.Message = fmt.Sprintf("%s Last observed backlog was %s. The age of the last replicated write is unknown.", cacheFailoverDisclosure, replicaSize(lagBytes))
+	if cache {
 		lagSec = -1
 	}
 	if syncConfirmed {
@@ -2344,10 +2388,18 @@ func (h *Handler) executeAutomaticPromotion(
 
 	// Post-veto barrier re-check against both C's atomic snapshot and R's veto reply.
 	monoNowPost := h.failover.nowMono()
-	if postWait := h.barrierRemaining(
+	postWait := h.barrierRemaining(
 		monoNowPost, lastCGrantAt, lastCGrantGen, gen,
 		vetoRes.GetAgentUptimeMs(), vetoRes.GetLastGrantAgeMs(), barrier,
-	); postWait > 0 {
+	)
+	controlGrant := h.failover.startedAt
+	if lastCGrantGen == gen && !lastCGrantAt.IsZero() {
+		controlGrant = lastCGrantAt
+	}
+	latestGrant := latestFailoverGrant(controlGrant, monoNowPost, vetoRes.GetLastGrantAgeMs(), vetoRes.GetAgentUptimeMs())
+	// The veto may reveal a grant the witness had not yet reported when the plan was proposed.
+	boundStale := lossBoundSeconds != nil && failoverLossBoundSeconds(max(0, lagSec), sampleAt, latestGrant) > *lossBoundSeconds
+	if postWait > 0 || boundStale {
 		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
 		if releaseVetoes(true) {
 			h.failover.mu.Lock()
@@ -2358,7 +2410,7 @@ func (h *Handler) executeAutomaticPromotion(
 			return
 		}
 		h.holdBackFailover(ctx, t, false, "failover_failed",
-			fmt.Sprintf("Primary %s is fenced after standby %s reported an active lease barrier and veto release failed. Review Promote replica on %s.", t.primaryName, t.standbyName, t.standbyName),
+			fmt.Sprintf("Primary %s is fenced. The standby's lease evidence changed and its veto could not be released. Review Promote replica on %s.", t.primaryName, t.standbyName),
 			lagSec, lagBytes, openAlerts)
 		return
 	}
@@ -2416,6 +2468,7 @@ func (h *Handler) executeAutomaticPromotion(
 	st.activeChangeID = plan.Change
 	st.activeLagSec = lagSec
 	st.activeLagBytes = lagBytes
+	st.activeLossBoundSeconds = lossBoundSeconds
 	st.activeSyncMode = syncConfirmed
 	st.countdownStartedAt = time.Time{}
 	st.countdownDeadline = time.Time{}
@@ -2469,18 +2522,19 @@ func (h *Handler) replicaHeldByApplyingChange(ctx context.Context, replicaResour
 }
 
 type failoverAlertSpec struct {
-	thing       string
-	variant     string
-	severity    spec.AlertRule_Severity
-	dbID        string
-	svcName     string
-	serverID    string
-	serverName  string
-	where       string
-	changeID    string
-	lagSecValue int32
-	title       string
-	detail      string
+	thing            string
+	variant          string
+	severity         spec.AlertRule_Severity
+	dbID             string
+	svcName          string
+	serverID         string
+	serverName       string
+	where            string
+	changeID         string
+	lagSecValue      int32
+	lossBoundSeconds *int64
+	title            string
+	detail           string
 }
 
 func (h *Handler) openFailoverAlert(ctx context.Context, openAlerts map[string]store.Alert, a failoverAlertSpec) {
@@ -2492,11 +2546,12 @@ func (h *Handler) openFailoverAlert(ctx context.Context, openAlerts map[string]s
 		return
 	}
 	factsJSON, err := json.Marshal(alerts.Facts{
-		Variant: a.variant,
-		Server:  a.serverName,
-		Where:   a.where,
-		Value:   a.lagSecValue,
-		Change:  a.changeID,
+		Variant:          a.variant,
+		Server:           a.serverName,
+		Where:            a.where,
+		Value:            a.lagSecValue,
+		LossBoundSeconds: a.lossBoundSeconds,
+		Change:           a.changeID,
 	})
 	if err != nil {
 		return
@@ -3065,7 +3120,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 				notes = append(notes, *ovNote)
 			}
 		} else {
-			notes = append(notes, asyncFailoverNote(p.ref, engine, maxLagSec, primaryName))
+			notes = append(notes, asyncFailoverNote(p.ref, engine, maxLagSec))
 		}
 		notes = append(notes,
 			revision.Note{

@@ -1945,8 +1945,10 @@ type EventAlert struct {
 	TakenFrom *Actor `protobuf:"bytes,17,opt,name=taken_from,json=takenFrom,proto3" json:"taken_from,omitempty"`
 	// The failed change's summary message, for the panel's alert title.
 	SubjectSummaryMessage *ChangeSummary `protobuf:"bytes,18,opt,name=subject_summary_message,json=subjectSummaryMessage,proto3" json:"subject_summary_message,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Recent writes that may be missing after automatic database failover.
+	LossBoundSeconds *int64 `protobuf:"varint,19,opt,name=loss_bound_seconds,json=lossBoundSeconds,proto3,oneof" json:"loss_bound_seconds,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *EventAlert) Reset() {
@@ -2103,6 +2105,13 @@ func (x *EventAlert) GetSubjectSummaryMessage() *ChangeSummary {
 		return x.SubjectSummaryMessage
 	}
 	return nil
+}
+
+func (x *EventAlert) GetLossBoundSeconds() int64 {
+	if x != nil && x.LossBoundSeconds != nil {
+		return *x.LossBoundSeconds
+	}
+	return 0
 }
 
 // EventTerminal is a terminal on a server, as its opening or closing tells of it.
@@ -3140,7 +3149,7 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1a\n" +
 	"\bprevious\x18\x03 \x01(\tR\bprevious\x12!\n" +
 	"\fbehind_proxy\x18\x04 \x01(\bR\vbehindProxy\x122\n" +
-	"\x15previous_behind_proxy\x18\x05 \x01(\bR\x13previousBehindProxy\"\xbe\x05\n" +
+	"\x15previous_behind_proxy\x18\x05 \x01(\bR\x13previousBehindProxy\"\x88\x06\n" +
 	"\n" +
 	"EventAlert\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -3163,7 +3172,9 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\x05value\x18\x10 \x01(\x05R\x05value\x121\n" +
 	"\n" +
 	"taken_from\x18\x11 \x01(\v2\x12.dockwell.v1.ActorR\ttakenFrom\x12R\n" +
-	"\x17subject_summary_message\x18\x12 \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x15subjectSummaryMessage\"\x89\x03\n" +
+	"\x17subject_summary_message\x18\x12 \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x15subjectSummaryMessage\x121\n" +
+	"\x12loss_bound_seconds\x18\x13 \x01(\x03H\x00R\x10lossBoundSeconds\x88\x01\x01B\x15\n" +
+	"\x13_loss_bound_seconds\"\x89\x03\n" +
 	"\rEventTerminal\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x127\n" +
@@ -3423,6 +3434,7 @@ func file_dockwell_v1_event_proto_init() {
 	file_dockwell_v1_options_proto_init()
 	file_dockwell_v1_task_proto_init()
 	file_dockwell_v1_terminal_proto_init()
+	file_dockwell_v1_event_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

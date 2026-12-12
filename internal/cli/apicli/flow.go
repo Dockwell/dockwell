@@ -202,11 +202,11 @@ func (r *runner) print(msg proto.Message, lines bool) error {
 		return nil
 	case *dockwellv1.GetAlertIncidentResponse:
 		// With the panel's address, for the sign-in a next step names.
-		incidentText(r.env.Out, m, r.client.URL)
+		incidentText(r.env.Out, m, r.client.URL, deliveryChinese(r.env.Getenv))
 		return nil
 	case *dockwellv1.PlanDockerMaintenanceResponse:
 		if r.opts.planOnly {
-			renderChangeWithOptions(r.env.Out, m.GetChange(), r.env.now(), true)
+			renderChangeWithOptions(r.env.Out, m.GetChange(), r.env.now(), true, deliveryChinese(r.env.Getenv))
 			return nil
 		}
 	}

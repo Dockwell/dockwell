@@ -946,6 +946,9 @@ msgstr "Automatic failover for {subject} paused after a failed reboot on {server
 msgid "Automatic failover for {subject} was held back"
 msgstr "Automatic failover for {subject} was held back"
 
+msgid "Automatic failover is off until you rebuild {source} as a replica."
+msgstr "Automatic failover is off until you rebuild {source} as a replica."
+
 msgid "Backed up the control plane"
 msgstr "Backed up the control plane"
 
@@ -1276,11 +1279,6 @@ msgstr "Kept a copy of {0}'s record made in {providerName}, as the name holds an
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 
-#. placeholder {0}: String(lag)
-#. placeholder {1}: String(bound)
-msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild {source}."
-msgstr "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild {source}."
-
 msgid "Left a shared terminal on {server}"
 msgstr "Left a shared terminal on {server}"
 
@@ -1436,9 +1434,6 @@ msgstr "Put back {path} on {server}, which can let someone back in"
 
 msgid "Read {path} on {server}"
 msgstr "Read {path} on {server}"
-
-msgid "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
-msgstr "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
 
 msgid "Refused a push to {name} whose secret didn't match"
 msgstr "Refused a push to {name} whose secret didn't match"
@@ -15883,6 +15878,12 @@ msgstr "Apply this only if the app can take it."
 msgid "Asked from {from}"
 msgstr "Asked from {from}"
 
+msgid "Automatic failover is off until you rebuild {primary} as a replica."
+msgstr "Automatic failover is off until you rebuild {primary} as a replica."
+
+msgid "Automatic failover uses a {limit} s limit on sampled replication lag"
+msgstr "Automatic failover uses a {limit} s limit on sampled replication lag"
+
 msgid "Back it up first if you need it: undo may not bring it back."
 msgstr "Back it up first if you need it: undo may not bring it back."
 
@@ -16473,8 +16474,8 @@ msgstr "Read it for the rest before you pass one a secret."
 msgid "Reboot may wait until the next day"
 msgstr "Reboot may wait until the next day"
 
-msgid "Recent acknowledged writes can be lost"
-msgstr "Recent acknowledged writes can be lost"
+msgid "Recent writes can be lost"
+msgstr "Recent writes can be lost"
 
 msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
 msgstr "Reconnect the app with its own prefixed cache user or run it beside the cache."
@@ -16496,9 +16497,6 @@ msgstr "Replaces {name} on {server} with the copy from {taken}"
 
 msgid "Replaces {name} on {server} with the dump from {taken}"
 msgstr "Replaces {name} on {server} with the dump from {taken}"
-
-msgid "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
-msgstr "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
 
 msgid "Restarts only container {id} on this server"
 msgstr "Restarts only container {id} on this server"
@@ -16580,6 +16578,9 @@ msgstr "Synchronous failover is on."
 msgid "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
 msgstr "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
 
+msgid "Synchronous replication lost zero committed writes."
+msgstr "Synchronous replication lost zero committed writes."
+
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "Take out the range that covers everything for it to ban anyone."
 
@@ -16618,6 +16619,9 @@ msgstr "The agent on {target} can't end sessions when it rotates a cache passwor
 
 msgid "The app's cache password crosses each server's bridge in clear text"
 msgstr "The app's cache password crosses each server's bridge in clear text"
+
+msgid "The backlog limit applies to the last sample"
+msgstr "The backlog limit applies to the last sample"
 
 msgid "The blocked addresses can't reach {ports}."
 msgstr "The blocked addresses can't reach {ports}."
@@ -16902,6 +16906,18 @@ msgstr "With its Dockerfile, from <0>{0}</0>."
 
 msgid "With its Dockerfile."
 msgstr "With its Dockerfile."
+
+msgid "Writes can be lost between samples and until the old primary's lease expires."
+msgstr "Writes can be lost between samples and until the old primary's lease expires."
+
+msgid "Writes can be lost between samples and until the old primary's {lease} s lease expires."
+msgstr "Writes can be lost between samples and until the old primary's {lease} s lease expires."
+
+msgid "Writes can be lost until the old primary's lease expires."
+msgstr "Writes can be lost until the old primary's lease expires."
+
+msgid "Writes can be lost until the old primary's {lease} s lease expires."
+msgstr "Writes can be lost until the old primary's {lease} s lease expires."
 
 #. placeholder {0}: list(items)
 msgid "Writes for {0} can be lost on failover."
@@ -19299,11 +19315,6 @@ msgstr "Failed over to {toName}, change incomplete"
 msgid "Failing over to {standbyName}"
 msgstr "Failing over to {standbyName}"
 
-#. placeholder {0}: String(lagSec)
-#. placeholder {1}: String(boundSec)
-msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a standby."
-msgstr "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a standby."
-
 msgid "Linked apps may still point at the old primary."
 msgstr "Linked apps may still point at the old primary."
 
@@ -19486,13 +19497,13 @@ msgstr "Failover timing and lag limits"
 
 #. placeholder {0}: String(waitSec)
 #. placeholder {1}: String(maxLagSec)
-msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
-msgstr "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
+msgid "Fails over to {standbyName} after {0} s · Async, max {1} s sampled lag · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Async, max {1} s sampled lag · {lease}"
 
 #. placeholder {0}: String(waitSec)
 #. placeholder {1}: String(maxLagMiB)
-msgid "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
-msgstr "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
+msgid "Fails over to {standbyName} after {0} s · Max sampled lag {1} MiB · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Max sampled lag {1} MiB · {lease}"
 
 #. placeholder {0}: String(waitSec)
 msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
@@ -19574,6 +19585,9 @@ msgstr "Standby {standbyName} is unreachable, so automatic failover cannot run u
 msgid "Synchronous"
 msgstr "Synchronous"
 
+msgid "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
+msgstr "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
+
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 
@@ -19626,9 +19640,8 @@ msgstr "Waiting for servers to reconnect after the control server started."
 msgid "Writes are unavailable while {primaryName} checks that its old database process stopped."
 msgstr "Writes are unavailable while {primaryName} checks that its old database process stopped."
 
-#. placeholder {0}: String(boundLossSec)
-msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
-msgstr "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
+msgid "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires."
+msgstr "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires."
 
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
@@ -20583,6 +20596,13 @@ msgstr "The app signs in as {name}, through a link that follows the database"
 
 msgid "Use {name} in an app"
 msgstr "Use {name} in an app"
+
+msgid "Recent writes may have been lost. Dockwell could not bound the loss window."
+msgstr "Recent writes may have been lost. Dockwell could not bound the loss window."
+
+#. placeholder {0}: String(bound)
+msgid "Up to {0} s of recent writes may have been lost."
+msgstr "Up to {0} s of recent writes may have been lost."
 
 msgid "No client tool"
 msgstr "No client tool"

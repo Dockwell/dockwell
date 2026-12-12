@@ -441,7 +441,9 @@ describe("automatic database failover controls (ADR 0137)", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Turn on automatic failover" }));
     const sheet = await screen.findByRole("dialog", { name: "Turn on automatic failover" });
-    expect(sheet).toHaveTextContent("Writes stay fast, and failover can lose up to 45 s of recent committed writes.");
+    expect(sheet).toHaveTextContent(
+      "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires.",
+    );
     expect(sheet).toHaveTextContent("Wait 45 s · Max lag 30 s");
     await user.click(within(sheet).getByRole("button", { name: "Review plan" }));
     await waitFor(() =>
@@ -478,7 +480,9 @@ describe("automatic database failover controls (ADR 0137)", () => {
       },
       { databases: { configureDatabaseFailover } },
     );
-    expect(await screen.findByText("Fails over to db-2 after 45 s · Async, max 30 s lag · Lease valid")).toBeVisible();
+    expect(
+      await screen.findByText("Fails over to db-2 after 45 s · Async, max 30 s sampled lag · Lease valid"),
+    ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Turn off" }));
     await waitFor(() =>
       expect(configureDatabaseFailover).toHaveBeenCalledWith(
@@ -799,6 +803,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
         toServerId: "srv_2",
         toServerName: "db-2",
         lagSeconds: 2n,
+        lossBoundSeconds: 39n,
         outcome: "promoted",
       }),
     });
@@ -823,8 +828,8 @@ describe("automatic database failover controls (ADR 0137)", () => {
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
     renderWithApi(<RouterProvider router={router} />, { databases: { rebuildDatabaseReplica } });
 
-    // Rebuild appears exactly once (banner only) and wording names committed writes + lag+15 s.
-    expect(await screen.findByText(/up to ~17 s of recent committed writes/)).toBeVisible();
+    // Rebuild appears exactly once (banner only) and wording uses the bound recorded by the coordinator.
+    expect(await screen.findByText(/Up to 39 s of recent writes/)).toBeVisible();
     const rebuildButtons = await screen.findAllByRole("button", { name: /Rebuild/ });
     expect(rebuildButtons).toHaveLength(1);
     const [rebuildButton] = rebuildButtons;
@@ -878,7 +883,9 @@ describe("automatic database failover controls (ADR 0137)", () => {
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
     renderWithApi(<RouterProvider router={router} />, {});
 
-    expect(await screen.findByText(/Last observed lag was 1 s \(up to ~16 s of recent committed writes/)).toBeVisible();
+    expect(
+      await screen.findByText(/Recent writes may have been lost. Dockwell could not bound the loss window./),
+    ).toBeVisible();
     expect(screen.getByRole("link", { name: "Open db-1" })).toHaveAttribute("href", "/servers/srv_1");
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_1");
   });
@@ -962,6 +969,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
         toServerName: "db-2",
         outcome: "promoted",
         lagSeconds: 2n,
+        lossBoundSeconds: 41n,
       }),
     });
     const root = createRootRoute({
@@ -994,7 +1002,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     renderWithApi(<RouterProvider router={router} />, {});
 
     expect(await screen.findByText("Failed over to db-2, change incomplete")).toBeVisible();
-    expect(screen.getByText("Linked apps may still point at db-1.")).toBeVisible();
+    expect(screen.getByText(/Linked apps may still point at db-1\./)).toHaveTextContent("Up to 41 s of recent writes");
     expect(screen.getByText("Failed over to db-2, but the failover change did not finish.")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_incomplete");
     expect(await screen.findAllByRole("button", { name: "Rebuild db-1 as replica" })).toHaveLength(1);
@@ -1140,7 +1148,9 @@ describe("automatic database failover controls (ADR 0137)", () => {
     await user.click(await screen.findByRole("button", { name: "Turn on automatic failover" }));
     const sheet = await screen.findByRole("dialog", { name: "Turn on automatic failover" });
     expect(
-      within(sheet).getByText("Writes stay fast, and failover can lose up to 45 s of recent committed writes."),
+      within(sheet).getByText(
+        "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires.",
+      ),
     ).toBeVisible();
 
     await user.click(within(sheet).getByRole("radio", { name: "Synchronous" }));

@@ -1178,4 +1178,7 @@ message DatabaseFailoverLastOutcome {
   // One of "promoted", "held_back", "failed", "restore_mismatch".
   string outcome = 10;
   string reason = 11;
+  // Upper estimate for recent writes that may be missing after promotion.
+  // Unset when the coordinator could not bound the window.
+  optional int64 loss_bound_seconds = 12;
 }

@@ -26,6 +26,7 @@ type DatabaseFailoverState struct {
 	// Negative values mean unknown.
 	LastLagSeconds         int64
 	LastLagBytes           int64
+	LastLossBoundSeconds   *int64
 	LastSyncMode           bool
 	LastOutcome            string
 	LastReason             string
@@ -34,7 +35,7 @@ type DatabaseFailoverState struct {
 	UpdatedAt              time.Time
 }
 
-const failoverStateColumns = `database_id, generation, last_failover_at, last_change_id, last_from_server, last_from_name, last_to_server, last_to_name, last_lag_seconds, last_lag_bytes, last_sync_mode, last_outcome, last_reason, cancelled_outage_at, cancelled_primary_server, updated_at`
+const failoverStateColumns = `database_id, generation, last_failover_at, last_change_id, last_from_server, last_from_name, last_to_server, last_to_name, last_lag_seconds, last_lag_bytes, last_loss_bound_seconds, last_sync_mode, last_outcome, last_reason, cancelled_outage_at, cancelled_primary_server, updated_at`
 
 func scanFailoverState(scan func(...any) error) (DatabaseFailoverState, error) {
 	var s DatabaseFailoverState
@@ -42,7 +43,7 @@ func scanFailoverState(scan func(...any) error) (DatabaseFailoverState, error) {
 	if err := scan(
 		&s.DatabaseID, &gen, &failoverAt, &s.LastChangeID,
 		&s.LastFromServer, &s.LastFromName, &s.LastToServer, &s.LastToName,
-		&s.LastLagSeconds, &s.LastLagBytes, &syncMode,
+		&s.LastLagSeconds, &s.LastLagBytes, &s.LastLossBoundSeconds, &syncMode,
 		&s.LastOutcome, &s.LastReason, &cancelledAt, &s.CancelledPrimaryServer, &updatedAt,
 	); err != nil {
 		return DatabaseFailoverState{}, err
@@ -185,7 +186,7 @@ func (t *Tx) SaveDatabaseFailoverOutcome(ctx context.Context, s DatabaseFailover
 	//nolint:gosec // generation counters fit in signed 64-bit SQL INTEGER.
 	genInt := int64(s.Generation)
 	_, err := t.exec(ctx, `INSERT INTO database_failover_state (`+failoverStateColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (database_id) DO UPDATE SET
 			generation = CASE WHEN excluded.generation > database_failover_state.generation THEN excluded.generation ELSE database_failover_state.generation END,
 			last_failover_at = CASE WHEN excluded.last_failover_at > 0 THEN excluded.last_failover_at ELSE database_failover_state.last_failover_at END,
@@ -196,6 +197,7 @@ func (t *Tx) SaveDatabaseFailoverOutcome(ctx context.Context, s DatabaseFailover
 			last_to_name = CASE WHEN excluded.last_to_name <> '' THEN excluded.last_to_name ELSE database_failover_state.last_to_name END,
 			last_lag_seconds = excluded.last_lag_seconds,
 			last_lag_bytes = excluded.last_lag_bytes,
+			last_loss_bound_seconds = excluded.last_loss_bound_seconds,
 			last_sync_mode = excluded.last_sync_mode,
 			last_outcome = excluded.last_outcome,
 			last_reason = excluded.last_reason,
@@ -204,7 +206,7 @@ func (t *Tx) SaveDatabaseFailoverOutcome(ctx context.Context, s DatabaseFailover
 			updated_at = excluded.updated_at`,
 		s.DatabaseID, genInt, failoverAt, s.LastChangeID,
 		s.LastFromServer, s.LastFromName, s.LastToServer, s.LastToName,
-		s.LastLagSeconds, s.LastLagBytes, syncMode,
+		s.LastLagSeconds, s.LastLagBytes, s.LastLossBoundSeconds, syncMode,
 		s.LastOutcome, s.LastReason, cancelledAt, s.CancelledPrimaryServer, updatedAt)
 	if err != nil {
 		return fmt.Errorf("can't save database failover outcome for %s: %w", s.DatabaseID, err)

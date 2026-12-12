@@ -484,6 +484,8 @@ message EventAlert {
   Actor taken_from = 17;
   // The failed change's summary message, for the panel's alert title.
   ChangeSummary subject_summary_message = 18;
+  // Recent writes that may be missing after automatic database failover.
+  optional int64 loss_bound_seconds = 19;
 }
 
 // EventTerminal is a terminal on a server, as its opening or closing tells of it.

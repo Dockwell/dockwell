@@ -9,12 +9,20 @@ on:
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
+    inputs:
+      failover-only:
+        description: "Run only database failover. Enter a scenario, an engine/scenario prefix, or profile"
+        type: string
+      full-matrix:
+        description: "Use the nightly fault matrix and time budget"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: chaos-${{ github.event_name }}-${{ github.ref }}
+  group: chaos-${{ github.event_name }}-${{ github.ref }}-${{ inputs.failover-only || 'all' }}-${{ (github.event_name == 'schedule' || inputs.full-matrix) && 'nightly' || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -23,8 +31,9 @@ env:
 jobs:
   chaos:
     name: Chaos on Docker
+    if: inputs.failover-only == ''
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'schedule' && 60 || 30 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.full-matrix) && 60 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Whether this change needs this job
@@ -70,18 +79,67 @@ jobs:
         env:
           CHAOS_HOST_FAULTS: "1"
           CHAOS_REQUIRE_ALL: "1"
-          CHAOS_ROUNDS: ${{ github.event_name == 'schedule' && '3' || '1' }}
+          CHAOS_ROUNDS: ${{ (github.event_name == 'schedule' || inputs.full-matrix) && '3' || '1' }}
           TMPDIR: ${{ runner.temp }}/dockwell-chaos
         run: make chaos
-      # Keep only process logs and the bounded failure state, never the stand's
-      # data folders, which hold its keys, cookies and passkey.
+      # Keep only process logs and the bounded failure state. The stand's
+      # data folders hold its keys, cookies and passkey.
       - name: Failure logs
         if: failure() && steps.pick.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaos-failure
           path: |
-            ${{ runner.temp }}/dockwell-chaos/chaos-*/*.log
-            ${{ runner.temp }}/dockwell-chaos/chaos-*/failure-*.json
+            ${{ runner.temp }}/dockwell-chaos/chaos-[0-9]*/*.log
+            ${{ runner.temp }}/dockwell-chaos/chaos-[0-9]*/failure-*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  chaos-failover:
+    name: Database failover on Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.full-matrix || inputs.failover-only != '') && 50 || 22 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Whether this change needs this job
+        id: pick
+        run: scripts/ci-jobs.sh needs chaos-failover
+      - uses: ./.github/actions/docker-hub-mirror
+        if: steps.pick.outputs.run == 'true'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.pick.outputs.run == 'true'
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Go modules, tried again if the proxy breaks off
+        if: steps.pick.outputs.run == 'true'
+        run: scripts/go-mod-download.sh
+      - name: The disposable host and its Docker
+        if: steps.pick.outputs.run == 'true'
+        run: |
+          docker version
+          sudo -n true
+          mkdir -p "$RUNNER_TEMP/dockwell-chaos"
+      # Pull requests cover all four fault classes, PostgreSQL synchronous
+      # durability, SQL lag hold-back and a cache promotion interrupted by a
+      # crash. Nightly runs every fault on each of the three engines.
+      - name: Database failover faults
+        if: steps.pick.outputs.run == 'true'
+        # Leave time to upload timelines even if compilation or cleanup hangs.
+        timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.full-matrix || inputs.failover-only != '') && 46 || 19 }}
+        env:
+          CHAOS_HOST_FAULTS: "1"
+          CHAOS_FAILOVER: ${{ (github.event_name == 'schedule' || inputs.full-matrix) && 'nightly' || 'pr' }}
+          CHAOS_FAILOVER_ONLY: ${{ inputs.failover-only }}
+          TMPDIR: ${{ runner.temp }}/dockwell-chaos
+        run: make chaos-failover
+      - name: Database failover timelines
+        if: always() && steps.pick.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-database-failover
+          path: |
+            ${{ runner.temp }}/dockwell-chaos/failover-evidence-*/chaos-failover-*/*.log
+            ${{ runner.temp }}/dockwell-chaos/failover-evidence-*/chaos-failover-*/failure-*.json
           if-no-files-found: ignore
           retention-days: 7

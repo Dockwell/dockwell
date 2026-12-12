@@ -15,7 +15,7 @@ import (
 
 // incidentText writes an incident for people. panel is the control plane's
 // address, for the commands it names; empty where it isn't known.
-func incidentText(w io.Writer, res *dockwellv1.GetAlertIncidentResponse, panel string) {
+func incidentText(w io.Writer, res *dockwellv1.GetAlertIncidentResponse, panel string, zh bool) {
 	a := res.GetAlert()
 	clean := func(s string) string { return terminalSafe(s, false) }
 	at := func(ts *timestamppb.Timestamp) string { return ts.AsTime().Local().Format(time.RFC3339) }
@@ -24,8 +24,8 @@ func incidentText(w io.Writer, res *dockwellv1.GetAlertIncidentResponse, panel s
 	if a.GetResolveTime() != nil {
 		fmt.Fprintf(w, "Resolved %s\n", at(a.GetResolveTime()))
 	}
-	if a.GetDetail() != "" {
-		fmt.Fprintln(w, clean(a.GetDetail()))
+	if detail := failoverIncidentDetail(a, zh); detail != "" {
+		fmt.Fprintln(w, clean(detail))
 	}
 
 	if a.GetAcknowledgeTime() != nil {

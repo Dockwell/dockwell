@@ -32,6 +32,7 @@ import { useDetectionWords } from "../apps/detection";
 import { deployKeyNameOf, gitlabConnectionNameOf } from "../apps/gitHost";
 import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
+import { failoverLossWords } from "../databases/failoverLag";
 import { engineOfImage } from "../databases/useDatabases";
 import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
@@ -1306,13 +1307,42 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`If a slot loses required WAL, remove its replica and add it again.`,
         };
       }
-      case "database_failover_cache_async":
+      case "database_failover_async": {
+        const [limit, lease] = note.names;
         return {
           key,
           amber: true,
-          title: t`Recent acknowledged writes can be lost`,
-          detail: t`Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost.`,
+          title:
+            limit && lease
+              ? t`Automatic failover uses a ${limit} s limit on sampled replication lag`
+              : t`Recent writes can be lost`,
+          detail: lease
+            ? t`Writes can be lost between samples and until the old primary's ${lease} s lease expires.`
+            : t`Writes can be lost between samples and until the old primary's lease expires.`,
         };
+      }
+      case "database_failover_cache_async": {
+        const [lease] = note.names;
+        return {
+          key,
+          amber: true,
+          title: t`The backlog limit applies to the last sample`,
+          detail: lease
+            ? t`Writes can be lost until the old primary's ${lease} s lease expires.`
+            : t`Writes can be lost until the old primary's lease expires.`,
+        };
+      }
+      case "automatic_failover_data_loss": {
+        const [primary, , , , mode, bound] = note.names;
+        if (!primary) break;
+        return {
+          key,
+          amber: true,
+          title:
+            mode === "sync" ? t`Synchronous replication lost zero committed writes.` : failoverLossWords(i18n, bound),
+          detail: t`Automatic failover is off until you rebuild ${primary} as a replica.`,
+        };
+      }
       case "database_failover_sync_rtt": {
         const [primary, standby, ms] = note.names;
         if (!primary || !standby || !ms) break;

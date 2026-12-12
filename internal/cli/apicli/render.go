@@ -71,7 +71,12 @@ func render(w io.Writer, msg proto.Message, now time.Time, deliveryZh bool) {
 	case *dockwellv1.ListDriftResponse:
 		driftTable(w, m)
 	case *dockwellv1.GetAlertIncidentResponse:
-		incidentText(w, m, "")
+		incidentText(w, m, "", deliveryZh)
+	case *dockwellv1.ListDatabaseReplicasResponse:
+		generic(w, msg.ProtoReflect(), now)
+		if outcome := m.GetFailover().GetLastOutcome(); outcome.GetOutcome() == "promoted" && !outcome.GetSynchronous() {
+			fmt.Fprintln(w, failoverLossText(outcome.LossBoundSeconds, deliveryZh))
+		}
 	case *dockwellv1.ListAlertsResponse:
 		alertsTable(w, m, now)
 	case *dockwellv1.ListAlertDeliveriesResponse:
@@ -123,7 +128,7 @@ func render(w io.Writer, msg proto.Message, now time.Time, deliveryZh bool) {
 		_, _ = io.WriteString(w, m.GetCompose())
 	default:
 		if c := changeIn(msg); c != nil {
-			ChangeView(w, c, now)
+			renderChangeWithOptions(w, c, now, false, deliveryZh)
 			return
 		}
 		generic(w, msg.ProtoReflect(), now)
@@ -524,10 +529,10 @@ var surfaces = map[dockwellv1.Surface]string{
 // ChangeView writes a change: what it is, who proposed and applied it,
 // its plan, and how its steps went.
 func ChangeView(w io.Writer, c *dockwellv1.Change, now time.Time) {
-	renderChangeWithOptions(w, c, now, false)
+	renderChangeWithOptions(w, c, now, false, false)
 }
 
-func renderChangeWithOptions(w io.Writer, c *dockwellv1.Change, now time.Time, fullMaintenance bool) {
+func renderChangeWithOptions(w io.Writer, c *dockwellv1.Change, now time.Time, fullMaintenance, zh bool) {
 	fmt.Fprintf(w, "%s  %s\n", c.GetId(), c.GetSummary())
 	if origin := c.GetDeployOrigin(); origin != nil {
 		fmt.Fprintf(w, "From %s on %s (%s)\n", origin.GetCommit(), origin.GetRef(), origin.GetRepository())
@@ -572,7 +577,7 @@ func renderChangeWithOptions(w io.Writer, c *dockwellv1.Change, now time.Time, f
 		fmt.Fprintln(w, "What it was to do, as planned. It failed partway, so not all of this happened: its steps, below, say what did.")
 		fmt.Fprintln(w)
 	}
-	planView(w, c.GetPlan(), fullMaintenance)
+	planView(w, c.GetPlan(), fullMaintenance, zh)
 	if len(c.GetSteps()) > 0 {
 		fmt.Fprintln(w, "\nSteps:")
 		tw := newTable(w)
@@ -740,10 +745,10 @@ func placeWords(p *dockwellv1.PlanPlace) string {
 // to each resource that runs on no server, then each server's steps with
 // their downtime, data loss and warnings, then the counts.
 func PlanView(w io.Writer, p *dockwellv1.Plan) {
-	planView(w, p, false)
+	planView(w, p, false, false)
 }
 
-func planView(w io.Writer, p *dockwellv1.Plan, fullMaintenance bool) {
+func planView(w io.Writer, p *dockwellv1.Plan, fullMaintenance, zh bool) {
 	if p == nil {
 		return
 	}
@@ -965,7 +970,12 @@ func planView(w io.Writer, p *dockwellv1.Plan, fullMaintenance bool) {
 		case n.GetReason() == "first_steps":
 			label = "First steps"
 		}
-		message := strings.TrimSuffix(n.GetMessage(), ".")
+		note, failover := failoverPlanNote(n, zh)
+		if failover && zh {
+			fmt.Fprintf(w, "提示：%s\n", note)
+			continue
+		}
+		message := strings.TrimSuffix(note, ".")
 		if names := n.GetNames(); n.GetReason() == "named_as_text" && len(names) > 0 {
 			flag := "--app-references"
 			if n.GetResource().GetKind() == "container" {

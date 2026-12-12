@@ -189,9 +189,9 @@ export function DatabaseFailoverRow({
         return t`Fails over to ${standbyName} after ${String(waitSec)} s · Sync, zero write loss · ${lease}`;
       }
       if (isCache) {
-        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Max lag ${String(maxLagMiB)} MiB · ${lease}`;
+        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Max sampled lag ${String(maxLagMiB)} MiB · ${lease}`;
       }
-      return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s lag · ${lease}`;
+      return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s sampled lag · ${lease}`;
     }
     if (failover.state === "paused") {
       switch (failover.reasonCode) {
@@ -501,9 +501,6 @@ export function DatabaseFailoverRow({
   };
 
   const choosingSync = supportsSync && modeInput === DatabaseFailoverMode.SYNC;
-  const parsedLagForCopy = Number.parseInt(lagInput.trim(), 10);
-  const boundLossSec =
-    (Number.isFinite(parsedLagForCopy) && parsedLagForCopy >= MIN_LAG_SECONDS ? parsedLagForCopy : maxLagSec) + 15;
   const defaultsSummary = choosingSync
     ? t`Wait ${waitInput.trim() || String(waitSec)} s`
     : isCache
@@ -566,11 +563,13 @@ export function DatabaseFailoverRow({
               </Trans>
             ) : isCache ? (
               <Trans>
-                Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost.
+                The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease
+                expires.
               </Trans>
             ) : (
               <Trans>
-                Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
+                Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease
+                expires.
               </Trans>
             )}
           </p>

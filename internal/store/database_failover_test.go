@@ -105,19 +105,20 @@ func TestDatabaseFailoverStateMonotonicAndOutcomes(t *testing.T) {
 		failAt := now.Add(time.Minute)
 		if err := db.Update(ctx, func(tx *store.Tx) error {
 			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
-				DatabaseID:     "svc_db1",
-				Generation:     3,
-				LastFailoverAt: failAt,
-				LastChangeID:   "chg_auto1",
-				LastFromServer: "srv_p",
-				LastFromName:   "db-1",
-				LastToServer:   "srv_r",
-				LastToName:     "db-2",
-				LastLagSeconds: 0,
-				LastLagBytes:   128,
-				LastOutcome:    "promoted",
-				LastReason:     "corroborated_loss",
-				UpdatedAt:      failAt,
+				DatabaseID:           "svc_db1",
+				Generation:           3,
+				LastFailoverAt:       failAt,
+				LastChangeID:         "chg_auto1",
+				LastFromServer:       "srv_p",
+				LastFromName:         "db-1",
+				LastToServer:         "srv_r",
+				LastToName:           "db-2",
+				LastLagSeconds:       0,
+				LastLagBytes:         128,
+				LastLossBoundSeconds: new(int64(39)),
+				LastOutcome:          "promoted",
+				LastReason:           "corroborated_loss",
+				UpdatedAt:            failAt,
 			})
 		}); err != nil {
 			t.Fatal(err)
@@ -136,6 +137,9 @@ func TestDatabaseFailoverStateMonotonicAndOutcomes(t *testing.T) {
 			}
 			if got.LastLagSeconds != 0 || got.LastLagBytes != 128 {
 				t.Fatalf("unexpected lag: %d s / %d B", got.LastLagSeconds, got.LastLagBytes)
+			}
+			if got.LastLossBoundSeconds == nil || *got.LastLossBoundSeconds != 39 {
+				t.Fatalf("unexpected write-loss bound: %+v", got)
 			}
 			recent, ok, err := tx.RecentServerFailover(ctx, "srv_p", failAt.Add(-time.Hour))
 			if err != nil || !ok || recent.DatabaseID != "svc_db1" {

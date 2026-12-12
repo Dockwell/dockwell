@@ -14004,6 +14004,10 @@ components:
                         - $ref: '#/components/schemas/ChangeSummary'
                     description: The failed change's summary message, for the panel's
                         alert title.
+                lossBoundSeconds:
+                    type: string
+                    description: Recent writes that may be missing after automatic
+                        database failover.
             description: |-
                 Alert is one rule holding for one thing, such as a server's disk, from when
                  it fired until it resolved.
@@ -21767,6 +21771,11 @@ components:
                     description: One of "promoted", "held_back", "failed", "restore_mismatch".
                 reason:
                     type: string
+                lossBoundSeconds:
+                    type: string
+                    description: |-
+                        Upper estimate for recent writes that may be missing after promotion.
+                         Unset when the coordinator could not bound the window.
             description: DatabaseFailoverLastOutcome records the most recent automatic
                 failover result.
         DatabaseFailoverStatus:
@@ -25917,6 +25926,10 @@ components:
                         - $ref: '#/components/schemas/ChangeSummary'
                     description: The failed change's summary message, for the panel's
                         alert title.
+                lossBoundSeconds:
+                    type: string
+                    description: Recent writes that may be missing after automatic
+                        database failover.
             description: |-
                 EventAlert is an alert that fired or resolved, or a mute of a rule or a
                  server that began or ended. Its subject is what the alert is about, and its

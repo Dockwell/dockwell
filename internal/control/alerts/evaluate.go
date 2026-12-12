@@ -120,6 +120,8 @@ type Facts struct {
 	// Value is how full a disk or memory is, in percent, or how many days a
 	// certificate has left.
 	Value int32 `json:"value,omitempty"`
+	// LossBoundSeconds is the write-loss window disclosed for automatic database failover.
+	LossBoundSeconds *int64 `json:"loss_bound_seconds,omitempty"`
 	// Change is the automatic replacement that must finish removing its stale copy.
 	Change string `json:"change,omitempty"`
 	// The rule's built-in wording when this alert opened, if Dockwell made it.
@@ -141,7 +143,7 @@ func ReadFacts(raw string) Facts {
 
 // public is the established shape for channels and the audit record.
 func (f Facts) public() Facts {
-	return Facts{Variant: f.Variant, Server: f.Server, Where: f.Where, Value: f.Value, Change: f.Change}
+	return Facts{Variant: f.Variant, Server: f.Server, Where: f.Where, Value: f.Value, LossBoundSeconds: f.LossBoundSeconds, Change: f.Change}
 }
 
 func (f Facts) json() string {

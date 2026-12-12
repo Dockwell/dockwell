@@ -20,9 +20,9 @@ failed=0
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-all="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel panel-tests small-host swarm-docker snapshot budgets install systemd every-leg"
+all="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests small-host swarm-docker snapshot budgets install systemd every-leg"
 # Go code: every CI job, the budgets, and some install legs.
-go="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos e2e schema panel panel-tests snapshot budgets install systemd"
+go="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests snapshot budgets install systemd"
 other_jobs=${all/ small-host/}
 web="schema panel panel-tests e2e docker-panel"
 install="snapshot install systemd every-leg"
@@ -116,6 +116,8 @@ picks "go control-go" ci/github/action.yml ci/gitlab/dockwell-deploy.yml ci/depl
 picks "go control-go chaos" scripts/chaos/main.go scripts/chaos.sh
 picks "go control-go chaos" scripts/chaos/recovery_test.go
 picks "chaos" scripts/docker-stops-evidence.sh
+picks "chaos-failover" scripts/chaos-failover.sh
+picks "go control-go docker-go caddy-go chaos-failover" internal/control/databases/failover_chaos_linux_test.go
 picks "$go" scripts/check-panel-size.sh
 picks "$go" internal/catalog/catalog.go
 # The converter, the record of what each store converts to, and the script that
@@ -213,6 +215,8 @@ every_leg='install-matrix={"include":[{"image":"debian:13","arch":"amd64"},{"ima
 
 asks "go=false run=false" go web/src/main.tsx
 asks "go=true run=true" go internal/control/server.go
+asks "chaos-failover=true run=true" chaos-failover internal/control/databases/failover.go
+asks "chaos-failover=false run=false" chaos-failover scripts/chaos.sh
 asks "panel=true run=true" panel internal/control/server.go
 # Panel tests run the Vitest suites for whatever needs the Panel job (#1167).
 asks "panel-tests=true run=true" panel-tests web/src/main.tsx
