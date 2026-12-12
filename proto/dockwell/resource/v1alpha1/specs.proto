@@ -1966,6 +1966,9 @@ message RoutePublish {
   // End the move with manual DNS management, leaving provider records intact.
   // One-time flag on a FRONT publish, stripped before storing the route.
   bool release_dns_move = 11 [(no_flag) = true];
+  // DNS-01 provider and zone retained by a fleet route with manual DNS (ADR 0138).
+  string certificate_dns_provider = 12;
+  string certificate_dns_zone_id = 13;
 }
 
 // RouteDnsMove is the destination of an in-progress DNS provider move for a

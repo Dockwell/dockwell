@@ -237,21 +237,30 @@ func (p *Publisher) PutBack(ctx context.Context, id string) error {
 		}
 		created = true
 	}
+	var saved bool
 	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+		current, err := tx.CloudflareRecordByID(ctx, row.ID)
+		if errors.Is(err, store.ErrNotFound) || err == nil && (current.RouteID != row.RouteID || current.State != row.State || current.Content != row.Content) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if row.ID != got.ID {
 			if err := tx.DeleteCloudflareRecord(ctx, row.ID); err != nil {
 				return err
 			}
 		}
-		next := row
+		next := current
 		next.ID, next.ProviderKind, next.Content, next.TTL, next.State, next.CheckedAt, next.CreatedAt = got.ID, t.providerKind, got.Content, got.TTL, store.CloudflarePublished, nil, p.now()
+		saved = true
 		return tx.PutCloudflareRecord(ctx, next)
 	}); err != nil {
 		return err
 	}
 	// If the row was withdrawing and the record was still intact at the provider,
 	// we reconciled its receipt back to published without re-creating it.
-	if !wasWithdrawing || created {
+	if saved && (!wasWithdrawing || created) {
 		p.note(ctx, ActionRestored, row.RouteID, told{Provider: row.Provider, ProviderKind: t.providerKind, Target: row.Zone, Name: row.Name, Action: int(resource.ProviderCreateRecord)})
 	}
 	return nil

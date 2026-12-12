@@ -141,6 +141,8 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		return p.removeRule(ctx, changeID, route.ID, s, route.Before.GetDomain())
 	case resource.ProviderReleaseDNS:
 		return p.releaseDNSManagement(ctx, changeID, route.ID, s)
+	case resource.ProviderDNSAddressStays:
+		return "", letGo{s.Routing}
 	case resource.ProviderDisableDNSSEC:
 		t, err := p.dnssecChangeTarget(ctx, route.After.GetDomain(), s.Provider)
 		if err != nil {
@@ -744,6 +746,11 @@ func (p *Publisher) releaseMoveRecord(ctx context.Context, s resource.ProviderSt
 			row.RouteID = ""
 			return tx.PutCloudflareRecord(ctx, row)
 		}
+		if s.Mode == moveRetain {
+			if err := rememberReleasedAddress(ctx, tx, row); err != nil {
+				return err
+			}
+		}
 		if s.Mode == moveCancelRelease {
 			if err := p.keepWithdrawnImport(ctx, tx, row); err != nil {
 				return err
@@ -782,6 +789,9 @@ func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID, routeID 
 		}
 		for i := range rows {
 			row := &rows[i]
+			if err := rememberReleasedAddress(ctx, tx, *row); err != nil {
+				return err
+			}
 			if err := p.keepWithdrawnImport(ctx, tx, *row); err != nil {
 				return err
 			}

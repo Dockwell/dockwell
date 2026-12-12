@@ -3096,6 +3096,7 @@ const (
 	ProviderRestoreRule
 	ProviderDisableDNSSEC
 	ProviderReleaseDNS
+	ProviderDNSAddressStays
 )
 
 // Cloud provider steps create or remove servers and fleet entries.
@@ -3122,7 +3123,8 @@ type ProviderStep struct {
 	Target, Name string
 	// Was is what's there now, To what it writes, in words; Routing what the routing
 	// check found of every other name, for a rule.
-	Was, To, Routing string `json:",omitempty"`
+	Was, To, Routing      string `json:",omitempty"`
+	CertificateUnverified bool   `json:",omitempty"`
 
 	// ZoneID, Account and Tunnel say where it writes; Record is the record it
 	// writes, or the one it deletes, replaces or takes on, by its ID; Rule is the
@@ -3173,6 +3175,9 @@ func (p *ProviderStep) Key() string {
 		return ""
 	}
 	key := fmt.Sprintf("%d|%s|%s", p.Action, p.Target, p.Name)
+	if p.Action == ProviderDNSAddressStays {
+		return key + "|" + p.Provider + "|" + p.Was
+	}
 	if p.Record != nil && p.Record.ID != "" && strings.HasPrefix(p.Mode, "dns_move_") {
 		return key + "|" + p.Record.ID
 	}

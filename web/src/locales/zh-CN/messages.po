@@ -14993,9 +14993,6 @@ msgstr "在 Hetzner"
 msgid "At Hetzner DNS"
 msgstr "在 Hetzner DNS"
 
-msgid "Both providers’ records stay in place. You manage DNS for this domain after release."
-msgstr "两家提供商的记录都会保留。解除管理后，请自行管理此域名的 DNS。"
-
 msgid "Cloudflare"
 msgstr "Cloudflare"
 
@@ -15017,8 +15014,20 @@ msgstr "在 Hetzner 删除 {name}"
 msgid "Deleted {name} at Hetzner"
 msgstr "已在 Hetzner 删除 {name}"
 
+msgid "Dockwell could not verify renewal through {provider} and has no current fleet HTTPS certificate on record. Check the DNS connection in Integrations and restore its nameservers at your registrar."
+msgstr "Dockwell 无法验证能否通过 {provider} 续签，也没有当前的集群 HTTPS 证书记录。请在集成中检查 DNS 连接，并在注册商处恢复该提供商的域名服务器。"
+
+msgid "Dockwell renews the fleet HTTPS certificate through {provider}."
+msgstr "Dockwell 通过 {provider} 续签集群 HTTPS 证书。"
+
+msgid "Existing records stay in place. Remove unhealthy or retired servers’ addresses at the providers."
+msgstr "现有记录会保留。请在 DNS 提供商处移除不健康或已退役服务器的地址。"
+
 msgid "From {was}"
 msgstr "原为 {was}"
+
+msgid "HTTPS stops at {expires} unless the fleet certificate can renew through {provider}. Check the DNS connection in Integrations and restore its nameservers at your registrar."
+msgstr "如果无法通过 {provider} 续签集群证书，HTTPS 将于 {expires} 停止工作。请在集成中检查 DNS 连接，并在注册商处恢复该提供商的域名服务器。"
 
 msgid "Hetzner"
 msgstr "Hetzner"
@@ -15067,6 +15076,9 @@ msgstr "在 {providerName} 移除 {name} 的 DNS 记录"
 
 msgid "Remove the Hetzner entry for {name}"
 msgstr "移除 {name} 的 Hetzner 入口"
+
+msgid "Remove the record at {provider} to stop sending traffic to the departing server."
+msgstr "请在 {provider} 移除此记录，以停止向即将移除的服务器发送流量。"
 
 msgid "Remove the server from the Hetzner entry for {name}"
 msgstr "从 {name} 的 Hetzner 入口移除服务器"
@@ -15130,6 +15142,11 @@ msgstr "已在 {providerName} 写入 {name} 的 DNS 记录"
 
 msgid "Wrote {name} at {providerName}"
 msgstr "已在 {providerName} 写入 {name}"
+
+#. placeholder {0}: p.was
+#. placeholder {1}: p.provider
+msgid "{0} may stay published for {name} at {1}"
+msgstr "{name} 的 {0} 记录可能仍在 {1} 发布"
 
 msgid "{name} joined Dockwell"
 msgstr "{name} 已加入 Dockwell"
@@ -20793,6 +20810,9 @@ msgstr "区域"
 msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 msgstr "{displayName} DNS 正在维护中。请等待几分钟后重试。"
 
+msgid "A DNS record for {domain} changed at {toLabel}. Restore the serving address or ask an install admin to release DNS management."
+msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务的地址，或请安装管理员解除 DNS 管理。"
+
 msgid "A DNS record for {domain} changed at {toLabel}. Restore the serving address or choose Release DNS management in Traffic path."
 msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务的地址，或在流量路径中选择解除 DNS 管理。"
 
@@ -20804,6 +20824,9 @@ msgstr "缓存的 DS 记录可能导致新提供商的应答无法通过 DNSSEC 
 
 msgid "Cancel is available after {at}, once cached {to} delegations expire."
 msgstr "{at} 后可以取消迁移，届时缓存的 {to} 委派将过期。"
+
+msgid "DNS management for {domain} is still being released. Ask an install admin to retry the release in Traffic path."
+msgstr "{domain} 的 DNS 管理仍在解除中。请让安装管理员在流量路径中重试解除 DNS 管理。"
 
 msgid "DNS management for {domain} is still being released. Retry Release DNS management in Traffic path before editing the domain."
 msgstr "{domain} 的 DNS 管理仍在解除中。请先在流量路径中重试解除 DNS 管理，再编辑域名。"
@@ -20829,14 +20852,23 @@ msgstr "Dockwell 无法检查 {zone} 的 DS 记录。请保留当前域名服务
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "{at} 后可以完成迁移，届时缓存的 {from} 委派将过期。"
 
+msgid "New DNS records remain for {domain}. Cancel the move in Traffic path or ask an install admin to release DNS management."
+msgstr "{domain} 仍有新 DNS 记录。请在流量路径中取消迁移，或请安装管理员解除 DNS 管理。"
+
 msgid "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 msgstr "{domain} 仍有新 DNS 记录。请打开流量路径，取消迁移或解除 DNS 管理。"
+
+msgid "Old DNS records remain for {domain}. Finish the move in Traffic path or ask an install admin to release DNS management."
+msgstr "{domain} 仍有旧 DNS 记录。请在流量路径中完成迁移，或请安装管理员解除 DNS 管理。"
 
 msgid "Old DNS records remain for {domain}. Open Traffic path to finish the move or release DNS management."
 msgstr "{domain} 仍有旧 DNS 记录。请打开流量路径，完成迁移或解除 DNS 管理。"
 
 msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 msgstr "此控制平面已关闭公开 DNS 委派检查，因此 Dockwell 无法验证此次迁移。"
+
+msgid "Public DNS for {zone} points at {to}. Restore {from}'s nameservers at your registrar to cancel, or ask an install admin to release DNS management."
+msgstr "{zone} 的公开 DNS 指向 {to}。请在注册商处恢复 {from} 的域名服务器以取消迁移，或请安装管理员解除 DNS 管理。"
 
 msgid "Public DNS for {zone} points at {to}. Restore {from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path."
 msgstr "{zone} 的公开 DNS 指向 {to}。请在注册商处恢复 {from} 的域名服务器以取消迁移，或在流量路径中选择解除 DNS 管理。"
@@ -20879,6 +20911,9 @@ msgstr "控制服务器未收到公开 DNS 解析器在 53 端口的应答，Doc
 
 msgid "The nameservers served for {zone} differ from its delegation. Check the nameservers at your registrar."
 msgstr "{zone} 返回的域名服务器与其委派不一致。请在注册商处检查域名服务器。"
+
+msgid "This change would remove the last live {type} record for {domain} at {toLabel}. Bring another server online or ask an install admin to release DNS management."
+msgstr "此更改会移除 {domain} 在 {toLabel} 的最后一条有效 {type} 记录。请让另一台服务器上线，或请安装管理员解除 DNS 管理。"
 
 msgid "This change would remove the last live {type} record for {domain} at {toLabel}. Bring another server online or choose Release DNS management in Traffic path."
 msgstr "此更改会移除 {domain} 在 {toLabel} 的最后一条有效 {type} 记录。请让另一台服务器上线，或在流量路径中选择解除 DNS 管理。"

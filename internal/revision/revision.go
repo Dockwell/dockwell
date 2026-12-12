@@ -4277,6 +4277,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				st := &steps[j]
 				p := st.Provider
 				fmt.Fprintf(fp, "provider %s|%s|%d|%s|%s|%s|%s|%s|%s\n", server, ref(st.Ref), p.Action, p.Provider, p.Target, p.Name, p.Was, p.To, p.Routing)
+				if p.CertificateUnverified {
+					fmt.Fprintln(fp, "  unverified certificate renewal")
+				}
 				for k := range st.HostAccess {
 					a := &st.HostAccess[k]
 					fmt.Fprintf(fp, "  access %d|%s|%s|%s\n", a.Kind, a.Path, a.Detail, a.Address)
@@ -5603,6 +5606,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			it := &items[i]
 			if !it.changes() {
 				continue
+			}
+			if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetPublish().GetReleaseDnsMove() {
+				if p, ok := e.publisher.(DNSReleaseCommitter); ok {
+					if err := p.PrepareDNSRelease(ctx, tx.Tx, c.ID, publishRouteOf(it, "")); err != nil {
+						return err
+					}
+				}
 			}
 			if rt, ok := it.spec.(*resourcev1.Route); ok && rt.GetFleet().GetAddressSlot() != 0 {
 				err := tx.ReserveFleetAddress(ctx, it.ref.Scope, rt.GetService(), rt.GetFleet().GetAddressSlot())
@@ -7663,29 +7673,27 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
 	if err != nil {
 		defer e.letGo(ctx, changeID)
-		if len(items) == 1 && items[0].resumeDNSMove {
-			if refusal, ok := errors.AsType[*DNSMoveRefusal](err); ok {
-				// A fresh DNS check refused cleanup after the restart. Leave
-				// the committed route in place and let Traffic path replan.
-				e.track(c.ID, before)
-				failed := false
-				for i := range before.Steps {
-					if before.Steps[i].State.Final() {
-						continue
-					}
-					if !failed {
-						e.failed(c.ID, i, refusal)
-						failed = true
-					} else {
-						e.step(c.ID, i, StepSkipped, "Skipped because the DNS move is waiting for a new plan")
-					}
+		if len(items) == 1 && items[0].resumeDNSMove && ctx.Err() == nil {
+			// A new plan could not be made after restart. Leave the committed
+			// route in place so the operator can retry from Traffic path.
+			e.track(c.ID, before)
+			failed := false
+			for i := range before.Steps {
+				if before.Steps[i].State.Final() {
+					continue
 				}
-				if err := e.finishWith(ctx, c, store.ChangeFailed, refusal.Error(), "change.failed", e.progress(c.ID), nil, nil); err != nil {
-					return nil, err
+				if !failed {
+					e.failed(c.ID, i, err)
+					failed = true
+				} else {
+					e.step(c.ID, i, StepSkipped, "Skipped because the DNS move is waiting for a new plan")
 				}
-				e.published(c.ID, store.ChangeFailed)
-				return nil, nil
 			}
+			if err := e.finishWith(ctx, c, store.ChangeFailed, err.Error(), "change.failed", e.progress(c.ID), nil, nil); err != nil {
+				return nil, err
+			}
+			e.published(c.ID, store.ChangeFailed)
+			return nil, nil
 		}
 		return nil, err
 	}

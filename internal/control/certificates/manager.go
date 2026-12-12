@@ -212,7 +212,7 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 			if err != nil {
 				return err
 			}
-			chosen := certificate.RoutePublisher(rt)
+			chosen := certificate.RouteProver(rt)
 			published, pinnedZoneID, err := publishedBy(ctx, tx, providers, r.ID, rt)
 			if err != nil {
 				return err
@@ -315,6 +315,9 @@ func (m *Manager) providerSpecs(ctx context.Context, tx *store.Tx) (map[string]*
 // recorded on the committed receipt so DNS-01 never writes into a different
 // replacement zone with the same name (H6, C12).
 func publishedBy(ctx context.Context, tx *store.Tx, providers map[string]*resourcev1.DnsProvider, id string, rt *resourcev1.Route) (provider, zoneID string, err error) {
+	if pub := rt.GetPublish(); pub.GetCertificateDnsProvider() != "" {
+		return pub.GetCertificateDnsProvider(), pub.GetCertificateDnsZoneId(), nil
+	}
 	name := certificate.RoutePublisher(rt)
 	if name == "" {
 		return "", "", nil
@@ -1008,6 +1011,19 @@ type Standing struct {
 	Next     time.Time
 	// Projects are those whose routes it serves.
 	Projects []string
+}
+
+// FleetExpiry returns the expiry of the certificate currently held for domain.
+func (m *Manager) FleetExpiry(ctx context.Context, domain string) (time.Time, error) {
+	var expiry time.Time
+	err := m.DB.View(ctx, func(tx *store.Tx) error {
+		all, err := states(ctx, tx)
+		if s := all[certificate.FleetHolder(domain)]; s != nil {
+			expiry = s.NotAfter
+		}
+		return err
+	})
+	return expiry, err
 }
 
 // List says where each certificate by DNS stands: those wanted now, issued or not.

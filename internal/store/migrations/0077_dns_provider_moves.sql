@@ -55,5 +55,19 @@ CREATE TABLE dns_provider_moves (
 );
 CREATE INDEX dns_provider_moves_phase ON dns_provider_moves (phase);
 
+-- Address records that remain with the operator after Dockwell releases them.
+CREATE TABLE dns_released_records (
+  route_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  zone_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  address TEXT NOT NULL,
+  proxied INTEGER NOT NULL,
+  server_id TEXT NOT NULL,
+  original_ttl INTEGER NOT NULL,
+  PRIMARY KEY (route_id, provider, zone_id, name, type, address)
+);
+
 ALTER TABLE cloudflare_records ADD COLUMN move_imported_at INTEGER;
 ALTER TABLE cloudflare_records ADD COLUMN move_import_ttl INTEGER NOT NULL DEFAULT 0;

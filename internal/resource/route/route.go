@@ -706,6 +706,14 @@ func checkPublish(r *resourcev1.Route) error {
 	if p == nil {
 		return nil
 	}
+	if p.GetCertificateDnsProvider() != "" || p.GetCertificateDnsZoneId() != "" {
+		if r.GetFleet() == nil || p.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT || p.GetCertificateDnsZoneId() == "" {
+			return errors.New("a pinned DNS certificate provider and zone apply to a fleet domain with manual DNS")
+		}
+		if err := resource.CheckLabel("certificate DNS provider", p.GetCertificateDnsProvider(), "cloudflare"); err != nil {
+			return err
+		}
+	}
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
 		if p.GetReleaseDnsMove() && (r.GetFleet() == nil || p.GetProvider() != "") {
@@ -778,7 +786,10 @@ func checkPublish(r *resourcev1.Route) error {
 	if p.GetDisableMoveDnssec() && p.GetMove() == nil {
 		return errors.New("turning off DNSSEC for a move requires an active DNS provider move")
 	}
-	if p.GetReleaseMove() || p.GetCancelDnsMove() {
+	if p.GetCancelDnsMove() && (r.GetFleet() == nil || p.GetMove() != nil) {
+		return errors.New("retrying DNS cancellation requires a fleet domain whose destination cleanup is pending")
+	}
+	if p.GetReleaseMove() {
 		if r.GetFleet() == nil || p.GetMove() != nil {
 			return errors.New("releasing destination DNS records without deleting them only applies when cancelling a fleet domain's DNS provider move")
 		}

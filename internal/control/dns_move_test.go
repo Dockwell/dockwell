@@ -22,6 +22,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/control/certificates"
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
@@ -32,6 +33,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -210,10 +212,29 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 func (ms *dnsMoveStand) applyChange(t *testing.T, ch *dockwellv1.Change) *dockwellv1.Change {
 	t.Helper()
 	w := watch(t, ms.person, ch.GetId())
-	if err := ms.applyWithPasskey(t, ch); err != nil {
+	err := func() error {
+		if !releaseHasUnverifiedCertificate(ch) {
+			return ms.applyWithPasskey(t, ch)
+		}
+		fingerprint := ch.GetPlan().GetFingerprint()
+		proof := stepUpFor(t, ms.b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, ch.GetId())
+		_, err := ms.person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
+			Id: ch.GetId(), Fingerprint: fingerprint, Proof: proof, AcknowledgeUnverifiedCertificate: fingerprint[:8],
+		}))
+		return err
+	}()
+	if err != nil {
 		t.Fatalf("applyWithPasskey %s: %v", ch.GetSummary(), err)
 	}
 	return waitWatch(t, w).last()
+}
+
+func releaseHasUnverifiedCertificate(ch *dockwellv1.Change) bool {
+	return slices.ContainsFunc(ch.GetPlan().GetServers(), func(s *dockwellv1.ServerPlan) bool {
+		return slices.ContainsFunc(s.GetSteps(), func(step *dockwellv1.PlanStep) bool {
+			return step.GetProvider().GetCertificateUnverified()
+		})
+	})
 }
 
 // Seed a live fleet domain on Cloudflare with live published records for both
@@ -1478,7 +1499,9 @@ func TestLiveFleetDnsMoveDNSSECCloudEntryZeroReceiptGuardAndProxiedCheck(t *test
 		State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers,
 		ParentTTL: 300, DSPresent: true, DSTTL: 86400, ParentDSTTL: 86400,
 	}
-	ms.del.SetDelegation("example.com", signedHetzner)
+	unsignedHetzner := signedHetzner
+	unsignedHetzner.DSPresent, unsignedHetzner.DSTTL, unsignedHetzner.ParentDSTTL = false, 0, 0
+	ms.del.SetDelegation("example.com", unsignedHetzner)
 
 	startCf, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 		Domain:      domain,
@@ -1493,8 +1516,12 @@ func TestLiveFleetDnsMoveDNSSECCloudEntryZeroReceiptGuardAndProxiedCheck(t *test
 		t.Fatalf("apply Start proxied move: %v (%s)", got.GetState(), got.GetError())
 	}
 	ms.observeMove(t, domain, "source")
-	unsignedHetzner := signedHetzner
-	unsignedHetzner.DSPresent, unsignedHetzner.DSTTL, unsignedHetzner.ParentDSTTL = false, 0, 0
+	tp, err = ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+	if err != nil || len(tp.Msg.GetPath().GetDnsMove().GetExpectedNameservers()) == 0 {
+		t.Fatalf("an unsigned zone at Hetzner should get nameserver instructions without waiting: %v, %v", tp, err)
+	}
+	ms.del.SetDelegation("example.com", signedHetzner)
+	ms.observeMove(t, domain, "source")
 	ms.del.SetDelegation("example.com", unsignedHetzner)
 	ht := ms.observeMove(t, domain, "source")
 	if ht.DSClearedAt == nil {
@@ -1535,6 +1562,88 @@ func TestLiveFleetDnsMoveDNSSECCloudEntryZeroReceiptGuardAndProxiedCheck(t *test
 		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
 	})); err == nil || !strings.Contains(err.Error(), "missing proxied") {
 		t.Fatalf("D21 Finish with missing proxied origin = %v, want refusal", err)
+	}
+}
+
+type pausedDNSCreate struct {
+	dnsproviders.RecordAPI
+	started, finish chan struct{}
+}
+
+func (d pausedDNSCreate) CreateRecord(ctx context.Context, zone dnsproviders.Zone, record dnsproviders.Record) (dnsproviders.Record, error) {
+	close(d.started)
+	select {
+	case <-d.finish:
+		return d.RecordAPI.CreateRecord(ctx, zone, record)
+	case <-ctx.Done():
+		return dnsproviders.Record{}, ctx.Err()
+	}
+}
+
+func TestLiveFleetDnsMoveReleaseDoesNotResurrectAReceipt(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const domain = "keeper-release.example.com"
+	started, finish := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(finish) })
+	ms.hz.AddRecord("example.com", "keeper-release", "A", "198.51.100.20", "operator import", 300)
+	ms.establishMove(t, "keeper-release", domain)
+	var receipt store.CloudflareRecord
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsAll(t.Context())
+		for _, row := range rows {
+			if row.Provider == "hetzner" && row.Name == domain && row.ServerID == ms.server {
+				receipt = row
+			}
+		}
+		return err
+	}); err != nil || receipt.ID == "" {
+		t.Fatalf("could not find a keeper receipt: %v, %v", receipt, err)
+	}
+	pub := ms.f.server.publisher
+	ms.keepImportWithdrawn.Store(true)
+	if err := pub.Withdraw(t.Context(), receipt.ID); err != nil {
+		t.Fatal(err)
+	}
+	keeper := &publish.Publisher{DB: pub.DB, Providers: dnsproviders.New(pub.DB, ms.f.config.Secrets)}
+	keeper.Providers.Hetzner = func(token string) dnsproviders.API {
+		return pausedDNSCreate{RecordAPI: pub.Providers.Hetzner(token).(dnsproviders.RecordAPI), started: started, finish: finish}
+	}
+	putBack := make(chan error, 1)
+	go func() { putBack <- keeper.PutBack(t.Context(), receipt.ID) }()
+	select {
+	case <-started:
+	case err := <-putBack:
+		t.Fatalf("put back did not reach the provider write: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("put back did not start")
+	}
+	plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatal(got.GetError())
+	}
+	once.Do(func() { close(finish) })
+	if err := <-putBack; err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsOf(t.Context(), receipt.RouteID)
+		if len(rows) != 0 {
+			t.Fatalf("keeper resurrected a released receipt: %+v", rows)
+		}
+		manual, err2 := tx.ReleasedDNSRecordsOf(t.Context(), receipt.RouteID)
+		if !slices.ContainsFunc(manual, func(r store.ReleasedDNSRecord) bool { return r.Provider == "hetzner" && r.OriginalTTL == 300 }) {
+			t.Fatalf("release lost the import's previous TTL: %+v", manual)
+		}
+		return errors.Join(err, err2)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -2346,6 +2455,15 @@ type interruptMoveDelete struct {
 	armed   *atomic.Bool
 }
 
+type failMoveResumePlan struct{ revision.Publisher }
+
+func (p failMoveResumePlan) Plan(ctx context.Context, changeID string, routes []revision.PublishRoute, providers []revision.PublishProvider) (map[resource.Ref][]resource.Step, error) {
+	if slices.ContainsFunc(routes, func(r revision.PublishRoute) bool { return r.ResumingDNSMove }) {
+		return nil, errors.New("can't read the zone to put back the old record")
+	}
+	return p.Publisher.Plan(ctx, changeID, routes, providers)
+}
+
 func (d interruptMoveDelete) Delete(ctx context.Context, zone dnsproviders.Zone, id string) error {
 	if d.armed.CompareAndSwap(true, false) {
 		close(d.started)
@@ -2357,13 +2475,14 @@ func (d interruptMoveDelete) Delete(ctx context.Context, zone dnsproviders.Zone,
 
 func TestLiveFleetDnsMoveResumesReviewedCleanup(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		action     dockwellv1.DnsProviderMoveAction
-		unreadable bool
+		name                   string
+		action                 dockwellv1.DnsProviderMoveAction
+		unreadable, failReplan bool
 	}{
-		{"Finish", dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, false},
-		{"Cancel", dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL, false},
-		{"Finish with unreadable delegation", dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, true},
+		{name: "Finish", action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH},
+		{name: "Cancel", action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL},
+		{name: "Finish with unreadable delegation", action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, unreadable: true},
+		{name: "Finish with a provider planning error", action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, failReplan: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2417,11 +2536,20 @@ func TestLiveFleetDnsMoveResumesReviewedCleanup(t *testing.T) {
 			}
 			next := revision.New(ms.f.store, ms.f.kinds, ms.f.agents, ms.f.keeper, slog.New(slog.DiscardHandler))
 			next.SetPublisher(pub)
+			if tc.failReplan {
+				next.SetPublisher(failMoveResumePlan{Publisher: pub})
+			}
 			if err := next.Resume(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			next.Wait()
 			resumed, err := next.Change(t.Context(), id)
+			if tc.failReplan {
+				if err != nil || resumed.State != store.ChangeFailed || !strings.Contains(resumed.Error, "can't read the zone") {
+					t.Fatalf("provider setup failure during resume: %s (%s), %v", resumed.State, resumed.Error, err)
+				}
+				return
+			}
 			if tc.unreadable {
 				if err != nil || resumed.State != store.ChangeFailed || len(ms.cf.Records("example.com")) != 2 {
 					t.Fatalf("unreadable delegation on resume: %s (%s), %v", resumed.State, resumed.Error, err)
@@ -2485,6 +2613,69 @@ func TestLiveFleetDnsMoveFinishesAfterOperatorEditsImport(t *testing.T) {
 	if view, err := ms.f.server.publisher.MoveStatus(t.Context(), domain, false, false); view != nil || err != nil {
 		t.Fatalf("move stayed active: %+v, %v", view, err)
 	}
+	ms.assertCanEditReleasedRoute(t, "edited-import", domain, "hetzner")
+}
+
+func TestLiveFleetDnsMoveReleaseKeepsCertificateAtDelegatedProvider(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		for _, tc := range []struct {
+			name                 string
+			cloudflareAll, hzAll bool
+		}{
+			{"both every project", true, true},
+			{"both name the project", false, false},
+			{"only Cloudflare names the project", false, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				ms := newDNSMoveStandOn(t, backend)
+				apply(t, ms.person, propose(t, ms.person, "Set provider reach", ms.provider(func(p *resourcev1.DnsProvider) {
+					if tc.cloudflareAll {
+						p.EveryProject, p.Projects = true, nil
+					}
+				})))
+				if !tc.hzAll {
+					apply(t, ms.person, propose(t, ms.person, "Limit Hetzner DNS to the project", dnsEdit("hetzner", &resourcev1.DnsProvider{
+						Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{ms.project},
+					})))
+				}
+				const domain = "certificate-release.example.com"
+				ms.establishMove(t, "certificate-release", domain)
+				manager := certificates.Manager{DB: ms.f.store, Keeper: ms.f.config.Secrets}
+				assertProvider := func(want string) {
+					t.Helper()
+					list, err := manager.List(t.Context())
+					if err != nil || !slices.ContainsFunc(list, func(c certificates.Standing) bool {
+						return c.Holder == certificate.FleetHolder(domain) && c.Provider == want && slices.Contains(c.Names, domain)
+					}) {
+						t.Fatalf("fleet certificate should use %s: %+v, %v", want, list, err)
+					}
+				}
+				assertProvider("cloudflare")
+				ms.delegateToHetzner(domain)
+				planRelease := func() *dockwellv1.Change {
+					t.Helper()
+					plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+						Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+					}))
+					if err != nil || releaseHasUnverifiedCertificate(plan.Msg.GetChange()) {
+						t.Fatalf("review release at delegated provider: %v, %v", plan, err)
+					}
+					return plan.Msg.GetChange()
+				}
+				plan := planRelease()
+				ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers})
+				if err := ms.applyWithPasskey(t, plan); err == nil || !strings.Contains(err.Error(), "review a new release plan") {
+					t.Fatalf("release used stale certificate delegation: %v", err)
+				}
+				ms.delegateToHetzner(domain)
+				if result := ms.applyChange(t, planRelease()); result.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+					t.Fatalf("release: %s", result.GetError())
+				}
+				assertProvider("hetzner")
+			})
+		}
+	})
 }
 
 func TestLiveFleetDnsMoveReleasesManagementDuringDelegationOutage(t *testing.T) {
@@ -2563,6 +2754,8 @@ func TestLiveFleetDnsMoveReleasesManagementDuringDelegationOutage(t *testing.T) 
 
 			ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable})
 			cf, hz := ms.cf.Records("example.com"), ms.hzARecords(domain)
+			expires := ms.curTime().Add(24 * time.Hour)
+			ms.f.server.publisher.FleetCertificateExpiry = func(context.Context, string) (time.Time, error) { return expires, nil }
 			refuse.Store(true)
 			rel := connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 				Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
@@ -2570,6 +2763,19 @@ func TestLiveFleetDnsMoveReleasesManagementDuringDelegationOutage(t *testing.T) 
 			plan, err := ms.dom.PlanDnsProviderMove(ms.admin, rel)
 			if err != nil || !plan.Msg.GetChange().GetPlan().GetHostAccess() {
 				t.Fatalf("release plan must require review with passkey: %v, %v", plan, err)
+			}
+			if !releaseHasUnverifiedCertificate(plan.Msg.GetChange()) {
+				t.Fatal("a release during a delegation outage must show the HTTPS risk")
+			}
+			if !slices.ContainsFunc(plan.Msg.GetChange().GetPlan().GetServers(), func(s *dockwellv1.ServerPlan) bool {
+				return slices.ContainsFunc(s.GetSteps(), func(step *dockwellv1.PlanStep) bool {
+					return step.GetProvider().GetCertificateUnverified() && step.GetProvider().GetTo() == expires.Format(time.RFC3339)
+				})
+			}) {
+				t.Fatal("the release plan omitted the existing certificate's expiry")
+			}
+			if err := ms.applyWithPasskey(t, plan.Msg.GetChange()); err == nil || !strings.Contains(err.Error(), "confirmation code") {
+				t.Fatalf("a passkey alone acknowledged the HTTPS risk: %v", err)
 			}
 			if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 				t.Fatalf("release during DNS outage: %s (%s)", got.GetState(), got.GetError())
@@ -2585,13 +2791,29 @@ func TestLiveFleetDnsMoveReleasesManagementDuringDelegationOutage(t *testing.T) 
 				t.Fatalf("released move still active: %+v, %v", view, err)
 			}
 			refuse.Store(false)
+			removal, err := ms.person.PlanRemoveServer(t.Context(), connect.NewRequest(&dockwellv1.PlanRemoveServerRequest{ServerId: ms.second}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stays []string
+			for _, server := range removal.Msg.GetChange().GetPlan().GetServers() {
+				for _, st := range server.GetSteps() {
+					if ps := st.GetProvider(); ps.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_DNS_ADDRESS_STAYS && strings.Contains(ps.GetWas(), ms.addrs[ms.second].String()) {
+						stays = append(stays, ps.GetProvider())
+					}
+				}
+			}
+			slices.Sort(stays)
+			if !slices.Equal(stays, []string{"cloudflare", "hetzner"}) {
+				t.Fatalf("server removal should list both provider addresses that stay: %v", stays)
+			}
 			ms.removeFleetRoute(t, "release-management")
 		})
 	}
 }
 
 func TestLiveFleetDnsMoveRestoresTakeoversAfterPartialCleanup(t *testing.T) {
-	for _, scenario := range []string{"cancel delete", "cancel restore", "finish delete"} {
+	for _, scenario := range []string{"cancel delete", "cancel restore", "remove after partial restore", "finish delete"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			ms := newDNSMoveStand(t)
@@ -2615,7 +2837,7 @@ func TestLiveFleetDnsMoveRestoresTakeoversAfterPartialCleanup(t *testing.T) {
 				switch scenario {
 				case "cancel delete":
 					return strings.HasSuffix(asked, "/actions/remove_records") && count.Add(1) == 2
-				case "cancel restore":
+				case "cancel restore", "remove after partial restore":
 					return strings.HasSuffix(asked, "/actions/add_records") && count.Add(1) == 2
 				}
 				return false
@@ -2676,12 +2898,16 @@ func TestLiveFleetDnsMoveRestoresTakeoversAfterPartialCleanup(t *testing.T) {
 				t.Fatalf("cleanup did not stop: %s (%s), calls %d", got.GetState(), got.GetError(), count.Load())
 			}
 			fail.Store(false)
-			plan, err = ms.dom.PlanDnsProviderMove(ms.admin, req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
-				t.Fatalf("cleanup retry: %s", got.GetError())
+			if scenario == "remove after partial restore" {
+				ms.removeFleetRoute(t, name)
+			} else {
+				plan, err = ms.dom.PlanDnsProviderMove(ms.admin, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+					t.Fatalf("cleanup retry: %s", got.GetError())
+				}
 			}
 			var restored []string
 			if finish {

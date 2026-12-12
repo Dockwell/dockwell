@@ -102,12 +102,15 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 		}
 		if len(moveDomains) > 0 {
 			if len(moveDomains) == 1 {
-				return nil, fmt.Errorf("%s is part of an active DNS provider move for %s. Finish or cancel the move in Traffic path first, then remove the provider", name, moveDomains[0])
+				return nil, fmt.Errorf("%s is part of an active DNS provider move for %s. Finish or cancel the move in Traffic path, or ask an install admin to choose Release DNS management", name, moveDomains[0])
 			}
-			return nil, fmt.Errorf("%s is part of active DNS provider moves for %s and %d other domains. Finish or cancel those moves in Traffic path first, then remove the provider", name, moveDomains[0], len(moveDomains)-1)
+			return nil, fmt.Errorf("%s is part of active DNS provider moves for %s and %d other domains. Finish or cancel the moves in Traffic path, or ask an install admin to choose Release DNS management", name, moveDomains[0], len(moveDomains)-1)
 		}
 		// F2: Refuse removing a DNS connection while any managed DNS record
 		// still names it, unless the same change removes or reassigns those routes.
+		if err := p.checkCertificateConnectionRemoval(ctx, name, inChange); err != nil {
+			return nil, err
+		}
 		var heldDomains []string
 		for i := range allReceipts {
 			w := &allReceipts[i]

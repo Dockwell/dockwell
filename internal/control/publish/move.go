@@ -149,7 +149,6 @@ type moveDelegation struct {
 	quietSeconds       int64
 	cancelQuietSeconds int64
 	ds                 dnsproviders.DelegationResult
-	signingUnknown     bool
 }
 
 type expectedAddr struct {
@@ -221,7 +220,7 @@ func saveDSObservation(row *store.DNSProviderMove, d moveDelegation) {
 	now, ds := d.observedAt, d.ds
 	row.DSQuietSeconds = max(row.DSQuietSeconds, int64(ds.ParentTTL), int64(ds.DSTTL), int64(ds.ParentDSTTL))
 	row.DSTTLSeconds = max(row.DSTTLSeconds, int64(ds.ParentDSTTL))
-	uncertain := d.signingUnknown || ds.DSUnchecked || ds.DSRecursiveUnchecked || ds.ParentState != dnsproviders.DelegationAgreed
+	uncertain := ds.DSUnchecked || ds.DSRecursiveUnchecked || ds.ParentState != dnsproviders.DelegationAgreed
 	if uncertain && !row.DSNeedsWait {
 		row.DSClearedAt = nil
 	}
@@ -241,7 +240,7 @@ func saveDSObservation(row *store.DNSProviderMove, d moveDelegation) {
 	}
 	blind := !last.IsZero() && now.Sub(last) > moveObservationGap
 	row.DSNeedsWait = row.DSNeedsWait || blind
-	if row.DSTTLSeconds == 0 || ds.ParentTTL == 0 || blind {
+	if row.DSNeedsWait && (row.DSTTLSeconds == 0 || ds.ParentTTL == 0 || blind) {
 		row.DSQuietSeconds = max(row.DSQuietSeconds, int64(defaultQuietPeriod/time.Second))
 	}
 	if row.DSClearedAt == nil || blind {
@@ -263,6 +262,9 @@ func dnssecStatus(row store.DNSProviderMove, d moveDelegation, delegationCode do
 		return dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE, nil
 	case d.ds.DSUnchecked || d.ds.DSRecursiveUnchecked || row.DSClearedAt == nil:
 		return dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED, nil
+	}
+	if !row.DSNeedsWait {
+		return dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE, nil
 	}
 	until := row.DSClearedAt.Add(quietPeriodDuration(row.DSQuietSeconds))
 	if d.observedAt.Before(until) {
@@ -971,7 +973,7 @@ func (p *Publisher) evaluateMoveState(
 			res.fromKind = recordKindOf(fromRows[i])
 		}
 	}
-	cfDNSSEC, signingKnown := false, false
+	cfDNSSEC := false
 	if fromProvider != "" {
 		fromTarget, ferr := p.resolveProviderTarget(ctx, "", domain, fromProvider, serving)
 		if ferr != nil {
@@ -990,7 +992,7 @@ func (p *Publisher) evaluateMoveState(
 			}
 			if dr, ok := fromTarget.dns.(dnsproviders.DNSSECReader); ok {
 				if enabled, derr := dr.DNSSECEnabled(ctx, fromTarget.zone); derr == nil {
-					cfDNSSEC, signingKnown = enabled, true
+					cfDNSSEC = enabled
 				}
 			}
 		}
@@ -1001,7 +1003,6 @@ func (p *Publisher) evaluateMoveState(
 	// states can never hide a moved, split, or unreadable delegation (D1, D2, D8, D9, D10).
 	zoneName := cmp.Or(res.toZone, res.fromZone)
 	observation, delRes, delDetailCode := p.observeDelegation(ctx, cmp.Or(zoneName, domain), res.fromNS, res.expectedNS, existing)
-	observation.signingUnknown = !signingKnown
 	res.moveDelegation = observation
 	res.delegationDetail = delDetailCode
 
@@ -1861,6 +1862,7 @@ func (p *Publisher) prepareMoveRetries(ctx context.Context, routes []revision.Pu
 		})
 		if r.After == nil || dropServers {
 			r.Before = withSavedMove(r.Before, move)
+			r.MoveRestorePeers = move.RestorePeers
 			if dropServers {
 				r.After = withSavedMove(r.After, move)
 			}
@@ -1897,28 +1899,25 @@ func (p *Publisher) planReleaseDNSMove(ctx context.Context, changeID string, r r
 		return nil, errors.New("release DNS management only for an existing fleet domain")
 	}
 	want := proto.CloneOf(r.Before)
-	want.Publish = &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true}
+	pub := r.After.GetPublish()
+	want.Publish = &resourcev1.RoutePublish{
+		Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true,
+		CertificateDnsProvider: pub.GetCertificateDnsProvider(), CertificateDnsZoneId: pub.GetCertificateDnsZoneId(),
+	}
 	if !proto.Equal(want, r.After) {
 		return nil, errors.New("release DNS management in a separate reviewed change")
 	}
-	var move store.DNSProviderMove
-	err := p.DB.View(ctx, func(tx *store.Tx) error {
-		var err error
-		move, err = tx.DNSProviderMoveOf(ctx, domain)
-		return err
-	})
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	move, err := p.readReleaseMove(ctx, domain)
+	if err != nil {
 		return nil, err
 	}
 	if r.ResumingDNSMove && move.RouteID == r.ID && move.EndChangeID == changeID && !store.IsActiveDNSMovePhase(move.Phase) {
 		return nil, nil
 	}
 	if r.Before.GetPublish().GetMove() != nil && !store.IsActiveDNSMovePhase(move.Phase) {
-		// Track a committed Start that stopped before its first provider write.
-		move, err = p.trackReleaseOfUnrecordedMove(ctx, changeID, domain, r)
-		if err != nil {
-			return nil, err
-		}
+		// Start committed but stopped before its first provider step. Wait for
+		// the release revision's transaction before materializing its move row.
+		move = unrecordedReleaseMove(domain, changeID, r, p)
 	}
 	if move.RouteID != r.ID || !store.IsActiveDNSMovePhase(move.Phase) {
 		return nil, &revision.DNSMoveRefusal{
@@ -1926,46 +1925,13 @@ func (p *Publisher) planReleaseDNSMove(ctx context.Context, changeID string, r r
 			Message: "there is no active DNS move to release. Open Traffic path to see its current state",
 		}
 	}
-	ps := resource.ProviderStep{
-		Action: resource.ProviderReleaseDNS, Name: domain, Pending: move.StartChangeID,
-		Routing: "Leaves both providers' records as they are. You manage DNS for this domain after release",
+	ps, err := p.releaseStep(ctx, r, move)
+	if err != nil {
+		return nil, err
 	}
 	return []resource.Step{step(r, resource.ActionNone, ps, resource.Access{
 		Kind: resource.AccessCloudflareTakeover, Path: domain, Detail: ps.Routing,
 	})}, nil
-}
-
-func (p *Publisher) trackReleaseOfUnrecordedMove(ctx context.Context, changeID, domain string, r revision.PublishRoute) (store.DNSProviderMove, error) {
-	var row store.DNSProviderMove
-	err := p.DB.Update(ctx, func(tx *store.Tx) error {
-		var err error
-		row, err = tx.DNSProviderMoveOf(ctx, domain)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		if store.IsActiveDNSMovePhase(row.Phase) {
-			return nil
-		}
-		if p.Routes != nil {
-			routes, err := p.Routes(ctx, tx)
-			if err != nil {
-				return err
-			}
-			if !proto.Equal(routes[r.ID], r.Before) {
-				return errors.New("the DNS move changed. Open Traffic path and review the release again")
-			}
-		}
-		pub := r.Before.GetPublish()
-		row = store.DNSProviderMove{
-			Domain: domain, RouteID: r.ID, Phase: store.DNSMovePlanned, StartChangeID: changeID,
-			FromProvider: pub.GetProvider(), FromWay: int32(pub.GetWay()),
-			ToProvider: pub.GetMove().GetProvider(), ToWay: int32(pub.GetMove().GetWay()),
-			FromTakeovers: takeoverIDs(pub.GetTakesOver()), ToTakeovers: takeoverIDs(pub.GetMove().GetTakesOver()),
-			StartedAt: p.now(), UpdatedAt: p.now(),
-		}
-		return tx.PutDNSProviderMove(ctx, row)
-	})
-	return row, err
 }
 
 func takeoverIDs(takes []*resourcev1.TakeOver) []string {
@@ -2166,6 +2132,8 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 		switch {
 		case r.After.GetPublish().GetReleaseDnsMove():
 			p.wakeMoves(false)
+		case r.After == nil && r.Before.GetFleet() != nil:
+			p.removedMoveRoute(ctx, changeID, r)
 		case afterMove != nil:
 			_ = p.upsertMoveStart(ctx, changeID, r, nil)
 			p.wakeMoves(true)

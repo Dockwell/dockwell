@@ -14735,6 +14735,10 @@ components:
                     type: string
                     description: Type the first eight characters of the fingerprint
                         to acknowledge a stale PostgreSQL standby.
+                acknowledgeUnverifiedCertificate:
+                    type: string
+                    description: Type the first eight characters of the fingerprint
+                        to acknowledge unverified HTTPS renewal.
             description: ApplyChangeRequest names a planned change to apply.
         ApplyChangeResponse:
             type: object
@@ -26090,6 +26094,7 @@ components:
                         - PROVIDER_ACTION_RESTORE_RULE
                         - PROVIDER_ACTION_DISABLE_DNSSEC
                         - PROVIDER_ACTION_RELEASE_DNS
+                        - PROVIDER_ACTION_DNS_ADDRESS_STAYS
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -37506,6 +37511,7 @@ components:
                         - PROVIDER_ACTION_RESTORE_RULE
                         - PROVIDER_ACTION_DISABLE_DNSSEC
                         - PROVIDER_ACTION_RELEASE_DNS
+                        - PROVIDER_ACTION_DNS_ADDRESS_STAYS
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -37544,6 +37550,10 @@ components:
                     description: |-
                         Which provider API the step acts on, such as "cloudflare" or "hetzner"
                          (ADR 0136). Empty on plans recorded before this field existed.
+                certificateUnverified:
+                    type: boolean
+                    description: The reviewed DNS release cannot verify public delegation
+                        for certificate renewal.
             description: |-
                 ProviderStep is one thing the control plane writes, or removes, at a DNS or
                  cloud provider for a route or server (ADR 0104, section 8; ADR 0136).
@@ -39512,6 +39522,12 @@ components:
                     description: |-
                         End the move with manual DNS management, leaving provider records intact.
                          One-time flag on a FRONT publish, stripped before storing the route.
+                certificateDnsProvider:
+                    type: string
+                    description: DNS-01 provider and zone retained by a fleet route
+                        with manual DNS (ADR 0138).
+                certificateDnsZoneId:
+                    type: string
             description: How a route's domain is published at a DNS provider (ADR
                 0104, ADR 0136, ADR 0138).
         RouteRateLimit:

@@ -25,6 +25,9 @@ import (
 // touches.
 func publisher(cfg *Config) *publish.Publisher {
 	p := &publish.Publisher{DB: cfg.Store, Providers: cfg.dns, Delegation: cfg.DelegationReader}
+	if cfg.certificates != nil {
+		p.FleetCertificateExpiry = cfg.certificates.FleetExpiry
+	}
 	if p.Delegation == nil {
 		if testing.Testing() {
 			p.Delegation = dnsproviders.OffDelegationReader{}
