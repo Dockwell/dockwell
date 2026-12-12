@@ -161,7 +161,14 @@ func (s *chaosStand) partitions() {
 	s.links(false, false, true)
 	s.keepPrimaryFor(49*time.Second, false)
 	s.requireCut(true, true)
+	before := s.observation().Decision
 	s.links(true, true, true)
+	// A grant can arrive before the reconnect Hello that clears the old
+	// synchronous confirmation. Wait for both Hellos before using sync again.
+	s.wait("control adopts both agents after the cut", 20*time.Second, func() bool {
+		d := s.observation().Decision
+		return d.PrimaryHellos > before.PrimaryHellos && d.StandbyHellos > before.StandbyHellos
+	})
 	s.waitPrimaryWrites()
 	s.stage("cut the primary off from both grantors")
 	s.isolatePrimary()

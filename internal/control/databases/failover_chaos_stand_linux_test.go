@@ -115,6 +115,7 @@ type chaosStand struct {
 	actors                map[string]*chaosProcess
 	replica               *spec.PostgresReplica
 	started               time.Time
+	replicationCutAt      time.Time
 	timeline              *os.File
 
 	mu       sync.Mutex
@@ -809,6 +810,11 @@ func (s *chaosStand) links(cp, cr, pr bool) {
 	if err := s.nft(b.String()); err != nil {
 		s.t.Fatal(err)
 	}
+	if pr {
+		s.replicationCutAt = time.Time{}
+	} else if s.replicationCutAt.IsZero() {
+		s.replicationCutAt = time.Now()
+	}
 	s.event("links", map[string]bool{"control_primary": cp, "control_replica": cr, "primary_replica": pr})
 }
 
@@ -869,9 +875,19 @@ func (s *chaosStand) checkAcknowledgedWrites() {
 		return
 	}
 
+	if s.replicationCutAt.IsZero() {
+		s.t.Fatal("missing replication cut time for the asynchronous loss check")
+	}
 	last := acks[len(acks)-1].At
+	// The reviewed lag applies before the outage. A client that can still
+	// reach the isolated primary may commit until its existing lease expires.
+	cutoff := s.replicationCutAt
+	if last.Before(cutoff) {
+		cutoff = last
+	}
+	latest := s.replicationCutAt.Add(database.FailoverLeaseDuration)
 	var missingIDs []int64
-	var oldestMissing time.Duration
+	var oldestMissing, oldestMissingAtCut, afterLease time.Duration
 	missingBytes := 0
 	for _, ack := range acks {
 		if !missing[ack.ID] {
@@ -879,6 +895,8 @@ func (s *chaosStand) checkAcknowledgedWrites() {
 		}
 		missingIDs = append(missingIDs, ack.ID)
 		oldestMissing = max(oldestMissing, last.Sub(ack.At))
+		oldestMissingAtCut = max(oldestMissingAtCut, cutoff.Sub(ack.At))
+		afterLease = max(afterLease, ack.At.Sub(latest))
 		if s.engine.cache() {
 			writeID := strconv.FormatInt(ack.ID, 10)
 			// Count the serialized SET commands in the replication stream.
@@ -886,11 +904,12 @@ func (s *chaosStand) checkAcknowledgedWrites() {
 		}
 	}
 	s.event("async_acknowledgements", map[string]any{
-		"checked": len(acks), "missing_ids": missingIDs, "oldest_missing_ms": oldestMissing.Milliseconds(), "missing_bytes": missingBytes,
+		"checked": len(acks), "missing_ids": missingIDs, "oldest_missing_ms": oldestMissing.Milliseconds(),
+		"oldest_missing_at_cut_ms": oldestMissingAtCut.Milliseconds(), "past_lease_ms": afterLease.Milliseconds(), "missing_bytes": missingBytes,
 	})
-	if oldestMissing > chaosLagSeconds*time.Second || missingBytes > chaosLagBytes {
-		s.t.Fatalf("new primary lost acknowledged writes outside the reviewed bound: missing IDs %v, oldest missing %s, missing bytes %d",
-			missingIDs, oldestMissing, missingBytes)
+	if oldestMissingAtCut > chaosLagSeconds*time.Second || afterLease > 0 || missingBytes > chaosLagBytes {
+		s.t.Fatalf("new primary lost acknowledged writes outside the outage bounds: missing IDs %v, oldest missing at cut %s, past lease %s, missing bytes %d",
+			missingIDs, oldestMissingAtCut, afterLease, missingBytes)
 	}
 }
 
