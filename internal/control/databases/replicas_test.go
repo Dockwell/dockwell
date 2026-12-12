@@ -125,6 +125,11 @@ type replicaFixture struct {
 func newReplicaFixture(t *testing.T, backend store.Backend) *replicaFixture {
 	t.Helper()
 	db, _ := storetest.Open(t, backend)
+	return newReplicaFixtureOnStore(t, db)
+}
+
+func newReplicaFixtureOnStore(t *testing.T, db *store.DB) *replicaFixture {
+	t.Helper()
 	kinds := resource.NewRegistry(pgreplica.Type{}, &service.Driver{}, &database.UserDriver{}, &database.LogicalDriver{}, variable.Type{}, variable.SecretType{})
 	f := &replicaFixture{
 		store: db, plans: &replicaProposal{store: db},

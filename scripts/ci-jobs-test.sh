@@ -116,6 +116,8 @@ picks "go control-go" ci/github/action.yml ci/gitlab/dockwell-deploy.yml ci/depl
 picks "go control-go chaos" scripts/chaos/main.go scripts/chaos.sh
 picks "go control-go chaos" scripts/chaos/recovery_test.go
 picks "chaos" scripts/docker-stops-evidence.sh
+picks "chaos" scripts/chaos-failover.sh
+picks "go control-go docker-go caddy-go chaos" internal/control/databases/failover_chaos_linux_test.go
 picks "$go" scripts/check-panel-size.sh
 picks "$go" internal/catalog/catalog.go
 # The converter, the record of what each store converts to, and the script that

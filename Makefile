@@ -210,6 +210,10 @@ e2e: build ## Claim, sign in, run the panel's flows, follow logs, walk a server'
 chaos: build build-agent ## Break a change and local reconciliation, then check recovery on Docker (CHAOS_FAKE_DOCKER=1 uses the fake Engine)
 	scripts/chaos.sh $(BIN) $(AGENT_BIN)
 
+.PHONY: chaos-failover
+chaos-failover: ## Test database failover under faults on the disposable Chaos runner
+	bash scripts/chaos-failover.sh
+
 .PHONY: docker-panel-e2e
 docker-panel-e2e: build ## Create, deploy, roll back and export an app in the panel on this machine's Docker, in headless Chromium
 	node web/e2e/apps.ts $(BIN)

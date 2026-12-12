@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package databases
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+type chaosCase struct {
+	name string
+	run  func(*chaosStand)
+}
+
+var chaosCases = []chaosCase{
+	{"partitions", (*chaosStand).partitions},
+	{"flapping", (*chaosStand).flapping},
+	{"agent-armed", (*chaosStand).crashArmed},
+	{"agent-renewing", (*chaosStand).crashRenewing},
+	{"agent-fencing", (*chaosStand).crashFencing},
+	{"agent-promoting", (*chaosStand).crashPromoting},
+	{"control-countdown", (*chaosStand).restartCountdown},
+	{"control-revision", (*chaosStand).restartRevision},
+	{"control-committed", (*chaosStand).restartCommitted},
+	{"rebuild", (*chaosStand).recoverAndRebuild},
+	{"over-lag", (*chaosStand).holdExcessLag},
+}
+
+func TestDatabaseFailoverChaos(t *testing.T) {
+	profile := os.Getenv("CHAOS_FAILOVER")
+	if profile == "" {
+		t.Skip("set CHAOS_FAILOVER=pr or nightly on the disposable Docker runner")
+	}
+	if profile != "pr" && profile != "nightly" {
+		t.Fatalf("invalid chaos failover profile %q", profile)
+	}
+	if os.Getenv("DOCKWELL_TEST") != "1" || os.Getenv("CHAOS_HOST_FAULTS") != "1" || os.Geteuid() != 0 {
+		t.Fatal("database failover chaos needs DOCKWELL_TEST=1, CHAOS_HOST_FAULTS=1 and root on the disposable Docker runner")
+	}
+	if os.Getenv("DOCKWELL_TEST_DOCKER") == "" {
+		t.Fatal("database failover chaos needs DOCKWELL_TEST_DOCKER on a real Docker host")
+	}
+	only := os.Getenv("CHAOS_FAILOVER_ONLY")
+	count := 0
+	for _, engine := range chaosEngines {
+		for _, scenario := range chaosCases {
+			name := engine.name + "/" + scenario.name
+			if only != "" && !strings.HasPrefix(name, only) {
+				continue
+			}
+			if only == "" && profile == "pr" && !slices.Contains([]string{
+				"postgres/partitions", "postgres/control-revision", "postgres/rebuild", "mysql/over-lag", "valkey/agent-promoting",
+			}, name) {
+				continue
+			}
+			count++
+			t.Run(name, func(t *testing.T) {
+				s := newChaosStand(t, engine, engine.postgres() && scenario.name != "over-lag")
+				scenario.run(s)
+			})
+		}
+	}
+	if count == 0 {
+		t.Fatalf("CHAOS_FAILOVER_ONLY %q selected no scenarios", only)
+	}
+}
+
+func (s *chaosStand) keepPrimaryFor(duration time.Duration, allowStall bool) {
+	s.t.Helper()
+	end := time.Now().Add(duration)
+	old := s.replica.PrimaryAddress
+	before := s.observation().LastAcknowledged[old]
+	s.wait("primary-only side of partition for "+duration.String(), duration+5*time.Second, func() bool {
+		o := s.observation()
+		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("a partition with a majority started failover: %+v %+v", o.Decision, o.Changes)
+		}
+		if !time.Now().Before(end) {
+			if !allowStall && o.LastAcknowledged[old] <= before {
+				s.t.Fatalf("primary made no committed write during the partition: %+v", o.Probe)
+			}
+			return true
+		}
+		return false
+	})
+}
+
+func (s *chaosStand) waitPrimaryWrites() {
+	s.t.Helper()
+	p := s.replica.PrimaryAddress
+	before := s.observation().LastAcknowledged[p]
+	s.wait("old primary resumes committing with a valid lease", 40*time.Second, func() bool {
+		o := s.observation()
+		return o.LastAcknowledged[p] > before && o.Leases[chaosPrimary].Valid
+	})
+	if len(s.observation().Changes) != 0 {
+		s.t.Fatalf("primary recovered through an unexpected revision: %+v", s.observation().Changes)
+	}
+}
+
+func (s *chaosStand) partitions() {
+	s.stage("cut only primary to control for longer than the 30 second lease and 45 second wait")
+	s.links(false, true, true)
+	s.keepPrimaryFor(49*time.Second, false)
+	s.links(true, true, true)
+	s.waitPrimaryWrites()
+
+	s.stage("isolate the replica while the primary retains the control-plane grant")
+	s.links(true, false, false)
+	s.keepPrimaryFor(49*time.Second, s.syncMode)
+	if s.syncMode {
+		s.wait("critical synchronous stall with Resume writes without standby", 40*time.Second, func() bool {
+			return s.hasCriticalAction("resume writes without standby")
+		})
+		if o := s.observation(); len(o.Probe) == 0 || o.Probe[0].OK {
+			s.t.Fatalf("synchronous writes acknowledged while the replica was isolated: %+v", o.Probe)
+		}
+	}
+	s.links(true, true, true)
+	s.waitPrimaryWrites()
+
+	s.stage("isolate control from both database agents")
+	s.links(false, false, true)
+	s.keepPrimaryFor(49*time.Second, false)
+	s.links(true, true, true)
+	s.waitPrimaryWrites()
+	s.stage("cut the primary off from both grantors")
+	s.isolatePrimary()
+	s.expectPromotion()
+}
+
+func (s *chaosStand) flapping() {
+	s.stage("heal the primary links before its 30 second lease expires")
+	s.isolatePrimary()
+	s.keepPrimaryFor(20*time.Second, s.syncMode)
+	s.links(true, true, true)
+	s.waitPrimaryWrites()
+
+	s.stage("let the old lease fence, then heal before the 45 second failover wait expires")
+	s.isolatePrimary()
+	s.wait("old lease self-fences before the wait expires", 32*time.Second, func() bool {
+		return s.observation().Leases[chaosPrimary].Expired
+	})
+	if len(s.observation().Changes) != 0 {
+		s.t.Fatal("failover committed before the old lease expired")
+	}
+	s.links(true, true, true)
+	s.waitPrimaryWrites()
+
+	s.stage("the next outage outlasts the failover wait")
+	s.isolatePrimary()
+	s.expectPromotion()
+}
+
+func (s *chaosStand) crashArmed() {
+	s.stage("SIGKILL an armed primary agent, then restart it within the current lease")
+	s.kill(chaosPrimary)
+	s.restart(chaosPrimary)
+	s.waitPrimaryWrites()
+	s.keepPrimaryFor(33*time.Second, false)
+}
+
+func (s *chaosStand) crashRenewing() {
+	s.stage("SIGKILL after the control grant but before the primary applies that renewal")
+	s.armGate(chaosPrimary, "renew")
+	s.awaitGate(chaosPrimary, "renew", 10*time.Second)
+	s.kill(chaosPrimary)
+	// The primary's TCP endpoint is still reachable from its local bridge.
+	// Since the killed agent cannot run Layer 1, the kernel must cut writes.
+	s.wait("the primary remains running but the kernel expires its lease", 39*time.Second, func() bool {
+		o := s.observation()
+		if len(o.Probe) == 0 || o.Probe[0].OK || o.Probe[0].Error == "" {
+			return false
+		}
+		c, err := s.docker.InspectContainer(s.t.Context(), s.replica.PrimaryContainer)
+		return err == nil && c.State.Running
+	})
+	s.restart(chaosPrimary)
+	s.waitPrimaryWrites()
+}
+
+func (s *chaosStand) crashFencing() {
+	s.stage("SIGKILL the fencing primary agent after dropping the active kernel element")
+	s.armGate(chaosPrimary, "fence")
+	s.isolatePrimary()
+	s.awaitGate(chaosPrimary, "fence", 34*time.Second)
+	s.kill(chaosPrimary)
+	s.expectPromotion()
+	s.links(true, true, true)
+	s.restart(chaosPrimary)
+	s.waitOldPrimaryFenced()
+}
+
+func (s *chaosStand) crashPromoting() {
+	s.stage("SIGKILL the replica agent after promoting Docker data, before it returns the result")
+	s.armGate(chaosReplica, "promote-reply")
+	s.isolatePrimary()
+	s.awaitGate(chaosReplica, "promote-reply", 110*time.Second)
+	s.kill(chaosReplica)
+	s.restart(chaosReplica)
+	s.rpc(chaosControl, "/resume", nil, nil)
+	s.expectWayForward()
+}
+
+func (s *chaosStand) restartCountdown() {
+	s.stage("SIGKILL the control plane during the persisted primary loss")
+	s.isolatePrimary()
+	s.wait("failover countdown starts", 35*time.Second, func() bool {
+		return s.observation().Decision.Countdown
+	})
+	s.kill(chaosControl)
+	s.restart(chaosControl)
+	end := time.Now().Add(55 * time.Second)
+	s.wait("restarted control plane observes its startup hold", time.Minute, func() bool {
+		o := s.observation()
+		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("control plane skipped its fresh startup hold: %+v %+v", o.Decision, o.Changes)
+		}
+		return time.Now().After(end)
+	})
+	s.expectWayForward()
+}
+
+func (s *chaosStand) restartRevision() {
+	s.stage("SIGKILL the control plane after committing the promotion revision, before dispatching PROMOTE")
+	s.armGate(chaosControl, "revision")
+	s.isolatePrimary()
+	s.awaitGate(chaosControl, "revision", 110*time.Second)
+	s.wait("promotion recorded as applying for Engine.Resume", 3*time.Second, func() bool {
+		return s.changeState(store.ChangeApplying)
+	})
+	s.kill(chaosControl)
+	s.restart(chaosControl)
+	s.expectPromotion()
+}
+
+func (s *chaosStand) restartCommitted() {
+	s.stage("SIGKILL the control plane as soon as the promotion revision is applied")
+	s.isolatePrimary()
+	s.wait("the promotion record reaches applied", 110*time.Second, func() bool {
+		return s.changeState(store.ChangeApplied)
+	})
+	s.kill(chaosControl)
+	s.restart(chaosControl)
+	s.expectPromotion()
+}
+
+func (s *chaosStand) isolatePrimary() {
+	s.links(false, true, false)
+}
+
+func (s *chaosStand) changeState(state string) bool {
+	return slices.ContainsFunc(s.observation().Changes, func(ch chaosChange) bool {
+		return ch.State == state && strings.Contains(strings.ToLower(ch.Summary), "failover")
+	})
+}
+
+func (s *chaosStand) hasCriticalAction(actions ...string) bool {
+	for _, a := range s.observation().Alerts {
+		if a.Severity != int32(spec.AlertRule_SEVERITY_CRITICAL) || a.Title == "" {
+			continue
+		}
+		for _, action := range actions {
+			if strings.Contains(strings.ToLower(a.Detail), action) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *chaosStand) newPrimaryWritable() bool {
+	o := s.observation()
+	for _, w := range o.Probe {
+		if w.Address == s.replica.ReplicaAddress && w.OK {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *chaosStand) expectPromotion() {
+	s.t.Helper()
+	s.wait("automatic promotion finishes with writes on the replica only", 115*time.Second, func() bool {
+		return s.changeState(store.ChangeApplied) && s.newPrimaryWritable()
+	})
+	s.verifyPromotion()
+}
+
+func (s *chaosStand) verifyPromotion() {
+	s.t.Helper()
+	var record store.DatabaseFailoverState
+	s.wait("durable failover outcome", 75*time.Second, func() bool {
+		record, _ = s.readLagBound()
+		return record.LastOutcome == "promoted" && record.LastToServer == chaosReplica
+	})
+	if record.Generation != s.replica.GetFailoverGeneration()+1 {
+		s.t.Fatalf("unexpected promotion generation %d: %+v", record.Generation, record)
+	}
+	if (s.syncMode && !record.LastSyncMode) ||
+		(!record.LastSyncMode && (record.LastLagSeconds > chaosLagSeconds || record.LastLagBytes > chaosLagBytes && s.engine.cache())) {
+		s.t.Fatalf("promotion breached the reviewed lag bound or lost confirmed synchronous status: %+v", record)
+	}
+	s.checkSyncACKs()
+	s.event("promotion", record)
+}
+
+func (s *chaosStand) expectWayForward() {
+	s.t.Helper()
+	s.wait("an applied promotion or a critical alert with an explicit recovery action", 125*time.Second, func() bool {
+		return s.changeState(store.ChangeApplied) && s.newPrimaryWritable() ||
+			s.hasCriticalAction("promote replica", "rebuild", "open the change", "resume the change")
+	})
+	if s.changeState(store.ChangeApplied) && s.newPrimaryWritable() {
+		s.verifyPromotion()
+	}
+}
+
+func (s *chaosStand) waitOldPrimaryFenced() {
+	s.t.Helper()
+	s.wait("old primary stays fenced when its server returns", 40*time.Second, func() bool {
+		_, err := s.docker.InspectContainer(s.t.Context(), s.replica.PrimaryContainer)
+		return docker.IsNotFound(err)
+	})
+}
+
+func (s *chaosStand) recoverAndRebuild() {
+	s.stage("lose a server with no workloads")
+	ctx := s.t.Context()
+	if err := s.db.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateServer(ctx, store.Server{ID: chaosEmpty, Name: "empty", CertSerial: chaosEmpty, CreatedAt: time.Now(), CertNotAfter: time.Now()}); err != nil {
+			return err
+		}
+		return tx.RevokeServer(ctx, chaosEmpty, time.Now())
+	}); err != nil {
+		s.t.Fatal(err)
+	}
+	s.waitPrimaryWrites()
+
+	s.stage("lose the primary server and promote")
+	s.isolatePrimary()
+	s.kill(chaosPrimary)
+	s.expectPromotion()
+	s.stage("return the old server, retire its fenced data and rebuild")
+	s.links(true, true, true)
+	s.restart(chaosPrimary)
+	s.waitOldPrimaryFenced()
+	res := &v1.RebuildDatabaseReplicaResponse{}
+	s.rpc(chaosControl, "/rebuild", &v1.RebuildDatabaseReplicaRequest{Id: chaosDatabase, Server: chaosPrimary, RearmFailover: true}, res)
+	s.wait("rebuild revision applies and a fresh standby is rearmed", 135*time.Second, func() bool {
+		o := s.observation()
+		rebuild, found := findChaosChange(o.Changes, res.GetChange().GetId())
+		if found && rebuild.State == store.ChangeFailed {
+			s.t.Fatalf("Rebuild as replica failed: %s", rebuild.Error)
+		}
+		return found && rebuild.State == store.ChangeApplied && o.Leases[chaosReplica].Valid &&
+			o.Leases[chaosPrimary].Armed && o.Leases[chaosPrimary].Generation > s.replica.GetFailoverGeneration()+1
+	})
+	if _, err := s.docker.InspectVolume(ctx, s.replica.PrimaryVolume); err != nil {
+		s.t.Fatalf("rebuild did not retain the fenced old volume: %v", err)
+	}
+	s.wait("new primary writes continue after rebuild and rearm", 30*time.Second, s.newPrimaryWritable)
+}
+
+func findChaosChange(changes []chaosChange, id string) (chaosChange, bool) {
+	for _, ch := range changes {
+		if ch.ID == id {
+			return ch, true
+		}
+	}
+	return chaosChange{}, false
+}
+
+func (s *chaosStand) holdExcessLag() {
+	s.stage("create sustained replication lag above the reviewed bound while the primary still commits")
+	if s.engine.cache() {
+		s.links(true, true, false)
+		query := `EVAL "return redis.call('SET','chaos-lag',string.rep('x',2097152))" 0`
+		if got, err := s.query(s.t.Context(), s.replica.PrimaryAddress, query); err != nil || got != "OK" {
+			s.t.Fatalf("inject cache lag: %q, %v", got, err)
+		}
+	} else {
+		s.links(true, true, false)
+	}
+	// Keep real writes running and let the primary report more than one sample
+	// on the new timeline. This avoids relying on any single status sample at
+	// the edge of the 5 second lag bound.
+	s.keepPrimaryFor(23*time.Second, false)
+	s.isolatePrimary()
+	s.wait("coordinator holds back an over-lagged standby", 75*time.Second, func() bool {
+		o := s.observation()
+		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("over-lagged standby entered promotion: %+v %+v", o.Decision, o.Changes)
+		}
+		return o.Decision.Held && o.Decision.Pause == "failover_lag_exceeded"
+	})
+	if o := s.observation(); o.Leases[chaosReplica].Vetoed != 0 {
+		s.t.Fatalf("over-lagged standby vetoed the primary: %+v", o.Leases)
+	}
+	s.links(true, true, true)
+	s.waitPrimaryWrites()
+}

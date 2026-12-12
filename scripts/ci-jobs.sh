@@ -113,7 +113,8 @@ jobs_for() {
     ;;
   ci/*) echo "go" ;;
   scripts/chaos/* | scripts/chaos.sh) echo "go chaos" ;;
-  scripts/docker-stops-evidence.sh) echo "chaos" ;;
+  scripts/docker-stops-evidence.sh | scripts/chaos-failover.sh) echo "chaos" ;;
+  internal/control/databases/failover_chaos*_test.go) echo "$gotest chaos" ;;
   *_test.go) echo "$gotest" ;;
   internal/docker/lifecycle-signals.json) echo "$go $web" ;;
   # The fake Docker Engine is the tests', which reach no Swarm.
