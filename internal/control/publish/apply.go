@@ -108,6 +108,9 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 			if err := p.verifyMoveBeforeFinish(ctx, route, true); err != nil {
 				return "", err
 			}
+			if route.After.GetPublish().GetReleasePrevious() {
+				return p.releaseMoveRecord(ctx, s)
+			}
 			return p.letGoOfRecord(ctx, s)
 		case moveFinishDelete:
 			if err := p.verifyMoveBeforeFinish(ctx, route, false); err != nil {
@@ -118,7 +121,12 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 			if err := p.verifyMoveBeforeCancel(ctx, route, nil); err != nil {
 				return "", err
 			}
+			if route.After.GetPublish().GetReleaseMove() {
+				return p.releaseMoveRecord(ctx, s)
+			}
 			return p.letGoOfRecord(ctx, s)
+		case moveDetachBackup, moveReleaseRecord:
+			return p.releaseMoveRecord(ctx, s)
 		case moveCancelDelete:
 			if err := p.verifyMoveBeforeCancel(ctx, route, nil); err != nil {
 				return "", err
@@ -132,6 +140,10 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 	case resource.ProviderReplaceRecord:
 		return p.replaceRecord(ctx, changeID, route, s)
 	case resource.ProviderTakeOnRecord:
+		if s.Mode == moveRetain {
+			// Ownership is promoted only after Finish commits successfully.
+			return "", letGo{s.Routing}
+		}
 		if s.HandOverTo != "" {
 			return p.handOverRecord(ctx, changeID, route, s)
 		}
@@ -620,6 +632,36 @@ func (p *Publisher) letGoOfRecord(ctx context.Context, s resource.ProviderStep) 
 	return "", letGo{"Dockwell let go of " + s.Name + "'s record, which stays as it is"}
 }
 
+// releaseMoveRecord leaves live records and saved copies intact. A saved copy
+// stays available for manual recovery at the connection, independent of the
+// route that released it.
+func (p *Publisher) releaseMoveRecord(ctx context.Context, s resource.ProviderStep) (string, error) {
+	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.Type == store.CloudflarePendingType {
+			row.RouteID = ""
+			return tx.PutCloudflareRecord(ctx, row)
+		}
+		if row.Replaced != "" {
+			backup := pendingRow(row, row.Replaced, p.now())
+			backup.RouteID = ""
+			if err := tx.PutCloudflareRecord(ctx, backup); err != nil {
+				return err
+			}
+		}
+		return tx.DeleteCloudflareRecord(ctx, row.ID)
+	}); err != nil {
+		return "", err
+	}
+	return "", letGo{s.Routing}
+}
+
 // handOverRecord has a record go on with another route of the change, or
 // reassigns it in place to an equivalent connection in the same scope (E7):
 // store-only, writing nothing at the DNS provider.
@@ -677,6 +719,24 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 	}
 	if !strings.EqualFold(there.Name, s.Name) || there.Type != s.Record.Type || !sameCanonicalValue(s.Record.Type, there.Content, s.Record.Content) || there.Proxied != s.Record.Proxied {
 		return "", fmt.Errorf("%s changed at %s after this change was planned. Plan it again", s.Name, t.displayName)
+	}
+	if s.Mode == moveTakeOn {
+		if there.Comment != s.Record.Comment {
+			return "", fmt.Errorf("%s's record was edited at %s after review. Plan the move again", s.Name, t.displayName)
+		}
+		if !there.Proxied && there.TTL != s.Record.TTL {
+			switch dns := t.dns.(type) {
+			case dnsproviders.TTLUpdater:
+				there, err = dns.ChangeTTL(ctx, t.zone, there, s.Record.TTL)
+			case *dnsproviders.Cloudflare:
+				there, err = dns.SetRecordTTL(ctx, t.zone, there.ID, s.Record.TTL)
+			default:
+				err = errors.New("this provider can't change the TTL of a live record")
+			}
+			if err != nil {
+				return "", fmt.Errorf("can't set the fleet TTL for %s at %s: %w", s.Name, t.displayName, err)
+			}
+		}
 	}
 	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
 	now := p.now()

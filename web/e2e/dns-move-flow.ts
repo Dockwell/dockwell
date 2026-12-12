@@ -253,7 +253,9 @@ export const flow: Flow = {
     let seededCf = false;
     let seededHz = false;
 
-    const cfCard = section.getByRole("article", { name: "Cloudflare" });
+    const cfCard = section.getByRole("article", { name: "Cloudflare", exact: true });
+    // The section appears before its DNS provider query has filled the cards.
+    await cfCard.waitFor({ timeout: 20_000 });
     if ((await cfCard.getByText("Not connected").count()) > 0) {
       step("DNS move: connect Cloudflare for example.com");
       await cfCard.getByRole("button", { name: "Connect" }).click();
@@ -494,6 +496,7 @@ export const flow: Flow = {
         if ((await dns.getByText("A 203.0.113.10").count()) !== 2) {
           fail("Traffic path did not render separate current and new provider rows for A 203.0.113.10");
         }
+        await dns.getByText("Set these nameservers at your registrar").waitFor();
         await dns.getByText("helium.ns.hetzner.de").waitFor();
         await dns.getByRole("button", { name: "Copy nameservers" }).waitFor();
         await shoot(page, "dns-move-dual-published");

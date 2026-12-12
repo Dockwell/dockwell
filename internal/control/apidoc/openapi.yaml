@@ -45155,15 +45155,17 @@ components:
                 finishReadyAt:
                     type: string
                     description: |-
-                        Earliest time Finish move may delete old records after delegation moved
-                         (delegated_at plus max of parent referral NS TTL and source zone NS/SOA TTL,
-                         falling back to 48 h when unreadable).
+                        Earliest time Finish move may delete old records. The wait starts at the
+                         last source nameserver observation, or delegated_at if no source was seen.
+                         It uses the longest parent referral NS or source zone NS/SOA TTL, with a
+                         48 h minimum when either cannot be read.
                     format: date-time
                 cancelReadyAt:
                     type: string
                     description: |-
                         Earliest time Cancel move may delete destination records after delegation
-                         returned to the source provider following an earlier move toward destination.
+                         returned to the source provider following a non-source reading or a gap
+                         in observation.
                     format: date-time
                 detailCode:
                     enum:
@@ -45194,6 +45196,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
                         - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
+                        - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45241,6 +45246,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
                         - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
                         - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
+                        - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.

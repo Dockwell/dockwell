@@ -7,13 +7,40 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/scope"
 )
+
+// DNSMoveProblem is a plan or apply refusal the panel can word in its locale.
+type DNSMoveProblem struct {
+	Code       dockwellv1.DnsMoveDetailCode `json:"code"`
+	Domain     string                       `json:"domain"`
+	Zone       string                       `json:"zone,omitempty"`
+	From       string                       `json:"from,omitempty"`
+	To         string                       `json:"to,omitempty"`
+	Nameserver string                       `json:"nameserver,omitempty"`
+	RecordType string                       `json:"recordType,omitempty"`
+	Address    string                       `json:"address,omitempty"`
+	ReadyAt    *time.Time                   `json:"readyAt,omitempty"`
+	Cancel     bool                         `json:"cancel,omitempty"`
+}
+
+// DNSMoveRefusal keeps the operator's message for CLI callers alongside its details.
+type DNSMoveRefusal struct {
+	Problem DNSMoveProblem
+	Message string
+}
+
+func (r *DNSMoveRefusal) Error() string { return r.Message }
+
+// ReasonDNSMoveRefused identifies the same refusal in an RPC or a failed step.
+const ReasonDNSMoveRefused = "dns_move_refused"
 
 // Publishing a route's domain at Cloudflare is steps of the route's change, which
 // the control plane takes, not the route's server: its DNS record, and the rule a

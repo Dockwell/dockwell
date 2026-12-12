@@ -53,6 +53,10 @@ const (
 	// moveRemoveConflict deletes an extra admin-consented conflicting record at
 	// the destination during Move Start after backing it up as pending.
 	moveRemoveConflict = "dns_move_remove_conflict"
+	moveDetachBackup   = "dns_move_detach_backup"
+	moveReleaseRecord  = "dns_move_release_record"
+	moveTakeOn         = "dns_move_take_on"
+	moveRetain         = "dns_move_retain"
 )
 
 const (
@@ -60,6 +64,7 @@ const (
 	moveRefreshFloor   = 30 * time.Second
 	moveForceThrottle  = 10 * time.Second
 	defaultQuietPeriod = 48 * time.Hour
+	moveObservationGap = 2 * time.Minute
 )
 
 // Delegation state values stored on dns_provider_moves.delegation_state.
@@ -69,6 +74,7 @@ const (
 	delegationStateSplit          = "split"
 	delegationStateMixed          = "mixed"
 	delegationStateParentMismatch = "parent_mismatch"
+	delegationStateReturning      = "returning"
 	delegationStateOther          = "other"
 	delegationStateUnavailable    = "unavailable"
 )
@@ -106,7 +112,6 @@ type MoveStartInfo struct {
 	ToWay               resourcev1.RouteWay
 	ExpectedNameservers []string
 	DNSSECActive        bool
-	TakeOnCount         int
 }
 
 type moveEval struct {
@@ -131,10 +136,12 @@ type moveEval struct {
 }
 
 type moveDelegation struct {
+	observedAt         time.Time
 	delegationState    string
 	observedNS         []string
 	split              bool
 	reachedDestination bool
+	sourceSeen         bool
 	quietSeconds       int64
 	cancelQuietSeconds int64
 }
@@ -166,23 +173,40 @@ func computeQuietSeconds(previous int64, parentTTL, retiringTTL uint32) int64 {
 	return max(previous, int64(parentTTL), int64(retiringTTL))
 }
 
-func (d moveDelegation) save(row *store.DNSProviderMove, now time.Time) {
+func (p *Publisher) saveDelegation(row *store.DNSProviderMove, d moveDelegation) {
+	now := d.observedAt
+	gap := p.missedMoveObservation(*row, now)
+	row.DelegationObservedAt = &now
 	row.DelegationState = d.delegationState
 	row.ObservedNameservers = d.observedNS
 	row.DelegationSplit = d.split
-	row.EverDelegated = row.EverDelegated || d.reachedDestination
+	row.EverDelegated = row.EverDelegated || d.reachedDestination || d.delegationState != delegationStateSource || gap
 	row.QuietSeconds = max(row.QuietSeconds, d.quietSeconds)
 	row.CancelQuietSeconds = max(row.CancelQuietSeconds, d.cancelQuietSeconds)
-	if d.delegationState != delegationStateDestination {
+	if d.sourceSeen {
+		row.LastSourceSeenAt = &now
 		row.DelegatedAt = nil
-	} else if row.DelegatedAt == nil {
+	} else if d.delegationState == delegationStateDestination && row.DelegatedAt == nil {
 		row.DelegatedAt = &now
 	}
-	if d.delegationState != delegationStateSource || !row.EverDelegated {
+	if d.delegationState != delegationStateSource || !row.EverDelegated || gap {
 		row.SourceReturnedAt = nil
-	} else if row.SourceReturnedAt == nil {
+	}
+	if d.delegationState == delegationStateSource && row.EverDelegated && row.SourceReturnedAt == nil {
 		row.SourceReturnedAt = &now
 	}
+}
+
+func (p *Publisher) missedMoveObservation(row store.DNSProviderMove, now time.Time) bool {
+	last := row.StartedAt
+	if row.DelegationObservedAt != nil {
+		last = *row.DelegationObservedAt
+	}
+	return !last.IsZero() && (last.Before(p.MoveObservationsSince) || now.Sub(last) > moveObservationGap)
+}
+
+func finishClock(row store.DNSProviderMove) *time.Time {
+	return cmp.Or(row.LastSourceSeenAt, row.DelegatedAt)
 }
 
 func observedDestination(state string, result dnsproviders.DelegationResult, toNS []string) bool {
@@ -198,20 +222,18 @@ func (p *Publisher) saveMoveObservation(ctx context.Context, before store.DNSPro
 	err := p.DB.Update(ctx, func(tx *store.Tx) error {
 		var err error
 		row, err = tx.DNSProviderMoveOf(ctx, before.Domain)
-		if err != nil {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if !store.IsActiveDNSMovePhase(row.Phase) || row.RouteID != before.RouteID || row.StartChangeID != before.StartChangeID {
-			return fmt.Errorf("the DNS move for %s changed during the check. Open Traffic path and plan it again", before.Domain)
+		if !store.IsActiveDNSMovePhase(row.Phase) || row.RouteID != before.RouteID || row.StartChangeID != before.StartChangeID ||
+			(row.DelegationObservedAt != nil && delegation.observedAt.Before(*row.DelegationObservedAt)) {
+			return &revision.DNSMoveRefusal{
+				Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED, Domain: before.Domain},
+				Message: fmt.Sprintf("the DNS move for %s changed during the check. Open Traffic path and plan it again", before.Domain),
+			}
 		}
-		// If a second check saw a different state in the meantime, any quiet
-		// period needs to start again with this observation.
-		if row.DelegationState != before.DelegationState && row.DelegationState != delegation.delegationState {
-			row.DelegatedAt, row.SourceReturnedAt = nil, nil
-		}
-		now := p.now()
-		delegation.save(&row, now)
-		row.UpdatedAt = now
+		p.saveDelegation(&row, delegation)
+		row.UpdatedAt = p.now()
 		return tx.PutDNSProviderMove(ctx, row)
 	})
 	return row, err
@@ -280,6 +302,10 @@ func classifyDelegation(delRes dnsproviders.DelegationResult, fromNS, toNS []str
 	case dnsproviders.DelegationUnavailable:
 		return delegationStateUnavailable, false, unavailableReasonCode(delRes.Reason)
 	case dnsproviders.DelegationSplit:
+		if delRes.ParentState == dnsproviders.DelegationAgreed &&
+			matchesProviderOnly(delRes.ParentNameservers, fromNS, toNS) && hasAnyNS(delRes.SeenNameservers, toNS) {
+			return delegationStateReturning, true, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
+		}
 		return delegationStateSplit, true, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
 	case dnsproviders.DelegationAgreed:
 	default:
@@ -323,6 +349,8 @@ func classifyDelegation(delRes dnsproviders.DelegationResult, fromNS, toNS []str
 		// Parent already refers to destination while recursive resolvers still
 		// cache the old delegation: transition is actively in flight.
 		return delegationStateSplit, true, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
+	case recIsDest && parentIsSource:
+		return delegationStateReturning, true, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
 	case recIsDest && !parentIsDest:
 		// Child apex NS RRset points at destination while parent referral still
 		// points elsewhere (D10): refuse Finish and Cancel until registrar matches.
@@ -343,6 +371,8 @@ func cancelStatus(now time.Time, delegationState string, detailCode dockwellv1.D
 			return false, nil, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED
 		case delegationStateParentMismatch:
 			return false, nil, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH
+		case delegationStateReturning:
+			return false, nil, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
 		case delegationStateOther:
 			return false, nil, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
 		default:
@@ -388,8 +418,12 @@ func finishStatus(now time.Time, phase string, delegatedAt *time.Time, quietSeco
 	return true, nil
 }
 
-func moveViewFromRow(now time.Time, row store.DNSProviderMove) *MoveView {
+func (p *Publisher) moveViewFromRow(now time.Time, row store.DNSProviderMove) *MoveView {
 	detailCode := DetailCodeFromString(row.DetailCode)
+	if p.missedMoveObservation(row, now) && row.DelegationState == delegationStateSource {
+		row.DelegationState = delegationStateUnavailable
+		detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+	}
 	canCancel, cancelReadyAt, cancelBlocked := cancelStatus(
 		now,
 		row.DelegationState,
@@ -398,7 +432,7 @@ func moveViewFromRow(now time.Time, row store.DNSProviderMove) *MoveView {
 		row.SourceReturnedAt,
 		row.CancelQuietSeconds,
 	)
-	canFinish, finishReadyAt := finishStatus(now, row.Phase, row.DelegatedAt, row.QuietSeconds, row.FromUnreadable)
+	canFinish, finishReadyAt := finishStatus(now, row.Phase, finishClock(row), row.QuietSeconds, row.FromUnreadable)
 	if row.DelegationState != delegationStateDestination {
 		canFinish, finishReadyAt = false, nil
 	}
@@ -421,9 +455,8 @@ func moveViewFromRow(now time.Time, row store.DNSProviderMove) *MoveView {
 
 // CheckMoveStart validates that a fleet domain can start a live move from
 // fromProvider to toProvider and returns the resolved zone/nameserver summary,
-// DNSSEC status, and count of existing destination records that match serving
-// servers and can be taken on without replacement (ADR 0138).
-func (p *Publisher) CheckMoveStart(ctx context.Context, project, domain, fromProvider, toProvider string, toWay resourcev1.RouteWay, servers []string) (*MoveStartInfo, error) {
+// DNSSEC status (ADR 0138). The publishing steps describe each record taken on.
+func (p *Publisher) CheckMoveStart(ctx context.Context, project, domain, fromProvider, toProvider string, toWay resourcev1.RouteWay) (*MoveStartInfo, error) {
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	src, err := p.resolveProviderTarget(ctx, project, domain, fromProvider, nil)
 	if err != nil {
@@ -449,38 +482,6 @@ func (p *Publisher) CheckMoveStart(ctx context.Context, project, domain, fromPro
 			}
 		}
 	}
-	takeOnCount := 0
-	if len(servers) > 0 {
-		var want []dnsproviders.Record
-		for _, srv := range servers {
-			facts, ferr := p.Server(ctx, srv)
-			if ferr != nil {
-				continue
-			}
-			recs, rerr := desired(domain, "", toWay, facts, "")
-			if rerr != nil {
-				continue
-			}
-			for _, d := range recs {
-				if !slices.ContainsFunc(want, func(x dnsproviders.Record) bool {
-					return x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content)
-				}) {
-					want = append(want, d)
-				}
-			}
-		}
-		if len(want) > 0 {
-			if there, rerr := dst.dns.RecordsAt(ctx, dst.zone, domain); rerr == nil {
-				for _, d := range want {
-					if slices.ContainsFunc(there, func(x dnsproviders.Record) bool {
-						return x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied && !strings.HasPrefix(x.Comment, "dockwell "+p.Install+" ")
-					}) {
-						takeOnCount++
-					}
-				}
-			}
-		}
-	}
 	return &MoveStartInfo{
 		FromProvider:        src.provider,
 		FromProviderKind:    src.providerKind,
@@ -491,7 +492,6 @@ func (p *Publisher) CheckMoveStart(ctx context.Context, project, domain, fromPro
 		ToWay:               toWay,
 		ExpectedNameservers: dnsproviders.NormalizeNameservers(dst.zone.Nameservers),
 		DNSSECActive:        dnssecActive,
-		TakeOnCount:         takeOnCount,
 	}, nil
 }
 
@@ -593,6 +593,8 @@ func (p *Publisher) formatCancelRefusal(domain, zone, fromDisplay, toDisplay str
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH:
 		return fmt.Errorf("public resolvers and the parent registry disagree on %s's nameservers, so cancelling now could leave %s with no answer. Restore %s's nameservers consistently at both your registrar and %s first",
 			zone, domain, fromDisplay, fromDisplay)
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING:
+		return fmt.Errorf("%s's registrar points back to %s, and public resolvers still cache %s's nameservers. Wait for those caches to expire before cancelling", zone, fromDisplay, toDisplay)
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER:
 		return fmt.Errorf("public DNS for %s points to nameservers outside %s, so Dockwell cannot confirm visitors reach %s before cancelling. Point %s back to %s first",
 			zone, fromDisplay, fromDisplay, zone, fromDisplay)
@@ -632,7 +634,7 @@ func (p *Publisher) formatCancelRefusal(domain, zone, fromDisplay, toDisplay str
 // identically at plan time (checkScopeRule) and apply time (apply.go) (D2).
 // Cancel is allowed ONLY when fresh delegation cleanly agrees on the source
 // provider (both 2-of-3 recursive and parent referral) and, if delegation ever
-// reached or split toward the destination, the reverse quiet period has elapsed.
+// may have reached the destination, the reverse quiet period has elapsed.
 func (p *Publisher) verifyMoveBeforeCancel(ctx context.Context, route revision.PublishRoute, serving map[string]*resourcev1.DnsProvider) error {
 	beforePub := route.Before.GetPublish()
 	beforeMove := beforePub.GetMove()
@@ -688,7 +690,10 @@ func (p *Publisher) verifyMoveBeforeCancel(ctx context.Context, route revision.P
 	toDisplay := dnsprovider.DisplayName(toKind)
 
 	if len(fromNS) == 0 || len(toNS) == 0 {
-		return fmt.Errorf("can't confirm both providers' nameservers for %s. Check the move in Traffic path before cancelling", domain)
+		return &revision.DNSMoveRefusal{
+			Problem: revision.DNSMoveProblem{Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS, Domain: domain, Zone: zone, From: fromDisplay, To: toDisplay, Cancel: true},
+			Message: fmt.Sprintf("can't confirm both providers' nameservers for %s. Check the move in Traffic path before cancelling", domain),
+		}
 	}
 	observation, _, detailCode := p.observeDelegation(ctx, zone, fromNS, toNS, existing)
 	row, err := p.saveMoveObservation(ctx, existing, observation)
@@ -697,37 +702,42 @@ func (p *Publisher) verifyMoveBeforeCancel(ctx context.Context, route revision.P
 	}
 	allowed, readyAt, blockedCode := cancelStatus(p.now(), row.DelegationState, detailCode, row.EverDelegated, row.SourceReturnedAt, row.CancelQuietSeconds)
 	if !allowed {
-		return p.formatCancelRefusal(domain, zone, fromDisplay, toDisplay, blockedCode, readyAt)
+		return &revision.DNSMoveRefusal{
+			Problem: revision.DNSMoveProblem{Code: blockedCode, Domain: domain, Zone: zone, From: fromDisplay, To: toDisplay, ReadyAt: readyAt, Cancel: true},
+			Message: p.formatCancelRefusal(domain, zone, fromDisplay, toDisplay, blockedCode, readyAt).Error(),
+		}
 	}
 	return nil
 }
 
 func (p *Publisher) observeDelegation(ctx context.Context, zone string, fromNS, toNS []string, existing store.DNSProviderMove) (moveDelegation, dnsproviders.DelegationResult, dockwellv1.DnsMoveDetailCode) {
 	if p.Delegation == nil {
-		return moveDelegation{delegationState: delegationStateUnavailable}, dnsproviders.DelegationResult{}, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
+		return moveDelegation{delegationState: delegationStateUnavailable, observedAt: p.now()}, dnsproviders.DelegationResult{}, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
 	}
 	result, err := p.Delegation.Delegation(ctx, zone)
 	if err != nil {
 		p.log().WarnContext(ctx, "public DNS delegation check failed", slog.String("zone", zone), slog.String("error", err.Error()))
-		return moveDelegation{delegationState: delegationStateUnavailable}, result, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+		return moveDelegation{delegationState: delegationStateUnavailable, observedAt: p.now()}, result, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
 	}
 	state, split, code := classifyDelegation(result, fromNS, toNS)
 	observation := moveDelegation{
+		observedAt:         p.now(),
 		delegationState:    state,
 		observedNS:         dnsproviders.NormalizeNameservers(result.Nameservers),
 		split:              split,
 		reachedDestination: observedDestination(state, result, toNS),
+		sourceSeen:         hasAnyNS(result.SeenNameservers, fromNS) || hasAnyNS(result.Nameservers, fromNS) || hasAnyNS(result.ParentNameservers, fromNS),
 	}
 	// Record TTLs before the nameserver switch as well as after it. Lowering a
 	// TTL doesn't shorten the lifetime of an older answer already in a cache.
-	if state == delegationStateSource || state == delegationStateDestination {
+	if observation.sourceSeen || state == delegationStateDestination {
 		sourceTTL, _ := p.Delegation.ZoneNSAndSOATTL(ctx, fromNS, zone)
 		observation.quietSeconds = max(existing.QuietSeconds, int64(result.ParentTTL), int64(sourceTTL))
 		if state == delegationStateDestination {
 			observation.quietSeconds = computeQuietSeconds(observation.quietSeconds, result.ParentTTL, sourceTTL)
 		}
 	}
-	if observation.reachedDestination || (existing.EverDelegated && state == delegationStateSource) {
+	if observation.reachedDestination || (state == delegationStateSource && (existing.EverDelegated || p.missedMoveObservation(existing, observation.observedAt))) {
 		destTTL, _ := p.Delegation.ZoneNSAndSOATTL(ctx, toNS, zone)
 		observation.cancelQuietSeconds = max(existing.CancelQuietSeconds, int64(result.ParentTTL), int64(destTTL))
 		if state == delegationStateDestination || state == delegationStateSource {
@@ -1123,6 +1133,8 @@ func formatDetailSentence(domain, toProvider string, eval moveEval) string {
 		return eval.toZone + "'s nameservers mix old and new providers"
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH:
 		return fmt.Sprintf("the parent registry referral for %s does not match %s yet", eval.toZone, toDisplay)
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING:
+		return fmt.Sprintf("the registrar points back to the current provider for %s while resolver caches expire", eval.toZone)
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE:
 		return "could not read the parent registry referral for " + eval.toZone
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY:
@@ -1163,7 +1175,7 @@ func formatDetailSentence(domain, toProvider string, eval moveEval) string {
 // move is verified (live parent+recursive delegation agrees on destination +
 // live destination receipts cover every serving server + every assigned
 // destination nameserver answers authoritatively + for non-release finishes,
-// D1's quiet period after delegated_at has elapsed).
+// the quiet period after the last source evidence has elapsed).
 func (p *Publisher) verifyMoveReady(
 	ctx context.Context,
 	domain string,
@@ -1192,8 +1204,13 @@ func (p *Publisher) verifyMoveReady(
 	if err != nil {
 		return err
 	}
+	problem := revision.DNSMoveProblem{
+		Code: eval.detailCode, Domain: domain, Zone: eval.toZone,
+		From: cmp.Or(dnsprovider.DisplayName(eval.fromKind), fromProvider), To: cmp.Or(dnsprovider.DisplayName(eval.toKind), toProvider),
+		Nameserver: eval.detailNameserver, RecordType: eval.detailRecordType, Address: eval.detailAddress,
+	}
 	if eval.phase != store.DNSMoveVerified {
-		return fmt.Errorf("can't finish moving %s to %s yet: %s", domain, toProvider, formatDetailSentence(domain, toProvider, eval))
+		return &revision.DNSMoveRefusal{Problem: problem, Message: fmt.Sprintf("can't finish moving %s to %s yet: %s", domain, problem.To, formatDetailSentence(domain, toProvider, eval))}
 	}
 	if releaseWithoutDelete {
 		// Releasing deletes nothing at the old provider, so cached resolvers
@@ -1202,14 +1219,15 @@ func (p *Publisher) verifyMoveReady(
 	}
 	quiet := quietPeriodDuration(row.QuietSeconds)
 	now := p.now()
-	until := row.DelegatedAt.Add(quiet)
+	until := finishClock(row).Add(quiet)
 	if now.Before(until) {
 		rem := until.Sub(now).Round(time.Minute)
 		if rem < time.Minute {
 			rem = time.Minute
 		}
-		return fmt.Errorf("can't finish moving %s to %s yet: waiting until %s (%s left) so cached resolvers expire the old delegation before old records are removed",
-			domain, toProvider, until.UTC().Format(time.RFC3339), rem)
+		problem.Code, problem.ReadyAt = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_QUIET_WAIT, &until
+		return &revision.DNSMoveRefusal{Problem: problem, Message: fmt.Sprintf("can't finish moving %s to %s yet: waiting until %s (%s left) so cached resolvers expire the old delegation before old records are removed",
+			domain, problem.To, until.UTC().Format(time.RFC3339), rem)}
 	}
 	return nil
 }
@@ -1300,6 +1318,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 					}
 				}
 				cur.Phase = terminal
+				if terminal == store.DNSMoveFinished {
+					if err := retainDestinationRecords(ctx, tx, cur); err != nil {
+						return err
+					}
+				}
 				cur.Detail = ""
 				cur.DetailCode = ""
 				cur.UpdatedAt = now
@@ -1356,7 +1379,7 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		}
 		cur, cerr := tx.DNSProviderMoveOf(ctx, domain)
 		if cerr == nil {
-			if mc.hasExisting && (cur.StartChangeID != mc.existing.StartChangeID || cur.DelegationState != mc.existing.DelegationState || !sameMoveTime(cur.DelegatedAt, mc.existing.DelegatedAt) || !sameMoveTime(cur.SourceReturnedAt, mc.existing.SourceReturnedAt)) {
+			if mc.hasExisting && (cur.StartChangeID != mc.existing.StartChangeID || cur.DelegationState != mc.existing.DelegationState || !sameMoveTime(cur.DelegationObservedAt, mc.existing.DelegationObservedAt)) {
 				saved = cur
 				return nil
 			}
@@ -1412,7 +1435,7 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		if len(eval.expectedNS) > 0 {
 			row.ExpectedNameservers = eval.expectedNS
 		}
-		eval.save(&row, now)
+		p.saveDelegation(&row, eval.moveDelegation)
 		row.FromUnreadable = eval.fromUnreadable
 		row.ToUnreadable = eval.toUnreadable
 		row.DNSSECActive = eval.dnssecActive
@@ -1517,7 +1540,7 @@ func (p *Publisher) MoveStatus(ctx context.Context, domain string, refresh, forc
 			if evaluated == nil || !store.IsActiveDNSMovePhase(evaluated.Phase) {
 				return nil, nil
 			}
-			return moveViewFromRow(p.now(), *evaluated), nil
+			return p.moveViewFromRow(p.now(), *evaluated), nil
 		}
 	} else if refresh {
 		if fallbackRow != nil || row.CheckedAt == nil || now.Sub(*row.CheckedAt) >= moveRefreshFloor {
@@ -1526,10 +1549,10 @@ func (p *Publisher) MoveStatus(ctx context.Context, domain string, refresh, forc
 	}
 
 	if found && store.IsActiveDNSMovePhase(row.Phase) {
-		return moveViewFromRow(now, row), nil
+		return p.moveViewFromRow(now, row), nil
 	}
 	if fallbackRow != nil {
-		return moveViewFromRow(now, *fallbackRow), nil
+		return p.moveViewFromRow(now, *fallbackRow), nil
 	}
 	return nil, nil
 }
@@ -1734,6 +1757,11 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 					return err
 				}
 				cur.Phase = terminal
+				if terminal == store.DNSMoveFinished {
+					if err := retainDestinationRecords(ctx, tx, cur); err != nil {
+						return err
+					}
+				}
 				cur.EndChangeID = changeID
 				cur.Detail = ""
 				cur.DetailCode = ""
@@ -1746,6 +1774,27 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 			p.wakeMoves(false)
 		}
 	}
+}
+
+// retainDestinationRecords makes the reviewed imports ordinary fleet receipts
+// only once the route has switched. Their provider IDs and original comments
+// still prove ownership, including Hetzner's comment digest in a receipt ID.
+func retainDestinationRecords(ctx context.Context, tx *store.Tx, move store.DNSProviderMove) error {
+	rows, err := tx.CloudflareRecordsOf(ctx, move.RouteID)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		row := &rows[i]
+		if row.Provider != move.ToProvider || row.TakenOnAt == nil || !strings.EqualFold(row.Name, move.Domain) {
+			continue
+		}
+		row.TakenOnAt = nil
+		if err := tx.PutCloudflareRecord(ctx, *row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *Publisher) wakeMoves(immediate bool) {

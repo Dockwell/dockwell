@@ -2401,7 +2401,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         return {
           key,
           title: zone && fromProvider ? t`${zone} is signed with DNSSEC at ${fromProvider}` : `${note.message}.`,
-          detail: t`Turn off DNSSEC and remove the DS record at your registrar before changing nameservers, or resolvers will reject the zone.`,
+          detail: t`Remove the DS record at your registrar before turning off DNSSEC and changing nameservers.`,
         };
       }
     }

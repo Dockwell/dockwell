@@ -84,10 +84,12 @@ type DelegationResult struct {
 	Nameservers       []string        `json:"nameservers,omitempty"`
 	ParentState       DelegationState `json:"parent_state,omitempty"`
 	ParentNameservers []string        `json:"parent_nameservers,omitempty"`
-	ParentTTL         uint32          `json:"parent_ttl,omitempty"`
-	DSPresent         bool            `json:"ds_present,omitempty"`
-	DSUnchecked       bool            `json:"ds_unchecked,omitempty"`
-	Detail            string          `json:"detail,omitempty"`
+	// SeenNameservers includes every NS answer, even without agreement.
+	SeenNameservers []string `json:"seen_nameservers,omitempty"`
+	ParentTTL       uint32   `json:"parent_ttl,omitempty"`
+	DSPresent       bool     `json:"ds_present,omitempty"`
+	DSUnchecked     bool     `json:"ds_unchecked,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
 }
 
 // AuthoritativeAnswer is a direct non-recursive (RD=0) answer from one
@@ -306,6 +308,7 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 		ParentTTL:         parent.ttl,
 		DSPresent:         parent.dsPresent || slices.Contains(dsPresent, true),
 		DSUnchecked:       !parent.dsChecked,
+		SeenNameservers:   parent.seen,
 	}
 
 	var agreed [][]string
@@ -328,7 +331,9 @@ func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (D
 			continue
 		}
 		agreed = append(agreed, one.ns)
+		out.SeenNameservers = append(out.SeenNameservers, one.ns...)
 	}
+	out.SeenNameservers = NormalizeNameservers(out.SeenNameservers)
 	if len(agreed) < 2 {
 		out.State = DelegationUnavailable
 		switch {
@@ -441,6 +446,7 @@ type parentReferral struct {
 	ttl         uint32
 	dsPresent   bool
 	dsChecked   bool
+	seen        []string
 }
 
 func (r *PublicDelegationReader) queryParentReferral(ctx context.Context, zone string) parentReferral {
@@ -484,6 +490,7 @@ func (r *PublicDelegationReader) queryParentReferral(ctx context.Context, zone s
 			out.state = DelegationSplit
 		}
 		out.ttl = max(out.ttl, peer.ttl)
+		out.seen = append(out.seen, peer.nameservers...)
 		out.dsPresent = out.dsPresent || peer.dsPresent
 		out.dsChecked = out.dsChecked || peer.dsChecked
 	}

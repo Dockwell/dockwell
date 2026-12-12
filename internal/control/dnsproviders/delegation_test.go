@@ -254,6 +254,10 @@ func TestPublicDelegationReaderWireProtocolAndGuard(t *testing.T) {
 	if gotSplit.State != DelegationSplit {
 		t.Fatalf("Delegation(split) = %+v, want split", gotSplit)
 	}
+	wantSeen := NormalizeNameservers(append(slices.Clone(HetznerDefaultNameservers), "ada.ns.cloudflare.com", "bob.ns.cloudflare.com"))
+	if !slices.Equal(gotSplit.SeenNameservers, wantSeen) {
+		t.Fatalf("Delegation(split) saw %v, want %v", gotSplit.SeenNameservers, wantSeen)
+	}
 
 	// Direct authoritative lookup verifies RD=0, AA=1, A and AAAA parsing.
 	authAddr := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {

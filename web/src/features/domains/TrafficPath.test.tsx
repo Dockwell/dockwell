@@ -1550,6 +1550,52 @@ describe("a fleet domain's traffic path", () => {
       });
     });
 
+    it("localizes the structured refusal when Finish loses verification", async () => {
+      await activateLocale("zh-CN");
+      try {
+        const path = create(TrafficPathSchema, {
+          ...kept,
+          environmentId: "env_prod",
+          dnsMove: {
+            phase: DnsMovePhase.VERIFIED,
+            fromProviderKind: "cloudflare",
+            toProviderKind: "hetzner",
+            canFinish: true,
+          },
+        });
+        renderWithApi(
+          <ChangeSheetProvider>
+            <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+          </ChangeSheetProvider>,
+          {
+            domains: {
+              getTrafficPath: () => ({ path }),
+              planDnsProviderMove: () => {
+                throw new ConnectError("English server refusal", Code.FailedPrecondition, {
+                  "dockwell-error": "dns_move_refused",
+                  "dockwell-dns-move": JSON.stringify({
+                    code: DnsMoveDetailCode.AUTH_MISSING_ADDRESS,
+                    domain: "app.example.com",
+                    nameserver: "oxygen.ns.hetzner.com",
+                    recordType: "A",
+                    address: "192.0.2.1",
+                  }),
+                });
+              },
+            },
+          },
+        );
+        await userEvent.click(await screen.findByRole("button", { name: "完成迁移" }));
+        expect(
+          await screen.findByText("oxygen.ns.hetzner.com 尚未为 app.example.com 返回 A 记录 192.0.2.1。"),
+        ).toBeVisible();
+        expect(screen.queryByText("English server refusal")).not.toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "打开流量路径" })).toBeVisible();
+      } finally {
+        await activateLocale("en");
+      }
+    });
+
     it("offers Finish and release old records when verified and the old provider is unreadable", async () => {
       const user = userEvent.setup();
       const planMove = vi.fn(() => ({
@@ -1712,7 +1758,7 @@ describe("a fleet domain's traffic path", () => {
         { domains: { getTrafficPath: () => ({ path: dnssec }) } },
       );
       const dns2 = await screen.findByRole("listitem", { name: "DNS" });
-      expect(within(dns2).getByText("Moving to Hetzner · turn off DNSSEC first")).toBeVisible();
+      expect(within(dns2).getByText("Moving to Hetzner · DNSSEC still active")).toBeVisible();
       expect(within(dns2).queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
       r2.unmount();
 
@@ -1826,7 +1872,7 @@ describe("a fleet domain's traffic path", () => {
 
       // 2. D4: Destination conflict on Start offers Take over and replace and sends takesOver.
       let attempt = 0;
-      const planStart = vi.fn((req: { takesOver?: Array<{ recordId: string }> }) => {
+      const planStart = vi.fn((_req: { takesOver?: Array<{ recordId: string }> }) => {
         attempt++;
         if (attempt === 1) {
           throw new ConnectError("conflict", Code.FailedPrecondition, {

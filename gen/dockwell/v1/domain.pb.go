@@ -898,6 +898,12 @@ const (
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE DnsMoveDetailCode = 25
 	// The parent answered the referral but its DS records could not be checked.
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED DnsMoveDetailCode = 26
+	// The parent points back to the current provider while resolvers cache the destination.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING DnsMoveDetailCode = 27
+	// The current provider's records cannot be read for removal.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE DnsMoveDetailCode = 28
+	// The move ended or was superseded while the operator was acting on it.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_MOVE_CHANGED DnsMoveDetailCode = 29
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -930,6 +936,9 @@ var (
 		24: "DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION",
 		25: "DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE",
 		26: "DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED",
+		27: "DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING",
+		28: "DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE",
+		29: "DNS_MOVE_DETAIL_CODE_MOVE_CHANGED",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
 		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                   0,
@@ -959,6 +968,9 @@ var (
 		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION":     24,
 		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE": 25,
 		"DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED":              26,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING":          27,
+		"DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE":             28,
+		"DNS_MOVE_DETAIL_CODE_MOVE_CHANGED":                  29,
 	}
 )
 
@@ -5596,12 +5608,14 @@ type TrafficDnsMove struct {
 	// True when the zone has active DNSSEC (public DS record or source signing),
 	// so the registrar nameserver switch must wait until DNSSEC is turned off.
 	DnssecActive bool `protobuf:"varint,21,opt,name=dnssec_active,json=dnssecActive,proto3" json:"dnssec_active,omitempty"`
-	// Earliest time Finish move may delete old records after delegation moved
-	// (delegated_at plus max of parent referral NS TTL and source zone NS/SOA TTL,
-	// falling back to 48 h when unreadable).
+	// Earliest time Finish move may delete old records. The wait starts at the
+	// last source nameserver observation, or delegated_at if no source was seen.
+	// It uses the longest parent referral NS or source zone NS/SOA TTL, with a
+	// 48 h minimum when either cannot be read.
 	FinishReadyAt *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=finish_ready_at,json=finishReadyAt,proto3" json:"finish_ready_at,omitempty"`
 	// Earliest time Cancel move may delete destination records after delegation
-	// returned to the source provider following an earlier move toward destination.
+	// returned to the source provider following a non-source reading or a gap
+	// in observation.
 	CancelReadyAt *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=cancel_ready_at,json=cancelReadyAt,proto3" json:"cancel_ready_at,omitempty"`
 	// Structured status or waiting reason localized by the panel.
 	DetailCode DnsMoveDetailCode `protobuf:"varint,24,opt,name=detail_code,json=detailCode,proto3,enum=dockwell.v1.DnsMoveDetailCode" json:"detail_code,omitempty"`
@@ -7824,7 +7838,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x18DNS_MOVE_PHASE_DELEGATED\x10\x03\x12\x1b\n" +
 	"\x17DNS_MOVE_PHASE_VERIFIED\x10\x04\x12\x1b\n" +
 	"\x17DNS_MOVE_PHASE_FINISHED\x10\x05\x12\x1c\n" +
-	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06*\xf0\t\n" +
+	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06*\xf2\n" +
+	"\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -7853,7 +7868,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"&DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT\x10\x17\x122\n" +
 	".DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION\x10\x18\x126\n" +
 	"2DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE\x10\x19\x12)\n" +
-	"%DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED\x10\x1a*\xa3\x02\n" +
+	"%DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED\x10\x1a\x12-\n" +
+	")DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING\x10\x1b\x12*\n" +
+	"&DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE\x10\x1c\x12%\n" +
+	"!DNS_MOVE_DETAIL_CODE_MOVE_CHANGED\x10\x1d*\xa3\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +

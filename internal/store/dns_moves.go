@@ -50,45 +50,47 @@ func IsActiveDNSMovePhase(phase string) bool {
 // DNSProviderMove is the persisted operational state of one fleet domain's move
 // between DNS providers (ADR 0138).
 type DNSProviderMove struct {
-	Domain              string
-	RouteID             string
-	Phase               string
-	FromProvider        string
-	FromProviderKind    string
-	FromZoneID          string
-	FromZone            string
-	FromNameservers     []string
-	ToProvider          string
-	ToProviderKind      string
-	ToZoneID            string
-	ToZone              string
-	ToWay               int32
-	ExpectedNameservers []string
-	ObservedNameservers []string
-	DelegationState     string
-	DelegationSplit     bool
-	EverDelegated       bool
-	DNSSECActive        bool
-	FromUnreadable      bool
-	ToUnreadable        bool
-	QuietSeconds        int64
-	CancelQuietSeconds  int64
-	Detail              string
-	DetailCode          string
-	DetailNameserver    string
-	DetailRecordType    string
-	DetailAddress       string
-	DetailProvider      string
-	StartChangeID       string
-	EndChangeID         string
-	StartedAt           time.Time
-	DelegatedAt         *time.Time
-	SourceReturnedAt    *time.Time
-	CheckedAt           *time.Time
-	UpdatedAt           time.Time
+	Domain               string
+	RouteID              string
+	Phase                string
+	FromProvider         string
+	FromProviderKind     string
+	FromZoneID           string
+	FromZone             string
+	FromNameservers      []string
+	ToProvider           string
+	ToProviderKind       string
+	ToZoneID             string
+	ToZone               string
+	ToWay                int32
+	ExpectedNameservers  []string
+	ObservedNameservers  []string
+	DelegationState      string
+	DelegationSplit      bool
+	EverDelegated        bool
+	DNSSECActive         bool
+	FromUnreadable       bool
+	ToUnreadable         bool
+	QuietSeconds         int64
+	CancelQuietSeconds   int64
+	Detail               string
+	DetailCode           string
+	DetailNameserver     string
+	DetailRecordType     string
+	DetailAddress        string
+	DetailProvider       string
+	StartChangeID        string
+	EndChangeID          string
+	StartedAt            time.Time
+	DelegatedAt          *time.Time
+	LastSourceSeenAt     *time.Time
+	DelegationObservedAt *time.Time
+	SourceReturnedAt     *time.Time
+	CheckedAt            *time.Time
+	UpdatedAt            time.Time
 }
 
-const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, source_returned_at, checked_at, updated_at`
+const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, last_source_seen_at, delegation_observed_at, source_returned_at, checked_at, updated_at`
 
 func encodeNameservers(ns []string) string {
 	if len(ns) == 0 {
@@ -117,7 +119,7 @@ func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, 
 	var fromNSRaw, expectedRaw, observedRaw string
 	var split, everDelegated, dnssec, fromUnreadable, toUnreadable int
 	var started, updated int64
-	var delegated, sourceReturned, checked sql.NullInt64
+	var delegated, lastSourceSeen, observed, sourceReturned, checked sql.NullInt64
 	if err := row.Scan(
 		&m.Domain, &m.RouteID, &m.Phase,
 		&m.FromProvider, &m.FromProviderKind, &m.FromZoneID, &m.FromZone, &fromNSRaw,
@@ -126,7 +128,7 @@ func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, 
 		&fromUnreadable, &toUnreadable, &m.QuietSeconds, &m.CancelQuietSeconds,
 		&m.Detail, &m.DetailCode, &m.DetailNameserver, &m.DetailRecordType, &m.DetailAddress, &m.DetailProvider,
 		&m.StartChangeID, &m.EndChangeID,
-		&started, &delegated, &sourceReturned, &checked, &updated,
+		&started, &delegated, &lastSourceSeen, &observed, &sourceReturned, &checked, &updated,
 	); err != nil {
 		return DNSProviderMove{}, err
 	}
@@ -140,6 +142,8 @@ func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, 
 	m.ToUnreadable = toUnreadable != 0
 	m.StartedAt = fromMillis(started)
 	m.DelegatedAt = timePtr(delegated)
+	m.LastSourceSeenAt = timePtr(lastSourceSeen)
+	m.DelegationObservedAt = timePtr(observed)
 	m.SourceReturnedAt = timePtr(sourceReturned)
 	m.CheckedAt = timePtr(checked)
 	m.UpdatedAt = fromMillis(updated)
@@ -155,7 +159,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 	if m.Phase == "" {
 		m.Phase = DNSMovePlanned
 	}
-	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (domain) DO UPDATE SET
 			route_id = excluded.route_id,
 			phase = excluded.phase,
@@ -189,6 +193,8 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 			end_change_id = excluded.end_change_id,
 			started_at = excluded.started_at,
 			delegated_at = excluded.delegated_at,
+			last_source_seen_at = excluded.last_source_seen_at,
+			delegation_observed_at = excluded.delegation_observed_at,
 			source_returned_at = excluded.source_returned_at,
 			checked_at = excluded.checked_at,
 			updated_at = excluded.updated_at`,
@@ -200,7 +206,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 		boolInt(m.FromUnreadable), boolInt(m.ToUnreadable), m.QuietSeconds, m.CancelQuietSeconds,
 		m.Detail, m.DetailCode, m.DetailNameserver, m.DetailRecordType, m.DetailAddress, m.DetailProvider,
 		m.StartChangeID, m.EndChangeID,
-		millis(m.StartedAt), nullMillis(m.DelegatedAt), nullMillis(m.SourceReturnedAt), nullMillis(m.CheckedAt), millis(m.UpdatedAt),
+		millis(m.StartedAt), nullMillis(m.DelegatedAt), nullMillis(m.LastSourceSeenAt), nullMillis(m.DelegationObservedAt), nullMillis(m.SourceReturnedAt), nullMillis(m.CheckedAt), millis(m.UpdatedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("can't save the DNS provider move for %s: %w", domain, err)
