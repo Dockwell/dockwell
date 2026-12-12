@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       failover-only:
-        description: "Run only the database failover scenarios with this engine/scenario prefix"
+        description: "Run only database failover. Enter an engine/scenario prefix or profile for the selected matrix"
         type: string
       full-matrix:
         description: "Use the nightly fault matrix and time budget"
@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: chaos-${{ github.event_name }}-${{ github.ref }}
+  group: chaos-${{ github.event_name }}-${{ github.ref }}-${{ inputs.failover-only || 'all' }}-${{ inputs.full-matrix && 'nightly' || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

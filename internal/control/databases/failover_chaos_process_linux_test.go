@@ -179,6 +179,7 @@ type chaosCoordinatorState struct {
 	Countdown, Promoting, Held, Sync, Streaming bool
 	Pause, Reason, Change                       string
 	GrantAgeMS, WitnessAgeMS, PeerGrantAgeMS    int64
+	SyncConfirmedAgeMS                          int64
 	LagSeconds, LagBytes                        int64
 }
 
@@ -437,7 +438,8 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 			Countdown: !s.countdownStartedAt.IsZero(), Promoting: s.promoting, Held: s.heldBackOutage, Sync: !s.syncConfirmedSince.IsZero(), Streaming: s.hasStreamingSample,
 			Pause: s.pauseReasonCode, Reason: s.pauseReason, Change: s.activeChangeID,
 			GrantAgeMS: age(s.lastGrantAt), WitnessAgeMS: age(s.lastWitnessAt), PeerGrantAgeMS: s.lastWitness.GetLastGrantAgeMs(),
-			LagSeconds: s.lastStreamingLagSec, LagBytes: s.lastStreamingLagBytes,
+			SyncConfirmedAgeMS: age(s.lastSyncConfirmedAt),
+			LagSeconds:         s.lastStreamingLagSec, LagBytes: s.lastStreamingLagBytes,
 		})
 	})
 	chaosHandle(mux, "/arm", func() proto.Message { return &spec.PostgresReplica{} }, func(ctx context.Context, req proto.Message) (proto.Message, error) {

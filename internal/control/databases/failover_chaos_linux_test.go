@@ -49,6 +49,9 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 		t.Fatal("database failover chaos needs DOCKWELL_TEST_DOCKER on a real Docker host")
 	}
 	only := os.Getenv("CHAOS_FAILOVER_ONLY")
+	if only == "profile" {
+		only = ""
+	}
 	count := 0
 	for engineIndex, engine := range chaosEngines {
 		var selected []chaosCase
@@ -107,9 +110,14 @@ func (s *chaosStand) waitPrimaryWrites() {
 	s.t.Helper()
 	p := s.replica.PrimaryAddress
 	before := s.observation().LastAcknowledged[p]
-	s.wait("old primary resumes committing with a valid lease", 40*time.Second, func() bool {
+	s.wait("old primary resumes committing and both grantors see it again", 45*time.Second, func() bool {
 		o := s.observation()
-		return o.LastAcknowledged[p] > before && o.Leases[chaosPrimary].Valid
+		const fresh = (7 * time.Second) / time.Millisecond
+		d := o.Decision
+		return o.LastAcknowledged[p] > before && o.Leases[chaosPrimary].Valid &&
+			d.GrantAgeMS >= 0 && d.GrantAgeMS < int64(fresh) && d.WitnessAgeMS >= 0 && d.WitnessAgeMS < int64(fresh) &&
+			d.PeerGrantAgeMS >= 0 && d.PeerGrantAgeMS < int64(fresh) &&
+			(!s.syncMode || d.Sync && d.SyncConfirmedAgeMS >= 0 && d.SyncConfirmedAgeMS < int64(fresh))
 	})
 	if len(s.observation().Changes) != 0 {
 		s.t.Fatalf("primary recovered through an unexpected revision: %+v", s.observation().Changes)
@@ -349,7 +357,16 @@ func (s *chaosStand) waitOldPrimaryFenced() {
 	s.t.Helper()
 	s.wait("old primary stays fenced when its server returns", 40*time.Second, func() bool {
 		_, err := s.docker.InspectContainer(s.t.Context(), s.replica.PrimaryContainer)
-		return docker.IsNotFound(err)
+		if !docker.IsNotFound(err) {
+			return false
+		}
+		return s.db.View(s.t.Context(), func(tx *store.Tx) error {
+			receipt, err := tx.GetSetting(s.t.Context(), replicaFenceKey(s.replica))
+			if err == nil && string(receipt) != "fenced" {
+				return store.ErrNotFound
+			}
+			return err
+		}) == nil
 	})
 }
 

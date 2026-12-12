@@ -352,7 +352,7 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 	s.beginEvidence()
 	s.wait("armed primary commits, standby rejects writes, and C sees a peer grant", time.Minute, func() bool {
 		o := s.observation()
-		return o.Decision.Streaming && o.Decision.GrantAgeMS >= 0 && o.Decision.PeerGrantAgeMS >= 0 &&
+		return o.Decision.Streaming && o.Decision.GrantAgeMS >= 0 && o.Decision.WitnessAgeMS >= 0 && o.Decision.PeerGrantAgeMS >= 0 &&
 			o.Leases[chaosPrimary].Valid && o.LastAcknowledged[p.PrimaryAddress] > 0 &&
 			(!synchronous || (o.Decision.Sync && len(o.ConfirmedAcknowledgements) >= 3))
 	})
