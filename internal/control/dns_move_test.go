@@ -2462,14 +2462,30 @@ func TestLiveFleetDnsMoveCancelKeepsWithdrawnImport(t *testing.T) {
 	}); err != nil || imported.ID == "" {
 		t.Fatalf("could not find the import receipt: %+v, %v", imported, err)
 	}
+	// The server goes down, and the keeper itself reads it down and withdraws the
+	// import, as it does in the product: after its looks in a row, with its
+	// hold-down, so no look puts the import back before Cancel.
 	ms.keepImportWithdrawn.Store(true)
-	// A keeper look that read the server healthy before the switch can still put
-	// the import back. Withdrawing it under the keeper's own lock waits that look
-	// out, and every look after it reads the server down, so the import stays out.
-	if err := ms.f.server.fleetIngress.records.ChangeDNS(func() error {
-		return ms.f.server.publisher.Withdraw(t.Context(), imported.ID)
-	}); err != nil {
-		t.Fatal(err)
+	keeper := ms.f.server.fleetIngress.records
+	withdrawn := func() bool {
+		var row store.CloudflareRecord
+		_ = ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+			var err error
+			row, err = tx.CloudflareRecordByID(t.Context(), imported.ID)
+			return err
+		})
+		return row.State == store.CloudflareWithdrawn
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		if err := keeper.Look(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if healthy, known := keeper.Standing(ms.server, domain); known && !healthy && withdrawn() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the keeper never read the import's server down and withdrew it")
+		}
 	}
 	cancel, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL,
@@ -3455,5 +3471,228 @@ func TestRenewalSaysWhenPublicDNSPointsOutsideTheProject(t *testing.T) {
 		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF, DnsProvider: "hetzner",
 	})); err == nil {
 		t.Fatal("Renew through a provider outside the project was planned")
+	}
+}
+
+// Q1: two connections to one zone share its nameservers, as every Hetzner
+// connection does. Renewal follows public DNS to the one serving the project,
+// whatever other projects connect, and Traffic path reads healthy. When only
+// connections outside the project match, Traffic path says so.
+func TestRenewalFollowsTheConnectionServingTheProject(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		narrowHetzner bool
+		wantFollow    string
+		wantDelegated string
+		wantOutside   bool
+		wantAmbiguous bool
+		wantFollows   bool
+	}{
+		{name: "one in the project, one outside", wantFollow: "hetzner", wantDelegated: "hetzner", wantFollows: true},
+		{name: "two outside", narrowHetzner: true, wantOutside: true, wantAmbiguous: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := newDNSMoveStand(t)
+			const domain, name = "renew-two-hetzner.example.com", "renew-two-hetzner"
+			ms.establishMove(t, name, domain)
+			plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+				Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatal(got.GetError())
+			}
+			apply(t, ms.person, propose(t, ms.person, "Connect Hetzner DNS for another project", dnsEdit("hetzner-ops", &resourcev1.DnsProvider{
+				Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, Projects: []string{"prj_other"},
+			})))
+			if tc.narrowHetzner {
+				apply(t, ms.person, propose(t, ms.person, "Narrow Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
+					Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_other"},
+				})))
+			}
+			ms.delegateToHetzner(domain)
+			var routeID string
+			if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+				r, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, name)
+				routeID = r.ID
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, "cloudflare"); got != tc.wantFollow {
+				t.Fatalf("renewal followed public DNS to %q, want %q", got, tc.wantFollow)
+			}
+			tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain, CheckDnsMove: true}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := tp.Msg.GetPath().GetCertificateRenewal()
+			if !r.GetChecked() || r.GetDelegatedProvider() != tc.wantDelegated || r.GetDelegatedOutside() != tc.wantOutside ||
+				r.GetDelegatedAmbiguous() != tc.wantAmbiguous || r.GetFollows() != tc.wantFollows {
+				t.Fatalf("Traffic path renewal = %+v", r)
+			}
+		})
+	}
+}
+
+// receiptsAt are the route's records for domain at provider, any state, by
+// address.
+func (ms *dnsMoveStand) receiptsAt(t *testing.T, domain, provider string) []string {
+	t.Helper()
+	var out []string
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsAll(t.Context())
+		for i := range rows {
+			if r := &rows[i]; r.Name == domain && r.Provider == provider && r.Type == "A" {
+				out = append(out, r.Content)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Q2: each delete a move's passkey asks for says what undo does, and it does
+// it: Finish can't be undone, undoing Cancel starts the move again, undoing a
+// dropped server or a removal writes the records again.
+func TestDNSMoveDeletesSayWhatUndoDoes(t *testing.T) {
+	both := []string{"198.51.100.20", "203.0.113.10"}
+	for _, tc := range []struct {
+		name string
+		kind dockwellv1.HostAccessKind
+	}{
+		{"Finish", dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE},
+		{"Cancel", dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_CANCEL_DELETE},
+		{"server dropped", dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE},
+		{"domain removed", dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_REMOVAL_DELETE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := newDNSMoveStand(t)
+			const domain, name = "undo-delete.example.com", "undo-delete"
+			ms.establishMove(t, name, domain)
+			var ch *dockwellv1.Change
+			switch tc.name {
+			case "Finish", "Cancel":
+				action := dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL
+				if tc.name == "Finish" {
+					action = dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH
+					ms.delegateToHetzner(domain)
+					ms.observeMove(t, domain, "destination")
+					ms.advance(time.Minute)
+				}
+				plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{Domain: domain, Action: action}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				ch = plan.Msg.GetChange()
+			case "server dropped":
+				var spec *resourcev1.Route
+				if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+					r, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, name)
+					if err != nil {
+						return err
+					}
+					routes, err := ms.f.server.publisher.Routes(t.Context(), tx)
+					spec = routes[r.ID]
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				ch = propose(t, ms.person, "Drop a server", &dockwellv1.Edit{
+					Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+					Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: spec}},
+					Servers:  []string{ms.server},
+				})
+			case "domain removed":
+				ch = propose(t, ms.person, "Remove the domain", &dockwellv1.Edit{
+					Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name}, Delete: true,
+				})
+			}
+			if kinds := accessKinds(ch); !slices.Contains(kinds, tc.kind) || slices.Contains(kinds, dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER) {
+				t.Fatalf("the %s passkey asks for %v, want %s", tc.name, kinds, tc.kind)
+			}
+			done := ms.applyChange(t, ch)
+			if done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("%s: %s (%s)", tc.name, done.GetState(), done.GetError())
+			}
+			undone, err := ms.person.UndoChange(t.Context(), connect.NewRequest(&dockwellv1.UndoChangeRequest{Id: done.GetId()}))
+			if tc.name == "Finish" {
+				// "Undo can't put it back, but another move can."
+				if err == nil {
+					t.Fatalf("undoing Finish was planned: %+v", undone.Msg.GetChange().GetSummary())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("undo %s: %v", tc.name, err)
+			}
+			if back := ms.applyChange(t, undone.Msg.GetChange()); back.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("undo %s: %s (%s)", tc.name, back.GetState(), back.GetError())
+			}
+			switch tc.name {
+			case "Cancel":
+				// "Undo starts the move again and writes it back."
+				if view, err := ms.f.server.publisher.MoveStatus(t.Context(), domain, false, false); err != nil || view == nil {
+					t.Fatalf("undoing Cancel should start the move again: %+v, %v", view, err)
+				}
+				var live []string
+				for _, r := range ms.hzARecords(domain) {
+					live = append(live, r.Value)
+				}
+				slices.Sort(live)
+				if got := ms.receiptsAt(t, domain, "hetzner"); !slices.Equal(got, both) || !slices.Equal(live, both) {
+					t.Fatalf("undoing Cancel wrote %v at Hetzner (%v live), want %v", got, live, both)
+				}
+			case "server dropped", "domain removed":
+				// "Adding the server back, or undo, writes it again." "Undo publishes the domain again."
+				for _, provider := range []string{"cloudflare", "hetzner"} {
+					if got := ms.receiptsAt(t, domain, provider); !slices.Equal(got, both) {
+						t.Fatalf("undoing the %s left %v at %s, want %v", tc.name, got, provider, both)
+					}
+				}
+			}
+		})
+	}
+}
+
+// N5: one change that moves a fleet route's publishing to a connection and
+// also leaves that connection reaching the project only as every project's
+// applies: the route's own plan holds the name with the records it reassigns.
+func TestPublishingAndNarrowingInOneChange(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const domain, name = "one-change.example.com", "one-change"
+	ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
+	apply(t, ms.person, propose(t, ms.person, "Connect a second Cloudflare account", dnsEdit("cloudflare-2", &resourcev1.DnsProvider{
+		Provider: "cloudflare", Zones: []string{"example.com"}, ApiToken: dnsToken, Projects: []string{ms.project},
+	})))
+	ms.publishFleetRoute(t, name, domain, "cloudflare-2", 8080)
+	edits := []*dockwellv1.Edit{
+		ms.provider(func(p *resourcev1.DnsProvider) { p.EveryProject, p.Projects = true, nil }),
+		{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain: domain, Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{},
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			}}},
+			Servers: []string{ms.server, ms.second},
+		},
+	}
+	res, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{Summary: "Publish and widen", Edits: edits}))
+	if err != nil {
+		t.Fatalf("one change that publishes and widens to every project was refused: %v", err)
+	}
+	if got := ms.applyChange(t, res.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("apply: %s (%s)", got.GetState(), got.GetError())
+	}
+	if got, wanted := ms.fleetProof(t, domain); !wanted || got != "cloudflare" {
+		t.Fatalf("the fleet certificate should be proven through Cloudflare: %q, %v", got, wanted)
 	}
 }

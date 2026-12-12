@@ -484,7 +484,23 @@ export function useChangeWords(): ChangeWords {
           }
           case HostAccessKind.DNS_MOVE_DELETE: {
             const provider = providerDisplayName(access.type);
-            return t`Dockwell's ${detail} for ${path} at ${provider}, which the move deletes, so undo doesn't put it back`;
+            return t`Dockwell's ${detail} for ${path} at ${provider}, which Finish deletes as the move ends there. Undo can't put it back, but another move can`;
+          }
+          case HostAccessKind.DNS_CANCEL_DELETE: {
+            const provider = providerDisplayName(access.type);
+            return t`Dockwell's ${detail} for ${path} at ${provider}, which Cancel deletes. Undo starts the move again and writes it back`;
+          }
+          case HostAccessKind.DNS_DROP_DELETE: {
+            const provider = providerDisplayName(access.type);
+            return t`Dockwell's ${detail} for ${path} at ${provider}, which comes off as its server leaves. Adding the server back, or undo, writes it again`;
+          }
+          case HostAccessKind.DNS_REMOVAL_DELETE: {
+            const provider = providerDisplayName(access.type);
+            return t`Dockwell's ${detail} for ${path} at ${provider}, which comes off as the domain goes. Undo publishes the domain again`;
+          }
+          case HostAccessKind.DNS_TAKE_BACK: {
+            const provider = providerDisplayName(access.type);
+            return t`${detail} for ${path} at ${provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later`;
           }
           case HostAccessKind.DNS_KEPT_COPY: {
             const provider = providerDisplayName(access.type);

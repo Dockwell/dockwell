@@ -29348,6 +29348,10 @@ components:
                         - HOST_ACCESS_KIND_DNS_KEPT_COPY
                         - HOST_ACCESS_KIND_DNSSEC_OFF
                         - HOST_ACCESS_KIND_CERTIFICATE_PROOF
+                        - HOST_ACCESS_KIND_DNS_CANCEL_DELETE
+                        - HOST_ACCESS_KIND_DNS_DROP_DELETE
+                        - HOST_ACCESS_KIND_DNS_REMOVAL_DELETE
+                        - HOST_ACCESS_KIND_DNS_TAKE_BACK
                     type: string
                     description: What it is.
                     format: enum
@@ -45151,7 +45155,13 @@ components:
                     type: boolean
                     description: |-
                         Public DNS points at delegated_provider, which is connected but doesn't
-                         serve the route's project.
+                         serve the route's project. With no delegated_provider, at more than one
+                         such connection.
+                delegatedAmbiguous:
+                    type: boolean
+                    description: |-
+                        Public DNS points at nameservers more than one connection shares, so
+                         Dockwell can't tell which holds the live zone.
             description: |-
                 TrafficCertificateRenewal says which DNS provider renews a released fleet
                  domain's HTTPS certificate by DNS-01, and whether public DNS agrees (ADR 0138).

@@ -1520,6 +1520,10 @@ var accessKinds = map[dockwellv1.HostAccessKind]resource.AccessKind{
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_KEPT_COPY:       resource.AccessDNSKeptCopy,
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF:          resource.AccessDNSSECOff,
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF:   resource.AccessCertificateProof,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_CANCEL_DELETE:   resource.AccessDNSCancelDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE:     resource.AccessDNSDropDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_REMOVAL_DELETE:  resource.AccessDNSRemovalDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_TAKE_BACK:       resource.AccessDNSTakeBack,
 }
 
 // upTo writes a bound to the second, rounding up, as "1 min 50 s", so it

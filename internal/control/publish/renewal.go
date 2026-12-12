@@ -33,28 +33,35 @@ type CertificateRenewal struct {
 	// project now: it no longer serves the project or holds the zone.
 	Unproven bool
 	// Outside says public DNS points at Delegated, which is connected but
-	// doesn't serve the route's project.
+	// doesn't serve the route's project. With no Delegated, at more than one
+	// such connection.
 	Outside bool
+	// Ambiguous says public DNS points at nameservers more than one connection
+	// shares, so Dockwell can't tell which holds the live zone.
+	Ambiguous bool
 	// ExpiresAt is when the current certificate ends, zero for none.
 	ExpiresAt time.Time
 }
 
 // delegatedMatch is the connected provider public DNS points at for domain;
-// outside says it doesn't serve the project.
+// outside says it doesn't serve the project, and ambiguous that more than one
+// connection matched, so provider is empty.
 type delegatedMatch struct {
 	provider, kind, zoneID string
-	outside                bool
+	outside, ambiguous     bool
 }
 
-// delegatedProvider reads which connected provider serving project public DNS
-// points at for domain's zone, verified by both the parent referral and public
-// resolvers. checked is false when delegation couldn't be read or agreed.
-func (p *Publisher) delegatedProvider(ctx context.Context, project, domain string, fresh bool) (match delegatedMatch, checked bool) {
+// delegatedProvider reads which connected provider public DNS points at for
+// domain's zone, verified by both the parent referral and public resolvers.
+// Two connections to one zone share its nameservers, as every Hetzner
+// connection does, so the providers serving project are matched first, and the
+// pinned one wins among several that match. Only when none serving the project
+// matches are the others asked, and the match is marked outside (Q1). checked
+// is false when delegation couldn't be read or agreed.
+func (p *Publisher) delegatedProvider(ctx context.Context, project, domain, pinned string, fresh bool) (match delegatedMatch, checked bool) {
 	if p.Delegation == nil || p.Providers == nil {
 		return delegatedMatch{}, false
 	}
-	// Every connected provider holding the zone is a candidate, so public DNS
-	// at one outside the project is said as that, not as an unconnected one.
 	zone, best, err := p.bestProviders(ctx, "", strings.ToLower(strings.TrimSpace(domain)), "")
 	if err != nil || len(best) == 0 {
 		return delegatedMatch{}, false
@@ -63,23 +70,50 @@ func (p *Publisher) delegatedProvider(ctx context.Context, project, domain strin
 	if err != nil || delRes.State != dnsproviders.DelegationAgreed || delRes.ParentState != dnsproviders.DelegationAgreed {
 		return delegatedMatch{}, false
 	}
-	candidates := make([]dnsproviders.ProviderZoneCandidate, 0, len(best))
-	outside := map[string]bool{}
+	var serving, outside []dnsproviders.ProviderZoneCandidate
 	for _, m := range best {
-		outside[m.name] = !dnsprovider.Serves(m.saved.Spec, project)
 		t, err := p.targetFrom(ctx, m.saved, zone)
 		if err != nil {
 			continue
 		}
-		candidates = append(candidates, dnsproviders.ProviderZoneCandidate{
-			Provider: m.name, Kind: m.kind, Zone: t.zone.Name, ZoneID: t.zone.ID, Nameservers: t.zone.Nameservers,
-		})
+		c := dnsproviders.ProviderZoneCandidate{Provider: m.name, Kind: m.kind, Zone: t.zone.Name, ZoneID: t.zone.ID, Nameservers: t.zone.Nameservers}
+		if dnsprovider.Serves(m.saved.Spec, project) {
+			serving = append(serving, c)
+		} else {
+			outside = append(outside, c)
+		}
 	}
-	matched, ok := dnsproviders.MatchDelegatedProvider(delRes, candidates)
-	if !ok {
-		return delegatedMatch{}, true
+	found := func(c dnsproviders.ProviderZoneCandidate, out bool) delegatedMatch {
+		return delegatedMatch{provider: c.Provider, kind: c.Kind, zoneID: c.ZoneID, outside: out}
 	}
-	return delegatedMatch{provider: matched.Provider, kind: matched.Kind, zoneID: matched.ZoneID, outside: outside[matched.Provider]}, true
+	switch in := matchingCandidates(delRes, serving); {
+	case len(in) == 1:
+		return found(in[0], false), true
+	case len(in) > 1:
+		if i := slices.IndexFunc(in, func(c dnsproviders.ProviderZoneCandidate) bool { return c.Provider == pinned }); i >= 0 {
+			return found(in[i], false), true
+		}
+		return delegatedMatch{ambiguous: true}, true
+	}
+	switch out := matchingCandidates(delRes, outside); {
+	case len(out) == 1:
+		return found(out[0], true), true
+	case len(out) > 1:
+		return delegatedMatch{outside: true, ambiguous: true}, true
+	}
+	return delegatedMatch{}, true
+}
+
+// matchingCandidates are the candidates whose nameservers both the parent
+// referral and the public resolvers point at.
+func matchingCandidates(delegated dnsproviders.DelegationResult, candidates []dnsproviders.ProviderZoneCandidate) []dnsproviders.ProviderZoneCandidate {
+	var out []dnsproviders.ProviderZoneCandidate
+	for _, c := range candidates {
+		if dnsproviders.NameserversMatch(delegated.Nameservers, c.Nameservers) && dnsproviders.NameserversMatch(delegated.ParentNameservers, c.Nameservers) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // renewalCandidates are the connected providers a released fleet route may
@@ -137,7 +171,7 @@ func (p *Publisher) FollowCertificateProof(ctx context.Context, routeID, environ
 	if err != nil || len(candidates) == 0 {
 		return "", ""
 	}
-	match, checked := p.delegatedProvider(ctx, project, domain, true)
+	match, checked := p.delegatedProvider(ctx, project, domain, pinned, true)
 	if !checked || match.outside || !slices.Contains(candidates, match.provider) {
 		return "", ""
 	}
@@ -155,8 +189,8 @@ func (p *Publisher) RenewalOf(ctx context.Context, routeID, environment, domain 
 	if err != nil {
 		return nil, err
 	}
-	match, checked := p.delegatedProvider(ctx, project, domain, fresh)
-	out.Checked, out.Delegated, out.DelegatedKind, out.Outside = checked, match.provider, match.kind, match.outside
+	match, checked := p.delegatedProvider(ctx, project, domain, pinned, fresh)
+	out.Checked, out.Delegated, out.DelegatedKind, out.Outside, out.Ambiguous = checked, match.provider, match.kind, match.outside, match.ambiguous
 	out.Follows = match.provider != "" && !match.outside && slices.Contains(candidates, match.provider)
 	out.Unproven = !slices.Contains(candidates, pinned)
 	if p.FleetCertificateExpiry != nil {

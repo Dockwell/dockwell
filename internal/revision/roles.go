@@ -610,7 +610,8 @@ func installWide(a resource.Access) string {
 		resource.AccessDomain, resource.AccessPlainForAnyone, resource.AccessHTTPSOff, resource.AccessExternalVolume,
 		resource.AccessDockerDaemon, resource.AccessServerShell, resource.AccessOpened, resource.AccessHostProcesses, resource.AccessRootTogether,
 		resource.AccessPublicPort, resource.AccessCloudflareTakeover, resource.AccessDNSHandOver, resource.AccessDNSMoveDelete,
-		resource.AccessDNSKeptCopy, resource.AccessDNSSECOff, resource.AccessCertificateProof: // as good as root, which the first check holds, or a person's to approve, as plain HTTP for anyone is
+		resource.AccessDNSKeptCopy, resource.AccessDNSSECOff, resource.AccessCertificateProof, resource.AccessDNSCancelDelete,
+		resource.AccessDNSDropDelete, resource.AccessDNSRemovalDelete, resource.AccessDNSTakeBack: // as good as root, which the first check holds, or a person's to approve, as plain HTTP for anyone is
 	}
 	return ""
 }

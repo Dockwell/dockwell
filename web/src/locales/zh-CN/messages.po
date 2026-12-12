@@ -15923,6 +15923,9 @@ msgstr "如需保持以下端口开放，请添加允许规则：{closes}。"
 msgid "Add it to what the jail never bans first, or apply this knowing it."
 msgstr "请先把它加入这个 jail 永不封禁的地址，或在知情的情况下应用。"
 
+msgid "Adding the server back, or undo, writes it again."
+msgstr "把服务器加回来，或撤销，都会重新写入它。"
+
 msgid "Addresses copied"
 msgstr "已复制地址"
 
@@ -16186,7 +16189,7 @@ msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell 不管理 {domain} 的 DNS"
 
 msgid "Dockwell keeps it under Integrations, where Put back writes it again."
-msgstr "Dockwell 会在集成中保留它，可在那里恢复。"
+msgstr "Dockwell 会在集成中保留它，可在那里用“恢复”重新写入。"
 
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell 会完整保留它，撤销即可恢复。"
@@ -16202,6 +16205,9 @@ msgstr "Dockwell 不再管理 {provider} 上 {path} 的 {detail}"
 
 msgid "Dockwell stops managing {path}'s DNS records"
 msgstr "Dockwell 不再管理 {path} 的 DNS 记录"
+
+msgid "Dockwell takes back {detail} for {path} at {provider}"
+msgstr "Dockwell 收回 {provider} 上 {path} 的 {detail}"
 
 msgid "Don't start its Compose project again."
 msgstr "不要再次启动它的 Compose 项目。"
@@ -16800,8 +16806,8 @@ msgstr "该文件以明文写出的变量比这里列出的更多"
 msgid "The hour {name}'s backup gets is a guess"
 msgstr "{name} 备份的一小时时限只是估计"
 
-msgid "The move ends there, so undo doesn't put it back."
-msgstr "迁移在该处结束，因此撤销不会将其恢复。"
+msgid "The move ends there. Undo can't put it back, but another move can."
+msgstr "此提供商上的迁移已结束。撤销无法将其恢复，但再次迁移可以。"
 
 msgid "The old version may not read its data"
 msgstr "旧版本可能无法读取它的数据"
@@ -16937,6 +16943,12 @@ msgstr "两个容器可能同时写入 {shared}，这可能损坏数据库"
 
 msgid "Undo may not bring everything back."
 msgstr "撤销可能无法恢复所有内容。"
+
+msgid "Undo publishes the domain again."
+msgstr "撤销会重新发布该域名。"
+
+msgid "Undo starts the move again and writes it back."
+msgstr "撤销会重新开始迁移并写回它。"
 
 msgid "Undo this change to put {app} back on its data."
 msgstr "撤销此变更即可让 {app} 回到它的数据上。"
@@ -17078,6 +17090,9 @@ msgstr "你选择了不备份。撤销会恢复旧版本，但不会恢复新版
 
 msgid "You confirm this change with your passkey."
 msgstr "请使用通行密钥确认此更改。"
+
+msgid "You managed it after DNS management was released. Dockwell manages it again and may delete it later."
+msgstr "解除 DNS 管理后它由你维护。Dockwell 将重新管理它，之后可能会删除它。"
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "原有的 ufw 规则仍保存在磁盘上，可通过撤销恢复。接管后再安装 Podman、LXD 或 libvirt，其转发流量仍会被阻止。"
@@ -17696,8 +17711,17 @@ msgstr "Dockwell 无法读取 {cantTell} 的实际位置，因此无法确定两
 msgid "Dockwell restores the route's approved sign-in policy"
 msgstr "Dockwell 恢复此路由已获批准的登录策略"
 
-msgid "Dockwell's {detail} for {path} at {provider}, which the move deletes, so undo doesn't put it back"
-msgstr "Dockwell 在 {provider} 为 {path} 创建的 {detail}，迁移会删除它，撤销不会将其恢复"
+msgid "Dockwell's {detail} for {path} at {provider}, which Cancel deletes. Undo starts the move again and writes it back"
+msgstr "Dockwell 在 {provider} 为 {path} 创建的 {detail}，取消迁移会删除它。撤销会重新开始迁移并写回它"
+
+msgid "Dockwell's {detail} for {path} at {provider}, which Finish deletes as the move ends there. Undo can't put it back, but another move can"
+msgstr "Dockwell 在 {provider} 为 {path} 创建的 {detail}，完成迁移时会删除它。撤销无法将其恢复，但再次迁移可以"
+
+msgid "Dockwell's {detail} for {path} at {provider}, which comes off as its server leaves. Adding the server back, or undo, writes it again"
+msgstr "Dockwell 在 {provider} 为 {path} 创建的 {detail}，会随其服务器离开而移除。把服务器加回来，或撤销，都会重新写入它"
+
+msgid "Dockwell's {detail} for {path} at {provider}, which comes off as the domain goes. Undo publishes the domain again"
+msgstr "Dockwell 在 {provider} 为 {path} 创建的 {detail}，会随域名移除而移除。撤销会重新发布该域名"
 
 msgid "Frees {ports}"
 msgstr "释放 {ports}"
@@ -18220,6 +18244,9 @@ msgstr "{base}，由 {by} 以 root 写入"
 
 msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
 msgstr "{path} 处由他人在 {provider} 中创建的 {detail}，Dockwell 将接管或替换它，之后可能会删除它"
+
+msgid "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
+msgstr "{provider} 上 {path} 的 {detail}，解除 DNS 管理时已交给你，Dockwell 现在收回它，之后可能会删除它"
 
 msgid "{detail} for {path} at {provider}, which Dockwell stops managing and leaves there for you"
 msgstr "{provider} 上 {path} 的 {detail}，Dockwell 不再管理，它会保留在那里由你维护"
@@ -23898,14 +23925,20 @@ msgstr "HTTPS 证书通过 {pinned} 续签"
 msgid "HTTPS renews through {pinned} · can't read public DNS"
 msgstr "HTTPS 证书通过 {pinned} 续签 · 无法读取公开 DNS"
 
+msgid "HTTPS renews through {pinned} · can't tell which connection public DNS uses"
+msgstr "HTTPS 证书通过 {pinned} 续签 · 无法判断公开 DNS 使用哪个连接"
+
 msgid "HTTPS renews through {pinned} · public DNS points at {delegated}"
 msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向 {delegated}"
 
 msgid "HTTPS renews through {pinned} · public DNS points elsewhere"
 msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向别处"
 
-msgid "HTTPS renews through {pinned} · {pinned} doesn't serve this project"
-msgstr "HTTPS 证书通过 {pinned} 续签 · {pinned} 不服务于此项目"
+msgid "HTTPS renews through {pinned} · public DNS points outside this project"
+msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向此项目之外"
+
+msgid "HTTPS renews through {pinned} · {pinned} can't prove it for this project"
+msgstr "HTTPS 证书通过 {pinned} 续签 · {pinned} 无法为此项目证明该域名"
 
 msgid "Hetzner entry is being removed"
 msgstr "正在移除 Hetzner 入口"
@@ -24006,6 +24039,15 @@ msgstr "{zone} 的公开 DNS 指向 {toLabel}。请在注册商处恢复 {fromLa
 
 msgid "Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations."
 msgstr "公开 DNS 指向一个 Dockwell 未连接的提供商，因此续签会失败。请在集成中连接它。"
+
+msgid "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. Add the project to the connection that holds the live zone under Integrations."
+msgstr "公开 DNS 指向此项目之外的多个连接共用的域名服务器，因此通过 {pinned} 的续签会失败。请在集成中将此项目添加到持有当前生效区域的连接。"
+
+msgid "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. An install admin can add the project to the connection that holds the live zone."
+msgstr "公开 DNS 指向此项目之外的多个连接共用的域名服务器，因此通过 {pinned} 的续签会失败。安装管理员可以将此项目添加到持有当前生效区域的连接。"
+
+msgid "Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project."
+msgstr "公开 DNS 指向此项目的多个连接共用的域名服务器，因此 Dockwell 无法判断由哪个连接续签。请在此项目中只保留该区域的一个连接。"
 
 msgid "Public DNS points at {delegated}, so renewal follows it."
 msgstr "公开 DNS 指向 {delegated}，因此续签随之进行。"
@@ -24118,17 +24160,23 @@ msgstr "{hours} 小时 {mins} 分钟"
 msgid "{mins} min"
 msgstr "{mins} 分钟"
 
-msgid "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
-msgstr "{pinned} 现在不服务于此项目，因此续签会失败。请在集成中将此项目添加到 {pinned}，或改为通过 {delegated} 续签。"
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations."
+msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的连接，因此续签会失败。请在集成中将此项目添加到公开 DNS 使用的连接。"
 
-msgid "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations."
-msgstr "{pinned} 现在不服务于此项目，因此续签会失败。请在集成中将此项目添加到 {pinned}。"
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. An install admin can add the project to the connection public DNS uses."
+msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的连接，因此续签会失败。安装管理员可以将此项目添加到公开 DNS 使用的连接。"
 
-msgid "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}, or have it renew through {delegated}."
-msgstr "{pinned} 现在不服务于此项目，因此续签会失败。安装管理员可以将此项目添加到 {pinned}，或改为通过 {delegated} 续签。"
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
+msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。请在集成中将此项目添加到 {pinned}，或改为通过 {delegated} 续签。"
 
-msgid "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}."
-msgstr "{pinned} 现在不服务于此项目，因此续签会失败。安装管理员可以将此项目添加到 {pinned}。"
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. Add the project to {pinned} under Integrations."
+msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。请在集成中将此项目添加到 {pinned}。"
+
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to {pinned}, or have it renew through {delegated}."
+msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。安装管理员可以将此项目添加到 {pinned}，或改为通过 {delegated} 续签。"
+
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to {pinned}."
+msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。安装管理员可以将此项目添加到 {pinned}。"
 
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"

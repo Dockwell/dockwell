@@ -1086,7 +1086,10 @@ export function CertificateRenewalLine({
   dnsMoveActions?: DnsMoveActions | undefined;
 }) {
   const { t, i18n } = useLingui();
-  const sameKind = providerDisplayName(renewal.providerKind) === providerDisplayName(renewal.delegatedProviderKind);
+  // Connection names tell two of one kind apart, only when public DNS names one.
+  const sameKind =
+    renewal.delegatedProvider !== "" &&
+    providerDisplayName(renewal.providerKind) === providerDisplayName(renewal.delegatedProviderKind);
   const pinned = dnsProviderLabel(renewal.providerKind, renewal.provider, sameKind);
   const delegated = dnsProviderLabel(renewal.delegatedProviderKind, renewal.delegatedProvider, sameKind);
   const admin = dnsMoveActions?.mayForceCheck === true;
@@ -1099,19 +1102,38 @@ export function CertificateRenewalLine({
   let detail: string | undefined;
   let openConnections = false;
   if (renewal.providerUnproven && !(elsewhere && renewal.follows)) {
-    // R2: the pinned connection is connected, but no longer proves the name for this project.
-    state = { status: "down", label: t`HTTPS renews through ${pinned} · ${pinned} doesn't serve this project` };
+    // R2, N4: the pinned connection is connected, but can't prove the name for this
+    // project, as it no longer serves the project or holds the zone.
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · ${pinned} can't prove it for this project` };
     detail = canRenewThrough
       ? admin
-        ? t`${pinned} doesn't serve this project now, so renewal fails. Add the project to ${pinned} under Integrations, or renew through ${delegated}.`
-        : t`${pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to ${pinned}, or have it renew through ${delegated}.`
-      : admin
-        ? t`${pinned} doesn't serve this project now, so renewal fails. Add the project to ${pinned} under Integrations.`
-        : t`${pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to ${pinned}.`;
+        ? t`${pinned} can't prove this domain for its project now, so renewal fails. Add the project to ${pinned} under Integrations, or renew through ${delegated}.`
+        : t`${pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to ${pinned}, or have it renew through ${delegated}.`
+      : renewal.delegatedOutside
+        ? admin
+          ? t`${pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations.`
+          : t`${pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. An install admin can add the project to the connection public DNS uses.`
+        : admin
+          ? t`${pinned} can't prove this domain for its project now, so renewal fails. Add the project to ${pinned} under Integrations.`
+          : t`${pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to ${pinned}.`;
     openConnections = true;
   } else if (!renewal.checked) {
     state = { status: "unknown", label: t`HTTPS renews through ${pinned} · can't read public DNS` };
     detail = t`Dockwell can't read public DNS now, so it keeps renewing through ${pinned}.`;
+  } else if (renewal.delegatedAmbiguous && !renewal.delegatedOutside) {
+    // Q1: several connections for this project share the nameservers public DNS uses.
+    state = {
+      status: "unknown",
+      label: t`HTTPS renews through ${pinned} · can't tell which connection public DNS uses`,
+    };
+    detail = t`Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project.`;
+    openConnections = true;
+  } else if (renewal.delegatedAmbiguous) {
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points outside this project` };
+    detail = admin
+      ? t`Public DNS points at nameservers that connections outside this project share, so renewal through ${pinned} fails. Add the project to the connection that holds the live zone under Integrations.`
+      : t`Public DNS points at nameservers that connections outside this project share, so renewal through ${pinned} fails. An install admin can add the project to the connection that holds the live zone.`;
+    openConnections = true;
   } else if (renewal.delegatedProvider === "") {
     state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points elsewhere` };
     detail = t`Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations.`;

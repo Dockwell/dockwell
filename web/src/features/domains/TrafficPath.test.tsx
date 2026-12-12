@@ -2211,10 +2211,39 @@ describe("a fleet domain's traffic path", () => {
       {
         name: "the pinned connection no longer serves the project",
         renewal: { providerUnproven: true, delegatedProvider: "hetzner", delegatedProviderKind: "hetzner" },
-        label: "HTTPS renews through Cloudflare · Cloudflare doesn't serve this project",
+        label: "HTTPS renews through Cloudflare · Cloudflare can't prove it for this project",
         detail:
-          "Cloudflare doesn't serve this project now, so renewal fails. Add the project to Cloudflare under Integrations, or renew through Hetzner.",
+          "Cloudflare can't prove this domain for its project now, so renewal fails. Add the project to Cloudflare under Integrations, or renew through Hetzner.",
         renew: true,
+      },
+      {
+        name: "the pinned connection can't prove it and public DNS points outside the project",
+        renewal: {
+          providerUnproven: true,
+          delegatedProvider: "hetzner",
+          delegatedProviderKind: "hetzner",
+          delegatedOutside: true,
+        },
+        label: "HTTPS renews through Cloudflare · Cloudflare can't prove it for this project",
+        detail:
+          "Cloudflare can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations.",
+        renew: false,
+      },
+      {
+        name: "two connections outside the project share the nameservers",
+        renewal: { delegatedOutside: true, delegatedAmbiguous: true },
+        label: "HTTPS renews through Cloudflare · public DNS points outside this project",
+        detail:
+          "Public DNS points at nameservers that connections outside this project share, so renewal through Cloudflare fails. Add the project to the connection that holds the live zone under Integrations.",
+        renew: false,
+      },
+      {
+        name: "two connections for the project share the nameservers",
+        renewal: { delegatedAmbiguous: true },
+        label: "HTTPS renews through Cloudflare · can't tell which connection public DNS uses",
+        detail:
+          "Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project.",
+        renew: false,
       },
       {
         name: "public DNS points at a connected provider outside the project",

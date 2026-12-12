@@ -559,7 +559,31 @@ describe("the plan sheet", () => {
       kind: HostAccessKind.DNS_MOVE_DELETE,
       access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
       title: "Deletes Dockwell's A 203.0.113.10 for app.example.com at Hetzner",
-      detail: "The move ends there, so undo doesn't put it back.",
+      detail: "The move ends there. Undo can't put it back, but another move can.",
+    },
+    {
+      kind: HostAccessKind.DNS_CANCEL_DELETE,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Deletes Dockwell's A 203.0.113.10 for app.example.com at Hetzner",
+      detail: "Undo starts the move again and writes it back.",
+    },
+    {
+      kind: HostAccessKind.DNS_DROP_DELETE,
+      access: { path: "app.example.com", detail: "A 198.51.100.20", type: "cloudflare", address: "cloudflare" },
+      title: "Deletes Dockwell's A 198.51.100.20 for app.example.com at Cloudflare",
+      detail: "Adding the server back, or undo, writes it again.",
+    },
+    {
+      kind: HostAccessKind.DNS_REMOVAL_DELETE,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "cloudflare", address: "cloudflare" },
+      title: "Deletes Dockwell's A 203.0.113.10 for app.example.com at Cloudflare",
+      detail: "Undo publishes the domain again.",
+    },
+    {
+      kind: HostAccessKind.DNS_TAKE_BACK,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Dockwell takes back A 203.0.113.10 for app.example.com at Hetzner",
+      detail: "You managed it after DNS management was released. Dockwell manages it again and may delete it later.",
     },
     {
       kind: HostAccessKind.DNS_KEPT_COPY,

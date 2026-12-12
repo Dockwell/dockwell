@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -422,6 +424,11 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 		for _, id := range ids {
 			rt := routes[id]
 			if edited, ok := inChange[id]; ok {
+				// A route whose publishing the same change edits is checked by its
+				// own plan, with this edit and the records it writes (N5).
+				if !proto.Equal(rt.GetPublish(), edited.GetPublish()) {
+					continue
+				}
 				rt = edited
 			}
 			if rt.GetFleet() == nil || rt.GetTls() != "" || certificate.RouteProver(rt) != name {

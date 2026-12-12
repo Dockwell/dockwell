@@ -397,7 +397,7 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCertificateRenewal {
 	out := &dockwellv1.TrafficCertificateRenewal{
 		Provider: r.Provider, ProviderKind: r.ProviderKind, DelegatedProvider: r.Delegated, DelegatedProviderKind: r.DelegatedKind,
-		Checked: r.Checked, Follows: r.Follows, ProviderUnproven: r.Unproven, DelegatedOutside: r.Outside,
+		Checked: r.Checked, Follows: r.Follows, ProviderUnproven: r.Unproven, DelegatedOutside: r.Outside, DelegatedAmbiguous: r.Ambiguous,
 	}
 	if !r.ExpiresAt.IsZero() {
 		out.ExpiresAt = timestamppb.New(r.ExpiresAt)

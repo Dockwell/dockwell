@@ -446,6 +446,10 @@ var accessKinds = map[resource.AccessKind]dockwellv1.HostAccessKind{
 	resource.AccessDNSKeptCopy:        dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_KEPT_COPY,
 	resource.AccessDNSSECOff:          dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF,
 	resource.AccessCertificateProof:   dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF,
+	resource.AccessDNSCancelDelete:    dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_CANCEL_DELETE,
+	resource.AccessDNSDropDelete:      dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE,
+	resource.AccessDNSRemovalDelete:   dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_REMOVAL_DELETE,
+	resource.AccessDNSTakeBack:        dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_TAKE_BACK,
 }
 
 // HostAccess converts what a resource reaches on its server.

@@ -1301,8 +1301,12 @@ message TrafficCertificateRenewal {
   // it no longer serves the project or holds the zone.
   bool provider_unproven = 8;
   // Public DNS points at delegated_provider, which is connected but doesn't
-  // serve the route's project.
+  // serve the route's project. With no delegated_provider, at more than one
+  // such connection.
   bool delegated_outside = 9;
+  // Public DNS points at nameservers more than one connection shares, so
+  // Dockwell can't tell which holds the live zone.
+  bool delegated_ambiguous = 10;
 }
 
 // DnsProviderMoveAction is what PlanDnsProviderMove does to a fleet domain's

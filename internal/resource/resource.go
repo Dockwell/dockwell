@@ -1440,8 +1440,8 @@ const (
 	// AccessDNSHandOver: Dockwell stops managing DNS records, which stay at the
 	// provider: Detail is the record, or empty for all of the domain's.
 	AccessDNSHandOver
-	// AccessDNSMoveDelete deletes Dockwell's own record, in Detail, at a provider
-	// the move retires.
+	// AccessDNSMoveDelete: Finish deletes Dockwell's own record, in Detail, at the
+	// provider the move retires. Undo can't put it back.
 	AccessDNSMoveDelete
 	// AccessDNSKeptCopy is a record Dockwell replaced, in Detail, that isn't put
 	// back: it stays under Integrations, with Put back.
@@ -1451,13 +1451,28 @@ const (
 	// AccessCertificateProof has the provider in Address renew the domain's HTTPS
 	// certificate from now on, instead of the one in Detail.
 	AccessCertificateProof
+	// AccessDNSCancelDelete: Cancel deletes Dockwell's own record, in Detail, at
+	// the move's destination. Undo starts the move again and writes it back.
+	AccessDNSCancelDelete
+	// AccessDNSDropDelete: a server leaves the route during a move, and
+	// Dockwell's record of it, in Detail, comes off. Undo writes it again.
+	AccessDNSDropDelete
+	// AccessDNSRemovalDelete: the domain is removed during a move, and
+	// Dockwell's record, in Detail, comes off. Undo publishes the domain again.
+	AccessDNSRemovalDelete
+	// AccessDNSTakeBack: Dockwell takes back a record, in Detail, that it handed
+	// to the operator when DNS management was released.
+	AccessDNSTakeBack
 )
 
 // DNSConsent says an access is a reviewed decision about DNS records or a
 // certificate at a provider: nothing runs on a server, but it asks an admin's
 // passkey (ADR 0104, ADR 0138).
 func (a Access) DNSConsent() bool {
-	return slices.Contains([]AccessKind{AccessCloudflareTakeover, AccessDNSHandOver, AccessDNSMoveDelete, AccessDNSKeptCopy, AccessDNSSECOff, AccessCertificateProof}, a.Kind)
+	return slices.Contains([]AccessKind{
+		AccessCloudflareTakeover, AccessDNSHandOver, AccessDNSMoveDelete, AccessDNSKeptCopy, AccessDNSSECOff, AccessCertificateProof,
+		AccessDNSCancelDelete, AccessDNSDropDelete, AccessDNSRemovalDelete, AccessDNSTakeBack,
+	}, a.Kind)
 }
 
 // NewAccess lists what to reaches that from doesn't: access it didn't
@@ -1760,17 +1775,25 @@ func AccessWords(a Access) string {
 		return plain(a.Detail) + " at " + plain(a.Path) + ", made in " + providerWords(a.Type) + " by someone else, which Dockwell replaces or takes on, and may delete later"
 	case AccessDNSHandOver:
 		if a.Detail == "" {
-			return "the DNS records of " + plain(a.Path) + ", which Dockwell stops managing and leaves at the providers for you"
+			return "the DNS records of " + plain(a.Path) + ", which Dockwell stops managing and leaves at the providers for you. Publishing the domain again takes them back after a review"
 		}
-		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell stops managing and leaves there for you"
+		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell stops managing and leaves there for you. Undo doesn't take it back"
 	case AccessDNSMoveDelete:
-		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which the move deletes, so undo doesn't put it back"
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Finish deletes as the move ends there. Undo can't put it back, but another move can"
+	case AccessDNSCancelDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Cancel deletes. Undo starts the move again and writes it back"
+	case AccessDNSDropDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which comes off as its server leaves. Adding the server back, or undo, writes it again"
+	case AccessDNSRemovalDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which comes off as the domain goes. Undo publishes the domain again"
+	case AccessDNSTakeBack:
+		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 	case AccessDNSKeptCopy:
-		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back"
+		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back. Put back there writes it again"
 	case AccessDNSSECOff:
 		return "DNSSEC for all of " + plain(a.Path) + " at " + providerWords(a.Type) + ", which turns off, and undo doesn't turn it back on"
 	case AccessCertificateProof:
-		return plain(a.Path) + "'s HTTPS certificate, which " + plain(a.Address) + " renews from now on instead of " + plain(a.Detail)
+		return plain(a.Path) + "'s HTTPS certificate, which " + plain(a.Address) + " renews from now on instead of " + plain(a.Detail) + ". Undo goes back to " + plain(a.Detail) + " only while public DNS points there"
 	case AccessZoneMode:
 		if a.Detail == "" {
 			return "Full (strict) for " + plain(a.Path) + ", where a proxied name whose server has no valid certificate stops answering"

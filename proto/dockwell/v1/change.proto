@@ -2356,7 +2356,8 @@ enum HostAccessKind {
   // Dockwell stops managing DNS records, which stay at the provider for you:
   // detail is the record, or empty for all of the domain's records.
   HOST_ACCESS_KIND_DNS_HAND_OVER = 660;
-  // Deletes Dockwell's own record, in detail, at a provider the move retires.
+  // Finish deletes Dockwell's own record, in detail, at the provider the move
+  // retires. Undo can't put it back: another move can.
   HOST_ACCESS_KIND_DNS_MOVE_DELETE = 661;
   // A record Dockwell replaced, in detail, isn't put back at the provider: it
   // stays under Integrations, with Put back.
@@ -2366,6 +2367,18 @@ enum HostAccessKind {
   // The provider in address renews the domain's HTTPS certificate from now on,
   // instead of the one in detail.
   HOST_ACCESS_KIND_CERTIFICATE_PROOF = 664;
+  // Cancel deletes Dockwell's own record, in detail, at the move's destination.
+  // Undo starts the move again and writes it back.
+  HOST_ACCESS_KIND_DNS_CANCEL_DELETE = 665;
+  // A server leaves the route during a move, and Dockwell's record of it, in
+  // detail, comes off. Adding the server back, or undo, writes it again.
+  HOST_ACCESS_KIND_DNS_DROP_DELETE = 666;
+  // The domain is removed during a move, and Dockwell's record, in detail, comes
+  // off. Undo publishes the domain again.
+  HOST_ACCESS_KIND_DNS_REMOVAL_DELETE = 667;
+  // Dockwell takes back a record, in detail, that it handed to you when DNS
+  // management was released, as the domain publishes through the provider again.
+  HOST_ACCESS_KIND_DNS_TAKE_BACK = 668;
 }
 
 // ServerPlan is the part of a plan on one server.

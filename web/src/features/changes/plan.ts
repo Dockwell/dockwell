@@ -258,6 +258,10 @@ export function dnsConsent(kind: HostAccessKind): boolean {
     case HostAccessKind.DNS_KEPT_COPY:
     case HostAccessKind.DNSSEC_OFF:
     case HostAccessKind.CERTIFICATE_PROOF:
+    case HostAccessKind.DNS_CANCEL_DELETE:
+    case HostAccessKind.DNS_DROP_DELETE:
+    case HostAccessKind.DNS_REMOVAL_DELETE:
+    case HostAccessKind.DNS_TAKE_BACK:
       return true;
     default:
       return false;

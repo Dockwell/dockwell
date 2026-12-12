@@ -1176,7 +1176,8 @@ const (
 	// Dockwell stops managing DNS records, which stay at the provider for you:
 	// detail is the record, or empty for all of the domain's records.
 	HostAccessKind_HOST_ACCESS_KIND_DNS_HAND_OVER HostAccessKind = 660
-	// Deletes Dockwell's own record, in detail, at a provider the move retires.
+	// Finish deletes Dockwell's own record, in detail, at the provider the move
+	// retires. Undo can't put it back: another move can.
 	HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE HostAccessKind = 661
 	// A record Dockwell replaced, in detail, isn't put back at the provider: it
 	// stays under Integrations, with Put back.
@@ -1186,6 +1187,18 @@ const (
 	// The provider in address renews the domain's HTTPS certificate from now on,
 	// instead of the one in detail.
 	HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF HostAccessKind = 664
+	// Cancel deletes Dockwell's own record, in detail, at the move's destination.
+	// Undo starts the move again and writes it back.
+	HostAccessKind_HOST_ACCESS_KIND_DNS_CANCEL_DELETE HostAccessKind = 665
+	// A server leaves the route during a move, and Dockwell's record of it, in
+	// detail, comes off. Adding the server back, or undo, writes it again.
+	HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE HostAccessKind = 666
+	// The domain is removed during a move, and Dockwell's record, in detail, comes
+	// off. Undo publishes the domain again.
+	HostAccessKind_HOST_ACCESS_KIND_DNS_REMOVAL_DELETE HostAccessKind = 667
+	// Dockwell takes back a record, in detail, that it handed to you when DNS
+	// management was released, as the domain publishes through the provider again.
+	HostAccessKind_HOST_ACCESS_KIND_DNS_TAKE_BACK HostAccessKind = 668
 )
 
 // Enum value maps for HostAccessKind.
@@ -1229,6 +1242,10 @@ var (
 		662: "HOST_ACCESS_KIND_DNS_KEPT_COPY",
 		663: "HOST_ACCESS_KIND_DNSSEC_OFF",
 		664: "HOST_ACCESS_KIND_CERTIFICATE_PROOF",
+		665: "HOST_ACCESS_KIND_DNS_CANCEL_DELETE",
+		666: "HOST_ACCESS_KIND_DNS_DROP_DELETE",
+		667: "HOST_ACCESS_KIND_DNS_REMOVAL_DELETE",
+		668: "HOST_ACCESS_KIND_DNS_TAKE_BACK",
 	}
 	HostAccessKind_value = map[string]int32{
 		"HOST_ACCESS_KIND_UNSPECIFIED":            0,
@@ -1269,6 +1286,10 @@ var (
 		"HOST_ACCESS_KIND_DNS_KEPT_COPY":          662,
 		"HOST_ACCESS_KIND_DNSSEC_OFF":             663,
 		"HOST_ACCESS_KIND_CERTIFICATE_PROOF":      664,
+		"HOST_ACCESS_KIND_DNS_CANCEL_DELETE":      665,
+		"HOST_ACCESS_KIND_DNS_DROP_DELETE":        666,
+		"HOST_ACCESS_KIND_DNS_REMOVAL_DELETE":     667,
+		"HOST_ACCESS_KIND_DNS_TAKE_BACK":          668,
 	}
 )
 
@@ -19035,8 +19056,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cGUESSABLE_SECRET_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"GUESSABLE_SECRET_DATABASE_PASSWORD\x10\x01\x12\x1d\n" +
 	"\x19GUESSABLE_SECRET_PASSWORD\x10\x02\x12\x18\n" +
-	"\x14GUESSABLE_SECRET_KEY\x10\x03*\xd8\n" +
-	"\n" +
+	"\x14GUESSABLE_SECRET_KEY\x10\x03*\xf7\v\n" +
 	"\x0eHostAccessKind\x12 \n" +
 	"\x1cHOST_ACCESS_KIND_UNSPECIFIED\x10\x00\x12,\n" +
 	"'HOST_ACCESS_KIND_DOCKER_DAEMON_SETTINGS\x10\x90\x03\x12'\n" +
@@ -19076,7 +19096,11 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	" HOST_ACCESS_KIND_DNS_MOVE_DELETE\x10\x95\x05\x12#\n" +
 	"\x1eHOST_ACCESS_KIND_DNS_KEPT_COPY\x10\x96\x05\x12 \n" +
 	"\x1bHOST_ACCESS_KIND_DNSSEC_OFF\x10\x97\x05\x12'\n" +
-	"\"HOST_ACCESS_KIND_CERTIFICATE_PROOF\x10\x98\x05*\xbd\x06\n" +
+	"\"HOST_ACCESS_KIND_CERTIFICATE_PROOF\x10\x98\x05\x12'\n" +
+	"\"HOST_ACCESS_KIND_DNS_CANCEL_DELETE\x10\x99\x05\x12%\n" +
+	" HOST_ACCESS_KIND_DNS_DROP_DELETE\x10\x9a\x05\x12(\n" +
+	"#HOST_ACCESS_KIND_DNS_REMOVAL_DELETE\x10\x9b\x05\x12#\n" +
+	"\x1eHOST_ACCESS_KIND_DNS_TAKE_BACK\x10\x9c\x05*\xbd\x06\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +

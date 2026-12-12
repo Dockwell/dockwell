@@ -333,7 +333,27 @@ function useReaches(plan: Plan | undefined): { root: Notice[]; rest: Notice[] } 
       case HostAccessKind.DNS_MOVE_DELETE:
         return {
           title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
-          detail: t`The move ends there, so undo doesn't put it back.`,
+          detail: t`The move ends there. Undo can't put it back, but another move can.`,
+        };
+      case HostAccessKind.DNS_CANCEL_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`Undo starts the move again and writes it back.`,
+        };
+      case HostAccessKind.DNS_DROP_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`Adding the server back, or undo, writes it again.`,
+        };
+      case HostAccessKind.DNS_REMOVAL_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`Undo publishes the domain again.`,
+        };
+      case HostAccessKind.DNS_TAKE_BACK:
+        return {
+          title: t`Dockwell takes back ${detail} for ${path} at ${provider}`,
+          detail: t`You managed it after DNS management was released. Dockwell manages it again and may delete it later.`,
         };
       case HostAccessKind.DNS_KEPT_COPY:
         return {

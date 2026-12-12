@@ -5505,10 +5505,14 @@ type TrafficCertificateRenewal struct {
 	// it no longer serves the project or holds the zone.
 	ProviderUnproven bool `protobuf:"varint,8,opt,name=provider_unproven,json=providerUnproven,proto3" json:"provider_unproven,omitempty"`
 	// Public DNS points at delegated_provider, which is connected but doesn't
-	// serve the route's project.
+	// serve the route's project. With no delegated_provider, at more than one
+	// such connection.
 	DelegatedOutside bool `protobuf:"varint,9,opt,name=delegated_outside,json=delegatedOutside,proto3" json:"delegated_outside,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Public DNS points at nameservers more than one connection shares, so
+	// Dockwell can't tell which holds the live zone.
+	DelegatedAmbiguous bool `protobuf:"varint,10,opt,name=delegated_ambiguous,json=delegatedAmbiguous,proto3" json:"delegated_ambiguous,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *TrafficCertificateRenewal) Reset() {
@@ -5600,6 +5604,13 @@ func (x *TrafficCertificateRenewal) GetProviderUnproven() bool {
 func (x *TrafficCertificateRenewal) GetDelegatedOutside() bool {
 	if x != nil {
 		return x.DelegatedOutside
+	}
+	return false
+}
+
+func (x *TrafficCertificateRenewal) GetDelegatedAmbiguous() bool {
+	if x != nil {
+		return x.DelegatedAmbiguous
 	}
 	return false
 }
@@ -7792,7 +7803,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\bawaiting\x18\x8a\x05 \x03(\v2\x1b.dockwell.v1.TrafficAwaitedR\bawaiting\x12&\n" +
 	"\x0eenvironment_id\x18\x8b\x05 \x01(\tR\renvironmentId\x127\n" +
 	"\bdns_move\x18\x94\x05 \x01(\v2\x1b.dockwell.v1.TrafficDnsMoveR\adnsMove\x12X\n" +
-	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\x8c\x03\n" +
+	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\xbd\x03\n" +
 	"\x19TrafficCertificateRenewal\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12#\n" +
 	"\rprovider_kind\x18\x02 \x01(\tR\fproviderKind\x12-\n" +
@@ -7803,7 +7814,9 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12+\n" +
 	"\x11provider_unproven\x18\b \x01(\bR\x10providerUnproven\x12+\n" +
-	"\x11delegated_outside\x18\t \x01(\bR\x10delegatedOutside\"\xe0\x02\n" +
+	"\x11delegated_outside\x18\t \x01(\bR\x10delegatedOutside\x12/\n" +
+	"\x13delegated_ambiguous\x18\n" +
+	" \x01(\bR\x12delegatedAmbiguous\"\xe0\x02\n" +
 	"\x1aPlanDnsProviderMoveRequest\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12:\n" +
 	"\x06action\x18\x02 \x01(\x0e2\".dockwell.v1.DnsProviderMoveActionR\x06action\x12!\n" +

@@ -481,11 +481,23 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 	}
 	// What a move's cleanup deletes or lets go is Dockwell's own record, so
 	// its passkey says that, not a takeover (ADR 0138).
+	// Each case says what undo does: nothing after Finish, the move again after
+	// Cancel, the record again after a dropped server or a removal (Q2).
 	accessToRemove := func(mode string, w *store.CloudflareRecord, kind, words string) []resource.Access {
-		if mode != "" || (r.After == nil && beforePub.GetMove() != nil) {
-			return []resource.Access{{Kind: resource.AccessDNSMoveDelete, Path: w.Name, Detail: words, Address: w.Provider, Type: kind}}
+		var k resource.AccessKind
+		switch {
+		case mode == moveFinishDelete:
+			k = resource.AccessDNSMoveDelete
+		case mode == moveCancelDelete:
+			k = resource.AccessDNSCancelDelete
+		case mode == moveDropServer:
+			k = resource.AccessDNSDropDelete
+		case r.After == nil && beforePub.GetMove() != nil:
+			k = resource.AccessDNSRemovalDelete
+		default:
+			return nil
 		}
-		return nil
+		return []resource.Access{{Kind: k, Path: w.Name, Detail: words, Address: w.Provider, Type: kind}}
 	}
 	handOver := func(w *store.CloudflareRecord, kind, words string) resource.Access {
 		return resource.Access{Kind: resource.AccessDNSHandOver, Path: w.Name, Detail: words, Address: w.Provider, Type: kind}
@@ -661,7 +673,7 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 			ps.Was = recordWords(old)
 			ps.Routing = "Keeps the record under Integrations, with Put back"
 			steps = append(steps, step(r, resource.ActionNone, ps, resource.Access{
-				Kind: resource.AccessDNSKeptCopy, Path: k.Name, Detail: ps.Was, Address: k.Provider, Type: p.providerKindOf(ctx, k.Provider),
+				Kind: resource.AccessDNSKeptCopy, Path: k.Name, Detail: ps.Was, Address: k.Provider, Type: ps.ProviderKind,
 			}))
 			continue
 		}
@@ -1388,7 +1400,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 					Target: t.zone.Name, Name: name, ZoneID: t.zone.ID, Was: recordWords(x),
 					Record:  &resource.ProviderRecord{ID: x.ID, Type: x.Type, Name: x.Name, Content: x.Content, Proxied: x.Proxied, TTL: d.TTL, Comment: x.Comment, Server: ofServer[d.Content]},
 					Routing: "Takes back the record handed to you when DNS management was released, so Dockwell keeps it current again",
-				}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x), Type: t.providerKind}))
+				}, resource.Access{Kind: resource.AccessDNSTakeBack, Path: name, Detail: recordWords(x), Address: t.provider, Type: t.providerKind}))
 			}
 			if i >= 0 {
 				want = slices.Delete(want, i, i+1)
