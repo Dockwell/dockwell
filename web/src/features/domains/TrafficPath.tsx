@@ -1092,15 +1092,36 @@ export function CertificateRenewalLine({
   const admin = dnsMoveActions?.mayForceCheck === true;
   const elsewhere =
     renewal.checked && renewal.delegatedProvider !== "" && renewal.delegatedProvider !== renewal.provider;
+  // Renew through is offered only to a provider that can prove the name for the project.
+  const canRenewThrough = elsewhere && !renewal.delegatedOutside;
   const ends = renewal.expiresAt ? formatDateTime(timestampDate(renewal.expiresAt), i18n.locale) : "";
   let state: { status: Status; label: string };
   let detail: string | undefined;
-  if (!renewal.checked) {
+  let openConnections = false;
+  if (renewal.providerUnproven && !(elsewhere && renewal.follows)) {
+    // R2: the pinned connection is connected, but no longer proves the name for this project.
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · ${pinned} doesn't serve this project` };
+    detail = canRenewThrough
+      ? admin
+        ? t`${pinned} doesn't serve this project now, so renewal fails. Add the project to ${pinned} under Integrations, or renew through ${delegated}.`
+        : t`${pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to ${pinned}, or have it renew through ${delegated}.`
+      : admin
+        ? t`${pinned} doesn't serve this project now, so renewal fails. Add the project to ${pinned} under Integrations.`
+        : t`${pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to ${pinned}.`;
+    openConnections = true;
+  } else if (!renewal.checked) {
     state = { status: "unknown", label: t`HTTPS renews through ${pinned} · can't read public DNS` };
     detail = t`Dockwell can't read public DNS now, so it keeps renewing through ${pinned}.`;
   } else if (renewal.delegatedProvider === "") {
     state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points elsewhere` };
     detail = t`Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations.`;
+    openConnections = true;
+  } else if (elsewhere && renewal.delegatedOutside) {
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points at ${delegated}` };
+    detail = admin
+      ? t`Public DNS points at ${delegated}, which doesn't serve this project, so renewal through ${pinned} fails. Add the project to ${delegated} under Integrations.`
+      : t`Public DNS points at ${delegated}, which doesn't serve this project, so renewal through ${pinned} fails. An install admin can add the project to ${delegated}.`;
+    openConnections = true;
   } else if (elsewhere && renewal.follows) {
     state = { status: "healthy", label: t`HTTPS renews through ${delegated}` };
     detail = admin
@@ -1121,7 +1142,7 @@ export function CertificateRenewalLine({
       {ends ? <p className="traffic-meta">{t`The current certificate ends ${ends}`}</p> : null}
       {admin ? (
         <div className="traffic-actions">
-          {elsewhere && dnsMoveActions?.onRenewThrough ? (
+          {canRenewThrough && dnsMoveActions?.onRenewThrough ? (
             <Button
               variant="secondary"
               size="sm"
@@ -1140,7 +1161,7 @@ export function CertificateRenewalLine({
               <Trans>Check again</Trans>
             </Button>
           ) : null}
-          {renewal.checked && renewal.delegatedProvider === "" ? (
+          {openConnections ? (
             <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="ghost" size="sm">
               <Trans>Open DNS connections</Trans>
             </RouterButtonLink>

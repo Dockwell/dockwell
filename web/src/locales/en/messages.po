@@ -16151,6 +16151,9 @@ msgstr "Copy {size} while {name} runs on {source}"
 msgid "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 msgstr "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 
+msgid "Deletes Dockwell's {detail} for {path} at {provider}"
+msgstr "Deletes Dockwell's {detail} for {path} at {provider}"
+
 msgid "Deny everything else drops the tunnel's next handshake, and SSH over it with it, though it passes the test while the tunnel is up."
 msgstr "Deny everything else drops the tunnel's next handshake, and SSH over it with it, though it passes the test while the tunnel is up."
 
@@ -16187,6 +16190,9 @@ msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mou
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell doesn't keep {domain}'s DNS"
 
+msgid "Dockwell keeps it under Integrations, where Put back writes it again."
+msgstr "Dockwell keeps it under Integrations, where Put back writes it again."
+
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell keeps it whole, so undo puts it back."
 
@@ -16195,6 +16201,12 @@ msgstr "Dockwell moves it as {branch} moved."
 
 msgid "Dockwell removes the webhook from GitLab."
 msgstr "Dockwell removes the webhook from GitLab."
+
+msgid "Dockwell stops managing {detail} for {path} at {provider}"
+msgstr "Dockwell stops managing {detail} for {path} at {provider}"
+
+msgid "Dockwell stops managing {path}'s DNS records"
+msgstr "Dockwell stops managing {path}'s DNS records"
 
 msgid "Don't start its Compose project again."
 msgstr "Don't start its Compose project again."
@@ -16216,6 +16228,9 @@ msgstr "Each server's DNS record is written once it serves {domain} with its cer
 
 msgid "Estimated time while the service is stopped"
 msgstr "Estimated time while the service is stopped"
+
+msgid "Every name in the zone stops being signed. Undo doesn't turn it back on."
+msgstr "Every name in the zone stops being signed. Undo doesn't turn it back on."
 
 msgid "Every write waits one {ms} ms round trip between {primary} and {standby}"
 msgstr "Every write waits one {ms} ms round trip between {primary} and {standby}"
@@ -16383,6 +16398,9 @@ msgstr "It opens {opening}. A token can keep out more, and only a person lets an
 msgid "It reaches what the server reaches, past Docker's network and the firewall."
 msgstr "It reaches what the server reaches, past Docker's network and the firewall."
 
+msgid "It replaces {detail}. Undo goes back to {detail} only while public DNS points there."
+msgstr "It replaces {detail}. Undo goes back to {detail} only while public DNS points there."
+
 msgid "It runs in privileged mode, which gives it every device and capability on the server."
 msgstr "It runs in privileged mode, which gives it every device and capability on the server."
 
@@ -16400,6 +16418,9 @@ msgstr "It runs with <0>{path}</0>, which is the same as root."
 
 msgid "It sees and signals every process on the server."
 msgstr "It sees and signals every process on the server."
+
+msgid "It stays there for you to keep current."
+msgstr "It stays there for you to keep current."
 
 msgid "It took too long to measure. If an hour is too short, this stops there, with nothing else done."
 msgstr "It took too long to measure. If an hour is too short, this stops there, with nothing else done."
@@ -16784,6 +16805,9 @@ msgstr "The file writes more variables in plain sight than these"
 msgid "The hour {name}'s backup gets is a guess"
 msgstr "The hour {name}'s backup gets is a guess"
 
+msgid "The move ends there, so undo doesn't put it back."
+msgstr "The move ends there, so undo doesn't put it back."
+
 msgid "The old version may not read its data"
 msgstr "The old version may not read its data"
 
@@ -16831,6 +16855,9 @@ msgstr "They are {list}."
 
 msgid "They run in what {name} runs, so they reach what it reaches on its server too."
 msgstr "They run in what {name} runs, so they reach what it reaches on its server too."
+
+msgid "They stay at the providers for you to keep current. Publishing it again takes them back after a review."
+msgstr "They stay at the providers for you to keep current. Publishing it again takes them back after a review."
 
 msgid "They'd sign in with their passkeys instead, and the sessions it began end."
 msgstr "They'd sign in with their passkeys instead, and the sessions it began end."
@@ -16903,6 +16930,9 @@ msgstr "To keep it hidden, write the {where} as a list, with each word its own v
 
 msgid "To keep it open from more, add a rule that allows port {ports} first."
 msgstr "To keep it open from more, add a rule that allows port {ports} first."
+
+msgid "Turns off DNSSEC for all of {path} at {provider}"
+msgstr "Turns off DNSSEC for all of {path} at {provider}"
 
 msgid "Turns off automatic reboots after package updates"
 msgstr "Turns off automatic reboots after package updates"
@@ -17180,6 +17210,9 @@ msgstr "{database} starts anew on an empty volume and loads the dump, {size}. Pa
 msgid "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 msgstr "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 
+msgid "{detail} for {path} isn't put back at {provider}"
+msgstr "{detail} for {path} isn't put back at {provider}"
+
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 
@@ -17437,8 +17470,8 @@ msgstr "{on} take no new replica; what runs there stays."
 msgid "{on} takes no new replica; what runs there stays."
 msgstr "{on} takes no new replica; what runs there stays."
 
-msgid "{path}'s {detail}, made in Cloudflare, becomes Dockwell's"
-msgstr "{path}'s {detail}, made in Cloudflare, becomes Dockwell's"
+msgid "{path}'s {detail}, made in {provider}, becomes Dockwell's"
+msgstr "{path}'s {detail}, made in {provider}, becomes Dockwell's"
 
 msgid "{peers} stay connected. Check that you can reconnect before you keep the change."
 msgstr "{peers} stay connected. Check that you can reconnect before you keep the change."
@@ -17511,6 +17544,9 @@ msgstr "{target} on {server} goes back to what was there before"
 
 msgid "{tool} still manages {container}"
 msgstr "{tool} still manages {container}"
+
+msgid "{to} renews {path}'s HTTPS certificate from now on"
+msgstr "{to} renews {path}'s HTTPS certificate from now on"
 
 msgid "{user} gets a new password on {database}, and every session it has open ends"
 msgstr "{user} gets a new password on {database}, and every session it has open ends"
@@ -17635,6 +17671,9 @@ msgstr "DNS for {domain} points at {found}. This server goes out from {goesOut},
 msgid "DNS for {domain} points at {found}. This server's own addresses are private ({here}), so the agent can't tell whether that is this server. If it isn't, its certificate can't come until it is. If a tunnel or a proxy in front ends TLS, set tls to off on this route instead"
 msgstr "DNS for {domain} points at {found}. This server's own addresses are private ({here}), so the agent can't tell whether that is this server. If it isn't, its certificate can't come until it is. If a tunnel or a proxy in front ends TLS, set tls to off on this route instead"
 
+msgid "DNSSEC for all of {path} at {provider}, which turns off, and undo doesn't turn it back on"
+msgstr "DNSSEC for all of {path} at {provider}, which turns off, and undo doesn't turn it back on"
+
 msgid "Deleting"
 msgstr "Deleting"
 
@@ -17661,6 +17700,9 @@ msgstr "Dockwell can't read where {cantTell} really lands, so it can't say two c
 
 msgid "Dockwell restores the route's approved sign-in policy"
 msgstr "Dockwell restores the route's approved sign-in policy"
+
+msgid "Dockwell's {detail} for {path} at {provider}, which the move deletes, so undo doesn't put it back"
+msgstr "Dockwell's {detail} for {path} at {provider}, which the move deletes, so undo doesn't put it back"
 
 msgid "Frees {ports}"
 msgstr "Frees {ports}"
@@ -18073,6 +18115,9 @@ msgstr "takes off signing in"
 msgid "temporarily"
 msgstr "temporarily"
 
+msgid "the DNS records of {path}, which Dockwell stops managing and leaves at the providers for you"
+msgstr "the DNS records of {path}, which Dockwell stops managing and leaves at the providers for you"
+
 msgid "the Docker daemon settings on this server"
 msgstr "the Docker daemon settings on this server"
 
@@ -18178,8 +18223,14 @@ msgstr "{base}, written by {by} as its own user, who may be root"
 msgid "{base}, written by {by} as root"
 msgstr "{base}, written by {by} as root"
 
-msgid "{detail} at {path}, made in Cloudflare by someone else, which Dockwell takes on or replaces, and may delete later"
-msgstr "{detail} at {path}, made in Cloudflare by someone else, which Dockwell takes on or replaces, and may delete later"
+msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
+msgstr "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
+
+msgid "{detail} for {path} at {provider}, which Dockwell stops managing and leaves there for you"
+msgstr "{detail} for {path} at {provider}, which Dockwell stops managing and leaves there for you"
+
+msgid "{detail} for {path}, which Dockwell replaced at {provider} and keeps under Integrations instead of putting it back"
+msgstr "{detail} for {path}, which Dockwell replaced at {provider} and keeps under Integrations instead of putting it back"
 
 msgid "{domain} has no DNS record yet, so its certificate can't come until it has one. {point}"
 msgstr "{domain} has no DNS record yet, so its certificate can't come until it has one. {point}"
@@ -18207,6 +18258,9 @@ msgstr "{path} as a proxy it trusts to report where requests came from. Whatever
 
 msgid "{path} to someone it kept out: it {how}"
 msgstr "{path} to someone it kept out: it {how}"
+
+msgid "{path}'s HTTPS certificate, which {to} renews from now on instead of {detail}"
+msgstr "{path}'s HTTPS certificate, which {to} renews from now on instead of {detail}"
 
 msgid "{proxy} isn't running on {server}, so this route starts it, and it takes ports {ports}"
 msgstr "{proxy} isn't running on {server}, so this route starts it, and it takes ports {ports}"
@@ -23855,6 +23909,9 @@ msgstr "HTTPS renews through {pinned} · public DNS points at {delegated}"
 msgid "HTTPS renews through {pinned} · public DNS points elsewhere"
 msgstr "HTTPS renews through {pinned} · public DNS points elsewhere"
 
+msgid "HTTPS renews through {pinned} · {pinned} doesn't serve this project"
+msgstr "HTTPS renews through {pinned} · {pinned} doesn't serve this project"
+
 msgid "Hetzner entry is being removed"
 msgstr "Hetzner entry is being removed"
 
@@ -23961,6 +24018,12 @@ msgstr "Public DNS points at {delegated}, so renewal follows it."
 msgid "Public DNS points at {delegated}, so renewal follows it. Renew through {delegated} to stop using {pinned}."
 msgstr "Public DNS points at {delegated}, so renewal follows it. Renew through {delegated} to stop using {pinned}."
 
+msgid "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. Add the project to {delegated} under Integrations."
+msgstr "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. Add the project to {delegated} under Integrations."
+
+msgid "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. An install admin can add the project to {delegated}."
+msgstr "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. An install admin can add the project to {delegated}."
+
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
 
@@ -24059,6 +24122,18 @@ msgstr "{hours} h {mins} min"
 
 msgid "{mins} min"
 msgstr "{mins} min"
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
+msgstr "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations."
+msgstr "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations."
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}, or have it renew through {delegated}."
+msgstr "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}, or have it renew through {delegated}."
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}."
+msgstr "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}."
 
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"

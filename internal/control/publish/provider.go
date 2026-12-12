@@ -142,6 +142,13 @@ func (p *Publisher) planProvider(ctx context.Context, pp revision.PublishProvide
 			}
 		}
 	}
+	// R1: an edit that stops this connection proving a fleet route's certificate
+	// is refused, as removing it is (ADR 0138).
+	if pp.Before != nil {
+		if err := p.checkProviderCertificates(ctx, pp, inChange); err != nil {
+			return nil, err
+		}
+	}
 	// F3: A token or zone change on a connection must keep every zone that has
 	// managed DNS records at the same zone ID.
 	if pp.Before != nil && (pp.Before.GetApiToken() != pp.After.GetApiToken() ||
@@ -362,7 +369,7 @@ func (p *Publisher) planPutBack(ctx context.Context, provider, id string) (resou
 		ps.Routing = k.Name + " holds " + recordWords(there[i]) + " now, so the record kept isn't put back. Free the name, then put it back"
 		return ps, nil, nil
 	}
-	return ps, []resource.Access{{Kind: resource.AccessCloudflareTakeover, Path: k.Name, Detail: recordWords(old)}}, nil
+	return ps, []resource.Access{{Kind: resource.AccessCloudflareTakeover, Path: k.Name, Detail: recordWords(old), Type: t.providerKind}}, nil
 }
 
 // modeSet says Dockwell set zone's mode through provider, and keeps what it was.

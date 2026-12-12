@@ -540,6 +540,76 @@ describe("the plan sheet", () => {
     await waitFor(() => expect(applies).toHaveLength(1));
   });
 
+  // R3: each step a DNS provider move takes a passkey for says what it does at the
+  // provider, never that a record made in Cloudflare becomes Dockwell's (ADR 0138).
+  it.each([
+    {
+      kind: HostAccessKind.DNS_HAND_OVER,
+      access: { path: "app.example.com" },
+      title: "Dockwell stops managing app.example.com's DNS records",
+      detail: "They stay at the providers for you to keep current. Publishing it again takes them back after a review.",
+    },
+    {
+      kind: HostAccessKind.DNS_HAND_OVER,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Dockwell stops managing A 203.0.113.10 for app.example.com at Hetzner",
+      detail: "It stays there for you to keep current.",
+    },
+    {
+      kind: HostAccessKind.DNS_MOVE_DELETE,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Deletes Dockwell's A 203.0.113.10 for app.example.com at Hetzner",
+      detail: "The move ends there, so undo doesn't put it back.",
+    },
+    {
+      kind: HostAccessKind.DNS_KEPT_COPY,
+      access: { path: "app.example.com", detail: "A 192.0.2.9", type: "cloudflare", address: "cloudflare" },
+      title: "A 192.0.2.9 for app.example.com isn't put back at Cloudflare",
+      detail: "Dockwell keeps it under Integrations, where Put back writes it again.",
+    },
+    {
+      kind: HostAccessKind.DNSSEC_OFF,
+      access: { path: "example.com", type: "cloudflare", address: "cloudflare" },
+      title: "Turns off DNSSEC for all of example.com at Cloudflare",
+      detail: "Every name in the zone stops being signed. Undo doesn't turn it back on.",
+    },
+    {
+      kind: HostAccessKind.CERTIFICATE_PROOF,
+      access: { path: "app.example.com", detail: "cloudflare", type: "hetzner", address: "hetzner" },
+      title: "hetzner renews app.example.com's HTTPS certificate from now on",
+      detail: "It replaces cloudflare. Undo goes back to cloudflare only while public DNS points there.",
+    },
+    {
+      kind: HostAccessKind.CLOUDFLARE_TAKEOVER,
+      access: { path: "app.example.com", detail: "A 192.0.2.9", type: "hetzner" },
+      title: "app.example.com's A 192.0.2.9, made in Hetzner, becomes Dockwell's",
+      detail: "Dockwell keeps it whole, so undo puts it back.",
+    },
+  ])("words the passkey for $kind as what it does: $title", async ({ kind, access, title, detail }) => {
+    const planned = webPlanned();
+    const plan = planned.plan;
+    const server = plan?.servers[0];
+    if (!plan || !server) throw new Error("webPlanned has no server");
+    plan.hostAccess = true;
+    server.steps.push(
+      create(PlanStepSchema, {
+        resourceId: plan.resources[0]?.id ?? "",
+        hostAccess: [create(HostAccessSchema, { kind, sameAsRoot: true, ...access })],
+        provider: { action: ProviderAction.RELEASE_DNS, provider: "hetzner", name: "app.example.com" },
+      }),
+    );
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: planned }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(within(sheet).getByText(title)).toBeVisible();
+    expect(within(sheet).getByText(detail)).toBeVisible();
+    if (kind !== HostAccessKind.CLOUDFLARE_TAKEOVER) {
+      expect(within(sheet).queryByText(/becomes Dockwell's/)).toBeNull();
+      expect(within(sheet).queryByText(/made in Cloudflare/)).toBeNull();
+    }
+  });
+
   it("names the provider a moved certificate proof renews through", async () => {
     const renew = webPlanned();
     const server = renew.plan?.servers[0];

@@ -56,6 +56,37 @@ describe("steps at Cloudflare", () => {
     expect(rows[1]).toHaveTextContent("Every other name in web-1, the panel's among them, goes where it went");
   });
 
+  // R4: a fleet route that goes down to one server has its provider steps on each
+  // server's plan. Each departure note is said once.
+  it("says each step once when it is on more than one server's plan", () => {
+    const stays = (provider: string) => ({
+      resourceId: "rte_1",
+      resource: { kind: "route", name: "app" },
+      action: PlanAction.NONE,
+      provider: {
+        provider,
+        providerKind: provider,
+        action: ProviderAction.DNS_ADDRESS_STAYS,
+        target: "zone-1",
+        name: "app.example.com",
+        was: "A 198.51.100.20",
+        routing: `A 198.51.100.20 may still be published for app.example.com at ${provider}`,
+      },
+    });
+    const shrink = create(PlanSchema, {
+      servers: [
+        { serverId: "srv_1", serverName: "hz-1", steps: [stays("cloudflare"), stays("hetzner")] },
+        { serverId: "srv_2", serverName: "hz-2", steps: [stays("cloudflare"), stays("hetzner")] },
+      ],
+    });
+    renderWithApi(<CloudflareSteps plan={shrink} />, {});
+    const rows = screen.getAllByText(/A 198\.51\.100\.20 may stay published for app\.example\.com at/);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "A 198.51.100.20 may stay published for app.example.com at cloudflare",
+      "A 198.51.100.20 may stay published for app.example.com at hetzner",
+    ]);
+  });
+
   it("says nothing for a plan that writes nothing there", () => {
     const { container } = renderWithApi(<CloudflareSteps plan={create(PlanSchema, {})} />, {});
     expect(container).toBeEmptyDOMElement();

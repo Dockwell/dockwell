@@ -39,9 +39,38 @@ func TestStoredAccessKindValues(t *testing.T) {
 		AccessZoneMode:           30,
 		AccessDockerDaemon:       31,
 		AccessDockerImagePush:    32,
+		AccessDNSHandOver:        33,
+		AccessDNSMoveDelete:      34,
+		AccessDNSKeptCopy:        35,
+		AccessDNSSECOff:          36,
+		AccessCertificateProof:   37,
 	} {
 		if int(kind) != want {
 			t.Errorf("stored access kind %d was renumbered to %d", want, kind)
+		}
+	}
+}
+
+// ADR 0138: what a DNS provider move gives up takes a passkey, and its words say
+// what it does, never that a record is taken on. What a record holds is quoted.
+func TestDNSMoveAccessWords(t *testing.T) {
+	for _, tc := range []struct {
+		access Access
+		want   string
+	}{
+		{Access{Kind: AccessDNSHandOver, Path: "app.example.com"}, "the DNS records of app.example.com, which Dockwell stops managing and leaves at the providers for you"},
+		{Access{Kind: AccessDNSHandOver, Path: "app.example.com", Detail: "A 203.0.113.10", Type: "hetzner"}, `"A 203.0.113.10" for app.example.com at Hetzner, which Dockwell stops managing and leaves there for you`},
+		{Access{Kind: AccessDNSMoveDelete, Path: "app.example.com", Detail: "A 203.0.113.10", Type: "cloudflare"}, `Dockwell's "A 203.0.113.10" for app.example.com at Cloudflare, which the move deletes, so undo doesn't put it back`},
+		{Access{Kind: AccessDNSKeptCopy, Path: "app.example.com", Detail: "A 192.0.2.9", Type: "hetzner"}, `"A 192.0.2.9" for app.example.com, which Dockwell replaced at Hetzner and keeps under Integrations instead of putting it back`},
+		{Access{Kind: AccessDNSSECOff, Path: "example.com", Type: "cloudflare"}, "DNSSEC for all of example.com at Cloudflare, which turns off, and undo doesn't turn it back on"},
+		{Access{Kind: AccessCertificateProof, Path: "app.example.com", Address: "hetzner", Detail: "cloudflare"}, "app.example.com's HTTPS certificate, which hetzner renews from now on instead of cloudflare"},
+		{Access{Kind: AccessCloudflareTakeover, Path: "app.example.com", Detail: "A 192.0.2.9", Type: "hetzner"}, `"A 192.0.2.9" at app.example.com, made in Hetzner by someone else, which Dockwell replaces or takes on, and may delete later`},
+	} {
+		if got := AccessWords(tc.access); got != tc.want {
+			t.Errorf("AccessWords(%+v) = %q, want %q", tc.access, got, tc.want)
+		}
+		if !tc.access.AsGoodAsRoot() || !tc.access.DNSConsent() {
+			t.Errorf("%d must take an admin's passkey", tc.access.Kind)
 		}
 	}
 }

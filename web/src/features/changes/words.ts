@@ -31,6 +31,7 @@ import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { useCallback, useMemo } from "react";
 
+import { providerDisplayName } from "../dns/dns";
 import { isPrivateAddress } from "../servers/server";
 import { type Fold, kindWord } from "./plan";
 import { isBuildUpgrade, upgradeTo } from "./upgrade";
@@ -471,8 +472,32 @@ export function useChangeWords(): ChangeWords {
             const sendsTo = plain(access.address);
             return t`the rule ${path} in the tunnel ${detail}, which it shares with others, sending to ${sendsTo}`;
           }
-          case HostAccessKind.CLOUDFLARE_TAKEOVER:
-            return t`${detail} at ${path}, made in Cloudflare by someone else, which Dockwell takes on or replaces, and may delete later`;
+          case HostAccessKind.CLOUDFLARE_TAKEOVER: {
+            const provider = providerDisplayName(access.type);
+            return t`${detail} at ${path}, made in ${provider} by someone else, which Dockwell takes on or replaces, and may delete later`;
+          }
+          case HostAccessKind.DNS_HAND_OVER: {
+            const provider = providerDisplayName(access.type);
+            return detail
+              ? t`${detail} for ${path} at ${provider}, which Dockwell stops managing and leaves there for you`
+              : t`the DNS records of ${path}, which Dockwell stops managing and leaves at the providers for you`;
+          }
+          case HostAccessKind.DNS_MOVE_DELETE: {
+            const provider = providerDisplayName(access.type);
+            return t`Dockwell's ${detail} for ${path} at ${provider}, which the move deletes, so undo doesn't put it back`;
+          }
+          case HostAccessKind.DNS_KEPT_COPY: {
+            const provider = providerDisplayName(access.type);
+            return t`${detail} for ${path}, which Dockwell replaced at ${provider} and keeps under Integrations instead of putting it back`;
+          }
+          case HostAccessKind.DNSSEC_OFF: {
+            const provider = providerDisplayName(access.type);
+            return t`DNSSEC for all of ${path} at ${provider}, which turns off, and undo doesn't turn it back on`;
+          }
+          case HostAccessKind.CERTIFICATE_PROOF: {
+            const to = access.address;
+            return t`${path}'s HTTPS certificate, which ${to} renews from now on instead of ${detail}`;
+          }
           case HostAccessKind.ZONE_MODE:
             return access.detail === ""
               ? t`Full (strict) for ${path}, where a proxied name whose server has no valid certificate stops answering`

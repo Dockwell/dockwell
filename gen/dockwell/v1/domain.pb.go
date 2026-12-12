@@ -5500,9 +5500,15 @@ type TrafficCertificateRenewal struct {
 	// prove the name for this route.
 	Follows bool `protobuf:"varint,6,opt,name=follows,proto3" json:"follows,omitempty"`
 	// When the current certificate ends, if one is issued.
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// The pinned connection can't prove the name for the route's project now, as
+	// it no longer serves the project or holds the zone.
+	ProviderUnproven bool `protobuf:"varint,8,opt,name=provider_unproven,json=providerUnproven,proto3" json:"provider_unproven,omitempty"`
+	// Public DNS points at delegated_provider, which is connected but doesn't
+	// serve the route's project.
+	DelegatedOutside bool `protobuf:"varint,9,opt,name=delegated_outside,json=delegatedOutside,proto3" json:"delegated_outside,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TrafficCertificateRenewal) Reset() {
@@ -5582,6 +5588,20 @@ func (x *TrafficCertificateRenewal) GetExpiresAt() *timestamppb.Timestamp {
 		return x.ExpiresAt
 	}
 	return nil
+}
+
+func (x *TrafficCertificateRenewal) GetProviderUnproven() bool {
+	if x != nil {
+		return x.ProviderUnproven
+	}
+	return false
+}
+
+func (x *TrafficCertificateRenewal) GetDelegatedOutside() bool {
+	if x != nil {
+		return x.DelegatedOutside
+	}
+	return false
 }
 
 // PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
@@ -7772,7 +7792,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\bawaiting\x18\x8a\x05 \x03(\v2\x1b.dockwell.v1.TrafficAwaitedR\bawaiting\x12&\n" +
 	"\x0eenvironment_id\x18\x8b\x05 \x01(\tR\renvironmentId\x127\n" +
 	"\bdns_move\x18\x94\x05 \x01(\v2\x1b.dockwell.v1.TrafficDnsMoveR\adnsMove\x12X\n" +
-	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\xb2\x02\n" +
+	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\x8c\x03\n" +
 	"\x19TrafficCertificateRenewal\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12#\n" +
 	"\rprovider_kind\x18\x02 \x01(\tR\fproviderKind\x12-\n" +
@@ -7781,7 +7801,9 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\achecked\x18\x05 \x01(\bR\achecked\x12\x18\n" +
 	"\afollows\x18\x06 \x01(\bR\afollows\x129\n" +
 	"\n" +
-	"expires_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xe0\x02\n" +
+	"expires_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12+\n" +
+	"\x11provider_unproven\x18\b \x01(\bR\x10providerUnproven\x12+\n" +
+	"\x11delegated_outside\x18\t \x01(\bR\x10delegatedOutside\"\xe0\x02\n" +
 	"\x1aPlanDnsProviderMoveRequest\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12:\n" +
 	"\x06action\x18\x02 \x01(\x0e2\".dockwell.v1.DnsProviderMoveActionR\x06action\x12!\n" +

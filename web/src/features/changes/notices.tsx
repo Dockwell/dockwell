@@ -34,6 +34,7 @@ import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { failoverLossWords } from "../databases/failoverLag";
 import { engineOfImage } from "../databases/useDatabases";
+import { providerDisplayName } from "../dns/dns";
 import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
@@ -48,6 +49,7 @@ import {
   asGoodAsRoot,
   changing,
   cleansDocker,
+  dnsConsent,
   dockerImageAction,
   dockerImagePasskey,
   dockerLifecycle,
@@ -162,8 +164,8 @@ export function needsPasskey(plan: Plan | undefined): boolean {
   return (
     plan !== undefined &&
     (accessOf(plan).some(asGoodAsRoot) ||
-      // Taking on a record made in Cloudflare takes a fresh passkey, with no typed code (ADR 0104, section 5).
-      accessOf(plan).some((a) => a.kind === HostAccessKind.CLOUDFLARE_TAKEOVER) ||
+      // A decision about DNS records takes a fresh passkey, with no typed code (ADR 0104, section 5; ADR 0138).
+      accessOf(plan).some((a) => dnsConsent(a.kind)) ||
       installs(plan) ||
       reboots(plan) ||
       plan.resources.some((r) => r.resource?.kind === "updates.schedule" && r.action !== PlanAction.NONE) ||
@@ -314,18 +316,54 @@ function useReaches(plan: Plan | undefined): { root: Notice[]; rest: Notice[] } 
   }
   reaches.sort((a, b) => (WORST[a.access.kind] ?? 9) - (WORST[b.access.kind] ?? 9));
 
-  const notice = ({ name, server, access }: (typeof reaches)[number], key: string): Notice => {
-    // Taking on or replacing a record made in Cloudflare runs nothing: it says what's
-    // taken, and that it's kept whole so undo puts it back (ADR 0104, section 5).
-    if (access.kind === HostAccessKind.CLOUDFLARE_TAKEOVER) {
-      const { path, detail } = access;
-      return {
-        key,
-        title: t`${path}'s ${detail}, made in Cloudflare, becomes Dockwell's`,
-        detail: t`Dockwell keeps it whole, so undo puts it back.`,
-        amber: true,
-      };
+  const dnsNotice = (access: HostAccess): { title: string; detail: string } => {
+    const { path, detail } = access;
+    const provider = providerDisplayName(access.type);
+    switch (access.kind) {
+      case HostAccessKind.DNS_HAND_OVER:
+        return detail
+          ? {
+              title: t`Dockwell stops managing ${detail} for ${path} at ${provider}`,
+              detail: t`It stays there for you to keep current.`,
+            }
+          : {
+              title: t`Dockwell stops managing ${path}'s DNS records`,
+              detail: t`They stay at the providers for you to keep current. Publishing it again takes them back after a review.`,
+            };
+      case HostAccessKind.DNS_MOVE_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`The move ends there, so undo doesn't put it back.`,
+        };
+      case HostAccessKind.DNS_KEPT_COPY:
+        return {
+          title: t`${detail} for ${path} isn't put back at ${provider}`,
+          detail: t`Dockwell keeps it under Integrations, where Put back writes it again.`,
+        };
+      case HostAccessKind.DNSSEC_OFF:
+        return {
+          title: t`Turns off DNSSEC for all of ${path} at ${provider}`,
+          detail: t`Every name in the zone stops being signed. Undo doesn't turn it back on.`,
+        };
+      case HostAccessKind.CERTIFICATE_PROOF: {
+        const to = access.address;
+        return {
+          title: t`${to} renews ${path}'s HTTPS certificate from now on`,
+          detail: t`It replaces ${detail}. Undo goes back to ${detail} only while public DNS points there.`,
+        };
+      }
+      default:
+        return {
+          title: t`${path}'s ${detail}, made in ${provider}, becomes Dockwell's`,
+          detail: t`Dockwell keeps it whole, so undo puts it back.`,
+        };
     }
+  };
+
+  const notice = ({ name, server, access }: (typeof reaches)[number], key: string): Notice => {
+    // A decision about DNS records runs nothing on a server: it says what it does at
+    // the provider, then whether undo gives it back (ADR 0104, section 5; ADR 0138).
+    if (dnsConsent(access.kind)) return { key, ...dnsNotice(access), amber: true };
     // What a spec holds is quoted where it isn't what a name holds, so it can't write these words.
     const [path, leadsTo] = [plain(access.path), plain(access.leadsTo)];
     // A relabel writes on the server, however read-only the mount is (ADR 0021).

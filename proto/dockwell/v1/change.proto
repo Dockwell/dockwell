@@ -2348,6 +2348,24 @@ enum HostAccessKind {
   // server with no valid certificate behind stops answering, the panel's first,
   // comma-separated (ADR 0104).
   HOST_ACCESS_KIND_ZONE_MODE = 342;
+  // What a live DNS provider move does that takes an admin's passkey and isn't
+  // taking a record on (ADR 0138). Each names the domain or zone in path, the
+  // provider's connection in address and its kind in type. Numbered apart, 660
+  // to 669.
+  //
+  // Dockwell stops managing DNS records, which stay at the provider for you:
+  // detail is the record, or empty for all of the domain's records.
+  HOST_ACCESS_KIND_DNS_HAND_OVER = 660;
+  // Deletes Dockwell's own record, in detail, at a provider the move retires.
+  HOST_ACCESS_KIND_DNS_MOVE_DELETE = 661;
+  // A record Dockwell replaced, in detail, isn't put back at the provider: it
+  // stays under Integrations, with Put back.
+  HOST_ACCESS_KIND_DNS_KEPT_COPY = 662;
+  // Turns off DNSSEC for the whole zone in path at the provider.
+  HOST_ACCESS_KIND_DNSSEC_OFF = 663;
+  // The provider in address renews the domain's HTTPS certificate from now on,
+  // instead of the one in detail.
+  HOST_ACCESS_KIND_CERTIFICATE_PROOF = 664;
 }
 
 // ServerPlan is the part of a plan on one server.

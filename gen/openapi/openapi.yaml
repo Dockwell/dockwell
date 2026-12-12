@@ -29343,6 +29343,11 @@ components:
                         - HOST_ACCESS_KIND_TUNNEL_RULE
                         - HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER
                         - HOST_ACCESS_KIND_ZONE_MODE
+                        - HOST_ACCESS_KIND_DNS_HAND_OVER
+                        - HOST_ACCESS_KIND_DNS_MOVE_DELETE
+                        - HOST_ACCESS_KIND_DNS_KEPT_COPY
+                        - HOST_ACCESS_KIND_DNSSEC_OFF
+                        - HOST_ACCESS_KIND_CERTIFICATE_PROOF
                     type: string
                     description: What it is.
                     format: enum
@@ -45137,6 +45142,16 @@ components:
                     type: string
                     description: When the current certificate ends, if one is issued.
                     format: date-time
+                providerUnproven:
+                    type: boolean
+                    description: |-
+                        The pinned connection can't prove the name for the route's project now, as
+                         it no longer serves the project or holds the zone.
+                delegatedOutside:
+                    type: boolean
+                    description: |-
+                        Public DNS points at delegated_provider, which is connected but doesn't
+                         serve the route's project.
             description: |-
                 TrafficCertificateRenewal says which DNS provider renews a released fleet
                  domain's HTTPS certificate by DNS-01, and whether public DNS agrees (ADR 0138).

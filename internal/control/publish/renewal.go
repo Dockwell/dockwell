@@ -29,13 +29,21 @@ type CertificateRenewal struct {
 	Checked bool
 	// Follows says renewal goes through Delegated without a review.
 	Follows bool
+	// Unproven says the pinned provider can't prove the name for the route's
+	// project now: it no longer serves the project or holds the zone.
+	Unproven bool
+	// Outside says public DNS points at Delegated, which is connected but
+	// doesn't serve the route's project.
+	Outside bool
 	// ExpiresAt is when the current certificate ends, zero for none.
 	ExpiresAt time.Time
 }
 
-// delegatedMatch is the connected provider public DNS points at for domain.
+// delegatedMatch is the connected provider public DNS points at for domain;
+// outside says it doesn't serve the project.
 type delegatedMatch struct {
 	provider, kind, zoneID string
+	outside                bool
 }
 
 // delegatedProvider reads which connected provider serving project public DNS
@@ -45,8 +53,10 @@ func (p *Publisher) delegatedProvider(ctx context.Context, project, domain strin
 	if p.Delegation == nil || p.Providers == nil {
 		return delegatedMatch{}, false
 	}
-	zone, best, err := p.bestProviders(ctx, project, strings.ToLower(strings.TrimSpace(domain)), "")
-	if err != nil || len(best) == 0 || best[0].outside {
+	// Every connected provider holding the zone is a candidate, so public DNS
+	// at one outside the project is said as that, not as an unconnected one.
+	zone, best, err := p.bestProviders(ctx, "", strings.ToLower(strings.TrimSpace(domain)), "")
+	if err != nil || len(best) == 0 {
 		return delegatedMatch{}, false
 	}
 	delRes, err := p.cachedDelegation(ctx, zone, fresh)
@@ -54,7 +64,9 @@ func (p *Publisher) delegatedProvider(ctx context.Context, project, domain strin
 		return delegatedMatch{}, false
 	}
 	candidates := make([]dnsproviders.ProviderZoneCandidate, 0, len(best))
+	outside := map[string]bool{}
 	for _, m := range best {
+		outside[m.name] = !dnsprovider.Serves(m.saved.Spec, project)
 		t, err := p.targetFrom(ctx, m.saved, zone)
 		if err != nil {
 			continue
@@ -67,7 +79,7 @@ func (p *Publisher) delegatedProvider(ctx context.Context, project, domain strin
 	if !ok {
 		return delegatedMatch{}, true
 	}
-	return delegatedMatch{provider: matched.Provider, kind: matched.Kind, zoneID: matched.ZoneID}, true
+	return delegatedMatch{provider: matched.Provider, kind: matched.Kind, zoneID: matched.ZoneID, outside: outside[matched.Provider]}, true
 }
 
 // renewalCandidates are the connected providers a released fleet route may
@@ -126,7 +138,7 @@ func (p *Publisher) FollowCertificateProof(ctx context.Context, routeID, environ
 		return "", ""
 	}
 	match, checked := p.delegatedProvider(ctx, project, domain, true)
-	if !checked || !slices.Contains(candidates, match.provider) {
+	if !checked || match.outside || !slices.Contains(candidates, match.provider) {
 		return "", ""
 	}
 	return match.provider, match.zoneID
@@ -144,8 +156,9 @@ func (p *Publisher) RenewalOf(ctx context.Context, routeID, environment, domain 
 		return nil, err
 	}
 	match, checked := p.delegatedProvider(ctx, project, domain, fresh)
-	out.Checked, out.Delegated, out.DelegatedKind = checked, match.provider, match.kind
-	out.Follows = match.provider != "" && slices.Contains(candidates, match.provider)
+	out.Checked, out.Delegated, out.DelegatedKind, out.Outside = checked, match.provider, match.kind, match.outside
+	out.Follows = match.provider != "" && !match.outside && slices.Contains(candidates, match.provider)
+	out.Unproven = !slices.Contains(candidates, pinned)
 	if p.FleetCertificateExpiry != nil {
 		if expires, err := p.FleetCertificateExpiry(ctx, domain); err == nil {
 			out.ExpiresAt = expires
@@ -180,6 +193,6 @@ func (p *Publisher) certificateProofStep(ctx context.Context, r revision.Publish
 		Was: before.GetCertificateDnsProvider(), To: after.GetCertificateDnsProvider(),
 	}
 	return step(r, resource.ActionUpdate, ps, resource.Access{
-		Kind: resource.AccessCloudflareTakeover, Path: domain, Detail: "Renews the fleet HTTPS certificate through " + ps.Provider,
+		Kind: resource.AccessCertificateProof, Path: domain, Address: ps.Provider, Detail: ps.Was, Type: ps.ProviderKind,
 	}), true
 }

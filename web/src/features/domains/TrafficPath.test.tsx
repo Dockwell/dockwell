@@ -2206,5 +2206,42 @@ describe("a fleet domain's traffic path", () => {
       ).toBeVisible();
       expect(within(dns).getByRole("button", { name: "Check again" })).toBeVisible();
     });
+
+    it.each([
+      {
+        name: "the pinned connection no longer serves the project",
+        renewal: { providerUnproven: true, delegatedProvider: "hetzner", delegatedProviderKind: "hetzner" },
+        label: "HTTPS renews through Cloudflare · Cloudflare doesn't serve this project",
+        detail:
+          "Cloudflare doesn't serve this project now, so renewal fails. Add the project to Cloudflare under Integrations, or renew through Hetzner.",
+        renew: true,
+      },
+      {
+        name: "public DNS points at a connected provider outside the project",
+        renewal: { delegatedProvider: "hetzner", delegatedProviderKind: "hetzner", delegatedOutside: true },
+        label: "HTTPS renews through Cloudflare · public DNS points at Hetzner",
+        detail:
+          "Public DNS points at Hetzner, which doesn't serve this project, so renewal through Cloudflare fails. Add the project to Hetzner under Integrations.",
+        renew: false,
+      },
+    ])("says the true reason renewal fails when $name (R2)", async ({ renewal, label, detail, renew }) => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { pointAt: ["192.0.2.1"], records: [] },
+        certificateRenewal: { provider: "cloudflare", providerKind: "cloudflare", checked: true, ...renewal },
+      });
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+        domains: { getTrafficPath: () => ({ path }) },
+      });
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      expect(within(dns).getByText(label)).toBeVisible();
+      expect(within(dns).getByText(detail)).toBeVisible();
+      expect(within(dns).queryByText(/isn't connected to/)).toBeNull();
+      expect(within(dns).getByRole("link", { name: "Open DNS connections" })).toBeVisible();
+      if (renew) expect(within(dns).getByRole("button", { name: "Renew through Hetzner" })).toBeVisible();
+      else expect(within(dns).queryByRole("button", { name: /Renew through/ })).toBeNull();
+    });
   });
 });

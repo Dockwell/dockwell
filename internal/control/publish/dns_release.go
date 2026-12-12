@@ -105,7 +105,9 @@ func (p *Publisher) proofForRelease(ctx context.Context, project, domain string,
 		}
 		zoneID, verified := p.verifyCertificateTarget(checkCtx, t, pinned(provider), checks)
 		cancel()
-		if provider == fallback.provider && fallback.zoneID == "" {
+		// The fallback renews in the zone the connection holds now, which the
+		// release reviews, not one the move row remembers (check 7).
+		if provider == fallback.provider && zoneID != "" {
 			fallback.zoneID = zoneID
 		}
 		if verified {
@@ -346,14 +348,18 @@ func (p *Publisher) checkManualCertificatePin(ctx context.Context, r revision.Pu
 	if before.GetCertificateDnsProvider() == "" || !strings.EqualFold(r.Before.GetDomain(), r.After.GetDomain()) {
 		return errors.New("a manual DNS certificate pin belongs to the fleet domain whose DNS management was released")
 	}
-	if provider != "" {
-		if t, err := p.resolveProviderTarget(ctx, r.Project, r.After.GetDomain(), provider, serving); err == nil {
-			if _, verified := p.verifyCertificateTarget(ctx, t, zoneID, map[string]dnsproviders.DelegationResult{}); verified {
-				return nil
-			}
-		}
+	domain := r.After.GetDomain()
+	if provider == "" {
+		return fmt.Errorf("%s needs a DNS provider to renew its HTTPS certificate. Keep its certificate provider, or choose Renew through in Traffic path", domain)
 	}
-	return errors.New("keep the fleet certificate's DNS provider, or connect the provider public DNS points at and review it as the new certificate provider")
+	t, err := p.resolveProviderTarget(ctx, r.Project, domain, provider, serving)
+	if err != nil {
+		return fmt.Errorf("%s can't prove %s for its project. Open Traffic path and choose Renew through for the provider its public DNS points at", provider, domain)
+	}
+	if _, verified := p.verifyCertificateTarget(ctx, t, zoneID, map[string]dnsproviders.DelegationResult{}); !verified {
+		return fmt.Errorf("public DNS no longer points at %s for %s. Open Traffic path and review again", provider, domain)
+	}
+	return nil
 }
 
 func (p *Publisher) checkCertificateConnectionRemoval(ctx context.Context, provider string, inChange map[string]*resourcev1.Route) error {
@@ -380,4 +386,80 @@ func (p *Publisher) checkCertificateConnectionRemoval(ctx context.Context, provi
 		slices.Sort(dependents)
 		return fmt.Errorf("%s renews the fleet HTTPS certificate for %s. Open Traffic path and choose Renew through the provider its public DNS points at, then remove this connection", provider, dependents[0])
 	})
+}
+
+// checkProviderCertificates refuses an edit of a DNS connection, as undo can make
+// too, after which a fleet route it publishes or renews through has no provider
+// to prove its HTTPS certificate. It asks certificate.RouteProof, as the
+// certificate manager does, of the connection before and after (ADR 0138, R1).
+func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.PublishProvider, inChange map[string]*resourcev1.Route) error {
+	before, after := pp.Before, pp.After
+	if p.Routes == nil || p.Providers == nil || before == nil || after == nil ||
+		before.GetEveryProject() == after.GetEveryProject() && slices.Equal(before.GetProjects(), after.GetProjects()) &&
+			slices.Equal(before.GetZones(), after.GetZones()) {
+		return nil
+	}
+	name := pp.Ref.Name
+	saved, err := p.Providers.All(ctx)
+	if err != nil {
+		return err
+	}
+	was, will := map[string]*resourcev1.DnsProvider{}, map[string]*resourcev1.DnsProvider{}
+	for _, s := range saved {
+		was[s.Name], will[s.Name] = s.Spec, s.Spec
+	}
+	was[name], will[name] = before, after
+	return p.DB.View(ctx, func(tx *store.Tx) error {
+		routes, err := p.Routes(ctx, tx)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(routes))
+		for id := range routes {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			rt := routes[id]
+			if edited, ok := inChange[id]; ok {
+				rt = edited
+			}
+			if rt.GetFleet() == nil || rt.GetTls() != "" || certificate.RouteProver(rt) != name {
+				continue
+			}
+			project, err := projectOfRoute(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			held, err := revision.CertificateHeld(ctx, tx, id, rt)
+			if err != nil {
+				return err
+			}
+			if now, _, _ := certificate.RouteProof(was, rt, project, held); now == "" {
+				continue
+			}
+			if then, _, _ := certificate.RouteProof(will, rt, project, held); then != "" {
+				continue
+			}
+			fix := "Keep " + rt.GetDomain() + "'s project and zone on " + name
+			if certificate.RoutePublisher(rt) == "" {
+				fix += ", or choose Renew through in Traffic path first"
+			}
+			return fmt.Errorf("%s renews the fleet HTTPS certificate for %s, and after this change it can't prove that name for its project, so the certificate stops renewing. %s", name, rt.GetDomain(), fix)
+		}
+		return nil
+	})
+}
+
+// projectOfRoute is the project a route's environment is in.
+func projectOfRoute(ctx context.Context, tx *store.Tx, routeID string) (string, error) {
+	r, err := tx.GetResourceByID(ctx, routeID)
+	if err != nil {
+		return "", err
+	}
+	env, err := tx.GetResourceByID(ctx, r.Scope)
+	if err != nil {
+		return "", err
+	}
+	return env.Scope, nil
 }

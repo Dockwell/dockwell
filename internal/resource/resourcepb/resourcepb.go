@@ -441,6 +441,11 @@ var accessKinds = map[resource.AccessKind]dockwellv1.HostAccessKind{
 	resource.AccessTunnelRule:         dockwellv1.HostAccessKind_HOST_ACCESS_KIND_TUNNEL_RULE,
 	resource.AccessCloudflareTakeover: dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER,
 	resource.AccessZoneMode:           dockwellv1.HostAccessKind_HOST_ACCESS_KIND_ZONE_MODE,
+	resource.AccessDNSHandOver:        dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_HAND_OVER,
+	resource.AccessDNSMoveDelete:      dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE,
+	resource.AccessDNSKeptCopy:        dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_KEPT_COPY,
+	resource.AccessDNSSECOff:          dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF,
+	resource.AccessCertificateProof:   dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF,
 }
 
 // HostAccess converts what a resource reaches on its server.

@@ -1297,9 +1297,9 @@ func (a Access) Leading(to string) Access {
 func (a Access) AsGoodAsRoot() bool {
 	return a.SameAsRoot || a.Kind == AccessDocker || a.Kind == AccessNetwork || a.Kind == AccessBackupOf || a.Kind == AccessServerShell ||
 		a.Kind == AccessNetworkDriver && a.Driver == "host" ||
-		// What someone else made at Cloudflare, which Dockwell may then delete
-		// (ADR 0104).
-		a.Kind == AccessCloudflareTakeover
+		// What someone else made at a DNS provider, which Dockwell may then
+		// delete, and what a DNS provider move gives up (ADR 0104, ADR 0138).
+		a.DNSConsent()
 }
 
 // Who writes to a read-write server path, in its Access's Detail, where that's root
@@ -1433,7 +1433,32 @@ const (
 	AccessDockerDaemon
 	// AccessDockerImagePush sends an exact image to an external registry.
 	AccessDockerImagePush
+	// What a live DNS provider move does that takes an admin's passkey and isn't
+	// taking a record on (ADR 0138). Path is the domain or zone, Address the
+	// provider's connection and Type its kind.
+	//
+	// AccessDNSHandOver: Dockwell stops managing DNS records, which stay at the
+	// provider: Detail is the record, or empty for all of the domain's.
+	AccessDNSHandOver
+	// AccessDNSMoveDelete deletes Dockwell's own record, in Detail, at a provider
+	// the move retires.
+	AccessDNSMoveDelete
+	// AccessDNSKeptCopy is a record Dockwell replaced, in Detail, that isn't put
+	// back: it stays under Integrations, with Put back.
+	AccessDNSKeptCopy
+	// AccessDNSSECOff turns off DNSSEC for the whole zone at the provider.
+	AccessDNSSECOff
+	// AccessCertificateProof has the provider in Address renew the domain's HTTPS
+	// certificate from now on, instead of the one in Detail.
+	AccessCertificateProof
 )
+
+// DNSConsent says an access is a reviewed decision about DNS records or a
+// certificate at a provider: nothing runs on a server, but it asks an admin's
+// passkey (ADR 0104, ADR 0138).
+func (a Access) DNSConsent() bool {
+	return slices.Contains([]AccessKind{AccessCloudflareTakeover, AccessDNSHandOver, AccessDNSMoveDelete, AccessDNSKeptCopy, AccessDNSSECOff, AccessCertificateProof}, a.Kind)
+}
 
 // NewAccess lists what to reaches that from doesn't: access it didn't
 // have, or has another way, as read-write where it was read-only, or
@@ -1732,7 +1757,20 @@ func AccessWords(a Access) string {
 		}
 		return out
 	case AccessCloudflareTakeover:
-		return plain(a.Detail) + " at " + plain(a.Path) + ", made in Cloudflare by someone else, which Dockwell replaces or takes on, and may delete later"
+		return plain(a.Detail) + " at " + plain(a.Path) + ", made in " + providerWords(a.Type) + " by someone else, which Dockwell replaces or takes on, and may delete later"
+	case AccessDNSHandOver:
+		if a.Detail == "" {
+			return "the DNS records of " + plain(a.Path) + ", which Dockwell stops managing and leaves at the providers for you"
+		}
+		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell stops managing and leaves there for you"
+	case AccessDNSMoveDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which the move deletes, so undo doesn't put it back"
+	case AccessDNSKeptCopy:
+		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back"
+	case AccessDNSSECOff:
+		return "DNSSEC for all of " + plain(a.Path) + " at " + providerWords(a.Type) + ", which turns off, and undo doesn't turn it back on"
+	case AccessCertificateProof:
+		return plain(a.Path) + "'s HTTPS certificate, which " + plain(a.Address) + " renews from now on instead of " + plain(a.Detail)
 	case AccessZoneMode:
 		if a.Detail == "" {
 			return "Full (strict) for " + plain(a.Path) + ", where a proxied name whose server has no valid certificate stops answering"
@@ -1740,6 +1778,15 @@ func AccessWords(a Access) string {
 		return "Full (strict) for " + plain(a.Path) + ", where a name whose server has no valid certificate stops answering: " + plain(a.Detail)
 	}
 	return fmt.Sprintf("access(%d)", int(a.Kind))
+}
+
+// providerWords is a DNS provider's kind as the product names it, Cloudflare
+// when it's not said.
+func providerWords(kind string) string {
+	if kind == "hetzner" {
+		return "Hetzner"
+	}
+	return "Cloudflare"
 }
 
 // securityOptionWords says what a security option takes away, in words.

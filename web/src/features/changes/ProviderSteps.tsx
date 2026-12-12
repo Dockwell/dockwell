@@ -190,10 +190,22 @@ export function ProviderMeta({ step }: { step: ProviderStep }) {
   );
 }
 
-/** Every step a plan takes at a provider, in the order they run. */
+/**
+ * Every step a plan takes at a provider, in the order they run, once each. A
+ * fleet route that goes down to one server has its provider steps on each
+ * server's plan, so the same step is said once (R4).
+ */
 export function providerStepsOf(plan: Plan | undefined): { step: ProviderStep; writes: boolean }[] {
+  const seen = new Set<string>();
   return (plan?.servers ?? []).flatMap((s) =>
-    s.steps.flatMap((st) => (st.provider ? [{ step: st.provider, writes: writesAt(st) }] : [])),
+    s.steps.flatMap((st) => {
+      const p = st.provider;
+      if (!p) return [];
+      const key = [p.action, p.provider, p.target, p.name, p.was, p.to, p.routing, writesAt(st)].join("\u0000");
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ step: p, writes: writesAt(st) }];
+    }),
   );
 }
 

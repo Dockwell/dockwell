@@ -435,7 +435,7 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 			return nil, err
 		}
 		ps := resource.ProviderStep{Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderDisableDNSSEC, Target: t.zone.Name, ZoneID: t.zone.ID, Name: t.zone.Name}
-		return []resource.Step{step(r, resource.ActionUpdate, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: t.zone.Name, Detail: "Turns off DNSSEC for the entire zone"})}, nil
+		return []resource.Step{step(r, resource.ActionUpdate, ps, resource.Access{Kind: resource.AccessDNSSECOff, Path: t.zone.Name, Address: t.provider, Type: t.providerKind})}, nil
 	}
 
 	var written, kept []store.CloudflareRecord
@@ -479,11 +479,16 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 		}
 		return ""
 	}
-	accessToRemove := func(mode, name, words string) []resource.Access {
+	// What a move's cleanup deletes or lets go is Dockwell's own record, so
+	// its passkey says that, not a takeover (ADR 0138).
+	accessToRemove := func(mode string, w *store.CloudflareRecord, kind, words string) []resource.Access {
 		if mode != "" || (r.After == nil && beforePub.GetMove() != nil) {
-			return []resource.Access{{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: words}}
+			return []resource.Access{{Kind: resource.AccessDNSMoveDelete, Path: w.Name, Detail: words, Address: w.Provider, Type: kind}}
 		}
 		return nil
+	}
+	handOver := func(w *store.CloudflareRecord, kind, words string) resource.Access {
+		return resource.Access{Kind: resource.AccessDNSHandOver, Path: w.Name, Detail: words, Address: w.Provider, Type: kind}
 	}
 	var srcTarget, dstTarget *target
 	if afterPub != nil && afterPub.GetWay() != resourcev1.RouteWay_ROUTE_WAY_FRONT {
@@ -655,7 +660,9 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 			ps.Record = &resource.ProviderRecord{ID: k.ID, Type: k.Type}
 			ps.Was = recordWords(old)
 			ps.Routing = "Keeps the record under Integrations, with Put back"
-			steps = append(steps, step(r, resource.ActionNone, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: k.Name, Detail: ps.Was}))
+			steps = append(steps, step(r, resource.ActionNone, ps, resource.Access{
+				Kind: resource.AccessDNSKeptCopy, Path: k.Name, Detail: ps.Was, Address: k.Provider, Type: p.providerKindOf(ctx, k.Provider),
+			}))
 			continue
 		}
 		ps.Action, ps.Pending, ps.To = resource.ProviderRestoreRecord, k.ID, recordWords(old)
@@ -720,7 +727,7 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
 				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 				Mode: moveFinishRelease, Routing: "Dockwell lets go of the old record without contacting " + dnsprovider.DisplayName(wKind),
-			}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: w.Name, Detail: words}))
+			}, handOver(w, wKind, words)))
 			continue
 		}
 		// Cancelling a move with release_move: release new-provider receipts
@@ -730,7 +737,7 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
 				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 				Mode: moveCancelRelease, Routing: "Dockwell lets go of the new record without contacting " + dnsprovider.DisplayName(wKind),
-			}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: w.Name, Detail: words}))
+			}, handOver(w, wKind, words)))
 			continue
 		}
 		// Removing a domain whose DNS provider is unreadable: release its
@@ -739,7 +746,7 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
 				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 				Mode: moveReleaseRecord, Routing: "Dockwell can't reach " + dnsprovider.DisplayName(wKind) + " and lets go of the record without contacting it",
-			}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: w.Name, Detail: words}))
+			}, handOver(w, wKind, words)))
 			continue
 		}
 		// A name the route still serves keeps its record, let go as it is, unless this
@@ -769,7 +776,7 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 			}
 			var access []resource.Access
 			if mode == moveFinishRelease || mode == moveCancelRelease {
-				access = accessToRemove(mode, w.Name, words)
+				access = []resource.Access{handOver(w, wKind, words)}
 			}
 			steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
 				Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
@@ -790,7 +797,7 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 		steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
 			Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec,
 			Mode: delMode,
-		}, accessToRemove(delMode, w.Name, words)...))
+		}, accessToRemove(delMode, w, wKind, words)...))
 		if w.Replaced != "" && !published[recordScope{w.Provider, w.ZoneID, strings.ToLower(w.Name)}] {
 			var old dnsproviders.Record
 			if json.Unmarshal([]byte(w.Replaced), &old) == nil {
@@ -1280,14 +1287,14 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			}
 			base.Action, base.Was = resource.ProviderTakeOnRecord, recordWords(*conflict)
 			base.Record.ID = conflict.ID
-			steps = append(steps, step(r, resource.ActionCreate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict)}))
+			steps = append(steps, step(r, resource.ActionCreate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict), Type: t.providerKind}))
 		default:
 			if !consented(conflict.ID) {
 				return nil, nil, nil, fmt.Errorf("%s is taken at %s by a record Dockwell didn't make. An admin can replace it, or pick another name", name, t.displayName)
 			}
 			base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(*conflict)+", made in "+t.displayName
 			base.Record.ID = conflict.ID
-			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict)}))
+			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(*conflict), Type: t.providerKind}))
 		}
 	}
 	return steps, keep, t, nil
@@ -1381,7 +1388,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 					Target: t.zone.Name, Name: name, ZoneID: t.zone.ID, Was: recordWords(x),
 					Record:  &resource.ProviderRecord{ID: x.ID, Type: x.Type, Name: x.Name, Content: x.Content, Proxied: x.Proxied, TTL: d.TTL, Comment: x.Comment, Server: ofServer[d.Content]},
 					Routing: "Takes back the record handed to you when DNS management was released, so Dockwell keeps it current again",
-				}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x)}))
+				}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x), Type: t.providerKind}))
 			}
 			if i >= 0 {
 				want = slices.Delete(want, i, i+1)
@@ -1534,7 +1541,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			base.Mode = moveTakeOn
 			base.ImportTTL = x.TTL
 			base.Routing = "Takes on this matching record and applies the fleet TTL without replacing its address"
-			steps = append(steps, step(r, resource.ActionCreate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: base.Was}))
+			steps = append(steps, step(r, resource.ActionCreate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: base.Was, Type: t.providerKind}))
 			continue
 		}
 		if len(blocking) > 0 {
@@ -1557,7 +1564,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 					base.To += ", once " + cmp.Or(nameOf[server], server) + " serves " + name
 				}
 			}
-			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x)}))
+			steps = append(steps, step(r, resource.ActionUpdate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x), Type: t.providerKind}))
 			continue
 		}
 		// A server's record is written once it serves the domain, with its
@@ -1588,7 +1595,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 					Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderDeleteRecord, Target: t.zone.Name, Name: name,
 					Was: words, ZoneID: t.zone.ID, Mode: moveRemoveConflict, ImportTTL: x.TTL,
 					Record: &resource.ProviderRecord{ID: x.ID, Type: x.Type, Name: x.Name, Content: x.Content, Proxied: x.Proxied, TTL: x.TTL, Comment: x.Comment},
-				}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x)}))
+				}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x), Type: t.providerKind}))
 			}
 		} else {
 			if retain {
@@ -1604,7 +1611,7 @@ func retainMoveStep(r revision.PublishRoute, ps resource.ProviderStep, id, words
 	ps.Action, ps.Mode, ps.Was = resource.ProviderTakeOnRecord, moveRetain, words
 	ps.Record.ID = id
 	ps.Routing = "Keeps managing the import if it still matches the review. Leaves an edited record at the provider for you to manage"
-	return step(r, resource.ActionNone, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: ps.Name, Detail: words})
+	return step(r, resource.ActionNone, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: ps.Name, Detail: words, Type: ps.ProviderKind})
 }
 
 // planRule plans the rule a route's tunnel needs, once for its zone, or its apex.

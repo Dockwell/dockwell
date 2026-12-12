@@ -16146,6 +16146,9 @@ msgstr "在 {name} 继续于 {source} 运行时复制 {size} 数据"
 msgid "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 msgstr "{domains} 的 DNS 记录会保留。若要编辑仍通过此提供方发布的路由，请让管理员恢复访问权限。由此提供方验证的证书可能无法续期。"
 
+msgid "Deletes Dockwell's {detail} for {path} at {provider}"
+msgstr "删除 Dockwell 在 {provider} 为 {path} 创建的 {detail}"
+
 msgid "Deny everything else drops the tunnel's next handshake, and SSH over it with it, though it passes the test while the tunnel is up."
 msgstr "“拒绝其他所有流量”会丢弃隧道的下一次握手，经隧道的 SSH 也随之中断，尽管隧道连通时测试仍会通过。"
 
@@ -16182,6 +16185,9 @@ msgstr "该卷不是 Dockwell 创建的，Dockwell 也不会删除它。其他�
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell 不管理 {domain} 的 DNS"
 
+msgid "Dockwell keeps it under Integrations, where Put back writes it again."
+msgstr "Dockwell 会在集成中保留它，可在那里恢复。"
+
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell 会完整保留它，撤销即可恢复。"
 
@@ -16190,6 +16196,12 @@ msgstr "{branch} 有了新提交，Dockwell 随之移动了它。"
 
 msgid "Dockwell removes the webhook from GitLab."
 msgstr "Dockwell 会从 GitLab 移除 Webhook。"
+
+msgid "Dockwell stops managing {detail} for {path} at {provider}"
+msgstr "Dockwell 不再管理 {provider} 上 {path} 的 {detail}"
+
+msgid "Dockwell stops managing {path}'s DNS records"
+msgstr "Dockwell 不再管理 {path} 的 DNS 记录"
 
 msgid "Don't start its Compose project again."
 msgstr "不要再次启动它的 Compose 项目。"
@@ -16211,6 +16223,9 @@ msgstr "每台服务器用自己的证书提供 {domain} 后，才会写入它�
 
 msgid "Estimated time while the service is stopped"
 msgstr "预计服务停机时间"
+
+msgid "Every name in the zone stops being signed. Undo doesn't turn it back on."
+msgstr "区域中的所有名称都将不再签名。撤销不会重新开启它。"
 
 msgid "Every write waits one {ms} ms round trip between {primary} and {standby}"
 msgstr "每次写入都要等待 {primary} 与 {standby} 之间一次 {ms} 毫秒往返"
@@ -16378,6 +16393,9 @@ msgstr "它会开放{opening}。令牌可以挡住更多人，只有人工批准
 msgid "It reaches what the server reaches, past Docker's network and the firewall."
 msgstr "它能访问服务器能访问的一切，绕过 Docker 网络和防火墙。"
 
+msgid "It replaces {detail}. Undo goes back to {detail} only while public DNS points there."
+msgstr "它取代 {detail}。仅当公开 DNS 指向 {detail} 时，撤销才能改回 {detail}。"
+
 msgid "It runs in privileged mode, which gives it every device and capability on the server."
 msgstr "它以特权模式运行，可使用服务器上的所有设备和能力。"
 
@@ -16395,6 +16413,9 @@ msgstr "它以 <0>{path}</0> 运行，这等同于 root。"
 
 msgid "It sees and signals every process on the server."
 msgstr "它能看到并向服务器上的每个进程发送信号。"
+
+msgid "It stays there for you to keep current."
+msgstr "它会保留在那里，由你维护。"
 
 msgid "It took too long to measure. If an hour is too short, this stops there, with nothing else done."
 msgstr "测量耗时过长。如果一小时不够，操作会在此停止，其他内容都不会改动。"
@@ -16779,6 +16800,9 @@ msgstr "该文件以明文写出的变量比这里列出的更多"
 msgid "The hour {name}'s backup gets is a guess"
 msgstr "{name} 备份的一小时时限只是估计"
 
+msgid "The move ends there, so undo doesn't put it back."
+msgstr "迁移在该处结束，因此撤销不会将其恢复。"
+
 msgid "The old version may not read its data"
 msgstr "旧版本可能无法读取它的数据"
 
@@ -16826,6 +16850,9 @@ msgstr "它们是 {list}。"
 
 msgid "They run in what {name} runs, so they reach what it reaches on its server too."
 msgstr "它们在 {name} 运行的内容中运行，因此也能访问它在服务器上能访问的一切。"
+
+msgid "They stay at the providers for you to keep current. Publishing it again takes them back after a review."
+msgstr "它们会保留在各提供商处，由你维护。再次发布该域名时，审阅后会收回这些记录。"
 
 msgid "They'd sign in with their passkeys instead, and the sessions it began end."
 msgstr "他们将改用通行密钥登录，经它登录的会话会结束。"
@@ -16898,6 +16925,9 @@ msgstr "要隐藏它，请把{where}写成列表，每个词使用各自的变�
 
 msgid "To keep it open from more, add a rule that allows port {ports} first."
 msgstr "要对更多地址开放，请先添加一条允许端口 {ports} 的规则。"
+
+msgid "Turns off DNSSEC for all of {path} at {provider}"
+msgstr "在 {provider} 为整个 {path} 关闭 DNSSEC"
 
 msgid "Turns off automatic reboots after package updates"
 msgstr "关闭软件包更新后的自动重启"
@@ -17175,6 +17205,9 @@ msgstr "{database} 会在空卷上重新启动并加载转储（{size}）。密�
 msgid "{database} starts on its new volume and loads the dump, {size}, before it first serves. If it won't load, Dockwell removes what this made."
 msgstr "{database} 在新卷上启动，并在首次提供服务前加载转储（{size}）。如果无法加载，Dockwell 会删除这次创建的内容。"
 
+msgid "{detail} for {path} isn't put back at {provider}"
+msgstr "{path} 的 {detail} 不会在 {provider} 恢复"
+
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} 由 {on} 提供服务，每台都会把请求发往正常运行的副本，无论副本在哪台服务器上。"
 
@@ -17432,8 +17465,8 @@ msgstr "{on} 不再接收新副本；已在运行的保持不变。"
 msgid "{on} takes no new replica; what runs there stays."
 msgstr "{on} 不再接收新副本；已在运行的保持不变。"
 
-msgid "{path}'s {detail}, made in Cloudflare, becomes Dockwell's"
-msgstr "{path} 的 {detail}（在 Cloudflare 中创建）将交由 Dockwell 管理"
+msgid "{path}'s {detail}, made in {provider}, becomes Dockwell's"
+msgstr "{path} 的 {detail}（在 {provider} 中创建）将交由 Dockwell 管理"
 
 msgid "{peers} stay connected. Check that you can reconnect before you keep the change."
 msgstr "{peers} 的连接会保持。保留更改前，请确认可以重新连接。"
@@ -17506,6 +17539,9 @@ msgstr "{server} 上的 {target} 将恢复到之前的状态"
 
 msgid "{tool} still manages {container}"
 msgstr "{tool} 仍在管理 {container}"
+
+msgid "{to} renews {path}'s HTTPS certificate from now on"
+msgstr "从现在起由 {to} 续签 {path} 的 HTTPS 证书"
 
 msgid "{user} gets a new password on {database}, and every session it has open ends"
 msgstr "{user} 在 {database} 上获得新密码，其所有已打开的会话都会结束"
@@ -17630,6 +17666,9 @@ msgstr "{domain} 的 DNS 指向 {found}。此服务器从 {goesOut} 出站，这
 msgid "DNS for {domain} points at {found}. This server's own addresses are private ({here}), so the agent can't tell whether that is this server. If it isn't, its certificate can't come until it is. If a tunnel or a proxy in front ends TLS, set tls to off on this route instead"
 msgstr "{domain} 的 DNS 指向 {found}。此服务器自身的地址都是私有地址（{here}），因此 Agent 无法判断它是否指向此服务器。如果不是，在指向此服务器之前无法获取证书。如果前面有隧道或代理负责终止 TLS，请改为把此路由的 tls 设为 off"
 
+msgid "DNSSEC for all of {path} at {provider}, which turns off, and undo doesn't turn it back on"
+msgstr "{provider} 上整个 {path} 的 DNSSEC，将被关闭，撤销不会重新开启它"
+
 msgid "Deleting"
 msgstr "正在删除"
 
@@ -17656,6 +17695,9 @@ msgstr "Dockwell 无法读取 {cantTell} 的实际位置，因此无法确定两
 
 msgid "Dockwell restores the route's approved sign-in policy"
 msgstr "Dockwell 恢复此路由已获批准的登录策略"
+
+msgid "Dockwell's {detail} for {path} at {provider}, which the move deletes, so undo doesn't put it back"
+msgstr "Dockwell 在 {provider} 为 {path} 创建的 {detail}，迁移会删除它，撤销不会将其恢复"
 
 msgid "Frees {ports}"
 msgstr "释放 {ports}"
@@ -18068,6 +18110,9 @@ msgstr "取消登录"
 msgid "temporarily"
 msgstr "临时"
 
+msgid "the DNS records of {path}, which Dockwell stops managing and leaves at the providers for you"
+msgstr "{path} 的 DNS 记录，Dockwell 不再管理，它们会保留在各提供商处由你维护"
+
 msgid "the Docker daemon settings on this server"
 msgstr "此服务器上的 Docker 守护进程设置"
 
@@ -18173,8 +18218,14 @@ msgstr "{base}，由 {by} 以镜像自身的用户写入，该用户可能是 ro
 msgid "{base}, written by {by} as root"
 msgstr "{base}，由 {by} 以 root 写入"
 
-msgid "{detail} at {path}, made in Cloudflare by someone else, which Dockwell takes on or replaces, and may delete later"
-msgstr "{path} 处由他人在 Cloudflare 中创建的 {detail}，Dockwell 将接管或替换它，之后可能会删除它"
+msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
+msgstr "{path} 处由他人在 {provider} 中创建的 {detail}，Dockwell 将接管或替换它，之后可能会删除它"
+
+msgid "{detail} for {path} at {provider}, which Dockwell stops managing and leaves there for you"
+msgstr "{provider} 上 {path} 的 {detail}，Dockwell 不再管理，它会保留在那里由你维护"
+
+msgid "{detail} for {path}, which Dockwell replaced at {provider} and keeps under Integrations instead of putting it back"
+msgstr "Dockwell 在 {provider} 替换过的 {path} 的 {detail}，不会恢复，而是保留在集成中"
 
 msgid "{domain} has no DNS record yet, so its certificate can't come until it has one. {point}"
 msgstr "{domain} 还没有 DNS 记录，在添加之前无法获取证书。{point}"
@@ -18202,6 +18253,9 @@ msgstr "信任 {path} 作为代理报告请求来源。该范围内的其他客�
 
 msgid "{path} to someone it kept out: it {how}"
 msgstr "{path}，让原本被挡住的人进入：它会{how}"
+
+msgid "{path}'s HTTPS certificate, which {to} renews from now on instead of {detail}"
+msgstr "{path} 的 HTTPS 证书，从现在起由 {to} 续签，不再由 {detail} 续签"
 
 msgid "{proxy} isn't running on {server}, so this route starts it, and it takes ports {ports}"
 msgstr "{proxy} 未在 {server} 上运行，因此此路由将启动它，并由它占用端口 {ports}"
@@ -23850,6 +23904,9 @@ msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向 {delegated}"
 msgid "HTTPS renews through {pinned} · public DNS points elsewhere"
 msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向别处"
 
+msgid "HTTPS renews through {pinned} · {pinned} doesn't serve this project"
+msgstr "HTTPS 证书通过 {pinned} 续签 · {pinned} 不服务于此项目"
+
 msgid "Hetzner entry is being removed"
 msgstr "正在移除 Hetzner 入口"
 
@@ -23956,6 +24013,12 @@ msgstr "公开 DNS 指向 {delegated}，因此续签随之进行。"
 msgid "Public DNS points at {delegated}, so renewal follows it. Renew through {delegated} to stop using {pinned}."
 msgstr "公开 DNS 指向 {delegated}，因此续签随之进行。改为通过 {delegated} 续签后即可停用 {pinned}。"
 
+msgid "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. Add the project to {delegated} under Integrations."
+msgstr "公开 DNS 指向 {delegated}，但它不服务于此项目，因此通过 {pinned} 的续签会失败。请在集成中将此项目添加到 {delegated}。"
+
+msgid "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. An install admin can add the project to {delegated}."
+msgstr "公开 DNS 指向 {delegated}，但它不服务于此项目，因此通过 {pinned} 的续签会失败。安装管理员可以将此项目添加到 {delegated}。"
+
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
 
@@ -24054,6 +24117,18 @@ msgstr "{hours} 小时 {mins} 分钟"
 
 msgid "{mins} min"
 msgstr "{mins} 分钟"
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
+msgstr "{pinned} 现在不服务于此项目，因此续签会失败。请在集成中将此项目添加到 {pinned}，或改为通过 {delegated} 续签。"
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. Add the project to {pinned} under Integrations."
+msgstr "{pinned} 现在不服务于此项目，因此续签会失败。请在集成中将此项目添加到 {pinned}。"
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}, or have it renew through {delegated}."
+msgstr "{pinned} 现在不服务于此项目，因此续签会失败。安装管理员可以将此项目添加到 {pinned}，或改为通过 {delegated} 续签。"
+
+msgid "{pinned} doesn't serve this project now, so renewal fails. An install admin can add the project to {pinned}."
+msgstr "{pinned} 现在不服务于此项目，因此续签会失败。安装管理员可以将此项目添加到 {pinned}。"
 
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"

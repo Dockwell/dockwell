@@ -218,6 +218,22 @@ func (ms *dnsMoveStand) applyChange(t *testing.T, ch *dockwellv1.Change) *dockwe
 	return waitWatch(t, w).last()
 }
 
+// accessKinds are the host access kinds a plan's steps ask for, as the passkey
+// sheet reads them.
+func accessKinds(ch *dockwellv1.Change) []dockwellv1.HostAccessKind {
+	var out []dockwellv1.HostAccessKind
+	for _, s := range ch.GetPlan().GetServers() {
+		for _, step := range s.GetSteps() {
+			for _, a := range step.GetHostAccess() {
+				if !slices.Contains(out, a.GetKind()) {
+					out = append(out, a.GetKind())
+				}
+			}
+		}
+	}
+	return out
+}
+
 // releaseStep is a release plan's step, as the panel reads it.
 func releaseStep(ch *dockwellv1.Change) *dockwellv1.ProviderStep {
 	for _, s := range ch.GetPlan().GetServers() {
@@ -1453,6 +1469,9 @@ func TestLiveFleetDnsMoveDNSSECCloudEntryZeroReceiptGuardAndProxiedCheck(t *test
 	if !disablePlan.Msg.GetChange().GetPlan().GetHostAccess() {
 		t.Fatal("turning off DNSSEC must require a passkey")
 	}
+	if kinds := accessKinds(disablePlan.Msg.GetChange()); !slices.Equal(kinds, []dockwellv1.HostAccessKind{dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF}) {
+		t.Fatalf("turning off DNSSEC should say so on the passkey: %v", kinds)
+	}
 	if got := ms.applyChange(t, disablePlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("turn off DNSSEC: %s", got.GetError())
 	}
@@ -1821,9 +1840,11 @@ func TestLiveFleetDnsMoveDelegatedAtPersistenceAndTerminalRace(t *testing.T) {
 		probeDone <- perr
 	}()
 
+	// The bound only says how long a failure takes to show: a loaded machine can
+	// take seconds to reach the gate.
 	select {
 	case <-gated.entered:
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("in-flight EvaluateMove did not hit authoritative gate")
 	}
 
@@ -2442,7 +2463,12 @@ func TestLiveFleetDnsMoveCancelKeepsWithdrawnImport(t *testing.T) {
 		t.Fatalf("could not find the import receipt: %+v, %v", imported, err)
 	}
 	ms.keepImportWithdrawn.Store(true)
-	if err := ms.f.server.publisher.Withdraw(t.Context(), imported.ID); err != nil {
+	// A keeper look that read the server healthy before the switch can still put
+	// the import back. Withdrawing it under the keeper's own lock waits that look
+	// out, and every look after it reads the server down, so the import stays out.
+	if err := ms.f.server.fleetIngress.records.ChangeDNS(func() error {
+		return ms.f.server.publisher.Withdraw(t.Context(), imported.ID)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	cancel, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
@@ -3124,6 +3150,12 @@ func TestFleetCertificateStaysProvableAcrossOwnershipChanges(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", action, err)
 			}
+			// What Finish deletes at the old provider is Dockwell's own, and its
+			// passkey says so (R3).
+			if kinds := accessKinds(plan.Msg.GetChange()); action == dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH &&
+				!slices.Contains(kinds, dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE) {
+				t.Fatalf("Finish's deletes should ask for DNS_MOVE_DELETE: %v", kinds)
+			}
 			if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 				t.Fatalf("%s: %s", action, got.GetError())
 			}
@@ -3247,6 +3279,9 @@ func TestReleasedRenewalFollowsDelegationAndMovesByReview(t *testing.T) {
 	if step := releaseStep(plan.Msg.GetChange()); !step.GetCertificateUnverified() || step.GetProvider() != "cloudflare" {
 		t.Fatalf("release during an outage before any switch should keep Cloudflare: %+v", step)
 	}
+	if kinds := accessKinds(plan.Msg.GetChange()); !slices.Equal(kinds, []dockwellv1.HostAccessKind{dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_HAND_OVER}) {
+		t.Fatalf("the release's passkey should say it hands the records over: %v", kinds)
+	}
 	if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatal(got.GetError())
 	}
@@ -3299,6 +3334,9 @@ func TestReleasedRenewalFollowsDelegationAndMovesByReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := renew.Msg.GetChange()
+	if kinds := accessKinds(ch); !slices.Equal(kinds, []dockwellv1.HostAccessKind{dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF}) {
+		t.Fatalf("Renew through's passkey should say which provider renews: %v", kinds)
+	}
 	if !ch.GetPlan().GetHostAccess() || !slices.ContainsFunc(ch.GetPlan().GetServers(), func(s *dockwellv1.ServerPlan) bool {
 		return slices.ContainsFunc(s.GetSteps(), func(st *dockwellv1.PlanStep) bool {
 			ps := st.GetProvider()
@@ -3313,8 +3351,109 @@ func TestReleasedRenewalFollowsDelegationAndMovesByReview(t *testing.T) {
 	if got, _ := ms.fleetProof(t, domain); got != "hetzner" {
 		t.Fatalf("after Renew through, the certificate renews through %q", got)
 	}
-	// A provider public DNS doesn't point at can't be pinned.
-	if _, err := move("cloudflare"); err == nil {
-		t.Fatal("pinned renewal to a provider public DNS doesn't point at")
+	// A provider public DNS doesn't point at can't be pinned, and the refusal says why.
+	if _, err := move("cloudflare"); err == nil || !strings.Contains(err.Error(), "public DNS no longer points at cloudflare for "+domain) {
+		t.Fatalf("pinned renewal to a provider public DNS doesn't point at: %v", err)
+	}
+}
+
+// R1: an edit that stops a DNS connection serving a fleet route's project,
+// released or publishing, is refused while it proves the route's certificate.
+func TestNarrowingAConnectionKeepsFleetCertificatesProvable(t *testing.T) {
+	t.Run("released", func(t *testing.T) {
+		t.Parallel()
+		ms := newDNSMoveStand(t)
+		const domain = "narrow-released.example.com"
+		ms.establishMove(t, "narrow-released", domain)
+		ms.delegateToHetzner(domain)
+		ms.observeMove(t, domain, "destination")
+		plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatal(got.GetError())
+		}
+		_, err = ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Narrow Hetzner DNS", Edits: []*dockwellv1.Edit{dnsEdit("hetzner", &resourcev1.DnsProvider{
+				Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_other"},
+			})},
+		}))
+		if err == nil || !strings.Contains(err.Error(), "renews the fleet HTTPS certificate for "+domain) || !strings.Contains(err.Error(), "Renew through") {
+			t.Fatalf("narrowing the pinned connection: %v", err)
+		}
+		if got, _ := ms.fleetProof(t, domain); got != "hetzner" {
+			t.Fatalf("the certificate should still renew through Hetzner: %q", got)
+		}
+	})
+	t.Run("publishing", func(t *testing.T) {
+		t.Parallel()
+		ms := newDNSMoveStand(t)
+		const domain = "narrow-published.example.com"
+		ms.seedLiveFleetDomainOnCloudflare(t, "narrow-published", domain)
+		_, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Narrow Cloudflare", Edits: []*dockwellv1.Edit{ms.provider(func(p *resourcev1.DnsProvider) { p.Projects = []string{"prj_other"} })},
+		}))
+		if err == nil || !strings.Contains(err.Error(), "renews the fleet HTTPS certificate for "+domain) || strings.Contains(err.Error(), "Renew through") {
+			t.Fatalf("narrowing the publishing connection: %v", err)
+		}
+		// Every project still proves a name Dockwell publishes there.
+		apply(t, ms.person, propose(t, ms.person, "Use Cloudflare for every project", ms.provider(func(p *resourcev1.DnsProvider) {
+			p.EveryProject, p.Projects = true, nil
+		})))
+		if got, _ := ms.fleetProof(t, domain); got != "cloudflare" {
+			t.Fatalf("the certificate should still renew through Cloudflare: %q", got)
+		}
+	})
+}
+
+// R2: when public DNS points at a connected provider that doesn't serve the
+// route's project, Traffic path says that, renewal doesn't follow it, and Renew
+// through isn't offered for it.
+func TestRenewalSaysWhenPublicDNSPointsOutsideTheProject(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const domain, name = "renew-outside.example.com", "renew-outside"
+	ms.establishMove(t, name, domain)
+	plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatal(got.GetError())
+	}
+	// Hetzner proves nothing for the route, so it may stop serving its project.
+	apply(t, ms.person, propose(t, ms.person, "Narrow Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
+		Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_other"},
+	})))
+	ms.delegateToHetzner(domain)
+	tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain, CheckDnsMove: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewal := tp.Msg.GetPath().GetCertificateRenewal()
+	if renewal.GetProvider() != "cloudflare" || renewal.GetDelegatedProvider() != "hetzner" || !renewal.GetDelegatedOutside() ||
+		renewal.GetFollows() || renewal.GetProviderUnproven() {
+		t.Fatalf("Traffic path renewal = %+v", renewal)
+	}
+	var routeID string
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, name)
+		routeID = r.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, "cloudflare"); got != "" {
+		t.Fatalf("renewal followed public DNS to a provider outside the project: %q", got)
+	}
+	if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF, DnsProvider: "hetzner",
+	})); err == nil {
+		t.Fatal("Renew through a provider outside the project was planned")
 	}
 }

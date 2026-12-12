@@ -842,7 +842,7 @@ func (p *Publisher) verifyMoveBeforeCancel(ctx context.Context, route revision.P
 			Message: fmt.Sprintf("can't confirm both providers' nameservers for %s. Check the move in Traffic path before cancelling", domain),
 		}
 	}
-	observation, _, detailCode := p.observeDelegation(ctx, zone, fromNS, toNS, existing)
+	observation, _, detailCode := p.observeDelegation(ctx, zone, fromZone, fromNS, toNS, existing)
 	row, err := p.saveMoveObservation(ctx, existing, observation)
 	if err != nil {
 		return err
@@ -857,7 +857,9 @@ func (p *Publisher) verifyMoveBeforeCancel(ctx context.Context, route revision.P
 	return nil
 }
 
-func (p *Publisher) observeDelegation(ctx context.Context, zone string, fromNS, toNS []string, existing store.DNSProviderMove) (moveDelegation, dnsproviders.DelegationResult, dockwellv1.DnsMoveDetailCode) {
+// zone is the domain's zone as public delegation reads it, and sourceZone the
+// source provider's zone, whose own nameservers are asked for its keys.
+func (p *Publisher) observeDelegation(ctx context.Context, zone, sourceZone string, fromNS, toNS []string, existing store.DNSProviderMove) (moveDelegation, dnsproviders.DelegationResult, dockwellv1.DnsMoveDetailCode) {
 	if p.Delegation == nil {
 		return moveDelegation{delegationState: delegationStateUnavailable, observedAt: p.now()}, dnsproviders.DelegationResult{}, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
 	}
@@ -879,7 +881,7 @@ func (p *Publisher) observeDelegation(ctx context.Context, zone string, fromNS, 
 	// Once the DS wait is needed it stays needed, so the keys are read only
 	// until then, at the source's own nameservers.
 	if !existing.DSNeedsWait {
-		signed, err := p.Delegation.ZoneDNSKEY(ctx, fromNS, zone)
+		signed, err := p.Delegation.ZoneDNSKEY(ctx, fromNS, cmp.Or(sourceZone, zone))
 		observation.unsigned = err == nil && !signed
 	}
 	// Record TTLs before the nameserver switch as well as after it. Lowering a
@@ -1024,7 +1026,7 @@ func (p *Publisher) evaluateMoveState(
 	// apex TTL BEFORE any receipt-coverage early returns so planned/unreadable
 	// states can never hide a moved, split, or unreadable delegation (D1, D2, D8, D9, D10).
 	zoneName := cmp.Or(res.toZone, res.fromZone)
-	observation, delRes, delDetailCode := p.observeDelegation(ctx, cmp.Or(zoneName, domain), res.fromNS, res.expectedNS, existing)
+	observation, delRes, delDetailCode := p.observeDelegation(ctx, cmp.Or(zoneName, domain), res.fromZone, res.fromNS, res.expectedNS, existing)
 	observation.signing = cfDNSSEC
 	res.moveDelegation = observation
 	res.delegationDetail = delDetailCode
@@ -1952,9 +1954,7 @@ func (p *Publisher) planReleaseDNSMove(ctx context.Context, changeID string, r r
 	if err != nil {
 		return nil, err
 	}
-	return []resource.Step{step(r, resource.ActionNone, ps, resource.Access{
-		Kind: resource.AccessCloudflareTakeover, Path: domain, Detail: ps.Routing,
-	})}, nil
+	return []resource.Step{step(r, resource.ActionNone, ps, resource.Access{Kind: resource.AccessDNSHandOver, Path: domain})}, nil
 }
 
 func takeoverIDs(takes []*resourcev1.TakeOver) []string {
@@ -2332,7 +2332,7 @@ func (p *Publisher) dnssecChangeTarget(ctx context.Context, domain, provider str
 	}); err != nil {
 		return nil, err
 	}
-	observation, _, delegationCode := p.observeDelegation(ctx, t.zone.Name, t.zone.Nameservers, move.ExpectedNameservers, move)
+	observation, _, delegationCode := p.observeDelegation(ctx, t.zone.Name, t.zone.Name, t.zone.Nameservers, move.ExpectedNameservers, move)
 	// Turning signing off is asked of a zone the source signs.
 	observation.signing = true
 	move, err = p.saveMoveObservation(ctx, move, observation)

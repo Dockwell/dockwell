@@ -1297,6 +1297,12 @@ message TrafficCertificateRenewal {
   bool follows = 6;
   // When the current certificate ends, if one is issued.
   google.protobuf.Timestamp expires_at = 7;
+  // The pinned connection can't prove the name for the route's project now, as
+  // it no longer serves the project or holds the zone.
+  bool provider_unproven = 8;
+  // Public DNS points at delegated_provider, which is connected but doesn't
+  // serve the route's project.
+  bool delegated_outside = 9;
 }
 
 // DnsProviderMoveAction is what PlanDnsProviderMove does to a fleet domain's

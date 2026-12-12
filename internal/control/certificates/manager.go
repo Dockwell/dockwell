@@ -162,6 +162,10 @@ type want struct {
 	// Follow is, by name, the released fleet route whose renewal follows public
 	// DNS among the providers it may renew through.
 	Follow map[string]follow
+	// Prover is, by name, the DNS provider a fleet route names to prove it: the
+	// one publishing it, or the pin of a released one. It says what to fix when
+	// that provider can't prove the name.
+	Prover map[string]string
 }
 
 // follow is a released fleet route, for FollowProof.
@@ -250,6 +254,12 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 				if rt.GetFleet() != nil {
 					m.placeFleet(out, shared, providers, rt.GetDomain(), project, server, panels, proof, kept)
 					pinZone(out, rt.GetDomain(), proof, pinnedZoneID)
+					if w := out[certificate.FleetHolder(rt.GetDomain())]; w != nil {
+						if w.Prover == nil {
+							w.Prover = map[string]string{}
+						}
+						w.Prover[rt.GetDomain()] = certificate.RouteProver(rt)
+					}
 					if pinned := rt.GetPublish().GetCertificateDnsProvider(); pinned != "" && certificate.RoutePublisher(rt) == "" {
 						followFleet(out, rt.GetDomain(), follow{routeID: r.ID, environment: r.Scope, pinned: pinned})
 					}
@@ -506,7 +516,8 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 			m.followDelegation(ctx, w)
 		}
 		if name := w.unproven(); name != "" {
-			s.Message = unprovenMessage(name)
+			_, released := w.Follow[name]
+			s.Message = unprovenMessage(name, w.Prover[name], released)
 			continue
 		} else if strings.HasPrefix(s.Message, unprovenPrefix) {
 			s.Message = ""
@@ -573,9 +584,20 @@ func (w *want) unproven() string {
 
 const unprovenPrefix = "Can't renew "
 
-func unprovenMessage(name string) string {
-	return unprovenPrefix + name + ": no connected DNS provider proves it for its project now, so the current certificate stays in use until it ends. " +
-		"Publish it through the provider its public DNS points at, or move certificate proof in Traffic path"
+// unprovenMessage says why a kept fleet certificate can't renew, and the fix
+// that applies: the connection the route names, and, for a released domain,
+// Renew through (R2).
+func unprovenMessage(name, prover string, released bool) string {
+	out := unprovenPrefix + name + ": no connected DNS provider proves it for its project now, so the current certificate stays in use until it ends. "
+	switch {
+	case prover == "":
+		out += "Connect the DNS provider for its zone under Integrations, naming its project"
+	case released:
+		out += "Add its project to " + prover + " under Integrations, or choose Renew through in Traffic path"
+	default:
+		out += "Add its project to " + prover + " under Integrations"
+	}
+	return out
 }
 
 // liveServers are the servers that may connect, in the store and not revoked, with

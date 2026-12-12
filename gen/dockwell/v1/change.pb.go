@@ -1168,6 +1168,24 @@ const (
 	// server with no valid certificate behind stops answering, the panel's first,
 	// comma-separated (ADR 0104).
 	HostAccessKind_HOST_ACCESS_KIND_ZONE_MODE HostAccessKind = 342
+	// What a live DNS provider move does that takes an admin's passkey and isn't
+	// taking a record on (ADR 0138). Each names the domain or zone in path, the
+	// provider's connection in address and its kind in type. Numbered apart, 660
+	// to 669.
+	//
+	// Dockwell stops managing DNS records, which stay at the provider for you:
+	// detail is the record, or empty for all of the domain's records.
+	HostAccessKind_HOST_ACCESS_KIND_DNS_HAND_OVER HostAccessKind = 660
+	// Deletes Dockwell's own record, in detail, at a provider the move retires.
+	HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE HostAccessKind = 661
+	// A record Dockwell replaced, in detail, isn't put back at the provider: it
+	// stays under Integrations, with Put back.
+	HostAccessKind_HOST_ACCESS_KIND_DNS_KEPT_COPY HostAccessKind = 662
+	// Turns off DNSSEC for the whole zone in path at the provider.
+	HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF HostAccessKind = 663
+	// The provider in address renews the domain's HTTPS certificate from now on,
+	// instead of the one in detail.
+	HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF HostAccessKind = 664
 )
 
 // Enum value maps for HostAccessKind.
@@ -1206,6 +1224,11 @@ var (
 		340: "HOST_ACCESS_KIND_TUNNEL_RULE",
 		341: "HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER",
 		342: "HOST_ACCESS_KIND_ZONE_MODE",
+		660: "HOST_ACCESS_KIND_DNS_HAND_OVER",
+		661: "HOST_ACCESS_KIND_DNS_MOVE_DELETE",
+		662: "HOST_ACCESS_KIND_DNS_KEPT_COPY",
+		663: "HOST_ACCESS_KIND_DNSSEC_OFF",
+		664: "HOST_ACCESS_KIND_CERTIFICATE_PROOF",
 	}
 	HostAccessKind_value = map[string]int32{
 		"HOST_ACCESS_KIND_UNSPECIFIED":            0,
@@ -1241,6 +1264,11 @@ var (
 		"HOST_ACCESS_KIND_TUNNEL_RULE":            340,
 		"HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER":    341,
 		"HOST_ACCESS_KIND_ZONE_MODE":              342,
+		"HOST_ACCESS_KIND_DNS_HAND_OVER":          660,
+		"HOST_ACCESS_KIND_DNS_MOVE_DELETE":        661,
+		"HOST_ACCESS_KIND_DNS_KEPT_COPY":          662,
+		"HOST_ACCESS_KIND_DNSSEC_OFF":             663,
+		"HOST_ACCESS_KIND_CERTIFICATE_PROOF":      664,
 	}
 )
 
@@ -19007,7 +19035,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cGUESSABLE_SECRET_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"GUESSABLE_SECRET_DATABASE_PASSWORD\x10\x01\x12\x1d\n" +
 	"\x19GUESSABLE_SECRET_PASSWORD\x10\x02\x12\x18\n" +
-	"\x14GUESSABLE_SECRET_KEY\x10\x03*\x9c\t\n" +
+	"\x14GUESSABLE_SECRET_KEY\x10\x03*\xd8\n" +
+	"\n" +
 	"\x0eHostAccessKind\x12 \n" +
 	"\x1cHOST_ACCESS_KIND_UNSPECIFIED\x10\x00\x12,\n" +
 	"'HOST_ACCESS_KIND_DOCKER_DAEMON_SETTINGS\x10\x90\x03\x12'\n" +
@@ -19042,7 +19071,12 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1eHOST_ACCESS_KIND_ROOT_TOGETHER\x10\xae\x01\x12!\n" +
 	"\x1cHOST_ACCESS_KIND_TUNNEL_RULE\x10\xd4\x02\x12)\n" +
 	"$HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER\x10\xd5\x02\x12\x1f\n" +
-	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02*\xbd\x06\n" +
+	"\x1aHOST_ACCESS_KIND_ZONE_MODE\x10\xd6\x02\x12#\n" +
+	"\x1eHOST_ACCESS_KIND_DNS_HAND_OVER\x10\x94\x05\x12%\n" +
+	" HOST_ACCESS_KIND_DNS_MOVE_DELETE\x10\x95\x05\x12#\n" +
+	"\x1eHOST_ACCESS_KIND_DNS_KEPT_COPY\x10\x96\x05\x12 \n" +
+	"\x1bHOST_ACCESS_KIND_DNSSEC_OFF\x10\x97\x05\x12'\n" +
+	"\"HOST_ACCESS_KIND_CERTIFICATE_PROOF\x10\x98\x05*\xbd\x06\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +

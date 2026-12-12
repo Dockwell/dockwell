@@ -383,3 +383,21 @@ func TestReleasedRenewalFollowsPublicDNS(t *testing.T) {
 		t.Fatalf("renewal didn't follow public DNS: %+v %+v", w.Provider, w.ZoneID)
 	}
 }
+
+// R2: the fix a kept certificate's message names is the one that applies.
+func TestUnprovenMessageNamesTheFixThatApplies(t *testing.T) {
+	for _, tc := range []struct {
+		prover   string
+		released bool
+		want     string
+	}{
+		{"cloudflare", false, "Add its project to cloudflare under Integrations"},
+		{"hetzner", true, "Add its project to hetzner under Integrations, or choose Renew through in Traffic path"},
+		{"", false, "Connect the DNS provider for its zone under Integrations, naming its project"},
+	} {
+		got := unprovenMessage("app.example.com", tc.prover, tc.released)
+		if !strings.HasPrefix(got, unprovenPrefix+"app.example.com: ") || !strings.HasSuffix(got, tc.want) || strings.Contains(got, "move certificate proof") {
+			t.Errorf("unprovenMessage(%q, %v) = %q", tc.prover, tc.released, got)
+		}
+	}
+}

@@ -1515,6 +1515,11 @@ var accessKinds = map[dockwellv1.HostAccessKind]resource.AccessKind{
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_TUNNEL_RULE:         resource.AccessTunnelRule,
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER: resource.AccessCloudflareTakeover,
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_ZONE_MODE:           resource.AccessZoneMode,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_HAND_OVER:       resource.AccessDNSHandOver,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE:     resource.AccessDNSMoveDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_KEPT_COPY:       resource.AccessDNSKeptCopy,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF:          resource.AccessDNSSECOff,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF:   resource.AccessCertificateProof,
 }
 
 // upTo writes a bound to the second, rounding up, as "1 min 50 s", so it
