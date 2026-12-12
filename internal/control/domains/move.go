@@ -398,6 +398,7 @@ func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCerti
 	out := &dockwellv1.TrafficCertificateRenewal{
 		Provider: r.Provider, ProviderKind: r.ProviderKind, DelegatedProvider: r.Delegated, DelegatedProviderKind: r.DelegatedKind,
 		Checked: r.Checked, Follows: r.Follows, ProviderUnproven: r.Unproven, DelegatedOutside: r.Outside, DelegatedAmbiguous: r.Ambiguous,
+		MatchingProviders: r.Matches,
 	}
 	if !r.ExpiresAt.IsZero() {
 		out.ExpiresAt = timestamppb.New(r.ExpiresAt)

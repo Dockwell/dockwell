@@ -5492,7 +5492,8 @@ type TrafficCertificateRenewal struct {
 	ProviderKind string `protobuf:"bytes,2,opt,name=provider_kind,json=providerKind,proto3" json:"provider_kind,omitempty"`
 	// The connection public DNS points at, when Dockwell could read delegation and
 	// it is one of the connected providers holding the zone. Empty otherwise.
-	DelegatedProvider     string `protobuf:"bytes,3,opt,name=delegated_provider,json=delegatedProvider,proto3" json:"delegated_provider,omitempty"`
+	DelegatedProvider string `protobuf:"bytes,3,opt,name=delegated_provider,json=delegatedProvider,proto3" json:"delegated_provider,omitempty"`
+	// delegated_provider's kind, or the kind matching_providers share.
 	DelegatedProviderKind string `protobuf:"bytes,4,opt,name=delegated_provider_kind,json=delegatedProviderKind,proto3" json:"delegated_provider_kind,omitempty"`
 	// Whether Dockwell could read public delegation for the zone just now.
 	Checked bool `protobuf:"varint,5,opt,name=checked,proto3" json:"checked,omitempty"`
@@ -5508,11 +5509,15 @@ type TrafficCertificateRenewal struct {
 	// serve the route's project. With no delegated_provider, at more than one
 	// such connection.
 	DelegatedOutside bool `protobuf:"varint,9,opt,name=delegated_outside,json=delegatedOutside,proto3" json:"delegated_outside,omitempty"`
-	// Public DNS points at nameservers more than one connection shares, so
-	// Dockwell can't tell which holds the live zone.
+	// Public DNS points at nameservers more than one connection shares, holding
+	// different zones, so Dockwell can't tell which holds the live one.
 	DelegatedAmbiguous bool `protobuf:"varint,10,opt,name=delegated_ambiguous,json=delegatedAmbiguous,proto3" json:"delegated_ambiguous,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// With delegated_ambiguous, those connections by name. Unless
+	// delegated_outside, each serves the route's project, and renewal can go
+	// through it by a review (MOVE_CERTIFICATE_PROOF).
+	MatchingProviders []string `protobuf:"bytes,11,rep,name=matching_providers,json=matchingProviders,proto3" json:"matching_providers,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *TrafficCertificateRenewal) Reset() {
@@ -5613,6 +5618,13 @@ func (x *TrafficCertificateRenewal) GetDelegatedAmbiguous() bool {
 		return x.DelegatedAmbiguous
 	}
 	return false
+}
+
+func (x *TrafficCertificateRenewal) GetMatchingProviders() []string {
+	if x != nil {
+		return x.MatchingProviders
+	}
+	return nil
 }
 
 // PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
@@ -7803,7 +7815,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\bawaiting\x18\x8a\x05 \x03(\v2\x1b.dockwell.v1.TrafficAwaitedR\bawaiting\x12&\n" +
 	"\x0eenvironment_id\x18\x8b\x05 \x01(\tR\renvironmentId\x127\n" +
 	"\bdns_move\x18\x94\x05 \x01(\v2\x1b.dockwell.v1.TrafficDnsMoveR\adnsMove\x12X\n" +
-	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\xbd\x03\n" +
+	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\xec\x03\n" +
 	"\x19TrafficCertificateRenewal\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12#\n" +
 	"\rprovider_kind\x18\x02 \x01(\tR\fproviderKind\x12-\n" +
@@ -7816,7 +7828,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x11provider_unproven\x18\b \x01(\bR\x10providerUnproven\x12+\n" +
 	"\x11delegated_outside\x18\t \x01(\bR\x10delegatedOutside\x12/\n" +
 	"\x13delegated_ambiguous\x18\n" +
-	" \x01(\bR\x12delegatedAmbiguous\"\xe0\x02\n" +
+	" \x01(\bR\x12delegatedAmbiguous\x12-\n" +
+	"\x12matching_providers\x18\v \x03(\tR\x11matchingProviders\"\xe0\x02\n" +
 	"\x1aPlanDnsProviderMoveRequest\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12:\n" +
 	"\x06action\x18\x02 \x01(\x0e2\".dockwell.v1.DnsProviderMoveActionR\x06action\x12!\n" +

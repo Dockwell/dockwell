@@ -45133,6 +45133,8 @@ components:
                          it is one of the connected providers holding the zone. Empty otherwise.
                 delegatedProviderKind:
                     type: string
+                    description: delegated_provider's kind, or the kind matching_providers
+                        share.
                 checked:
                     type: boolean
                     description: Whether Dockwell could read public delegation for
@@ -45160,8 +45162,16 @@ components:
                 delegatedAmbiguous:
                     type: boolean
                     description: |-
-                        Public DNS points at nameservers more than one connection shares, so
-                         Dockwell can't tell which holds the live zone.
+                        Public DNS points at nameservers more than one connection shares, holding
+                         different zones, so Dockwell can't tell which holds the live one.
+                matchingProviders:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        With delegated_ambiguous, those connections by name. Unless
+                         delegated_outside, each serves the route's project, and renewal can go
+                         through it by a review (MOVE_CERTIFICATE_PROOF).
             description: |-
                 TrafficCertificateRenewal says which DNS provider renews a released fleet
                  domain's HTTPS certificate by DNS-01, and whether public DNS agrees (ADR 0138).

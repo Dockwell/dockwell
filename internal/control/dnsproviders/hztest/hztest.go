@@ -120,6 +120,14 @@ func New(token string, zones ...string) *API {
 	return a
 }
 
+// NumberZonesFrom has the zones added from now on take IDs after n, so two
+// stand-ins can play two accounts, each holding its own copy of one zone.
+func (a *API) NumberZonesFrom(n int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nextID = n
+}
+
 // AddZone registers a zone with mode ("primary" or "secondary") and default TTL.
 func (a *API) AddZone(name, mode string, ttl int) int64 {
 	a.mu.Lock()

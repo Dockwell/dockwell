@@ -1789,7 +1789,7 @@ func AccessWords(a Access) string {
 	case AccessDNSTakeBack:
 		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 	case AccessDNSKeptCopy:
-		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back. Put back there writes it again"
+		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back. Put it back there writes it again"
 	case AccessDNSSECOff:
 		return "DNSSEC for all of " + plain(a.Path) + " at " + providerWords(a.Type) + ", which turns off, and undo doesn't turn it back on"
 	case AccessCertificateProof:

@@ -1086,17 +1086,31 @@ export function CertificateRenewalLine({
   dnsMoveActions?: DnsMoveActions | undefined;
 }) {
   const { t, i18n } = useLingui();
+  // P1: the connections public DNS may use, when they hold different zones behind
+  // shared nameservers. Each serves the project unless delegatedOutside.
+  const matches = renewal.delegatedAmbiguous ? renewal.matchingProviders : [];
   // Connection names tell two of one kind apart, only when public DNS names one.
   const sameKind =
-    renewal.delegatedProvider !== "" &&
+    (renewal.delegatedProvider !== "" || matches.length > 0) &&
     providerDisplayName(renewal.providerKind) === providerDisplayName(renewal.delegatedProviderKind);
   const pinned = dnsProviderLabel(renewal.providerKind, renewal.provider, sameKind);
   const delegated = dnsProviderLabel(renewal.delegatedProviderKind, renewal.delegatedProvider, sameKind);
+  // The matches share one kind, so each goes by its name.
+  const matchLabel = (name: string) =>
+    renewal.delegatedProviderKind ? dnsProviderLabel(renewal.delegatedProviderKind, name, true) : name;
+  const allMatches = new Intl.ListFormat(i18n.locale, { type: "conjunction" }).format(matches.map(matchLabel));
+  const anyMatch = new Intl.ListFormat(i18n.locale, { type: "disjunction" }).format(matches.map(matchLabel));
   const admin = dnsMoveActions?.mayForceCheck === true;
   const elsewhere =
     renewal.checked && renewal.delegatedProvider !== "" && renewal.delegatedProvider !== renewal.provider;
   // Renew through is offered only to a provider that can prove the name for the project.
-  const canRenewThrough = elsewhere && !renewal.delegatedOutside;
+  const renewThrough: { name: string; label: string }[] = renewal.delegatedOutside
+    ? []
+    : matches.length > 0
+      ? matches.map((name) => ({ name, label: matchLabel(name) }))
+      : elsewhere
+        ? [{ name: renewal.delegatedProvider, label: delegated }]
+        : [];
   const ends = renewal.expiresAt ? formatDateTime(timestampDate(renewal.expiresAt), i18n.locale) : "";
   let state: { status: Status; label: string };
   let detail: string | undefined;
@@ -1105,34 +1119,43 @@ export function CertificateRenewalLine({
     // R2, N4: the pinned connection is connected, but can't prove the name for this
     // project, as it no longer serves the project or holds the zone.
     state = { status: "down", label: t`HTTPS renews through ${pinned} · ${pinned} can't prove it for this project` };
-    detail = canRenewThrough
-      ? admin
+    if (matches.length > 0 && !renewal.delegatedOutside) {
+      detail = admin
+        ? t`${pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of ${allMatches} holds the live zone.`
+        : t`${pinned} can't prove this domain for its project now, so renewal fails. An install admin can have it renew through whichever of ${allMatches} holds the live zone.`;
+    } else if (renewThrough.length > 0) {
+      detail = admin
         ? t`${pinned} can't prove this domain for its project now, so renewal fails. Add the project to ${pinned} under Integrations, or renew through ${delegated}.`
-        : t`${pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to ${pinned}, or have it renew through ${delegated}.`
-      : renewal.delegatedOutside
-        ? admin
-          ? t`${pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations.`
-          : t`${pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. An install admin can add the project to the connection public DNS uses.`
-        : admin
-          ? t`${pinned} can't prove this domain for its project now, so renewal fails. Add the project to ${pinned} under Integrations.`
-          : t`${pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to ${pinned}.`;
+        : t`${pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to ${pinned}, or have it renew through ${delegated}.`;
+    } else if (matches.length > 0) {
+      detail = admin
+        ? t`${pinned} can't prove this domain for its project now, and public DNS points at ${anyMatch}, outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations.`
+        : t`${pinned} can't prove this domain for its project now, and public DNS points at ${anyMatch}, outside the project, so renewal fails. An install admin can add the project to the one that holds the live zone.`;
+    } else if (renewal.delegatedOutside) {
+      detail = admin
+        ? t`${pinned} can't prove this domain for its project now, and public DNS points at ${delegated}, outside the project, so renewal fails. Add the project to ${delegated} under Integrations.`
+        : t`${pinned} can't prove this domain for its project now, and public DNS points at ${delegated}, outside the project, so renewal fails. An install admin can add the project to ${delegated}.`;
+    } else {
+      detail = admin
+        ? t`${pinned} can't prove this domain for its project now, so renewal fails. Add the project to ${pinned} under Integrations.`
+        : t`${pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to ${pinned}.`;
+    }
     openConnections = true;
   } else if (!renewal.checked) {
     state = { status: "unknown", label: t`HTTPS renews through ${pinned} · can't read public DNS` };
     detail = t`Dockwell can't read public DNS now, so it keeps renewing through ${pinned}.`;
-  } else if (renewal.delegatedAmbiguous && !renewal.delegatedOutside) {
-    // Q1: several connections for this project share the nameservers public DNS uses.
-    state = {
-      status: "unknown",
-      label: t`HTTPS renews through ${pinned} · can't tell which connection public DNS uses`,
-    };
-    detail = t`Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project.`;
-    openConnections = true;
+  } else if (matches.length > 0 && !renewal.delegatedOutside) {
+    // P1: connections for this project holding different zones share the
+    // nameservers public DNS uses, and the pin isn't one of them.
+    state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points at ${anyMatch}` };
+    detail = admin
+      ? t`${allMatches} share the nameservers public DNS uses, so renewal through ${pinned} fails. Renew through the one that holds the live zone.`
+      : t`${allMatches} share the nameservers public DNS uses, so renewal through ${pinned} fails. An install admin can have it renew through the one that holds the live zone.`;
   } else if (renewal.delegatedAmbiguous) {
     state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points outside this project` };
     detail = admin
-      ? t`Public DNS points at nameservers that connections outside this project share, so renewal through ${pinned} fails. Add the project to the connection that holds the live zone under Integrations.`
-      : t`Public DNS points at nameservers that connections outside this project share, so renewal through ${pinned} fails. An install admin can add the project to the connection that holds the live zone.`;
+      ? t`${allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through ${pinned} fails. Add the project to the one that holds the live zone under Integrations.`
+      : t`${allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through ${pinned} fails. An install admin can add the project to the one that holds the live zone.`;
     openConnections = true;
   } else if (renewal.delegatedProvider === "") {
     state = { status: "down", label: t`HTTPS renews through ${pinned} · public DNS points elsewhere` };
@@ -1164,15 +1187,13 @@ export function CertificateRenewalLine({
       {ends ? <p className="traffic-meta">{t`The current certificate ends ${ends}`}</p> : null}
       {admin ? (
         <div className="traffic-actions">
-          {canRenewThrough && dnsMoveActions?.onRenewThrough ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => dnsMoveActions.onRenewThrough?.(renewal.delegatedProvider)}
-            >
-              <Trans>Renew through {delegated}</Trans>
-            </Button>
-          ) : null}
+          {dnsMoveActions?.onRenewThrough
+            ? renewThrough.map(({ name, label: through }) => (
+                <Button key={name} variant="secondary" size="sm" onClick={() => dnsMoveActions.onRenewThrough?.(name)}>
+                  <Trans>Renew through {through}</Trans>
+                </Button>
+              ))
+            : null}
           {!renewal.checked && dnsMoveActions?.onCheckMove ? (
             <Button
               variant="ghost"

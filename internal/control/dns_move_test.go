@@ -51,7 +51,10 @@ type dnsMoveStand struct {
 	admin               context.Context
 	viewer              context.Context
 	addrs               map[string]netip.Addr
+	hzAccounts          map[string]*httptest.Server
+	first               string
 	keepImportWithdrawn *atomic.Bool
+	setupMu             sync.Mutex // addrs, hzAccounts and first, read by the running control plane
 	clockMu             sync.Mutex
 	now                 time.Time
 }
@@ -120,13 +123,41 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 	hzSrv := httptest.NewServer(hz)
 	t.Cleanup(hzSrv.Close)
 
-	s := newPublishStandOn(t, backend)
-	del := dnsproviders.NewFakeDelegationReader()
-	pub := s.f.server.publisher
-	pub.Delegation = del
-	pub.Providers.Hetzner = func(token string) dnsproviders.API {
-		return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+	ms := &dnsMoveStand{
+		hz:                  hz,
+		hzSrv:               hzSrv,
+		del:                 dnsproviders.NewFakeDelegationReader(),
+		addrs:               map[string]netip.Addr{},
+		keepImportWithdrawn: new(atomic.Bool),
+		now:                 time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
 	}
+	// The clock and the fakes go in before the control plane runs, as its watchers
+	// read them from the start (check 9's P2).
+	beforeRun(t, func(srv *Server) {
+		pub := srv.publisher
+		pub.Now = ms.curTime
+		pub.Delegation = ms.del
+		pub.Providers.Hetzner = func(token string) dnsproviders.API {
+			if api, ok := ms.hetznerAccount(token); ok {
+				return api
+			}
+			return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+		}
+		readServer := pub.Server
+		pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
+			f, err := readServer(ctx, server)
+			if addr, ok := ms.publicAddr(server); ok {
+				f.Public = []netip.Addr{addr}
+			}
+			return f, err
+		}
+		// Simulate healthy Caddy ingress on our fake servers without dialing public IPs.
+		srv.fleetIngress.records.Healthy = func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
+			return !ms.isFirst(server) || !ms.keepImportWithdrawn.Load(), true
+		}
+	})
+	s := newPublishStandOn(t, backend)
+	ms.publishStand = s
 
 	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
 	s.f.addServerNamed(t, "move-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
@@ -146,30 +177,21 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 	if second == "" {
 		t.Fatal("move-2 never joined")
 	}
-
-	addrs := map[string]netip.Addr{
-		s.server: netip.MustParseAddr("203.0.113.10"),
-		second:   netip.MustParseAddr("198.51.100.20"),
-	}
-	readServer := pub.Server
-	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
-		f, err := readServer(ctx, server)
-		f.Public = []netip.Addr{addrs[server]}
-		return f, err
-	}
-	// Simulate healthy Caddy ingress on our fake servers without dialing public IPs.
-	keepImportWithdrawn := new(atomic.Bool)
-	s.f.server.fleetIngress.records.Healthy = func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
-		return server != s.server || !keepImportWithdrawn.Load(), true
-	}
+	ms.second = second
+	ms.setupMu.Lock()
+	ms.first = s.server
+	ms.addrs[s.server] = netip.MustParseAddr("203.0.113.10")
+	ms.addrs[second] = netip.MustParseAddr("198.51.100.20")
+	ms.setupMu.Unlock()
 
 	// Make fleet servers report their public addresses in TrafficPath too.
-	for srvID, ip := range addrs {
+	for srvID, ip := range ms.addrs {
 		if _, err := s.f.config.Fleet.SetPublicAddress(t.Context(), srvID, ip.String(), false, fleet.Setting{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
+	pub := s.f.server.publisher
 	ch := changes.New(s.f.engine, nil, s.f.store, nil)
 	dom := domains.New(s.f.engine.Kinds(), s.f.store, nil, s.f.config.Fleet, nil)
 	dom.DNS = pub.Providers
@@ -177,12 +199,13 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 	dom.Changes = ch
 	dom.Fleet = s.f.server.fleetIngress.view
 	dom.Lookup = func(context.Context, string) ([]netip.Addr, error) { return nil, nil }
+	ms.dom = dom
 
-	adminCtx := changes.AsDockwell(place.WithCaller(t.Context(), place.Caller{
+	ms.admin = changes.AsDockwell(place.WithCaller(t.Context(), place.Caller{
 		UserID: "usr_admin",
 		Grants: []store.Grant{{ProjectID: store.Install, Role: store.RoleAdmin}},
 	}))
-	viewerCtx := changes.AsDockwell(place.WithCaller(t.Context(), place.Caller{
+	ms.viewer = changes.AsDockwell(place.WithCaller(t.Context(), place.Caller{
 		UserID: "usr_viewer",
 		Grants: []store.Grant{{ProjectID: s.project, Role: store.RoleViewer}},
 	}))
@@ -191,22 +214,53 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 	apply(t, s.person, propose(t, s.person, "Connect Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
 		Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, EveryProject: true,
 	})))
-
-	ms := &dnsMoveStand{
-		publishStand:        s,
-		second:              second,
-		hz:                  hz,
-		hzSrv:               hzSrv,
-		del:                 del,
-		dom:                 dom,
-		admin:               adminCtx,
-		viewer:              viewerCtx,
-		addrs:               addrs,
-		keepImportWithdrawn: keepImportWithdrawn,
-		now:                 time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
-	}
-	pub.Now = ms.curTime
 	return ms
+}
+
+// publicAddr is the public address the stand gives server, once it joined.
+func (ms *dnsMoveStand) publicAddr(server string) (netip.Addr, bool) {
+	ms.setupMu.Lock()
+	defer ms.setupMu.Unlock()
+	addr, ok := ms.addrs[server]
+	return addr, ok
+}
+
+// isFirst says server is the stand's first one, whose fleet ingress
+// keepImportWithdrawn holds unhealthy.
+func (ms *dnsMoveStand) isFirst(server string) bool {
+	ms.setupMu.Lock()
+	defer ms.setupMu.Unlock()
+	return server != "" && server == ms.first
+}
+
+// hetznerAccount is a second Hetzner account's stand-in for token, which a
+// test adds with addHetznerAccount.
+func (ms *dnsMoveStand) hetznerAccount(token string) (dnsproviders.API, bool) {
+	ms.setupMu.Lock()
+	defer ms.setupMu.Unlock()
+	srv, ok := ms.hzAccounts[token]
+	if !ok {
+		return nil, false
+	}
+	return &dnsproviders.Hetzner{Token: token, Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}, true
+}
+
+// addHetznerAccount serves another Hetzner account for token, holding its own
+// copy of zone under an ID after first, so it differs from the stand's.
+func (ms *dnsMoveStand) addHetznerAccount(t *testing.T, token, zone string, first int64) *hztest.API {
+	t.Helper()
+	api := hztest.New(token)
+	api.NumberZonesFrom(first)
+	api.AddZone(zone, "primary", 3600)
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	ms.setupMu.Lock()
+	defer ms.setupMu.Unlock()
+	if ms.hzAccounts == nil {
+		ms.hzAccounts = map[string]*httptest.Server{}
+	}
+	ms.hzAccounts[token] = srv
+	return api
 }
 
 func (ms *dnsMoveStand) applyChange(t *testing.T, ch *dockwellv1.Change) *dockwellv1.Change {
@@ -3090,6 +3144,13 @@ func (ms *dnsMoveStand) fleetProof(t *testing.T, domain string) (provider string
 // publishFleetRoute plans and applies a fleet route publishing through provider.
 func (ms *dnsMoveStand) publishFleetRoute(t *testing.T, name, domain, provider string, port uint32) {
 	t.Helper()
+	ms.applyFleetRoute(t, ms.proposeFleetRoute(t, name, domain, provider, port), domain, provider)
+}
+
+// proposeFleetRoute plans publishing the fleet route name for domain through
+// provider, from both servers.
+func (ms *dnsMoveStand) proposeFleetRoute(t *testing.T, name, domain, provider string, port uint32) *dockwellv1.Change {
+	t.Helper()
 	edit := &dockwellv1.Edit{
 		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
 		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
@@ -3098,8 +3159,12 @@ func (ms *dnsMoveStand) publishFleetRoute(t *testing.T, name, domain, provider s
 		}}},
 		Servers: []string{ms.server, ms.second},
 	}
-	got := ms.applyChange(t, propose(t, ms.person, "Publish "+domain+" through "+provider, edit))
-	if got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+	return propose(t, ms.person, "Publish "+domain+" through "+provider, edit)
+}
+
+func (ms *dnsMoveStand) applyFleetRoute(t *testing.T, ch *dockwellv1.Change, domain, provider string) {
+	t.Helper()
+	if got := ms.applyChange(t, ch); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("publish %s through %s: %s (%s)", domain, provider, got.GetState(), got.GetError())
 	}
 }
@@ -3232,8 +3297,25 @@ func TestFleetCertificateStaysProvableAcrossOwnershipChanges(t *testing.T) {
 
 			// Publishing through Hetzner again takes back what was released
 			// there, by review, so Dockwell manages the records and proves the
-			// certificate through them.
-			ms.publishFleetRoute(t, name, domain, "hetzner", 8080)
+			// certificate through them. Each record taken back asks for its own
+			// passkey kind, naming Hetzner (N-d).
+			republish := ms.proposeFleetRoute(t, name, domain, "hetzner", 8080)
+			var takeBacks []*dockwellv1.HostAccess
+			for _, s := range republish.GetPlan().GetServers() {
+				for _, step := range s.GetSteps() {
+					for _, a := range step.GetHostAccess() {
+						if a.GetKind() == dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_TAKE_BACK {
+							takeBacks = append(takeBacks, a)
+						}
+					}
+				}
+			}
+			if len(takeBacks) != 2 || slices.ContainsFunc(takeBacks, func(a *dockwellv1.HostAccess) bool {
+				return a.GetAddress() != "hetzner" || a.GetType() != "hetzner" || a.GetPath() != domain
+			}) {
+				t.Fatalf("re-publishing should take back both records by DNS_TAKE_BACK at Hetzner: %v", takeBacks)
+			}
+			ms.applyFleetRoute(t, republish, domain, "hetzner")
 			assertProof(t, ms, domain, "re-publishing", "hetzner")
 			if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
 				rows, err := tx.CloudflareRecordsAll(t.Context())
@@ -3474,28 +3556,108 @@ func TestRenewalSaysWhenPublicDNSPointsOutsideTheProject(t *testing.T) {
 	}
 }
 
-// Q1: two connections to one zone share its nameservers, as every Hetzner
-// connection does. Renewal follows public DNS to the one serving the project,
-// whatever other projects connect, and Traffic path reads healthy. When only
-// connections outside the project match, Traffic path says so.
+// Q1 and P1: two connections to one zone share its nameservers, as every
+// Hetzner connection does. Renewal follows public DNS to a connection it may
+// renew through (the pin, one naming the project, one holding the released
+// records) whatever else is connected, picks one when they hold one zone, and
+// Traffic path reads healthy. When only connections outside the project match,
+// or the matches hold different zones, Traffic path says so and renewal keeps
+// the pin.
 func TestRenewalFollowsTheConnectionServingTheProject(t *testing.T) {
+	const otherAccount = "hetzner-token-b"
 	for _, tc := range []struct {
-		name          string
-		narrowHetzner bool
+		name string
+		// pinHetzner releases after public DNS moved to Hetzner, so the pin is
+		// Hetzner, and public DNS then points back at Cloudflare.
+		pinHetzner bool
+		setup      func(t *testing.T, ms *dnsMoveStand)
+		// wantFollow is the connection renewal follows, empty to keep the pin.
 		wantFollow    string
 		wantDelegated string
 		wantOutside   bool
-		wantAmbiguous bool
+		wantAmbiguous []string
 		wantFollows   bool
 	}{
-		{name: "one in the project, one outside", wantFollow: "hetzner", wantDelegated: "hetzner", wantFollows: true},
-		{name: "two outside", narrowHetzner: true, wantOutside: true, wantAmbiguous: true},
+		{
+			name: "one in the project, one outside",
+			setup: func(t *testing.T, ms *dnsMoveStand) {
+				apply(t, ms.person, propose(t, ms.person, "Connect Hetzner DNS for another project", dnsEdit("hetzner-ops", &resourcev1.DnsProvider{
+					Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, Projects: []string{"prj_other"},
+				})))
+			},
+			wantFollow: "hetzner", wantDelegated: "hetzner", wantFollows: true,
+		},
+		{
+			// Both hold the one zone, so either would prove the name, but neither
+			// serves the project.
+			name: "two outside on one zone",
+			setup: func(t *testing.T, ms *dnsMoveStand) {
+				apply(t, ms.person, propose(t, ms.person, "Connect Hetzner DNS for another project", dnsEdit("hetzner-ops", &resourcev1.DnsProvider{
+					Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, Projects: []string{"prj_other"},
+				})))
+				apply(t, ms.person, propose(t, ms.person, "Narrow Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
+					Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_other"},
+				})))
+			},
+			wantDelegated: "hetzner", wantOutside: true,
+		},
+		{
+			// An every-project connection that holds nothing for the route is no
+			// connection renewal may follow, so it doesn't make it ambiguous.
+			name: "an every-project connection beside it",
+			setup: func(t *testing.T, ms *dnsMoveStand) {
+				apply(t, ms.person, propose(t, ms.person, "Connect Hetzner DNS for every project", dnsEdit("hetzner-all", &resourcev1.DnsProvider{
+					Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, EveryProject: true,
+				})))
+			},
+			wantFollow: "hetzner", wantDelegated: "hetzner", wantFollows: true,
+		},
+		{
+			// Two tokens on one zone: the one holding the released records wins,
+			// though another sorts first.
+			name: "two Hetzner connections on one zone",
+			setup: func(t *testing.T, ms *dnsMoveStand) {
+				apply(t, ms.person, propose(t, ms.person, "Connect Hetzner DNS for the project", dnsEdit("backup-hetzner", &resourcev1.DnsProvider{
+					Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, Projects: []string{ms.project},
+				})))
+			},
+			wantFollow: "hetzner", wantDelegated: "hetzner", wantFollows: true,
+		},
+		{
+			// Two Cloudflare tokens on one zone, with the pin at Hetzner: the one
+			// holding the released records wins here too.
+			name: "two Cloudflare connections on one zone", pinHetzner: true,
+			setup: func(t *testing.T, ms *dnsMoveStand) {
+				apply(t, ms.person, propose(t, ms.person, "Connect a second Cloudflare token", dnsEdit("backup-cloudflare", &resourcev1.DnsProvider{
+					Provider: "cloudflare", Zones: []string{"example.com"}, ApiToken: dnsToken, Projects: []string{ms.project},
+				})))
+			},
+			wantFollow: "cloudflare", wantDelegated: "cloudflare", wantFollows: true,
+		},
+		{
+			// Two accounts each hold their own example.com behind Hetzner's shared
+			// nameservers: nothing tells which one public DNS serves.
+			name: "two Hetzner accounts",
+			setup: func(t *testing.T, ms *dnsMoveStand) {
+				ms.addHetznerAccount(t, otherAccount, "example.com", 5000)
+				apply(t, ms.person, propose(t, ms.person, "Connect another Hetzner account", dnsEdit("hetzner-b", &resourcev1.DnsProvider{
+					Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: otherAccount, Projects: []string{ms.project},
+				})))
+			},
+			wantAmbiguous: []string{"hetzner", "hetzner-b"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ms := newDNSMoveStand(t)
 			const domain, name = "renew-two-hetzner.example.com", "renew-two-hetzner"
 			ms.establishMove(t, name, domain)
+			pinned := "cloudflare"
+			if tc.pinHetzner {
+				pinned = "hetzner"
+				ms.delegateToHetzner(domain)
+				ms.observeMove(t, domain, "destination")
+			}
 			plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 				Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
 			}))
@@ -3505,37 +3667,87 @@ func TestRenewalFollowsTheConnectionServingTheProject(t *testing.T) {
 			if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 				t.Fatal(got.GetError())
 			}
-			apply(t, ms.person, propose(t, ms.person, "Connect Hetzner DNS for another project", dnsEdit("hetzner-ops", &resourcev1.DnsProvider{
-				Provider: "hetzner", Zones: []string{"example.com"}, ApiToken: hetznerDNSToken, Projects: []string{"prj_other"},
-			})))
-			if tc.narrowHetzner {
-				apply(t, ms.person, propose(t, ms.person, "Narrow Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
-					Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_other"},
-				})))
+			if got, _ := ms.fleetProof(t, domain); got != pinned {
+				t.Fatalf("the release pinned %q, want %q", got, pinned)
 			}
-			ms.delegateToHetzner(domain)
-			var routeID string
-			if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
-				r, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, name)
-				routeID = r.ID
-				return err
-			}); err != nil {
-				t.Fatal(err)
+			tc.setup(t, ms)
+			if tc.pinHetzner {
+				ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+					State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+				})
+			} else {
+				ms.delegateToHetzner(domain)
 			}
-			if got, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, "cloudflare"); got != tc.wantFollow {
+			routeID := ms.routeID(t, name)
+			if got, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, pinned); got != tc.wantFollow {
 				t.Fatalf("renewal followed public DNS to %q, want %q", got, tc.wantFollow)
 			}
-			tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain, CheckDnsMove: true}))
+			r := ms.renewal(t, domain)
+			if !r.GetChecked() || r.GetDelegatedProvider() != tc.wantDelegated || r.GetDelegatedOutside() != tc.wantOutside ||
+				r.GetDelegatedAmbiguous() != (tc.wantAmbiguous != nil) || !slices.Equal(r.GetMatchingProviders(), tc.wantAmbiguous) ||
+				r.GetFollows() != tc.wantFollows || r.GetProviderUnproven() {
+				t.Fatalf("Traffic path renewal = %+v", r)
+			}
+			if tc.wantAmbiguous == nil {
+				return
+			}
+			// Each match is one renewal can go through by a review, and the pin
+			// then wins among them.
+			if r.GetDelegatedProviderKind() != "hetzner" {
+				t.Fatalf("the matches' kind = %q", r.GetDelegatedProviderKind())
+			}
+			for _, match := range tc.wantAmbiguous {
+				if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+					Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF, DnsProvider: match,
+				})); err != nil {
+					t.Fatalf("Renew through %s: %v", match, err)
+				}
+			}
+			plan, err = ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+				Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF, DnsProvider: "hetzner-b",
+			}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := tp.Msg.GetPath().GetCertificateRenewal()
-			if !r.GetChecked() || r.GetDelegatedProvider() != tc.wantDelegated || r.GetDelegatedOutside() != tc.wantOutside ||
-				r.GetDelegatedAmbiguous() != tc.wantAmbiguous || r.GetFollows() != tc.wantFollows {
-				t.Fatalf("Traffic path renewal = %+v", r)
+			if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatal(got.GetError())
+			}
+			if got, _ := ms.fleetProof(t, domain); got != "hetzner-b" {
+				t.Fatalf("after Renew through, the certificate renews through %q", got)
+			}
+			if got, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, "hetzner-b"); got != "hetzner-b" {
+				t.Fatalf("after Renew through, renewal follows %q", got)
+			}
+			if r := ms.renewal(t, domain); r.GetProvider() != "hetzner-b" || r.GetDelegatedProvider() != "hetzner-b" || !r.GetFollows() || r.GetDelegatedAmbiguous() {
+				t.Fatalf("after Renew through, Traffic path renewal = %+v", r)
 			}
 		})
 	}
+}
+
+// routeID is the ID of the route name in the stand's environment.
+func (ms *dnsMoveStand) routeID(t *testing.T, name string) string {
+	t.Helper()
+	var id string
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, name)
+		id = r.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// renewal is what Traffic path says of domain's certificate renewal, read
+// fresh.
+func (ms *dnsMoveStand) renewal(t *testing.T, domain string) *dockwellv1.TrafficCertificateRenewal {
+	t.Helper()
+	tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain, CheckDnsMove: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tp.Msg.GetPath().GetCertificateRenewal()
 }
 
 // receiptsAt are the route's records for domain at provider, any state, by

@@ -201,6 +201,19 @@ func useCatalogDir(t *testing.T, dir string) {
 	t.Cleanup(func() { catalogDirs.Delete(t) })
 }
 
+// beforeRuns are what a test sets on the control planes it starts before they
+// run, such as a publisher's clock and fakes, so no watcher reads them as they
+// are set (check 9's P2).
+var beforeRuns sync.Map // *testing.T to func(*Server)
+
+// beforeRun has the control planes t starts from now on pass through prepare
+// before they run.
+func beforeRun(t *testing.T, prepare func(*Server)) {
+	t.Helper()
+	beforeRuns.Store(t, prepare)
+	t.Cleanup(func() { beforeRuns.Delete(t) })
+}
+
 // agentChecks are the tests whose installs check a connection through the server's
 // agent, as the control plane does (useAgentChecks).
 var agentChecks sync.Map // *testing.T to struct{}
@@ -431,6 +444,9 @@ func startFullOn(t *testing.T, backend store.Backend, public https.Source, logge
 	srv, err := New(config)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if prepare, ok := beforeRuns.Load(t); ok {
+		prepare.(func(*Server))(srv)
 	}
 	f := &fullServer{
 		asks:       asks,

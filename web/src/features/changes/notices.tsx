@@ -353,12 +353,12 @@ function useReaches(plan: Plan | undefined): { root: Notice[]; rest: Notice[] } 
       case HostAccessKind.DNS_TAKE_BACK:
         return {
           title: t`Dockwell takes back ${detail} for ${path} at ${provider}`,
-          detail: t`You managed it after DNS management was released. Dockwell manages it again and may delete it later.`,
+          detail: t`It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.`,
         };
       case HostAccessKind.DNS_KEPT_COPY:
         return {
           title: t`${detail} for ${path} isn't put back at ${provider}`,
-          detail: t`Dockwell keeps it under Integrations, where Put back writes it again.`,
+          detail: t`Dockwell keeps it under Integrations, where Put it back writes it again.`,
         };
       case HostAccessKind.DNSSEC_OFF:
         return {

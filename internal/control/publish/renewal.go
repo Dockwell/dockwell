@@ -37,28 +37,33 @@ type CertificateRenewal struct {
 	// such connection.
 	Outside bool
 	// Ambiguous says public DNS points at nameservers more than one connection
-	// shares, so Dockwell can't tell which holds the live zone.
+	// shares, holding different zones, so Dockwell can't tell which holds the
+	// live one. Matches names them, and DelegatedKind is their kind when they
+	// share one.
 	Ambiguous bool
+	Matches   []string
 	// ExpiresAt is when the current certificate ends, zero for none.
 	ExpiresAt time.Time
 }
 
-// delegatedMatch is the connected provider public DNS points at for domain;
-// outside says it doesn't serve the project, and ambiguous that more than one
-// connection matched, so provider is empty.
+// delegatedMatch is the connected provider public DNS points at for domain.
+// follows says renewal may go through it without another review, and outside
+// that it doesn't serve the project. ambiguous says several connections
+// holding different zones matched, so provider is empty and matches names them.
 type delegatedMatch struct {
-	provider, kind, zoneID string
-	outside, ambiguous     bool
+	provider, kind, zoneID      string
+	matches                     []string
+	follows, outside, ambiguous bool
 }
 
 // delegatedProvider reads which connected provider public DNS points at for
 // domain's zone, verified by both the parent referral and public resolvers.
 // Two connections to one zone share its nameservers, as every Hetzner
-// connection does, so the providers serving project are matched first, and the
-// pinned one wins among several that match. Only when none serving the project
-// matches are the others asked, and the match is marked outside (Q1). checked
-// is false when delegation couldn't be read or agreed.
-func (p *Publisher) delegatedProvider(ctx context.Context, project, domain, pinned string, fresh bool) (match delegatedMatch, checked bool) {
+// connection does, so the connections are matched in turn (P1): first those
+// renewal may follow (may), then the others serving project, then those
+// outside it. The first group with a match answers, and pickDelegated chooses
+// among several. checked is false when delegation couldn't be read or agreed.
+func (p *Publisher) delegatedProvider(ctx context.Context, project, domain, pinned string, may renewalSet, fresh bool) (match delegatedMatch, checked bool) {
 	if p.Delegation == nil || p.Providers == nil {
 		return delegatedMatch{}, false
 	}
@@ -70,38 +75,65 @@ func (p *Publisher) delegatedProvider(ctx context.Context, project, domain, pinn
 	if err != nil || delRes.State != dnsproviders.DelegationAgreed || delRes.ParentState != dnsproviders.DelegationAgreed {
 		return delegatedMatch{}, false
 	}
-	var serving, outside []dnsproviders.ProviderZoneCandidate
+	var followable, serving, outside []dnsproviders.ProviderZoneCandidate
 	for _, m := range best {
 		t, err := p.targetFrom(ctx, m.saved, zone)
 		if err != nil {
 			continue
 		}
 		c := dnsproviders.ProviderZoneCandidate{Provider: m.name, Kind: m.kind, Zone: t.zone.Name, ZoneID: t.zone.ID, Nameservers: t.zone.Nameservers}
-		if dnsprovider.Serves(m.saved.Spec, project) {
+		switch {
+		case slices.Contains(may.names, m.name):
+			followable = append(followable, c)
+		case dnsprovider.Serves(m.saved.Spec, project):
 			serving = append(serving, c)
-		} else {
+		default:
 			outside = append(outside, c)
 		}
 	}
-	found := func(c dnsproviders.ProviderZoneCandidate, out bool) delegatedMatch {
-		return delegatedMatch{provider: c.Provider, kind: c.Kind, zoneID: c.ZoneID, outside: out}
-	}
-	switch in := matchingCandidates(delRes, serving); {
-	case len(in) == 1:
-		return found(in[0], false), true
-	case len(in) > 1:
-		if i := slices.IndexFunc(in, func(c dnsproviders.ProviderZoneCandidate) bool { return c.Provider == pinned }); i >= 0 {
-			return found(in[i], false), true
+	for i, group := range [][]dnsproviders.ProviderZoneCandidate{followable, serving, outside} {
+		if in := matchingCandidates(delRes, group); len(in) > 0 {
+			match = pickDelegated(in, pinned, may.holding)
+			match.follows, match.outside = i == 0 && !match.ambiguous, i == 2
+			return match, true
 		}
-		return delegatedMatch{ambiguous: true}, true
-	}
-	switch out := matchingCandidates(delRes, outside); {
-	case len(out) == 1:
-		return found(out[0], true), true
-	case len(out) > 1:
-		return delegatedMatch{outside: true, ambiguous: true}, true
 	}
 	return delegatedMatch{}, true
+}
+
+// pickDelegated chooses among the connections public DNS points at: the pinned
+// one, else, when they hold one zone (several tokens on one account, or one
+// account under two names), the one holding the route's released records, else
+// the first by name. Any of those proves the name. Connections holding
+// different zones behind shared nameservers are ambiguous.
+func pickDelegated(in []dnsproviders.ProviderZoneCandidate, pinned string, holding []string) delegatedMatch {
+	slices.SortFunc(in, func(a, b dnsproviders.ProviderZoneCandidate) int { return strings.Compare(a.Provider, b.Provider) })
+	found := func(c *dnsproviders.ProviderZoneCandidate) delegatedMatch {
+		return delegatedMatch{provider: c.Provider, kind: c.Kind, zoneID: c.ZoneID}
+	}
+	if i := slices.IndexFunc(in, func(c dnsproviders.ProviderZoneCandidate) bool { return c.Provider == pinned }); i >= 0 {
+		return found(&in[i])
+	}
+	oneZone, oneKind := true, true
+	for i := range in[1:] {
+		c := &in[i+1]
+		oneKind = oneKind && c.Kind == in[0].Kind
+		oneZone = oneZone && oneKind && c.ZoneID == in[0].ZoneID
+	}
+	if oneZone {
+		if i := slices.IndexFunc(in, func(c dnsproviders.ProviderZoneCandidate) bool { return slices.Contains(holding, c.Provider) }); i >= 0 {
+			return found(&in[i])
+		}
+		return found(&in[0])
+	}
+	out := delegatedMatch{ambiguous: true}
+	for i := range in {
+		out.matches = append(out.matches, in[i].Provider)
+	}
+	if oneKind {
+		out.kind = in[0].Kind
+	}
+	return out
 }
 
 // matchingCandidates are the candidates whose nameservers both the parent
@@ -116,14 +148,20 @@ func matchingCandidates(delegated dnsproviders.DelegationResult, candidates []dn
 	return out
 }
 
-// renewalCandidates are the connected providers a released fleet route may
-// renew through without another review: the pinned one, one that names the
-// route's project, and one where the route handed its records to the operator
-// in the reviewed release (ADR 0138).
-func (p *Publisher) renewalCandidates(ctx context.Context, routeID, project, domain, pinned string) ([]string, error) {
+// renewalSet is who a released fleet route may renew through without another
+// review, by name: the pinned connection, one that names the route's project,
+// and one where the route handed its records to the operator in the reviewed
+// release (ADR 0138). holding names those last ones.
+type renewalSet struct {
+	names, holding []string
+}
+
+// renewalCandidates reads the route's renewalSet, among the connections that
+// serve project and hold a zone for domain.
+func (p *Publisher) renewalCandidates(ctx context.Context, routeID, project, domain, pinned string) (renewalSet, error) {
 	all, err := p.Providers.All(ctx)
 	if err != nil {
-		return nil, err
+		return renewalSet{}, err
 	}
 	var released []store.ReleasedDNSRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
@@ -131,22 +169,26 @@ func (p *Publisher) renewalCandidates(ctx context.Context, routeID, project, dom
 		released, err = tx.ReleasedDNSRecordsOf(ctx, routeID)
 		return err
 	}); err != nil {
-		return nil, err
+		return renewalSet{}, err
 	}
-	var out []string
+	var out renewalSet
 	for _, saved := range all {
 		spec := saved.Spec
 		if !dnsprovider.Serves(spec, project) || certificate.ZoneOf(spec.GetZones(), domain) == "" {
 			continue
 		}
-		if saved.Name == pinned || slices.Contains(spec.GetProjects(), project) ||
-			slices.ContainsFunc(released, func(r store.ReleasedDNSRecord) bool {
-				return r.Provider == saved.Name && strings.EqualFold(r.Name, domain)
-			}) {
-			out = append(out, saved.Name)
+		holds := slices.ContainsFunc(released, func(r store.ReleasedDNSRecord) bool {
+			return r.Provider == saved.Name && strings.EqualFold(r.Name, domain)
+		})
+		if holds {
+			out.holding = append(out.holding, saved.Name)
+		}
+		if holds || saved.Name == pinned || slices.Contains(spec.GetProjects(), project) {
+			out.names = append(out.names, saved.Name)
 		}
 	}
-	slices.Sort(out)
+	slices.Sort(out.names)
+	slices.Sort(out.holding)
 	return out, nil
 }
 
@@ -167,12 +209,12 @@ func (p *Publisher) projectOfEnvironment(ctx context.Context, environment string
 // (ADR 0138, Q4).
 func (p *Publisher) FollowCertificateProof(ctx context.Context, routeID, environment, domain, pinned string) (provider, zoneID string) {
 	project := p.projectOfEnvironment(ctx, environment)
-	candidates, err := p.renewalCandidates(ctx, routeID, project, domain, pinned)
-	if err != nil || len(candidates) == 0 {
+	may, err := p.renewalCandidates(ctx, routeID, project, domain, pinned)
+	if err != nil || len(may.names) == 0 {
 		return "", ""
 	}
-	match, checked := p.delegatedProvider(ctx, project, domain, pinned, true)
-	if !checked || match.outside || !slices.Contains(candidates, match.provider) {
+	match, checked := p.delegatedProvider(ctx, project, domain, pinned, may, true)
+	if !checked || !match.follows {
 		return "", ""
 	}
 	return match.provider, match.zoneID
@@ -185,14 +227,14 @@ func (p *Publisher) RenewalOf(ctx context.Context, routeID, environment, domain 
 	pinned := pub.GetCertificateDnsProvider()
 	out := &CertificateRenewal{Provider: pinned, ProviderKind: p.providerKindOf(ctx, pinned)}
 	project := p.projectOfEnvironment(ctx, environment)
-	candidates, err := p.renewalCandidates(ctx, routeID, project, domain, pinned)
+	may, err := p.renewalCandidates(ctx, routeID, project, domain, pinned)
 	if err != nil {
 		return nil, err
 	}
-	match, checked := p.delegatedProvider(ctx, project, domain, pinned, fresh)
-	out.Checked, out.Delegated, out.DelegatedKind, out.Outside, out.Ambiguous = checked, match.provider, match.kind, match.outside, match.ambiguous
-	out.Follows = match.provider != "" && !match.outside && slices.Contains(candidates, match.provider)
-	out.Unproven = !slices.Contains(candidates, pinned)
+	match, checked := p.delegatedProvider(ctx, project, domain, pinned, may, fresh)
+	out.Checked, out.Delegated, out.DelegatedKind, out.Follows = checked, match.provider, match.kind, match.follows
+	out.Outside, out.Ambiguous, out.Matches = match.outside, match.ambiguous, match.matches
+	out.Unproven = !slices.Contains(may.names, pinned)
 	if p.FleetCertificateExpiry != nil {
 		if expires, err := p.FleetCertificateExpiry(ctx, domain); err == nil {
 			out.ExpiresAt = expires

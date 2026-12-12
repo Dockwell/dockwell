@@ -2214,7 +2214,7 @@ describe("a fleet domain's traffic path", () => {
         label: "HTTPS renews through Cloudflare · Cloudflare can't prove it for this project",
         detail:
           "Cloudflare can't prove this domain for its project now, so renewal fails. Add the project to Cloudflare under Integrations, or renew through Hetzner.",
-        renew: true,
+        renew: ["Hetzner"],
       },
       {
         name: "the pinned connection can't prove it and public DNS points outside the project",
@@ -2226,24 +2226,48 @@ describe("a fleet domain's traffic path", () => {
         },
         label: "HTTPS renews through Cloudflare · Cloudflare can't prove it for this project",
         detail:
-          "Cloudflare can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations.",
-        renew: false,
+          "Cloudflare can't prove this domain for its project now, and public DNS points at Hetzner, outside the project, so renewal fails. Add the project to Hetzner under Integrations.",
+        renew: [],
+      },
+      {
+        name: "the pinned connection can't prove it and two connections outside the project share the nameservers",
+        renewal: {
+          providerUnproven: true,
+          delegatedProviderKind: "hetzner",
+          delegatedOutside: true,
+          delegatedAmbiguous: true,
+          matchingProviders: ["hetzner-a", "hetzner-b"],
+        },
+        label: "HTTPS renews through Cloudflare · Cloudflare can't prove it for this project",
+        detail:
+          "Cloudflare can't prove this domain for its project now, and public DNS points at Hetzner (hetzner-a) or Hetzner (hetzner-b), outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations.",
+        renew: [],
+      },
+      {
+        name: "the pinned connection can't prove it and two connections for the project share the nameservers",
+        renewal: {
+          providerUnproven: true,
+          delegatedProviderKind: "hetzner",
+          delegatedAmbiguous: true,
+          matchingProviders: ["hetzner-a", "hetzner-b"],
+        },
+        label: "HTTPS renews through Cloudflare · Cloudflare can't prove it for this project",
+        detail:
+          "Cloudflare can't prove this domain for its project now, so renewal fails. Renew through whichever of Hetzner (hetzner-a) and Hetzner (hetzner-b) holds the live zone.",
+        renew: ["Hetzner (hetzner-a)", "Hetzner (hetzner-b)"],
       },
       {
         name: "two connections outside the project share the nameservers",
-        renewal: { delegatedOutside: true, delegatedAmbiguous: true },
+        renewal: {
+          delegatedProviderKind: "hetzner",
+          delegatedOutside: true,
+          delegatedAmbiguous: true,
+          matchingProviders: ["hetzner-a", "hetzner-b"],
+        },
         label: "HTTPS renews through Cloudflare · public DNS points outside this project",
         detail:
-          "Public DNS points at nameservers that connections outside this project share, so renewal through Cloudflare fails. Add the project to the connection that holds the live zone under Integrations.",
-        renew: false,
-      },
-      {
-        name: "two connections for the project share the nameservers",
-        renewal: { delegatedAmbiguous: true },
-        label: "HTTPS renews through Cloudflare · can't tell which connection public DNS uses",
-        detail:
-          "Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project.",
-        renew: false,
+          "Hetzner (hetzner-a) and Hetzner (hetzner-b) share the nameservers public DNS uses and don't serve this project, so renewal through Cloudflare fails. Add the project to the one that holds the live zone under Integrations.",
+        renew: [],
       },
       {
         name: "public DNS points at a connected provider outside the project",
@@ -2251,7 +2275,7 @@ describe("a fleet domain's traffic path", () => {
         label: "HTTPS renews through Cloudflare · public DNS points at Hetzner",
         detail:
           "Public DNS points at Hetzner, which doesn't serve this project, so renewal through Cloudflare fails. Add the project to Hetzner under Integrations.",
-        renew: false,
+        renew: [],
       },
     ])("says the true reason renewal fails when $name (R2)", async ({ renewal, label, detail, renew }) => {
       const path = create(TrafficPathSchema, {
@@ -2269,8 +2293,92 @@ describe("a fleet domain's traffic path", () => {
       expect(within(dns).getByText(detail)).toBeVisible();
       expect(within(dns).queryByText(/isn't connected to/)).toBeNull();
       expect(within(dns).getByRole("link", { name: "Open DNS connections" })).toBeVisible();
-      if (renew) expect(within(dns).getByRole("button", { name: "Renew through Hetzner" })).toBeVisible();
-      else expect(within(dns).queryByRole("button", { name: /Renew through/ })).toBeNull();
+      expect(
+        within(dns)
+          .queryAllByRole("button", { name: /Renew through/ })
+          .map((b) => b.textContent),
+      ).toEqual(renew.map((through) => `Renew through ${through}`));
+    });
+
+    // P1: connections for the project holding different zones share the
+    // nameservers public DNS uses. Traffic path names each and offers Renew
+    // through on each, for an admin.
+    it.each([Role.ADMIN, Role.VIEWER])("names the connections public DNS may use, for role %s", async (role) => {
+      const user = userEvent.setup();
+      const planMove = vi.fn(() => ({
+        change: create(ChangeSchema, {
+          id: "chg_renew",
+          summary: "Renew HTTPS for app.example.com through hetzner-b",
+          state: ChangeState.PLANNED,
+          plan: {
+            fingerprint: "fp_renew",
+            hostAccess: true,
+            summary: { change: 1 },
+            resources: [
+              {
+                id: "rte_app",
+                resource: { kind: "route", scope: "env_prod", name: "app" },
+                action: PlanAction.UPDATE,
+                servers: ["srv_1"],
+              },
+            ],
+          },
+        }),
+      }));
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: { pointAt: ["192.0.2.1"], records: [] },
+        certificateRenewal: {
+          provider: "hetzner-c",
+          providerKind: "hetzner",
+          checked: true,
+          delegatedProviderKind: "hetzner",
+          delegatedAmbiguous: true,
+          matchingProviders: ["hetzner", "hetzner-b"],
+        },
+      });
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
+          domains: { getTrafficPath: () => ({ path }), planDnsProviderMove: planMove },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      expect(
+        within(dns).getByText(
+          "HTTPS renews through Hetzner (hetzner-c) · public DNS points at Hetzner (hetzner) or Hetzner (hetzner-b)",
+        ),
+      ).toBeVisible();
+      expect(within(dns).queryByText(/Keep one connection/)).toBeNull();
+      if (role !== Role.ADMIN) {
+        expect(
+          within(dns).getByText(
+            "Hetzner (hetzner) and Hetzner (hetzner-b) share the nameservers public DNS uses, so renewal through Hetzner (hetzner-c) fails. An install admin can have it renew through the one that holds the live zone.",
+          ),
+        ).toBeVisible();
+        expect(within(dns).queryByRole("button", { name: /Renew through/ })).toBeNull();
+        return;
+      }
+      expect(
+        within(dns).getByText(
+          "Hetzner (hetzner) and Hetzner (hetzner-b) share the nameservers public DNS uses, so renewal through Hetzner (hetzner-c) fails. Renew through the one that holds the live zone.",
+        ),
+      ).toBeVisible();
+      expect(within(dns).getByRole("button", { name: "Renew through Hetzner (hetzner)" })).toBeVisible();
+      await user.click(within(dns).getByRole("button", { name: "Renew through Hetzner (hetzner-b)" }));
+      expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
+      expect(planMove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          domain: "app.example.com",
+          action: DnsProviderMoveAction.MOVE_CERTIFICATE_PROOF,
+          dnsProvider: "hetzner-b",
+        }),
+        expect.anything(),
+      );
     });
   });
 });

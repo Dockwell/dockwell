@@ -583,13 +583,14 @@ describe("the plan sheet", () => {
       kind: HostAccessKind.DNS_TAKE_BACK,
       access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
       title: "Dockwell takes back A 203.0.113.10 for app.example.com at Hetzner",
-      detail: "You managed it after DNS management was released. Dockwell manages it again and may delete it later.",
+      detail:
+        "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.",
     },
     {
       kind: HostAccessKind.DNS_KEPT_COPY,
       access: { path: "app.example.com", detail: "A 192.0.2.9", type: "cloudflare", address: "cloudflare" },
       title: "A 192.0.2.9 for app.example.com isn't put back at Cloudflare",
-      detail: "Dockwell keeps it under Integrations, where Put back writes it again.",
+      detail: "Dockwell keeps it under Integrations, where Put it back writes it again.",
     },
     {
       kind: HostAccessKind.DNSSEC_OFF,

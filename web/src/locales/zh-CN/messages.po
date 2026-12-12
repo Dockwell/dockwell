@@ -16188,7 +16188,7 @@ msgstr "该卷不是 Dockwell 创建的，Dockwell 也不会删除它。其他�
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell 不管理 {domain} 的 DNS"
 
-msgid "Dockwell keeps it under Integrations, where Put back writes it again."
+msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell 会在集成中保留它，可在那里用“恢复”重新写入。"
 
 msgid "Dockwell keeps it whole, so undo puts it back."
@@ -16434,6 +16434,9 @@ msgstr "它信任该代理报告的请求来源。该范围内的其他客户端
 
 msgid "It uses the device <0>{path}</0>, which is the same as root."
 msgstr "它使用设备 <0>{path}</0>，这等同于 root。"
+
+msgid "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
+msgstr "解除 DNS 管理后它归你管理。Dockwell 将重新管理它，之后可能会删除它。"
 
 msgid "Its agent is refused from then on."
 msgstr "此后它的代理会被拒绝。"
@@ -17090,9 +17093,6 @@ msgstr "你选择了不备份。撤销会恢复旧版本，但不会恢复新版
 
 msgid "You confirm this change with your passkey."
 msgstr "请使用通行密钥确认此更改。"
-
-msgid "You managed it after DNS management was released. Dockwell manages it again and may delete it later."
-msgstr "解除 DNS 管理后它由你维护。Dockwell 将重新管理它，之后可能会删除它。"
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "原有的 ufw 规则仍保存在磁盘上，可通过撤销恢复。接管后再安装 Podman、LXD 或 libvirt，其转发流量仍会被阻止。"
@@ -23925,8 +23925,8 @@ msgstr "HTTPS 证书通过 {pinned} 续签"
 msgid "HTTPS renews through {pinned} · can't read public DNS"
 msgstr "HTTPS 证书通过 {pinned} 续签 · 无法读取公开 DNS"
 
-msgid "HTTPS renews through {pinned} · can't tell which connection public DNS uses"
-msgstr "HTTPS 证书通过 {pinned} 续签 · 无法判断公开 DNS 使用哪个连接"
+msgid "HTTPS renews through {pinned} · public DNS points at {anyMatch}"
+msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向 {anyMatch}"
 
 msgid "HTTPS renews through {pinned} · public DNS points at {delegated}"
 msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向 {delegated}"
@@ -24040,15 +24040,6 @@ msgstr "{zone} 的公开 DNS 指向 {toLabel}。请在注册商处恢复 {fromLa
 msgid "Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations."
 msgstr "公开 DNS 指向一个 Dockwell 未连接的提供商，因此续签会失败。请在集成中连接它。"
 
-msgid "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. Add the project to the connection that holds the live zone under Integrations."
-msgstr "公开 DNS 指向此项目之外的多个连接共用的域名服务器，因此通过 {pinned} 的续签会失败。请在集成中将此项目添加到持有当前生效区域的连接。"
-
-msgid "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. An install admin can add the project to the connection that holds the live zone."
-msgstr "公开 DNS 指向此项目之外的多个连接共用的域名服务器，因此通过 {pinned} 的续签会失败。安装管理员可以将此项目添加到持有当前生效区域的连接。"
-
-msgid "Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project."
-msgstr "公开 DNS 指向此项目的多个连接共用的域名服务器，因此 Dockwell 无法判断由哪个连接续签。请在此项目中只保留该区域的一个连接。"
-
 msgid "Public DNS points at {delegated}, so renewal follows it."
 msgstr "公开 DNS 指向 {delegated}，因此续签随之进行。"
 
@@ -24076,8 +24067,8 @@ msgstr "正在解除 DNS 管理"
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
 
-msgid "Renew through {delegated}"
-msgstr "改为通过 {delegated} 续签"
+msgid "Renew through {through}"
+msgstr "改为通过 {through} 续签"
 
 msgid "Renewal through {pinned} fails until an install admin has it renew through {delegated}."
 msgstr "在安装管理员改为通过 {delegated} 续签之前，通过 {pinned} 的续签会失败。"
@@ -24145,6 +24136,18 @@ msgstr "{0} 的请求"
 msgid "{0} s before a replica stops"
 msgstr "副本停止前 {0} 秒"
 
+msgid "{allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through {pinned} fails. Add the project to the one that holds the live zone under Integrations."
+msgstr "{allMatches} 共用公开 DNS 使用的域名服务器，且都不服务于此项目，因此通过 {pinned} 的续签会失败。请在集成中将此项目添加到持有当前生效区域的那个连接。"
+
+msgid "{allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through {pinned} fails. An install admin can add the project to the one that holds the live zone."
+msgstr "{allMatches} 共用公开 DNS 使用的域名服务器，且都不服务于此项目，因此通过 {pinned} 的续签会失败。安装管理员可以将此项目添加到持有当前生效区域的那个连接。"
+
+msgid "{allMatches} share the nameservers public DNS uses, so renewal through {pinned} fails. An install admin can have it renew through the one that holds the live zone."
+msgstr "{allMatches} 共用公开 DNS 使用的域名服务器，因此通过 {pinned} 的续签会失败。安装管理员可以改为通过持有当前生效区域的那个连接续签。"
+
+msgid "{allMatches} share the nameservers public DNS uses, so renewal through {pinned} fails. Renew through the one that holds the live zone."
+msgstr "{allMatches} 共用公开 DNS 使用的域名服务器，因此通过 {pinned} 的续签会失败。请改为通过持有当前生效区域的那个连接续签。"
+
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, other {# 个需要关注}}"
 
@@ -24160,11 +24163,17 @@ msgstr "{hours} 小时 {mins} 分钟"
 msgid "{mins} min"
 msgstr "{mins} 分钟"
 
-msgid "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations."
-msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的连接，因此续签会失败。请在集成中将此项目添加到公开 DNS 使用的连接。"
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations."
+msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的 {anyMatch}，因此续签会失败。请在集成中将此项目添加到持有当前生效区域的那个连接。"
 
-msgid "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. An install admin can add the project to the connection public DNS uses."
-msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的连接，因此续签会失败。安装管理员可以将此项目添加到公开 DNS 使用的连接。"
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. An install admin can add the project to the one that holds the live zone."
+msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的 {anyMatch}，因此续签会失败。安装管理员可以将此项目添加到持有当前生效区域的那个连接。"
+
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {delegated}, outside the project, so renewal fails. Add the project to {delegated} under Integrations."
+msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的 {delegated}，因此续签会失败。请在集成中将此项目添加到 {delegated}。"
+
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {delegated}, outside the project, so renewal fails. An install admin can add the project to {delegated}."
+msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的 {delegated}，因此续签会失败。安装管理员可以将此项目添加到 {delegated}。"
 
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
 msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。请在集成中将此项目添加到 {pinned}，或改为通过 {delegated} 续签。"
@@ -24177,6 +24186,12 @@ msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败
 
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to {pinned}."
 msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。安装管理员可以将此项目添加到 {pinned}。"
+
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can have it renew through whichever of {allMatches} holds the live zone."
+msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。安装管理员可以改为通过 {allMatches} 中持有当前生效区域的那个连接续签。"
+
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
+msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。请改为通过 {allMatches} 中持有当前生效区域的那个连接续签。"
 
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"

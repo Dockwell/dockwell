@@ -16193,8 +16193,8 @@ msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mou
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell doesn't keep {domain}'s DNS"
 
-msgid "Dockwell keeps it under Integrations, where Put back writes it again."
-msgstr "Dockwell keeps it under Integrations, where Put back writes it again."
+msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
+msgstr "Dockwell keeps it under Integrations, where Put it back writes it again."
 
 msgid "Dockwell keeps it whole, so undo puts it back."
 msgstr "Dockwell keeps it whole, so undo puts it back."
@@ -16439,6 +16439,9 @@ msgstr "It trusts that proxy to report where requests came from. Whatever else i
 
 msgid "It uses the device <0>{path}</0>, which is the same as root."
 msgstr "It uses the device <0>{path}</0>, which is the same as root."
+
+msgid "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
+msgstr "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
 
 msgid "Its agent is refused from then on."
 msgstr "Its agent is refused from then on."
@@ -17095,9 +17098,6 @@ msgstr "You asked for none. Undoing this puts the old version back, but not what
 
 msgid "You confirm this change with your passkey."
 msgstr "You confirm this change with your passkey."
-
-msgid "You managed it after DNS management was released. Dockwell manages it again and may delete it later."
-msgstr "You managed it after DNS management was released. Dockwell manages it again and may delete it later."
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
@@ -23930,8 +23930,8 @@ msgstr "HTTPS renews through {pinned}"
 msgid "HTTPS renews through {pinned} · can't read public DNS"
 msgstr "HTTPS renews through {pinned} · can't read public DNS"
 
-msgid "HTTPS renews through {pinned} · can't tell which connection public DNS uses"
-msgstr "HTTPS renews through {pinned} · can't tell which connection public DNS uses"
+msgid "HTTPS renews through {pinned} · public DNS points at {anyMatch}"
+msgstr "HTTPS renews through {pinned} · public DNS points at {anyMatch}"
 
 msgid "HTTPS renews through {pinned} · public DNS points at {delegated}"
 msgstr "HTTPS renews through {pinned} · public DNS points at {delegated}"
@@ -24045,15 +24045,6 @@ msgstr "Public DNS for {zone} points to {toLabel}. Restore {fromLabel}'s nameser
 msgid "Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations."
 msgstr "Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations."
 
-msgid "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. Add the project to the connection that holds the live zone under Integrations."
-msgstr "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. Add the project to the connection that holds the live zone under Integrations."
-
-msgid "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. An install admin can add the project to the connection that holds the live zone."
-msgstr "Public DNS points at nameservers that connections outside this project share, so renewal through {pinned} fails. An install admin can add the project to the connection that holds the live zone."
-
-msgid "Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project."
-msgstr "Public DNS points at nameservers that several connections for this project share, so Dockwell can't tell which one renews. Keep one connection for this zone in the project."
-
 msgid "Public DNS points at {delegated}, so renewal follows it."
 msgstr "Public DNS points at {delegated}, so renewal follows it."
 
@@ -24081,8 +24072,8 @@ msgstr "Releasing DNS management"
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
 
-msgid "Renew through {delegated}"
-msgstr "Renew through {delegated}"
+msgid "Renew through {through}"
+msgstr "Renew through {through}"
 
 msgid "Renewal through {pinned} fails until an install admin has it renew through {delegated}."
 msgstr "Renewal through {pinned} fails until an install admin has it renew through {delegated}."
@@ -24150,6 +24141,18 @@ msgstr "{0} of requests"
 msgid "{0} s before a replica stops"
 msgstr "{0} s before a replica stops"
 
+msgid "{allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through {pinned} fails. Add the project to the one that holds the live zone under Integrations."
+msgstr "{allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through {pinned} fails. Add the project to the one that holds the live zone under Integrations."
+
+msgid "{allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through {pinned} fails. An install admin can add the project to the one that holds the live zone."
+msgstr "{allMatches} share the nameservers public DNS uses and don't serve this project, so renewal through {pinned} fails. An install admin can add the project to the one that holds the live zone."
+
+msgid "{allMatches} share the nameservers public DNS uses, so renewal through {pinned} fails. An install admin can have it renew through the one that holds the live zone."
+msgstr "{allMatches} share the nameservers public DNS uses, so renewal through {pinned} fails. An install admin can have it renew through the one that holds the live zone."
+
+msgid "{allMatches} share the nameservers public DNS uses, so renewal through {pinned} fails. Renew through the one that holds the live zone."
+msgstr "{allMatches} share the nameservers public DNS uses, so renewal through {pinned} fails. Renew through the one that holds the live zone."
+
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
 
@@ -24165,11 +24168,17 @@ msgstr "{hours} h {mins} min"
 msgid "{mins} min"
 msgstr "{mins} min"
 
-msgid "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations."
-msgstr "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. Add the project to the connection public DNS uses under Integrations."
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations."
+msgstr "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations."
 
-msgid "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. An install admin can add the project to the connection public DNS uses."
-msgstr "{pinned} can't prove this domain for its project now, and public DNS points at a connection outside the project, so renewal fails. An install admin can add the project to the connection public DNS uses."
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. An install admin can add the project to the one that holds the live zone."
+msgstr "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. An install admin can add the project to the one that holds the live zone."
+
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {delegated}, outside the project, so renewal fails. Add the project to {delegated} under Integrations."
+msgstr "{pinned} can't prove this domain for its project now, and public DNS points at {delegated}, outside the project, so renewal fails. Add the project to {delegated} under Integrations."
+
+msgid "{pinned} can't prove this domain for its project now, and public DNS points at {delegated}, outside the project, so renewal fails. An install admin can add the project to {delegated}."
+msgstr "{pinned} can't prove this domain for its project now, and public DNS points at {delegated}, outside the project, so renewal fails. An install admin can add the project to {delegated}."
 
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
 msgstr "{pinned} can't prove this domain for its project now, so renewal fails. Add the project to {pinned} under Integrations, or renew through {delegated}."
@@ -24182,6 +24191,12 @@ msgstr "{pinned} can't prove this domain for its project now, so renewal fails. 
 
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to {pinned}."
 msgstr "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can add the project to {pinned}."
+
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can have it renew through whichever of {allMatches} holds the live zone."
+msgstr "{pinned} can't prove this domain for its project now, so renewal fails. An install admin can have it renew through whichever of {allMatches} holds the live zone."
+
+msgid "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
+msgstr "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
 
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
