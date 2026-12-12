@@ -348,7 +348,7 @@ func (d heldDoer) Do(r *http.Request) (*http.Response, error) {
 
 // addHetznerAccount serves another Hetzner account for token, holding its own
 // copies of zones under IDs after first, which can differ from the stand's.
-func (ms *dnsMoveStand) addHetznerAccount(t *testing.T, token string, first int64, zones ...string) *hztest.API {
+func (ms *dnsMoveStand) addHetznerAccount(t *testing.T, token string, first int64, zones ...string) {
 	t.Helper()
 	api := hztest.New(token)
 	api.NumberZonesFrom(first)
@@ -363,7 +363,6 @@ func (ms *dnsMoveStand) addHetznerAccount(t *testing.T, token string, first int6
 		ms.hzAccounts = map[string]*httptest.Server{}
 	}
 	ms.hzAccounts[token] = srv
-	return api
 }
 
 func (ms *dnsMoveStand) applyChange(t *testing.T, ch *dockwellv1.Change) *dockwellv1.Change {
