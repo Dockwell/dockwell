@@ -14735,10 +14735,6 @@ components:
                     type: string
                     description: Type the first eight characters of the fingerprint
                         to acknowledge a stale PostgreSQL standby.
-                acknowledgeUnverifiedCertificate:
-                    type: string
-                    description: Type the first eight characters of the fingerprint
-                        to acknowledge unverified HTTPS renewal.
             description: ApplyChangeRequest names a planned change to apply.
         ApplyChangeResponse:
             type: object
@@ -26095,6 +26091,7 @@ components:
                         - PROVIDER_ACTION_DISABLE_DNSSEC
                         - PROVIDER_ACTION_RELEASE_DNS
                         - PROVIDER_ACTION_DNS_ADDRESS_STAYS
+                        - PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -35401,6 +35398,7 @@ components:
                         - DNS_PROVIDER_MOVE_ACTION_FINISH
                         - DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC
                         - DNS_PROVIDER_MOVE_ACTION_RELEASE
+                        - DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF
                     type: string
                     description: 'What to do: start, cancel or finish.'
                     format: enum
@@ -37512,6 +37510,7 @@ components:
                         - PROVIDER_ACTION_DISABLE_DNSSEC
                         - PROVIDER_ACTION_RELEASE_DNS
                         - PROVIDER_ACTION_DNS_ADDRESS_STAYS
+                        - PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF
                         - PROVIDER_ACTION_CREATE_SERVER
                         - PROVIDER_ACTION_WAIT_FOR_SERVER
                         - PROVIDER_ACTION_DELETE_SERVER
@@ -37554,6 +37553,11 @@ components:
                     type: boolean
                     description: The reviewed DNS release cannot verify public delegation
                         for certificate renewal.
+                delegationConfirmedAt:
+                    type: string
+                    description: |-
+                        When public DNS was last confirmed at provider, as RFC 3339, for a release
+                         that can't read delegation now. Empty when it never was.
             description: |-
                 ProviderStep is one thing the control plane writes, or removes, at a DNS or
                  cloud provider for a route or server (ADR 0104, section 8; ADR 0136).
@@ -45092,6 +45096,37 @@ components:
                     format: enum
             description: TrafficAwaited is a server a fleet domain waits for, and
                 why it isn't ingress yet.
+        TrafficCertificateRenewal:
+            type: object
+            properties:
+                provider:
+                    type: string
+                    description: The connection the route is pinned to renew through.
+                providerKind:
+                    type: string
+                delegatedProvider:
+                    type: string
+                    description: |-
+                        The connection public DNS points at, when Dockwell could read delegation and
+                         it is one of the connected providers holding the zone. Empty otherwise.
+                delegatedProviderKind:
+                    type: string
+                checked:
+                    type: boolean
+                    description: Whether Dockwell could read public delegation for
+                        the zone just now.
+                follows:
+                    type: boolean
+                    description: |-
+                        Whether renewal follows the delegated provider without a review, as it may
+                         prove the name for this route.
+                expiresAt:
+                    type: string
+                    description: When the current certificate ends, if one is issued.
+                    format: date-time
+            description: |-
+                TrafficCertificateRenewal says which DNS provider renews a released fleet
+                 domain's HTTPS certificate by DNS-01, and whether public DNS agrees (ADR 0138).
         TrafficDnsMove:
             type: object
             properties:
@@ -45532,6 +45567,12 @@ components:
                     description: |-
                         An active move of this fleet domain between DNS providers (ADR 0138).
                          Numbered apart, as open work adds to this message.
+                certificateRenewal:
+                    allOf:
+                        - $ref: '#/components/schemas/TrafficCertificateRenewal'
+                    description: |-
+                        Which DNS provider renews the fleet HTTPS certificate of a domain whose DNS
+                         management was released, and where public DNS points (ADR 0138).
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

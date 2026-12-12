@@ -42,3 +42,19 @@ func (t *Tx) ReleasedDNSRecordsOf(ctx context.Context, routeID string) ([]Releas
 	}
 	return out, rows.Err()
 }
+
+// DeleteReleasedDNSRecord forgets one address a route handed to the operator, as
+// the route takes it back.
+func (t *Tx) DeleteReleasedDNSRecord(ctx context.Context, routeID string, r ReleasedDNSRecord) error {
+	_, err := t.exec(ctx, `DELETE FROM dns_released_records
+		WHERE route_id = ? AND provider = ? AND zone_id = ? AND name = ? AND type = ? AND address = ?`,
+		routeID, r.Provider, r.ZoneID, r.Name, r.Type, r.Address)
+	return err
+}
+
+// DeleteReleasedDNSRecordsOf forgets every address a route handed to the
+// operator, as the route goes.
+func (t *Tx) DeleteReleasedDNSRecordsOf(ctx context.Context, routeID string) error {
+	_, err := t.exec(ctx, `DELETE FROM dns_released_records WHERE route_id = ?`, routeID)
+	return err
+}

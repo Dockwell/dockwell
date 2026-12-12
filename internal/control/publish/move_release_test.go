@@ -5,6 +5,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,5 +155,57 @@ func TestDNSMoveReleaseEscapeAcrossAuditStates(t *testing.T) {
 				t.Fatalf("release resume after commit: %+v, %v", retry, err)
 			}
 		})
+	}
+}
+
+// Q5: a server that leaves, whether a change drops it or swaps it for another,
+// gets the note that its released address may stay published.
+func TestADepartingServersReleasedAddressIsNamedOnASwap(t *testing.T) {
+	t.Parallel()
+	released := []store.ReleasedDNSRecord{
+		{Provider: "hetzner", ZoneID: "1001", Name: "app.example.com", Type: "A", Address: "198.51.100.20", ServerID: "srv_b"},
+		{Provider: "cloudflare", ZoneID: "z1", Name: "app.example.com", Type: "A", Address: "198.51.100.20", ServerID: "srv_b"},
+		{Provider: "hetzner", ZoneID: "1001", Name: "app.example.com", Type: "A", Address: "203.0.113.10", ServerID: "srv_a"},
+	}
+	for _, tc := range []struct {
+		name           string
+		before, after  []string
+		wantDepartures int
+	}{
+		{"swap keeps the count", []string{"srv_a", "srv_b"}, []string{"srv_a", "srv_c"}, 2},
+		{"drop", []string{"srv_a", "srv_b"}, []string{"srv_a"}, 2},
+		{"no change", []string{"srv_a", "srv_b"}, []string{"srv_b", "srv_a"}, 0},
+		{"addition", []string{"srv_a"}, []string{"srv_a", "srv_b"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := addressDepartureSteps(revision.PublishRoute{PreviousServers: tc.before, Servers: tc.after}, released)
+			if len(steps) != tc.wantDepartures {
+				t.Fatalf("departures = %+v, want %d", steps, tc.wantDepartures)
+			}
+			for _, st := range steps {
+				if st.Provider.Action != resource.ProviderDNSAddressStays || st.Provider.Was != "A 198.51.100.20" {
+					t.Fatalf("departure step = %+v", st.Provider)
+				}
+			}
+		})
+	}
+}
+
+// A pin nothing verified can't be set on a fleet route with HTTPS off, where
+// it would go live once HTTPS is turned on with the publishing unchanged.
+func TestACertificatePinNeedsHTTPS(t *testing.T) {
+	t.Parallel()
+	route := func(pin string) *resourcev1.Route {
+		return &resourcev1.Route{Domain: "app.example.com", Tls: "off", Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{
+			Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, CertificateDnsProvider: pin,
+		}}
+	}
+	p := &Publisher{}
+	err := p.checkManualCertificatePin(t.Context(), revision.PublishRoute{Before: route(""), After: route("hetzner")}, nil)
+	if err == nil || !strings.Contains(err.Error(), "HTTPS off") {
+		t.Fatalf("a pin on a route with HTTPS off: %v", err)
+	}
+	if err := p.checkManualCertificatePin(t.Context(), revision.PublishRoute{Before: route("hetzner"), After: route("")}, nil); err != nil {
+		t.Fatalf("clearing a pin with HTTPS off: %v", err)
 	}
 }

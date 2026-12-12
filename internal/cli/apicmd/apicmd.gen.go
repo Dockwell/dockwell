@@ -1084,7 +1084,6 @@ func Methods() []*apicli.Method {
 				{Path: "fingerprint", Help: "The fingerprint of the plan you reviewed. When set, the change applies only if its plan has it. A plan that destroys data, may cut off access, or lets two containers write to one place needs it."},
 				{Path: "proof", Help: "The proof from dockwell sessions finish-step-up, for applying this change. A plan that gives something as much as root on a server needs it, which is why no API token can apply one. Call without it first: it checks everything else, then refuses with the reason needs_step_up."},
 				{Path: "acknowledge_stale_postgres", Help: "Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby."},
-				{Path: "acknowledge_unverified_certificate", Help: "Type the first eight characters of the fingerprint to acknowledge unverified HTTPS renewal."},
 			},
 			Call: apicli.Unary[v1.ApplyChangeRequest, v1.ApplyChangeResponse](dockwellv1connect.ChangeServiceApplyChangeProcedure),
 		},

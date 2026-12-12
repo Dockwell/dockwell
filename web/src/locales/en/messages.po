@@ -2604,6 +2604,9 @@ msgstr "Remove {name}"
 msgid "Remove {what} from {name}"
 msgstr "Remove {what} from {name}"
 
+msgid "Renew HTTPS for {domain} through {provider}"
+msgstr "Renew HTTPS for {domain} through {provider}"
+
 msgid "Replace lost replica of {name}"
 msgstr "Replace lost replica of {name}"
 
@@ -15019,6 +15022,12 @@ msgstr "Delete {name} at Hetzner"
 msgid "Deleted {name} at Hetzner"
 msgstr "Deleted {name} at Hetzner"
 
+msgid "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there, or HTTPS stops at {expires}."
+msgstr "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there, or HTTPS stops at {expires}."
+
+msgid "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there."
+msgstr "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there."
+
 msgid "Dockwell could not verify renewal through {provider} and has no current fleet HTTPS certificate on record. Check the DNS connection in Integrations and restore its nameservers at your registrar."
 msgstr "Dockwell could not verify renewal through {provider} and has no current fleet HTTPS certificate on record. Check the DNS connection in Integrations and restore its nameservers at your registrar."
 
@@ -15031,11 +15040,17 @@ msgstr "Existing records stay in place. Remove unhealthy or retired servers’ a
 msgid "From {was}"
 msgstr "From {was}"
 
+msgid "HTTPS for {name} renews through {to}"
+msgstr "HTTPS for {name} renews through {to}"
+
 msgid "HTTPS stops at {expires} unless the fleet certificate can renew through {provider}. Check the DNS connection in Integrations and restore its nameservers at your registrar."
 msgstr "HTTPS stops at {expires} unless the fleet certificate can renew through {provider}. Check the DNS connection in Integrations and restore its nameservers at your registrar."
 
 msgid "Hetzner"
 msgstr "Hetzner"
+
+msgid "If public DNS moved since, choose Renew through in Traffic path."
+msgstr "If public DNS moved since, choose Renew through in Traffic path."
 
 msgid "Keep {name} in the tunnel {target}"
 msgstr "Keep {name} in the tunnel {target}"
@@ -15102,6 +15117,12 @@ msgstr "Removed the server from the Hetzner entry for {name}"
 
 msgid "Removed {name} from the tunnel {target} at Cloudflare"
 msgstr "Removed {name} from the tunnel {target} at Cloudflare"
+
+msgid "Renew HTTPS for {name} through {to}"
+msgstr "Renew HTTPS for {name} through {to}"
+
+msgid "Renewed through {was} until now. Nothing changes at either provider."
+msgstr "Renewed through {was} until now. Nothing changes at either provider."
 
 msgid "Replace the DNS record for {name} at {providerName}, keeping what was there"
 msgstr "Replace the DNS record for {name} at {providerName}, keeping what was there"
@@ -23784,6 +23805,9 @@ msgstr "Destination nameservers"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 
+msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
+msgstr "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
+
 msgid "Finish and release old records"
 msgstr "Finish and release old records"
 
@@ -23795,6 +23819,21 @@ msgstr "Finish move"
 
 msgid "Finishing move to {toLabel}"
 msgstr "Finishing move to {toLabel}"
+
+msgid "HTTPS renews through {delegated}"
+msgstr "HTTPS renews through {delegated}"
+
+msgid "HTTPS renews through {pinned}"
+msgstr "HTTPS renews through {pinned}"
+
+msgid "HTTPS renews through {pinned} · can't read public DNS"
+msgstr "HTTPS renews through {pinned} · can't read public DNS"
+
+msgid "HTTPS renews through {pinned} · public DNS points at {delegated}"
+msgstr "HTTPS renews through {pinned} · public DNS points at {delegated}"
+
+msgid "HTTPS renews through {pinned} · public DNS points elsewhere"
+msgstr "HTTPS renews through {pinned} · public DNS points elsewhere"
 
 msgid "Hetzner entry is being removed"
 msgstr "Hetzner entry is being removed"
@@ -23893,6 +23932,15 @@ msgstr "Previous · {fromLabel}, zone {fromZone}"
 msgid "Public DNS for {zone} points to {toLabel}. Restore {fromLabel}'s nameservers at your registrar to finish cancelling."
 msgstr "Public DNS for {zone} points to {toLabel}. Restore {fromLabel}'s nameservers at your registrar to finish cancelling."
 
+msgid "Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations."
+msgstr "Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations."
+
+msgid "Public DNS points at {delegated}, so renewal follows it."
+msgstr "Public DNS points at {delegated}, so renewal follows it."
+
+msgid "Public DNS points at {delegated}, so renewal follows it. Renew through {delegated} to stop using {pinned}."
+msgstr "Public DNS points at {delegated}, so renewal follows it. Renew through {delegated} to stop using {pinned}."
+
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
 
@@ -23908,6 +23956,15 @@ msgstr "Releasing DNS management"
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
 
+msgid "Renew through {delegated}"
+msgstr "Renew through {delegated}"
+
+msgid "Renewal through {pinned} fails until an install admin has it renew through {delegated}."
+msgstr "Renewal through {pinned} fails until an install admin has it renew through {delegated}."
+
+msgid "Renewal through {pinned} fails until it renews through {delegated}."
+msgstr "Renewal through {pinned} fails until it renews through {delegated}."
+
 msgid "Review entry removal"
 msgstr "Review entry removal"
 
@@ -23922,6 +23979,9 @@ msgstr "TTL"
 
 msgid "Take over and replace"
 msgstr "Take over and replace"
+
+msgid "The current certificate ends {ends}"
+msgstr "The current certificate ends {ends}"
 
 msgid "The fewest connections, in the same region first"
 msgstr "The fewest connections, in the same region first"

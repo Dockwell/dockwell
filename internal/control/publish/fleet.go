@@ -237,10 +237,16 @@ func (p *Publisher) PutBack(ctx context.Context, id string) error {
 		}
 		created = true
 	}
-	var saved bool
+	var saved, orphaned bool
 	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 		current, err := tx.CloudflareRecordByID(ctx, row.ID)
-		if errors.Is(err, store.ErrNotFound) || err == nil && (current.RouteID != row.RouteID || current.State != row.State || current.Content != row.Content) {
+		if errors.Is(err, store.ErrNotFound) {
+			// A removal or release took the receipt while the record went back:
+			// what was written stays only where something still accounts for it.
+			orphaned, err = putBackOrphaned(ctx, tx, row, t, got)
+			return err
+		}
+		if err == nil && (current.RouteID != row.RouteID || current.State != row.State || current.Content != row.Content) {
 			return nil
 		}
 		if err != nil {
@@ -258,12 +264,41 @@ func (p *Publisher) PutBack(ctx context.Context, id string) error {
 	}); err != nil {
 		return err
 	}
+	if orphaned && created {
+		if err := t.dns.Delete(ctx, t.zone, got.ID); err != nil && !notFound(err) {
+			return fmt.Errorf("can't take back %s's record that went back after its receipt was removed at %s: %w", row.Name, t.displayName, err)
+		}
+		return nil
+	}
 	// If the row was withdrawing and the record was still intact at the provider,
 	// we reconciled its receipt back to published without re-creating it.
 	if saved && (!wasWithdrawing || created) {
 		p.note(ctx, ActionRestored, row.RouteID, told{Provider: row.Provider, ProviderKind: t.providerKind, Target: row.Zone, Name: row.Name, Action: int(resource.ProviderCreateRecord)})
 	}
 	return nil
+}
+
+// putBackOrphaned says whether a record PutBack wrote has nothing left that
+// accounts for it: no receipt of the route at that value and scope, and no
+// address the route handed to the operator (Q6).
+func putBackOrphaned(ctx context.Context, tx *store.Tx, row store.CloudflareRecord, t *target, got dnsproviders.Record) (bool, error) {
+	rows, err := tx.CloudflareRecordsOf(ctx, row.RouteID)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(rows, func(w store.CloudflareRecord) bool {
+		return sameRecordScope(w, t) && strings.EqualFold(w.Name, row.Name) && w.Type == row.Type && sameCanonicalValue(w.Type, w.Content, got.Content)
+	}) {
+		return false, nil
+	}
+	released, err := tx.ReleasedDNSRecordsOf(ctx, row.RouteID)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(released, func(m store.ReleasedDNSRecord) bool {
+		return m.Provider == row.Provider && m.ZoneID == t.zone.ID && strings.EqualFold(m.Name, row.Name) &&
+			m.Type == row.Type && sameCanonicalValue(m.Type, m.Address, got.Content)
+	}), nil
 }
 
 // holdRecord keeps a fleet route's new record of one server, held, writing nothing

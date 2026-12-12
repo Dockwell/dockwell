@@ -164,6 +164,48 @@ func (e *Engine) keysWith(ctx context.Context, items []item) *keyContext {
 	return k
 }
 
+// CertificateHeld reads where a route's own reviewed DNS publishing holds its
+// name, for certificate.RouteProof: a committed receipt, a fleet route's held or
+// withdrawn receipt, or an address the route handed to the operator through a
+// reviewed release or let-go (ADR 0138).
+func CertificateHeld(ctx context.Context, tx *store.Tx, routeID string, rt *resourcev1.Route) (certificate.Held, error) {
+	held := certificate.Held{}
+	records, err := tx.CloudflareRecordsOf(ctx, routeID)
+	if err != nil {
+		return nil, err
+	}
+	pub := rt.GetPublish()
+	for i := range records {
+		r := &records[i]
+		if !strings.EqualFold(r.Name, rt.GetDomain()) {
+			continue
+		}
+		fleetKept := rt.GetFleet() != nil && r.Fleet && (r.State == store.CloudflareWithdrawn || r.State == store.CloudflareWithdrawing)
+		if r.State != store.CloudflarePublished && !fleetKept {
+			continue
+		}
+		var ok bool
+		if pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
+			ok = r.Type == "CNAME" && r.Content == pub.GetTunnel()+".cfargotunnel.com"
+		} else {
+			ok = (r.Type == "A" || r.Type == "AAAA") && r.Proxied == (pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY)
+		}
+		if _, seen := held[r.Provider]; ok && !seen {
+			held[r.Provider] = r.ZoneID
+		}
+	}
+	released, err := tx.ReleasedDNSRecordsOf(ctx, routeID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range released {
+		if _, seen := held[r.Provider]; !seen && strings.EqualFold(r.Name, rt.GetDomain()) {
+			held[r.Provider] = r.ZoneID
+		}
+	}
+	return held, nil
+}
+
 // proven says whether a provider proves domain for project.
 func (k *keyContext) proven(rt *resourcev1.Route, project string) bool {
 	return certificate.ProvingProvider(k.providers, rt.GetDomain(), project, certificate.RouteProver(rt)) != ""
@@ -173,25 +215,37 @@ func (k *keyContext) provingChoice(rt *resourcev1.Route, project string) (picked
 	return certificate.ProvingProviderChoice(k.providers, rt.GetDomain(), project, certificate.RouteProver(rt))
 }
 
-// Publishing options are control-plane-only, so changes to certificate ownership
-// may have no agent step on which to check the fleet certificate.
-func (e *Engine) checkPublishingCertificates(ctx context.Context, items []item, routes []PublishRoute) error {
+// checkPublishingCertificates runs on every plan that changes a fleet route's
+// DNS publishing, whether or not it has a step on a server, and asks
+// certificate.RouteProof of the store as the plan leaves it: the question the
+// certificate manager asks of the store once it applies. A plan after which the
+// route's HTTPS certificate would have no provider to prove it is refused, so
+// plan and runtime can't disagree (ADR 0138).
+func (e *Engine) checkPublishingCertificates(ctx context.Context, items []item, routes []PublishRoute, steps map[resource.Ref][]resource.Step) error {
 	var keys *keyContext
 	for i := range routes {
 		r := &routes[i]
-		if r.After.GetFleet() == nil || r.After.GetTls() != "" || proto.Equal(r.Before.GetPublish(), r.After.GetPublish()) {
+		if r.After == nil || r.After.GetFleet() == nil || r.After.GetTls() != "" ||
+			proto.Equal(r.Before.GetPublish(), r.After.GetPublish()) && r.Before.GetTls() == r.After.GetTls() {
 			continue
 		}
 		if keys == nil {
 			keys = e.keysWith(ctx, items)
 		}
+		project := cmp.Or(r.Project, e.projectOf(ctx, keys, r.Ref.Scope))
+		proven := false
 		for _, server := range r.Servers {
 			if pub := r.After.GetPublish(); pub.GetReleaseDnsMove() {
-				project := e.projectOf(ctx, keys, r.Ref.Scope)
 				if c, ok := certificate.Serving(keys.shared, r.After.GetDomain(), project, server, e.controlServer, keys.panels); ok &&
 					c.Spec.GetDnsProvider() != pub.GetCertificateDnsProvider() {
 					return fault.New(ErrInvalid, "%s uses shared certificate %s. Review changing that certificate to the provider public DNS points at before releasing DNS management", r.After.GetDomain(), c.Name)
 				}
+			}
+			if _, shared := certificate.Serving(keys.shared, r.After.GetDomain(), project, server, e.controlServer, keys.panels); !shared && !proven {
+				if err := e.checkFleetProof(ctx, keys, r, project, steps[r.Ref]); err != nil {
+					return err
+				}
+				proven = true
 			}
 			if _, _, err := e.keyFor(ctx, keys, r.After, r.Ref, server); err != nil {
 				return err
@@ -199,6 +253,50 @@ func (e *Engine) checkPublishingCertificates(ctx context.Context, items []item, 
 		}
 	}
 	return nil
+}
+
+// checkFleetProof refuses a plan that leaves a fleet route with no provider to
+// prove its certificate: what the store holds for the route, with the records
+// the plan's own steps write or take on.
+func (e *Engine) checkFleetProof(ctx context.Context, keys *keyContext, r *PublishRoute, project string, steps []resource.Step) error {
+	held := certificate.Held{}
+	if r.ID != "" {
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			var err error
+			held, err = CertificateHeld(ctx, tx, r.ID, r.After)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	domain := r.After.GetDomain()
+	for i := range steps {
+		ps := steps[i].Provider
+		if ps == nil || !strings.EqualFold(ps.Name, domain) {
+			continue
+		}
+		switch ps.Action {
+		case resource.ProviderCreateRecord, resource.ProviderReplaceRecord, resource.ProviderTakeOnRecord:
+			if _, seen := held[ps.Provider]; !seen {
+				held[ps.Provider] = ps.ZoneID
+			}
+		default:
+		}
+	}
+	provider, _, tied := certificate.RouteProof(keys.providers, r.After, project, held)
+	switch {
+	case provider != "":
+		return nil
+	case len(tied) > 1:
+		return fault.New(ErrInvalid, "both %s hold %s's zone, so Dockwell can't tell which DNS provider should prove its certificate. Pick one provider when publishing %s, or create a shared certificate naming one",
+			strings.Join(tied, " and "), domain, domain)
+	}
+	if publisher := certificate.RoutePublisher(r.After); publisher != "" && keys.providers[publisher].GetEveryProject() {
+		return fault.New(ErrInvalid, "%s's HTTPS certificate would have no DNS provider to prove it: %s reaches this project as every project's provider, so it proves only names Dockwell publishes there, and this change leaves no record of %s there. "+
+			"Publish %s's server records at %s, or have an admin name the project on %s under Integrations", domain, publisher, domain, domain, publisher, publisher)
+	}
+	return fault.New(ErrInvalid, "%s is served from every server, so the control plane gets its certificate by DNS, once, for all of them, and no DNS provider proves it for its project. "+
+		"Have an admin connect its zone's DNS provider under Integrations, naming the project", domain)
 }
 
 // ownNames counts, for each server, the names its own certificate holds now: those

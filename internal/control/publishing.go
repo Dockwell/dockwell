@@ -27,6 +27,7 @@ func publisher(cfg *Config) *publish.Publisher {
 	p := &publish.Publisher{DB: cfg.Store, Providers: cfg.dns, Delegation: cfg.DelegationReader}
 	if cfg.certificates != nil {
 		p.FleetCertificateExpiry = cfg.certificates.FleetExpiry
+		cfg.certificates.FollowProof = p.FollowCertificateProof
 	}
 	if p.Delegation == nil {
 		if testing.Testing() {

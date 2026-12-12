@@ -38,6 +38,10 @@ func (c *countingDelegation) ZoneNSAndSOATTL(ctx context.Context, nameservers []
 	return c.inner.ZoneNSAndSOATTL(ctx, nameservers, zone)
 }
 
+func (c *countingDelegation) ZoneDNSKEY(ctx context.Context, nameservers []string, zone string) (bool, error) {
+	return c.inner.ZoneDNSKEY(ctx, nameservers, zone)
+}
+
 // D20: Interactive delegation reads cache unavailable/split results for 15 s
 // when fresh=false so filtered networks don't stall every form check, while
 // fresh=true always reads live.

@@ -117,23 +117,6 @@ type DNSReleaseCommitter interface {
 	PrepareDNSRelease(ctx context.Context, tx *store.Tx, changeID string, route PublishRoute) error
 }
 
-// HasUnverifiedCertificateRelease reports whether a release needs separate consent for HTTPS renewal risk.
-func (p *Plan) HasUnverifiedCertificateRelease() bool {
-	if p == nil {
-		return false
-	}
-	for i := range p.Servers {
-		server := &p.Servers[i]
-		for j := range server.Steps {
-			step := &server.Steps[j]
-			if step.Provider != nil && step.Provider.CertificateUnverified {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // SetPublisher has the engine plan and take steps at Cloudflare. Nil, as tests that
 // publish nothing leave it, plans none, and a route that asks to publish refuses
 // its plan.
@@ -220,7 +203,7 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 		return nil, fault.New(ErrInvalid, "%w", err)
 	}
 	if err == nil {
-		err = e.checkPublishingCertificates(ctx, items, routes)
+		err = e.checkPublishingCertificates(ctx, items, routes, steps)
 	}
 	for ref, list := range steps {
 		provided[ref] = list
@@ -295,6 +278,8 @@ func providerWords(state StepState, p *resource.ProviderStep) string {
 		doing, did = "Releasing DNS management for "+p.Name, "Released DNS management for "+p.Name
 	case resource.ProviderDNSAddressStays:
 		doing, did = p.Routing, p.Routing
+	case resource.ProviderMoveCertificateProof:
+		doing, did = "Renewing the HTTPS certificate for "+p.Name+" through "+p.Provider, "Renews the HTTPS certificate for "+p.Name+" through "+p.Provider
 	case resource.ProviderDeleteRecord:
 		doing, did = "Removing the DNS record for "+p.Name, "Removed the DNS record for "+p.Name
 	case resource.ProviderReplaceRecord:

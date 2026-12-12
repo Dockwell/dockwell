@@ -24,6 +24,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -452,12 +453,17 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 		return nil, err
 	}
 	var steps []resource.Step
-	if r.Before.GetFleet() != nil && len(r.Servers) < len(r.PreviousServers) {
+	// A server leaving, whether the change drops it or swaps it for another,
+	// may leave an address the operator manages published (Q5).
+	if r.Before.GetFleet() != nil {
 		released, err := p.releasedAddresses(ctx, r.ID)
 		if err != nil {
 			return nil, err
 		}
 		steps = append(steps, addressDepartureSteps(r, released)...)
+	}
+	if st, ok := p.certificateProofStep(ctx, r); ok {
+		steps = append(steps, st)
 	}
 	keep := map[string]bool{} // written records this plan keeps, by ID
 	beforePub := r.Before.GetPublish()
@@ -1340,11 +1346,19 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	consented := func(id string) bool {
 		return slices.ContainsFunc(pub.GetTakesOver(), func(t *resourcev1.TakeOver) bool { return t.GetRecordId() == id })
 	}
+	keep := map[string]bool{}
+	var steps []resource.Step
 	if liveSource == nil {
 		released, err := p.releasedAddresses(ctx, r.ID)
 		if err != nil {
 			return nil, nil, err
 		}
+		// A route whose DNS management was released publishes through a provider
+		// again: what it handed to the operator there, that its servers still
+		// want, it takes back by a reviewed step, so the keeper and its
+		// certificate follow it again. Otherwise a record let go stays the
+		// operator's, and nothing is planned for its address (ADR 0138).
+		reconnecting := certificate.RoutePublisher(r.Before) == ""
 		there = slices.DeleteFunc(there, func(x dnsproviders.Record) bool {
 			if consented(x.ID) || ours(x.ID) != nil {
 				return false
@@ -1353,16 +1367,28 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 				return m.Provider == t.provider && m.ZoneID == t.zone.ID && strings.EqualFold(m.Name, name) &&
 					m.Type == x.Type && m.Proxied == x.Proxied && sameCanonicalValue(m.Type, m.Address, x.Content)
 			})
-			if match {
-				want = slices.DeleteFunc(want, func(d dnsproviders.Record) bool {
-					return d.Type == x.Type && d.Proxied == x.Proxied && sameCanonicalValue(d.Type, d.Content, x.Content)
-				})
+			if !match {
+				return false
 			}
-			return match
+			i := slices.IndexFunc(want, func(d dnsproviders.Record) bool {
+				return d.Type == x.Type && d.Proxied == x.Proxied && sameCanonicalValue(d.Type, d.Content, x.Content)
+			})
+			if i >= 0 && reconnecting {
+				d := want[i]
+				keep[x.ID] = true
+				steps = append(steps, step(r, resource.ActionCreate, resource.ProviderStep{
+					Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderTakeOnRecord, Mode: moveReconnect,
+					Target: t.zone.Name, Name: name, ZoneID: t.zone.ID, Was: recordWords(x),
+					Record:  &resource.ProviderRecord{ID: x.ID, Type: x.Type, Name: x.Name, Content: x.Content, Proxied: x.Proxied, TTL: d.TTL, Comment: x.Comment, Server: ofServer[d.Content]},
+					Routing: "Takes back the record handed to you when DNS management was released, so Dockwell keeps it current again",
+				}, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: recordWords(x)}))
+			}
+			if i >= 0 {
+				want = slices.Delete(want, i, i+1)
+			}
+			return true
 		})
 	}
-	keep := map[string]bool{}
-	var steps []resource.Step
 	// Someone else's address record at the name, or a CNAME, stands in the way of
 	// every record, unless an admin agreed to replace it, which the first write does.
 	// During a live DNS provider move (liveSource != nil), pre-existing records at

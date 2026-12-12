@@ -47,6 +47,7 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 			CancelQuietSeconds:  172800,
 			DSConfirmedAt:       &checked,
 			DSClearedAt:         &delegated,
+			ConfirmedState:      "destination",
 			DSTTLSeconds:        86400,
 			DSQuietSeconds:      172800,
 			DetailCode:          "delegation_split",
@@ -73,7 +74,7 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 				return err
 			}
 			if got.DSConfirmedAt == nil || !got.DSConfirmedAt.Equal(checked) || got.DSClearedAt == nil ||
-				!got.DSClearedAt.Equal(delegated) || got.DSTTLSeconds != 86400 || got.DSQuietSeconds != 172800 {
+				!got.DSClearedAt.Equal(delegated) || got.DSTTLSeconds != 86400 || got.DSQuietSeconds != 172800 || got.ConfirmedState != "destination" {
 				t.Fatalf("DNSSEC wait didn't round-trip: %+v", got)
 			}
 

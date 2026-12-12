@@ -2599,6 +2599,9 @@ msgstr "移除 {name}"
 msgid "Remove {what} from {name}"
 msgstr "从 {name} 移除 {what}"
 
+msgid "Renew HTTPS for {domain} through {provider}"
+msgstr "改为通过 {provider} 续签 {domain} 的 HTTPS 证书"
+
 msgid "Replace lost replica of {name}"
 msgstr "替换 {name} 丢失的副本"
 
@@ -15014,6 +15017,12 @@ msgstr "在 Hetzner 删除 {name}"
 msgid "Deleted {name} at Hetzner"
 msgstr "已在 Hetzner 删除 {name}"
 
+msgid "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there, or HTTPS stops at {expires}."
+msgstr "Dockwell 现在无法读取公开 DNS。它在 {confirmed} 最后指向 {provider}，因此集群证书通过它续签，否则 HTTPS 将于 {expires} 停止工作。"
+
+msgid "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there."
+msgstr "Dockwell 现在无法读取公开 DNS。它在 {confirmed} 最后指向 {provider}，因此集群证书通过它续签。"
+
 msgid "Dockwell could not verify renewal through {provider} and has no current fleet HTTPS certificate on record. Check the DNS connection in Integrations and restore its nameservers at your registrar."
 msgstr "Dockwell 无法验证能否通过 {provider} 续签，也没有当前的集群 HTTPS 证书记录。请在集成中检查 DNS 连接，并在注册商处恢复该提供商的域名服务器。"
 
@@ -15026,11 +15035,17 @@ msgstr "现有记录会保留。请在 DNS 提供商处移除不健康或已退�
 msgid "From {was}"
 msgstr "原为 {was}"
 
+msgid "HTTPS for {name} renews through {to}"
+msgstr "{name} 的 HTTPS 证书通过 {to} 续签"
+
 msgid "HTTPS stops at {expires} unless the fleet certificate can renew through {provider}. Check the DNS connection in Integrations and restore its nameservers at your registrar."
 msgstr "如果无法通过 {provider} 续签集群证书，HTTPS 将于 {expires} 停止工作。请在集成中检查 DNS 连接，并在注册商处恢复该提供商的域名服务器。"
 
 msgid "Hetzner"
 msgstr "Hetzner"
+
+msgid "If public DNS moved since, choose Renew through in Traffic path."
+msgstr "如果此后公开 DNS 已更改，请在流量路径中选择改为通过其提供商续签。"
 
 msgid "Keep {name} in the tunnel {target}"
 msgstr "在隧道 {target} 中保留 {name}"
@@ -15097,6 +15112,12 @@ msgstr "已从 {name} 的 Hetzner 入口移除服务器"
 
 msgid "Removed {name} from the tunnel {target} at Cloudflare"
 msgstr "已在 Cloudflare 从隧道 {target} 中移除 {name}"
+
+msgid "Renew HTTPS for {name} through {to}"
+msgstr "改为通过 {to} 续签 {name} 的 HTTPS 证书"
+
+msgid "Renewed through {was} until now. Nothing changes at either provider."
+msgstr "此前通过 {was} 续签。两个提供商处都不会有任何更改。"
 
 msgid "Replace the DNS record for {name} at {providerName}, keeping what was there"
 msgstr "替换 {providerName} 上 {name} 的 DNS 记录，同时保留原有记录"
@@ -23779,6 +23800,9 @@ msgstr "目标域名服务器"
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
 
+msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
+msgstr "Dockwell 现在无法读取公开 DNS，因此继续通过 {pinned} 续签。"
+
 msgid "Finish and release old records"
 msgstr "完成迁移并释放旧记录"
 
@@ -23790,6 +23814,21 @@ msgstr "完成迁移"
 
 msgid "Finishing move to {toLabel}"
 msgstr "正在完成迁移至 {toLabel}"
+
+msgid "HTTPS renews through {delegated}"
+msgstr "HTTPS 证书通过 {delegated} 续签"
+
+msgid "HTTPS renews through {pinned}"
+msgstr "HTTPS 证书通过 {pinned} 续签"
+
+msgid "HTTPS renews through {pinned} · can't read public DNS"
+msgstr "HTTPS 证书通过 {pinned} 续签 · 无法读取公开 DNS"
+
+msgid "HTTPS renews through {pinned} · public DNS points at {delegated}"
+msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向 {delegated}"
+
+msgid "HTTPS renews through {pinned} · public DNS points elsewhere"
+msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向别处"
 
 msgid "Hetzner entry is being removed"
 msgstr "正在移除 Hetzner 入口"
@@ -23888,6 +23927,15 @@ msgstr "原提供商 · {fromLabel}，区域 {fromZone}"
 msgid "Public DNS for {zone} points to {toLabel}. Restore {fromLabel}'s nameservers at your registrar to finish cancelling."
 msgstr "{zone} 的公开 DNS 指向 {toLabel}。请在注册商处恢复 {fromLabel} 的域名服务器，以完成取消迁移。"
 
+msgid "Public DNS points at a provider Dockwell isn't connected to, so renewal fails. Connect it under Integrations."
+msgstr "公开 DNS 指向一个 Dockwell 未连接的提供商，因此续签会失败。请在集成中连接它。"
+
+msgid "Public DNS points at {delegated}, so renewal follows it."
+msgstr "公开 DNS 指向 {delegated}，因此续签随之进行。"
+
+msgid "Public DNS points at {delegated}, so renewal follows it. Renew through {delegated} to stop using {pinned}."
+msgstr "公开 DNS 指向 {delegated}，因此续签随之进行。改为通过 {delegated} 续签后即可停用 {pinned}。"
+
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
 
@@ -23903,6 +23951,15 @@ msgstr "正在解除 DNS 管理"
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
 
+msgid "Renew through {delegated}"
+msgstr "改为通过 {delegated} 续签"
+
+msgid "Renewal through {pinned} fails until an install admin has it renew through {delegated}."
+msgstr "在安装管理员改为通过 {delegated} 续签之前，通过 {pinned} 的续签会失败。"
+
+msgid "Renewal through {pinned} fails until it renews through {delegated}."
+msgstr "在改为通过 {delegated} 续签之前，通过 {pinned} 的续签会失败。"
+
 msgid "Review entry removal"
 msgstr "审核入口移除计划"
 
@@ -23917,6 +23974,9 @@ msgstr "TTL"
 
 msgid "Take over and replace"
 msgstr "接管并替换"
+
+msgid "The current certificate ends {ends}"
+msgstr "当前证书于 {ends} 到期"
 
 msgid "The fewest connections, in the same region first"
 msgstr "连接最少的副本，优先同一区域"

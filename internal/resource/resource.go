@@ -3097,6 +3097,7 @@ const (
 	ProviderDisableDNSSEC
 	ProviderReleaseDNS
 	ProviderDNSAddressStays
+	ProviderMoveCertificateProof
 )
 
 // Cloud provider steps create or remove servers and fleet entries.
@@ -3125,6 +3126,9 @@ type ProviderStep struct {
 	// check found of every other name, for a rule.
 	Was, To, Routing      string `json:",omitempty"`
 	CertificateUnverified bool   `json:",omitempty"`
+	// DelegationConfirmedAt is when public DNS last pointed at Provider, as
+	// RFC 3339, for a release that can't read delegation now.
+	DelegationConfirmedAt string `json:",omitempty"`
 
 	// ZoneID, Account and Tunnel say where it writes; Record is the record it
 	// writes, or the one it deletes, replaces or takes on, by its ID; Rule is the

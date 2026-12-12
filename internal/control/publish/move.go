@@ -59,6 +59,9 @@ const (
 	moveDropServer     = "dns_move_drop_server"
 	moveTakeOn         = "dns_move_take_on"
 	moveRetain         = "dns_move_retain"
+	// moveReconnect takes back a record the route handed to the operator when
+	// it publishes through that provider again (ADR 0138).
+	moveReconnect = "dns_move_reconnect"
 )
 
 const (
@@ -149,6 +152,11 @@ type moveDelegation struct {
 	quietSeconds       int64
 	cancelQuietSeconds int64
 	ds                 dnsproviders.DelegationResult
+	// signing says the source provider reports DNSSEC signing for the zone.
+	signing bool
+	// unsigned says every source nameserver served no DNSKEY at this reading.
+	// Anything else, a key or a failed read, counts as signed (Q2).
+	unsigned bool
 }
 
 type expectedAddr struct {
@@ -192,6 +200,7 @@ func saveDelegation(row *store.DNSProviderMove, d moveDelegation) {
 	row.CancelQuietSeconds = max(row.CancelQuietSeconds, d.cancelQuietSeconds)
 	if conclusive {
 		row.DelegationConfirmedAt = &now
+		row.ConfirmedState = d.delegationState
 	}
 	if blind {
 		row.BlindEndedAt = &now
@@ -216,6 +225,13 @@ func saveDelegation(row *store.DNSProviderMove, d moveDelegation) {
 
 // A recursive answer may carry only the remaining TTL. Remember whether
 // the parent supplied a full positive TTL before using a shorter wait.
+//
+// The DS wait is skipped only for a zone the source never signed: every source
+// nameserver served no DNSKEY, signing wasn't reported, and the parent showed no
+// DS at every conclusive reading. A DS removed before the move started can still
+// sit in a validating resolver's cache, and the move only makes that worse for a
+// signed zone, so a key, reported signing, an unreadable DNSKEY or DS, or a
+// blind stretch keeps the wait (ADR 0138, Q2).
 func saveDSObservation(row *store.DNSProviderMove, d moveDelegation) {
 	now, ds := d.observedAt, d.ds
 	row.DSQuietSeconds = max(row.DSQuietSeconds, int64(ds.ParentTTL), int64(ds.DSTTL), int64(ds.ParentDSTTL))
@@ -224,7 +240,7 @@ func saveDSObservation(row *store.DNSProviderMove, d moveDelegation) {
 	if uncertain && !row.DSNeedsWait {
 		row.DSClearedAt = nil
 	}
-	row.DSNeedsWait = row.DSNeedsWait || ds.DSPresent || uncertain
+	row.DSNeedsWait = row.DSNeedsWait || ds.DSPresent || uncertain || d.signing || !d.unsigned
 	if ds.DSPresent {
 		row.DSClearedAt = nil
 		row.DSConfirmedAt = &now
@@ -860,6 +876,12 @@ func (p *Publisher) observeDelegation(ctx context.Context, zone string, fromNS, 
 		reachedDestination: hasAnyNS(result.SeenNameservers, toNS) || hasAnyNS(result.Nameservers, toNS) || hasAnyNS(result.ParentNameservers, toNS),
 		sourceSeen:         hasAnyNS(result.SeenNameservers, fromNS) || hasAnyNS(result.Nameservers, fromNS) || hasAnyNS(result.ParentNameservers, fromNS),
 	}
+	// Once the DS wait is needed it stays needed, so the keys are read only
+	// until then, at the source's own nameservers.
+	if !existing.DSNeedsWait {
+		signed, err := p.Delegation.ZoneDNSKEY(ctx, fromNS, zone)
+		observation.unsigned = err == nil && !signed
+	}
 	// Record TTLs before the nameserver switch as well as after it. Lowering a
 	// TTL doesn't shorten the lifetime of an older answer already in a cache.
 	if observation.sourceSeen || state == delegationStateDestination {
@@ -1003,6 +1025,7 @@ func (p *Publisher) evaluateMoveState(
 	// states can never hide a moved, split, or unreadable delegation (D1, D2, D8, D9, D10).
 	zoneName := cmp.Or(res.toZone, res.fromZone)
 	observation, delRes, delDetailCode := p.observeDelegation(ctx, cmp.Or(zoneName, domain), res.fromNS, res.expectedNS, existing)
+	observation.signing = cfDNSSEC
 	res.moveDelegation = observation
 	res.delegationDetail = delDetailCode
 
@@ -2310,6 +2333,8 @@ func (p *Publisher) dnssecChangeTarget(ctx context.Context, domain, provider str
 		return nil, err
 	}
 	observation, _, delegationCode := p.observeDelegation(ctx, t.zone.Name, t.zone.Nameservers, move.ExpectedNameservers, move)
+	// Turning signing off is asked of a zone the source signs.
+	observation.signing = true
 	move, err = p.saveMoveObservation(ctx, move, observation)
 	if err != nil {
 		return nil, err
