@@ -1492,13 +1492,20 @@ export function alertTitle(
       switch (a.variant) {
         case "failover_completed":
         case "failover_completed_sync":
+        case "failover_completed_cache":
           return i18n._(msg`${subject} failed over from ${server} to ${where}`);
         case "failover_sync_stalled":
           return i18n._(msg`Writes on ${subject} are waiting on synchronous standby ${server}`);
         case "failover_held_back":
           return i18n._(msg`Automatic failover for ${subject} was held back`);
         case "failover_failed":
+        case "relay_applier_failed":
+        case "relay_applier_stalled":
           return i18n._(msg`Automatic failover for ${subject} failed`);
+        case "failover_relay_draining":
+          return i18n._(msg`${server} is still applying relay logs for ${subject}`);
+        case "failover_primary_stop_pending":
+          return i18n._(msg`${server} cannot confirm its database stopped`);
         case "failover_restore_mismatch":
           return i18n._(msg`Automatic failover for ${subject} is suspended after a control-plane restore`);
         case "failover_agent_downgraded":
@@ -1544,6 +1551,10 @@ export function fleetAlertDetail(
         msg`Last observed lag was ${String(lag)} s (up to ~${String(bound)} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild ${source}.`,
       );
     }
+    case "failover_completed_cache":
+      return i18n._(
+        msg`Recent acknowledged writes may have been lost. The age of the last replicated write is unknown.`,
+      );
     case "failover_completed_sync":
       return i18n._(
         msg`Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild ${source}.`,
@@ -1557,6 +1568,22 @@ export function fleetAlertDetail(
     case "failover_failed":
       return i18n._(
         msg`${source} stopped taking writes, and automatic failover to ${target} did not confirm for ${service}. Open the change or check ${target}.`,
+      );
+    case "relay_applier_failed":
+      return i18n._(
+        msg`${target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion.`,
+      );
+    case "relay_applier_stalled":
+      return i18n._(
+        msg`${target} stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion.`,
+      );
+    case "failover_relay_draining":
+      return i18n._(
+        msg`${source} is still applying received relay logs. Writes are unavailable until it finishes. Check the standby for a long transaction or a blocking lock.`,
+      );
+    case "failover_primary_stop_pending":
+      return i18n._(
+        msg`${source} cannot confirm its old database process stopped, so writes fail and automatic failover waits. Check Docker on ${source}.`,
       );
     case "failover_restore_mismatch":
       return i18n._(

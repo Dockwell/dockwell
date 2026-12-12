@@ -4,6 +4,7 @@ package database
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -97,6 +98,12 @@ func (r *ReplicaRuntime) sqlPrimaryStatus(ctx context.Context, c *docker.Contain
 	f := strings.Split(out, "\t")
 	if len(f) != 9 || f[6] != "0" {
 		return nil, errors.New("the SQL primary is read-only or did not report its settings. Check the database before adding a replica")
+	}
+	if replicaMaria(p) {
+		n := versionNumbers(f[0])
+		if len(n) < 2 || n[0] < 12 || n[0] == 12 && n[1] < 3 {
+			return nil, resource.Plainly("Upgrade the primary to MariaDB 12.3 or later to use replication.", errors.New("the primary needs MariaDB 12.3 or later for replication"))
+		}
 	}
 	major, err := replicaVersion(f[0])
 	if err != nil {
@@ -387,7 +394,7 @@ func (r *ReplicaRuntime) startSQLSeed(ctx context.Context, c *docker.Container, 
 	return err
 }
 
-func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Container, p *spec.PostgresReplica, res *agentv1.PostgresReplicaResult) error {
+func (r *ReplicaRuntime) sqlReplicationRow(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) (map[string]string, error) {
 	query := "SHOW REPLICA STATUS\\G"
 	if replicaMaria(p) {
 		query = "SHOW SLAVE STATUS\\G"
@@ -395,13 +402,27 @@ func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Contain
 	// MySQL's batch client hides field names in vertical output with -N.
 	out, err := r.sqlReplicaQuery(ctx, c.ID, query, "--column-names")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	row := map[string]string{}
+	var field string
 	for line := range strings.SplitSeq(out, "\n") {
-		if key, value, ok := strings.Cut(strings.TrimSpace(line), ": "); ok {
-			row[key] = value
+		line = strings.TrimSpace(line)
+		key, value, ok := strings.Cut(line, ":")
+		if ok && key != "" && !strings.ContainsAny(key, "- ,") {
+			row[key] = strings.TrimSpace(value)
+			field = key
+		} else if (field == "Retrieved_Gtid_Set" || field == "Executed_Gtid_Set") && line != "" {
+			row[field] += line
 		}
+	}
+	return row, nil
+}
+
+func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Container, p *spec.PostgresReplica, res *agentv1.PostgresReplicaResult) error {
+	row, err := r.sqlReplicationRow(ctx, c, p)
+	if err != nil {
+		return err
 	}
 	if len(row) == 0 {
 		return nil
@@ -427,7 +448,7 @@ func (r *ReplicaRuntime) sqlReplicaStatus(ctx context.Context, c *docker.Contain
 	return nil
 }
 
-var sqlWatermark = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_:, -]*$`) })
+var sqlWatermark = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_:,[:space:]-]*$`) })
 
 // The global SQL read lock covers privileged clients as well. Keep its session
 // open while the standby applies the exact GTID and the old container stops.
@@ -517,6 +538,108 @@ exec "$client" -h "$host" -P "$port" -u "$user" -N -B --connect-timeout=5 "$@"`,
 	default:
 		return release, nil
 	}
+}
+
+// Stop the receiver before reading its last position. Leave the applier
+// running until it reaches that position. A retry after RESET sees no channel.
+func (r *ReplicaRuntime) drainSQLRelay(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
+	drain, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	row, err := r.sqlReplicationRow(drain, c, p)
+	if err != nil || len(row) == 0 {
+		return err
+	}
+	stopIO, startSQL, running, field := "STOP REPLICA IO_THREAD", "START REPLICA SQL_THREAD", "Replica_SQL_Running", "Retrieved_Gtid_Set"
+	executed := "SELECT @@global.gtid_executed"
+	if replicaMaria(p) {
+		stopIO, startSQL, running, field = "STOP SLAVE IO_THREAD", "START SLAVE SQL_THREAD", "Slave_SQL_Running", "Gtid_IO_Pos"
+		executed = "SELECT @@global.gtid_slave_pos"
+	}
+	if _, err = r.sqlReplicaQuery(drain, c.ID, stopIO); err != nil {
+		return err
+	}
+	row, err = r.sqlReplicationRow(drain, c, p)
+	if err != nil {
+		return err
+	}
+	gtids, ok := row[field]
+	if !ok || !sqlWatermark().MatchString(gtids) {
+		return errors.New("the standby did not report its received GTIDs. Check replication before retrying promotion")
+	}
+	if gtids == "" {
+		return nil
+	}
+	if err := stoppedSQLApplier(row); err != nil {
+		return err
+	}
+	if row[running] != "Yes" {
+		if row[running] != "No" {
+			return errors.New("the standby did not report its SQL applier state. Check replication and resume the promotion")
+		}
+		if _, err := r.sqlReplicaQuery(drain, c.ID, startSQL); err != nil {
+			return errors.Join(errors.New("could not start the standby's SQL applier. The database is down until the replica finishes applying its relay logs. Check replication and resume the promotion"), err)
+		}
+	}
+	before, err := r.sqlReplicaQuery(drain, c.ID, executed)
+	if err != nil {
+		return err
+	}
+	query := "SELECT WAIT_FOR_EXECUTED_GTID_SET('" + gtids + "', 25)"
+	if replicaMaria(p) {
+		query = "SELECT IF(COALESCE(MASTER_GTID_WAIT('" + gtids + "', 25), -1) < 0, 1, 0)"
+	}
+	applied, err := r.sqlReplicaQuery(drain, c.ID, query)
+	if err == nil && applied == "0" {
+		return nil
+	}
+	if (err != nil || applied != "1") && (!errors.Is(drain.Err(), context.DeadlineExceeded) || ctx.Err() != nil) {
+		return errors.Join(errors.New("the standby could not confirm applying its received GTIDs. Check the replica"), err)
+	}
+	// Read again after the wait. A stopped or stalled applier must leave the
+	// relay logs intact and surface its error instead of retrying indefinitely.
+	check, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelCheck()
+	row, err = r.sqlReplicationRow(check, c, p)
+	if err != nil {
+		return errors.Join(errors.New("could not read the standby's SQL applier after waiting for relay logs. The database is down until the replica applies them. Check replication and resume the promotion"), err)
+	}
+	if err := stoppedSQLApplier(row); err != nil {
+		return err
+	}
+	if row[running] != "Yes" {
+		err := errors.New("the standby's SQL applier stopped. The database is down until the replica finishes applying its relay logs. Start the SQL applier and resume the promotion")
+		return resource.PlainlyBecause(resource.ReasonReplicaApplierFailed, err.Error(), err)
+	}
+	after, err := r.sqlReplicaQuery(check, c.ID, executed)
+	if err != nil {
+		return fmt.Errorf("read the standby's executed GTIDs: %w", err)
+	}
+	if before != after {
+		return resource.ErrReplicaRelayDrainPending
+	}
+	// GTIDs track commits. A worker executing a large transaction or waiting
+	// on a metadata lock can be busy without committing in this interval.
+	query = "SELECT EXISTS(SELECT 1 FROM performance_schema.replication_applier_status_by_worker WHERE CHANNEL_NAME='' AND SERVICE_STATE='ON' AND APPLYING_TRANSACTION <> '')"
+	if replicaMaria(p) {
+		query = "SELECT EXISTS(SELECT 1 FROM information_schema.PROCESSLIST WHERE COMMAND IN ('Slave_SQL', 'Slave_worker') AND COALESCE(STATE, '') NOT IN ('', 'Slave has read all relay log; waiting for more updates', 'Waiting for work from SQL thread', 'Waiting for the next event in relay log'))"
+	}
+	busy, err := r.sqlReplicaQuery(check, c.ID, query)
+	if err != nil || (busy != "0" && busy != "1") {
+		return errors.Join(errors.New("could not confirm whether the standby is applying a transaction. Check replication and resume the promotion"), err)
+	}
+	if busy == "1" {
+		return resource.ErrReplicaRelayDrainPending
+	}
+	err = errors.New("the standby's SQL applier did not advance. The database is down until the replica finishes applying its relay logs. Check the SQL applier and resume the promotion")
+	return resource.PlainlyBecause(resource.ReasonReplicaApplierStalled, err.Error(), err)
+}
+
+func stoppedSQLApplier(row map[string]string) error {
+	if msg := row["Last_SQL_Error"]; msg != "" || (row["Last_SQL_Errno"] != "" && row["Last_SQL_Errno"] != "0") {
+		err := fmt.Errorf("the standby's SQL applier stopped with error %s. The database is down until the replica finishes applying its relay logs. Fix the SQL error and resume the promotion", cmp.Or(msg, row["Last_SQL_Errno"]))
+		return resource.PlainlyBecause(resource.ReasonReplicaApplierFailed, err.Error(), err)
+	}
+	return nil
 }
 
 func (r *ReplicaRuntime) promoteSQL(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {

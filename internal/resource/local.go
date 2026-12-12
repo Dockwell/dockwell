@@ -151,6 +151,8 @@ var (
 	ErrNotConnected = errors.New("the server's agent isn't connected")
 	// ErrPostgresDrainAborted confirms the primary's gate reopened before fencing.
 	ErrPostgresDrainAborted = errors.New("PostgreSQL promotion stopped before fencing")
+	// ErrReplicaRelayDrainPending keeps the promotion applying while SQL drains its relay logs.
+	ErrReplicaRelayDrainPending = errors.New("applying received relay logs")
 	// ErrPathNotAnswering means a path on the server stopped answering, as a
 	// network mount does when its far end is down.
 	ErrPathNotAnswering = errors.New("a server path isn't answering")

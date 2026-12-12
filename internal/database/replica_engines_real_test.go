@@ -5,6 +5,8 @@ package database
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -26,25 +28,34 @@ import (
 
 func TestSQLReplicasStreamAndFenceOnRealDocker(t *testing.T) {
 	t.Run("mysql", func(t *testing.T) {
-		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, "mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364")
+		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, "mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364", false)
 	})
 	t.Run("mariadb", func(t *testing.T) {
-		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_MARIADB, "mariadb:12.3.3@sha256:d46e102fa8b9b72bfcdeb56f9dd538742092119dc8b11f31fe662605cd234cd9")
+		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_MARIADB, "mariadb:12.3.3@sha256:d46e102fa8b9b72bfcdeb56f9dd538742092119dc8b11f31fe662605cd234cd9", false)
 	})
 }
 
 func TestKeyValueReplicasStreamAndFenceOnRealDocker(t *testing.T) {
 	t.Run("redis", func(t *testing.T) {
-		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_REDIS, "redis:8.10.2@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901")
+		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_REDIS, "", false)
 	})
 	t.Run("valkey", func(t *testing.T) {
-		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_VALKEY, "valkey/valkey:8.1.8-alpine@sha256:94365b275456ae14621001c03556c732b1d93a0cdeacc317d1bdd52eba680885")
+		testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_VALKEY, "valkey/valkey:8.1.8-alpine@sha256:94365b275456ae14621001c03556c732b1d93a0cdeacc317d1bdd52eba680885", false)
 	})
 }
 
-func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
+func TestCatalogRedisReplicaSeedsOnFirstStartOnRealDocker(t *testing.T) {
+	testReplicaEngine(t, spec.ReplicaEngine_REPLICA_ENGINE_REDIS, "", true)
+}
+
+func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string, firstStartOnly bool) {
 	t.Helper()
 	client, ctx := dockertest.Real(t), t.Context()
+	const password = "test-db-admin"
+	var catalogCommand []string
+	if image == "" {
+		image, catalogCommand = dockertest.CatalogRedis(t, password)
+	}
 	if err := client.PullImage(ctx, image, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +84,7 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 	p := &spec.PostgresReplica{
 		Engine: engine, DatabaseId: "svc_fixture", Service: "database", PrimaryServer: "srv_primary", Server: "srv_standby",
 		Image: image, Major: uint32(Major(image)), FirstUser: "root", Password: strings.Repeat("a", 32),
-		SourcePassword: "test-db-admin", SourceServerId: 19, Retention: ReplicaBinlogSeconds,
+		SourcePassword: password, SourceServerId: 19, Retention: ReplicaBinlogSeconds,
 		BinlogSizeLimit: ReplicaBinlogBytes,
 	}
 	var primaryID string
@@ -105,6 +116,12 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 		cmd = []string{
 			bin, "--requirepass", p.GetSourcePassword(), "--appendonly", "yes",
 			"--enable-debug-command", "local", "--enable-module-command", "local",
+		}
+		if catalogCommand != nil {
+			cmd = catalogCommand
+			if !firstStartOnly {
+				cmd = append(cmd, "--enable-debug-command", "local", "--enable-module-command", "local")
+			}
 		}
 		env = []string{"REDISCLI_AUTH=" + p.GetSourcePassword()}
 	}
@@ -148,12 +165,17 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 		}
 		t.Fatalf("timed out waiting for %s", label)
 	}
+	var cacheACL *agentv1.ReplicaCacheACL
 	ask := func(op agentv1.PostgresReplicaCall_Operation, address string) (*agentv1.PostgresReplicaResult, error) {
 		callCtx := ctx
 		if ReplicaSQL(engine) && op == agentv1.PostgresReplicaCall_OPERATION_SEED {
 			callCtx = context.WithValue(ctx, sqlReplicaSeedEvidenceKey{}, true)
 		}
-		return r.Call(callCtx, &agentv1.PostgresReplicaCall{Scope: scope, Replica: p, Operation: op, ReplicaAddress: address})
+		call := &agentv1.PostgresReplicaCall{Scope: scope, Replica: p, Operation: op, ReplicaAddress: address}
+		if op == agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL || op == agentv1.PostgresReplicaCall_OPERATION_PROMOTE {
+			call.CacheAcl = cacheACL
+		}
+		return r.Call(callCtx, call)
 	}
 	call := func(op agentv1.PostgresReplicaCall_Operation, address string) *agentv1.PostgresReplicaResult {
 		t.Helper()
@@ -173,7 +195,7 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 		})
 		p.PrimaryContainer, p.PrimaryAddress, p.Port = got.GetContainer(), got.GetAddress(), got.GetPort()
 		p.PrimaryVolume, p.PrimaryVolumeCreated, p.SourceServerId = got.GetPrimaryVolume(), got.GetPrimaryVolumeCreated(), got.GetSourceServerId()
-		if got.GetMajor() != p.GetMajor() || got.GetCurrentRetention() != p.GetRetention() {
+		if got.GetMajor() != p.GetMajor() || !firstStartOnly && got.GetCurrentRetention() != p.GetRetention() {
 			t.Fatalf("source version or retention changed: %+v", got)
 		}
 	}
@@ -200,6 +222,14 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 			_ = client.RemoveVolume(context.Background(), volume)
 		})
 		target := call(agentv1.PostgresReplicaCall_OPERATION_PREPARE, "")
+		streaming := false
+		if ReplicaCache(engine) {
+			defer func() {
+				if t.Failed() && !streaming {
+					dockertest.ReportCacheReplica(t, client, client, p.GetPrimaryContainer(), target.GetContainer(), password)
+				}
+			}()
+		}
 		p.ReplicaAddress = target.GetAddress()
 		call(agentv1.PostgresReplicaCall_OPERATION_AUTHORIZE, p.GetReplicaAddress())
 		call(agentv1.PostgresReplicaCall_OPERATION_SEED, "")
@@ -209,7 +239,7 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 			if err != nil || account != p.GetReplicaAddress() {
 				t.Fatalf("replication login has host %q, want %s: %v", account, p.GetReplicaAddress(), err)
 			}
-		} else {
+		} else if !firstStartOnly {
 			// Let localhost reach the ACL check for these protected commands.
 			const enableLocal = "printf '%s\\n' 'enable-debug-command local' 'enable-module-command local' >> /data/.dockwell-replica/replica.conf"
 			if _, err := r.replicaExec(ctx, target.GetContainer(), "root", []string{"sh", "-ceu", enableLocal}, ""); err != nil {
@@ -223,6 +253,7 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 			out, _ := ask(agentv1.PostgresReplicaCall_OPERATION_STATUS, "")
 			return out.GetState() == "streaming"
 		})
+		streaming = true
 		standby, err := client.InspectContainer(ctx, target.GetContainer())
 		if err != nil {
 			t.Fatal(err)
@@ -234,7 +265,11 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 		}
 		return standby
 	}
-	old := newPrimary(docker.ScopedName(project, "original"), ReplicaPrimaryCommand(p, cmd, false))
+	primaryCommand := ReplicaPrimaryCommand(p, cmd, false)
+	if firstStartOnly {
+		primaryCommand = cmd
+	}
+	old := newPrimary(docker.ScopedName(project, "original"), primaryCommand)
 	inspect()
 	if ReplicaSQL(engine) {
 		_, err := r.sqlReplicaQuery(ctx, old.ID, "CREATE DATABASE data; CREATE TABLE data.items (value int) ENGINE=InnoDB; INSERT INTO data.items VALUES (1); CREATE USER 'reader'@'%' IDENTIFIED BY 'fixture-reader'; GRANT SELECT, UPDATE ON data.items TO 'reader'@'%';")
@@ -248,6 +283,14 @@ func testReplicaEngine(t *testing.T, engine spec.ReplicaEngine, image string) {
 		if _, err := r.keyValueQuery(ctx, old, p.GetPort(), "SET item existing\nSET b:x private"); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if firstStartOnly {
+		standby := seed(1)
+		if standby.RestartCount != 0 || !read(standby, 1) {
+			dockertest.ReportCacheReplica(t, client, client, old.ID, standby.ID, password)
+			t.Fatalf("the catalog Redis replica did not receive its data on the first start (restarts: %d)", standby.RestartCount)
+		}
+		return
 	}
 	for i := 1; i <= 2; i++ {
 		standby := seed(i)
@@ -344,8 +387,30 @@ if "$1" -h 127.0.0.1 -P "$2" -ureader -e 'UPDATE data.items SET value=90'; then 
 			_, err := ask(agentv1.PostgresReplicaCall_OPERATION_FENCE, "")
 			return err
 		})
+		if engine == spec.ReplicaEngine_REPLICA_ENGINE_REDIS && i == 1 {
+			// Simulate the committed user ACL snapshot after a user change.
+			// Review and promote while the original primary is still connected.
+			cacheACL = &agentv1.ReplicaCacheACL{}
+			for _, account := range p.GetAccounts() {
+				user := account.GetUser()
+				password := "fixture-" + account.GetName()
+				if user.GetCacheReadOnly() {
+					password = "fixture-readonly"
+				}
+				hash := sha256.Sum256([]byte(password))
+				cacheACL.Users = append(cacheACL.Users, &agentv1.ReplicaCacheACL_User{
+					Name: account.GetName(), PasswordHash: hex.EncodeToString(hash[:]),
+					Shared: user.GetShared(), KeyPrefix: user.GetKeyPrefix(), ReadOnly: user.GetCacheReadOnly(),
+				})
+			}
+			call(agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, "")
+			// The connected promotion refreshes before fencing.
+			call(agentv1.PostgresReplicaCall_OPERATION_REFRESH_ACL, "")
+			assertCacheLinkReadOnly(t, r, standby, p.GetPort(), "reader_a_1", "a:item", strconv.Itoa(value))
+		}
 		call(agentv1.PostgresReplicaCall_OPERATION_FENCE, "")
 		call(agentv1.PostgresReplicaCall_OPERATION_PROMOTE, "")
+		cacheACL = nil
 		if err := client.StartContainer(ctx, old.ID); !errors.Is(err, errPrimaryFenced) {
 			t.Fatalf("starting a fenced primary returned %v", err)
 		}

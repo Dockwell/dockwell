@@ -98,7 +98,7 @@ export const flow: Flow = {
     await page.route(add, (route) =>
       route.fulfill({ status: 200, contentType: "application/proto", body: bytes(1, planned) }),
     );
-    // Add it again's first step, the removal, as RemoveDatabaseReplica plans it.
+    // Seed replica again's first step, the removal, as RemoveDatabaseReplica plans it.
     const removal = Buffer.concat([
       bytes(1, "chg_01JD6Z3R8M9QF2K7T4XW5BNC1V"),
       bytes(2, "Remove the PostgreSQL replica on failover example"),
@@ -143,12 +143,12 @@ export const flow: Flow = {
         .getByRole("row", { name: /failover example/ })
         .getByRole("button", { name: "Promote replica" })
         .waitFor();
-      // A broken replica on a live server says so, with Add it again in place of a sentence of what to do (#1049, D1).
+      // A broken replica on a live server says so, with Seed replica again in place of a sentence of what to do (#1049, D1).
       const failoverRow = panel.getByRole("row", { name: /failover example/ });
       await failoverRow.getByText("Streaming stopped").waitFor();
-      // Add it again opens the removal first, which says it's the first of two and what comes next (the review's M3);
+      // Seed replica again opens the removal first, which says it's the first of two and what comes next (the review's M3);
       // closing it stops there.
-      await failoverRow.getByRole("button", { name: "Add it again" }).click();
+      await failoverRow.getByRole("button", { name: "Seed replica again" }).click();
       const first = page.getByRole("dialog", { name: "Review plan" }).last();
       await first
         .getByText(
@@ -158,7 +158,7 @@ export const flow: Flow = {
       await first.getByRole("button", { name: "Cancel", exact: true }).click();
       await first.waitFor({ state: "hidden" });
       if (await page.getByRole("dialog", { name: "Review plan" }).count()) {
-        throw new Error("closing the first of Add it again's plans opened the second");
+        throw new Error("closing the first of Seed replica again's plans opened the second");
       }
       // The table takes the panel's width (G5).
       const [tableWidth, bodyWidth] = await panel

@@ -102,8 +102,13 @@ func redisRules(hash string, shared bool, prefix string, srv redisServer) string
 // redisReadOnlyRules uses the app's key and channel prefix on a scoped cache.
 func redisReadOnlyRules(hash, prefix string, srv redisServer) string {
 	rules := "reset on #" + hash + " ~" + prefix + "* resetchannels &" + prefix +
-		"* +@read +@connection -@admin -@dangerous -scan -randomkey -dbsize -client|tracking" +
-		" -config -replicaof -slaveof -flushall -flushdb -script -module -debug -function -@scripting"
+		"* +@read +@connection -@admin -@dangerous -scan -randomkey -dbsize" +
+		" -config -replicaof -slaveof -flushall -flushdb -script -module -debug -@scripting"
+	if srv.Subcommands {
+		rules += " -client|tracking -function"
+	} else {
+		rules += " -client"
+	}
 	if srv.Search {
 		rules += " -@search"
 	}

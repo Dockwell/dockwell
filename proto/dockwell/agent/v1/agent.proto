@@ -503,6 +503,8 @@ message Hello {
   // supports OPERATION_SET_SYNC and resetting synchronous_standby_names on
   // promotion, deauthorization, and disarm.
   bool database_failover_sync = 693;
+  // Supports write leases and promotion for MySQL, MariaDB, Redis and Valkey.
+  bool database_failover_engines = 720;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -896,6 +898,8 @@ message Welcome {
   // keeps the highest it has seen and follows no control plane below it. The
   // move takes 620 to 629 in agent messages.
   Generation generation = 620;
+  // The control plane consumes failover samples for engines beyond PostgreSQL.
+  bool database_failover_engines = 720;
 }
 
 // Generation is a control plane's generation, with the MAC the control plane
@@ -4526,7 +4530,25 @@ message PostgresReplicaCall {
   // replica's slot; when false, resets synchronous_standby_names and
   // synchronous_commit on the primary (ADR 0137, Slice 2).
   bool synchronous = 695;
+  // Requests failover position evidence on OPERATION_STATUS for a non-PostgreSQL standby.
+  bool report_failover_position = 721;
+  // Replaces the standby ACL with the administrator and this complete list of
+  // current managed users. Present even when the list of managed users is empty.
+  ReplicaCacheACL cache_acl = 730;
 }
+// ReplicaCacheACL carries only the rules and password hashes needed by a standby.
+message ReplicaCacheACL {
+  // User describes the committed credential and permissions for one cache login.
+  message User {
+    string name = 1;
+    string password_hash = 2;
+    string key_prefix = 3;
+    bool shared = 4;
+    bool read_only = 5;
+  }
+  repeated User users = 1;
+}
+
 // PostgresReplicaResult reports the outcome or current PostgreSQL state.
 message PostgresReplicaResult {
   string primary_volume = 10;
@@ -4570,6 +4592,15 @@ message PostgresReplicaResult {
   // Primary's flushed WAL position (pg_current_wal_flush_lsn()) read right after
   // enabling synchronous replication so the coordinator can verify catch-up.
   string primary_flush_lsn = 694;
+  // Executed and received SQL GTID sets, separated by a pipe. Presence permits
+  // an empty set on a database that has never committed a GTID.
+  optional string received_gtids = 722;
+  // Replication ID for the reported cache offset.
+  string cache_repl_id = 728;
+  // The standby is still applying its received relay logs and promotion can retry.
+  bool relay_drain_pending = 731;
+  // Stable failure code for a SQL relay drain that could not finish.
+  string relay_drain_failure = 733;
 }
 
 // DatabaseFailoverAgentState summarizes persisted failover lease, veto and
@@ -4618,6 +4649,19 @@ message DatabaseLeaseRenew {
   int32 sync_waiters = 15;
   // True when the WAL sample included synchronous replication fields above.
   bool sync_sampled = 16;
+  // Committed GTID set on a MySQL or MariaDB primary.
+  optional string primary_gtids = 723;
+  // Age in milliseconds of the GTID or cache sample, or -1 if unavailable.
+  int64 engine_sample_age_ms = 724;
+  // Primary offset minus the selected replica's acknowledged offset.
+  optional int64 cache_pending_bytes = 725;
+  optional int64 cache_ack_age_seconds = 726;
+  int64 cache_backlog_bytes = 727;
+  // Replication stream ID and offset on the cache primary.
+  string cache_repl_id = 728;
+  optional int64 cache_primary_offset = 729;
+  // The agent dropped the write gate and has yet to confirm the old process stopped.
+  bool primary_stop_pending = 732;
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
@@ -4651,6 +4695,14 @@ message DatabaseWitnessReport {
   string received_lsn = 9;
   int64 replay_unix = 10;
   uint64 vetoed_generation = 11;
+  // Executed and received SQL GTID sets, separated by a pipe.
+  optional string received_gtids = 722;
+  // Replication ID for the reported cache offset.
+  string cache_repl_id = 728;
+  // Monotonic age of the standby status read, including time in the agent cache.
+  optional int64 status_age_ms = 724;
+  // The primary is fenced and reported that Docker has not confirmed its stop.
+  bool primary_stop_pending = 732;
 }
 
 // DatabaseLeaseDesired carries non-secret firewall and UDP 51827 peer rules

@@ -49,7 +49,7 @@ func Commands(env *Env, methods []*Method, nouns []Noun, kinds []*Kind) ([]*cobr
 	}
 	var replicas *cobra.Command
 	if databases := parents["databases"]; databases != nil {
-		replicas = &cobra.Command{Use: "replicas", Short: "Plan and inspect PostgreSQL replicas"}
+		replicas = &cobra.Command{Use: "replicas", Short: "Plan and inspect database replicas"}
 		databases.AddCommand(replicas)
 	}
 	replicaCommands := 0

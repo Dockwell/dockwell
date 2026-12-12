@@ -19394,8 +19394,8 @@ components:
                     format: uint32
                 maxLagBytes:
                     type: string
-                    description: Maximum last-reported unacknowledged backlog for
-                        cache async failover, in bytes.
+                    description: Maximum unacknowledged cache backlog, in bytes (0
+                        uses up to 4 MiB; range 1 to 16 MiB).
             description: ConfigureDatabaseFailoverRequest sets automatic failover
                 policy for a database (ADR 0137).
         ConfigureDatabaseFailoverResponse:
@@ -21844,6 +21844,14 @@ components:
                     type: string
                 rebuildServerName:
                     type: string
+                cacheBacklogBytes:
+                    type: string
+                    description: Maximum cache lag setting in bytes, limited by the
+                        replication backlog.
+                failureReason:
+                    type: string
+                    description: Stable failure code for a completed promotion attempt
+                        that failed.
             description: |-
                 DatabaseFailoverStatus describes a database's automatic failover policy,
                  live lease and witness status, and any prerequisite or pause reason (ADR 0137).
@@ -22087,6 +22095,10 @@ components:
                         The primary's server is connected, but its database didn't answer how replication
                          stands, so the primary isn't healthy. Removing the replica is refused while it is,
                          as the replica may hold the only good copy of the data.
+                cacheAgentUpdateNeeded:
+                    type: boolean
+                    description: The standby agent needs an update to apply the reviewed
+                        cache users.
             description: DatabaseReplica is a PostgreSQL standby and the latest reading
                 from its agent.
         DatabaseUser:
@@ -37677,6 +37689,10 @@ components:
                 maxLagSeconds:
                     type: integer
                     format: uint32
+                maxLagBytes:
+                    type: string
+                    description: Maximum unacknowledged cache backlog, in bytes (0
+                        keeps the saved limit).
             description: RebuildDatabaseReplicaRequest plans rebuilding a retired
                 primary server as a fresh standby (ADR 0137).
         RebuildDatabaseReplicaResponse:

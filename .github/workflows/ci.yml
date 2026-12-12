@@ -481,11 +481,17 @@ jobs:
           grep -q 'ufw fixture dual passed' "$RUNNER_TEMP/docker.out"
           grep -q 'ufw fixture v4 passed' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestPostgresReplicaStreamsAndFencesOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestCatalogRedisReplicaSeedsOnFirstStartOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDatabaseFailoverLeaseAndRestartOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestAutomaticDatabaseFailoverOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestCoordinatorAutomaticFailoverOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestSynchronousAutomaticFailoverZeroLossOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestSynchronousStallRecoveryAndRemovalResetOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          for test in TestMySQLAutomaticFailoverOnRealDocker TestMariaDBAutomaticFailoverOnRealDocker \
+                      TestRedisAutomaticFailoverOnRealDocker TestValkeyAutomaticFailoverOnRealDocker \
+                      TestSQLAutomaticFailoverHoldsBackOnRealDocker TestCacheAutomaticFailoverHoldsBackOnRealDocker; do
+            grep -q "^--- PASS: ${test} " "$RUNNER_TEMP/docker.out"
+          done
           grep -q '^--- PASS: TestABridgeMovesOutOfTheFleetRangeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for test in TestSQLReplicasStreamAndFenceOnRealDocker TestKeyValueReplicasStreamAndFenceOnRealDocker; do
             grep -q "^--- PASS: ${test} " "$RUNNER_TEMP/docker.out"

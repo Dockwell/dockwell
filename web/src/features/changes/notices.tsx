@@ -1306,6 +1306,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`If a slot loses required WAL, remove its replica and add it again.`,
         };
       }
+      case "database_failover_cache_async":
+        return {
+          key,
+          amber: true,
+          title: t`Recent acknowledged writes can be lost`,
+          detail: t`Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost.`,
+        };
       case "database_failover_sync_rtt": {
         const [primary, standby, ms] = note.names;
         if (!primary || !standby || !ms) break;

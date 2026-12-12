@@ -990,7 +990,13 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		out, err := c.cfg.PostgresReplicas.Call(ctx, call.GetPostgresReplica())
 		if err != nil {
-			out = &agentv1.PostgresReplicaResult{Error: err.Error(), DrainAborted: errors.Is(err, resource.ErrPostgresDrainAborted)}
+			plain, _ := resource.Explain(err)
+			out = &agentv1.PostgresReplicaResult{Error: plain, DrainAborted: errors.Is(err, resource.ErrPostgresDrainAborted), RelayDrainPending: errors.Is(err, resource.ErrReplicaRelayDrainPending)}
+			switch reason := resource.ReasonOf(err); reason {
+			case resource.ReasonReplicaApplierFailed, resource.ReasonReplicaApplierStalled:
+				out.RelayDrainFailure = reason
+			default:
+			}
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_PostgresReplica{PostgresReplica: out}}
 	case call.GetDatabaseImport() != nil:

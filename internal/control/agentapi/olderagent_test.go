@@ -486,3 +486,33 @@ func TestPostgresReplicaSetSyncRequiresSyncCapability(t *testing.T) {
 		t.Fatalf("OPERATION_SET_SYNC on capable agent = (%v, sent=%v), want call sent without ErrOlderAgent", err, curSent)
 	}
 }
+
+func TestEngineLeaseOperationsWithOlderAgents(t *testing.T) {
+	ops := []agentv1.PostgresReplicaCall_Operation{
+		agentv1.PostgresReplicaCall_OPERATION_ARM_LEASE,
+		agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE,
+		agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE,
+	}
+	for _, op := range ops {
+		t.Run(op.String(), func(t *testing.T) {
+			sent := false
+			a := NewAgents(resource.NewRegistry(), slog.New(slog.DiscardHandler))
+			s := a.open("srv_cache", "cache", &agentv1.Hello{
+				PostgresReplicas: true, DatabaseReplicaEngines: true, DatabaseFailoverLease: true,
+			}, func(*agentv1.ConnectResponse) error {
+				sent = true
+				return errors.New("fixture stops here")
+			})
+			_, err := s.PostgresReplica(t.Context(), &agentv1.PostgresReplicaCall{
+				Operation: op, Replica: &resourcev1.PostgresReplica{Engine: resourcev1.ReplicaEngine_REPLICA_ENGINE_REDIS},
+			})
+			if op == agentv1.PostgresReplicaCall_OPERATION_DISARM_LEASE {
+				if !sent || errors.Is(err, ErrOlderAgent) {
+					t.Fatalf("supported disarm was refused: %v", err)
+				}
+			} else if sent || !errors.Is(err, ErrOlderAgent) {
+				t.Fatalf("unsafe lease operation reached the older agent: %v", err)
+			}
+		})
+	}
+}

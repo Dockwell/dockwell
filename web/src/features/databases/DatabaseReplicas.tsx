@@ -84,6 +84,7 @@ export function DatabaseReplicas({
     fence_removed: { word: t`Server removed before fencing`, status: "down" },
     target_fenced: { word: t`Broken`, status: "down" },
     broken: { word: t`Broken`, status: "down" },
+    agent_outdated: { word: t`Update needed`, status: "degraded" },
   };
   // Seeding a replica again is removing it, then adding it on the same server: two reviewed plans from one button.
   // The first says it's the first and what comes next; only its Done opens the second, so × stops after the
@@ -151,7 +152,7 @@ export function DatabaseReplicas({
   /**
    * Why a replica stopped streaming, with its one way on (#1049, D1 and the review's H1). The primary first: a down
    * primary leaves Promote as the way on, and an unhealthy one leaves nothing that deletes the replica, which may
-   * hold the only good copy. Then the replica's own server. Only with both well is Add it again offered.
+   * hold the only good copy. Then the replica's own server. Only with both well is Seed replica again offered.
    */
   const stopped = (row: DatabaseReplica) => {
     const primary = primaryOf(row);
@@ -230,7 +231,7 @@ export function DatabaseReplicas({
         <span>{row.walStatus === "lost" ? t`Its slot lost the changes it needs` : t`Streaming stopped`}</span>
         {remove.allowed && add.allowed ? (
           <Button size="sm" variant="secondary" onClick={() => addAgain(row)}>
-            <Trans>Add it again</Trans>
+            <Trans>Seed replica again</Trans>
           </Button>
         ) : null}
       </span>
@@ -289,6 +290,10 @@ export function DatabaseReplicas({
     return (
       <div className="database-replica-details">
         <StatusBadge status={state?.status ?? "unknown"} label={state?.word ?? t`Unknown`} labelIsState />
+        {row.cacheAgentUpdateNeeded ? <span>{t`Update needed`}</span> : null}
+        {row.cacheAgentUpdateNeeded || row.state === "agent_outdated" ? (
+          <UpgradeAgentLink serverIds={[row.serverId]} />
+        ) : null}
         {row.state === "fence_pending" ? (
           failover?.reasonCode === "failover_failed" ? (
             <Trans>Fencing {label(row)} when it reconnects.</Trans>
@@ -403,6 +408,7 @@ export function DatabaseReplicas({
         { key: "lag", header: t`Replication lag`, render: lag },
         { key: "actions", header: t`Actions`, render: actions },
       ];
+  const standbyToPin = replicas.find((row) => row.serverId === failover?.standbyServerId);
   return (
     <div>
       <Panel id="replicas" title={t`Replicas`}>
@@ -467,7 +473,11 @@ export function DatabaseReplicas({
                 </Button>
               }
             >
-              <Trans>Adding a replica restarts the cache, which can lose recent writes.</Trans>
+              {failover?.reasonCode === "replica_cache_persistence" ? (
+                <Trans>Automatic failover needs append-only persistence.</Trans>
+              ) : (
+                <Trans>Adding a replica restarts the cache, which can lose recent writes.</Trans>
+              )}
             </Callout>
           ) : null}
           {canDisablePrimaryReplication && remove.allowed ? (
@@ -516,6 +526,11 @@ export function DatabaseReplicas({
             failover={failover}
             refresh={refresh}
             onAddReplica={add.allowed && target ? () => addReplicaPlan(target.serverId) : undefined}
+            onPinReplica={
+              standbyToPin && add.allowed && remove.allowed && !primaryFenced && !primaryWrong(standbyToPin)
+                ? () => addAgain(standbyToPin)
+                : undefined
+            }
           />
         </div>
       </Panel>

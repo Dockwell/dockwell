@@ -25,6 +25,27 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
     );
   });
 
+  it("localizes a failed applier and a generic failure without exposing raw text", async () => {
+    const alert = {
+      subjectName: "orders",
+      serverId: "srv_1",
+      serverName: "db-1",
+      where: "db-2",
+      variant: "relay_applier_failed",
+      detail:
+        "The standby's SQL applier stopped with error Duplicate entry. Fix the SQL error and resume the promotion.",
+    };
+    await activateLocale("zh-CN");
+    try {
+      expect(fleetAlertDetail(alert, i18n)).toContain("无法应用中继日志");
+      const generic = fleetAlertDetail({ ...alert, variant: "failover_failed" }, i18n);
+      expect(generic).toContain("尚未确认");
+      expect(generic).not.toContain("Duplicate entry");
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
   it("translates every database failover alert detail in English and zh-CN", async () => {
     const variants = [
       "failover_completed",
@@ -32,6 +53,10 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
       "failover_sync_stalled",
       "failover_held_back",
       "failover_failed",
+      "failover_primary_stop_pending",
+      "failover_relay_draining",
+      "relay_applier_failed",
+      "relay_applier_stalled",
       "failover_restore_mismatch",
       "failover_agent_downgraded",
       "failover_reboot_failed",

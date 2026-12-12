@@ -924,6 +924,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		hello.DatabaseFailoverLeaseProblem = problem
 		hello.DatabaseFailoverStates = cfg.DatabaseFailoverLeases.HelloStates()
 		hello.DatabaseFailoverSync = supported
+		hello.DatabaseFailoverEngines = supported
 	}
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.KeepsControlBackups = cfg.Dir != ""
@@ -985,7 +986,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	// The stream carries stats up and calls down, with their results back
 	// up. Sends take turns, and the request side closes between two.
 	out := newSender(stream)
-	send := out.send
+	send := databaseFailoverSender(out.send, welcome.GetDatabaseFailoverEngines())
 	if cfg.DatabaseFailoverLeases != nil {
 		detachLeases := cfg.DatabaseFailoverLeases.AttachStream(send)
 		defer detachLeases()
@@ -1324,6 +1325,37 @@ type requestSide interface {
 type sender struct {
 	stream requestSide
 	turn   chan struct{} // held by the send or the close under way
+}
+
+func databaseFailoverSender(send func(*agentv1.ConnectRequest) error, supportsEngines bool) func(*agentv1.ConnectRequest) error {
+	if supportsEngines {
+		return send
+	}
+	return func(req *agentv1.ConnectRequest) error {
+		if renew := req.GetDatabaseLeaseRenew(); renew != nil {
+			renew.PrimaryGtids = nil
+			renew.EngineSampleAgeMs = 0
+			renew.CachePendingBytes = nil
+			renew.CacheAckAgeSeconds = nil
+			renew.CacheBacklogBytes = 0
+			renew.CacheReplId = ""
+			renew.CachePrimaryOffset = nil
+			renew.PrimaryStopPending = false
+		}
+		if witness := req.GetDatabaseWitnessReport(); witness != nil {
+			witness.ReceivedGtids = nil
+			witness.CacheReplId = ""
+			witness.StatusAgeMs = nil
+			witness.PrimaryStopPending = false
+		}
+		if replica := req.GetResult().GetPostgresReplica(); replica != nil {
+			replica.RelayDrainPending = false
+			replica.RelayDrainFailure = ""
+			replica.ReceivedGtids = nil
+			replica.CacheReplId = ""
+		}
+		return send(req)
+	}
 }
 
 func newSender(stream requestSide) *sender {

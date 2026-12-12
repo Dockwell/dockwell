@@ -717,6 +717,10 @@ func (d *UserDriver) recordKey(key string, g *given) error {
 	} else {
 		all[key] = *g
 	}
+	return d.writeUserRecords(all)
+}
+
+func (d *UserDriver) writeUserRecords(all map[string]given) error {
 	b, err := json.Marshal(all)
 	if err != nil {
 		return err

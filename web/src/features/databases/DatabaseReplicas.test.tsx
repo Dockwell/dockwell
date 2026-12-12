@@ -101,7 +101,7 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     expect(await screen.findByText("web-3 is down, so its replica stopped")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open web-3" })).toHaveAttribute("href", "/servers/srv_3");
     expect(screen.queryByText(/Check the server and private network/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
   });
 
   it("with streaming stopped and both servers well, adds it again in two steps, the first saying so (M3)", async () => {
@@ -113,7 +113,7 @@ describe("database replicas say what's wrong with the button that fixes it (#104
       { databases: { removeDatabaseReplica, addDatabaseReplica } },
     );
     expect(await screen.findByText("Streaming stopped")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Add it again" }));
+    await user.click(screen.getByRole("button", { name: "Seed replica again" }));
     const sheet = await screen.findByRole("dialog", { name: /plan/i });
     expect(
       await within(sheet).findByText(
@@ -138,7 +138,7 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     expect(await screen.findByText("db-1 is down, so streaming stopped")).toBeVisible();
     expect(screen.getByRole("button", { name: "Promote replica" })).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
   });
 
@@ -186,14 +186,14 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     expect(await screen.findByText("db-1 is down")).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
   });
 
   it("with the primary's database not answering, offers nothing that deletes the replica (H1)", async () => {
     renderReplicas({ replicas: [replica({ state: "broken", primaryUnanswered: true })] });
     expect(await screen.findByText("The primary isn't healthy, so streaming stopped")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open db-1" })).toHaveAttribute("href", "/servers/srv_1");
-    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
   });
 
@@ -207,7 +207,7 @@ describe("database replicas say what's wrong with the button that fixes it (#104
     });
     renderReplicas({ db: unread, replicas: [replica({ state: "stopped" })] });
     expect(await screen.findByText("The primary isn't healthy, so streaming stopped")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
   });
 
   it("names the one server a replica can go on in its button, and offers a picker for several (G5)", async () => {
@@ -266,7 +266,7 @@ describe("database replicas say what's wrong with the button that fixes it (#104
           canPromote: true,
         }),
         servers: liveFleet,
-        expectedButtons: ["Add it again", "Promote replica", "Remove replica"],
+        expectedButtons: ["Seed replica again", "Promote replica", "Remove replica"],
       },
       {
         name: "broken with removed primary server",
@@ -286,7 +286,7 @@ describe("database replicas say what's wrong with the button that fixes it (#104
         name: "stopped with live servers and promotable",
         row: replica({ state: "stopped", canPromote: true }),
         servers: liveFleet,
-        expectedButtons: ["Add it again", "Promote replica", "Remove replica"],
+        expectedButtons: ["Seed replica again", "Promote replica", "Remove replica"],
       },
       {
         name: "broken with down primary server",
@@ -1033,7 +1033,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
       ).toBeVisible();
       expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
       expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Turn on automatic failover" })).toBeNull();
       first.unmount();
 
@@ -1066,7 +1066,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
       );
       expect(await screen.findByText("Paused because db-1 was locally disarmed.")).toBeVisible();
       expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Add it again" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
       paused.unmount();
 
       await activateLocale("zh-CN");
@@ -1345,5 +1345,89 @@ describe("automatic database failover controls (ADR 0137)", () => {
       "href",
       "/fleet-actions?servers=srv_1&action=upgrade",
     );
+  });
+});
+
+describe("replica recovery actions", () => {
+  it("offers the same reseed action when failover needs a pinned address", async () => {
+    const removeDatabaseReplica = vi.fn(() => ({ change: webPlanned() }));
+    renderReplicas(
+      {
+        db: create(DatabaseSchema, { ...db, engine: DatabaseEngine.REDIS }),
+        failover: create(DatabaseFailoverStatusSchema, {
+          state: "off",
+          reasonCode: "failover_cache_address",
+          standbyServerId: "srv_2",
+        }),
+        replicas: [replica({ state: "streaming" })],
+      },
+      { databases: { removeDatabaseReplica } },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Seed replica again" }));
+    expect(removeDatabaseReplica).toHaveBeenCalledWith(expect.objectContaining({ server: "srv_2" }), expect.anything());
+  });
+
+  it("shows the upgrade next to the standby's own broken state", async () => {
+    renderReplicas({ replicas: [replica({ state: "broken", cacheAgentUpdateNeeded: true })] });
+    const region = await screen.findByRole("region", { name: "Replicas" });
+    expect(within(region).getByText("Broken")).toBeVisible();
+    expect(within(region).getByText("Update needed")).toBeVisible();
+    expect(within(region).getByRole("link", { name: "Upgrade agent" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("srv_2"),
+    );
+  });
+
+  it.each([
+    {
+      failover: create(DatabaseFailoverStatusSchema, {
+        state: "promoting",
+        reasonCode: "failover_relay_draining",
+        standbyServerId: "srv_2",
+        standbyServerName: "db-2",
+        activeChangeId: "chg_relay",
+      }),
+      row: "db-2 is applying received relay logs.",
+      banner: "The database is down while db-2 applies its received relay logs.",
+      action: "Open change",
+      href: "/changes/chg_relay",
+    },
+    {
+      failover: create(DatabaseFailoverStatusSchema, {
+        enabled: true,
+        state: "degraded",
+        reasonCode: "failover_primary_stop_pending",
+        primaryServerId: "srv_1",
+        primaryServerName: "db-1",
+      }),
+      row: "Writes are unavailable while db-1 checks that its old database process stopped.",
+      banner: "Writes are unavailable and automatic failover is waiting. Check Docker on db-1.",
+      action: "Open db-1",
+      href: "/servers/srv_1",
+    },
+  ])("shows the recovery status and its action", async ({ failover, row, banner, action, href }) => {
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
+          <DatabaseReplicas
+            db={db}
+            replicas={[]}
+            candidates={[]}
+            failover={failover}
+            meshEnabled
+            cacheAppendonly={undefined}
+            canDisablePrimaryReplication={false}
+            error={undefined}
+            refresh={() => {}}
+          />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, {});
+    expect(await screen.findByText(banner)).toBeVisible();
+    expect(screen.getByText(row)).toBeVisible();
+    expect(screen.getByRole("link", { name: action })).toHaveAttribute("href", href);
   });
 });

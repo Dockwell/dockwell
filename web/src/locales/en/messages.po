@@ -1437,6 +1437,9 @@ msgstr "Put back {path} on {server}, which can let someone back in"
 msgid "Read {path} on {server}"
 msgstr "Read {path} on {server}"
 
+msgid "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
+msgstr "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
+
 msgid "Refused a push to {name} whose secret didn't match"
 msgstr "Refused a push to {name} whose secret didn't match"
 
@@ -1989,6 +1992,9 @@ msgstr "{server} and {where} are relayed through the control server"
 msgid "{server} can't be reached"
 msgstr "{server} can't be reached"
 
+msgid "{server} cannot confirm its database stopped"
+msgstr "{server} cannot confirm its database stopped"
+
 msgid "{server} cannot enforce failover write leases for {subject}"
 msgstr "{server} cannot enforce failover write leases for {subject}"
 
@@ -2000,6 +2006,9 @@ msgstr "{server} is back"
 
 msgid "{server} is back, after {span} down"
 msgstr "{server} is back, after {span} down"
+
+msgid "{server} is still applying relay logs for {subject}"
+msgstr "{server} is still applying relay logs for {subject}"
 
 msgid "{server} joined as the control server"
 msgstr "{server} joined as the control server"
@@ -2040,6 +2049,9 @@ msgstr "{service} is healthy on its destination. Cleanup waits for {source} to r
 msgid "{source} already moved ahead of this backup for {service}, so write leases and automatic failover are suspended."
 msgstr "{source} already moved ahead of this backup for {service}, so write leases and automatic failover are suspended."
 
+msgid "{source} cannot confirm its old database process stopped, so writes fail and automatic failover waits. Check Docker on {source}."
+msgstr "{source} cannot confirm its old database process stopped, so writes fail and automatic failover waits. Check Docker on {source}."
+
 msgid "{source} cannot enforce failover write leases for {service}, so automatic failover stays paused until its agent is updated."
 msgstr "{source} cannot enforce failover write leases for {service}, so automatic failover stays paused until its agent is updated."
 
@@ -2048,6 +2060,9 @@ msgstr "{source} did not finish its planned reboot, so automatic failover stays 
 
 msgid "{source} has been away for 30 s, so writes on {service} wait."
 msgstr "{source} has been away for 30 s, so writes on {service} wait."
+
+msgid "{source} is still applying received relay logs. Writes are unavailable until it finishes. Check the standby for a long transaction or a blocking lock."
+msgstr "{source} is still applying received relay logs. Writes are unavailable until it finishes. Check the standby for a long transaction or a blocking lock."
 
 msgid "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
 msgstr "{source} is unreachable and automatic failover to {target} was held back, so writes fail until {source} recovers or you review Promote replica."
@@ -2096,6 +2111,12 @@ msgstr "{subject} on {server} can't reach its database"
 
 msgid "{subject}'s certificate has ended"
 msgstr "{subject}'s certificate has ended"
+
+msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
+msgstr "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
+
+msgid "{target} stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion."
+msgstr "{target} stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion."
 
 msgid "{task} failed"
 msgstr "{task} failed"
@@ -8706,6 +8727,7 @@ msgstr "Open server updates"
 msgid "Open servers"
 msgstr "Open servers"
 
+#. placeholder {0}: blockingName || standbyName
 #. placeholder {0}: reader.name
 #. placeholder {0}: s.serverName
 msgid "Open {0}"
@@ -16451,6 +16473,9 @@ msgstr "Read it for the rest before you pass one a secret."
 msgid "Reboot may wait until the next day"
 msgstr "Reboot may wait until the next day"
 
+msgid "Recent acknowledged writes can be lost"
+msgstr "Recent acknowledged writes can be lost"
+
 msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
 msgstr "Reconnect the app with its own prefixed cache user or run it beside the cache."
 
@@ -16471,6 +16496,9 @@ msgstr "Replaces {name} on {server} with the copy from {taken}"
 
 msgid "Replaces {name} on {server} with the dump from {taken}"
 msgstr "Replaces {name} on {server} with the dump from {taken}"
+
+msgid "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
+msgstr "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
 
 msgid "Restarts only container {id} on this server"
 msgstr "Restarts only container {id} on this server"
@@ -19306,14 +19334,26 @@ msgstr "Promoting {standbyName} to primary and updating linked apps on the priva
 msgid "Rebuild {rebuildName} as replica"
 msgstr "Rebuild {rebuildName} as replica"
 
+msgid "The database is down while {standbyName} applies its received relay logs."
+msgstr "The database is down while {standbyName} applies its received relay logs."
+
 msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 msgstr "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 
 msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 msgstr "The primary was stopped and locally disarmed, so promote the replica to restore the database."
 
+msgid "The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
+msgstr "The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
+
 msgid "The standby disconnected while synchronous failover is on."
 msgstr "The standby disconnected while synchronous failover is on."
+
+msgid "The standby stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion."
+msgstr "The standby stopped making progress on its relay logs. Writes are unavailable. Check replication and resume promotion."
+
+msgid "Writes are unavailable and automatic failover is waiting. Check Docker on {name}."
+msgstr "Writes are unavailable and automatic failover is waiting. Check Docker on {name}."
 
 msgid "Writes on {primaryName} are waiting on the standby"
 msgstr "Writes on {primaryName} are waiting on the standby"
@@ -19332,6 +19372,9 @@ msgstr "{blockingName} was stopped and locally disarmed, so promote the replica 
 
 msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
 msgstr "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
+
+msgid "{name} cannot confirm its database stopped"
+msgstr "{name} cannot confirm its database stopped"
 
 msgid "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
 msgstr "{primaryName} did not finish its planned reboot, so automatic failover stays paused during recovery."
@@ -19362,6 +19405,9 @@ msgstr "Asynchronous"
 msgid "Automatic failover"
 msgstr "Automatic failover"
 
+msgid "Automatic failover could not start."
+msgstr "Automatic failover could not start."
+
 msgid "Automatic failover did not confirm promotion yet."
 msgstr "Automatic failover did not confirm promotion yet."
 
@@ -19374,19 +19420,41 @@ msgstr "Automatic failover is paused."
 msgid "Automatic failover is unavailable."
 msgstr "Automatic failover is unavailable."
 
+msgid "Automatic failover needs a pinned private address."
+msgstr "Automatic failover needs a pinned private address."
+
+msgid "Automatic failover needs append-only persistence."
+msgstr "Automatic failover needs append-only persistence."
+
+msgid "Automatic failover needs at least 1 MiB of replication backlog."
+msgstr "Automatic failover needs at least 1 MiB of replication backlog."
+
 msgid "Automatic failover settings"
 msgstr "Automatic failover settings"
 
 msgid "Automatic failover to {target} did not confirm promotion yet."
 msgstr "Automatic failover to {target} did not confirm promotion yet."
 
+#. placeholder {0}: String(maxCacheMiB)
+msgid "Between 1 and {0} MiB, based on the replication backlog."
+msgstr "Between 1 and {0} MiB, based on the replication backlog."
+
+#. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {0}: String(MIN_WAIT_SECONDS)
+#. placeholder {1}: String(MAX_LAG_SECONDS)
 #. placeholder {1}: String(MAX_WAIT_SECONDS)
 msgid "Between {0} and {1} seconds."
 msgstr "Between {0} and {1} seconds."
 
 msgid "Counting down"
 msgstr "Counting down"
+
+msgid "Dockwell could not confirm replication lag to {standbyName}."
+msgstr "Dockwell could not confirm replication lag to {standbyName}."
+
+#. placeholder {0}: String(maxCacheMiB)
+msgid "Enter a max lag between 1 and {0} MiB."
+msgstr "Enter a max lag between 1 and {0} MiB."
 
 #. placeholder {0}: String(MIN_LAG_SECONDS)
 #. placeholder {1}: String(MAX_LAG_SECONDS)
@@ -19422,13 +19490,13 @@ msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease
 msgstr "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
 
 #. placeholder {0}: String(waitSec)
+#. placeholder {1}: String(maxLagMiB)
+msgid "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
+
+#. placeholder {0}: String(waitSec)
 msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
 msgstr "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
-
-#. placeholder {0}: String(MIN_LAG_SECONDS)
-#. placeholder {1}: String(MAX_LAG_SECONDS)
-msgid "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
-msgstr "Hold back automatic failover if last reported lag exceeded this limit ({0} to {1} seconds)."
 
 msgid "Lease renewing"
 msgstr "Lease renewing"
@@ -19439,6 +19507,9 @@ msgstr "Lease valid"
 msgid "Lease valid via standby"
 msgstr "Lease valid via standby"
 
+msgid "Max replication lag (MiB)"
+msgstr "Max replication lag (MiB)"
+
 msgid "Max replication lag (seconds)"
 msgstr "Max replication lag (seconds)"
 
@@ -19447,9 +19518,6 @@ msgstr "Needs 3 servers: control server, primary and standby on separate servers
 
 msgid "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
 msgstr "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
-
-msgid "Open {standbyName}"
-msgstr "Open {standbyName}"
 
 msgid "Paused after a failed reboot on {primaryName}."
 msgstr "Paused after a failed reboot on {primaryName}."
@@ -19494,6 +19562,9 @@ msgstr "Remove an extra standby above so one streaming standby remains."
 msgid "Replication mode"
 msgstr "Replication mode"
 
+msgid "Seed replica again"
+msgstr "Seed replica again"
+
 msgid "Standby disconnected"
 msgstr "Standby disconnected"
 
@@ -19535,6 +19606,13 @@ msgstr "Wait {0} s"
 #. placeholder {0}: waitInput.trim() || String(defaultWait)
 #. placeholder {0}: waitInput.trim() || String(waitSec)
 #. placeholder {1}: lagInput.trim() || String(defaultLag)
+#. placeholder {1}: lagInput.trim() || String(maxLagMiB)
+msgid "Wait {0} s · Max lag {1} MiB"
+msgstr "Wait {0} s · Max lag {1} MiB"
+
+#. placeholder {0}: waitInput.trim() || String(defaultWait)
+#. placeholder {0}: waitInput.trim() || String(waitSec)
+#. placeholder {1}: lagInput.trim() || String(defaultLag)
 #. placeholder {1}: lagInput.trim() || String(maxLagSec)
 msgid "Wait {0} s · Max lag {1} s"
 msgstr "Wait {0} s · Max lag {1} s"
@@ -19544,6 +19622,9 @@ msgstr "Waiting after maintenance on {primaryName} before resuming automatic fai
 
 msgid "Waiting for servers to reconnect after the control server started."
 msgstr "Waiting for servers to reconnect after the control server started."
+
+msgid "Writes are unavailable while {primaryName} checks that its old database process stopped."
+msgstr "Writes are unavailable while {primaryName} checks that its old database process stopped."
 
 #. placeholder {0}: String(boundLossSec)
 msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
@@ -19570,6 +19651,20 @@ msgstr "{name}'s agent needs an update before synchronous failover can be turned
 
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
+
+#. placeholder {0}: String(maxLagSec)
+msgid "{standbyName} could not confirm receiving committed writes within {0} s."
+msgstr "{standbyName} could not confirm receiving committed writes within {0} s."
+
+msgid "{standbyName} has outstanding writes and no confirmed acknowledgment within 10 s."
+msgstr "{standbyName} has outstanding writes and no confirmed acknowledgment within 10 s."
+
+msgid "{standbyName} is applying received relay logs."
+msgstr "{standbyName} is applying received relay logs."
+
+#. placeholder {0}: String(maxLagMiB)
+msgid "{standbyName} is more than {0} MiB behind."
+msgstr "{standbyName} is more than {0} MiB behind."
 
 msgid "{target} disconnected"
 msgstr "{target} disconnected"
@@ -19870,9 +19965,6 @@ msgstr "{name}'s agent needs an update before rebuilding and arming automatic fa
 msgid "Add a replica on {0}"
 msgstr "Add a replica on {0}"
 
-msgid "Add it again"
-msgstr "Add it again"
-
 msgid "Adding a replica restarts the cache, which can lose recent writes."
 msgstr "Adding a replica restarts the cache, which can lose recent writes."
 
@@ -19991,6 +20083,9 @@ msgstr "Turn off primary replication settings"
 
 msgid "Turn on persistence"
 msgstr "Turn on persistence"
+
+msgid "Update needed"
+msgstr "Update needed"
 
 #. placeholder {0}: String(row.lagSeconds)
 #. placeholder {0}: entry.ttl

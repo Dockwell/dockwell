@@ -135,7 +135,7 @@ func SupportsMajor(engine spec.ReplicaEngine, major int) bool {
 	case spec.ReplicaEngine_REPLICA_ENGINE_MARIADB:
 		return major == 12
 	case spec.ReplicaEngine_REPLICA_ENGINE_REDIS:
-		return major == 7 || major == 8
+		return major >= 6 && major <= 8
 	case spec.ReplicaEngine_REPLICA_ENGINE_VALKEY:
 		return major == 8 || major == 9
 	default:

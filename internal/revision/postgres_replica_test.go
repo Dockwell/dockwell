@@ -5,10 +5,12 @@ package revision
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +104,14 @@ func TestCacheReplicaReadLinksAndScopedSharesCannotOverlap(t *testing.T) {
 			secretEdit(env, "READ_PASSWORD", "fixture-reader"),
 			secretEdit(env, "OTHER_PASSWORD", "fixture-other"),
 			secretEdit(env, "SHARE_PASSWORD", "fixture-share")))
+		var aclRefreshes atomic.Int32
+		e.CacheReplicaACLWith(func(_ context.Context, scope, service string) error {
+			if scope != env || service != source.Ref.Name {
+				return errors.New("a cache user step refreshed the wrong database")
+			}
+			aclRefreshes.Add(1)
+			return nil
+		})
 
 		readLink := func(name, password string) []Edit {
 			return []Edit{
@@ -123,6 +133,9 @@ func TestCacheReplicaReadLinksAndScopedSharesCannotOverlap(t *testing.T) {
 		staleShare := propose(t, e, "Share cache with a prefix", share)
 		staleLink := propose(t, e, "Open another unscoped read link", other...)
 		apply(t, e, propose(t, e, "Open unscoped read link", reader...))
+		if got := aclRefreshes.Load(); got != 1 {
+			t.Fatalf("applying the cache user did not refresh the standby ACL: %d refreshes", got)
+		}
 		const removeReader = "Disconnect its app and remove that user in an earlier change"
 		refuseProposal(t, e, "Share beside an unscoped read link", ErrInvalid, removeReader, share)
 		if err := e.Apply(ctx, staleShare.Change); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), removeReader) {
@@ -159,6 +172,9 @@ func TestCacheReplicaReadLinksAndScopedSharesCannotOverlap(t *testing.T) {
 			}
 			refuseProposal(t, e, "Share while the old ACL still exists", ErrInvalid, removeReader, share)
 		}()
+		if got := aclRefreshes.Load(); got != 2 {
+			t.Fatalf("deleting the cache user did not refresh the standby ACL: %d refreshes", got)
+		}
 
 		apply(t, e, propose(t, e, "Share after removing the reader", share))
 		refuseProposal(t, e, "Open an unscoped link after scoped sharing", ErrInvalid, "has scoped users", other...)
@@ -411,6 +427,83 @@ func TestPostgresPromotionResumesRepointWhileTheOldPrimaryIsAway(t *testing.T) {
 			t.Fatalf("resumed promotion is %s: %s", c.State, c.Error)
 		}
 	})
+}
+
+func TestSQLPromotionRetriesPendingRelayDrain(t *testing.T) {
+	e, fleet, db := setup(t, store.SQLite, "srv_A", "srv_B")
+	ctx := t.Context()
+	e.kinds = e.kinds.With(pgreplica.Type{})
+	e.sealer = secretstest.Keeper(db, e.kinds)
+	env := production(t, db)
+	primary := app(env, "mysql:8.4.11@sha256:"+strings.Repeat("a", 64), "srv_A")
+	primary.Ref.Name = "db"
+	initial := propose(t, e, "Primary", primary)
+	apply(t, e, initial)
+	standby := &spec.PostgresReplica{
+		Service: "db", DatabaseId: initial.Resources[0].ID, PrimaryServer: "srv_A", Server: "srv_B",
+		Image: primary.Spec.(*spec.Service).GetApp().GetImage(), Major: 8, Port: 3306, FirstUser: "root",
+		Engine: spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, SourceServerId: 17,
+		PrimaryContainer: "a-primary", PrimaryAddress: "10.112.0.2", PrimaryVolume: "primary-data",
+		Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+		Retention: database.ReplicaBinlogSeconds, BinlogSizeLimit: database.ReplicaBinlogBytes,
+	}
+	var attempts atomic.Int32
+	var ready atomic.Bool
+	e.ManagePostgresReplicas(func(_ context.Context, _ string, _, next *spec.PostgresReplica) (string, error) {
+		if next.GetPromoted() {
+			attempts.Add(1)
+			if !ready.Load() {
+				return "", resource.ErrReplicaRelayDrainPending
+			}
+		}
+		return "Replica configured", nil
+	}, nil)
+	edit := Edit{Ref: resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}, Spec: standby, Servers: []string{"srv_B"}}
+	apply(t, e, propose(t, e, "Add standby", edit))
+	fleet["srv_A"].online.Store(false)
+	primary.Servers = []string{"srv_B"}
+	standby.Promoted, standby.PrimaryAway = true, true
+	plan := propose(t, e, "Promote after an outage", edit, primary)
+	if err := e.Start(ctx, plan.Change, By{Actor: "user:usr_mira", Via: ViaPanel}); err != nil {
+		t.Fatal(err)
+	}
+	e.Wait()
+	if c := stored(t, db, plan.Change); c.State != store.ChangeApplying || attempts.Load() == 0 {
+		t.Fatalf("relay timeout left change %s after %d attempts: %s", c.State, attempts.Load(), c.Error)
+	}
+	ready.Store(true)
+	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); time.Sleep(25 * time.Millisecond) {
+		if c := stored(t, db, plan.Change); c.State == store.ChangeApplied && attempts.Load() >= 2 {
+			return
+		}
+	}
+	t.Fatalf("promotion did not finish automatically after the relay applied, attempts: %d", attempts.Load())
+}
+
+func TestRelayRetryStopsWhenRepointingAppsWaits(t *testing.T) {
+	e, _, db := setup(t, store.SQLite, "srv_A", "srv_B")
+	ctx := t.Context()
+	progress, err := json.Marshal(Progress{Steps: []StepProgress{
+		{Ref: resource.Ref{Kind: pgreplica.Kind}, State: StepDone, Message: "Promoted standby"},
+		{Ref: resource.Ref{Kind: "service"}, State: StepWaiting, Message: "Waiting for the app server"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const change = "chg_relay_done"
+	if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := tx.CreateChange(ctx, store.Change{
+			ID: change, Summary: "Promote standby", State: store.ChangeApplying, Plan: []byte("{}"), CreatedAt: time.Now(),
+		}); err != nil {
+			return err
+		}
+		return tx.SetChangeProgress(ctx, change, progress)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e.retryReplicaDrain(ctx, change) {
+		t.Fatal("relay retry survived after the promotion step finished")
+	}
 }
 
 func TestPostgresPromotionResumesARecordedFailureWithoutRepointing(t *testing.T) {

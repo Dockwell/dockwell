@@ -25,6 +25,11 @@ func (e *Engine) ManagePostgresReplicas(run func(context.Context, string, *spec.
 	e.postgresReplica, e.checkPostgresPromotion = run, check
 }
 
+// CacheReplicaACLWith reconciles cache standbys as part of a managed user step.
+func (e *Engine) CacheReplicaACLWith(refresh func(context.Context, string, string) error) {
+	e.cacheReplicaACL = refresh
+}
+
 // PostgresFenceWith gates deferred app restarts on the durable fence receipt.
 func (e *Engine) PostgresFenceWith(ready func(context.Context, *spec.PostgresReplica) bool) {
 	e.postgresFenceReady = ready
@@ -159,6 +164,63 @@ func (e *Engine) preflightPostgresPromotion(ctx context.Context, plan *Plan, ite
 	return nil
 }
 
+const relayDrainStepMessage = "Applying received relay logs"
+
+// WaitingForReplicaRelay reports a promotion paused between SQL drain attempts.
+func (p Progress) WaitingForReplicaRelay() bool {
+	return slices.ContainsFunc(p.Steps, func(step StepProgress) bool {
+		return step.Ref.Kind == pgreplica.Kind && step.State == StepWaiting && step.Message == relayDrainStepMessage
+	})
+}
+
+// RunningReplicaStep reports whether replica work is currently executing.
+func (p Progress) RunningReplicaStep() bool {
+	for i := range p.Steps {
+		if p.Steps[i].Ref.Kind == pgreplica.Kind && p.Steps[i].State == StepRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// ReplicaRelayFailure is the stable code of a failed SQL applier step.
+func (p Progress) ReplicaRelayFailure() string {
+	for i := range p.Steps {
+		step := &p.Steps[i]
+		if step.Ref.Kind == pgreplica.Kind && step.State == StepFailed {
+			switch step.Reason {
+			case resource.ReasonReplicaApplierFailed, resource.ReasonReplicaApplierStalled:
+				return step.Reason
+			}
+		}
+	}
+	return ""
+}
+
+// Retry only the committed promotion that is waiting for its SQL applier.
+func (e *Engine) retryReplicaDrain(ctx context.Context, changeID string) bool {
+	var pending bool
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		change, err := tx.GetChange(ctx, changeID)
+		if err != nil || change.State != store.ChangeApplying {
+			return err
+		}
+		progress, err := decodeProgress(change.Progress)
+		pending = progress.WaitingForReplicaRelay()
+		return err
+	})
+	if err == nil && !pending || errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	if err == nil {
+		err = e.resumeChanges(ctx, []string{changeID}, false)
+	}
+	if err != nil && ctx.Err() == nil {
+		e.logger.WarnContext(ctx, "could not retry replica promotion", "change", changeID, "error", err)
+	}
+	return true
+}
+
 func replicaStep(it *item, server string) (resource.Step, bool) {
 	was, _ := it.currentOn(server).(*spec.PostgresReplica)
 	if remove := it.replicaRemoval(); remove != nil && server == remove.GetPrimaryServer() {
@@ -190,7 +252,7 @@ func (it item) replicaRemoval() *spec.PostgresReplica {
 	return nil
 }
 
-func (e *Engine) previousReplica(ctx context.Context, tx *store.Tx, it *item, number int) error {
+func (e *Engine) previousSpec(ctx context.Context, tx *store.Tx, it *item, number int) error {
 	if number == 0 {
 		it.current = nil
 		return nil
@@ -286,7 +348,7 @@ func armsDatabaseFailover(was, next *spec.DatabaseFailover) bool {
 		// In synchronous mode the lag bound does not loosen durability; only shortening wait needs a passkey.
 		return nextWait < wasWait
 	}
-	return nextWait < wasWait || nextLag > wasLag
+	return nextWait < wasWait || nextLag > wasLag || next.GetMaxLagBytes() > was.GetMaxLagBytes()
 }
 
 // HasStalePostgresPromotion reports whether apply also needs typed confirmation.

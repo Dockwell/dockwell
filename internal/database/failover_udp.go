@@ -10,12 +10,13 @@ import (
 )
 
 const (
-	leasePacketSize    = 88
-	leasePacketVersion = 1
-	leaseKindRequest   = 1
-	leaseKindReply     = 2
-	leaseFlagGranted   = 1 << 0
-	leaseFlagRevoked   = 1 << 1
+	leasePacketSize      = 88
+	leasePacketVersion   = 1
+	leaseKindRequest     = 1
+	leaseKindReply       = 2
+	leaseFlagGranted     = 1 << 0
+	leaseFlagRevoked     = 1 << 1
+	leaseFlagStopPending = 1 << 2
 )
 
 var leasePacketMagic = [4]byte{'D', 'W', 'F', 'L'}
@@ -23,13 +24,14 @@ var leasePacketMagic = [4]byte{'D', 'W', 'F', 'L'}
 // leasePacket is the fixed-size authenticated UDP payload exchanged between a
 // primary and its failover standby over WireGuard UDP 51827 (ADR 0137).
 type leasePacket struct {
-	Kind       byte
-	Granted    bool
-	Revoked    bool
-	Generation uint64
-	DurationMs uint64
-	DBHash     [16]byte
-	Nonce      [16]byte
+	Kind        byte
+	Granted     bool
+	Revoked     bool
+	StopPending bool
+	Generation  uint64
+	DurationMs  uint64
+	DBHash      [16]byte
+	Nonce       [16]byte
 }
 
 func hashDatabaseID(databaseID string) [16]byte {
@@ -53,6 +55,9 @@ func encodeLeasePacket(p leasePacket, key []byte) ([]byte, error) {
 	}
 	if p.Revoked {
 		flags |= leaseFlagRevoked
+	}
+	if p.StopPending {
+		flags |= leaseFlagStopPending
 	}
 	buf[6] = flags
 	buf[7] = 0
@@ -80,6 +85,7 @@ func decodeLeasePacketHeader(raw []byte) (leasePacket, error) {
 	}
 	p.Granted = raw[6]&leaseFlagGranted != 0
 	p.Revoked = raw[6]&leaseFlagRevoked != 0
+	p.StopPending = raw[6]&leaseFlagStopPending != 0
 	p.Generation = binary.BigEndian.Uint64(raw[8:16])
 	p.DurationMs = binary.BigEndian.Uint64(raw[16:24])
 	copy(p.DBHash[:], raw[24:40])

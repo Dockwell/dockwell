@@ -173,6 +173,7 @@ type Engine struct {
 	lossAdmissionNeeded    atomic.Bool
 	fleetJoiningMu         sync.Mutex
 	fleetJoining           map[string]int
+	cacheReplicaACL        func(context.Context, string, string) error
 	postgresReplica        func(context.Context, string, *resourcev1.PostgresReplica, *resourcev1.PostgresReplica) (string, error)
 	checkPostgresPromotion func(context.Context, string, *resourcev1.PostgresReplica) error
 	checkPostgresSyncStall func(context.Context, string, string) error
@@ -6162,6 +6163,14 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				if e.stoppedBy(err) {
 					return result{outcome: interrupted, err: interrupt(qi)}
 				}
+				if errors.Is(err, resource.ErrReplicaRelayDrainPending) {
+					_, waiting := e.step(c.ID, q.index, StepWaiting, relayDrainStepMessage)
+					if e.recordProgress(ctx, c.ID) {
+						e.announce(c.ID, waiting)
+					}
+					e.scheduleApplyingRetry(c.ID, e.retryReplicaDrain)
+					return result{outcome: interrupted, err: fault.New(ErrPending, "%w", err)}
+				}
 				if errors.Is(err, resource.ErrNotConnected) || errors.Is(err, resource.ErrLost) {
 					wait(q, "")
 					if r.asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) {
@@ -6425,6 +6434,14 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// it's given is read first, as another server's step may change the item
 		// once the lock is let go.
 		step, desired := *q.step, it.desiredOn(q.server)
+		var cacheUserService string
+		if e.cacheReplicaACL != nil && step.Ref.Kind == database.UserKind {
+			user, _ := desired.(*resourcev1.DatabaseUser)
+			if user == nil {
+				user, _ = it.currentOn(q.server).(*resourcev1.DatabaseUser)
+			}
+			cacheUserService = user.GetService()
+		}
 		if m := plan.FleetMove; !cutover && m != nil && q.server == m.Target && !IsRollback(c) &&
 			step.Ref.Kind == network.Kind && step.Action == resource.ActionCreate &&
 			slices.Contains(cacheStage.LinkNetworks, network.TargetOf(step.Ref).Name) {
@@ -6475,6 +6492,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		if err == nil {
 			err = e.applyStep(callCtx, agent, q.server, step, desired)
+			if err == nil && cacheUserService != "" {
+				err = e.cacheReplicaACL(callCtx, step.Ref.Scope, cacheUserService)
+			}
 			if m := plan.FleetMove; err == nil && m != nil && len(m.CacheUsers) != 0 && IsRollback(c) &&
 				q.server == m.Source && step.Ref == m.Service && step.Action != resource.ActionDelete {
 				err = e.restoreFleetCacheAccounts(callCtx, c.ID, agent, m, items)
@@ -7429,8 +7449,8 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 						}
 					}
 				}
-			case ref.Kind == pgreplica.Kind:
-				if err := e.previousReplica(ctx, tx, &it, ci.BaseRevision); err != nil {
+			case ref.Kind == pgreplica.Kind || ref.Kind == database.UserKind && e.cacheReplicaACL != nil && ci.Spec == nil:
+				if err := e.previousSpec(ctx, tx, &it, ci.BaseRevision); err != nil {
 					return err
 				}
 			case it.current == nil && ci.Spec == nil:

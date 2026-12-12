@@ -14,6 +14,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { When } from "../shell/When";
 import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
+import { cacheFailover } from "./failoverLag";
 
 /** Computes live whole seconds remaining for an active automatic failover countdown. */
 export function useFailoverCountdownSeconds(failover: DatabaseFailoverStatus | undefined): number {
@@ -147,7 +148,11 @@ export function DatabaseFailoverBanner({
         }
       >
         <p className="database-failover-banner-line">
-          <Trans>Promoting {standbyName} to primary and updating linked apps on the private network.</Trans>
+          {failover.reasonCode === "failover_relay_draining" ? (
+            <Trans>The database is down while {standbyName} applies its received relay logs.</Trans>
+          ) : (
+            <Trans>Promoting {standbyName} to primary and updating linked apps on the private network.</Trans>
+          )}
         </p>
       </Callout>
     );
@@ -226,6 +231,10 @@ export function DatabaseFailoverBanner({
               <Trans>
                 Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby.
               </Trans>
+            ) : cacheFailover(db.engine) ? (
+              <Trans>
+                Recent acknowledged writes may have been lost. The age of the last replicated write is unknown.
+              </Trans>
             ) : lagSec !== undefined && boundSec !== undefined ? (
               <Trans>
                 Last observed lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent committed writes may
@@ -293,6 +302,28 @@ export function DatabaseFailoverBanner({
     );
   }
 
+  if (failover.state === "degraded" && failover.reasonCode === "failover_primary_stop_pending") {
+    const serverId = failover.blockingServerId || failover.primaryServerId;
+    const name = failover.blockingServerName || primaryName;
+    return (
+      <Callout
+        tone="critical"
+        title={t`${name} cannot confirm its database stopped`}
+        actions={
+          serverId ? (
+            <RouterButtonLink to="/servers/$serverId" params={{ serverId }} size="sm" variant="primary">
+              {t`Open ${name}`}
+            </RouterButtonLink>
+          ) : undefined
+        }
+      >
+        <p className="database-failover-banner-line">
+          <Trans>Writes are unavailable and automatic failover is waiting. Check Docker on {name}.</Trans>
+        </p>
+      </Callout>
+    );
+  }
+
   if (failover.state === "degraded" && failover.reasonCode === "failover_failed") {
     const targetId = failover.blockingServerId || failover.lastOutcome?.toServerId || failover.standbyServerId;
     const targetName = failover.blockingServerName || failover.lastOutcome?.toServerName || standbyName || targetId;
@@ -325,7 +356,17 @@ export function DatabaseFailoverBanner({
         }
       >
         <p className="database-failover-banner-line">
-          {fromName && targetName ? (
+          {failover.failureReason === "relay_applier_failed" ? (
+            <Trans>
+              The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error,
+              fix it, and resume promotion.
+            </Trans>
+          ) : failover.failureReason === "relay_applier_stalled" ? (
+            <Trans>
+              The standby stopped making progress on its relay logs. Writes are unavailable. Check replication and
+              resume promotion.
+            </Trans>
+          ) : fromName && targetName ? (
             <Trans>
               {fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check{" "}
               {targetName}.

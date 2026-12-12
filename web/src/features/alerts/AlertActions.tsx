@@ -236,6 +236,7 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
         ) : null,
         alert.variant === "failover_completed" ||
         alert.variant === "failover_completed_sync" ||
+        alert.variant === "failover_completed_cache" ||
         alert.variant === "failover_sync_stalled" ||
         alert.variant === "failover_agent_downgraded" ||
         alert.variant === "failover_reboot_failed"

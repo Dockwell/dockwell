@@ -846,6 +846,10 @@ func (e *Engine) RetryFleetMoveCleanup(ctx context.Context, change string) error
 
 // scheduleFleetCleanup retries an applying move without waking unrelated changes.
 func (e *Engine) scheduleFleetCleanup(change string) {
+	e.scheduleApplyingRetry(change, e.retryFleetCleanup)
+}
+
+func (e *Engine) scheduleApplyingRetry(change string, retry func(context.Context, string) bool) {
 	e.pmu.Lock()
 	if e.cleanupRetry == nil {
 		e.cleanupRetry = make(map[string]bool)
@@ -873,7 +877,7 @@ func (e *Engine) scheduleFleetCleanup(change string) {
 			if !e.enter() {
 				return
 			}
-			keep := e.retryFleetCleanup(e.halted, change)
+			keep := retry(e.halted, change)
 			e.exit()
 			if !keep {
 				return

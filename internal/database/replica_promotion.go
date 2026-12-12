@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
@@ -536,6 +537,10 @@ func waitForPrimaryDrain(ctx context.Context, deadline time.Time) error {
 }
 
 func (r *ReplicaRuntime) promote(ctx context.Context, scope string, p *spec.PostgresReplica) error {
+	return r.promoteWithCacheACL(ctx, scope, p, nil)
+}
+
+func (r *ReplicaRuntime) promoteWithCacheACL(ctx context.Context, scope string, p *spec.PostgresReplica, acl *agentv1.ReplicaCacheACL) error {
 	r.primary.Lock()
 	defer r.primary.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -554,12 +559,31 @@ func (r *ReplicaRuntime) promote(ctx context.Context, scope string, p *spec.Post
 		return err
 	}
 	if !done {
+		if !c.State.Running && p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+			if err := r.resumeFailoverStandby(ctx, c, p); err != nil {
+				return err
+			}
+			c, err = r.standby(ctx, scope, p)
+			if err != nil {
+				return err
+			}
+		}
 		placement := proto.CloneOf(p)
 		placement.PrimaryVolume = replicaVolume(scope, p)
 		if err := r.clearPriorFences(placement); err != nil {
 			return err
 		}
 
+		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && ReplicaSQL(p.GetEngine()) {
+			if err := r.drainSQLRelay(ctx, c, p); err != nil {
+				return err
+			}
+		}
+		if acl != nil {
+			if err := r.reconcileReplicaCacheACL(ctx, scope, c, p, acl); err != nil {
+				return err
+			}
+		}
 		if err := r.takeReplicaAccounts(ctx, scope, c.ID, p); err != nil {
 			return err
 		}
@@ -593,6 +617,32 @@ func (r *ReplicaRuntime) promote(ctx context.Context, scope string, p *spec.Post
 		return err
 	}
 	return nil
+}
+
+// A committed failover can resume after the standby's Docker daemon stopped.
+// Only the temporary container is restarted, with its existing replica config.
+func (r *ReplicaRuntime) resumeFailoverStandby(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
+	if err := r.Client.StartContainer(ctx, c.ID); err != nil {
+		return err
+	}
+	ready, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		var err error
+		if ReplicaSQL(p.GetEngine()) {
+			_, err = r.sqlReplicaQuery(ready, c.ID, "SELECT 1")
+		} else {
+			_, err = r.keyValueQuery(ready, c, p.GetPort(), "PING")
+		}
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ready.Done():
+			return errors.Join(errors.New("the failover standby did not restart. Check the database and retry promotion"), err, ready.Err())
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (r *ReplicaRuntime) promotePostgres(ctx context.Context, c *docker.Container, p *spec.PostgresReplica) error {
@@ -739,6 +789,11 @@ func (r *ReplicaRuntime) recordReplicaACL(ctx context.Context, scope, cid string
 			}
 		}
 		ref := resource.Ref{Kind: UserKind, Scope: scope, Name: name}
+		if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && !u.GetCacheReadOnly() {
+			// The ACL file was copied at seed time. Keep the adoption record
+			// for isolation checks, and let the user revision reapply its secret.
+			g.Revision = 0
+		}
 		if u.GetCacheReadOnly() {
 			if g.Hash == "" || g.KeyPrefix != "" && !KeyPrefix(g.KeyPrefix) {
 				return errors.New("the standby could not verify the read-only link's key prefix and credential")
@@ -762,6 +817,12 @@ func (r *ReplicaRuntime) recordReplicaACL(ctx context.Context, scope, cid string
 			}
 		}
 		return r.Users.record(ref, g)
+	}
+	// Cache ACL changes are not streamed. An away promotion may be missing
+	// users created after seeding. The database.user steps on the new primary
+	// create those users from the current revision and sealed passwords.
+	if p.GetPrimaryAway() && p.GetFailoverGeneration() > 0 && !u.GetCacheReadOnly() {
+		return nil
 	}
 	return fmt.Errorf("the replica does not have the managed ACL user %s. Refresh its ACLs from the primary and review promotion again", name)
 }
