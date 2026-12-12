@@ -108,7 +108,7 @@ A live fleet domain DNS provider move is represented in two coordinated places:
    - `RoutePublish.release_move` (field `7`, transient and stripped by `StripTransient`) mirrors `release_previous` for Cancel when the destination provider becomes unreachable before delegation moves (`Cancel and release new records`, admin passkey, gated on confirmed source delegation).
    - `RoutePublish.release_dns_move` switches the route to manual DNS through a reviewed revision and is stripped before that revision is stored. The provider step detaches the receipts and closes the move.
    - Only `internal/revision` writes revisions (`store.DB.Revise`, PRD principle 2). Every action that creates or deletes DNS records (Start, Cancel, Finish) is a reviewed revision through `DomainService.PlanDnsProviderMove`.
-2. **Operational move state (`dns_provider_moves`, migration `0077`):**
+2. **Operational move state (`dns_provider_moves`, migration `0078`):**
    - Persisted per `domain` (primary key) with pinned `from_*` and `to_*` provider/zone metadata, `from_nameservers`, `phase`, `expected_nameservers`, `observed_nameservers`, `delegation_state`, `delegation_split`, `ever_delegated`, `dnssec_active`, `from_unreadable`, `to_unreadable`, `quiet_seconds`, `cancel_quiet_seconds`, structured `detail_code` and `detail_*` parameters, `start_change_id`, `end_change_id`, `started_at`, `delegated_at`, `last_source_seen_at`, `delegation_observed_at`, `delegation_confirmed_at`, `blind_ended_at`, `source_returned_at`, `checked_at`, and `updated_at`.
    - Updated on `Publisher.Apply` / `Committed` (store-only row upsert, waking the background watcher without running network probes on the apply path) and by read-only delegation/authoritative probes run in the background by `WatchMoves` (every 30 s while at least one move is active; timer stopped completely when zero moves are active) or on an admin's **Check again** (`GetTrafficPath` with `check_dns_move: true`, admin-only, server-throttled to 10 s per domain with per-domain singleflight). Normal `GetTrafficPath` polls return the last saved row and wake the watcher when older than 30 s without running live DNS work in the request handler. Probe writes re-check the current route revision and move row inside the transaction so they never overwrite a terminal `finished` or `cancelled` phase.
 
@@ -233,7 +233,7 @@ Following `design/system/README.md` interaction principles and content rules:
 1. **Slice 1 (this change):**
    - `dnsproviders.DelegationReader` interface, `PublicDelegationReader` (3 independent public resolvers + parent referral + DS + source apex NS/SOA TTL + direct authoritative lookup), Cloudflare DNSSEC status reader, `Zone.Nameservers` on Cloudflare and Hetzner, in-memory test fake, and `DOCKWELL_TEST_DELEGATION` steerable stand-in under `DOCKWELL_TEST=1`.
    - Automatic provider picking by public delegation in `CheckDomain`, `ListDnsProviders(domain)`, and `PlanFleetDomain`, falling back to asking when delegation can't tell.
-   - Full move state machine (`dns_provider_moves`, migration `0077`, `RoutePublish.move`, `release_previous`, `release_move`), `DomainService.PlanDnsProviderMove` (`START`, `CANCEL`, `FINISH`), matching-record take-on and conflict takeover on Start, residual-TTL quiet-period enforcement on Finish and reverse-delegation Cancel, DNSSEC gating, apply-time safety re-checks, per-provider-scope backoff isolation in `fleetingress.Records`, connection removal guard, and structured `dns_provider_move_unsupported` / `dns_move_destination_conflict` refusals.
+   - Full move state machine (`dns_provider_moves`, migration `0078`, `RoutePublish.move`, `release_previous`, `release_move`), `DomainService.PlanDnsProviderMove` (`START`, `CANCEL`, `FINISH`), matching-record take-on and conflict takeover on Start, residual-TTL quiet-period enforcement on Finish and reverse-delegation Cancel, DNSSEC gating, apply-time safety re-checks, per-provider-scope backoff isolation in `fleetingress.Records`, connection removal guard, and structured `dns_provider_move_unsupported` / `dns_move_destination_conflict` refusals.
    - Traffic path separate provider rows, short move state with quiet-wait end time, structured localized detail copy, actions (start, takeover, admin check again, copy nameservers, cancel/release, finish/release), Domains list move summary, English and zh-CN catalogs.
    - End-to-end flow `web/e2e/dns-move-flow.ts` on desktop and phone.
 2. **Slice 2 (follow-up):**
@@ -246,7 +246,7 @@ Following `design/system/README.md` interaction principles and content rules:
 ### Numbers
 
 - ADR `0138`.
-- Migration `0077_dns_provider_moves.sql`.
+- Migration `0078_dns_provider_moves.sql`.
 - Proto additions (no `agent.proto` changes, no breaking changes):
   - `dockwell.resource.v1alpha1.RoutePublish.move = 5` (`RouteDnsMove`), `release_previous = 6`, `release_move = 7`, `finish_dns_move = 8`, `disable_move_dnssec = 9`, `cancel_dns_move = 10`, `release_dns_move = 11`, `certificate_dns_provider = 12`, `certificate_dns_zone_id = 13`
   - `dockwell.v1.DomainService.PlanDnsProviderMove` (`POST /v1/domains/{domain}:moveDns`)
@@ -262,7 +262,7 @@ Following `design/system/README.md` interaction principles and content rules:
   - `HostAccessKind` 660 to 668: `DNS_HAND_OVER`, `DNS_MOVE_DELETE`, `DNS_KEPT_COPY`, `DNSSEC_OFF`, `CERTIFICATE_PROOF`, `DNS_CANCEL_DELETE`, `DNS_DROP_DELETE`, `DNS_REMOVAL_DELETE`, `DNS_TAKE_BACK`
   - `TrafficCertificateRenewal.provider_unproven = 8`, `delegated_outside = 9`, `delegated_ambiguous = 10`
   - `TrafficPath.certificate_renewal = 661` (`TrafficCertificateRenewal`), `DnsProviderMoveAction.DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6`, `ProviderAction.PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16`, `ProviderStep.delegation_confirmed_at = 10`
-- Store: `dns_provider_moves.confirmed_state` (the side of the last conclusive delegation reading) and `dns_released_records`, both in migration `0077`.
+- Store: `dns_provider_moves.confirmed_state` (the side of the last conclusive delegation reading) and `dns_released_records`, both in migration `0078`.
 - `dnsproviders.DelegationReader.ZoneDNSKEY`, and `/dnskey` on the `DOCKWELL_TEST_DELEGATION` stand-in.
   - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `DnsMoveDetailCode`, `TrafficDnsMove`, `TrafficCertificateRenewal`.
 
